@@ -12,6 +12,8 @@ their evidence is the paper's text and not code.
 - [First split: one part for each step of the processing](#first-split-one-part-for-each-step-of-the-processing)
 - [Second split: one part for each decision to hide](#second-split-one-part-for-each-decision-to-hide)
 - [What the two grids show](#what-the-two-grids-show)
+- [The two splits compared](#the-two-splits-compared)
+- [The order words and Axiomatic Design](#the-order-words-and-axiomatic-design)
 
 ## The program
 
@@ -67,7 +69,13 @@ owns, and the grid file records them under `decisions`.
     {
       "id": "master-control",
       "name": "Master Control",
-      "hides": "the order in which the steps run"
+      "hides": "the order in which the steps run",
+      "uses": [
+        { "part": "input", "how": "import", "at": "Module 5 starts module 1" },
+        { "part": "circular-shift", "how": "import", "at": "Module 5 starts module 2 after module 1 completes" },
+        { "part": "alphabetizing", "how": "import", "at": "Module 5 starts module 3" },
+        { "part": "output", "how": "import", "at": "Module 5 starts module 4" }
+      ]
     }
   ],
   "decisions": [
@@ -105,53 +113,31 @@ owns, and the grid file records them under `decisions`.
       "id": "R1",
       "text": "Accept an ordered set of lines of words",
       "source": "Problem statement: the system accepts an ordered set of lines",
-      "owners": { "input": "Module 1 reads the data lines from the input medium" },
-      "relies": { "line-format": "Module 1 stores what it reads in the layout that the other modules read" }
+      "owners": { "input": "Module 1 reads the data lines from the input medium" }
     },
     {
       "id": "R2",
       "text": "List every circular shift of every line",
       "source": "Problem statement: any line may be circularly shifted",
-      "owners": { "circular-shift": "Module 2 prepares an index of every circular shift" },
-      "relies": {
-        "line-format": "Module 2 reads the array made by module 1",
-        "shift-index": "Module 2 writes the index that modules 3 and 4 read"
-      }
+      "owners": { "circular-shift": "Module 2 prepares an index of every circular shift" }
     },
     {
       "id": "R3",
       "text": "List the shifts in alphabetical order",
       "source": "Problem statement: the listing is in alphabetical order",
-      "owners": { "alphabetizing": "Module 3 lists the circular shifts alphabetically" },
-      "relies": {
-        "line-format": "Module 3 compares characters in the array made by module 1",
-        "shift-index": "Module 3 reads and writes arrays in the format of module 2",
-        "sorted-once": "Module 3 finishes the whole ordering before module 4 starts"
-      }
+      "owners": { "alphabetizing": "Module 3 lists the circular shifts alphabetically" }
     },
     {
       "id": "R4",
       "text": "Print the listing",
       "source": "Problem statement: the system outputs a listing of all circular shifts",
-      "owners": { "output": "Module 4 produces a formatted listing of all the circular shifts" },
-      "relies": {
-        "line-format": "Module 4 reads characters from the array made by module 1",
-        "shift-index": "Module 4 reads the array of module 3 in the format of module 2",
-        "sorted-once": "Module 4 expects the complete ordered index"
-      }
+      "owners": { "output": "Module 4 produces a formatted listing of all the circular shifts" }
     },
     {
       "id": "R5",
       "text": "Turn the input into the listing in one run",
       "source": "Problem statement: lines go in and the listing comes out",
-      "owners": { "master-control": "Module 5 controls the sequencing among the other four modules" },
-      "relies": {
-        "input": "Module 5 starts module 1",
-        "circular-shift": "Module 5 starts module 2 after module 1 completes",
-        "alphabetizing": "Module 5 starts module 3",
-        "output": "Module 5 starts module 4",
-        "line-format": "Module 5 may handle space allocation for the lines in core"
-      }
+      "owners": { "master-control": "Module 5 controls the sequencing among the other four modules" }
     }
   ],
   "changes": [
@@ -220,65 +206,74 @@ owns, and the grid file records them under `decisions`.
 `assess` prints this for the first split.
 
 ```text
-Subject: KWIC index (Parnas 1972), modularization 1: one part for each processing step (5 parts, 3 decisions, 5 requirements, 6 declared changes)
+Subject: KWIC index (Parnas 1972), modularization 1: one part for each processing step (5 parts, 3 shared decisions, 5 requirements, 6 declared changes, 0 constraints)
 Evidence: Plan mode; repository checks do not apply.
-Order: layered
-Layer 0: line-format (shared), shift-index (shared), sorted-once (shared)
-Layer 1: input, circular-shift, alphabetizing, output
-Layer 2: master-control
+Order: layered (no loop among the recorded uses)
+Layer 0: input, circular-shift, alphabetizing, output
+Layer 1: master-control
+Shared decisions: 3; 3 without a home; the widest is known by 5 of 5 parts
 
-| Requirement | shared: line-format | shared: shift-index | shared: sorted-once | input | circular-shift | alphabetizing | output | master-control |
+| Requirement | input | circular-shift | alphabetizing | output | master-control | shared: line-format | shared: shift-index | shared: sorted-once |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| R1: Accept an ordered set of lines of words | x |  |  | O |  |  |  |  |
-| R2: List every circular shift of every line | x | x |  |  | O |  |  |  |
-| R3: List the shifts in alphabetical order | x | x | x |  |  | O |  |  |
-| R4: Print the listing | x | x | x |  |  |  | O |  |
-| R5: Turn the input into the listing in one run | x |  |  | x | x | x | x | O |
+| R1: Accept an ordered set of lines of words | O |  |  |  |  | x |  |  |
+| R2: List every circular shift of every line |  | O |  |  |  | x | x |  |
+| R3: List the shifts in alphabetical order |  |  | O |  |  | x | x | x |
+| R4: Print the listing |  |  |  | O |  | x | x | x |
+| R5: Turn the input into the listing in one run | x | x | x | x | O | x |  |  |
 
-| Node | Name | Layer | Used by | Leaned on by | Owns | Edited by | Hides |
+| Part | Name | Layer | Uses | Used by | Leaned on by | Owns | Edited by | Hides |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| input | Input | 0 |  | master-control | 1: master-control | R1 | C1, C2, C3 | the format of the input |
+| circular-shift | Circular Shift | 0 |  | master-control | 1: master-control | R2 | C2, C3, C4, C6 |  |
+| alphabetizing | Alphabetizing | 0 |  | master-control | 1: master-control | R3 | C2, C3, C4, C5, C6 | which sorting method is used |
+| output | Output | 0 |  | master-control | 1: master-control | R4 | C2, C3, C4, C5 | the layout of the printed listing |
+| master-control | Master Control | 1 | alphabetizing (import), circular-shift (import), input (import), output (import) |  | 0 | R5 | C2, C3 | the order in which the steps run |
+
+| Shared decision | Name | Home | Known by | Leaned on by |
+| --- | --- | --- | --- | --- |
+| line-format | How the lines are held in core | none | 5: alphabetizing, circular-shift, input, master-control, output | 5: alphabetizing, circular-shift, input, master-control, output |
+| shift-index | How the circular shifts are recorded | none | 3: alphabetizing, circular-shift, output | 4: alphabetizing, circular-shift, master-control, output |
+| sorted-once | That all shifts are sorted once, before output starts | none | 2: alphabetizing, output | 3: alphabetizing, master-control, output |
+
+| Change | input | circular-shift | alphabetizing | output | master-control | Width | Places |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| shared: line-format | How the lines are held in core | 0 | alphabetizing, circular-shift, input, master-control, output | 5: alphabetizing, circular-shift, input, master-control, output |  |  |  |
-| shared: shift-index | How the circular shifts are recorded | 0 | alphabetizing, circular-shift, output | 4: alphabetizing, circular-shift, master-control, output |  |  |  |
-| shared: sorted-once | That all shifts are sorted once, before output starts | 0 | alphabetizing, output | 3: alphabetizing, master-control, output |  |  |  |
-| input | Input | 1 | master-control | 1: master-control | R1 | C1, C2, C3 | the format of the input |
-| circular-shift | Circular Shift | 1 | master-control | 1: master-control | R2 | C2, C3, C4, C6 |  |
-| alphabetizing | Alphabetizing | 1 | master-control | 1: master-control | R3 | C2, C3, C4, C5, C6 | which sorting method is used |
-| output | Output | 1 | master-control | 1: master-control | R4 | C2, C3, C4, C5 | the layout of the printed listing |
-| master-control | Master Control | 2 |  | 0 | R5 | C2, C3 | the order in which the steps run |
+| C2: The lines are no longer all held in core | E | E | E | E | E | 5 of 5 | 5 |
+| C3: Characters are no longer packed four to a word | E | E | E | E | E | 5 of 5 | 5 |
+| decision line-format: How the lines are held in core | E | E | E | E | E | 5 of 5 | 5 |
+| C4: The shifts are stored as such or computed on demand, not indexed |  | E | E | E |  | 3 of 5 | 3 |
+| decision shift-index: How the circular shifts are recorded |  | E | E | E |  | 3 of 5 | 3 |
+| C5: The shifts are sorted on demand or in part, not once |  |  | E | E |  | 2 of 5 | 2 |
+| C6: The shifts are produced in alphabetical order, so no separate sort runs |  | E | E |  |  | 2 of 5 | 2 |
+| decision sorted-once: That all shifts are sorted once, before output starts |  |  | E | E |  | 2 of 5 | 2 |
+| C1: The input format changes | E |  |  |  |  | 1 of 5 | 1 |
 
-| Change | input | circular-shift | alphabetizing | output | master-control | Width |
-| --- | --- | --- | --- | --- | --- | --- |
-| C2: The lines are no longer all held in core | E | E | E | E | E | 5 of 5 |
-| C3: Characters are no longer packed four to a word | E | E | E | E | E | 5 of 5 |
-| decision line-format: How the lines are held in core | E | E | E | E | E | 5 of 5 |
-| C4: The shifts are stored as such or computed on demand, not indexed |  | E | E | E |  | 3 of 5 |
-| decision shift-index: How the circular shifts are recorded |  | E | E | E |  | 3 of 5 |
-| C5: The shifts are sorted on demand or in part, not once |  |  | E | E |  | 2 of 5 |
-| C6: The shifts are produced in alphabetical order, so no separate sort runs |  | E | E |  |  | 2 of 5 |
-| decision sorted-once: That all shifts are sorted once, before output starts |  |  | E | E |  | 2 of 5 |
-| C1: The input format changes | E |  |  |  |  | 1 of 5 |
-
-Requirements legend: O owns the requirement, x is relied on by an owner, Ox both, ? not settled.
-Changes legend: E edit reasoned from the code, H edit also seen in the named commits, ! changed by the named commits but not marked, ? not settled. A decision row is a change to that shared decision.
+Requirements legend: O owns the requirement; x an owner uses this part or knows this shared decision; Ox both; ? not settled. A use belongs to a part, so an x can serve another requirement of the same owner.
+Changes legend: E edit reasoned from the code; H edit also seen in the named commits; ! product code changed by the named commits but not marked; ~ only excluded files of the part changed in those commits; ? not settled. n/m counts the named commits that changed the part. Width counts the marked parts and Places their cited places. A decision row is a change to that shared decision.
 
 Candidates to verify:
-shared-decision line-format: known by 5 of 5 parts (alphabetizing, circular-shift, input, master-control, output), owned by none
-shared-decision shift-index: known by 3 of 5 parts (alphabetizing, circular-shift, output), owned by none
-shared-decision sorted-once: known by 2 of 5 parts (alphabetizing, output), owned by none
+shared-decision line-format: known by 5 of 5 parts (alphabetizing, circular-shift, input, master-control, output), no home
+shared-decision shift-index: known by 3 of 5 parts (alphabetizing, circular-shift, output), no home
+shared-decision sorted-once: known by 2 of 5 parts (alphabetizing, output), no home
 wide-change C2: edits 5 of 5 parts (alphabetizing, circular-shift, input, master-control, output)
 wide-change C3: edits 5 of 5 parts (alphabetizing, circular-shift, input, master-control, output)
 wide-change C4: edits 3 of 5 parts (alphabetizing, circular-shift, output)
+heavy-part circular-shift: owns 1 of 5 requirements; 4 of 6 declared changes edit it
+heavy-part alphabetizing: owns 1 of 5 requirements; 5 of 6 declared changes edit it
+heavy-part output: owns 1 of 5 requirements; 4 of 6 declared changes edit it
 no-secret circular-shift: states no hidden decision
 ```
 
 Read it in the order that step 7 of the skill sets out.
 
-- The order is `layered`, and apart from Master Control no part calls
+- The order is `layered`, and apart from Master Control no part uses
   another. Judged by its order alone, this split looks sound.
-- The base holds three shared decisions and no part. Every part leans on
-  `line-format`.
+- The line below the layers says otherwise. There are three shared
+  decisions, none has a home, and all five parts know the widest one. The
+  shared decisions table names it: `line-format`.
 - The change grid shows the cost. C2 and C3 edit five of five parts, C4 edits
   three, and C5 and C6 edit two each. Only C1 stays inside one part.
+- Three parts carry the label `heavy-part`, because most of the changes edit
+  each of them. They are the parts that know the most shared decisions.
 - Circular Shift states no secret. It is a step in the processing, not a
   place where a decision lives.
 
@@ -305,18 +300,49 @@ the file has no `decisions`.
       "name": "Line Storage",
       "hides": "how the lines are held: in core or not, packed or not"
     },
-    { "id": "input", "name": "Input", "hides": "the format of the input" },
+    {
+      "id": "input",
+      "name": "Input",
+      "hides": "the format of the input",
+      "uses": [
+        { "part": "line-storage", "how": "import", "at": "Module 2 calls the line storage module to have the lines stored" }
+      ]
+    },
     {
       "id": "circular-shifter",
       "name": "Circular Shifter",
-      "hides": "how the shifts are kept: indexed, stored or computed on demand"
+      "hides": "how the shifts are kept: indexed, stored or computed on demand",
+      "uses": [
+        { "part": "line-storage", "how": "import", "at": "Hierarchical structure: Circular Shifter requires line storage" }
+      ]
     },
-    { "id": "alphabetizer", "name": "Alphabetizer", "hides": "when and how the shifts are sorted" },
-    { "id": "output", "name": "Output", "hides": "the layout of the printed listing" },
+    {
+      "id": "alphabetizer",
+      "name": "Alphabetizer",
+      "hides": "when and how the shifts are sorted",
+      "uses": [
+        { "part": "circular-shifter", "how": "import", "at": "Hierarchical structure: Alphabetizer requires Circular Shifter" }
+      ]
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "hides": "the layout of the printed listing",
+      "uses": [
+        { "part": "circular-shifter", "how": "import", "at": "Hierarchical structure: Output requires Circular Shifter" },
+        { "part": "alphabetizer", "how": "import", "at": "Reasoned from module 4: Output needs ITH to print the shifts in order" }
+      ]
+    },
     {
       "id": "master-control",
       "name": "Master Control",
-      "hides": "the order in which the other parts are started"
+      "hides": "the order in which the other parts are started",
+      "uses": [
+        { "part": "input", "how": "import", "at": "Reasoned from module 6: it starts Input" },
+        { "part": "circular-shifter", "how": "import", "at": "Reasoned from module 3: CSSETUP must be called before the other functions" },
+        { "part": "alphabetizer", "how": "import", "at": "Reasoned from module 4: ALPH must be called before ITH" },
+        { "part": "output", "how": "import", "at": "Reasoned from module 6: it starts Output" }
+      ]
     }
   ],
   "requirements": [
@@ -324,8 +350,7 @@ the file has no `decisions`.
       "id": "R1",
       "text": "Accept an ordered set of lines of words",
       "source": "Problem statement: the system accepts an ordered set of lines",
-      "owners": { "input": "Module 2 reads the original lines from the input media" },
-      "relies": { "line-storage": "Module 2 calls the line storage module to have the lines stored" }
+      "owners": { "input": "Module 2 reads the original lines from the input media" }
     },
     {
       "id": "R2",
@@ -333,8 +358,7 @@ the file has no `decisions`.
       "source": "Problem statement: any line may be circularly shifted",
       "owners": {
         "circular-shifter": "Module 3 gives the impression of a line holder that contains all the circular shifts"
-      },
-      "relies": { "line-storage": "Hierarchical structure: Circular Shifter requires line storage" }
+      }
     },
     {
       "id": "R3",
@@ -342,18 +366,13 @@ the file has no `decisions`.
       "source": "Problem statement: the listing is in alphabetical order",
       "owners": {
         "alphabetizer": "Module 4: ITH(i) gives the shift that comes at place i in the alphabetical order"
-      },
-      "relies": { "circular-shifter": "Hierarchical structure: Alphabetizer requires Circular Shifter" }
+      }
     },
     {
       "id": "R4",
       "text": "Print the listing",
       "source": "Problem statement: the system outputs a listing of all circular shifts",
-      "owners": { "output": "Module 5 gives the desired printing of the circular shifts" },
-      "relies": {
-        "circular-shifter": "Hierarchical structure: Output requires Circular Shifter",
-        "alphabetizer": "Reasoned from module 4: Output needs ITH to print the shifts in order"
-      }
+      "owners": { "output": "Module 5 gives the desired printing of the circular shifts" }
     },
     {
       "id": "R5",
@@ -361,12 +380,6 @@ the file has no `decisions`.
       "source": "Problem statement: lines go in and the listing comes out",
       "owners": {
         "master-control": "Module 6 is similar in function to Master Control in the first modularization"
-      },
-      "relies": {
-        "input": "Reasoned from module 6: it starts Input",
-        "circular-shifter": "Reasoned from module 3: CSSETUP must be called before the other functions",
-        "alphabetizer": "Reasoned from module 4: ALPH must be called before ITH",
-        "output": "Reasoned from module 6: it starts Output"
       }
     }
   ],
@@ -423,14 +436,15 @@ the file has no `decisions`.
 `assess` prints this for the second split.
 
 ```text
-Subject: KWIC index (Parnas 1972), modularization 2: one part for each decision to hide (6 parts, 0 decisions, 5 requirements, 6 declared changes)
+Subject: KWIC index (Parnas 1972), modularization 2: one part for each decision to hide (6 parts, 0 shared decisions, 5 requirements, 6 declared changes, 0 constraints)
 Evidence: Plan mode; repository checks do not apply.
-Order: layered
+Order: layered (no loop among the recorded uses)
 Layer 0: line-storage
 Layer 1: circular-shifter, input
 Layer 2: alphabetizer
 Layer 3: output
 Layer 4: master-control
+Shared decisions: none recorded
 
 | Requirement | line-storage | circular-shifter | input | alphabetizer | output | master-control |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -440,26 +454,26 @@ Layer 4: master-control
 | R4: Print the listing |  | x |  | x | O |  |
 | R5: Turn the input into the listing in one run |  | x | x | x | x | O |
 
-| Node | Name | Layer | Used by | Leaned on by | Owns | Edited by | Hides |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| line-storage | Line Storage | 0 | circular-shifter, input | 5: alphabetizer, circular-shifter, input, master-control, output |  | C2, C3 | how the lines are held: in core or not, packed or not |
-| circular-shifter | Circular Shifter | 1 | alphabetizer, master-control, output | 3: alphabetizer, master-control, output | R2 | C4, C6 | how the shifts are kept: indexed, stored or computed on demand |
-| input | Input | 1 | master-control | 1: master-control | R1 | C1 | the format of the input |
-| alphabetizer | Alphabetizer | 2 | master-control, output | 2: master-control, output | R3 | C5, C6 | when and how the shifts are sorted |
-| output | Output | 3 | master-control | 1: master-control | R4 |  | the layout of the printed listing |
-| master-control | Master Control | 4 |  | 0 | R5 |  | the order in which the other parts are started |
+| Part | Name | Layer | Uses | Used by | Leaned on by | Owns | Edited by | Hides |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| line-storage | Line Storage | 0 |  | circular-shifter, input | 5: alphabetizer, circular-shifter, input, master-control, output |  | C2, C3 | how the lines are held: in core or not, packed or not |
+| circular-shifter | Circular Shifter | 1 | line-storage (import) | alphabetizer, master-control, output | 3: alphabetizer, master-control, output | R2 | C4, C6 | how the shifts are kept: indexed, stored or computed on demand |
+| input | Input | 1 | line-storage (import) | master-control | 1: master-control | R1 | C1 | the format of the input |
+| alphabetizer | Alphabetizer | 2 | circular-shifter (import) | master-control, output | 2: master-control, output | R3 | C5, C6 | when and how the shifts are sorted |
+| output | Output | 3 | alphabetizer (import), circular-shifter (import) | master-control | 1: master-control | R4 |  | the layout of the printed listing |
+| master-control | Master Control | 4 | alphabetizer (import), circular-shifter (import), input (import), output (import) |  | 0 | R5 |  | the order in which the other parts are started |
 
-| Change | line-storage | circular-shifter | input | alphabetizer | output | master-control | Width |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| C6: The shifts are produced in alphabetical order, so no separate sort runs |  | E |  | E |  |  | 2 of 6 |
-| C1: The input format changes |  |  | E |  |  |  | 1 of 6 |
-| C2: The lines are no longer all held in core | E |  |  |  |  |  | 1 of 6 |
-| C3: Characters are no longer packed four to a word | E |  |  |  |  |  | 1 of 6 |
-| C4: The shifts are stored as such or computed on demand, not indexed |  | E |  |  |  |  | 1 of 6 |
-| C5: The shifts are sorted on demand or in part, not once |  |  |  | E |  |  | 1 of 6 |
+| Change | line-storage | circular-shifter | input | alphabetizer | output | master-control | Width | Places |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| C6: The shifts are produced in alphabetical order, so no separate sort runs |  | E |  | E |  |  | 2 of 6 | 2 |
+| C1: The input format changes |  |  | E |  |  |  | 1 of 6 | 1 |
+| C2: The lines are no longer all held in core | E |  |  |  |  |  | 1 of 6 | 1 |
+| C3: Characters are no longer packed four to a word | E |  |  |  |  |  | 1 of 6 | 1 |
+| C4: The shifts are stored as such or computed on demand, not indexed |  | E |  |  |  |  | 1 of 6 | 1 |
+| C5: The shifts are sorted on demand or in part, not once |  |  |  | E |  |  | 1 of 6 | 1 |
 
-Requirements legend: O owns the requirement, x is relied on by an owner, Ox both, ? not settled.
-Changes legend: E edit reasoned from the code, H edit also seen in the named commits, ! changed by the named commits but not marked, ? not settled. A decision row is a change to that shared decision.
+Requirements legend: O owns the requirement; x an owner uses this part or knows this shared decision; Ox both; ? not settled. A use belongs to a part, so an x can serve another requirement of the same owner.
+Changes legend: E edit reasoned from the code; H edit also seen in the named commits; ! product code changed by the named commits but not marked; ~ only excluded files of the part changed in those commits; ? not settled. n/m counts the named commits that changed the part. Width counts the marked parts and Places their cited places. A decision row is a change to that shared decision.
 
 Candidates to verify:
 none
@@ -479,12 +493,13 @@ none
 
 ## What the two grids show
 
-Both splits are layered. The order of the requirements grid does not tell
-them apart, and the second split has the deeper chain. The difference is what
-sits at the base. In the first split the base is knowledge that every part
-holds and no part owns, so a change to it reaches every part. In the second
-split the base is a part that keeps that knowledge behind its operations, so
-the same change stays inside it.
+Both splits are layered. The order word does not tell them apart, and the
+second split has the deeper chain. The difference is what the parts lean on.
+In the first split they lean on knowledge that every part holds and no part
+owns, so a change to it reaches every part. The `Shared decisions:` line
+says so beside the order, which is why the skill never reads the order
+alone. In the second split they lean on a part that keeps that knowledge
+behind its operations, so the same change stays inside it.
 
 That is why the skill reads the two grids together. The requirements grid
 shows what leans on what. The change grid shows whether the things that are
@@ -508,3 +523,58 @@ the skill's list: give each shared decision one home behind named operations.
 
 Marks whose evidence starts with "Reasoned from" are not stated in the paper.
 They follow from its descriptions of the modules.
+
+## The two splits compared
+
+`compare` puts two grid files side by side. Here the first file is the
+first split and the second file is the second split. Four of the six changes
+get narrower and the three shared decisions are gone. The skill uses the
+same command to test a repair: the first file is the grid of the project as
+it is, and the second is a copy that holds the repair.
+
+`compare` prints this for the first split against the second.
+
+```text
+Before: KWIC index (Parnas 1972), modularization 1: one part for each processing step
+After: KWIC index (Parnas 1972), modularization 2: one part for each decision to hide
+Order: layered (no loop among the recorded uses) → layered (no loop among the recorded uses)
+Shared decisions: 3 → 0
+Requirements with several owners: 0 → 0
+
+| Change | Before | After | Difference |
+| --- | --- | --- | --- |
+| C2: The lines are no longer all held in core | 5 of 5 | 1 of 6 | -4 |
+| C3: Characters are no longer packed four to a word | 5 of 5 | 1 of 6 | -4 |
+| C4: The shifts are stored as such or computed on demand, not indexed | 3 of 5 | 1 of 6 | -2 |
+| C5: The shifts are sorted on demand or in part, not once | 2 of 5 | 1 of 6 | -1 |
+| C6: The shifts are produced in alphabetical order, so no separate sort runs | 2 of 5 | 2 of 6 | 0 |
+| C1: The input format changes | 1 of 5 | 1 of 6 | 0 |
+| decision line-format: How the lines are held in core | 5 of 5 | gone |  |
+| decision shift-index: How the circular shifts are recorded | 3 of 5 | gone |  |
+| decision sorted-once: That all shifts are sorted once, before output starts | 2 of 5 | gone |  |
+
+Narrower: 4 (C2, C3, C4, C5). Wider: 0. Same: 2.
+Parts whose records differ: input, output, master-control; removed: circular-shift, alphabetizing; added: line-storage, circular-shifter, alphabetizer
+Constraints that bind them: none recorded in the first file
+```
+
+## The order words and Axiomatic Design
+
+Read this when the request names Axiomatic Design or a design matrix. The
+requirements grid adapts the design matrix of N. P. Suh. In his matrix a
+mark says that a design choice affects a requirement. A design is uncoupled
+when the matrix is diagonal, decoupled when it is triangular, and coupled
+otherwise.
+
+In the grid of this skill a part affects a requirement when it owns the
+requirement or when an owner uses it, and the script calls the grid
+`independent`, `layered` or `tangled` from the use between parts. The two
+readings agree when each requirement has one owner and each part owns one
+requirement. Then no use gives a diagonal, use that runs one way gives a
+triangle, and a loop gives a coupled matrix.
+
+Outside that case the three words describe the use between parts and nothing
+else. Several owners add marks to a row, and in his terms the design stays
+decoupled while the rows and columns can still be put in a triangle. So
+report the script's word with what it rests on, and use his word only where
+you have checked his condition on the grid that the script prints.
