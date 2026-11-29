@@ -34,6 +34,8 @@ import {
 	isJobRead,
 	refusedCheck,
 	runningNextStep,
+	TIMEOUT_DESCRIPTION,
+	timeoutGuidance,
 } from "./next-step.ts";
 import { registerYield, YIELD_TOOL, type YieldJobState, type YieldRow } from "./yield.ts";
 
@@ -43,9 +45,7 @@ const StringEnum = <T extends readonly string[]>(values: T): Schema<T[number]> =
 const BashParameters = obj(
 	{
 		command: str({ description: "Shell command to execute", minLength: 1, maxLength: 32_768 }),
-		timeout: opt(
-			num({ description: "Timeout in seconds; no default timeout", exclusiveMinimum: 0, maximum: 2_147_483.647 }),
-		),
+		timeout: opt(num({ description: TIMEOUT_DESCRIPTION, exclusiveMinimum: 0, maximum: 2_147_483.647 })),
 		background: opt(bool({ description: "Return a managed job ID without waiting for command completion" })),
 	},
 	{ open: true },
@@ -335,6 +335,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 			...(native.promptGuidelines ?? []),
 			"Use bash with background:true for long builds, tests, or dev servers while you do independent work. The completion message continues your work when a finite job settles; use jobs for logs or cancellation, not to poll for completion. Do not use shell detachment for managed jobs.",
 			"A background bash job survives a turn abort, not session shutdown. Start dev servers in the foreground of their shell; no stdin or interactive terminal is available.",
+			timeoutGuidance("turn"),
 		],
 		parameters: BashParameters,
 		outputSchema: { anyOf: [native.outputSchema, JobResultSchema] } satisfies Schema,
@@ -370,7 +371,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 			outstanding.set(job.id, { preview, state: "running" });
 			activity.start(job, ctx);
 			void manager.wait(job.id).then((settled) => settleJob(settled, preview, ctx));
-			return textResult({ job }, offersYield(ctx) ? admittedNextStep(job.id, "turn") : undefined);
+			return textResult({ job }, offersYield(ctx) ? admittedNextStep(job.id, "turn", job.timeoutSeconds) : undefined);
 		},
 	});
 

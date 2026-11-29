@@ -3,7 +3,8 @@
  * follow-up: an ordinary session receives it only once the agent stops calling tools, and a Durable conversation only
  * once the current run ends. A status or logs check therefore never brings the completion sooner; checks in a row only
  * hold the turn open as a timed wait. Each text tells the agent to continue other ready work or to end the turn, so the
- * completion starts the next one, and the third check of the same job in a row is refused.
+ * completion starts the next one, and the third check of the same job in a row is refused. Only a job that ends sends a
+ * completion, so the guidance on time limits lives here too.
  */
 
 /** Where the completion arrives: `turn` for an ordinary session that offers `jobs_yield`, `run` for a Durable conversation. */
@@ -22,9 +23,36 @@ const END: Readonly<Record<CompletionRoute, string>> = {
 	run: "end this run now, and the completion starts the next run",
 };
 
-/** The next step after `bash` admits a background job. */
-export function admittedNextStep(id: string, route: CompletionRoute): string {
-	return `Job ${id} runs in the background. ${capitalize(ARRIVAL[route])}; do not check its status or logs to wait for it. Continue other ready work; if none is ready, ${END[route]}.`;
+const START: Readonly<Record<CompletionRoute, string>> = {
+	turn: "to start your next turn",
+	run: "to start the next run",
+};
+
+/**
+ * The `timeout` parameter text of both hosts. A command without a limit runs until it exits or is cancelled, so a hung
+ * job never sends its completion.
+ */
+export const TIMEOUT_DESCRIPTION =
+	"Time limit in seconds. No default: a command without one runs until it exits or is cancelled, so set one for every command that should finish.";
+
+/**
+ * How to choose a limit, for the guidance of each host: generous enough that a normal run on a loaded machine never
+ * meets it, small enough that a hang ends within minutes instead of hours.
+ */
+export function timeoutGuidance(route: CompletionRoute): string {
+	return `Unless you are asked otherwise, set timeout on every bash command that should finish, foreground or background: about three times its usual duration and at least 60 seconds, or a generous limit when you cannot estimate the duration. A hung command without a limit holds the ${route}, and a hung background job never sends its completion. Leave the limit out only for a server or watcher that you stop through jobs.`;
+}
+
+/**
+ * The next step after `bash` admits a background job. A job without a time limit also gets the consequence of a hang
+ * and the remedy while a new start still costs little.
+ */
+export function admittedNextStep(id: string, route: CompletionRoute, timeoutSeconds?: number): string {
+	const limit =
+		timeoutSeconds === undefined
+			? ` It has no time limit: if it hangs, no completion ever arrives ${START[route]}. If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs.`
+			: "";
+	return `Job ${id} runs in the background. ${capitalize(ARRIVAL[route])}; do not check its status or logs to wait for it.${limit} Continue other ready work; if none is ready, ${END[route]}.`;
 }
 
 /** The next step after an allowed check of a running job; `check` is its number in the current streak. */

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHECK_LIMIT, CheckStreak, callsNoTool, isJobRead, refusedCheck, runningNextStep } from "./next-step.ts";
+import {
+	admittedNextStep,
+	CHECK_LIMIT,
+	CheckStreak,
+	callsNoTool,
+	isJobRead,
+	refusedCheck,
+	runningNextStep,
+	TIMEOUT_DESCRIPTION,
+	timeoutGuidance,
+} from "./next-step.ts";
 
 test("a streak counts checks per job until other work ends it", () => {
 	const streak = new CheckStreak();
@@ -37,4 +47,31 @@ test("the texts name the check in a row, the refused limit, the next step of eac
 		refusedCheck("7", 4, "run"),
 		"Refused: this would be check 4 of job 7 in a row while it runs, and checks in a row only hold the run open as a timed wait. This call returns nothing. Its completion arrives as a new input only after this run ends. Continue other ready work; if none is ready, end this run now, and the completion starts the next run. A job that never exits, such as a server, sends no completion: to wait for a condition such as its readiness, start a finite job that exits once the condition holds.",
 	);
+});
+
+test("an admitted job without a time limit names the consequence of a hang and the remedy; a limited job does not", () => {
+	const turn =
+		"Job 7 runs in the background. Its completion message arrives only after your turn ends; do not check its status or logs to wait for it.";
+	const turnEnd =
+		" Continue other ready work; if none is ready, call jobs_yield now, and the completion starts your next turn.";
+	const remedy =
+		"If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs.";
+	assert.equal(admittedNextStep("7", "turn", 600), `${turn}${turnEnd}`);
+	assert.equal(
+		admittedNextStep("7", "turn"),
+		`${turn} It has no time limit: if it hangs, no completion ever arrives to start your next turn. ${remedy}${turnEnd}`,
+	);
+	assert.equal(
+		admittedNextStep("7", "run"),
+		`Job 7 runs in the background. Its completion arrives as a new input only after this run ends; do not check its status or logs to wait for it. It has no time limit: if it hangs, no completion ever arrives to start the next run. ${remedy} Continue other ready work; if none is ready, end this run now, and the completion starts the next run.`,
+	);
+});
+
+test("the time-limit guidance sizes a limit from the usual duration and names what a hang holds on each route", () => {
+	assert.equal(
+		timeoutGuidance("turn"),
+		"Unless you are asked otherwise, set timeout on every bash command that should finish, foreground or background: about three times its usual duration and at least 60 seconds, or a generous limit when you cannot estimate the duration. A hung command without a limit holds the turn, and a hung background job never sends its completion. Leave the limit out only for a server or watcher that you stop through jobs.",
+	);
+	assert.match(timeoutGuidance("run"), /A hung command without a limit holds the run, /u);
+	assert.match(TIMEOUT_DESCRIPTION, /^Time limit in seconds\. No default: /u);
 });

@@ -34,6 +34,8 @@ import {
 	isJobRead,
 	refusedCheck,
 	runningNextStep,
+	TIMEOUT_DESCRIPTION,
+	timeoutGuidance,
 } from "./next-step.ts";
 import { OutputTail } from "./output-tail.ts";
 import {
@@ -807,7 +809,7 @@ export function createJobsContribution(options: { source: string }): DurableCont
 								...timeout,
 							},
 						},
-						admittedNextStep(String(taskId), "run"),
+						admittedNextStep(String(taskId), "run", args.timeout),
 					);
 				} finally {
 					if (!created) live.releaseAdmission(launchTaskId, jobTaskId);
@@ -817,13 +819,17 @@ export function createJobsContribution(options: { source: string }): DurableCont
 			function wrapBash(tool: Durable.ToolRegistration): Durable.ToolRegistration {
 				const native = tool as unknown as BashRegistration;
 				const parameters = native.parameters as unknown as { properties?: Record<string, unknown> };
+				const timeout = parameters.properties?.timeout;
 				const wrapped: BashRegistration = {
 					...native,
-					description: `${native.description} Set background:true for a managed noninteractive job: return its ID immediately and continue independent work. When the job succeeds, fails, or times out, its exit status and last output lines arrive in this conversation as a jobs.completion message, so do not poll for completion. Use jobs meanwhile for status, bounded logs, or cancellation. A running result means accepted, not service readiness.`,
+					description: `${native.description} Set background:true for a managed noninteractive job: return its ID immediately and continue independent work. When the job succeeds, fails, or times out, its exit status and last output lines arrive in this conversation as a jobs.completion message, so do not poll for completion. Use jobs meanwhile for status, bounded logs, or cancellation. A running result means accepted, not service readiness. ${timeoutGuidance("run")}`,
 					parameters: {
 						...parameters,
 						properties: {
 							...parameters.properties,
+							...(typeof timeout === "object" && timeout !== null
+								? { timeout: { ...timeout, description: TIMEOUT_DESCRIPTION } }
+								: {}),
 							background: bool({ description: "Return a managed job ID without waiting for command completion" }),
 						},
 					} as unknown as Schema<BashArgs>,
