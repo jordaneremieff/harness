@@ -71,7 +71,7 @@ Must not break  Store must not import from Report (eslint.config.js:31-40)
                    check: npm run lint
                 Saved files keep their field names (docs/format.md:12)
                    no check; leave the field list as it is
-Touches         3 product files, 2 test files, no test double
+Touches         Product files: 3. Test files: 2. No test double.
                 counted with: rg -l "bookedOn|amount|currency" src/store src/report
 Checks after    npm run lint
                 npm test
@@ -101,7 +101,7 @@ Effect          "A record gains a field" edits 2 of 3 parts after repair 1,
                 1 after this repair
 Must not break  Saved files keep their field names (docs/format.md:12)
                    no check
-Touches         1 product file, 1 test file
+Touches         Product files: 1. Test files: 1.
                 counted with: rg -l "bookedOn|amount|currency" src/intake
 Checks after    npm test
 Known by        read: the place above
