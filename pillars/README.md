@@ -17,21 +17,24 @@ entry's own `index` sentence; they are not independent paraphrases.
 | [Triangulated Truth](principle-triangulated-truth.md) | Truth is triangulated across facets rather than located in one source. |
 | [Intrinsic Organization](principle-intrinsic-organization.md) | Knowledge is organized by what it describes, not what consumes it. |
 | [Compositional Simplicity](principle-compositional-simplicity.md) | Evaluate simplicity at system level, not component level. |
-| [Committed Contribution](principle-committed-contribution.md) | Knowledge advances through clear, checkable claims that can be corrected. |
+| [Committed Contribution](principle-committed-contribution.md) | Knowledge advances through clear, checkable claims that stay open to correction without changing for pressure alone. |
 | [Creative Emergence](principle-creative-emergence.md) | Agents should imagine possibilities, develop them, and build on what the work and other participants offer, so that new ideas and ways of working take shape. |
 | [Unearned Prose](principle-unearned-prose.md) | Prose must carry a position that selects its wording and its place. |
 | [Surface Independence](principle-surface-independence.md) | Operational meaning and lifetime determine a capability's home; its current interface does not. |
+| [Reversibility Boundary](principle-reversibility-boundary.md) | Restoring an object does not necessarily reverse its other effects. Distinguish what recovery restores, what it repairs without reversal and what it contains. |
 
 ### Patterns
 
 | Pattern | Structure |
 |---|---|
-| [Grounding Preflight](pattern-grounding-preflight.md) | Before presenting a consequential conclusion, verify the evidence reaches the claim, covers its required facets, and leaves gaps visible. |
-| [Verification Selection](pattern-verification-selection.md) | Verification receives its scope and lifetime from the useful evidence or meaningful protection it supplies, assessed against total lifecycle cost. |
+| [Grounding Preflight](pattern-grounding-preflight.md) | Before presenting a consequential conclusion, or committing substantial dependent work on a premise, verify the evidence reaches the claim, covers its required facets, and leaves gaps visible. |
+| [Verification Selection](pattern-verification-selection.md) | Choose the scope and lifetime of verification for its evidence, protection and total cost. Before observing, consider whether the method could materially change what you need to learn. |
 | [Context Calibration](pattern-context-calibration.md) | At default-selection moments, test whether the origin context of an inherited default matches the current context. |
 | [Frame Inspection](pattern-frame-inspection.md) | At an option set, comparison, third-or-later proposal, or post-rejection revision, name the frame, test whether it binds, step out if not. |
-| [Message Role Mapping](pattern-message-role-mapping.md) | Before mixed communication selects the work, separate assertions, declarations, and interpretations under the operator's actual request. |
+| [Message Role Mapping](pattern-message-role-mapping.md) | Keep the actual request above mixed assertions, declarations and interpretations. In a draft for someone else, preserve whose experience, judgement or promise it is. |
 | [Experienced Increment](pattern-experienced-increment.md) | Work will be judged through experience → expose coherent increments, bound unobserved dependent work, and let findings govern the next dependent decision. |
+| [Progress Under Constraint](pattern-progress-under-constraint.md) | When a binding condition cannot be met, separate what actually depends on it, finish useful authorised independent work, and leave any change of requirement to whoever now holds that authority. |
+| [Divide and Rejoin](pattern-divide-and-rejoin.md) | Choose the division from what must agree in the finished result. Keep coupled decisions together where that saves work, then check what the separate results do not establish. |
 
 ### Heuristics
 
@@ -44,13 +47,13 @@ entry's own `index` sentence; they are not independent paraphrases.
 | [Harness Over Architecture](heuristic-harness-over-architecture.md) | New infrastructure is proposed → ground the need or exploratory question, and use the lowest sufficient layer. |
 | [Governing Context](heuristic-governing-context.md) | Understanding is decomposed or independent efforts become interdependent → preserve the frame needed to evaluate outputs and dependent decisions. |
 | [Concurrent Work Discovery](heuristic-concurrent-work-discovery.md) | A consequential action affects a shared substrate while relevant concurrent activity is unknown → use bounded discovery before acting. |
-| [Live Substrate Exposure](heuristic-live-substrate-exposure.md) | An in-place edit targets a substrate that processes load at launch → change an isolated copy and switch only when old and new versions cannot meet incompatibly. |
+| [Live Substrate Exposure](heuristic-live-substrate-exposure.md) | When changing a resource that processes load at launch, isolate the change and prevent incompatible versions from meeting. After the switch, check what each materially different consumer path uses against the plan. |
 | [Comprehension Checkpoint](heuristic-comprehension-checkpoint.md) | Reading expands without synthesis → stop, articulate the model, and target remaining gaps. |
 | [Verification Reach](heuristic-verification-reach.md) | Tool output is about to support a claim → verify that the evidence reached the claim's actual subject. |
 | [External Verification](heuristic-external-verification.md) | A claim concerns an external dependency's behavior → verify externally, qualify, or omit. |
 | [Circular Grounding](heuristic-circular-grounding.md) | A design is justified by the implementation that embodies it → state and verify the independent domain constraint. |
 | [Coordination Phantom](heuristic-coordination-phantom.md) | A coordination convention is applied where its multi-party preconditions may not hold → test the precondition. |
-| [Investigation Persistence](heuristic-investigation-persistence.md) | A factual gap affects the next decision and proportionate source paths remain → investigate before asking or guessing; stop when further inquiry loses decision value. |
+| [Investigation Persistence](heuristic-investigation-persistence.md) | A factual gap affects the next decision and proportionate source paths remain → investigate before asking, guessing or designing around it. Stop when further inquiry loses decision value. |
 | [Category Lock-In](heuristic-category-lock-in.md) | Repeated proposals remain inside one solution category → name and question the category. |
 | [Failure Cost Calibration](heuristic-failure-cost-calibration.md) | A high-caliber pattern is proposed, a protection answers a failure nothing is shown to produce, or a cheap protection is skipped, without a supported cost comparison → compare concrete consequences with protection cost. |
 | [Proof Burden](heuristic-proof-burden.md) | An agent-set evidence condition delays a change → test its necessity, feasibility, and cost without weakening binding requirements. |

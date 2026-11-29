@@ -1,6 +1,6 @@
 ---
 title: "Committed Contribution"
-index: "Knowledge advances through clear, checkable claims that can be corrected."
+index: "Knowledge advances through clear, checkable claims that stay open to correction without changing for pressure alone."
 ---
 
 # Principle: Committed Contribution

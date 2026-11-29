@@ -101,6 +101,8 @@ Autonomous execution must not remove the usable path for authorised direction ab
 
 Preparing state may add latency. Prefer a correct autonomous result, expose meaningful progress, and optimize the mechanism layer rather than shifting its steps to the agent.
 
+If a dependency is unavailable, use the guarantee the operation owes to decide what still proceeds. An unavailable eligibility check supplies no authority to send. An unavailable optional status feed need not stop a job that does not depend on it. Expose the unknown where it limits the promised result or a decision that depends on it.
+
 ### Hidden Policy vs. Legitimate Judgment
 
 A system can overreach by making value-laden choices appear deterministic. Keep trade-offs, authorization, irreversible actions, and ambiguous goals above the boundary.

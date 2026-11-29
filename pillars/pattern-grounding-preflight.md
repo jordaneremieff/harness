@@ -1,13 +1,13 @@
 ---
 title: "Grounding Preflight"
-index: "Before presenting a consequential conclusion, verify the evidence reaches the claim, covers its required facets, and leaves gaps visible."
+index: "Before presenting a consequential conclusion, or committing substantial dependent work on a premise, verify the evidence reaches the claim, covers its required facets, and leaves gaps visible."
 ---
 
 # Pattern: Grounding Preflight
 
 ## Intent
 
-Before presenting a consequential conclusion, verify that the evidence reaches the claim, covers the required facets, and leaves gaps visible.
+Before presenting a consequential conclusion, verify that the evidence reaches the claim, covers the required facets, and leaves gaps visible. Apply the same check before committing substantial work to a premise. Exploration that tests the premise does not depend on it.
 
 ## Problem
 
@@ -23,7 +23,7 @@ Common mismatches:
 
 ## Solution
 
-For the claim, map required and reached facets:
+For the claim or the premise the work would rely on, map required and reached facets:
 
 | Facet | Question | Typical source class |
 |---|---|---|
@@ -139,7 +139,7 @@ Disposition: grounded / preliminary / blocked
 Next check: <specific evidence>
 ```
 
-If evidence does not reach the claim, change the claim or obtain the evidence. Do not merely add confident-sounding caveats.
+If evidence does not reach the claim, change the claim or obtain the evidence. Do not merely add confident-sounding caveats. When a premise remains unverified, hold or narrow only the work that relies on it.
 
 ## Summary
 

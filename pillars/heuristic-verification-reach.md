@@ -22,9 +22,9 @@ Cues:
 
 1. **Name the claim's subject.** What exact object, behavior, state, or absence is being asserted?
 2. **Name what the tool directly observed.** Search index, documentation, current source, live state, cached metadata, or another proxy?
-3. **Draw the reach boundary.** State what the observation proves and what remains outside it.
-4. **Move to the source layer when load-bearing.** Fetch the resource, inspect implementation, query the system of record, or reproduce the behavior.
-5. **Calibrate the claim.** If direct verification is impossible, narrow or qualify it rather than silently crossing the boundary.
+3. **Draw the reach boundary.** State what the observation proves and what remains outside it. An operation receipt establishes the stage and values its contract confirms. A submitted value echoed in a terminal receipt need not be the value applied.
+4. **Inspect the source when the claim depends on a missing fact.** Fetch the resource, inspect implementation, query the system of record, or reproduce the behavior.
+5. **Calibrate the claim.** If a material gap remains, narrow or qualify the claim rather than silently crossing the boundary.
 
 Example:
 
@@ -33,6 +33,8 @@ A search result verifies that an index recorded this resource.
 It does not verify that the resource is live or that its current contents match
 that description. Fetch the target before citing it as current evidence.
 ```
+
+Use what is known about one form and the transformation between forms to establish what follows about the other. The result can confirm a property or show that it fails. If the relationship does not settle the claim, inspect the form at issue or narrow the claim.
 
 ## Evidence-Layer Table
 
@@ -63,7 +65,7 @@ Claims of absence require special care. Before saying something does not exist:
 |---|---|
 | The tool is the system of record for the exact claim | Its output may be direct evidence within stated scope. |
 | The proxy is sufficient for a reversible low-cost decision | Use it with an explicit scope note. |
-| Direct source is unavailable | Narrow or hedge the claim and state what would verify it. |
+| Direct source is unavailable and the remaining evidence does not settle the claim | Narrow the claim to what is established and state what would resolve the gap. |
 | Multiple proxies agree | Agreement can increase confidence but does not erase a shared reach boundary. |
 | The claim concerns current external behavior | Pair with External Verification. |
 | The source layer is huge | Pair with Coverage Calibration rather than treating one direct read as the whole layer. |

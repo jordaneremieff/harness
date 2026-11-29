@@ -136,7 +136,7 @@ At scale, the agent should not manually weigh source heterogeneity on every clai
 2. Preserve defining authority and firsthand evidence within their scope, regardless of medium.
 3. Name missing facets before a conclusion crosses them.
 4. Do not convert repetition or shared-source agreement into independent corroboration.
-5. When sources disagree, check whether they describe different facets, states, conditions or times before treating one as wrong. Surface a gap between firsthand experience and instrumentation rather than assume either captures the whole event.
+5. When sources disagree, check whether they describe different facets, states, conditions or times before treating one as wrong. Surface a gap between firsthand experience and instrumentation rather than assume either captures the whole event. For a claim about an earlier time, distinguish when a condition took effect from when it was recorded or became knowable. Use effective time for what held, and the information available then for what could be known then. If registration itself puts a condition in force, registration time governs that change.
 
 ## Summary
 

@@ -33,6 +33,8 @@ The calculation may be exact while the second claim is false.
 5. **Use a range or conditional model when appropriate.** Do not force one point estimate to carry heterogeneous conditions.
 6. **Defend the interpretation.** Explain why the surviving evidence supports the system claim, not merely why numerator divided by denominator equals the result.
 
+Before inferring low demand or safety from few recorded events, distinguish who had an opportunity to act and what an existing control kept out of the count. If the opportunities are unknown, limit the inference rather than delaying a report of the count itself.
+
 ## Measurement Context Checklist
 
 - Observation window and censoring

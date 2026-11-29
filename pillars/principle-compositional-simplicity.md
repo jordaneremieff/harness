@@ -21,6 +21,8 @@ Compare the alternatives on total work:
 - future decisions kept open; and
 - reversibility if the destination changes.
 
+Before crediting reuse, identify what the new consumer can use as it stands. Count the work to connect it, separate what is still tied to its first use, preserve required existing behaviour and supply what is missing.
+
 Local brevity is not system simplicity. Shared infrastructure is not automatically system simplicity either.
 
 ## Rationale
