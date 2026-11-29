@@ -261,7 +261,7 @@ export interface FixtureSettings {
 	readonly defaultTools?: readonly string[];
 	readonly extensions?: readonly string[];
 	readonly autoEnableCodemode?: boolean;
-	readonly codemode?: { readonly mode?: "on" | "only" };
+	readonly codemode?: { readonly mode?: "on" | "only"; readonly inlineBudget?: number };
 }
 
 export interface ExecutionFixtureOptions {

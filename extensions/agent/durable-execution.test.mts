@@ -138,11 +138,23 @@ it("blocks a nested codemode call through the ToolTask hooks and never executes 
 	}
 });
 
-it("hands a structured result to the script through structuredOutput", { timeout: 30000 }, async (t) => {
-	const f = await executionFixture(t, { code: `const value = await tools.structured({});\nreturn value;` });
+it("lists script tools without repeating direct declarations or changing their results", {
+	timeout: 30000,
+}, async (t) => {
+	const f = await executionFixture(t, { code: "return await tools.structured({});" });
+	const agent = await f.conversation.agent(BACKGROUND_CONTEXT);
+	const guarded = agent.tools.find((tool) => tool.name === "guarded");
+	assert.ok(guarded);
+	await f.conversation.configure({ modelTools: { remove: [guarded] } }, BACKGROUND_CONTEXT);
 	const result = await f.submit("call the structured tool");
-	const text = result.toolResults.map(toolResultText).join("\n");
-	assert.match(text, /"answer":"42"/u);
+	assert.match(toolResultBody(result.toolResults.at(-1)), /"answer":"42"/u);
+	const request = f.requests[0];
+	assert.ok(declaredTool(request, "structured"));
+	assert.ok(declaredTool(request, "read"));
+	assert.equal(declaredTool(request, "guarded"), undefined);
+	const section = systemSection(request, "codemode") ?? "";
+	assert.match(section, /### `guarded`/u);
+	assert.doesNotMatch(section, /### `(?:read|structured)`/u);
 });
 
 it("returns text and structured images from native nested read", { timeout: 30000 }, async (t) => {
@@ -888,7 +900,7 @@ it("hides direct tool declarations in codemode only mode while scripts still rea
 	assert.match(section, /### `read`/u);
 });
 
-it("keeps model-only compaction declared in codemode only mode", { timeout: 30000 }, async (t) => {
+it("keeps model-only compaction declared with no inline tool budget in only mode", { timeout: 30000 }, async (t) => {
 	const control = (host: DurableExecutionHost, name: string, modelOnly: boolean) =>
 		host.durable.defineTool({
 			name,
@@ -899,7 +911,7 @@ it("keeps model-only compaction declared in codemode only mode", { timeout: 3000
 		});
 	const f = await executionFixture(t, {
 		stream: () => answerMessage(),
-		settings: { defaultTools: ["+codemode", "+tool_search"], codemode: { mode: "only" } },
+		settings: { defaultTools: ["+codemode", "+tool_search"], codemode: { mode: "only", inlineBudget: 0 } },
 		builtinExtensions: (host) => [
 			host.durable.defineExtension({
 				name: "fixture.agent-controls",
@@ -909,6 +921,7 @@ it("keeps model-only compaction declared in codemode only mode", { timeout: 3000
 	});
 	await f.submit("say hi");
 	assert.deepEqual(declaredTools(f.requests[0]).sort(), ["agent_compact", "codemode", "tool_search"]);
+	assert.doesNotMatch(systemSection(f.requests[0], "codemode") ?? "", /^### /mu);
 });
 
 /** The harness Agent contribution as a native extension for one execution fixture host. */
