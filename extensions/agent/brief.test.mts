@@ -130,7 +130,7 @@ test("renders each non-task kind's instruction and no extra punctuation after a 
 	const cases = {
 		Lead: "You lead this outcome. Do the work yourself, divide it, or use helpers selectively. Keep the exact result reference of each delegated part and let results arrive as events. Return one answer that covers the whole result and names any gap.",
 		Review:
-			"This is an independent review. Test the claim, its omitted cases and its evidence against the defining sources, not against the author's conclusion; repeating the author's commands alone is not independent review. Give each finding a disposition and its evidence.",
+			"Test the claim and its omitted cases against the defining sources, not the author's conclusion. Repeating the author's commands alone is not independent review. If prior exposure matters, distinguish relevant material you already saw from sources you opened, without quoting private context. Give each finding a disposition and its evidence.",
 		Partner:
 			"This is a shared inquiry. Challenge the framing and the approach where the evidence supports it, and propose a better route or a changed division of work when you find one.",
 		Handoff:

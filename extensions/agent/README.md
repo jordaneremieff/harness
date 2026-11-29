@@ -161,6 +161,15 @@ sections }` without returning the rendered text. With `preview: true`, the
 tool admits nothing and returns the rendered text, `preview: true`, brief
 metadata with `text`, and all field and source path problems.
 
+A review brief asks for independent judgment. Its preview shows the assignment,
+not everything the worker receives. Even a fresh worker can see project
+instructions, tool descriptions and notices outside the brief. A reused worker
+can also have earlier conversation in context. When prior exposure matters,
+ask what relevant material the worker noticed before lookup and which sources
+it deliberately opened. A recorded read result can confirm what the tool
+returned. Neither the worker's account nor the absence of a read proves that
+nothing else was visible.
+
 ### Default exposure and discovery
 
 Both forms register every Agent control, but only the frequent ones are declared
@@ -1960,6 +1969,23 @@ recipient therefore still receives that delivery after an earlier inspection.
 A retained receipt and a successful read establish result state, not acceptance
 of the work. Do useful independent work while a peer works; do not poll result
 reads or keep a tool call open just to await a peer.
+
+To share evidence before your judgment, have the producer return the evidence
+alone in a separate answer. Once it settles, send this read call with the
+values from the producer's `result` reference:
+
+```ts
+agent_inspect({ view: "result", sessionId: result.sessionId, submissionId: result.submissionId })
+```
+
+Use `agent_send` with `mode: "report"` to inform your requester. To ask a peer
+to use the record, put the call in a new task for that peer. Either recipient
+can read the same retained answer after a later submission. If the producer declared work,
+its state note is not the evidence: pass `work.finalReport.read` once the
+work closes. Give your own judgment separately. The reference identifies the
+source; it does not hide authorship or remove a verdict from a mixed answer.
+When actual use matters, check what the recipient did with the record rather
+than relying on the send receipt.
 
 ### Declared background work
 

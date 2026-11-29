@@ -290,6 +290,20 @@ Result inspection neither withdraws nor acknowledges normal delivery. A report,
 a result and a new request retain their own meaning and routes when they join
 the same run.
 
+For an independent review, the [brief preview](../extensions/agent/README.md#briefs)
+shows what the coordinator assigned. If the source of a project instruction
+matters, the reviewer can use `registry` with `kind: "context_file"` to check
+[observed paths](../extensions/registry/README.md#evidence-and-observation)
+without reading their contents. Those paths do not list everything the reviewer saw.
+
+When a reviewer needs evidence before a lead's judgment, pass the producer's
+[exact evidence-only result](../extensions/agent/README.md#read-peer-results).
+If the evidence is already a stored document, send its full ID and the
+[revision that contains the evidence](../extensions/markdown/README.md#read-tool)
+to a recipient with access to the same store. Keep the judgment out of the
+selected text and visible titles. A reference selects a record; it does not
+grant access or prevent the reader from consulting other available records.
+
 Prompt admission, idle state, provider completion, and task acceptance are
 different facts. After an execution unit settles, inspect its real changes and
 the defining sources for consequential claims. Reconcile checks and release
