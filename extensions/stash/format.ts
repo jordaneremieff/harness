@@ -108,7 +108,7 @@ export function resumeCommand(id: string): string {
 function section(heading: string, items: string[]): string[] {
 	if (items.length === 0) return [];
 	const lines = [`## ${heading}`, ""];
-	for (const item of items) lines.push(`- ${item}`);
+	for (const item of items) lines.push(`- ${item.replace(/(\r\n|\r|\n)(?=[^\r\n])/g, "$1  ")}`);
 	lines.push("");
 	return lines;
 }

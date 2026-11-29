@@ -18,6 +18,7 @@ const pi: typeof import("@earendil-works/pi-coding-agent") = await import(
 );
 const first = { ...testModel, id: "first" };
 const second = { ...testModel, id: "second" };
+const namespaced = { ...testModel, id: "vendor/namespaced" };
 const plain = { ...testModel, id: "plain", reasoning: false };
 const fixed = { cacheWarming: "off", retry: { enabled: false } };
 
@@ -43,12 +44,13 @@ async function fixture(t: TestContext, global: object, project?: object) {
 	const forbidden = () => {
 		throw new Error("Selection must not generate");
 	};
+	const resolveAuth = t.mock.fn(async () => ({ auth: {} }));
 	runtime.registerNativeProvider({
 		id: testModel.provider,
 		name: "Configured defaults fixture",
-		getModels: () => [first, second, plain],
+		getModels: () => [first, second, plain, namespaced],
 		auth: {
-			apiKey: { name: "Fixture", check: async () => ({ type: "api_key" }), resolve: async () => ({ auth: {} }) },
+			apiKey: { name: "Fixture", check: async () => ({ type: "api_key" }), resolve: resolveAuth },
 		},
 		stream: forbidden,
 		streamSimple: forbidden,
@@ -77,6 +79,11 @@ async function fixture(t: TestContext, global: object, project?: object) {
 			assert.equal(stream.mock.callCount(), 0);
 			assert.equal(simple.mock.callCount(), 0);
 			assert.equal(prompt.mock.callCount(), 0);
+			assert.equal(
+				resolveAuth.mock.callCount(),
+				0,
+				"selection checks auth availability without resolving request credentials",
+			);
 			assert.equal(
 				new pi.ProjectTrustStore(agentDir).get(cwd),
 				null,
@@ -148,6 +155,67 @@ for (const [extra, expected] of [
 		assert.equal(f.dispose.mock.callCount(), 1);
 	});
 
+it("applies each override independently before Pi thinking precedence and clamping", async (t) => {
+	const f = await fixture(t, {
+		enabledModels: ["agent-test/first", "agent-test/vendor/namespaced:low", "agent-test/plain"],
+		defaultProvider: "agent-test",
+		defaultModel: "first",
+		defaultThinkingLevel: "high",
+	});
+	const select = (execution: NonNullable<Parameters<typeof resolveConfiguredAgent>[0]["execution"]>) =>
+		f.unchanged(() => resolveConfiguredAgent({ ...f.defaults, execution }));
+	assert.deepEqual(await select({ model: "agent-test/vendor/namespaced" }), {
+		model: { provider: "agent-test", modelId: "vendor/namespaced" },
+		thinkingLevel: "low",
+		projectTrusted: true,
+	});
+	assert.deepEqual(await select({ thinkingLevel: "off" }), {
+		model: { provider: "agent-test", modelId: "first" },
+		thinkingLevel: "off",
+		projectTrusted: true,
+	});
+	assert.deepEqual(await select({ model: "agent-test/plain", thinkingLevel: "max" }), {
+		model: { provider: "agent-test", modelId: "plain" },
+		thinkingLevel: "off",
+		projectTrusted: true,
+	});
+	await assert.rejects(select({ model: "agent-test/second" }), /explicit independent model is unavailable/u);
+	await assert.rejects(select({ model: "Agent-test/first" }), /explicit independent model is unavailable/u);
+	await assert.rejects(
+		select({ model: "agent-test/vendor/namespaced:low" }),
+		/explicit independent model is unavailable/u,
+	);
+});
+
+it("honours per-model defaults for an explicit model without a configured scope", async (t) => {
+	const f = await fixture(t, {
+		defaultProvider: "agent-test",
+		defaultModel: "first",
+		defaultThinkingLevel: "high",
+		modelThinkingLevels: { "agent-test/second": "low" },
+	});
+	assert.deepEqual(
+		await f.unchanged(() => resolveConfiguredAgent({ ...f.defaults, execution: { model: "agent-test/second" } })),
+		{
+			model: { provider: "agent-test", modelId: "second" },
+			thinkingLevel: "low",
+			projectTrusted: true,
+		},
+	);
+});
+
+it("refuses an explicit model when enabled patterns resolve no scope instead of using Pi's fallback", async (t) => {
+	const f = await fixture(t, {
+		enabledModels: ["unknown-provider/model"],
+		defaultProvider: "agent-test",
+		defaultModel: "first",
+	});
+	await assert.rejects(
+		f.unchanged(() => resolveConfiguredAgent({ ...f.defaults, execution: { model: "agent-test/first" } })),
+		/explicit independent model is unavailable/u,
+	);
+});
+
 it("lets Pi clamp thinking for a model without reasoning", async (t) => {
 	const f = await fixture(t, { enabledModels: ["agent-test/plain:high"] });
 	const selected = (await f.unchanged(() => resolveConfiguredAgent(f.defaults))) as Awaited<
@@ -182,7 +250,7 @@ it("filters unavailable models through Pi's public scope resolver", async (t) =>
 	f.runtime.registerNativeProvider({
 		id: "unavailable-test",
 		name: "Unavailable",
-		getModels: () => [{ ...testModel, provider: "unavailable-test" }],
+		getModels: () => [{ ...testModel, id: "model", provider: "unavailable-test" }],
 		auth: { apiKey: { name: "Absent", check: async () => undefined, resolve: async () => undefined } },
 		stream: () => {
 			throw new Error("Unavailable provider must not stream");
@@ -196,6 +264,10 @@ it("filters unavailable models through Pi's public scope resolver", async (t) =>
 	>;
 	assert.equal(selected.model.provider, "agent-test");
 	assert.equal(selected.model.modelId, "second");
+	await assert.rejects(
+		f.unchanged(() => resolveConfiguredAgent({ ...f.defaults, execution: { model: "unavailable-test/model" } })),
+		/explicit independent model is unavailable/u,
+	);
 });
 
 for (const trusted of [false, true])
@@ -219,6 +291,21 @@ for (const trusted of [false, true])
 		assert.equal(selected.projectTrusted, trusted);
 		assert.equal(selected.model.modelId, trusted ? "second" : "first");
 		assert.equal(selected.thinkingLevel, trusted ? "high" : "low");
+		const explicit = () =>
+			f.unchanged(() =>
+				resolveConfiguredAgent({
+					...f.defaults,
+					execution: { model: "agent-test/second" },
+					askPrimary: async () => ({ trusted, remember: false }),
+				}),
+			);
+		if (trusted)
+			assert.deepEqual(await explicit(), {
+				model: { provider: "agent-test", modelId: "second" },
+				thinkingLevel: "high",
+				projectTrusted: true,
+			});
+		else await assert.rejects(explicit, /explicit independent model is unavailable/u);
 	});
 
 it("reads changed global settings at the next admission, not the caller's cache", async (t) => {
@@ -285,6 +372,7 @@ it("offers one synchronous ordinary launch provider on real Pi discovery and rel
 			eventBus.emit("durable:launch-provider", { provide: (launch: unknown) => providers.push(launch) });
 			assert.equal(providers.length, 1);
 			assert.equal(typeof providers[0], "function");
+			assert.equal((providers[0] as { supportsExecutionOverride?: true }).supportsExecutionOverride, true);
 		};
 		const { session } = await pi.createAgentSessionFromServices({
 			services,

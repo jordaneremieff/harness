@@ -142,6 +142,31 @@ it("replays one invocation with its retained defaults and rejects changed input 
 	assert.equal(f.metadata[2].thinkingLevel, "off");
 });
 
+it("retains the effective pair and rejects a changed execution choice for the same invocation", async (t) => {
+	const f = fixture(t);
+	const input = { ...f.input, execution: { model: "agent-test/first", thinkingLevel: "max" as const } };
+	const receipt = await launchIndependentCommand(input, {
+		...f.options,
+		resolveDefaults: async (options) => {
+			assert.deepEqual(options.execution, input.execution);
+			return { ...(await f.options.resolveDefaults()), thinkingLevel: "high" };
+		},
+	});
+	const record = new AgentCatalog(f.root).read(receipt.sessionId);
+	assert.equal(record.thinkingLevel, "high");
+	assert.deepEqual(await launchIndependentCommand(input, f.options), receipt);
+	assert.equal(f.counts().selections, 1);
+	await assert.rejects(
+		launchIndependentCommand({ ...input, execution: { ...input.execution, thinkingLevel: "low" } }, f.options),
+		/different command input or execution selection/u,
+	);
+	await assert.rejects(
+		launchIndependentCommand({ ...input, execution: { model: "not-qualified" } }, f.options),
+		/exact provider\/model identity/u,
+	);
+	assert.equal(f.calls.length, 2);
+});
+
 it("snapshots command data before asynchronous setup", async (t) => {
 	const f = fixture(t);
 	let release!: () => void;
@@ -316,6 +341,9 @@ it("keeps real native work after launch-link close and manager shutdown, then re
 		packageDir: f.metadata.packageDir,
 		acquire: async (metadata, options) => {
 			assert.equal(metadata.ownerId, creatorId);
+			const retained = new AgentCatalog(f.root).read(metadata.storageId);
+			assert.deepEqual(retained.model, { provider: "durable-runtime-fixture", modelId: "fixture-model" });
+			assert.equal(retained.thinkingLevel, "low", "catalog commits the override before the host opens");
 			initial.declare(metadata);
 			const client = await initial.acquire(metadata, { ...options, env: f.env("request") });
 			launchClient = client;
@@ -353,6 +381,7 @@ it("keeps real native work after launch-link close and manager shutdown, then re
 		invocationId: randomUUID(),
 		creatorId,
 		cwd: f.cwd,
+		execution: { model: "durable-runtime-fixture/fixture-model", thinkingLevel: "low" },
 		command: {
 			name: "fixture-independent",
 			data: { source: "Captured invocation text", hint: "Captured subject", destination: "Captured target" },
@@ -365,15 +394,16 @@ it("keeps real native work after launch-link close and manager shutdown, then re
 	assert.equal(subscriptions, 0);
 	await manager.close();
 	const record = manager.catalog.read(receipt.sessionId);
-	assert.equal(record.thinkingLevel, "high");
+	assert.equal(record.thinkingLevel, "low");
 	assert.equal(record.ownerId, creatorId);
 	assert.equal(record.independent?.projectTrusted, true);
 	let client = await initial.acquire(hostMetadata(record), { env: f.env("request") });
 	try {
 		const status = (await client.request("status", { sessionId: receipt.sessionId })) as {
-			conversation: { busy: boolean };
+			conversation: { busy: boolean; agent: { thinkingLevel: string } };
 		};
 		assert.equal(status.conversation.busy, true, "native generation remains active after caller-manager shutdown");
+		assert.equal(status.conversation.agent.thinkingLevel, "low");
 		const page = (await client.request("inspect", { sessionId: receipt.sessionId, view: "history", limit: 20 })) as {
 			entries: { kind: string; text?: string }[];
 		};
@@ -388,6 +418,10 @@ it("keeps real native work after launch-link close and manager shutdown, then re
 		client = await resumed.acquire(hostMetadata(record), { env: f.env("answer") });
 		trackHost(t, client.pid);
 		await f.marker("answered");
+		const restarted = (await client.request("status", { sessionId: receipt.sessionId })) as {
+			conversation: { agent: { thinkingLevel: string } };
+		};
+		assert.equal(restarted.conversation.agent.thinkingLevel, "low", "Pi's scope still specifies high at recovery");
 		const deadline = AbortSignal.timeout(10000);
 		let resolve!: (value: unknown) => void;
 		let reject!: (error: unknown) => void;

@@ -23,7 +23,7 @@ const ExecutionSelectionDoc = defineDocFamily<{ input?: string; selection?: Exec
 	checkpointWhen: () => false,
 	initial: () => ({}),
 });
-import { launchIndependentCommand } from "./independent-launch.ts";
+import { launchIndependentCommand, withIndependentExecution } from "./independent-launch.ts";
 
 function controlRequestId(params: Readonly<Record<string, unknown>>): string {
 	return typeof params.requestId === "string" ? params.requestId : randomUUID();
@@ -188,12 +188,13 @@ async function bootstrap(
 		trusted: metadata.trust,
 		signal: controller.signal,
 		...(independent === undefined ? {} : { resolveProjectTrust: async () => independent.projectTrusted }),
-		launchIndependent: (input) =>
+		launchIndependent: withIndependentExecution((input) =>
 			launchIndependentCommand(input, {
 				root: dirname(dirname(metadata.storagePath)),
 				agentDir: metadata.agentDir,
 				packageDir: metadata.packageDir,
 			}),
+		),
 		askPrimary: (cwd) => (decisionWait ? decisionWait(() => askTrust(cwd)) : askTrust(cwd)),
 		ordinarySession: () => new AgentCatalog(dirname(dirname(metadata.storagePath))).ordinaryOwner(metadata.ownerId),
 		onReport: (error) => {

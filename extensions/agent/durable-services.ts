@@ -52,12 +52,13 @@ import {
 	type InlineExtension,
 	type LoadExtensionsResult,
 	type ModelRuntime,
+	type ScopedModel,
 } from "@earendil-works/pi-coding-agent";
 import { createProjectTrustResolver, type ProjectTrustDecision } from "./trust-support.ts";
 import { CheckInTask, CheckInDeadlineTask } from "./durable-checkins.ts";
 import { UnplacedWatchTask } from "./unplaced-inputs.ts";
 import { AGENT_ENTRY_CHANNEL, type AgentEntryRequest } from "./entry-binding.ts";
-import type { IndependentCommandLaunch } from "./independent-launch.ts";
+import type { IndependentCommandLaunch, IndependentExecution } from "./independent-launch.ts";
 import { createNativeAgentEntry } from "./native-entry.ts";
 import { readSettings } from "./settings.ts";
 import { limitExtensionToolTime } from "./tool-time-limit.ts";
@@ -373,6 +374,36 @@ async function loadPiRuntime(packageDir: string | undefined): Promise<PiRuntime>
 	return loaded as unknown as PiRuntime;
 }
 
+async function selectIndependentModel(
+	pi: PiRuntime,
+	{ settingsManager, modelRuntime }: AgentSessionServices,
+	override: string | undefined,
+): Promise<ScopedModel | undefined> {
+	const patterns = settingsManager.getEnabledModels();
+	const scope = patterns?.length
+		? (await pi.resolveModelScopeWithDiagnostics(patterns, modelRuntime)).scopedModels
+		: [];
+	if (override === undefined) {
+		const savedProvider = settingsManager.getDefaultProvider();
+		const savedModel = settingsManager.getDefaultModel();
+		return scope.find(({ model }) => model.provider === savedProvider && model.id === savedModel) ?? scope[0];
+	}
+	const slash = override.indexOf("/");
+	const provider = override.slice(0, slash);
+	const id = override.slice(slash + 1);
+	const matches = (model: { provider: string; id: string }) => model.provider === provider && model.id === id;
+	if (patterns?.length) {
+		const scoped = scope.find(({ model }) => matches(model));
+		if (scoped) return scoped;
+	} else {
+		const model = (await modelRuntime.getAvailable()).find(matches);
+		if (model) return { model };
+	}
+	throw new Error(
+		"The explicit independent model is unavailable. Check its exact provider/model identity, provider authentication, and the workspace's Pi enabledModels setting.",
+	);
+}
+
 /**
  * Resolve a fresh CLI-style selection using only public Pi scope and SDK
  * contracts. The resolution selects this process's Agent and package copy, as
@@ -382,7 +413,7 @@ export async function resolveConfiguredAgent(
 	options: Pick<
 		CreateDurableServicesOptions,
 		"cwd" | "agentDir" | "packageDir" | "modelRuntime" | "extensionPaths" | "askPrimary" | "onReport"
-	> & { readonly command?: string },
+	> & { readonly command?: string; readonly execution?: IndependentExecution },
 ): Promise<{ model: { provider: string; modelId: string }; thinkingLevel: string; projectTrusted: boolean }> {
 	const pi = await loadPiRuntime(options.packageDir);
 	const agentDir = options.agentDir ?? pi.getAgentDir();
@@ -393,7 +424,7 @@ export async function resolveConfiguredAgent(
 		storageId: "independent-selection",
 	});
 	try {
-		const settingsManager = prepared.services.settingsManager;
+		const { settingsManager, modelRuntime } = prepared.services;
 		const errors = settingsManager.drainErrors();
 		if (errors.length)
 			throw new Error(
@@ -401,22 +432,17 @@ export async function resolveConfiguredAgent(
 			);
 		if (options.command !== undefined && !prepared.commands.has(options.command))
 			throw new Error(`durable command ${options.command} is not registered`);
-		const patterns = settingsManager.getEnabledModels();
-		const scope = patterns?.length
-			? (await pi.resolveModelScopeWithDiagnostics(patterns, prepared.services.modelRuntime)).scopedModels
-			: [];
-		const savedProvider = settingsManager.getDefaultProvider();
-		const savedModel = settingsManager.getDefaultModel();
-		const scoped = scope.find(({ model }) => model.provider === savedProvider && model.id === savedModel) ?? scope[0];
-		const { session } = await pi.createAgentSessionFromServices({
+		const scoped = await selectIndependentModel(pi, prepared.services, options.execution?.model);
+		const { session, modelFallbackMessage } = await pi.createAgentSessionFromServices({
 			services: prepared.services,
 			sessionManager: pi.SessionManager.inMemory(options.cwd),
 			noTools: "all",
-			...(scoped === undefined ? {} : { model: scoped.model, thinkingLevel: scoped.thinkingLevel }),
+			model: scoped?.model,
+			thinkingLevel: options.execution?.thinkingLevel ?? scoped?.thinkingLevel,
 		});
 		try {
-			// Agent core has a fallback model even when SDK startup found no available model.
-			if (!session.model || !prepared.services.modelRuntime.hasConfiguredAuth(session.model.provider))
+			// The SDK can return an Agent with a placeholder model when selection failed.
+			if (modelFallbackMessage || !session.model || !modelRuntime.hasConfiguredAuth(session.model.provider))
 				throw new Error("No configured model is available for independent work");
 			return {
 				model: { provider: session.model.provider, modelId: session.model.id },

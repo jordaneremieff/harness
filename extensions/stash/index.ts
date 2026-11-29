@@ -52,13 +52,14 @@ import {
 	STASH_EDIT_GUIDANCE,
 	STASH_LIST_DESCRIPTION,
 	STASH_LIST_GUIDANCE,
+	STASH_PREVIEW_DESCRIPTION,
 	STASH_READ_DESCRIPTION,
 	STASH_ROTATE_DESCRIPTION,
 	STASH_ROTATE_GUIDANCE,
 	STASH_WRITE_DESCRIPTION,
 	STASH_WRITE_GUIDANCE,
 } from "./guidance.ts";
-import { captureHint, creationRequest, independentLauncher } from "./launch.ts";
+import { captureHint, independentLauncher, launchCreation, readWriterExecution } from "./launch.ts";
 import { emptyListText, ListOutputSchema, recentListResult } from "./list-result.ts";
 import { loadArchive, loadRecent, loadSelectedPreview } from "./browser-views.ts";
 import type { StashOperations, StashViewState } from "./operator-view.ts";
@@ -71,6 +72,8 @@ import {
 	renderEditResult,
 	renderListCall,
 	renderListResult,
+	renderPreviewCall,
+	renderPreviewResult,
 	renderReadCall,
 	renderReadResult,
 	renderRotateCall,
@@ -78,6 +81,7 @@ import {
 	renderWriteCall,
 	renderWriteResult,
 } from "./presentation.ts";
+import { PreviewOutputSchema, previewResult } from "./preview.ts";
 import { readStashResult } from "./read-result.ts";
 import {
 	renderBudgetMessage,
@@ -248,21 +252,22 @@ async function startCreation(
 		if (!sessionId) throw new Error("The source session identity is unavailable.");
 		const destination = resolve(project, storeDir());
 		const launch = independentLauncher(pi.events);
+		const execution = readWriterExecution({ agentDir: getAgentDir() });
 		const invocationId = randomUUID();
 		const branch = await currentBranch(pi, project);
-		await launch(
-			creationRequest(
-				{
-					...source,
-					...capturedHint,
-					redactions,
-					project,
-					sessionId,
-					storeDir: destination,
-					...(branch ? { branch } : {}),
-				},
-				invocationId,
-			),
+		await launchCreation(
+			launch,
+			{
+				...source,
+				...capturedHint,
+				redactions,
+				project,
+				sessionId,
+				storeDir: destination,
+				...(branch ? { branch } : {}),
+			},
+			invocationId,
+			execution,
 		);
 	} catch (error) {
 		if (status.closed && ctx.hasUI) return;
@@ -350,7 +355,7 @@ const STASH_USAGE = [
 	"",
 	"  <id> may be a full stash id or a unique prefix.",
 	"",
-	"Agent tools: stash_write, stash_list, stash_read, stash_edit, stash_complete, stash_rotate.",
+	"Agent tools: stash_write, stash_preview, stash_list, stash_read, stash_edit, stash_complete, stash_rotate.",
 ].join("\n");
 
 type StashCompletionItem = { value: string; label: string; description: string };
@@ -698,6 +703,22 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 			} catch (error) {
 				throw new Error(`stash_write failed: ${error instanceof Error ? error.message : String(error)}`);
 			}
+		},
+	});
+
+	registerTool<typeof WriteParams, Record<string, unknown>>({
+		name: "stash_preview",
+		label: "Stash Preview",
+		description: STASH_PREVIEW_DESCRIPTION,
+		parameters: WriteParams,
+		outputSchema: PreviewOutputSchema,
+		renderCall: renderPreviewCall,
+		renderResult: renderPreviewResult,
+		async execute(_id, params: Static<typeof WriteParams>, signal, _onUpdate, ctx) {
+			signal?.throwIfAborted();
+			const branch = await currentBranch(pi, ctx.cwd, signal);
+			signal?.throwIfAborted();
+			return previewResult({ ...params, project: ctx.cwd, branch, sessionId: currentSessionId(ctx) });
 		},
 	});
 

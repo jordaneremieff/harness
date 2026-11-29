@@ -5,11 +5,7 @@ import { PluginError, isChordError } from "@earendil-works/chord";
 import { createColdObservationCache } from "./cold-observation.ts";
 import { readRecipientHint, readRecipientHints, recipientHintPath, type RecipientHint } from "./recipient-hints.ts";
 import { deliverColdStorage, type ColdDeliveryResult } from "./cold-delivery.ts";
-import {
-	launchIndependentCommand,
-	type IndependentCommandInput,
-	type IndependentCommandReceipt,
-} from "./independent-launch.ts";
+import { launchIndependentCommand, withIndependentExecution } from "./independent-launch.ts";
 import { REPORT_DELIVERY_BOUNDARY } from "./control-guidance.ts";
 import { readFleetStatus, validateFleetSelection, type FleetSelection } from "./fleet-status.ts";
 import {
@@ -1125,7 +1121,7 @@ export class AgentManager {
 	}
 
 	/** Admit independent contributed work without adopting its link or subscribing the primary. */
-	launchIndependent(input: IndependentCommandInput): Promise<IndependentCommandReceipt> {
+	readonly launchIndependent = withIndependentExecution((input) => {
 		if (this.shuttingDown) throw new Error("Agent manager is closed");
 		const primary = this.primaries.get(input.creatorId);
 		const askPrimary = primary?.promptTrust?.bind(primary);
@@ -1136,7 +1132,7 @@ export class AgentManager {
 			...(this.options.acquire === undefined ? {} : { acquire: this.options.acquire }),
 			...(askPrimary === undefined ? {} : { askPrimary }),
 		});
-	}
+	});
 
 	async spawn(
 		input: AgentSpawnInput,

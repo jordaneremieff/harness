@@ -239,7 +239,7 @@ function renderer(tool: Tool) {
 }
 const sized = (value: unknown) => (typeof value === "string" ? bodySize(value) : undefined);
 
-export function renderWriteCall(input: unknown, theme: Theme, context: CallContext): Component {
+function draftCall(name: string, input: unknown, theme: Theme, context: CallContext): Component {
 	const args = record(input);
 	const facts: string[] = args.checkpoint === true ? ["checkpoint"] : [];
 	if (typeof args.summary === "string" && args.summary.length) facts.push(`summary ${bodySize(args.summary)}`);
@@ -250,8 +250,26 @@ export function renderWriteCall(input: unknown, theme: Theme, context: CallConte
 		facts.push(`${key} ${values.length}`);
 		display[key] = values.map(sized);
 	}
-	return callCard("stash_write", string(args.title), facts, argsText(display), "", theme, context);
+	return callCard(name, string(args.title), facts, argsText(display), "", theme, context);
 }
+
+export const renderWriteCall = (input: unknown, theme: Theme, context: CallContext) =>
+	draftCall("stash_write", input, theme, context);
+export const renderPreviewCall = (input: unknown, theme: Theme, context: CallContext) =>
+	draftCall("stash_preview", input, theme, context);
+
+export const renderPreviewResult = renderer({
+	name: "stash_preview",
+	progress: "Rendering draft…",
+	protectedFailure: "The stash preview failed.",
+	receipt(details, text) {
+		return {
+			outcome: "Draft only. No stash saved.",
+			body: text,
+			extra: redactionBody(details),
+		};
+	},
+});
 
 export const renderWriteResult = renderer({
 	name: "stash_write",

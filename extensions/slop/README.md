@@ -141,6 +141,13 @@ An example supplies a kind but not a path, so these tests ignore path globs.
 Runtime checks still enforce path globs and never apply them to inline text or
 commit messages from a range.
 
+For a rule that applies to repository documentation, restrict its detector to the
+relevant paths, for example `"paths": ["README.md", "docs/**/*.md"]`. Keep general
+prose detectors unrestricted. Run the check from the repository root: a file
+check matches its path relative to the working directory; inline text has no
+path. Globs select locations, not Git membership. A staged diff checks only
+added lines in files selected for the commit.
+
 Detectors match without regard to case by default. Set `caseSensitive: true`
 for case-sensitive matching. A `pattern` runs per scoped line with JavaScript
 flags `giu` by default or `gu` with `caseSensitive`. Inline modifier groups

@@ -2,7 +2,9 @@
 import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { AgentCatalog, hostMetadata } from "./catalog.ts";
+import { isThinkingLevel } from "./configuration.ts";
 import { acquireHost } from "./host-client.ts";
 import { hostRequestVersionError, type HostMetadata } from "./host-protocol.ts";
 import type { resolveConfiguredAgent } from "./durable-services.ts";
@@ -15,11 +17,17 @@ function loadResolveConfiguredAgent(): Promise<typeof resolveConfiguredAgent> {
 	return configuredAgentResolverPromise;
 }
 
+export interface IndependentExecution {
+	readonly model?: string;
+	readonly thinkingLevel?: ModelThinkingLevel;
+}
+
 export interface IndependentCommandInput {
 	readonly invocationId: string;
 	readonly creatorId: string;
 	readonly cwd: string;
 	readonly name?: string;
+	readonly execution?: IndependentExecution;
 	readonly command: { readonly name: string; readonly args?: string; readonly data?: JsonValue };
 }
 export interface IndependentCommandReceipt {
@@ -32,7 +40,14 @@ export interface IndependentCommandReceipt {
 		readonly text: string;
 	};
 }
-export type IndependentCommandLaunch = (input: IndependentCommandInput) => Promise<IndependentCommandReceipt>;
+export type IndependentCommandLaunch = {
+	(input: IndependentCommandInput): Promise<IndependentCommandReceipt>;
+	readonly supportsExecutionOverride?: true;
+};
+
+export function withIndependentExecution(launch: IndependentCommandLaunch): IndependentCommandLaunch {
+	return Object.assign(launch, { supportsExecutionOverride: true as const });
+}
 export interface IndependentLaunchOptions {
 	readonly root: string;
 	readonly agentDir: string;
@@ -61,6 +76,26 @@ export async function askCreatorTrust(
 	} finally {
 		await channel.close();
 	}
+}
+
+function snapshotExecution(input: IndependentExecution | undefined): IndependentExecution | undefined {
+	if (input === undefined) return undefined;
+	if (input === null || typeof input !== "object" || Array.isArray(input))
+		throw new Error("Independent execution selection must be an object");
+	const { model, thinkingLevel } = input;
+	if (
+		model !== undefined &&
+		(typeof model !== "string" ||
+			model.length > 4096 ||
+			!/^[^\s/:]+\/\S+$/u.test(model) ||
+			/[\p{Cc}\p{Cf}\ud800-\udfff]/u.test(model))
+	)
+		throw new Error("Independent execution model must be an exact provider/model identity");
+	if (thinkingLevel !== undefined && !isThinkingLevel(thinkingLevel))
+		throw new Error("Independent execution thinking level is invalid");
+	return model === undefined && thinkingLevel === undefined
+		? undefined
+		: { ...(model === undefined ? {} : { model }), ...(thinkingLevel === undefined ? {} : { thinkingLevel }) };
 }
 
 /** Validate and capture the exact wire input before asynchronous setup. */
@@ -92,10 +127,11 @@ function snapshotCommand(input: IndependentCommandInput) {
 					}),
 				) as JsonValue);
 	const command = { name: input.command.name, args: input.command.args ?? "", ...(data === undefined ? {} : { data }) };
+	const execution = snapshotExecution(input.execution);
 	const digest = createHash("sha256")
-		.update(JSON.stringify([cwd, input.name ?? null, command]))
+		.update(JSON.stringify([cwd, input.name ?? null, command, ...(execution === undefined ? [] : [execution])]))
 		.digest("hex");
-	return { cwd, command, digest };
+	return { cwd, command, execution, digest };
 }
 
 /** Create or recover one root, commit its command admission, and close only the caller's link. */
@@ -103,7 +139,7 @@ export async function launchIndependentCommand(
 	input: IndependentCommandInput,
 	options: IndependentLaunchOptions,
 ): Promise<IndependentCommandReceipt> {
-	const { cwd, command, digest } = snapshotCommand(input);
+	const { cwd, command, execution, digest } = snapshotCommand(input);
 	const requestId = `independent:${input.invocationId}`;
 	const catalog = new AgentCatalog(options.root);
 	let record = catalog.readRequest(input.creatorId, requestId);
@@ -115,6 +151,7 @@ export async function launchIndependentCommand(
 			agentDir: options.agentDir,
 			packageDir: options.packageDir,
 			command: command.name,
+			execution,
 			askPrimary: options.askPrimary ?? ((target) => askCreatorTrust(options.root, input.creatorId, target)),
 		});
 		const metadata: Omit<HostMetadata, "storageId" | "storagePath"> = {
@@ -130,7 +167,7 @@ export async function launchIndependentCommand(
 		({ record, created } = catalog.createTracked(metadata, requestId));
 	}
 	if (record.independent?.inputDigest !== digest)
-		throw new Error("Independent invocation already belongs to different command input");
+		throw new Error("Independent invocation already belongs to different command input or execution selection");
 	let client: Awaited<ReturnType<typeof acquireHost>>;
 	try {
 		client = await (options.acquire ?? acquireHost)(hostMetadata(record, options.packageDir), { retryAttempts: 0 });

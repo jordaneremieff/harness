@@ -290,8 +290,24 @@ type DistillParseResult =
 	| { kind: "invalid"; error: string };
 
 function fencedBlock(text: string): string | undefined {
-	const match = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-	return match ? match[1].trim() : undefined;
+	if (text.startsWith("{")) return undefined;
+	const opening = /^ {0,3}```(?:json)?[ \t]*\r?\n/m.exec(text);
+	if (!opening) return undefined;
+	const start = opening.index + opening[0].length;
+	const closing = /^ {0,3}```[ \t]*\r?$/gm;
+	closing.lastIndex = start;
+	let inString = false;
+	let offset = start;
+	for (let fence = closing.exec(text); fence; fence = closing.exec(text)) {
+		// A fence on its own line inside a raw JSON string is part of the Markdown.
+		for (; offset < fence.index; offset++) {
+			const ch = text[offset];
+			if (inString && ch === "\\") offset++;
+			else if (ch === '"') inString = !inString;
+		}
+		if (!inString) return text.slice(start, fence.index).trim();
+	}
+	return undefined;
 }
 
 /** Escape maps for control characters rewritten inside string literals. */

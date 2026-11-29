@@ -8,6 +8,7 @@ import { after, before, describe, it, mock } from "node:test";
 import { parseFrontmatter } from "./format.ts";
 import {
 	editStash,
+	MAX_STASH_BYTES,
 	planStashPublication,
 	writeReplayableStash,
 	listStashes,
@@ -759,50 +760,68 @@ describe("readStash", () => {
 	});
 });
 
-describe("artifact header beyond the scan window", () => {
-	/** An artifact whose frontmatter is longer than the 16 KiB header scan. */
-	async function writeLongHeader(store: string, id: string): Promise<string> {
-		const path = join(store, `${id}.md`);
-		const filler = "x".repeat(20 * 1024);
-		await writeFile(
-			path,
-			`---\nid: ${JSON.stringify(id)}\nnote: ${JSON.stringify(filler)}\nstate: "active"\n---\n\n# body\n`,
-			{ mode: 0o600 },
+describe("bounded artifact header reads", () => {
+	it("lists, previews and rotates a supported completion outcome beyond the initial header window", async () => {
+		const store = join(dir, "long-completion-outcome");
+		const { record } = await writeStash(store, { title: "Rollout", summary: "Retain the results." });
+		const outcome = "結果を確認しました。\n".repeat(1_000).trimEnd();
+		assert.ok(Buffer.byteLength(outcome) > 16 * 1024);
+		const closed = await transitionStash(store, record.id, { action: "close", outcome });
+		const [recent] = await listStashes(store);
+		assert.equal(recent.meta.state, "closed");
+		assert.equal(recent.meta.outcome, outcome);
+		assert.deepEqual(
+			(await listStashes(store, { state: "closed" })).map((entry) => entry.meta.id),
+			[record.id],
 		);
-		return path;
-	}
-
-	it("never reports an unread header as an open state", async () => {
-		const store = await mkdtemp(join(tmpdir(), "stash-longheader-"));
-		await chmod(store, 0o700);
-		const id = "20260726T100000Z-long-header";
-		await writeLongHeader(store, id);
-		const open = await listStashes(store, { state: "open" });
-		assert.equal(
-			open.some((entry) => entry.meta.id === id),
-			false,
-		);
-		const all = await listStashes(store, { limit: 50 });
-		const entry = all.find((item) => item.meta.id === id);
-		assert.ok(entry, "the artifact must still be listed without a state filter");
-		assert.ok(entry?.previewError, "an unread header must be reported, not defaulted");
-		assert.match(entry?.previewError ?? "", /scan window/, "a truncated scan must say so");
-		// The browser requests a large preview; the lifecycle decision must still
-		// use the bounded header window, so both surfaces agree on the state.
-		const browser = await listStashes(store, { limit: 50, previewBytes: 32 * 1024 });
-		const browserEntry = browser.find((item) => item.meta.id === id);
-		assert.ok(browserEntry?.previewError, "the browser must not verify a state beyond the scan window");
-		await rm(store, { recursive: true, force: true });
+		assert.deepEqual(await listStashes(store, { state: "open" }), []);
+		const [browser] = await listStashes(store, { previewBytes: 64 });
+		assert.equal(browser.meta.state, recent.meta.state);
+		assert.equal(browser.preview, "# Rollout\n\nRetain the results.");
+		assert.equal(browser.previewTruncated, false);
+		const archived = await rotateStash(store, record.id);
+		assert.equal(archived.state, "closed");
+		assert.equal(await readFile(archived.archivePath, "utf8"), closed.content);
 	});
 
-	it("refuses to rotate an artifact whose state it cannot verify", async () => {
-		const store = await mkdtemp(join(tmpdir(), "stash-longheader-"));
-		await chmod(store, 0o700);
-		const id = "20260726T110000Z-long-header";
-		const path = await writeLongHeader(store, id);
-		await assert.rejects(rotateStash(store, id), /state cannot be verified/);
-		assert.ok((await stat(path)).isFile(), "the artifact must stay in place");
-		await rm(store, { recursive: true, force: true });
+	const opener = '---\nstate: "open"\n';
+	const atCut = `${opener}${" ".repeat(16 * 1024 - opener.length - 3)}---`;
+
+	for (const [name, suffix, error] of [
+		["incomplete", " not a delimiter\n", /never closes/],
+		["oversized", ` not a delimiter\n---\n${"x".repeat(MAX_STASH_BYTES)}`, /scan window/],
+	] as const) {
+		it(`refuses an ${name} header even when the cut leaves an apparent closing fence`, async () => {
+			const store = join(dir, `header-${name}`);
+			await mkdir(store);
+			const id = `20260726T110000Z-header-${name}`;
+			const path = join(store, `${id}.md`);
+			await writeFile(path, atCut + suffix, { mode: 0o600 });
+			for (const options of [{}, { previewBytes: 32 * 1024 }]) {
+				const [entry] = await listStashes(store, options);
+				assert.equal(entry.meta.state, "unknown");
+				assert.match(entry.previewError ?? "", error);
+				assert.deepEqual(await listStashes(store, { ...options, state: "open" }), []);
+			}
+			await assert.rejects(rotateStash(store, id), /state cannot be verified/);
+			assert.equal(await readFile(path, "utf8"), atCut + suffix);
+		});
+	}
+
+	it("rotates an oversized body if the header closes in the initial header window", async () => {
+		const store = join(dir, "header-verified-oversized-body");
+		await mkdir(store);
+		const id = "20260726T120000Z-oversized-body";
+		const content = `${atCut}\n\n# Body\n${"x".repeat(MAX_STASH_BYTES)}`;
+		await writeFile(join(store, `${id}.md`), content, { mode: 0o600 });
+		assert.equal((await readStash(store, id)).ok, false);
+		const [entry] = await listStashes(store, { state: "open", previewBytes: 32 });
+		assert.equal(entry.meta.state, "open");
+		assert.ok(entry.preview?.startsWith("# Body"));
+		assert.equal(entry.previewTruncated, true);
+		const archived = await rotateStash(store, id);
+		assert.equal(archived.state, "open");
+		assert.equal(await readFile(archived.archivePath, "utf8"), content);
 	});
 });
 

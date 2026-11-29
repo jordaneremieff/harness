@@ -69,6 +69,39 @@ describe("serializeArtifact → parseFrontmatter roundtrip", () => {
 		assert.match(body, /## Files\n\n- extensions\/stash\/store\.ts/);
 	});
 
+	it("keeps paragraphs, code fences and nested lists inside their decision item", () => {
+		const { body } = parseFrontmatter(
+			serializeArtifact(
+				rec({
+					decisions: [
+						"Apply this setting:\n\n```ini\nmode=local\n```\n\nAlso:\n\n- Check the file.\n  - Check its mode.",
+						"Use defaults elsewhere.",
+					],
+				}),
+			),
+		);
+		assert.equal(
+			body.slice(body.indexOf("## Decisions"), body.indexOf("## Open loops")),
+			[
+				"## Decisions",
+				"",
+				"- Apply this setting:",
+				"",
+				"  ```ini",
+				"  mode=local",
+				"  ```",
+				"",
+				"  Also:",
+				"",
+				"  - Check the file.",
+				"    - Check its mode.",
+				"- Use defaults elsewhere.",
+				"",
+				"",
+			].join("\n"),
+		);
+	});
+
 	it("omits empty sections and undefined optionals", () => {
 		const md = serializeArtifact(rec({ decisions: [], openLoops: [], nextActions: [], files: [], branch: undefined }));
 		assert.doesNotMatch(md, /## Decisions/);

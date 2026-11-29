@@ -36,6 +36,8 @@ const environmentKeys = [
 	"PI_STASH_DECISION_PERCENT",
 	"PI_STASH_INTAKE_TOKEN_BUDGET",
 	"PI_STASH_CHECKPOINT_DIR",
+	"PI_STASH_WRITER_MODEL",
+	"PI_STASH_WRITER_THINKING_LEVEL",
 ];
 const saved = environmentKeys.map((key) => [key, process.env[key]] as const);
 before(async () => {
@@ -92,6 +94,55 @@ test("declared defaults and file/environment selection preserve derived path dep
 	assert.equal(snapshot.records.find((record) => record.key === "decisionPercent")?.origin, "file");
 	assert.equal(snapshot.records.find((record) => record.key === "checkpointDir")?.origin, "default");
 	assert.equal(read({ PI_STASH_CHECKPOINT_DIR: "working" }).values.checkpointDir, join(agentDir, "working"));
+});
+
+test("writer settings are independently optional and invalid overrides do not fall through", async () => {
+	await document({});
+	assert.equal(read().values.writerModel, undefined);
+	assert.equal(read().values.writerThinkingLevel, undefined);
+	await document({ writerModel: "fixture/vendor/model", writerThinkingLevel: "off" });
+	const overridden = read({ PI_STASH_WRITER_THINKING_LEVEL: "high" });
+	assert.equal(overridden.values.writerModel, "fixture/vendor/model");
+	assert.equal(overridden.values.writerThinkingLevel, "high");
+	assert.equal(overridden.records.find(({ key }) => key === "writerModel")?.origin, "file");
+	assert.equal(overridden.records.find(({ key }) => key === "writerThinkingLevel")?.origin, "env");
+	const invalid = read({ PI_STASH_WRITER_MODEL: "", PI_STASH_WRITER_THINKING_LEVEL: "auto" });
+	assert.equal(invalid.values.writerModel, undefined);
+	assert.equal(invalid.values.writerThinkingLevel, undefined);
+	assert.equal(invalid.diagnostics.filter((d) => d.code === "invalid" && d.source === "env").length, 2);
+	for (const key of ["writerModel", "writerThinkingLevel"])
+		assert.equal(invalid.records.find((record) => record.key === key)?.status, "invalid");
+});
+
+test("a settings refresh refuses malformed writer model identities", async () => {
+	await document({ writerModel: "fixture/vendor/model:variant" });
+	const { bus, shutdowns } = factory();
+	const collector = captureSettings(bus);
+	const current = () => collector.snapshots()[0].records.find(({ key }) => key === "writerModel");
+	try {
+		assert.equal(current()?.value, "fixture/vendor/model:variant");
+		for (const writerModel of ["unqualified", "/missing-provider", "fixture/", "fixture/bad model"]) {
+			await document({ writerModel });
+			collector.refresh();
+			assert.equal(current()?.status, "invalid");
+			assert.equal(current()?.value, undefined);
+			assert.ok(
+				collector
+					.snapshots()[0]
+					.diagnostics.some(
+						({ field, code, source }) => field === "stash.writerModel" && code === "invalid" && source === "file",
+					),
+			);
+		}
+		await document({ writerModel: "fixture/vendor/model" });
+		assert.equal(
+			read({ PI_STASH_WRITER_MODEL: "unqualified" }).records.find(({ key }) => key === "writerModel")?.status,
+			"invalid",
+		);
+	} finally {
+		collector.dispose();
+		for (const shutdown of shutdowns) await shutdown();
+	}
 });
 
 test("boolean environment inputs accept 0/1 and true/false without string coercion in JSON", async () => {

@@ -4,7 +4,15 @@ import { it } from "node:test";
 import { toolDisplay } from "./display.ts";
 import { toolDisplayPublisher } from "./tool-display.ts";
 
-const NAMES = ["stash_write", "stash_list", "stash_read", "stash_edit", "stash_complete", "stash_rotate"];
+const NAMES = [
+	"stash_write",
+	"stash_preview",
+	"stash_list",
+	"stash_read",
+	"stash_edit",
+	"stash_complete",
+	"stash_rotate",
+];
 
 it("display.ts is a pure presentation module: one export, no operational imports", async () => {
 	const namespace = await import("./display.ts");

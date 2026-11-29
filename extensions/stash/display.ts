@@ -14,6 +14,8 @@ import {
 	renderEditResult,
 	renderListCall,
 	renderListResult,
+	renderPreviewCall,
+	renderPreviewResult,
 	renderReadCall,
 	renderReadResult,
 	renderRotateCall,
@@ -37,6 +39,7 @@ export function toolDisplay(): ToolDisplayPublication {
 		version: 1,
 		tools: [
 			{ name: "stash_write", renderCall: renderWriteCall, renderResult: renderWriteResult },
+			{ name: "stash_preview", renderCall: renderPreviewCall, renderResult: renderPreviewResult },
 			{ name: "stash_list", renderCall: renderListCall, renderResult: renderListResult },
 			{ name: "stash_read", renderCall: renderReadCall, renderResult: renderReadResult },
 			{ name: "stash_edit", renderCall: renderEditCall, renderResult: renderEditResult },

@@ -3,15 +3,20 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { DistillSource } from "./distill.ts";
 import { mergeRedactionReports, readRedactionReport, redactSecretsWithReport } from "./redact.ts";
+import { readSettings, type ReadOptions } from "./settings.ts";
+
+export type WriterExecution = { model?: string; thinkingLevel?: ModelThinkingLevel };
 
 export interface IndependentCommandInput {
 	invocationId: string;
 	creatorId: string;
 	cwd: string;
 	name?: string;
+	execution?: WriterExecution;
 	command: { name: string; args?: string; data?: JsonValue };
 }
 
@@ -21,7 +26,42 @@ export interface IndependentCommandReceipt {
 	admission: { name: string; conversationId: number; identity: string; text: string };
 }
 
-export type IndependentCommandLaunch = (input: IndependentCommandInput) => Promise<IndependentCommandReceipt>;
+export type IndependentCommandLaunch = {
+	(input: IndependentCommandInput): Promise<IndependentCommandReceipt>;
+	readonly supportsExecutionOverride?: true;
+};
+
+export function readWriterExecution(options: ReadOptions): WriterExecution | undefined {
+	const { values, records } = readSettings(options);
+	const invalid = records.filter(
+		(record) => record.status === "invalid" && (record.key === "writerModel" || record.key === "writerThinkingLevel"),
+	);
+	if (invalid.length) throw new Error(`Invalid stash writer settings: ${invalid.map(({ name }) => name).join(", ")}.`);
+	const { writerModel: model, writerThinkingLevel: thinkingLevel } = values;
+	return model === undefined && thinkingLevel === undefined
+		? undefined
+		: { ...(model === undefined ? {} : { model }), ...(thinkingLevel === undefined ? {} : { thinkingLevel }) };
+}
+
+export function launchCreation(
+	launch: IndependentCommandLaunch,
+	input: DistillInput,
+	invocationId: string,
+	execution?: WriterExecution,
+): Promise<IndependentCommandReceipt> {
+	if (execution !== undefined && launch.supportsExecutionOverride !== true)
+		throw new Error(
+			"The independent launch provider does not support stash writer overrides. Restart Pi with matching Stash and Agent extensions.",
+		);
+	return launch({
+		invocationId,
+		creatorId: input.sessionId,
+		cwd: input.project,
+		name: `Stash: ${input.hint.slice(0, 120)}`,
+		...(execution === undefined ? {} : { execution }),
+		command: { name: "stash", args: "new", data: JSON.parse(JSON.stringify(input)) as JsonValue },
+	});
+}
 
 /** Optional branch metadata from the invocation workspace. */
 export function captureBranch(cwd: string, signal?: AbortSignal): Promise<string | undefined> {
@@ -67,16 +107,6 @@ export function independentLauncher(events: ExtensionAPI["events"]): Independent
 		throw new Error("Stash creation requires exactly one independent Durable host provider.");
 	}
 	return providers[0];
-}
-
-export function creationRequest(input: DistillInput, invocationId: string): IndependentCommandInput {
-	return {
-		invocationId,
-		creatorId: input.sessionId,
-		cwd: input.project,
-		name: `Stash: ${input.hint.slice(0, 120)}`,
-		command: { name: "stash", args: "new", data: JSON.parse(JSON.stringify(input)) as JsonValue },
-	};
 }
 
 function readHintDigest(value: unknown): string {

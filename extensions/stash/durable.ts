@@ -17,7 +17,7 @@ import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { calculateContextTokens, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
-import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
+import { publishSettings, readSettings, settings, type SettingsBus } from "./settings.ts";
 import {
 	CAPACITY_NOTICE_HEADER,
 	capacityConfig,
@@ -45,6 +45,7 @@ import {
 	STASH_COMPLETE_DESCRIPTION,
 	STASH_EDIT_DESCRIPTION,
 	STASH_LIST_DESCRIPTION,
+	STASH_PREVIEW_DESCRIPTION,
 	STASH_READ_DESCRIPTION,
 	STASH_ROTATE_DESCRIPTION,
 	STASH_SECTION_TEXT,
@@ -53,14 +54,17 @@ import {
 import {
 	captureBranch,
 	captureHint,
-	creationRequest,
 	type DistillInput,
 	type IndependentCommandLaunch,
+	launchCreation,
 	readDistillInput,
+	readWriterExecution,
+	type WriterExecution,
 } from "./launch.ts";
 import { emptyListText, ListOutputSchema, recentListResult } from "./list-result.ts";
 import { CompleteParams, EditParams, ListParams, ReadParams, RotateParams, WriteParams } from "./params.ts";
 import { buildPickupMessage } from "./pickup.ts";
+import { PreviewOutputSchema, previewResult } from "./preview.ts";
 import { readStashResult } from "./read-result.ts";
 import {
 	closeNotice,
@@ -688,30 +692,42 @@ async function startDistillCommand(
 	if (!hint) throw new Error("Usage: /stash new <hint>");
 	if (typeof call.host.launchIndependent !== "function")
 		throw new Error("Stash creation requires an independent Durable host provider.");
-	const input = await captureNativeCreation(binding, call, hint);
+	const { input, execution } = await captureNativeCreation(binding, call, hint);
 	try {
-		await call.host.launchIndependent(creationRequest(input, call.invocationId));
+		await launchCreation(call.host.launchIndependent, input, call.invocationId, execution);
 	} catch (error) {
 		throw creationError(error, input.redactions);
 	}
 	return redactionNotice(input.redactions);
 }
 
-function matchingCreation(data: JsonValue, hint: string): DistillInput {
-	const input = readDistillInput(data);
+function retainedWriterExecution(value: JsonValue): WriterExecution {
+	if (value === null || typeof value !== "object" || Array.isArray(value))
+		throw new Error("Invalid retained stash writer settings.");
+	const { model, thinkingLevel: storedLevel } = value;
+	const thinkingLevel = settings.fields.writerThinkingLevel.choices.find((level) => level === storedLevel);
+	if (
+		(model !== undefined && typeof model !== "string") ||
+		(storedLevel !== undefined && thinkingLevel === undefined) ||
+		(model === undefined && thinkingLevel === undefined)
+	)
+		throw new Error("Invalid retained stash writer settings.");
+	return { ...(model === undefined ? {} : { model }), ...(thinkingLevel === undefined ? {} : { thinkingLevel }) };
+}
+
+function matchingCreation(saved: Durable.JsonObject, hint: string) {
+	const execution = saved.execution === undefined ? undefined : retainedWriterExecution(saved.execution);
+	const input = readDistillInput(execution === undefined ? saved : saved.source);
 	if (input.hintDigest !== captureHint(hint).hintDigest)
 		throw new Error("This stash invocation already owns a different hint.");
-	return input;
+	return { input, execution };
 }
 
 /** Command retries retain the first snapshot, including after an uncertain admission response. */
-async function captureNativeCreation(
-	binding: StashBinding,
-	call: StashDurableCommandCall,
-	hint: string,
-): Promise<DistillInput> {
+async function captureNativeCreation(binding: StashBinding, call: StashDurableCommandCall, hint: string) {
 	const saved = await call.harness.snapshot(binding.launchDoc, call.conversation.id, call.invocationId, call.context);
 	if (saved?.input) return matchingCreation(saved.input, hint);
+	const execution = readWriterExecution({ agentDir: call.host.agentDir });
 	const source = prepareDistillSource({
 		entries: [{ messages: (await call.conversation.context(call.context)).messages }],
 	});
@@ -732,7 +748,8 @@ async function captureNativeCreation(
 	});
 	return call.conversation.commit(async (tx) => {
 		const doc = await tx.doc(binding.launchDoc, call.conversation.id, call.invocationId, null);
-		doc.input ??= input;
+		// An older source reader must refuse an explicit capture rather than dispatch the workspace default.
+		doc.input ??= execution === undefined ? input : { source: input, execution };
 		return matchingCreation(doc.input, hint);
 	}, call.context);
 }
@@ -1035,6 +1052,19 @@ export function stashDurableContribution(
 	};
 }
 
+async function writeMetadata(
+	host: StashDurableHost,
+	api: Durable.ToolExecutionApi<Durable.JsonObject>,
+	context: Context,
+) {
+	const agent = await api.agent(context);
+	return {
+		project: api.env?.cwd ?? agent.cwd ?? host.cwd,
+		branch: await gitBranch(api.env, context),
+		sessionId: sourceLocator(host, api.conversationId),
+	};
+}
+
 async function publicationPlan(
 	host: StashDurableHost,
 	storeDir: string,
@@ -1049,20 +1079,13 @@ async function publicationPlan(
 		throw new Error(
 			`Unsupported pending timestamp-only publication (${pending.createdAtMs}). This resumed attempt made no new publication. The earlier outcome, original destination and artifact identity are unknown. Inspect the retained result and original destination/archive before creating a new write. Reuse an existing artifact when its identity is established. This refusal settles the task; switching source does not resume it.`,
 		);
-	const agent = await api.agent(context);
-	const cwd = api.env?.cwd ?? agent.cwd ?? host.cwd;
-	const branch = await gitBranch(api.env, context);
+	const metadata = await writeMetadata(host, api, context);
 	const destination = params.checkpoint
 		? await checkpointDirectory(readSettings({ agentDir: host.agentDir }).values.checkpointDir, storeDir)
 		: storeDir;
 	return api.memo(
 		"stash.publication",
-		planStashPublication(
-			destination,
-			{ ...params, project: cwd, branch, sessionId: sourceLocator(host, api.conversationId) },
-			new Date(api.now()),
-			params.checkpoint,
-		),
+		planStashPublication(destination, { ...params, ...metadata }, new Date(api.now()), params.checkpoint),
 		context,
 	);
 }
@@ -1160,6 +1183,24 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 			} catch (error) {
 				throw new Error(`stash_write failed: ${error instanceof Error ? error.message : String(error)}`);
 			}
+		},
+	});
+
+	const previewTool = host.durable.defineTool<typeof WriteParams, Durable.JsonObject>({
+		name: "stash_preview",
+		description: STASH_PREVIEW_DESCRIPTION,
+		parameters: WriteParams,
+		structuredOutputSchema: PreviewOutputSchema,
+		replay: "safe",
+		execute: async (params, api, context) => {
+			const metadata = await writeMetadata(host, api, context);
+			context.abortSignal?.throwIfAborted();
+			const result = previewResult({ ...params, ...metadata });
+			return {
+				output: result.content,
+				details: jsonDetails(result.details),
+				structuredOutput: result.structuredContent,
+			};
 		},
 	});
 
@@ -1456,7 +1497,7 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 	return host.durable.defineExtension({
 		name: "stash",
 		sections: [host.durable.section("stash", () => STASH_SECTION_TEXT)],
-		tools: [writeTool, listTool, readTool, editTool, completeTool, rotateTool],
+		tools: [writeTool, previewTool, listTool, readTool, editTool, completeTool, rotateTool],
 		hooks: [
 			host.durable.hook(host.durable.ToolTask, {
 				beforeTool: async (call, api) => {

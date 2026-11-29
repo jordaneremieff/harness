@@ -79,7 +79,7 @@ import type { PrimaryWorkReference } from "./primary-channel.ts";
 import { IntentParams, validateIntentInput } from "./effort-schema.ts";
 import { validateFleetSelection } from "./fleet-status.ts";
 import { createIdCommand } from "./id-command.ts";
-import type { IndependentCommandLaunch } from "./independent-launch.ts";
+import { withIndependentExecution, type IndependentCommandLaunch } from "./independent-launch.ts";
 import { AgentManager, MANAGER_PROTOCOL, PRIMARY_RELOADING_REFUSAL, type AgentCaller } from "./manager.ts";
 import {
 	InspectToolOutputSchema,
@@ -742,8 +742,13 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.events.on("durable:launch-provider", (query) => {
 		if (query === null || typeof query !== "object" || typeof (query as { provide?: unknown }).provide !== "function")
 			throw new Error("Independent launch discovery requires provide()");
-		(query as { provide: (launch: IndependentCommandLaunch) => void }).provide((input) =>
-			getManager().launchIndependent(input),
+		(query as { provide: (launch: IndependentCommandLaunch) => void }).provide(
+			withIndependentExecution((input) => {
+				const manager = getManager();
+				if (input.execution !== undefined && manager.launchIndependent.supportsExecutionOverride !== true)
+					throw new Error("The retained Agent manager does not support execution overrides. Restart Pi to use them.");
+				return manager.launchIndependent(input);
+			}),
 		);
 	});
 	let agentFigures = "";

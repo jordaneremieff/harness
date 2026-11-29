@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
@@ -147,6 +147,48 @@ it("reports handovers that the session writes, reads, edits or picks up, and nev
 	assert.equal(reports.length, 5);
 });
 
+it("previews the complete publication without touching the store or reporting a handover", async () => {
+	const { tools, pi } = registry();
+	const reports: unknown[] = [];
+	pi.events.emit = (name, value) => {
+		if (name === "harness:work-reference") reports.push(value);
+	};
+	const ctx = {
+		cwd: dir,
+		sessionManager: {
+			getSessionId: () => "author",
+			buildSessionProjection: () => SessionManager.inMemory().buildSessionProjection(),
+		},
+	};
+	const credential = "sk-abcdefgh" + "ijklmnop1234";
+	const args = {
+		title: "Restart procedure",
+		summary: `Use ${credential} for the fixture.\n` + "Progress.\n".repeat(6500),
+		decisions: ["Keep both files."],
+		openLoops: ["Which file comes first?"],
+		nextActions: ["Inspect the result."],
+		files: ["docs/start.md"],
+		tags: ["restart"],
+	};
+	const before = await readdir(dir);
+	const preview = await tools.get("stash_preview").execute("preview", args, undefined, undefined, ctx);
+	assert.deepEqual(await readdir(dir), before);
+	assert.deepEqual(reports, []);
+	assert.equal(preview.details.truncated, true);
+	assert.match(preview.content[0].text, /Output truncated/);
+	assert.match(preview.content[0].text, /Use \[REDACTED\] for the fixture\./);
+	assert.ok(!JSON.stringify(preview).includes(credential));
+	const saved = await tools.get("stash_write").execute("write", args, undefined, undefined, ctx);
+	assert.equal(typeof saved.details.path, "string");
+	const markdown = await readFile(String(saved.details.path), "utf8");
+	assert.deepEqual(preview.structuredContent, {
+		markdown: markdown
+			.replace(/^id: .+$/m, 'id: "(assigned on save)"')
+			.replace(/^created: .+$/m, 'created: "(assigned on save)"'),
+	});
+	assert.equal(reports.length, 1);
+});
+
 it("exposes safe reports for write, checkpoint, edit, and completion tools", async () => {
 	const { tools } = registry();
 	const token = "sk-abcdefgh" + "ijklmnop1234";
@@ -225,13 +267,17 @@ it("retains command safety notices without a model acknowledgment in print mode"
 let dir: string;
 let oldStore: string | undefined;
 let oldCheckpoint: string | undefined;
-const contextEnv = ["PI_CODING_AGENT_DIR", "PI_HARNESS_FILE"].map((key) => [key, process.env[key]] as const);
+const writerEnv = ["PI_STASH_WRITER_MODEL", "PI_STASH_WRITER_THINKING_LEVEL"] as const;
+const contextEnv = ["PI_CODING_AGENT_DIR", "PI_HARNESS_FILE", ...writerEnv].map(
+	(key) => [key, process.env[key]] as const,
+);
 
 before(async () => {
 	dir = await mkdtemp(join(tmpdir(), "stash-index-test-"));
 	oldStore = process.env.PI_STASH_DIR;
 	oldCheckpoint = process.env.PI_STASH_CHECKPOINT_DIR;
 	delete process.env.PI_STASH_CHECKPOINT_DIR;
+	for (const key of writerEnv) delete process.env[key];
 	process.env.PI_STASH_DIR = dir;
 	process.env.PI_CODING_AGENT_DIR = dir;
 	process.env.PI_HARNESS_FILE = join(dir, "harness.json");
@@ -256,7 +302,7 @@ describe("stash entrypoint", () => {
 		const { tools, commands, shortcuts, renderers } = registry();
 		assert.deepEqual(
 			[...tools.keys()],
-			["stash_write", "stash_list", "stash_read", "stash_edit", "stash_complete", "stash_rotate"],
+			["stash_write", "stash_preview", "stash_list", "stash_read", "stash_edit", "stash_complete", "stash_rotate"],
 		);
 		assert.deepEqual(
 			[...renderers.keys()],
@@ -1073,6 +1119,46 @@ describe("stash creation", () => {
 		assert.equal(input.sessionId, originalSession);
 		assert.equal(input.branch, "snapshot-branch");
 		assert.equal(launches[0].creatorId, originalSession);
+	});
+
+	it("uses writer settings for ordinary admission and refuses invalid or unsupported explicit overrides", async (t) => {
+		const path = join(dir, "harness.json");
+		t.after(async () => {
+			delete process.env.PI_STASH_WRITER_THINKING_LEVEL;
+			await rm(path);
+		});
+		await writeFile(path, JSON.stringify({ version: 1, stash: { writerModel: "fixture/vendor/model" } }));
+		const { commands, launches, pi, tools } = registry();
+		const command = commands.get("stash");
+		const ctx = creationCtx({}, { hasUI: false });
+		await assert.rejects(command.handler("new explicit route", ctx), /does not support stash writer overrides/);
+		assert.equal(launches.length, 0);
+		pi.events.emit = (event, value) => {
+			if (event !== "durable:launch-provider") return;
+			(value as { provide: (launch: IndependentCommandLaunch) => void }).provide(
+				Object.assign(
+					async (input: IndependentCommandInput) => {
+						launches.push(input);
+						return launchReceipt(input);
+					},
+					{ supportsExecutionOverride: true as const },
+				),
+			);
+		};
+		process.env.PI_STASH_WRITER_THINKING_LEVEL = "off";
+		await command.handler("new explicit route", ctx);
+		assert.deepEqual(launches[0].execution, { model: "fixture/vendor/model", thinkingLevel: "off" });
+		assert.ok(!JSON.stringify(launches[0].command.data).includes("fixture/vendor/model"));
+		process.env.PI_STASH_WRITER_THINKING_LEVEL = "";
+		await assert.rejects(
+			command.handler("new bad level", ctx),
+			/Invalid stash writer settings: stash.writerThinkingLevel/,
+		);
+		assert.equal(launches.length, 1);
+		const written = await tools
+			.get("stash_write")
+			.execute("write", { title: "Direct", summary: "Writer settings do not apply." });
+		assert.match(JSON.stringify(written), /Direct/);
 	});
 
 	it("shows admission status only with UI without caller selection or cancellation", async () => {

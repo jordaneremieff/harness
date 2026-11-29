@@ -44,6 +44,8 @@ export type SettingsBus = {
 	on(channel: string, handler: (data: unknown) => void): () => void;
 };
 
+const writerThinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
 export const settings = {
 	slice: "stash",
 	fields: {
@@ -100,6 +102,21 @@ export const settings = {
 			description: "Working-checkpoint directory, separate from the handover store.",
 			defaultText: "<dir>/checkpoints",
 		},
+		writerModel: {
+			apply: "use",
+			type: "string",
+			env: "PI_STASH_WRITER_MODEL",
+			description:
+				"Exact provider/model for the independent /stash new writer. Unset follows the workspace Pi default.",
+		},
+		writerThinkingLevel: {
+			apply: "use",
+			type: "enum",
+			env: "PI_STASH_WRITER_THINKING_LEVEL",
+			choices: writerThinkingLevels,
+			description:
+				"Thinking level for the independent /stash new writer. Unset follows Pi defaults for the selected model.",
+		},
 	},
 } as const;
 
@@ -111,14 +128,17 @@ export type StashSettings = {
 	stopPercent: number;
 	intakeTokenBudget: number | undefined;
 	checkpointDir: string;
+	writerModel?: string;
+	writerThinkingLevel?: (typeof writerThinkingLevels)[number];
 };
 export type Snapshot = Omit<SettingsPublication, "declaration"> & { values: StashSettings };
 type Field = {
-	type: "path" | "boolean" | "number" | "integer";
+	type: "path" | "boolean" | "number" | "integer" | "string" | "enum";
 	env: string;
 	description: string;
 	default?: number | boolean;
 	defaultText?: string;
+	choices?: readonly string[];
 	min?: number;
 	max?: number;
 };
@@ -237,6 +257,15 @@ function selectedValue(field: Field, input: unknown, origin: Origin, agentDir: s
 	if (field.type === "path") return checkedPath(value, agentDir);
 	if (field.type === "boolean") {
 		if (typeof value !== "boolean") throw new Error("Invalid boolean");
+		return value;
+	}
+	if (field.type === "string") {
+		if (!textValid(value) || value.length > 4096 || !/^[^\s/:]+\/\S+$/u.test(value))
+			throw new Error("Invalid provider/model identity");
+		return value;
+	}
+	if (field.type === "enum") {
+		if (typeof value !== "string" || !field.choices?.includes(value)) throw new Error("Invalid choice");
 		return value;
 	}
 	return checkedNumber(field, value);

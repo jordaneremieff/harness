@@ -265,8 +265,10 @@ describe("distiller system prompt", () => {
 });
 
 describe("payload parsing", () => {
-	it("accepts a fenced JSON block", () => {
-		const result = parseDistillPayload(`Here you go:\n\`\`\`json\n${JSON.stringify(VALID_PAYLOAD)}\n\`\`\`\n`);
+	it("accepts a fenced JSON block with surrounding prose", () => {
+		const result = parseDistillPayload(
+			`Here you go:\n\`\`\`json\n${JSON.stringify(VALID_PAYLOAD)}\n\`\`\`\nEnd of artifact.`,
+		);
 		assert.equal(result.kind, "payload");
 		if (result.kind === "payload") assert.equal(result.payload.title, "Tool migration");
 	});
@@ -274,6 +276,28 @@ describe("payload parsing", () => {
 	it("accepts raw JSON", () => {
 		const result = parseDistillPayload(JSON.stringify(VALID_PAYLOAD));
 		assert.equal(result.kind, "payload");
+	});
+
+	it("preserves embedded Markdown fences in bare and wrapped JSON", () => {
+		const payload = {
+			...VALID_PAYLOAD,
+			openLoops: [],
+			summary: "Use this configuration:\n\n```ini\nmode=local\n```\n\nKeep the file.",
+		};
+		const json = JSON.stringify(payload);
+		assert.deepEqual(parseDistillPayload(json), { kind: "payload", payload });
+		assert.deepEqual(
+			parseDistillPayload(`Here is the artifact:\r\n\`\`\`json\r\n${json}\r\n\`\`\`\r\nEnd of artifact.`),
+			{
+				kind: "payload",
+				payload,
+			},
+		);
+		const rawControls = json.replaceAll("\\n", "\n");
+		assert.deepEqual(parseDistillPayload(`\`\`\`json\n${rawControls}\n\`\`\`\nEnd of artifact.`), {
+			kind: "payload",
+			payload,
+		});
 	});
 
 	it("recognizes the SKIP marker, fenced or bare", () => {

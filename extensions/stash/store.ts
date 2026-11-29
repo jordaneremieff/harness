@@ -218,16 +218,26 @@ async function publishStash(
 	for (let attempt = 1; attempt <= 10_000; attempt++) {
 		const id = attempt === 1 ? baseId : `${baseId}-${attempt}`;
 		const record = recordFor(id, created, input);
-		const serialized = serializeArtifact(record);
-		const bytes = Buffer.byteLength(serialized, "utf8");
-		if (bytes > MAX_STASH_BYTES) {
-			throw new Error(`stash artifact is ${bytes} bytes; maximum is ${MAX_STASH_BYTES}`);
-		}
+		const serialized = serializeForPublication(record);
 		const path = join(dir, `${id}.md`);
 		const temporary = join(dir, `.${id}.${randomUUID()}.tmp`);
 		if (await publishArtifact(temporary, path, serialized)) return { record, path, redactions: scanned.report };
 	}
 	throw new Error(`could not allocate a unique stash id for ${baseId}`);
+}
+
+function serializeForPublication(record: StashRecord): string {
+	const markdown = serializeArtifact(record);
+	const bytes = Buffer.byteLength(markdown, "utf8");
+	if (bytes > MAX_STASH_BYTES) throw new Error(`stash artifact is ${bytes} bytes; maximum is ${MAX_STASH_BYTES}`);
+	return markdown;
+}
+
+/** The store assigns the id and creation time on publication, never on preview. */
+export function previewStash(input: StashInput) {
+	const { payload, report } = redactPayloadWithReport(input);
+	const markdown = serializeForPublication(recordFor("(assigned on save)", "(assigned on save)", payload));
+	return { markdown, redactions: report };
 }
 
 /** Write a fully materialized artifact with an atomic, no-clobber link. */
@@ -261,9 +271,7 @@ export function planStashPublication(
 	const operationId = randomUUID();
 	const created = utcTimestamp(now);
 	const id = `${created}-${slugify(scanned.payload.title)}-${operationId}`;
-	const serialized = serializeArtifact(recordFor(id, created, scanned.payload));
-	const bytes = Buffer.byteLength(serialized, "utf8");
-	if (bytes > MAX_STASH_BYTES) throw new Error(`stash artifact is ${bytes} bytes; maximum is ${MAX_STASH_BYTES}`);
+	const serialized = serializeForPublication(recordFor(id, created, scanned.payload));
 	return {
 		version: 1,
 		operationId,
@@ -358,16 +366,16 @@ function headerUnclosed(text: string): boolean {
 	return !lines.slice(1).some((line) => line.trim() === "---");
 }
 
-async function readPrefix(
-	path: string,
-	maxBytes: number,
-): Promise<{ text: string; truncated: boolean; size: number; identity: { dev: number; ino: number } }> {
-	const limit = Math.max(0, Math.floor(maxBytes));
+/** Verify the header boundary and read any preview from the same descriptor. */
+async function readArtifactPrefix(path: string, previewBytes = 0) {
 	const { handle, info } = await openRegular(path);
-	try {
-		if ((info.mode & 0o7777) !== 0o600) await handle.chmod(0o600);
-		const buffer = Buffer.alloc(limit + 1);
-		let bytesRead = 0;
+	const identity = { dev: info.dev, ino: info.ino };
+	let buffer = Buffer.alloc(0);
+	let bytesRead = 0;
+	async function readThrough(limit: number) {
+		const next = Buffer.alloc(limit + 1);
+		buffer.copy(next, 0, 0, bytesRead);
+		buffer = next;
 		while (bytesRead < buffer.length) {
 			const result = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead);
 			if (result.bytesRead === 0) break;
@@ -375,17 +383,35 @@ async function readPrefix(
 		}
 		const truncated = info.size > limit || bytesRead > limit;
 		let end = Math.min(bytesRead, limit);
-		// A byte-bounded cut can split a multi-byte UTF-8 character; back off
-		// trailing continuation bytes so the decoded prefix never ends in U+FFFD.
-		if (truncated) {
-			while (end > 0 && (buffer[end] & 0xc0) === 0x80) end--;
-		}
+		// The lookahead byte distinguishes a UTF-8 continuation from a complete character.
+		while (end > 0 && end < bytesRead && (buffer[end] & 0xc0) === 0x80) end--;
 		return {
 			text: buffer.subarray(0, end).toString("utf8"),
 			truncated,
-			size: Math.max(info.size, bytesRead),
-			identity: { dev: info.dev, ino: info.ino },
+			endsAtLineBoundary: !truncated || (end < bytesRead && buffer[end] === 0x0a),
+			identity,
 		};
+	}
+	try {
+		if ((info.mode & 0o7777) !== 0o600) await handle.chmod(0o600);
+		let prefix = await readThrough(HEADER_SCAN_BYTES);
+		// A prefix ending with `---` can be only the start of a longer line.
+		const completeLines = prefix.endsAtLineBoundary
+			? prefix.text
+			: prefix.text.slice(0, prefix.text.lastIndexOf("\n") + 1);
+		if ((!prefix.truncated || completeLines.length > 0) && !headerUnclosed(completeLines)) {
+			return prefix.truncated && previewBytes > 0 ? await readThrough(HEADER_SCAN_BYTES + previewBytes) : prefix;
+		}
+		if (prefix.truncated && info.size <= MAX_STASH_BYTES) prefix = await readThrough(MAX_STASH_BYTES);
+		if (prefix.truncated) {
+			throw new Error(
+				`artifact header did not close in the ${HEADER_SCAN_BYTES}-byte scan window for oversized artifacts; its state cannot be verified`,
+			);
+		}
+		if (headerUnclosed(prefix.text)) {
+			throw new Error("artifact header never closes; its state cannot be verified");
+		}
+		return prefix;
 	} finally {
 		await handle.close();
 	}
@@ -431,17 +457,11 @@ async function listingEntry(dir: string, name: string, options: ListOptions): Pr
 		previewError: undefined,
 	};
 	try {
-		const previewBytes = Math.min(MAX_STASH_BYTES - HEADER_SCAN_BYTES, Math.max(0, options.previewBytes ?? 0));
-		const prefix = await readPrefix(path, HEADER_SCAN_BYTES + previewBytes);
-		// Every consumer uses the same bounded header window for lifecycle decisions.
-		const headerPrefix = previewBytes > 0 ? await readPrefix(path, HEADER_SCAN_BYTES) : prefix;
-		if (headerUnclosed(headerPrefix.text)) {
-			throw new Error(
-				headerPrefix.truncated
-					? `artifact header is longer than the ${HEADER_SCAN_BYTES}-byte scan window; its state cannot be verified`
-					: "artifact header never closes; its state cannot be verified",
-			);
-		}
+		const previewBytes = Math.min(
+			MAX_STASH_BYTES - HEADER_SCAN_BYTES,
+			Math.max(0, Math.floor(options.previewBytes ?? 0)),
+		);
+		const prefix = await readArtifactPrefix(path, previewBytes);
 		const parsed = parseFrontmatter(prefix.text);
 		entry.meta = normalizeMeta(name, parsed.meta);
 		if (options.previewBytes !== undefined) {
@@ -1029,18 +1049,11 @@ async function publishArchive(
 }
 
 async function readRotationSource(located: Extract<LocatedArtifact, { ok: true }>) {
-	let prefix: Awaited<ReturnType<typeof readPrefix>>;
+	let prefix: Awaited<ReturnType<typeof readArtifactPrefix>>;
 	try {
-		prefix = await readPrefix(located.path, HEADER_SCAN_BYTES);
+		prefix = await readArtifactPrefix(located.path);
 	} catch (error) {
 		throw new Error(`failed to read ${located.path}: ${error instanceof Error ? error.message : String(error)}`);
-	}
-	if (headerUnclosed(prefix.text)) {
-		throw new Error(
-			prefix.truncated
-				? `stash ${located.id} has a header longer than the ${HEADER_SCAN_BYTES}-byte scan window; its state cannot be verified for rotation`
-				: `stash ${located.id} has a header that never closes; its state cannot be verified for rotation`,
-		);
 	}
 	return { prefix, state: currentState(parseFrontmatter(prefix.text).meta) };
 }

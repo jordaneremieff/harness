@@ -269,6 +269,10 @@ interface IndependentCommandInput {
   readonly creatorId: string;
   readonly cwd: string;
   readonly name?: string;
+  readonly execution?: {
+    readonly model?: string; // Exact provider/model identity.
+    readonly thinkingLevel?: ModelThinkingLevel; // Pi's level, including "off".
+  };
   readonly command: {
     readonly name: string;
     readonly args?: string;
@@ -285,8 +289,10 @@ interface IndependentCommandReceipt {
     readonly text: string;
   };
 }
-type IndependentCommandLaunch =
-  (input: IndependentCommandInput) => Promise<IndependentCommandReceipt>;
+type IndependentCommandLaunch = {
+  (input: IndependentCommandInput): Promise<IndependentCommandReceipt>;
+  readonly supportsExecutionOverride?: true;
+};
 ```
 
 Ordinary callers discover a launch provider synchronously:
@@ -304,21 +310,30 @@ const receipt = await providers[0](input);
 
 Discovery has no asynchronous effects. No provider and multiple providers fail
 before launch. The Durable contribution host exposes the same function as
-`host.launchIndependent`. No new model tool or slash command is registered.
+`host.launchIndependent`. When either execution field is explicit, the caller
+requires `supportsExecutionOverride === true` before launch. This prevents an
+older provider from silently ignoring an override. No new model tool or slash
+command is registered.
 
 The host reads fresh cwd-bound Pi settings after normal project-trust
-resolution. It resolves `enabledModels` through Pi's public scope resolver,
-prefers a saved default inside that scope, and otherwise uses its first model.
-With no resolved scope, Pi's public SDK supplies model fallback. An unprompted
-in-memory SDK session supplies per-model/default thinking and capability
-clamping, then is disposed. The host neither prompts that session nor writes
-model defaults. It does not inherit invocation flags or caller model/thinking.
+resolution. Without a model override, it resolves `enabledModels` through
+Pi's public scope resolver, prefers a saved default inside that scope, and
+otherwise uses its first model. With no resolved scope, Pi's public SDK
+supplies model fallback. An explicit model must match exactly in the available
+catalog and, if `enabledModels` is nonempty, in its resolved scope. No fallback
+applies to an unavailable explicit model. An explicit thinking level overrides
+the scope suffix; otherwise the suffix for the selected model takes precedence
+over Pi's per-model and global defaults. An unprompted in-memory SDK session
+applies those defaults and model capability limits, then is disposed. The host
+neither prompts that session nor writes model defaults. It does not inherit
+invocation flags or caller model/thinking.
 
 The creator and invocation identities select one existing catalog root. The
-host records the chosen model/thinking, input digest, and evaluated project
-trust before opening it. A session-only trust answer remains session-only; the
-host carries its evaluated result without writing it into the trust store.
-Replay uses those retained choices and rejects different command input. The
+host records the effective model and thinking level, input digest (including
+any execution overrides), and evaluated project trust before opening it. A
+session-only trust answer remains session-only; the host carries its evaluated
+result without writing it into the trust store. Replay uses those retained
+choices and rejects different command input or execution overrides. The
 owning contribution commits replay-safe native work keyed by `invocationId` and
 rejects conflicting data before returning its admission text.
 

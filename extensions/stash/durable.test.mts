@@ -29,13 +29,17 @@ import { mergeRedactionReports, redactSecretsWithReport } from "./redact.ts";
 import { editStash, rotateStash, transitionStash, listStashes, readStash, writeStash } from "./store.ts";
 
 const context = BACKGROUND_CONTEXT;
-const oldHarnessFile = process.env.PI_HARNESS_FILE;
+const env = ["PI_HARNESS_FILE", "PI_STASH_WRITER_MODEL", "PI_STASH_WRITER_THINKING_LEVEL"].map(
+	(key) => [key, process.env[key]] as const,
+);
 before(() => {
-	delete process.env.PI_HARNESS_FILE;
+	for (const [key] of env) delete process.env[key];
 });
 after(() => {
-	if (oldHarnessFile === undefined) delete process.env.PI_HARNESS_FILE;
-	else process.env.PI_HARNESS_FILE = oldHarnessFile;
+	for (const [key, saved] of env) {
+		if (saved === undefined) delete process.env[key];
+		else process.env[key] = saved;
+	}
 });
 
 interface TestHarness {
@@ -665,6 +669,7 @@ test("declares an explicit replay class for every tool", async (t) => {
 	const h = await startHarness(t);
 	const classes = new Map((h.extension.tools ?? []).map((tool) => [tool.name, tool.replay]));
 	assert.equal(classes.get("stash_write"), "safe");
+	assert.equal(classes.get("stash_preview"), "safe");
 	assert.equal(classes.get("stash_list"), "safe");
 	assert.equal(classes.get("stash_read"), "safe");
 	assert.equal(classes.get("stash_edit"), "unsafe");
@@ -743,7 +748,8 @@ test("keeps native list text and UI details separate from structured output", { 
 	assert.ok(listTool?.structuredOutputSchema);
 	assert.equal("outputSchema" in listTool, false);
 	for (const tool of h.extension.tools ?? []) {
-		if (tool.name !== "stash_list") assert.equal(tool.structuredOutputSchema, undefined);
+		if (tool.name === "stash_preview") assert.ok(tool.structuredOutputSchema);
+		else if (tool.name !== "stash_list") assert.equal(tool.structuredOutputSchema, undefined);
 	}
 });
 
@@ -751,8 +757,10 @@ test("native codemode receives list objects, text results, and both error forms"
 	const h = await startHarness(t, undefined, true);
 	capacityOff(t);
 	const code = `
+const draft = {title: "Nested handover", summary: "Nested fixture body.", tags: ["nested"], nextActions: ["Inspect the file."]};
+const { markdown } = await tools.stash_preview(draft);
 const empty = await tools.stash_list({});
-const written = await tools.stash_write({title: "Nested handover", summary: "Nested fixture body."});
+const written = await tools.stash_write(draft);
 const recent = await tools.stash_list({});
 const id = recent.records[0].id;
 const search = await tools.stash_list({query: "Nested fixture body."});
@@ -761,7 +769,7 @@ const error = await tools.stash_list({cursor: "invalid"});
 let rejection = "";
 try { await tools.stash_read({id: "missing-artifact"}); }
 catch (e) { rejection = e.message; }
-text("NATIVE_RESULT=" + JSON.stringify({empty, written, recent, search, read, error, rejection}));
+text("NATIVE_RESULT=" + JSON.stringify({markdown, empty, written, recent, search, read, error, rejection}));
 `;
 	await answerWith(
 		h.root,
@@ -775,6 +783,11 @@ text("NATIVE_RESULT=" + JSON.stringify({empty, written, recent, search, read, er
 	const payload = result.text.match(/NATIVE_RESULT=(.+)/)?.[1];
 	assert.ok(payload, result.text);
 	const parsed = JSON.parse(payload);
+	const saved = await readFile(join(h.storeDir, `${parsed.recent.records[0].id}.md`), "utf8");
+	assert.equal(
+		parsed.markdown,
+		saved.replace(/^id: .+$/m, 'id: "(assigned on save)"').replace(/^created: .+$/m, 'created: "(assigned on save)"'),
+	);
 	assert.equal(parsed.empty.kind, "recent");
 	assert.deepEqual(parsed.empty.records, []);
 	assert.equal(parsed.empty.coverage.complete, null);
@@ -1770,8 +1783,10 @@ test("native caller captures and silently launches without a caller task or resp
 	assert.equal((await h.harness.commit((tx) => tx.scanTasks({ kind: "stash.distill" }, 10), context)).items.length, 0);
 });
 
-test("native command retries retain the first snapshot after caller progress and uncertain admission", async (t) => {
+test("native command retries retain the first source and writer choices after uncertain admission", async (t) => {
 	const h = await startHarness(t);
+	const path = join(h.host.agentDir, "harness.json");
+	await writeFile(path, JSON.stringify({ version: 1, stash: { writerModel: "fixture/first" } }));
 	const command = h.contribution.commands?.[0];
 	assert.ok(command);
 	const launch = h.host.launchIndependent;
@@ -1781,6 +1796,7 @@ test("native command retries retain the first snapshot after caller progress and
 		if (++attempts === 1) throw new Error("admission response lost");
 		return receipt;
 	});
+	Object.assign(h.host.launchIndependent, { supportsExecutionOverride: true });
 	const call = {
 		args: "new original hint",
 		conversation: h.root,
@@ -1790,6 +1806,21 @@ test("native command retries retain the first snapshot after caller progress and
 		harness: h.harness,
 	};
 	await assert.rejects(command.run(call), /admission response lost/);
+	const capture = Durable.defineDocFamily<{ input?: Durable.JsonObject }, null>({
+		kind: "stash.launch",
+		version: 1,
+		checkpointWhen: () => false,
+		family: true,
+		scope: "conversation",
+		history: "latest",
+		fork: "initial",
+		initial: () => ({}),
+	});
+	const explicit = await h.harness.snapshot(capture, h.root.id, call.invocationId, context);
+	assert.ok(explicit?.input);
+	assert.throws(() => readDistillInput(explicit.input), /Invalid stash creation hint/);
+	assert.deepEqual(h.launches[0].execution, { model: "fixture/first" });
+	await writeFile(path, JSON.stringify({ version: 1, stash: { writerThinkingLevel: "off" } }));
 	await h.root.commit(
 		(tx) =>
 			tx.appendEntry(h.root.id, {
@@ -1807,6 +1838,12 @@ test("native command retries retain the first snapshot after caller progress and
 	assert.equal(await command.run({ ...call, invocationId: "retry-2" }), "");
 	assert.match(JSON.stringify(h.launches[2]), /LATER_CALLER_CONTEXT/);
 	assert.equal(h.launches[2].cwd, "/different-caller-workspace");
+	assert.deepEqual(h.launches[2].execution, { thinkingLevel: "off" });
+	await writeFile(path, JSON.stringify({ version: 1, stash: {} }));
+	assert.equal(await command.run({ ...call, invocationId: "retry-3" }), "");
+	const freshDefault = await h.harness.snapshot(capture, h.root.id, "retry-3", context);
+	assert.deepEqual(readDistillInput(freshDefault?.input), readDistillInput(h.launches[3].command.data));
+	assert.equal(h.launches[3].execution, undefined);
 	assert.equal(h.faux.state.callCount, 0);
 });
 

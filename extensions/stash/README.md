@@ -13,6 +13,7 @@ The agent distills an effort into a durable Markdown handover. The extension own
 | Surface | Kind | Purpose |
 |---|---|---|
 | `stash_write` | tool | Persist a self-contained handover with project, branch, and session metadata; `checkpoint: true` saves provisional working material in the explicit checkpoints collection. |
+| `stash_preview` | tool | Render the complete redacted Markdown from the same arguments as `stash_write`, without saving a file. |
 | `stash_list` | tool | List recent artifacts or search content in one collection with stateless continuation. Handovers are the default; checkpoints are explicit and provisional. |
 | `stash_read` | tool | Read by exact id or unique prefix in the selected collection without changing lifecycle state. Returns a digest for edits, and for an active handover says that an edit needs `allowActive: true`. Results are capped at 50 KiB or 2000 lines and include the path when truncated. |
 | `stash_edit` | tool | Correct or amend the saved body with revision-checked exact replacements; preserve the title, metadata, and lifecycle. |
@@ -48,6 +49,21 @@ is a provisional working synthesis saved in a separate, explicitly selected coll
    request without changing the saved body; an edit changes that body.
 4. Close finished work with `stash_complete` and a concrete outcome. Use
    [Lifecycle](#lifecycle) for deliberate release, reopen, and archive actions.
+
+If a handover needs a prose check, build the `stash_write` arguments once and
+pass them to `stash_preview`. Check its structured `markdown` value, not just
+the summary. It includes the title, tags, file references and every body
+section after redaction. The on-screen excerpt has a size limit; the structured
+value is complete. The preview uses placeholders for the id and time. The write
+captures the workspace, branch and session at the time of the call and assigns
+the final id and time. A preview neither reserves a filename nor changes either
+store. Pass the checked arguments to `stash_write`; if the arguments change,
+preview them again. A checker that skips frontmatter does not inspect the tags.
+
+For a later correction, read the saved handover, edit the body with that
+revision's digest, then check the whole saved file. If another write changes
+the digest, read again and decide whether the correction still applies. A
+preview is not a revision token and never permits a saved edit.
 
 For operator pickup, `/stash get <id>` activates the handover and delivers it as
 one request. Bare `/stash` opens the Stashes view in Pi's interactive terminal
@@ -88,6 +104,7 @@ the same text, not a cursor, omitted records or withheld content.
 - `stash_write` reports the saved handover or provisional checkpoint, with its
   identifier and path. Only a handover offers a pickup command. Expansion shows
   sizes instead of the supplied body fields.
+- `stash_preview` shows that nothing was saved. Expansion shows the rendered draft within the display bound.
 - `stash_list` shows recent records or the matches on a search page. It keeps
   coverage separate from match count; an empty page does not establish absence.
   When the page has a cursor, expansion shows the exact continuation arguments
@@ -522,8 +539,9 @@ apply.
 The `settings.ts` declaration and local reader/publisher use the
 [settings contract](../../docs/conventions/extension-config.md): environment input, then the
 `stash` section in `<agentDir>/harness.json`, then the declared default.
-Invalid selected scalar input uses its safe default and reports the rejected
-source. It never falls through to a file value beneath an invalid override.
+Invalid selected scalar input reports the rejected source and never falls
+through to a file value beneath an invalid override. Invalid writer settings
+refuse `/stash new`; other scalar settings use their safe defaults.
 Environment booleans accept `0`, `1`, `false`, and `true`; file values use JSON
 booleans. Hooks and commands read fresh capacity values. The native host captures
 its handover directory at creation; ordinary operations read the directory when
@@ -540,6 +558,8 @@ that an existing runtime applied them.
 | stopPercent | `PI_STASH_STOP_PERCENT` | number | 95 | next use | max 100 | Positive stop threshold, strictly above the decision threshold. |
 | intakeTokenBudget | `PI_STASH_INTAKE_TOKEN_BUDGET` | integer | unset | next use | min 1 | Positive token budget for the unknown-usage text-intake trigger. |
 | checkpointDir | `PI_STASH_CHECKPOINT_DIR` | path | &lt;dir&gt;/checkpoints | next use | none | Working-checkpoint directory, separate from the handover store. |
+| writerModel | `PI_STASH_WRITER_MODEL` | string | unset | next use | none | Exact provider/model for the independent /stash new writer. Unset follows the workspace Pi default. |
+| writerThinkingLevel | `PI_STASH_WRITER_THINKING_LEVEL` | enum | unset | next use | off, minimal, low, medium, high, xhigh, max | Thinking level for the independent /stash new writer. Unset follows Pi defaults for the selected model. |
 <!-- harness:settings:end -->
 
 All thresholds must be positive. When capacity is enabled, they must satisfy
@@ -552,7 +572,7 @@ All relative paths resolve against the host's agent directory, not the invoking
 session's cwd. The checkpoint default derives from the effective handover
 directory. Neither paths nor the machine document expand `~` or environment
 variables. The settings document does not contain artifacts, capacity episodes,
-distillation jobs, or provider/model selection.
+distillation jobs, or effective model selections for individual jobs.
 
 A working checkpoint uses the same bounded Markdown format, redaction, private
 permissions, and no-clobber publication as a handover. It lives in a separate
@@ -763,13 +783,24 @@ entries.
 
 ### Distillation model and thinking
 
-The independent host selects fresh Pi configuration defaults for the invocation
-workspace, with the host's resolved project trust. It does not inherit the
-caller's selected model or thinking level. Configured model scope, saved defaults,
-per-model thinking, global thinking, authentication, and capability clamping
-follow Pi's ordinary fresh-session selection. The host persists that pair before
-admission, so a restart does not reselect it. Stash has no separate model or
-thinking override. Selection does not change the caller or settings files.
+Set `stash.writerModel`, `stash.writerThinkingLevel`, or both to give the
+independent `/stash new` writer its own defaults. Each environment variable
+in the settings table overrides only its field. Omit a field to follow fresh
+Pi settings for the invocation workspace, subject to project trust. The
+writer does not inherit the caller's live model, thinking level, or agent
+preset. Direct `stash_write` still uses the active conversation.
+
+Use the exact `provider/model` identity for `writerModel`. The model must
+be available under Pi's provider authentication and match an enabled model
+when the workspace has a nonempty `enabledModels` list. An invalid setting or
+unavailable explicit model causes an error before admission. The writer does
+not substitute another model for an explicit choice.
+
+If `writerThinkingLevel` is unset, Pi uses the selected model's `enabledModels`
+suffix first, then the per-model and global defaults. Pi clamps the requested
+level to that model's capabilities. The host records the effective pair before
+admission and reuses it after restart. Selection leaves the caller and Pi
+settings files unchanged.
 
 Generation uses native Durable conversation submissions with stable request IDs.
 The native host owns provider execution, retries, usage, and restart recovery;
@@ -824,7 +855,7 @@ stash capability as a primary session. The ordinary factory emits one
 (`source`). The [agent extension](../agent/README.md) owns contribution
 discovery and host installation.
 
-The native extension supplies `stash_write`, `stash_list`, `stash_read`,
+The native extension supplies `stash_write`, `stash_preview`, `stash_list`, `stash_read`,
 `stash_edit`, `stash_complete`, and `stash_rotate` with the same parameter schemas,
 tool descriptions, and model guidance as the ordinary tools. Artifacts remain
 files in the external store; Durable documents hold capacity and distillation
@@ -837,6 +868,7 @@ handover discovery. Each tool declares its replay class explicitly:
 | Tool | Replay | Why |
 |---|---|---|
 | `stash_write` | `safe` | The call retains a complete redacted publication plan before the effect. Replay reacquires its unique filename in the store or archive without rewriting supported body or lifecycle changes. |
+| `stash_preview` | `safe` | Read-only; it renders the current draft without publishing it. |
 | `stash_list` | `safe` | Read-only; a rerun repeats no external effect. |
 | `stash_read` | `safe` | Read-only; a rerun repeats no external effect. |
 | `stash_edit` | `unsafe` | Body publication is not automatically replayed after interruption. Read the current artifact before another attempt. |
@@ -847,7 +879,8 @@ Native tools return model-visible blocks through `output` and UI metadata
 through `details`. `stash_list` declares `structuredOutputSchema` with the same
 schema as the ordinary tool's `outputSchema`, and returns its bounded recent,
 search, or error value through `structuredOutput`. Native code mode scripts
-receive that value, including data-bearing list errors. Other stash tools declare
+receive that value, including data-bearing list errors. `stash_preview` returns the complete
+redacted Markdown through structured output on both hosts. Other stash tools declare
 no structured schema: successful nested calls return bounded text, and failed
 calls reject in scripts. The ordinary tools retain `content` and
 `structuredContent`. `stash_edit`, `stash_complete`, and `stash_rotate` use
@@ -961,11 +994,13 @@ caller captures its committed model context and source identity before launch,
 then uses the same independent-host contract as the ordinary command. The
 conversation-scoped `stash.launch` document family retains the first snapshot
 under its invocation ID, including after an uncertain admission response. A
-retry reuses that input despite later caller progress; a changed hint with the
-same ID refuses. The captured hint is credential-redacted; a digest of its
-original bytes binds retries without retaining removed values. This retained
-input is not job monitoring. Neither entrypoint
-creates a distillation task in the caller.
+retry reuses that source and any captured writer overrides despite later caller
+progress or settings changes; a changed hint with the same ID refuses. Explicit
+overrides use an input shape that an older reader refuses rather than launching
+with workspace defaults. The captured hint is credential-redacted; a digest of
+its original bytes binds retries without retaining removed values. This retained
+input is not job monitoring. Neither entrypoint creates a distillation task in
+the caller.
 
 The worker receives validated structured command data with the captured source,
 hint, project, branch, source session, and target store. In one native commit it
@@ -1039,7 +1074,7 @@ Each artifact is `<utcTimestamp>-<slug>[-<collision>].md` with JSON-valued front
 - Artifact opens use `O_NONBLOCK` and reject non-regular descriptors before reads or permission changes. A pipe that replaces an artifact after directory discovery is refused without waiting for a peer, including during the initial permission sweep.
 - Symlinks are ignored during discovery and reads. Mutation rechecks reject a selected target that is no longer the same regular file. Ordinary Node APIs cannot make the entire ancestor path descriptor-relative, so this is a private same-user local store rather than a claim of immunity to a hostile process replacing directory ancestors.
 - New artifacts and reads are capped at 256 KiB. Oversized historical files are rejected without being loaded wholesale.
-- Rotation validates the `.trash` subdirectory as a real directory before enforcing `0700`; a symlink is rejected without changing its target. The bounded header read captures the file identity. Rotation first pins that inode with an exclusive hard link at a private, randomly named temporary path inside `.trash`, then verifies its identity before publishing the final archive name. A source replacement at the first link is refused without occupying the archive name; cleanup removes only the temporary link this call created. An exclusive same-filesystem link from the verified temporary path publishes the archive without replacing an existing archive, including concurrent publication. Rotation rechecks the source and archive identities before removing the source. A source replacement after temporary verification leaves the verified archive and replacement source intact when the recheck detects it. A source-removal failure retains the archive and reports its path; no rollback unlinks the final archive name, even if another process replaced it. An interruption or failed temporary cleanup can leave a private dot-hidden temporary link; cleanup failure after publication does not reverse the publication result. Rotation reads only the bounded header through every tool, command, and browser path, so the 256 KiB read limit does not prevent archival. The header must close inside the 16 KiB scan window; an unreadable header refuses rotation with the state unverified.
+- Rotation validates the `.trash` subdirectory as a real directory before enforcing `0700`; a symlink is rejected without changing its target. The bounded header read captures the file identity. Rotation first pins that inode with an exclusive hard link at a private, randomly named temporary path inside `.trash`, then verifies its identity before publishing the final archive name. A source replacement at the first link is refused without occupying the archive name; cleanup removes only the temporary link this call created. An exclusive same-filesystem link from the verified temporary path publishes the archive without replacing an existing archive, including concurrent publication. Rotation rechecks the source and archive identities before removing the source. A source replacement after temporary verification leaves the verified archive and replacement source intact when the recheck detects it. A source-removal failure retains the archive and reports its path; no rollback unlinks the final archive name, even if another process replaced it. An interruption or failed temporary cleanup can leave a private dot-hidden temporary link; cleanup failure after publication does not reverse the publication result. Recent listing, browser previews, and rotation verify the header in the same way. Header verification starts with a 16 KiB prefix and extends to the 256 KiB artifact limit only when the header needs more bytes and the artifact fits. A partial line is not a closing delimiter. Rotation still accepts an oversized body when the header closes within the first scan. Without a verified header, the list reports unknown state and rotation refuses.
 - Malformed frontmatter falls back to filename metadata instead of hiding other artifacts.
 
 Artifacts are retained until the operator explicitly removes their exact `.md`

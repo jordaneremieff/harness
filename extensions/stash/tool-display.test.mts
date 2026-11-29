@@ -64,7 +64,7 @@ it("publishes only its registered display fields at load and on current requests
 		assert.equal(publication.version, 1);
 		assert.deepEqual(
 			publication.tools.map((tool) => tool.name),
-			["stash_write", "stash_list", "stash_read", "stash_edit", "stash_complete", "stash_rotate"],
+			["stash_write", "stash_preview", "stash_list", "stash_read", "stash_edit", "stash_complete", "stash_rotate"],
 		);
 		assert.equal(
 			publication.tools.length,
