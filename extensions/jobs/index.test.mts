@@ -16,6 +16,7 @@ import { createJobActivity, formatStatusRecord, recordId } from "./activity.ts";
 import { COMPLETION_LIMITS, JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import registerJobs from "./index.ts";
 import { JOB_LIMITS, type JobLogs, type JobSnapshot } from "./manager.ts";
+import { TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
 import { YIELD_ENDED_TEXT, YIELD_REFUSED, YIELD_TOOL, type YieldDetails } from "./yield.ts";
 
 interface Result {
@@ -26,6 +27,7 @@ interface Result {
 }
 interface Tool {
 	name: string;
+	promptGuidelines?: string[];
 	outputSchema: Schema;
 	parameters: { properties: Record<string, unknown>; additionalProperties?: boolean };
 	execute(
@@ -236,6 +238,11 @@ describe("Command Jobs adapter", () => {
 			assert.equal(contribution.name, "jobs");
 			assert.equal(contribution.source, new URL("./index.ts", import.meta.url).pathname);
 			assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
+			assert.equal(
+				(pi.tool("bash").parameters.properties.timeout as { description?: string }).description,
+				TIMEOUT_DESCRIPTION,
+			);
+			assert.ok(pi.tool("bash").promptGuidelines?.includes(timeoutGuidance("turn")), "bash guidance sizes time limits");
 			const schema = pi.tool("bash").outputSchema;
 			assert.ok("anyOf" in schema && Array.isArray(schema.anyOf));
 			assert.deepEqual(schema.anyOf[0], createBashToolDefinition(root).outputSchema);
@@ -723,13 +730,19 @@ describe("Command Jobs adapter", () => {
 			arguments: { action: "status", id },
 		});
 		try {
-			const started = await call("bash", { command: "sleep 30", background: true });
+			const started = await call("bash", { command: "sleep 30", background: true, timeout: 600 });
 			const id = jobOf(started).id;
 			assert.equal(
 				textOf(started),
 				`${JSON.stringify(started.details, null, 2)}\n\nJob ${id} runs in the background. Its completion message arrives only after your turn ends; do not check its status or logs to wait for it. ${end}`,
 			);
 			assert.deepEqual(started.structuredContent, started.details, "the next step stays out of the structured result");
+			const unlimited = await call("bash", { command: "sleep 30", background: true });
+			assert.equal(
+				stepOf(textOf(unlimited)),
+				`Job ${jobOf(unlimited).id} runs in the background. Its completion message arrives only after your turn ends; do not check its status or logs to wait for it. It has no time limit: if it hangs, no completion ever arrives to start your next turn. If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs. ${end}`,
+			);
+			await call("jobs", { action: "cancel", id: jobOf(unlimited).id });
 
 			const first = await call("jobs", { action: "status", id });
 			assert.equal(textOf(first), `${JSON.stringify(first.details, null, 2)}\n\n${firstStep(id)}`);

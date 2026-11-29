@@ -19,6 +19,36 @@ The result contains `job.id`. A `running` result means the manager accepted the
 command, not that the shell spawned successfully or a server is ready. Check
 status and application output before dependent work.
 
+### Time limits
+
+`timeout` sets a time limit in seconds for foreground and background commands
+alike. Pi has no default limit, so a command without one runs until it exits or
+is cancelled. A hung foreground command holds the turn. A hung background job
+never sends its completion, so a session that ended its turn with `jobs_yield`,
+or an agent conversation whose run ended, waits for an input that never comes.
+
+Both hosts therefore ask for a limit where the model chooses its arguments. The
+`timeout` parameter states that there is no default and asks for a limit on
+every command that should finish. The guidelines of the ordinary `bash`, and
+the description of the Durable `bash`, size the limit: about three times the
+command's usual duration and at least 60 seconds, or a generous limit when the
+duration cannot be estimated. Only a server or a watcher that the agent stops
+through `jobs` goes without one, unless the agent is asked to leave the limit
+out. The factor and the floor leave room for a
+machine that concurrent work slows down, and a hang still ends within minutes
+instead of hours.
+
+A background job admitted without a limit gets one more sentence in its
+[next step](#next-step-while-a-job-runs): it has no time limit, a hang sends no
+completion, and a command that should finish and can safely start again is
+cancelled and started again with `timeout`. A job with a limit gets no such
+sentence, and print and JSON runs carry no next step.
+
+A foreground timeout is Pi's native error result, `Command timed out after N
+seconds`, with the output so far. A background timeout settles the job
+`timed_out`, and its completion message names the configured limit. The job
+manager owns the timer and the cancellation signal.
+
 ### Completion delivery
 
 When a background job reaches `succeeded`, `failed`, or `timed_out`, the
@@ -352,7 +382,9 @@ so a script that loops on checks is refused too.
 
 - The `bash` admission of a background job adds one paragraph after its JSON:
   the completion arrives after the turn (or run) ends, so do not check the job
-  to wait for it; continue other ready work, or end the turn.
+  to wait for it; continue other ready work, or end the turn. For a job without
+  `timeout`, the paragraph also names the missing
+  [time limit](#time-limits).
 - The first check adds a paragraph that says the job still runs and that
   another check only postpones the completion. The second check in a row says
   to stop checking and that check 3 in a row is refused. In a `logs` result
@@ -388,8 +420,7 @@ the next run of the conversation.
 
 Omit `background`, or set it to false, for ordinary foreground Bash behavior.
 Foreground output truncation, timeout errors, and nonzero-exit errors remain
-Pi's native behavior. Background timeout is optional and uses seconds. The job
-manager owns its timeout timer and cancellation signal.
+Pi's native behavior.
 
 ### Job identity
 
@@ -638,7 +669,8 @@ node scripts/extension-load-check.mts extensions/jobs/index.ts
 ```
 
 The Durable test opens a real `Harness` with the native `bash` tool, a Node
-execution environment, and the faux provider. It checks admission, independent
+execution environment, and the faux provider. It checks the time-limit guidance
+that the offered `bash` declares, admission, independent
 foreground work during a job, the single completion input and its continuation
 run, log reads, the next step of reads while a job runs, the refused third check
 in a row past a call that never ran, the new streak after a call that ran, quiet cancellation with the process gone, isolation between
@@ -651,7 +683,8 @@ The adapter tests cover foreground behavior, output-schema conformance,
 contextual environment, shell settings, turn-abort ownership, shutdown, and
 completion delivery: one bounded message per finite job, none for
 cancellation or shutdown, and the quiet append after an aborted run. They also
-cover which jobs let `jobs_yield` end the turn, and the next step that admission,
+cover the time-limit guidance of `bash`, which jobs let `jobs_yield` end the
+turn, and the next step that admission, with and without a time limit,
 status and logs results give while a job runs, the refused third check in a row
 and each event that ends a streak or leaves it, with none in print and JSON
 runs. The check guard test runs a real ordinary `AgentSession` in RPC mode with

@@ -23,6 +23,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import { createJobsContribution, JOB_TASK_NAME, type DurableContributionHost, type JobInput } from "./durable.ts";
+import { TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
 import { FINISHED_LIMIT, readPanelSnapshot } from "./panel-protocol.ts";
 
 const ENTRYPOINT = fileURLToPath(new URL("./index.ts", import.meta.url));
@@ -145,11 +146,14 @@ async function openHarness(
 		responses?: number;
 		failAdmission?: () => boolean;
 		shellCommandPrefix?: string;
+		/** Receives each transcript that the model is sent, with the tools it is offered. */
+		onTranscript?: (messages: readonly Message[]) => void;
 	} = {},
 ) {
 	const faux = fauxProvider();
 	const respond: FauxResponseFactory = (transcript) => {
 		const messages = transcript.messages;
+		options.onTranscript?.(messages);
 		const lastUser = [...messages].reverse().find((message) => message.role === "user");
 		const userText =
 			lastUser === undefined
@@ -1026,6 +1030,33 @@ test("a finite background command continues its conversation once with its outco
 	}
 });
 
+test("the offered bash carries the time-limit guidance and keeps timeout optional", { timeout: 15_000 }, async () => {
+	type Offered = {
+		description?: string;
+		parameters?: { properties?: Record<string, { description?: string }>; required?: string[] };
+	};
+	let offered: Offered | undefined;
+	const { harness, close } = await openHarness(new Durable.MemoryStorage(), () => fauxAssistantMessage("Done."), {
+		onTranscript: (messages) => {
+			for (const message of messages)
+				if (message.role === "system")
+					offered = (message.toolsAdded?.find((tool) => tool.name === "bash") as Offered | undefined) ?? offered;
+		},
+	});
+	try {
+		const conversation = await harness.root(context, {
+			agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: root },
+		});
+		await say(conversation, "Which tools?");
+		assert.ok(offered, "the model is offered bash");
+		assert.ok(offered.description?.endsWith(timeoutGuidance("run")), offered.description);
+		assert.equal(offered.parameters?.properties?.timeout?.description, TIMEOUT_DESCRIPTION);
+		assert.equal(offered.parameters?.required?.includes("timeout"), false, "timeout stays optional");
+	} finally {
+		await close();
+	}
+});
+
 test("reads of a running job tell the agent to end the run, and the third check of it in a row is refused", {
 	timeout: 30_000,
 }, async () => {
@@ -1071,7 +1102,7 @@ test("reads of a running job tell the agent to end the run, and the third check 
 		const firstStep = `Job ${admitted} still runs. If you are waiting for it to finish, do not check it again: ${arrival}, so another check only postpones it. ${end}`;
 		assert.ok(
 			admission?.text.endsWith(
-				`\n\nJob ${admitted} runs in the background. Its completion arrives as a new input only after this run ends; do not check its status or logs to wait for it. ${end}`,
+				`\n\nJob ${admitted} runs in the background. Its completion arrives as a new input only after this run ends; do not check its status or logs to wait for it. It has no time limit: if it hangs, no completion ever arrives to start the next run. If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs. ${end}`,
 			),
 			admission?.text,
 		);
