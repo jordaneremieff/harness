@@ -3873,6 +3873,12 @@ Text reads resolve to strings; image reads resolve to an image block with its
 note. Use `image(await tools.read({ path }))` in a script. Direct image reads
 retain image blocks; missing-file errors still reject.
 
+With `codemode.mode` set to `on`, the native codemode prompt section omits tools
+already declared to the model. With `only`, the section lists script-callable
+tools in place of their direct declarations. In both modes `codemode.inlineBudget`
+limits the space for tool listings, not the namespace headings or script access.
+`await describeTool(name)` gives the full script signature and return type.
+
 Script discovery uses `ALL_TOOLS`, `await searchTools(...)`,
 `await describeTool(...)`, and `await describeNamespace(...)`. Multiple
 non-console text items, including a returned value, start with

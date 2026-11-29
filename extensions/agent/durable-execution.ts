@@ -960,12 +960,18 @@ class DurableExecutionRuntime implements DurableExecution {
 				initial: () => ({ admitted: false }),
 				checkpointWhen: () => false,
 			});
-			const native = createCodemodeExtension({ sandbox: this.sandbox });
+			const { settingsManager } = this.host.services;
+			const codemodeOnly = () => settingsManager.getSettings().codemode?.mode === "only";
+			const native = createCodemodeExtension({
+				sandbox: this.sandbox,
+				inlineBudget: settingsManager.getSettings().codemode?.inlineBudget,
+			});
 			const tools = (native.tools ?? []).map((tool) =>
 				tool.name !== CODEMODE_TOOL_NAME
 					? tool
 					: {
 							...tool,
+							description: `${tool.description}\nFor a directly declared tool, \`await describeTool(name)\` gives its script signature and return type, or \`undefined\` if scripts cannot call it.`,
 							prepareArguments: prepareNativeCodemodeArguments,
 							execute: (args: { code: string }, api: Durable.ToolExecutionApi, context: Context) =>
 								this.executeCodemode(args, api, context, Admission),
@@ -974,10 +980,23 @@ class DurableExecutionRuntime implements DurableExecution {
 			result.push({
 				...native,
 				tools,
+				sections: native.sections?.map((section): Durable.PromptSection => {
+					if (section.key !== CODEMODE_TOOL_NAME) return section;
+					return {
+						...section,
+						render(input, context) {
+							if (codemodeOnly()) return section.render(input, context);
+							const { agent } = input;
+							const declared = new Set(agent.tools.map((tool) => tool.name));
+							const callable = agent.callable.filter((tool) => !declared.has(tool.name));
+							return section.render({ ...input, agent: { ...agent, callable } }, context);
+						},
+					};
+				}),
 				hooks: [
 					this.host.durable.hook(this.host.durable.GenerationTask, {
 						beforeRequest: (request) => {
-							if (this.host.services.settingsManager.getSettings().codemode?.mode !== "only") return;
+							if (!codemodeOnly()) return;
 							return {
 								messages: request.messages.map((message) =>
 									message.role !== "system"
