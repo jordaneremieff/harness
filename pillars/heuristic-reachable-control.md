@@ -27,7 +27,9 @@ A path is usable only if the directing party can find it, understand its effect 
 2. Separate admitting or executing work from accepting direction about it. A resource limit or busy state need not eliminate safe communication, inspection and recovery.
 3. Keep the responsible destination and pending dialogue with a person reachable ahead of agent traffic. Retain useful reports without letting routine activity displace the question or response needed to direct the work. A path that reaches a coordinating agent does not satisfy this step for the operator. The operator's direction may pass through a coordinator only if it still reaches the work in the affected state.
 4. Check the meaningful action in the affected state, not merely the control's presence while idle. During handoff, check that the directing party can find and address the replacement before treating the transfer of control as complete.
-5. If an action cannot take effect safely or the transport cannot deliver it, state that specific boundary and preserve the safe alternatives that remain. Distinguish received direction from completed action.
+5. If an action cannot take effect safely or the transport cannot deliver it, state that specific boundary and preserve the safe alternatives that remain. Distinguish received direction from completed action. Before relying on a redirection, establish which work it reached, which earlier effects can still complete and which delegated work remains on its original direction.
+
+Stopping or releasing dormant work must not itself start that work. Starting a helper that cannot dispatch the target work does not violate this condition.
 
 Use an existing adequate path. This heuristic does not require a second control surface, a central coordinator or continuous supervision by a person or a coordinating agent.
 

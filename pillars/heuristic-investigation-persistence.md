@@ -1,13 +1,13 @@
 ---
 title: "Investigation Persistence"
-index: "A factual gap affects the next decision and proportionate source paths remain → investigate before asking or guessing; stop when further inquiry loses decision value."
+index: "A factual gap affects the next decision and proportionate source paths remain → investigate before asking, guessing or designing around it. Stop when further inquiry loses decision value."
 ---
 
 # Heuristic: Investigation Persistence
 
 ## Recognition
 
-This heuristic fires when a factual gap affects the next decision, you are about to ask or guess, and available proportionate tools or adjacent sources could close it. Tool availability alone does not require exhaustive search.
+This heuristic fires when a factual gap affects the next decision, you are about to ask about the fact, guess it, or design around it, and available proportionate tools or adjacent sources could close it. Tool availability alone does not require exhaustive search.
 
 Cues:
 
@@ -74,4 +74,4 @@ Explicitly naming the gap and search paths creates a stopping rule. It prevents 
 
 ## Summary
 
-Before asking or guessing at a material factual gap, name it and obtain proportionate available facts from source-owning paths and useful alternatives. Stop when evidence suffices or further inquiry has sharply diminishing decision value, as well as on structural exhaustion. Keep necessary unknowns explicit and narrow the claim or hold the dependent act instead of guessing or transferring avoidable work.
+Before asking, guessing, or designing around a material factual gap, name it and obtain proportionate available facts from source-owning paths and useful alternatives. Stop when evidence suffices or further inquiry has sharply diminishing decision value, as well as on structural exhaustion. Keep necessary unknowns explicit and narrow the claim or hold the dependent act instead of guessing or transferring avoidable work.

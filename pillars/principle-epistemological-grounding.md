@@ -131,6 +131,8 @@ Defining sources define what is, not what should be or what it means.
 - A person's firsthand account is evidence of what they encountered, not merely evidence that they made a statement. For their experience and stated acceptance, that person is the defining source.
 - A report that a control could not be found or used does not by itself establish that no control existed, why access failed, or which repair will work. Instrumentation can answer those further questions without being a prerequisite for the experience to count.
 
+An agent’s later explanation of its own decision is evidence of the reason it now reports. Authorship alone does not establish what caused the decision. Assess any record it cites for what that record shows.
+
 ### Staleness vs. Authority
 
 A stale document remains authoritative for what it says. Whether its content is currently true is a freshness question, not an authority question.
