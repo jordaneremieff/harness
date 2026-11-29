@@ -3,6 +3,7 @@ import { readSettings } from "./settings.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+	creationInputDigest,
 	readAgentPreferences,
 	resolveExecutionPreset,
 	effectiveExecutionSelection,
@@ -1551,23 +1552,22 @@ export async function createDurableRuntime(
 		const key = createHash("sha256")
 			.update(JSON.stringify([method, requestId]))
 			.digest("hex");
-		const inputKey = createHash("sha256")
-			.update(
-				JSON.stringify([
-					params.handle,
-					params.area,
-					params.cwd,
-					params.name,
-					params.topic,
-					params.prompt,
-					params.preset,
-					params.model,
-					params.thinkingLevel,
-					params.role,
-					params.checkInMinutes,
-				]),
-			)
-			.digest("hex");
+		const inputKey = creationInputDigest(
+			[
+				params.handle,
+				params.area,
+				params.cwd,
+				params.name,
+				params.topic,
+				params.prompt,
+				params.preset,
+				params.model,
+				params.thinkingLevel,
+				params.role,
+				params.checkInMinutes,
+			],
+			params.rosterOverride,
+		);
 		const retained = await host.harness.snapshot(ExecutionSelectionDoc, conversation.id, key, BACKGROUND_CONTEXT);
 		if (retained?.input !== undefined && retained.input !== inputKey)
 			throw new Error("Creation request ID belongs to different inputs");

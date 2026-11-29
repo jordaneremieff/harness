@@ -111,7 +111,7 @@ it("limits preset advice to supported controls and distinguishes target retentio
 		assert.match(text, /Configure retains unspecified target values/u);
 		assert.match(text, /No parent inheritance/u);
 		assert.match(text, /Receipts identify overrides/u);
-		assert.match(text, /Exclusions advise unless enforceRoster is true on creation/u);
+		assert.match(text, /enforceRoster.*pass model and rosterOverride on clear operator direction/u);
 		assert.match(text, /role applies only to handle creation/u);
 	}
 	assert.doesNotMatch((AGENT_CONTROL_GUIDANCE.agent_send.guidelines ?? []).join("\n"), /preset/u);

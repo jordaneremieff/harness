@@ -421,7 +421,7 @@ the open conversation again, so a retitled thread shows its new title.
 No card keeps a reference to the card of an earlier display update, and a
 collapsed call card does not serialise its arguments, so the memory of a
 transcript does not grow with the frames it draws.
-The manager contract is `manager/10.0.0`; a reload over an older retained manager
+The manager contract is `manager/10.1.0`; a reload over an older retained manager
 refuses agent controls and requires a Pi restart.
 An inspection can page the answer, final report and receipt references
 independently. Expansion shows each available continuation with the arguments
@@ -5173,13 +5173,13 @@ admission without waiting for its answer. Its request contract has no `wait`
 member and its response carries no `outcome`. Read the admitted result through
 inspection or its normal receipt. The timer response identity is
 `timer-schedule/2.0.0`: it distinguishes a new `scheduled` timer from a `retained`
-task and exposes native `status` and optional terminal `outcome`. Place uses
-`place/2.1.0` requests for empty-prompt resolution and exact prompted admission;
-its `place/2.3.0` response includes the placement of a prompted input,
-including `withdrawn`.
+task and exposes native `status` and optional terminal `outcome`.
+A `place/2.2.0` request accepts an optional roster exception. Without a prompt,
+it resolves the owner; with a prompt, its `place/2.3.0` response identifies the
+admitted input and its placement, including `withdrawn`.
 These operations refuse mismatched process contracts; restart the caller and host
-to use them together. The manager passes the option through its existing control
-interface, so its retained identity does not change.
+to use them together. The manager passes `selfOwned` through its existing control
+interface.
 
 `receipts/3.0.0` reads the currently committed receipts or the exact selected
 input without waiting for settlement. A queued or placed input returns its
@@ -5190,7 +5190,7 @@ unplaced-input facts separately from native task state.
 
 `recovery-state/1.1.0` is the response contract for the separate `deliveriesActive`
 field. `deliveriesPending` still reports all pending rows and governs marker
-clearance. `manager/10.0.0` uses the package-level Chord transport at Chord link protocol 2 and includes
+clearance. `manager/10.1.0` uses the package's Chord transport with link protocol 2 and includes
 primary registrations that a reload suspends and replaces, primary work references,
 recipient-scoped receipt associations, paged result inspection,
 retained primary acceptance, joined communication display and awaited primary endpoint teardown,
@@ -5198,9 +5198,9 @@ preset-first creation resolution and machine
 preference snapshots, alongside exact fleet model/provider selection, caller usage for fleet observations, effective
 thinking from catalog validation, ordinary retained observation, first-input
 origin, independent command admission, exact result references, and
-parked-delivery recovery. Spawn and resolve-agent requests use 2.0.0 for creation without parent
-inheritance. Their responses use 2.2.0 and include prompted-input placement
-beside preset names and selection origins. Configure requests and responses use 1.3.0 for explicit
+recovery of parked deliveries. Version 3.1.0 of the `spawn` and `resolve-agent`
+requests accepts a roster exception for one new agent. Their 3.0.0 responses
+report the placement of a prompted input, preset names and selection origins. Configure requests and responses use 1.3.0 for explicit
 provider-block recovery alongside machine preference snapshots and selection
 receipts; target retention remains unchanged. Task-submit requests use 1.1.0,
 and submit requests use 1.7.0, for explicit input labels and dependency marks
@@ -5213,7 +5213,7 @@ Passive-submit requests use 2.0.0. Receipts requests and responses use 3.0.0
 for immediate state reads and recipient-scoped reference pages. Inspect requests use 1.2.0 for
 `receiptCursor`; the inspect response identity is its schema hash.
 `docs/agent-host-contract.md` lists every operation identity.
-`native-controls/4.0.0` binds the native tool inputs and dispatch behavior to
+`native-controls/4.1.0` binds the native tool inputs and dispatch behavior to
 the loaded Durable release. `primary-delivery/5.0.0` rides on Chord link protocol 2 and requires verified retained
 primary acceptance and carries retry notices, blocked causes, receipt
 associations and exact continuations. Delivered result references travel inside
@@ -5625,7 +5625,7 @@ Every field in `preferences` is optional:
 | Preference field | Meaning |
 |---|---|
 | `defaultPreset` | Preset name used only for new spawn/place creation with neither `model` nor `preset`. No implicit default exists. |
-| `enforceRoster` | Boolean, default false. When true, creation refuses explicit models outside all presets and any selected excluded model/provider. Configure and reuse are not creation. |
+| `enforceRoster` | Boolean, default false. When true, creation refuses models outside the presets and models or providers on the exclusion list unless the caller supplies `model` and cites operator direction in `rosterOverride`. The setting does not govern configuration or reuse. |
 | `excludedModels` | Array of exact model identities that the operator prefers not to select. |
 | `excludedProviders` | Array of provider identities that the operator prefers not to select. |
 | `contextBudgetTokens` | Map from exact model identities to positive integer planning budgets. These are preferences, not enforced context caps. |
@@ -5735,8 +5735,27 @@ catalog check; an unknown selected model fails before creation.
 
 Catalog facts are diagnostics, not roster enforcement. Exclusions are advisory
 unless the operator sets `preferences.enforceRoster` to true. With that setting,
-new spawn/place creation refuses an explicit model outside all preset models or
-any selected excluded model/provider. Refusals list preset names and digest.
+new agents normally require a preset model and must not use an excluded model
+or provider. Refusals name the blocked choice, the available presets and the
+one-call exception.
+
+If the operator directs a different choice for the task, pass the exact
+`model` and a short quotation of that direction in `rosterOverride` to
+`agent_spawn`, a creation `agent_brief`, or `agent_place`. For example:
+
+```json
+{"model":"acme/model-y","rosterOverride":"Use acme/model-y for this review."}
+```
+
+The operator need not mention the roster or confirm the choice twice. If
+another agent carries the decision, cite its source and stay within its
+scope. Model availability, a quota error, or the caller's own preference
+does not authorise an exception. The caller judges the direction; the tool
+checks for an explicit model and a nonblank citation, not who said it. The
+receipt reports a roster exception only if creation used it. The exception
+does not change settings, retune an existing agent, or apply to a later
+creation. The usual catalogue and project trust checks still apply.
+
 The setting defaults to false; the extension never activates it automatically.
 Configure and reuse preserve their existing target semantics. The extension
 never intersects choices with `enabledModels` or silently substitutes a model.

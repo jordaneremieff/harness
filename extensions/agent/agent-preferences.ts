@@ -27,6 +27,14 @@ export const PresetParameter = opt({
 	description:
 		"Delegate with a named execution preset. Omit model and preset for the machine default on creation; explicit fields override the preset.",
 });
+const rosterCitation = str({
+	minLength: 1,
+	maxLength: 512,
+	pattern: "\\S",
+	description:
+		"Creation only. With an explicit model, quote the current operator direction authorising that choice for this task. Cite its source if relayed. Task fit or a quota failure is not authority.",
+});
+export const RosterOverrideParameter = opt(rosterCitation);
 const model = presetProperties.model;
 const thinking = union(THINKING_LEVELS.map((level) => lit(level)));
 export type PreferenceCatalog = {
@@ -41,6 +49,7 @@ export type PreferenceSnapshot = {
 	diagnostics: PreferenceDiagnostic[];
 };
 export type ExecutionFields = { model?: string; thinkingLevel?: string; role?: string; checkInMinutes?: number };
+type SelectionInput = ExecutionFields & { preset?: string; rosterOverride?: string };
 export type ExecutionOrigin = "explicit" | "preset" | "defaultPreset" | "retained" | "default";
 export type ExecutionSelection = {
 	inputDigest: string;
@@ -183,7 +192,7 @@ function presetDiagnostic(
 		return undefined;
 	return {
 		field: `presets.${key}`,
-		message: `Preset model matches an operator exclusion preference: ${model}; ${preferences?.enforceRoster ? "creation enforcement rejects it" : "this is advisory, not an admission gate"}.`,
+		message: `Preset model matches an operator exclusion preference: ${model}; ${preferences?.enforceRoster ? "creation requires an operator-directed roster override" : "this is advisory, not an admission gate"}.`,
 	};
 }
 
@@ -257,10 +266,18 @@ function boundedDiagnostics(facts: PreferenceDiagnostic[]): PreferenceDiagnostic
 	return kept;
 }
 
-export function executionInputDigest(input: ExecutionFields & { preset?: string }): string {
+/** A citation belongs only to the creation that supplied it. Calls without one keep their own input identity. */
+export function creationInputDigest(fields: readonly unknown[], rosterOverride: unknown): string {
 	return createHash("sha256")
-		.update(JSON.stringify([input.preset, input.model, input.thinkingLevel, input.role, input.checkInMinutes]))
+		.update(JSON.stringify(rosterOverride === undefined ? fields : [...fields, rosterOverride]))
 		.digest("hex");
+}
+
+export function executionInputDigest(input: SelectionInput): string {
+	return creationInputDigest(
+		[input.preset, input.model, input.thinkingLevel, input.role, input.checkInMinutes],
+		input.rosterOverride,
+	);
 }
 
 type ResolutionOptions = { creation?: boolean; role?: boolean; checkIn?: boolean; reused?: boolean };
@@ -376,24 +393,29 @@ function presetSelector(
 	return { selector, useDefault };
 }
 
-function enforceCreationRoster(
+const rosterOverrideGuidance =
+	"If the operator directed this choice for this task, pass the exact model and quote that direction in rosterOverride. Otherwise use an allowed preset.";
+
+function requireRosterOverride(
 	snapshot: PreferenceSnapshot,
-	input: ExecutionFields,
+	citation: string | undefined,
 	identity: string,
-	outside: boolean,
 	excluded: boolean,
-	options: ResolutionOptions,
-): void {
-	if (!creationSelection(options) || !snapshot.document?.preferences?.enforceRoster) return;
-	if (excluded || (input.model !== undefined && outside))
+): PreferenceDiagnostic {
+	const reason = excluded ? "matches an operator exclusion" : "matches no preset";
+	if (citation === undefined)
 		throw new Error(
-			`Creation refused by preferences.enforceRoster: ${identity} ${excluded ? "matches an operator exclusion" : "matches no preset"}. ${presetInventory(snapshot)}`,
+			`Creation refused by preferences.enforceRoster: ${identity} ${reason}. ${rosterOverrideGuidance} ${presetInventory(snapshot)}`,
 		);
+	return {
+		field: "selection.rosterOverride",
+		message: `Roster exception for this creation: ${identity} ${reason}. The caller cited operator direction.`,
+	};
 }
 
 function modelSelectionDiagnostics(
 	snapshot: PreferenceSnapshot,
-	input: ExecutionFields,
+	input: SelectionInput,
 	result: ExecutionSelection,
 	options: ResolutionOptions,
 ): PreferenceDiagnostic[] {
@@ -405,14 +427,16 @@ function modelSelectionDiagnostics(
 		preferences?.excludedModels?.includes(identity) || preferences?.excludedProviders?.includes(providerId)
 	);
 	const outside = !Object.values(snapshot.document?.presets ?? {}).some((entry) => entry.model === identity);
-	enforceCreationRoster(snapshot, input, identity, outside, excluded, options);
 	const facts: PreferenceDiagnostic[] = [];
+	const enforced = creationSelection(options) && preferences?.enforceRoster;
+	if (enforced && (excluded || (input.model !== undefined && outside)))
+		facts.push(requireRosterOverride(snapshot, input.rosterOverride, identity, excluded));
 	if (!options.reused && input.model !== undefined)
 		facts.push({
 			field: "selection.model",
 			message: `Explicit model override: ${input.model}; ${outside ? "matches no preset" : "matches a preset model"}.`,
 		});
-	if (excluded)
+	if (excluded && !enforced)
 		facts.push({
 			field: "selection.model",
 			message: `Selected model matches an operator exclusion preference: ${identity}; advisory only.`,
@@ -423,10 +447,17 @@ function modelSelectionDiagnostics(
 /** Resolve only supported fields. Retained state is a default, never caller inheritance. */
 export function resolveExecutionPreset(
 	snapshot: PreferenceSnapshot,
-	input: ExecutionFields & { preset?: string },
+	input: SelectionInput,
 	defaults: ExecutionFields,
 	options: ResolutionOptions = {},
 ): ExecutionSelection {
+	if (
+		input.rosterOverride !== undefined &&
+		(!matchesSchema(model, input.model) || !matchesSchema(rosterCitation, input.rosterOverride))
+	)
+		throw new Error(
+			"rosterOverride requires an explicit model and a nonblank operator citation of at most 512 characters.",
+		);
 	const { selector, useDefault } = presetSelector(snapshot, input, options);
 	const preset = selectedPreset(snapshot, selector);
 	const result: ExecutionSelection = {
@@ -500,6 +531,7 @@ function preferenceLines(document: AgentPreferences | undefined): string[] {
 	lines.push(
 		`Default preset: ${preferences?.defaultPreset ?? "none"}; enforceRoster: ${preferences?.enforceRoster ?? false}.`,
 	);
+	if (preferences?.enforceRoster) lines.push(rosterOverrideGuidance);
 	for (const value of preferences?.excludedModels ?? [])
 		lines.push(`Excluded model preference: ${JSON.stringify(value)}`);
 	for (const value of preferences?.excludedProviders ?? [])

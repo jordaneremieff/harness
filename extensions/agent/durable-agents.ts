@@ -42,7 +42,6 @@ import { IntentParams, validateIntentInput } from "./effort-schema.ts";
 import { agentRunControlDoc } from "./run-control-state.ts";
 import { storageStatusPageInput, validateStatusSelectors } from "./storage-status.ts";
 import { agentChildrenDoc, type AgentChild } from "./children.ts";
-import { createHash } from "node:crypto";
 import { captureProviderRecovery, linkProviderRecovery } from "./provider-block.ts";
 import {
 	MODEL_CHOICE_TOOL_NAMES,
@@ -51,6 +50,8 @@ import {
 } from "./provider-block-notes.ts";
 import {
 	PresetParameter,
+	RosterOverrideParameter,
+	creationInputDigest,
 	presetParameter,
 	readAgentPreferences,
 	readPreferenceViews,
@@ -499,6 +500,7 @@ const CheckInParams = opt(
 const SpawnFields = {
 	handle: opt(HandleSchema),
 	preset: PresetParameter,
+	rosterOverride: RosterOverrideParameter,
 	role: opt(
 		str({
 			maxLength: 2000,
@@ -711,6 +713,7 @@ const AttachParams = obj(
 const PlaceParams = obj(
 	{
 		preset: PresetParameter,
+		rosterOverride: RosterOverrideParameter,
 		model: opt(str({ minLength: 3, description: MODEL_SELECTION_GUIDANCE })),
 		thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 		area: opt(str({ description: "Directory the owner covers. Default: the calling conversation's cwd." })),
@@ -1574,22 +1577,21 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		| { kind: "foreign"; child: AgentChild; sessionId: string; deduped: boolean }
 		| { kind: "error"; message: string };
 	const foreignSpawnDigest = (api: Durable.ToolExecutionApi<ControlDetails>, args: SpawnInput): string =>
-		createHash("sha256")
-			.update(
-				JSON.stringify([
-					identity(api.conversationId),
-					args.handle,
-					args.cwd,
-					args.name,
-					args.role,
-					args.prompt,
-					args.preset,
-					args.model,
-					args.thinkingLevel,
-					args.checkInMinutes,
-				]),
-			)
-			.digest("hex");
+		creationInputDigest(
+			[
+				identity(api.conversationId),
+				args.handle,
+				args.cwd,
+				args.name,
+				args.role,
+				args.prompt,
+				args.preset,
+				args.model,
+				args.thinkingLevel,
+				args.checkInMinutes,
+			],
+			args.rosterOverride,
+		);
 	const retainForeignCreation = async (
 		api: Durable.ToolExecutionApi<ControlDetails>,
 		context: Context,
@@ -2855,7 +2857,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"place",
 				{
 					area,
-					...defined(args, ["model", "thinkingLevel", "preset"]),
+					...defined(args, ["model", "thinkingLevel", "preset", "rosterOverride"]),
 					preferenceSnapshot: await preferenceSnapshot(api, context),
 					...(args.topic === undefined ? {} : { topic: args.topic }),
 					// The host's creation key covers the prompt as given, without an empty one; it starts no work for a blank one.

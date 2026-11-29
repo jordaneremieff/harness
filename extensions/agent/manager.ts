@@ -181,6 +181,7 @@ export interface AgentCaller {
 }
 interface AgentSpawnInput {
 	preset?: string;
+	rosterOverride?: string;
 	selection?: ExecutionSelection;
 	preferenceSnapshot?: PreferenceSnapshot;
 	handle?: string;
@@ -1870,6 +1871,7 @@ export class AgentManager {
 			const created = (await this.spawnIndependent(
 				{
 					preset: input.preset,
+					rosterOverride: input.rosterOverride,
 					selection: input.selection,
 					preferenceSnapshot: input.preferenceSnapshot,
 					model: input.model,

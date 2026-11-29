@@ -183,6 +183,16 @@ it("refuses mismatched self-owned rewind and timer request contracts in both dir
 	}
 });
 
+it("refuses creation requests across hosts that disagree about roster exceptions", () => {
+	for (const method of ["spawn", "resolve-agent", "place"]) {
+		const current = HOST_CONTRACT.operations[method];
+		const before = { ...current, request: method === "place" ? "place/2.1.0" : `${method}/3.0.0` };
+		const peer = { ...HOST_CONTRACT, operations: { ...HOST_CONTRACT.operations, [method]: before } };
+		assert.match(contractRefusal(method, peer)?.message ?? "", /request contract/u);
+		assert.match(operationContractMismatch(method, current, peer) ?? "", /request contract/u);
+	}
+});
+
 it("refuses a peer without the delivered-result request or the resolved timer-cancel identity", () => {
 	assert.deepEqual(HOST_CONTRACT.operations.submit, { request: "submit/1.7.0", response: "submit/1.4.0" });
 	assert.deepEqual(HOST_CONTRACT.operations["timer-cancel"], {

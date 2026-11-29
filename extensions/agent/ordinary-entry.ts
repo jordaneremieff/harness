@@ -21,6 +21,7 @@ import { isPassiveHostOperation } from "./host-passive.ts";
 import { createAgentObservationSource } from "./agent-observation.ts";
 import {
 	PresetParameter,
+	RosterOverrideParameter,
 	parseExecutionSelection,
 	parsePreferenceSnapshot,
 	presetChoices,
@@ -239,6 +240,7 @@ const send = obj(
 const spawnFields = {
 	handle: opt(HandleSchema),
 	preset: PresetParameter,
+	rosterOverride: RosterOverrideParameter,
 	role: opt(
 		str({
 			maxLength: 2000,
@@ -1279,6 +1281,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			{
 				area: opt(str()),
 				preset: PresetParameter,
+				rosterOverride: RosterOverrideParameter,
 				model: opt(str({ description: MODEL_SELECTION_GUIDANCE })),
 				thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 				topic: opt(str()),

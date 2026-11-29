@@ -447,10 +447,10 @@ Sources: `transport/{index,endpoint,unix-link}.ts`; Chord 1.7.0
 `dist/link/{link,message,part}.d.ts`, and the handshake check in
 `dist/link/channel.js`.
 
-The manager's retained-object identity is `manager/10.0.0`; ordinary primary
+The contract for a retained manager is `manager/10.1.0`; ordinary primary
 channels use `primary-delivery/5.0.0`. Both identities include the Chord link
 protocol of the package transport. Native tool bindings use
-`native-controls/4.0.0;durable=<loaded Durable version>`.
+`native-controls/4.1.0;durable=<loaded Durable version>`.
 The primary message payload accepts optional `requireRetained:boolean`,
 defaulting to true. Source-ledger rows use `deliver` with `requireRetained:true`
 and go only to the owner's registered channel. Their `details` name that owner
@@ -569,9 +569,9 @@ Overrides and remaining members:
 | submit | submit/1.7.0 | submit/1.4.0 | absent |
 | report | report/2.0.0 | report/1.2.0 | absent |
 | passive-submit | passive-submit/2.0.0 | passive-submit/1.0.0 | absent |
-| spawn | spawn/3.0.0 | spawn/3.0.0 | absent |
-| place | place/2.1.0 | place/2.3.0 | absent |
-| resolve-agent | resolve-agent/3.0.0 | resolve-agent/3.0.0 | absent |
+| spawn | spawn/3.1.0 | spawn/3.0.0 | absent |
+| place | place/2.2.0 | place/2.3.0 | absent |
+| resolve-agent | resolve-agent/3.1.0 | resolve-agent/3.0.0 | absent |
 | receipts | receipts/3.0.0 | receipts/3.0.0 | D |
 | inspect | inspect/1.3.0 | H-inspect | D |
 | status | status/1.1.0 | H-status | D |
@@ -1251,6 +1251,8 @@ A missing index entry triggers a storage-wide timer-kind task scan, including te
 Params: `{sessionId?,timerId}`. The timer must belong to the selected conversation; a timer of another conversation or a timer that this storage does not retain is refused. The result is `{timerId,outcome:"marked"|"terminal",status:"cancelled"|"fired"|"faulted"|"orphaned",identity}`. `outcome` is `marked` when this call committed the abort and `terminal` when the task had already settled. `identity` is the canonical external identity of the conversation that the host resolved from `sessionId`, in the same form as the `timer-schedule` result. Timer IDs are local to one storage, so a caller that tracks a scheduled input closes it only for that identity and only on `cancelled`; a result without `identity` closes nothing. Source: `extensions/agent/durable-timers.ts` (`cancelTimer`); `extensions/agent/durable-host.ts`; `extensions/agent/continuity-admission.ts` (`recordTimerCancelled`).
 
 ### place
+
+Creation requests (`spawn`, `resolve-agent`, `place`) accept `rosterOverride` with an explicit `model`. The citation applies only to new creation under an enforced roster and participates in the request digest. Reuse retains the existing model.
 
 The manager resolves the canonical area owner, creating it when absent. An absent or empty prompt resolves only; nonempty text passes verbatim. A prompted response carries `sessionId`, `submissionId` and an exact `result:{sessionId,submissionId,requestId}` for the stable place request ID, plus creation or reuse selection facts.
 

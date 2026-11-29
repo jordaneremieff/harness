@@ -74,7 +74,7 @@ export interface AgentToolGuidance {
 
 /** Selection is a current task decision, not a fixed provider roster. */
 const EXECUTION_PRESET_GUIDANCE =
-	"Creation uses defaultPreset unless selected; explicit fields win. No parent inheritance; absent thinking is off. Configure retains unspecified target values. Receipts identify overrides. Exclusions advise unless enforceRoster is true on creation. Preset role applies only to handle creation.";
+	"Creation uses defaultPreset unless selected; explicit fields win. No parent inheritance; absent thinking is off. Configure retains unspecified target values. Receipts identify overrides. Exclusions advise unless enforceRoster is on. For an off-roster or excluded choice under enforcement, pass model and rosterOverride on clear operator direction. Keep the setting on; no second confirmation is needed. Preset role applies only to handle creation.";
 export const MODEL_SELECTION_GUIDANCE =
 	"Override only for the task or operator's direction. Respect route, budget and role; verify exact provider/model and supported thinking. Otherwise use preset resolution. Access and past use do not establish preference.";
 

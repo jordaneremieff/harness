@@ -208,6 +208,7 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		for (const field of [
 			"handle",
 			"preset",
+			"rosterOverride",
 			"role",
 			"cwd",
 			"name",
@@ -220,7 +221,8 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		}
 		assert.equal(matchesSchema(brief.parameters, { objective: "Incomplete" }), false);
 		assert.equal(matchesSchema(brief.parameters, { ...fields, preset: "review", sources: ["harness.json"] }), true);
-		const created = await briefCall("brief-create", { preset: "review", sources: ["harness.json"], trust: true });
+		const choice = { model: "acme/model-x", rosterOverride: "Use acme/model-x for this review." };
+		const created = await briefCall("brief-create", { ...choice, sources: ["harness.json"], trust: true });
 		const expected = renderBrief({ ...fields, sources: ["harness.json"] });
 		assert.deepEqual(created.details, { ...receipt, brief: expected.brief });
 		assert.deepEqual(created.structuredContent, created.details);
@@ -235,7 +237,7 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		assert.equal(preferenceSnapshot.source.path, ordinarySnapshot.source.path);
 		assert.deepEqual(preferenceSnapshot.document, ordinarySnapshot.document);
 		assert.deepEqual(dispatchedInput, {
-			preset: "review",
+			...choice,
 			trust: true,
 			prompt: expected.text,
 			origin: "model",
@@ -520,8 +522,17 @@ it("native local creation uses the common default, override, and refusal precede
 	for (const input of [{}, { model: "acme/model-x" }] as Durable.JsonObject[]) {
 		const refused = await run(input);
 		assert.ok(refused.role === "toolResult" && refused.isError);
-		assert.match(JSON.stringify(refused), /enforceRoster.*standard.*digest/u);
+		assert.match(JSON.stringify(refused), /enforceRoster.*rosterOverride.*standard.*digest/u);
 	}
+	const granted = selectionOf(await run({ model: "acme/model-x", rosterOverride: "Use acme/model-x for this task." }));
+	assert.equal(granted.selection.diagnostics[0].field, "selection.rosterOverride");
+	assert.deepEqual((await harness.snapshot(Durable.AgentDoc, granted.conversationId, BACKGROUND_CONTEXT))?.model, {
+		provider: "acme",
+		modelId: "model-x",
+	});
+	const missing = await run({ model: "acme/absent", rosterOverride: "Use acme/absent for this task." });
+	assert.ok(missing.role === "toolResult" && missing.isError);
+	assert.match(JSON.stringify(missing), /catalog/u);
 	writeFileSync(path, JSON.stringify(machineConfig({ presets: {} })));
 	const absentDefault = await run({});
 	assert.ok(absentDefault.role === "toolResult" && absentDefault.isError);
@@ -621,12 +632,17 @@ for (const method of ["resolve-agent", "place"] as const)
 			writeFileSync(
 				path,
 				JSON.stringify(
-					machineConfig({ presets: { review: { model, thinkingLevel, checkInMinutes, role: "Review sources" } } }),
+					machineConfig({
+						presets: { review: { model, thinkingLevel, checkInMinutes, role: "Review sources" } },
+						preferences: { enforceRoster: true, excludedModels: [model] },
+					}),
 				),
 			);
 		writePreset("low", 0);
 		const args: Record<string, string> = {
 			preset: "review",
+			model,
+			rosterOverride: `Use ${model} for this review.`,
 			prompt: "Review this input",
 			senderIdentity: f.metadata.storageId,
 			origin: "model",
@@ -639,7 +655,16 @@ for (const method of ["resolve-agent", "place"] as const)
 		const first = (await caller.request(method, args, { requestId: "retained-creation" }).catch((cause: unknown) => {
 			throw new Error("Initial native creation failed", { cause });
 		})) as Outcome;
-		assert.equal(first.selection.origins.model, "preset");
+		assert.equal(first.selection.origins.model, "explicit");
+		assert.equal(first.selection.diagnostics[0].field, "selection.rosterOverride");
+		await assert.rejects(
+			caller.request(
+				method,
+				{ ...args, rosterOverride: "Use the model for another task." },
+				{ requestId: "retained-creation" },
+			),
+			/different inputs/u,
+		);
 		assert.equal(first.selection.values.thinkingLevel, "low");
 		const record = new AgentCatalog(f.root).read(first.sessionId);
 		assert.equal("selection" in record, false);
@@ -693,6 +718,7 @@ for (const method of ["resolve-agent", "place"] as const)
 		})) as Outcome;
 		assert.equal(fresh.sessionId, first.sessionId);
 		assert.equal(fresh.selection.origins.model, "retained");
+		assert.ok(!fresh.selection.diagnostics.some((fact) => fact.field === "selection.rosterOverride"));
 		assert.equal(fresh.selection.values.thinkingLevel, "medium");
 		assert.notEqual(fresh.selection.source.digest, first.selection.source.digest);
 		assert.ok(fresh.selection.unapplied.includes("model"));
@@ -814,11 +840,11 @@ for (const operation of ["creation", "configure"] as const)
 	});
 
 it("advertises selection-aware manager controls without changing message admission", () => {
-	assert.equal(MANAGER_CONTRACT, "manager/10.0.0");
-	assert.match(CONTROL_BINDING_CONTRACT, /^native-controls\/4\.0\.0;durable=/u);
+	assert.equal(MANAGER_CONTRACT, "manager/10.1.0");
+	assert.match(CONTROL_BINDING_CONTRACT, /^native-controls\/4\.1\.0;durable=/u);
 	for (const method of ["spawn", "resolve-agent"])
-		assert.deepEqual(HOST_CONTRACT.operations[method], { request: `${method}/3.0.0`, response: `${method}/3.0.0` });
-	assert.deepEqual(HOST_CONTRACT.operations.place, { request: "place/2.1.0", response: "place/2.3.0" });
+		assert.deepEqual(HOST_CONTRACT.operations[method], { request: `${method}/3.1.0`, response: `${method}/3.0.0` });
+	assert.deepEqual(HOST_CONTRACT.operations.place, { request: "place/2.2.0", response: "place/2.3.0" });
 	assert.deepEqual(HOST_CONTRACT.operations.configure, { request: "configure/1.3.0", response: "configure/1.3.0" });
 	assert.deepEqual(HOST_CONTRACT.operations["task-submit"], {
 		request: "task-submit/1.1.0",

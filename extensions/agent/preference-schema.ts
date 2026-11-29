@@ -82,7 +82,7 @@ export const preferenceSchema = obj({
 		bool({
 			title: "Enforce roster",
 			description:
-				"When enabled, new agent creation refuses explicit models outside all presets and any selected excluded model or provider. This does not affect configuration or reuse.",
+				"Reject off-roster and excluded models or providers on creation unless the caller supplies an exact model and cites the operator's direction in rosterOverride. Configuration and reuse are unaffected.",
 			default: false,
 		}),
 	),

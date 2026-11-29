@@ -2313,7 +2313,11 @@ it("ordinary spawn and place creation share defaults, errors, override receipts,
 		manager.spawn({ model: "other/model-y" }, caller),
 		/enforceRoster.*Presets: \["standard"\].*digest/u,
 	);
-	const reused = (await manager.place({ model: "other/model-y" }, caller)) as { selection: ExecutionSelection };
+	const choice = { model: "other/model-y", rosterOverride: "Use other/model-y for this task." };
+	const granted = (await manager.spawn(choice, caller)) as { sessionId: string; selection: ExecutionSelection };
+	assert.deepEqual(manager.catalog.read(granted.sessionId).model, { provider: "other", modelId: "model-y" });
+	assert.equal(granted.selection.diagnostics[0].field, "selection.rosterOverride");
+	const reused = (await manager.place(choice, caller)) as { selection: ExecutionSelection };
 	assert.equal(reused.selection.origins.model, "retained");
 	assert.ok(reused.selection.unapplied.includes("model"));
 	for (const content of [JSON.stringify(machineConfig({ presets: {} })), "malformed"]) {

@@ -94,10 +94,10 @@ operations["timer-schedule"] = { ...operations["timer-schedule"], request: "time
 operations.rewind = { request: "rewind/2.0.0", response: "rewind/2.0.0" };
 operations["timer-schedule"] = { ...operations["timer-schedule"], response: "timer-schedule/2.0.0" };
 operations["timer-cancel"] = { ...operations["timer-cancel"], response: "timer-cancel/1.1.0" };
-operations.place = { request: "place/2.1.0", response: "place/2.3.0" };
+operations.place = { request: "place/2.2.0", response: "place/2.3.0" };
 // A spawn, resolve or place result embeds the task-submit response of its prompt admission.
 for (const method of ["spawn", "resolve-agent"])
-	operations[method] = { request: `${method}/3.0.0`, response: `${method}/3.0.0` };
+	operations[method] = { request: `${method}/3.1.0`, response: `${method}/3.0.0` };
 operations.receipts = { request: "receipts/3.0.0", response: "receipts/3.0.0" };
 operations["profile-list"] = { ...operations["profile-list"], response: schemaId(ProfiledListOutputSchema) };
 operations["profile-read"] = { ...operations["profile-read"], response: schemaId(AgentProfileSchema) };
@@ -146,8 +146,8 @@ export const HOST_CONTRACT: RuntimeContract = Object.freeze({
  * delivery identities include the Chord link protocol of the package transport: a release whose Chord protocol
  * number differs renews both, so processes of the two releases refuse by identity before they try a link.
  */
-export const MANAGER_CONTRACT = "manager/10.0.0";
-export const CONTROL_BINDING_CONTRACT = `native-controls/4.0.0;durable=${durableVersion}`;
+export const MANAGER_CONTRACT = "manager/10.1.0";
+export const CONTROL_BINDING_CONTRACT = `native-controls/4.1.0;durable=${durableVersion}`;
 export const PRIMARY_DELIVERY_CONTRACT = "primary-delivery/5.0.0";
 
 function record(value: unknown): value is Record<string, unknown> {

@@ -415,14 +415,33 @@ it("explicit model overrides remain observable and only opted-in creation enforc
 		assert.throws(
 			() => resolveExecutionPreset(enforced, input, {}, { creation: true }),
 			(error: unknown) => {
-				assert.match(String(error), /enforceRoster/u);
+				assert.match(String(error), /enforceRoster.*exact model.*rosterOverride/u);
 				assert.match(String(error), /Presets: \["excluded","standard"\]/u);
 				assert.ok(String(error).includes(enforced.source.digest ?? "missing digest"));
 				return true;
 			},
 		);
 	}
-	assert.equal(resolveExecutionPreset(enforced, {}, {}, { creation: true }).values.model, "acme/model-x");
+	assert.match(renderAgentPreferences(enforced), /quote that direction in rosterOverride/u);
+	for (const model of ["outside/model-z", "other/model-y", "blocked/model-x"]) {
+		const rosterOverride = `Use ${model} for this review.`;
+		const selected = resolveExecutionPreset(enforced, { model, rosterOverride }, {}, { creation: true });
+		assert.equal(selected.values.model, model);
+		assert.equal(selected.origins.model, "explicit");
+		assert.match(selected.diagnostics[0].message, /Roster exception for this creation/u);
+		assert.ok(!selected.diagnostics.some((fact) => fact.message.includes("advisory only")));
+		assert.throws(() => resolveExecutionPreset(enforced, { model }, {}, { creation: true }), /enforceRoster/u);
+	}
+	for (const input of [
+		{ preset: "excluded", rosterOverride: "Use the review preset." },
+		{ model: "ambiguous", rosterOverride: "Use the review model." },
+		{ model: "other/model-y", rosterOverride: "  " },
+		{ model: "other/model-y", rosterOverride: "x".repeat(513) },
+	])
+		assert.throws(() => resolveExecutionPreset(enforced, input, {}, { creation: true }), /rosterOverride requires/u);
+	const ordinary = resolveExecutionPreset(enforced, {}, {}, { creation: true });
+	assert.equal(ordinary.values.model, "acme/model-x");
+	assert.ok(!ordinary.diagnostics.some((fact) => fact.field === "selection.rosterOverride"));
 	assert.equal(
 		resolveExecutionPreset(enforced, { model: "outside/model-z" }, {}).values.model,
 		"outside/model-z",
@@ -430,11 +449,12 @@ it("explicit model overrides remain observable and only opted-in creation enforc
 	);
 	const retained = resolveExecutionPreset(
 		enforced,
-		{ model: "outside/model-z", preset: "excluded" },
+		{ model: "outside/model-z", preset: "excluded", rosterOverride: "Use outside/model-z for this task." },
 		{ model: "outside/retained", thinkingLevel: "low" },
 		{ reused: true },
 	);
 	assert.equal(retained.values.model, "outside/retained");
+	assert.ok(!retained.diagnostics.some((fact) => fact.field === "selection.rosterOverride"));
 	assert.ok(retained.unapplied.includes("model"));
 });
 
