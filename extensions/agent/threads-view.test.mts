@@ -579,6 +579,32 @@ it("Find is a field reached by /, keeps letters as text and clears before it lea
 	assert.match(footer(), /\/ find · x more/);
 });
 
+it("a click in Threads Find places the caret before the painted text", async () => {
+	const f = setup(async (input) =>
+		input.action === "list"
+			? {
+					items: [thread("t1", { title: "abcd notes" })],
+					nextCursor: null,
+					coverage: { complete: true, visited: 1, omitted: 0 },
+				}
+			: page("t1", [event(1)]),
+	);
+	try {
+		await turn();
+		f.ui.openNamedAction("threads");
+		await settle();
+		f.ui.handleInput("/");
+		f.ui.handleInput("bcd");
+		const find = () => (f.text().split("\n")[1] ?? "").replace(/\x1b_[^\x07]*\x07/g, "");
+		assert.match(find(), /^bcd\b/u);
+		f.click(0, 1);
+		f.ui.handleInput("a");
+		assert.match(find(), /^abcd\b/u);
+	} finally {
+		f.ui.dispose();
+	}
+});
+
 it("create, revise and leave events render one muted line without frame JSON", async () => {
 	const colored = Object.assign(Object.create(theme), {
 		fg: (color: string, text: string) => `\u2039${color}\u203a${text}`,

@@ -1297,7 +1297,8 @@ export class ThreadsView {
 			y: 0,
 			width,
 			height: 1,
-			click: () => {
+			click: (event) => {
+				this.find.handleMouse(event, 0);
 				this.focusFind();
 			},
 		});
