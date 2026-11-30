@@ -13,12 +13,14 @@ import {
 	rmSync,
 	unlinkSync,
 	writeFileSync,
+	type Stats,
 } from "node:fs";
 import { opendir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, createServer, type Socket } from "node:net";
+import { tryNativeWriterLease } from "./native-lease.ts";
 
 const FORMAT = "pi.agent.catalog-observer/1";
 const NOTICE_FORMAT = "pi.agent.catalog-changed/1";
@@ -80,24 +82,42 @@ function unlinkIfPresent(path: string): void {
 	}
 }
 
-function reclaimObserver(path: string): void {
+function reclaimableObserver(path: string): Stats | undefined {
 	const original = lstatSync(path, { throwIfNoEntry: false });
-	if (!original?.isFile() || original.uid !== process.getuid?.()) return;
+	if (!original?.isFile() || original.uid !== process.getuid?.()) return undefined;
 	let malformed = false;
 	const file = readObserver(path, () => {
 		malformed = true;
 	});
 	if (file !== undefined) {
-		if (file.dev !== original.dev || file.ino !== original.ino || ownerState(file.observer.pid) !== "dead") return;
-	} else if (!malformed || Date.now() - original.mtimeMs < MALFORMED_GRACE_MS) return;
-	const current = lstatSync(path, { throwIfNoEntry: false });
-	if (
-		current?.dev === original.dev &&
-		current.ino === original.ino &&
-		current.ctimeMs === original.ctimeMs &&
-		current.mtimeMs === original.mtimeMs
-	)
-		unlinkIfPresent(path);
+		if (file.dev !== original.dev || file.ino !== original.ino || ownerState(file.observer.pid) !== "dead")
+			return undefined;
+	} else if (!malformed || Date.now() - original.mtimeMs < MALFORMED_GRACE_MS) return undefined;
+	return original;
+}
+
+function reclaimObserver(path: string, leasePath: string): void {
+	if (reclaimableObserver(path) === undefined) return;
+	// Only reclaimers can remove these records. Live disposal requires its own valid record;
+	// publication uses a no-overwrite link. Prove staleness again under the reclaimers' lease.
+	const attempt = tryNativeWriterLease(leasePath);
+	if (attempt.kind === "busy") return;
+	try {
+		const original = reclaimableObserver(path);
+		if (original === undefined) return;
+		const current = lstatSync(path, { throwIfNoEntry: false });
+		if (
+			current?.dev === original.dev &&
+			current.ino === original.ino &&
+			current.ctimeMs === original.ctimeMs &&
+			current.mtimeMs === original.mtimeMs
+		) {
+			attempt.lease.assertNamed();
+			unlinkIfPresent(path);
+		}
+	} finally {
+		attempt.lease.release();
+	}
 }
 
 /** Read only a bounded regular file, never a symlink or another process's namespace. */
@@ -212,11 +232,12 @@ export function subscribeCatalogChanges(
 			socketPath,
 		} satisfies Observer);
 		const prepared = join(dir, `.${id}.record`);
+		const leasePath = join(root, ".observer-reclaim.lock");
 		try {
 			writeFileSync(prepared, record, { flag: "wx", mode: 0o600 });
 			for (let slot = 0; slot < RECIPIENTS; slot++) {
 				const candidate = join(dir, `${slot}.json`);
-				reclaimObserver(candidate);
+				reclaimObserver(candidate, leasePath);
 				try {
 					linkSync(prepared, candidate);
 					path = candidate;

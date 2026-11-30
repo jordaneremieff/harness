@@ -6,13 +6,23 @@ import { mutateCollaboration, projectCollaboration } from "./collaboration.ts";
 import { DurableHost } from "./durable-host.ts";
 import { fixtureRegistry, fixtureRuntime, hostOptions } from "./durable-host-fixture.mts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { AgentManager } from "./manager.ts";
 import { catalogChange, publishCatalogChange, subscribeCatalogChanges, type CatalogChange } from "./catalog-events.ts";
 import { eventLog, waitForProcessExit } from "./host-fixture.mts";
+import { tryNativeWriterLease } from "./native-lease.ts";
 import { RecipientHintWriter } from "./recipient-hints.ts";
 
 /** Failure reports name the failed wait and carry bounded publisher evidence. */
@@ -449,6 +459,33 @@ it("refreshes a real cold thread after external publication without acquiring a 
 		active = false;
 		off();
 	}
+});
+
+it("skips a stale slot while its reclamation lease is held", (t) => {
+	const { manager } = fixture(t);
+	const root = manager.catalog.root;
+	const slots = join(root, ".observers");
+	mkdirSync(slots, { recursive: true, mode: 0o700 });
+	const staleSlot = join(slots, "0.json");
+	const liveSlot = join(slots, "1.json");
+	writeFileSync(staleSlot, "{", { mode: 0o600 });
+	const stale = new Date(Date.now() - 60 * 60_000);
+	utimesSync(staleSlot, stale, stale);
+	const attempt = tryNativeWriterLease(join(root, ".observer-reclaim.lock"));
+	assert.equal(attempt.kind, "held");
+	const fail = (error: Error) => assert.fail(error.message);
+	try {
+		t.after(subscribeCatalogChanges(root, () => {}, fail));
+		assert.equal(readFileSync(staleSlot, "utf8"), "{");
+		assert.ok(existsSync(liveSlot));
+	} finally {
+		attempt.lease.release();
+	}
+	const live = readFileSync(liveSlot, "utf8");
+	const second = subscribeCatalogChanges(root, () => {}, fail);
+	t.after(second);
+	assert.equal(JSON.parse(readFileSync(staleSlot, "utf8")).pid, process.pid);
+	assert.equal(readFileSync(liveSlot, "utf8"), live);
 });
 
 it("reclaims dead or stale malformed slots without removing live or fresh records", async (t) => {
