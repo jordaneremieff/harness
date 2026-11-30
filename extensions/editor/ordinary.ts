@@ -124,6 +124,18 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		return current?.id === ctx.sessionManager.getSessionId() ? current : undefined;
 	}
 
+	function isBuiltIn(name: "write" | "edit"): boolean {
+		return pi.getAllTools().some((tool) => tool.name === name && tool.sourceInfo.path === `builtin:${name}`);
+	}
+
+	function writeChange(ctx: ExtensionContext, callId: string, path: string | undefined) {
+		const writes = sessionBinding(ctx)?.writes;
+		const before = writes?.get(callId);
+		if (!before) return;
+		writes?.delete(callId);
+		return path === before.path && !before.existed ? "created" : "modified";
+	}
+
 	async function markWorking(binding: Binding, item: Pending) {
 		if (item.placement === "working") return;
 		item.placement = "working";
@@ -207,13 +219,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		}
 	});
 	pi.on("tool_call", async (event, ctx) => {
-		if (shuttingDown || (event.toolName !== "write" && event.toolName !== "edit")) return;
-		if (
-			!pi
-				.getAllTools()
-				.some((tool) => tool.name === event.toolName && tool.sourceInfo.path === `builtin:${event.toolName}`)
-		)
-			return;
+		if (shuttingDown || event.toolName !== "write" || !isBuiltIn("write")) return;
 		const path = toolPath(event.input.path, ctx.cwd);
 		if (!path) return;
 		const binding = getBinding(ctx);
@@ -227,17 +233,13 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		});
 	});
 	pi.on("tool_result", async (event, ctx) => {
-		const binding = sessionBinding(ctx);
-		const before = binding?.writes.get(event.toolCallId);
-		if (!binding || !before) return;
-		binding.writes.delete(event.toolCallId);
-		if (event.isError) return;
+		if (shuttingDown || (event.toolName !== "write" && event.toolName !== "edit")) return;
 		const path = toolPath(event.input.path, ctx.cwd);
-		if (!path) return;
+		const change = event.toolName === "write" ? writeChange(ctx, event.toolCallId, path) : "modified";
+		if (event.isError || !path || !change || (event.toolName === "edit" && !isBuiltIn("edit"))) return;
+		const binding = getBinding(ctx);
 		const room = await binding.room.catch(() => undefined);
-		await room
-			?.reportFile(path, path !== before.path || before.existed ? "modified" : "created", activeInvite(binding, path))
-			.catch(() => {});
+		await room?.reportFile(path, change, activeInvite(binding, path)).catch(() => {});
 	});
 	pi.on("turn_end", async (event, ctx) => {
 		const binding = sessionBinding(ctx);

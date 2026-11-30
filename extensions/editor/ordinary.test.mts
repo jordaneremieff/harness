@@ -127,7 +127,24 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 	});
 	await Promise.all([mkdir(root), mkdir(agentDir, { mode: 0o700 })]);
 	const doc = "draft.txt";
-	await writeFile(join(root, doc), "Before");
+	const lateDoc = "late.txt";
+	await Promise.all([writeFile(join(root, doc), "Before"), writeFile(join(root, lateDoc), "before")]);
+	const paneRequest = async (
+		service: Awaited<ReturnType<typeof startPaneService>>,
+		op: string,
+		fields: Record<string, unknown>,
+	) => {
+		const response = await fetch(`http://127.0.0.1:${service.port}/api`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${service.token}` },
+			body: JSON.stringify({ op, ...fields }),
+			signal: AbortSignal.timeout(3000),
+		});
+		const result = await response.json();
+		assert.equal(response.status, 200, JSON.stringify(result));
+		return result;
+	};
+	let latePane: { service: Awaited<ReturnType<typeof startPaneService>>; cursor: number } | undefined;
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	disposers.push(() => {
@@ -165,6 +182,18 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 					additionalExtensionPaths: [fileURLToPath(new URL("./index.ts", import.meta.url))],
 					extensionFactories: [
 						(pi) => {
+							pi.on("tool_call", async (event) => {
+								if (event.toolName !== "edit" || event.input.path !== lateDoc) return;
+								const pane = await startPaneService({
+									root,
+									agentDir,
+									paneId: randomUUID(),
+									participant: { id: "fixture-person", label: "Person", kind: "ordinary" },
+									appPid: process.pid,
+								});
+								disposers.push(() => pane.close());
+								latePane = { service: pane, cursor: (await paneRequest(pane, "events", { since: 0 })).cursor };
+							});
 							pi.registerTool({
 								name: "inspect_editor",
 								label: "Inspect Editor result",
@@ -201,6 +230,29 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 	const session = runtime.session;
 	const actor = `ordinary:${session.sessionId}`;
 	assert.deepEqual(await members(workspace.dir), []);
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("edit", { path: lateDoc, edits: [{ oldText: "before", newText: "after" }] }), {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage("Edited"),
+	]);
+	await session.prompt("Edit before joining the Editor.");
+	assert.ok(latePane);
+	const lateEvents = (await paneRequest(latePane.service, "events", { since: latePane.cursor })).events;
+	assert.deepEqual(
+		lateEvents.filter((event: { type: string }) => event.type === "file"),
+		[
+			{
+				type: "file",
+				path: lateDoc,
+				change: "modified",
+				by: { id: actor, label: `Pi ${session.sessionId.slice(0, 8)}`, kind: "ordinary" },
+			},
+		],
+	);
+	assert.equal(await readFile(join(root, lateDoc), "utf8"), "after");
+	await latePane.service.close();
+	disposers.pop();
 	faux.setResponses([call({ op: "join" }), fauxAssistantMessage("Connected")]);
 	await session.prompt("Join the Editor.");
 	const connected = await members(workspace.dir);
@@ -252,17 +304,7 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 		appPid: process.pid,
 	});
 	disposers.push(() => service.close());
-	const pane = async (op: string, fields: Record<string, unknown>) => {
-		const response = await fetch(`http://127.0.0.1:${service.port}/api`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Authorization: `Bearer ${service.token}` },
-			body: JSON.stringify({ op, ...fields }),
-			signal: AbortSignal.timeout(3000),
-		});
-		const result = await response.json();
-		assert.equal(response.status, 200, JSON.stringify(result));
-		return result;
-	};
+	const pane = (op: string, fields: Record<string, unknown>) => paneRequest(service, op, fields);
 	const { cursor } = await pane("events", { since: 0 });
 	faux.setResponses([
 		fauxAssistantMessage(fauxToolCall("write", { path: "produced.txt", content: "first\n" }), {
@@ -272,6 +314,13 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 			fauxToolCall("edit", { path: "produced.txt", edits: [{ oldText: "first", newText: "second" }] }),
 			{ stopReason: "toolUse" },
 		),
+		fauxAssistantMessage(
+			fauxToolCall("edit", { path: "produced.txt", edits: [{ oldText: "missing", newText: "bad" }] }),
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage(fauxToolCall("write", { path: "produced.txt", content: "third\n" }), {
+			stopReason: "toolUse",
+		}),
 		fauxAssistantMessage("Automatic ordinary answer."),
 	]);
 	assert.equal(
@@ -289,9 +338,10 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 		[
 			{ type: "file", path: "produced.txt", change: "created", by: recipient, thread },
 			{ type: "file", path: "produced.txt", change: "modified", by: recipient, thread },
+			{ type: "file", path: "produced.txt", change: "modified", by: recipient, thread },
 		],
 	);
-	assert.equal(await readFile(join(root, "produced.txt"), "utf8"), "second\n");
+	assert.equal(await readFile(join(root, "produced.txt"), "utf8"), "third\n");
 	assert.deepEqual((await pane("state", {})).threads[0].changedFiles, ["produced.txt"]);
 	assert.deepEqual((await pane("thread", { id: thread })).messages.at(-1), {
 		author,
