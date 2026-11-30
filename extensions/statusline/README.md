@@ -181,10 +181,10 @@ Everything else goes: other CSI sequences, terminated control strings (OSC,
 DCS, SOS, PM, APC in both 7-bit and C1 encodings), two-byte escapes, and
 truncated sequences whose parameter bytes would otherwise paint as literal
 text. An unterminated control string loses only its introducer, so a stray
-byte cannot swallow the rest of the status. Remaining C0/C1/DEL bytes blank
-to spaces, whitespace collapses, and input is cut to 512 characters, a cap
-that matters because SGR is zero-width and would otherwise slip past width
-shedding at any length.
+byte cannot swallow the rest of the status. C0, C1, DEL and Unicode line
+separators become spaces. The sanitizer removes format controls and lone
+surrogates, collapses spaces, and bounds the input at 512 UTF-16 code units.
+The footer omits statuses with no visible width.
 
 So a hostile status can pick its own colors inside its own cell and nothing
 else: each status is bracketed with a reset, which bounds effects like

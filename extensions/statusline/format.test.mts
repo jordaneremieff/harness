@@ -109,6 +109,12 @@ describe("hitRatePercent", () => {
 });
 
 describe("sanitizeDisplay", () => {
+	it("keeps one visual line and never emits a split Unicode scalar", () => {
+		assert.equal(sanitizeDisplay("left\u202e right\u2028middle\u2029final"), "left right middle final");
+		assert.equal(sanitizeDisplay(`${"x".repeat(MAX_STATUS_LENGTH - 1)}😀`), "x".repeat(MAX_STATUS_LENGTH - 1));
+		assert.equal(sanitizeDisplay("before\uD800after"), "beforeafter");
+	});
+
 	it("strips control characters, collapses whitespace, trims", () => {
 		assert.equal(sanitizeDisplay("alpha\nbeta\tgamma"), "alpha beta gamma");
 		assert.equal(sanitizeDisplay("  pad  ed  "), "pad ed");

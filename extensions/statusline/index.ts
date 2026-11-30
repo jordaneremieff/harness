@@ -147,7 +147,7 @@ function buildLine2(
 	const entries = [...footerData.getExtensionStatuses()].sort(([a], [b]) => a.localeCompare(b));
 	for (const [key, text] of entries) {
 		const clean = sanitizeDisplay(text);
-		if (!clean) continue;
+		if (visibleWidth(clean) === 0) continue;
 		statuses.push(`${RESET}${clean}${RESET}`);
 		keys.push(key);
 	}

@@ -408,6 +408,23 @@ describe("registration and mode gating", () => {
 });
 
 describe("footer render", () => {
+	it("does not count zero-width extension statuses as footer cells", async () => {
+		const { handlers } = makePi();
+		const mocks = makeCtx({
+			statuses: new Map([
+				["blank", "\x1b[31m\x1b[0m"],
+				["real", "visible"],
+			]),
+		});
+		await handlers.get("session_start")(sessionStart, mocks.ctx);
+		const footer = installFooter(mocks);
+		try {
+			assert.equal(strip(footer.render(120)[1]), "/tmp/statusline-test (main) │ visible");
+		} finally {
+			footer.dispose();
+		}
+	});
+
 	for (const width of [140, 80, 70, 40]) {
 		it(`keeps generic extension statuses visible with a long project label at ${width} columns`, async () => {
 			const { handlers } = makePi();

@@ -159,8 +159,9 @@ function consumeEscape(text: string, index: number): EscapeStep | null {
  * while every other escape sequence is removed — whole when it is complete or
  * terminated, introducer-and-parameters when it is truncated, because a
  * half-consumed sequence paints its remaining bytes as literal text.
- * Remaining C0/C1/DEL bytes blank, whitespace runs collapse, the result is
- * trimmed, and over-long input is cut to MAX_STATUS_LENGTH first.
+ * Remaining C0/C1/DEL and line separators become spaces. Format controls and
+ * lone surrogates are removed. Whitespace runs collapse, the result is trimmed,
+ * and over-long input is cut to MAX_STATUS_LENGTH first.
  *
  * Callers must anchor each status with a reset so kept SGR cannot bleed past
  * its own cell.
@@ -185,7 +186,10 @@ export function sanitizeDisplay(input: string, allowSgr = true): string {
 		out += code <= 0x1f || (code >= 0x7f && code <= 0x9f) ? " " : c;
 		i++;
 	}
-	return out.replace(/ +/g, " ").trim();
+	return out
+		.replace(/[\p{Cf}\p{Cs}]/gu, "")
+		.replace(/[ \u2028\u2029]+/gu, " ")
+		.trim();
 }
 
 export function viewFailure(view: string, error: unknown): string {
