@@ -1058,6 +1058,32 @@ describe("Model view", () => {
 		assert.equal(levels.length, 1);
 	});
 
+	it("filters plain model text and refuses Apply when no model is visible", async () => {
+		const { handlers, models: applied } = makePi();
+		const mocks = makeCtx({ models, tuiMode: "fullscreen" });
+		mocks.theme.fg = (_colour, text) => `\x1b[31m${text}\x1b[39m`;
+		await handlers.get("session_start")(sessionStart, mocks.ctx);
+		const footer = installFooter(mocks);
+		try {
+			footer.render(100);
+			const done = mocks.onNextFrame((frame) => {
+				typeText(frame, "31m");
+				assert.match(frameText(frame, 160), /No matching commands/);
+				act(frame, "Apply");
+				assert.match(frameText(frame, 160), /Choose an available model/);
+				assert.deepEqual(applied, []);
+				frame.handleInput("\x7f");
+				frame.handleInput("\x7f");
+				frame.handleInput("\x7f");
+				assert.match(frameText(frame, 160), /test\/test-model/);
+			});
+			assert.equal(footer.handleMouse?.(click(2, 0, 100))?.handled, true);
+			await done;
+		} finally {
+			footer.dispose();
+		}
+	});
+
 	it("reports Pi's refusal and changes nothing", async () => {
 		const { handlers, levels } = makePi(undefined, { setModel: (model) => model.provider !== "locked" });
 		const mocks = makeCtx({ models, tuiMode: "fullscreen" });

@@ -6,6 +6,7 @@ import {
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
+import { sanitizeDisplay } from "./format.ts";
 import { type Action, type KeyHint, keyMatches, plainLine, type View, type ViewHost } from "./frame.ts";
 import { CHOOSE, Choices, PAGE, wrap } from "./view-parts.ts";
 
@@ -95,27 +96,28 @@ export class Form implements View {
 		return Object.fromEntries(this.fields.map((field) => [field.spec.id, field.value]));
 	}
 
-	private reconcile(fromFilter?: Field): void {
+	private reconcile(): void {
 		for (const field of this.fields) {
 			if (!("list" in field)) continue;
 			const spec = field.spec;
 			const all = typeof spec.choices === "function" ? spec.choices(this.values()) : spec.choices;
 			const words = field.filter?.getValue().toLowerCase().split(/\s+/).filter(Boolean) ?? [];
 			const shown = all.filter((choice) => {
-				const text = `${choice.value} ${choice.label} ${choice.description ?? ""}`.toLowerCase();
+				const text = sanitizeDisplay(
+					`${choice.value} ${choice.label} ${choice.description ?? ""}`,
+					false,
+				).toLowerCase();
 				return words.every((word) => text.includes(word));
 			});
-			if (!all.some((choice) => choice.value === field.value)) field.value = all[0]?.value ?? "";
-			if (field === fromFilter && !shown.some((choice) => choice.value === field.value))
-				field.value = shown[0]?.value ?? field.value;
+			if (!shown.some((choice) => choice.value === field.value)) field.value = shown[0]?.value ?? "";
 			field.list.set([...shown], field.value);
 		}
 	}
 
-	private changed(fromFilter?: Field): void {
+	private changed(): void {
 		this.error = undefined;
 		this.manual = false;
-		this.reconcile(fromFilter);
+		this.reconcile();
 		this.options.change?.(this.values());
 	}
 
@@ -208,7 +210,7 @@ export class Form implements View {
 		input.handleInput(data);
 		if (before !== input.getValue()) {
 			if ("input" in field) field.value = input.getValue();
-			this.changed(field);
+			this.changed();
 		}
 		return true;
 	}

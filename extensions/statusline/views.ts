@@ -4,7 +4,7 @@
  * Each view binds to the context it opens with; nothing here keeps a startup context.
  */
 
-import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { SelectItem } from "@earendil-works/pi-tui";
 import { Browser } from "./browser.ts";
@@ -31,16 +31,15 @@ export function statusesView(host: ViewHost, read: (() => ReadonlyMap<string, st
 function modelChoices(
 	available: ReturnType<ExtensionContext["modelRegistry"]["getAvailable"]>,
 	current: string,
-	theme: Theme,
 ): SelectItem[] {
 	return available.map((model) => {
 		const identity = `${model.provider}/${model.id}`;
 		const facts = [
-			sanitizeDisplay(model.name),
+			sanitizeDisplay(model.name, false),
 			model.reasoning ? "reasoning" : "",
 			identity === current ? "current" : "",
 		].filter(Boolean);
-		return { value: identity, label: sanitizeDisplay(identity), description: theme.fg("muted", facts.join(" · ")) };
+		return { value: identity, label: sanitizeDisplay(identity, false), description: facts.join(" · ") };
 	});
 }
 
@@ -66,7 +65,7 @@ export function modelView(pi: ExtensionAPI, ctx: ExtensionContext, host: ViewHos
 				id: "model",
 				label: "Model",
 				value: current,
-				choices: modelChoices(available, current, host.theme),
+				choices: modelChoices(available, current),
 				filter: true,
 				rows: 8,
 				hint: "Type to narrow; Up and Down stage a model",
