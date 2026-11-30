@@ -44,7 +44,10 @@ export async function boundedFile(
 			length += bytesRead;
 		}
 		if (length > max) throw new StoreError("too-large", "File exceeds the byte limit.");
-		return { data: data.subarray(0, length), identity: { dev: info.dev, ino: info.ino } };
+		// A view would retain the full read buffer for every captured asset.
+		const retained = Buffer.alloc(length);
+		data.copy(retained, 0, 0, length);
+		return { data: retained, identity: { dev: info.dev, ino: info.ino } };
 	} finally {
 		await handle.close();
 	}

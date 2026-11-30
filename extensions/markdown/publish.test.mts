@@ -287,6 +287,8 @@ test("parser inventory enforces item, retained count and total byte limits", () 
 			root,
 		);
 		assert.equal(count.assets.length, 64);
+		const retainedBytes = count.assets.reduce((bytes, asset) => bytes + (asset.data?.buffer.byteLength ?? 0), 0);
+		assert.ok(retainedBytes <= 64 * 1024, `Tiny images pinned ${retainedBytes} bytes of backing buffers`);
 		assert.equal(count.references.items[64]?.reason, "limit");
 	}));
 test("a publication with the maximum number of long external references stays within the reader's record limit", () =>
