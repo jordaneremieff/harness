@@ -555,7 +555,6 @@ class FleetCollector {
 		}
 		if (sample.at > this.now || sample.at < this.now - USAGE_WEEK_MS) return;
 		const provider = sample.model.slice(0, sample.model.indexOf("/"));
-		const model = matchesModel(this.selection, sample.model) ? modelRow(this.models, sample.model) : undefined;
 		if (!this.acceptSample(sample, provider)) {
 			coverage.invalidSamples++;
 			return;
@@ -563,7 +562,8 @@ class FleetCollector {
 		coverage.sampledResponses++;
 		coverage.oldestSampleAt = Math.min(coverage.oldestSampleAt ?? sample.at, sample.at);
 		coverage.newestSampleAt = Math.max(coverage.newestSampleAt ?? sample.at, sample.at);
-		if (!model) return;
+		if (!matchesModel(this.selection, sample.model)) return;
+		const model = modelRow(this.models, sample.model);
 		const modelUsage = model.usage ?? emptyWindows();
 		const row = this.providers.get(provider) ?? { provider, usage: emptyWindows() };
 		model.usage = modelUsage;

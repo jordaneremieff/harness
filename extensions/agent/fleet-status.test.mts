@@ -306,9 +306,12 @@ it("keeps global overflow coverage independent of selected samples", async () =>
 	check(selected);
 	assert.deepEqual(selected.usageCoverage, broad.usageCoverage);
 	assert.equal(selected.usageCoverage.invalidSamples, 1);
-	assert.equal(selected.models[0]?.model, "sample/target");
-	assert.equal(selected.models[0]?.usage, undefined);
-	assert.equal(selected.models[0]?.reportedCost, null);
+	assert.deepEqual(selected.models, [], "the rejected first sample does not establish model evidence");
+	assert.equal(selected.selection?.outcome, "no-match");
+	assert.deepEqual(
+		broad.models.map(({ model }) => model),
+		["sample/other"],
+	);
 });
 
 it("rejects malformed selectors before traversal and filters outside the fleet view", async () => {
