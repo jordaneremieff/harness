@@ -119,6 +119,56 @@ describe("complete artifact review", () => {
 		);
 	});
 
+	it("lets the operator leave a pending review and redraws after a settled refusal", async () => {
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		let redraws = 0;
+		let departures = 0;
+		const decisions: boolean[] = [];
+		const review = new ArtifactReview({
+			host: {
+				theme: viewTheme,
+				target: { id: "sample", label: "Sample" },
+				signal: new AbortController().signal,
+				requestRender: () => {
+					redraws++;
+				},
+				notify: () => {},
+				push: () => {},
+				close: () => {},
+				back: () => {
+					departures++;
+				},
+			},
+			title: "Sample review",
+			artifact: "Sample text",
+			label: "Apply",
+			decide: async (approved) => {
+				decisions.push(approved);
+				await pending;
+			},
+		});
+		review.render(80, 10);
+		review
+			.actions()
+			.find(({ id }) => id === "decide")
+			?.run();
+		assert.equal(typeof review.actions()[0].disabled, "string");
+		const before = redraws;
+		review
+			.actions()
+			.find(({ id }) => id === "cancel")
+			?.run();
+		finish();
+		await turn();
+		assert.equal(departures, 1);
+		assert.deepEqual(decisions, [true], "leaving does not revoke a dispatched change");
+		assert.ok(redraws > before);
+		assert.equal(review.actions()[0].disabled, undefined);
+	});
+
 	it("offers the final action only after every line was on screen, and a width change starts again", async () => {
 		const frame = stack();
 		const decisions: boolean[] = [];

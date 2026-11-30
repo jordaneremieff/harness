@@ -230,11 +230,14 @@ export class ArtifactReview implements View {
 			},
 			{
 				id: "cancel",
-				label: "Cancel",
+				label: this.deciding ? "Back" : "Cancel",
 				key: "escape",
-				short: "cancel",
+				short: this.deciding ? "back" : "cancel",
 				primary: true,
-				run: () => void this.finish(false),
+				run: () => {
+					if (this.deciding) this.host.back();
+					else void this.finish(false);
+				},
 			},
 		];
 	}
@@ -246,6 +249,7 @@ export class ArtifactReview implements View {
 			await this.decide(approved);
 		} finally {
 			this.deciding = false;
+			this.host.requestRender();
 		}
 	}
 }
@@ -852,10 +856,10 @@ class PolicyView {
 		}
 		try {
 			const outcome = await this.change(label, run);
-			leave();
+			if (!host.signal.aborted) leave();
 			this.host.notify(outcome, "success");
 		} catch (error) {
-			host.notify(`Refused: ${message(error)}. The registry was read again.`, "error");
+			this.host.notify(`Refused: ${message(error)}. The registry was read again.`, "error");
 		}
 	}
 
@@ -962,10 +966,10 @@ class PolicyView {
 									throw new Error("The owner did not apply the reviewed change; no data changed.");
 								return applied;
 							});
-							back();
+							if (!next.signal.aborted) back();
 							this.host.notify(outcome, "success");
 						} catch (error) {
-							next.notify(`Refused: ${message(error)}`, "error");
+							this.host.notify(`Refused: ${message(error)}`, "error");
 						}
 					},
 				}),
