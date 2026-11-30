@@ -206,10 +206,25 @@ interface Heading {
 	line: number;
 }
 
+function* releaseHeadingLines(lines: string[]): Generator<[number, string]> {
+	let fence: string | undefined;
+	for (const [index, line] of lines.entries()) {
+		const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		if (fence !== undefined) {
+			if (delimiter?.[1].startsWith(fence) && /^[ \t]*$/.test(delimiter[2])) fence = undefined;
+			continue;
+		}
+		if (delimiter && (delimiter[1][0] === "~" || !delimiter[2].includes("`"))) {
+			fence = delimiter[1];
+			continue;
+		}
+		if (line.startsWith("## ") && !/^## \[Unreleased\]\s*$/.test(line)) yield [index, line];
+	}
+}
+
 function parseHeadings(lines: string[]): Heading[] {
 	const headings: Heading[] = [];
-	for (const [index, line] of lines.entries()) {
-		if (!/^\s*##(?:\s|$)/.test(line)) continue;
+	for (const [index, line] of releaseHeadingLines(lines)) {
 		const match = /^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})\s*$/.exec(line);
 		if (!match) throw new Error(`Unrecognized changelog release heading at line ${index + 1}.`);
 		versionParts(match[1]);

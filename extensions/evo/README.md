@@ -215,8 +215,9 @@ The kickoff distinguishes:
   question without replacing their focus or skipping latest-version alignment.
 
 Both version endpoints must occur in the cumulative changelog before the command
-claims interval coverage. It rejects malformed, duplicate, and out-of-order
-release headings. Numeric version gaps do not imply missing publications. Coverage
+claims interval coverage. It ignores fenced examples and the `[Unreleased]`
+heading, and rejects malformed, duplicate, or out-of-order release headings.
+Numeric version gaps do not imply missing publications. Coverage
 means every entry in the installed file, not proof that upstream omitted none.
 
 Each Git operation has a five-second timeout and a 128,000-byte output cap,

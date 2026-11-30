@@ -261,6 +261,35 @@ for (const [name, changelog, pattern] of [
 	});
 }
 
+test("release intake ignores unreleased and fenced headings without losing release notes", async (t) => {
+	const notes = [
+		"```markdown",
+		"## [9.9.9] - 2026-09-30",
+		"```",
+		"  ~~~~text",
+		"~~~",
+		"## Not a release heading",
+		"  ~~~~",
+		"    ## Indented example",
+	].join("\n");
+	const fixture = setup(
+		"0.99.1",
+		CHANGELOG.replace("## [0.99.2]", "## [Unreleased]\n\n- Work in progress.\n\n## [0.99.2]").replace(
+			"- Latest feature.",
+			`- Latest feature.\n\n${notes}`,
+		),
+	);
+	t.after(fixture.close);
+	const result = await fixture.read();
+	assert.equal(result.state, "behind", result.reason);
+	assert.deepEqual(
+		result.releases.map(({ version }) => version),
+		["0.99.2"],
+	);
+	assert.ok(result.releases[0].text.includes(notes));
+	assert.doesNotMatch(result.releases[0].text, /Work in progress/);
+});
+
 test("valid nonconsecutive versions are ordered numerically, not inferred publications", async (t) => {
 	const fixture = setup("0.99.0", CHANGELOG.replace("0.99.2", "0.99.11").replace("0.99.1]", "0.99.9]"));
 	t.after(fixture.close);
