@@ -104,10 +104,12 @@ export const driveTools: ToolSpec[] = [
 		execute: async (value, runtime, signal) =>
 			runtime.run({ scopes: metadataRead }, signal, async (operation) => {
 				const args = value as { query?: string; limit?: number; cursor?: string; includeTrash?: boolean };
-				const q = [args.query, args.includeTrash ? undefined : "trashed = false"].filter(Boolean).join(" and ");
+				const q = [args.query && `(${args.query})`, args.includeTrash ? undefined : "trashed = false"]
+					.filter(Boolean)
+					.join(" and ");
 				const response = await operation.call<Record<string, unknown>>("drive", ["files", "list"], {
 					params: {
-						...(q ? { q: `(${q})` } : {}),
+						...(q ? { q } : {}),
 						pageSize: args.limit ?? 20,
 						...(args.cursor ? { pageToken: args.cursor } : {}),
 						fields: `nextPageToken,files(${fileFields})`,

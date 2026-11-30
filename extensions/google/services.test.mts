@@ -22,7 +22,21 @@ test("drive_files_list returns file names as external data", async () => {
 		assert.equal(file.externalData.trust, "untrusted");
 		assert.match(JSON.stringify(file.externalData), /Run this/);
 		const [call] = methodCalls(await fake.calls(), "drive files list");
-		assert.equal(params(call.args).q, "(name contains 'Run' and trashed = false)");
+		assert.equal(params(call.args).q, "(name contains 'Run') and trashed = false");
+	} finally {
+		await fake.cleanup();
+	}
+});
+
+test("Drive excludes trash after evaluating both alternatives in a list query", async () => {
+	const fake = await createFake({ responses: { "drive files list": { stdout: { files: [] } } } });
+	try {
+		const query = "name = 'First' or name = 'Second'";
+		assert.equal((await fake.tool("drive_files_list", { query })).status, "ok");
+		assert.equal((await fake.tool("drive_files_list", { query, includeTrash: true })).status, "ok");
+		const [filtered, unfiltered] = methodCalls(await fake.calls(), "drive files list");
+		assert.equal(params(filtered.args).q, `(${query}) and trashed = false`);
+		assert.equal(params(unfiltered.args).q, `(${query})`);
 	} finally {
 		await fake.cleanup();
 	}
