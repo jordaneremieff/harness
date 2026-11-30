@@ -43,6 +43,7 @@ type SyntheticOwnerOptions = {
 	env?: Record<string, string | undefined>;
 	check?: (key: string, value: unknown) => boolean;
 	relation?: (values: Record<string, unknown>) => string[];
+	incompleteDiagnostics?: boolean;
 };
 
 /** Reads one declared field for the synthetic owner, per the version 2 contract. */
@@ -126,6 +127,8 @@ function syntheticOwner(
 			records.push(outcome.record);
 		}
 		diagnostics.push(...extraDiagnostics(declaration, options, own, values));
+		if (options.incompleteDiagnostics)
+			diagnostics.push({ field: "coverage", source: "file", code: "coverage", message: "x" });
 		return { path, records, diagnostics };
 	};
 	const off = bus.on("harness:settings:request", (input) => {
@@ -495,6 +498,19 @@ describe("harness settings", () => {
 		assert.equal(result.outcome, "committed", result.summary);
 		assert.deepEqual(json(harnessPath), { version: 1, other: { keep: true }, sample: { unknownKey: 1, limit: 8 } });
 		assert.equal(result.documents[0].changes[0].apply?.state, "next-use");
+	});
+
+	it("preserves the document when the owner reports incomplete diagnostics", async () => {
+		const { backend, bus, agentDir, harnessPath, env } = fixture();
+		const before = '{ "version": 1 }\n';
+		writeFileSync(harnessPath, before);
+		syntheticOwner(bus, agentDir, declaration, { ...rules, env, incompleteDiagnostics: true });
+		const result = await commit(backend, [
+			{ id: "harness:/sample/limit", action: "set", value: 6, base: { present: false } },
+		]);
+		assert.equal(result.outcome, "rejected");
+		assert.match(result.documents[0].changes[0].problems.join(" "), /diagnostic limit/);
+		assert.equal(readFileSync(harnessPath, "utf8"), before);
 	});
 
 	it("lets the owner reject a candidate even when an environment value masks it", async () => {

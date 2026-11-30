@@ -352,7 +352,9 @@ host process; nothing else writes. The writer:
   private file, and for one synchronous step names that file in
   `PI_HARNESS_FILE` and removes the environment names of the owner's fields,
   so the owner judges the stored values even where an environment value masks
-  them in this process. It requests publications, restores the environment
+  them in this process. A proposed setting that the owner marks invalid is
+  refused. If the owner reports that it omitted diagnostics, the proposed
+  changes to that section are refused. It requests publications, restores the environment
   exactly, and requests publications again, so every consumer ends with
   publications of the real document. It accepts a judgement only from a
   publication whose source path is the proposed file, and refuses a change that

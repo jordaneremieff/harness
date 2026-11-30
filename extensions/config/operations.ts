@@ -501,7 +501,10 @@ function fieldProblems(item: Planned, name: string, slice: string, candidate: Pu
 	}
 	if (candidate.diagnostics.some((fact) => fact.code === "document"))
 		refuse(item, "refused", "The owner could not read the proposed settings document.");
-	if (candidate.records.some((record) => record.name === name && record.origin === "env"))
+	const record = candidate.records.find((entry) => entry.name === name);
+	if (!blocked(item) && record?.status === "invalid")
+		refuse(item, "invalid", `The ${slice} extension reports an invalid value for this setting.`);
+	if (record?.origin === "env")
 		refuse(
 			item,
 			"refused",
@@ -518,6 +521,10 @@ function judgeSlice(snapshot: Snapshot, slice: string, items: Planned[], judgeme
 			"refused",
 			`The ${slice} extension did not read the proposed settings in this process, so it could not judge them. Nothing was written.`,
 		);
+		return;
+	}
+	if (candidate.diagnostics.some((fact) => fact.code === "coverage")) {
+		refuseAll(items, "refused", `The ${slice} extension reached its diagnostic limit for the proposed settings.`);
 		return;
 	}
 	const relations = newRelations(judgement.baseline.get(slice), candidate);
