@@ -66,6 +66,11 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u;
 const record = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 const identity = (value: unknown): value is string => typeof value === "string" && ID.test(value);
+function explanationId(value: unknown): value is string {
+	if (typeof value !== "string" || !value.startsWith("call:")) return identity(value);
+	const callId = value.slice(5);
+	return callId.length > 0 && callId.length <= 256 && !/\p{Cc}/u.test(callId);
+}
 const reason = (value: unknown): value is string =>
 	typeof value === "string" && value.trim().length > 0 && value.length <= MAX_REASON;
 const optionalRevision = (value: unknown): value is string | undefined =>
@@ -78,7 +83,7 @@ const readers: Record<string, (value: Record<string, unknown>) => PolicyPanelReq
 	inspect(value) {
 		if (value.view !== "state" && value.view !== "explain")
 			throw new Error("policy inspect needs the view state or explain");
-		if (value.view === "explain" && !identity(value.id)) throw new Error("policy explain needs a rule or call id");
+		if (value.view === "explain" && !explanationId(value.id)) throw new Error("policy explain needs a rule or call id");
 		return { op: "inspect", view: value.view, ...(value.id === undefined ? {} : { id: String(value.id) }) };
 	},
 	approve(value) {

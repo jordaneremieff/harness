@@ -179,4 +179,8 @@ test("an unreadable registry is reported in the view, and the request union refu
 	await flush();
 	assert.match(f.screen(), /store locked/);
 	assert.throws(() => readPanelRequest({ op: "approve", proposalId: "x", effect: "exact" }), /steer or block/);
+	for (const id of ["call:parent/nested", "call:item|provider", `call:${"x".repeat(256)}`])
+		assert.deepEqual(readPanelRequest({ op: "inspect", view: "explain", id }), { op: "inspect", view: "explain", id });
+	for (const id of ["call:", "call:a\u0000b", "call:a\u0085b", `call:${"x".repeat(257)}`])
+		assert.throws(() => readPanelRequest({ op: "inspect", view: "explain", id }), /rule or call id/);
 });
