@@ -37,6 +37,16 @@ const waitFor = async (condition: () => boolean, rounds = 2000): Promise<boolean
 	return condition();
 };
 
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((ready, fail) => {
+		resolve = ready;
+		reject = fail;
+	});
+	return { promise, resolve, reject };
+}
+
 function viewHost(): ViewHost {
 	return {
 		theme,
@@ -201,8 +211,8 @@ test("a query change from either scope invalidates the archive, and a late old s
 
 test("returning from an empty scope restarts the aborted preview", async (t) => {
 	const entry = makeEntry("preview body", "preview label");
-	const gate = Promise.withResolvers<void>();
-	t.after(gate.resolve);
+	const gate = deferred<void>();
+	t.after(() => gate.resolve());
 	const reads: AbortSignal[] = [];
 	const view = clipboardView(
 		viewHost(),
@@ -233,14 +243,14 @@ for (const outcome of ["success", "failure"] as const) {
 	test(`a late older recent ${outcome} cannot replace a refresh`, async () => {
 		const oldEntry = makeEntry("old body", "old label");
 		const newEntry = makeEntry("new body", "new label");
-		const old = Promise.withResolvers<{ entries: ClipboardEntry[]; hasMore: boolean }>();
+		const old = deferred<{ entries: ClipboardEntry[]; hasMore: boolean }>();
 		let loads = 0;
 		const view = clipboardView(
 			viewHost(),
 			{
 				recent: () => (++loads === 1 ? old.promise : Promise.resolve({ entries: [newEntry], hasMore: false })),
 				search: assert.fail,
-				preview: async (entry) => entry,
+				preview: async (entry) => (entry.id === newEntry.id ? newEntry : oldEntry),
 				restore: assert.fail,
 			},
 			createClipboardViewState(),

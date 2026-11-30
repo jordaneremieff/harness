@@ -36,6 +36,14 @@ const waitFor = async (condition: () => boolean, rounds = 2000): Promise<boolean
 	return condition();
 };
 
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>((ready) => {
+		resolve = ready;
+	});
+	return { promise, resolve };
+}
+
 async function storeWithTwoRecords(): Promise<{ dir: string; bodies: Map<string, string> }> {
 	const dir = await mkdtemp(join(tmpdir(), "stash-view-"));
 	const alpha = await writeStash(dir, {
@@ -291,8 +299,8 @@ test("a late older preview read never overwrites the newer selection and leaves 
 
 test("returning from an empty scope restarts the aborted preview", async (t) => {
 	const { dir } = await storeWithTwoRecords();
-	const gate = Promise.withResolvers<void>();
-	t.after(gate.resolve);
+	const gate = deferred<void>();
+	t.after(() => gate.resolve());
 	const ops = storeOperations(dir);
 	const preview = ops.preview;
 	const reads: AbortSignal[] = [];
@@ -315,7 +323,7 @@ test("returning from an empty scope restarts the aborted preview", async (t) => 
 test("an archive search does not invalidate an active recent load", async (t) => {
 	const { dir } = await storeWithTwoRecords();
 	const recent = await loadRecent(dir);
-	const gate = Promise.withResolvers<typeof recent>();
+	const gate = deferred<typeof recent>();
 	t.after(() => gate.resolve(recent));
 	const ops = storeOperations(dir);
 	ops.recent = () => gate.promise;

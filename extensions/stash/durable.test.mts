@@ -569,7 +569,7 @@ test("records distinct root and child sources in native checkpoint artifacts", a
 test("an aborted write-phase distillation retains each redaction once", async (t) => {
 	const h = await startHarness(t);
 	const abort = h.extension.tasks?.find((task) => task.definition.name === "stash.distill")?.definition.abort;
-	assert.ok(abort);
+	assert.ok(typeof abort === "function");
 	const input = redactSecretsWithReport("sk-abcdefgh" + "ijklmnop1234").report;
 	assert.equal(input.count, 1);
 	const checkpoint = mergeRedactionReports(input, input);
