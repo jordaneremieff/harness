@@ -7,6 +7,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	lstatSync,
+	linkSync,
 	openSync,
 	readSync,
 	rmSync,
@@ -45,6 +46,7 @@ function noticeChange(text: string): CatalogChange {
 	}
 }
 const RECORD_BYTES = 1024;
+const MALFORMED_GRACE_MS = 10 * 60_000;
 const VISITS = 256;
 const RECIPIENTS = 32;
 const DEADLINE_MS = 1000;
@@ -70,16 +72,36 @@ function ownerState(pid: number): "live" | "dead" | "unknown" {
 		return (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown";
 	}
 }
-function removeDeadObserver(path: string, file: ObserverFile): boolean {
-	if (ownerState(file.observer.pid) !== "dead") return false;
+function unlinkIfPresent(path: string): void {
+	try {
+		unlinkSync(path);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+}
+
+function reclaimObserver(path: string): void {
+	const original = lstatSync(path, { throwIfNoEntry: false });
+	if (!original?.isFile() || original.uid !== process.getuid?.()) return;
+	let malformed = false;
+	const file = readObserver(path, () => {
+		malformed = true;
+	});
+	if (file !== undefined) {
+		if (file.dev !== original.dev || file.ino !== original.ino || ownerState(file.observer.pid) !== "dead") return;
+	} else if (!malformed || Date.now() - original.mtimeMs < MALFORMED_GRACE_MS) return;
 	const current = lstatSync(path, { throwIfNoEntry: false });
-	if (!current || current.dev !== file.dev || current.ino !== file.ino) return false;
-	unlinkSync(path);
-	return true;
+	if (
+		current?.dev === original.dev &&
+		current.ino === original.ino &&
+		current.ctimeMs === original.ctimeMs &&
+		current.mtimeMs === original.mtimeMs
+	)
+		unlinkIfPresent(path);
 }
 
 /** Read only a bounded regular file, never a symlink or another process's namespace. */
-function readObserver(path: string): ObserverFile | undefined {
+function readObserver(path: string, malformed?: () => void): ObserverFile | undefined {
 	let fd: number | undefined;
 	try {
 		fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -108,7 +130,8 @@ function readObserver(path: string): ObserverFile | undefined {
 		)
 			return undefined;
 		return { observer: value as Observer, dev: stat.dev, ino: stat.ino };
-	} catch {
+	} catch (error) {
+		if (error instanceof SyntaxError) malformed?.();
 		return undefined;
 	} finally {
 		if (fd !== undefined) closeSync(fd);
@@ -166,7 +189,7 @@ export function subscribeCatalogChanges(
 				current?.dev === file.dev &&
 				current.ino === file.ino
 			)
-				unlinkSync(path);
+				unlinkIfPresent(path);
 		}
 		for (const socket of sockets) socket.destroy();
 		server.close();
@@ -188,17 +211,22 @@ export function subscribeCatalogChanges(
 			pid: process.pid,
 			socketPath,
 		} satisfies Observer);
-		for (let slot = 0; slot < RECIPIENTS; slot++) {
-			const candidate = join(dir, `${slot}.json`);
-			const previous = readObserver(candidate);
-			if (previous) removeDeadObserver(candidate, previous);
-			try {
-				writeFileSync(candidate, record, { flag: "wx", mode: 0o600 });
-				path = candidate;
-				break;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		const prepared = join(dir, `.${id}.record`);
+		try {
+			writeFileSync(prepared, record, { flag: "wx", mode: 0o600 });
+			for (let slot = 0; slot < RECIPIENTS; slot++) {
+				const candidate = join(dir, `${slot}.json`);
+				reclaimObserver(candidate);
+				try {
+					linkSync(prepared, candidate);
+					path = candidate;
+					break;
+				} catch (error) {
+					if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+				}
 			}
+		} finally {
+			unlinkIfPresent(prepared);
 		}
 		if (!path) throw new CatalogObservationCapacityError();
 	} catch (error) {

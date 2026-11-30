@@ -6,7 +6,7 @@ import { mutateCollaboration, projectCollaboration } from "./collaboration.ts";
 import { DurableHost } from "./durable-host.ts";
 import { fixtureRegistry, fixtureRuntime, hostOptions } from "./durable-host-fixture.mts";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -451,7 +451,7 @@ it("refreshes a real cold thread after external publication without acquiring a 
 	}
 });
 
-it("refuses excess subscriptions and reclaims only proven-dead local slots", async (t) => {
+it("reclaims dead or stale malformed slots without removing live or fresh records", async (t) => {
 	const f = fixture(t);
 	const managers: AgentManager[] = [];
 	t.after(async () => {
@@ -477,4 +477,11 @@ it("refuses excess subscriptions and reclaims only proven-dead local slots", asy
 	assert.equal(current.pid, process.pid);
 	assert.notEqual(current.id, JSON.parse(previous).id);
 	off();
+	writeFileSync(slot, "{", { mode: 0o600 });
+	assert.throws(() => f.manager.subscribeRoster(() => {}), /capacity/u);
+	const stale = new Date(Date.now() - 60 * 60_000);
+	utimesSync(slot, stale, stale);
+	const dispose = f.manager.subscribeRoster(() => {});
+	assert.equal(JSON.parse(readFileSync(slot, "utf8")).pid, process.pid);
+	dispose();
 });
