@@ -1,3 +1,7 @@
+import { lstat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import type * as Durable from "@earendil-works/pi-durable";
 import { editorInvitationBody, editorInvitationGuidance } from "./ordinary-invitations.ts";
@@ -31,9 +35,23 @@ async function placedInvitation(
 		const status = await record.submission?.status(context).catch(() => undefined);
 		if (status?.status !== "placed") continue;
 		related ??= record.invite;
-		if (input.doc === record.invite.doc || input.id === record.invite.thread) return record.invite;
+		const { doc, root, thread } = record.invite;
+		if (input.id === thread || input.doc === doc || (doc && input.doc === resolve(root, doc))) return record.invite;
 	}
 	return related;
+}
+
+function diskPath(input: unknown, cwd: string): string | undefined {
+	if (typeof input !== "string" || !input || input.includes("\0")) return;
+	let path = input.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ").replace(/^@/, "");
+	if (path.startsWith("file://")) {
+		try {
+			path = fileURLToPath(path);
+		} catch {
+			// The Durable Node environment treats malformed file URLs as paths.
+		}
+	}
+	return resolve(cwd, path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
 }
 
 export function contribution(source: string) {
@@ -42,7 +60,8 @@ export function contribution(source: string) {
 		source,
 		display: { version: 1, entry: "./display.ts", export: "toolDisplay" } as const,
 		create(host: EditorHost): Durable.Extension {
-			const { defineExtension, defineTool, section } = host.durable;
+			const { defineExtension, defineTool, hook, section, ToolTask } = host.durable;
+			const writes = new Map<Durable.TaskId, { path: string; existed: boolean }>();
 			const rooms = new Map<Durable.ConversationId, EditorRoom>();
 			const pending = new Map<Durable.ConversationId, PendingRequests>();
 			const work = new Set<Promise<void>>();
@@ -50,6 +69,7 @@ export function contribution(source: string) {
 			const admissionContext = withAbortSignal(AbortSignal.any([host.signal, lifetime.signal]), BACKGROUND_CONTEXT);
 			host.onClose(async () => {
 				lifetime.abort();
+				writes.clear();
 				await Promise.allSettled(work);
 				const closing = [...rooms.values()];
 				rooms.clear();
@@ -175,8 +195,72 @@ export function contribution(source: string) {
 				return room;
 			}
 
+			function toolSignal(context: Context): AbortSignal {
+				return AbortSignal.any(
+					context.abortSignal ? [host.signal, lifetime.signal, context.abortSignal] : [host.signal, lifetime.signal],
+				);
+			}
+
+			async function fileCall(call: Durable.ToolHookCall, api: Durable.HookApi, context: Context) {
+				const signal = toolSignal(context);
+				signal.throwIfAborted();
+				const conversation = await host.harness.conversation(api.conversationId, context);
+				const agent = await conversation?.agent(context);
+				if (!agent) return;
+				// Hooks do not expose the tool's registration. Avoid attributing ambiguous names to the built-ins.
+				if (agent.extensions.flatMap(({ tools }) => tools ?? []).filter(({ name }) => name === call.name).length !== 1)
+					return;
+				const path = diskPath(call.arguments.path, agent.cwd ?? host.cwd);
+				if (!path) return;
+				return { path, agent, signal };
+			}
+
+			async function beforeFile(
+				call: Durable.ToolHookCall,
+				api: Durable.HookApi,
+				context: Context,
+			): Promise<undefined> {
+				if (call.name !== "write") return;
+				const file = await fileCall(call, api, context);
+				if (!file) return;
+				const existed = await lstat(file.path).then(
+					() => true,
+					() => false,
+				);
+				if (file.signal.aborted) return;
+				const oldest = writes.size >= 128 ? writes.keys().next().value : undefined;
+				if (oldest !== undefined) writes.delete(oldest);
+				writes.set(api.taskId, { path: file.path, existed });
+			}
+
+			async function afterFile(
+				call: Durable.ToolHookCall,
+				result: Durable.ToolExecutionResult,
+				api: Durable.HookApi,
+				context: Context,
+			): Promise<undefined> {
+				if (call.name !== "write" && call.name !== "edit") return;
+				const before = writes.get(api.taskId);
+				writes.delete(api.taskId);
+				if (result.isError) return;
+				const file = await fileCall(call, api, context);
+				if (!file) return;
+				const id = api.conversationId;
+				const room = rooms.get(id) ?? (await createRoom(id, file.signal, async () => file.agent));
+				const related = await placedInvitation({ doc: file.path }, pending.get(id), context);
+				file.signal.throwIfAborted();
+				const change = before?.path === file.path && !before.existed ? "created" : "modified";
+				await room.reportFile(file.path, change, related);
+			}
+
 			return defineExtension({
 				name: "editor",
+				hooks: [
+					hook(ToolTask, {
+						beforeTool: (call, api, context) => beforeFile(call, api, context).catch(() => undefined),
+						afterTool: (call, result, api, context) => afterFile(call, result, api, context).catch(() => undefined),
+					}),
+				],
 				sections: [
 					section("editor", ({ conversationId }) =>
 						rooms.has(conversationId)
@@ -196,7 +280,7 @@ export function contribution(source: string) {
 						executionMode: "sequential",
 						async execute(input, api, context) {
 							const id = api.conversationId;
-							const signal = context.abortSignal ? AbortSignal.any([host.signal, context.abortSignal]) : host.signal;
+							const signal = toolSignal(context);
 							signal.throwIfAborted();
 							const room = rooms.get(id) ?? (await createRoom(id, signal, () => api.agent(context)));
 							const related = requestActions.has(input.op)
