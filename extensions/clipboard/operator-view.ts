@@ -120,7 +120,7 @@ class ClipboardView {
 		});
 		host.signal.addEventListener("abort", () => {
 			this.searching?.abort();
-			this.previewing?.controller.abort();
+			this.cancelPreview();
 		});
 		void this.loadRecent();
 	}
@@ -213,23 +213,26 @@ class ClipboardView {
 	}
 
 	private selected(entry: ClipboardEntry | undefined): void {
-		this.state.selected = entry ? identity(entry) : undefined;
-		if (!entry) {
-			this.previewing?.controller.abort();
-			this.previewing = undefined;
-			return;
-		}
-		const key = identity(entry);
+		const key = entry ? identity(entry) : undefined;
+		this.state.selected = key;
+		if (this.previewing?.key !== key) this.cancelPreview();
+		if (!entry || key === undefined) return;
 		const known = this.previews.get(key);
 		if (known?.state === "ready" || known?.state === "pending") return;
 		this.readPreview(entry);
 	}
 
+	private cancelPreview(): void {
+		const prior = this.previewing;
+		if (!prior) return;
+		this.previewing = undefined;
+		if (this.previews.get(prior.key)?.state === "pending") this.previews.delete(prior.key);
+		prior.controller.abort();
+	}
+
 	/** Start one exact-record read, discarding any earlier read it supersedes. */
 	private readPreview(entry: ClipboardEntry): void {
-		const prior = this.previewing;
-		prior?.controller.abort();
-		if (prior && this.previews.get(prior.key)?.state === "pending") this.previews.delete(prior.key);
+		this.cancelPreview();
 		const key = identity(entry);
 		const controller = new AbortController();
 		this.previewing = { key, controller };
@@ -238,11 +241,13 @@ class ClipboardView {
 		this.ops.preview(entry, signal).then(
 			(value) => {
 				if (signal.aborted || this.previewing?.controller !== controller) return;
+				this.previewing = undefined;
 				this.previews.set(key, { state: "ready", value });
 				this.host.requestRender();
 			},
 			(error: unknown) => {
 				if (signal.aborted || this.previewing?.controller !== controller) return;
+				this.previewing = undefined;
 				this.previews.set(key, { state: "failed", error: message(error) });
 				this.host.requestRender();
 			},

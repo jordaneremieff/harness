@@ -199,6 +199,36 @@ test("a query change from either scope invalidates the archive, and a late old s
 	);
 });
 
+test("returning from an empty scope restarts the aborted preview", async (t) => {
+	const entry = makeEntry("preview body", "preview label");
+	const gate = Promise.withResolvers<void>();
+	t.after(gate.resolve);
+	const reads: AbortSignal[] = [];
+	const view = clipboardView(
+		viewHost(),
+		{
+			recent: async () => ({ entries: [entry], hasMore: false }),
+			search: assert.fail,
+			preview: async (_, signal) => {
+				reads.push(signal);
+				if (reads.length === 1) await gate.promise;
+				return entry;
+			},
+			restore: assert.fail,
+		},
+		createClipboardViewState(),
+	) as Browser<ClipboardEntry>;
+	assert.ok(await waitFor(() => reads.length === 1));
+	switchScope(view, "right");
+	assert.equal(view.selected, undefined);
+	assert.equal(reads[0]?.aborted, true);
+	switchScope(view, "left");
+	assert.equal(reads.length, 2, "returning to the record starts a new preview");
+	assert.ok(
+		await waitFor(() => view.actions().find((candidate) => candidate.label === "Restore")?.disabled === undefined),
+	);
+});
+
 test("Refresh retries the selected record's failed read, and Restore stays unavailable until it succeeds", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "clipboard-view-"));
 	assert.equal(await appendEntry(dir, makeEntry("the exact copied text", "kept label")), null);
