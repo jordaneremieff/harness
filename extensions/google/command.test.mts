@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { type Component, visibleWidth } from "@earendil-works/pi-tui";
 import { googleCommand, USAGE } from "./command.ts";
@@ -100,6 +103,22 @@ test("status stays a JSON report in the CLI and opens a bounded local view in Pi
 		notReady.active?.handleInput?.("\x1b");
 		assert.equal(await inspect, true);
 		assert.deepEqual(notReady.notices, []);
+	} finally {
+		await fake.cleanup();
+	}
+});
+
+test("the shell entry preserves a client path with spaces as one argument", async () => {
+	const fake = await createFake();
+	try {
+		const client = join(fake.root, "desktop client.json");
+		await writeFile(client, JSON.stringify({ installed: { client_id: "fake", client_secret: "fake" } }));
+		const { stdout } = await promisify(execFile)(
+			process.execPath,
+			[fileURLToPath(new URL("./cli.ts", import.meta.url)), "setup", "--client", client, "--account", ACCOUNT],
+			{ env: { ...fake.env, PI_CODING_AGENT_DIR: fake.agentDir }, timeout: 10_000 },
+		);
+		assert.match(stdout, /Signed in as person@example\.com/);
 	} finally {
 		await fake.cleanup();
 	}

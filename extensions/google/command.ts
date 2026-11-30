@@ -21,7 +21,12 @@ type Emit = (kind: EmissionKind, text: string) => void;
 export type CommandDeps = Omit<SetupDeps, "log">;
 
 /** Keep the shell printer's output and exit contract independent of the operator view. */
-export function googleCommand(input: string, agentDir: string, env: Environment, print: Print): Promise<boolean> {
+export function googleCommand(
+	input: string | readonly string[],
+	agentDir: string,
+	env: Environment,
+	print: Print,
+): Promise<boolean> {
 	return runGoogleCommand(input, agentDir, env, (kind, text) => {
 		if (kind === "error" || kind === "refusal" || kind === "usage") print(text, "error");
 		else print(text);
@@ -34,14 +39,14 @@ function updateText({ executable, installed, latest, pinned }: UpdateReport): st
 }
 
 export async function runGoogleCommand(
-	input: string,
+	input: string | readonly string[],
 	agentDir: string,
 	env: Environment,
 	emit: Emit,
 	overrides: Partial<CommandDeps> = {},
 ): Promise<boolean> {
 	const deps = { ...productionDeps((line, kind) => emit(kind ?? "progress", line)), ...overrides };
-	const [verb, ...rest] = input.trim().split(/\s+/).filter(Boolean);
+	const [verb, ...rest] = typeof input === "string" ? input.trim().split(/\s+/).filter(Boolean) : input;
 	try {
 		switch (verb) {
 			case "setup": {
