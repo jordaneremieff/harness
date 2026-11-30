@@ -49,6 +49,15 @@ import {
 } from "./keep-visible.ts";
 import { createSessionPaneRegistrar, type SessionPaneRegistrarOptions } from "./session-pane.ts";
 
+const promptSnippets: Record<RexToolName, string> = {
+	rex_environment: "Discover Rex or resolve an exact target.",
+	rex_terminal: "Create or inspect terminal work, or deliver input.",
+	rex_wait: "Wait for child exit, terminal text or program status.",
+	rex_native: "Discover Rex methods or run API calls, Lua and actions.",
+	rex_owned: "Inspect, reconcile or clean up caller-owned work.",
+	rex_status: "Inspect status or manage the caller's explicit Rex binding.",
+};
+
 type RegistrationOptions = RexAdapterOptions & {
 	createTabLabelProjector?: (options: TabLabelProjectorOptions) => ReturnType<typeof createTabLabelProjector>;
 	createConversationKeeper?: (options: ConversationKeeperOptions) => ReturnType<typeof createConversationKeeper>;
@@ -180,7 +189,7 @@ export function registerRex(pi: ExtensionAPI, options: RegistrationOptions = {})
 			description: spec.description,
 			parameters: spec.parameters,
 			outputSchema: ResultSchema,
-			promptSnippet: spec.description,
+			promptSnippet: promptSnippets[spec.name],
 			promptGuidelines: spec.name === "rex_environment" ? [REX_GUIDANCE] : undefined,
 			prepareArguments: (args) => prepareRequest(spec.name, args) as Static<typeof spec.parameters>,
 			execute: async (callId, args: Static<typeof spec.parameters>, signal, _onUpdate, ctx) => {

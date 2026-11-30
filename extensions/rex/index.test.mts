@@ -26,8 +26,39 @@ import type { Schema } from "@earendil-works/pi-schema";
 import { registerRex } from "./index.ts";
 import { toolDisplay } from "./display.ts";
 import { RexCore, resultByteLimit, type RexRequest, type RexResult } from "./core.ts";
+import { REX_GUIDANCE, ResultSchema, toolSpecs } from "./schema.ts";
 import { createTabLabelProjector, type TabLabelProjector } from "./tab-label.ts";
 import type { CliCall, CliResult, RexTransport } from "./transport.ts";
+
+test("ordinary Rex registers short prompt entries without changing descriptions, schemas or guidance", async () => {
+	const tools = new Map<string, ToolDefinition<Schema>>();
+	const handlers = new Map<string, () => unknown>();
+	const pi = {
+		events: createEventBus(),
+		on: (name: string, handler: () => unknown) => {
+			handlers.set(name, handler);
+			return () => handlers.delete(name);
+		},
+		registerTool: (tool: ToolDefinition<Schema>) => tools.set(tool.name, tool),
+		registerCommand: () => {},
+	} as unknown as ExtensionAPI;
+	registerRex(pi);
+	try {
+		assert.equal(tools.size, toolSpecs.length);
+		for (const spec of toolSpecs) {
+			const tool = tools.get(spec.name);
+			assert.ok(tool?.promptSnippet, spec.name);
+			assert.doesNotMatch(tool.promptSnippet, /\n/);
+			assert.ok(tool.promptSnippet.length <= 80, spec.name);
+			assert.equal(tool.description, spec.description);
+			assert.equal(tool.parameters, spec.parameters);
+			assert.equal(tool.outputSchema, ResultSchema);
+			assert.deepEqual(tool.promptGuidelines, spec.name === "rex_environment" ? [REX_GUIDANCE] : undefined);
+		}
+	} finally {
+		await handlers.get("session_shutdown")?.();
+	}
+});
 
 test("ordinary shutdown drains owned calls before reload replaces live-call state", async () => {
 	const tools = new Map<string, ToolDefinition<Schema>>();
