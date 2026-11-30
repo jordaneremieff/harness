@@ -289,6 +289,29 @@ test("a late older preview read never overwrites the newer selection and leaves 
 	assert.ok(!screenOf(view).includes("Reading the stash…"), "no preview read stays pending forever");
 });
 
+test("returning from an empty scope restarts the aborted preview", async (t) => {
+	const { dir } = await storeWithTwoRecords();
+	const gate = Promise.withResolvers<void>();
+	t.after(gate.resolve);
+	const ops = storeOperations(dir);
+	const preview = ops.preview;
+	const reads: AbortSignal[] = [];
+	ops.preview = async (entry, signal) => {
+		reads.push(signal);
+		if (reads.length === 1) await gate.promise;
+		return preview(entry, signal);
+	};
+	const view = layeredHost().open(ops);
+	assert.ok(await waitFor(() => reads.length === 1));
+	assert.ok(view.focusNext?.(true));
+	view.handleInput("\u001b[C");
+	assert.equal(view.selected, undefined);
+	assert.equal(reads[0]?.aborted, true);
+	view.handleInput("\u001b[D");
+	assert.equal(reads.length, 2, "returning to the record starts a new preview");
+	assert.ok(await waitFor(() => showsState(view, "open")));
+});
+
 /** A real frame at a narrow size: the whole ordinary terminal is 80x24, so its body gets 14 rows. */
 function narrowFrame(ops: StashOperations) {
 	return new Frame({

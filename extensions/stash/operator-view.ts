@@ -210,7 +210,7 @@ class StashView implements View {
 		this.setQuery(state.scope === "archive" ? state.query : state.filter);
 		host.signal.addEventListener("abort", () => {
 			this.searching?.abort();
-			this.previewing?.controller.abort();
+			this.cancelPreview();
 		});
 		void this.loadRecent();
 		if (state.scope === "archive") this.refreshItems();
@@ -346,21 +346,24 @@ class StashView implements View {
 	private selectEntry(entry: StashEntry | undefined): void {
 		this.state.selected = entry?.meta.id;
 		this.list?.select.setSelectedIndex(entry ? Math.max(0, this.items.indexOf(entry)) : 0);
-		if (!entry) {
-			this.previewing?.controller.abort();
-			this.previewing = undefined;
-			return;
-		}
+		if (this.previewing?.id !== entry?.meta.id) this.cancelPreview();
+		if (!entry) return;
 		const known = this.loaded.get(entry.meta.id);
 		if (known?.state === "ready" || known?.state === "pending") return;
 		this.readPreview(entry);
 	}
 
+	private cancelPreview(): void {
+		const prior = this.previewing;
+		if (!prior) return;
+		this.previewing = undefined;
+		if (this.loaded.get(prior.id)?.state === "pending") this.loaded.delete(prior.id);
+		prior.controller.abort();
+	}
+
 	/** Start one preview read, discarding any earlier read it supersedes. */
 	private readPreview(entry: StashEntry): void {
-		const prior = this.previewing;
-		prior?.controller.abort();
-		if (prior && this.loaded.get(prior.id)?.state === "pending") this.loaded.delete(prior.id);
+		this.cancelPreview();
 		const controller = new AbortController();
 		this.previewing = { id: entry.meta.id, controller };
 		const signal = AbortSignal.any([controller.signal, this.host.signal]);
@@ -368,12 +371,14 @@ class StashView implements View {
 		this.ops.preview(entry, signal).then(
 			(value) => {
 				if (signal.aborted || this.previewing?.controller !== controller) return;
+				this.previewing = undefined;
 				this.loaded.set(entry.meta.id, { state: "ready", value });
 				this.list = undefined;
 				this.host.requestRender();
 			},
 			(error: unknown) => {
 				if (signal.aborted || this.previewing?.controller !== controller) return;
+				this.previewing = undefined;
 				this.loaded.set(entry.meta.id, { state: "failed", error: message(error) });
 				this.host.requestRender();
 			},
