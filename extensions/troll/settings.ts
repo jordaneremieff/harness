@@ -151,16 +151,17 @@ function readSection(
 	source: SettingsSnapshot["source"],
 	add: AddDiagnostic,
 ): Record<string, unknown> {
+	if (selectedPath !== undefined && !validText(selectedPath)) {
+		source.status = "invalid";
+		add("PI_HARNESS_FILE", "env", "document");
+		return {};
+	}
 	let fd: number | undefined;
 	try {
-		if (selectedPath !== undefined && !validText(selectedPath)) throw new Error("invalid path");
 		fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
 		return documentSection(readDocumentBytes(fd), source, add);
 	} catch (error) {
-		if (
-			(error as NodeJS.ErrnoException).code !== "ENOENT" ||
-			(selectedPath !== undefined && !validText(selectedPath))
-		) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
 			source.status = (error as NodeJS.ErrnoException).code === "EACCES" ? "unavailable" : "invalid";
 			add("document", "file", "document");
 		}

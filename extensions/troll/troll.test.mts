@@ -165,6 +165,20 @@ test("troll model and level settings supply the launch unless the command overri
 	}
 });
 
+test("an invalid harness file selector identifies the environment override", () => {
+	const dir = scratch();
+	try {
+		const selected = readSettings({ agentDir: dir, env: { PI_HARNESS_FILE: "" } });
+		assert.equal(selected.source.status, "invalid");
+		assert.deepEqual(
+			selected.diagnostics.map(({ field, source }) => ({ field, source })),
+			[{ field: "PI_HARNESS_FILE", source: "env" }],
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("the pane opens only over a captured Rex origin and reports Rex's outcome", async () => {
 	const request = {
 		argv: ["/bin/pi"],
