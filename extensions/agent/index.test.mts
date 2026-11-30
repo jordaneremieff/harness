@@ -19,7 +19,7 @@ import { fixtureRuntime, fixtureRegistry, hostOptions } from "./durable-host-fix
 import { AgentManager } from "./manager.ts";
 import type { HostConnection } from "./host-client.ts";
 import { SENT_WORK_ENTRY } from "./session-work.ts";
-import { HOST_CONTRACT } from "./version-contract.ts";
+import { HOST_CONTRACT, MANAGER_CONTRACT } from "./version-contract.ts";
 import { matchesSchema } from "./schema-check.ts";
 import type { FleetStatus } from "./fleet-status.ts";
 
@@ -277,10 +277,9 @@ test("ordinary fleet calls forward exact selection and reject incompatible query
 	await assert.rejects(manager.status(undefined, undefined, undefined, { model: "sample/a" }), /require view: fleet/u);
 	for (const version of ["manager/4.0.0", "manager/5.0.0", "manager/6.0.0"]) {
 		Object.defineProperty(manager, "managerProtocol", { value: version, configurable: true });
-		await assert.rejects(
-			tool.execute("stale", input, new AbortController().signal, undefined, ctx),
-			/retained agent manager uses manager\/[456]\.0\.0.*requires manager\/10\.0\.0.*Restart Pi/u,
-		);
+		await assert.rejects(tool.execute("stale", input, new AbortController().signal, undefined, ctx), {
+			message: `The retained agent manager uses ${version}; this code requires ${MANAGER_CONTRACT}. Restart Pi before agent controls.`,
+		});
 	}
 });
 
