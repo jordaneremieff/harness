@@ -189,7 +189,9 @@ node /path/to/harness/extensions/slop/cli.ts check --text-file draft.md --kind d
 node /path/to/harness/extensions/slop/cli.ts check src/example.ts README.md
 ```
 
-The CLI uses the same settings, rules, and report as the tools. The exit
+The CLI uses the same settings, rules, and report as the tools. With
+`--text-file`, path filters use the file's path relative to the working directory.
+Text inputs that contain NUL characters are rejected. The exit
 status is `0` for no findings, `1` for findings, and `2` for an error. To opt in,
 call it from an existing Git hook (adjust the path to the harness):
 

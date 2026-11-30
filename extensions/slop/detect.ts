@@ -229,6 +229,7 @@ export function fileKind(path: string): Family | "document" | undefined {
 }
 
 export function segment(input: Input): ScopedLine[] {
+	if (input.text.includes("\u0000")) throw new Error("Text contains a NUL character.");
 	const lines = input.text.split(/\r?\n/);
 	if (input.kind !== "file") return proseLines(lines, input.kind).map((line) => ({ ...line, path: input.path }));
 	const kind = fileKind(input.path);

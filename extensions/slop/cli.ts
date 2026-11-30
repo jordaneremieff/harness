@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { proseKinds } from "./vocabulary.ts";
 import { readRegular } from "./files.ts";
 import { fileInput } from "./input.ts";
+import { segment } from "./detect.ts";
 import { check, runCheck } from "./operations.ts";
 import { terminalText } from "./presentation-text.ts";
 
@@ -41,6 +42,7 @@ function parse(argv: string[]) {
 		staged,
 		range,
 		file: commitFile ?? textFile,
+		textFile: textFile !== undefined,
 		kind: commitFile === undefined ? kind : ("commit" as const),
 		paths,
 	};
@@ -59,10 +61,13 @@ async function main(argv: string[]): Promise<number> {
 	if (action !== "check") throw new Error(usage);
 	const options = { agentDir: getAgentDir() };
 	const cwd = process.cwd();
-	const { staged, range, file, kind, paths } = parse(args);
+	const { staged, range, file, textFile, kind, paths } = parse(args);
 	let result: Awaited<ReturnType<typeof check>>;
-	if (file !== undefined) result = await check(options, cwd, { text: loadText(cwd, file), kind });
-	else if (paths.length) {
+	if (file !== undefined) {
+		const text = loadText(cwd, file);
+		const path = textFile ? relative(cwd, resolve(cwd, file)) : undefined;
+		result = runCheck(options, { lines: segment({ kind: kind ?? "reply", path, text }), skipped: [] });
+	} else if (paths.length) {
 		const inputs = paths.map((path) => fileInput(cwd, path));
 		result = runCheck(options, {
 			lines: inputs.flatMap((input) => input.lines),

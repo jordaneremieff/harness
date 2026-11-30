@@ -442,6 +442,38 @@ test("diff kinds select document lines or range commit messages without reclassi
 		await assert.rejects(check(options, cwd, { diff: { paths: [path] } }), /Diff paths must be relative/);
 });
 
+test("the text-file CLI preserves the path for detectors and inline text refuses NUL", async (t) => {
+	const { root, cwd, dir, identity, options } = fixture(t);
+	saveEntry(
+		dir,
+		{
+			...entry,
+			detectors: [{ id: "phrase", in: ["document"], phrases: ["release diary"], paths: ["draft.md"] }],
+			examples: [{ kind: "document", verdict: "slop", text: "release diary" }],
+		},
+		identity,
+	);
+	writeFileSync(join(cwd, "draft.md"), "release diary\n");
+	const cliEnv = {
+		...process.env,
+		PI_CODING_AGENT_DIR: root,
+		PI_HARNESS_FILE: join(root, "harness.json"),
+		PI_SLOP_DIR: dir,
+	};
+	assert.throws(
+		() =>
+			execFileSync(process.execPath, [cli, "check", "--text-file", "draft.md", "--kind", "document"], {
+				cwd,
+				env: cliEnv,
+				encoding: "utf8",
+				timeout: 6000,
+				stdio: ["ignore", "pipe", "pipe"],
+			}),
+		{ status: 1, stdout: /draft\.md.*release diary/ },
+	);
+	await assert.rejects(check(options, cwd, { text: "before\u0000after" }), /NUL/);
+});
+
 test("staged CLI signals findings in a repository without HEAD, and distinguishes clean checks and errors", (t) => {
 	const { cwd, dir, root, identity } = fixture(t);
 	saveEntry(dir, entry, identity);
