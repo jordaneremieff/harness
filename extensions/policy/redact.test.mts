@@ -115,6 +115,14 @@ describe("redactCommand", () => {
 		for (const text of samples) assert.doesNotMatch(redactCommand(text), /placeholder/);
 	});
 
+	it("redacts attached curl and sshpass values without treating long options as short ones", () => {
+		assert.equal(redactCommand("sshpass -psample-placeholder preview"), `sshpass -p${REDACTED} preview`);
+		assert.equal(
+			redactCommand(`curl -u'sample placeholder' --user-agent preview --upload-file plain`),
+			`curl -u${REDACTED} --user-agent preview --upload-file plain`,
+		);
+	});
+
 	it("redacts authorization, API-key, and cookie headers", () => {
 		assert.equal(
 			redactCommand('curl -H "Authorization: Bearer abcdefghijklmnop" https://host'),

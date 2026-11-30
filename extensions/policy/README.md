@@ -1953,7 +1953,8 @@ and recognizable token shapes remain redacted. The tool flag scan retains
 text-wide recognition of tool names, including inside quoted command text. It
 checks repeated flags and respects quoted or escaped separators. It runs before
 assignment redaction so that other substitutions cannot hide a recognised tool
-name. Colon labels require a structural
+name. The scan recognises directly attached values for `curl -u`, `sshpass -p`,
+and `mysql -p`. Colon labels require a structural
 text boundary: an optionally indented physical line start, or the start of a
 `-H`/`--header` argument. Header arguments support separate and attached short
 forms, separate and equals long forms, and quoted or unquoted values. Inline

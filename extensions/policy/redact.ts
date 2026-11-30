@@ -138,8 +138,8 @@ function applyMaskedValues(text: string, masked: Uint8Array): string {
 
 function redactKnownToolFlags(text: string): string {
 	const masked = new Uint8Array(text.length);
-	maskToolFlag(text, "curl", "-u|--user", masked);
-	maskToolFlag(text, "sshpass", "-p", masked);
+	maskToolFlag(text, "curl", "-u|--user", masked, "-u");
+	maskToolFlag(text, "sshpass", "-p", masked, "-p");
 	maskToolFlag(text, "redis-cli", "-a", masked);
 	maskToolFlag(text, "docker[ \\t]+login", "-p", masked);
 	maskToolFlag(text, "openssl", "-k|-pass", masked);

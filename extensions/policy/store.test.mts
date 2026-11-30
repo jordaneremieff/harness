@@ -102,6 +102,10 @@ describe("appendRecord", () => {
 				"curl -A 'Sample; preview' -u first-placeholder -u second-placeholder",
 				"curl -A 'Sample; preview' -u [redacted] -u [redacted]",
 			],
+			[
+				"curl -ufirst-placeholder --user-agent plain -usecond-placeholder; sshpass -pthird-placeholder preview",
+				"curl -u[redacted] --user-agent plain -u[redacted]; sshpass -p[redacted] preview",
+			],
 		]);
 		for (const command of cases.keys()) {
 			const call = startCall("bash", "c1", { command }, at);
