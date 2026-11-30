@@ -1017,10 +1017,11 @@
 			});
 		}
 		function sameVersion(owner: ReaderAskDocument, base: ReaderPromptVersion) {
+			const current = owner === session ? currentVersion() : undefined;
 			return (
-				owner === session &&
-				version().presentation === base.presentation &&
-				controller.doc?.generation === base.generation
+				current?.documentKey === base.documentKey &&
+				current.presentation === base.presentation &&
+				current.generation === base.generation
 			);
 		}
 		function undoRemove(

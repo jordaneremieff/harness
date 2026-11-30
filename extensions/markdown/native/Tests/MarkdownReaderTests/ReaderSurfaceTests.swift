@@ -256,6 +256,68 @@ import Testing
         }
     }
 
+    @Test func undoRestoresBatchTextWhileAskCompositionDefersADestinationChange() async throws {
+        let fixture = try PaneRun(); defer { fixture.remove() }
+        let local = fixture.root.appendingPathComponent("batch.md")
+        try Data("A passage for review.".utf8).write(to: local)
+        try await withSurface(product: true) { surface, model, drafts in
+            let workspace = EditorWorkspace(directory: drafts, store: fixture.store)
+            surface.setWorkspace(workspace)
+            _ = try await model.page.callJavaScript("""
+                const receive = window.reader.receive;
+                window.reader.receive = message => {
+                    if (message.type === 'document') window.presentedDocument = message;
+                    return receive(message);
+                };
+                """)
+            guard case .shown = await workspace.openReading(.file(path: local.path)) else {
+                Issue.record("The batch document did not open.")
+                return
+            }
+            await model.sendCommand("askDocument")
+            let removed = try await model.page.callJavaScript("""
+                const card = document.querySelector('#askcard');
+                const field = card.querySelector('textarea');
+                field.value = 'Keep this batch text.';
+                field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+                [...card.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add to batch').click();
+                document.querySelector('#ask-batch-open').click();
+                const toast = document.querySelector('#toast');
+                const removed = new Promise(resolve => {
+                    const observer = new MutationObserver(() => {
+                        if (toast.querySelector('button')?.textContent.trim() === 'Undo') finish(true);
+                    });
+                    function finish(value) { clearTimeout(timer); observer.disconnect(); resolve(value); }
+                    const timer = setTimeout(() => finish(false), 1000);
+                    observer.observe(toast, { childList: true });
+                });
+                [...document.querySelectorAll('#ask-batch-list button')].find(b => b.textContent.trim() === 'Remove all').click();
+                return await removed;
+                """)
+            try #require(removed as? Bool == true)
+            await model.sendCommand("askDocument")
+            let result = try await model.page.callJavaScript("""
+                const field = document.querySelector('#askcard textarea');
+                const doc = window.presentedDocument;
+                field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+                const accepted = await window.reader.receive({ v: 1, type: 'documentMetadata', presentation: doc.presentation,
+                    previousDocumentKey: doc.meta.documentKey, meta: { ...doc.meta, documentKey: nextKey } });
+                let errors = 0;
+                const onError = () => { errors++; };
+                window.addEventListener('error', onError);
+                document.querySelector('#toast button').click();
+                window.removeEventListener('error', onError);
+                document.querySelector('#ask-batch-open').click();
+                const restored = document.querySelector('.batch-text')?.textContent ?? '';
+                field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+                return [accepted, errors, restored];
+                """, arguments: ["nextKey": UUID().uuidString]) as? [Any]
+            #expect(result?[0] as? Bool == true)
+            #expect(result?[1] as? Int == 0)
+            #expect(result?[2] as? String == "Keep this batch text.")
+        }
+    }
+
     @Test func outlineGripClickPreservesTheDisplayedWidth() async throws {
         try await withSurface(product: true) { _, model, _ in
             await model.sendCommand("applySettings", args: ["outlineWidth": 314])
