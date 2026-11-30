@@ -46,7 +46,11 @@ export const SCOPES = {
 } as const;
 
 /** The scopes Google accepts for each Docs, Slides and Tasks capability; one granted scope is enough. */
-export const GRANTS: Record<"docsRead" | "docsWrite" | "slidesRead" | "tasksRead" | "tasksWrite", string[]> = {
+const driveRead = [SCOPES.driveRead, SCOPES.driveFile, SCOPES.drive];
+
+export const GRANTS = {
+	driveRead,
+	sheetsRead: [SCOPES.sheetsRead, SCOPES.sheets, ...driveRead],
 	docsRead: [SCOPES.docsRead, SCOPES.docs, SCOPES.driveRead, SCOPES.driveFile, SCOPES.drive],
 	docsWrite: [SCOPES.docs, SCOPES.driveFile, SCOPES.drive],
 	slidesRead: [SCOPES.slidesRead, SCOPES.slides, SCOPES.driveRead, SCOPES.driveFile, SCOPES.drive],
@@ -505,10 +509,6 @@ export class GoogleRuntime {
 					capabilities: {
 						gmailRead: auth.scopes.includes(SCOPES.gmailRead) || auth.scopes.includes(SCOPES.gmailModify),
 						gmailSend: [SCOPES.gmailSend, SCOPES.gmailCompose, SCOPES.gmailModify].some((scope) =>
-							auth.scopes.includes(scope),
-						),
-						driveRead: [SCOPES.driveRead, SCOPES.drive].some((scope) => auth.scopes.includes(scope)),
-						sheetsRead: [SCOPES.sheetsRead, SCOPES.sheets, SCOPES.driveRead, SCOPES.drive].some((scope) =>
 							auth.scopes.includes(scope),
 						),
 						calendarEventsRead: [SCOPES.calendarEventsRead, SCOPES.calendarEvents, SCOPES.calendar].some((scope) =>

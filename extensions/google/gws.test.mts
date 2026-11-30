@@ -326,6 +326,22 @@ test("a tool without a granted scope returns SCOPE_REQUIRED and makes no API cal
 	}
 });
 
+test("google_status reports scoped Drive and Sheets reads with only drive.file", async () => {
+	const fake = await createFake({ scopes: [SCOPES.driveFile] });
+	try {
+		const result = await fake.tool("google_status", {});
+		const { grantedScopes, capabilities } = result.data as {
+			grantedScopes: string[];
+			capabilities: Record<string, boolean>;
+		};
+		assert.deepEqual(grantedScopes, [SCOPES.driveFile]);
+		assert.equal(capabilities.driveRead, true);
+		assert.equal(capabilities.sheetsRead, true);
+	} finally {
+		await fake.cleanup();
+	}
+});
+
 test("google_status derives the Docs, Slides and Tasks capabilities from the granted scopes", async () => {
 	const fake = await createFake({ scopes: [SCOPES.driveRead, SCOPES.tasks] });
 	try {

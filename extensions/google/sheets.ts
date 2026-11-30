@@ -1,5 +1,5 @@
 import { arr, bool, int, nul, num, obj, oneOf, opt, str, union } from "@earendil-works/pi-schema";
-import { SCOPES } from "./gws.ts";
+import { GRANTS, SCOPES } from "./gws.ts";
 import { external, GoogleError, ok, TextBudget } from "./result.ts";
 import type { ToolSpec } from "./tools.ts";
 
@@ -7,7 +7,7 @@ const SpreadsheetId = str({ minLength: 1, maxLength: 512 });
 const Range = str({ minLength: 1, maxLength: 1024 });
 const Cell = union([str({ maxLength: 65536 }), num(), bool(), nul()]);
 const Values = arr(arr(Cell, { maxItems: 100 }), { minItems: 1, maxItems: 100 });
-const readScopes = [SCOPES.sheetsRead, SCOPES.sheets, SCOPES.driveRead, SCOPES.driveFile, SCOPES.drive];
+const readScopes = GRANTS.sheetsRead;
 const writeScopes = [SCOPES.sheets, SCOPES.driveFile, SCOPES.drive];
 
 function object(value: unknown): value is Record<string, unknown> {

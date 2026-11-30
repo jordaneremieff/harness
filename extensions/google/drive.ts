@@ -8,14 +8,14 @@ import {
 	removeQuietly,
 	stageBytes,
 } from "./files.ts";
-import { SCOPES } from "./gws.ts";
+import { GRANTS, SCOPES } from "./gws.ts";
 import { external, GoogleError, ok, TextBudget } from "./result.ts";
 import type { ToolSpec } from "./tools.ts";
 
 const FileId = str({ minLength: 1, maxLength: 512 });
 const Path = str({ minLength: 1, maxLength: 4096 });
 const Limit = opt(int({ minimum: 1, maximum: 50, default: 20 }));
-const read = [SCOPES.driveRead, SCOPES.driveFile, SCOPES.drive];
+const read = GRANTS.driveRead;
 const metadataRead = [SCOPES.driveMetadataRead, ...read];
 const write = [SCOPES.driveFile, SCOPES.drive];
 const fileFields = "id,name,mimeType,size,modifiedTime,trashed,parents,description,md5Checksum";
