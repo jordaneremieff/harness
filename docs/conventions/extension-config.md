@@ -344,7 +344,8 @@ host process; nothing else writes. The writer:
 - replaces the document atomically with a temporary file in the target's
   directory, keeps its permission bits, replaces the target of a symbolic link
   rather than the link, and writes in place when the target has more than one
-  hard link;
+  hard link. If a symbolic link's target is missing, its parent directory must
+  already exist;
 - refuses a value for a declared secret without sending it anywhere;
 - obtains each owner's own judgement of the complete proposed document from
   that owner's ordinary publication: it writes the proposed document to a

@@ -6,6 +6,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -381,6 +382,21 @@ describe("Pi settings", () => {
 		assert.ok(lstatSync(globalPath).isSymbolicLink());
 		assert.deepEqual(json(target), { theme: "light" });
 		assert.equal(statSync(target).mode & 0o777, 0o640);
+	});
+
+	it("preserves a symbolic link whose target is missing", async () => {
+		const { backend, globalPath, root } = fixture();
+		const target = join(root, "dotfiles-settings.json");
+		const intermediate = join(root, "settings-link");
+		symlinkSync("../settings-link", globalPath);
+		symlinkSync(target, intermediate);
+		const result = await commit(backend, [
+			{ id: "pi:/theme", scope: "global", action: "set", value: "light", base: { present: false } },
+		]);
+		assert.equal(readlinkSync(globalPath), "../settings-link");
+		assert.equal(readlinkSync(intermediate), target);
+		assert.deepEqual(json(target), { theme: "light" });
+		assert.equal(result.outcome, "committed", result.summary);
 	});
 
 	it("waits for Pi's lock and keeps a cooperating Pi writer's change", async () => {

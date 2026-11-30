@@ -51,7 +51,7 @@ One request can change several documents. Config validates all of them first and
 
 ### Locks and files
 
-Pi settings files use Pi's own lock: `proper-lockfile` on the resolved file path with `realpath: false`. The machine document uses the same protocol under the [writer rules](../../docs/conventions/extension-config.md#writes). The backend reads the file again under the lock, patches only the requested paths, keeps the file's indentation, replaces it with a temporary file in the same directory, keeps its permission bits, replaces the target of a symbolic link rather than the link, writes in place when the file has more than one hard link, and reads it back to report the persisted revision.
+Pi settings files use Pi's own lock: `proper-lockfile` on the resolved file path with `realpath: false`. The machine document uses the same protocol under the [writer rules](../../docs/conventions/extension-config.md#writes). The backend reads the file again under the lock, patches only the requested paths, keeps the file's indentation, replaces it with a temporary file in the same directory, keeps its permission bits, replaces the target of a symbolic link rather than the link (creating a missing target only in an existing directory), writes in place when the file has more than one hard link, and reads it back to report the persisted revision.
 
 ### When a change applies
 

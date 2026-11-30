@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
-import { chmod, lstat, mkdir, open, realpath, rename, stat, unlink } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { chmod, lstat, mkdir, open, readlink, realpath, rename, stat, unlink } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import lockfile from "proper-lockfile";
 import { isObject } from "./json.ts";
 import type { DocumentName, Scope } from "./protocol.ts";
@@ -141,26 +141,40 @@ export async function withLockedDocument<T>(
 	}
 }
 
+async function statIfPresent(path: string, inspect: typeof lstat | typeof stat) {
+	try {
+		return await inspect(path);
+	} catch (error) {
+		if (!(isObject(error) && error.code === "ENOENT")) throw error;
+		return undefined;
+	}
+}
+
+async function replacementTarget(path: string): Promise<string> {
+	for (let hops = 0; hops < 40; hops++) {
+		const parent = await realpath(dirname(path));
+		const leaf = join(parent, basename(path));
+		const info = await statIfPresent(leaf, lstat);
+		if (!info?.isSymbolicLink()) return leaf;
+		const link = await readlink(leaf);
+		if (link.endsWith(sep)) throw new Error(`${path} points to a directory path.`);
+		// Resolve the parent in the next iteration: a link followed by `..` must keep OS path semantics.
+		path = isAbsolute(link) ? link : `${parent}${sep}${link}`;
+	}
+	throw new Error("The settings path has too many symbolic links.");
+}
+
 /**
  * Replaces the file atomically through a temporary file beside the real target. A symbolic
  * link keeps pointing at its target; a file with several hard links is written in place so
  * every link keeps the new content.
  */
 async function replace(spec: DocumentSpec, bytes: Buffer): Promise<void> {
-	let target = spec.path;
-	let mode: number | undefined;
-	let links = 1;
-	try {
-		const link = await lstat(spec.path);
-		if (link.isSymbolicLink()) target = await realpath(spec.path);
-		const info = await stat(target);
-		if (!info.isFile()) throw new Error(`${spec.path} is not a regular file.`);
-		mode = info.mode & 0o7777;
-		links = info.nlink;
-	} catch (error) {
-		if (!(isObject(error) && error.code === "ENOENT")) throw error;
-	}
-	if (links > 1) {
+	const target = await replacementTarget(spec.path);
+	const info = await statIfPresent(target, stat);
+	if (info && !info.isFile()) throw new Error(`${spec.path} is not a regular file.`);
+	const mode = info ? info.mode & 0o7777 : undefined;
+	if (info && info.nlink > 1) {
 		const handle = await open(target, "r+");
 		try {
 			await handle.truncate(0);
