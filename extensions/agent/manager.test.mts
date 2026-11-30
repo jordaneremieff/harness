@@ -62,7 +62,7 @@ import {
 	type PrimaryChannelOptions,
 	type PrimaryInfo,
 } from "./primary-channel.ts";
-import { primaryRefusalKind, type createPrimaryChannel } from "./primary-channel.ts";
+import { primaryRefusalKind, createPrimaryChannel } from "./primary-channel.ts";
 
 const fixtureRoots = new Set<string>();
 after(() => {
@@ -916,6 +916,56 @@ it("saves a handle-less spawn role before prompt admission and preserves it on r
 	assert.ok(calls.indexOf("profile-update") < calls.indexOf("task-submit"));
 	await manager.spawn({ ...input, selection: first.selection }, caller);
 	assert.equal(calls.filter((method) => method === "profile-update").length, 1);
+});
+
+it("serializes concurrent registrations for the same ordinary primary", async (t) => {
+	const root = fixtureRoot(t);
+	const owner = randomUUID();
+	const entered = deferred();
+	const release = deferred();
+	const events: string[] = [];
+	const manager = new AgentManager(
+		managerOptions(root, {
+			createPrimary: async (options) => {
+				const name = options.name ?? "unnamed";
+				events.push(`open:${name}`);
+				if (name === "first") {
+					entered.resolve();
+					await release.promise;
+				}
+				const channel = await createPrimaryChannel(options);
+				return {
+					...channel,
+					close: async () => {
+						events.push(`close:${name}`);
+						await channel.close();
+					},
+				};
+			},
+		}),
+	);
+	t.after(() => manager.close());
+	const first = manager.registerPrimary(owner, {
+		name: "first",
+		cwd: root,
+		signal: new AbortController().signal,
+		send() {},
+	});
+	await Promise.race([first, entered.promise]);
+	const second = manager.registerPrimary(owner, {
+		name: "second",
+		cwd: root,
+		signal: new AbortController().signal,
+		send() {},
+	});
+	await new Promise<void>(setImmediate);
+	release.resolve();
+	const results = await Promise.allSettled([first, second]);
+	assert.deepEqual(
+		results.map((result) => result.status),
+		["fulfilled", "fulfilled"],
+	);
+	assert.deepEqual(events, ["open:first", "close:first", "open:second"]);
 });
 
 it("names the peer's older loaded code and replacement steps on strict observation failure", async (t) => {

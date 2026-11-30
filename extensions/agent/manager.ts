@@ -713,6 +713,7 @@ export class AgentManager {
 	private readonly reloadedSignals = new WeakSet<AbortSignal>();
 	private readonly primaryClosures = new WeakMap<AbortSignal, Map<string, Promise<void>>>();
 	private readonly registeringPrimaries = new WeakMap<AbortSignal, Map<string, Promise<void>>>();
+	private readonly primaryRegistrationTails = new Map<string, Promise<void>>();
 	/** The registration that is replacing each session's channel, from its start until it settles. */
 	private readonly replacingPrimaries = new Map<string, PrimaryClient>();
 	private readonly subscriptions = new Map<string, () => void>();
@@ -2439,13 +2440,19 @@ export class AgentManager {
 
 	registerPrimary(ownerId: string, primary: PrimaryClient): Promise<void> {
 		this.replacingPrimaries.set(ownerId, primary);
-		const registration = this.registerPrimaryChannel(ownerId, primary);
+		const previous = this.primaryRegistrationTails.get(ownerId);
+		const register = () => this.registerPrimaryChannel(ownerId, primary);
+		const registration = previous === undefined ? register() : previous.then(register, register);
+		this.primaryRegistrationTails.set(ownerId, registration);
 		const pending = this.registeringPrimaries.get(primary.signal) ?? new Map<string, Promise<void>>();
 		pending.set(ownerId, registration);
 		this.registeringPrimaries.set(primary.signal, pending);
 		return registration.finally(() => {
 			if (pending.get(ownerId) === registration) pending.delete(ownerId);
-			if (this.replacingPrimaries.get(ownerId) === primary) this.replacingPrimaries.delete(ownerId);
+			if (this.primaryRegistrationTails.get(ownerId) === registration) {
+				this.primaryRegistrationTails.delete(ownerId);
+				this.replacingPrimaries.delete(ownerId);
+			}
 			if (!this.activityPrimary(ownerId)) this.liveActivity?.forgetOwner(ownerId);
 		});
 	}
