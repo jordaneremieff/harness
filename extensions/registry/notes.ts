@@ -20,6 +20,7 @@ export interface NoteKnowledge {
 	examplesPath: string;
 	resources: readonly NoteResource[] | null;
 	settings: SettingsSnapshot;
+	machineDocument?: string;
 }
 export interface NoteCall {
 	name: string;
@@ -334,6 +335,8 @@ function echoedName(word: Word | undefined): string | undefined {
 	return match?.slice(1).find(Boolean);
 }
 class NoteDetector {
+	settingsCandidate = false;
+	private readonly incomplete: boolean;
 	private readonly knowledge: NoteKnowledge;
 	private readonly publications: SettingsSnapshot["publications"];
 	private readonly targets = new Map<string, Target>();
@@ -341,7 +344,8 @@ class NoteDetector {
 	constructor(knowledge: NoteKnowledge) {
 		this.knowledge = knowledge;
 		this.scriptCwd = knowledge.cwd;
-		this.publications = complete(knowledge.settings) ? knowledge.settings.publications : [];
+		this.incomplete = !complete(knowledge.settings);
+		this.publications = this.incomplete ? [] : knowledge.settings.publications;
 	}
 	private add(kind: Target["kind"], value: string): void {
 		const key = `${kind}:${value}`;
@@ -366,6 +370,11 @@ class NoteDetector {
 			return;
 		}
 		if (this.publications.some((pub) => pub.source.path === path)) this.add("document", path);
+		if (
+			this.incomplete &&
+			path === (this.knowledge.machineDocument ?? resolve(this.knowledge.agentDir, "harness.json"))
+		)
+			this.settingsCandidate = true;
 		if (piSettings && path === resolve(this.knowledge.agentDir, "settings.json")) this.add("pi-settings", path);
 		if (
 			host &&
@@ -378,6 +387,8 @@ class NoteDetector {
 	}
 	private names(pattern: string, exactEnv = false): void {
 		if (pattern.length > 32768) return;
+		if (this.incomplete && /(?:\bPI_[A-Z0-9]+(?:_[A-Z0-9]+)+\b|\b[a-z][a-z0-9-]*\.[a-z][a-zA-Z0-9]*\b)/.test(pattern))
+			this.settingsCandidate = true;
 		for (const row of this.publications.flatMap((pub) => pub.records)) {
 			const matches = exactEnv ? row.env === pattern : whole(pattern, row.env) || whole(pattern, row.name);
 			if (matches) this.add("setting", row.name);
@@ -656,13 +667,14 @@ export class RegistryNotes {
 	private append(call: NoteCall, pending: string[]): void {
 		if (this.count >= 6 || !["read", "bash", "grep", "ls", "find"].includes(call.name)) return;
 		const knowledge = this.knowledge();
-		const targets = noteTargets(call, knowledge).filter((target) => !this.seen.has(target.key));
-		if (!targets.length || !this.enabled()) return;
+		const detector = new NoteDetector(knowledge);
+		const targets = detector.match(call).filter((target) => !this.seen.has(target.key));
+		if ((!targets.length && !detector.settingsCandidate) || !this.enabled()) return;
 		knowledge.settings = this.refresh();
-		const freshTargets = new Set(noteTargets(call, knowledge).map((target) => target.key));
-		for (const target of targets) {
+		const prior = new Set(targets.map((target) => target.key));
+		for (const target of noteTargets(call, knowledge)) {
 			if (this.count >= 6) break;
-			if (!freshTargets.has(target.key)) continue;
+			if (this.seen.has(target.key) || (!detector.settingsCandidate && !prior.has(target.key))) continue;
 			const note = compose(target, knowledge);
 			if (!note || !this.fits(pending, note)) continue;
 			pending.push(note);

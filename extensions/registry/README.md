@@ -167,7 +167,9 @@ at a UTC time, not proof a running process applied edits. Rows include origin,
 environment name, and invalid validity where applicable. Values are clipped
 to 80 characters, or 60 characters for environment overrides in document
 notes; secrets remain only `set` or `unset`. Unavailable or partial
-settings coverage suppresses settings notes. Unavailable provenance suppresses
+settings coverage suppresses settings notes. A call that names the machine
+settings document or resembles a setting reference can prompt a fresh read of
+that coverage. Unavailable provenance suppresses
 resource notes. Notes include the applicable registry calls. Explicit
 no-settings and no-environment statements cover the current responding
 publishers, not inactive or nonresponding extensions.

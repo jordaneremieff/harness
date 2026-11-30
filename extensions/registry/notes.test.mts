@@ -549,6 +549,30 @@ test("all-file/default settings and unavailable evidence retain honest boundarie
 	assert.equal(state(data).notes.result(bash("ls /loaded/extensions"), "first").length, 0);
 	assert.equal(state(data).notes.result(read("/loaded/extensions/example/settings.ts"), "first").length, 0);
 });
+test("a targeted document or setting read refreshes an incomplete settings snapshot", () => {
+	const data = knowledge();
+	const unavailable: SettingsSnapshot = {
+		...data.settings,
+		available: false,
+		collection: { status: "unavailable", slices: [], malformed: 0, omitted: 0 },
+		publications: [],
+	};
+	let refreshes = 0;
+	const notes = new RegistryNotes(
+		() => ({ ...data, settings: unavailable }),
+		() => {
+			refreshes++;
+			return data.settings;
+		},
+		() => true,
+	);
+	assert.deepEqual(notes.result(read("/elsewhere/notes.txt"), "unrelated"), []);
+	assert.equal(refreshes, 0);
+	assert.match(notes.result(read("~/.pi/agent/harness.json"), "document").join("\n"), /example\.limit/);
+	assert.match(notes.result(bash("printenv PI_EXAMPLE_LIMIT"), "field").join("\n"), /example\.limit/);
+	assert.equal(refreshes, 2);
+});
+
 test("dedupe, refresh, reset, off switch and exceptions stay local", () => {
 	const sample = state();
 	assert.equal(sample.notes.result(bash("echo unrelated"), "no").length, 0);

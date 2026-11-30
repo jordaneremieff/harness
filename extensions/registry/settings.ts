@@ -53,7 +53,7 @@ function text(value: unknown): value is string {
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function documentPath(options: ReadOptions): string {
+export function documentPath(options: ReadOptions): string {
 	if (!isAbsolute(options.agentDir) || !text(options.agentDir) || options.agentDir.length > 4096)
 		throw new Error("agentDir must be an absolute directory path");
 	const override = (options.env ?? process.env).PI_HARNESS_FILE;

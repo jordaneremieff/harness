@@ -5,6 +5,7 @@ import { installedAccessors } from "./host.ts";
 import type { NoteKnowledge, NoteResource } from "./notes.ts";
 import type { SettingsSnapshot } from "./configuration.ts";
 import type { HostSnapshot } from "./records.ts";
+import { documentPath } from "./settings.ts";
 
 /** Resource paths come only from the host's loaded registrations. */
 export function noteResource(
@@ -46,12 +47,19 @@ export function noteKnowledge(
 	resources: readonly NoteResource[] | null,
 	settings: SettingsSnapshot,
 ): NoteKnowledge {
+	let machineDocument: string | undefined;
+	try {
+		machineDocument = documentPath({ agentDir });
+	} catch {
+		// An invalid path does not identify a settings document.
+	}
 	return {
 		cwd,
 		agentDir,
 		home: homedir(),
 		resources,
 		settings,
+		machineDocument,
 		version: installedAccessors.version(),
 		packageDir: installedAccessors.packageDir(),
 		docsPath: installedAccessors.docsPath(),
