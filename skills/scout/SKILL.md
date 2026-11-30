@@ -8,11 +8,10 @@ description: >
   posts, technical papers, public code, issues and releases), reads the
   sources, traces each claim to its origin, checks recency, independence and
   dissent, and returns the best resources with a graded confidence for every
-  claim. Without those words, research and investigation requests belong to
-  dig, even when they ask what the community thinks or the evidence lives on
-  the web. Do not use for preparation-only orientation (prime), audits of Pi
-  sessions (audit), or local files, internal systems and sign-in sources.
-compatibility: Requires a web search capability and a public page reader in the host. The query script needs Node.js 22.19 or newer (built-in fetch and direct TypeScript execution) and outbound HTTPS. GitHub sources use the sibling github skill at `../github/SKILL.md` when it is available.
+  claim. Do not use for general investigation that does not ask for web
+  research, preparation-only orientation, audits of Pi sessions, or local
+  files, internal systems and sign-in sources.
+compatibility: Requires a web search capability and a public page reader in the host. The query script needs Node.js 22.19 or newer (built-in fetch and direct TypeScript execution) and outbound HTTPS.
 ---
 
 # Scout
@@ -58,10 +57,9 @@ a short paragraph.
 ## 2. Find the routes
 
 Discover the capabilities this session actually has by function: a web search
-tool (prefer one that filters by date), a public page reader, the github skill
-or the `gh` command for GitHub, and the query script below. A missing tool in
-the inline list is not proof of absence; check deferred tools or the registry
-when the session exposes them.
+tool (prefer one that filters by date), a public page reader, and the query
+script below. A missing tool in the inline list is not proof of absence; check
+deferred tools or the registry when the session exposes them.
 
 Search results and API listings are for discovery. Read the item itself before
 you rely on it.
@@ -72,7 +70,7 @@ you rely on it.
 | Practitioner writing | Web search with a date filter; links from discussions and papers | Page reader | Medium often refuses plain readers; look for the author's own copy |
 | Papers | `query.mts arxiv`, `openalex` or `pubmed`; web search for venue and project pages | Page reader on arXiv abstract pages and their `/html/` full text; the PubMed abstract link the script prints | Page readers usually refuse PDF; prefer an HTML version, else download into scratch and extract the text with a local PDF tool if one exists, else record the gap |
 | Questions and answers | `query.mts stackexchange` | `query.mts stackexchange --question <id>` for answer text | Stack Overflow pages often refuse plain readers |
-| Public code | The github skill or `gh` for repositories, issues, pull requests, releases and discussions | Page reader on github.com pages, or `gh` | Unauthenticated GitHub API search is tightly rate limited |
+| Public code | Web search with `site:github.com` or the GitHub CLI (`gh`) when available | Read the public repository, issue, pull request or release with the page reader or a read-only `gh` command. Cite a commit permalink for a code claim | A search snippet or blocked page is not a source read |
 | Primary documents | Web search for official docs, changelogs, specifications | Page reader | None in general |
 
 When a route fails, try the next route for the same source kind. Record what

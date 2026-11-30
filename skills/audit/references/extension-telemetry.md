@@ -3,11 +3,9 @@
 The [Audit skill](../SKILL.md) owns the audit entrypoint, question,
 general collection discipline, and report. Read this reference only when the
 selected scope includes extension telemetry. It defines extension-specific
-source contracts, windowed collection, and reconciliation. Complete collection
-before applying the dispositions in
-`../../harness/references/extension-audit.md`.
-Counts describe observations, not usefulness, correct application, or reasons
-to retain an extension.
+source contracts, windowed collection, and reconciliation. Counts describe
+observations, not usefulness, correct application, or reasons to retain an
+extension.
 
 ## Contents
 
@@ -197,7 +195,9 @@ Return a compact local result in chat unless the operator requests a file:
 
 Cite defining paths or public results beside load-bearing claims. State whether
 coverage is complete only for the retained accepted scope, partial, or
-unavailable. Never describe retained observations as all actual activity.
+unavailable. Report known unreadable sources beside that coverage statement,
+separately from sources not attempted. Never describe retained observations as
+all actual activity.
 Keep collection facts separate from the audit's causal judgment and recommended
 action. If an unavailable layer blocks judgment, name that layer without
 inventing a figure, repairing a store, or expanding collection infrastructure.

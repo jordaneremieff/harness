@@ -8,7 +8,7 @@ description: >
   “how has this extension been doing” or “how often does this happen?”. Do not
   use for code or security audits, exact session retrieval, application
   telemetry, supplied billing data, or repairs and publication.
-compatibility: Pi-specific evidence contracts. The optional activity collector requires Node with built-in node:sqlite and direct TypeScript execution. Sibling harness references and extension source contracts live at ../harness/ and ../../extensions/ in the owning package.
+compatibility: Pi-specific evidence contracts. The optional activity collector requires Node with built-in node:sqlite and direct TypeScript execution. Extension source contracts live at ../../extensions/ in the owning package.
 ---
 
 # Audit
@@ -120,10 +120,8 @@ Use the public source that matches the unit:
   `policy_control` with `operation: "telemetry"` as
   [extension-telemetry.md](references/extension-telemetry.md) describes. Its
   structured page and cursor replace parsing of the report text.
-- For an extension-specific audit, read `references/extension-telemetry.md`
-  before collection. Read `../harness/references/extension-audit.md` only when
-  the question requires a utility, retention, incident, repair, reposition, or
-  removal judgment.
+- For an extension-specific audit, read
+  [extension-telemetry.md](references/extension-telemetry.md) before collection.
 
 Bound every producer and reader by the source contract. Bound pages, files,
 bytes, records, output, and time. Follow continuations required for the
@@ -184,7 +182,11 @@ agreement across different windows, units, branches, or retention policies.
 ## 6. Analyze without overclaiming
 
 Separate observations from causal explanations. Test the confound that could
-change the requested decision instead of adding ceremonial checks.
+change the requested decision instead of adding ceremonial checks. For a judgment
+about an extension, distinguish the need, whether the intended release made
+it usable and discoverable, observed use, outcomes, and costs. Low use without
+known exposure does not establish low value. For an incident, name the link that
+failed and what the evidence rules out.
 
 Valid outcomes include:
 
@@ -217,4 +219,6 @@ next action only when evidence supports one.
 
 Cite the defining path or public reader beside each load-bearing claim. Say
 whether coverage is complete only for the retained accepted scope, partial, or
-unavailable. Do not write a local report unless the operator requests one.
+unavailable. Put known unreadable source counts beside that coverage statement.
+Keep failed reads separate from sources not attempted and from records actually
+examined. Do not write a local report unless the operator requests one.

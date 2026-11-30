@@ -141,7 +141,7 @@ Checks:
   - scripts must have a colocated test file (warning)
   - the description should state a do-not-use or boundary clause (warning)
   - standalone common credential forms are failures
-  - scripts have discoverable --help documentation
+  - scripts other than *.test.mts have discoverable --help documentation
   - traversal stops at 2048 entries or 16 directory levels; hidden entries and node_modules are skipped
   - text reads stop at 16 MiB total; incomplete scans fail
   - diagnostic lists and individual messages are bounded
@@ -764,7 +764,7 @@ function checkDocumentedFile(file: string): void {
 }
 
 function checkScriptFile(file: string): void {
-	if (statSync(file).size > MAX_FILE_BYTES) return;
+	if (file.endsWith(".test.mts") || statSync(file).size > MAX_FILE_BYTES) return;
 	const rel = relative(skill.directory, file);
 	const text = readBoundedText(file).text;
 	if (!text.includes("--help") && !text.includes("usage"))

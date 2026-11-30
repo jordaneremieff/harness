@@ -263,7 +263,10 @@ prefix; its aggregate remains partial. SQLite bytes are copied database, WAL, an
 catalog bytes, including copies discarded after a change. An oversized record is
 skipped after its length is known. `discoveryComplete` covers the declared depth only; a discovery cap
 leaves the undiscovered remainder unknown, never zero. `complete` is true only
-when discovery finished and no source is pending or partial.
+when discovery finished and no source is pending or partial. This marks the
+end of the scan, not full coverage. Read `unreadableSources` beside `complete`:
+it counts file and directory access failures across the selected stores, not
+unvisited, skipped, or pending sources. Catalog failures are reported separately.
 
 When the audit's verification rule calls for a second pass on a collector
 figure, reconcile against an independent read of the same records:

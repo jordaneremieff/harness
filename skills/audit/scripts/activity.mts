@@ -1321,6 +1321,10 @@ function report(state: State, limits: Limits) {
 		filters: state.filters,
 		limitsPerStorePerRun: limits,
 		complete: !unfinished && state.stores.every((store) => store.coverage.discoveryComplete),
+		unreadableSources: {
+			files: state.stores.reduce((sum, store) => sum + store.coverage.filesUnreadable, 0),
+			directories: state.stores.reduce((sum, store) => sum + store.coverage.directoriesUnreadable, 0),
+		},
 		modelRequests: {
 			exactProviderAttempts: null,
 			reason:

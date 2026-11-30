@@ -161,6 +161,7 @@ test("separates top-level, nested, generation and response units across stores w
 	assert.equal(report.usage.responseOnly.cost, 0.375);
 	assert.equal(report.modelRequests.exactProviderAttempts, null);
 	assert.equal(report.complete, true);
+	assert.deepEqual(report.unreadableSources, { files: 0, directories: 0 });
 	assert.equal(report.continuation, null);
 	assert.deepEqual(await readFile(`${path}-wal`), before);
 	for (const store of report.stores) {
@@ -219,6 +220,7 @@ test("bounds records, bytes, file discovery and oversized records", async (t) =>
 		if (key === "records") assert.equal(c.recordsRead, 1);
 		if (key === "bytes") assert.equal(c.bytesRead, 4);
 		if (key !== "recordBytes") assert.equal(report.complete, false, key);
+		assert.deepEqual(report.unreadableSources, { files: 0, directories: 0 }, key);
 	}
 });
 
@@ -230,14 +232,18 @@ test("reports unavailable stores, catalogs and corrupt SQLite without treating t
 	storage(t, journaled).entry("pi.assistant", assistant());
 	await writeFile(`${journaled}-journal`, "pending rollback");
 	const report = await collect({ ...f.o, filters: only(["durable"]) });
+	assert.equal(report.complete, true);
+	assert.deepEqual(report.unreadableSources, { files: 3, directories: 0 });
 	assert.equal(report.stores[0].coverage.filesUnreadable, 3);
 	assert.equal(report.stores[0].coverage.catalogUnavailable, 3);
 	assert.equal(report.stores[0].sources.unreadable, 3);
+	assert.equal(report.stores[0].coverage.filesRead, 0);
 	assert.equal(report.total.modelResponses, 0);
 	const absent = await collect({ ...f.o, agentSessionsDir: join(f.root, "absent"), filters: only(["native"]) });
 	assert.equal(absent.stores[0].coverage.storesVisited, 0);
 	assert.equal(absent.stores[0].coverage.discoveryComplete, false);
 	assert.equal(absent.complete, false);
+	assert.deepEqual(absent.unreadableSources, { files: 0, directories: 1 });
 });
 
 test("missing usage is unknown and nested duplicates never increase top-level counts", async (t) => {

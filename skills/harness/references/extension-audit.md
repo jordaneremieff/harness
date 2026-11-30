@@ -1,10 +1,15 @@
 # Causal extension audit
 
-The Audit skill at repository-root path `skills/audit/SKILL.md` owns the audit entrypoint and collection.
-Use this reference after repository-root path `skills/audit/references/extension-telemetry.md` when
-the question requires a utility, retention, incident, repair, reposition,
-instrumentation, supersession, or removal judgment. Keep collection
-observations separate from the causal judgments below.
+Use this reference for utility, retention, incident, repair, reposition,
+instrumentation, supersession, or removal judgments. Keep observations separate
+from the causal judgments below.
+
+Define the question, release or session, time window, and evidence limits.
+Read the extension's README and defining source under the owning repository's
+`extensions/` directory. Use its documented read-only readers for observations,
+and public Pi session evidence for a bounded sample of retained calls and
+results. If a source is missing, capped, or unreadable, name the gap. Keep
+registration, observed use, and outcomes separate.
 
 ## Trace the six links
 

@@ -398,6 +398,30 @@ test("warns when a script has no colocated test file", () => {
 	assert.ok(!testedReport.report.warn.some((finding) => finding.code === "script.test-missing"));
 });
 
+test("exempts .test.mts files only from the script help check", () => {
+	const privateKeyHeader = "-----BEGIN " + "PRIVATE KEY-----";
+	const directory = createSkill({
+		frontmatter: "placeholder",
+		files: {
+			"scripts/example.mts": "export const example = 1;\n",
+			"scripts/example.test.mts": privateKeyHeader,
+			"scripts/other.test.mjs": "import test from 'node:test';\n",
+		},
+	});
+	writeFileSync(join(directory, "SKILL.md"), `---\n${validFrontmatter(directory)}\n---\n\n# ${basename(directory)}\n`);
+	const { status, report } = runJson(directory);
+	assert.equal(status, 1);
+	assert.deepEqual(
+		report.warn
+			.filter(({ code }) => code === "script.help")
+			.map(({ message }) => message.split(" ")[0])
+			.sort(),
+		["scripts/example.mts", "scripts/other.test.mjs"],
+	);
+	assert.ok(!report.warn.some(({ code }) => code === "script.test-missing"));
+	assert.ok(report.fail.some(({ code, message }) => code === "file.secret" && message.includes("example.test.mts")));
+});
+
 test("warns when the description lacks a do-not-use or boundary clause", () => {
 	const directory = createSkill({ frontmatter: "placeholder" });
 	writeFileSync(
