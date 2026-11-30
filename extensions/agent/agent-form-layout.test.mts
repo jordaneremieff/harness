@@ -102,6 +102,83 @@ it("a form field click places the caret after a wide character in both full and 
 	}
 });
 
+it("a click edits the painted row of a scrolled multiline field even if the form clips its top", () => {
+	const value = Array.from({ length: 8 }, (_, row) => `line${row}`).join("\n");
+	for (const height of [12, 6]) {
+		const width = 52;
+		let changed: string | undefined;
+		const frame = new Inspector({
+			theme,
+			target: { id: "one", label: "One" },
+			title: "Edit notes",
+			open: (host) =>
+				new Form({
+					title: "Edit notes",
+					heading: "Change the notes",
+					fields: [{ kind: "area", id: "notes", label: "Notes", value, rows: 3, hint: "Notes stay in the form" }],
+					action: { label: "Apply" },
+					host,
+					submit: async () => undefined,
+					change: (values) => {
+						changed = values.notes;
+					},
+				}),
+			rows: () => height,
+			requestRender: () => {},
+			close: () => {},
+		});
+		const rows = frame.render(width).map(plain);
+		assert.equal(
+			rows.some((line) => /^Notes$/.test(line)),
+			height === 12,
+			"the short form clips the field label",
+		);
+		const y = rows.findIndex((line) => line.includes(height === 12 ? "line5" : "line7"));
+		assert.ok(y > 0);
+		if (height === 6) {
+			const hint = rows.findIndex((line) => line.includes("Notes stay in the form"));
+			assert.ok(hint > y);
+			assert.equal(
+				frame.handleMouse({
+					type: "click",
+					button: "left",
+					x: 3,
+					y: hint,
+					screenX: 3,
+					screenY: hint,
+					width,
+					height,
+					shift: false,
+					alt: false,
+					ctrl: false,
+					clickCount: 1,
+				}),
+				undefined,
+				"a field hit does not extend past the visible form body",
+			);
+		}
+		const x = 3;
+		frame.handleMouse({
+			type: "click",
+			button: "left",
+			x,
+			y,
+			screenX: x,
+			screenY: y,
+			width,
+			height,
+			shift: false,
+			alt: false,
+			ctrl: false,
+			clickCount: 1,
+		});
+		frame.handleInput("X");
+		const row = height === 12 ? "5" : "7";
+		assert.equal(changed, value.replace(`line${row}`, `liXne${row}`));
+		frame.dispose();
+	}
+});
+
 const profile: AgentProfile = {
 	identity: "storage:1",
 	handle: "@history",

@@ -533,14 +533,7 @@ export class Form implements View {
 					height: lines.length,
 					click: (event) => {
 						this.focusField(index);
-						if (event.y > 0)
-							field.field.handleMouse({
-								...event,
-								x: Math.max(0, event.x - 1),
-								y: event.y - 1,
-								width: Math.max(1, width - 2),
-								height: lines.length - 1,
-							});
+						field.field.handleMouse(event);
 						return { handled: true, focus: true };
 					},
 				},
@@ -638,7 +631,24 @@ export class Form implements View {
 		for (const { start, layout } of laid) {
 			for (const region of layout.hits) {
 				const y = 1 + start + region.y - this.top;
-				if (y >= 1 && y < 1 + windowRows) this.hits.add({ ...region, y });
+				const top = Math.max(1, y);
+				const height = Math.min(1 + windowRows, y + region.height) - top;
+				if (height <= 0) continue;
+				if (top === y && height === region.height) this.hits.add({ ...region, y });
+				else {
+					const local = (event: TuiMouseEvent): TuiMouseEvent => ({
+						...event,
+						y: event.y + top - y,
+						height: region.height,
+					});
+					this.hits.add({
+						...region,
+						y: top,
+						height,
+						...(region.click ? { click: (event) => region.click?.(local(event)) } : {}),
+						...(region.wheel ? { wheel: (delta, event) => region.wheel?.(delta, local(event)) } : {}),
+					});
+				}
 			}
 		}
 	}

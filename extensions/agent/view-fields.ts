@@ -106,6 +106,7 @@ export class TextArea {
 	label: string;
 	private visible: number;
 	private caret?: number;
+	private editorTop = 0;
 	private readonly change?: (value: string) => void;
 
 	constructor(
@@ -176,16 +177,24 @@ export class TextArea {
 	}
 
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-		return this.editor.handleMouse(event);
+		if (event.y < 1) return undefined;
+		// The field label takes the editor's top border row. Restore any rows hidden above it.
+		return this.editor.handleMouse({
+			...event,
+			x: Math.max(0, event.x - 1),
+			y: event.y + this.editorTop,
+			width: Math.max(1, event.width - 2),
+		});
 	}
 
 	/** The label line, then the editor's rows. */
 	render(width: number, theme: Theme): string[] {
 		const shown = Math.max(1, this.visible);
-		const rows = this.editor.render(Math.max(1, width - 2)).filter((line) => line !== "");
+		const rows = this.editor.render(Math.max(1, width - 2)).slice(1, -1);
 		const caret = rows.findIndex((line) => line.includes(CURSOR_MARKER));
 		// The editor lays out at least five rows; the window keeps the caret inside the rows shown.
 		const top = caret < 0 ? 0 : Math.max(0, Math.min(Math.max(0, rows.length - shown), caret - shown + 1));
+		this.editorTop = top;
 		this.caret = caret < 0 ? undefined : 1 + caret - top;
 		const label = fitCells(theme.fg(this.focused ? "accent" : "muted", plainLine(this.label)), width);
 		const edge = theme.fg(this.focused ? "accent" : "borderMuted", "▏");
