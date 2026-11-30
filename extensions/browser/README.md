@@ -123,9 +123,12 @@ missing; they never change any of them.
   different process than the one named.
 - `tab` is the tab ID from `browser_tabs`, valid only in the process that
   listed it. The ID is stable for the life of the tab in that process. A
-  closed tab reports `tab-not-found`; a pid that is not a current process of
-  the named browser reports `not-running`. Operations never move to another
-  tab, another process, the active tab, or a URL-prefix match.
+  closed tab reports `tab-not-found` before dispatch or `target-closed` during
+  a wait. When the same process lists other tabs, the diagnostic includes up
+  to 20 of their IDs for reference. It does not select one or repeat the
+  operation. A pid that is not a current process of the named browser reports
+  `not-running`. Operations never move to another tab, another process, the
+  active tab, or a URL-prefix match.
 - `origin` (required for `browser_act` and `browser_evaluate`, optional for
   `browser_inspect` and `browser_capture`) is checked inside the page
   immediately before the operation. A tab that navigated elsewhere reports

@@ -183,6 +183,21 @@ function windowList(pid) {
     };
   });
 }
+function tabAlternatives(tabIds, missing) {
+  const availableTabs = [];
+  const seen = new Set();
+  for (const row of tabIds) {
+    if (!Array.isArray(row)) continue;
+    for (const id of row) {
+      const tab = String(id);
+      if (!/^\d{1,20}$/.test(tab) || tab === missing || seen.has(tab)) continue;
+      if (availableTabs.length === 20) return { availableTabs: availableTabs, moreAvailableTabs: true };
+      seen.add(tab);
+      availableTabs.push(tab);
+    }
+  }
+  return { availableTabs: availableTabs, moreAvailableTabs: false };
+}
 function locate(pid, tabId) {
   const windows = every('cwin', null);
   const windowIds = getAll(pid, 'ID  ', windows);
@@ -196,7 +211,7 @@ function locate(pid, tabId) {
       }
     }
   }
-  fail('tab-not-found', 'No open tab has this id in the selected browser process.');
+  fail('tab-not-found', 'No open tab has this id in the selected browser process.', tabAlternatives(tabIds, tabId));
 }
 // A JavaScript dialog or print preview blocks every page script until a person answers it.
 // A trivial script with a short limit finds that before the request sends its own script.
@@ -497,7 +512,7 @@ const operations = {
       reply = envelopeOf(value(send(request.pid, 'CrSu', 'ExJa', found.tab, { JvSc: D.descriptorWithString(request.script) }, request.seconds)));
     } catch (error) {
       // A blocked page or a closed tab refuses; any other page-script failure leaves the URL to Apple Events.
-      if (error.pbCode || typeof error.errorNumber !== 'number' || error.errorNumber === -1712 || error.errorNumber === -1728) throw error;
+      if (error.pbCode || typeof error.errorNumber !== 'number' || error.errorNumber === -1712 || error.errorNumber === -1728 || error.errorNumber === -1719) throw error;
       pageError = error.errorNumber;
     }
     if (reply && reply.kind === 'origin-mismatch')
@@ -611,11 +626,22 @@ function run() {
     if (!operation) fail('bad-request', 'Unknown operation.');
     return JSON.stringify({ ok: true, value: operation(request) });
   } catch (error) {
+    const number = error && typeof error.errorNumber === 'number' ? error.errorNumber : null;
+    let extra = error && error.extra ? error.extra : null;
+    if (!extra && typeof request.tab === 'string' && (number === -1728 || number === -1719)) {
+      // A tab can close after locate. Read only tab IDs, and only from the selected process.
+      try {
+        ready(request);
+        const ids = get(request.pid, 'ID  ', every('CrTb', every('cwin', null)), 1);
+        if (Array.isArray(ids) && !ids.some(function (row) { return Array.isArray(row) && row.some(function (id) { return String(id) === request.tab; }); }))
+          extra = tabAlternatives(ids, request.tab);
+      } catch (diagnosticError) { /* The original failure still decides the outcome. */ }
+    }
     return JSON.stringify({ ok: false, error: {
       code: error && error.pbCode ? error.pbCode : null,
-      number: error && typeof error.errorNumber === 'number' ? error.errorNumber : null,
+      number: number,
       message: String(error && error.message ? error.message : error).slice(0, 2000),
-      extra: error && error.extra ? error.extra : null,
+      extra: extra,
     } });
   }
 }

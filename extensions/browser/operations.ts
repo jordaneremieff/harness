@@ -25,6 +25,7 @@ import {
 	CALL_TIMEOUT_MS,
 	call,
 	checkPlatform,
+	closedTabAlternatives,
 	decodeRect,
 	delay,
 	discoverAvailability,
@@ -1065,6 +1066,9 @@ function applyReadFailure(state: Observation, failure: ReadFailure): boolean {
 	state.failedRead = {
 		kind: failure.kind,
 		reason: failure.reason,
+		...(failure.kind === "closed" && failure.alternatives
+			? { message: `The tab closed during the wait. ${failure.alternatives}` }
+			: {}),
 		...(failure.kind === "unavailable" ? { message: failure.message } : {}),
 	};
 	return true;
@@ -1092,7 +1096,7 @@ function settleDispatch(state: Observation): void {
 type ReadFailure =
 	| { kind: "cancelled" }
 	| { kind: "unanswered"; reason: string }
-	| { kind: "closed"; reason: string }
+	| { kind: "closed"; reason: string; alternatives?: string }
 	| { kind: "exited"; reason: string }
 	| { kind: "unavailable"; reason: string; message: string };
 
@@ -1101,7 +1105,8 @@ function readFailure(error: unknown): ReadFailure {
 		return error.kind === "cancelled" ? { kind: "cancelled" } : { kind: "unanswered", reason: error.kind };
 	}
 	if (error instanceof Blocked) {
-		if (error.reason === "tab-not-found") return { kind: "closed", reason: error.reason };
+		if (error.reason === "tab-not-found")
+			return { kind: "closed", reason: error.reason, alternatives: closedTabAlternatives(error.facts) };
 		if (error.reason === "not-running" || error.reason === "pid-mismatch")
 			return { kind: "exited", reason: error.reason };
 		if (OBSERVATION_UNAVAILABLE.has(error.reason))
@@ -1354,7 +1359,11 @@ function failedEvaluationRead(error: unknown): EvaluationStep {
 		};
 	}
 	if (failure.kind === "closed")
-		return { status: "target-closed", outcome: null, note: "The tab closed before the result was read." };
+		return {
+			status: "target-closed",
+			outcome: null,
+			note: `The tab closed before the result was read.${failure.alternatives ? ` ${failure.alternatives}` : ""}`,
+		};
 	if (failure.kind === "exited")
 		return {
 			status: "target-closed",
@@ -1985,9 +1994,11 @@ async function requireUnchangedSubject(
 	} catch (error) {
 		if (error instanceof TransportError && error.kind === "cancelled") throw error;
 		const cause = error instanceof Blocked ? error.reason : String((error as Error).message).slice(0, 300);
+		const alternatives =
+			error instanceof Blocked && cause === "tab-not-found" ? closedTabAlternatives(error.facts) : undefined;
 		throw new Blocked(
 			"capture-unverified",
-			`The capture was discarded because the window identity could not be read after pixel acquisition (${cause}). The tab may have closed or the browser did not answer; inspect the session again and capture a stable tab.`,
+			`The capture was discarded because the window identity could not be read after pixel acquisition (${cause}). ${alternatives ?? "The tab may have closed or the browser did not answer; inspect the session again and capture a stable tab."}`,
 			{ before, after: null, cause },
 		);
 	}

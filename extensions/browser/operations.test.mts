@@ -82,9 +82,10 @@ const fail = (
 	code: string | null,
 	number: number | null = null,
 	message = `failure ${code ?? String(number)}`,
+	extra: Record<string, unknown> | null = null,
 ): OsaReply => ({
 	ok: false,
-	error: { code, number, message, extra: null },
+	error: { code, number, message, extra },
 });
 const inventoryValue = (instances: Array<{ pid: number }>) => ({
 	installed: null,
@@ -349,16 +350,21 @@ it("refuses a targeted operation without pid even when one process runs", async 
 
 /* ---------------------------------------------------------------- Apple Events failures */
 
-it("maps a tab-not-found reply to a refusal", async () => {
+it("refuses a closed tab and reports alternatives without selecting one", async () => {
 	const run = runFrom({
-		execute: () => fail("tab-not-found", null, "no such tab"),
+		execute: () => fail("tab-not-found", null, "no such tab", { availableTabs: ["5", "9"], moreAvailableTabs: false }),
 	});
 	const { deps, requests } = fakes(run, { access: { chrome: "inspect" } });
 	const result = await browserInspect({ browser: "chrome", pid: 5, tab: "7" }, undefined, deps);
 	assert.equal(result.details.status, "blocked");
 	assert.equal(blockedReason(result), "tab-not-found");
-	assert.equal(requests.length, 1);
-	assert.equal(requests[0].op, "execute");
+	const blocked = obj(reportOf(result).blocked);
+	assert.deepEqual(blocked.availableTabs, ["5", "9"]);
+	assert.match(String(blocked.message), /Available tab IDs in the selected browser process: 5, 9\./);
+	assert.deepEqual(
+		requests.map(({ op, pid, tab }) => ({ op, pid, tab })),
+		[{ op: "execute", pid: 5, tab: "7" }],
+	);
 });
 
 it("inspects a named tab in one operation without a discovery call", async () => {
@@ -674,8 +680,11 @@ it("fails an unchanged check whose condition never holds", async () => {
 });
 
 it("reports a closed tab while waiting on an unchanged check", async () => {
-	const run = actRunner(() => fail("tab-not-found", -1728, "no such tab"), UNCHANGED_ACTION);
-	const { deps } = fakes(run, { access: { chrome: "interact" } });
+	const run = actRunner(
+		() => fail("tab-not-found", -1728, "no such tab", { availableTabs: ["9"], moreAvailableTabs: false }),
+		UNCHANGED_ACTION,
+	);
+	const { deps, requests } = fakes(run, { access: { chrome: "interact" } });
 	const result = await browserAct(
 		{ ...CHECK_PARAMS, waitFor: { selector: "#done", timeoutMs: 1000 } },
 		undefined,
@@ -686,6 +695,8 @@ it("reports a closed tab while waiting on an unchanged check", async () => {
 	assert.equal(obj(report.dispatch).status, "not-needed");
 	assert.equal(obj(report.postcondition).status, "unknown");
 	assert.match(String(obj(report.postcondition).note), /closed/);
+	assert.match(String(obj(report.observation).message), /Available tab IDs in the selected browser process: 9\./);
+	assertNoSecondMutation(requests);
 });
 
 it("reports unavailable page reads while waiting on an unchanged check", async () => {

@@ -60,8 +60,7 @@ const FAILURE_GUIDANCE: Record<string, string> = {
 		'This browser profile does not allow JavaScript from Apple Events. The operator enables it in the browser menu View > Developer > "Allow JavaScript from Apple Events" for the profile that owns the tab.',
 	"devtools-disallowed":
 		"Browser policy disallows developer tools for this page or profile, which also blocks Apple Events JavaScript.",
-	"tab-not-found":
-		"The tab is closed or belongs to another browser process. List tabs again; operations never move to another tab.",
+	"tab-not-found": "The tab is closed or belongs to another browser process. Operations never move to another tab.",
 	"not-running": "The selected browser process is no longer running. The tool never starts a browser.",
 	"pid-mismatch": "The pid now belongs to another application.",
 	"origin-mismatch": "The tab does not show the expected origin, so the operation was not sent.",
@@ -212,6 +211,15 @@ export function userDataDir(args: string | null): string | null {
 	return match ? match[1].trim() : null;
 }
 
+export function closedTabAlternatives(facts: Record<string, unknown>): string | undefined {
+	const ids = facts.availableTabs;
+	if (!Array.isArray(ids) || ids.length > 20 || !ids.every((id) => typeof id === "string" && /^\d{1,20}$/.test(id)))
+		return;
+	if (!ids.length) return "No other tabs were listed in the selected browser process.";
+	const more = facts.moreAvailableTabs === true ? " (more are open; use browser_tabs for the full list)" : "";
+	return `Available tab IDs in the selected browser process: ${ids.join(", ")}${more}.`;
+}
+
 /** Raises Blocked for a failed reply; returns the value otherwise. */
 export function expectValue<T>(reply: OsaReply): T {
 	if (reply.ok) return reply.value as T;
@@ -220,11 +228,16 @@ export function expectValue<T>(reply: OsaReply): T {
 		// The browser received the request; a blocked page can still run it later.
 		throw new TransportError("timeout", "unknown", guidance(reason) as string);
 	}
-	throw new Blocked(reason, guidance(reason) ?? reply.error.message, {
+	const extra =
+		reply.error.extra && typeof reply.error.extra === "object" ? (reply.error.extra as Record<string, unknown>) : {};
+	const alternatives =
+		reason === "tab-not-found"
+			? (closedTabAlternatives(extra) ?? "Use browser_tabs to list the current tabs.")
+			: undefined;
+	const message = guidance(reason) ?? reply.error.message;
+	throw new Blocked(reason, alternatives ? `${message} ${alternatives}` : message, {
 		appleEvents: { number: reply.error.number, message: reply.error.message },
-		...(reply.error.extra && typeof reply.error.extra === "object"
-			? (reply.error.extra as Record<string, unknown>)
-			: {}),
+		...extra,
 	});
 }
 

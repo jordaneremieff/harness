@@ -159,6 +159,8 @@ interface JxaOptions {
 	scriptError?: number;
 	/** An Apple Events error number that answers the trivial script that checks that the page answers. */
 	probeError?: number;
+	/** Close the selected tab just before the operation's script receives its reply. */
+	closeOnExecute?: boolean;
 	/** Answer URL and title reads of one tab by identifier; otherwise they fail as a closed tab does. */
 	tabReads?: boolean;
 	/** Bounds of each window by identifier, as Apple Events report them. */
@@ -387,6 +389,9 @@ function runJxa(request: OsaRequest, options: JxaOptions): OsaReply {
 
 	const answerScript = (event: Event): Descriptor => {
 		const probe = event.params[fcc("JvSc")]?.stringValue.js === "1";
+		if (!probe && options.closeOnExecute) {
+			for (const window of windows) window.tabs = window.tabs.filter((tab) => String(tab.id) !== request.tab);
+		}
 		const error = probe ? options.probeError : options.scriptError;
 		if (error !== undefined) return errorReply(error, "The command cannot be executed.");
 		return valueReply(textDescriptor(probe ? "1" : (options.scriptResult ?? "")));
@@ -564,6 +569,43 @@ it("returns a page envelope without reading the tab URL and title", () => {
 	assert.equal(value.metadataError, null);
 	assert.equal(events.filter((event) => event.eventId === CODE.execute).length, 1);
 	assert.equal(events.filter((event) => event.container === "tabs" && event.property !== CODE.id).length, 0);
+});
+
+it("lists a bounded set of alternative IDs without sending the action to any tab", () => {
+	const events: JxaEvent[] = [];
+	const tabs = Array.from({ length: 22 }, (_, i) => ({ ...DEFAULT_WINDOWS[0].tabs[0], id: i + 100 }));
+	const reply = runJxa(navigateRequest("work()"), { windows: [{ ...DEFAULT_WINDOWS[0], tabs }], events });
+	assert.equal(reply.ok, false);
+	if (reply.ok) return;
+	assert.equal(reply.error.code, "tab-not-found");
+	assert.deepEqual(reply.error.extra, {
+		availableTabs: tabs.slice(0, 20).map(({ id }) => String(id)),
+		moreAvailableTabs: true,
+	});
+	assert.deepEqual(
+		events.map(({ eventId, property }) => [eventId, property]),
+		[
+			[fcc("getd"), CODE.id],
+			[fcc("getd"), CODE.id],
+		],
+	);
+});
+
+it("reads alternative IDs but does not recover navigation if its tab closes at dispatch", () => {
+	const events: JxaEvent[] = [];
+	const tab = DEFAULT_WINDOWS[0].tabs[0];
+	const windows = [{ ...DEFAULT_WINDOWS[0], tabs: [tab, { ...tab, id: 77 }] }];
+	const reply = navigate("work()", { windows, closeOnExecute: true, scriptError: -1719, events });
+	assert.equal(reply.ok, false);
+	if (reply.ok) return;
+	assert.equal(reply.error.number, -1719);
+	assert.deepEqual(reply.error.extra, { availableTabs: ["77"], moreAvailableTabs: false });
+	assert.equal(events.filter(({ eventId }) => eventId === CODE.execute).length, 2, "one probe and one dispatch");
+	assert.equal(events.at(-1)?.property, CODE.id);
+	assert.equal(
+		events.some(({ eventId }) => eventId === SET_URL),
+		false,
+	);
 });
 
 it("reads the tab URL and title when the page script returns no envelope, and keeps read failures beside the result", () => {
