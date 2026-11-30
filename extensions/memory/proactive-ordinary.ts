@@ -57,6 +57,19 @@ function storageProven(captures: Capture[], pending: Pending[], opaquePending: b
 }
 
 /** Exact admitted content supports recall; storage additionally requires raw-input provenance. */
+function captureBoundary(ctx: ExtensionContext): number {
+	let after = -1;
+	for (const entry of ctx.sessionManager.getBranch()) {
+		if (entry.type === "message" && (entry.message.role === "user" || entry.message.role === "custom")) {
+			after = Math.max(after, entry.message.timestamp);
+		} else if (entry.type === "custom_message") {
+			const timestamp = Date.parse(entry.timestamp);
+			if (Number.isFinite(timestamp)) after = Math.max(after, timestamp);
+		}
+	}
+	return after;
+}
+
 export function registerProactive(
 	pi: ExtensionAPI,
 	configuration: () => { dir: string | undefined; proactive: boolean },
@@ -114,12 +127,7 @@ export function registerProactive(
 			return;
 		}
 		if (!text.trim()) return;
-		let after = -1;
-		for (const entry of ctx.sessionManager.getBranch()) {
-			if (entry.type === "message" && (entry.message.role === "user" || entry.message.role === "custom"))
-				after = Math.max(after, entry.message.timestamp);
-		}
-		append({ text, source, after, mode, admitted: mode === "custom" });
+		append({ text, source, after: captureBoundary(ctx), mode, admitted: mode === "custom" });
 	};
 	pi.on("input", (event, ctx) => {
 		pending = pending.filter((input) => input.mode !== "idle" || input.admitted);

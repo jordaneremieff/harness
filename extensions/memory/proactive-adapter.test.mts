@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { registerProactive } from "./proactive-ordinary.ts";
 import { memoryNotice } from "./proactive.ts";
@@ -67,6 +67,29 @@ test("ordinary correlation waits for admission, preserves bytes, deduplicates an
 	input(recallText);
 	input(recallText);
 	assert.equal((await context([user(recallText, 7)])).length, 2);
+});
+
+test("a persisted custom message bounds how far back a new input capture applies", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "memory-custom-boundary-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const corpus = proactiveCorpus(root);
+	const sessionManager = SessionManager.inMemory(root);
+	sessionManager.appendCustomMessageEntry("other-extension", "Intervening custom message", false);
+	const entry = sessionManager.getBranch().at(-1);
+	assert.equal(entry?.type, "custom_message");
+	const ctx = { sessionManager } as unknown as ExtensionContext;
+	const hooks = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	registerProactive(
+		{
+			on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => hooks.set(name, handler),
+			appendEntry: () => {},
+		} as unknown as ExtensionAPI,
+		() => ({ dir: corpus, proactive: true }),
+	);
+	hooks.get("input")?.({ text: recallText, source: "interactive", streamingBehavior: "steer" }, ctx);
+	const user = { role: "user", content: recallText, timestamp: Date.parse(entry.timestamp) - 1 };
+	const result = (await hooks.get("context")?.({ messages: [user] }, ctx)) as { messages: unknown[] };
+	assert.deepEqual(result.messages, [user]);
 });
 
 test("handled, rejected, aborted, transformed and expanded input never lend provenance to later equal text", async (t) => {
