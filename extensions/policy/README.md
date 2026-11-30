@@ -117,12 +117,15 @@ A new gate for an unwrapped name, or a gate without explicit physical tool names
 stays blocked until a supported exact-tool rule and policy reload supply it.
 There is no discovery watcher or wrapper refresh service.
 
-Native preflight checks an armed grant without consuming it. The final execute
-wrapper uses `ToolExecutionApi.agent()` for the actual phase's pinned tool/schema
-and scope, after every hook and host normalization. It checks the current rules
-again, refuses input that needs correction or differs from the approved payload,
-and consumes only after other denials clear. It passes the checked plain candidate
-to the original tool. Raw accessors are rejected before policy reads their values.
+Native preflight checks tool and candidate eligibility before it creates or checks
+an armed grant. It does not consume the grant. The final execute wrapper uses
+`ToolExecutionApi.agent()` for the actual phase's pinned tool/schema and scope,
+after every hook and host normalization. It checks the current rules again,
+refuses input that needs correction or differs from the approved payload, and
+consumes only after other denials clear. It passes the host-validated arguments
+to the original tool. An ungated call does not require a bounded approval
+candidate. The wrapper reports a refusal as an unexecuted denial. Raw accessors
+are rejected before policy reads their values.
 Unavailable metadata, `replay:"safe"`, and a candidate changed or rejected by Pi's
 public argument validator stay blocked. Once the rule's applicability and tool
 scope qualify a gate, unknown matcher truth cannot create or consume a grant.

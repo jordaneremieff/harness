@@ -902,15 +902,17 @@ class DurablePolicyRuntime {
 		agent: Durable.Agent,
 		binding: () => ActionBinding,
 	): string | undefined {
-		if (plan.candidate === undefined || plan.changed)
-			return "[policy] Final execution input is unavailable or needs a correction; retry the exact final payload.";
 		const gatedBefore = memo?.inputEvaluations.some(
 			(entry) => objectValue(entry)?.action === "require-approval" && objectValue(entry)?.truth === true,
 		);
 		const gatedNow = plan.evaluations.some((entry) => entry.action.kind === "require-approval" && entry.deny);
+		// The host validated the supplied arguments, not any correction proposed here.
+		if (plan.changed) return "[policy] Final execution input needs a correction; retry the exact final payload.";
 		if (gatedBefore && !gatedNow)
 			return "[policy] The approval gate changed after preflight; retry and inspect the current action.";
 		if (gatedNow) {
+			if (plan.candidate === undefined)
+				return "[policy] Final approval evidence is unavailable; retry with complete bounded arguments.";
 			if (this.uncoveredApproval(plan, observed.tool, observed.rules))
 				return "[policy] Native approval requires loaded wrappers and explicit selector.tools for every gate; reload policy after a new exact-tool rule.";
 			const reason =
@@ -956,8 +958,8 @@ class DurablePolicyRuntime {
 				const reason = this.finalActionReason(plan, observed, memo, agent, () =>
 					this.actionBinding(api.conversationId, snapshot, agent, scope),
 				);
-				if (reason) return { isError: true, output: [{ type: "text", text: reason }] };
-				return tool.execute(plan.candidate as Durable.JsonObject, api, context);
+				if (reason) return { isError: true, diagnostics: [{ code: "blocked", severity: "error", message: reason }] };
+				return tool.execute(args, api, context);
 			},
 		};
 	}
@@ -1725,7 +1727,11 @@ class DurablePolicyRuntime {
 			return undefined;
 		if (this.uncoveredApproval(plan, name, this.selectedRules(snapshot, agent).rules))
 			return "[policy] This native approval gate needs explicit selector.tools and a loaded exact-tool wrapper; reload policy before approval.";
-		return this.actions.gate(plan, name, this.actionBinding(conversationId, snapshot, agent, scope), undefined, false);
+		const safety = plan.candidate === undefined ? undefined : this.actionSafety(agent, name, plan.candidate);
+		return (
+			safety ??
+			this.actions.gate(plan, name, this.actionBinding(conversationId, snapshot, agent, scope), undefined, false)
+		);
 	}
 	async beforeTool(
 		call: ToolCall,

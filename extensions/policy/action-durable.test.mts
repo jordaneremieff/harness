@@ -335,7 +335,73 @@ test("a path-specific file approval bounds protected arguments, not every write 
 	}
 });
 
-for (const options of [{ safe: true }, { later: true }])
+test("native preflight refuses a replay-safe tool without creating an approval", { timeout: 30000 }, async () => {
+	const f = await fixture({ safe: true });
+	try {
+		const result = await f.call(SEND, payload);
+		assert.match(JSON.stringify(result.content), /replay:safe/);
+		assert.deepEqual(await f.pending(), []);
+		assert.equal(f.writes.length, 0);
+	} finally {
+		await f.close();
+	}
+});
+
+const controlAudit = () => ({
+	at: new Date().toISOString(),
+	session: "synthetic",
+	model: null,
+	surface: "command" as const,
+});
+
+async function disableMessagingRules(policy: RuleRegistry) {
+	await policy.disable("machine.write", "Disable local sample gate.", controlAudit());
+	await policy.disable("machine.target", "Disable local sample gate.", controlAudit());
+}
+
+test("native wrapper admits large ungated arguments after its rules are disabled", { timeout: 30000 }, async () => {
+	const f = await fixture();
+	try {
+		await disableMessagingRules(f.policy);
+		const text = "x".repeat(270_000);
+		const result = await f.call(SEND, { ...payload, text });
+		assert.equal(result.isError, false, JSON.stringify(result.content));
+		assert.equal((f.writes[0].arguments as { text: string }).text.length, text.length);
+	} finally {
+		await f.close();
+	}
+});
+
+test("native wrapper reports a newly applicable gate as an unexecuted denial", { timeout: 30000 }, async () => {
+	let policy: RuleRegistry;
+	const f = await fixture({
+		afterHook: async (call) => {
+			if (call.name === SEND) await policy.enable("machine.write", "Restore local sample gate.", controlAudit());
+		},
+	});
+	policy = f.policy;
+	try {
+		await disableMessagingRules(policy);
+		const result = await f.call(SEND, payload);
+		assert.equal(result.isError, true);
+		assert.equal(f.writes.length, 0);
+		const entries = await f.root.entries({}, 30, undefined, context);
+		const entry = entries.items.find(
+			(entry) =>
+				entry.kind === "pi.tool-result" &&
+				entry.model?.some((message) => message.role === "toolResult" && message.toolName === SEND),
+		);
+		assert.ok(
+			(entry?.data as { diagnostics?: Array<{ code?: string }> } | undefined)?.diagnostics?.some(
+				({ code }) => code === "blocked",
+			),
+		);
+	} finally {
+		await f.close();
+	}
+});
+
+for (const options of [{ later: true }])
 	test(`native refuses unsafe approval boundaries: ${JSON.stringify(options)}`, { timeout: 30000 }, async () => {
 		const f = await fixture(options);
 		try {
@@ -344,7 +410,7 @@ for (const options of [{ safe: true }, { later: true }])
 			const result = await f.call(SEND, payload);
 			assert.equal(result.isError, true);
 			assert.equal(f.writes.length, 0);
-			assert.match(JSON.stringify(result.content), options.safe ? /replay:safe/ : /Operator approval required/);
+			assert.match(JSON.stringify(result.content), /Operator approval required/);
 		} finally {
 			await f.close();
 		}
