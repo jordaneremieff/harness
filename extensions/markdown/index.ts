@@ -231,14 +231,14 @@ export function readerUpdates(
 	const session = new AbortController();
 	pi.on("session_shutdown", (_event, ctx) => {
 		session.abort();
-		if (ctx.mode === "tui") ctx.ui.setStatus("markdown", undefined);
+		ctx.ui.setStatus("markdown", undefined);
 	});
 	const reporter = (ctx: ExtensionContext): UpdateReporter => ({
 		notify: (text, error) => {
 			if (!session.signal.aborted) notice(ctx, text, error === "warning" ? "warning" : error ? "error" : "info");
 		},
 		status: (text) => {
-			if (!session.signal.aborted && ctx.mode === "tui") ctx.ui.setStatus("markdown", text);
+			if (!session.signal.aborted) ctx.ui.setStatus("markdown", text);
 		},
 		active: () => !session.signal.aborted,
 	});

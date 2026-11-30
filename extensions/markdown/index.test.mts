@@ -372,10 +372,6 @@ test("only an interactive start or reload on macOS checks the reader app, and an
 	updates[0].reporter.status("Markdown reader: updating");
 	assert.equal(updates[0].reporter.active(), true);
 	handlers.get("session_shutdown")?.({ reason: "quit" }, context("rpc"));
-	assert.deepEqual(
-		setStatus.mock.calls.map((call) => call.arguments),
-		[],
-	);
 	updates[0].reporter.notify("After the session ended");
 	updates[0].reporter.status(undefined);
 	assert.equal(updates[0].reporter.active(), false);
@@ -385,7 +381,10 @@ test("only an interactive start or reload on macOS checks the reader app, and an
 	);
 	assert.deepEqual(
 		setStatus.mock.calls.map((call) => call.arguments),
-		[],
+		[
+			["markdown", "Markdown reader: updating"],
+			["markdown", undefined],
+		],
 	);
 });
 
