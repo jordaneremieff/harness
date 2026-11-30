@@ -2,6 +2,8 @@ import { editDeliveryFixture } from "./delivery-store-fixture.mts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { getEventListeners } from "node:events";
+import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { it, beforeEach, afterEach, type TestContext } from "node:test";
@@ -11,6 +13,7 @@ import { subscribeCatalogChanges } from "./catalog-events.ts";
 import { hostPaths } from "./host-protocol.ts";
 
 import { deliverColdStorage, type ColdDeliveryResult } from "./cold-delivery.ts";
+import { stopColdStorage } from "./cold-stop.ts";
 import { readRecipientHint } from "./recipient-hints.ts";
 import { DurableHost } from "./durable-host.ts";
 import { fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
@@ -29,6 +32,26 @@ beforeEach(() => {
 afterEach(async () => {
 	await cold.close();
 });
+it("cleans up both cold runner waits when the child cannot start", async (t) => {
+	const { metadata } = runtimeFixture(t);
+	const execPath = process.execPath;
+	try {
+		process.execPath = join(metadata.cwd, "absent-node");
+		const listeners = [];
+		for (const run of [
+			(signal: AbortSignal) => stopColdStorage(metadata, metadata.storageId, false, { signal, gateWaitMs: 100 }),
+			(signal: AbortSignal) => deliverColdStorage(metadata, [metadata.storageId], { signal, gateWaitMs: 100 }),
+		]) {
+			const { signal } = new AbortController();
+			await assert.rejects(run(signal), { code: "ENOENT" });
+			listeners.push(getEventListeners(signal, "abort").length);
+		}
+		assert.deepEqual(listeners, [0, 0]);
+	} finally {
+		process.execPath = execPath;
+	}
+});
+
 const observeDurableStorage: ReturnType<typeof createColdObservationCache>["observe"] = (...args) =>
 	cold.observe(...args);
 

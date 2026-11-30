@@ -173,7 +173,10 @@ export function stopColdStorage(
 				if (child.connected) child.send(PROCEED, () => undefined);
 			} else reply = message as Reply | Unconfirmed;
 		});
-		child.once("error", reject);
+		child.once("error", (error) => {
+			passGate();
+			reject(error);
+		});
 		child.once("exit", (code, signal) => {
 			passGate();
 			const outcome = withdrawn ?? writerOutcome(code === 0 ? reply : undefined, background);

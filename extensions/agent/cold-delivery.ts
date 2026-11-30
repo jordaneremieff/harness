@@ -86,7 +86,10 @@ function runColdWriter<T>(
 				if (child.connected) child.send(PROCEED, () => undefined);
 			} else reply = message;
 		});
-		child.once("error", reject);
+		child.once("error", (error) => {
+			passGate();
+			reject(error);
+		});
 		child.once("exit", (code, signal) => {
 			passGate();
 			if (withdrawn) return reject(withdrawn);
