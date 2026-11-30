@@ -815,6 +815,39 @@ test("native corrected input retains the original redacted command capture", asy
 	assert.equal(record?.policy?.inputCorrected, true);
 });
 
+test("native draft check returns case names as valid terminal-safe JSON", async (t) => {
+	const fixture = await openFixture();
+	t.after(fixture.close);
+	const name = "sample\u007f\u0085case";
+	await submit(
+		fixture,
+		[
+			fauxAssistantMessage(
+				fauxToolCall("policy_rules", {
+					view: "check",
+					draft: {
+						operation: "add",
+						id: "sample-check",
+						purpose: "Check input.",
+						authority: "exact",
+						reason: "Inspect a sample.",
+						note: "Sample.",
+						match: { command: "printf" },
+					},
+					cases: [
+						{ name, steps: [{ kind: "call", at: 0, turn: 1, tool: "bash", input: { command: "printf sample" } }] },
+					],
+				}),
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("Done."),
+		],
+		"Check a sample.",
+	);
+	const result = (await toolResults(fixture.root, "policy_rules")).at(-1);
+	assert.equal(JSON.parse(textOf(result)).cases[0].name, name);
+});
+
 test("native input checks distinguish an empty object from unavailable arguments", async () => {
 	const records: PolicyRecord[] = [];
 	const executions: string[] = [];
@@ -2469,7 +2502,7 @@ test("durable inspection and control surfaces answer model-issued calls", async 
 				match: { command: "echo" },
 			},
 		});
-		assert.match(textOf(check), /"admitted":true/);
+		assert.match(textOf(check), /"admitted":\s*true/);
 		assert.equal((detailsOf(check)?.inspection as { admitted?: boolean })?.admitted, true);
 
 		const preview = await call("policy_rules", {

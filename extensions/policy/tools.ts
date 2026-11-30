@@ -1166,7 +1166,7 @@ async function rulesToolOutput(
 	if (view === "authoring") return authoringGuide();
 	if (view === "check") {
 		const result = await checkDraft(params, snapshot, pi, ctx, parseAuthoringDraft);
-		return { text: boundedInspection(JSON.stringify(result)), receipt: { inspection: inspectionFacts(view, result) } };
+		return { text: boundedInspection(result), receipt: { inspection: inspectionFacts(view, result) } };
 	}
 	if (view === "catalog") return formatCatalog(deps.registry, params.id);
 	if (view === "data") return dataPage(snapshot, params.id, params.cursor);

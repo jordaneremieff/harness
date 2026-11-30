@@ -2113,7 +2113,7 @@ class DurablePolicyRuntime {
 			} as unknown as Parameters<typeof checkDraft>[2];
 			const checked = await checkDraft(params, snapshot, catalog, draftContext, parseAuthoringDraft);
 			return {
-				text: boundedInspection(JSON.stringify(checked)),
+				text: boundedInspection(checked),
 				receipt: { inspection: inspectionFacts(view, checked) },
 			};
 		}

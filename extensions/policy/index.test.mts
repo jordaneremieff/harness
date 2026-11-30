@@ -395,6 +395,30 @@ describe("registration and lazy catalog use", () => {
 		assert.match(JSON.stringify(schema), /"maxLength":80/);
 	});
 
+	it("returns draft check case names as valid terminal-safe JSON", async () => {
+		const { pi, ctx } = await setup();
+		const name = "sample\u007f\u0085case";
+		const result = await callTool(
+			pi.tool("policy_rules"),
+			{
+				view: "check",
+				draft: {
+					operation: "add",
+					id: "sample-check",
+					purpose: "Check input.",
+					authority: "exact",
+					reason: "Inspect a sample.",
+					note: "Sample.",
+					match: { command: "printf" },
+				},
+				cases: [{ name, steps: [{ kind: "call", at: 0, turn: 1, tool: "bash", input: { command: "printf sample" } }] }],
+			},
+			ctx,
+		);
+		const text = (result.content as Array<{ text: string }>)[0].text;
+		assert.equal(JSON.parse(text).cases[0].name, name);
+	});
+
 	it("seeds the absent registry with the complete starter catalog on first use", async () => {
 		const { dir, pi, ctx } = await setup();
 		await callTool(pi.tool("policy_rules"), {}, ctx);
