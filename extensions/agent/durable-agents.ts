@@ -432,6 +432,18 @@ function errorResult(text: string): Durable.ToolExecutionResult<ControlDetails> 
 	return { output: [{ type: "text", text }], isError: true };
 }
 
+function parseControlInput<T>(
+	parse: () => T,
+):
+	| { readonly ok: true; readonly value: T }
+	| { readonly ok: false; readonly result: Durable.ToolExecutionResult<ControlDetails> } {
+	try {
+		return { ok: true, value: parse() };
+	} catch (error) {
+		return { ok: false, result: errorResult(error instanceof Error ? error.message : String(error)) };
+	}
+}
+
 function placeResult(
 	sessionId: string,
 	result: ControlDetails,
@@ -2087,16 +2099,18 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		api: Durable.ToolExecutionApi<ControlDetails>,
 		context: Context,
 		sessionId: string,
+		conversationId: Durable.ConversationId,
 		message: string,
 		whenBusy: "steer" | "followUp",
 		replyTo?: string,
 		minutes = 0,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
-		const conversationId = localConversation(sessionId, api.conversationId);
-		if (conversationId === undefined) return errorResult(`Cannot resolve session ${sessionId}.`);
 		let reportTo: Durable.ConversationId | undefined;
 		if (replyTo !== undefined) {
-			if (target(replyTo).kind === "foreign")
+			const parsed = parseControlInput(() => localConversation(replyTo, api.conversationId));
+			if (!parsed.ok) return parsed.result;
+			reportTo = parsed.value;
+			if (reportTo === undefined)
 				return dispatchControl(
 					"task-submit",
 					{
@@ -2113,8 +2127,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					context,
 					{ api, context },
 				);
-			reportTo = localConversation(replyTo, api.conversationId);
-			if (reportTo === undefined) return errorResult(`Cannot resolve reply target ${replyTo}.`);
 		}
 		const name = sessionId === host.storageId ? "root" : `conversation ${conversationId}`;
 		return sendReporter(api, context, conversationId, name, message, whenBusy, reportTo, minutes);
@@ -2129,11 +2141,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		replyTo?: string,
 		minutes = 0,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
-		if (addressesSelf(sessionId, api.conversationId)) return errorResult(SELF_MESSAGE_REFUSAL);
+		const targetInput = parseControlInput(() => localConversation(sessionId, api.conversationId));
+		if (!targetInput.ok) return targetInput.result;
+		const local = targetInput.value;
+		if (local === api.conversationId) return errorResult(SELF_MESSAGE_REFUSAL);
 		await rememberRunInputs(api, context);
-		return target(sessionId).kind === "foreign"
+		return local === undefined
 			? sendForeign(api, context, sessionId, message, whenBusy, replyTo, minutes)
-			: sendLocal(api, context, sessionId, message, whenBusy, replyTo, minutes);
+			: sendLocal(api, context, sessionId, local, message, whenBusy, replyTo, minutes);
 	};
 
 	/**
@@ -2526,16 +2541,17 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				const { prompt: _prompt, ...idle } = args;
 				args = idle;
 			}
-			if (target(args.sessionId).kind === "foreign") return forkForeign(args, api, context);
-			const source = localConversation(args.sessionId, api.conversationId);
-			if (source === undefined) return errorResult(`Cannot resolve session ${args.sessionId}.`);
+			const parsed = parseControlInput(() => ({
+				source: localConversation(args.sessionId, api.conversationId),
+				entry: args.entryId === undefined ? undefined : entryIdOf(args.entryId),
+			}));
+			if (!parsed.ok) return parsed.result;
+			const { source, entry } = parsed.value;
+			if (source === undefined) return forkForeign(args, api, context);
 			const parent = await resolveChildAgent(api, context);
 			if (parent.kind === "error") return errorResult(parent.message);
 			const result = await api.commit(async (tx) => {
-				const at =
-					args.entryId === undefined
-						? (await tx.scanEntries({ conversationId: source }, 1)).items[0]?.id
-						: entryIdOf(args.entryId);
+				const at = entry ?? (await tx.scanEntries({ conversationId: source }, 1)).items[0]?.id;
 				if (at === undefined)
 					return { kind: "error", message: `Conversation ${source} has no visible entry to fork.` } as const;
 				return forkInCommit(tx, api, source, at, args.name ?? "fork", args.prompt, parent.values);
@@ -2555,7 +2571,13 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		parameters: RewindParams,
 		replay: "safe",
 		execute: async (args: RewindInput, api, context) => {
-			if (target(args.sessionId).kind === "foreign") {
+			const parsed = parseControlInput(() => ({
+				source: localConversation(args.sessionId, api.conversationId),
+				entry: entryIdOf(args.entryId),
+			}));
+			if (!parsed.ok) return parsed.result;
+			const { source, entry } = parsed.value;
+			if (source === undefined) {
 				return dispatchControl(
 					"rewind",
 					{
@@ -2571,9 +2593,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					context,
 				);
 			}
-			const source = localConversation(args.sessionId, api.conversationId);
-			if (source === undefined) return errorResult(`Cannot resolve session ${args.sessionId}.`);
-			const entry = entryIdOf(args.entryId);
 			const parent = await resolveChildAgent(api, context);
 			if (parent.kind === "error") return errorResult(parent.message);
 			const result = await api.commit(async (tx) => {
@@ -2605,8 +2624,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		args: ConfigureInput,
 		context: Context,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
-		if (resolvesToSelf(args.sessionId, api.conversationId))
-			return errorResult("Cannot configure the calling conversation.");
 		if (dispatch === undefined)
 			return errorResult(
 				`Configure of ${args.sessionId} failed: the host control is unavailable; this contribution has no dispatch callback.`,
@@ -2646,7 +2663,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			"Change a conversation's model, preset, thinking level, or name. Configuration requires an idle target.",
 		parameters: presetParams(ConfigureParams),
 		replay: "unsafe",
-		execute: async (args: ConfigureInput, api, context) => dispatchConfigure(api, args, context),
+		execute: async (args: ConfigureInput, api, context) => {
+			const self = parseControlInput(() => resolvesToSelf(args.sessionId, api.conversationId));
+			if (!self.ok) return self.result;
+			if (self.value) return errorResult("Cannot configure the calling conversation.");
+			return dispatchConfigure(api, args, context);
+		},
 	});
 
 	const compactTool = {
@@ -2656,7 +2678,9 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			parameters: CompactParams,
 			replay: "unsafe",
 			execute: async (args: CompactInput, api, context) => {
-				if (isSelfCompact(args.sessionId, api.conversationId)) {
+				const self = parseControlInput(() => isSelfCompact(args.sessionId, api.conversationId));
+				if (!self.ok) return self.result;
+				if (self.value) {
 					// The tool task holds the next model request until its child compaction settles.
 					const admitted = await api.commit(
 						(tx) =>
@@ -2721,7 +2745,9 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		api: Durable.ToolExecutionApi<ControlDetails>,
 		context: Context,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
-		const local = localConversation(args.sessionId, api.conversationId);
+		const parsed = parseControlInput(() => localConversation(args.sessionId, api.conversationId));
+		if (!parsed.ok) return parsed.result;
+		const local = parsed.value;
 		const open = local === undefined ? [] : ((await api.snapshot(NativeQuestionsDoc, local, context))?.open ?? []);
 		if (args.detail === true) {
 			if (open.length === 0) return result;
@@ -2991,7 +3017,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		parameters: IntentParams,
 		replay: "safe",
 		execute: async (args, api, context) => {
-			validateIntentInput(args);
+			const valid = parseControlInput(() => validateIntentInput(args));
+			if (!valid.ok) return valid.result;
 			if (host.catalogRoot === undefined || effortResources === undefined)
 				return errorResult("Native intent requires the host's selected catalogue root");
 			const agent = await api.agent(context);

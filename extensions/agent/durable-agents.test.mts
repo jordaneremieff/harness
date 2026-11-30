@@ -1418,7 +1418,8 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 		join(agentDir, "harness.json"),
 		JSON.stringify(machineConfig({ presets: { review: { model: "faux/faux-1", checkInMinutes: 2 } } })),
 	);
-	const seen: Array<{ method: string; params: Readonly<Record<string, unknown>>; signal: AbortSignal | undefined }> = [];
+	const seen: Array<{ method: string; params: Readonly<Record<string, unknown>>; signal: AbortSignal | undefined }> =
+		[];
 	const extension = createAgentContribution({
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
@@ -3516,6 +3517,33 @@ it("starts a self-compaction's summarizer instructions with the continuity seed"
 			.tools()
 			.find(({ tool }) => tool.name === "agent_compact")?.tool.description ?? "";
 	assert.ok(description.includes(NATIVE_COMPACTION_SEED));
+});
+
+it("retains semantic input refusals as tool results and continues the run", async (t) => {
+	const route = createRoute();
+	const calls: string[] = [];
+	const { registry } = buildRegistry(async (method) => {
+		calls.push(method);
+		return {};
+	});
+	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
+	t.after(() => harness.close(context));
+	for (const [tool, args, reason] of [
+		["agent_intent", { action: "publish" }, /Publish intent requires/u],
+		["agent_fork", { sessionId: storageId, entryId: "not-an-entry" }, /entry id/iu],
+		["agent_rewind", { sessionId: storageId, entryId: "not-an-entry", correction: "Correct this" }, /entry id/iu],
+		["agent_send", { sessionId: `${storageId}:invalid`, message: "Hello" }, /conversation id/iu],
+		["agent_configure", { sessionId: `${storageId}:invalid`, thinkingLevel: "low" }, /conversation id/iu],
+	] as const) {
+		route.script.push({ tool, args });
+		await say(root, `Call ${tool}`);
+		const result = (await toolOutcomes(harness, root.id)).find((outcome) => outcome.name === tool);
+		assert.equal(result?.isError, true, `${tool}: ${result?.text}`);
+		assert.match(result.text, reason);
+		assert.doesNotMatch(result.text, /<harness>/u, `${tool} faulted instead of returning a refusal`);
+	}
+	assert.deepEqual(calls, []);
+	assert.ok((await assistantTexts(harness, root.id)).includes("DONE"));
 });
 
 it("asks an ordinary session without an admission fact and returns refusals and invalid handles as results", async (t) => {
