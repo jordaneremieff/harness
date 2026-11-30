@@ -22,7 +22,7 @@ type Client = {
 	changed: boolean;
 	/** Document revisions behind the last catalogue this pane received. */
 	revisions?: string;
-	wake?: () => void;
+	wake?: (deliver?: boolean) => void;
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_CLIENTS = 16;
@@ -62,7 +62,10 @@ export class ConfigBridge {
 
 	start(): Promise<{ endpoint: string; token: string }> {
 		if (this.closed) return Promise.reject(new Error("The Config bridge closed."));
-		this.startup ??= this.open();
+		this.startup ??= this.open().catch((error) => {
+			this.startup = undefined;
+			throw error;
+		});
 		return this.startup;
 	}
 
@@ -78,13 +81,16 @@ export class ConfigBridge {
 				resolve();
 			});
 		});
-		this.server = server;
 		if (this.closed) {
 			server.close();
 			throw new Error("The Config bridge closed.");
 		}
 		const address = server.address();
-		if (!address || typeof address === "string") throw new Error("The Config endpoint is unavailable.");
+		if (!address || typeof address === "string") {
+			server.close();
+			throw new Error("The Config endpoint is unavailable.");
+		}
+		this.server = server;
 		this.host = `127.0.0.1:${address.port}`;
 		return { endpoint: `http://${this.host}`, token: this.authorization.toString("ascii", 7) };
 	}
@@ -131,10 +137,14 @@ export class ConfigBridge {
 		if (this.closed) return;
 		this.closed = true;
 		this.offChange();
-		for (const client of this.clients.values()) client.wake?.();
+		for (const client of this.clients.values()) client.wake?.(false);
 		this.clients.clear();
-		this.server?.close();
-		this.server?.closeAllConnections();
+		this.startup = undefined;
+		this.host = undefined;
+		const server = this.server;
+		this.server = undefined;
+		server?.close();
+		server?.closeAllConnections();
 		for (const path of this.files) {
 			try {
 				unlinkSync(path);
@@ -194,9 +204,13 @@ export class ConfigBridge {
 				this.send(response, 404, { ok: false, error: "Unknown Config operation." });
 				return;
 			}
-			this.send(response, 200, await this.dispatch(path as BridgePath, await this.body(request)));
+			const body = await this.body(request);
+			if (response.destroyed) return;
+			if (this.closed) throw new Error("The Config bridge closed.");
+			const result = await this.dispatch(path as BridgePath, body, response);
+			if (!response.destroyed) this.send(response, 200, result);
 		} catch (error) {
-			if (response.headersSent) return;
+			if (response.headersSent || response.destroyed) return;
 			if (!request.complete) response.setHeader("Connection", "close");
 			this.send(response, 409, {
 				ok: false,
@@ -212,7 +226,7 @@ export class ConfigBridge {
 		if (!client && connect) {
 			if (this.clients.size >= MAX_CLIENTS) {
 				const oldest = [...this.clients.entries()].sort((a, b) => a[1].seen - b[1].seen)[0];
-				oldest[1].wake?.();
+				oldest[1].wake?.(false);
 				this.clients.delete(oldest[0]);
 			}
 			client = { seen: Date.now(), sequence: 0, command: null, changed: false };
@@ -224,13 +238,19 @@ export class ConfigBridge {
 	}
 
 	/** Holds a poll open until a command, a change or the poll timeout wakes it. */
-	private hold(client: Client): Promise<void> {
-		return new Promise<void>((resolve) => {
-			const timer = setTimeout(resolve, this.options.pollMs ?? BRIDGE_POLL_MS);
-			client.wake = () => {
+	private hold(client: Client, response: ServerResponse): Promise<boolean> {
+		client.wake?.(false);
+		return new Promise<boolean>((resolve) => {
+			const finish = (deliver = true) => {
 				clearTimeout(timer);
-				resolve();
+				response.off("close", disconnect);
+				if (client.wake === finish) client.wake = undefined;
+				resolve(deliver);
 			};
+			const disconnect = () => finish(false);
+			const timer = setTimeout(finish, this.options.pollMs ?? BRIDGE_POLL_MS);
+			client.wake = finish;
+			response.once("close", disconnect);
 		});
 	}
 
@@ -249,14 +269,12 @@ export class ConfigBridge {
 		};
 	}
 
-	private async poll(body: Record<string, unknown>): Promise<unknown> {
+	private async poll(body: Record<string, unknown>, response: ServerResponse): Promise<unknown> {
 		const client = this.client(body);
 		if (typeof body.after !== "number") throw new Error("after is the last sequence the pane read.");
-		if (!client.command && !client.changed) {
-			await this.hold(client);
-			client.wake = undefined;
-		}
+		const deliver = client.command !== null || client.changed || (await this.hold(client, response));
 		if (this.closed) throw new Error("The Config bridge closed.");
+		if (!deliver) return { ok: true, sequence: client.sequence, command: null, changed: false };
 		// Another process can change a settings file; a quiet poll compares the files' revisions.
 		if (!client.command && !client.changed && client.revisions !== undefined)
 			client.changed = JSON.stringify(this.options.backend.revisions()) !== client.revisions;
@@ -297,18 +315,18 @@ export class ConfigBridge {
 	private closeClient(body: Record<string, unknown>): unknown {
 		const key = body.client;
 		if (typeof key === "string") {
-			this.clients.get(key)?.wake?.();
+			this.clients.get(key)?.wake?.(false);
 			this.clients.delete(key);
 		}
 		return { ok: true };
 	}
 
-	private async dispatch(path: BridgePath, body: Record<string, unknown>): Promise<unknown> {
+	private async dispatch(path: BridgePath, body: Record<string, unknown>, response: ServerResponse): Promise<unknown> {
 		switch (path) {
 			case "/connect":
 				return this.connect(body);
 			case "/poll":
-				return this.poll(body);
+				return this.poll(body, response);
 			case "/catalogue":
 				return this.catalogue(body);
 			case "/edit":
