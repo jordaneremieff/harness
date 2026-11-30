@@ -110,6 +110,10 @@ test("the troll starts the operator's pi from PATH with the configured model and
 	assert.deepEqual(paneBounds({ ...settings, height: 0.5 }), { bounds: [0.01, 0.016, 0.34, 0.5], square: false });
 });
 
+test("an origin flag requires a session ID before its process ID", () => {
+	assert.equal(parseOriginFlag("@123"), undefined);
+});
+
 test("/troll consumes only a known model and its optional thinking level before the free-form instruction", () => {
 	const hasModel = (provider: string, id: string) => provider === "provider" && id === "model";
 	for (const [args, expected] of [

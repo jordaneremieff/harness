@@ -20,6 +20,7 @@ export function parseOriginFlag(value: unknown): { id: string; pid?: number } | 
 	if (typeof value !== "string" || !value) return undefined;
 	const at = value.lastIndexOf("@");
 	const id = at < 0 ? value : value.slice(0, at);
+	if (!id) return undefined;
 	const pid = at < 0 ? undefined : Number(value.slice(at + 1));
 	return { id, ...(pid !== undefined && Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}) };
 }
