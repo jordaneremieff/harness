@@ -35,6 +35,7 @@ import {
 import type { PolicyRecord } from "./record.ts";
 import type { AppendTelemetry } from "./telemetry-files.ts";
 import { makeRuleAudit, proposalRevision, RuleRegistry, targetIdentity } from "./local-rules.ts";
+import { normalizeDataArtifact } from "./data-import.ts";
 import { deserializeSnapshot, readPanelAnswer } from "./panel-protocol.ts";
 import type { View, PanelHost } from "./frame.ts";
 import { operatorPanel } from "./operator-panel.ts";
@@ -748,6 +749,70 @@ test("the shell contract card reaches a model when bash is callable only", async
 	} finally {
 		await fixture.close();
 	}
+});
+
+test("native corrected input retains the original redacted command capture", async (t) => {
+	const requested = "LABEL_TOKEN=sample-placeholder printf original";
+	const corrected = "printf corrected";
+	const seen: unknown[] = [];
+	const records: PolicyRecord[] = [];
+	const fixture = await openFixture({
+		mode: "enforce",
+		append: async (_dir, entries) => {
+			for (const entry of entries) records.push(JSON.parse(entry.json) as PolicyRecord);
+		},
+		extension: DurableModule.defineExtension({
+			name: "capture-sample",
+			tools: [
+				DurableModule.defineTool({
+					name: "bash",
+					description: "Record arguments without running shell commands.",
+					parameters: obj({ command: str() }),
+					execute: async (args) => {
+						seen.push(args.command);
+						return { output: [] };
+					},
+				}),
+			],
+		}),
+	});
+	t.after(fixture.close);
+	const audit = makeRuleAudit({ sessionManager: { getSessionId: () => "test" } }, "command");
+	await fixture.policy.setData(
+		normalizeDataArtifact({
+			data: {
+				name: "mapping",
+				kind: "table",
+				source: "sample",
+				capturedAt: Date.now(),
+				rows: [{ key: requested, value: corrected }],
+			},
+			expectedRevision: null,
+		}).data,
+		null,
+		audit,
+	);
+	await addRule(fixture.policy, "command.sample", {
+		phase: "input",
+		selector: { tools: ["bash"] },
+		data: ["mapping"],
+		when: { op: "lookup", path: ["input", "command"], table: "mapping", value: "unique" },
+		action: { kind: "substitute", path: ["command"], table: "mapping" },
+		onUnavailable: "skip",
+	});
+	await submit(
+		fixture,
+		[
+			fauxAssistantMessage(fauxToolCall("bash", { command: requested }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Done."),
+		],
+		"Record a sample.",
+	);
+	assert.deepEqual(seen, [corrected]);
+	await fixture.closeHost();
+	const record = records.find((record) => record.tool === "bash");
+	assert.equal(record?.captured, "LABEL_TOKEN=[redacted] printf original");
+	assert.equal(record?.policy?.inputCorrected, true);
 });
 
 test("native input checks distinguish an empty object from unavailable arguments", async () => {

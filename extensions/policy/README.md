@@ -261,7 +261,9 @@ with the same provider ID is evaluated and observed as a new call, and only a
 rerun of the same task replays the recorded guidance and result correction.
 Entries without a task identity are dropped when the document is read, so a call
 that has no task-keyed entry is evaluated again on replay. Pending evidence
-for one call is stored with `api.memo()`. Hook writes go through the host's
+for one call is stored with `api.memo()`, including whether Policy corrected the
+arguments and the redacted command capture from before that correction. Hook
+writes go through the host's
 Harness by call or task identity, and the resolved agent comes from the host's
 conversation handle. Every state update recomputes and commits inside one
 in-process tail. Observation updates write changed fields and array segments.

@@ -341,6 +341,7 @@ type PolicyCallMemo = {
 	at: string;
 	startedAt: number;
 	captured?: string;
+	inputCorrected?: true;
 	complete: boolean;
 	pins: Array<{ id: string; revision: string; generation: number }>;
 	classes: string[];
@@ -370,7 +371,6 @@ interface ObservedCall {
 	startedAt: number;
 	pending: PendingCall;
 	sessionFacts: PolicySessionFacts;
-	captured?: string;
 	requested?: Record<string, unknown>;
 	input?: Record<string, unknown>;
 	rules: ProgramRule[];
@@ -1349,7 +1349,8 @@ class DurablePolicyRuntime {
 			classes: [...call.classes],
 			corrections: call.corrections,
 			inputEvaluations: call.inputEvaluations,
-			...(call.captured !== undefined ? { captured: call.captured } : {}),
+			...(call.pending.captured !== undefined ? { captured: call.pending.captured } : {}),
+			...(call.effects.policy?.inputCorrected === true ? { inputCorrected: true } : {}),
 			...(call.decision !== undefined ? { decision: call.decision } : {}),
 			...(original !== undefined ? { original } : {}),
 		};
@@ -1389,7 +1390,11 @@ class DurablePolicyRuntime {
 			...observed,
 			at: memo.at,
 			startedAt: memo.startedAt,
-			pending: startCall(memo.tool, memo.callId, observed.input, new Date(memo.at), memo.startedAt, memo.captured),
+			pending: {
+				...startCall(memo.tool, memo.callId, undefined, new Date(memo.at), memo.startedAt, null),
+				...(memo.captured !== undefined ? { captured: memo.captured } : {}),
+			},
+			...(memo.inputCorrected === true ? { effects: { policy: { inputCorrected: true } } } : {}),
 			requested: memoOriginal ?? observed.requested,
 			rules: rules.filter((rule) => memoRuleIds.has(rule.id)),
 			pins: new Map(
@@ -1788,6 +1793,7 @@ class DurablePolicyRuntime {
 		observed.classes = [...observed.matches];
 		observed.inputEvaluations = metadata(plan.evaluations) as JsonValue[];
 		observed.corrections = plan.corrections;
+		const checked = reason === undefined ? this.checkedArguments(plan, mode, observed) : undefined;
 		await api.memo("policy.call", this.memoFor(observed), context);
 		if (reason !== undefined) {
 			observed.resultSeen = false;
@@ -1807,7 +1813,7 @@ class DurablePolicyRuntime {
 			this.writeTelemetry(update.record);
 			return { block: update.guidance ? `${reason}\n${update.guidance}` : reason };
 		}
-		return this.checkedArguments(plan, mode, observed);
+		return checked;
 	}
 	private checkedArguments(
 		plan: InputPlan,
