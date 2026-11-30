@@ -3222,8 +3222,9 @@ Start ordinary Pi with `--unregistered` to opt sessions in that process out of
 Agent presence and delivery. Agent publishes no primary endpoint for such a
 session and does not announce it as a live effort. The opt-out is retained in
 the Pi session and applies when you resume it. Pi keeps its normal session
-name, transcript, and audit records.
-The session can still read other agents and efforts; Agent operations that need
+name, transcript, and audit records. Its runs keep model preferences and provider
+limits but do not automatically read, store, or report changes in other efforts.
+The session can still request a read of other agents and efforts; Agent operations that need
 participation, such as delegation, messaging, intent, thread writes, and yield,
 refuse without registration.
 

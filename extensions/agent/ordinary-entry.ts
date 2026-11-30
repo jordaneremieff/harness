@@ -1926,19 +1926,22 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.on("before_agent_start", async (event, ctx) => {
 		refreshPreferences(ctx);
 		event.systemPromptOptions.sections["agent-preferences"] = renderAgentPreferences(promptPreferences);
-		// The section keeps its bytes between baseline points; changed rows arrive as one hidden update.
-		let prompt: ReturnType<typeof effortPrompt> | undefined;
-		try {
-			prompt = effortPrompt(await getManager().awareness(ctx.sessionManager.getSessionId(), ctx.cwd, "prompt"));
-		} catch {
-			prompt = undefined;
+		let update: ReturnType<typeof ordinaryEffortRun>["update"];
+		if (!unregistered) {
+			let prompt: ReturnType<typeof effortPrompt> | undefined;
+			try {
+				prompt = effortPrompt(await getManager().awareness(ctx.sessionManager.getSessionId(), ctx.cwd, "prompt"));
+			} catch {
+				prompt = undefined;
+			}
+			const efforts = ordinaryEffortRun(branchAwareness(ctx.sessionManager), prompt);
+			event.systemPromptOptions.sections["agent-efforts"] = efforts.section;
+			if (efforts.baseline) pi.appendEntry(EFFORT_BASELINE_ENTRY, efforts.baseline);
+			update = efforts.update;
 		}
-		const efforts = ordinaryEffortRun(branchAwareness(ctx.sessionManager), prompt);
-		event.systemPromptOptions.sections["agent-efforts"] = efforts.section;
-		if (efforts.baseline) pi.appendEntry(EFFORT_BASELINE_ENTRY, efforts.baseline);
 		const blocks = renderProviderBlockSection(providerBlocks, Date.now());
 		if (blocks !== undefined) event.systemPromptOptions.sections["agent-provider-blocks"] = blocks;
-		return efforts.update ? { message: efforts.update } : undefined;
+		return update ? { message: update } : undefined;
 	});
 	pi.on("input", (event, ctx) => {
 		const id = ctx.sessionManager.getSessionId();

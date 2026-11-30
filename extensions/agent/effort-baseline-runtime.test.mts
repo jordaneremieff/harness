@@ -14,7 +14,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { EFFORT_BASELINE_ENTRY, EFFORT_UPDATE_MESSAGE } from "./effort-baseline.ts";
 import register from "./index.ts";
+import { AgentManager } from "./manager.ts";
 import { PRIMARY_ENDPOINT_VERSION, primaryEndpointPath } from "./primary-channel.ts";
+import { ProviderBlockNotes } from "./provider-block-notes.ts";
 import { machineConfig } from "./settings-fixture.mts";
 import { createTestRuntime, testModel } from "./test-runtime.mts";
 
@@ -215,6 +217,39 @@ it("keeps the agent-efforts section between runs and sends a changed peer as one
 	assert.equal(updates.length, 2);
 	assert.match(updates[1], new RegExp(`Related effort removed: \\{"id":"${peer}"\\}`, "u"));
 	assert.equal(sectionPatches(requests[4].messages), 1);
+});
+
+it("keeps model directions without automatic peer reads in unregistered sessions", { timeout: 30000 }, async (t) => {
+	const paths = isolated(t);
+	const requests: Context[] = [];
+	const manager = SessionManager.create(paths.cwd, paths.sessionsRoot);
+	manager.appendCustomEntry("agent.unregistered");
+	const awareness = t.mock.method(AgentManager.prototype, "awareness");
+	t.mock.method(ProviderBlockNotes.prototype, "current", () => [
+		{ provider: "limited", modelId: "example", timestamp: Date.now(), conversationId: "peer", evidence: "quota" },
+	]);
+	const session = await openSession(t, paths, manager, requests);
+	for (const task of ["First task", "Second task"]) {
+		await session.prompt(task);
+		await session.waitForIdle();
+	}
+	assert.equal(awareness.mock.callCount(), 0);
+	assert.equal(requests.length, 2);
+	for (const request of requests) {
+		assert.equal(sectionPatches(request.messages), 0);
+		assert.deepEqual(updateTexts(request.messages), []);
+		const sections = Object.assign(
+			{},
+			...request.messages.flatMap((message) =>
+				message.role === "system" ? [(message as { sections?: Record<string, unknown> }).sections] : [],
+			),
+		);
+		assert.ok(sections["agent-preferences"]);
+		assert.match(String(sections["agent-provider-blocks"]), /limited\/example/);
+	}
+	assert.ok(
+		!manager.getEntries().some((entry) => entry.type === "custom" && entry.customType === EFFORT_BASELINE_ENTRY),
+	);
 });
 
 it("restores the branch's section on resume so the prompt keeps its bytes", { timeout: 30000 }, async (t) => {
