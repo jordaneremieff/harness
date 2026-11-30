@@ -108,7 +108,10 @@ function endOfClass(pattern: string, i: number): number {
 
 function groupPrefix(pattern: string, i: number): { size: number; lookbehind: boolean } {
 	if (pattern.startsWith("(?<=", i) || pattern.startsWith("(?<!", i)) return { size: 4, lookbehind: true };
-	if (pattern.startsWith("(?<", i)) return { size: pattern.indexOf(">", i) + 1 - i, lookbehind: false };
+	if (pattern.startsWith("(?<", i)) {
+		const end = pattern.indexOf(">", i);
+		return { size: end === -1 ? 1 : end + 1 - i, lookbehind: false };
+	}
 	return { size: pattern.startsWith("(?", i) ? 3 : 1, lookbehind: false };
 }
 
@@ -163,13 +166,13 @@ function validateMatch(item: Record<string, unknown>, fail: Reject) {
 	if (Object.hasOwn(item, "pattern")) {
 		if (!hasText(item.pattern)) fail("pattern must be a nonempty string");
 		if (hasModifiers(item.pattern)) fail("Use caseSensitive instead of inline regular expression modifiers.");
-		const risk = riskyRepetition(item.pattern);
-		if (risk) fail(`pattern has ${risk}. Bound the repetition, for example {1,40}.`);
 		try {
 			new RegExp(item.pattern, item.caseSensitive === true ? "gu" : "giu");
 		} catch (error) {
 			fail(`invalid regular expression: ${String(error)}`);
 		}
+		const risk = riskyRepetition(item.pattern);
+		if (risk) fail(`pattern has ${risk}. Bound the repetition, for example {1,40}.`);
 	}
 }
 

@@ -67,8 +67,16 @@ test("detector validation rejects invalid and contradictory fields", () => {
 	assert.throws(() => parseDetectors([detector, detector], scope), /unique/);
 });
 
+const nestedRepetition = "(a+)+";
+
+test("detector validation reports invalid syntax before repetition risk", () => {
+	// A trailing unmatched parenthesis makes the pattern invalid without opening a named group.
+	const pattern = `${nestedRepetition})`;
+	assert.throws(() => parseDetectors([{ id: "regex", in: scope, pattern }], scope), /invalid regular expression/);
+});
+
 test("detector validation refuses repetitions whose matching time grows faster than the line", () => {
-	for (const pattern of ["(a+)+", "(?:\\w+\\s?)+:", "(?<name>a*)*", "(?<=\\S+):", "(?<![a-z]{2,}):"])
+	for (const pattern of [nestedRepetition, "(?:\\w+\\s?)+:", "(?<name>a*)*", "(?<=\\S+):", "(?<![a-z]{2,}):"])
 		assert.throws(() => parseDetectors([{ id: "risky", in: scope, pattern }], scope), /Bound the repetition/, pattern);
 	for (const pattern of [
 		"\\p{L}+(?:-\\p{L}+){1,12}",
