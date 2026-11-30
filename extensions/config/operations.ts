@@ -490,15 +490,24 @@ function predictedResolution(snapshot: Snapshot, item: Planned, name: string, ca
 	};
 }
 
-/** Refusals that the owner's judgement of one changed field supports. */
-function fieldProblems(item: Planned, name: string, slice: string, candidate: Publication): void {
-	for (const fact of candidate.diagnostics) {
+function applyFieldDiagnostics(
+	item: Planned,
+	name: string,
+	slice: string,
+	diagnostics: Publication["diagnostics"],
+): void {
+	for (const fact of diagnostics) {
 		if (fact.field !== name || fact.source !== "file") continue;
 		if (fact.code === "invalid") refuse(item, "invalid", `The ${slice} extension rejects this value.`);
 		else if (fact.code === "secret") refuse(item, "refused", "This setting is environment-only.");
 		else if (fact.code === "unknown" && (item.change.action === "set" || item.change.action === "create"))
 			refuse(item, "refused", `The ${slice} extension does not declare this key.`);
 	}
+}
+
+/** Refusals that the owner's judgement of one changed field supports. */
+function fieldProblems(item: Planned, name: string, slice: string, candidate: Publication): void {
+	applyFieldDiagnostics(item, name, slice, candidate.diagnostics);
 	if (candidate.diagnostics.some((fact) => fact.code === "document"))
 		refuse(item, "refused", "The owner could not read the proposed settings document.");
 	const record = candidate.records.find((entry) => entry.name === name);
