@@ -406,6 +406,22 @@ describe("starter catalog ownership", () => {
 		await reg.retire(initial.id, "Retire directly.", sessionAudit());
 		assert.equal((await registry(dir, [initial]).snapshot()).records.get(initial.id)?.definition.state, "retired");
 	});
+	it("refuses enable without a disable and refuses new overrides on retired rules", async (t) => {
+		const dir = await directory(t);
+		const initial = row("operator.a");
+		const reg = registry(dir, [initial]);
+		await reg.setEffect(initial.id, "steer", "Retain the guidance effect.", sessionAudit());
+		const initialOverride = (await reg.snapshot()).records.get(initial.id)?.override;
+		await assert.rejects(reg.enable(initial.id, "Not disabled.", sessionAudit()), /not disabled/);
+		await reg.retire(initial.id, "Retire.", sessionAudit());
+		await assert.rejects(reg.disable(initial.id, "Cannot pause a retired rule.", sessionAudit()), /retired/);
+		await assert.rejects(
+			reg.setEffect(initial.id, "block", "Cannot change a retired rule.", sessionAudit()),
+			/retired/,
+		);
+		assert.deepEqual((await reg.snapshot()).records.get(initial.id)?.override, initialOverride);
+	});
+
 	it("refuses unavailable installed predicates at proposal admission", async (t) => {
 		const reg = registry(await directory(t));
 		await assert.rejects(

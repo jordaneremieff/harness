@@ -1783,8 +1783,9 @@ copies, and predicate availability is derived again for each snapshot. Public
 records, proposals, and data are copied only when their snapshot field is read;
 call evaluation reuses the prepared generation without those inspection copies.
 File metadata and elapsed time never establish unchanged authority.
-Existing disabled overrides survive replacement and explicit
-import. Import target identities prevent stale changes; concurrent capacity
+Existing disabled overrides survive replacement and explicit import. Enable
+requires a disable override. Retired definitions refuse new overrides until an
+explicit import restores the definition. Import target identities prevent stale changes; concurrent capacity
 conflicts do not corrupt the catalog or partially apply an import. There is no
 old-format decoder, migration reader, second built-in store, or parallel dispatch
 registry.

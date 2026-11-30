@@ -1532,13 +1532,12 @@ function assertOverrideTransition(
 	existing: RuleRecord,
 	reduction: RuleReduction,
 ): void {
-	if (existing.definition.state === "active") {
-		assertActiveCapacity(
-			reduction.records,
-			event.operation === "set" && event.override.state === "disabled" ? 0 : 1,
-			existing.id,
-		);
-	}
+	if (existing.definition.state === "retired") throw new Error(`rule "${event.ruleId}" is retired`);
+	assertActiveCapacity(
+		reduction.records,
+		event.operation === "set" && event.override.state === "disabled" ? 0 : 1,
+		existing.id,
+	);
 	if (event.operation === "clear" && !existing.override)
 		throw new Error(`rule "${event.ruleId}" has no override to clear`);
 	if (event.operation === "set" && event.override.againstDefinitionRevision !== existing.definition.revision)
@@ -2287,7 +2286,9 @@ export class RuleRegistry {
 		return this.mutate((reduction) => {
 			const existing = reduction.records.get(ruleId);
 			assertTargetIdentity(existing, expectedIdentity);
-			const event: OverrideEvent = existing?.override?.effect
+			if (existing?.definition.state === "retired") throw new Error(`rule "${ruleId}" is retired`);
+			if (existing?.override?.state !== "disabled") throw new Error(`rule "${ruleId}" is not disabled`);
+			const event: OverrideEvent = existing.override.effect
 				? {
 						kind: "override",
 						id: randomUUID(),
