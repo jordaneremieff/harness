@@ -423,6 +423,28 @@ describe("parseStatements", () => {
 });
 
 describe("supplemental shell evidence", () => {
+	it("closes ordinary single quotes after a literal backslash in balanced bodies", () => {
+		const ordinary = String.raw`'label\'`;
+		for (const body of [`printf %s ${ordinary}`, `printf %s ${ordinary} suffix`]) {
+			const parsed = parseShellEvidence(`printf %s "$(${body})" final`);
+			assert.deepEqual(parsed.reasons, []);
+			assert.equal(parsed.statements[0][0].args.at(-1), "final");
+			assert.deepEqual(
+				parsed.statements[1][0].args,
+				body.endsWith("suffix") ? ["%s", "label\\", "suffix"] : ["%s", "label\\"],
+			);
+		}
+		const parameter = parseShellEvidence(`printf %s \${label:-${ordinary}} final`);
+		assert.equal(parameter.complete, true);
+		assert.equal(parameter.statements[0][0].args.at(-1), "final");
+	});
+
+	it("does not claim complete evidence for ANSI-C escaped quotes in opaque bodies", () => {
+		const word = String.raw`$'today\'s label'`;
+		assert.ok(parseShellEvidence(`printf %s \${label:-${word}}`).reasons.includes("unsupported-shell"));
+		assert.ok(parseShellEvidence(`printf %s "$(${`printf %s ${word}`})"`).reasons.includes("unsupported-shell"));
+	});
+
 	it("reads literal trap actions after every original substitution", () => {
 		for (const prefix of ["trap", "'trap'", "command trap", "builtin -- trap", "command -p trap", "x=y trap"]) {
 			const parsed = parseShellEvidence(`${prefix} -- 'git push' EXIT`);

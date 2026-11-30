@@ -46,22 +46,21 @@ function basename(word: string): string {
 	return word.replace(/^.*\//, "");
 }
 
-/** Scan a single-quoted span from the opening quote; returns the index after the close. */
-function skipSingleQuoted(text: string, index: number): number {
-	while (index < text.length) {
-		const char = text[index];
-		if (char === "\\") {
-			index += 2;
-			continue;
+/** Scan from the opening quote. Only ANSI-C quotes give a backslash special meaning. */
+function afterSingleQuote(text: string, open: number, end: number, reasons: Set<string>, ansi = false): number {
+	for (let index = open + 1; index < end; index++) {
+		if (text[index] === "'") return index + 1;
+		if (ansi && text[index] === "\\") {
+			if (text[index + 1] === "'") reasons.add("unsupported-shell");
+			index++;
 		}
-		if (char === "'") return index + 1;
-		index++;
 	}
-	return text.length;
+	reasons.add("malformed-shell");
+	return end;
 }
 
-/** Scan a double-quoted span from the opening quote, nesting command substitutions. */
-function skipDoubleQuoted(text: string, index: number, nesting: number): number {
+/** Scan a double-quoted span, nesting expansions with their own quote context. */
+function skipDoubleQuoted(text: string, index: number, nesting: number, reasons: Set<string>): number {
 	while (index < text.length) {
 		const char = text[index];
 		if (char === '"') return index + 1;
@@ -69,12 +68,18 @@ function skipDoubleQuoted(text: string, index: number, nesting: number): number 
 			index += 2;
 			continue;
 		}
-		if (char === "$" && text[index + 1] === "(") {
-			index = skipBalanced(text, index + 1, "(", ")", nesting + 1);
+		if (char === "`") {
+			index = skipBacktickSpan(text, index);
+			continue;
+		}
+		const open = text[index + 1];
+		if (char === "$" && (open === "(" || open === "{")) {
+			index = skipBalanced(text, index + 1, open, open === "(" ? ")" : "}", reasons, nesting + 1, open === "{");
 			continue;
 		}
 		index++;
 	}
+	reasons.add("malformed-shell");
 	return text.length;
 }
 
@@ -84,71 +89,70 @@ function skipBacktickSpan(text: string, index: number): number {
 	return end === -1 ? text.length : end + 1;
 }
 
-interface BalancedStep {
-	next: number;
-	quote: "single" | "double" | null;
-	depth: number;
-	/** Set when the balanced body closed at this index; the value is the index after the close. */
-	done?: number;
-}
-
-function balancedStep(
+/** Consume a balanced shell body and return the index after its close. */
+function skipBalanced(
 	text: string,
-	index: number,
-	quote: "single" | "double" | null,
+	start: number,
 	open: string,
 	close: string,
-	nesting: number,
-): BalancedStep {
-	const char = text[index];
-	const advance: BalancedStep = { next: index + 1, quote, depth: 0 };
-	if (char === "\\") return { ...advance, next: index + 2 };
-	if (quote === "single") return { ...advance, quote: null, next: skipSingleQuoted(text, index) };
-	if (quote === "double") return { ...advance, quote: null, next: skipDoubleQuoted(text, index, nesting) };
-	if (char === "'") return { ...advance, quote: "single" };
-	if (char === '"') return { ...advance, quote: "double" };
-	if (char === "`") return { ...advance, next: skipBacktickSpan(text, index) };
-	if (char === "$" && text[index + 1] === "{")
-		return { ...advance, next: skipBalanced(text, index + 1, "{", "}", nesting + 1) };
-	if (char === open) return { ...advance, depth: 1 };
-	if (char === close) return { ...advance, depth: -1, done: index + 1 };
-	return advance;
-}
-
-/** Consume a balanced shell body and return the index after its close. */
-function skipBalanced(text: string, start: number, open: string, close: string, nesting = 0): number {
-	if (nesting > MAX_NESTED_DEPTH) return text.length;
+	reasons: Set<string>,
+	nesting = 0,
+	quotedParameter = false,
+): number {
+	if (nesting > MAX_NESTED_DEPTH) {
+		reasons.add("nested-depth-limit");
+		return text.length;
+	}
 	let depth = 0;
-	let quote: "single" | "double" | null = null;
 	let index = start;
 	while (index < text.length) {
-		const step = balancedStep(text, index, quote, open, close, nesting);
-		index = step.next;
-		quote = step.quote;
-		depth += step.depth;
-		if (step.done !== undefined && depth === 0) return step.done;
+		const char = text[index];
+		const next = text[index + 1];
+		if (char === "\\") index += 2;
+		else if (char === "'" || (char === "$" && next === "'")) {
+			// Quote interpretation in a double-quoted parameter depends on the operator.
+			if (quotedParameter) reasons.add("unsupported-shell");
+			index = afterSingleQuote(text, char === "$" ? index + 1 : index, text.length, reasons, char === "$");
+		} else if (char === '"') index = skipDoubleQuoted(text, index + 1, nesting, reasons);
+		else if (char === "`") index = skipBacktickSpan(text, index);
+		else if (char === "$" && (next === "{" || (open === "{" && next === "("))) {
+			index = skipBalanced(
+				text,
+				index + 1,
+				next,
+				next === "{" ? "}" : ")",
+				reasons,
+				nesting + 1,
+				quotedParameter && next === "{",
+			);
+		} else {
+			if (char === open) depth++;
+			if (char === close && --depth === 0) return index + 1;
+			index++;
+		}
 	}
+	reasons.add("malformed-shell");
 	return text.length;
 }
 
-/** Index after the closing single quote, or the scan end for an unterminated quote. */
-function afterSingleQuote(text: string, index: number, end: number): number {
-	const close = text.indexOf("'", index + 1);
-	return close === -1 ? end : close + 1;
-}
-
 /** Advance past a dollar expansion inside a nested-command scan; records nested bodies. */
-function collectDollar(text: string, index: number, nestedCommands: string[], depth: number): number {
+function collectDollar(
+	text: string,
+	index: number,
+	nestedCommands: string[],
+	reasons: Set<string>,
+	depth: number,
+): number {
 	if (text[index + 1] === "{") {
-		return skipBalanced(text, index + 1, "{", "}");
+		return skipBalanced(text, index + 1, "{", "}", reasons);
 	}
 	if (text.slice(index, index + 3) === "$((") {
-		const close = skipBalanced(text, index + 1, "(", ")");
-		collectNestedCommands(text, index + 3, Math.max(index + 3, close - 2), nestedCommands, depth + 1);
+		const close = skipBalanced(text, index + 1, "(", ")", reasons);
+		collectNestedCommands(text, index + 3, Math.max(index + 3, close - 2), nestedCommands, reasons, depth + 1);
 		return close;
 	}
 	if (text[index + 1] === "(") {
-		const close = skipBalanced(text, index + 1, "(", ")");
+		const close = skipBalanced(text, index + 1, "(", ")", reasons);
 		nestedCommands.push(text.slice(index + 2, Math.max(index + 2, close - 1)));
 		return close;
 	}
@@ -163,7 +167,14 @@ function collectBacktick(text: string, index: number, end: number, nestedCommand
 }
 
 /** Find real command substitutions inside an otherwise opaque shell body. */
-function collectNestedCommands(text: string, start: number, end: number, nestedCommands: string[], depth = 0): void {
+function collectNestedCommands(
+	text: string,
+	start: number,
+	end: number,
+	nestedCommands: string[],
+	reasons: Set<string>,
+	depth = 0,
+): void {
 	if (depth > MAX_NESTED_DEPTH) return;
 	let index = start;
 	while (index < end) {
@@ -172,12 +183,12 @@ function collectNestedCommands(text: string, start: number, end: number, nestedC
 			index += 2;
 			continue;
 		}
-		if (char === "'") {
-			index = afterSingleQuote(text, index, end);
+		if (char === "'" || (char === "$" && text[index + 1] === "'")) {
+			index = afterSingleQuote(text, char === "$" ? index + 1 : index, end, reasons, char === "$");
 			continue;
 		}
 		if (char === "$") {
-			index = collectDollar(text, index, nestedCommands, depth);
+			index = collectDollar(text, index, nestedCommands, reasons, depth);
 			continue;
 		}
 		if (char === "`") {
@@ -304,14 +315,8 @@ function inspectDollarReasons(state: ReaderState, index: number, doubleQuoted: b
 		state.budget.continuedDollar = true;
 	}
 	if (next === "[") state.budget.reasons.add("unexpanded-arithmetic");
-	if (doubleQuoted) return;
-	if (state.pendingHeredoc && (next === "'" || next === '"')) state.budget.reasons.add("unexpanded-heredoc");
-	if (next !== "'") return;
-	const close = state.text.indexOf("'", index + 2);
-	if (close === -1) return;
-	let slash = close;
-	while (state.text[slash - 1] === "\\") slash--;
-	if ((close - slash) % 2) state.budget.reasons.add("unsupported-shell");
+	if (!doubleQuoted && state.pendingHeredoc && (next === "'" || next === '"'))
+		state.budget.reasons.add("unexpanded-heredoc");
 }
 
 /** Inspect otherwise opaque bodies, retaining the enclosing parameter quote context. */
@@ -329,8 +334,9 @@ function inspectOpaqueExpansions(
 			index++;
 			continue;
 		}
-		if (char === "'" && !quoted) {
-			index = afterSingleQuote(state.text, index, end) - 1;
+		if (!quoted && (char === "'" || (char === "$" && state.text[index + 1] === "'"))) {
+			index =
+				afterSingleQuote(state.text, char === "$" ? index + 1 : index, end, state.budget.reasons, char === "$") - 1;
 			continue;
 		}
 		if (char === '"') {
@@ -346,7 +352,15 @@ function inspectOpaqueExpansions(
 function inspectOpaqueDollar(state: ReaderState, index: number, end: number, quoted: boolean, depth: number): number {
 	const open = state.text[index + 1];
 	if ((open !== "(" && open !== "{") || depth >= MAX_NESTED_DEPTH) return index;
-	const close = skipBalanced(state.text, index + 1, open, open === "(" ? ")" : "}");
+	const close = skipBalanced(
+		state.text,
+		index + 1,
+		open,
+		open === "(" ? ")" : "}",
+		state.budget.reasons,
+		0,
+		quoted && open === "{",
+	);
 	if (open === "{") inspectOpaqueExpansions(state, index + 2, Math.min(end, close), quoted, depth + 1);
 	else inspectOpaqueCommand(state, index + 2, Math.min(end, close - 1), depth + 1);
 	return close - 1;
@@ -466,7 +480,7 @@ function afterHeredocBodies(state: ReaderState, from: number): number {
 }
 
 function readerBalanced(state: ReaderState, start: number, open: string, close: string, doubleQuoted = false): number {
-	const end = skipBalanced(state.text, start, open, close);
+	const end = skipBalanced(state.text, start, open, close, state.budget.reasons, 0, doubleQuoted);
 	if (open === "{" || (state.text[start - 1] === "$" && state.text[start + 1] === "("))
 		inspectOpaqueExpansions(state, start + 1, end, open === "{" && doubleQuoted, state.budget.inspectionDepth ?? 0);
 	if (state.text[end - 1] !== close) state.budget.reasons.add("malformed-shell");
@@ -494,7 +508,13 @@ function doubleQuoteDollar(state: ReaderState, scan: number): number {
 		state.budget.reasons.add("unexpanded-arithmetic");
 		const end = readerBalanced(state, scan + 1, "(", ")");
 		state.current += state.text.slice(scan, end);
-		collectNestedCommands(state.text, scan + 3, Math.max(scan + 3, end - 2), state.nestedCommands);
+		collectNestedCommands(
+			state.text,
+			scan + 3,
+			Math.max(scan + 3, end - 2),
+			state.nestedCommands,
+			state.budget.reasons,
+		);
 		return end;
 	}
 	if (state.text[scan + 1] === "(") {
@@ -672,15 +692,15 @@ function redirectOperatorAction(state: ReaderState, char: string): ReaderAction 
 	return { kind: "continue" };
 }
 
-function singleQuoteAction(state: ReaderState): ReaderAction {
+function singleQuoteAction(state: ReaderState, ansi = false): ReaderAction {
 	if (state.pendingHeredoc) state.heredocQuoted = true;
 	state.quoted = true;
-	const close = state.text.indexOf("'", state.index + 1);
-	if (close === -1) state.budget.reasons.add("malformed-shell");
-	const end = close === -1 ? state.text.length : close;
-	state.current += state.text.slice(state.index + 1, end);
+	const start = state.index + (ansi ? 1 : 0);
+	const end = afterSingleQuote(state.text, start, state.text.length, state.budget.reasons, ansi);
+	if (ansi) state.current += "$";
+	state.current += state.text.slice(start + 1, state.text[end - 1] === "'" ? end - 1 : end);
 	state.started = true;
-	state.index = close === -1 ? state.text.length : end + 1;
+	state.index = end;
 	return { kind: "continue" };
 }
 
@@ -708,11 +728,18 @@ function backslashAction(state: ReaderState): ReaderAction {
 
 function dollarAction(state: ReaderState): ReaderAction {
 	inspectDollarReasons(state, state.index, false);
+	if (state.text[state.index + 1] === "'") return singleQuoteAction(state, true);
 	if (state.text.slice(state.index, state.index + 3) === "$((") {
 		state.budget.reasons.add("unexpanded-arithmetic");
 		const end = readerBalanced(state, state.index + 1, "(", ")");
 		state.current += state.text.slice(state.index, end);
-		collectNestedCommands(state.text, state.index + 3, Math.max(state.index + 3, end - 2), state.nestedCommands);
+		collectNestedCommands(
+			state.text,
+			state.index + 3,
+			Math.max(state.index + 3, end - 2),
+			state.nestedCommands,
+			state.budget.reasons,
+		);
 		state.started = true;
 		state.index = end;
 		return { kind: "continue" };

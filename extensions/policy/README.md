@@ -1607,10 +1607,13 @@ spelling, including a lower-case name, leaves command meaning unavailable
 (`unresolved-command`). An installation-expanded action or an alias definition
 leaves command meaning unavailable
 (`unresolved-command`). A continuation directly after an unescaped `$`, a split
-arithmetic expansion opener, an ANSI-C escaped closing quote, a word directly
-before `(`, `{` or `}` (a function definition, an array, a pattern or a brace
-expansion), or a brace with other text directly after it, such as `{#`, leaves
-syntax unavailable (`unsupported-shell`). A brace starts or ends a group only as a
+arithmetic expansion opener, a word directly before `(`, `{` or `}` (a function
+definition, an array, a pattern or a brace expansion), or a brace with other text
+directly after it, such as `{#`, leaves syntax unavailable (`unsupported-shell`).
+A backslash is literal inside ordinary single quotes. The reader tracks ANSI-C
+quote boundaries separately, including in nested bodies. It leaves syntax
+unavailable for an ANSI-C escaped quote or for ambiguous single-quote syntax in
+a double-quoted parameter expansion. A brace starts or ends a group only as a
 word of its own; the reader reads `{}` as an empty group. `)` ends the word before
 it.
 
