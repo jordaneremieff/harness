@@ -330,6 +330,71 @@ describe("bounds rules", () => {
 		assert.deepEqual(bash("git grep -m 20 -n pattern"), []);
 		assert.deepEqual(bash("rg -n pattern . | head -20"), []);
 	});
+
+	it("does not mistake pattern options or option values for search paths or caps", () => {
+		for (const command of [
+			"rg -e src/ -g '*.ts'",
+			"rg --regexp=src/",
+			"rg -neV -e src/",
+			"rg -e --files",
+			"rg -e --help",
+			"rg -e --max-count",
+			"rg --file patterns.txt -C 4",
+			"rg --glob '*.ts' --ignore-file patterns.txt needle",
+			"rg -- -needle",
+			"rg needle . src/",
+			"rg needle ././",
+		])
+			assert.deepEqual(bash(command), ["bounds.rg-search-uncapped"], command);
+		for (const command of [
+			"rg -e needle src/",
+			"rg --regexp needle -g '*.ts' src/",
+			"rg -nfpatterns.txt src/",
+			"rg -- -needle src/",
+			"rg -m20 -e needle",
+			"rg --max-count=20 --regexp=needle",
+			"rg -e needle -",
+		])
+			assert.deepEqual(bash(command), [], command);
+		for (const command of [
+			"git grep -ne src/ -C 4",
+			"git grep -f patterns.txt -A2",
+			"git grep -en -e --max-count",
+			"git grep needle -- . src/",
+		])
+			assert.deepEqual(bash(command), ["bounds.git-grep-uncapped"], command);
+		for (const command of [
+			"git grep -e needle -- src",
+			"git grep -e needle src/",
+			"git grep -fpatterns.txt -- -src",
+			"git grep -- -needle src/",
+			"git grep -e needle HEAD -- src/",
+		])
+			assert.deepEqual(bash(command), [], command);
+		assert.deepEqual(bash("rg -neV | sort | head -5"), ["bounds.rg-search-uncapped", "bounds.false-cap"]);
+		assert.deepEqual(bash("rg --files --help | sort | head -5"), []);
+	});
+
+	it("keeps unsupported search forms unknown and gives tool-specific scope advice", () => {
+		for (const [id, commands, example] of [
+			["bounds.rg-search-uncapped", ["rg --unknown value needle", "rg -e", "rg needle $TARGET"], /rg -n pattern src\//],
+			[
+				"bounds.git-grep-uncapped",
+				["git grep --unknown needle", "git grep needle HEAD", "git -C repo grep needle", "git grep needle -- ':!src/'"],
+				/git grep -n pattern -- src\//,
+			],
+		] as const) {
+			const rule = RULES.find((row) => row.id === id);
+			assert.ok(rule);
+			assert.match(rule.note, example);
+			assert.match(rule.note, /per file, not traversal or total matches/);
+			for (const command of commands) {
+				const [statement] = parseStatements(command);
+				assert.equal(rule.matches({ statement, stage: statement[0], index: 0 }), "unknown", command);
+				assert.deepEqual(bash(command), [], command);
+			}
+		}
+	});
 });
 
 describe("classification across shell structure", () => {

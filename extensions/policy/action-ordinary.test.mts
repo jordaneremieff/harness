@@ -378,6 +378,29 @@ for (const kind of ["early-replacement", "early-mutation", "later-mutation", "la
 		}
 	});
 
+test("ordinary exact approval refuses unavailable arguments without consuming a grant", {
+	timeout: 30000,
+}, async () => {
+	const f = await fixture();
+	try {
+		const large = { ...args, text: "x".repeat(300_000) };
+		const unavailable = await f.invoke(SEND, large);
+		assert.equal(unavailable.isError, true);
+		assert.match(ai.contentText(unavailable.content), /Exact execution arguments are unproved/);
+		assert.deepEqual(await f.pending(), []);
+		await f.invoke(SEND, args);
+		const grant = await f.approve();
+		assert.equal((await f.invoke(SEND, large)).isError, true);
+		assert.equal(f.writes.length, 0);
+		assert.equal((await f.control({ operation: "action-inspect", actionId: grant.actionId })).state, "approved");
+		assert.equal((await f.invoke(SEND, args)).isError, false);
+		assert.equal(f.writes.length, 1);
+		assert.deepEqual(await f.pending(), []);
+	} finally {
+		await f.close();
+	}
+});
+
 test("ordinary policy correction refuses an unproved exact-execution identity", { timeout: 30000 }, async () => {
 	const correction: FactsProgram = {
 		phase: "input",

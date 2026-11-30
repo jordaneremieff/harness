@@ -228,6 +228,23 @@ test("unknown evidence and non-enforce modes create no permission", () => {
 	assert.deepEqual((book.control({ operation: "actions" }, binding) as { actions: unknown[] }).actions, []);
 });
 
+test("qualified approval gates refuse unknown matcher truth without affecting unrelated or false gates", () => {
+	const gated: ProgramRule = {
+		...rules[0],
+		program: {
+			...rules[0].program,
+			selector: { tools: ["send"] },
+			when: { op: "eq", path: ["input", "room"], value: "protected" },
+			onUnavailable: "skip",
+		},
+	};
+	const book = new ActionApprovals();
+	assert.match(book.gate(plan({}, [gated]), "send", binding) ?? "", /evidence is unavailable/);
+	assert.deepEqual((book.control({ operation: "actions" }, binding) as { actions: unknown[] }).actions, []);
+	assert.equal(plan({ room: "ordinary" }, [gated]).denied, false);
+	assert.equal(planInput([gated], undefined, { tool: "unrelated" }).denied, false);
+});
+
 test("approval action grammar requires final input and no observation state", () => {
 	assert.equal(validateFactsProgram(rules[0].program), undefined);
 	assert.match(validateFactsProgram({ ...rules[0].program, phase: "result" }) ?? "", /unavailable/);

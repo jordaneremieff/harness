@@ -750,6 +750,94 @@ test("the shell contract card reaches a model when bash is callable only", async
 	}
 });
 
+test("native input checks distinguish an empty object from unavailable arguments", async () => {
+	const records: PolicyRecord[] = [];
+	const executions: string[] = [];
+	const fixture = await openFixture({
+		mode: "enforce",
+		append: async (_directory, batch) => {
+			records.push(...batch.map(({ json }) => JSON.parse(json) as PolicyRecord));
+		},
+		extension: DurableModule.defineExtension({
+			name: "input-probes",
+			tools: ["optional_input", "required_input"].map((name) =>
+				DurableModule.defineTool({
+					name,
+					description: "A nonexecuting input fixture",
+					parameters: obj({ name: opt(str()), old: opt(str()) }),
+					execute: async () => {
+						executions.push(name);
+						return { output: [{ type: "text", text: "fixture only" }] };
+					},
+				}),
+			),
+		}),
+	});
+	try {
+		for (const kind of ["optional", "required"])
+			await addRule(fixture.policy, `missing.${kind}`, {
+				phase: "input",
+				selector: { tools: [`${kind}_input`] },
+				inputView: "effective",
+				when: { not: { op: "exists", path: ["input", "name"] } },
+				action: { kind: "deny" },
+				onUnavailable: kind === "required" ? "deny" : "skip",
+			});
+		await addRule(fixture.policy, "independent", {
+			phase: "input",
+			when: { op: "eq", path: ["tool"], value: "optional_input" },
+			action: { kind: "guide", text: "Independent facts still match." },
+			onUnavailable: "skip",
+		});
+		await addRule(fixture.policy, "rename", {
+			phase: "input",
+			selector: { tools: ["optional_input"] },
+			when: { op: "exists", path: ["input", "old"] },
+			action: { kind: "rename-key", path: [], from: "old", to: "name" },
+			onUnavailable: "skip",
+		});
+		const large = { old: `private-marker-${"x".repeat(300_000)}` };
+		await submit(
+			fixture,
+			[
+				fauxAssistantMessage(
+					[
+						fauxToolCall("optional_input", large, { id: "optional-large" }),
+						fauxToolCall("required_input", large, { id: "required-large" }),
+						fauxToolCall("optional_input", {}, { id: "optional-empty" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage("done"),
+			],
+			"Check input observations",
+		);
+		assert.deepEqual(executions, ["optional_input"]);
+		await fixture.closeHost();
+		const get = (call: string) => records.find((entry) => entry.callId === call);
+		for (const [call, id, truth, deny] of [
+			["optional-large", "missing.optional", "unknown", false],
+			["required-large", "missing.required", "unknown", true],
+			["optional-empty", "missing.optional", true, true],
+			["optional-large", "independent", true, false],
+		] as const) {
+			const evaluations = get(call)?.policy?.evaluations as
+				| Array<{ id: string; phase: string; truth: unknown; deny: boolean }>
+				| undefined;
+			assert.deepEqual(
+				evaluations?.filter((row) => row.id === id && row.phase === "input").map((row) => [row.truth, row.deny]),
+				[[truth, deny]],
+			);
+		}
+		assert.equal(get("optional-large")?.observationComplete, false);
+		assert.equal(get("optional-empty")?.observationComplete, true);
+		assert.deepEqual(get("optional-large")?.policy?.corrections, []);
+		assert.equal(JSON.stringify(records).includes("private-marker-"), false);
+	} finally {
+		await fixture.close();
+	}
+});
+
 test("native unavailable command denials name their rule without claiming a match", async () => {
 	let executions = 0;
 	const fixture = await openFixture({

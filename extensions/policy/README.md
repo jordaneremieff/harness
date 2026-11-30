@@ -124,7 +124,9 @@ again, refuses input that needs correction or differs from the approved payload,
 and consumes only after other denials clear. It passes the checked plain candidate
 to the original tool. Raw accessors are rejected before policy reads their values.
 Unavailable metadata, `replay:"safe"`, and a candidate changed or rejected by Pi's
-public argument validator stay blocked. External-write tools must use unsafe
+public argument validator stay blocked. Once the rule's applicability and tool
+scope qualify a gate, unknown matcher truth cannot create or consume a grant.
+External-write tools must use unsafe
 replay. A safe recovery cannot reuse a consumed grant through the wrapper.
 
 These refusals protect the executed target instead of silently accepting a changed
@@ -633,7 +635,11 @@ code, tool invocation, network request, or filesystem-write action.
 ## Execution contract
 
 Input processing preserves the requested arguments, the validated input received
-by policy, and the candidate committed by policy as distinct views.
+by policy, and the candidate committed by policy as distinct views. If Policy
+cannot copy the input within its bounds, its input and schema facts are unknown,
+not facts about `{}`. Rules independent of those facts still evaluate. Other
+applicable rules follow their unavailable decision; Policy does not correct an
+unavailable candidate or retain its payload.
 
 1. Capture the call's approved rules, data, and public tool metadata.
 2. Evaluate original-input prohibitions.
@@ -729,6 +735,11 @@ rules with known true applicability. Identical notes appear once. Whole notes
 and coverage counts share a 4096-byte UTF-8 bound. Disabled and retired rules
 contribute nothing. Arbitrary facts programs are not translated into prose;
 `policy_rules` remains the complete current-definition surface.
+
+The `rg` and `git grep` search predicates consume recognized option values before
+identifying the pattern and path operands. Unsupported forms and ambiguous Git
+revisions before `--` do not establish a scope or a match. The `-m` option
+limits matches per file, not traversal or the total output across files.
 
 The message supplies preparation guidance, not a denial response or permission
 to execute. It does not evaluate a candidate command, change rule state, force

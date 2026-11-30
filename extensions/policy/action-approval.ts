@@ -186,7 +186,7 @@ export class ActionApprovals {
 		this.refresh(binding);
 		if (!plan.valid || plan.evaluations.some((entry) => entry.deny && entry.action.kind !== "require-approval"))
 			return "[policy] Other approved input checks refused this action; action approval does not override them.";
-		if (gates.some((entry) => entry.truth !== true))
+		if (plan.candidate === undefined || gates.some((entry) => entry.truth !== true))
 			return "[policy] Approval evidence is unavailable; no exact action was created.";
 		let args: Record<string, unknown>;
 		try {

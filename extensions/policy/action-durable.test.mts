@@ -15,6 +15,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createEditTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 
+import { PACKAGE_CATALOG } from "./catalog.ts";
 import { createPolicyDurableExtension, type PolicyDurableHost } from "./durable.ts";
 import { RuleRegistry, proposalRevision } from "./local-rules.ts";
 import { normalizeDataArtifact } from "./data-import.ts";
@@ -76,6 +77,7 @@ async function fixture(
 		safe?: boolean;
 		later?: boolean;
 		deferred?: boolean;
+		files?: boolean;
 		fileGate?: FactsProgram;
 		storage?: Durable.Storage;
 		directory?: string;
@@ -88,8 +90,8 @@ async function fixture(
 ) {
 	const directory = options.directory ?? (await mkdtemp(join(tmpdir(), "policy-action-native-")));
 	await writeFile(join(directory, "harness.json"), JSON.stringify({ version: 1, policy: { mode: "enforce" } }));
-	const policy = new RuleRegistry(join(directory, "policy"), { catalog: [] });
-	if ((await policy.snapshot()).records.size === 0) {
+	const policy = new RuleRegistry(join(directory, "policy"), { catalog: options.files ? PACKAGE_CATALOG : [] });
+	if (!(await policy.snapshot()).records.has("machine.write")) {
 		await addRule(policy, "machine.write", gate);
 		await addRule(policy, "machine.target", gate);
 	}
@@ -98,11 +100,9 @@ async function fixture(
 	models.setProvider(faux.provider);
 	const registry = Durable.createRegistry();
 	const reports: unknown[] = [];
-	const env = options.fileGate ? new NodeExecutionEnv({ cwd: directory }) : undefined;
-	if (options.fileGate) {
-		await addRule(policy, "machine.files", options.fileGate);
-		registry.install(Durable.defineExtension({ name: "files", tools: [createWriteTool(), createEditTool()] }));
-	}
+	const env = options.files || options.fileGate ? new NodeExecutionEnv({ cwd: directory }) : undefined;
+	if (options.fileGate) await addRule(policy, "machine.files", options.fileGate);
+	if (env) registry.install(Durable.defineExtension({ name: "files", tools: [createWriteTool(), createEditTool()] }));
 	const harness = await Durable.Harness.open(
 		options.storage ?? new Durable.MemoryStorage(),
 		{ models, registry, env: () => env, onReport: (error) => reports.push(error) },
@@ -269,6 +269,30 @@ test("native exact approval permits one unchanged action and leaves future opera
 		assert.deepEqual(f.writes[0].arguments, payload);
 		assert.equal((await f.call(SEND, payload)).isError, true);
 		assert.equal(f.writes.length, 1);
+	} finally {
+		await f.close();
+	}
+});
+
+test("native schema checks do not refuse unrelated large file arguments", { timeout: 30000 }, async () => {
+	const f = await fixture({
+		files: true,
+		beforeHook: () => (call) =>
+			call.name === "write" && call.arguments.path === "emptied.txt" ? { arguments: {} } : undefined,
+	});
+	try {
+		const content = `private-write-marker-${"x".repeat(300_000)}`;
+		const write = await f.call("write", { path: "ordinary.txt", content });
+		assert.equal(write.isError, false, JSON.stringify(write.content));
+		assert.equal((await readFile(join(f.directory, "ordinary.txt"), "utf8")) === content, true);
+		const edit = await f.call("edit", { path: "ordinary.txt", edits: [{ oldText: content, newText: "done" }] });
+		assert.equal(edit.isError, false, JSON.stringify(edit.content));
+		assert.equal(await readFile(join(f.directory, "ordinary.txt"), "utf8"), "done");
+		const empty = await f.call("write", { path: "emptied.txt", content: "before hook" });
+		assert.equal(empty.isError, true);
+		assert.match(JSON.stringify(empty.content), /Rule arguments\.schema/);
+		await assert.rejects(readFile(join(f.directory, "emptied.txt")), /ENOENT/);
+		assert.deepEqual(await f.pending(), []);
 	} finally {
 		await f.close();
 	}
@@ -475,6 +499,36 @@ test("native pinned phase hooks cannot change the executed approved payload", { 
 			(await f.root.agent(context)).extensions.some((extension) => extension.name === "after-input"),
 			false,
 		);
+	} finally {
+		await f.close();
+	}
+});
+
+test("native final approval refuses unavailable arguments without consuming the exact grant", {
+	timeout: 30000,
+}, async () => {
+	let expand = false;
+	const f = await fixture({
+		afterHook: (call) =>
+			expand && call.name === SEND ? { arguments: { ...call.arguments, text: "x".repeat(300_000) } } : undefined,
+	});
+	try {
+		const unavailable = await f.call(SEND, { ...payload, text: "x".repeat(300_000) });
+		assert.equal(unavailable.isError, true);
+		assert.match(JSON.stringify(unavailable.content), /Approval evidence is unavailable/);
+		assert.deepEqual(await f.pending(), []);
+		await f.call(SEND, payload);
+		const grant = await f.approve();
+		expand = true;
+		const result = await f.call(SEND, payload);
+		assert.equal(result.isError, true);
+		assert.match(JSON.stringify(result.content), /Final execution input is unavailable/);
+		assert.equal(f.writes.length, 0);
+		assert.equal((await f.control({ operation: "action-inspect", actionId: grant.actionId })).state, "approved");
+		expand = false;
+		assert.equal((await f.call(SEND, payload)).isError, false);
+		assert.equal(f.writes.length, 1);
+		assert.deepEqual(await f.pending(), []);
 	} finally {
 		await f.close();
 	}

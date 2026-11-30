@@ -205,20 +205,6 @@ interface RowBundle {
 	omitted: number;
 }
 
-/** Convert one missing-input evaluation into its unavailable form, honoring deny decisions. */
-export function markUnavailable(rules: ProgramRule[]): (evaluation: ProgramEvaluation) => ProgramEvaluation {
-	return (evaluation) => {
-		if (evaluation.applicable !== true || evaluation.truth === false || evaluation.action.kind === "deny")
-			return evaluation;
-		const rule = rules.find((candidate) => candidate.id === evaluation.id);
-		return {
-			...evaluation,
-			truth: "unknown" as const,
-			unavailable: true,
-			deny: rule?.program.onUnavailable === "deny",
-		};
-	};
-}
 export function publicState(views: ReturnType<ObservationState["snapshot"]>): unknown[] {
 	return views.map((view) =>
 		Object.fromEntries(Object.entries(view).map(([key, value]) => [key, value === UNKNOWN ? "unavailable" : value])),
@@ -581,7 +567,7 @@ export class PolicyRuntime {
 	}
 	private inputPlan(call: ObservedCall, applyCorrections = true): InputPlan {
 		const current = new Set(this.currentRules(call).map((rule) => rule.id));
-		return planInput(call.rules, call.input ?? {}, {
+		return planInput(call.rules, call.input, {
 			...this.contextFor(call),
 			applyCorrections,
 			staleRules: new Set(call.rules.filter((rule) => !current.has(rule.id)).map((rule) => rule.id)),
@@ -657,7 +643,7 @@ export class PolicyRuntime {
 			[...captureProgramEvidence(rules, context, input)].filter(([, truth]) => truth === true).map(([id]) => id),
 		);
 		return {
-			...startCall(tool, id, input ?? {}, new Date(this.now()), performance.now(), captured ?? null),
+			...startCall(tool, id, input, new Date(this.now()), performance.now(), captured ?? null),
 			classes: [...matches],
 			requested: input,
 			input,
@@ -771,8 +757,10 @@ export class PolicyRuntime {
 		const snapshot = await this.load(ctx);
 		if (!this.live(generation)) return;
 		const call = this.prepareCall(event, ctx, snapshot);
-		const refused = this.refuseUnavailableInput(call, ctx);
-		if (refused) return refused;
+		if (call.input === undefined) {
+			call.complete = false;
+			this.incomplete++;
+		}
 		const plan = this.inputPlan(call, this.effectiveMode() === "enforce");
 		for (const id of plan.matches) {
 			call.matches.add(id);
@@ -799,29 +787,10 @@ export class PolicyRuntime {
 		this.notice(call, ctx);
 	}
 
-	/** Refuse missing input after one evaluation pass, or leave the call for normal planning. */
-	private refuseUnavailableInput(
-		call: ObservedCall,
-		ctx: ExtensionContext,
-	): { block: true; reason: string } | undefined {
-		if (call.input) return undefined;
-		call.complete = false;
-		this.incomplete++;
-		const rules = this.currentRules(call);
-		const context = this.contextFor(call);
-		const evidence = captureProgramEvidence(rules, context);
-		const evaluations = evaluatePrograms(rules, "input", { ...context, evidence }).map(markUnavailable(rules));
-		this.collect(call, evaluations);
-		this.notice(call, ctx);
-		if (this.effectiveMode() !== "enforce" || !evaluations.some((evaluation) => evaluation.deny)) return undefined;
-		call.decision = "[policy] An approved input check refused unavailable input.";
-		return { block: true, reason: call.decision };
-	}
-
 	/** Commit approved corrections into the live input, or report the call as denied. */
 	private applyInputCorrections(call: ObservedCall, event: ToolCallEvent, plan: InputPlan, denied: boolean): boolean {
 		if (this.effectiveMode() !== "enforce" || denied || !plan.changed) return denied;
-		if (commitInput(event.input as Record<string, unknown>, plan.candidate)) {
+		if (plan.candidate !== undefined && commitInput(event.input as Record<string, unknown>, plan.candidate)) {
 			call.input = plan.candidate;
 			call.effects.policy = { inputCorrected: true };
 			return false;
@@ -885,9 +854,8 @@ export class PolicyRuntime {
 	private recordResult(call: ObservedCall, event: ToolResultEvent): void {
 		call.resultSeen = true;
 		call.preGuidanceBytes = textContentBytes(event.content);
-		const actual = inputSnapshot(event.input);
-		if (actual) call.input = actual;
-		else call.complete = false;
+		call.input = inputSnapshot(event.input);
+		if (call.input === undefined) call.complete = false;
 	}
 
 	private annotatedResult(

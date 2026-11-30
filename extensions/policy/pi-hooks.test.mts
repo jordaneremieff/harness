@@ -367,6 +367,39 @@ async function setup(programs: Array<[string, FactsProgram]>, mode = "enforce", 
 		cleanup: () => rm(base, { recursive: true, force: true }),
 	};
 }
+it("lets valid large ordinary writes and edits pass the built-in schema rule", async () => {
+	const f = await setup([]);
+	try {
+		f.setTools([host.createWriteTool(f.base), host.createEditTool(f.base)]);
+		const secret = `private-write-marker-${"x".repeat(300_000)}`;
+		await f.run([{ id: "large-write", name: "write", arguments: { path: "fixture.txt", content: secret } }]);
+		assert.equal((await readFile(join(f.base, "fixture.txt"), "utf8")) === secret, true);
+		await f.run([
+			{
+				id: "large-edit",
+				name: "edit",
+				arguments: { path: "fixture.txt", edits: [{ oldText: secret, newText: "done" }] },
+			},
+		]);
+		assert.equal(await readFile(join(f.base, "fixture.txt"), "utf8"), "done");
+		const records = await f.telemetry();
+		for (const id of ["large-write", "large-edit"]) {
+			const record = records.find((entry) => entry.callId === id);
+			assert.equal(record?.outcome, "success");
+			assert.equal(record?.observationComplete, false);
+			const rows = record?.policy?.evaluations.filter((entry: { id: string }) => entry.id === "arguments.schema");
+			assert.deepEqual(
+				rows?.map((entry: { truth: unknown; deny: boolean }) => [entry.truth, entry.deny]),
+				[["unknown", false]],
+			);
+		}
+		assert.equal(JSON.stringify(records).includes("private-write-marker-"), false);
+		assert.deepEqual(f.errors, []);
+	} finally {
+		await f.cleanup();
+	}
+});
+
 const observeProgram: FactsProgram = {
 	phase: "completion",
 	when: { op: "exists", path: ["outcome"] },

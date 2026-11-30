@@ -102,7 +102,6 @@ import {
 } from "./program.ts";
 import {
 	boundedRows,
-	markUnavailable,
 	metadata,
 	publicState,
 	relevantEvaluations,
@@ -903,7 +902,7 @@ class DurablePolicyRuntime {
 		agent: Durable.Agent,
 		binding: () => ActionBinding,
 	): string | undefined {
-		if (!observed.input || plan.changed)
+		if (plan.candidate === undefined || plan.changed)
 			return "[policy] Final execution input is unavailable or needs a correction; retry the exact final payload.";
 		const gatedBefore = memo?.inputEvaluations.some(
 			(entry) => objectValue(entry)?.action === "require-approval" && objectValue(entry)?.truth === true,
@@ -1290,7 +1289,7 @@ class DurablePolicyRuntime {
 			callId,
 			at: new Date(now).toISOString(),
 			startedAt: now,
-			pending: startCall(tool, callId, input ?? {}, new Date(now), now, captured),
+			pending: startCall(tool, callId, input, new Date(now), now, captured ?? null),
 			sessionFacts: {
 				session: this.sessionLabel(conversationId),
 				mode: "durable",
@@ -1372,15 +1371,13 @@ class DurablePolicyRuntime {
 		);
 		if (!memo) return observed;
 		const memoOriginal = objectValue(memo.original);
-		const input = inputSnapshot(call.arguments) ?? memoOriginal;
 		const memoRuleIds = new Set(memo.pins.map((pin) => pin.id));
 		return {
 			...observed,
 			at: memo.at,
 			startedAt: memo.startedAt,
-			pending: startCall(memo.tool, memo.callId, input ?? {}, new Date(memo.at), memo.startedAt, memo.captured),
-			requested: memoOriginal ?? input,
-			input,
+			pending: startCall(memo.tool, memo.callId, observed.input, new Date(memo.at), memo.startedAt, memo.captured),
+			requested: memoOriginal ?? observed.requested,
 			rules: rules.filter((rule) => memoRuleIds.has(rule.id)),
 			pins: new Map(
 				memo.pins.map((pin) => [pin.id, { id: pin.id, revision: pin.revision, generation: pin.generation }]),
@@ -1390,7 +1387,7 @@ class DurablePolicyRuntime {
 			corrections: memo.corrections,
 			inputEvaluations: memo.inputEvaluations,
 			decision: memo.decision,
-			complete: memo.complete,
+			complete: memo.complete && observed.complete,
 		};
 	}
 
@@ -1400,7 +1397,7 @@ class DurablePolicyRuntime {
 
 	private inputPlan(call: ObservedCall, state: ObservationState, now: number, applyCorrections: boolean): InputPlan {
 		const current = new Set(this.currentRulesOf(call, state).map((rule) => rule.id));
-		return planInput(call.rules, call.input ?? {}, {
+		return planInput(call.rules, call.input, {
 			...this.contextFor(call, state, now),
 			applyCorrections,
 			staleRules: new Set(call.rules.filter((rule) => !current.has(rule.id)).map((rule) => rule.id)),
@@ -1759,40 +1756,17 @@ class DurablePolicyRuntime {
 		);
 		observed.generation = base.state.generation;
 		const mode = this.effectiveMode(snapshot);
-		let reason: string | undefined;
-		if (!observed.input) {
-			observed.complete = false;
-			const current = this.currentRulesOf(observed, base.observation);
-			const evidence = captureProgramEvidence(
-				current,
-				this.contextFor(observed, base.observation, now),
-				undefined,
-				undefined,
-			);
-			const unavailable = evaluatePrograms(current, "input", {
-				...this.contextFor(observed, base.observation, now),
-				evidence,
-			}).map(markUnavailable(current));
-			observed.evaluations.push(...unavailable);
-			observed.classes = [
-				...new Set([
-					...observed.classes,
-					...unavailable.filter((entry) => entry.truth === true).map((entry) => entry.id),
-				]),
-			];
-			if (mode === "enforce" && unavailable.some((entry) => entry.deny))
-				reason = "[policy] An approved input check refused unavailable input.";
-		}
 		const plan = this.inputPlan(observed, base.observation, now, mode === "enforce");
-		if (reason === undefined)
-			reason = this.preflightActionReason(plan, call.name, snapshot, agent, scope, api.conversationId);
+		let reason = this.preflightActionReason(plan, call.name, snapshot, agent, scope, api.conversationId);
 		if (reason === undefined && mode === "enforce" && (plan.denied || !plan.valid)) {
 			observed.decision =
 				this.refusalText(observed, plan, snapshot) ?? "[policy] The approved input checks refused this call.";
 			reason = observed.decision;
 		}
 		if (reason !== undefined) observed.decision = reason;
-		observed.inputEvaluations = metadata([...observed.evaluations, ...plan.evaluations]) as JsonValue[];
+		for (const id of plan.matches) observed.matches.add(id);
+		observed.classes = [...observed.matches];
+		observed.inputEvaluations = metadata(plan.evaluations) as JsonValue[];
 		observed.corrections = plan.corrections;
 		await api.memo("policy.call", this.memoFor(observed), context);
 		if (reason !== undefined) {
@@ -1820,7 +1794,7 @@ class DurablePolicyRuntime {
 		mode: PolicyMode,
 		observed: ObservedCall,
 	): { arguments: Durable.JsonObject } | undefined {
-		if (mode !== "enforce" || !plan.valid || plan.denied) return undefined;
+		if (mode !== "enforce" || !plan.valid || plan.denied || plan.candidate === undefined) return undefined;
 		if (
 			!plan.changed &&
 			!plan.evaluations.some((entry) => entry.action.kind === "require-approval" && entry.truth === true)

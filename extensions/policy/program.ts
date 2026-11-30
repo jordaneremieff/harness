@@ -642,7 +642,7 @@ export interface ProgramEvaluation {
 	deny: boolean;
 }
 export interface InputPlan {
-	candidate: Record<string, unknown>;
+	candidate?: Record<string, unknown>;
 	changed: boolean;
 	denied: boolean;
 	valid: boolean;
@@ -717,7 +717,7 @@ class PreparedFrame implements EvaluationFrame {
 		original: OwnedInput | undefined,
 	): { outer: unknown; originalOuter: unknown } {
 		const outer = candidate === undefined ? this.context.facts?.input : candidate;
-		const originalOuter = original ?? (this.context.facts?.original !== undefined ? this.original : outer);
+		const originalOuter = original ?? (Object.hasOwn(this.context.facts ?? {}, "original") ? this.original : outer);
 		return { outer, originalOuter };
 	}
 
@@ -971,7 +971,7 @@ interface Patch {
 
 interface PlanState {
 	plan: InputPlan;
-	original: OwnedInput;
+	original: OwnedInput | undefined;
 	ordered: ProgramRule[];
 	captured: ProgramRule[];
 	rules: readonly ProgramRule[];
@@ -984,7 +984,6 @@ interface PlanState {
 
 function freshPlan(): InputPlan {
 	return {
-		candidate: {},
 		changed: false,
 		denied: false,
 		valid: true,
@@ -995,7 +994,10 @@ function freshPlan(): InputPlan {
 	};
 }
 
-function captureEvidenceFor(state: PlanState, candidate: Record<string, unknown>): ReadonlyMap<string, Truth> {
+function captureEvidenceFor(
+	state: PlanState,
+	candidate: Record<string, unknown> | undefined,
+): ReadonlyMap<string, Truth> {
 	const cached = state.evidence.get(candidate);
 	const evidence =
 		cached ??
@@ -1015,7 +1017,7 @@ function captureEvidenceFor(state: PlanState, candidate: Record<string, unknown>
 function recordRule(
 	state: PlanState,
 	rule: ProgramRule,
-	candidate: Record<string, unknown>,
+	candidate: Record<string, unknown> | undefined,
 	evidence?: ReadonlyMap<string, Truth>,
 ): ProgramEvaluation {
 	const evaluation = evaluateRule(
@@ -1025,6 +1027,16 @@ function recordRule(
 		state.original,
 		state.frame,
 	);
+	const action = evaluation.action.kind;
+	if (
+		candidate === undefined &&
+		evaluation.truth === true &&
+		(action === "require-approval" || action === "rename-key" || action === "substitute")
+	) {
+		evaluation.truth = "unknown";
+		evaluation.unavailable = true;
+		evaluation.deny = rule.program.onUnavailable === "deny";
+	}
 	state.plan.evaluations.push(evaluation);
 	if (evaluation.truth === true) state.matches.add(rule.id);
 	state.plan.matches = [...state.matches];
@@ -1074,7 +1086,7 @@ function buildStagePatch(
 	state: PlanState,
 	stage: "logical-target" | "keys" | "values",
 	rule: ProgramRule,
-	snapshot: Record<string, unknown>,
+	snapshot: Record<string, unknown> | undefined,
 	pending: Patch[],
 ): Patch | undefined {
 	const plan = state.plan;
@@ -1084,6 +1096,7 @@ function buildStagePatch(
 	if (actionStage !== stage) return undefined;
 	const evaluation = recordRule(state, rule, snapshot);
 	if (evaluation.truth !== true) return undefined;
+	if (snapshot === undefined) return undefined;
 	if (state.frame.checkSchema(null) === "unknown") {
 		evaluation.truth = "unknown";
 		evaluation.unavailable = true;
@@ -1122,10 +1135,10 @@ function planCorrectionStage(state: PlanState, stage: "logical-target" | "keys" 
 		const patch = buildStagePatch(state, stage, rule, snapshot, patches);
 		if (patch) patches.push(patch);
 	}
-	if (!plan.valid || plan.denied || !patches.length) return;
+	if (!plan.valid || plan.denied || !patches.length || snapshot === undefined) return;
 	let next: Record<string, unknown>;
 	try {
-		next = cloneJson(plan.candidate);
+		next = cloneJson(snapshot);
 	} catch {
 		plan.valid = false;
 		plan.problems.push("Corrected input exceeds JSON bounds");
@@ -1192,7 +1205,7 @@ function finalizePlan(state: PlanState): void {
 /** Fixed stages use fixed snapshots. Any invalid or conflicting write invalidates the whole plan. */
 export function planInput(
 	rules: readonly ProgramRule[],
-	input: Record<string, unknown>,
+	input: Record<string, unknown> | undefined,
 	context: EvaluationContext,
 ): InputPlan {
 	const plan = freshPlan();
@@ -1201,15 +1214,18 @@ export function planInput(
 		plan.problems.push("Too many facts programs");
 		return plan;
 	}
-	let original: OwnedInput;
-	try {
-		original = isOwnedInput(input) ? input : ownInput(input);
-		plan.candidate = original as Record<string, unknown>;
-	} catch {
-		plan.valid = false;
-		plan.problems.push("Input is unavailable or exceeds JSON bounds");
-		return plan;
+	let original: OwnedInput | undefined;
+	if (input !== undefined) {
+		try {
+			original = isOwnedInput(input) ? input : ownInput(input);
+			plan.candidate = original;
+		} catch {
+			plan.valid = false;
+			plan.problems.push("Input is unavailable or exceeds JSON bounds");
+		}
 	}
+	if (original === undefined)
+		context = { ...context, facts: { ...context.facts, input: undefined, original: undefined } };
 	const captured = rules.flatMap(programSteps).filter((rule) => rule.program.phase === "input");
 	const ordered = captured
 		.filter((rule) => !context.staleRules?.has(rule.id))
@@ -1244,9 +1260,7 @@ export function planInput(
 	for (const rule of approvalRules) {
 		const evaluation = recordRule(state, rule, approvalInput, approvalEvidence);
 		evaluation.inputView = "effective";
-		evaluation.deny =
-			evaluation.applicable === true &&
-			(evaluation.truth === true || (evaluation.truth === "unknown" && rule.program.onUnavailable === "deny"));
+		evaluation.deny = evaluation.applicable === true && evaluation.truth !== false;
 		plan.denied ||= evaluation.deny;
 	}
 	return plan;

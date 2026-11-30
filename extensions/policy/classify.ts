@@ -240,7 +240,9 @@ export function evaluateCommandRecords(
 			}
 		};
 		if (record.matcher.kind === "code") {
-			result.set(record.id, evaluateCodeRecord(record, statements, resolveMatcher, onMatch));
+			const truth = evaluateCodeRecord(record, statements, resolveMatcher, onMatch);
+			result.set(record.id, truth);
+			if (truth === "unknown") result.reasons.set(record.id, ["command-shape-unavailable"]);
 			continue;
 		}
 		if (record.matcher.language === "command-shape/v1") {
@@ -259,19 +261,24 @@ function evaluateCodeRecord(
 	resolveMatcher: CodeMatcherResolver,
 	onMatch: (stage: Stage) => void,
 ): Truth {
-	const predicate = record.matcher.kind === "code" ? resolveMatcher(record.matcher.key) : undefined;
+	if (record.matcher.kind !== "code") return false;
+	const { key } = record.matcher;
+	const predicate = resolveMatcher(key);
 	if (!predicate) return false;
+	let applies: Truth = false;
 	for (const statement of statements) {
 		for (let index = 0; index < statement.length; index++) {
 			const stage = statement[index];
-			if (!codeMatcherStageEligible(stage)) continue;
-			if (predicate({ statement, stage, index })) {
+			if (!codeMatcherStageEligible(stage, key)) continue;
+			const truth = predicate({ statement, stage, index });
+			if (truth === true) {
 				onMatch(stage);
 				return true;
 			}
+			if (truth === "unknown") applies = "unknown";
 		}
 	}
-	return false;
+	return applies;
 }
 
 /** Truth and fixed reason for one stage of one declarative candidate. */

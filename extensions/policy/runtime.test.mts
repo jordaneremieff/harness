@@ -2187,6 +2187,66 @@ describe("recorded call explanations", () => {
 });
 
 describe("input transactions and modes", () => {
+	it("applies the built-in schema check to an observed empty object", async () => {
+		const schemaRule = PACKAGE_CATALOG.find((row) => row.id === "arguments.schema");
+		assert.ok(schemaRule?.matcher.kind === "declarative" && schemaRule.matcher.language === "facts/v1");
+		const f = fixture([rule(schemaRule.id, schemaRule.matcher.spec)], "enforce", obj({ name: str() }));
+		const decision = await f.call("empty", {});
+		assert.match(decision?.reason ?? "", /Rule arguments\.schema/);
+		await f.writer.close();
+	});
+	it("evaluates unavailable input once without treating it as an empty object", async () => {
+		const when = { not: { op: "exists" as const, path: ["input", "name"] } };
+		for (const required of [false, true]) {
+			const f = fixture([
+				rule("missing.name", {
+					phase: "input",
+					inputView: "effective",
+					when,
+					action: { kind: "deny" },
+					onUnavailable: required ? "deny" : "skip",
+				}),
+				rule("independent", {
+					phase: "input",
+					when: { op: "eq", path: ["tool"], value: "sample" },
+					action: { kind: "guide", text: "Independent facts still match." },
+					onUnavailable: "skip",
+				}),
+				rename(),
+			]);
+			const input = { old: `private-marker-${"x".repeat(300_000)}` };
+			assert.equal((await f.call("large", input))?.block ?? false, required);
+			assert.equal(Object.hasOwn(input, "old"), true);
+			if (!required) await f.result("large");
+			await f.finish("large", required);
+			const emptyDecision = await f.call("empty", {});
+			assert.ok(emptyDecision?.block);
+			await f.runtime.toolEnd(
+				{
+					toolName: "sample",
+					toolCallId: "empty",
+					isError: true,
+					result: { content: [{ type: "text", text: emptyDecision.reason }] },
+				},
+				f.ctx,
+			);
+			await f.writer.close();
+			const [large, empty] = f.records;
+			assert.equal(large.observationComplete, false);
+			assert.equal(empty.observationComplete, true);
+			const decisions = (record: PolicyRecord, id: string) => {
+				const rows = record.policy?.evaluations as
+					| { id: string; phase: string; truth: unknown; deny: boolean }[]
+					| undefined;
+				return rows?.filter((row) => row.id === id && row.phase === "input").map((row) => [row.truth, row.deny]);
+			};
+			assert.deepEqual(decisions(large, "missing.name"), [["unknown", required]]);
+			assert.deepEqual(decisions(empty, "missing.name"), [[true, true]]);
+			assert.deepEqual(decisions(large, "independent"), [[true, false]]);
+			assert.deepEqual(large.policy?.corrections, []);
+			assert.equal(JSON.stringify(f.records).includes("private-marker-"), false);
+		}
+	});
 	it("retains explicit CLI unknown denial when the outer input exceeds snapshot bounds", async () => {
 		for (const effect of ["block", "steer"] as const) {
 			const commandRule = rule("cli-limit", {

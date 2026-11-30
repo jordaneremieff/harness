@@ -203,9 +203,10 @@ For example, a hypothetical direct tool accepts `room` and `text` arguments:
 The action always checks final policy input. Do not supply `inputView` or `state`.
 For an envelope tool, qualify its physical tool, operation and server through the
 existing codec and applicability contracts. Approval binds the complete outer
-arguments too, not just decoded fields. `onUnavailable:"deny"` blocks unknown
-input evidence without creating an approvable action; false/unknown applicability
-still skips, as with other actions.
+arguments too, not just decoded fields. Once an approval rule is applicable,
+unknown matcher truth blocks without creating an approvable action, even with
+`onUnavailable:"skip"`. False or unknown applicability still skips, as with
+other actions.
 
 Rule approval and action approval are separate. After activation, a matching call
 produces a pending exact action in enforce mode. Inspect it with

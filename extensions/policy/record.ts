@@ -116,7 +116,7 @@ const ABORTED = /\b(abort|aborted|cancell?ed|sigint|sigterm)\b/i;
 export function startCall(
 	tool: string,
 	callId: string,
-	input: Record<string, unknown>,
+	input: Record<string, unknown> | undefined,
 	now: Date = new Date(),
 	monotonic: number = performance.now(),
 	/** null means the caller already captured this input and found no domain text. */
@@ -124,7 +124,7 @@ export function startCall(
 ): PendingCall {
 	// A caller that matches rules first passes the same captured value here, so
 	// matching and recorded text cannot disagree on an accessor's later read.
-	const text = captured === undefined ? captureFor(tool, input) : captured === null ? undefined : captured;
+	const text = captured === undefined && input !== undefined ? captureFor(tool, input) : (captured ?? undefined);
 	const pending: PendingCall = {
 		tool,
 		callId,

@@ -1,4 +1,5 @@
 /** Bounded command evidence. Package policy selection belongs to the catalog. */
+import type { Truth } from "./data.ts";
 import { redactCommand } from "./redact.ts";
 import type { Stage, Statement } from "./shell.ts";
 
@@ -8,7 +9,7 @@ export interface RuleContext {
 	index: number;
 }
 
-export type CodeMatcher = (context: RuleContext) => boolean;
+export type CodeMatcher = (context: RuleContext) => Truth;
 
 interface PredicateRule {
 	id: string;
@@ -28,7 +29,10 @@ const OUTPUT_BOUND_NOTE =
 const FD_BOUND_NOTE =
 	"fd has no recognised producer cap. For plain discovery, use --max-results N. This option conflicts with --list-details, --exec and --exec-batch. For those forms, bound the selected input or traversal. Use a streaming cap only when it preserves the requested result. A complete sorted result needs all selected input; head after sort limits display, not discovery.";
 const RG_FILES_BOUND_NOTE = "Bound rg --files with | head -n 50; --max-count does not bound a file listing.";
-const SEARCH_SCOPE_NOTE = "Scope the search to a path, or cap the results: rg -n pattern src/, or rg -m 20 -n pattern.";
+const RG_SCOPE_NOTE =
+	"Limit the search to named paths: rg -n pattern src/. A stopping output stage such as head limits display; -m limits matches per file, not traversal or total matches.";
+const GIT_GREP_SCOPE_NOTE =
+	"Limit the search to named paths: git grep -n pattern -- src/. A stopping output stage such as head limits display; -m limits matches per file, not traversal or total matches.";
 
 const GREP_COMMANDS = new Set(["grep", "egrep", "fgrep"]);
 const TEXT_FILTERS = new Set([...GREP_COMMANDS, "rg", "ripgrep", "ag", "ack"]);
@@ -301,26 +305,6 @@ function hasDuSummary(stage: Stage): boolean {
 	return hasFlag(stage, "s", "summarize") || optionValue(stage, "d", "max-depth") === "0";
 }
 
-/** `rg --files` or `fd`: a discovery traversal of the tree, like `find`. */
-function isDiscoveryTraversal(stage: Stage): boolean {
-	return (stage.command === "rg" && hasFlag(stage, "files")) || stage.command === "fd";
-}
-
-/** `git grep`: a recursive search over the worktree by default. */
-function isGitGrep(stage: Stage): boolean {
-	return stage.command === "git" && operands(stage)[0] === "grep";
-}
-
-/** `rg` in search mode or `git grep`: a recursive text search. */
-function isRecursiveSearch(stage: Stage): boolean {
-	if (stage.command === "rg") {
-		// With a pipe or redirect, rg reads standard input and does not
-		// traverse the tree, so it is a filter, not a producer.
-		return !hasFlag(stage, "files") && !stage.fromPipe && !stage.fromRedirect;
-	}
-	return isGitGrep(stage);
-}
-
 /**
  * A path operand that scopes a search: a named path, not the current or
  * parent directory, and not a glob.
@@ -330,15 +314,249 @@ function isScopingPath(path: string): boolean {
 	return trimmed !== "" && trimmed !== "." && trimmed !== ".." && !/[*?[]/.test(trimmed);
 }
 
-/** A search operand after the pattern that names a scope. */
-function hasScopingPath(stage: Stage): boolean {
-	const patternSlots = stage.command === "rg" ? 1 : 2;
-	return operands(stage).slice(patternSlots).some(isScopingPath);
+const RG_SEARCH_FLAGS = new Set([
+	...".abchilnopsqsuUvwxzFHIPSLNV",
+	"binary",
+	"case-sensitive",
+	"column",
+	"count",
+	"count-matches",
+	"crlf",
+	"fixed-strings",
+	"follow",
+	"heading",
+	"hidden",
+	"ignore-case",
+	"invert-match",
+	"json",
+	"line-number",
+	"multiline",
+	"no-config",
+	"no-filename",
+	"no-heading",
+	"no-ignore",
+	"no-ignore-vcs",
+	"no-line-number",
+	"no-messages",
+	"no-unicode",
+	"null",
+	"only-matching",
+	"pcre2",
+	"quiet",
+	"smart-case",
+	"text",
+	"trim",
+	"vimgrep",
+	"with-filename",
+	"word-regexp",
+]);
+const RG_SEARCH_VALUES = new Set([
+	..."ABCdEgjrTtM",
+	"after-context",
+	"before-context",
+	"color",
+	"colors",
+	"context",
+	"encoding",
+	"engine",
+	"glob",
+	"iglob",
+	"ignore-file",
+	"max-columns",
+	"max-depth",
+	"max-filesize",
+	"replace",
+	"sort",
+	"sortr",
+	"threads",
+	"type",
+	"type-add",
+	"type-clear",
+	"type-not",
+]);
+const GIT_GREP_FLAGS = new Set([
+	..."acGhHiIlLnoPpqrvwzEFW",
+	"all-match",
+	"and",
+	"break",
+	"cached",
+	"column",
+	"count",
+	"extended-regexp",
+	"fixed-strings",
+	"full-name",
+	"heading",
+	"ignore-case",
+	"index",
+	"invert-match",
+	"line-number",
+	"no-color",
+	"no-index",
+	"no-recurse-submodules",
+	"no-recursive",
+	"not",
+	"null",
+	"only-matching",
+	"or",
+	"perl-regexp",
+	"quiet",
+	"recurse-submodules",
+	"recursive",
+	"text",
+	"untracked",
+	"word-regexp",
+]);
+const GIT_GREP_VALUES = new Set([..."ABC", "after-context", "before-context", "context", "max-depth", "threads"]);
+
+interface SearchOperand {
+	word: string;
+	afterSeparator: boolean;
+}
+interface SearchArguments {
+	positionals: SearchOperand[];
+	explicitPattern: boolean;
+	capped: boolean;
+	files: boolean;
+}
+type SearchParseStatus = "unknown" | "not-search";
+type SearchOptionKind = "flag" | "query" | "files" | "pattern" | "cap" | "value" | "optional" | "unknown";
+interface SearchOption {
+	kind: SearchOptionKind;
+	attached?: string;
 }
 
-/** A flag that caps the producer's own result count. */
-function hasResultCap(stage: Stage): boolean {
-	return hasFlag(stage, "m", "max-count");
+function commonSearchOption(name: string): SearchOptionKind | undefined {
+	if (name === "e" || name === "f") return "pattern";
+	if (name === "m" || name === "max-count") return "cap";
+	if (name === "help") return "query";
+}
+
+function rgSearchOption(name: string): SearchOptionKind {
+	if (name === "h" || name === "V" || name === "version" || name === "type-list") return "query";
+	if (name === "regexp" || name === "file") return "pattern";
+	if (name === "files") return "files";
+	if (RG_SEARCH_FLAGS.has(name)) return "flag";
+	return RG_SEARCH_VALUES.has(name) ? "value" : "unknown";
+}
+
+function gitGrepOption(name: string): SearchOptionKind {
+	if (name === "color") return "optional";
+	if (GIT_GREP_FLAGS.has(name)) return "flag";
+	return GIT_GREP_VALUES.has(name) ? "value" : "unknown";
+}
+
+function searchOption(word: string, rg: boolean): SearchOption {
+	const specific = rg ? rgSearchOption : gitGrepOption;
+	const kindOf = (name: string) => commonSearchOption(name) ?? specific(name);
+	if (word.startsWith("--")) {
+		const equal = word.indexOf("=");
+		const name = word.slice(2, equal < 0 ? undefined : equal);
+		return {
+			kind: name.length < 2 ? "unknown" : kindOf(name),
+			attached: equal < 0 ? undefined : word.slice(equal + 1),
+		};
+	}
+	for (let offset = 1; offset < word.length; offset++) {
+		const kind = kindOf(word[offset]);
+		if (kind === "query") return { kind };
+		if (kind !== "flag") return { kind, attached: word.slice(offset + 1) || undefined };
+	}
+	return { kind: "flag" };
+}
+
+function consumeSearchOption(
+	stage: Stage,
+	index: number,
+	rg: boolean,
+	evidence: SearchArguments,
+): number | SearchParseStatus {
+	const { kind, attached } = searchOption(stage.args[index], rg);
+	switch (kind) {
+		case "unknown":
+			return "unknown";
+		case "flag":
+			return attached === undefined ? index : "unknown";
+		case "query":
+			return attached === undefined ? "not-search" : "unknown";
+		case "optional":
+			return index;
+		case "files":
+			if (attached !== undefined) return "unknown";
+			evidence.files = true;
+			return index;
+	}
+	const valueIndex = attached === undefined ? index + 1 : index;
+	if (attached === undefined && stage.argSplits?.[valueIndex] === true) return "unknown";
+	const value = attached ?? stage.args[valueIndex];
+	if (value === undefined || (kind === "cap" && !/^\d+$/.test(value))) return "unknown";
+	evidence.explicitPattern ||= kind === "pattern";
+	evidence.capped ||= kind === "cap";
+	return valueIndex;
+}
+
+/** Consume option values before interpreting any positional as a pattern or path. */
+function searchArguments(stage: Stage, rg: boolean): SearchArguments | SearchParseStatus {
+	const result: SearchArguments = { positionals: [], explicitPattern: false, capped: false, files: false };
+	let afterSeparator = false;
+	for (let index = rg ? 0 : 1; index < stage.args.length; index++) {
+		const word = stage.args[index];
+		if (stage.argLiterals?.[index] === false) return "unknown";
+		if (!afterSeparator && word === "--") {
+			afterSeparator = true;
+		} else if (afterSeparator || !word.startsWith("-") || word === "-") {
+			result.positionals.push({ word, afterSeparator });
+		} else {
+			const last = consumeSearchOption(stage, index, rg, result);
+			if (typeof last === "string") return last;
+			index = last;
+		}
+	}
+	return result;
+}
+
+function searchCommand(stage: Stage): Truth {
+	if (stage.command === "rg") return stage.commandLiteral !== false ? true : "unknown";
+	if (stage.command !== "git") return false;
+	if (stage.args[0] !== "grep")
+		return !isHelpInvocation(stage) && stage.args[0]?.startsWith("-") && stage.args.includes("grep")
+			? "unknown"
+			: false;
+	if (stage.args.length === 2 && stage.args[1] === "-h") return false;
+	return stage.commandLiteral === false || stage.argLiterals?.[0] === false ? "unknown" : true;
+}
+
+function unscopedPaths(paths: readonly SearchOperand[]): boolean {
+	return paths.length === 0 || paths.some(({ word }) => !isScopingPath(word.replace(/^(?:\.\/)+/, "")));
+}
+
+function unscopedRg(stage: Stage, operands: readonly SearchOperand[]): boolean {
+	const paths = operands.filter(({ word }) => word !== "-");
+	if (!paths.length && (operands.length > 0 || stage.fromPipe || stage.fromRedirect)) return false;
+	return unscopedPaths(paths);
+}
+
+function unscopedGitGrep(operands: readonly SearchOperand[]): Truth {
+	const paths = operands.filter(({ afterSeparator }) => afterSeparator);
+	if (operands.some(({ word }) => word.startsWith(":"))) return "unknown";
+	if (paths.length) return unscopedPaths(paths);
+	// Before --, Git accepts revisions as well as paths. A slash at the end cannot name a revision.
+	if (operands.some(({ word }) => word !== "." && word !== ".." && !word.endsWith("/"))) return "unknown";
+	return unscopedPaths(operands);
+}
+
+/** True only when a recognized search lacks both a named scope and its own output cap. */
+function unboundedSearch(stage: Stage, countListings = false): Truth {
+	const applicable = searchCommand(stage);
+	if (applicable !== true) return applicable;
+	const rg = stage.command === "rg";
+	const args = searchArguments(stage, rg);
+	if (args === "unknown") return "unknown";
+	if (args === "not-search") return false;
+	if (args.files) return countListings;
+	if (!args.explicitPattern && args.positionals.length === 0) return "unknown";
+	if (args.capped) return false;
+	const operands = args.explicitPattern ? args.positionals : args.positionals.slice(1);
+	return rg ? unscopedRg(stage, operands) : unscopedGitGrep(operands);
 }
 
 /**
@@ -476,8 +694,11 @@ const PREDICATE_RULES: PredicateRule[] = [
 	{
 		id: "bounds.rg-files-uncapped",
 		note: RG_FILES_BOUND_NOTE,
-		matches: ({ statement, stage, index }) =>
-			stage.command === "rg" && hasFlag(stage, "files") && isUncapped(statement, index),
+		matches: ({ statement, stage, index }) => {
+			if (stage.command !== "rg" || !hasFlag(stage, "files") || !isUncapped(statement, index)) return false;
+			const args = searchArguments(stage, true);
+			return typeof args === "string" ? (args === "unknown" ? "unknown" : false) : args.files;
+		},
 	},
 	{
 		id: "bounds.fd-uncapped",
@@ -487,31 +708,30 @@ const PREDICATE_RULES: PredicateRule[] = [
 	},
 	{
 		id: "bounds.rg-search-uncapped",
-		note: SEARCH_SCOPE_NOTE,
+		note: RG_SCOPE_NOTE,
 		matches: ({ statement, stage, index }) =>
-			stage.command === "rg" &&
-			isRecursiveSearch(stage) &&
-			!hasScopingPath(stage) &&
-			!hasResultCap(stage) &&
-			isUncapped(statement, index),
+			stage.command === "rg" && isUncapped(statement, index) && unboundedSearch(stage),
 	},
 	{
 		id: "bounds.git-grep-uncapped",
-		note: SEARCH_SCOPE_NOTE,
+		note: GIT_GREP_SCOPE_NOTE,
 		matches: ({ statement, stage, index }) =>
-			isGitGrep(stage) && !hasScopingPath(stage) && !hasResultCap(stage) && isUncapped(statement, index),
+			stage.command === "git" && isUncapped(statement, index) && unboundedSearch(stage),
 	},
 	{
 		id: "bounds.false-cap",
 		note: "The downstream cap follows a full-input step and does not stop this producer early. Bound the selected input or traversal first. Move the cap before that step only when the changed input preserves the task. Do not use that rewrite for global sorting or totals.",
-		matches: ({ statement, stage, index }) =>
-			(stage.command === "find" ||
+		matches: ({ statement, stage, index }) => {
+			if (!falseCap(statement, index)) return false;
+			return (
+				stage.command === "find" ||
 				isRecursiveGrep(stage) ||
 				isRecursiveLs(stage) ||
 				(isDu(stage) && !hasDuSummary(stage)) ||
-				(isDiscoveryTraversal(stage) && !hasTraversalResultCap(stage)) ||
-				(isRecursiveSearch(stage) && !hasScopingPath(stage) && !hasResultCap(stage))) &&
-			falseCap(statement, index),
+				(stage.command === "fd" && !hasTraversalResultCap(stage)) ||
+				unboundedSearch(stage, true)
+			);
+		},
 	},
 ];
 
@@ -623,8 +843,11 @@ export function hasCodeMatcher(key: string): boolean {
 	return CODE_MATCHERS.has(key);
 }
 
-/** Code rules keep the established exemption for usage and version stages. */
-export function codeMatcherStageEligible(stage: Stage): boolean {
+/** Search predicates recognise informational flags after they consume option values. */
+export function codeMatcherStageEligible(stage: Stage, key: string): boolean {
+	if (key === "bounds.rg-search-uncapped" || key === "bounds.git-grep-uncapped" || key === "bounds.rg-files-uncapped")
+		return true;
+	if (key === "bounds.false-cap" && (stage.command === "git" || stage.command === "rg")) return true;
 	return !isHelpInvocation(stage);
 }
 
