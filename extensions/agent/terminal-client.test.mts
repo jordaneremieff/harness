@@ -299,7 +299,7 @@ it("a cold terminal selection gains owner cards, panels and models when the same
 		await settle(() => controller.selected === "a" && f.observers.has("a"));
 		await controller.displaySettled();
 		assert.equal(controller.toolDisplay("live_tool"), undefined);
-		assert.deepEqual(controller.panels.panels, []);
+		assert.equal(controller.panels.panels.length, 0);
 		assert.equal(controller.modelInfo("test", "model"), undefined);
 		f.observers.get("a")?.(undefined, false, "unavailable");
 		f.responses.set("status", {
