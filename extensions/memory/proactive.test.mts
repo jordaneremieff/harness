@@ -246,6 +246,10 @@ test("storage cues give concrete conditional actions, including task-local phras
 	assert.equal(await memoryNotice(corpus, "I prefer green", "custom task", false, new Set()), undefined);
 });
 
+test("line-leading inline backticks do not hide a later preference cue", () => {
+	assert.equal(storageCue("```switch``` has default value false.\nFrom now on I prefer plain words."), true);
+});
+
 test("lifecycle, incomplete source, unavailable and empty stay distinct", async (t) => {
 	const root = fixture(t);
 	const corpus = proactiveCorpus(root);

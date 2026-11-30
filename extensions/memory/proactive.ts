@@ -177,7 +177,8 @@ export function storageCue(text: string): boolean {
 				fence = undefined;
 			continue;
 		}
-		if (marker) {
+		// A backtick fence cannot have a backtick in its info string.
+		if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
 			fence = { marker: marker[1][0], length: marker[1].length };
 			continue;
 		}
