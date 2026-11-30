@@ -153,11 +153,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function git(root: string, args: string[], maxBuffer = PI_COVERAGE_INPUT_CAP_BYTES): Promise<string> {
+async function git(
+	root: string,
+	args: string[],
+	signal?: AbortSignal,
+	maxBuffer = PI_COVERAGE_INPUT_CAP_BYTES,
+): Promise<string> {
+	signal?.throwIfAborted();
 	const { stdout } = await execFileAsync("git", ["-C", root, ...args], {
 		encoding: "utf8",
 		timeout: 5_000,
 		maxBuffer,
+		signal,
 	});
 	return stdout;
 }
@@ -169,12 +176,12 @@ function commitId(output: string): string {
 }
 
 /** Review coverage and the checkout graph are facts of local main; pushing main is a separate fact. */
-async function localMainCommit(root: string): Promise<string> {
-	return commitId(await git(root, ["rev-parse", "--verify", "refs/heads/main^{commit}"]));
+async function localMainCommit(root: string, signal?: AbortSignal): Promise<string> {
+	return commitId(await git(root, ["rev-parse", "--verify", "refs/heads/main^{commit}"], signal));
 }
 
-async function reviewedThrough(root: string, commit: string): Promise<string> {
-	const document = await git(root, ["show", `${commit}:${PI_COVERAGE_PATH}`]);
+async function reviewedThrough(root: string, commit: string, signal?: AbortSignal): Promise<string> {
+	const document = await git(root, ["show", `${commit}:${PI_COVERAGE_PATH}`], signal);
 	const markers = document.split(/\r?\n/).filter((line) => line.includes("pi-release-reviewed-through:"));
 	if (markers.length !== 1) throw new Error("Expected one reviewed-through marker in the committed coverage document.");
 	const match = /^<!-- pi-release-reviewed-through: (\S+) -->$/.exec(markers[0]);
@@ -183,13 +190,16 @@ async function reviewedThrough(root: string, commit: string): Promise<string> {
 	return match[1];
 }
 
-async function readChangelog(path: string): Promise<string> {
+async function readChangelog(path: string, signal?: AbortSignal): Promise<string> {
+	signal?.throwIfAborted();
 	const file = await open(path, "r");
 	try {
+		signal?.throwIfAborted();
 		const buffer = Buffer.alloc(PI_CHANGELOG_INPUT_CAP_BYTES + 1);
 		let used = 0;
 		while (used < buffer.length) {
 			const { bytesRead } = await file.read(buffer, used, buffer.length - used, null);
+			signal?.throwIfAborted();
 			if (bytesRead === 0) break;
 			used += bytesRead;
 		}
@@ -313,6 +323,7 @@ async function readReviewCoverage(
 	changelogPath: string,
 	main: { commit?: string; error?: string },
 	packageError: string | undefined,
+	signal?: AbortSignal,
 ): Promise<ReviewCoverage> {
 	const result: ReviewCoverage = {
 		state: "unavailable",
@@ -328,12 +339,16 @@ async function readReviewCoverage(
 		input = "review coverage committed on local main";
 		if (main.commit === undefined) throw new Error(main.error ?? "Local main is unavailable.");
 		result.baselineCommit = main.commit;
-		result.baselineVersion = await reviewedThrough(root, main.commit);
+		result.baselineVersion = await reviewedThrough(root, main.commit, signal);
 		const order = compareReleaseVersions(installedVersion, result.baselineVersion);
 		if (order < 0) return { ...result, state: "ahead" };
 		input = "installed Pi changelog";
 		if (packageError !== undefined) throw new Error(`The installed package directory is unavailable: ${packageError}`);
-		result.releases = collectReleases(await readChangelog(changelogPath), result.baselineVersion, installedVersion);
+		result.releases = collectReleases(
+			await readChangelog(changelogPath, signal),
+			result.baselineVersion,
+			installedVersion,
+		);
 		result.notesCut = capNotes(result.releases);
 		result.state = order === 0 ? "aligned" : "behind";
 	} catch (error) {
@@ -419,6 +434,7 @@ async function readCheckoutGraph(
 	main: { commit?: string; error?: string },
 	declared: { packages: DeclaredPackage[]; error?: string },
 	now: () => Date,
+	signal?: AbortSignal,
 ): Promise<PiCheckoutGraph> {
 	const graph = { manifestPath: PI_MANIFEST_PATH, lockfilePath: PI_LOCKFILE_PATH };
 	if (main.commit === undefined) {
@@ -435,7 +451,12 @@ async function readCheckoutGraph(
 		return { ...graph, state: "unavailable", commit: main.commit, observedAt: observedAt(now), packages: [], reason };
 	}
 	try {
-		const lockfile = await git(root, ["show", `${main.commit}:${PI_LOCKFILE_PATH}`], PI_LOCKFILE_INPUT_CAP_BYTES);
+		const lockfile = await git(
+			root,
+			["show", `${main.commit}:${PI_LOCKFILE_PATH}`],
+			signal,
+			PI_LOCKFILE_INPUT_CAP_BYTES,
+		);
 		const packages = resolvedPackages(lockfile, declared.packages);
 		return { ...graph, state: "observed", commit: main.commit, observedAt: observedAt(now), packages };
 	} catch (error) {
@@ -597,7 +618,7 @@ export async function readPiReleaseIntake(options: PiReleaseIntakeOptions): Prom
 	const changelogPath = host.dir === "" ? "" : join(host.dir, "CHANGELOG.md");
 	const main: { commit?: string; error?: string } = {};
 	try {
-		main.commit = await localMainCommit(options.harnessRoot);
+		main.commit = await localMainCommit(options.harnessRoot, options.signal);
 	} catch (error) {
 		main.error = failure(error);
 	}
@@ -605,7 +626,7 @@ export async function readPiReleaseIntake(options: PiReleaseIntakeOptions): Prom
 	if (main.commit !== undefined) {
 		try {
 			declared.packages = declaredPiPackages(
-				await git(options.harnessRoot, ["show", `${main.commit}:${PI_MANIFEST_PATH}`]),
+				await git(options.harnessRoot, ["show", `${main.commit}:${PI_MANIFEST_PATH}`], options.signal),
 			);
 		} catch (error) {
 			declared.error = failure(error);
@@ -613,8 +634,8 @@ export async function readPiReleaseIntake(options: PiReleaseIntakeOptions): Prom
 	}
 	const names = [...new Set([PI_HOST_PACKAGE, ...declared.packages.map((entry) => entry.name)])].sort();
 	const [coverage, graph, publication] = await Promise.all([
-		readReviewCoverage(options.harnessRoot, installedVersion, changelogPath, main, host.error),
-		readCheckoutGraph(options.harnessRoot, main, declared, now),
+		readReviewCoverage(options.harnessRoot, installedVersion, changelogPath, main, host.error, options.signal),
+		readCheckoutGraph(options.harnessRoot, main, declared, now, options.signal),
 		readPublication(names, {
 			fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
 			now,

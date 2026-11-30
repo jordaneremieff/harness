@@ -305,6 +305,34 @@ test("an invalid direction is refused before any submission", async () => {
 	}
 });
 
+test("host shutdown during the release read prevents a Durable kickoff", async (t) => {
+	const shutdown = new AbortController();
+	const registry = controlledRegistry(t, () => {
+		shutdown.abort(new Error("Host shutdown"));
+		return "hang";
+	});
+	const contribution = createEvoContribution({ source: ENTRYPOINT });
+	const command = contribution.commands?.[0];
+	assert.ok(command);
+	const { harness, conversation, host } = await openHarness(contribution, "/workspace/current-project");
+	try {
+		await assert.rejects(
+			command.run({
+				args: "Review release facts",
+				conversation,
+				context: BACKGROUND_CONTEXT,
+				host: { ...host, signal: shutdown.signal },
+				invocationId: "evo-host-shutdown",
+			}),
+			/Host shutdown/,
+		);
+		assert.ok(registry.requests.length > 0);
+		assert.deepEqual(await userTexts(conversation), []);
+	} finally {
+		await harness.close(BACKGROUND_CONTEXT);
+	}
+});
+
 test("the native kickoff carries the four version facts from their own sources", { timeout: 20_000 }, async (t) => {
 	const newer = nextPatch(VERSION);
 	const registry = controlledRegistry(t, (name) => ({ latest: name === PI_HOST_PACKAGE ? newer : VERSION }));

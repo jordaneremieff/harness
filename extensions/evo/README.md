@@ -151,8 +151,9 @@ requests, which run in parallel; a request that ignores cancellation cannot
 extend it. Each answer is capped at 16,000 bytes, and the read covers at most
 32 declared packages. Git reads keep the limits that release review states. The
 kickoff lists at most eight other resolved copies per package, with a count of
-the rest. A Durable command call ends the registry read when its caller cancels
-it.
+the rest. If the caller cancels or the host shuts down during Durable release
+intake, Evo stops the Git and registry reads, checks for cancellation at
+changelog read boundaries, and submits no kickoff.
 
 Each fact records its own failure with a reason and an observation time. Published
 versions are partial when some packages have no answer, or when the declared set

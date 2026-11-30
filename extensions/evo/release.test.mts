@@ -720,6 +720,17 @@ test("a registry that never answers is cut off at the deadline", async (t) => {
 	assert.equal(unavailable.state, "behind");
 });
 
+test("a pre-cancelled intake does not read the local main commit or registry", async (t) => {
+	const fixture = setup("0.99.2");
+	t.after(fixture.close);
+	const report = await fixture.read("0.99.2", { signal: AbortSignal.abort(new Error("Intake cancelled")) });
+	assert.equal(report.baselineCommit, undefined);
+	assert.equal(report.state, "unavailable");
+	assert.match(report.reason ?? "", /Intake cancelled/);
+	assert.equal(report.graph.state, "unavailable");
+	assert.deepEqual(fixture.registry.requests, []);
+});
+
 test("offline mode and caller cancellation end the registry read", async (t) => {
 	const fixture = setup("0.99.2");
 	t.after(fixture.close);
@@ -748,7 +759,6 @@ test("offline mode and caller cancellation end the registry read", async (t) => 
 	const release = await cancelled.read("0.99.2", { signal: controller.signal });
 	assert.equal(release.publication.state, "unavailable");
 	assert.equal(release.publication.reason, "The caller cancelled the read.");
-	assert.equal(release.state, "aligned");
 });
 
 const HOST_ONLY =
