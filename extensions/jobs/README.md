@@ -38,11 +38,11 @@ out. The factor and the floor leave room for a
 machine that concurrent work slows down, and a hang still ends within minutes
 instead of hours.
 
-A background job admitted without a limit gets one more sentence in its
-[next step](#next-step-while-a-job-runs): it has no time limit, a hang sends no
-completion, and a command that should finish and can safely start again is
-cancelled and started again with `timeout`. A job with a limit gets no such
-sentence, and print and JSON runs carry no next step.
+The [next step](#next-step-while-a-job-runs) for a background job without a
+limit explains that a hang sends no completion. It advises cancellation only
+if continued execution poses a concrete cost or hang risk, and a restart with
+`timeout` only if the command is safe to repeat. A job with a limit needs no
+such advice, and print and JSON runs carry no next step.
 
 A foreground timeout is Pi's native error result, `Command timed out after N
 seconds`, with the output so far. A background timeout settles the job

@@ -45,12 +45,12 @@ export function timeoutGuidance(route: CompletionRoute): string {
 
 /**
  * The next step after `bash` admits a background job. A job without a time limit also gets the consequence of a hang
- * and the remedy while a new start still costs little.
+ * and distinguishes a concrete reason to intervene from an omitted limit alone.
  */
 export function admittedNextStep(id: string, route: CompletionRoute, timeoutSeconds?: number): string {
 	const limit =
 		timeoutSeconds === undefined
-			? ` It has no time limit: if it hangs, no completion ever arrives ${START[route]}. If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs.`
+			? ` It has no time limit: if it hangs, no completion ever arrives ${START[route]}. Do not cancel solely because the limit was omitted. If continuing poses a concrete cost or hang risk, cancel the job if safe. Restart with timeout set only if the command is safe to repeat.`
 			: "";
 	return `Job ${id} runs in the background. ${capitalize(ARRIVAL[route])}; do not check its status or logs to wait for it.${limit} Continue other ready work; if none is ready, ${END[route]}.`;
 }

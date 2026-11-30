@@ -16,7 +16,7 @@ import { createJobActivity, formatStatusRecord, recordId } from "./activity.ts";
 import { COMPLETION_LIMITS, JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import registerJobs from "./index.ts";
 import { JOB_LIMITS, type JobLogs, type JobSnapshot } from "./manager.ts";
-import { TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
+import { admittedNextStep, TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
 import { YIELD_ENDED_TEXT, YIELD_REFUSED, YIELD_TOOL, type YieldDetails } from "./yield.ts";
 
 interface Result {
@@ -738,10 +738,7 @@ describe("Command Jobs adapter", () => {
 			);
 			assert.deepEqual(started.structuredContent, started.details, "the next step stays out of the structured result");
 			const unlimited = await call("bash", { command: "sleep 30", background: true });
-			assert.equal(
-				stepOf(textOf(unlimited)),
-				`Job ${jobOf(unlimited).id} runs in the background. Its completion message arrives only after your turn ends; do not check its status or logs to wait for it. It has no time limit: if it hangs, no completion ever arrives to start your next turn. If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs. ${end}`,
-			);
+			assert.equal(stepOf(textOf(unlimited)), admittedNextStep(jobOf(unlimited).id, "turn"));
 			await call("jobs", { action: "cancel", id: jobOf(unlimited).id });
 
 			const first = await call("jobs", { action: "status", id });

@@ -23,7 +23,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import { createJobsContribution, JOB_TASK_NAME, type DurableContributionHost, type JobInput } from "./durable.ts";
-import { TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
+import { admittedNextStep, TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
 import { FINISHED_LIMIT, readPanelSnapshot } from "./panel-protocol.ts";
 
 const ENTRYPOINT = fileURLToPath(new URL("./index.ts", import.meta.url));
@@ -1100,12 +1100,7 @@ test("reads of a running job tell the agent to end the run, and the third check 
 		const end =
 			"Continue other ready work; if none is ready, end this run now, and the completion starts the next run.";
 		const firstStep = `Job ${admitted} still runs. If you are waiting for it to finish, do not check it again: ${arrival}, so another check only postpones it. ${end}`;
-		assert.ok(
-			admission?.text.endsWith(
-				`\n\nJob ${admitted} runs in the background. Its completion arrives as a new input only after this run ends; do not check its status or logs to wait for it. It has no time limit: if it hangs, no completion ever arrives to start the next run. If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs. ${end}`,
-			),
-			admission?.text,
-		);
+		assert.ok(admission?.text.endsWith(`\n\n${admittedNextStep(admitted, "run")}`), admission?.text);
 		assert.ok(first?.text.endsWith(`\n\n${firstStep}`), first?.text);
 		const second = `This is check 2 of job ${admitted} in a row while it runs, and check 3 in a row is refused. If you are waiting for it to finish, stop checking: ${arrival}. ${end}`;
 		const at = logs?.text.indexOf(second) ?? -1;

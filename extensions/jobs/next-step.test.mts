@@ -55,7 +55,7 @@ test("an admitted job without a time limit names the consequence of a hang and t
 	const turnEnd =
 		" Continue other ready work; if none is ready, call jobs_yield now, and the completion starts your next turn.";
 	const remedy =
-		"If the command should finish and can safely start again, cancel the job and start it again with timeout set; leave the limit out only for a server or watcher that you stop through jobs.";
+		"Do not cancel solely because the limit was omitted. If continuing poses a concrete cost or hang risk, cancel the job if safe. Restart with timeout set only if the command is safe to repeat.";
 	assert.equal(admittedNextStep("7", "turn", 600), `${turn}${turnEnd}`);
 	assert.equal(
 		admittedNextStep("7", "turn"),
