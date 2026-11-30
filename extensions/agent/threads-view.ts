@@ -1313,7 +1313,7 @@ export class ThreadsView {
 				x: x0,
 				y: 1 + Math.max(0, top),
 				width,
-				height: Math.min(block.size, room - Math.max(0, top)),
+				height: Math.min(room, top + block.size) - Math.max(0, top),
 				click: () => {
 					this.select(block.id);
 					this.region = this.wide ? "list" : "exchange";
@@ -1835,9 +1835,10 @@ export class ThreadsView {
 		const name = truncateToWidth(operator ? "You" : this.name(event.sender), room, "…", false);
 		let first = `${" ".repeat(CARD_PADDING)}${theme.bold(theme.fg("accent", name))}`;
 		let used = CARD_PADDING + visibleWidth(name);
-		if (role && used + 3 + role.length <= room + CARD_PADDING) {
+		const roleWidth = visibleWidth(role);
+		if (role && used + 3 + roleWidth <= room + CARD_PADDING) {
 			first += `${theme.fg("muted", " · ")}${theme.fg("muted", role)}`;
-			used += 3 + role.length;
+			used += 3 + roleWidth;
 		}
 		first += `${" ".repeat(Math.max(1, card - used - visibleWidth(right)))}${theme.fg("muted", right)}`;
 		const rows = [halfRow(theme, undefined, CARD_HEADER, card), theme.bg(CARD_HEADER, first)];

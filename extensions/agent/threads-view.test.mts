@@ -1907,6 +1907,93 @@ it("a framed Threads view adds the z size action before Escape and hides it whil
 	}
 });
 
+it("a top-clipped thread does not claim the blank row after it", async () => {
+	const width = 140;
+	const height = 5;
+	const state = { selected: undefined as string | undefined, drafts: new Map() };
+	const view = new ThreadsView({
+		tui: { terminal: { rows: height, columns: width }, requestRender() {} } as unknown as TUI,
+		theme,
+		keys: new KeybindingsManager(TUI_KEYBINDINGS),
+		state,
+		collaborate: async (input) =>
+			input.action === "list"
+				? {
+						items: [thread("open"), thread("closed", { closed: true })],
+						nextCursor: null,
+						coverage: { complete: true, visited: 1, omitted: 0 },
+					}
+				: page("open", [event(1)]),
+		nameFor: (id) => id,
+		exactTime: () => false,
+		toggleTime() {},
+		redraw() {},
+		onExit() {},
+	});
+	try {
+		view.open();
+		await settle();
+		const lines = () =>
+			view.render(width, height, 48).map((line) => stripVTControlCharacters(line.split("│")[0] ?? ""));
+		const mouse = (y: number) => ({
+			type: "click" as const,
+			button: "left" as const,
+			x: 2,
+			y,
+			screenX: 2,
+			screenY: y,
+			width,
+			height,
+			shift: false,
+			alt: false,
+			ctrl: false,
+			clickCount: 1,
+		});
+		assert.match(lines()[1], /Thread open/u);
+		assert.equal(view.handleMouse({ ...mouse(1), type: "wheel", button: "none", wheelDelta: 1 })?.handled, true);
+		const clipped = lines();
+		assert.match(clipped[1], /2 members/u);
+		assert.equal(clipped[2].trim(), "");
+		assert.match(clipped[3], /Closed/u);
+		assert.equal(view.handleMouse(mouse(2)), undefined, "the separator is not part of the thread");
+		assert.equal(view.handleMouse(mouse(1))?.handled, true, "the visible metadata still selects the thread");
+	} finally {
+		view.dispose();
+	}
+});
+
+it("a thread post keeps a role label that fits in cells but not in UTF-16 units", async () => {
+	const width = 140;
+	const height = 26;
+	const visibleName = "e\u0301".repeat(45);
+	const view = new ThreadsView({
+		tui: { terminal: { rows: height, columns: width }, requestRender() {} } as unknown as TUI,
+		theme,
+		keys: new KeybindingsManager(TUI_KEYBINDINGS),
+		state: { selected: undefined, drafts: new Map() },
+		collaborate: async (input) =>
+			input.action === "list"
+				? { items: [thread("t1")], nextCursor: null, coverage: { complete: true, visited: 1, omitted: 0 } }
+				: page("t1", [event(1, { origin: "operator" })]),
+		nameFor: () => visibleName,
+		exactTime: () => false,
+		toggleTime() {},
+		redraw() {},
+		onExit() {},
+	});
+	try {
+		view.open();
+		await settle();
+		const rows = view.render(width, height, 48).map(stripVTControlCharacters);
+		const author = rows.find((line) => line.includes("You"));
+		assert.ok(author);
+		assert.ok(author.includes(`You · via ${visibleName} · lead`));
+		assert.equal(visibleWidth(author), width);
+	} finally {
+		view.dispose();
+	}
+});
+
 it("an unchanged exchange frame reads each sender once and returns the assembled rows", async () => {
 	const senders = ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"];
 	const events = Array.from({ length: 20 }, (_, index) =>
