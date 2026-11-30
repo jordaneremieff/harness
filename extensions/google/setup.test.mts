@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { ACCOUNT, createFake, errorCode, methodCalls } from "./fake-gws.test-support.mts";
 import { sha256 } from "./files.ts";
 import { GoogleRuntime, SCOPES } from "./gws.ts";
-import { importClient, installGws, parseSetupArgs, type SetupDeps, scopesFor, setup } from "./setup.ts";
+import { managedExecutable } from "./settings.ts";
+import { importClient, installGws, parseSetupArgs, type SetupDeps, scopesFor, setup, update } from "./setup.ts";
 
 const DESKTOP_CLIENT = {
 	installed: {
@@ -81,6 +82,63 @@ test("installGws installs a verified archive once and refuses a digest mismatch"
 		await assert.rejects(stat(other));
 	} finally {
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("managed downloads use deadlines, reject oversized bodies and cancel their readers", async () => {
+	const fake = await createFake();
+	try {
+		const executable = managedExecutable(fake.agentDir);
+		const release = { version: "0.22.5", assets: { test: { name: "gws.tar.gz", sha256: "0".repeat(64) } } };
+		const oversizedArchive = new Response("tiny", { headers: { "content-length": String(100 * 1024 * 1024) } });
+		await assert.rejects(
+			installGws(
+				executable,
+				deps({
+					release,
+					fetch: async (_url, init) => {
+						assert.ok(init?.signal instanceof AbortSignal);
+						return oversizedArchive;
+					},
+				}),
+			),
+			{ code: "DOWNLOAD_FAILED", message: /size limit/ },
+		);
+		assert.equal(oversizedArchive.bodyUsed, true);
+		await assert.rejects(stat(executable), { code: "ENOENT" });
+
+		await mkdir(join(executable, ".."), { recursive: true });
+		await writeFile(executable, '#!/bin/sh\necho "gws 0.22.5"\n', { mode: 0o755 });
+		const { PI_GOOGLE_EXECUTABLE: _override, ...env } = fake.env;
+		let pushes = 0;
+		let cancelled = false;
+		const manifest = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (pushes >= 8) return controller.close();
+				const text = pushes++ === 0 ? '{"tag_name":"v99.0.0"}' : "";
+				controller.enqueue(Buffer.from(text.padEnd(128 * 1024, " ")));
+			},
+			cancel() {
+				cancelled = true;
+			},
+		});
+		let deadline: AbortSignal | null | undefined;
+		const report = await update(
+			{ agentDir: fake.agentDir, env },
+			deps({
+				release,
+				fetch: async (_url, init) => {
+					deadline = init?.signal;
+					return new Response(manifest);
+				},
+			}),
+		);
+		assert.ok(deadline instanceof AbortSignal);
+		assert.equal(report.latest, undefined);
+		assert.equal(cancelled, true);
+		assert.ok(pushes < 8);
+	} finally {
+		await fake.cleanup();
 	}
 });
 

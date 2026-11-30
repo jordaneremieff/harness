@@ -31,8 +31,10 @@ const WRITE_SCOPES: Record<Service, string[]> = {
 	tasks: [SCOPES.tasks],
 };
 const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
+const RELEASE_INFO_MAX_BYTES = 256 * 1024;
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 60 * 1000;
+const DOWNLOAD_TIMEOUT_MS = 60 * 1000;
 
 type LoginStream = "stdout" | "stderr";
 
@@ -119,6 +121,39 @@ async function reportsVersion(executable: string, version: string): Promise<bool
 	return result?.code === 0 && new RegExp(`(?:^|\\s)${version.replaceAll(".", "\\.")}(?:\\s|$)`).test(result.stdout);
 }
 
+async function downloadBytes(
+	fetch: typeof globalThis.fetch,
+	url: string,
+	maxBytes: number,
+	label: string,
+	headers?: HeadersInit,
+): Promise<Buffer> {
+	const response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+	const reader = response.body?.getReader();
+	const overLimit = () => new GoogleError("DOWNLOAD_FAILED", `${label} exceeds the size limit.`);
+	try {
+		if (!response.ok) throw new GoogleError("DOWNLOAD_FAILED", `${label} returned HTTP ${response.status}.`, true);
+		if (Number(response.headers.get("content-length")) > maxBytes) throw overLimit();
+		const chunks: Uint8Array[] = [];
+		let bytes = 0;
+		if (reader) {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				bytes += value.byteLength;
+				if (bytes > maxBytes) throw overLimit();
+				if (value.byteLength) chunks.push(value);
+			}
+		}
+		return Buffer.concat(chunks, bytes);
+	} catch (error) {
+		void reader?.cancel().catch(() => undefined);
+		throw error;
+	} finally {
+		reader?.releaseLock();
+	}
+}
+
 /** Install the pinned gws release at `executable` unless it already reports the pinned version. */
 export async function installGws(executable: string, deps: SetupDeps): Promise<{ installed: boolean }> {
 	const { release } = deps;
@@ -130,12 +165,12 @@ export async function installGws(executable: string, deps: SetupDeps): Promise<{
 			`No pinned gws ${release.version} archive exists for ${deps.platformKey}.`,
 		);
 	deps.log(`Downloading gws ${release.version} (${asset.name}).`);
-	const response = await deps.fetch(releaseUrl(release.version, asset.name));
-	if (!response.ok)
-		throw new GoogleError("DOWNLOAD_FAILED", `The gws download returned HTTP ${response.status}.`, true);
-	const archive = Buffer.from(await response.arrayBuffer());
-	if (archive.length > ARCHIVE_MAX_BYTES)
-		throw new GoogleError("DOWNLOAD_FAILED", "The gws archive exceeds the size limit.");
+	const archive = await downloadBytes(
+		deps.fetch,
+		releaseUrl(release.version, asset.name),
+		ARCHIVE_MAX_BYTES,
+		"The gws download",
+	);
 	if (sha256(archive) !== asset.sha256)
 		throw new GoogleError("CHECKSUM_MISMATCH", "The gws archive does not match its pinned SHA-256 digest.");
 	await mkdir(dirname(executable), { recursive: true, mode: 0o755 });
@@ -273,11 +308,14 @@ export async function update(options: { agentDir: string; env: Environment }, de
 			"google.executable points outside the managed install; update that copy yourself.",
 		);
 	const { installed } = await installGws(target.executable, deps);
-	const latest = await deps
-		.fetch("https://api.github.com/repos/googleworkspace/cli/releases/latest", {
-			headers: { accept: "application/vnd.github+json" },
-		})
-		.then(async (response) => (response.ok ? ((await response.json()) as { tag_name?: unknown }).tag_name : undefined))
+	const latest = await downloadBytes(
+		deps.fetch,
+		"https://api.github.com/repos/googleworkspace/cli/releases/latest",
+		RELEASE_INFO_MAX_BYTES,
+		"The gws release information",
+		{ accept: "application/vnd.github+json" },
+	)
+		.then((bytes) => (JSON.parse(bytes.toString("utf8")) as { tag_name?: unknown }).tag_name)
 		.catch(() => undefined);
 	return {
 		executable: target.executable,

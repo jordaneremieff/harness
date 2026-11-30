@@ -338,8 +338,11 @@ streams setup output.
 The managed copy lives at `<agentDir>/google/bin/<version>/gws`. Setup
 downloads the macOS archive for the running architecture from the
 `googleworkspace/cli` GitHub release and refuses it unless its SHA-256 matches
-the digest pinned in `release.ts`. A new `gws` version therefore arrives with
-a change to `release.ts`, followed by `/google update`.
+the digest pinned in `release.ts`. Each release request times out after one
+minute. The archive limit is 64 MiB and the upstream release metadata limit is
+256 KiB. Setup refuses an oversized archive; update omits the latest version
+if it cannot read the metadata. A new `gws` version therefore arrives with a
+change to `release.ts`, followed by `/google update`.
 
 Before the first setup, create the OAuth client in a Google Cloud project:
 an External consent screen with your account as a test user, a Desktop app
