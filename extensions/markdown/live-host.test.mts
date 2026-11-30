@@ -111,6 +111,20 @@ function assertEditGuidance(text: string) {
 	assert.match(text, /Offsets count UTF-16 code units at the stated generation/u);
 }
 
+async function nextPaneReply(
+	config: LiveConfig,
+	binding: LiveBinding,
+	operationId: string,
+	after: number,
+): Promise<LiveState> {
+	for (let turn = 0; turn < 10; turn++) {
+		const { state } = await post(config, "/poll", { ...binding, after });
+		if (state.operationId === operationId && (state.status === "answer" || state.status === "error")) return state;
+		after = state.sequence;
+	}
+	throw new Error("No reply arrived within the bounded progress updates.");
+}
+
 function assertPaneReply(state: LiveState, operationId: string, status: LiveState["status"], text: string) {
 	assert.equal(state.operationId, operationId);
 	assert.equal(state.status, status);
@@ -764,11 +778,8 @@ test("the real Durable contribution reconciles lost admission and edits only its
 		}
 		await conversation.waitForIdle(context);
 		assert.equal(source, "Unsaved new");
-		let state: LiveState = { sequence: 0, status: "idle", text: "", truncated: false };
-		for (let turn = 0; turn < 10 && state.status !== "answer"; turn++)
-			state = (await post(config, "/poll", { ...binding, after: state.sequence })).state;
-		assert.equal(state.status, "answer");
-		assert.equal(state.text, "The live buffer is corrected.");
+		const state = await nextPaneReply(config, binding, prompt.operationId, 0);
+		assertPaneReply(state, prompt.operationId, "answer", "The live buffer is corrected.");
 		assert.equal(
 			(await post(config, "/poll", { ...untouched, after: 1 })).state.text,
 			"",
@@ -784,11 +795,8 @@ test("the real Durable contribution reconciles lost admission and edits only its
 		const blank = { ...binding, operationId: randomUUID(), text: "A reply without visible text." };
 		assert.equal((await post(config, "/prompt", blank)).status, "admitted");
 		await conversation.waitForIdle(context);
-		for (let turn = 0; turn < 10; turn++) {
-			state = (await post(config, "/poll", { ...binding, after: state.sequence })).state;
-			if (state.operationId === blank.operationId && (state.status === "answer" || state.status === "error")) break;
-		}
-		assertPaneReply(state, blank.operationId, "error", "The request ended without a text answer.");
+		const blankReply = await nextPaneReply(config, binding, blank.operationId, state.sequence);
+		assertPaneReply(blankReply, blank.operationId, "error", "The request ended without a text answer.");
 		await harness.close(context);
 		await assert.rejects(post(config, "/prompt", { ...binding, operationId: randomUUID(), text: "Closed host" }));
 	} finally {

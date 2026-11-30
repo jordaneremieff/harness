@@ -535,6 +535,13 @@
 			if (hit && codeViews.edit(hit, { oneOff })) return;
 			editor.open(key, { x: c.point.x, y: c.point.y }, { oneOff });
 		}
+		function inspectionImage(target: Element, anchor: HTMLAnchorElement | null) {
+			if (!anchor) return target.closest<HTMLElement>("img[data-image]");
+			if (!anchor.getAttribute("href")?.startsWith("reader-action:inspect-image/")) return null;
+			if (anchor.classList.contains("img-open")) return anchor.querySelector<HTMLElement>("img[data-image]");
+			if (anchor.classList.contains("img-inspect")) return anchor.closest<HTMLElement>("[data-image]");
+			return null;
+		}
 		function followLink(link: HTMLAnchorElement) {
 			const href = link.getAttribute("href") ?? "";
 			if (!href.startsWith("#")) {
@@ -652,12 +659,7 @@
 			((event: MouseEvent) => {
 				const target = event.target as Element;
 				const anchor = target.closest<HTMLAnchorElement>("a");
-				let image: HTMLElement | null = null;
-				if (anchor?.getAttribute("href")?.startsWith("reader-action:inspect-image/")) {
-					if (anchor.classList.contains("img-open")) image = anchor.querySelector("img[data-image]");
-					else if (anchor.classList.contains("img-inspect")) image = anchor.closest("[data-image]");
-				} else if (!anchor) image = target.closest("img[data-image]");
-				const index = Number(image?.dataset.image || NaN);
+				const index = Number(inspectionImage(target, anchor)?.dataset.image || NaN);
 				if (Number.isSafeInteger(index) && index >= 0) {
 					event.preventDefault();
 					event.stopImmediatePropagation();
