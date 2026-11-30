@@ -4,7 +4,7 @@ import { boundOutput } from "@earendil-works/chord/output";
 import * as Durable from "@earendil-works/pi-durable";
 import { googleContribution } from "./durable.ts";
 import { createFake } from "./fake-gws.test-support.mts";
-import { cleanText, RESULT_MAX_BYTES, sliceCleanText, toolResult } from "./result.ts";
+import { cleanText, RESULT_MAX_BYTES, sliceCleanText, TextBudget, toolResult } from "./result.ts";
 import { sheetsTools } from "./sheets.ts";
 import { invoke } from "./tools.ts";
 
@@ -71,6 +71,14 @@ test("cleaned text keeps whole characters and escape sequences at the byte bound
 	assert.equal(cleanText("\u001bx", 6), "\\u001b");
 	assert.equal(cleanText("a\r\nb\rc\u0000", 1024), "a\nb\nc�");
 	assert.equal(cleanText("x".repeat(65536)), "x".repeat(65536));
+});
+
+test("the text budget flags omitted source text, not changes in length during cleaning", () => {
+	const budget = new TextBudget(10);
+	assert.deepEqual(budget.clip("a\r\nb", 3), { text: "a\nb", truncated: false });
+	assert.deepEqual(budget.clip("\u001bxy", 6), { text: "\\u001b", truncated: true });
+	assert.deepEqual(budget.clip("xy"), { text: "x", truncated: true });
+	assert.deepEqual(budget.clip(""), { text: "", truncated: false });
 });
 
 test("a cleaned slice continues exactly across a multibyte byte bound", () => {

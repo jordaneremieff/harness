@@ -77,17 +77,25 @@ function cleanUnit(chars: readonly string[], index: number): { piece: string; st
 	return { piece: "\n", step: chars[index + 1] === "\n" ? 2 : 1 };
 }
 
-/** Remove terminal controls while retaining ordinary newlines and tabs in external text. */
-export function cleanText(value: string, maxBytes = RESULT_MAX_BYTES): string {
+function cleanPrefix(value: string, maxBytes: number): { text: string; truncated: boolean } {
 	let text = "";
 	let bytes = 0;
-	for (const char of value.replaceAll("\r\n", "\n").replaceAll("\r", "\n")) {
-		const piece = cleanChar(char);
+	let afterCR = false;
+	for (const char of value) {
+		const foldedLF = afterCR && char === "\n";
+		afterCR = char === "\r";
+		if (foldedLF) continue;
+		const piece = afterCR ? "\n" : cleanChar(char);
 		bytes += Buffer.byteLength(piece);
-		if (bytes > maxBytes) break;
+		if (bytes > maxBytes) return { text, truncated: true };
 		text += piece;
 	}
-	return text;
+	return { text, truncated: false };
+}
+
+/** Remove terminal controls while retaining ordinary newlines and tabs in external text. */
+export function cleanText(value: string, maxBytes = RESULT_MAX_BYTES): string {
+	return cleanPrefix(value, maxBytes).text;
 }
 
 /** Pattern of the `sourceId` that names one rendering of a paged document. */
@@ -157,13 +165,11 @@ export class TextBudget {
 	clip(value: unknown, maxBytes = 2048): { text: string; truncated: boolean } {
 		const source = typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
 		const budget = Math.max(0, Math.min(maxBytes, this.remaining));
-		let text = cleanText(source, budget);
-		let truncated = text.length < source.length;
+		let { text, truncated } = cleanPrefix(source, budget);
 		if (truncated && budget > 32) {
 			text = `${cleanText(source, budget - 32)}\n[content truncated]`;
 		}
 		this.remaining = Math.max(0, this.remaining - Buffer.byteLength(text));
-		if (this.remaining === 0 && source.length > text.length) truncated = true;
 		return { text, truncated };
 	}
 	/**
