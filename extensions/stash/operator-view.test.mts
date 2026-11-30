@@ -312,6 +312,31 @@ test("returning from an empty scope restarts the aborted preview", async (t) => 
 	assert.ok(await waitFor(() => showsState(view, "open")));
 });
 
+test("an archive search does not invalidate an active recent load", async (t) => {
+	const { dir } = await storeWithTwoRecords();
+	const recent = await loadRecent(dir);
+	const gate = Promise.withResolvers<typeof recent>();
+	t.after(() => gate.resolve(recent));
+	const ops = storeOperations(dir);
+	ops.recent = () => gate.promise;
+	const state = createStashViewState();
+	state.query = "summary";
+	const view = layeredHost().open(ops, state);
+	assert.ok(view.focusNext?.(true));
+	view.handleInput("\u001b[C");
+	view.handleInput("\u001b[B");
+	view.handleInput("/");
+	view.handleInput("\r");
+	assert.ok(await waitFor(() => state.archive?.entries.length === 2));
+	gate.resolve(recent);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.ok(view.focusNext?.(true));
+	view.handleInput("\u001b[D");
+	assert.equal(state.scope, "recent");
+	assert.match(screenOf(view), /Alpha effort/u);
+	assert.doesNotMatch(screenOf(view), /Reading stashes/u);
+});
+
 /** A real frame at a narrow size: the whole ordinary terminal is 80x24, so its body gets 14 rows. */
 function narrowFrame(ops: StashOperations) {
 	return new Frame({

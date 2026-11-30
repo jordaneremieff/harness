@@ -199,7 +199,8 @@ class StashView implements View {
 	/** The preview read in flight, so a superseded read is discarded with its own cache entry. */
 	private previewing?: { id: string; controller: AbortController };
 	/** Monotonic list-read generation: a late older list read never replaces a newer one. */
-	private listLoad = 0;
+	private recentLoad = 0;
+	private archiveLoad = 0;
 	private busy?: string;
 	private rendered?: { key: string; width: number; lines: readonly string[] };
 
@@ -260,18 +261,18 @@ class StashView implements View {
 	}
 
 	private async loadRecent(): Promise<void> {
-		const load = ++this.listLoad;
+		const load = ++this.recentLoad;
 		this.recent = { state: "pending" };
 		this.host.requestRender();
 		try {
 			const value = await this.ops.recent(this.host.signal);
-			if (this.host.signal.aborted || load !== this.listLoad) return;
+			if (this.host.signal.aborted || load !== this.recentLoad) return;
 			this.recent = { state: "ready", value };
 		} catch (error) {
-			if (this.host.signal.aborted || load !== this.listLoad) return;
+			if (this.host.signal.aborted || load !== this.recentLoad) return;
 			this.recent = { state: "failed", error: message(error) };
 		}
-		this.refreshItems();
+		if (this.state.scope === "recent") this.refreshItems();
 	}
 
 	/** A first page for the typed query, or the next page of the shown one. */
@@ -282,20 +283,20 @@ class StashView implements View {
 		const controller = new AbortController();
 		this.searching = controller;
 		const signal = AbortSignal.any([controller.signal, this.host.signal]);
-		const load = ++this.listLoad;
+		const load = ++this.archiveLoad;
 		this.archiveNotice = "Searching full bodies…";
 		this.host.requestRender();
 		try {
 			const prior = cursor === undefined ? undefined : this.state.archive;
 			const view = await this.ops.archive(query, cursor, prior, signal);
-			if (signal.aborted || load !== this.listLoad) return;
+			if (signal.aborted || load !== this.archiveLoad) return;
 			this.state.archive = view;
 			this.archiveNotice = undefined;
 		} catch (error) {
-			if (signal.aborted || load !== this.listLoad) return;
+			if (signal.aborted || load !== this.archiveLoad) return;
 			this.archiveNotice = `Search could not run: ${message(error)}`;
 		}
-		this.refreshItems();
+		if (this.state.scope === "archive") this.refreshItems();
 	}
 
 	/** Read the current view again after an effect, so the list shows the changed record. */
@@ -303,14 +304,14 @@ class StashView implements View {
 		if (this.state.scope === "recent") return this.loadRecent();
 		const view = this.state.archive;
 		if (!view) return;
-		const load = ++this.listLoad;
+		const load = ++this.archiveLoad;
 		const signal = this.host.signal;
 		try {
 			const next = await this.ops.archive(view.query, view.cursor, view, signal);
-			if (signal.aborted || load !== this.listLoad) return;
+			if (signal.aborted || load !== this.archiveLoad) return;
 			this.state.archive = next;
 		} catch (error) {
-			if (signal.aborted || load !== this.listLoad) return;
+			if (signal.aborted || load !== this.archiveLoad) return;
 			this.archiveNotice = `Search could not run: ${message(error)}`;
 		}
 		this.refreshItems();
