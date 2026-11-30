@@ -275,7 +275,10 @@ export class Browser<T> implements View {
 
 	private headerClick(event: TuiMouseEvent): TuiMouseEventResult {
 		this.region = "search";
-		if (event.x >= 8) this.search.handleMouse({ ...event, x: event.x - 8, width: event.width - 8, height: 1 });
+		if (event.x >= 8) {
+			// Input's mouse handler reserves two prompt columns even when its prompt is empty.
+			this.search.handleMouse({ ...event, type: "press", x: event.x - 8 + 2, y: 0, width: event.width - 8, height: 1 });
+		}
 		return { handled: true, focus: true };
 	}
 

@@ -4,13 +4,19 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import {
+	setKeybindings,
+	KeybindingsManager,
+	TUI_KEYBINDINGS,
+	type TuiMouseEvent,
+	visibleWidth,
+} from "@earendil-works/pi-tui";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Frame, type View, type ViewHost } from "./frame.ts";
 import { access, type AccessError, type AccessPage, type AccessRequest } from "./access.ts";
 import { loadCatalog, type Catalog } from "./catalog.ts";
 import { browserEntries, type BrowserEntry } from "./inventory.ts";
-import { pillarsView } from "./operator-view.ts";
+import { createPillarsViewState, pillarsView } from "./operator-view.ts";
 
 initTheme("dark");
 setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));
@@ -149,6 +155,54 @@ test("a source error shows its code and stops further pages; the filter narrows 
 	const filtered = v.screen();
 	assert.match(filtered, /1 of 3 sources match/);
 	assert.ok(!filtered.includes("Pillars Governance ·"));
+});
+
+test("a search click places the cursor after a wide character in both visible windows", async () => {
+	for (const [prefix, width] of [
+		["", 32],
+		["01234567890123456789", 24],
+	] as const) {
+		const state = { ...createPillarsViewState(), query: `${prefix}a界bcdef` };
+		const view = pillarsView(
+			{
+				theme,
+				target: { id: "session", label: "Session" },
+				signal: new AbortController().signal,
+				requestRender() {},
+				notify() {},
+				push() {},
+				back() {},
+				close() {},
+			},
+			{ inventory: async () => entries, read: async () => page() },
+			state,
+		);
+		await turn();
+		view.focused = true;
+		assert.equal(view.handleInput("/"), true);
+		const row = stripVTControlCharacters(view.render(width, 20)[0]);
+		const before = row.indexOf("bcdef");
+		assert.ok(before > 0 && row[before - 1] === "界", row);
+		if (prefix) assert.ok(!row.includes(prefix), row);
+		const x = visibleWidth(row.slice(0, before));
+		const event: TuiMouseEvent = {
+			type: "click",
+			button: "left",
+			x,
+			y: 0,
+			screenX: x,
+			screenY: 0,
+			width,
+			height: 20,
+			shift: false,
+			alt: false,
+			ctrl: false,
+		};
+		assert.equal(view.handleMouse?.(event)?.handled, true);
+		view.handleInput("X");
+		assert.equal(state.query, `${prefix}a界Xbcdef`);
+		view.dispose?.();
+	}
 });
 
 test("the footer shows m read more and r read again, and a footer click reads as its key does", async () => {
