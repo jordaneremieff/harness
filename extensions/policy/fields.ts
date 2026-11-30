@@ -63,7 +63,8 @@ export class TextField {
 
 	handleMouse(event: TuiMouseEvent, labelWidth: number): TuiMouseEventResult | undefined {
 		if (event.x < labelWidth) return { handled: true, focus: true };
-		return this.input.handleMouse({ ...event, x: event.x - labelWidth, width: Math.max(1, event.width - labelWidth) });
+		// Pi's mouse handler reserves two columns for its default prompt, even when ours is empty.
+		return this.input.handleMouse({ ...event, type: "press", button: "left", y: 0, x: event.x - labelWidth + 2 });
 	}
 
 	render(width: number, theme: Theme, labelWidth: number, placeholder = ""): string {

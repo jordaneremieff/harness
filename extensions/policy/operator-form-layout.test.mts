@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { Frame } from "./frame.ts";
+import { TextField } from "./fields.ts";
 import { type PolicyOperations, policyView } from "./operator-view.ts";
 import { data as panelData, snapshot as policySnapshot, scopeContext, viewTheme } from "./view-fixture.mts";
 
@@ -62,6 +63,22 @@ function frame() {
 		close: () => {},
 	});
 }
+
+it("places the field cursor at a completed click after wide and scrolled text", () => {
+	for (const { value, width } of [
+		{ value: "a界b", width: 20 },
+		{ value: "0123456789a界b", width: 12 },
+	]) {
+		const field = new TextField("", value);
+		field.focused = true;
+		const line = plain(field.render(width, viewTheme, 2));
+		const last = line.lastIndexOf("b");
+		assert.ok(last > 2);
+		field.handleMouse({ type: "click", button: "left", x: last + 1, y: 0, width, height: 1 }, 2);
+		field.handleInput("X");
+		assert.equal(field.value, value.slice(0, -1) + "Xb");
+	}
+});
 
 for (const width of [80, 120]) {
 	it(`the Set data validation error is visible at ${width} columns in a 14-row frame`, async () => {
