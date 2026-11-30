@@ -133,6 +133,31 @@ it("a key the view's hints claim stays with the view and its action lists in Mor
 	assert.equal(runs, 1, "the More entry runs the action");
 });
 
+it("More draws its selected action inside a one- or two-row body and maps the click to that row", () => {
+	for (const notice of [false, true]) {
+		const ran: string[] = [];
+		const { inspector, lines } = mount(
+			probe("Root", {
+				actions: () => ["First", "Second", "Third"].map((label) => ({ id: label, label, run: () => ran.push(label) })),
+			}),
+			4,
+		);
+		if (notice) probes.get("Root")?.host?.notify("Saved draft");
+		lines();
+		inspector.handleInput("x");
+		inspector.handleInput("\x1b[B");
+		const shown = lines();
+		assert.equal(shown.length, 4);
+		const y = shown.findIndex((line) => line.includes("Second"));
+		assert.equal(y, notice ? 1 : 2, "the selected action fits without replacing the notice or footer");
+		if (notice) assert.match(shown[2] ?? "", /Saved draft/u);
+		assert.match(shown[3] ?? "", /close menu/u);
+		click(inspector, 10, y, 4);
+		assert.deepEqual(ran, ["Second"]);
+		inspector.dispose();
+	}
+});
+
 it("a click on a key-row control runs exactly what its key runs", () => {
 	let runs = 0;
 	const { inspector, lines } = mount(

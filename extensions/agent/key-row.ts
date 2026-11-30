@@ -220,18 +220,20 @@ export class KeyRow {
 
 	/** The open More menu over the lower body rows: every control the row does not show, with its key. */
 	renderMenu(width: number, height: number, theme: Theme, hits: HitMap, y0: number, x0 = 0): string[] {
+		if (height < 1) return [];
 		const items = this.listed;
 		this.index = Math.max(0, Math.min(items.length - 1, this.index));
-		const room = Math.max(1, height - 1);
-		const overflow = items.length > room;
-		const rows = overflow ? Math.max(1, room - 1) : items.length;
+		const heading = height > 1 || items.length === 0 ? 1 : 0;
+		const room = height - heading;
+		const overflow = room > 1 && items.length > room;
+		const rows = overflow ? room - 1 : Math.min(items.length, room);
 		const start = Math.max(0, Math.min(items.length - rows, this.index - Math.floor(rows / 2)));
 		const keyColumn = Math.min(14, Math.max(0, ...items.map((item) => visibleWidth(keysText(item.keys)))));
-		const lines = [fitCells(theme.fg("muted", `More${start > 0 ? ` · ↑ ${start} more` : ""}`), width)];
+		const lines = heading ? [fitCells(theme.fg("muted", `More${start > 0 ? ` · ↑ ${start} more` : ""}`), width)] : [];
 		items.slice(start, start + rows).forEach((item, offset) => {
 			const index = start + offset;
 			lines.push(menuRow(item, index === this.index, keyColumn, width, theme));
-			hits.add({ x: x0, y: y0 + 1 + offset, width, height: 1, click: () => this.choose(index) });
+			hits.add({ x: x0, y: y0 + heading + offset, width, height: 1, click: () => this.choose(index) });
 		});
 		const below = items.length - start - rows;
 		if (overflow)
