@@ -108,19 +108,20 @@ export class LiveObservationService {
 		};
 	}
 
-	/** Open or reuse one token. Repeated calls with the same token return the current frame. */
+	/** Open or reuse one token. Reuse requires the same scope. */
 	open(token: string, scope: ObservationScope): Promise<ObservationFrame> {
 		return this.serialize(() => this.openToken(token, scope));
 	}
 
 	private async openToken(token: string, scope: ObservationScope): Promise<ObservationFrame> {
+		const key = scope.scope === "conversation" ? `conversation:${scope.conversationId}` : "tasks";
 		const existing = this.tokens.get(token);
 		if (existing) {
+			if (existing.key !== key) throw new Error("Observation token is bound to a different scope");
 			const frame = await this.tokenFrame(token);
 			if (frame === undefined) throw new Error(`observation token ${token} has no frame`);
 			return frame;
 		}
-		const key = scope.scope === "conversation" ? `conversation:${scope.conversationId}` : "tasks";
 		const state =
 			scope.scope === "conversation"
 				? await this.acquireConversation(scope.conversationId)
