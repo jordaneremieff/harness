@@ -59,6 +59,7 @@ import { readableControlText } from "./control-result.ts";
 import { matchesSchema } from "./schema-check.ts";
 import {
 	answerMessage,
+	deferred,
 	fixtureModelId,
 	fixtureProvider,
 	fixtureRegistry,
@@ -462,6 +463,57 @@ it("uses the retained reader and connection for a native target, then closes the
 		await delivery.close();
 	}
 	assert.deepEqual(closed, [true]);
+});
+
+it("cancels pending target acquisition before delivery close resolves", { timeout: 10000 }, async (t) => {
+	const root = fixtureRoot(t);
+	const sourceId = randomUUID();
+	const path = join(root, "source.sqlite");
+	const source = await openHost(path, sourceId, root);
+	t.after(() => source.close());
+	const catalog = new AgentCatalog(root);
+	const target = catalog.create(sourceMetadata(root, randomUUID(), join(root, "target.sqlite")));
+	await recordReport(
+		source.harness,
+		{
+			ownerId: target.storageId,
+			senderIdentity: sourceId,
+			message: "Pending delivery",
+			requestId: "pending-delivery",
+		},
+		BACKGROUND_CONTEXT,
+	);
+	const entered = deferred();
+	const cleanup = deferred();
+	let cancelled = false;
+	const delivery = startDurableDelivery({
+		host: source,
+		metadata: sourceMetadata(root, sourceId, path),
+		catalog,
+		signal: new AbortController().signal,
+		connectTarget: async (_record, signal) => {
+			const abort = () => {
+				cancelled = true;
+				cleanup.resolve();
+			};
+			signal?.addEventListener("abort", abort, { once: true });
+			entered.resolve();
+			await cleanup.promise;
+			throw signal?.reason ?? new Error("Target closed in test cleanup");
+		},
+	});
+	let closing: Promise<void> | undefined;
+	try {
+		await entered.promise;
+		closing = delivery.close();
+		await new Promise<void>(setImmediate);
+		assert.equal(cancelled, true);
+		await closing;
+		assert.ok((await deliveryState(source))?.reports.some((report) => report.acknowledged === false));
+	} finally {
+		cleanup.resolve();
+		await (closing ?? delivery.close());
+	}
 });
 
 it("does not broadcast an unresolved native delivery to ordinary primaries", { timeout: 10000 }, async (t) => {

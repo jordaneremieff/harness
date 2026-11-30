@@ -396,7 +396,7 @@ export async function deliverColdRuntime(
 						return undefined;
 					}
 				},
-				connectTarget: (record) => targets.connectNative(record.storageId),
+				connectTarget: (record, signal) => targets.connectNative(record.storageId, true, signal),
 				onError: (error) => {
 					process.stderr.write(`Cold delivery: ${error.message}\n`);
 				},
@@ -1418,7 +1418,7 @@ export async function createDurableRuntime(
 				for (const listener of quiescentListeners) listener();
 			},
 			readTarget: readDeliveryTarget,
-			connectTarget: (record) => targets.connectNative(record.storageId),
+			connectTarget: (record, signal) => targets.connectNative(record.storageId, true, signal),
 			onClose: () => targets.close(),
 			onError: (error) => {
 				process.stderr.write(`Agent delivery: ${error.message}\n`);

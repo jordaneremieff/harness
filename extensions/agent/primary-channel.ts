@@ -1,3 +1,4 @@
+import { awaitWithContext, BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 /**
  * primary-channel: the local endpoint through which a Durable host reaches the
  * ordinary primary session that owns it.
@@ -279,7 +280,7 @@ export interface PrimaryChannelConnection {
 	/** False once the link to the primary closed; a call that failed then never reached a decision of the primary. */
 	readonly connected: boolean;
 	info(): Promise<PrimaryInfo>;
-	deliver(message: PrimaryDelivery): Promise<void>;
+	deliver(message: PrimaryDelivery, signal?: AbortSignal): Promise<void>;
 	/**
 	 * Ask the primary UI for one decision. The request uses the human-decision
 	 * deadline, not the handshake deadline, and the caller's signal cancels it.
@@ -1101,7 +1102,9 @@ export async function connectPrimaryChannel(options: {
 	readonly id: string;
 	readonly sessionsRoot: string;
 	readonly timeoutMs?: number;
+	readonly signal?: AbortSignal;
 }): Promise<PrimaryChannelConnection> {
+	options.signal?.throwIfAborted();
 	if (!UUID_ANY.test(options.id))
 		throw new PrimaryChannelUnavailableError(
 			`primary id ${JSON.stringify(options.id)} is not a canonical UUID; no primary channel was read`,
@@ -1114,7 +1117,16 @@ export async function connectPrimaryChannel(options: {
 		throw primaryEndpointIncompatibleError(options.id, endpointVersionLabel(endpoint.version));
 	let client: TransportClient;
 	try {
-		client = await connectClient(options.id, endpoint.socketPath, endpoint.serverId, timeoutMs);
+		const pending = connectClient(options.id, endpoint.socketPath, endpoint.serverId, timeoutMs);
+		try {
+			client =
+				options.signal === undefined
+					? await pending
+					: await awaitWithContext(pending, withAbortSignal(options.signal, BACKGROUND_CONTEXT));
+		} catch (error) {
+			if (options.signal?.aborted) void pending.then((late) => late.dispose()).catch(() => undefined);
+			throw error;
+		}
 	} catch (error) {
 		throw new PrimaryChannelUnavailableError(
 			`primary channel ${options.id} is registered but unreachable: ${error instanceof Error ? error.message : String(error)}`,
@@ -1140,7 +1152,7 @@ export async function connectPrimaryChannel(options: {
 				return client.connected;
 			},
 			info: async () => (await invoke("info", undefined, timeoutMs)) as PrimaryInfo,
-			deliver: async (message) => {
+			deliver: async (message, signal) => {
 				if (message.requireRetained !== undefined && typeof message.requireRetained !== "boolean")
 					throw new TypeError("deliver requireRetained must be a boolean");
 				await invoke(
@@ -1152,6 +1164,7 @@ export async function connectPrimaryChannel(options: {
 						...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }),
 					},
 					timeoutMs,
+					signal,
 				);
 			},
 			trustPrompt: async (cwd, signal) => {

@@ -758,7 +758,13 @@ export class AgentManager {
 		}
 	}
 
-	private async connection(record: CatalogRecord, primary?: PrimaryClient, launch = true): Promise<HostConnection> {
+	private async connection(
+		record: CatalogRecord,
+		primary?: PrimaryClient,
+		launch = true,
+		signal?: AbortSignal,
+	): Promise<HostConnection> {
+		signal?.throwIfAborted();
 		if (this.shuttingDown) throw new Error("Agent manager is closed");
 		const existing = this.clients.get(record.storageId);
 		if (existing && !existing.closed) return existing;
@@ -768,14 +774,14 @@ export class AgentManager {
 			try {
 				return await pending;
 			} catch {
-				return this.connection(record, primary, true);
+				return this.connection(record, primary, true, signal);
 			}
 		}
 		if (!launch) this.attaching.add(record.storageId);
 		const acquire = launch ? (this.options.acquire ?? acquireHost) : (this.options.connect ?? connectHost);
 		const metadata = hostMetadata(record, this.options.packageDir);
 		const open = Promise.resolve()
-			.then(() => acquire(metadata, MANAGED_LINK))
+			.then(() => acquire(metadata, signal === undefined ? MANAGED_LINK : { ...MANAGED_LINK, signal }))
 			.then((client) => this.adoptClient(record, client, primary))
 			.finally(() => {
 				this.opening.delete(record.storageId);
@@ -914,8 +920,8 @@ export class AgentManager {
 	}
 
 	/** The caller owns this manager and closes it after waits or subscriptions finish. */
-	async connectNative(sessionId: string, launch = true): Promise<HostConnection> {
-		return this.connection(this.nativeTarget(sessionId), undefined, launch);
+	async connectNative(sessionId: string, launch = true, signal?: AbortSignal): Promise<HostConnection> {
+		return this.connection(this.nativeTarget(sessionId), undefined, launch, signal);
 	}
 
 	async resolveTarget(selector: string, signal?: AbortSignal): Promise<string> {

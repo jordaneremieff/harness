@@ -177,7 +177,7 @@ export interface DurableDeliveryOptions {
 	/** Resolve native namespace ownership; undefined means a separately verified ordinary target. */
 	readonly readTarget?: (identity: string) => CatalogRecord | undefined;
 	/** Connect through the resolved target's retained source and installation. */
-	readonly connectTarget?: (record: CatalogRecord) => Promise<HostConnection>;
+	readonly connectTarget?: (record: CatalogRecord, signal: AbortSignal) => Promise<HostConnection>;
 	/** Release the namespace resolver after target links and in-flight delivery close. */
 	readonly onClose?: () => void | Promise<void>;
 	/** Base delay after a transient failure; doubles to 30 s. Defaults to 500 ms. */
@@ -1296,8 +1296,13 @@ function parkedCheckInWaits(
  * `close()` releases all of them.
  */
 export function startDurableDelivery(options: DurableDeliveryOptions): DurableDelivery {
-	const { host, metadata, catalog, signal, onError } = options;
-	const acquire = options.acquire ?? acquireHost;
+	const { host, metadata, catalog, onError } = options;
+	const lifetime = new AbortController();
+	const signal = AbortSignal.any([options.signal, lifetime.signal]);
+	const connectTarget =
+		options.connectTarget ??
+		((record: CatalogRecord, signal: AbortSignal) =>
+			(options.acquire ?? acquireHost)(hostMetadata(record, metadata.packageDir), { signal }));
 	const sessionsRoot = resolve(
 		options.sessionsRoot ?? process.env.PI_AGENT_SESSIONS_DIR ?? join(metadata.agentDir, "agent-sessions"),
 	);
@@ -1424,11 +1429,9 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		if (existing) targets.delete(record.storageId);
 		let connection: HostConnection;
 		try {
-			connection = await (options.connectTarget
-				? options.connectTarget(record)
-				: acquire(hostMetadata(record, metadata.packageDir)));
+			connection = await connectTarget(record, signal);
 		} catch (error) {
-			if (!transientTargetFailure(error))
+			if (!signal.aborted && !transientTargetFailure(error))
 				unavailableTargets.set(record.storageId, {
 					reason: `native host cannot start: ${asError(error).message}`,
 					availability: nativeRecipientAvailability(record, metadata.packageDir),
@@ -1780,11 +1783,12 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		// A refusal holds only for the registration that gave it: the facts are read before this attempt and name
 		// the server that the connection verified.
 		const attempt = primaryFacts(sessionsRoot, owner);
-		const connection = await connectPrimaryChannel({ id: owner, sessionsRoot });
+		const connection = await connectPrimaryChannel({ id: owner, sessionsRoot, signal });
 		try {
-			await connection.deliver(message);
+			await connection.deliver(message, signal);
 		} catch (error) {
-			notePrimaryRefusal(row, owner, error, primaryFactsKey({ ...attempt, primaryServer: connection.serverId }));
+			if (!signal.aborted)
+				notePrimaryRefusal(row, owner, error, primaryFactsKey({ ...attempt, primaryServer: connection.serverId }));
 			throw error;
 		} finally {
 			await connection.close().catch(() => undefined);
@@ -1962,6 +1966,7 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 			releaseHold(key);
 			return { accepted };
 		} catch (error) {
+			if (signal.aborted) return { accepted: false };
 			const failure = routeFailure(row, owner, error);
 			holdFailedRoute(key, failure);
 			return { accepted: false, failure };
@@ -2338,7 +2343,8 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 	const close = (): Promise<void> => {
 		if (closePromise) return closePromise;
 		sealAdmission();
-		signal.removeEventListener("abort", onAbort);
+		options.signal.removeEventListener("abort", onAbort);
+		lifetime.abort();
 		unsubscribe?.();
 		closePromise = (async () => {
 			// Close target links first so an in-flight submit settles before close resolves.
@@ -2358,7 +2364,7 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		void close();
 	}
 
-	signal.addEventListener("abort", onAbort, { once: true });
+	options.signal.addEventListener("abort", onAbort, { once: true });
 	const observation = host.harness.observeCommits({
 		advance: (publication) => {
 			if (
