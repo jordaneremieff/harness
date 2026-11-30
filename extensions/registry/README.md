@@ -500,8 +500,9 @@ its schema and registered guidance without activating it.
   report them. Discovery does not execute or activate any discovered tool,
   including hidden tools; nested-call checks still apply.
 - Command, skill, and prompt records come from `getCommands()`. Results preserve
-  Pi's invocation name and every `sourceInfo` field: `path`, `source`, `scope`,
-  `origin`, and optional `baseDir`.
+  Pi's invocation name and every `sourceInfo` field, including optional
+  `baseDir`, `changelogPath`, and additional provenance supplied by the running
+  Pi. The result's size bounds still apply.
 - Results identify registration, prior observation, or current file-content
   evidence and its observation time. Resource records use deterministic ordinal
   order by kind, name, and source fields, not locale-dependent sorting. Model

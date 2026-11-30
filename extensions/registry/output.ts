@@ -11,14 +11,17 @@ const nullableNumber = union([num(), nul()]);
 const nullableText = union([text, nul()]);
 const strings = arr(text, { maxItems: 25600 });
 const evidence = oneOf(["registration", "observation", "file_content"]);
-const sourceInfo = obj({
-	path: text,
-	source: text,
-	scope: oneOf(["user", "project", "temporary"]),
-	origin: oneOf(["package", "top-level"]),
-	baseDir: opt(text),
-	changelogPath: opt(text),
-} satisfies Record<keyof SourceInfo, unknown>);
+const sourceInfo = obj(
+	{
+		path: text,
+		source: text,
+		scope: oneOf(["user", "project", "temporary"]),
+		origin: oneOf(["package", "top-level"]),
+		baseDir: opt(text),
+		changelogPath: opt(text),
+	} satisfies Record<keyof SourceInfo, unknown>,
+	{ open: true },
+);
 const attestedBoolean = obj({ value: bool(), evidence, at: num() });
 const attestedText = obj({ value: text, evidence, at: num() });
 const resource = obj({

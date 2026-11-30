@@ -110,6 +110,15 @@ describe("native structured registry output", () => {
 		assert.deepEqual(match.structuredContent.resolved, { kind: "prompt", name: "guide", sourceInfo: packageSource });
 	});
 
+	it("retains provenance fields added by the running Pi", async () => {
+		const host = snapshot();
+		const expanded = { ...sourceInfo, extraProvenance: { revision: "sample" } };
+		host.commands = [{ name: "guide", source: "prompt", sourceInfo: expanded }];
+		const listing = validate(await run({ kind: "prompt" }, { snapshot: host }));
+		const records = listing.structuredContent.records as Record<string, unknown>[];
+		assert.deepEqual(records[0].sourceInfo, expanded);
+	});
+
 	it("validates null capabilities and selection evidence without removing model fields", async () => {
 		const unknown: ModelSnapshot = {
 			...models,
