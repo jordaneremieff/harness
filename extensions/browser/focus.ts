@@ -353,10 +353,10 @@ export function createFocusWatcher(options: FocusOptions): FocusWatcher & { disp
 			);
 			return program;
 		}
-		timer = setTimeout(() => {
-			program.failure ??= `The focus watch did not start within ${options.readyMs} ms.`;
-			settle(false);
-		}, options.readyMs);
+		timer = setTimeout(
+			() => program.retire(`The focus watch did not start within ${options.readyMs} ms.`, true),
+			options.readyMs,
+		);
 		timer.unref?.();
 		program.process.onLine((line) => {
 			if (program.exited) return;

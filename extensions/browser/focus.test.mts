@@ -639,9 +639,17 @@ describe("focus watcher", () => {
 		const slow = watcher({ readyMs: 10 });
 		const late = slow.watch(BROWSER, 10_000);
 		assert.equal(await late.ready, false);
+		assert.equal(slow.programs[0].stopped, true);
+		slow.programs[0].emit(READY);
 		late.arm(600);
 		assert.deepEqual(slow.programs[0].sent, []);
 		assert.match(String(late.finish()?.unavailable), /did not start within 10 ms/);
+		const retry = slow.watch(BROWSER, 10_100);
+		assert.equal(slow.programs.length, 2);
+		slow.programs[0].exit("Late exit from the first program.");
+		assert.equal(slow.watch(BROWSER, 10_100).ready, retry.ready);
+		slow.programs[1].emit(READY);
+		assert.equal(await retry.ready, true);
 
 		const failing = watcher();
 		const exited = failing.watch(BROWSER, 10_000);
