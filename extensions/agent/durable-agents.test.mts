@@ -2869,21 +2869,32 @@ it("refuses a self abort and continues the run", async (t) => {
 	);
 });
 
-it("sends stable request IDs for foreign fork and rewind", async (t) => {
+it("keeps the name, owner and prompt when branching a foreign conversation", async (t) => {
 	const route = createRoute();
 	const holder: DispatchHolder = {};
 	const calls: DispatchCalls = [];
-	const { registry } = buildRegistry(createDispatch(holder, calls));
+	const fallback = createDispatch(holder, calls);
+	const { registry } = buildRegistry(async (method, params, callContext) => {
+		if (method !== "submit") return fallback(method, params, callContext);
+		calls.push({ method, params: { ...params } });
+		return {
+			submissionId: 12,
+			result: { sessionId: params.sessionId, submissionId: 12, requestId: params.requestId },
+		};
+	});
 	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
 	holder.harness = harness;
 	t.after(async () => {
 		await harness.close(context);
 	});
-	route.script.push({ tool: "agent_fork", args: { sessionId: "other-storage:1" } });
+	route.script.push({
+		tool: "agent_fork",
+		args: { sessionId: "other-storage:1", name: "named fork", prompt: "start work" },
+	});
 	await say(root, "FORK-FOREIGN");
 	route.script.push({
 		tool: "agent_rewind",
-		args: { sessionId: "other-storage:1", entryId: "5", correction: "fix" },
+		args: { sessionId: "other-storage:1", entryId: "5", correction: "fix", name: "named rewind" },
 	});
 	await say(root, "REWIND-FOREIGN");
 
@@ -2891,11 +2902,24 @@ it("sends stable request IDs for foreign fork and rewind", async (t) => {
 	assert.ok(fork, "foreign fork used dispatch");
 	assert.match(String(fork.params.requestId), /^fork:test-storage:\d+$/u);
 	assert.equal(fork.params.sessionId, "other-storage:1");
+	assert.equal(fork.params.name, "named fork");
+	assert.equal(fork.params.ownerId, storageId);
+	const prompt = calls.find((call) => call.method === "submit");
+	assert.ok(prompt, "foreign fork admitted its prompt");
+	assert.equal(prompt.params.sessionId, "other-storage:9");
+	assert.equal(prompt.params.ownerId, storageId);
+	assert.equal(prompt.params.message, "start work");
+	assert.equal(prompt.params.requestId, `${fork.params.requestId}:prompt`);
 	const rewind = calls.find((call) => call.method === "rewind");
 	assert.ok(rewind, "foreign rewind used dispatch");
 	assert.match(String(rewind.params.requestId), /^rewind:test-storage:\d+$/u);
 	assert.equal(rewind.params.entryId, "5");
 	assert.equal(rewind.params.correction, "fix");
+	assert.equal(rewind.params.name, "named rewind");
+	assert.equal(rewind.params.ownerId, storageId);
+	const outcomes = await toolOutcomes(harness, root.id);
+	assert.equal(outcomes.find((row) => row.name === "agent_fork")?.isError, false);
+	assert.equal(outcomes.find((row) => row.name === "agent_rewind")?.isError, false);
 });
 
 for (const minutes of [undefined, 0, 2.5])

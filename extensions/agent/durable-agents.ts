@@ -2469,6 +2469,46 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		return { kind: "child", child, deduped: false };
 	};
 
+	const forkForeign = async (
+		args: ForkInput,
+		api: Durable.ToolExecutionApi<ControlDetails>,
+		context: Context,
+	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
+		const ownerId = identity(api.conversationId);
+		const requestId = `fork:${host.storageId}:${api.taskId}`;
+		const forked = await dispatchControl(
+			"fork",
+			{
+				sessionId: args.sessionId,
+				ownerId,
+				...(args.name === undefined ? {} : { name: args.name }),
+				...(args.entryId === undefined ? {} : { entryId: args.entryId }),
+				requestId,
+			},
+			`Fork of ${args.sessionId} failed`,
+			undefined,
+			context,
+		);
+		if (forked.isError || args.prompt === undefined) return forked;
+		const sessionId = forked.details?.identity;
+		if (typeof sessionId !== "string") return errorResult("The fork returned no identity for prompt admission.");
+		return dispatchControl(
+			"submit",
+			{
+				sessionId,
+				message: args.prompt,
+				ownerId,
+				senderIdentity: ownerId,
+				replyTo: ownerId,
+				origin: "model",
+				requestId: `${requestId}:prompt`,
+			},
+			`Fork ${sessionId} exists, but its prompt admission failed`,
+			{ api, context },
+			context,
+		);
+	};
+
 	const forkTool = durable.defineTool({
 		name: "agent_fork",
 		description:
@@ -2480,17 +2520,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				const { prompt: _prompt, ...idle } = args;
 				args = idle;
 			}
-			if (target(args.sessionId).kind === "foreign") {
-				return dispatchControl(
-					"fork",
-					{
-						sessionId: args.sessionId,
-						...(args.entryId === undefined ? {} : { entryId: args.entryId }),
-						requestId: `fork:${host.storageId}:${api.taskId}`,
-					},
-					`Fork of ${args.sessionId} failed`,
-				);
-			}
+			if (target(args.sessionId).kind === "foreign") return forkForeign(args, api, context);
 			const source = localConversation(args.sessionId, api.conversationId);
 			if (source === undefined) return errorResult(`Cannot resolve session ${args.sessionId}.`);
 			const parent = await resolveChildAgent(api, context);
@@ -2526,10 +2556,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 						sessionId: args.sessionId,
 						entryId: args.entryId,
 						correction: args.correction,
+						ownerId: identity(api.conversationId),
+						...(args.name === undefined ? {} : { name: args.name }),
 						origin: "model",
 						requestId: `rewind:${host.storageId}:${api.taskId}`,
 					},
 					`Rewind of ${args.sessionId} failed`,
+					undefined,
+					context,
 				);
 			}
 			const source = localConversation(args.sessionId, api.conversationId);

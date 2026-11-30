@@ -1916,6 +1916,12 @@ record covers native spawns, recorded forks and rewinds, and foreign spawns, not
 handles resolved as independent roots. Fleet observations still use that record
 for caller-effort accounting.
 
+Native fork and rewind controls preserve the requested name and record the
+caller as the owner of the new branch, including across storages. A prompted
+foreign fork creates the branch first and admits the prompt to that branch with
+its own stable request identity. If prompt admission fails, the tool names the
+created branch and reports the admission failure, not a successful prompt.
+
 Lifecycle boundaries stay with the creating conversation. Its reset or ordinary
 abort does not reach background agent work or its reporters; a background abort
 crosses those boundaries within the storage. Compaction preserves active work and
