@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { arch, platform } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { ensurePrivateDir, replacePrivateFile, sha256 } from "./files.ts";
+import { ensurePrivateDir, readSnapshot, replacePrivateFile, sha256 } from "./files.ts";
 import { ACCOUNT_FILE, gwsEnvironment, SCOPES } from "./gws.ts";
 import { GWS_RELEASE, type Release, releaseUrl } from "./release.ts";
 import { GoogleError } from "./result.ts";
@@ -33,6 +33,7 @@ const WRITE_SCOPES: Record<Service, string[]> = {
 };
 const ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
 const RELEASE_INFO_MAX_BYTES = 256 * 1024;
+const CLIENT_MAX_BYTES = 64 * 1024;
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 60 * 1000;
 const DOWNLOAD_TIMEOUT_MS = 60 * 1000;
@@ -213,7 +214,8 @@ export async function installGws(executable: string, deps: SetupDeps): Promise<{
 
 /** Copy a Google Cloud Desktop app OAuth client into the gws configuration directory. */
 export async function importClient(configDir: string, source: string): Promise<void> {
-	const value: unknown = JSON.parse(await readFile(source, "utf8"));
+	const { bytes } = await readSnapshot(resolve(source), CLIENT_MAX_BYTES);
+	const value: unknown = JSON.parse(bytes.toString("utf8"));
 	const installed = value && typeof value === "object" ? (value as Record<string, unknown>).installed : undefined;
 	const client = installed && typeof installed === "object" ? (installed as Record<string, unknown>) : undefined;
 	if (typeof client?.client_id !== "string" || typeof client.client_secret !== "string")

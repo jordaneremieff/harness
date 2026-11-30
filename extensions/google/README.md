@@ -350,6 +350,7 @@ client, and the Gmail, Drive, Sheets, Calendar, Docs, Slides and Tasks APIs
 enabled for the services you use. In testing mode Google expires refresh
 tokens after seven days; run
 setup again when that happens, or publish the consent screen to production.
+The `--client` input must be a regular, non-symlink file no larger than 64 KiB.
 
 Each service asks for one scope per access level; Calendar read asks for its
 list, events and sharing read scopes. `--access write` asks for each service's

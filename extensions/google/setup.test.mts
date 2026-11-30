@@ -159,6 +159,20 @@ test("importClient accepts only a Desktop app client and stores it privately", a
 	}
 });
 
+test("client import refuses an oversized local file before replacing the private copy", async () => {
+	const fake = await createFake();
+	try {
+		const source = join(fake.root, "desktop.json");
+		const stored = join(fake.configDir, "client_secret.json");
+		await writeFile(stored, "keep the earlier copy");
+		await writeFile(source, JSON.stringify(DESKTOP_CLIENT).padEnd(128 * 1024, " "));
+		await assert.rejects(importClient(fake.configDir, source), { code: "SIZE_LIMIT" });
+		assert.equal(await readFile(stored, "utf8"), "keep the earlier copy");
+	} finally {
+		await fake.cleanup();
+	}
+});
+
 test("setup signs in with the chosen scopes and records the account for later operations", async () => {
 	const fake = await createFake({ responses: { "gmail users labels list": { stdout: { labels: [] } } } });
 	try {

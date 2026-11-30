@@ -45,15 +45,24 @@ export async function readSnapshot(path: string, maxBytes: number): Promise<Snap
 	});
 	if (linkInfo.isSymbolicLink() || !linkInfo.isFile())
 		throw new GoogleError("FILE_ERROR", `Local input must be a regular non-symlink file: ${path}`);
-	const flags = constants.O_RDONLY | ("O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0);
+	const flags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
 	const handle = await open(path, flags);
 	try {
 		const info = await handle.stat();
 		if (!info.isFile()) throw new GoogleError("FILE_ERROR", `Local input is not a regular file: ${path}`);
 		if (info.size > maxBytes) throw new GoogleError("SIZE_LIMIT", `Local input exceeds ${maxBytes} bytes: ${path}`);
-		const bytes = await readFile(handle);
-		if (bytes.length > maxBytes) throw new GoogleError("SIZE_LIMIT", `Local input exceeds ${maxBytes} bytes: ${path}`);
-		return { bytes, sha256: sha256(bytes), name: basename(path), size: bytes.length };
+		const chunks: Buffer[] = [];
+		let size = 0;
+		while (size <= maxBytes) {
+			const chunk = Buffer.allocUnsafe(Math.min(65_536, maxBytes + 1 - size));
+			const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+			if (bytesRead === 0) break;
+			size += bytesRead;
+			chunks.push(chunk.subarray(0, bytesRead));
+		}
+		if (size > maxBytes) throw new GoogleError("SIZE_LIMIT", `Local input exceeds ${maxBytes} bytes: ${path}`);
+		const bytes = Buffer.concat(chunks, size);
+		return { bytes, sha256: sha256(bytes), name: basename(path), size };
 	} finally {
 		await handle.close();
 	}
