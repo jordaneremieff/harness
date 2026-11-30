@@ -35,6 +35,8 @@ import { RegistryOutputSchema } from "./output.ts";
 import type { RawParams } from "./query.ts";
 import type { HostSnapshot, ObservationSnapshot, SurfaceAvailability } from "./records.ts";
 
+const MAX_NOTE_CONVERSATIONS = 64;
+
 /** One configured skill, as the host resource loader reports it. */
 export interface DurableSkillFact {
 	readonly name: string;
@@ -546,7 +548,12 @@ export function createRegistryDurableContribution(
 						() => configuredSettings.read(),
 						() => readSettings({ agentDir: host.agentDir }).values.notes,
 					);
-					notes.set(id, state);
+				}
+				notes.delete(id);
+				notes.set(id, state);
+				if (notes.size > MAX_NOTE_CONVERSATIONS) {
+					const oldest = notes.keys().next();
+					if (!oldest.done) notes.delete(oldest.value);
 				}
 				return state;
 			};

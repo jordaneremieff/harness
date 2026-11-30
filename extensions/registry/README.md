@@ -175,11 +175,13 @@ no-settings and no-environment statements cover the current responding
 publishers, not inactive or nonresponding extensions.
 
 Each note has at most 10 lines and 1,200 UTF-8 bytes. Each result gains at most
-two notes and 1,600 bytes. Each ordinary session or Durable conversation gains
-at most six notes. A target receives at most one note in that lifetime,
-independently of earlier registry queries. Ordinary `session_start` resets the
-budget and pending notes. Durable state belongs to the host incarnation;
-a host restart can repeat a note once.
+two notes and 1,600 bytes. Each retained budget allows at most six notes and
+one note per target, independently of earlier registry queries. Ordinary
+`session_start` resets the budget and pending notes. A Durable host retains
+budgets and pending notes for at most 64 conversations, ranked by their most
+recent tool result processed by the notes hook. If a conversation falls out
+of this cache or the host restarts, pending notes are lost and a later tool
+call starts a new budget.
 
 Ordinary delivery uses `tool_result` and preserves structured content, details,
 error status, and usage. Nested results remain unchanged; notes wait for the

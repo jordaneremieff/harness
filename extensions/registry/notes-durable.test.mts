@@ -198,6 +198,28 @@ test("Durable built-in read appends a note once per conversation over real Harne
 		await sample.close();
 	}
 });
+test("Durable notes retain recent conversations without holding every finished conversation", async () => {
+	const sample = await fixture();
+	try {
+		const create = () =>
+			sample.harness.createConversation(
+				{ ownership: { kind: "ownerless" }, agent: { model: { provider: "faux", modelId: "notes" } } },
+				BACKGROUND_CONTEXT,
+			);
+		const recent = await create();
+		assert.match(text(await sample.run("old")), /\[registry\]/);
+		assert.match(text(await sample.run("recent", "read", recent)), /\[registry\]/);
+		for (let i = 0; i < 63; i++) {
+			if (i === 31) assert.doesNotMatch(text(await sample.run("touch", "read", recent)), /\[registry\]/);
+			assert.match(text(await sample.run(`intervening-${i}`, "read", await create())), /\[registry\]/);
+		}
+		assert.match(text(await sample.run("old-again")), /\[registry\]/);
+		assert.doesNotMatch(text(await sample.run("still-recent", "read", recent)), /\[registry\]/);
+	} finally {
+		await sample.close();
+	}
+});
+
 test("Durable source and Pi settings reads use loaded host provenance without ordinary tool calls", async () => {
 	const sample = await fixture();
 	try {
