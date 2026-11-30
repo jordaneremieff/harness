@@ -317,7 +317,7 @@ class ArchiveScan {
 		if (!file || position.offset > file.size) throw invalidCursor();
 	}
 
-	async close(): Promise<void> {
+	async close(verify = true): Promise<void> {
 		const handle = this.handle;
 		const file = this.file;
 		this.handle = undefined;
@@ -326,8 +326,9 @@ class ArchiveScan {
 		if (!handle || !file) return;
 		try {
 			if (
-				stamp(await handle.stat({ bigint: true })) !== file.stamp ||
-				stamp(await lstat(join(this.dir, file.name), { bigint: true })) !== file.stamp
+				verify &&
+				(stamp(await handle.stat({ bigint: true })) !== file.stamp ||
+					stamp(await lstat(join(this.dir, file.name), { bigint: true })) !== file.stamp)
 			)
 				throw changed();
 		} finally {
@@ -566,9 +567,9 @@ export async function searchEntries(dir: string, options: SearchOptions): Promis
 		await state.scan.close();
 		return finishPage(state, scope, snapshot.digest);
 	} catch (error) {
+		// The scan already failed. Release the handle without replacing that error.
+		await state?.scan.close(false).catch(() => {});
 		if (missing(error) || (error as NodeJS.ErrnoException)?.code === "ELOOP") throw changed();
 		throw error;
-	} finally {
-		await state?.scan.close();
 	}
 }

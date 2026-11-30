@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, promises as fs } from "node:fs";
 import {
 	appendFile,
 	chmod,
@@ -14,6 +14,7 @@ import {
 	truncate,
 	writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -360,6 +361,35 @@ describe("clipboard literal discovery", () => {
 		});
 		await assert.rejects(searchEntries(dir, { query: "phrase", signal }), /archives changed/i);
 		assert.equal((await searchEntries(dir, { query: "phrase" })).matches[0].id, "new");
+	});
+
+	it("closes a failed scan without replacing its read error with a file-change error", async (t) => {
+		const dir = await fixture("read-failure", [record("one", "phrase")]);
+		const path = join(dir, "2026-09-01.jsonl");
+		const failure = new Error("archive read failed");
+		let closed = false;
+		const openFile = fs.open;
+		t.mock.method(fs, "open", async (...args: Parameters<typeof openFile>) => {
+			const handle = await openFile(...args);
+			if (args[0] !== path) return handle;
+			const close = handle.close.bind(handle);
+			handle.close = async () => {
+				await close();
+				closed = true;
+			};
+			handle.read = async () => {
+				await appendFile(path, "\n");
+				throw failure;
+			};
+			return handle;
+		});
+		syncBuiltinESMExports();
+		t.after(() => {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		});
+		await assert.rejects(searchEntries(dir, { query: "phrase" }), (error) => error === failure);
+		assert.equal(closed, true);
 	});
 
 	it("retains long ids in bounded verification cursors", async () => {
