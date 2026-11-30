@@ -415,7 +415,8 @@ test("history contribution serves model-issued search and read calls over the re
 });
 
 test("history read and filter adapt to Durable entry records", async () => {
-	const { context, faux, harness, listed, resultText, say, toolResults } = await openHarness("history-durable-records");
+	const { context, faux, harness, listed, resultText, root, say, toolResults } =
+		await openHarness("history-durable-records");
 	try {
 		faux.setResponses([fauxAssistantMessage("note acknowledged")]);
 		await say("target note");
@@ -426,6 +427,23 @@ test("history read and filter adapt to Durable entry records", async () => {
 		assert.ok(user, "user entry");
 		assert.ok(assistant, "assistant entry");
 		assert.ok(system, "system entry");
+		const systemChange = await root.commit(
+			(tx) =>
+				tx.appendEntry(root.id, {
+					kind: "pi.system",
+					model: [
+						{
+							role: "system",
+							content: "Fixture",
+							timestamp: 1,
+							sections: { fixture: "body" },
+							toolsAdded: [{ name: "example", description: "Example tool", parameters: { type: "object" } }],
+							toolsRemoved: [{ name: "previous" }],
+						},
+					],
+				}),
+			context,
+		);
 
 		faux.setResponses([
 			fauxAssistantMessage(
@@ -434,6 +452,7 @@ test("history read and filter adapt to Durable entry records", async () => {
 					fauxToolCall("history_read", { entryId: user.id, pointer: "/model/0" }),
 					fauxToolCall("history_read", { entryId: assistant.id, pointer: "/model/0/content/0/text" }),
 					fauxToolCall("history_read", { entryId: system.id, pointer: "/model/0/sections/history" }),
+					fauxToolCall("history_read", { entryId: systemChange.id, pointer: "/model/0" }),
 				],
 				{ stopReason: "toolUse" },
 			),
@@ -455,7 +474,8 @@ test("history read and filter adapt to Durable entry records", async () => {
 		assert.equal(search.matches[0].excerpt, "note");
 		assert.ok((search.excluded ?? 0) >= 1);
 
-		const manifest = readAt("/model/0");
+		const manifest = reads.find((read) => read.pointer === "/model/0" && read.entry.id === user.id);
+		assert.ok(manifest);
 		assert.equal(manifest.status, "complete");
 		assert.equal(manifest.entry.kind, "pi.user");
 		assert.deepEqual(
@@ -471,6 +491,18 @@ test("history read and filter adapt to Durable entry records", async () => {
 		const section = readAt("/model/0/sections/history");
 		assert.equal(section.status, "complete");
 		assert.match(section.text ?? "", /history_search/);
+		const systemManifest = reads.find((read) => read.entry.id === systemChange.id);
+		assert.deepEqual(
+			systemManifest?.items?.map((item) => item.pointer),
+			[
+				"/model/0/role",
+				"/model/0/content",
+				"/model/0/timestamp",
+				"/model/0/sections",
+				"/model/0/toolsAdded",
+				"/model/0/toolsRemoved",
+			],
+		);
 	} finally {
 		await harness.close(context);
 	}

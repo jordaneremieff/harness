@@ -725,6 +725,9 @@ const MESSAGE_KEYS = [
 	"details",
 	"nestedCalls",
 	"isError",
+	"sections",
+	"toolsAdded",
+	"toolsRemoved",
 ];
 const EDIT_KEYS = ["target", "action", "messages"];
 const BLOCK_KEYS = [
