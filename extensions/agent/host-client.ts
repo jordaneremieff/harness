@@ -38,6 +38,7 @@ import {
 	parseHostHello,
 	parseHostReadyLine,
 	parseHostBusyLine,
+	servingRunnerArgs,
 	type HostMetadata,
 	type HostPaths,
 	type HostReady,
@@ -574,21 +575,12 @@ function startOwnedLaunch(
 			`The running Node executable is no longer available: ${process.execPath}. Restart Pi, then retry the agent control.`,
 			"invalid",
 		);
-	const child = spawn(
-		process.execPath,
-		[
-			runner,
-			...(options.runnerArgs ?? []),
-			JSON.stringify(metadata),
-			...(sponsor === undefined ? [] : ["recover", sponsor]),
-		],
-		{
-			cwd: metadata.cwd,
-			detached: true,
-			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, ...options.env },
-		},
-	);
+	const child = spawn(process.execPath, servingRunnerArgs(runner, metadata, options.runnerArgs, sponsor), {
+		cwd: metadata.cwd,
+		detached: true,
+		stdio: ["ignore", "pipe", "pipe"],
+		env: { ...process.env, ...options.env },
+	});
 	let resolveExit!: (outcome: OwnedHostExit) => void;
 	const exited = new Promise<OwnedHostExit>((resolveValue) => {
 		resolveExit = resolveValue;

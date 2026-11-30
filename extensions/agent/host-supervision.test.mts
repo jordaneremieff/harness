@@ -15,7 +15,7 @@ import { it } from "node:test";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { AgentCatalog } from "./catalog.ts";
 import { acquireHost, waitForHostRelease } from "./host-client.ts";
-import { hostPaths, type HostMetadata } from "./host-protocol.ts";
+import { hostPaths, servingRunnerArgs, type HostMetadata } from "./host-protocol.ts";
 import {
 	configuredAgentRoot,
 	cpuMilliseconds,
@@ -166,12 +166,18 @@ it("parses the process table, CPU times and runner commands", () => {
 		storagePath: "/a/durable/s.sqlite",
 		model: { provider: "p", modelId: "m" },
 		thinkingLevel: "off",
-		name: "with spaces",
+		name: 'with } recover {, "quotes", and a \\ backslash',
 	};
-	const command = `/usr/bin/node /r/extensions/agent/durable-runner.ts ${JSON.stringify(metadata)}`;
-	assert.equal(parseRunnerCommand(command)?.runner, "/r/extensions/agent/durable-runner.ts");
-	assert.equal(parseRunnerCommand(command)?.metadata.name, "with spaces");
+	const runner = "/r/extensions/agent/durable-runner.ts";
+	const command = ["/usr/bin/node", ...servingRunnerArgs(runner, metadata)].join(" ");
+	const witness = JSON.stringify({ ownerId: "request-owner", conversationId: 2, requestId: "request with spaces" });
+	const recovery = ["/usr/bin/node", ...servingRunnerArgs(runner, metadata, [], witness)].join(" ");
+	assert.deepEqual(parseRunnerCommand(command), { runner, metadata });
+	assert.deepEqual(parseRunnerCommand(recovery), { runner, metadata });
 	assert.equal(parseRunnerCommand(`${command} stop s true`), undefined, "a cold stop run is no host");
+	assert.equal(parseRunnerCommand(`${command} deliver ["s"]`), undefined, "a cold delivery run is no host");
+	assert.equal(parseRunnerCommand(`${recovery} extra`), undefined);
+	assert.equal(parseRunnerCommand(`${command} recover {`), undefined);
 	assert.equal(parseRunnerCommand("/usr/bin/node other.ts"), undefined);
 });
 

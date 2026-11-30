@@ -51,6 +51,16 @@ export interface HostMetadata {
 	readonly independent?: { readonly inputDigest: string; readonly projectTrusted: boolean };
 }
 
+/** Arguments for a serving runner, in the order consumed by the process entry. */
+export function servingRunnerArgs(
+	runner: string,
+	metadata: HostMetadata,
+	runnerArgs: readonly string[] = [],
+	sponsor?: string,
+): string[] {
+	return [runner, ...runnerArgs, JSON.stringify(metadata), ...(sponsor === undefined ? [] : ["recover", sponsor])];
+}
+
 /** An error from a runtime or a remote host. The public protocol carries its message and a generic code. */
 export class HostError extends Error {
 	readonly code: string;

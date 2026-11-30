@@ -175,16 +175,44 @@ export const localProcesses: ProcessSource = {
 	},
 };
 
-/** A host process: its runner file and validated metadata. Cold-stop runs and other commands give undefined. */
+/** Find the end of the first JSON object in the flattened process arguments. */
+function endOfJsonObject(text: string): number | undefined {
+	if (text[0] !== "{") return undefined;
+	let depth = 0;
+	let inString = false;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (inString && char === "\\") i++;
+		else if (char === '"') inString = !inString;
+		else if (!inString && char === "{") depth++;
+		else if (!inString && char === "}" && --depth === 0) return i + 1;
+	}
+	return undefined;
+}
+
+function isServingRunnerSuffix(suffix: string): boolean {
+	if (suffix === "") return true;
+	const prefix = " recover ";
+	if (!suffix.startsWith(prefix)) return false;
+	const sponsor = suffix.slice(prefix.length);
+	if (endOfJsonObject(sponsor) !== sponsor.length) return false;
+	JSON.parse(sponsor);
+	return true;
+}
+
+/** A serving host process: its runner file and validated metadata, not an invocation of a cold writer. */
 export function parseRunnerCommand(command: string): { runner: string; metadata: HostMetadata } | undefined {
 	const at = command.indexOf(`/${RUNNER_SUFFIX} {`);
 	if (at < 0) return undefined;
 	const runnerStart = command.lastIndexOf(" ", at) + 1;
 	const runner = command.slice(runnerStart, at + RUNNER_SUFFIX.length + 1);
-	const json = command.slice(at + RUNNER_SUFFIX.length + 2);
+	const args = command.slice(at + RUNNER_SUFFIX.length + 2).trimEnd();
 	if (!isAbsolute(runner)) return undefined;
+	const end = endOfJsonObject(args);
+	if (end === undefined) return undefined;
 	try {
-		return { runner, metadata: parseHostMetadata(JSON.parse(json)) };
+		if (!isServingRunnerSuffix(args.slice(end))) return undefined;
+		return { runner, metadata: parseHostMetadata(JSON.parse(args.slice(0, end))) };
 	} catch {
 		return undefined;
 	}

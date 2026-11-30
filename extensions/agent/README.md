@@ -4179,8 +4179,9 @@ A host keeps the code it loaded, so a host that a defect keeps alive cannot
 repair itself. The agent manager of each ordinary Pi process therefore checks
 this user's `durable-runner.ts` processes when its first primary registers and
 then every `agent.hostCheckMinutes` (default 10; zero turns the check off).
-`host-supervision.ts` lists them with `ps` and acts on a host only for these
-reasons:
+`host-supervision.ts` lists both ordinary serving launches and sponsored
+recovery launches with `ps`. It excludes one-shot cold stop and delivery
+processes. It acts on a serving host only for these reasons:
 
 | Host | Act |
 |---|---|
