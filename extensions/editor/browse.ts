@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { gitBrowse } from "./browse-git.ts";
 import { canonicalDirectory, type Entry, FILES_LIMIT, leaf, projectFiles, type Scan, walk } from "./project-files.ts";
 import { projectSearch } from "./project-search.ts";
+import { pageBytes } from "./results.ts";
 import { EditorError, fileName } from "./store-files.ts";
 import type { Workspace } from "./store.ts";
 
@@ -21,23 +22,29 @@ async function directoryPath(root: string, path: string, signal?: AbortSignal): 
 	return root;
 }
 
-async function tree(
-	root: string,
-	input: Record<string, unknown>,
-	signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
+function treeLocation(input: Record<string, unknown>) {
 	const path = input.path ?? "";
 	const offset = input.offset ?? 0;
 	if (typeof path !== "string") throw new EditorError("Use a folder-relative directory path.", "invalid");
 	if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset >= TREE_ENTRIES) {
 		throw new EditorError("Invalid directory page offset.", "invalid");
 	}
+	return { path, offset };
+}
+
+async function tree(
+	root: string,
+	input: Record<string, unknown>,
+	signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+	const { path, offset } = treeLocation(input);
 	const end = performance.now() + 350;
 	const dirPath = await directoryPath(root, path, signal);
 	await canonicalDirectory(dirPath);
 	const dir = await opendir(dirPath, { bufferSize: 64 });
 	const entries: Entry[] = [];
 	let cursor = 0;
+	let bytes = 0;
 	for await (const dirent of dir) {
 		signal?.throwIfAborted();
 		if (cursor >= TREE_ENTRIES || performance.now() >= end) return { entries, next: null, limited: true };
@@ -45,8 +52,12 @@ async function tree(
 		if (index < offset) continue;
 		const entry = leaf(path, dirent);
 		if (!entry) continue;
-		if (entries.length === PAGE_SIZE) return { entries, next: index };
+		const size = Buffer.byteLength(JSON.stringify(entry));
+		if (entries.length === PAGE_SIZE || bytes + size > pageBytes) {
+			return { entries, next: index };
+		}
 		entries.push(entry);
+		bytes += size;
 	}
 	signal?.throwIfAborted();
 	return { entries, next: null };

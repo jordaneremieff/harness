@@ -1,5 +1,5 @@
 type Data = Record<string, unknown>;
-const pageBytes = 40_000;
+export const pageBytes = 40_000;
 const collections = ["docs", "views", "threads"] as const;
 function offset(value: unknown): number {
 	if (value === undefined) return 0;
@@ -27,7 +27,6 @@ export function statePage(data: Data, input: Data): Data {
 }
 
 const browseKeys = new Map([
-	["tree", "entries"],
 	["git", "files"],
 	["files", "files"],
 ]);
@@ -39,6 +38,7 @@ function basePage(data: Data): Data {
 }
 
 export function browsePage(data: Data, input: Data): Data {
+	if (input.op === "tree") return data;
 	if (input.op === "git" && input.base === true) return basePage(data);
 	const key = browseKeys.get(String(input.op)) ?? "hits";
 	const entries = data[key];
@@ -58,8 +58,7 @@ export function browsePage(data: Data, input: Data): Data {
 	}
 	if (n < entries.length) {
 		result[key] = entries.slice(0, n);
-		if (key === "entries") result.next = offset(input.offset) + n;
-		else result.limited = true;
+		result.limited = true;
 	}
 	return result;
 }

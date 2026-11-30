@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, opendir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { browse } from "./browse.ts";
+import { browsePage } from "./results.ts";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
 	const path = await realpath(await mkdtemp(join(tmpdir(), "editor-browse-")));
@@ -57,6 +58,36 @@ test("directory pages list immediate children without reading protected folders 
 	for (const path of ["..", "/etc", ".GIT", "outside", "docs/../outside"]) {
 		await assert.rejects(browse(root, { op: "tree", path }));
 	}
+});
+
+test("byte-limited directory pages continue at the first omitted entry despite skipped symlinks", async (t) => {
+	const root = await fixture(t);
+	const names = Array.from({ length: 120 }, (_, i) => `item-${i}-${"x".repeat(231)}`);
+	await Promise.all(
+		names.flatMap((name, i) => [writeFile(join(root, name), ""), symlink(name, join(root, `item-${i}-link`))]),
+	);
+	const raw: { name: string; index: number }[] = [];
+	let index = 0;
+	for await (const entry of await opendir(root)) {
+		if (entry.isFile()) raw.push({ name: entry.name, index });
+		index++;
+	}
+	const page = async (offset: number) => {
+		const input = { op: "tree", offset };
+		return browsePage(await browse(root, input), input);
+	};
+	const first = await page(0);
+	const entries = first.entries as { name: string }[];
+	assert.ok(entries.length > 0 && entries.length < raw.length);
+	const omitted = raw[entries.length];
+	assert.ok(omitted.index > entries.length);
+	assert.equal(first.next, omitted.index);
+	const second = await page(omitted.index);
+	assert.equal(second.next, null);
+	assert.deepEqual(
+		[...entries, ...(second.entries as { name: string }[])].map(({ name }) => name),
+		raw.map(({ name }) => name),
+	);
 });
 
 test("search matches relative paths and literal text and does not read protected or external content", async (t) => {
