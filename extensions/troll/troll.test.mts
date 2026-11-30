@@ -4,11 +4,12 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
 import {
 	EndpointError,
 	endpointPath,
-	liveEndpoints,
 	liveEndpoint,
+	liveEndpoints,
 	openEndpoint,
 	parseReply,
 	parseRequest,
@@ -19,6 +20,7 @@ import {
 import {
 	type BranchEntry,
 	clip,
+	REPLY_TYPE,
 	replyContent,
 	replyFromBranch,
 	roundState,
@@ -460,11 +462,13 @@ function fakePi(
 	const handlers = new Map<string, Handler[]>();
 	const tools = new Map<string, { execute: (...args: unknown[]) => Promise<ToolResult> }>();
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+	const renderers = new Map<string, MessageRenderer>();
 	const sent: Array<{ message: Record<string, unknown>; options: Record<string, unknown> }> = [];
 	const userMessages: string[] = [];
 	const pi = {
 		events: { on: () => () => {}, emit: () => {} },
 		registerFlag: () => {},
+		registerMessageRenderer: (kind: string, renderer: MessageRenderer) => renderers.set(kind, renderer),
 		getFlag: (name: string) => flags[name],
 		registerCommand: (name: string, definition: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
 			commands.set(name, definition),
@@ -483,7 +487,7 @@ function fakePi(
 	const fire = async (name: string, event: unknown, ctx: unknown) => {
 		for (const handler of handlers.get(name) ?? []) await handler(event, ctx);
 	};
-	return { pi, tools, commands, sent, userMessages, fire };
+	return { pi, tools, commands, renderers, sent, userMessages, fire };
 }
 function fakeContext(id: string, branch: BranchEntry[], state: { idle: boolean } = { idle: true }) {
 	const notes: Array<{ text: string; level: string }> = [];
@@ -515,6 +519,42 @@ async function withAgentDir(run: (agentDir: string) => Promise<void>): Promise<v
 	}
 }
 const timing = { startWaitMs: 100, giveUpMs: 200 };
+
+test("the registered troll reply card shows the public answer without model instructions", async () => {
+	await withAgentDir(async () => {
+		const fixture = fakePi();
+		registerTroll(fixture.pi as never, timing);
+		const render = fixture.renderers.get(REPLY_TYPE);
+		assert.ok(render);
+		const answer = "One\nTwo\nThree\nFour\n\u001b[31mFive";
+		const fields = { outcome: "answered", text: answer, truncated: false, otherInputs: 0 } as const;
+		const message = {
+			role: "custom",
+			customType: REPLY_TYPE,
+			display: true,
+			timestamp: 0,
+			content: replyContent("target-1", 2, fields),
+			details: { from: "target-1", round: 2, ...fields },
+		} as const;
+		const theme = {
+			fg: (_name: string, text: string) => text,
+			bg: (_name: string, text: string) => text,
+			bold: (text: string) => text,
+		} as unknown as Theme;
+		const card = (expanded: boolean) =>
+			render(message, { expanded, outputPad: 1, keyText: () => "", keyHint: () => "" }, theme)
+				?.render(68)
+				.join("\n") ?? "";
+		const collapsed = card(false);
+		assert.match(collapsed, /\[troll\] Target answered/);
+		assert.match(collapsed, /from target-1 · round 2/);
+		assert.match(collapsed, /Three[\s\S]*2 more lines/);
+		assert.doesNotMatch(collapsed, /Four|Submit the next round/);
+		const expanded = card(true);
+		assert.match(expanded, /Four[\s\S]*Five/);
+		assert.doesNotMatch(expanded, /Submit the next round|\u001b\[31m|more lines/);
+	});
+});
 /** Pi starts a run for a submitted message: its before_agent_start event carries the message as the prompt. */
 const startsRun =
 	(extension: () => { fire: (name: string, event: unknown, ctx: unknown) => Promise<void> }, ctx: unknown) =>

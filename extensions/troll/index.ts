@@ -41,6 +41,7 @@ import {
 	TROLL_FLAG,
 	trollArgv,
 } from "./launch.ts";
+import { renderReply } from "./presentation.ts";
 import { publishSettings, readSettings } from "./settings.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8");
@@ -90,6 +91,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 	let origin: { id: string; pid?: number } | undefined;
 	const waiting = new Set<() => void>();
 
+	pi.registerMessageRenderer(REPLY_TYPE, renderReply);
 	pi.registerFlag(TROLL_FLAG, {
 		description: "Start this session as a troll for the given origin session. /troll sets it.",
 		type: "string",
