@@ -859,6 +859,13 @@ describe("policy telemetry continuation", () => {
 			[dir, { since: "2026-09-03T00:00:00Z", until: "2026-09-04T00:00:00Z", cursor }],
 		] as const)
 			await assert.rejects(readTelemetryPage(path, request), /another selection/);
+		const saved = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+		for (const field of ["n", "on"]) {
+			const altered = Buffer.from(JSON.stringify({ ...saved, [field]: "2026-09-04.000001.jsonl" })).toString(
+				"base64url",
+			);
+			await assert.rejects(readTelemetryPage(dir, { from: DAY, to: DAY, cursor: altered }), /outside.*selection/);
+		}
 		for (const bad of [
 			"",
 			"!",

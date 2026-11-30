@@ -742,7 +742,7 @@ function encodeCursor(state: CursorState): string {
 function cursorNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
 }
-function decodeCursor(text: unknown, selection: string): CursorState {
+function decodeCursor(text: unknown, selection: string, days: readonly string[]): CursorState {
 	let value: unknown;
 	try {
 		if (typeof text !== "string" || text.length > TELEMETRY_LIMITS.cursorChars || !/^[A-Za-z0-9_-]+$/.test(text))
@@ -770,6 +770,11 @@ function decodeCursor(text: unknown, selection: string): CursorState {
 		throw new RangeError(
 			"Policy telemetry cursor belongs to another selection; repeat the selection that returned it.",
 		);
+	if (
+		!days.includes(segmentKey(value.n).day) ||
+		(typeof value.on === "string" && !days.includes(segmentKey(value.on).day))
+	)
+		throw new RangeError("Policy telemetry cursor points outside its day selection; start again without a cursor.");
 	return {
 		selection: value.s,
 		position: { name: value.n, dev: value.d, ino: value.i, offset: value.o as number | null, midLine: value.m },
@@ -1150,7 +1155,7 @@ export async function readTelemetryPage(
 	if (typeof dir !== "string" || dir.length === 0 || dir.length > 4096 || dir.includes("\0"))
 		throw new RangeError("Policy telemetry needs a bounded directory path.");
 	const digest = selectionDigest(dir, resolved.selection);
-	const cursor = request.cursor === undefined ? undefined : decodeCursor(request.cursor, digest);
+	const cursor = request.cursor === undefined ? undefined : decodeCursor(request.cursor, digest, resolved.days);
 	const positionDay = cursor ? segmentKey(cursor.position.name).day : undefined;
 	const days = positionDay ? resolved.days.filter((day) => day <= positionDay) : resolved.days;
 	const summary = initialSummary(resolved, days, options.health);
