@@ -475,7 +475,8 @@ function predictedResolution(snapshot: Snapshot, item: Planned, name: string, ca
 	const field = snapshot.collection.publications.get(item.slice)?.declaration.fields[item.valuePath[1]];
 	if (field && snapshot.host.env[field.env] !== undefined) {
 		const live = snapshot.collection.publications.get(item.slice)?.records.find((record) => record.name === name);
-		item.result.notes.push(`${field.env} is set in this process, so this process keeps the environment value.`);
+		const note = `${field.env} is set in this process, so this process keeps the environment value.`;
+		if (!item.result.notes.includes(note)) item.result.notes.push(note);
 		item.result.resolved = {
 			...(live?.value !== undefined && !live.secret ? { value: live.value } : {}),
 			source: "env",

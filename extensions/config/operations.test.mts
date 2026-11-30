@@ -593,7 +593,9 @@ describe("harness settings", () => {
 			{ id: "harness:/sample/limit", action: "set", value: 9, base: { present: false } },
 		]);
 		assert.equal(valid.outcome, "committed");
-		assert.equal(valid.documents[0].changes[0].apply?.state, "masked");
+		const applied = valid.documents[0].changes[0];
+		assert.equal(applied.apply?.state, "masked");
+		assert.equal(applied.notes.filter((note) => note.includes("PI_SAMPLE_LIMIT is set")).length, 1);
 	});
 
 	it("shapes a structured value from its declared schema and keeps member order", async () => {
