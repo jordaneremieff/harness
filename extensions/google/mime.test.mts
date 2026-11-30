@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { sha256 } from "./files.ts";
-import { attachableMessage, buildMime, type PreparedAttachment } from "./mime.ts";
+import { attachableMessage, buildMime, type PreparedAttachment, rewriteRawMessage } from "./mime.ts";
 import { readSettings } from "./settings.ts";
 
 const ACCOUNT = "person@example.com";
@@ -32,6 +32,23 @@ test("buildMime writes CRLF headers, encodes a non-ASCII subject and base64 part
 	assert.equal(mime.rfcMessageId, /^Message-ID: (.+)\r$/m.exec(text)?.[1]);
 	const body = text.split("\r\n\r\n")[1].replaceAll("\r\n", "");
 	assert.equal(Buffer.from(body, "base64").toString("utf8"), "line one\r\nline two");
+});
+
+test("draft message ID replacement removes every fold and preserves other headers and body bytes", () => {
+	const body = Buffer.from([0xff, 0x0a, 0x00]);
+	const raw = Buffer.concat([
+		Buffer.from(
+			"Message-ID:\r\n <previous@example.org>\r\n\t(comment)\r\nReferences: <parent@example.org>\r\n <other@example.org>\r\n\r\n",
+		),
+		body,
+	]);
+	assert.deepEqual(
+		rewriteRawMessage(raw, "<new@example.org>"),
+		Buffer.concat([
+			Buffer.from("References: <parent@example.org>\r\n <other@example.org>\r\nMessage-ID: <new@example.org>\r\n\r\n"),
+			body,
+		]),
+	);
 });
 
 test("buildMime places attachments in multipart/mixed with encoded file names", () => {

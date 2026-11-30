@@ -347,10 +347,10 @@ export function rewriteRawMessage(raw: Buffer, rfcMessageId: string): Buffer {
 		if (!/^[!-9;-~]+:/.test(line))
 			throw new GoogleError("INVALID_ARGUMENT", "The stored draft has a malformed MIME header line.");
 	}
-	const kept = lines.filter((line, index) => {
-		if (/^Message-ID:/i.test(line)) return false;
-		if (index > 0 && /^[ \t]/.test(line) && /^Message-ID:/i.test(lines[index - 1])) return false;
-		return true;
+	let dropHeader = false;
+	const kept = lines.filter((line) => {
+		if (!/^[ \t]/.test(line)) dropHeader = /^Message-ID:/i.test(line);
+		return !dropHeader;
 	});
 	kept.push(`Message-ID: ${rfcMessageId}`);
 	const ending = useCrlf ? "\r\n" : "\n";
