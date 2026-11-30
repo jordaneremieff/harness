@@ -11,7 +11,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
@@ -131,7 +131,7 @@ async function verifyDestination(app: string): Promise<void> {
 	if (identity !== bundleId) throw new Error(`Refusing to replace another app: ${app}`);
 }
 
-function swap(staged: string, app: string): void {
+export function swap(staged: string, app: string): void {
 	const previous = `${staged}.previous`;
 	const replacing = existsSync(app);
 	if (replacing) renameSync(app, previous);
@@ -141,7 +141,17 @@ function swap(staged: string, app: string): void {
 		if (replacing) renameSync(previous, app);
 		throw error;
 	}
-	if (replacing) rmSync(previous, { recursive: true });
+	if (replacing) {
+		try {
+			rmSync(previous, { recursive: true });
+		} catch (error) {
+			console.warn(`App Pane was replaced, but the previous bundle could not be removed: ${String(error)}`);
+		}
+	}
+}
+
+export function scratchPath(app: string): string {
+	return join(dirname(app), `.${basename(app)}-swift`);
 }
 
 async function install(app: string): Promise<number> {
@@ -158,7 +168,7 @@ async function install(app: string): Promise<number> {
 	const staged = join(parent, `.app-pane-stage-${randomUUID()}.app`);
 	try {
 		await verifyDestination(app);
-		await stage(staged, join(parent, `.${app.slice(parent.length + 1)}-swift`));
+		await stage(staged, scratchPath(app));
 		swap(staged, app);
 		console.log(`Built ${app}`);
 		return 0;
