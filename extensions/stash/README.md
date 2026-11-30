@@ -342,7 +342,7 @@ text introduced by earlier edits. Requests contain 1–32 replacements; each
 `oldText` and `newText` is at most 100,000 UTF-16 code units and must contain no
 unpaired surrogate. An empty `newText` deletes its matched text.
 To append an amendment, replace a unique existing anchor with that anchor plus
-the new information. Replacement text receives credential redaction. The tool
+the new information. The assembled body receives credential redaction. The tool
 preserves the leading title heading and all frontmatter bytes, including
 unknown metadata, creation provenance, and lifecycle fields. It does not rename
 the artifact, edit tags, or reinterpret Markdown sections as structured fields.

@@ -16,13 +16,7 @@ import {
 	updateFrontmatter,
 	utcTimestamp,
 } from "./format.ts";
-import {
-	mergeRedactionReports,
-	type RedactionReport,
-	redactPayloadWithReport,
-	redactSecrets,
-	redactSecretsWithReport,
-} from "./redact.ts";
+import { type RedactionReport, redactPayloadWithReport, redactSecrets, redactSecretsWithReport } from "./redact.ts";
 
 const HEADER_SCAN_BYTES = 16 * 1024;
 export const MAX_STASH_BYTES = 256 * 1024;
@@ -908,7 +902,6 @@ function replaceBody(
 	content: string,
 	edits: StashEditInput["edits"],
 ): { content: string; redactions: RedactionReport } {
-	const reports: RedactionReport[] = [];
 	const offset = bodyOffset(content);
 	const body = content.slice(offset);
 	const replacements = edits
@@ -918,12 +911,7 @@ function replaceBody(
 			if (body.indexOf(oldText, start + 1) >= 0) {
 				throw new Error(`stash edit ${index + 1} oldText matches more than once; supply a unique body anchor`);
 			}
-			const scanned = redactSecretsWithReport(newText);
-			reports.push({
-				...scanned.report,
-				contexts: scanned.report.contexts.map((context) => `edits[${index}]: ${context}`),
-			});
-			return { start, end: start + oldText.length, text: scanned.text };
+			return { start, end: start + oldText.length, text: newText };
 		})
 		.sort((left, right) => left.start - right.start);
 	let position = 0;
@@ -935,10 +923,12 @@ function replaceBody(
 	}
 	parts.push(body.slice(position));
 	const updatedBody = parts.join("");
-	if (bodyTitle(updatedBody) !== bodyTitle(body)) {
+	const title = bodyTitle(body);
+	const scanned = redactSecretsWithReport(updatedBody);
+	if (bodyTitle(updatedBody) !== title || bodyTitle(scanned.text) !== title) {
 		throw new Error("stash edits must preserve the body title heading");
 	}
-	return { content: content.slice(0, offset) + updatedBody, redactions: mergeRedactionReports(...reports) };
+	return { content: content.slice(0, offset) + scanned.text, redactions: scanned.report };
 }
 
 /** Apply all exact body replacements under the shared artifact mutation lock. */

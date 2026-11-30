@@ -129,6 +129,21 @@ describe("exact stash body edits", () => {
 		);
 	});
 
+	it("redacts assembled edit boundaries in persisted and returned bytes", async () => {
+		const source = await fixture("assembled-redaction", "Before sk-LEFT RIGHT. After");
+		const edited = await editStash(source.dir, source.id, {
+			expectedDigest: source.digest,
+			edits: [
+				{ oldText: "LEFT ", newText: "placeholder" },
+				{ oldText: "RIGHT", newText: "only1234" },
+			],
+		});
+		const expected = source.content.replace("sk-LEFT RIGHT", "[REDACTED]");
+		assert.ok((await readFile(source.path)).equals(Buffer.from(expected)), "persisted body must match redacted bytes");
+		assert.ok(edited.content === expected, "returned body must match redacted bytes");
+		assert.deepEqual(edited.redactions.classes, { "provider token": 1 });
+	});
+
 	it("redacts new credential-shaped content", async () => {
 		const source = await fixture("redaction");
 		const edited = await editStash(source.dir, source.id, {
@@ -139,7 +154,7 @@ describe("exact stash body edits", () => {
 		assert.doesNotMatch(edited.content, /sk-ant-oat01-/);
 		assert.equal(edited.redactions.count, 1);
 		assert.deepEqual(edited.redactions.classes, { "provider token": 1 });
-		assert.match(edited.redactions.contexts[0], /edits\[0\]: token: \[REDACTED\]/);
+		assert.match(edited.redactions.contexts[0], /token: \[REDACTED\]/);
 		assert.ok(!JSON.stringify(edited.redactions).includes("sk-ant-oat01-"));
 	});
 
