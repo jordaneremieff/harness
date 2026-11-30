@@ -107,6 +107,8 @@ export type Entry = {
 	/** Owner declaration digest for harness entries; the Pi schema digest for Pi entries. */
 	schema?: string;
 	saved: Partial<Record<Scope, Saved>>;
+	/** For custom settings, the complete stored entry to use as the edit base. */
+	editBase?: Saved;
 	resolved: Resolution;
 	/** The value this host's running session uses, when the host exposes it. */
 	session?: { value?: Json; differs: boolean };
@@ -154,7 +156,7 @@ export type Change = {
 	/** Custom entries only. */
 	description?: string;
 	type?: "string" | "number" | "integer" | "boolean" | "array" | "object" | "json";
-	/** The stored value the author saw at this path. */
+	/** The stored value the author saw at this path, or the complete editBase for a custom setting. */
 	base?: Saved;
 	/** Owner declaration digest the author saw. */
 	schema?: string;

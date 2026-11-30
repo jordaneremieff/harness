@@ -330,8 +330,8 @@ host process; nothing else writes. The writer:
   own settings files. It holds the lock for one read, check, and replacement,
   and reads the document again under the lock;
 - identifies a revision by the SHA-256 of the document bytes. A change carries
-  the value its author saw at its path; under the lock the writer compares it
-  with the current value. A different current value is a conflict for that
+  the value its author saw at its path (the entire stored entry for a custom
+  setting); under the lock the writer compares it with the current value. A different current value is a conflict for that
   path, unless it already equals the requested value. Changes to other paths
   are kept;
 - changes only the requested paths. Other sections, other keys, nested values,

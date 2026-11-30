@@ -787,7 +787,7 @@ function classifyItem(
 		item.result.status = "unchanged";
 		return "unchanged";
 	}
-	const stored = getAt(start, item.valuePath);
+	const stored = getAt(start, item.targetPath);
 	const base = item.change.base;
 	const matches =
 		sameRevision || (base !== undefined && (item.secret ? stored.present === base.present : savedEqual(stored, base)));

@@ -17,6 +17,7 @@ import {
 	type Draft,
 	display,
 	documentFor,
+	draftBaseValue,
 	draftKey,
 	pointer,
 	responseGate,
@@ -929,8 +930,7 @@ function appendProposedValue(line: HTMLElement, draft: Draft, action: Draft["cha
 	else if (action === "delete") line.append(el("p", "Remove this key"));
 	else if (draft.error) line.append(el("p", "The draft has incomplete or invalid input.", "note"));
 	else if (draft.change.value !== undefined) {
-		const base = draft.change.base;
-		const changes = base?.present ? describeChanges(base.value, draft.change.value, draft.valueSchema) : [];
+		const changes = describeChanges(draftBaseValue(draft), draft.change.value, draft.valueSchema);
 		if (!changes.length) {
 			line.append(el("p", "Draft value", "muted"), el("pre", display(draft.change.value)));
 			return;

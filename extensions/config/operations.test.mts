@@ -804,6 +804,22 @@ describe("harness settings", () => {
 });
 
 describe("custom settings", () => {
+	it("keeps an external description and type change when the custom value is unchanged", async () => {
+		const { backend, harnessPath } = fixture();
+		const oldEntry = { value: 3, type: "number", description: "Old description." };
+		const current = { value: 3, type: "integer", description: "External description." };
+		writeFileSync(harnessPath, JSON.stringify({ version: 1, config: { custom: { size: oldEntry } } }));
+		const id = "custom:/size";
+		const entry = backend.get([id]).entries[0];
+		const before = JSON.stringify({ version: 1, config: { custom: { size: current } } });
+		writeFileSync(harnessPath, before);
+		const result = await commit(backend, [{ id, action: "set", value: 4, base: entry.editBase }]);
+		assert.equal(result.outcome, "conflict");
+		assert.deepEqual(result.documents[0].changes[0].current, { present: true, value: current });
+		assert.deepEqual(entry.editBase, { present: true, value: oldEntry });
+		assert.equal(readFileSync(harnessPath, "utf8"), before);
+	});
+
 	it("creates, reads, updates, resets and deletes entries with unambiguous names", async () => {
 		const { backend, harnessPath, revision } = fixture();
 		const dotted = "team.color/primary";
@@ -823,17 +839,15 @@ describe("custom settings", () => {
 			["teal", { color: { primary: "red" } }],
 		);
 		assert.equal(entries[0].description, "Accent colour.");
-		const wrongType = await commit(backend, [{ id, action: "set", value: 3, base: { present: true, value: "teal" } }]);
+		const wrongType = await commit(backend, [{ id, action: "set", value: 3, base: entries[0].editBase }]);
 		assert.equal(wrongType.outcome, "rejected");
-		const updated = await commit(backend, [
-			{ id, action: "set", value: "navy", base: { present: true, value: "teal" } },
-		]);
+		const updated = await commit(backend, [{ id, action: "set", value: "navy", base: entries[0].editBase }]);
 		assert.equal(updated.outcome, "committed", updated.summary);
-		const reset = await commit(backend, [{ id, action: "unset", base: { present: true, value: "navy" } }]);
+		const reset = await commit(backend, [{ id, action: "unset", base: backend.get([id]).entries[0].editBase }]);
 		assert.equal(reset.outcome, "committed");
 		const document = json(harnessPath) as { config: { custom: Record<string, unknown> } };
 		assert.deepEqual(document.config.custom[dotted], { type: "string", description: "Accent colour." });
-		const deleted = await commit(backend, [{ id, action: "delete", base: { present: false } }]);
+		const deleted = await commit(backend, [{ id, action: "delete", base: backend.get([id]).entries[0].editBase }]);
 		assert.equal(deleted.outcome, "committed");
 		assert.deepEqual(Object.keys((json(harnessPath) as { config: { custom: object } }).config.custom), ["team"]);
 		assert.equal(backend.get([id]).missing[0], id);

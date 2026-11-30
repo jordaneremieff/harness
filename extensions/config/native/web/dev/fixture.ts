@@ -308,6 +308,14 @@ const entries: Entry[] = [
 		group: "custom",
 		category: "Custom",
 		path: ["config", "custom", "welcomeNote"],
+		editBase: {
+			present: true,
+			value: {
+				type: "string",
+				description: "A personal note with no automatic effect.",
+				value: "Review project settings before you start.",
+			},
+		},
 		apply: { timing: "custom", text: "No tool reads this value automatically." },
 	},
 ];

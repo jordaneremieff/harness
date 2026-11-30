@@ -729,7 +729,8 @@ function customEntryRow(
 	stored: Record<string, unknown>,
 	name: string,
 ): Entry {
-	const item = isObject(stored[name]) ? (stored[name] as CustomEntry) : undefined;
+	const editBase = getAt(stored, [name]);
+	const item = editBase.present && isObject(editBase.value) ? (editBase.value as CustomEntry) : undefined;
 	const live = customLiveValue(masked, effective, item, name);
 	const type = item?.type && (CUSTOM_TYPES as readonly string[]).includes(item.type) ? item.type : undefined;
 	const entrySaved: Saved =
@@ -748,6 +749,7 @@ function customEntryRow(
 		ownerState: publication ? "available" : "unavailable",
 		...(publication ? { schema: publication.schema } : {}),
 		saved: { machine: entrySaved },
+		editBase,
 		resolved:
 			live && Object.hasOwn(live, "value")
 				? { value: live.value as Json, source: masked ? "env" : "machine" }

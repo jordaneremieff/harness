@@ -24,7 +24,10 @@ const id = str({
 const scope = union([lit("global"), lit("project"), lit("machine")], {
 	description: "Pi settings: global (agent directory) or project. Harness and custom settings: machine or omitted.",
 });
-const saved = obj({ present: bool(), value: opt(unknown()) }, { description: "The stored value this change replaces" });
+const saved = obj(
+	{ present: bool(), value: opt(unknown()) },
+	{ description: "The stored value this change replaces; for a custom setting, use editBase from config_get" },
+);
 
 export const FindParameters = obj(
 	{
@@ -118,6 +121,8 @@ function boundedEntry(entry: Entry & { applyState?: ApplyState }) {
 		const item = copy.saved[key];
 		if (item?.present) (item as { value: unknown }).value = trim(item.value);
 	}
+	if (copy.editBase?.present && Buffer.byteLength(JSON.stringify(copy.editBase.value)) > VALUE_BYTES)
+		delete copy.editBase;
 	if (copy.resolved.value !== undefined) copy.resolved.value = trim(copy.resolved.value);
 	if (copy.session?.value !== undefined) copy.session.value = trim(copy.session.value);
 	return copy;

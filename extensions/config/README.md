@@ -66,7 +66,7 @@ A saved change in one host is not applied in other processes; each process appli
 
 - `config_find` searches the catalogue and returns bounded rows.
 - `config_get` returns entries in full: scopes, saved values, resolution and source, masking, the session value, defaults, owner state and application timing, with document revisions.
-- `config_edit` previews or commits a batch of changes. A commit requires the document revision or each change's `base`.
+- `config_edit` previews or commits a batch of changes. A commit requires the document revision or each change's `base`. For custom settings, copy `editBase` from `config_get` as the base: it covers the entire stored entry, including type and description. If that field is omitted for size, use the document revision.
 - `config_tools` shows the configured tools, the active ones and the resolved `defaultTools`, and changes the current session's active tools where the host allows it.
 
 The Config tool cards distinguish matches and discovery coverage, saved and loaded values, validation and writes, and tool selection in this session versus defaults for new sessions. Search pages give the exact next call on expansion. Secret entries show set state only, and edit cards withhold supplied values and bases. An oversized edit receipt is an output error. The card and the model receive the known edit outcome and a direction to read the settings before another edit. The ordinary transcript, dashboard, and attached terminal use the same renderers. See the [emission grammar](../../docs/conventions/emissions.md). In interactive Pi, `/config help` opens a local view without adding a conversation message.
