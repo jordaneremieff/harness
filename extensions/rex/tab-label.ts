@@ -603,16 +603,17 @@ class Projector implements TabLabelProjector {
 	private async prune(current: string): Promise<void> {
 		const names = (await readdir(this.directory)).filter((name) => /^[a-f0-9]{64}\.json$/.test(name));
 		if (names.length <= this.maxRecords) return;
-		const records = await Promise.all(
-			names.map(async (name) => ({
-				name,
-				mtime: (await stat(join(this.directory, name))).mtimeMs,
-			})),
+		const listed = await Promise.all(
+			names.map(async (name) => {
+				const mtime = await recordMtime(join(this.directory, name));
+				return mtime === undefined ? undefined : { name, mtime };
+			}),
 		);
+		const records = listed.filter((record) => record !== undefined);
 		records.sort((left, right) => left.mtime - right.mtime || left.name.localeCompare(right.name));
-		let remaining = names.length - this.maxRecords;
+		let remaining = records.length - this.maxRecords;
 		for (const record of records) {
-			if (remaining === 0) break;
+			if (remaining <= 0) break;
 			const path = join(this.directory, record.name);
 			if (path === current) continue;
 			if (await this.pruneRecord(path, record.mtime)) remaining--;
@@ -627,7 +628,9 @@ class Projector implements TabLabelProjector {
 			const listed = await recordMtime(path);
 			if (listed === undefined) return true;
 			if (listed !== mtime) return false;
-			await unlink(path);
+			await unlink(path).catch((error) => {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			});
 			return true;
 		} finally {
 			await lock.release();

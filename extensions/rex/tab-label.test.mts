@@ -1363,6 +1363,37 @@ test("record pruning retains the configured bound", async (t) => {
 	);
 });
 
+test("a record that disappears after enumeration counts toward the pruning limit", async (t) => {
+	const f = await fixture(t, { maxRecords: 2 });
+	const dir = join(f.agentDir, "rex", "tab-labels");
+	const vanished = join(dir, `${"a".repeat(64)}.json`);
+	const retained = join(dir, `${"b".repeat(64)}.json`);
+	await mkdir(dir, { recursive: true });
+	await writeFile(vanished, "{}");
+	await writeFile(retained, "{}");
+	const original = fs.promises.stat;
+	let removed = false;
+	t.mock.method(fs.promises, "stat", async (...args: Parameters<typeof original>) => {
+		if (!removed && args[0] === vanished) {
+			removed = true;
+			await unlink(vanished);
+		}
+		return original(...args);
+	});
+	syncBuiltinESMExports();
+	t.after(() => {
+		t.mock.restoreAll();
+		syncBuiltinESMExports();
+	});
+	f.state.name = "Current";
+	f.projector.start(f.ctx);
+	await f.projector.idle();
+	assert.equal(removed, true);
+	assert.deepEqual(f.notices, []);
+	assert.equal(await readFile(retained, "utf8"), "{}");
+	assert.deepEqual((await recordFiles(f.agentDir)).map((record) => record.label).sort(), ["Current", undefined]);
+});
+
 async function delayedWithdrawalAfterReload(t: TestContext, prior: string | undefined): Promise<void> {
 	const tab: TabState = { label: DEFAULT_LABEL };
 	const first = await fixture(t, { tab });
