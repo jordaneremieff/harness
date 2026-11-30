@@ -55,6 +55,8 @@ class SlopView {
 	private more?: { index: number; actions: Control[] };
 	private openMore?: () => void;
 	private notice?: { level: "muted" | "error"; text: string };
+	private catalog: CatalogEntry[] = [];
+	private catalogError?: string;
 	private entries: CatalogEntry[] = [];
 	private targets: Target[] = [];
 	private shownWidth = 0;
@@ -76,6 +78,7 @@ class SlopView {
 		this.ops = ops;
 		this.close = close;
 		this.input.setValue(singleLine(state.query));
+		this.loadCatalog();
 	}
 	invalidate() {
 		this.input.invalidate();
@@ -114,10 +117,12 @@ class SlopView {
 		if (!this.confirm) return;
 		const { id, disabled } = this.confirm;
 		try {
-			const entry = this.ops.entries().find((item) => item.id === id);
+			this.catalog = this.ops.entries();
+			const entry = this.catalog.find((item) => item.id === id);
 			if (!entry || entry.disabled !== disabled)
 				throw new Error("The entry changed. Cancel and open its current state.");
 			this.ops.setDisabled(id, !disabled);
+			this.loadCatalog();
 			this.confirm = undefined;
 			this.notice = { level: "muted", text: `${id} is ${disabled ? "active" : "off"}.` };
 		} catch (error) {
@@ -212,17 +217,21 @@ class SlopView {
 			.join("  ");
 	}
 
-	private refresh(): string | undefined {
+	private loadCatalog() {
 		try {
-			const { scope, query } = this.state;
-			this.entries = this.ops
-				.entries()
-				.filter((entry) => (!scope || entry.applies.includes(scope)) && searchEntry(entry, query));
-			if (!this.nested && !this.confirm && !this.selectedEntry()) this.select(this.entries[0]?.id);
+			this.catalog = this.ops.entries();
+			this.catalogError = undefined;
 		} catch (error) {
-			this.entries = [];
-			return singleLine(error instanceof Error ? error.message : String(error));
+			this.catalog = [];
+			this.catalogError = singleLine(error instanceof Error ? error.message : String(error));
 		}
+	}
+	private filterCatalog() {
+		const { scope, query } = this.state;
+		this.entries = this.catalog.filter(
+			(entry) => (!scope || entry.applies.includes(scope)) && searchEntry(entry, query),
+		);
+		if (!this.nested && !this.confirm && !this.selectedEntry()) this.select(this.entries[0]?.id);
 	}
 	private selectedEntry() {
 		return this.entries.find((entry) => entry.id === this.state.selected);
@@ -304,10 +313,10 @@ class SlopView {
 	render(width: number): string[] {
 		this.targets = [];
 		const lines = [this.theme.fg("accent", this.theme.bold("Slop")) + this.theme.fg("muted", " · catalog")];
-		const error = this.refresh();
+		this.filterCatalog();
 		this.page = Math.max(3, Math.min(14, this.tui.terminal.rows - 10));
 		this.detailColumn = width >= 90 && !this.more && !this.confirm ? 39 : 0;
-		if (error) lines.push(this.theme.fg("error", error));
+		if (this.catalogError) lines.push(this.theme.fg("error", this.catalogError));
 		else if (this.more) lines.push(...this.menuRows(width, lines.length, this.more));
 		else if (this.confirm) lines.push(...this.confirmationRows(this.confirm));
 		else lines.push(...this.browserRows(width, lines.length));

@@ -455,8 +455,12 @@ test("catalog view confirms state changes and cancellation preserves the selecti
 			},
 		},
 	} as unknown as ExtensionContext;
+	let loads = 0;
 	await openView(ctx, state, {
-		entries: () => [entry],
+		entries: () => {
+			loads++;
+			return [entry];
+		},
 		setDisabled: (_, disabled) => {
 			entry.disabled = disabled;
 		},
@@ -466,6 +470,8 @@ test("catalog view confirms state changes and cancellation preserves the selecti
 	const render = (width: number) => component?.render(width).join("\n") ?? "";
 	const key = (input: string) => component?.handleInput?.(input);
 	assert.match(render(55), /Field note \(prompt\)/);
+	assert.match(render(100), /Field note \(prompt\)/);
+	assert.equal(loads, 1, "resize and repaint use the open view's snapshot");
 	key("\r");
 	assert.match(render(55), /Catalog \/ field-note/);
 	key("e");
