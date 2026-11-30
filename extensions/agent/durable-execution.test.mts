@@ -976,7 +976,8 @@ for (const [mode, remove, reader, activate] of [
 		const section = systemSection(f.requests[0], "skills");
 		if (reader === undefined) assert.equal(section, undefined);
 		else {
-			assert.ok(section?.includes(reader), `the prompt identifies ${reader}`);
+			assert.ok(section, "a readable skill has a prompt section");
+			assert.ok(section.includes(reader), `the prompt identifies ${reader}`);
 			assert.match(section, /<name>fixture-reader<\/name>/u);
 		}
 	});

@@ -213,7 +213,7 @@ it("describes retained delivery and opt-in unfinished-task check-ins", () => {
 });
 
 it("teaches substantial assignments through a checked brief", () => {
-	const tools = agentControlGuidanceLines(["agent_send", "agent_brief", "agent_spawn"]).join("\n");
+	const tools = agentControlGuidanceLines(["agent_send", "agent_brief", "agent_spawn"], true).join("\n");
 	assert.match(tools, /Use agent_brief for substantial tasks/u);
 	assert.match(tools, /- agent_brief: Brief an agent with a checked, standard task brief/u);
 	assert.match(tools, /Provide objective, endCondition and result/u);
@@ -234,7 +234,7 @@ it("teaches nested spawn placement and lineage status", () => {
 });
 
 it("renders only the selected controls in control order", () => {
-	const lines = agentControlGuidanceLines(["agent_status", "agent_spawn"]);
+	const lines = agentControlGuidanceLines(["agent_status", "agent_spawn"], true);
 	const text = lines.join("\n");
 	assert.match(text, /- agent_spawn: Spawn a background full agent session/u);
 	assert.match(text, /- agent_status: Show agent session status/u);
@@ -243,9 +243,10 @@ it("renders only the selected controls in control order", () => {
 });
 
 it("renders shared rules once without depending on an unselected control", () => {
-	const selected = agentControlGuidanceLines(["agent_spawn", "agent_send", "agent_configure", "agent_place"]).join(
-		"\n",
-	);
+	const selected = agentControlGuidanceLines(
+		["agent_spawn", "agent_send", "agent_configure", "agent_place"],
+		true,
+	).join("\n");
 	for (const rule of [
 		/Override only for the task/gu,
 		/Creation uses defaultPreset unless selected/gu,
@@ -255,20 +256,20 @@ it("renders shared rules once without depending on an unselected control", () =>
 		assert.equal([...selected.matchAll(rule)].length, 1);
 	}
 	for (const name of ["agent_spawn", "agent_send"]) {
-		const text = agentControlGuidanceLines([name]).join("\n");
+		const text = agentControlGuidanceLines([name], true).join("\n");
 		assert.match(text, /agent_work continue with the request and exact admitted result references/u);
 		assert.match(text, /Set checkInMinutes only for a watchdog/u);
 	}
 	for (const name of ["agent_spawn", "agent_configure", "agent_place"]) {
-		assert.match(agentControlGuidanceLines([name]).join("\n"), /Creation uses defaultPreset unless selected/u);
+		assert.match(agentControlGuidanceLines([name], true).join("\n"), /Creation uses defaultPreset unless selected/u);
 	}
 });
 
 it("scopes handle reuse and thread discovery to choices made for the task", () => {
-	const spawn = agentControlGuidanceLines(["agent_spawn"]).join("\n");
+	const spawn = agentControlGuidanceLines(["agent_spawn"], true).join("\n");
 	assert.match(spawn, /When delegating a recurring concern/u);
 	assert.match(spawn, /reuse keeps its settings/u);
-	const thread = agentControlGuidanceLines(["agent_collaborate"]).join("\n");
+	const thread = agentControlGuidanceLines(["agent_collaborate"], true).join("\n");
 	assert.match(thread, /If a shared thread would help/u);
 	assert.match(thread, /Post or close in one call up to 24,000 UTF-16 units/u);
 	assert.match(thread, /Notify only for needed attention/u);
@@ -276,7 +277,7 @@ it("scopes handle reuse and thread discovery to choices made for the task", () =
 });
 
 it("keeps the no-polling guidance when only status is selected", () => {
-	const text = agentControlGuidanceLines(["agent_status"]).join("\n");
+	const text = agentControlGuidanceLines(["agent_status"], false).join("\n");
 	assert.match(text, /Never poll with sleeps/u);
 	assert.doesNotMatch(text, /agent_spawn/u);
 });
@@ -326,7 +327,7 @@ it("keeps frequent controls direct and defers infrequent ones", () => {
 });
 
 it("renders the compact, command, and inspect snippets", () => {
-	const text = agentControlGuidanceLines(["agent_compact", "agent_command", "agent_inspect"]).join("\n");
+	const text = agentControlGuidanceLines(["agent_compact", "agent_command", "agent_inspect"], true).join("\n");
 	assert.match(text, /- agent_compact: /u);
 	assert.match(text, /- agent_command: /u);
 	assert.match(text, /- agent_inspect: /u);
