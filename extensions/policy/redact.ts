@@ -86,14 +86,24 @@ function redactLongFlags(text: string): string {
 	);
 }
 
-function redactToolFlag(text: string, tool: string, flags: string): string {
-	const pattern = new RegExp(`(\\b${tool}\\b[^;|&\\n]*?(?:${flags})(?:=|\\s+))${VALUE}`, "gi");
-	let result = text;
-	for (;;) {
-		const next = result.replace(pattern, (_match, prefix: string) => `${prefix}${PLACEHOLDER}`);
-		if (next === result) return result;
-		result = next;
+function redactToolFlag(text: string, tool: string, flags: string, attached = false): string {
+	const command = new RegExp(`\\b${tool}\\b`, "gi");
+	const separator = attached ? "(?:=|[ \\t]+)?" : "(?:=|[ \\t]+)";
+	const token = new RegExp(`([ \\t]+(?:${flags})${separator})${VALUE}|([;|&\\n])`, "gi");
+	let result = "";
+	let copied = 0;
+	for (let start = command.exec(text); start; start = command.exec(text)) {
+		token.lastIndex = command.lastIndex;
+		for (let match = token.exec(text); match; match = token.exec(text)) {
+			if (match[3]) break;
+			result += text.slice(copied, match.index) + match[1] + PLACEHOLDER;
+			copied = token.lastIndex;
+		}
+		// Continue in the next command segment, not at an already redacted flag.
+		if (token.lastIndex === 0) break;
+		command.lastIndex = token.lastIndex;
 	}
+	return result + text.slice(copied);
 }
 
 function redactKnownToolFlags(text: string): string {
@@ -101,11 +111,9 @@ function redactKnownToolFlags(text: string): string {
 	result = redactToolFlag(result, "curl", "-u|--user");
 	result = redactToolFlag(result, "sshpass", "-p");
 	result = redactToolFlag(result, "redis-cli", "-a");
-	result = redactToolFlag(result, "docker\\s+login", "-p");
+	result = redactToolFlag(result, "docker[ \\t]+login", "-p");
 	result = redactToolFlag(result, "openssl", "-k|-pass");
-	result = redactToolFlag(result, "mysql", "-p");
-	result = result.replace(/(\bmysql\b[^;|&\n]*?\s-p)([^\s;|&"']+)/gi, `$1${PLACEHOLDER}`);
-	return result;
+	return redactToolFlag(result, "mysql", "-p", true);
 }
 
 function redactOpaqueBase64(text: string): string {

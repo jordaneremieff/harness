@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import type { PolicyRecord } from "./record.ts";
+import { finishCall, startCall, type PolicyRecord } from "./record.ts";
 import {
 	appendRecord,
 	PolicyWriter,
@@ -84,6 +84,37 @@ describe("localDate", () => {
 });
 
 describe("appendRecord", () => {
+	it("persists no values from repeated credential flags", async (t) => {
+		const dir = await policyDir(t);
+		const at = new Date(2026, 8, 3, 12);
+		const facts = record(at.toISOString());
+		const cases = new Map([
+			[
+				"curl -u first-placeholder --user='second placeholder' -u third-placeholder",
+				"curl -u [redacted] --user=[redacted] -u [redacted]",
+			],
+			[
+				"openssl enc -k first-placeholder -pass second-placeholder; printf sibling",
+				"openssl enc -k [redacted] -pass [redacted]; printf sibling",
+			],
+			["mysql -pfirst-placeholder -psecond-placeholder", "mysql -p[redacted] -p[redacted]"],
+		]);
+		for (const command of cases.keys()) {
+			const call = startCall("bash", "c1", { command }, at);
+			assert.equal(await appendRecord(dir, finishCall(call, {}, facts, "observe")), null);
+		}
+		const lines = await segmentLines(dir, localDate(at));
+		// Test only the bytes written by the record path, never execute the captured strings.
+		assert.equal(
+			lines.some((line) => line.includes("placeholder")),
+			false,
+		);
+		assert.deepEqual(
+			lines.map((line) => JSON.parse(line).captured),
+			[...cases.values()],
+		);
+	});
+
 	it("writes one private JSONL line per record into the telemetry directory", async (t) => {
 		const dir = await policyDir(t);
 		const entry = record(new Date(2026, 8, 3, 12).toISOString());
