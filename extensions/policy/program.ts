@@ -1254,14 +1254,26 @@ export function planInput(
 	finalizePlan(state);
 	// Approval checks observe actual final input without admitting hypothetical command evidence.
 	const approvalRules = ordered.filter((entry) => entry.program.action.kind === "require-approval");
-	if (!approvalRules.length) return plan;
 	const approvalInput = context.applyCorrections === false ? state.original : plan.candidate;
-	const approvalEvidence = captureEvidenceFor(state, approvalInput);
+	const approvalEvidence = approvalRules.length ? captureEvidenceFor(state, approvalInput) : undefined;
 	for (const rule of approvalRules) {
 		const evaluation = recordRule(state, rule, approvalInput, approvalEvidence);
 		evaluation.inputView = "effective";
 		evaluation.deny = evaluation.applicable === true && evaluation.truth !== false;
 		plan.denied ||= evaluation.deny;
 	}
+	removeUnavailableCorrectionMatches(plan);
 	return plan;
+}
+
+function removeUnavailableCorrectionMatches(plan: InputPlan): void {
+	const unavailable = new Set(
+		plan.evaluations
+			.filter(
+				({ truth, action }) => truth === "unknown" && (action.kind === "rename-key" || action.kind === "substitute"),
+			)
+			.map(({ id }) => id),
+	);
+	for (const { id, truth } of plan.evaluations) if (truth === true) unavailable.delete(id);
+	plan.matches = plan.matches.filter((id) => !unavailable.has(id));
 }

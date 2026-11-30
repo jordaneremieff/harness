@@ -294,6 +294,10 @@ test("invalid, ambiguous, and missing-schema corrections preserve the input", ()
 	assert.equal(missing.valid, true);
 	assert.equal(missing.changed, false);
 	assert.equal(missing.evaluations[0].unavailable, true);
+	assert.equal(missing.matches.includes("sub"), false);
+	const noMapping = planInput([action], { team: "green" }, { ...context, data });
+	assert.equal(noMapping.evaluations[0].truth, "unknown");
+	assert.equal(noMapping.matches.includes("sub"), false);
 	const required = { ...action, program: { ...action.program, onUnavailable: "deny" as const } };
 	assert.equal(planInput([required], { team: "blue" }, { tool: "dispatch", data }).denied, true);
 });
