@@ -336,6 +336,27 @@ async function decide(keeper: ReturnType<typeof keeperFor>, ctx: ExtensionContex
 	await keeper.idle();
 }
 
+test("an attention request between pump completion and cleanup is served", async (t) => {
+	const rex = new FakeRex([["block:reader", READER]]);
+	const keeper = keeperFor(rex);
+	t.after(() => keeper.shutdown());
+	const { ctx } = context();
+	const early = {
+		...ctx,
+		get mode() {
+			queueMicrotask(() => queueMicrotask(() => keeper.attention(ctx)));
+			return "rpc" as const;
+		},
+	};
+	keeper.start(ctx);
+	keeper.floated([{ blockId: "block:reader", bounds: READER }]);
+	await decide(keeper, early);
+	assert.deepEqual(
+		rex.moves().map((move) => move.block_id),
+		["block:reader"],
+	);
+});
+
 test("covering panes move beside the conversation, one decision after another", async () => {
 	const rex = new FakeRex([
 		["block:reader", READER],

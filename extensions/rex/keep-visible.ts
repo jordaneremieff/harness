@@ -277,10 +277,15 @@ class Keeper implements ConversationKeeper {
 		if (!this.active || this.pending.size === 0) return;
 		this.ctx = ctx;
 		this.requested = true;
-		if (!this.running)
-			this.running = this.pump().finally(() => {
-				this.running = undefined;
-			});
+		this.startPump();
+	}
+
+	private startPump(): void {
+		if (this.running || !this.active || !this.requested) return;
+		this.running = this.pump().finally(() => {
+			this.running = undefined;
+			this.startPump();
+		});
 	}
 
 	async idle(): Promise<void> {
