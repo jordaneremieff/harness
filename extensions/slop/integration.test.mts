@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { InMemoryCredentialStore, InMemoryModelsStore, type TranscriptContext } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
 import {
 	createAgentSession,
@@ -20,7 +20,9 @@ import {
 	SettingsManager,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as durable from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { parseEntry } from "./catalog.ts";
 import { CHECK_REQUEST, renderCheckRequest } from "./check-request.ts";
@@ -28,7 +30,7 @@ import { checkPrompt } from "./command.ts";
 import type { toolDisplay } from "./display.ts";
 import { slopContribution } from "./durable.ts";
 import slopExtension from "./index.ts";
-import { inspectCatalog } from "./operations.ts";
+import { inspectCatalog, RECORD_GUIDELINES } from "./operations.ts";
 import { openView } from "./view.ts";
 
 const fixture = `---
@@ -221,7 +223,8 @@ test("native Pi installs the same tools, example-backed check and prompt section
 		api,
 		context,
 	)) as durable.ToolExecutionResult;
-	assert.deepEqual(checked.structuredOutput, { ok: false, findingCount: 1, skippedCount: 0 });
+	assert.equal(checked.structuredOutput, undefined);
+	assert.partialDeepStrictEqual(checked.details, { ok: false, findingCount: 1, skippedCount: 0 });
 	const section = installed.sections?.[0];
 	assert.ok(section);
 	assert.match((await section.render({} as durable.PromptInput, context)) ?? "", /State the result first/);
@@ -229,6 +232,72 @@ test("native Pi installs the same tools, example-backed check and prompt section
 	assert.doesNotMatch((await section.render({} as durable.PromptInput, context)) ?? "", /Field note:/);
 	for (const close of closures) close();
 	assert.equal(events.count("harness:settings:request"), 0);
+});
+
+test("Durable scripts receive the full check report and model requests receive available record guidance", async (t) => {
+	const { root, dir } = settingsDirectory(t);
+	scopedEnv(t, root, dir);
+	const faux = fauxProvider({ tokensPerSecond: 0 });
+	const model = faux.getModel();
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const registry = durable.createRegistry();
+	const closures: (() => void)[] = [];
+	const slop = slopContribution("/fixture/index.ts", bus(), () => {}).create({
+		durable,
+		agentDir: root,
+		cwd: root,
+		storageId: "store",
+		onClose: (close) => closures.push(close),
+	});
+	registry.install(slop);
+	registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }));
+	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
+	t.after(async () => {
+		await harness.close(BACKGROUND_CONTEXT);
+		for (const close of closures) close();
+	});
+	const conversation = await harness.root(BACKGROUND_CONTEXT, {
+		agent: { model: { provider: model.provider, modelId: model.id } },
+	});
+	let guidance: string | null | undefined;
+	faux.setResponses([
+		(request: TranscriptContext) => {
+			guidance = getCurrentSystemMessage(request.messages)?.sections?.slop_record;
+			return fauxAssistantMessage(
+				fauxToolCall("codemode", {
+					code: 'const report = await tools.slop_check({text: "field note", entries: ["field-note"]}); text(report);',
+				}),
+				{ stopReason: "toolUse" },
+			);
+		},
+		fauxAssistantMessage("Checked."),
+	]);
+	const submission = await conversation.submit({ type: "input", content: "Check the draft." }, BACKGROUND_CONTEXT);
+	assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+	const page = await conversation.entries({}, 32, undefined, BACKGROUND_CONTEXT);
+	const result = page.items
+		.flatMap((entry) => entry.model ?? [])
+		.find((message) => message.role === "toolResult" && message.toolName === "codemode");
+	assert.ok(result?.role === "toolResult");
+	assert.equal(result.isError, false);
+	assert.match(
+		result.content.map((block) => (block.type === "text" ? block.text : "")).join("\n"),
+		/field-note[\s\S]*State the result first/,
+	);
+	assert.equal(guidance, `<slop_record>\n${RECORD_GUIDELINES.join("\n")}\n</slop_record>`);
+	const recordTool = slop.tools?.find((tool) => tool.name === "slop_record");
+	assert.ok(recordTool);
+	await conversation.configure({ modelTools: { remove: [recordTool] } }, BACKGROUND_CONTEXT);
+	faux.setResponses([
+		(request: TranscriptContext) => {
+			guidance = getCurrentSystemMessage(request.messages)?.sections?.slop_record;
+			return fauxAssistantMessage("Done.");
+		},
+	]);
+	const withoutRecord = await conversation.submit({ type: "input", content: "Continue." }, BACKGROUND_CONTEXT);
+	assert.equal((await withoutRecord.wait(BACKGROUND_CONTEXT)).status, "done");
+	assert.ok(guidance == null);
 });
 
 test("ordinary and Durable model requests reflect prompt budget changes on the next turn", {

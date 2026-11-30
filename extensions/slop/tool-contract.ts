@@ -1,4 +1,4 @@
-import { arr, bool, int, lit, num, obj, opt, str, union, type Static } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, obj, opt, str, union, type Static } from "@earendil-works/pi-schema";
 import { domains, idPattern, proseKinds, scopes } from "./vocabulary.ts";
 
 const Id = str({ pattern: idPattern, maxLength: 128 });
@@ -56,11 +56,6 @@ export const CheckParams = obj({
 	entries: opt(
 		arr(Id, { minItems: 1, description: "Limit checks to these catalog entry IDs. Omit to use all active detectors." }),
 	),
-});
-export const CheckOutput = obj({
-	ok: bool({ description: "True if no detector exceeded its allowance. This is not a prose review." }),
-	findingCount: num({ description: "Number of detectors that exceeded their allowances." }),
-	skippedCount: num({ description: "Number of inputs or lines explicitly skipped, as shown in the report." }),
 });
 const DetectorParams = obj({
 	id: nonempty,

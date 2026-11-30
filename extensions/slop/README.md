@@ -92,7 +92,8 @@ detectors, or supply a list of catalog IDs to restrict the check.
   but cannot produce a finding.
 
 The result names each detector that exceeded its allowance, examples of the
-matches, and the entry's repair. `ok` means no detector finding, not that the
+matches, and the entry's repair. Codemode receives the same text report as a
+native tool call. `ok` means no detector finding, not that the
 work passed a prose review. Check `skippedCount` for input gaps. The report shows
 up to 20 locations per detector within 8 KiB. To review habits without detectors,
 list the relevant scope with `slop`, look for `judgment only`, and read and apply

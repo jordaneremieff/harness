@@ -8,9 +8,10 @@ import {
 	inspectCatalog,
 	record,
 	RECORD_DESCRIPTION,
+	RECORD_GUIDELINES,
 	VIEW_DESCRIPTION,
 } from "./operations.ts";
-import { CheckOutput, CheckParams, RecordParams, ViewParams } from "./tool-contract.ts";
+import { CheckParams, RecordParams, ViewParams } from "./tool-contract.ts";
 import { publishSettings, type SettingsBus } from "./settings.ts";
 
 interface Host {
@@ -59,7 +60,12 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 			});
 			return defineExtension({
 				name: "slop",
-				sections: [section("slop", () => catalogSection(options))],
+				sections: [
+					section("slop", () => catalogSection(options)),
+					section("slop_record", ({ agent }) =>
+						agent.tools.some((tool) => tool.name === "slop_record") ? RECORD_GUIDELINES.join("\n") : undefined,
+					),
+				],
 				tools: [
 					defineTool({
 						name: "slop",
@@ -73,12 +79,9 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 						description: CHECK_DESCRIPTION,
 						parameters: CheckParams,
 						replay: "safe",
-						structuredOutputSchema: CheckOutput,
 						execute: async (args, api, context) => {
 							const agent = await api.agent(context);
-							const checked = await check(options, agent.cwd ?? host.cwd, args, context.abortSignal);
-							const { ok, findingCount, skippedCount } = checked.details;
-							return { ...result(checked), structuredOutput: { ok, findingCount, skippedCount } };
+							return result(await check(options, agent.cwd ?? host.cwd, args, context.abortSignal));
 						},
 					}),
 					defineTool({
