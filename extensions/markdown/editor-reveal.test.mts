@@ -98,7 +98,11 @@ test("explicit file editing passes the literal absolute path to a new standalone
 test("Edit refuses a snapshot before it records a request or dispatches the editor", async (t) => {
 	const f = await fixture(t);
 	const store = new MarkdownStore(f.dir);
-	const created = await store.snapshot("read-only", "response", { title: "Snapshot", source: "Read only" });
+	const created = await store.snapshot("read-only", "response", {
+		title: "Snapshot",
+		source: "Read only",
+		contentOrigin: { kind: "tool", capturedAt: "2026-01-01T00:00:00Z" },
+	});
 	let dispatches = 0;
 	const runtime: RevealRuntime = {
 		platform: "darwin",
@@ -173,7 +177,11 @@ test("Edit a Copy passes an exact pinned revision and never edits the stored sou
 
 test("an unconfirmed editor open does not report use of the selected revision", async (t) => {
 	const f = await fixture(t);
-	const stored = await new MarkdownStore(f.dir).create({ title: "Saved", source: "Source" });
+	const stored = await new MarkdownStore(f.dir).create({
+		title: "Saved",
+		source: "Source",
+		contentOrigin: { kind: "tool", capturedAt: "2026-01-01T00:00:00Z" },
+	});
 	const uses: string[] = [];
 	const runtime: RevealRuntime = {
 		platform: "darwin",

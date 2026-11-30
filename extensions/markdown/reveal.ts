@@ -601,7 +601,7 @@ export async function openEditorResponse(
 	options: EditorRevealOptions = {},
 ): Promise<string> {
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
-	return openEditorSelection(() => saveResponse(response, root), "copy", signal, options);
+	return (await openEditorSelection(() => saveResponse(response, root), "copy", signal, options)).notice;
 }
 export function revealNotice(outcome: RevealOutcome, level?: (level: RevealLevel) => void): string {
 	level?.(
