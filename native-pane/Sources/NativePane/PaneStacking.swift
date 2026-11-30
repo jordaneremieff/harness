@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// One report of the pane stacking contract (`docs/conventions/pane-stacking.md`): where the
 /// pane sits in its terminal window's layout, and the areas of other content that the terminal
@@ -93,14 +94,31 @@ public final class StackingFeed: @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()
     private var lines = StackingLines()
+    private let logger: Logger?
     /// Called on an arbitrary queue after each new report.
     public var onReport: (@Sendable () -> Void)?
 
+    private init(logger: Logger?) {
+        self.logger = logger
+    }
+
     /// Starts the offered command; nil when the environment offers none or it cannot start.
     public static func start(environment: [String: String] = ProcessInfo.processInfo.environment) -> StackingFeed? {
-        guard let command = StackingReport.command(environment) else { return nil }
-        let feed = StackingFeed()
-        return feed.launch(command) ? feed : nil
+        start(environment: environment, logger: nil)
+    }
+
+    static func start(environment: [String: String] = ProcessInfo.processInfo.environment, logger: Logger?) -> StackingFeed? {
+        guard let command = StackingReport.command(environment) else {
+            logger?.notice("stacking helper: \(environment["PI_PANE_STACKING"] == nil ? "not offered" : "invalid offer", privacy: .public)")
+            return nil
+        }
+        let feed = StackingFeed(logger: logger)
+        logger?.notice("stacking helper: starting")
+        guard feed.launch(command) else {
+            logger?.notice("stacking helper: could not start")
+            return nil
+        }
+        return feed
     }
 
     private func launch(_ command: [String]) -> Bool {
@@ -153,6 +171,7 @@ public final class StackingFeed: @unchecked Sendable {
         report = nil
         if changed { generation += 1 }
         lock.unlock()
+        logger?.notice("stacking helper: output ended")
         if changed { onReport?() }
     }
 
@@ -163,12 +182,14 @@ public final class StackingFeed: @unchecked Sendable {
         }
         guard let newest else { return }
         lock.lock()
+        let first = report == nil
         let changed = newest != report
         if changed {
             report = newest
             generation += 1
         }
         lock.unlock()
+        if first { logger?.notice("stacking helper: first valid report") }
         if changed { onReport?() }
     }
 }

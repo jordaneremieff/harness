@@ -8,12 +8,34 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     public let content: PaneContentView
     private var placement: TerminalAnchor.Placement?
     private var activation: NSObjectProtocol?
+    private(set) var visibility: Visibility?
     public var onChange: (() -> Void)?
     public var ready = true {
         didSet { if ready != oldValue { apply(anchor.status) } }
     }
 
+    enum Visibility: String {
+        case shown
+        case belowHostWindow = "ordered below another host window"
+        case notReady = "hidden: content not ready"
+        case notVisible = "not visible after AppKit order"
+        case covered = "hidden: pane fully covered"
+        case concealed = "hidden: anchor concealed"
+        case searching = "hidden: no confirmed anchor"
+        case untrusted = "hidden: accessibility not trusted"
+        case focusTransfer = "hidden: return focus to terminal"
+        case closed = "hidden: window closed"
+        case stopped = "hidden: overlay stopped"
+    }
+
+    private func recordVisibility(_ next: Visibility) {
+        guard next != visibility else { return }
+        visibility = next
+        paneLog.notice("overlay: \(next.rawValue, privacy: .public)")
+    }
+
     public func start() {
+        if case .searching = anchor.status { recordVisibility(.searching) }
         anchor.onChange = { [weak self] in self?.apply($0) }
         anchor.onMarker = { [weak self] in self?.onChange?() }
         anchor.start()
@@ -25,6 +47,7 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     public func stop() {
         anchor.stop()
         window.orderOut(nil)
+        recordVisibility(.stopped)
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         activation = nil
     }
@@ -32,7 +55,7 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     private let paneLog: Logger
 
     public init(background: @escaping () -> NSColor, logger: Logger, eventDriven: Bool = false) {
-        anchor = TerminalAnchor(eventDriven: eventDriven)
+        anchor = TerminalAnchor(eventDriven: eventDriven, logger: logger)
         paneLog = logger
         let bounds = NSRect(x: 0, y: 0, width: 640, height: 480)
         content = PaneContentView(frame: bounds, background: background)
@@ -72,17 +95,30 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
             if window.frame != frame { window.setFrame(frame, display: true) }
             CATransaction.commit()
             let holes = shown.covers.map { $0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
-            if holes != content.holes {
-                paneLog.notice("holes \(holes.count, privacy: .public): \(holes.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: "; "), privacy: .public)")
-                content.holes = holes
-            }
+            if holes != content.holes { content.holes = holes }
             if ready, !window.isVisible { window.orderFrontRegardless() }
             order()
-        case .placed, .concealed, .searching, .untrusted:
-            placement = nil
-            if window.isVisible { window.orderOut(nil) }
+            recordOrder(shown)
+        case .placed: hide(.covered)
+        case .concealed: hide(.concealed)
+        case .searching: hide(.searching)
+        case .untrusted: hide(.untrusted)
         }
         onChange?()
+    }
+
+    private func recordOrder(_ shown: TerminalAnchor.Placement) {
+        if window.isVisible {
+            recordVisibility(shown.coveredBy == nil ? .shown : .belowHostWindow)
+        } else {
+            recordVisibility(ready ? .notVisible : .notReady)
+        }
+    }
+
+    private func hide(_ reason: Visibility) {
+        placement = nil
+        if window.isVisible { window.orderOut(nil) }
+        recordVisibility(reason)
     }
 
     /// Keeps the window above its host's window. While the host or this app is the active
@@ -110,16 +146,19 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     /// activating the terminal alone then changes nothing. Ordering the panel out and back in
     /// without making it key returns key status to the terminal's window.
     public func releaseFocus() {
-        guard let host = placement?.host, let application = NSRunningApplication(processIdentifier: host) else { return }
+        guard let placement, let application = NSRunningApplication(processIdentifier: placement.host) else { return }
         if window.isKeyWindow, window.isVisible {
             window.orderOut(nil)
+            recordVisibility(.focusTransfer)
             window.orderFrontRegardless()
             order()
+            recordOrder(placement)
         }
         application.activate()
     }
 
     public func windowWillClose(_ notification: Notification) {
+        recordVisibility(.closed)
         window.onClose?()
     }
 

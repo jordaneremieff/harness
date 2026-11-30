@@ -45,10 +45,12 @@ private final class PlacementReads: Sendable {
         return
     }
     #expect(hidden == initial)
+    #expect(anchor.concealment == .backingWindowLost)
     reads.finishStaleRead.signal()
     guard case .placed(let fresh)? = await events.next() else {
         Issue.record("A fresh placement did not restore the panel")
         return
     }
     #expect(fresh.frame.minX == 180, "The stale read restored the old placement")
+    #expect(anchor.concealment == nil)
 }

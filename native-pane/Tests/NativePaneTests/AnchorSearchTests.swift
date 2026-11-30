@@ -399,8 +399,8 @@ final class ModelTree: AccessibilityTree {
             return layer
         }
 
-        func scan(_ pane: CGRect, above: [CGRect]) -> CoverScan.Result? {
-            CoverScan.scan(tree, element: text, frame: textFrame, window: window, application: 1, stacking: StackingReport(pane: pane, above: above))
+        func scan(_ pane: CGRect, above: [CGRect], observeSource: (CoverScan.Source) -> Void = { _ in }) -> CoverScan.Result? {
+            CoverScan.scan(tree, element: text, frame: textFrame, window: window, application: 1, stacking: StackingReport(pane: pane, above: above), observeSource: observeSource)
         }
     }
 
@@ -425,7 +425,13 @@ final class ModelTree: AccessibilityTree {
         // The hit test that decides when no area pairs finds the reader's own content there.
         let text = layout.text
         layout.tree.hit[1] = { _ in text }
-        #expect(layout.scan(reader, above: [CGRect(x: 0, y: 0, width: 0.8, height: 0.8)]) == .covers([]))
+        var source: CoverScan.Source?
+        let result = layout.scan(reader, above: [CGRect(x: 0, y: 0, width: 0.8, height: 0.8)], observeSource: { source = $0 })
+        #expect(result == .covers([]))
+        #expect(source == .unmappedFallback)
+        let clear = layout.scan(reader, above: [], observeSource: { source = $0 })
+        #expect(clear == .covers([]))
+        #expect(source == .helper)
     }
 
     @Test func pairsAnAreaThatReachesPastTheLayoutEdge() {

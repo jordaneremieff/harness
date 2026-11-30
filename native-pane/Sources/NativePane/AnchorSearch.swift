@@ -301,6 +301,12 @@ enum CoverScan {
         case detached
     }
 
+    enum Source: String, Equatable {
+        case helper
+        case accessibility
+        case unmappedFallback = "accessibility fallback (unmapped helper report)"
+    }
+
     /// Requests that one scan makes at most; a larger tree gives no result.
     static let requestLimit = 400
     static let depthLimit = 24
@@ -348,7 +354,7 @@ enum CoverScan {
     }
 
     /// The scan's result; nil when it did not complete within its budget.
-    static func scan<Tree: AccessibilityTree>(_ tree: Tree, element: Tree.Node, frame: CGRect, window: Tree.Node, application: pid_t, stacking: StackingReport? = nil, expired: @escaping () -> Bool = { false }) -> Result? {
+    static func scan<Tree: AccessibilityTree>(_ tree: Tree, element: Tree.Node, frame: CGRect, window: Tree.Node, application: pid_t, stacking: StackingReport? = nil, observeSource: (Source) -> Void = { _ in }, expired: @escaping () -> Bool = { false }) -> Result? {
         var budget = Budget(expired: expired)
         var chain: [Tree.Node] = []
         var node = element
@@ -371,9 +377,13 @@ enum CoverScan {
         }
         if let stacking {
             switch reported(tree, candidates, element: frame, ancestors: chain.dropLast(), stacking: stacking, budget: &budget) {
-            case .decided(let result): return result
-            case .unmapped: break
+            case .decided(let result):
+                observeSource(.helper)
+                return result
+            case .unmapped: observeSource(.unmappedFallback)
             }
+        } else {
+            observeSource(.accessibility)
         }
         return hitTested(tree, candidates, element: element, frame: frame, ancestors: chain, application: application, budget: &budget)
     }

@@ -1,5 +1,15 @@
 import AppKit
 import ApplicationServices
+import OSLog
+
+enum Concealment: String, Sendable {
+    case screenLocked = "screen locked"
+    case minimised = "host window minimised"
+    case applicationHidden = "host application hidden"
+    case detached = "terminal element detached"
+    case windowNotVerified = "no verified on-screen host window"
+    case backingWindowLost = "host window no longer backs the pane during a stalled read"
+}
 
 /// Finds the on-screen element that shows this process's terminal and follows its place.
 ///
@@ -70,6 +80,8 @@ public final class TerminalAnchor {
     private let windowInfo: @Sendable (CGWindowID) -> [String: Any]?
     private let idleInterval: TimeInterval?
     private let feed: StackingFeed?
+    private let logger: Logger?
+    private(set) var concealment: Concealment?
     private let queue = DispatchQueue(label: "local.harness.markdown-reader.terminal-anchor", qos: .userInitiated)
     private let backingQueue = DispatchQueue(label: "local.harness.native-pane.backing-window", qos: .userInitiated)
     private var timer: Timer?
@@ -88,10 +100,15 @@ public final class TerminalAnchor {
     private var fastUntil = Date.distantPast
 
     /// Starts the stacking command that the pane's environment offers, if any.
-    public init(eventDriven: Bool = false) {
+    public convenience init(eventDriven: Bool = false) {
+        self.init(eventDriven: eventDriven, logger: nil)
+    }
+
+    init(eventDriven: Bool, logger: Logger?) {
         self.eventDriven = eventDriven
-        feed = StackingFeed.start()
-        let worker = AnchorWorker(feed: feed, eventDriven: eventDriven)
+        self.logger = logger
+        feed = StackingFeed.start(logger: logger)
+        let worker = AnchorWorker(feed: feed, eventDriven: eventDriven, logger: logger)
         read = { worker.step(marker: $0) }
         windowInfo = Self.windowServerInfo
         idleInterval = nil
@@ -106,6 +123,7 @@ public final class TerminalAnchor {
          windowInfo: @escaping @Sendable (CGWindowID) -> [String: Any]?, idleInterval: TimeInterval) {
         eventDriven = false
         feed = nil
+        logger = nil
         self.read = read
         self.windowInfo = windowInfo
         self.idleInterval = idleInterval
@@ -219,10 +237,17 @@ public final class TerminalAnchor {
                 guard !backed, self.timer != nil, self.stepRunning, self.stepGeneration == generation,
                       self.status == .placed(shown) else { return }
                 self.concealedDuring = generation
+                self.recordConcealment(.backingWindowLost)
                 self.status = .concealed(shown)
                 self.onChange?(self.status)
             }
         }
+    }
+
+    private func recordConcealment(_ reason: Concealment?) {
+        guard reason != concealment else { return }
+        concealment = reason
+        if let reason { logger?.notice("anchor concealed: \(reason.rawValue, privacy: .public)") }
     }
 
     private func finish(_ result: AnchorWorker.Result) {
@@ -241,7 +266,9 @@ public final class TerminalAnchor {
             next = status
             wakePending = true
         case .placed(let raw): next = .placed(raw.placement(primaryHeight: primaryHeight))
-        case .concealed(let raw): next = .concealed(raw.placement(primaryHeight: primaryHeight))
+        case .concealed(let raw, let reason):
+            recordConcealment(reason)
+            next = .concealed(raw.placement(primaryHeight: primaryHeight))
         case .unchanged: next = status
         case .found:
             // A window over a place that the anchor no longer follows hides until the found
@@ -256,6 +283,10 @@ public final class TerminalAnchor {
         }
         if case .placed(let shown) = next, case .placed(let before) = status, shown != before, !eventDriven {
             fastUntil = Date().addingTimeInterval(1)
+        }
+        switch next {
+        case .concealed: break
+        default: recordConcealment(nil)
         }
         if next != status {
             status = next
@@ -339,7 +370,7 @@ final class AnchorWorker: @unchecked Sendable {
         /// A text area shows the marker; the terminal must show a new marker to confirm it.
         case found
         case placed(RawPlacement)
-        case concealed(RawPlacement)
+        case concealed(RawPlacement, Concealment)
     }
 
     struct Result: Sendable {
@@ -395,6 +426,14 @@ final class AnchorWorker: @unchecked Sendable {
     private var coversGeneration: Int?
     private var coversAt = Date.distantPast
     private let feed: StackingFeed?
+    private let logger: Logger?
+    private var lastCoverScan: CoverDiagnostic?
+
+    private struct CoverDiagnostic: Equatable {
+        let helper: String
+        let source: CoverScan.Source?
+        let outcome: String
+    }
 
     final class Subscription: @unchecked Sendable {
         let observer: AXObserver
@@ -431,9 +470,10 @@ final class AnchorWorker: @unchecked Sendable {
     private var subscription: Subscription?
     private var observedPair: (AXUIElement, AXUIElement)?
 
-    init(feed: StackingFeed?, eventDriven: Bool = false) {
+    init(feed: StackingFeed?, eventDriven: Bool = false, logger: Logger? = nil) {
         self.feed = feed
         self.eventDriven = eventDriven
+        self.logger = logger
     }
 
     func step(marker: String) -> Result {
@@ -458,7 +498,7 @@ final class AnchorWorker: @unchecked Sendable {
         // requests there; keep the last place and wait.
         if Self.screenLocked() {
             guard let element, let host = Self.pid(element), let frame = tree.frame(element).value else { return Result(state: .unchanged, slow: true) }
-            return Result(state: .concealed(RawPlacement(frame: frame, host: host, window: cachedWindow, covers: covers)), slow: true)
+            return Result(state: .concealed(RawPlacement(frame: frame, host: host, window: cachedWindow, covers: covers), .screenLocked), slow: true)
         }
         if let candidate { return Result(state: confirm(candidate, marker: marker)) }
         if let element {
@@ -502,7 +542,9 @@ final class AnchorWorker: @unchecked Sendable {
             // A scan that runs out of time or requests keeps the last covers and runs again on
             // the next step.
             let scanDeadline = DispatchTime.now() + Self.scanAllowance
-            let result = CoverScan.scan(tree, element: element, frame: frame, window: window, application: host, stacking: stacking?.report, expired: { DispatchTime.now() >= scanDeadline })
+            var source: CoverScan.Source?
+            let result = CoverScan.scan(tree, element: element, frame: frame, window: window, application: host, stacking: stacking?.report, observeSource: { source = $0 }, expired: { DispatchTime.now() >= scanDeadline })
+            recordCoverScan(stacking?.report, source: source, result: result)
             switch result {
             case .covers(let found):
                 covers = found
@@ -518,8 +560,32 @@ final class AnchorWorker: @unchecked Sendable {
         }
         let placement = RawPlacement(frame: frame, host: host, window: number, coveredBy: coveredBy, covers: covers)
         let hidden = NSRunningApplication(processIdentifier: host)?.isHidden ?? false
-        if minimised || hidden || detached || number == nil { return .concealed(placement) }
+        if minimised { return .concealed(placement, .minimised) }
+        if hidden { return .concealed(placement, .applicationHidden) }
+        if detached { return .concealed(placement, .detached) }
+        if number == nil { return .concealed(placement, .windowNotVerified) }
         return .placed(placement)
+    }
+
+    private func recordCoverScan(_ report: StackingReport?, source: CoverScan.Source?, result: CoverScan.Result?) {
+        guard let logger else { return }
+        let helper: String
+        switch report {
+        case nil: helper = "no report"
+        case .some(let report) where report.pane == nil: helper = "pane not in layout"
+        case .some(let report) where report.above.isEmpty: helper = "layout without overlaps"
+        default: helper = "layout with overlaps"
+        }
+        let outcome: String
+        switch result {
+        case .covers(let regions): outcome = regions.isEmpty ? "clear" : "covered"
+        case .detached: outcome = "detached"
+        case nil: outcome = "incomplete; kept previous covers"
+        }
+        let next = CoverDiagnostic(helper: helper, source: source, outcome: outcome)
+        guard next != lastCoverScan else { return }
+        lastCoverScan = next
+        logger.notice("cover scan: helper=\(helper, privacy: .public) source=\(source?.rawValue ?? "undecided", privacy: .public) result=\(outcome, privacy: .public)")
     }
 
     private func lose() {
