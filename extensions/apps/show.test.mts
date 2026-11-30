@@ -79,6 +79,24 @@ test("apps_show refuses what the pane cannot show", { skip: process.platform !==
 	assert.match(outcomeText(ambiguous), /Candidates: Slack \(\/Applications\/Slack\.app\); Brave Browser/u);
 });
 
+test("apps_show refuses text that App Pane cannot accept", { skip: process.platform !== "darwin" }, async () => {
+	const check = context({
+		installed: async () => {
+			throw new Error("Invalid text must not reach the app");
+		},
+	});
+	for (const window of ["  ", "a".repeat(257), "line\nbreak", "title\u0000"]) {
+		const outcome = await runShow({ app: "slack", window }, check);
+		assert.equal(outcome.ok, false);
+		assert.match(outcomeText(outcome), /window/);
+	}
+	for (const app of ["  ", "a".repeat(1025), "slack\n"]) {
+		const outcome = await runShow({ app }, check);
+		assert.equal(outcome.ok, false);
+		assert.match(outcomeText(outcome), /app/);
+	}
+});
+
 test("apps_show starts an install when App Pane is missing", { skip: process.platform !== "darwin" }, async () => {
 	let resolved = false;
 	const outcome = await runShow(

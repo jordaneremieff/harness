@@ -68,9 +68,19 @@ export function paneLabel(name: string): string {
 	return (clean.length > 32 ? `${clean.slice(0, 31).join("")}…` : clean.join("")) || "App";
 }
 
+function paneText(value: string, limit: number): string | undefined {
+	if (/[\p{Cc}\p{Cf}]/u.test(value)) return;
+	const text = value.trim();
+	if (text && Array.from(text).length <= limit) return text;
+}
+
 /** Why the request cannot reach App Pane, before any application is looked up. */
 function requestProblem(input: ShowInput): string | undefined {
 	if (process.platform !== "darwin") return "App panes require macOS.";
+	if (paneText(input.app, 1024) === undefined)
+		return "app must contain 1 to 1024 characters without control characters.";
+	if (input.window !== undefined && paneText(input.window, 256) === undefined)
+		return "window must contain 1 to 256 characters without control characters.";
 	if (input.url !== undefined && input.window !== undefined) return "Use url or window, not both.";
 	if (input.url !== undefined && !webAddress(input.url)) return "url must be an http or https address without spaces.";
 	return undefined;
