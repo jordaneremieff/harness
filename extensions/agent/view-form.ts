@@ -107,6 +107,22 @@ interface LaidField {
 	readonly layout: FieldLayout;
 }
 
+function clipFieldHit(region: HitRegion, y: number, windowRows: number): HitRegion | undefined {
+	const top = Math.max(1, y);
+	const height = Math.min(1 + windowRows, y + region.height) - top;
+	if (height <= 0) return undefined;
+	if (top === y && height === region.height) return { ...region, y };
+	const { click, wheel } = region;
+	const local = (event: TuiMouseEvent): TuiMouseEvent => ({ ...event, y: event.y + top - y, height: region.height });
+	return {
+		...region,
+		y: top,
+		height,
+		...(click ? { click: (event) => click(local(event)) } : {}),
+		...(wheel ? { wheel: (delta, event) => wheel(delta, local(event)) } : {}),
+	};
+}
+
 function choicesOf(state: ChoiceState, values: Readonly<Record<string, string>>): readonly Choice[] {
 	return typeof state.spec.choices === "function" ? state.spec.choices(values) : state.spec.choices;
 }
@@ -631,24 +647,8 @@ export class Form implements View {
 		for (const { start, layout } of laid) {
 			for (const region of layout.hits) {
 				const y = 1 + start + region.y - this.top;
-				const top = Math.max(1, y);
-				const height = Math.min(1 + windowRows, y + region.height) - top;
-				if (height <= 0) continue;
-				if (top === y && height === region.height) this.hits.add({ ...region, y });
-				else {
-					const local = (event: TuiMouseEvent): TuiMouseEvent => ({
-						...event,
-						y: event.y + top - y,
-						height: region.height,
-					});
-					this.hits.add({
-						...region,
-						y: top,
-						height,
-						...(region.click ? { click: (event) => region.click?.(local(event)) } : {}),
-						...(region.wheel ? { wheel: (delta, event) => region.wheel?.(delta, local(event)) } : {}),
-					});
-				}
+				const visible = clipFieldHit(region, y, windowRows);
+				if (visible) this.hits.add(visible);
 			}
 		}
 	}
