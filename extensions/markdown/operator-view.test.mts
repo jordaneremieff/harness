@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { Browser } from "./browser.ts";
 import { Frame, type View, type ViewHost } from "./frame.ts";
 import { PANE_PROTOCOL, type LivePane } from "./live-protocol.ts";
 import { markdownView, type MarkdownOperations, type MarkdownRow } from "./operator-view.ts";
@@ -362,6 +363,40 @@ test("a cancelled Read ends its pending notice and drops its late result", async
 	} finally {
 		frame.dispose();
 	}
+});
+
+test("a search click places the cursor after a wide character in a scrolled query", () => {
+	const changes: string[] = [];
+	const browser = new Browser<string>({
+		title: "Search",
+		host: { theme } as ViewHost,
+		key: (value) => value,
+		line: (value) => value,
+		detail: () => "",
+		actions: () => [],
+		search: { placeholder: "Filter", value: "01234567890123456界bcdef", change: (query) => changes.push(query) },
+		status: () => "",
+		empty: () => "",
+	});
+	const width = 22;
+	const height = 8;
+	assert.match(browser.render(width, height)[0], /123456界b/);
+	const x = 8 + 6 + 2;
+	browser.handleMouse({
+		type: "click",
+		button: "left",
+		x,
+		y: 0,
+		screenX: x,
+		screenY: 0,
+		width,
+		height,
+		ctrl: false,
+		alt: false,
+		shift: false,
+	});
+	browser.handleInput("X");
+	assert.deepEqual(changes, ["01234567890123456界Xbcdef"]);
 });
 
 test("a click in More runs the displayed command after the frame shrinks", async () => {

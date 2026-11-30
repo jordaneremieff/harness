@@ -335,7 +335,9 @@ export class Browser<T> implements View {
 		}
 		if (event.x >= room) return undefined;
 		this.region = "search";
-		if (event.x >= 8) this.search.handleMouse({ ...event, x: event.x - 8, width: room - 8, height: 1 });
+		// Input subtracts its default two-column prompt even when the prompt is empty.
+		if (event.x >= 8)
+			this.search.handleMouse({ ...event, type: "press", x: event.x - 8 + 2, y: 0, width: room - 8, height: 1 });
 		return { handled: true, focus: true };
 	}
 
