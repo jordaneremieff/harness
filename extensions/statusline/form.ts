@@ -194,7 +194,10 @@ export class Form implements View {
 		host.requestRender();
 		try {
 			const result = await this.options.submit(values, host.signal);
-			if (!host.signal.aborted && result) host.notify(result.notice.text, result.notice.kind);
+			if (!host.signal.aborted && result) {
+				this.reconcile();
+				host.notify(result.notice.text, result.notice.kind);
+			}
 		} catch (error) {
 			this.error = plainLine(error instanceof Error ? error.message : String(error));
 		} finally {

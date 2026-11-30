@@ -46,7 +46,7 @@ function modelChoices(
 /** Model and reasoning for this session in one staged form; Apply changes this session only. */
 export function modelView(pi: ExtensionAPI, ctx: ExtensionContext, host: ViewHost, done: () => void): View {
 	const available = ctx.modelRegistry.getAvailable();
-	const current = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
+	let current = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "";
 	const find = (identity: string) => available.find((model) => `${model.provider}/${model.id}` === identity);
 	const levels = (values: Readonly<Record<string, string>>): SelectItem[] => {
 		const model = find(values.model ?? "");
@@ -65,7 +65,7 @@ export function modelView(pi: ExtensionAPI, ctx: ExtensionContext, host: ViewHos
 				id: "model",
 				label: "Model",
 				value: current,
-				choices: modelChoices(available, current),
+				choices: () => modelChoices(available, current),
 				filter: true,
 				rows: 8,
 				hint: "Type to narrow; Up and Down stage a model",
@@ -91,6 +91,7 @@ export function modelView(pi: ExtensionAPI, ctx: ExtensionContext, host: ViewHos
 					`Pi refused ${sanitizeDisplay(identity)}: authentication is not configured for ${sanitizeDisplay(model.provider)}.`,
 				);
 			if (signal.aborted) return undefined;
+			current = identity;
 			if (model.reasoning === true && values.reasoning)
 				pi.setThinkingLevel(values.reasoning as Parameters<typeof pi.setThinkingLevel>[0]);
 			done();

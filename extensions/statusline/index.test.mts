@@ -1142,6 +1142,33 @@ describe("Model view", () => {
 		}
 	});
 
+	it("moves the current tag to the newly applied model without reopening", async () => {
+		const { handlers } = makePi(undefined, {
+			setModel: (model) => {
+				mocks.ctx.model = model;
+				return true;
+			},
+		});
+		const mocks = makeCtx({ models, tuiMode: "fullscreen" });
+		await handlers.get("session_start")(sessionStart, mocks.ctx);
+		const footer = installFooter(mocks);
+		try {
+			footer.render(100);
+			const done = mocks.onNextFrame(async (frame) => {
+				assert.match(frameText(frame, 160), /test\/test-model[^\n]*current/);
+				typeText(frame, "plain");
+				act(frame, "Apply");
+				await turn();
+				const rows = frameText(frame, 160);
+				assert.match(rows, /other\/plain[^\n]*current/);
+			});
+			assert.equal(footer.handleMouse?.(click(2, 0, 100))?.handled, true);
+			await done;
+		} finally {
+			footer.dispose();
+		}
+	});
+
 	it("reports Pi's refusal and changes nothing", async () => {
 		const { handlers, levels } = makePi(undefined, { setModel: (model) => model.provider !== "locked" });
 		const mocks = makeCtx({ models, tuiMode: "fullscreen" });
