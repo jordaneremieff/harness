@@ -1,15 +1,21 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+	closeSync,
+	constants,
 	copyFileSync,
 	existsSync,
+	fstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
+import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +26,19 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const shared = "../../../native-pane";
 const exec = promisify(execFile);
 export const INSTALL_BUSY = 75;
+export const INSTALL_UNCHANGED = 76;
+export const INSTALL_NOT_RETRIED = 77;
+const lockOptions = { realpath: false, stale: 30_000 };
+const digestPattern = /^sha256:[a-f0-9]{64}$/u;
+const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+const sharedInputs = [`${shared}/Package.swift`, `${shared}/Sources`];
+const buildInputs = ["build.mts", "Package.swift", "Sources", ...sharedInputs];
+type GitSource = { commit: string; modified: boolean };
+export type AppPaneBuild = { contract: 1; appPane: 1; sourceDigest: string; source: string; git?: GitSource };
+type Log = (text: string) => void;
+const stderr: Log = (text) => {
+	process.stderr.write(text);
+};
 export const EXECUTABLE = "Contents/MacOS/AppPane";
 const bundleId = "local.harness.app-pane";
 
@@ -49,14 +68,78 @@ export function sourceDigest(root = directory): string {
 	return `sha256:${hash.digest("hex")}`;
 }
 
-async function run(command: string, args: string[], cwd = directory, timeout = 300_000): Promise<string> {
+async function git(root: string, args: string[]): Promise<string | undefined> {
+	const result = await exec("git", ["--no-optional-locks", ...args], {
+		cwd: root,
+		timeout: 5_000,
+		killSignal: "SIGKILL",
+		maxBuffer: 128 * 1024,
+	}).catch(() => undefined);
+	return result?.stdout.trim();
+}
+
+async function gitSource(root: string): Promise<GitSource | undefined> {
+	const commit = await git(root, ["rev-parse", "--verify", "HEAD"]);
+	if (!commit || !commitPattern.test(commit)) return;
+	const status = await git(root, ["status", "--porcelain", "--untracked-files=all", "--", ...buildInputs]);
+	if (status !== undefined) return { commit, modified: status !== "" };
+}
+
+function parseGit(value: unknown): GitSource | undefined {
+	if (!value || typeof value !== "object" || !("commit" in value) || !("modified" in value)) return;
+	if (typeof value.commit === "string" && commitPattern.test(value.commit) && typeof value.modified === "boolean") {
+		return { commit: value.commit, modified: value.modified };
+	}
+}
+
+export async function readAppPaneBuild(app: string): Promise<AppPaneBuild | undefined> {
+	try {
+		const executable = join(app, EXECUTABLE);
+		if (!(await stat(executable)).isFile()) return undefined;
+		await access(executable, constants.X_OK);
+		const manifest = join(app, "Contents/Resources/build.json");
+		const info = await stat(manifest);
+		if (!info.isFile() || info.size > 8192) return undefined;
+		const record = JSON.parse(await readFile(manifest, "utf8")) as Partial<AppPaneBuild> | null;
+		if (
+			record?.contract !== 1 ||
+			record.appPane !== 1 ||
+			typeof record.source !== "string" ||
+			!isAbsolute(record.source) ||
+			typeof record.sourceDigest !== "string" ||
+			!digestPattern.test(record.sourceDigest)
+		)
+			return;
+		const git = parseGit(record.git);
+		return {
+			contract: 1,
+			appPane: 1,
+			source: record.source,
+			sourceDigest: record.sourceDigest,
+			...(git ? { git } : {}),
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+async function keepInstalled(root: string, app: string, current: AppPaneBuild): Promise<boolean> {
+	const installed = await readAppPaneBuild(app);
+	if (installed?.sourceDigest === current.sourceDigest) return true;
+	const old = current.git;
+	const newer = installed?.git;
+	if (!old || !newer || old.modified || newer.modified || old.commit === newer.commit) return false;
+	return (await git(root, ["merge-base", "--is-ancestor", old.commit, newer.commit])) !== undefined;
+}
+
+async function run(command: string, args: string[], cwd = directory, timeout = 300_000, log = stderr): Promise<string> {
 	try {
 		const result = await exec(command, args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
-		if (result.stderr) process.stderr.write(result.stderr);
+		if (result.stderr) log(result.stderr);
 		return result.stdout.trim();
 	} catch (error) {
-		if (error && typeof error === "object" && "stdout" in error) process.stderr.write(String(error.stdout));
-		if (error && typeof error === "object" && "stderr" in error) process.stderr.write(String(error.stderr));
+		if (error && typeof error === "object" && "stdout" in error) log(String(error.stdout));
+		if (error && typeof error === "object" && "stderr" in error) log(String(error.stderr));
 		throw error;
 	}
 }
@@ -86,7 +169,6 @@ async function test(): Promise<void> {
 	console.log(await run("swift", args));
 }
 
-const checkout = resolve(directory, "../../..");
 const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -102,36 +184,33 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 `;
 const plistTool = "/usr/libexec/PlistBuddy";
 
-async function stage(app: string, scratch: string): Promise<void> {
-	const digest = sourceDigest();
+async function stage(app: string, scratch: string, build: AppPaneBuild, log: Log): Promise<void> {
 	const flags = ["build", "-c", "release", "--product", "AppPane", "--scratch-path", scratch];
-	console.log(await run("swift", flags));
-	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000), "AppPane");
+	log(`${await run("swift", flags, directory, 300_000, log)}\n`);
+	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000, log), "AppPane");
 	const resources = join(app, "Contents/Resources");
 	mkdirSync(dirname(join(app, EXECUTABLE)), { recursive: true });
 	mkdirSync(resources, { recursive: true });
 	copyFileSync(binary, join(app, EXECUTABLE));
-	if (digest !== sourceDigest()) throw new Error("App Pane sources changed during the build.");
-	writeFileSync(
-		join(resources, "build.json"),
-		`${JSON.stringify({ contract: 1, appPane: 1, sourceDigest: digest, source: checkout })}\n`,
-	);
+	if (build.sourceDigest !== sourceDigest()) throw new Error("App Pane sources changed during the build.");
+	writeFileSync(join(resources, "build.json"), `${JSON.stringify(build)}\n`);
 	writeFileSync(join(app, "Contents/Info.plist"), plist);
-	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000);
+	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000, log);
 }
 
-async function verifyDestination(app: string): Promise<void> {
+async function verifyDestination(app: string, log: Log): Promise<void> {
 	if (!existsSync(app)) return;
 	const identity = await run(
 		plistTool,
 		["-c", "Print CFBundleIdentifier", join(app, "Contents/Info.plist")],
 		directory,
 		5_000,
+		log,
 	);
 	if (identity !== bundleId) throw new Error(`Refusing to replace another app: ${app}`);
 }
 
-export function swap(staged: string, app: string): void {
+export function swap(staged: string, app: string, log = stderr): void {
 	const previous = `${staged}.previous`;
 	const replacing = existsSync(app);
 	if (replacing) renameSync(app, previous);
@@ -145,7 +224,7 @@ export function swap(staged: string, app: string): void {
 		try {
 			rmSync(previous, { recursive: true });
 		} catch (error) {
-			console.warn(`App Pane was replaced, but the previous bundle could not be removed: ${String(error)}`);
+			log(`App Pane was replaced, but the previous bundle could not be removed: ${String(error)}\n`);
 		}
 	}
 }
@@ -154,30 +233,152 @@ export function scratchPath(app: string): string {
 	return join(dirname(app), `.${basename(app)}-swift`);
 }
 
-async function install(app: string): Promise<number> {
-	if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("Use an absolute path ending in .app.");
-	const parent = dirname(app);
-	mkdirSync(parent, { recursive: true, mode: 0o700 });
-	let release: (() => Promise<void>) | undefined;
+function failedDigest(path: string): string | undefined {
 	try {
-		release = await lockfile.lock(app, { realpath: false, stale: 30_000 });
+		const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+		try {
+			const info = fstatSync(fd);
+			if (!info.isFile() || info.size !== 72) return;
+			const digest = readFileSync(fd, "utf8").trim();
+			if (digestPattern.test(digest)) return digest;
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return undefined;
+	}
+}
+
+function saveFailure(path: string, digest: string): void {
+	const temporary = `${path}.${randomUUID()}`;
+	try {
+		writeFileSync(temporary, `${digest}\n`, { flag: "wx", mode: 0o600 });
+		renameSync(temporary, path);
+	} finally {
+		rmSync(temporary, { force: true });
+	}
+}
+
+function openLog(app: string): number {
+	const fd = openSync(
+		`${app}.update.log`,
+		constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+		0o600,
+	);
+	if (fstatSync(fd).isFile()) return fd;
+	closeSync(fd);
+	throw new Error("The App Pane build log must be a regular file.");
+}
+
+type Prepare = (app: string, staged: string, build: AppPaneBuild, log: Log) => Promise<void>;
+async function prepare(app: string, staged: string, build: AppPaneBuild, log: Log): Promise<void> {
+	await verifyDestination(app, log);
+	await stage(staged, scratchPath(app), build, log);
+}
+
+function reason(error: unknown): string {
+	return (error instanceof Error ? error.message : String(error)).replace(/\s+/gu, " ").slice(0, 512);
+}
+
+function warn(error: unknown, log: Log): void {
+	log(`${reason(error)}\n`);
+}
+
+type Update = { explicit: boolean; background?: boolean; started?(): void; root?: string; prepare?: Prepare };
+
+async function loadedBuild(root: string): Promise<AppPaneBuild> {
+	const digest = sourceDigest(root);
+	const git = await gitSource(root);
+	return { contract: 1, appPane: 1, sourceDigest: digest, source: resolve(root, "../../.."), ...(git ? { git } : {}) };
+}
+
+async function skipInstall(root: string, app: string, build: AppPaneBuild): Promise<number | undefined> {
+	if (await keepInstalled(root, app, build)) return INSTALL_UNCHANGED;
+	if (failedDigest(`${app}.update.failed`) === build.sourceDigest) return INSTALL_NOT_RETRIED;
+}
+
+async function buildUnderLock(app: string, build: AppPaneBuild, options: Update): Promise<number> {
+	const failure = `${app}.update.failed`;
+	const staged = join(dirname(app), `.app-pane-stage-${randomUUID()}.app`);
+	let fd: number | undefined;
+	const log: Log = (text) => {
+		if (fd === undefined) stderr(text);
+		else {
+			try {
+				writeSync(fd, text);
+			} catch (error) {
+				warn(error, stderr);
+			}
+		}
+	};
+	try {
+		if (options.background) fd = openLog(app);
+		options.started?.();
+		log(`App Pane build for ${build.sourceDigest}\n`);
+		await (options.prepare ?? prepare)(app, staged, build, log);
+		swap(staged, app, log);
+	} catch (error) {
+		warn(error, log);
+		try {
+			saveFailure(failure, build.sourceDigest);
+		} catch (writeError) {
+			warn(writeError, log);
+		}
+		throw error;
+	} finally {
+		try {
+			rmSync(staged, { recursive: true, force: true });
+		} catch (error) {
+			warn(error, log);
+		}
+		if (fd !== undefined) closeSync(fd);
+	}
+	try {
+		rmSync(failure, { force: true });
+	} catch (error) {
+		warn(error, stderr);
+	}
+	return 0;
+}
+
+export async function updateAppPane(app: string, options: Update): Promise<number> {
+	if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("Use an absolute path ending in .app.");
+	if (await lockfile.check(app, lockOptions)) return INSTALL_BUSY;
+	const root = options.root ?? directory;
+	const build = await loadedBuild(root);
+	if (!options.explicit) {
+		const skip = await skipInstall(root, app, build);
+		if (skip !== undefined) return skip;
+	}
+	mkdirSync(dirname(app), { recursive: true, mode: 0o700 });
+	let release: () => Promise<void>;
+	try {
+		release = await lockfile.lock(app, lockOptions);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ELOCKED") return INSTALL_BUSY;
 		throw error;
 	}
-	const staged = join(parent, `.app-pane-stage-${randomUUID()}.app`);
 	try {
-		await verifyDestination(app);
-		await stage(staged, scratchPath(app));
-		swap(staged, app);
-		console.log(`Built ${app}`);
-		return 0;
-	} finally {
-		try {
-			rmSync(staged, { recursive: true, force: true });
-		} finally {
-			await release();
+		if (!options.explicit) {
+			const skip = await skipInstall(root, app, build);
+			if (skip !== undefined) return skip;
 		}
+		return await buildUnderLock(app, build, options);
+	} finally {
+		await release().catch((error) => warn(error, stderr));
+	}
+}
+
+function report(message: { kind: "started" } | { kind: "failure"; reason: string }): void {
+	if (process.connected) process.send?.(message, () => {});
+}
+
+async function backgroundInstall(app: string, explicit: boolean): Promise<number> {
+	try {
+		return await updateAppPane(app, { explicit, background: true, started: () => report({ kind: "started" }) });
+	} catch (error) {
+		report({ kind: "failure", reason: reason(error) });
+		return 1;
 	}
 }
 
@@ -188,8 +389,15 @@ async function main(args: string[]): Promise<number> {
 		await test();
 		return 0;
 	}
-	if (args[0] === "build" && args.length === 1) return install(join(directory, ".build", "AppPane.app"));
-	if (args[0] === "install" && args.length <= 2) return install(args[1] ?? join(agentDir, "apps", "AppPane.app"));
+	if (args[0] === "build" && args.length === 1) {
+		return updateAppPane(join(directory, ".build", "AppPane.app"), { explicit: true });
+	}
+	if (args[0] === "install" && args.length <= 2) {
+		return updateAppPane(args[1] ?? join(agentDir, "apps", "AppPane.app"), { explicit: true });
+	}
+	if (args[0] === "update" && args.length === 3 && (args[2] === "auto" || args[2] === "explicit")) {
+		return backgroundInstall(args[1], args[2] === "explicit");
+	}
 	throw new Error("usage: node build.mts build | install [absolute app path] | test");
 }
 

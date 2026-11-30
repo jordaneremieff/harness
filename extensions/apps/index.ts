@@ -75,7 +75,7 @@ export default function apps(pi: ExtensionAPI): void {
 				install: () => {
 					if (ctx.mode !== "tui") return "App Pane is not installed. Run /apps update in interactive Pi.";
 					update(ctx);
-					return "App Pane is not installed yet; Pi started its build. Call apps_show again after Pi reports the install.";
+					return "App Pane is not installed. Pi requested an update check. If the check reports a failure, use /apps update to retry.";
 				},
 				...(signal ? { signal } : {}),
 			});

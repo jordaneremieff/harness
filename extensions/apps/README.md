@@ -30,7 +30,7 @@ The pane's first lines identify the browser process and scripting window when th
 
 ## Setup and permissions
 
-Pi builds App Pane from this checkout into `<agentDir>/apps/AppPane.app` when an interactive session starts and the installed build is missing or older. `/apps update` rebuilds it. A build log sits beside the app.
+On macOS, interactive Pi checks `<agentDir>/apps/AppPane.app` at startup and on `/reload`, without delaying either. The check keeps an app built from identical inputs or a clean, later commit of the same history. A missing or other differing build starts a background install. An install in progress stays quiet. If the last build failed for these inputs, Pi names the log beside the app and does not retry automatically. Use `/apps update` to retry or rebuild explicitly. Open a new pane to use the new build; panes already open keep theirs. See [Native app updates](../../docs/conventions/native-app-updates.md).
 
 App Pane uses the Accessibility and Screen Recording access of the terminal application that runs the pane, so the terminal needs both. Opening a browser window uses Apple Events, so macOS asks once whether the terminal may control that browser. The pane opens a window in the browser that the operator already uses, with its profile and sign-ins. While a pane shows an app behind the terminal, macOS shows its screen recording indicator. Without Screen Recording access the pane cannot show the app's image while the terminal is in front: it shows its own text instead, asks macOS for the access once, and names the setting to turn on. After you turn it on, quit and reopen Rex.
 

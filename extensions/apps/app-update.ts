@@ -1,83 +1,79 @@
 import { spawn } from "node:child_process";
-import { constants } from "node:fs";
-import { access, mkdir, open, readFile, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { INSTALL_BUSY, sourceDigest } from "./native/build.mts";
-import { EXECUTABLE } from "./show.ts";
+import { INSTALL_BUSY, INSTALL_NOT_RETRIED, INSTALL_UNCHANGED } from "./native/build.mts";
 
-export type AppPaneBuild = { contract: 1; appPane: 1; sourceDigest: string; source: string };
+export { readAppPaneBuild } from "./native/build.mts";
+
 export interface Observer {
 	notify(text: string, level: "info" | "warning" | "error"): void;
 	status(text?: string): void;
 }
 const script = fileURLToPath(new URL("./native/build.mts", import.meta.url));
 
-/** The build manifest of an installed App Pane with an executable program, or undefined. */
-export async function readAppPaneBuild(app: string): Promise<AppPaneBuild | undefined> {
-	try {
-		const executable = join(app, EXECUTABLE);
-		if (!(await stat(executable)).isFile()) return undefined;
-		await access(executable, constants.X_OK);
-		const manifest = join(app, "Contents/Resources/build.json");
-		const info = await stat(manifest);
-		if (!info.isFile() || info.size > 8192) return undefined;
-		const record = JSON.parse(await readFile(manifest, "utf8")) as Partial<AppPaneBuild> | null;
-		if (
-			record?.contract !== 1 ||
-			record.appPane !== 1 ||
-			typeof record.source !== "string" ||
-			!isAbsolute(record.source) ||
-			typeof record.sourceDigest !== "string" ||
-			!/^sha256:[a-f0-9]{64}$/u.test(record.sourceDigest)
-		)
-			return undefined;
-		return { contract: 1, appPane: 1, source: record.source, sourceDigest: record.sourceDigest };
-	} catch {
-		return undefined;
-	}
+function busyNotice(ui: Observer): void {
+	ui.notify("App Pane app update is already running; the installed app stays until it ends.", "info");
 }
 
-async function install(app: string, ui: Observer): Promise<void> {
-	await mkdir(dirname(app), { recursive: true, mode: 0o700 });
-	const path = `${app}.update.log`;
-	const log = await open(
-		path,
-		constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		0o600,
+function failureNotice(ui: Observer, reason: string, log: string, earlier = false): void {
+	const failure = earlier ? "failed earlier for these sources and was not retried" : `failed: ${reason}`;
+	ui.notify(
+		`App Pane app update ${failure}; the previous app stays installed. See ${log} and run /apps update to try again.`,
+		"error",
 	);
+}
+
+async function install(app: string, ui: Observer, start: typeof spawn, explicit: boolean): Promise<void> {
+	const log = `${app}.update.log`;
+	const child = start(process.execPath, [script, "update", app, explicit ? "explicit" : "auto"], {
+		detached: true,
+		cwd: dirname(script),
+		stdio: ["ignore", "ignore", "ignore", "ipc"],
+	});
+	let started = false;
+	let reason = "the builder exited without an install receipt";
+	child.on("message", (value: unknown) => {
+		if (!value || typeof value !== "object" || !("kind" in value)) return;
+		if (value.kind === "started" && !started) {
+			started = true;
+			ui.status("App Pane update");
+			ui.notify(`App Pane app update started in the background; log: ${log}.`, "info");
+		}
+		if (value.kind === "failure" && "reason" in value && typeof value.reason === "string") reason = value.reason;
+	});
+	const finished = new Promise<number | null>((resolve) => {
+		child.once("error", (error) => {
+			reason = error.message;
+			resolve(null);
+		});
+		child.once("close", resolve);
+	});
+	child.unref();
+	child.channel?.unref();
 	try {
-		if (!(await log.stat()).isFile()) throw new Error("The App Pane build log must be a regular file.");
-		const child = spawn(process.execPath, [script, "install", app], {
-			detached: true,
-			cwd: dirname(script),
-			stdio: ["ignore", log.fd, log.fd],
-		});
-		const finished = new Promise<number | null>((resolve) => {
-			child.once("error", () => resolve(null));
-			child.once("exit", resolve);
-			child.once("spawn", () => {
-				ui.status("App Pane update");
-				ui.notify(`App Pane build started; see ${path} for progress.`, "info");
-			});
-		});
-		child.unref();
 		const code = await finished;
-		if (code === 0 && (await readAppPaneBuild(app)))
-			ui.notify("App Pane is installed; new app panes use this build.", "info");
-		else if (code === INSTALL_BUSY) ui.notify("Another App Pane install is in progress.", "info");
-		else ui.notify(`The App Pane build failed; see ${path}.`, "error");
+		if (code === INSTALL_UNCHANGED) return;
+		if (code === INSTALL_BUSY) {
+			if (explicit) busyNotice(ui);
+		} else if (code === INSTALL_NOT_RETRIED) {
+			failureNotice(ui, reason, log, true);
+		} else if (code === 0) {
+			ui.notify("App Pane app is up to date; open a new pane to use it.", "info");
+		} else {
+			failureNotice(ui, reason, log);
+		}
 	} finally {
-		await log.close();
+		if (started) ui.status();
 	}
 }
 
-/** Builds and installs App Pane in the background when it is missing or older than this checkout. */
+/** Starts a detached check against the installed App Pane without delaying Pi. */
 export class AppPaneUpdater {
-	private launching = false;
+	private statusOwner: symbol | undefined;
+	private readonly start: typeof spawn;
 
-	get busy(): boolean {
-		return this.launching;
+	constructor(start: typeof spawn = spawn) {
+		this.start = start;
 	}
 
 	async check(app: string, ui: Observer, explicit = false): Promise<void> {
@@ -85,19 +81,17 @@ export class AppPaneUpdater {
 			if (explicit) ui.notify("App panes require macOS.", "warning");
 			return;
 		}
-		if (this.launching) {
-			if (explicit) ui.notify("The App Pane build is already in progress.", "info");
-			return;
-		}
-		this.launching = true;
+		const owner = Symbol();
+		const status = (text?: string) => {
+			if (text) this.statusOwner = owner;
+			if (this.statusOwner !== owner) return;
+			if (!text) this.statusOwner = undefined;
+			ui.status(text);
+		};
 		try {
-			if (!explicit && (await readAppPaneBuild(app))?.sourceDigest === sourceDigest()) return;
-			await install(app, ui);
-		} catch {
-			ui.notify("App Pane could not start its build; check the build log beside the app.", "error");
-		} finally {
-			this.launching = false;
-			ui.status();
+			await install(app, { notify: ui.notify, status }, this.start, explicit);
+		} catch (error) {
+			failureNotice(ui, error instanceof Error ? error.message : String(error), `${app}.update.log`);
 		}
 	}
 }
