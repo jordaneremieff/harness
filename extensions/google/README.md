@@ -356,10 +356,12 @@ list, events and sharing read scopes. `--access write` asks for each service's
 write scope; Slides has no write tool and keeps its read scope. Name fewer
 services to keep a consent request small.
 
-Setup signs in through Google's consent page in the browser. To change
-services or access later, run setup again with the complete set you want; it
-signs out locally first. `/google logout` and setup do not revoke an earlier
-broader grant at Google.
+Setup signs in through Google's consent page in the browser. If you specify
+`--account` and choose a different account, setup signs out locally and
+reports the mismatch. If local sign-out fails, setup reports that failure.
+To change services or access later, run setup again with the complete set you
+want; it signs out locally first. `/google logout` and setup do not revoke an
+earlier broader grant at Google.
 
 The extension runs `gws` with a fixed environment: the configured directory,
 the Keychain backend, a nonexistent `GOOGLE_APPLICATION_CREDENTIALS` path (so

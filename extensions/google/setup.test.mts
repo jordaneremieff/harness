@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { ACCOUNT, createFake, errorCode, methodCalls } from "./fake-gws.test-support.mts";
 import { sha256 } from "./files.ts";
-import { GoogleRuntime, SCOPES } from "./gws.ts";
+import { ACCOUNT_FILE, GoogleRuntime, SCOPES } from "./gws.ts";
 import { managedExecutable } from "./settings.ts";
 import { importClient, installGws, parseSetupArgs, type SetupDeps, scopesFor, setup, update } from "./setup.ts";
 
@@ -200,6 +200,9 @@ test("setup signs in with the chosen scopes and records the account for later op
 			),
 			(error: { code?: string }) => error.code === "WRONG_ACCOUNT",
 		);
+		const auth = (await fake.calls()).filter(({ args }) => args[0] === "auth").map(({ args }) => args[1]);
+		assert.deepEqual(auth.slice(-4), ["logout", "login", "status", "logout"]);
+		await assert.rejects(stat(join(fake.configDir, "pi-extension", ACCOUNT_FILE)), { code: "ENOENT" });
 	} finally {
 		await fake.cleanup();
 	}

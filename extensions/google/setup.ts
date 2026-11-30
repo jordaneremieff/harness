@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { arch, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { ensurePrivateDir, replacePrivateFile, sha256 } from "./files.ts";
 import { ACCOUNT_FILE, gwsEnvironment, SCOPES } from "./gws.ts";
 import { GWS_RELEASE, type Release, releaseUrl } from "./release.ts";
@@ -88,13 +89,28 @@ function runCommand(
 			cwd: options.cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		let stdout = "";
-		let stderr = "";
-		const forward = (chunk: Buffer, sink: "stdout" | "stderr") => {
-			const text = chunk.toString("utf8");
-			if (sink === "stdout") stdout = (stdout + text).slice(-65536);
-			else stderr = (stderr + text).slice(-65536);
-			for (const line of text.split(/\r?\n/)) if (line.trim()) options.onLine?.(line);
+		const capture = () => ({ decoder: new StringDecoder("utf8"), output: "", line: "", overlong: false });
+		const streams = { stdout: capture(), stderr: capture() };
+		const captureLimit = 65_536;
+		const append = (stream: ReturnType<typeof capture>, text: string, end = false) => {
+			stream.output = (stream.output + text).slice(-captureLimit);
+			if (!options.onLine) return;
+			const lines = text.split("\n");
+			for (let index = 0; index < lines.length; index++) {
+				const piece = lines[index];
+				if (!stream.overlong) {
+					stream.overlong = stream.line.length + piece.length > captureLimit;
+					if (!stream.overlong) stream.line += piece;
+				}
+				if (!end && index === lines.length - 1) break;
+				if (!stream.overlong && stream.line.trim()) options.onLine(stream.line.replace(/\r$/, ""));
+				stream.line = "";
+				stream.overlong = false;
+			}
+		};
+		const forward = (chunk: Buffer, sink: LoginStream) => {
+			const stream = streams[sink];
+			append(stream, stream.decoder.write(chunk));
 			options.onChunk?.(chunk, sink);
 		};
 		const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs);
@@ -106,7 +122,8 @@ function runCommand(
 		});
 		child.once("close", (code) => {
 			clearTimeout(timer);
-			resolve({ code, stdout, stderr });
+			for (const stream of Object.values(streams)) append(stream, stream.decoder.end(), true);
+			resolve({ code, stdout: streams.stdout.output, stderr: streams.stderr.output });
 		});
 	});
 }
@@ -285,11 +302,18 @@ export async function setup(options: SetupOptions, deps: SetupDeps): Promise<Set
 		);
 	const status = await authStatus(target.executable, env, target.stateDir);
 	if (!status.user) throw new GoogleError("AUTH_STATUS_UNAVAILABLE", "gws did not report the signed-in account.");
-	if (options.account && status.user.toLowerCase() !== options.account.toLowerCase())
+	if (options.account && status.user.toLowerCase() !== options.account.toLowerCase()) {
+		const message = `Signed in as ${status.user}, not ${options.account}.`;
+		try {
+			await clearLocalSignIn(target, env);
+		} catch (error) {
+			throw new GoogleError("WRONG_ACCOUNT", `${message} Local sign-out failed: ${String(error)}`);
+		}
 		throw new GoogleError(
 			"WRONG_ACCOUNT",
-			`Signed in as ${status.user}, not ${options.account}. Run setup again and choose ${options.account}.`,
+			`${message} Signed out locally. Run setup again and choose ${options.account}.`,
 		);
+	}
 	await replacePrivateFile(
 		join(target.stateDir, ACCOUNT_FILE),
 		Buffer.from(`${JSON.stringify({ account: status.user })}\n`),
@@ -329,7 +353,10 @@ export async function update(options: { agentDir: string; env: Environment }, de
 export async function logout(options: { agentDir: string; env: Environment }): Promise<void> {
 	const target = paths(options.agentDir, options.env);
 	await ensurePrivateDir(target.stateDir);
-	const env = gwsEnvironment(options.env, target.configDir, target.stateDir);
+	await clearLocalSignIn(target, gwsEnvironment(options.env, target.configDir, target.stateDir));
+}
+
+async function clearLocalSignIn(target: Paths, env: NodeJS.ProcessEnv): Promise<void> {
 	const result = await runCommand(target.executable, ["auth", "logout"], {
 		env,
 		cwd: target.stateDir,

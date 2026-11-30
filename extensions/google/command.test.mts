@@ -124,7 +124,7 @@ test("the shell entry preserves a client path with spaces as one argument", asyn
 	}
 });
 
-test("setup shows the complete split sign-in URL while the child waits, and settles without a dismissal", {
+test("setup opens the complete split sign-in URL and settles without a dismissal", {
 	timeout: 6000,
 }, async () => {
 	const fake = await createFake();
@@ -165,12 +165,14 @@ if (args.join(' ').startsWith('auth login ')) {
 				writeFileSync(marker, "continue");
 			}
 		});
+		const opened: string[] = [];
 		assert.equal(
 			await googleTuiCommand(`setup --client ${client}`, fake.agentDir, fake.env, view.ui, {
-				openUrl: () => assert.fail("Fake split URL must not open a browser"),
+				openUrl: (value) => opened.push(value),
 			}),
 			true,
 		);
+		assert.deepEqual(opened, [url]);
 		assert.ok(released);
 		const instructions = screens.find((rows) => rows.includes(url));
 		assert.ok(instructions?.includes("Opening Google sign-in. Approve access in the browser."));
