@@ -87,6 +87,14 @@ function fixture(t: TestContext) {
 	return { ...session(), root, session };
 }
 
+it("refuses an abort that combines background work and a timer", async (t) => {
+	const f = fixture(t);
+	await assert.rejects(
+		f.execute("agent_abort", { sessionId: "absent-target", timerId: 1, background: true }),
+		/background cannot be combined with timerId/u,
+	);
+});
+
 it("unregistered sessions keep their transcript and peer reads without publishing presence or admitting writes", async (t) => {
 	const f = fixture(t);
 	const peer = SessionManager.create(f.root, f.root);

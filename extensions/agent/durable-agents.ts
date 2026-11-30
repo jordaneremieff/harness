@@ -2390,6 +2390,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				return errorResult("release cannot be combined with background; abort with background first, then release");
 			if (args.timerId !== undefined && args.release === true)
 				return errorResult("release cannot be combined with timerId");
+			if (args.timerId !== undefined && args.background === true)
+				return errorResult("background cannot be combined with timerId");
 			if (args.timerId !== undefined) {
 				const timerId = args.timerId;
 				const cancelled = await dispatchControl(

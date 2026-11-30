@@ -2036,6 +2036,20 @@ it("dispatches release to the resolved target and refuses a timer combination", 
 	assert.equal(calls.at(-1)?.params.background, true);
 });
 
+it("refuses background abort with a timer before dispatch", async (t) => {
+	const route = createRoute();
+	const { registry } = buildRegistry(async (method) => {
+		assert.fail(`unexpected ${method}`);
+	});
+	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
+	t.after(() => harness.close(context));
+	route.script.push({ tool: "agent_abort", args: { sessionId: "other-storage", timerId: 1, background: true } });
+	await say(root, "Refuse competing stop modes");
+	const outcome = (await toolOutcomes(harness, root.id)).find((entry) => entry.name === "agent_abort");
+	assert.equal(outcome?.isError, true);
+	assert.match(outcome?.text ?? "", /background cannot be combined with timerId/u);
+});
+
 it("reports an unconfirmed stop when its local deadline expires after dispatch", async (t) => {
 	const route = createRoute();
 	const { registry } = buildRegistry(

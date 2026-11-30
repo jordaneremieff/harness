@@ -1229,6 +1229,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			throw new Error("release cannot be combined with background; abort with background first, then release");
 		if (input.timerId !== undefined && input.release === true)
 			throw new Error("release cannot be combined with timerId");
+		if (input.timerId !== undefined && input.background === true)
+			throw new Error("background cannot be combined with timerId");
 		if (input.timerId !== undefined)
 			return control("timer-cancel", { sessionId: input.sessionId, timerId: input.timerId }, ctx, signal).then(
 				(cancelled) => {
