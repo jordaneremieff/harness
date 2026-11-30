@@ -132,10 +132,12 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 	}
 	async function discover(signal?: AbortSignal, retainCatalog = false): Promise<boolean> {
 		try {
-			catalog = await loadCatalog(signal, options);
+			const current = await loadCatalog(signal, options);
+			signal?.throwIfAborted();
+			catalog = current;
 			return true;
 		} catch {
-			if (!retainCatalog) catalog = undefined;
+			if (!retainCatalog && !signal?.aborted) catalog = undefined;
 			return false;
 		}
 	}
@@ -476,13 +478,15 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 	/** Corpus reads behind the browser; the catalogue is discovered on first use. */
 	const browserOperations = {
 		inventory: async (signal: AbortSignal) => {
-			await discover(signal);
+			await discover(signal, true);
+			signal.throwIfAborted();
 			const current = catalog;
 			if (!current) throw new Error("The Pillars catalogue is unavailable");
 			return browserEntries(current, (request, readSignal) => access(current, request, readSignal), signal);
 		},
 		read: async (request: Parameters<typeof access>[1], signal: AbortSignal) => {
-			await discover(signal);
+			await discover(signal, true);
+			signal.throwIfAborted();
 			return access(catalog, request, signal);
 		},
 	};

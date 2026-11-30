@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PillarsStore } from "./store.ts";
 import { utcDay } from "./collector.ts";
 import { zero } from "./capacity.ts";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { Frame } from "./frame.ts";
+import pillarsExtension from "./index.ts";
 
 const hostRoot = process.env.PI_PILLARS_TEST_HOST_ROOT;
 const sdk: typeof import("@earendil-works/pi-coding-agent") = await import(
@@ -16,6 +20,60 @@ const ai: typeof import("@earendil-works/pi-ai") = await import(
 		? pathToFileURL(join(hostRoot, "node_modules/@earendil-works/pi-ai/dist/index.js")).href
 		: "@earendil-works/pi-ai"
 );
+
+test("closing an ordinary browser during source discovery keeps the last catalog for tools", async (t) => {
+	const root = await fs.realpath(await mkdtemp(join(process.cwd(), ".pillars-abort-test-")));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const text = "# Example\nRetained source.\n";
+	await writeFile(join(root, "README.md"), "# Inventory\n[Example](principle-example.md)\n");
+	await writeFile(join(root, "GOVERNANCE.md"), "# Governance\n");
+	await writeFile(join(root, "principle-example.md"), text);
+	const hooks = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>();
+	const tools: Parameters<ExtensionAPI["registerTool"]>[0][] = [];
+	let command: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
+	const pi = {
+		events: sdk.createEventBus(),
+		on: (name: string, callback: (event: unknown, ctx: unknown) => Promise<void>) => hooks.set(name, callback),
+		registerTool: (tool: Parameters<ExtensionAPI["registerTool"]>[0]) => tools.push(tool),
+		registerCommand: (_name: string, definition: Parameters<ExtensionAPI["registerCommand"]>[1]) => {
+			command = definition;
+		},
+		registerEntryRenderer() {},
+		registerMessageRenderer() {},
+	} as unknown as ExtensionAPI;
+	const ctx = {
+		mode: "tui",
+		cwd: root,
+		hasUI: true,
+		sessionManager: { getSessionId: () => "fixture" },
+		ui: {
+			async custom(factory: (...args: unknown[]) => Frame) {
+				// The frame closes before the first asynchronous catalog lookup can finish.
+				const realpath = t.mock.method(fs, "realpath", async (path: string) => path);
+				syncBuiltinESMExports();
+				try {
+					const frame = factory({ terminal: { rows: 25 }, requestRender() {} }, {}, { getKeys: () => [] }, () => {});
+					frame.dispose();
+					await new Promise<void>((resolve) => setImmediate(resolve));
+					assert.ok(realpath.mock.callCount() >= 1);
+				} finally {
+					realpath.mock.restore();
+					syncBuiltinESMExports();
+				}
+			},
+		},
+	} as unknown as ExtensionCommandContext;
+	pillarsExtension(pi, { agentDir: root, env: { PI_PILLARS_CORPUS: root, PI_PILLARS_COLLECT: "0" } });
+	await hooks.get("session_start")?.({}, ctx);
+	t.after(() => hooks.get("session_shutdown")?.({}, ctx));
+	assert.ok(command);
+	const tool = tools.find(({ name }) => name === "pillars");
+	assert.ok(tool);
+	const read = () => tool.execute("fixture", { resource: "principle-example" }, undefined, undefined, ctx);
+	assert.equal((await read()).details?.text, text);
+	await command.handler("browse", ctx);
+	assert.equal((await read()).details?.text, text);
+});
 
 test("Pi discovery, source delivery, callbacks, commands and awaited shutdown use the actual extension", {
 	timeout: 30000,
