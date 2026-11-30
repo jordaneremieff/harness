@@ -44,8 +44,8 @@ click.
 Each view shows its own title and a key row. A click on a control does the same
 thing as its key. Tab moves between regions. PageUp and PageDown read.
 Statuses shows detail beside the list at 90 columns
-or wider, and in a nested view on narrower terminals. `x` opens More, or
-`ctrl+n` while a text field has focus. Escape closes More, leaves the current
+or wider, and in a nested view on narrower terminals. `x` opens More outside
+text fields. `ctrl+n` opens or closes More from any focus. Escape closes More, leaves the current
 edit, runs Cancel if offered, leaves a nested view, or closes the frame, in
 that order. Pi then restores the editor and its draft.
 

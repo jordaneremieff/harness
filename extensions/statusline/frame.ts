@@ -610,7 +610,7 @@ export class Frame {
 		if (matchesKey(data, "escape")) this.escape();
 		else if (this.menu) this.menuInput(data);
 		else if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) this.traverse(matchesKey(data, "shift+tab"));
-		else if (this.editing && keyMatches(data, MORE_CHORD)) this.toggleMenu();
+		else if (keyMatches(data, MORE_CHORD)) this.toggleMenu();
 		else if (keyMatches(data, this.options.expandKey)) this.toggleExpand();
 		else this.viewInput(data);
 	}

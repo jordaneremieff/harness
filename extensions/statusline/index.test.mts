@@ -1103,6 +1103,28 @@ describe("Model view", () => {
 		}
 	});
 
+	it("opens and closes More with Ctrl+n from the reasoning field", async () => {
+		const { handlers } = makePi();
+		const mocks = makeCtx({ models, tuiMode: "fullscreen" });
+		await handlers.get("session_start")(sessionStart, mocks.ctx);
+		const footer = installFooter(mocks);
+		try {
+			footer.render(100);
+			const done = mocks.onNextFrame((frame) => {
+				frame.handleInput("\r");
+				assert.doesNotMatch(frameText(frame, 35), /^More\s*$/m);
+				frame.handleInput("\x0e");
+				assert.match(frameText(frame, 35), /^More\s*$/m);
+				frame.handleInput("\x0e");
+				assert.doesNotMatch(frameText(frame, 35), /^More\s*$/m);
+			});
+			assert.equal(footer.handleMouse?.(click(2, 0, 100))?.handled, true);
+			await done;
+		} finally {
+			footer.dispose();
+		}
+	});
+
 	it("reports Pi's refusal and changes nothing", async () => {
 		const { handlers, levels } = makePi(undefined, { setModel: (model) => model.provider !== "locked" });
 		const mocks = makeCtx({ models, tuiMode: "fullscreen" });
