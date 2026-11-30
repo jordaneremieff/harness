@@ -5,7 +5,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import type { Browser } from "./browser.ts";
 import type { View, ViewHost } from "./frame.ts";
@@ -92,6 +92,45 @@ function extendQuery(view: Browser<ClipboardEntry>, text: string): void {
 	view.handleInput("/");
 	typeInto(view, text);
 }
+
+test("a click places the search cursor within a scrolled query with a wide character", () => {
+	const state = createClipboardViewState();
+	const prefix = "prefix".repeat(12);
+	state.query = `${prefix}A界Btail`;
+	const view = clipboardView(
+		viewHost(),
+		{
+			recent: async () => ({ entries: [], hasMore: false }),
+			search: assert.fail,
+			preview: assert.fail,
+			restore: assert.fail,
+		},
+		state,
+	);
+	view.focused = true;
+	view.handleInput("/");
+	const width = 46;
+	const height = 30;
+	const header = screenOf(view, width, height).split("\n")[0] ?? "";
+	const target = header.indexOf("Btail");
+	assert.ok(target >= 0 && !header.includes(prefix), `scrolled query: ${header}`);
+	const x = visibleWidth(header.slice(0, target));
+	view.handleMouse?.({
+		type: "click",
+		button: "left",
+		x,
+		y: 0,
+		screenX: x,
+		screenY: 0,
+		width,
+		height,
+		shift: false,
+		alt: false,
+		ctrl: false,
+	});
+	view.handleInput("X");
+	assert.equal(state.query, `${prefix}A界XBtail`);
+});
 
 test("a query change from either scope invalidates the archive, and a late old search never marks it fresh", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "clipboard-view-"));
