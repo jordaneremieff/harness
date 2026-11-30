@@ -342,6 +342,39 @@ describe("publication identity", () => {
 });
 
 describe("writeStash + listStashes", () => {
+	it("redacts truncated key armour but preserves the following prose", async () => {
+		const header = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
+		const body = "A".repeat(32);
+		for (const [name, summary, expected, count] of [
+			[
+				"armour headers",
+				`${header}\r\nProc-Type: 4,ENCRYPTED\r\n\r\n${body}\r\nKeep this prose.`,
+				"[REDACTED]\r\nKeep this prose.",
+				1,
+			],
+			["labelled prose", `${header}\n${body}\nResult: keep this text.`, "[REDACTED]\nResult: keep this text.", 1],
+			[
+				"blank and labelled prose",
+				`${header}\n${body}\n\n${body}\n\nResult: keep this text.`,
+				"[REDACTED]\n\nResult: keep this text.",
+				1,
+			],
+			["escaped line breaks", `\"example\": \"${header}\\r\\n${body}\\n${body}\"`, '\"example\": \"[REDACTED]\"', 1],
+			["unfinished string", `\"example\": \"${header}\\n${body}\\n${body}`, '\"example\": \"[REDACTED]', 1],
+			[
+				"bare marker in prose",
+				`The text starts with ${header} and continues.`,
+				`The text starts with ${header} and continues.`,
+				0,
+			],
+		] as const) {
+			const written = await writeStash(join(dir, "truncated-armour"), { title: "Safe title", summary });
+			const bytes = await readFile(written.path);
+			assert.ok(bytes.toString("utf8").endsWith(`\n${expected}\n`), `${name}: expected artifact suffix`);
+			assert.equal(written.redactions.classes["private key"] ?? 0, count, name);
+		}
+	});
+
 	it("redacts payload and metadata at publication and returns safe reports", async () => {
 		const token = "sk-abcdefgh" + "ijklmnop1234";
 		const written = await writeStash(join(dir, "reported-write"), {

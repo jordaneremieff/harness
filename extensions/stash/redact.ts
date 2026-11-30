@@ -22,6 +22,17 @@ export const REDACTED = "[REDACTED]";
 const PRIVATE_KEY_BLOCK =
 	/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
 
+// JSON can carry the same armour with escaped line breaks. Require body data;
+// headers belong before it, and an unrelated labelled line ends the match.
+const ARMOUR_BREAK = String.raw`(?:\r?\n|\\(?:r\\)?n)`;
+const ARMOUR_LINE = String.raw`(?:${ARMOUR_BREAK}[ \t]*)+`;
+const ARMOUR_HEADER = String.raw`[A-Za-z][A-Za-z0-9-]*:[^\r\n"\\]*`;
+const ARMOUR_BODY = String.raw`(?:[A-Za-z0-9+/]+={0,2}|=[A-Za-z0-9+/]{4})[ \t]*(?=${ARMOUR_BREAK}|"|$)`;
+const TRUNCATED_PRIVATE_KEY = new RegExp(
+	String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:${ARMOUR_LINE}${ARMOUR_HEADER})*(?:${ARMOUR_LINE}${ARMOUR_BODY})+`,
+	"g",
+);
+
 /**
  * JWTs are three dot-separated base64url segments; the signature may be short.
  * Newline continuations require a token-only line; prose on the next line survives.
@@ -288,6 +299,7 @@ export function redactSecretsWithReport(text: string): { text: string; report: R
 		events = [...retained, ...added].sort((left, right) => left.offset - right.offset);
 	};
 	apply(PRIVATE_KEY_BLOCK, "private key");
+	apply(TRUNCATED_PRIVATE_KEY, "private key");
 	apply(JWT, "JWT");
 	apply(PREFIXED_TOKEN, "provider token");
 	apply(BEARER_TOKEN, "Bearer");
