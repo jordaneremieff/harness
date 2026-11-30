@@ -1783,6 +1783,49 @@ test("native caller captures and silently launches without a caller task or resp
 	assert.equal((await h.harness.commit((tx) => tx.scanTasks({ kind: "stash.distill" }, 10), context)).items.length, 0);
 });
 
+test("native input capture failures report redacted diagnostics before any worker starts", async (t) => {
+	const h = await startHarness(t);
+	const token = "sk-abcdefgh" + "ijklmnop1234";
+	await h.root.commit(
+		(tx) =>
+			tx.appendEntry(h.root.id, {
+				kind: "pi.user",
+				model: [{ role: "user", content: `Captured ${token}`, timestamp: 0 }],
+			}),
+		context,
+	);
+	const command = h.contribution.commands?.[0];
+	assert.ok(command);
+	const call = {
+		args: `new Focus ${token}`,
+		conversation: h.root,
+		context,
+		host: h.host,
+		invocationId: "capture-error",
+		harness: h.harness,
+	};
+	const commit = t.mock.method(h.root, "commit", async () => {
+		throw new Error(`Could not save source ${token}\u001b ${"😀".repeat(600)}`);
+	});
+	try {
+		await assert.rejects(command.run(call), (error: unknown) => {
+			assert.ok(error instanceof Error);
+			assert.match(error.message, /^Could not capture stash input: Could not save source \[REDACTED\]\\x1b/);
+			assert.match(error.message, /\[diagnostic truncated\]\nRedaction notice: 3.*provider token/);
+			assert.doesNotMatch(error.message, /�/u);
+			assert.ok(!error.message.includes(token));
+			assert.ok(Buffer.byteLength(error.message.split("\n")[0]) <= 1024);
+			return true;
+		});
+	} finally {
+		commit.mock.restore();
+	}
+	assert.equal(h.launches.length, 0);
+	assert.equal(h.faux.state.callCount, 0);
+	assert.match(String(await command.run(call)), /Redaction notice: 2.*provider token/);
+	assert.equal(h.launches.length, 1);
+});
+
 test("native command retries retain the first source and writer choices after uncertain admission", async (t) => {
 	const h = await startHarness(t);
 	const path = join(h.host.agentDir, "harness.json");
@@ -2023,6 +2066,36 @@ for (const [name, responses, status] of [
 		assert.equal(h.faux.state.callCount, responses.length);
 	});
 }
+
+test("native creation reports an output limit without publishing partial text or retrying its format", async (t) => {
+	const h = await startHarness(t);
+	h.faux.setResponses([
+		fauxAssistantMessage('{"title":"Partial","summary":"Not complete."}', { stopReason: "length" }),
+	]);
+	await h.harness.waitForTask(await admitCreation(h), context);
+	const receipt = await creationReceipt(h.root);
+	assert.equal(receipt.status, "failed");
+	assert.match(String(receipt.message), /stop reason length/);
+	assert.equal(h.faux.state.callCount, 1);
+	assert.equal((await listStashes(h.storeDir, {})).length, 0);
+});
+
+test("native provider failure redacts the full diagnostic before bounding its receipt", async (t) => {
+	const h = await startHarness(t);
+	const secret = "sensitive-fixture-bytes".repeat(120);
+	const detail = `Provider rejected input. -----BEGIN ${"PRIVATE KEY-----"}\n${secret}\n-----END ${"PRIVATE KEY-----"}\n${"x".repeat(2500)}`;
+	h.faux.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: detail })]);
+	const settled = await h.harness.waitForTask(await admitCreation(h), context);
+	assert.equal(settled.state.outcome.status, "failed");
+	const receipt = await creationReceipt(h.root);
+	const message = String(receipt.message);
+	assert.match(message, /\(model_error\): Provider rejected input\. \[REDACTED\]/);
+	assert.match(message, /\[diagnostic truncated\]\nRedaction notice: 1.*private key/);
+	assert.ok(Buffer.byteLength(message.split("\nRedaction notice:")[0]) <= 1024);
+	assert.doesNotMatch(JSON.stringify({ receipt, outcome: settled.state.outcome }), /sensitive-fixture-bytes/);
+	assert.equal(h.faux.state.callCount, 1);
+	assert.equal((await listStashes(h.storeDir, {})).length, 0);
+});
 
 test("native creation records publication failure without another generation", { timeout: 30000 }, async (t) => {
 	const h = await startHarness(t);

@@ -650,11 +650,35 @@ async function runStashCommand(call: StashDurableCommandCall): Promise<string | 
 	}
 }
 
-function creationError(error: unknown, input: RedactionReport): Error {
-	const message = redactSecretsWithReport(error instanceof Error ? error.message : String(error));
+const CREATION_DIAGNOSTIC_BYTES = 1024;
+
+function creationDiagnostic(value: string, input: RedactionReport) {
+	const scanned = redactSecretsWithReport(value);
+	const redactions = mergeRedactionReports(input, scanned.report);
+	let text = safe(scanned.text);
+	if (Buffer.byteLength(text) > CREATION_DIAGNOSTIC_BYTES) {
+		const marker = " [diagnostic truncated]";
+		const limit = CREATION_DIAGNOSTIC_BYTES - Buffer.byteLength(marker);
+		let bytes = 0;
+		let end = 0;
+		for (const char of text) {
+			bytes += Buffer.byteLength(char);
+			if (bytes > limit) break;
+			end += char.length;
+		}
+		text = text.slice(0, end) + marker;
+	}
+	return { redactions, message: [text, redactionNotice(redactions)].filter(Boolean).join("\n") };
+}
+
+function creationError(error: unknown, input: RedactionReport, prefix = ""): Error {
 	return new Error(
-		[safe(message.text), redactionNotice(mergeRedactionReports(input, message.report))].filter(Boolean).join("\n"),
+		creationDiagnostic(prefix + (error instanceof Error ? error.message : String(error)), input).message,
 	);
+}
+
+function generationError(reason: string, detail?: JsonValue): Error {
+	return new Error(typeof detail === "string" && detail ? `${reason}: ${detail}` : reason);
 }
 
 /** Capture on the caller; structured input admits work only in the independent root. */
@@ -715,43 +739,48 @@ function retainedWriterExecution(value: JsonValue): WriterExecution {
 	return { ...(model === undefined ? {} : { model }), ...(thinkingLevel === undefined ? {} : { thinkingLevel }) };
 }
 
-function matchingCreation(saved: Durable.JsonObject, hint: string) {
+function matchingCreation(saved: Durable.JsonObject, hintDigest: string) {
 	const execution = saved.execution === undefined ? undefined : retainedWriterExecution(saved.execution);
 	const input = readDistillInput(execution === undefined ? saved : saved.source);
-	if (input.hintDigest !== captureHint(hint).hintDigest)
-		throw new Error("This stash invocation already owns a different hint.");
+	if (input.hintDigest !== hintDigest) throw new Error("This stash invocation already owns a different hint.");
 	return { input, execution };
 }
 
 /** Command retries retain the first snapshot, including after an uncertain admission response. */
 async function captureNativeCreation(binding: StashBinding, call: StashDurableCommandCall, hint: string) {
-	const saved = await call.harness.snapshot(binding.launchDoc, call.conversation.id, call.invocationId, call.context);
-	if (saved?.input) return matchingCreation(saved.input, hint);
-	const execution = readWriterExecution({ agentDir: call.host.agentDir });
-	const source = prepareDistillSource({
-		entries: [{ messages: (await call.conversation.context(call.context)).messages }],
-	});
-	const agent = await call.conversation.agent(call.context);
-	const project = agent.cwd ?? call.host.cwd;
-	const sessionId = sourceLocator(call.host, call.conversation.id);
-	const storeDir = resolve(project, binding.storeDir);
-	const branch = await captureBranch(project, call.context.abortSignal);
 	const capturedHint = captureHint(hint);
-	const input = jsonDetails({
-		...source,
-		...capturedHint,
-		redactions: mergeRedactionReports(source.redactions, capturedHint.redactions),
-		project,
-		sessionId,
-		storeDir,
-		...(branch ? { branch } : {}),
-	});
-	return call.conversation.commit(async (tx) => {
-		const doc = await tx.doc(binding.launchDoc, call.conversation.id, call.invocationId, null);
-		// An older source reader must refuse an explicit capture rather than dispatch the workspace default.
-		doc.input ??= execution === undefined ? input : { source: input, execution };
-		return matchingCreation(doc.input, hint);
-	}, call.context);
+	let redactions = capturedHint.redactions;
+	try {
+		const saved = await call.harness.snapshot(binding.launchDoc, call.conversation.id, call.invocationId, call.context);
+		if (saved?.input) return matchingCreation(saved.input, capturedHint.hintDigest);
+		const execution = readWriterExecution({ agentDir: call.host.agentDir });
+		const source = prepareDistillSource({
+			entries: [{ messages: (await call.conversation.context(call.context)).messages }],
+		});
+		redactions = mergeRedactionReports(source.redactions, capturedHint.redactions);
+		const agent = await call.conversation.agent(call.context);
+		const project = agent.cwd ?? call.host.cwd;
+		const sessionId = sourceLocator(call.host, call.conversation.id);
+		const storeDir = resolve(project, binding.storeDir);
+		const branch = await captureBranch(project, call.context.abortSignal);
+		const input = jsonDetails({
+			...source,
+			...capturedHint,
+			redactions,
+			project,
+			sessionId,
+			storeDir,
+			...(branch ? { branch } : {}),
+		});
+		return await call.conversation.commit(async (tx) => {
+			const doc = await tx.doc(binding.launchDoc, call.conversation.id, call.invocationId, null);
+			// An older source reader must refuse an explicit capture rather than dispatch the workspace default.
+			doc.input ??= execution === undefined ? input : { source: input, execution };
+			return matchingCreation(doc.input, capturedHint.hintDigest);
+		}, call.context);
+	} catch (error) {
+		throw creationError(error, redactions, "Could not capture stash input: ");
+	}
 }
 
 async function pickupCommand(binding: StashBinding, call: StashDurableCommandCall, parts: string[]): Promise<string> {
@@ -1333,11 +1362,18 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 			context,
 		);
 		const settled = await submission.wait(context);
-		if (settled.status !== "done" || settled.type !== "input" || settled.answer === undefined)
+		if (settled.status === "unanswered")
+			throw generationError(`Native stash generation ended without an answer (${settled.reason})`, settled.detail);
+		if (settled.type !== "input" || settled.answer === undefined)
 			throw new Error("Native stash generation ended without an answer.");
 		const entry = await runtime.entry(host.durable.AssistantEntry, settled.answer, context);
 		const response = entry?.model?.find((message) => message.role === "assistant");
-		if (response?.stopReason !== "stop") throw new Error("Native stash generation did not produce a complete answer.");
+		if (!response) throw new Error("The native stash answer has no assistant message.");
+		if (response.stopReason !== "stop")
+			throw generationError(
+				`Native stash generation ended with stop reason ${response.stopReason}`,
+				response.errorMessage,
+			);
 		return response.content
 			.filter((part) => part.type === "text")
 			.map((part) => part.text)
@@ -1462,10 +1498,8 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 		context: Context,
 		receipt: DistillReceipt,
 	): Promise<void> {
-		const message = redactSecretsWithReport(receipt.message ?? "");
-		const redactions = mergeRedactionReports(receipt.redactions, message.report);
-		const notice = [safe(message.text), redactionNotice(redactions)].filter(Boolean).join("\n");
-		receipt = { ...receipt, redactions, ...(notice ? { message: notice } : {}) };
+		const { message, redactions } = creationDiagnostic(receipt.message ?? "", receipt.redactions);
+		receipt = { ...receipt, redactions, ...(message ? { message } : {}) };
 		await runtime.commit(async (tx) => {
 			(await tx.doc(receiptDoc, runtime.conversationId)).last = receipt;
 			await tx.appendEntry(runtime.conversationId, { kind: "stash.creation", data: jsonDetails(receipt) });

@@ -1000,7 +1000,8 @@ overrides use an input shape that an older reader refuses rather than launching
 with workspace defaults. The captured hint is credential-redacted; a digest of
 its original bytes binds retries without retaining removed values. This retained
 input is not job monitoring. Neither entrypoint creates a distillation task in
-the caller.
+the caller. A native input capture failure reports a bounded diagnostic before
+launch; it includes redactions found in the input available at that point.
 
 The worker receives validated structured command data with the captured source,
 hint, project, branch, source session, and target store. In one native commit it
@@ -1018,7 +1019,10 @@ in the document and a passive `stash.creation` entry with status and any artifac
 id, path, title, or failure message. It also retains the combined input, generated
 payload, and published metadata redaction report and safety notice. A completed
 artifact includes that notice in its body, even if generation omits input markers.
-This entry has no model message and starts no follow-up turn. Native generation retains its normal usage evidence.
+When generation does not deliver a complete answer, the receipt identifies the
+submission failure or assistant stop reason. Stash redacts the full diagnostic
+before shortening it. This entry has no model message and starts no follow-up
+turn. Native generation retains its normal usage evidence.
 
 The remaining command verbs operate directly on the external store: `get`
 activates an artifact and queues the pickup message as the next user input,
