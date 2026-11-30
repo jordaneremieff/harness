@@ -1574,7 +1574,10 @@ class DurablePolicyRuntime {
 			const current = call.generation === state.generation ? this.currentRulesOf(call, observation) : [];
 			state.stale += call.rules.length - current.length;
 			if (incompleteObservation) state.incomplete += 1;
-			const effects = this.resultEffects(call, observation, current, mode, result, outcome, now);
+			const effects =
+				outcome === "denied" && call.decision !== undefined
+					? { correction: false, effective: result, outcome, semantic: [], guides: [], guidance: undefined }
+					: this.resultEffects(call, observation, current, mode, result, outcome, now);
 			if (effects.guidance) call.effects.annotationBytes = Buffer.byteLength(effects.guidance, "utf8");
 			const completion = this.completionEffects(
 				call,

@@ -688,7 +688,9 @@ compiled-schema cache remains.
 Result corrections precede stateless annotations. Completed-call counters and
 records update once at `tool_execution_end`, after the result chain. Calls that
 skip `tool_result` still reach this observation path. Partial progress does not
-count as a completed outcome. Completion metadata observes the prior counters;
+count as a completed outcome. A native call denied by Policy before execution
+updates completion facts without evaluating result rules on a synthetic error.
+Completion metadata observes the prior counters;
 completion guidance evaluates after that call updates its counters. Guidance
 uses the final execution error flag, including approved result reclassification,
 not guesses from error-like text.

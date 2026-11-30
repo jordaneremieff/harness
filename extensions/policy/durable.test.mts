@@ -1587,7 +1587,7 @@ test("native read redirects preserve rule guidance and append concrete calls", a
 	}
 });
 
-test("enforce mode completes a denied call and projects result guidance once", async () => {
+test("enforce mode completes a policy denial without evaluating result guidance", async () => {
 	const counter = { executed: 0 };
 	const fixture = await openFixture({ mode: "enforce", extension: probeExtension(counter) });
 	try {
@@ -1613,7 +1613,7 @@ test("enforce mode completes a denied call and projects result guidance once", a
 		assert.equal(result?.isError, true);
 		assert.match(textOf(result), /Tool call blocked/);
 		assert.match(textOf(result), /Rule durable-deny-probe\./);
-		assert.equal(textOf(result).split("Inspect the refusal before another call.").length - 1, 1);
+		assert.doesNotMatch(textOf(result), /Inspect the refusal before another call/);
 		assert.equal(counter.executed, 0);
 		await fixture.closeHost();
 		const records = (await telemetryLines(fixture.storeDir, localDate(new Date()))).map((line) => JSON.parse(line));
@@ -1622,6 +1622,7 @@ test("enforce mode completes a denied call and projects result guidance once", a
 		assert.equal(record.outcome, "denied");
 		assert.equal(record.policy.decision, "deny");
 		assert.ok(record.classes.includes("durable-deny-probe"));
+		assert.equal(record.classes.includes("durable-denial-guide"), false);
 		assert.ok(
 			record.policy.evaluations.some(
 				(entry: { id: string; phase: string; deny: boolean; truth: unknown; applicable: unknown }) =>
