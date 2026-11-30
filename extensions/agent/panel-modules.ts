@@ -104,22 +104,15 @@ export type PanelRequest = (
 ) => Promise<{ text: string; data?: JsonValue }>;
 
 /** Settle at once when the view is left; a late answer is dropped, never applied. */
-function withdrawable<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) return Promise.reject(new Error("The view closed; the request was withdrawn"));
+function withdrawable<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
+	const withdrawn = () => new Error("The view closed; the request was withdrawn");
+	if (signal.aborted) return Promise.reject(withdrawn());
+	let abort: () => void;
 	return new Promise<T>((resolve, reject) => {
-		const abort = () => reject(new Error("The view closed; the request was withdrawn"));
+		abort = () => reject(withdrawn());
 		signal.addEventListener("abort", abort, { once: true });
-		request.then(
-			(value) => {
-				signal.removeEventListener("abort", abort);
-				resolve(value);
-			},
-			(error: unknown) => {
-				signal.removeEventListener("abort", abort);
-				reject(error);
-			},
-		);
-	});
+		void request().then(resolve, reject);
+	}).finally(() => signal.removeEventListener("abort", abort));
 }
 
 /**
@@ -140,7 +133,7 @@ export function ownerViews(panels: PanelModules, targetKey: string, request: Pan
 				...host,
 				request: (data, signal) => {
 					const combined = signal ? AbortSignal.any([signal, host.signal]) : host.signal;
-					return withdrawable(request(panel.command, data, combined), combined);
+					return withdrawable(() => request(panel.command, data, combined), combined);
 				},
 			});
 		},

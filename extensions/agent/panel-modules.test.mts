@@ -196,17 +196,15 @@ it("an owner view's requests carry the captured target and its command, and leav
 	const left = new AbortController();
 	views[0].open({ signal: left.signal } as ViewHost);
 	assert.ok(captured);
+	const cancelled = AbortSignal.abort();
+	await assert.rejects(captured.request({ page: 0 }, cancelled), /withdrawn/, "a cancelled caller is refused");
 	const first = captured.request({ page: 1 });
 	assert.deepEqual(sent, [{ command: "stash-browse", data: { page: 1 } }]);
 	left.abort();
 	await assert.rejects(first, /The view closed; the request was withdrawn/);
 	answer({ text: "late" });
 	await assert.rejects(captured.request({ page: 2 }), /withdrawn/, "a request after leaving is refused");
-	assert.deepEqual(
-		sent.map((item) => item.data),
-		[{ page: 1 }, { page: 2 }],
-		"the first request is never resent",
-	);
+	assert.deepEqual(sent, [{ command: "stash-browse", data: { page: 1 } }], "only the live request was dispatched");
 });
 
 it("a malformed inventory yields no owner views and one diagnostic", async () => {
