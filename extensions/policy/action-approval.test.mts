@@ -276,6 +276,23 @@ test("maximum-capacity action list fits the control output bound without rule du
 	);
 });
 
+test("pending action capacity belongs to each conversation", () => {
+	const book = new ActionApprovals();
+	book.refreshRegistry("first registry revision");
+	for (let index = 0; index < 64; index++) book.gate(plan({ room: "sample", text: String(index) }), "send", binding);
+	const sibling = { ...binding, session: "sibling" };
+	assert.match(book.gate(plan(), "send", sibling) ?? "", /Operator approval required/);
+	const count = (current: ActionBinding) =>
+		(book.control({ operation: "actions" }, current) as { actions: unknown[] }).actions.length;
+	assert.equal(count(sibling), 1);
+	assert.equal(count(binding), 64);
+	book.refreshRegistry("first registry revision");
+	assert.equal(count(sibling), 1);
+	book.refreshRegistry("second registry revision");
+	assert.equal(count(sibling), 0);
+	assert.equal(count(binding), 0);
+});
+
 test("preflight peeks do not consume final execution permission", () => {
 	const book = new ActionApprovals();
 	book.gate(plan(), "send", binding);

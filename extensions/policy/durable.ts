@@ -47,6 +47,7 @@ import { validateToolArguments } from "@earendil-works/pi-ai";
 import {
 	ActionApprovals,
 	actionAuthority,
+	actionRegistryAuthority,
 	type ActionBinding,
 	type ActionControl,
 	sameActionInput,
@@ -496,7 +497,7 @@ export async function createPolicyDurableExtension(
 		retention,
 		append: options.append,
 	});
-	host.onClose(() => runtime.closeTelemetry());
+	host.onClose(() => runtime.close());
 	runtimes.set(host, runtime);
 
 	const rulesTool = defineTool({
@@ -847,8 +848,8 @@ class DurablePolicyRuntime {
 		}
 	}
 
-	/** Stop telemetry admission and wait for the last accepted batch. */
-	async closeTelemetry(): Promise<void> {
+	async close(): Promise<void> {
+		this.actions.clear();
 		await this.writer.close();
 	}
 
@@ -971,6 +972,7 @@ class DurablePolicyRuntime {
 		try {
 			const snapshot = await this.registry.snapshot();
 			if (this.effectiveMode(snapshot) !== "enforce") this.actions.clear();
+			else this.actions.refreshRegistry(actionRegistryAuthority(snapshot));
 			return snapshot;
 		} catch (error) {
 			this.actions.clear();

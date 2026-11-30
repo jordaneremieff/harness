@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { cloneJson } from "./data.ts";
 import type { RuleSnapshot } from "./local-rules.ts";
+import { attachedPreparedPolicy } from "./prepared.ts";
 import type { InputPlan, ProgramEvaluation } from "./program.ts";
 import type { RuleMatchContext } from "./rule.ts";
 
@@ -66,15 +67,29 @@ interface PendingAction {
 	state: "pending" | "approved";
 }
 
+const registryAuthorities = new WeakMap<object, string>();
+
+/** Rule and data authority shared across conversations, independent of their tool schemas. */
+export function actionRegistryAuthority(snapshot: RuleSnapshot): string {
+	const generation = attachedPreparedPolicy(snapshot);
+	const retained = generation && registryAuthorities.get(generation);
+	if (retained !== undefined) return retained;
+	const authority = digest({
+		health: snapshot.health.status,
+		rules: [...snapshot.records.values()].sort((a, b) => a.id.localeCompare(b.id)),
+		data: [...snapshot.data.values()].sort((a, b) => a.name.localeCompare(b.name)),
+	});
+	if (generation) registryAuthorities.set(generation, authority);
+	return authority;
+}
+
 /** Bind every current control/data revision and every public tool schema, not a retry call ID. */
 export function actionAuthority(
 	snapshot: RuleSnapshot,
 	schemas: readonly { name: string; parameters?: unknown }[],
 ): string {
 	return digest({
-		health: snapshot.health.status,
-		rules: [...snapshot.records.values()].sort((a, b) => a.id.localeCompare(b.id)),
-		data: [...snapshot.data.values()].sort((a, b) => a.name.localeCompare(b.name)),
+		registry: actionRegistryAuthority(snapshot),
 		schemas: schemas
 			.map(({ name, parameters }) => ({ name, parameters: parameters ?? null }))
 			.sort((a, b) => a.name.localeCompare(b.name)),
@@ -101,38 +116,53 @@ export function sealActionInput(value: Record<string, unknown>): void {
 }
 
 export class ActionApprovals {
-	private readonly entries = new Map<string, PendingAction>();
+	private readonly conversations = new Map<string, { binding: string; entries: Map<string, PendingAction> }>();
+	private registryAuthority?: string;
 
 	clear(): void {
-		this.entries.clear();
+		this.conversations.clear();
 	}
 
-	private refresh(binding: ActionBinding): void {
-		for (const [id, entry] of this.entries)
-			if (entry.binding.session === binding.session && canonical(entry.binding) !== canonical(binding))
-				this.entries.delete(id);
+	refreshRegistry(authority: string): void {
+		if (authority !== this.registryAuthority) this.clear();
+		this.registryAuthority = authority;
+	}
+
+	private entriesFor(binding: ActionBinding): Map<string, PendingAction> | undefined {
+		const current = this.conversations.get(binding.session);
+		if (current?.binding === canonical(binding)) return current.entries;
+		this.conversations.delete(binding.session);
+		return undefined;
+	}
+
+	private remove(binding: ActionBinding, actionId: string): void {
+		const entries = this.conversations.get(binding.session)?.entries;
+		entries?.delete(actionId);
+		if (!entries?.size) this.conversations.delete(binding.session);
 	}
 
 	control(params: ActionControl, binding: ActionBinding): unknown {
-		this.refresh(binding);
+		const entries = this.entriesFor(binding);
 		if (params.operation === "actions")
 			return {
-				actions: [...this.entries.values()]
-					.filter((entry) => entry.binding.session === binding.session)
-					.map(({ actionId, revision, tool, state }) => ({ actionId, revision, tool, state })),
+				actions: [...(entries?.values() ?? [])].map(({ actionId, revision, tool, state }) => ({
+					actionId,
+					revision,
+					tool,
+					state,
+				})),
 				mode: binding.mode,
 				boundary:
 					"Permissions exist only in this loaded runtime. Inspect the complete action before contextual approval.",
 			};
-		const entry = params.actionId ? this.entries.get(params.actionId) : undefined;
-		if (!entry || entry.binding.session !== binding.session)
-			throw new Error("No current action; retry the blocked operation and inspect it");
+		const entry = params.actionId ? entries?.get(params.actionId) : undefined;
+		if (!entry) throw new Error("No current action; retry the blocked operation and inspect it");
 		if (params.operation === "action-inspect") return cloneJson(entry);
 		if (params.revision !== entry.revision)
 			throw new Error("Action revision changed; inspect the complete current action");
 		if (!params.authorization?.trim()) throw new Error("An operator authorization explanation is required");
 		if (params.operation === "action-reject") {
-			this.entries.delete(entry.actionId);
+			this.remove(binding, entry.actionId);
 			return { actionId: entry.actionId, state: "rejected", mode: binding.mode };
 		}
 		if (binding.mode !== "enforce") throw new Error("Exact-action approval requires enforce mode");
@@ -160,17 +190,23 @@ export class ActionApprovals {
 		} catch {
 			return "[policy] The host argument object cannot be sealed; the action remains blocked.";
 		}
-		if (consume) this.entries.delete(current.actionId);
+		if (consume) this.remove(current.binding, current.actionId);
 		for (const gate of gates) gate.deny = false;
 		plan.denied = plan.evaluations.some((entry) => entry.deny);
 		return undefined;
 	}
-	private retain(entry: PendingAction, current: PendingAction | undefined): string {
-		if (!current && this.entries.size >= ACTION_CAPACITY)
+	private retain(
+		entry: PendingAction,
+		current: PendingAction | undefined,
+		existing?: Map<string, PendingAction>,
+	): string {
+		if (!current && existing && existing.size >= ACTION_CAPACITY)
 			return "[policy] Pending action capacity reached; reject an existing action before another request.";
 		if (Buffer.byteLength(JSON.stringify(entry)) > 32 * 1024)
 			return "[policy] The complete action and rule list exceed the inspection bound; no pending action was created.";
-		this.entries.set(entry.actionId, entry);
+		const entries = existing ?? new Map<string, PendingAction>();
+		entries.set(entry.actionId, entry);
+		if (!existing) this.conversations.set(entry.binding.session, { binding: canonical(entry.binding), entries });
 		const rules = entry.rules.map((rule) => rule.id).join(", ");
 		const state = current
 			? `Operator approval required: this exact action is still pending, so this unchanged retry was refused again (rules: ${rules}). Neither a retry nor an operator reply approves it.`
@@ -183,7 +219,7 @@ export class ActionApprovals {
 		const gates = plan.evaluations.filter((entry) => entry.action.kind === "require-approval" && entry.deny);
 		if (!gates.length) return undefined;
 		if (binding.mode !== "enforce") return undefined;
-		this.refresh(binding);
+		const entries = this.entriesFor(binding);
 		if (!plan.valid || plan.evaluations.some((entry) => entry.deny && entry.action.kind !== "require-approval"))
 			return "[policy] Other approved input checks refused this action; action approval does not override them.";
 		if (plan.candidate === undefined || gates.some((entry) => entry.truth !== true))
@@ -198,7 +234,7 @@ export class ActionApprovals {
 			return `[policy] The complete arguments exceed the ${ACTION_BYTES / 1024} KiB exact-approval limit. No pending action was created.`;
 		const rules = gates.map(({ id, revision }) => ({ id, revision })).sort((a, b) => a.id.localeCompare(b.id));
 		const fingerprint = digest({ binding, tool, arguments: args, rules });
-		const current = [...this.entries.values()].find((entry) => entry.fingerprint === fingerprint);
+		const current = [...(entries?.values() ?? [])].find((entry) => entry.fingerprint === fingerprint);
 		if (current?.state === "approved") return this.consume(plan, current, gates, seal, consume);
 		const entry = current ?? {
 			actionId: randomUUID(),
@@ -210,6 +246,6 @@ export class ActionApprovals {
 			rules,
 			state: "pending" as const,
 		};
-		return this.retain(entry, current);
+		return this.retain(entry, current, entries);
 	}
 }

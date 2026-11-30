@@ -96,8 +96,10 @@ native tool intent loses permission safely; after intent, Pi's unsafe-tool repla
 contract reports interruption instead of another external write. When a rule requires
 approval, the complete JSON arguments must fit 16 KiB in UTF-8. A call that does
 not match the gate is not subject to that approval limit. An oversized action or
-full action book stays blocked rather than authorizing a clipped payload. Reject
-pending actions to free capacity. No expiry timer or external permission store exists.
+full action book stays blocked rather than authorizing a clipped payload. Capacity
+belongs to each conversation; reject its pending actions to free slots. Changes to
+native registry authority clear stale approvals across conversations. No expiry
+timer or external permission store exists.
 
 ### Exact execution boundaries
 
