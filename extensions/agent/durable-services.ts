@@ -56,6 +56,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { createProjectTrustResolver, type ProjectTrustDecision } from "./trust-support.ts";
 import { CheckInTask, CheckInDeadlineTask } from "./durable-checkins.ts";
+import { skillFileReader } from "./durable-tool-exposure.ts";
 import { UnplacedWatchTask } from "./unplaced-inputs.ts";
 import { AGENT_ENTRY_CHANNEL, type AgentEntryRequest } from "./entry-binding.ts";
 import type { IndependentCommandLaunch, IndependentExecution } from "./independent-launch.ts";
@@ -666,12 +667,9 @@ function buildBuiltin(
 			Durable.section("skills", (input) => {
 				const { skills } = services.resourceLoader.getSkills();
 				if (skills.length === 0) return undefined;
-				const read =
-					services.settingsManager.getSettings().codemode?.mode !== "only" &&
-					input.agent.tools.some((tool) => tool.name === "read")
-						? "read"
-						: "indirect";
-				const text = pi.formatSkillsForPrompt(skills, read).trim();
+				const reader = skillFileReader(input.agent, services.settingsManager.getSettings().codemode?.mode === "only");
+				if (reader === undefined) return undefined;
+				const text = pi.formatSkillsForPrompt(skills, reader).trim();
 				return text === "" ? undefined : text;
 			}),
 			Durable.section("cwd", () => services.cwd.replaceAll("\\", "/")),

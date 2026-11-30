@@ -117,6 +117,7 @@ import { readFleetStatus, validateFleetSelection, type FleetSelection } from "./
 import { readEffortAwareness, nativeIntentSelf, effortPrompt } from "./effort-awareness.ts";
 import type { EffortPrompt } from "./effort-awareness.ts";
 import { NativeEffortNotes, publishEffortNotes } from "./effort-notes-native.ts";
+import { offersToolSearch } from "./durable-tool-exposure.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -3032,17 +3033,15 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		const selected = input.agent.tools.map((tool) => tool.name);
 		const anyControl = selected.some((name) => (AGENT_CONTROL_TOOL_NAMES as readonly string[]).includes(name));
 		if (!anyControl) return undefined;
-		return [...SECTION_PREAMBLE, ...agentControlGuidanceLines(selected)].join("\n");
+		return [...SECTION_PREAMBLE, ...agentControlGuidanceLines(selected, offersToolSearch(input.agent))].join("\n");
 	});
 
 	const preferences = durable.section("agent-preferences", () =>
 		renderAgentPreferences(readPreferenceViews(host.agentDir).prompt),
 	);
 
-	// Durable renders sections before every request and sends a changed section as a system patch:
-	// a full prompt-cache miss on models without mid-conversation system messages. The section keeps
-	// its bytes between baseline points; the first request of a run reads awareness once, and the
-	// change reaches the model as a frozen note after the message that started the run.
+	// Keep the section stable between baselines. The first request of a run reads awareness once;
+	// a change reaches the model as a frozen note after the message that started the run.
 	const effortNotes = new NativeEffortNotes();
 	const currentAwareness = async (
 		resources: EffortReadResources,

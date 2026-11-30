@@ -1,10 +1,6 @@
 /**
- * Prefix stability of native provider requests with the Agent and Stash extensions loaded.
- *
- * The runtime is the production in-process Durable runtime over an isolated agent home. The
- * provider is synthetic and records the message array of every request it receives, which is
- * the array after every `beforeRequest` hook. No real provider, network, or operator store is
- * used.
+ * Prefix stability of native provider requests with the harness's context and discovery extensions.
+ * The provider records the full message array after every request hook in an isolated Durable runtime.
  */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -14,20 +10,20 @@ import { it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import type { Message, TranscriptContext } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Message, TranscriptContext } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import type { SubmissionId } from "@earendil-works/pi-durable";
 import { AgentCatalog, hostMetadata } from "../extensions/agent/catalog.ts";
 import { DurableHost } from "../extensions/agent/durable-host.ts";
-import { answerMessage, completed } from "../extensions/agent/durable-host-fixture.mts";
+import { answerMessage, completed, toolCallMessage } from "../extensions/agent/durable-host-fixture.mts";
 import { createDurableRuntime } from "../extensions/agent/durable-runtime.ts";
 import { createTestRuntime, testModel } from "../extensions/agent/test-runtime.mts";
 
-const agentExtension = realpathSync(fileURLToPath(new URL("../extensions/agent/index.ts", import.meta.url)));
-const stashExtension = realpathSync(fileURLToPath(new URL("../extensions/stash/index.ts", import.meta.url)));
+const extensions = ["agent", "memory", "pillars", "policy", "registry", "slop", "stash"].map((name) =>
+	realpathSync(fileURLToPath(new URL(`../extensions/${name}/index.ts`, import.meta.url))),
+);
 const NOTE = /^Host-held continuity facts from the Agent extension for context head entry (\d+)\./u;
-/** Environment inputs that select an agent home, a machine document, or a Stash store. */
-const ISOLATED_ENV = ["PI_CODING_AGENT_DIR", "PI_HARNESS_FILE", "PI_STASH_DIR", "PI_STASH_CHECKPOINT_DIR"] as const;
 
 function text(message: Message | undefined): string {
 	if (message === undefined) return "";
@@ -36,13 +32,6 @@ function text(message: Message | undefined): string {
 
 function noteIndexes(messages: readonly Message[]): number[] {
 	return messages.flatMap((message, index) => (message.role === "user" && NOTE.test(text(message)) ? [index] : []));
-}
-
-/** Names of the tools the system messages of one request declare. */
-function offeredTools(messages: readonly Message[]): string[] {
-	return messages.flatMap((message) =>
-		message.role === "system" ? (message.toolsAdded ?? []).map((tool) => tool.name) : [],
-	);
 }
 
 /**
@@ -67,8 +56,7 @@ function assertPrefix(earlier: readonly Message[], later: readonly Message[], la
 	);
 }
 
-/** An isolated agent home that loads only the Agent and Stash extensions, with a recording provider. */
-async function nativeFixture(t: TestContext) {
+async function nativeFixture(t: TestContext, mode: "on" | "only") {
 	const parent = realpathSync(tmpdir());
 	// A short root keeps every host socket path below the platform pathname limit.
 	const root = mkdtempSync(join(Buffer.byteLength(parent) <= 28 ? parent : realpathSync("/tmp"), "ncp-"));
@@ -79,7 +67,9 @@ async function nativeFixture(t: TestContext) {
 	writeFileSync(
 		join(agentDir, "settings.json"),
 		JSON.stringify({
-			extensions: [agentExtension, stashExtension],
+			extensions,
+			defaultTools: ["+codemode", "+tool_search"],
+			codemode: { mode },
 			cacheWarming: "off",
 			retry: { enabled: false },
 			// A manual compaction of a short conversation needs a cut point.
@@ -87,17 +77,27 @@ async function nativeFixture(t: TestContext) {
 		}),
 	);
 	writeFileSync(join(agentDir, "harness.json"), JSON.stringify({ version: 1 }));
-	const previous = new Map(ISOLATED_ENV.map((name) => [name, process.env[name]]));
-	process.env.PI_CODING_AGENT_DIR = agentDir;
-	process.env.PI_HARNESS_FILE = join(agentDir, "harness.json");
-	process.env.PI_STASH_DIR = join(root, "stash");
-	process.env.PI_STASH_CHECKPOINT_DIR = join(root, "stash-checkpoints");
+	const env = {
+		PI_CODING_AGENT_DIR: agentDir,
+		PI_HARNESS_FILE: join(agentDir, "harness.json"),
+		PI_MEMORY_DIR: join(root, "memory"),
+		PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
+		PI_PILLARS_DIR: join(root, "pillars"),
+		PI_POLICY_DIR: join(root, "policy"),
+		PI_POLICY_MODE: "observe",
+		PI_SLOP_DIR: join(root, "slop"),
+		PI_STASH_DIR: join(root, "stash"),
+		PI_STASH_CHECKPOINT_DIR: join(root, "stash-checkpoints"),
+	};
+	const previous = new Map(Object.keys(env).map((name) => [name, process.env[name]]));
+	Object.assign(process.env, env);
 
 	const requests: Message[][] = [];
+	const responses: AssistantMessage[] = [];
 	const models = await createTestRuntime();
 	const stream = (_model: unknown, transcript: TranscriptContext) => {
 		requests.push(structuredClone(transcript.messages));
-		return completed(answerMessage(`answer ${requests.length}`));
+		return completed(responses.shift() ?? answerMessage(`answer ${requests.length}`));
 	};
 	models.registerNativeProvider({
 		id: testModel.provider,
@@ -143,70 +143,80 @@ async function nativeFixture(t: TestContext) {
 
 	return {
 		runtime: started,
-		/** Submit one input, wait for its answer, and return the provider request that generated it. */
-		async ask(input: string): Promise<Message[]> {
+		async ask(input: string, ...steps: AssistantMessage[]): Promise<Message[][]> {
+			responses.push(...steps);
+			const from = requests.length;
 			const id = `input-${++sequence}`;
 			const receipt = (await started.request("submit", { message: input, requestId: id }, id, t.signal)) as {
 				submissionId: number;
 			};
 			assert.equal((await host.wait(receipt.submissionId as SubmissionId, context)).status, "done");
-			// The input is the last plain user message of its generation request; host notes after it have structured content, and a summarisation request ends otherwise.
-			const generated = requests.filter(
-				(messages) =>
-					messages.findLast((message) => message.role === "user" && typeof message.content === "string")?.content ===
-					input,
-			);
-			assert.equal(generated.length, 1, `one provider request ends with the input "${input}"`);
-			return generated[0];
+			const generated = requests.slice(from);
+			assert.equal(generated.length, steps.length + 1, `unexpected provider request count for "${input}"`);
+			return generated;
 		},
 	};
 }
 
-it("keeps each provider request an exact prefix of the next with Agent and Stash loaded", {
-	timeout: 60000,
-}, async (t) => {
-	const fixture = await nativeFixture(t);
-	const first = await fixture.ask("first input");
-	const second = await fixture.ask("second input");
-	const third = await fixture.ask("third input");
+for (const mode of ["on", "only"] as const) {
+	it(`keeps the native provider prefix across idle inputs, tool discovery, and compaction in ${mode} mode`, {
+		timeout: 60000,
+	}, async (t) => {
+		const fixture = await nativeFixture(t, mode);
+		const [first] = await fixture.ask("first input");
+		const [search, found, used] = await fixture.ask(
+			"discover and call the registry",
+			toolCallMessage("tool_search", { query: "registry", limit: 1 }),
+			toolCallMessage("registry", { kind: "tool", name: "agent_compact" }),
+		);
+		const [idle] = await fixture.ask("next idle input");
+		assertPrefix(first, search, "input after idle");
+		assertPrefix(search, found, "request after discovery");
+		assertPrefix(found, used, "request after use of the discovered tool");
+		assertPrefix(used, idle, "input after discovery and idle");
+		assert.deepEqual(noteIndexes(idle), [], "a conversation without a context head carries no continuity note");
 
-	const status = (await fixture.runtime.request("status", {}, "status", t.signal)) as {
-		inventory: { contributions: { name: string; source: string }[] };
-	};
-	const sources = status.inventory.contributions.map((item) => item.source);
-	assert.ok(sources.includes(agentExtension), "the Agent contribution comes from the repository extension");
-	assert.ok(sources.includes(stashExtension), "the Stash contribution comes from the repository extension");
-	const tools = offeredTools(first);
-	assert.ok(
-		tools.some((name) => name.startsWith("agent_")),
-		"the provider is offered an Agent tool",
-	);
-	assert.ok(tools.includes("stash_write"), "the provider is offered a Stash tool");
+		const status = (await fixture.runtime.request("status", {}, "status", t.signal)) as {
+			inventory: { contributions: { name: string; source: string }[] };
+		};
+		const sources = new Set(status.inventory.contributions.map((item) => item.source));
+		for (const path of extensions) assert.ok(sources.has(path), `${path} contributes to Durable`);
+		const initial = getCurrentTools(first);
+		for (const name of ["agent_compact", "codemode", "tool_search"])
+			assert.ok(
+				initial.some((tool) => tool.name === name),
+				`${name} is offered`,
+			);
+		for (const name of ["agent_send", "read", "memory_search", "pillars", "stash_write"])
+			assert.equal(
+				initial.some((tool) => tool.name === name),
+				mode === "on",
+				`${name} follows the script mode`,
+			);
+		assert.ok(!initial.some((tool) => tool.name === "registry"));
+		assert.deepEqual(getCurrentTools(search), initial);
+		const discovered = getCurrentTools(found);
+		assert.deepEqual(discovered.slice(0, -1), initial);
+		assert.equal(discovered.at(-1)?.name, "registry");
+		assert.deepEqual(getCurrentTools(idle), discovered);
+		const result = used.find((message) => message.role === "toolResult" && message.toolName === "registry");
+		assert.ok(result?.role === "toolResult" && !result.isError, "the discovered registry tool ran successfully");
+		assert.equal(
+			getCurrentSystemMessage(found)?.sections?.codemode,
+			getCurrentSystemMessage(search)?.sections?.codemode,
+			"discovery does not change the effective script listing",
+		);
 
-	assert.deepEqual(noteIndexes(third), [], "a conversation without a context head carries no continuity note");
-	assertPrefix(first, second, "second request");
-	assertPrefix(second, third, "third request");
-});
-
-it("keeps the request prefix and the continuity note position after a compaction", { timeout: 60000 }, async (t) => {
-	const fixture = await nativeFixture(t);
-	await fixture.ask("first input before compaction");
-	await fixture.ask("second input before compaction");
-	const compacted = (await fixture.runtime.request("compact", { wait: true }, "compact", t.signal)) as {
-		status: string;
-	};
-	assert.equal(compacted.status, "completed");
-
-	const first = await fixture.ask("first input after compaction");
-	const second = await fixture.ask("second input after compaction");
-	const tools = offeredTools(first);
-	assert.ok(
-		tools.some((name) => name.startsWith("agent_")) && tools.includes("stash_write"),
-		"both extensions stay loaded after the compaction",
-	);
-
-	const notes = noteIndexes(first);
-	assert.equal(notes.length, 1, "the first request after the compaction carries one continuity note");
-	assertPrefix(first, second, "second request after the compaction");
-	assert.deepEqual(noteIndexes(second), notes, "the continuity note keeps its position");
-});
+		const compacted = (await fixture.runtime.request("compact", { wait: true }, "compact", t.signal)) as {
+			status: string;
+		};
+		assert.equal(compacted.status, "completed");
+		const [base] = await fixture.ask("first input after compaction");
+		const [after] = await fixture.ask("second input after compaction");
+		assert.deepEqual(getCurrentTools(base), discovered, "the new baseline preserves the discovered loadout");
+		const notes = noteIndexes(base);
+		assert.equal(notes.length, 1, "the first request after the compaction carries one continuity note");
+		assertPrefix(base, after, "second request after the compaction");
+		assert.deepEqual(noteIndexes(after), notes, "the continuity note keeps its position");
+	});
+}

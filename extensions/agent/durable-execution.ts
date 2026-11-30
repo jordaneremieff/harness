@@ -59,6 +59,14 @@ import {
 	prepareNativeCodemodeArguments,
 	replaceCodemodeTimeout,
 } from "./codemode-source.ts";
+import {
+	CODEMODE_TOOL_NAME,
+	isDirectRegistration,
+	offersCodemode,
+	offersToolSearch,
+	scriptOnlyHiddenTools,
+	TOOL_SEARCH_TOOL_NAME,
+} from "./durable-tool-exposure.ts";
 import { guardStdio, McpGuardian } from "./mcp-guardian.ts";
 import { NativeMcpAuth } from "./mcp-auth.ts";
 import { McpDiscoveryPool, scriptDiscoveryServers } from "./mcp-discovery.ts";
@@ -100,8 +108,6 @@ export interface DurableExecutionOptions {
 }
 
 const EXTENSION_NAME = "pi.durable-execution";
-const CODEMODE_TOOL_NAME = "codemode";
-const TOOL_SEARCH_TOOL_NAME = "tool_search";
 const MCP_SERVERS_SECTION = "mcp_servers";
 const LIST_MCP_RESOURCES_TOOL = "list_mcp_resources";
 const LIST_MCP_RESOURCE_TEMPLATES_TOOL = "list_mcp_resource_templates";
@@ -109,8 +115,6 @@ const READ_MCP_RESOURCE_TOOL = "read_mcp_resource";
 const CODEMODE_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024;
 const CODEMODE_WORKER_WAIT_MS = 60_000;
 const CODEMODE_DEADLINE_MEMO = "agent.codemode.deadline";
-/** Declarations the model keeps when `codemode.mode` is `only`: Pi's code mode and discovery tools, and the Agent's model-only compaction tool that scripts cannot call. */
-const CODEMODE_ONLY_DECLARATIONS = new Set([CODEMODE_TOOL_NAME, TOOL_SEARCH_TOOL_NAME, "agent_compact"]);
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
 
 const MAX_SERVERS_SECTION_CHARS = 4096;
@@ -985,33 +989,39 @@ class DurableExecutionRuntime implements DurableExecution {
 					return {
 						...section,
 						render(input, context) {
-							if (codemodeOnly()) return section.render(input, context);
 							const { agent } = input;
-							const declared = new Set(agent.tools.map((tool) => tool.name));
-							const callable = agent.callable.filter((tool) => !declared.has(tool.name));
+							if (!offersCodemode(agent)) return undefined;
+							if (codemodeOnly()) return section.render(input, context);
+							const callable = agent.callable.filter((tool) => !isDirectRegistration(tool));
 							return section.render({ ...input, agent: { ...agent, callable } }, context);
 						},
 					};
 				}),
 				hooks: [
 					this.host.durable.hook(this.host.durable.GenerationTask, {
-						beforeRequest: (request) => {
+						beforeRequest: async (request, api, context) => {
 							if (!codemodeOnly()) return;
+							const conversation = await this.host.harness.conversation(api.conversationId, context);
+							const agent = await conversation?.agent(context);
+							if (agent === undefined || !offersCodemode(agent)) return;
+							const hidden = scriptOnlyHiddenTools(agent);
+							if (hidden.size === 0) return;
 							return {
-								messages: request.messages.map((message) =>
-									message.role !== "system"
-										? message
-										: {
-												...message,
-												...(message.toolsAdded === undefined
-													? {}
-													: {
-															toolsAdded: message.toolsAdded.filter((tool) =>
-																CODEMODE_ONLY_DECLARATIONS.has(tool.name),
-															),
-														}),
-											},
-								),
+								messages: request.messages.map((message) => {
+									if (
+										message.role !== "system" ||
+										(message.toolsAdded === undefined && message.toolsRemoved === undefined)
+									)
+										return message;
+									const { toolsAdded, toolsRemoved, ...rest } = message;
+									const added = toolsAdded?.filter((tool) => !hidden.has(tool.name));
+									const removed = toolsRemoved?.filter((tool) => !hidden.has(tool.name));
+									return {
+										...rest,
+										...(added?.length ? { toolsAdded: added } : {}),
+										...(removed?.length ? { toolsRemoved: removed } : {}),
+									};
+								}),
 							};
 						},
 					}),
@@ -1049,7 +1059,7 @@ class DurableExecutionRuntime implements DurableExecution {
 				name: EXTENSION_NAME,
 				tools: exposures.has("direct") ? resourceTools : resourceTools.map((tool) => ({ ...tool, deferred: true })),
 				sections: activation.indirect
-					? [this.host.durable.section(MCP_SERVERS_SECTION, () => this.renderServersSection())]
+					? [this.host.durable.section(MCP_SERVERS_SECTION, ({ agent }) => this.renderServersSection(agent))]
 					: [],
 			}),
 		);
@@ -1503,13 +1513,19 @@ class DurableExecutionRuntime implements DurableExecution {
 	// ── Prompt section ─────────────────────────────────────────────────────
 
 	/** The `mcp_servers` section: enabled servers with tools that are not declared. */
-	private renderServersSection(): string | undefined {
+	private renderServersSection(agent: Durable.Agent): string | undefined {
+		const scripts = offersCodemode(agent);
+		const search = offersToolSearch(agent);
+		if (!scripts && !search) return undefined;
+		const selected = new Set(agent.extensions.map((extension) => extension.name));
 		const listed = this.servers
-			.filter((server) => hasIndirectTools(server.entry.config))
+			.filter(
+				(server) => selected.has(`${EXTENSION_NAME}:${server.entry.name}`) && hasIndirectTools(server.entry.config),
+			)
 			.sort((a, b) => a.entry.name.localeCompare(b.entry.name));
 		if (listed.length === 0) return undefined;
 		const reaches = listed.map((server) =>
-			configuredExposures(server.entry.config).has("codemode") ? "codemode" : "tool_search",
+			scripts && (!search || configuredExposures(server.entry.config).has("codemode")) ? "codemode" : "tool_search",
 		);
 		const intro = [
 			"MCP servers with tools that are not declared to you.",
@@ -1517,8 +1533,7 @@ class DurableExecutionRuntime implements DurableExecution {
 			reaches.includes("tool_search") ? " Their tools are loaded with `tool_search`." : "",
 		].join("");
 		const heads = listed.map((server, index) => `- ${mcpNamespace(server.entry.name)} (${reaches[index]})`);
-		const omitted = (count: number) =>
-			count > 0 ? [`- … ${count} more server${count === 1 ? "" : "s"}; use searchTools() to find their tools`] : [];
+		const omitted = (count: number) => (count > 0 ? [`- … ${count} more server${count === 1 ? "" : "s"}`] : []);
 		const size = (kept: number) => [intro, ...heads.slice(0, kept), ...omitted(listed.length - kept)].join("\n").length;
 		let kept = listed.length;
 		while (kept > 0 && size(kept) > MAX_SERVERS_SECTION_CHARS) kept--;

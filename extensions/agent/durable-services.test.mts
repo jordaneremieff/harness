@@ -1270,9 +1270,7 @@ it("names configured extensions that failed to load in the inventory, status, an
 
 for (const modelTools of [[], [{ name: "read" }]])
 	it(
-		modelTools.length === 0
-			? "omits the reader name from skill guidance when its declaration is hidden"
-			: "names the visible reader in skill guidance",
+		modelTools.length === 0 ? "omits skills when no reader is reachable" : "names the visible reader in skill guidance",
 		async (t) => {
 			const f = fixture(t);
 			const skillDir = join(f.root, "sample-skill");
@@ -1295,9 +1293,14 @@ for (const modelTools of [[], [{ name: "read" }]])
 				.sections()
 				.find(({ section }) => section.key === "skills")?.section;
 			assert.ok(section);
-			const text = await section.render({ agent: { tools: modelTools } } as never, BACKGROUND_CONTEXT);
-			assert.match(text ?? "", /sample-skill/u);
-			if (modelTools.length === 0) assert.doesNotMatch(text ?? "", /Use the read tool/u);
-			else assert.match(text ?? "", /Use the read tool/u);
+			const text = await section.render(
+				{ agent: { tools: modelTools, callable: [], extensions: [] } } as never,
+				BACKGROUND_CONTEXT,
+			);
+			if (modelTools.length === 0) assert.equal(text, undefined);
+			else {
+				assert.match(text ?? "", /sample-skill/u);
+				assert.match(text ?? "", /Use the read tool/u);
+			}
 		},
 	);

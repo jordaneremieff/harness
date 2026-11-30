@@ -277,6 +277,7 @@ export interface ExecutionFixtureOptions {
 	/** Await the execution's bounded `ready` before resuming the Harness. */
 	readonly awaitReady?: boolean;
 	readonly builtinExtensions?: (host: DurableContributionHost) => readonly Extension[];
+	readonly skill?: boolean;
 }
 
 export interface ExecutionFixture {
@@ -336,6 +337,14 @@ export async function executionFixture(
 	if (options.mcpAuth !== undefined)
 		writeFileSync(join(agentDir, "mcp-auth.json"), JSON.stringify(options.mcpAuth, null, 2));
 	const extensionPath = writeExecutionExtension(join(root, "extension"));
+	const skillDir = join(agentDir, "skills", "fixture-reader");
+	if (options.skill === true) {
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(
+			join(skillDir, "SKILL.md"),
+			"---\nname: fixture-reader\ndescription: Read a fixture file.\n---\nUse this fixture.\n",
+		);
+	}
 	const errors: unknown[] = [];
 	const { runtime, requests } = await streamRuntime(options.stream ?? codemodeStream(options.code ?? 'return "ok";'));
 	let execution: DurableExecution | undefined;
@@ -344,6 +353,7 @@ export async function executionFixture(
 		agentDir,
 		storageId: "fixture-execution",
 		extensionPaths: [extensionPath],
+		...(options.skill === true ? { skillPaths: [skillDir] } : {}),
 		trusted: options.trusted ?? true,
 		buildBuiltin: (host) => {
 			execution = createDurableExecution(

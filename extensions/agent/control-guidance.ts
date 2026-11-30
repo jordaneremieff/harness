@@ -128,7 +128,7 @@ const RESET_HANDOFF_GUIDANCE =
 	"A handoff states the current purpose; consequential operator corrections and what they changed; qualified evidence; unresolved questions; and the newest handover or checkpoint identifier.";
 
 /** Names every deferred control, so a result or refusal that names one leads to discovery, not a failed call. */
-const DEFERRED_CONTROL_GUIDANCE = `These agent controls are registered but undeclared until tool discovery loads them: ${AGENT_CONTROL_TOOL_NAMES.filter((name) => AGENT_CONTROL_EXPOSURE[name] === "deferred").join(", ")}. When a result or refusal names one, load it with tool_search before you call it.`;
+const DEFERRED_CONTROL_GUIDANCE = `These agent controls start undeclared: ${AGENT_CONTROL_TOOL_NAMES.filter((name) => AGENT_CONTROL_EXPOSURE[name] === "deferred").join(", ")}. If you need one that is not declared, load it with tool_search before you call it.`;
 
 /** Per-tool snippets and guidelines for the current controls. */
 export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, AgentToolGuidance>> = {
@@ -264,7 +264,7 @@ export function agentControlGuidance(name: AgentControlToolName, surface: "ordin
 }
 
 /** Render the guidance lines for the selected controls, in control order. */
-export function agentControlGuidanceLines(selected: readonly string[]): string[] {
+export function agentControlGuidanceLines(selected: readonly string[], toolSearchAvailable: boolean): string[] {
 	const offered = new Set(selected);
 	const lines: string[] = [];
 	const renderedGuidelines = new Set<string>();
@@ -273,6 +273,7 @@ export function agentControlGuidanceLines(selected: readonly string[]): string[]
 		const guidance = AGENT_CONTROL_GUIDANCE[name];
 		if (guidance.snippet !== undefined) lines.push(`- ${name}: ${guidance.snippet}`);
 		for (const guideline of guidance.guidelines ?? []) {
+			if (guideline === DEFERRED_CONTROL_GUIDANCE && !toolSearchAvailable) continue;
 			if (renderedGuidelines.has(guideline)) continue;
 			renderedGuidelines.add(guideline);
 			lines.push(`  ${guideline}`);

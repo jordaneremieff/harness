@@ -141,20 +141,45 @@ it("blocks a nested codemode call through the ToolTask hooks and never executes 
 it("lists script tools without repeating direct declarations or changing their results", {
 	timeout: 30000,
 }, async (t) => {
-	const f = await executionFixture(t, { code: "return await tools.structured({});" });
+	const f = await executionFixture(t, {
+		code: "return { value: await tools.structured({}), bash: await describeTool('bash') };",
+		builtinExtensions: (host) => [
+			host.durable.defineExtension({
+				name: "fixture.script-only",
+				tools: [
+					host.durable.defineTool({
+						name: "script_only",
+						description: "A tool only scripts can call.",
+						parameters: obj({}),
+						callers: ["tools"],
+						async execute() {
+							return { output: [{ type: "text", text: "ok" }] };
+						},
+					}),
+				],
+			}),
+		],
+	});
 	const agent = await f.conversation.agent(BACKGROUND_CONTEXT);
 	const guarded = agent.tools.find((tool) => tool.name === "guarded");
 	assert.ok(guarded);
 	await f.conversation.configure({ modelTools: { remove: [guarded] } }, BACKGROUND_CONTEXT);
 	const result = await f.submit("call the structured tool");
-	assert.match(toolResultBody(result.toolResults.at(-1)), /"answer":"42"/u);
+	const output = JSON.parse(toolResultBody(result.toolResults.at(-1))) as {
+		value: { answer: string };
+		bash: string;
+	};
+	assert.deepEqual(output.value, { answer: "42" });
+	assert.match(output.bash, /\bexitCode\b/u);
+	assert.doesNotMatch(output.bash, /\bexit_code\b/u);
 	const request = f.requests[0];
 	assert.ok(declaredTool(request, "structured"));
 	assert.ok(declaredTool(request, "read"));
 	assert.equal(declaredTool(request, "guarded"), undefined);
+	assert.equal(declaredTool(request, "script_only"), undefined);
 	const section = systemSection(request, "codemode") ?? "";
-	assert.match(section, /### `guarded`/u);
-	assert.doesNotMatch(section, /### `(?:read|structured)`/u);
+	assert.match(section, /### `script_only`/u);
+	assert.doesNotMatch(section, /### `(?:read|structured|guarded)`/u);
 });
 
 it("returns text and structured images from native nested read", { timeout: 30000 }, async (t) => {
@@ -900,7 +925,7 @@ it("hides direct tool declarations in codemode only mode while scripts still rea
 	assert.match(section, /### `read`/u);
 });
 
-it("keeps model-only compaction declared with no inline tool budget in only mode", { timeout: 30000 }, async (t) => {
+it("keeps model-only tools declared with no inline tool budget in only mode", { timeout: 30000 }, async (t) => {
 	const control = (host: DurableExecutionHost, name: string, modelOnly: boolean) =>
 		host.durable.defineTool({
 			name,
@@ -915,14 +940,47 @@ it("keeps model-only compaction declared with no inline tool budget in only mode
 		builtinExtensions: (host) => [
 			host.durable.defineExtension({
 				name: "fixture.agent-controls",
-				tools: [control(host, "agent_compact", true), control(host, "agent_status", false)],
+				tools: [
+					control(host, "agent_compact", true),
+					control(host, "model_probe", true),
+					control(host, "agent_status", false),
+				],
 			}),
 		],
 	});
 	await f.submit("say hi");
-	assert.deepEqual(declaredTools(f.requests[0]).sort(), ["agent_compact", "codemode", "tool_search"]);
+	assert.deepEqual(declaredTools(f.requests[0]).sort(), ["agent_compact", "codemode", "model_probe", "tool_search"]);
 	assert.doesNotMatch(systemSection(f.requests[0], "codemode") ?? "", /^### /mu);
 });
+
+for (const [mode, remove, reader, activate] of [
+	["on", [], "Use the read tool", true],
+	["on", ["read"], "Use bash", true],
+	["only", ["read"], "Load a skill's file", true],
+	["only", ["read", "bash"], undefined, true],
+	["only", ["read"], "Use bash", false],
+	["on", ["read", "bash"], undefined, false],
+] as const) {
+	it(`selects a skill reader in ${mode} mode with ${remove.join(" and ") || "no tools"} removed and scripts ${activate ? "on" : "off"}`, {
+		timeout: 30000,
+	}, async (t) => {
+		const f = await executionFixture(t, {
+			skill: true,
+			stream: () => answerMessage(),
+			settings: { defaultTools: activate ? ["+codemode"] : [], codemode: { mode } },
+		});
+		const agent = await f.conversation.agent(BACKGROUND_CONTEXT);
+		const readers = agent.tools.filter((tool) => remove.some((name) => name === tool.name));
+		if (readers.length > 0) await f.conversation.configure({ tools: { remove: readers } }, BACKGROUND_CONTEXT);
+		await f.submit("show skills that I can read");
+		const section = systemSection(f.requests[0], "skills");
+		if (reader === undefined) assert.equal(section, undefined);
+		else {
+			assert.ok(section?.includes(reader), `the prompt identifies ${reader}`);
+			assert.match(section, /<name>fixture-reader<\/name>/u);
+		}
+	});
+}
 
 /** The harness Agent contribution as a native extension for one execution fixture host. */
 function agentContribution(
@@ -1051,10 +1109,26 @@ it("keeps explicit builtin tool-search disablement authoritative without MCP", {
 	const f = await executionFixture(t, {
 		settings: { defaultTools: ["+codemode", "+tool_search"], extensions: ["-builtin:tool_search"] },
 		stream: () => answerMessage(),
+		builtinExtensions: (host) => [agentContribution(host)],
 	});
 	await f.submit("say hi");
 	assert.ok(declaredTools(f.requests[0]).includes("codemode"));
 	assert.ok(!declaredTools(f.requests[0]).includes("tool_search"), "the configured removal stays authoritative");
+	assert.doesNotMatch(systemSection(f.requests[0], "agent-controls") ?? "", /tool_search/u);
+});
+
+it("advertises the script route for deferred MCP tools when model search is disabled", {
+	timeout: 30000,
+}, async (t) => {
+	const f = await executionFixture(t, {
+		settings: { defaultTools: ["+codemode"], extensions: ["-builtin:tool_search"] },
+		mcpServers: { docs: { command: process.execPath, args: [fixtureServerPath], exposure: "deferred" } },
+		stream: () => answerMessage(),
+	});
+	await f.submit("say hi");
+	const section = systemSection(f.requests[0], "mcp_servers") ?? "";
+	assert.match(section, /^- mcp__docs \(codemode\)$/mu);
+	assert.doesNotMatch(section, /tool_search/u);
 });
 
 it("keeps model-only compaction out of script callables", { timeout: 60000 }, async (t) => {

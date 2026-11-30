@@ -1,11 +1,6 @@
 /**
- * Prefix stability of ordinary provider requests with the Agent and Stash extensions loaded.
- *
- * The session is a real Pi SDK session over an isolated agent home. The provider is synthetic
- * and records the message array of every request it receives, which is the array after every
- * `context` handler. The comparison covers the conversation messages, which are the messages
- * that the `context` handlers receive and return. No real provider, network, host process, or
- * operator store is used.
+ * Prefix stability of ordinary provider requests with the harness's context and discovery extensions.
+ * The provider records the full message array after every context hook in an isolated Pi SDK session.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -14,23 +9,26 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { Message } from "@earendil-works/pi-ai";
-import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import { createCodemodeExtension, createToolSearchExtension } from "@earendil-works/pi-coding-agent";
 import {
-	conversation,
 	messageText,
 	noteHead,
 	noteIndexes,
 	ordinarySession,
 } from "../extensions/agent/ordinary-continuity-fixture.mts";
+import memory from "../extensions/memory/index.ts";
+import pillars from "../extensions/pillars/index.ts";
+import policy from "../extensions/policy/index.ts";
+import registry from "../extensions/registry/index.ts";
+import slop from "../extensions/slop/index.ts";
 import stash from "../extensions/stash/index.ts";
 
 /**
- * Requires `later` to begin with exactly the conversation messages of `earlier`. A failure names
+ * Requires `later` to begin with exactly the provider messages of `earlier`. A failure names
  * the first differing index and a bounded excerpt of both values.
  */
-function assertPrefix(earlierRequest: readonly Message[], laterRequest: readonly Message[], label: string): void {
-	const earlier = conversation(earlierRequest),
-		later = conversation(laterRequest);
+function assertPrefix(earlier: readonly Message[], later: readonly Message[], label: string): void {
 	assert.ok(
 		later.length > earlier.length,
 		`${label}: the later request has ${later.length} messages, the earlier one ${earlier.length}`,
@@ -47,19 +45,26 @@ function assertPrefix(earlierRequest: readonly Message[], laterRequest: readonly
 	);
 }
 
-it("keeps each ordinary request a prefix of the next one with Agent and Stash loaded, before and after a compaction", {
+it("keeps the ordinary provider prefix across idle inputs, tool discovery, and a compaction", {
 	timeout: 60000,
 }, async (t) => {
 	const store = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
 	t.after(() => rmSync(store, { recursive: true, force: true }));
-	const stashExtension: ExtensionFactory = (pi) => {
-		stash(pi);
-	};
 	const f = await ordinarySession(t, {
 		// The session crosses its planning budget and the first continuity threshold of the capacity observer in one turn.
 		budget: 100000,
-		after: [stashExtension],
-		env: { PI_STASH_DIR: join(store, "stash"), PI_STASH_CHECKPOINT_DIR: join(store, "checkpoints") },
+		defaultTools: ["+codemode", "+tool_search"],
+		after: [memory, pillars, policy, registry, slop, stash, createCodemodeExtension(), createToolSearchExtension()],
+		env: {
+			PI_MEMORY_DIR: join(store, "memory"),
+			PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
+			PI_PILLARS_DIR: join(store, "pillars"),
+			PI_POLICY_DIR: join(store, "policy"),
+			PI_POLICY_MODE: "observe",
+			PI_SLOP_DIR: join(store, "slop"),
+			PI_STASH_DIR: join(store, "stash"),
+			PI_STASH_CHECKPOINT_DIR: join(store, "checkpoints"),
+		},
 	});
 	const retainedNotices = () =>
 		f.sessionManager.getEntries().flatMap((entry) => (entry.type === "custom_message" ? [entry.customType] : []));
@@ -73,9 +78,21 @@ it("keeps each ordinary request a prefix of the next one with Agent and Stash lo
 	assert.equal(first.length, 3);
 	assertPrefix(first[0], first[1], "request 1 to 2");
 	assertPrefix(first[1], first[2], "request 2 to 3");
-	const [second] = (await f.prompt("Second input")).map((request) => request.messages);
-	assertPrefix(first[2], second, "request 3 to 4");
-	for (const request of [...first, second])
+	f.script.push({ tool: ["tool_search", { query: "registry", limit: 1 }] }, { text: "FOUND" });
+	const [second, found] = (await f.prompt("Second input")).map((request) => request.messages);
+	assertPrefix(first[2], second, "next input after idle");
+	assertPrefix(second, found, "request after discovery");
+	const initial = getCurrentTools(second);
+	for (const name of ["agent_send", "read", "codemode", "tool_search", "memory_search", "pillars", "stash_write"])
+		assert.ok(
+			initial.some((tool) => tool.name === name),
+			`${name} is offered`,
+		);
+	assert.ok(!initial.some((tool) => tool.name === "registry"));
+	const discovered = getCurrentTools(found);
+	assert.deepEqual(discovered.slice(0, -1), initial);
+	assert.equal(discovered.at(-1)?.name, "registry");
+	for (const request of [...first, second, found])
 		assert.deepEqual(noteIndexes(request), [], "no compaction summary means no note");
 	assert.ok(
 		retainedNotices().some((type) => type.startsWith("agent.")),
@@ -92,6 +109,7 @@ it("keeps each ordinary request a prefix of the next one with Agent and Stash lo
 	f.script.push({ tool: ["probe", {}], tokens: 3000 }, { text: "THIRD_DONE", tokens: 3100 });
 	const third = (await f.prompt("Third input")).map((request) => request.messages);
 	assert.equal(third.length, 2);
+	assert.deepEqual(getCurrentTools(third[0]), discovered);
 	const [head] = f.heads();
 	for (const request of third) {
 		const [index] = noteIndexes(request);

@@ -65,6 +65,8 @@ export interface OrdinarySessionOptions {
 	readonly autoCompaction?: boolean;
 	/** Planning budget of the session's exact model, in tokens. */
 	readonly budget?: number;
+	/** Use Pi's default loadout with these settings instead of restricting the fixture to four tools. */
+	readonly defaultTools?: readonly string[];
 	/** Extensions loaded before and after the Agent extension, in handler order. */
 	readonly before?: readonly ExtensionFactory[];
 	readonly after?: readonly ExtensionFactory[];
@@ -123,6 +125,7 @@ export async function ordinarySession(t: TestContext, options: OrdinarySessionOp
 		JSON.stringify({
 			cacheWarming: "off",
 			retry: { enabled: false },
+			...(options.defaultTools === undefined ? {} : { defaultTools: options.defaultTools }),
 			// A short conversation needs a cut point for every compaction.
 			compaction: { enabled: options.autoCompaction === true, reserveTokens: 16000, keepRecentTokens: 1 },
 		}),
@@ -273,7 +276,7 @@ export async function ordinarySession(t: TestContext, options: OrdinarySessionOp
 				sessionManager,
 				model: testModel,
 				resourceLoader: loader,
-				tools,
+				...(options.defaultTools === undefined ? { tools } : {}),
 			})
 		).session;
 		await created.bindExtensions({});
