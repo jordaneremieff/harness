@@ -295,7 +295,9 @@ The contribution registers the `policy` command and advertises `./operator-panel
 as its `panel` descriptor bound to it. Without structured data the command answers
 a bounded registry summary (mode, rule and pending counts, store health) for
 `agent_command` and `/agent command`. With `data` it validates one request of the
-finite union in `panel-protocol.ts` and answers `{ text, data }`:
+finite union in `panel-protocol.ts` and answers `{ text, data }`. Requests that
+change state require operator origin, including `reset-revision`, which persists
+synced observation periods. Read-only requests do not require operator origin:
 
 | Request | Effect |
 |---|---|

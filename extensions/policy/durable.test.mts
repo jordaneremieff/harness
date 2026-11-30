@@ -2624,11 +2624,11 @@ test("the policy command serves the attached panel: reads, an effect-labelled ap
 	try {
 		const host = hostFor(fixture.directory, fixture.harness);
 		await createPolicyDurableExtension(host);
-		const call = (data?: unknown, origin: "operator" | "model" = "operator") =>
+		const call = (data?: unknown, origin: "operator" | "model" | null = "operator") =>
 			policyPanelCommand.run({
 				args: "",
 				...(data === undefined ? {} : { data: data as never }),
-				origin,
+				...(origin === null ? {} : { origin }),
 				conversation: fixture.root,
 				context,
 				host,
@@ -2636,6 +2636,13 @@ test("the policy command serves the attached panel: reads, an effect-labelled ap
 			});
 		const answer = async <T,>(data: unknown) => ((await call(data)) as { text: string; data: unknown }).data as T;
 		assert.match(String(await call()), /Policy mode \w+ · \d+ rules · 0 pending proposals/);
+		for (const origin of ["model", null] as const) {
+			await assert.rejects(
+				call({ op: "approve", proposalId: "a7e1336b-c7ab-4e1c-aba2-85813115dcce" }, origin),
+				/operator origin/i,
+			);
+			assert.equal(((await call({ op: "refresh" }, origin)) as { data: { op: string } }).data.op, "refresh");
+		}
 		const auditContext = { sessionManager: { getSessionId: () => "panel-test" }, model: null };
 		const proposal = await fixture.policy.proposeAdd(
 			{

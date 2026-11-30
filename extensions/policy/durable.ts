@@ -255,10 +255,19 @@ export const policyPanelCommand: PolicyDurableCommand = {
 		if (!runtime) throw new Error("The policy Durable extension is not installed for this host.");
 		if (call.data === undefined) return runtime.summaryText();
 		const request = readPanelRequest(call.data);
+		if (call.origin !== "operator" && !readOnlyPanelRequest(request))
+			throw new Error("Policy panel changes require operator origin.");
 		const answer = await runtime.panelRequest(request, call.conversation, call.context);
 		return { text: panelAnswerText(request, answer), data: JSON.parse(JSON.stringify(answer)) as JsonValue };
 	},
 };
+
+function readOnlyPanelRequest(request: PolicyPanelRequest): boolean {
+	if (request.op === "load" || request.op === "refresh" || request.op === "inspect") return true;
+	if (request.op !== "data") return false;
+	const verb = request.args.trim().split(/\s/, 1)[0];
+	return verb === "" || verb === "list" || verb === "show";
+}
 
 /** The bounded text a panel answer gives a caller that reads only text. */
 function panelAnswerText(request: PolicyPanelRequest, answer: PolicyPanelAnswer): string {
