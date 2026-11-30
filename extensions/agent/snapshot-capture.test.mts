@@ -23,6 +23,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { captureSnapshot, removeAbandonedSnapshots, SnapshotCaptureError } from "./snapshot-capture.ts";
+import { recoveryProof } from "./recovery-proof.ts";
 
 function fixture(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "snapshot-capture-test-"));
@@ -51,6 +52,14 @@ function sourceState(path: string) {
 		};
 	});
 }
+
+it("closes the private recovery snapshot when the source is absent", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "recovery-proof-test-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const close = t.mock.method(DatabaseSync.prototype, "close");
+	assert.equal(await recoveryProof(join(root, "absent.sqlite"), ["owner"]), undefined);
+	assert.equal(close.mock.callCount(), 1);
+});
 
 const options = () => ({ maxSourceBytes: 512 * 1024 * 1024, deadline: Date.now() + 30000 });
 function code(expected: string) {

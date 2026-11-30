@@ -65,7 +65,10 @@ export async function recoveryProof(path: string, recipients: readonly string[],
 		deadline: Date.now() + SNAPSHOT_BACKUP_TIMEOUT_MS,
 	});
 	try {
-		if (copy.absent) return undefined;
+		if (copy.absent) {
+			await copy.storage.close(BACKGROUND_CONTEXT);
+			return undefined;
+		}
 		const session = createSession(copy.storage);
 		try {
 			return await session.commit(
