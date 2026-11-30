@@ -262,22 +262,39 @@ permits publication. A push can carry many commits, and no other act waits for
 it.
 
 The pre-push hook refuses recognised credentials, private keys, personal home
-paths, and retained session envelope openings. Envelope signatures include
-request context, request routes, effort records, and agent preferences, with
-or without attributes. A signature scan is not a semantic privacy review.
-Install it in the effective hook directory for the selected worktree:
+paths, and retained session envelope openings. Credentials include recognised
+GitHub, Anthropic, OpenAI project, and Google API key shapes. Private-key
+signatures include PEM, age identities, and PGP armour with private-key packet
+bytes. Envelope signatures include request context, request routes, effort
+records, and agent preferences, with or without attributes. Install the hook
+in the effective hook directory for the selected worktree:
 
 ```bash
 npm run hooks
 ```
 
-The hook runs `scripts/publication-scan.mts` over every commit the push sends.
-It names the commit, path, line, and rule, never the matched text. It is not a
-semantic classifier: review the outgoing diff for private context, task
-records, operator quotations, and generated reports before pushing. The
-installer asks Git for the effective `pre-push` path, including `core.hooksPath`
-and worktree configuration, and reports that path. Relative hook paths resolve
-from the worktree root. The installer replaces only a hook that carries its own
-marker; it refuses an unmanaged shared hook. Repeat installation when the
-effective hook location changes. Scan a range by hand with
+The hook refuses the push if it cannot read `scripts/publication-scan.mts`.
+It scans commit messages and changed file contents. An update uses the old
+object from Git's pre-push input. A deletion adds no commits. The scanner
+refuses refs that point to non-commit objects, including annotated tags. For a
+new ref, it reads the refs advertised by the actual push location, not its
+fetch URL or local copies of remote refs. If a successful lookup advertises
+no refs, it scans all reachable history. If the lookup fails or an advertised
+object is missing locally, the hook refuses the push. Check read access and
+refresh refs from that exact destination before you retry.
+
+The scanner reads UTF-8 text in bounded chunks, including large files and text
+with stray zero bytes. It refuses uninspectable content, such as invalid UTF-8
+or bytes that indicate an opaque format, with the commit, path, and reason.
+A signature report names the commit, path, line, and rule without the matched
+text. The scanner also redacts paths that contain a signature. Review the
+outgoing diff for private context, task records, operator quotations, and
+generated reports. A signature scan does not decide what is private.
+
+The installer asks Git for the effective `pre-push` path, including
+`core.hooksPath` and worktree configuration, and reports that path. Relative
+hook paths resolve from the worktree root. The installer replaces only a hook
+that carries its own marker; it refuses an unmanaged shared hook. Repeat
+installation after a managed hook update or when the effective hook location
+changes. Scan a range by hand with
 `node scripts/publication-scan.mts origin/main..HEAD`.
