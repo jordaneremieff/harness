@@ -12,7 +12,14 @@ import {
 	type Snapshot,
 	type ToolInfoLike,
 } from "./catalogue.ts";
-import { type DocumentRead, type DocumentSpec, readDocument, withLockedDocument } from "./documents.ts";
+import {
+	documentByteLimit,
+	type DocumentRead,
+	type DocumentSpec,
+	readDocument,
+	serializeReplacement,
+	withLockedDocument,
+} from "./documents.ts";
 import { boundedJson, getAt, isObject, jsonEqual, parseEntryId, preview, savedEqual, setAt, unsetAt } from "./json.ts";
 import { type Diagnostic, type Field, type Judgement, judgeCandidate, type Publication } from "./owners.ts";
 import { validateValue } from "./json-schema.ts";
@@ -623,11 +630,11 @@ function validateDocument(
 			: {};
 	const next = structuredClone(base);
 	applyMutations(items, next);
-	if (document === "harness") {
-		if (Buffer.byteLength(JSON.stringify(next, null, 2)) > 131072)
-			refuseAll(items, "invalid", "The machine document would exceed 131072 bytes.");
-		else judgeOwners(snapshot, next, items);
-	} else checkPiLoad(snapshot, document, next, items);
+	const bound = documentByteLimit(snapshot.specs[document]);
+	if (Buffer.byteLength(serializeReplacement(next, current)) > bound)
+		refuseAll(items, "invalid", `The settings document would exceed ${bound} bytes.`);
+	else if (document === "harness") judgeOwners(snapshot, next, items);
+	else checkPiLoad(snapshot, document, next, items);
 	return next;
 }
 

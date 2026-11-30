@@ -26,7 +26,7 @@ export type DocumentRead =
 export function revisionOf(bytes: Uint8Array): string {
 	return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
-function limit(spec: DocumentSpec): number {
+export function documentByteLimit(spec: DocumentSpec): number {
 	return spec.kind === "harness" ? HARNESS_DOCUMENT_BYTES : PI_DOCUMENT_BYTES;
 }
 function layoutOf(text: string): Layout {
@@ -36,7 +36,8 @@ function layoutOf(text: string): Layout {
 /** Parses document bytes with the owner's rules. */
 export function parseDocument(spec: DocumentSpec, bytes: Uint8Array): DocumentRead {
 	const revision = revisionOf(bytes);
-	if (bytes.length > limit(spec)) return { status: "invalid", revision, problem: "The file exceeds its size limit." };
+	if (bytes.length > documentByteLimit(spec))
+		return { status: "invalid", revision, problem: "The file exceeds its size limit." };
 	let text: string;
 	try {
 		text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -64,7 +65,7 @@ export function readDocument(spec: DocumentSpec): DocumentRead {
 		fd = openSync(spec.path, constants.O_RDONLY | constants.O_NONBLOCK);
 		if (!fstatSync(fd).isFile())
 			return { status: "unavailable", revision: null, problem: "The path is not a regular file." };
-		const max = limit(spec) + 1;
+		const max = documentByteLimit(spec) + 1;
 		const buffer = Buffer.alloc(max);
 		let length = 0;
 		while (length < max) {
@@ -83,6 +84,10 @@ export function readDocument(spec: DocumentSpec): DocumentRead {
 export function serialize(value: Record<string, unknown>, layout: Layout): string {
 	const text = JSON.stringify(value, null, layout.indent);
 	return layout.newline ? `${text}\n` : text;
+}
+
+export function serializeReplacement(value: Record<string, unknown>, current: DocumentRead): string {
+	return serialize(value, current.status === "loaded" ? current.layout : { indent: "  ", newline: true });
 }
 
 export type LockedWrite<T> = { write: false; result: T } | { write: true; value: Record<string, unknown>; result: T };
@@ -125,13 +130,9 @@ export async function withLockedDocument<T>(
 		if (!decision.write) return { written: false, result: decision.result, read: current };
 		if (current.status === "invalid" || current.status === "unavailable")
 			throw new Error(`${spec.path} is ${current.status}; Config does not replace it.`);
-		const text = serialize(
-			decision.value,
-			current.status === "loaded" ? current.layout : { indent: "  ", newline: true },
-		);
-		const bytes = Buffer.from(text, "utf8");
-		if (bytes.length > limit(spec))
-			throw new Error(`The result would exceed the ${limit(spec)}-byte limit of ${spec.path}.`);
+		const bytes = Buffer.from(serializeReplacement(decision.value, current), "utf8");
+		if (bytes.length > documentByteLimit(spec))
+			throw new Error(`The result would exceed the ${documentByteLimit(spec)}-byte limit of ${spec.path}.`);
 		if (compromised) throw new Error(`The lock on ${spec.path} was lost before the write.`);
 		await replace(spec, bytes, options.openFile ?? open);
 		const back = readDocument(spec);

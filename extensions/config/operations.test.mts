@@ -20,7 +20,7 @@ import { after, describe, it } from "node:test";
 import { CONFIG_DIR_NAME, getPackageDir, SettingsManager, VERSION } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import type { ConfigHost, ToolInfoLike } from "./catalogue.ts";
-import { withLockedDocument } from "./documents.ts";
+import { HARNESS_DOCUMENT_BYTES, withLockedDocument } from "./documents.ts";
 import { ConfigBackend } from "./operations.ts";
 import { loadPiSchema } from "./pi-schema.ts";
 import type { Change, EditRequest, Json } from "./protocol.ts";
@@ -533,6 +533,22 @@ describe("harness settings", () => {
 			Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 10,
 		relation: (values: Record<string, unknown>) => ((values.low as number) >= (values.limit as number) ? ["low"] : []),
 	};
+
+	it("refuses an oversized preview using the document's existing indentation", async () => {
+		const { backend, harnessPath } = fixture();
+		const next = { version: 1, sample: { padding: "", newValue: "light" } };
+		const overhead = Buffer.byteLength(`${JSON.stringify(next, null, 10)}\n`);
+		const padding = "x".repeat(HARNESS_DOCUMENT_BYTES - overhead + 1);
+		const before = `${JSON.stringify({ version: 1, sample: { padding } }, null, 10)}\n`;
+		writeFileSync(harnessPath, before);
+		const result = await backend.edit({
+			mode: "preview",
+			changes: [{ id: "harness:/sample/newValue", raw: true, action: "set", value: "light", base: { present: false } }],
+		});
+		assert.equal(result.outcome, "rejected");
+		assert.match(result.documents[0].changes[0].problems.join(" "), /131072 bytes/);
+		assert.equal(readFileSync(harnessPath, "utf8"), before);
+	});
 
 	it("keeps invalid machine document paths unavailable and unwritable", async () => {
 		for (const override of ["notes\n.json", "notes\u200d.json", "x".repeat(4097), ""]) {
