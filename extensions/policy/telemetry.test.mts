@@ -1008,8 +1008,8 @@ describe("policy telemetry recording evidence", () => {
 		});
 		assert.equal(
 			resumed.recording.status,
-			"unknown",
-			"a batch that may have reached storage leaves recording unknown, not lost",
+			"incomplete",
+			"an uncertain append leaves a recording gap without establishing that its records were lost",
 		);
 		assert.match(
 			formatTelemetry(resumed),

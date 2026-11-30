@@ -359,6 +359,13 @@ it("does not treat missing bounded telemetry as proof of no decision", (t) => {
 	assert.doesNotMatch(screen(component), /partial/);
 });
 
+it("reports degraded writer state on the collapsed policy health card", (t) => {
+	keys(t);
+	const component = card("policy_rules", { view: "health" });
+	component.updateResult(text(JSON.stringify({ authority: { status: "ok" }, telemetry: { state: "failed" } })));
+	assert.match(screen(component), /Rule store is ok; telemetry failed/);
+});
+
 it("keeps a long diagnostic behind one hint and clips a long first line", (t) => {
 	keys(t);
 	const component = card("policy_rules", { view: "health" });

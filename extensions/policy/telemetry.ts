@@ -361,9 +361,14 @@ function ruleGroup(id: string): TelemetryRule {
 }
 function recording(health: TelemetryHealth | undefined): TelemetryRecording {
 	if (!health) return { status: "unknown", writer: { scope: "unavailable" }, otherWriters: "unknown" };
-	const lost = health.state === "failed" || health.lostRecords > 0 || health.lostBytes > 0;
+	const incomplete =
+		health.state === "failed" ||
+		health.lostRecords > 0 ||
+		health.lostBytes > 0 ||
+		(health.uncertainRecords ?? 0) > 0 ||
+		(health.uncertainBytes ?? 0) > 0;
 	return {
-		status: lost ? "incomplete" : "unknown",
+		status: incomplete ? "incomplete" : "unknown",
 		writer: { scope: "this-process-since-start", health },
 		otherWriters: "unknown",
 	};

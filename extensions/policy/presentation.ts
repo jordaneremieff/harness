@@ -411,7 +411,7 @@ function inspectionOutcome(view: string, json: Fields): string {
 	switch (view) {
 		case "health": {
 			const authority = line(object(json.authority).status);
-			const telemetry = named("telemetry", object(json.telemetry).status);
+			const telemetry = named("telemetry", object(json.telemetry).state);
 			return authority
 				? `Rule store is ${authority}${telemetry ? `; ${telemetry}` : ""}.`
 				: "Policy health not established.";
