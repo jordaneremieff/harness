@@ -541,7 +541,13 @@
 				void hostCommand("openLink", { href });
 				return;
 			}
-			const target = doc.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`);
+			let id: string;
+			try {
+				id = decodeURIComponent(href.slice(1));
+			} catch {
+				return;
+			}
+			const target = doc.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
 			if (target instanceof HTMLElement) navigation.jumpElement(target);
 		}
 		function copyBlockSource(block: HTMLElement | null) {
@@ -662,9 +668,7 @@
 				if (link && controller.lock === "reading") {
 					event.preventDefault();
 					event.stopImmediatePropagation();
-					const id = decodeURIComponent(link.hash.slice(1)),
-						element = document.getElementById(id);
-					if (element) navigation.jumpElement(element);
+					followLink(link);
 				}
 			}) as EventListener,
 			true,

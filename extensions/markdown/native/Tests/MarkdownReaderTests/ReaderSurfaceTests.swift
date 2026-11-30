@@ -224,6 +224,38 @@ import Testing
         }
     }
 
+    @Test func readingFragmentsIgnoreMalformedEscapesAndTargetsOutsideTheDocument() async throws {
+        let fixture = try PaneRun(); defer { fixture.remove() }
+        let local = fixture.root.appendingPathComponent("fragments.md")
+        try Data("[Malformed](#bad%ZZ)\n\n[Outside](#not-in-document)\n\n[Inside](#inside)\n\n## Inside\n".utf8).write(to: local)
+        try await withSurface(product: true) { surface, model, drafts in
+            let workspace = EditorWorkspace(directory: drafts, store: fixture.store)
+            surface.setWorkspace(workspace)
+            guard case .shown = await workspace.openReading(.file(path: local.path)) else {
+                Issue.record("The fragment document did not open.")
+                return
+            }
+            let counts = try await model.page.callJavaScript("""
+                const doc = document.querySelector('#doc');
+                const inside = doc.querySelector('#inside');
+                const outside = document.createElement('span');
+                outside.id = 'not-in-document';
+                document.body.append(outside);
+                let errors = 0, outsideJumps = 0, insideJumps = 0;
+                const onError = () => { errors++; };
+                window.addEventListener('error', onError);
+                const box = inside.getBoundingClientRect.bind(inside);
+                inside.getBoundingClientRect = () => { insideJumps++; return box(); };
+                outside.getBoundingClientRect = () => { outsideJumps++; return new DOMRect(); };
+                for (const link of doc.querySelectorAll('a[href^="#"]')) link.click();
+                window.removeEventListener('error', onError);
+                outside.remove();
+                return [errors, outsideJumps, insideJumps];
+                """) as? [Int]
+            #expect(counts == [0, 0, 1])
+        }
+    }
+
     @Test func nativeMenuCommandsReachThePageWithTheirArguments() async throws {
         try await withSurface { surface, model, _ in
             _ = try await model.page.callJavaScript("""
