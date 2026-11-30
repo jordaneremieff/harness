@@ -520,6 +520,26 @@ test("Git skips oversize patches and content, ignores data, and still checks oth
 	assert.match(explicit.content[0].text, /package\.json: unsupported file kind/);
 });
 
+test("a patch with a separate deletion checks the lines of its replacement", async (t) => {
+	const { cwd } = fixture(t);
+	const path = "changed name.md";
+	git(cwd, "init", "-q");
+	writeFileSync(join(cwd, path), "old.txt");
+	const link = git(cwd, "hash-object", "-w", "--", path);
+	git(cwd, "update-index", "--add", "--cacheinfo", `120000,${link},${path}`);
+	git(cwd, "commit", "-qm", "Link notes");
+	writeFileSync(join(cwd, path), "New notes.\n");
+	const replacement = git(cwd, "hash-object", "-w", "--", path);
+	git(cwd, "update-index", "--cacheinfo", `100644,${replacement},${path}`);
+	assert.match(git(cwd, "diff", "--cached", "--", path), /deleted file mode 120000[\s\S]+new file mode 100644/u);
+	const diff = await diffInput(cwd, { staged: true });
+	assert.deepEqual(diff.skipped, []);
+	assert.deepEqual(
+		diff.lines.map(({ path, line, text }) => ({ path, line, text })),
+		[{ path, line: 1, text: "New notes." }],
+	);
+});
+
 test("a write recovers an expired lock but does not bypass a held lock", (t) => {
 	const { dir, identity } = fixture(t);
 	const lock = join(dir, ".write-lock");

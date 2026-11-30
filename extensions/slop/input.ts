@@ -95,11 +95,44 @@ function hunkLines(rows: string[], start: number, after: string[], added: Set<nu
 	if (remaining || oldRemaining) throw new Error("Incomplete git patch hunk.");
 }
 
+function destinationHeader(path: string): string {
+	const raw = Buffer.from(`b/${path}`).toString("latin1");
+	const escapes: Record<string, string> = {
+		"\x07": "a",
+		"\b": "b",
+		"\t": "t",
+		"\n": "n",
+		"\v": "v",
+		"\f": "f",
+		"\r": "r",
+		'"': '"',
+		"\\": "\\",
+	};
+	const quoted = raw.replace(
+		/[\x00-\x1f\x7f"\\]/gu,
+		(char) => `\\${escapes[char] ?? char.charCodeAt(0).toString(8).padStart(3, "0")}`,
+	);
+	return `+++ ${quoted === raw ? raw : `"${quoted}"`}`;
+}
+
+function targetPatch(rows: string[], path: string): string[] | undefined {
+	const destination = destinationHeader(path);
+	for (let start = 0; start < rows.length; ) {
+		let end = start + 1;
+		while (end < rows.length && !rows[end].startsWith("diff --git ")) end++;
+		for (let i = start + 1; i < end && !rows[i].startsWith("@@ "); i++) {
+			if (rows[i] === destination || rows[i] === `${destination}\t`) return rows.slice(i + 1, end);
+		}
+		start = end;
+	}
+}
+
 function parseFilePatch(patch: Buffer, path: string): Collected {
-	const rows = patch.toString("latin1").split("\n");
+	const all = patch.toString("latin1").split("\n");
+	const rows = targetPatch(all, path) ?? [];
 	const start = rows.findIndex((row) => row.startsWith("@@ "));
 	if (start < 0) {
-		const binary = rows.some((row) => row.startsWith("Binary files "));
+		const binary = all.some((row) => row.startsWith("Binary files "));
 		return { lines: [], skipped: binary ? [`${path}: binary file`] : [] };
 	}
 	const after: string[] = [];
@@ -146,6 +179,8 @@ async function fileDiff(root: string, comparison: string[], file: Change, signal
 				"--no-textconv",
 				"--find-renames",
 				"--no-relative",
+				"--src-prefix=a/",
+				"--dst-prefix=b/",
 				// Keep new-file lexical context, then discard all rows that the patch did not add.
 				"--unified=16777216",
 				...comparison,
