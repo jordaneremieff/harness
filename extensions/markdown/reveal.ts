@@ -542,11 +542,13 @@ async function openEditorSelection(
 	const [saved, origin] = await Promise.all([select(), captureOrigin(signal, options.runtime ?? runtime)]);
 	signal.throwIfAborted();
 	const store = new MarkdownStore(saved.root);
-	if (
-		(await store.identity())?.storeId !== saved.storeId ||
-		(await store.get(saved.documentId, saved.revision)).revision.digest !== saved.digest
-	)
+	if ((await store.identity())?.storeId !== saved.storeId)
 		throw new Error("The selected store or revision changed. No editor was opened.");
+	const current = await store.get(saved.documentId, saved.revision);
+	if (current.revision.digest !== saved.digest)
+		throw new Error("The selected store or revision changed. No editor was opened.");
+	if (intent === "edit" && current.document.kind !== "published")
+		throw new Error(`This snapshot is read-only. Use /markdown copy ${saved.documentId} to edit a copy.`);
 	signal.throwIfAborted();
 	const request = await store.writeOpenRequest(saved.documentId, saved.revision, origin);
 	signal.throwIfAborted();

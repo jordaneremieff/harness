@@ -95,6 +95,28 @@ test("explicit file editing passes the literal absolute path to a new standalone
 	assert.equal(await new MarkdownStore(f.dir).identity(), undefined);
 });
 
+test("Edit refuses a snapshot before it records a request or dispatches the editor", async (t) => {
+	const f = await fixture(t);
+	const store = new MarkdownStore(f.dir);
+	const created = await store.snapshot("read-only", "response", { title: "Snapshot", source: "Read only" });
+	let dispatches = 0;
+	const runtime: RevealRuntime = {
+		platform: "darwin",
+		acceptanceMs: 1,
+		run: async (_exe, args) => {
+			if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
+			dispatches++;
+			return { stdout: JSON.stringify({ version: 1, outcome: "unavailable", detail: "Not opened." }) };
+		},
+	};
+	await assert.rejects(
+		openEditorStored(f.dir, created.document.id, "edit", new AbortController().signal, { runtime }),
+		new RegExp(`/markdown copy ${created.document.id}`),
+	);
+	assert.equal(dispatches, 0);
+	assert.deepEqual(await readdir(join(f.dir, "opens")), []);
+});
+
 test("Edit a Copy passes an exact pinned revision and never edits the stored source", async (t) => {
 	const f = await fixture(t);
 	const store = new MarkdownStore(f.dir);
