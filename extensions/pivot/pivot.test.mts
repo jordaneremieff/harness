@@ -11,6 +11,7 @@ import type {
 	ExtensionContext,
 	InputEvent,
 	InputEventResult,
+	MessageStartEvent,
 	SessionEntry,
 	SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
@@ -94,6 +95,12 @@ function fixture() {
 			const handler = hooks.get("input") as (event: InputEvent, ctx: ExtensionContext) => InputEventResult | undefined;
 			return handler({ type: "input", text, source, images }, ctx);
 		},
+		messageStart: (content: string) => {
+			const handler = hooks.get("message_start") as
+				| ((event: MessageStartEvent, ctx: ExtensionContext) => void)
+				| undefined;
+			handler?.({ type: "message_start", message: { role: "user", content, timestamp: 0 } }, ctx);
+		},
 		command: () => commands.get("pivot")?.handler("", ctx as ExtensionCommandContext),
 		shortcut: () => shortcuts.get("ctrl+alt+n")?.handler(ctx),
 	};
@@ -163,6 +170,7 @@ test("frames the first real input after slash commands, RPC, extension input and
 	assert.match(result.text, /background only/);
 	assert.match(result.text, /Do not resume work from the parent session/);
 	assert.ok(result.text.endsWith("\n\nNew question"));
+	harness.messageStart(result.text);
 	assert.equal(harness.input("Next question"), undefined);
 
 	harness.rememberMessage(result.text);
@@ -171,6 +179,20 @@ test("frames the first real input after slash commands, RPC, extension input and
 	harness.start("startup");
 	assert.equal(harness.input("Reopen after the framed prompt"), undefined);
 	assert.equal(harness.entries().length, 2);
+});
+
+test("keeps the frame until a framed user message starts", () => {
+	const harness = fixture();
+	harness.state.parent = "/test/source.jsonl";
+	harness.state.flag = true;
+	harness.start("startup");
+	assert.equal(harness.input("Input handled downstream")?.action, "transform");
+	assert.equal(harness.input("Input rejected in preflight")?.action, "transform");
+	harness.messageStart("Some other input");
+	const accepted = harness.input("Admitted question");
+	assert.equal(accepted?.action, "transform");
+	harness.messageStart(accepted.text);
+	assert.equal(harness.input("Next question"), undefined);
 });
 
 test("a resumed pivot accepts image-only input and lets Pi retain the attachment", () => {

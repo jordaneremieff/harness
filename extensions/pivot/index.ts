@@ -66,7 +66,18 @@ export default function pivot(pi: ExtensionAPI, copy = copyToClipboard): void {
 		if (!pendingSession || !ctx.hasUI || event.source !== "interactive") return;
 		if (ctx.sessionManager.getSessionId() !== pendingSession || event.text.trimStart().startsWith("/")) return;
 		if (!event.text.trim() && !event.images?.length) return;
-		pendingSession = undefined;
+		if (hasFrame(event.text)) return;
 		return { action: "transform", text: `${FRAME}${event.text}` };
+	});
+	pi.on("message_start", (event, ctx) => {
+		if (
+			pendingSession === ctx.sessionManager.getSessionId() &&
+			event.message.role === "user" &&
+			hasFrame(event.message.content)
+		)
+			pendingSession = undefined;
+	});
+	pi.on("session_shutdown", () => {
+		pendingSession = undefined;
 	});
 }
