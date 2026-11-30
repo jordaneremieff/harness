@@ -569,12 +569,16 @@ function capture(report: Fields): Receipt {
 function reportFromContent(name: Name, text: string): Fields {
 	const start = text.indexOf("\n");
 	if (!text.startsWith(`${name}: `) || start < 0 || text[start + 1] !== "{") return {};
-	// The header uses JSON.stringify with a one-space indent. Only the outer brace closes at column one.
-	const closing = text.indexOf("\n}", start);
-	const end = text.startsWith("{}", start + 1) ? start + 3 : closing < 0 ? -1 : closing + 2;
-	if (end < 0) return {};
+	const next = text.indexOf("\n", start + 1);
+	let report = text.slice(start + 1, next === -1 ? undefined : next);
+	if (report === "{") {
+		// Recorded tool results also use a one-space indent, with only the outer brace at column one.
+		const closing = text.indexOf("\n}", start);
+		if (closing < 0) return {};
+		report = text.slice(start + 1, closing + 2);
+	}
 	try {
-		return object(JSON.parse(text.slice(start + 1, end)));
+		return object(JSON.parse(report));
 	} catch {
 		return {};
 	}

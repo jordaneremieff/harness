@@ -6,8 +6,9 @@ import { parseToolCallArguments, validateToolArguments } from "@earendil-works/p
 import { defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
 import { type KeyId, type TUI, visibleWidth } from "@earendil-works/pi-tui";
-import { ACT_PARAMETERS } from "./capability.ts";
+import { ACT_PARAMETERS, productionDeps } from "./capability.ts";
 import { toolDisplay } from "./display.ts";
+import { browserTabs } from "./operations.ts";
 
 const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
 const tui: typeof import("@earendil-works/pi-tui") = await import(requirePi.resolve("@earendil-works/pi-tui"));
@@ -89,6 +90,20 @@ it("summarises tab coverage without treating a cap as a continuation", (t) => {
 	assert.match(screen(component), /tab tab-id · Guide · https:\/\/example.test · window 902/);
 	assert.match(screen(component), /One process; multiple profiles/);
 	assert.doesNotMatch(screen(component), /to expand|offset/);
+});
+
+it("renders a compact operation report when tool details are absent", async (t) => {
+	keys(t);
+	const run = await browserTabs({}, undefined, {
+		...productionDeps("/unused"),
+		platform: "darwin",
+		readAccess: () => ({}),
+		run: async () => ({ ok: true, value: { browsers: [] } }),
+	});
+	assert.equal(run.isError, false);
+	const component = card("browser_tabs");
+	component.updateResult({ ...run, details: undefined });
+	assert.match(screen(component), /Checked availability for 3 browsers\./);
 });
 
 it("puts text and HTML trailers before header facts, and replays the exact continuation when details are absent", (t) => {
