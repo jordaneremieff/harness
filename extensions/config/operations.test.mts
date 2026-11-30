@@ -13,12 +13,14 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { CONFIG_DIR_NAME, getPackageDir, SettingsManager, VERSION } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import type { ConfigHost, ToolInfoLike } from "./catalogue.ts";
+import { withLockedDocument } from "./documents.ts";
 import { ConfigBackend } from "./operations.ts";
 import { loadPiSchema } from "./pi-schema.ts";
 import type { Change, EditRequest, Json } from "./protocol.ts";
@@ -371,6 +373,30 @@ describe("Pi settings", () => {
 		]);
 		assert.equal(result.outcome, "rejected");
 		assert.equal(readFileSync(globalPath, "utf8"), "{ not json");
+	});
+
+	it("removes the replacement file if its sync fails", async () => {
+		const { agentDir, globalPath } = fixture();
+		const before = '{ "theme": "dark" }\n';
+		writeFileSync(globalPath, before);
+		await assert.rejects(
+			withLockedDocument(
+				{ name: "pi-global", scope: "global", kind: "pi", path: globalPath },
+				() => ({ write: true, value: { theme: "light" }, result: null }),
+				{
+					openFile: async (...args: Parameters<typeof open>) => {
+						const handle = await open(...args);
+						handle.sync = async () => {
+							throw new Error("Settings sync failed.");
+						};
+						return handle;
+					},
+				},
+			),
+			/Settings sync failed/,
+		);
+		assert.deepEqual(readdirSync(agentDir), ["settings.json"]);
+		assert.equal(readFileSync(globalPath, "utf8"), before);
 	});
 
 	it("writes through a symbolic link and keeps the file mode", async () => {

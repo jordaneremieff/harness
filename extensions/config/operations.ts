@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	applyFor,
@@ -565,8 +565,13 @@ function judgeOwners(snapshot: Snapshot, next: Record<string, unknown>, items: P
 	const directory = join(snapshot.host.agentDir, "config-candidates");
 	mkdirSync(directory, { recursive: true, mode: 0o700 });
 	const path = join(directory, `${randomUUID()}.json`);
-	writeFileSync(path, JSON.stringify(next), { mode: 0o600, flag: "wx" });
+	const fd = openSync(path, "wx", 0o600);
 	try {
+		try {
+			writeFileSync(fd, JSON.stringify(next));
+		} finally {
+			closeSync(fd);
+		}
 		const judgement = judgeCandidate(
 			snapshot.host.bus,
 			snapshot.host.env as Record<string, string | undefined>,

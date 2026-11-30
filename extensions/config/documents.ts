@@ -97,7 +97,7 @@ export type CommitOutcome<T> =
 export async function withLockedDocument<T>(
 	spec: DocumentSpec,
 	decide: (current: DocumentRead) => LockedWrite<T>,
-	options: { createParent?: boolean } = {},
+	options: { createParent?: boolean; openFile?: typeof open } = {},
 ): Promise<CommitOutcome<T>> {
 	if (spec.pathProblem) throw new Error(spec.pathProblem);
 	const parent = dirname(spec.path);
@@ -129,7 +129,7 @@ export async function withLockedDocument<T>(
 		if (bytes.length > limit(spec))
 			throw new Error(`The result would exceed the ${limit(spec)}-byte limit of ${spec.path}.`);
 		if (compromised) throw new Error(`The lock on ${spec.path} was lost before the write.`);
-		await replace(spec, bytes);
+		await replace(spec, bytes, options.openFile ?? open);
 		const back = readDocument(spec);
 		const written = revisionOf(bytes);
 		return {
@@ -172,16 +172,16 @@ async function replacementTarget(path: string): Promise<string> {
  * link keeps pointing at its target; a file with several hard links is written in place so
  * every link keeps the new content.
  */
-async function replace(spec: DocumentSpec, bytes: Buffer): Promise<void> {
+async function replace(spec: DocumentSpec, bytes: Buffer, openFile: typeof open): Promise<void> {
 	const target = await replacementTarget(spec.path);
 	const info = await statIfPresent(target, stat);
 	if (info && !info.isFile()) throw new Error(`${spec.path} is not a regular file.`);
 	const mode = info ? info.mode & 0o7777 : undefined;
 	if (info && info.nlink > 1) {
-		const handle = await open(target, "r+");
+		const handle = await openFile(target, "r+");
 		try {
 			await handle.truncate(0);
-			await handle.write(bytes, 0, bytes.length, 0);
+			await handle.writeFile(bytes);
 			await handle.sync();
 		} finally {
 			await handle.close();
@@ -190,14 +190,14 @@ async function replace(spec: DocumentSpec, bytes: Buffer): Promise<void> {
 	}
 	const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
 	const fileMode = mode ?? (spec.kind === "harness" ? 0o600 : 0o644);
-	const handle = await open(temporary, "wx", fileMode);
+	const handle = await openFile(temporary, "wx", fileMode);
 	try {
-		await handle.write(bytes, 0, bytes.length, 0);
-		await handle.sync();
-	} finally {
-		await handle.close();
-	}
-	try {
+		try {
+			await handle.writeFile(bytes);
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
 		await chmod(temporary, fileMode);
 		await rename(temporary, target);
 	} catch (error) {
