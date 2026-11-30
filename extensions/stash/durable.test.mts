@@ -566,6 +566,39 @@ test("records distinct root and child sources in native checkpoint artifacts", a
 	}
 });
 
+test("an aborted write-phase distillation retains each redaction once", async (t) => {
+	const h = await startHarness(t);
+	const abort = h.extension.tasks?.find((task) => task.definition.name === "stash.distill")?.definition.abort;
+	assert.ok(abort);
+	const input = redactSecretsWithReport("sk-abcdefgh" + "ijklmnop1234").report;
+	assert.equal(input.count, 1);
+	const checkpoint = mergeRedactionReports(input, input);
+	let receipt: Durable.JsonObject | undefined;
+	const states: unknown[] = [];
+	await abort(
+		{
+			input: { redactions: input },
+			state: { checkpoint: { phase: "write", redactions: checkpoint } },
+		} as never,
+		{
+			commit: async (change: (tx: unknown) => Promise<unknown>) => {
+				states.push(
+					await change({
+						doc: async () => ({}),
+						appendEntry: async (_id: unknown, entry: { data: Durable.JsonObject }) => {
+							receipt = entry.data;
+						},
+					}),
+				);
+			},
+		} as never,
+		context,
+	);
+	assert.equal(receipt?.status, "aborted");
+	assert.deepEqual(receipt?.redactions, checkpoint);
+	assert.deepEqual(states, [{ status: "terminal", outcome: { status: "aborted" } }]);
+});
+
 for (const prior of ["absent", "closed", "archived"] as const) {
 	test(`refuses planless distillation without claiming historical absence (${prior})`, async (t) => {
 		const h = await startHarness(t);

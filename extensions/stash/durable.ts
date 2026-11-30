@@ -1492,12 +1492,10 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 			},
 		},
 		abort: async (task, runtime, context) => {
+			const checkpoint = task.state.checkpoint;
 			await finishDistill(runtime, context, {
 				status: "aborted",
-				redactions: mergeRedactionReports(
-					task.input.redactions,
-					...(task.state.checkpoint.phase === "write" ? [task.state.checkpoint.redactions] : []),
-				),
+				redactions: checkpoint.phase === "write" ? checkpoint.redactions : task.input.redactions,
 			});
 		},
 	});
