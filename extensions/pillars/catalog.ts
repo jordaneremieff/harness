@@ -82,6 +82,7 @@ export async function loadCatalog(signal?: AbortSignal, options?: ReadOptions): 
 	const root = await realpath(corpusRoot(options));
 	const inventoryPath = await realpath(resolve(root, "README.md"));
 	const governancePath = await realpath(resolve(root, "GOVERNANCE.md"));
+	if (dirname(inventoryPath) !== root || dirname(governancePath) !== root) throw new Error("source_unavailable");
 	const inventory = await readBody(inventoryPath, signal);
 	const governance = await readBody(governancePath, signal);
 	if (inventory.length + governance.length > BODY_BYTES) throw new Error("source_unavailable");

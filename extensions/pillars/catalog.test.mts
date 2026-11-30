@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { access } from "./access.ts";
@@ -99,6 +99,21 @@ test("catalog fails closed without README.md or GOVERNANCE.md under the corpus r
 		restoreMissing();
 	} finally {
 		restore();
+	}
+});
+
+test("inventory and governance must resolve inside the selected corpus", async () => {
+	await using f = await corpus();
+	for (const name of ["README.md", "GOVERNANCE.md"]) {
+		const requested = join(f.corpusDir, name);
+		const other = join(f.root, name);
+		await rename(requested, other);
+		await symlink(other, requested);
+		await assert.rejects(loadCatalog(undefined, { agentDir: f.root, env: { PI_PILLARS_CORPUS: f.corpusDir } }), {
+			message: "source_unavailable",
+		});
+		await rm(requested);
+		await rename(other, requested);
 	}
 });
 
