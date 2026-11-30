@@ -10,16 +10,52 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
+	type ExtensionAPI,
+	type ExtensionContext,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
 import { addEditorApplicationContext, editorApplicationMessage } from "./ordinary-invitations.ts";
+import { registerOrdinary } from "./ordinary.ts";
 import { startPaneService } from "./pane-service.ts";
 import { invite, members } from "./participants.ts";
 import { answerText } from "./request-answer.ts";
 import { Workspace } from "./store.ts";
+
+test("Editor clears its footer before an interrupted open settles", async () => {
+	const events = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<void>>();
+	const commands = new Map<string, { handler(args: string, ctx: ExtensionContext): Promise<void> }>();
+	registerOrdinary({
+		on: events.set.bind(events),
+		registerCommand: commands.set.bind(commands),
+		registerTool() {},
+		events: { on: () => () => {}, emit() {} },
+	} as unknown as ExtensionAPI);
+	const statuses = new Map<string, string>();
+	const ctx = {
+		mode: "tui",
+		cwd: process.cwd(),
+		sessionManager: { getSessionId: () => "editor-stop" },
+		ui: {
+			setStatus(key: string, text?: string) {
+				if (text === undefined) statuses.delete(key);
+				else statuses.set(key, text);
+			},
+		},
+	} as unknown as ExtensionContext;
+	const command = commands.get("editor");
+	const shutdown = events.get("session_shutdown");
+	assert.ok(command && shutdown);
+	const interrupted = assert.rejects(command.handler("", ctx), /session changed before the editor opened/);
+	assert.equal(statuses.get("editor"), "Connecting to Editor…");
+	const shuttingDown = shutdown({ reason: "quit" }, ctx);
+	const clearedBeforeSettlement = statuses.get("editor");
+	await Promise.all([interrupted, shuttingDown]);
+	assert.equal(clearedBeforeSettlement, undefined);
+	assert.equal(statuses.get("editor"), undefined);
+});
 
 function call(input: Parameters<typeof fauxToolCall>[1]) {
 	return fauxAssistantMessage(fauxToolCall("editor", input), { stopReason: "toolUse" });

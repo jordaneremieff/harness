@@ -279,6 +279,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 	});
 	pi.on("session_tree", async (_event, ctx) => await closeRoom(ctx));
 	pi.on("session_shutdown", async (_event, ctx) => {
+		if (ctx.mode === "tui") ctx.ui.setStatus("editor", undefined);
 		requestDisplay();
 		shuttingDown = true;
 		await closeRoom(ctx);
