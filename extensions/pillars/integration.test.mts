@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PillarsStore } from "./store.ts";
 import { utcDay } from "./collector.ts";
 import { zero } from "./capacity.ts";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import type { Frame } from "./frame.ts";
 import pillarsExtension from "./index.ts";
 
@@ -69,10 +69,19 @@ test("closing an ordinary browser during source discovery keeps the last catalog
 	assert.ok(command);
 	const tool = tools.find(({ name }) => name === "pillars");
 	assert.ok(tool);
-	const read = () => tool.execute("fixture", { resource: "principle-example" }, undefined, undefined, ctx);
-	assert.equal((await read()).details?.text, text);
+	const read = async () => {
+		const result = await tool.execute("fixture", { resource: "principle-example" }, undefined, undefined, {
+			...ctx,
+			tools: [],
+			executeTool: async () => {
+				throw new Error("A source read does not call a nested tool.");
+			},
+		} satisfies ExtensionToolContext);
+		return (result.details as { text?: string } | undefined)?.text;
+	};
+	assert.equal(await read(), text);
 	await command.handler("browse", ctx);
-	assert.equal((await read()).details?.text, text);
+	assert.equal(await read(), text);
 });
 
 test("Pi discovery, source delivery, callbacks, commands and awaited shutdown use the actual extension", {
