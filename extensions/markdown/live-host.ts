@@ -47,9 +47,12 @@ async function settledAnswer(
 		context,
 	);
 	const answer = page.items[0]?.model?.[0];
-	return answer?.role === "assistant"
-		? { status: messageStatus(answer.stopReason), text: assistantText(answer) }
-		: { status: "error", text: "The request's exact answer is unavailable." };
+	if (answer?.role !== "assistant") return { status: "error", text: "The request's exact answer is unavailable." };
+	const status = messageStatus(answer.stopReason);
+	const text = assistantText(answer);
+	return status === "answer" && !/[^\s\u0085]/u.test(text)
+		? { status: "error", text: "The request ended without a text answer." }
+		: { status, text };
 }
 export const PANE_NOTICE_TYPE = "markdown-pane-closed";
 /** A departed connection supplies its last view, not proof of process exit or of a later save reaching a reader. */

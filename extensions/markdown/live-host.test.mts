@@ -779,6 +779,16 @@ test("the real Durable contribution reconciles lost admission and edits only its
 		const results = entries.filter((entry) => Durable.ToolResultEntry.is(entry)).map((entry) => entry.model?.[0]);
 		assert.equal(results.length, 2);
 		assert.ok(results.every((result) => result?.role === "toolResult" && !result.isError));
+
+		faux.setResponses([fauxAssistantMessage(" \n\t ")]);
+		const blank = { ...binding, operationId: randomUUID(), text: "A reply without visible text." };
+		assert.equal((await post(config, "/prompt", blank)).status, "admitted");
+		await conversation.waitForIdle(context);
+		for (let turn = 0; turn < 10; turn++) {
+			state = (await post(config, "/poll", { ...binding, after: state.sequence })).state;
+			if (state.operationId === blank.operationId && (state.status === "answer" || state.status === "error")) break;
+		}
+		assertPaneReply(state, blank.operationId, "error", "The request ended without a text answer.");
 		await harness.close(context);
 		await assert.rejects(post(config, "/prompt", { ...binding, operationId: randomUUID(), text: "Closed host" }));
 	} finally {
