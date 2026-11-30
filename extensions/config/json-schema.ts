@@ -46,7 +46,7 @@ export function resolveRef(root: Raw, node: Raw, depth = 0): Raw {
 	if (typeof node.$ref !== "string" || depth > 8) return node;
 	const match = /^#\/\$defs\/(.+)$/.exec(node.$ref);
 	const defs = isObject(root.$defs) ? root.$defs : {};
-	const target = match ? defs[match[1]] : undefined;
+	const target = match && Object.hasOwn(defs, match[1]) ? defs[match[1]] : undefined;
 	if (!isObject(target)) return node;
 	const { $ref: _ref, ...rest } = node;
 	return { ...resolveRef(root, target, depth + 1), ...rest };
@@ -269,7 +269,7 @@ function objectProblems(root: Raw, node: Raw, value: Record<string, unknown>, at
 	for (const [key, item] of Object.entries(value)) {
 		if (names && validateValue(root, names, key, at).length)
 			problems.push(`${at} has a name that is not allowed: ${JSON.stringify(key.slice(0, 80))}.`);
-		const property = properties[key];
+		const property = Object.hasOwn(properties, key) ? properties[key] : undefined;
 		if (isObject(property)) {
 			problems.push(...validateValue(root, property, item, `${at}.${key}`));
 			continue;
@@ -341,8 +341,9 @@ export function schemaAt(root: Raw, path: readonly string[]): Raw | undefined {
 	for (const segment of path) {
 		node = resolveRef(root, node);
 		const properties = isObject(node.properties) ? node.properties : undefined;
-		if (properties && isObject(properties[segment])) {
-			node = properties[segment] as Raw;
+		const property = properties && Object.hasOwn(properties, segment) ? properties[segment] : undefined;
+		if (isObject(property)) {
+			node = property;
 			continue;
 		}
 		const patterns = isObject(node.patternProperties) ? Object.entries(node.patternProperties) : [];

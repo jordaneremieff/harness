@@ -83,6 +83,7 @@ export function getAt(root: unknown, path: readonly string[]): Saved {
 }
 /** Sets a value, creating missing parent objects. Refuses to replace a non-object parent. */
 export function setAt(root: Record<string, unknown>, path: readonly string[], value: Json): void {
+	if (path.includes("__proto__")) throw new Error('"__proto__" is a reserved path segment.');
 	let current: Record<string, unknown> = root;
 	for (const segment of path.slice(0, -1)) {
 		if (!Object.hasOwn(current, segment)) current[segment] = {};

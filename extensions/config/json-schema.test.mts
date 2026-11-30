@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalize, settingShape, validateValue } from "./json-schema.ts";
+import { setAt } from "./json.ts";
+import { normalize, resolveRef, schemaAt, settingShape, validateValue } from "./json-schema.ts";
+
+test("member paths and references resolve only declared schema entries", () => {
+	const field = { type: "string" };
+	const entries = Object.assign(Object.create({ inherited: field }), { declared: field });
+	const root = { type: "object", properties: entries, additionalProperties: false, $defs: entries };
+	assert.equal(schemaAt(root, ["declared"]), field);
+	assert.equal(schemaAt(root, ["inherited"]), undefined);
+	assert.match(validateValue(root, root, { inherited: "sample" }, "setting").join(" "), /is not allowed/);
+	const ref = { $ref: "#/$defs/inherited" };
+	assert.equal(resolveRef(root, ref), ref);
+	assert.deepEqual(resolveRef(root, { $ref: "#/$defs/declared" }), field);
+});
+
+test("writes reject reserved path segments before changing a document", () => {
+	const document: Record<string, unknown> = Object.create(null);
+	assert.throws(() => setAt(document, ["__proto__"], "sample"), /reserved path segment/);
+	assert.deepEqual(Object.keys(document), []);
+});
 
 const model = {
 	type: "string",
