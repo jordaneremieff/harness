@@ -15,7 +15,7 @@ import registerRegistry from "./index.ts";
 import { fakePublisher, publication, withDeclaration } from "./configuration-fixtures.mts";
 
 type Handler = (event: ToolResultEvent, ctx: ExtensionContext) => Promise<ToolResultEventResult | undefined>;
-function fixture() {
+function fixture(extensionPath = "extensions/example/index.ts") {
 	const root = mkdtempSync(join(tmpdir(), "registry-notes-ordinary-"));
 	const file = join(root, "harness.json");
 	writeFileSync(file, '{"version":1,"registry":{"notes":true}}');
@@ -54,7 +54,7 @@ function fixture() {
 			{
 				name: "example",
 				sourceInfo: {
-					path: join(root, "extensions/example/index.ts"),
+					path: join(root, extensionPath),
 					source: "local",
 					scope: "temporary",
 					origin: "top-level",
@@ -148,6 +148,25 @@ test("ordinary nested notes follow immediate opaque parent IDs and clear at rese
 		await sample.close();
 	}
 });
+test("ordinary single-file extensions match only their file and join their parent listing", async () => {
+	const sample = fixture("extensions/example.ts");
+	try {
+		const extensions = join(sample.root, "extensions");
+		assert.equal(await sample.invoke("tool_result", event(join(extensions, "other.ts"), "neighbour")), undefined);
+		const direct = await sample.invoke("tool_result", event(join(extensions, "example.ts"), "extension"));
+		assert.match(JSON.stringify(direct?.content), /example\.limit/);
+		const list = {
+			...event(extensions, "root"),
+			toolName: "ls",
+			input: { path: extensions },
+		};
+		const listing = await sample.invoke("tool_result", list);
+		assert.match(JSON.stringify(listing?.content), /extension example/);
+	} finally {
+		await sample.close();
+	}
+});
+
 test("ordinary source and Pi settings notes retain loaded provenance and known tool calls", async () => {
 	const sample = fixture();
 	try {

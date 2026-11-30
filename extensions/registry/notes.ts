@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { SettingsSnapshot } from "./configuration.ts";
 import type { SettingRecord } from "./configuration-protocol.ts";
 
@@ -6,6 +6,7 @@ export interface NoteResource {
 	kind: "extension" | "skill" | "prompt";
 	name: string;
 	path: string;
+	pathIsFile?: true;
 	entryPath?: string;
 	tool?: string;
 }
@@ -348,7 +349,11 @@ class NoteDetector {
 	}
 	private extensionPath(path: string): void {
 		const resource = (this.knowledge.resources ?? [])
-			.filter((resource) => resource.kind === "extension" && !outside(path, resource.path))
+			.filter(
+				(resource) =>
+					resource.kind === "extension" &&
+					(resource.pathIsFile ? path === resource.path : !outside(path, resource.path)),
+			)
 			.sort((a, b) => b.path.length - a.path.length)[0];
 		if (resource) this.add("extension", resource.path);
 	}
@@ -535,13 +540,13 @@ function extensionNote(path: string, knowledge: NoteKnowledge): string | undefin
 	const resources = knowledge.resources.filter((resource) => resource.kind === "extension" && resource.path === path);
 	const resource = resources.find((resource) => resource.tool !== undefined) ?? resources[0];
 	if (!resource?.entryPath) return;
-	const publication = knowledge.settings.publications.find((pub) => pub.slice === basename(path));
+	const publication = knowledge.settings.publications.find((pub) => pub.slice === resource.name);
 	const rows = [...(publication?.records ?? [])].sort(
 		(a, b) => Number(b.origin === "env") - Number(a.origin === "env"),
 	);
 	const facts = publication ? rows.map((row) => rowText(row)) : ["It publishes no harness settings."];
 	const calls: string[] = [];
-	if (publication) calls.push(`registry ${JSON.stringify({ kind: "setting", search: `${basename(path)}.` })}`);
+	if (publication) calls.push(`registry ${JSON.stringify({ kind: "setting", search: `${resource.name}.` })}`);
 	if (resource.tool) calls.push(`registry ${JSON.stringify({ kind: "tool", name: resource.tool, detail: true })}`);
 	const hint = rows.some((row) => row.origin === "env") ? "file values do not apply while the env var is set" : "";
 	const boundary = publication ? settingsBoundary() : "";
@@ -596,7 +601,7 @@ function compose(target: Target, knowledge: NoteKnowledge): string | undefined {
 					(resource) =>
 						resource.kind === "extension" && dirname(resource.path) !== target.value && resource.path !== target.value,
 				)
-				.map((resource) => resource.path),
+				.map((resource) => (resource.pathIsFile ? dirname(resource.path) : resource.path)),
 		);
 		return bounded(
 			"[registry] Loaded resources from host provenance; a directory listing also shows files this session did not load.",

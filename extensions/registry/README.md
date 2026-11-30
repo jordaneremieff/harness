@@ -120,13 +120,14 @@ The detector recognises:
 - An exact published environment or `slice.key` name in a search pattern,
   `printenv NAME`, `echo $NAME`, or `env | rg/grep NAME`. The note includes
   matching effective values and an exact-name registry call.
-- A read, reader path, search path, or enumeration path within an exact loaded
-  extension directory. The note identifies the loaded entry path and shows
-  that directory's published settings, with environment rows first. A slice
+- A read, reader path, search path, or enumeration path for a loaded extension.
+  A directory extension matches paths inside that directory; a single-file
+  extension matches only its file. The note gives the loaded entry path and
+  that extension's published settings, with environment rows first. A slice
   without a publication receives an explicit no-settings statement. Ordinary
   notes also include an exact tool-detail call when host provenance names a
-  tool from that directory. Durable notes omit that tool call. The directory
-  is the deduplication target, not each source file.
+  tool from that extension. Durable notes omit that tool call. The extension's
+  directory or standalone file is the deduplication target.
 - An exact read or reader path for `<agentDir>/settings.json`. The note
   distinguishes configured Pi sources from loaded extension provenance and
   shows environment-origin harness settings, or an explicit no-environment

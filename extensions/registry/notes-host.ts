@@ -17,15 +17,14 @@ export function noteResource(
 	if (!isAbsolute(path)) return;
 	if (kind === "prompt") return { kind, name, path };
 	const entryFile = /\.[cm]?[jt]s$/.test(path);
-	const location = kind === "skill" || entryFile ? dirname(path) : path;
-	const extensionName =
-		entryFile && !/^index\.[cm]?[jt]s$/.test(basename(path))
-			? basename(path).replace(/\.[cm]?[jt]s$/, "")
-			: basename(location);
+	const standalone = kind === "extension" && entryFile && !/^index\.[cm]?[jt]s$/.test(basename(path));
+	const location = kind === "skill" || (entryFile && !standalone) ? dirname(path) : path;
+	const extensionName = standalone ? basename(path).replace(/\.[cm]?[jt]s$/, "") : basename(location);
 	return {
 		kind,
 		name: kind === "extension" ? extensionName : name,
 		path: location,
+		...(standalone ? { pathIsFile: true } : {}),
 		...(kind === "extension" ? { entryPath: path } : {}),
 	};
 }
