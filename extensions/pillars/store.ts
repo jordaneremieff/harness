@@ -156,10 +156,10 @@ async function syncDirectory(root: string): Promise<void> {
 	}
 }
 
-/** One transaction at a time per instance; readers never create, write, or remove a file. */
+/** Only writers use instance-owned lock state. Readers never create, write, or remove a file. */
 export class PillarsStore {
 	readonly root: string;
-	private active = false;
+	private writing = false;
 	private heldLock: ExclusiveLease | undefined;
 	private pendingIdentity: { dev: number; ino: number } | undefined;
 	constructor(root: string) {
@@ -174,7 +174,13 @@ export class PillarsStore {
 		validateBatch(batch);
 		// The immutable copy protects a pending write against later caller mutation.
 		const sealed = structuredClone(batch);
-		return this.transaction(today, signal, (start) => this.write(sealed, today, start, signal));
+		if (this.writing) throw new StoreUnavailableError();
+		this.writing = true;
+		try {
+			return await this.transaction(today, signal, (start) => this.write(sealed, today, start, signal));
+		} finally {
+			this.writing = false;
+		}
 	}
 
 	private async transaction<T>(
@@ -184,8 +190,6 @@ export class PillarsStore {
 	): Promise<T> {
 		dayNumber(today);
 		if (signal?.aborted) throw aborted();
-		if (this.active) throw new StoreUnavailableError();
-		this.active = true;
 		try {
 			const start = process.memoryUsage();
 			memoryGuard(start);
@@ -200,8 +204,6 @@ export class PillarsStore {
 			if (signal?.aborted) throw aborted();
 			if (error instanceof Error && REJECTIONS.includes(error.message)) throw error;
 			throw new StoreUnavailableError();
-		} finally {
-			this.active = false;
 		}
 	}
 

@@ -427,8 +427,10 @@ result instead; inspect its `isError` and `structuredOutput` fields. A cursor
 error requests a fresh read; it does not authorise storage deletion or reset.
 
 Each operator command displays one bounded page. `/pillars next` continues the
-same frozen capture without another scan. Commands and the tool share one
-capture; a fresh request or export replaces it. Pages contain at most 24 rows
+same frozen capture without another scan. Ordinary commands and the tool share
+one capture; a fresh request or export replaces it. In Durable, each conversation
+has its own capture. A host retains four readers and drops the least recently used
+reader when it needs another. Pages contain at most 24 rows
 and tool responses at most 32 KiB. The capture expires after 600 seconds and
 retains at most 61,500 rows and 64 MiB of serialized data. The maximum revision
 view requires 2,563 pages. Narrow the day window or explicitly export for bulk

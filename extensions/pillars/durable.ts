@@ -51,6 +51,8 @@ import { accessEvidence, type DeliveryExtent, extract, readEvidence, type Result
 import { createReader, errorResponse, parseRequest, TOOL_DESCRIPTION } from "./readback.ts";
 import { PillarsStore } from "./store.ts";
 
+const USAGE_CAPTURES_PER_HOST = 4;
+
 const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[number]> => ({
 	type: "string",
 	enum: [...values],
@@ -240,7 +242,24 @@ export function pillarsDurableContribution(
 			const collector = enabled
 				? new Collector(store, { diagnostic: (message) => process.stderr.write(`${message}\n`) })
 				: undefined;
-			const reader = createReader((signal) => store.capture(utcDay(), signal), { enabled: () => enabled });
+			const createUsageReader = () =>
+				createReader((signal) => store.capture(utcDay(), signal), { enabled: () => enabled });
+			const readers = new Map<Durable.ConversationId, ReturnType<typeof createUsageReader>>();
+			function usageReader(id: Durable.ConversationId, continuation: boolean) {
+				const existing = readers.get(id);
+				if (!existing && continuation) return createUsageReader();
+				const reader = existing ?? createUsageReader();
+				readers.delete(id);
+				readers.set(id, reader);
+				if (readers.size > USAGE_CAPTURES_PER_HOST) {
+					const oldest = readers.keys().next().value;
+					if (oldest !== undefined) {
+						readers.get(oldest)?.clear();
+						readers.delete(oldest);
+					}
+				}
+				return reader;
+			}
 			let catalog: Catalog | undefined;
 			try {
 				catalog = await loadCatalog(host.signal, { agentDir: host.agentDir });
@@ -257,7 +276,8 @@ export function pillarsDurableContribution(
 				if (releaseWork !== undefined) return releaseWork;
 				closing = true;
 				stopSettings();
-				reader.clear();
+				for (const reader of readers.values()) reader.clear();
+				readers.clear();
 				releaseWork = collector?.shutdown() ?? Promise.resolve();
 				return releaseWork;
 			}
@@ -549,7 +569,8 @@ export function pillarsDurableContribution(
 									throw new Error(JSON.stringify(errorResponse("invalid_input", error.message)));
 								}
 							},
-							async execute(args, _api, context) {
+							async execute(args, api, context) {
+								const reader = usageReader(api.conversationId, args.cursor !== undefined);
 								const result = await reader.read(args, context.abortSignal);
 								return {
 									output: [{ type: "text", text: JSON.stringify(result) }],

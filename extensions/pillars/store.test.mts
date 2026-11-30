@@ -764,6 +764,15 @@ test("collector contention defers twice and reports the third consecutive busy a
 	await collector.shutdown();
 });
 
+test("lock-free captures on a shared store overlap each other and a writer", async () => {
+	await using f = await fixture();
+	const writer = f.store.commit(batch(), TODAY);
+	const [a, b, status] = await Promise.all([f.store.capture(TODAY), f.store.capture(TODAY), writer]);
+	assert.equal(status, "committed");
+	for (const result of [a, b]) assert.ok(Object.keys(result.shards).length <= 1);
+	assert.equal((await f.store.capture(TODAY)).shards[TODAY]?.cells[0]?.counters.readRequests, 1);
+});
+
 test("a forced flush follows an active publication and shutdown drains later days", async () => {
 	await using f = await fixture();
 	const dayBefore = "2026-09-06";

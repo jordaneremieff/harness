@@ -21,6 +21,8 @@ import { publishSettings, type SettingsBus, type SettingsPublication } from "./s
 import { utcDay } from "./collector.ts";
 import { type DurableContributionHost, pillarsDurableContribution } from "./durable.ts";
 import { PillarsStore } from "./store.ts";
+import { zero, type Cell } from "./capacity.ts";
+import { PAGE_ROWS } from "./readback.ts";
 
 const ENTRY_SOURCE = fileURLToPath(new URL("./index.ts", import.meta.url));
 const LEAD_TEXT = "heuristic-proof-burden: the draft ships the change without the check it names.";
@@ -290,6 +292,60 @@ test("native settings replace the factory snapshot with the host agent directory
 		stopFactory();
 		collected.dispose();
 	}
+});
+
+test("Durable usage captures belong to the conversation that started them", async (t) => {
+	const fixture = await makeFixture(t);
+	useFixtureEnvironment(t, fixture);
+	const day = utcDay();
+	const cells: Cell[] = Array.from({ length: PAGE_ROWS + 1 }, (_, index) => ({
+		day,
+		observationStage: "tool_request",
+		resourceClass: "entry",
+		resourceId: `principle-${index}`,
+		model: "test/model",
+		reasoning: "high",
+		referenceBodyDigest: "a".repeat(64),
+		observerVersion: "1.0.0",
+		piVersion: "1.0.0",
+		counters: { ...zero(), readRequests: 1 },
+	}));
+	assert.equal(
+		await new PillarsStore(fixture.store).commit({ owner: "a".repeat(32), seq: 1, day, cells }, day),
+		"committed",
+	);
+	const opened = await openContribution(fixture);
+	t.after(async () => {
+		await opened.closeAll();
+		await opened.harness.close(BACKGROUND_CONTEXT);
+	});
+	const other = await opened.harness.createConversation(
+		{
+			ownership: { kind: "ownerless" },
+			agent: { model: { provider: opened.faux.provider.id, modelId: "faux-1" } },
+		},
+		BACKGROUND_CONTEXT,
+	);
+	const call = async (conversation: Durable.Conversation, args: { cursor?: string }) => {
+		const id = `usage-${conversation.id}-${args.cursor ?? "first"}`;
+		opened.faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("pillars_usage", args, { id }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Read."),
+		]);
+		const submission = await conversation.submit({ type: "input", content: "Read usage." }, BACKGROUND_CONTEXT);
+		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+		const result = toolResults((await conversation.context(BACKGROUND_CONTEXT)).messages).find(
+			(message) => message.toolCallId === id,
+		);
+		assert.ok(result);
+		return JSON.parse(textOf(result));
+	};
+	const first = await call(opened.root, {});
+	const cursor = first.pagination?.nextCursor;
+	assert.equal(typeof cursor, "string");
+	assert.equal((await call(other, {})).pagination?.pageNumber, 1);
+	assert.equal((await call(opened.root, { cursor })).pagination?.pageNumber, 2);
+	assert.equal((await call(other, { cursor })).code, "cursor_invalid");
 });
 
 test("usage failures retain diagnostics through model, script and direct native calls", {
