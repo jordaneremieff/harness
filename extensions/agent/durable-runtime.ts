@@ -483,6 +483,7 @@ export async function createDurableRuntime(
 	let host: DurableHost;
 	let closed = false;
 	let reloading = false;
+	let reloadRequest: Promise<unknown> | undefined;
 	let reloadFailed = false;
 	let sessionFailed = false;
 	let reloadClosingHost: DurableHost | undefined;
@@ -1246,8 +1247,13 @@ export async function createDurableRuntime(
 		};
 	}
 
+	function assertNotClosing(): void {
+		if (closed) throw new Error("Durable host shutdown interrupted reload");
+	}
+
 	/** Open the Harness without scheduling, install every contribution, then start scheduling. */
 	const openHost = async (): Promise<DurableHost> => {
+		assertNotClosing();
 		const opened = await DurableHost.open({
 			storagePath: metadata.storagePath,
 			storageId: metadata.storageId,
@@ -1278,7 +1284,9 @@ export async function createDurableRuntime(
 			requestRelease: () => requestRelease(),
 		});
 		const install = async (setup: Harness): Promise<void> => {
+			assertNotClosing();
 			await services.install(setup);
+			assertNotClosing();
 			host = opened;
 			opened.setNoticeRouteStaging((recipients) => stageRoutes(recipients, false));
 			opened.setForeignStop(async (references, context) => {
@@ -1347,9 +1355,12 @@ export async function createDurableRuntime(
 				}
 			});
 			await settleRecoveryMarker();
+			assertNotClosing();
 		};
 		try {
+			assertNotClosing();
 			await opened.resume(BACKGROUND_CONTEXT, install);
+			assertNotClosing();
 			scheduleCatalogView();
 			return opened;
 		} catch (error) {
@@ -1478,22 +1489,30 @@ export async function createDurableRuntime(
 		if (host.observationCount > 0)
 			throw new Error("Reload requires closed live observations; release every observer before reload");
 		await services.reloadResources();
+		assertNotClosing();
 		try {
 			await deliveries.close();
+			assertNotClosing();
 			unsubscribeChanges?.();
 			unsubscribeChanges = undefined;
 			unsubscribeObservation?.();
 			unsubscribeObservation = undefined;
 			await flushCatalogView();
+			assertNotClosing();
 			await settleRecoveryMarker();
+			assertNotClosing();
 			// Only this host has an expected close; a replacement still needs failure supervision.
 			reloadClosingHost = host;
 			unsubscribeClose?.();
 			unsubscribeClose = undefined;
 			await services.close();
+			assertNotClosing();
 			await host.close();
+			assertNotClosing();
 			services = await bootstrap(metadata, controller, true, options);
+			assertNotClosing();
 			host = await openHost();
+			assertNotClosing();
 			reloadClosingHost = undefined;
 			deliveries = delivery();
 		} catch (error) {
@@ -1523,11 +1542,15 @@ export async function createDurableRuntime(
 		notifyActivity();
 	}
 
-	async function request(method: string, input: unknown, requestId: string, signal?: AbortSignal): Promise<unknown> {
+	function assertRequestAvailable(method: string, input: unknown): void {
 		if (runtimeUnavailable()) throw new Error("Durable host is closed");
 		if (reloading) throw new Error("Durable host reload is in progress; retry the control after reload");
 		if (threadStorageOwner !== undefined && !threadStorageServes(method, (input ?? undefined) as { model?: unknown }))
 			throw new Error(threadStorageRefusal(metadata.storageId, threadStorageOwner));
+	}
+
+	async function request(method: string, input: unknown, requestId: string, signal?: AbortSignal): Promise<unknown> {
+		assertRequestAvailable(method, input);
 		const reload = method === "command" && (input as { name?: unknown } | undefined)?.name === "reload";
 		if (reload && activeRequests > 0) throw new Error("Reload requires all other controls to settle");
 		const counted = method !== "receipts";
@@ -1536,8 +1559,11 @@ export async function createDurableRuntime(
 		beginRequest(method, counted);
 		reloading = reload;
 		try {
-			return await requestScope.run(method, () => executeRequest(method, input, requestId, signal));
+			const pending = requestScope.run(method, () => executeRequest(method, input, requestId, signal));
+			if (reload) reloadRequest = pending;
+			return await pending;
 		} finally {
+			if (reload) reloadRequest = undefined;
 			finishRequest(method, counted, reload, passive);
 		}
 	}
@@ -1719,9 +1745,10 @@ export async function createDurableRuntime(
 		if (reloadFailed || sessionFailed || host.sessionEnded) return "failed-process-exit";
 		return (await host.refreshIdle()) ? undefined : "process-exit";
 	}
-	const closeHost = async (): Promise<"process-exit" | "failed-process-exit" | undefined> => {
-		if (closed) return;
+	async function shutdown(): Promise<"process-exit" | "failed-process-exit" | undefined> {
 		closed = true;
+		// The process releases its writer claim only after shutdown returns.
+		await reloadRequest?.catch(() => undefined);
 		const processExit = await requiredExit();
 		restoreDispatch();
 		activityListeners.clear();
@@ -1762,7 +1789,8 @@ export async function createDurableRuntime(
 		}
 		await closeIdleRuntime();
 		return undefined;
-	};
+	}
+	let closing: ReturnType<typeof shutdown> | undefined;
 	return {
 		request,
 		requestRelease,
@@ -1808,6 +1836,6 @@ export async function createDurableRuntime(
 				observationListeners.delete(listener);
 			};
 		},
-		close: closeHost,
+		close: () => (closing ??= shutdown()),
 	};
 }
