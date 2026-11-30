@@ -395,6 +395,13 @@ function jobsView(host: PanelHost): View {
 		return !inactive() && !controller.signal.aborted;
 	}
 
+	function acceptOutput(id: number, data: unknown): void {
+		const output = readPanelOutput(data);
+		if (output.id !== id) throw new Error("Output is for a different job.");
+		applyJobUpdate(output);
+		outputs.set(id, { output, pending: false });
+	}
+
 	async function loadOutput(id: number): Promise<void> {
 		if (inactive()) return;
 		abortOutput();
@@ -405,12 +412,7 @@ function jobsView(host: PanelHost): View {
 		host.requestRender();
 		try {
 			const answer = await host.request({ op: "output", id }, controller.signal);
-			if (stillCurrent(controller)) {
-				const output = readPanelOutput(answer.data);
-				if (output.id !== id) throw new Error("Output is for a different job.");
-				applyJobUpdate(output);
-				outputs.set(id, { output, pending: false });
-			}
+			if (stillCurrent(controller)) acceptOutput(id, answer.data);
 		} catch (cause) {
 			if (stillCurrent(controller)) finishOutputRead(id, previous, cause);
 		} finally {
