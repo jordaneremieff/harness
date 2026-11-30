@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
 	createAgentSessionFromServices,
@@ -17,6 +16,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
+import registerEditor from "./index.ts";
 import { addEditorApplicationContext, editorApplicationMessage } from "./ordinary-invitations.ts";
 import { registerOrdinary } from "./ordinary.ts";
 import { startPaneService } from "./pane-service.ts";
@@ -202,6 +202,8 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 	});
 	modelRuntime.registerNativeProvider(faux.provider);
 	let nestedRead: unknown;
+	const earlierEntry = "Restored by an earlier boundary handler.";
+	let restoreEarlier = false;
 	const runtime = await createAgentSessionRuntime(
 		async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
 			const services = await createAgentSessionServices({
@@ -215,9 +217,18 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 					noPromptTemplates: true,
 					noThemes: true,
 					noContextFiles: true,
-					additionalExtensionPaths: [fileURLToPath(new URL("./index.ts", import.meta.url))],
 					extensionFactories: [
 						(pi) => {
+							pi.on("turn_end", (event) => {
+								if (!restoreEarlier) return;
+								restoreEarlier = false;
+								return {
+									entries: [
+										...event.entries,
+										{ type: "custom_message", customType: "other-app", content: earlierEntry, display: false },
+									],
+								};
+							});
 							pi.on("tool_call", async (event) => {
 								if (event.toolName !== "edit" || event.input.path !== lateDoc) return;
 								const pane = await startPaneService({
@@ -242,6 +253,7 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 								},
 							});
 						},
+						registerEditor,
 					],
 				},
 			});
@@ -422,22 +434,21 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 		assert.equal(session.agent.hasQueuedMessages(), true);
 		session.clearQueue();
 		assert.equal(session.agent.hasQueuedMessages(), false);
+		restoreEarlier = true;
 	} finally {
 		const stopped = session.abort();
 		release.open();
 		await stopped;
 		await busy;
 	}
-	assert.equal(
-		session.sessionManager
-			.getBranch()
-			.filter(
-				(entry) =>
-					entry.type === "custom_message" &&
-					typeof entry.content === "string" &&
-					entry.content.includes(queued.message),
-			).length,
-		1,
+	const restored = session.sessionManager
+		.getBranch()
+		.flatMap((entry) => (entry.type === "custom_message" && typeof entry.content === "string" ? [entry.content] : []));
+	assert.deepEqual(
+		restored
+			.filter((text) => text === earlierEntry || text.includes(queued.message))
+			.map((text) => (text === earlierEntry ? "other app" : "editor")),
+		["other app", "editor"],
 	);
 	let resumedPrompt = "";
 	faux.setResponses([

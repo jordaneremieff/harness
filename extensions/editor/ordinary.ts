@@ -152,7 +152,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 			entries.push(item.draft);
 			item.placement = "restored";
 		}
-		if (entries.length) return { entries, continue: true };
+		if (entries.length) return { entries: [...event.entries, ...entries], continue: true };
 	}
 
 	pi.registerCommand("editor", {
