@@ -470,8 +470,11 @@ async function revealEditor(
 	signal.throwIfAborted();
 	const app = readSettings({ agentDir: getAgentDir() }).values.app;
 	const presentation = options.presentation ?? "pane";
-	if (options.live && (await appStatus(app, presentation, true)))
-		throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
+	if (options.live) {
+		const status = await appStatus(app, presentation, true);
+		signal.throwIfAborted();
+		if (status) throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
+	}
 	const command = editorCommand(
 		app,
 		root,
@@ -489,11 +492,18 @@ async function revealEditor(
 		}
 	} else {
 		const launch = await liveArguments(command.show, options.live, { origin: "operator", ...target });
-		await processRuntime.run("/usr/bin/open", ["-n", "-a", app, "--args", ...launch.argv.slice(1)], {
-			timeout: 5000,
-			maxBuffer: 8192,
-			signal,
-		});
+		try {
+			signal.throwIfAborted();
+			await processRuntime.run("/usr/bin/open", ["-n", "-a", app, "--args", ...launch.argv.slice(1)], {
+				timeout: 5000,
+				maxBuffer: 8192,
+				signal,
+			});
+			signal.throwIfAborted();
+		} catch (error) {
+			await launch.remove();
+			throw error;
+		}
 	}
 	return editorLaunchNotice(intent, input, signal, processRuntime, presentation, options.level);
 }

@@ -174,6 +174,36 @@ test("a reader reports a bounded boot failure without ever binding a view", { ti
 	assert.doesNotMatch(record.message, /\n/u);
 	assert.notEqual(await post(live, "/starting", start), 200);
 });
+for (const abort of [false, true])
+	test(`editor window releases its reservation on ${abort ? "cancellation" : "launch failure"}`, async (t) => {
+		await fixture(t);
+		const { bridge: host, live } = await bridge(t);
+		const controller = new AbortController();
+		const fetch = globalThis.fetch;
+		if (abort)
+			t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+				const response = await fetch(...args);
+				if (String(args[0]).endsWith("/reserve")) controller.abort();
+				return response;
+			});
+		let opens = 0;
+		const runtime: RevealRuntime = {
+			platform: "darwin",
+			run: async (executable, _args, options) => {
+				if (executable !== "/usr/bin/open") return { stdout: "null" };
+				opens++;
+				options.signal?.throwIfAborted();
+				throw new Error("Cannot open window");
+			},
+		};
+		await assert.rejects(
+			openScratchpad(controller.signal, { presentation: "window", runtime, live }),
+			abort ? { name: "AbortError" } : /Cannot open window/u,
+		);
+		assert.equal(host.pendingLaunches().length, 0);
+		assert.equal(opens, abort ? 0 : 1);
+	});
+
 test("a bridge owns launch files after their caller loses its local lifetime symbol", { timeout: 10000 }, async (t) => {
 	const f = await fixture(t);
 	const { bridge: first, live } = await bridge(t);
