@@ -1,21 +1,29 @@
 /**
- * The next step an agent takes while a background job runs, and the guard on checks in a row. A job's completion is a
- * follow-up: an ordinary session receives it only once the agent stops calling tools, and a Durable conversation only
- * once the current run ends. A status or logs check therefore never brings the completion sooner; checks in a row only
- * hold the turn open as a timed wait. Each text tells the agent to continue other ready work or to end the turn, so the
- * completion starts the next one, and the third check of the same job in a row is refused. Only a job that ends sends a
- * completion, so the guidance on time limits lives here too.
+ * The next step an agent takes while a background job runs, and the guard on checks in a row. When the host delivers
+ * completions at the next tool boundary (`boundary`), a finished job arrives automatically after the current tool round
+ * without interrupting in-flight tools, or starts the next turn/run when idle. Under end-of-turn delivery (`end`), the
+ * completion waits until the agent stops calling tools. In either mode, repeated checks of a running job waste turns
+ * without finishing the command sooner, so the third check of the same job in a row is refused.
  */
 
 /** Where the completion arrives: `turn` for an ordinary session that offers `jobs_yield`, `run` for a Durable conversation. */
 export type CompletionRoute = "turn" | "run";
 
+/** When a queued completion enters a busy session: at the next tool boundary (`boundary`) or after the turn/run ends (`end`). */
+export type DeliveryTiming = "boundary" | "end";
+
 /** The number of the first check of one running job in a row that the guard refuses. */
 export const CHECK_LIMIT = 3;
 
-const ARRIVAL: Readonly<Record<CompletionRoute, string>> = {
-	turn: "its completion message arrives only after your turn ends",
-	run: "its completion arrives as a new input only after this run ends",
+const ARRIVAL: Readonly<Record<CompletionRoute, Readonly<Record<DeliveryTiming, string>>>> = {
+	turn: {
+		boundary: "its completion arrives automatically at your next tool boundary once it finishes",
+		end: "its completion message arrives only after your turn ends",
+	},
+	run: {
+		boundary: "its completion arrives automatically at your next tool boundary once it finishes",
+		end: "its completion arrives as a new input only after this run ends",
+	},
 };
 
 const END: Readonly<Record<CompletionRoute, string>> = {
@@ -27,6 +35,8 @@ const START: Readonly<Record<CompletionRoute, string>> = {
 	turn: "to start your next turn",
 	run: "to start the next run",
 };
+
+const defaultTiming = (route: CompletionRoute): DeliveryTiming => (route === "run" ? "boundary" : "end");
 
 /**
  * The `timeout` parameter text of both hosts. A command without a limit runs until it exits or is cancelled, so a hung
@@ -47,26 +57,48 @@ export function timeoutGuidance(route: CompletionRoute): string {
  * The next step after `bash` admits a background job. A job without a time limit also gets the consequence of a hang
  * and distinguishes a concrete reason to intervene from an omitted limit alone.
  */
-export function admittedNextStep(id: string, route: CompletionRoute, timeoutSeconds?: number): string {
+export function admittedNextStep(
+	id: string,
+	route: CompletionRoute,
+	timeoutSeconds?: number,
+	timing: DeliveryTiming = defaultTiming(route),
+): string {
 	const limit =
 		timeoutSeconds === undefined
 			? ` It has no time limit: if it hangs, no completion ever arrives ${START[route]}. Do not cancel solely because the limit was omitted. If continuing poses a concrete cost or hang risk, cancel the job if safe. Restart with timeout set only if the command is safe to repeat.`
 			: "";
-	return `Job ${id} runs in the background. ${capitalize(ARRIVAL[route])}; do not check its status or logs to wait for it.${limit} Continue other ready work; if none is ready, ${END[route]}.`;
+	return `Job ${id} runs in the background. ${capitalize(ARRIVAL[route][timing])}; do not check its status or logs to wait for it.${limit} Continue other ready work; if none is ready, ${END[route]}.`;
 }
 
 /** The next step after an allowed check of a running job; `check` is its number in the current streak. */
-export function runningNextStep(id: string, check: number, route: CompletionRoute): string {
+export function runningNextStep(
+	id: string,
+	check: number,
+	route: CompletionRoute,
+	timing: DeliveryTiming = defaultTiming(route),
+): string {
+	const arrival = ARRIVAL[route][timing];
 	const opening =
 		check > 1
-			? `This is check ${check} of job ${id} in a row while it runs, and check ${CHECK_LIMIT} in a row is refused. If you are waiting for it to finish, stop checking: ${ARRIVAL[route]}.`
-			: `Job ${id} still runs. If you are waiting for it to finish, do not check it again: ${ARRIVAL[route]}, so another check only postpones it.`;
+			? `This is check ${check} of job ${id} in a row while it runs, and check ${CHECK_LIMIT} in a row is refused. If you are waiting for it to finish, stop checking: ${arrival}.`
+			: timing === "boundary"
+				? `Job ${id} still runs. Checking it again wastes turns and does not make it finish sooner: ${arrival}.`
+				: `Job ${id} still runs. If you are waiting for it to finish, do not check it again: ${arrival}, so another check only postpones it.`;
 	return `${opening} Continue other ready work; if none is ready, ${END[route]}.`;
 }
 
 /** The refusal of a check at or past the limit. */
-export function refusedCheck(id: string, check: number, route: CompletionRoute): string {
-	return `Refused: this would be check ${check} of job ${id} in a row while it runs, and checks in a row only hold the ${route} open as a timed wait. This call returns nothing. ${capitalize(ARRIVAL[route])}. Continue other ready work; if none is ready, ${END[route]}. A job that never exits, such as a server, sends no completion: to wait for a condition such as its readiness, start a finite job that exits once the condition holds.`;
+export function refusedCheck(
+	id: string,
+	check: number,
+	route: CompletionRoute,
+	timing: DeliveryTiming = defaultTiming(route),
+): string {
+	const reason =
+		timing === "boundary"
+			? "and checks in a row waste turns without making it finish sooner"
+			: `and checks in a row only hold the ${route} open as a timed wait`;
+	return `Refused: this would be check ${check} of job ${id} in a row while it runs, ${reason}. This call returns nothing. ${capitalize(ARRIVAL[route][timing])}. Continue other ready work; if none is ready, ${END[route]}. A job that never exits, such as a server, sends no completion: to wait for a condition such as its readiness, start a finite job that exits once the condition holds.`;
 }
 
 /** A call of `jobs` that only reads: status, logs and list. Any other call, cancellation included, is other work. */

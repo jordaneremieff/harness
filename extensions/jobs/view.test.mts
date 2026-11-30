@@ -311,4 +311,46 @@ describe("jobs view", () => {
 		const lines = component.render(60);
 		assert.equal(lines[3]?.trimEnd(), " No output yet.");
 	});
+
+	it("scrolls multi-page retained output with PageUp, PageDown, and mouse wheel, and resets on job change", () => {
+		const many = `${Array.from({ length: 240 }, (_, i) => `line-${String(i).padStart(3, "0")}`).join("\n")}\n`;
+		const { value } = source(JOBS, { run: many, bad: "single failure\n" });
+		assert.equal(outputLines(value, "run").length, 240, "outputLines pages past the 200-line single page cap");
+
+		const { component } = view(JOBS, { run: many, bad: "single failure\n" });
+		assert.equal(component.capturesViewportInput, true);
+		let lines = component.render(60);
+		assert.match(lines[4] ?? "", /^─ Output ─+ \/work\/harness ─$/u);
+		assert.equal(lines[12]?.trimEnd(), " line-239");
+		assert.match(lines[13] ?? "", /pgup\/pgdn scroll/u);
+
+		// PageUp scrolls back toward earlier output and marks the rule as scrolled.
+		component.handleInput("\x1b[5~");
+		lines = component.render(60);
+		assert.match(lines[4] ?? "", /^─ Output ─+ scrolled · \/work\/harness ─$/u);
+		assert.notEqual(lines[12]?.trimEnd(), " line-239");
+
+		// PageDown returns to the live tail and clears the scrolled indicator.
+		component.handleInput("\x1b[6~");
+		lines = component.render(60);
+		assert.match(lines[4] ?? "", /^─ Output ─+ \/work\/harness ─$/u);
+		assert.equal(lines[12]?.trimEnd(), " line-239");
+
+		// Mouse wheel up over the output area scrolls up; wheel down returns to bottom.
+		const wheelUp: TuiMouseEvent = {
+			...click(10, 8, 60, 14),
+			type: "wheel",
+			wheelDelta: -1,
+		} as TuiMouseEvent;
+		assert.deepEqual(component.handleMouse(wheelUp), { handled: true });
+		lines = component.render(60);
+		assert.match(lines[4] ?? "", /scrolled/u);
+
+		// Switching jobs resets scrollOffset cleanly.
+		component.handleInput("\x1b[B");
+		lines = component.render(60);
+		assert.doesNotMatch(lines[4] ?? "", /scrolled/u);
+		assert.equal(lines[5]?.trimEnd(), " single failure");
+		assert.doesNotMatch(lines[13] ?? "", /pgup\/pgdn/u);
+	});
 });

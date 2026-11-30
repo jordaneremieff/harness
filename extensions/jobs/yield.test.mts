@@ -126,6 +126,7 @@ describe("jobs_yield", () => {
 
 	it("describes its use, its note and Pi's batch rule in its own terms", () => {
 		const f = fixture();
+		assert.equal(f.tool.exposure, "model-only");
 		assert.equal(f.tool.description, YIELD_DESCRIPTION);
 		assert.equal(f.tool.promptSnippet, YIELD_SNIPPET);
 		assert.deepEqual(f.tool.promptGuidelines, [YIELD_GUIDELINE]);
@@ -207,6 +208,20 @@ describe("jobs_yield", () => {
 		interactive.deliver(text("Report."));
 		interactive.deliver(COMPLETION);
 		assert.equal(interactive.settle(), undefined, "an operator reads the whole interactive transcript");
+
+		const toolWithProse = fixture("print");
+		toolWithProse.deliver(USER);
+		toolWithProse.deliver({
+			role: "assistant",
+			stopReason: "toolUse",
+			content: [
+				{ type: "text", text: "Starting the build." },
+				{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "npm test", background: true } },
+			],
+		});
+		toolWithProse.deliver(COMPLETION);
+		toolWithProse.deliver(text("The build succeeded."));
+		assert.equal(toolWithProse.settle(), undefined, "prose before a tool call is not an answer");
 	});
 });
 
@@ -345,7 +360,7 @@ describe("the jobs_yield card", () => {
 	});
 
 	it("draws a refused call in the error background with its error", () => {
-		const drawn = row({ isError: true }, { note: "Short note." }, YIELD_REFUSED).result?.render(200) ?? [];
+		const drawn = row({ isError: true }, { note: "Short note." }, YIELD_REFUSED).result?.render(320) ?? [];
 		assert.ok(drawn.every((line) => line.startsWith("<toolErrorBg>")));
 		assert.deepEqual(plain(drawn), [
 			"",
@@ -356,6 +371,8 @@ describe("the jobs_yield card", () => {
 			` ${YIELD_REFUSED}`,
 			"",
 		]);
+		const narrow = plain(row({ isError: true }, { note: "Short note." }, YIELD_REFUSED).result?.render(100));
+		assert.match(narrow.at(-2) ?? "", /^\s\.\.\. \(\d+ more lines?, ctrl\+o to expand\)$/u);
 	});
 
 	it("keeps narrow widths inside the card", () => {

@@ -184,11 +184,15 @@ interface CallCopy {
 
 function jobsCall(args: unknown): CallCopy {
 	const call = record(args);
-	const cursor = knownNumber(call?.cursor) ? `cursor ${call.cursor}` : undefined;
+	const facts = [
+		knownNumber(call?.cursor) ? `cursor ${call.cursor}` : undefined,
+		call?.tail === true ? "tail" : undefined,
+		knownNumber(call?.maxBytes) ? `max ${call.maxBytes} B` : undefined,
+	].filter((fact): fact is string => fact !== undefined);
 	return {
 		name: "jobs",
 		subject: [lineOf(call?.action), lineOf(call?.id)].filter(Boolean).join(" "),
-		facts: cursor ? [cursor] : undefined,
+		facts: facts.length ? facts : undefined,
 		cursor: record(call?.taskCursor) ? `  taskCursor: ${displayText(JSON.stringify(call?.taskCursor))}` : undefined,
 	};
 }
@@ -258,11 +262,21 @@ function logPageOutcome(logs: Record<string, unknown>, start: number | undefined
 	return `${[page, logs.gap === true ? "earlier output discarded" : undefined, coverage, pendingFact].filter(Boolean).join("; ")}.`;
 }
 
+function logStartByte(
+	logs: Record<string, unknown>,
+	earliest: number,
+	call: Record<string, unknown> | undefined,
+): number | undefined {
+	if (knownNumber(logs.start)) return logs.start;
+	if (!call) return undefined;
+	return Math.max(knownNumber(call.cursor) ? call.cursor : 0, earliest);
+}
+
 function logsCopy(logs: Record<string, unknown>, earliest: number, args: unknown): ResultCopy {
 	const job = record(logs.job) ?? {};
 	const call = record(args);
 	const id = lineOf(logs.id) ?? lineOf(job.id) ?? lineOf(call?.id);
-	const start = call ? Math.max(knownNumber(call.cursor) ? call.cursor : 0, earliest) : undefined;
+	const start = logStartByte(logs, earliest, call);
 	const next = knownNumber(logs.next) ? logs.next : undefined;
 	const error = jobError(job);
 	return {

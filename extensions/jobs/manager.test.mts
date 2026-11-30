@@ -437,3 +437,53 @@ test("invalid input leaves no registered work and caller environment mutations d
 	for (const cursor of [-1, 1, 0.5, NaN]) assert.throws(() => manager.logs(job.id, cursor));
 	await manager.dispose();
 });
+
+test("tail and maxBytes log reads return bounded recent slices with UTF-8 alignment and start byte", async () => {
+	const manager = new JobManager();
+	const lines = Array.from({ length: 260 }, (_, i) => `row-${String(i).padStart(3, "0")}-€\n`).join("");
+	const job = manager.start(
+		"export SECRET=1\nprintf rows",
+		cwd,
+		{
+			exec: async (_c, _d, { onData }) => {
+				onData(Buffer.from(lines));
+				return { exitCode: 0 };
+			},
+		},
+		undefined,
+		undefined,
+		undefined,
+		"printf rows",
+	);
+	assert.equal(job.commandPreview, "printf rows", "explicit preview excludes shell prefix");
+	await manager.wait(job.id);
+
+	const tail = manager.logs(job.id, undefined, { tail: true });
+	assert.equal(tail.more, false);
+	assert.equal(tail.next, tail.end);
+	assert.equal(tail.gap, false);
+	assert.ok(tail.start !== undefined && tail.start > 0);
+	const tailLines = tail.text.trimEnd().split("\n");
+	assert.equal(tailLines.length, JOB_LIMITS.pageLines);
+	assert.equal(tailLines[0], "row-060-€");
+	assert.equal(tailLines.at(-1), "row-259-€");
+	assert.equal(Buffer.byteLength(tail.text), tail.end - tail.start);
+
+	const smallTail = manager.logs(job.id, undefined, { tail: true, maxBytes: 500 });
+	assert.equal(smallTail.more, false);
+	assert.ok(Buffer.byteLength(smallTail.text) <= 500);
+	assert.ok(smallTail.start !== undefined && smallTail.start > tail.start);
+	assert.ok(smallTail.text.endsWith("row-259-€\n"));
+	assert.doesNotMatch(smallTail.text, /\uFFFD/u, "tail slice does not split UTF-8 characters");
+
+	const forwardBounded = manager.logs(job.id, 0, { maxBytes: 512 });
+	assert.equal(forwardBounded.start, undefined);
+	assert.ok(Buffer.byteLength(forwardBounded.text) <= 512);
+	assert.equal(forwardBounded.more, true);
+
+	for (const badMax of [0, -1, JOB_LIMITS.pageBytes + 1, 1.5, NaN]) {
+		assert.throws(() => manager.logs(job.id, undefined, { maxBytes: badMax }), /maxBytes/);
+	}
+	assert.throws(() => manager.logs(job.id, 0, { tail: true }), /cannot be combined/);
+	await manager.dispose();
+});

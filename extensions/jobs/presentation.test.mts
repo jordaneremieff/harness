@@ -238,6 +238,22 @@ test("log pages show retained bytes, a real gap, pending UTF-8 and the full cont
 	assert.match(logs.text(), /earliest byte: 100\nnext byte: 150\nend byte: 170\nExecution error: backend detail/u);
 	assert.ok(logs.text().includes(`Continue with jobs ${JSON.stringify({ action: "logs", id: fullId, cursor: 150 })}`));
 	assert.doesNotMatch(logs.text(), /Truncated|to expand/u);
+
+	const tailLogs = card("jobs", { action: "logs", id: fullId, tail: true, maxBytes: 4096 });
+	tailLogs.result({
+		id: fullId,
+		text: "final line\n",
+		earliest: 0,
+		start: 989,
+		next: 1000,
+		end: 1000,
+		pendingBytes: 0,
+		gap: false,
+		more: false,
+	});
+	assert.match(tailLogs.text(), /Read 11 bytes from retained logs; reached the readable end\./u);
+	tailLogs.component.setExpanded(true);
+	assert.match(tailLogs.text(), /^tail · max 4096 B$/mu);
 });
 
 test("the settled Bash card keeps the clipped command and receipt evidence behind one hint", () => {

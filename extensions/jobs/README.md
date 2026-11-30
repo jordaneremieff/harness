@@ -53,28 +53,33 @@ manager owns the timer and the cancellation signal.
 
 When a background job reaches `succeeded`, `failed`, or `timed_out`, the
 extension sends one custom message of type `jobs.completion` to the same
-session through Pi's `sendMessage()` with `deliverAs: "followUp"`. If the agent
-is still working, the message arrives after its current tool calls, like any
-follow-up. If the agent is idle, the message starts a new turn, so the work
-that launched the job continues when the job settles. One settled job produces
-exactly one message.
+session through Pi's `sendMessage()`. When `steeringMode` is `all`, the
+message uses `deliverAs: "steer"`, so a busy session receives it at the next
+tool-round boundary without interrupting or skipping any tool call in flight.
+When `steeringMode` is `one-at-a-time`, it uses `deliverAs: "followUp"` so
+background completions never sit ahead of an operator steering message in the
+single-slot steer queue. If the agent is idle, the message starts a new turn,
+so the work that launched the job continues when the job settles. One settled
+job produces exactly one message.
 
 The message text names the job ID, the outcome (exit code, timeout, or backend
 error), the elapsed time, a bounded control-free preview of the command (at
 most 200 characters), the working directory (or `unknown` when the record has
 none), the retained backend error on its own line, the total output byte count,
 and the last output lines (at most 40 lines from the last 4 KiB of the retained
-tail). The excerpt can start partway through a line so a long final line stays
-visible even before trailing blank lines. The excerpt reads as many log pages as
-it needs. A timeout reports the settled duration and names the configured limit.
-A job lost to a host restart states that its output is unavailable and that zero
-retained bytes does not mean the command produced no output. The excerpt is
-labelled as untrusted command output, and the text says when earlier output is
-omitted. Managed jobs retain a bounded log tail; they do not write a complete
-output file. `details` carries the same facts as `{ job, command, tail }`, where
-`tail` is `{ text, omitted, outputBytes }`; the raw text keeps terminal
-controls, the model-visible text drops them. Read the full retained tail with
-`jobs` logs.
+tail for `succeeded` jobs, and at most 160 lines from the last 16 KiB for
+`failed` and `timed_out` jobs). The excerpt can start partway through a line so
+a long final line stays visible even before trailing blank lines. The excerpt
+reads as many log pages as it needs. A timeout reports the settled duration
+and names the configured limit. A job lost to a host restart states that its
+output is unavailable and that zero retained bytes does not mean the command
+produced no output. The excerpt is labelled as untrusted command output, and
+the text says when earlier output is omitted. Managed jobs retain a bounded
+log tail; they do not write a complete output file. `details` carries the same
+facts as `{ job, command, tail }`, where `tail` is `{ text, omitted,
+outputBytes }`; the raw text keeps terminal controls, the model-visible text
+drops them. Read the full retained tail with `jobs` logs (or pass `tail: true`
+to read the last page directly).
 
 No message is sent for a job that ends `cancelled`: the caller requested that
 cancellation through `jobs`, or the session is shutting down. A service that
@@ -88,16 +93,18 @@ state, so completions during or after ordinary work continue it as usual.
 
 ### Ending a turn while jobs run
 
-An ordinary session registers `jobs_yield`. While background jobs of the
-session still run and no other work of the agent is ready, the agent calls it
-with one short `note` for the operator (1 to 1200 characters): what still runs
-and what happens next. The
-call returns `terminate: true`, so Pi requests no further model reply when every
-call of that tool batch ends the turn, and the agent writes no chat text with
-it. Each job's completion message starts the next turn. The note and the card
-cover only the session's jobs: when other open work of the session has its own
-tool that ends the turn, the description asks for that call in the same batch,
-so that each kind of open work has its own card.
+An ordinary session registers `jobs_yield` with `exposure: "model-only"`, so
+codemode scripts cannot call it and drop `terminate: true`. While background
+jobs of the session still run and no other work of the agent is ready, the
+agent calls it with one short `note` for the operator (1 to 1200 characters):
+what still runs and what happens next. The call returns `terminate: true`, so
+Pi requests no further model reply when every call of that tool batch ends the
+turn, and the agent writes no chat text with it. Each job's completion message
+starts the next turn. The note and the card cover only the session's jobs:
+when other open work of the session has its own tool that ends the turn, the
+description asks for that call in the same batch, so that each kind of open
+work has its own card. Do not batch `jobs_yield` with `bash` in the same tool
+round; tool calls in one batch run in parallel.
 
 ```json
 {"note":"The test suite runs in the background; its result follows when it settles."}
@@ -279,9 +286,10 @@ request ID derived from the persistent launching tool task ID, so a retry never
 admits it twice. Distinct tool tasks retain distinct completion identities even
 when their provider call IDs match; the input keeps the provider call ID as
 metadata.
-A busy conversation receives it as a follow-up after its current run; an idle
-conversation starts a run from it. Cancellation settles the task `aborted` and
-admits nothing.
+A busy conversation receives it at the next tool-round boundary (`whenBusy: "steer"`,
+which does not interrupt running tools); an idle conversation starts a run from
+it. Cancellation settles the task `aborted` and admits nothing. The native
+`jobs` tool explicitly declares `replay: "unsafe"`.
 Before completion delivery, the task commits the terminal execution result and
 its bounded completion payload together in a delivery checkpoint. It then
 submits the completion with the retained request ID and commits the same result
@@ -315,13 +323,16 @@ per host process.
 {"action":"status","id":"<job.id>"}
 {"action":"logs","id":"<job.id>"}
 {"action":"logs","id":"<job.id>","cursor":16384}
+{"action":"logs","id":"<job.id>","tail":true,"maxBytes":8192}
 {"action":"cancel","id":"<job.id>"}
 ```
 
 Pass these management requests to `jobs`. Use the returned `next` cursor for
-the next log page, rather than the illustrative cursor above. Read `more` to
-check whether another page is available. Use these requests for logs and
-cancellation while a job runs, not to poll for completion; the completion
+the next log page, rather than the illustrative cursor above. Pass `tail: true`
+(without `cursor`) to read the last readable page ending at `end`, and optional
+`maxBytes` (`1` to `16384`) to cap the returned byte size below 16 KiB. Read
+`more` to check whether another page is available. Use these requests for logs
+and cancellation while a job runs, not to poll for completion; the completion
 message above carries the outcome.
 
 #### Jobs in the Agent work view
@@ -331,31 +342,42 @@ shows under that agent, and the **Jobs** tab (`j`) lists only the agents that
 run one. A click on the command opens this view for that agent. From ordinary
 `/agent` or the attached Agent terminal, **Owner views → Jobs** (`o` opens
 Owner views) opens it too, also when no command runs. The view reads that
-conversation's native background jobs. It does not show ordinary `/jobs`
-records, read command output, run commands, or cancel work.
+conversation's native background jobs, displays live or retained completion
+output, and lets the operator cancel queued or running jobs. It does not show
+ordinary `/jobs` records or launch commands.
 
 The latest page puts open job tasks before the newest finished jobs, so a
 long-running command stays visible even after newer jobs finish. Each row
 shows the observed state and a command preview. Select a row for the command,
-execution directory, recorded start and end times, and outcome. Press Enter
-for a full-width detail view. Elapsed times stop at the end time or at the
-snapshot time. A running state does not prove process readiness.
+execution directory, recorded start and end times, outcome, and a preview of
+its latest output lines. Press Enter for a full-width detail view where
+PageUp and PageDown scroll metadata and output. Elapsed times on the latest
+page tick locally every second while an open job exists and stop at the end
+time or on older pages. A running state does not prove process readiness.
 
 Press `r` to refresh or to return from an older page to the latest jobs.
-Press `]` for older finished jobs when the view offers that action. The view
-never polls. If the host does not answer, the view reports unavailability or
-marks the previous page stale. A stopped host does not advertise owner views;
-looking for Jobs does not start it.
+Press `]` for older finished jobs when the view offers that action. Press `c`
+to cancel the selected queued or running job directly (quiet cancellation,
+never blocked by background reads; acknowledged cancellation moves the state
+to `Stopping` until settlement). Inside the Enter detail view of an open job,
+output refreshes every 2 seconds while open and pauses on settlement or error;
+the list view never polls in the background. If the host does not answer, the
+view reports unavailability or marks the previous page stale. A stopped host
+does not advertise owner views; looking for Jobs does not start it.
 
 The panel uses the contribution's `jobs` command, not the `jobs` tool. The
 command requires operator origin. With no structured data it returns navigation
-help. Its sole structured request is `{ op: "list", cursor? }`. The response
-contains `{ jobs, observedAt, next?, openIncomplete? }`. `next` is the opaque
-continuation for the next finished page. The latest page reads at most eight
-pending tasks, eight running tasks, and twelve finished tasks. Older pages
-read at most twelve finished tasks. `openIncomplete` marks a bounded prefix
-when the open-task reads reach their limits. The command previews are flattened,
-control-free and limited to 512 characters. All reads use the bound
+help. Its structured request union is `{ op: "list", cursor? }`,
+`{ op: "output", id }`, and `{ op: "cancel", id }`. `list` returns
+`{ jobs, observedAt, next?, openIncomplete? }`; `output` reads up to 16 KiB /
+200 lines from the host process's live ring buffer or falls back to a bounded
+scan of the conversation's `jobs.completion` entries (`source`: `live`,
+`completion`, or `unavailable`); `cancel` aborts an owned queued or running
+task quietly and returns `{ job, observedAt }`. The latest page reads at most
+eight pending tasks, eight running tasks, and twelve finished tasks. Older
+pages read at most twelve finished tasks. `openIncomplete` marks a bounded
+prefix when the open-task reads reach their limits. The command previews are
+flattened, control-free and limited to 512 characters. All reads use the bound
 conversation's native task records. No snapshot is a session-wide job count.
 
 ### Next step while a job runs
@@ -452,9 +474,11 @@ reads the job records and starts nothing.
   The dot uses the footer's colours: yellow while the job runs, red when it
   failed or timed out, grey hollow otherwise.
 - For a local job, a rule names the selected job's exit code or time limit and
-  its folder, and the rest of the view shows the last lines of its output,
-  wrapped to the width. The view reads the records and the output again every
-  second while it is open.
+  its folder (plus `scrolled` while paused above the bottom), and the rest of
+  the view shows the retained output wrapped to the width. PageUp and PageDown
+  (or mouse wheel over the output pane) scroll back through the full retained
+  256 KiB tail; live output follows the bottom until you scroll up. The view
+  reads the records and the output again every second while it is open.
 - Up and Down, or the wheel, select a job; a click on a row selects it. `c`
   cancels the selected **local** job while it runs, through the same path as
   `jobs cancel`, so it delivers no completion. Escape closes the view; a click

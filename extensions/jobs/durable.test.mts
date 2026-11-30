@@ -24,7 +24,7 @@ import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import { createJobsContribution, JOB_TASK_NAME, type DurableContributionHost, type JobInput } from "./durable.ts";
 import { admittedNextStep, TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
-import { FINISHED_LIMIT, readPanelSnapshot } from "./panel-protocol.ts";
+import { FINISHED_LIMIT, readPanelCancel, readPanelOutput, readPanelSnapshot } from "./panel-protocol.ts";
 
 const ENTRYPOINT = fileURLToPath(new URL("./index.ts", import.meta.url));
 const context = BACKGROUND_CONTEXT;
@@ -796,7 +796,7 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 		const command = contribution.commands.find(({ name }) => name === contribution.panel.command);
 		assert.ok(command);
 		const request = (conversation: Durable.Conversation, data?: JsonValue, origin: "operator" | "model" = "operator") =>
-			command.run({ args: "", conversation, context, origin, ...(data === undefined ? {} : { data }) });
+			command.run({ args: "", conversation, harness, context, origin, ...(data === undefined ? {} : { data }) });
 		const load = async (conversation: Durable.Conversation, cursor?: Record<string, JsonValue>) => {
 			const result = await request(conversation, { op: "list", ...(cursor === undefined ? {} : { cursor }) });
 			assert.ok(typeof result !== "string");
@@ -806,7 +806,11 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 		assert.match(String(await request(owner)), /Owner views → Jobs/u);
 		assert.deepEqual((await load(other)).jobs, []);
 		await assert.rejects(request(owner, { op: "list" }, "model"), /operator view/);
-		await assert.rejects(request(owner, { op: "cancel" }), /accepts only/);
+		await assert.rejects(request(owner, { op: "output", id: 1 }, "model"), /operator view/);
+		await assert.rejects(request(owner, { op: "cancel", id: 1 }, "model"), /operator view/);
+		await assert.rejects(request(owner, { op: "bogus" }), /Jobs accepts/);
+		await assert.rejects(request(owner, { op: "cancel" }), /positive integer/);
+		await assert.rejects(request(owner, { op: "output" }), /positive integer/);
 		await assert.rejects(request(owner, { op: "list", conversationId: other.id }), /accepts only/);
 		await assert.rejects(request(owner, { op: "list", cursor: "no" }), /continuation/);
 		await assert.rejects(request(owner, { op: "list", cursor: { head: "x".repeat(260) } }), /continuation/);
@@ -853,6 +857,28 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 		);
 		assert.equal((await owner.context(context)).head?.id, head, "a Jobs read does not write an entry or start a turn");
 		assert.equal((await taskRecord(harness, liveId)).abortRequested, false);
+
+		// Output read succeeds for owned jobs and rejects foreign conversation jobs.
+		const finishedOutRaw = await request(owner, { op: "output", id: finished[0] });
+		assert.ok(typeof finishedOutRaw !== "string");
+		const finishedOut = readPanelOutput(finishedOutRaw.data);
+		assert.equal(finishedOut.available, true);
+		assert.match(finishedOut.text, /PROTECTED OUTPUT/u);
+		await assert.rejects(request(other, { op: "output", id: finished[0] }), /Unknown job ID/u);
+		await assert.rejects(request(other, { op: "cancel", id: Number(liveId) }), /Unknown job ID/u);
+
+		// Operator cancel aborts the running task quietly and admits no completion entry.
+		const beforeCancelCompletions = (await completionEntries(owner)).length;
+		const cancelRaw = await request(owner, { op: "cancel", id: Number(liveId) });
+		assert.ok(typeof cancelRaw !== "string");
+		const cancelled = readPanelCancel(cancelRaw.data);
+		assert.equal(cancelled.job.id, Number(liveId));
+		assert.ok(cancelled.job.state === "Stopping" || cancelled.job.state === "Cancelled");
+		await until(
+			async () => (await taskRecord(harness, liveId)).state.status === "terminal",
+			"operator cancel settles the running job",
+		);
+		assert.equal((await completionEntries(owner)).length, beforeCancelCompletions);
 	} finally {
 		await instance.close();
 	}
@@ -1096,10 +1122,10 @@ test("reads of a running job tell the agent to end the run, and the third check 
 		await say(conversation, "CHECK the job");
 		const [admission, , first, invalid, logs, refused, , afterWork] = await toolResults(conversation);
 		assert.equal(invalid?.isError, true, "the call without a command never runs");
-		const arrival = "its completion arrives as a new input only after this run ends";
+		const arrival = "its completion arrives automatically at your next tool boundary once it finishes";
 		const end =
 			"Continue other ready work; if none is ready, end this run now, and the completion starts the next run.";
-		const firstStep = `Job ${admitted} still runs. If you are waiting for it to finish, do not check it again: ${arrival}, so another check only postpones it. ${end}`;
+		const firstStep = `Job ${admitted} still runs. Checking it again wastes turns and does not make it finish sooner: ${arrival}. ${end}`;
 		assert.ok(admission?.text.endsWith(`\n\n${admittedNextStep(admitted, "run")}`), admission?.text);
 		assert.ok(first?.text.endsWith(`\n\n${firstStep}`), first?.text);
 		const second = `This is check 2 of job ${admitted} in a row while it runs, and check 3 in a row is refused. If you are waiting for it to finish, stop checking: ${arrival}. ${end}`;
@@ -1109,7 +1135,7 @@ test("reads of a running job tell the agent to end the run, and the third check 
 		assert.match(
 			refused?.text ?? "",
 			new RegExp(
-				`Refused: this would be check 3 of job ${admitted} in a row while it runs, and checks in a row only hold the run open as a timed wait\\. This call returns nothing\\.`,
+				`Refused: this would be check 3 of job ${admitted} in a row while it runs, and checks in a row waste turns without making it finish sooner\\. This call returns nothing\\.`,
 				"u",
 			),
 		);
@@ -1628,6 +1654,141 @@ test("cancellation settles quietly, another conversation cannot reach the job, a
 		const record = await taskRecord(two.harness, long);
 		assert.equal(record.state.status, "terminal");
 		assert.equal((record.state.outcome as { result?: { status: string } }).result?.status, "lost");
+	} finally {
+		await two.close();
+	}
+});
+
+test("durable jobs delivers completions at the next tool boundary, supports tail/maxBytes, declares replay unsafe, and reads post-restart output from completion entries", {
+	timeout: 25_000,
+}, async () => {
+	const storagePath = join(root, "jobs-evo-durable.sqlite");
+	const doneMarker = join(root, "bg-done-marker");
+	let bgId = "";
+	let sawCompletionMidRun = false;
+	let step = 0;
+	const nextStepCall = () => {
+		const calls = [
+			fauxToolCall("bash", {
+				command: `printf 'l1\\nl2\\nl3\\nl4\\n'; touch ${doneMarker}; exit 3`,
+				background: true,
+				timeout: 20,
+			}),
+			// Foreground work that waits for the background job to finish so completion arrives during this tool round.
+			fauxToolCall("bash", {
+				command: `while [ ! -f ${doneMarker} ]; do sleep 0.02; done; sleep 0.15; printf fg-done`,
+			}),
+			fauxToolCall("jobs", { action: "logs", id: bgId, tail: true, maxBytes: 6 }),
+		];
+		const call = calls[step++];
+		return call ? fauxAssistantMessage([call], { stopReason: "toolUse" }) : fauxAssistantMessage("Finished.");
+	};
+	const oneShot = (
+		toolResult: { name: string; text: string; isError: boolean } | undefined,
+		doneText: string,
+		call: ReturnType<typeof fauxToolCall>,
+	) => (toolResult ? fauxAssistantMessage(doneText) : fauxAssistantMessage(call, { stopReason: "toolUse" }));
+	const one = await openHarness(
+		await openNodeSqliteStorage(storagePath),
+		(userText, toolResult) => {
+			if (userText === "READ_TAIL")
+				return oneShot(
+					toolResult,
+					"Read tail.",
+					fauxToolCall("jobs", { action: "logs", id: bgId, tail: true, maxBytes: 6 }),
+				);
+			if (userText === "LAUNCH_CANCEL")
+				return oneShot(
+					toolResult,
+					"Launched cancel target.",
+					fauxToolCall("bash", { command: "sleep 30", background: true, timeout: 30 }),
+				);
+			if (userText.startsWith("Background job ")) {
+				if (step > 0 && step < 4) sawCompletionMidRun = true;
+				return fauxAssistantMessage("Received completion.");
+			}
+			if (toolResult?.name === "bash" && bgId === "") bgId = jobIdOf(toolResult.text);
+			return nextStepCall();
+		},
+		{ responses: 12 },
+	);
+	let conversationId: Durable.ConversationId;
+	let cancelledId = "";
+	try {
+		const jobsExt = await one.contribution.create(one.host);
+		const jobsDef = jobsExt.tools?.find((tool) => tool.name === "jobs");
+		assert.equal(jobsDef?.replay, "unsafe", "jobs tool explicitly declares replay: unsafe");
+
+		const conversation = await one.harness.root(context, {
+			agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: root },
+		});
+		conversationId = conversation.id;
+		await say(conversation, "RUN mid-run steer and tail");
+		assert.equal(sawCompletionMidRun, true, "completion arrived at the next tool boundary during the active run");
+
+		// Explicitly exercise tail + maxBytes on the Durable jobs tool and verify its byte range.
+		await say(conversation, "READ_TAIL");
+		const tailResult = (await toolResults(conversation)).filter((item) => item.name === "jobs").at(-1);
+		assert.ok(tailResult && !tailResult.isError, tailResult?.text);
+		assert.match(tailResult.text, /"start":\s*6/u);
+		assert.match(tailResult.text, /l3\nl4\n/u);
+
+		// Launch and cancel a job so we can verify unavailable output after restart.
+		const command = one.contribution.commands.find(({ name }) => name === "jobs");
+		assert.ok(command);
+		await say(conversation, "LAUNCH_CANCEL");
+		const cancelBash = (await toolResults(conversation)).filter((item) => item.name === "bash").at(-1);
+		assert.ok(cancelBash && !cancelBash.isError);
+		cancelledId = jobIdOf(cancelBash.text);
+		await command.run({
+			args: "",
+			conversation,
+			harness: one.harness,
+			context,
+			origin: "operator",
+			data: { op: "cancel", id: Number(cancelledId) },
+		});
+		await until(
+			async () => (await taskRecord(one.harness, cancelledId)).state.status === "terminal",
+			"cancelled settles",
+		);
+	} finally {
+		await one.close();
+	}
+
+	// Reopen on a fresh host (empty LiveJobs): completed job output falls back to jobs.completion entry; cancelled is unavailable.
+	const two = await openHarness(await openNodeSqliteStorage(storagePath), () => fauxAssistantMessage("Done."));
+	try {
+		const conversation = await two.harness.conversation(conversationId, context);
+		assert.ok(conversation);
+		const command = two.contribution.commands.find(({ name }) => name === "jobs");
+		assert.ok(command);
+		const completedRaw = await command.run({
+			args: "",
+			conversation,
+			harness: two.harness,
+			context,
+			origin: "operator",
+			data: { op: "output", id: Number(bgId) },
+		});
+		assert.ok(typeof completedRaw !== "string");
+		const completedOut = readPanelOutput(completedRaw.data);
+		assert.equal(completedOut.available, true);
+		assert.equal(completedOut.source, "completion");
+		assert.match(completedOut.text, /l4/u);
+
+		const cancelledRaw = await command.run({
+			args: "",
+			conversation,
+			harness: two.harness,
+			context,
+			origin: "operator",
+			data: { op: "output", id: Number(cancelledId) },
+		});
+		assert.ok(typeof cancelledRaw !== "string");
+		const cancelledOut = readPanelOutput(cancelledRaw.data);
+		assert.equal(cancelledOut.available, false);
+		assert.equal(cancelledOut.source, "unavailable");
 	} finally {
 		await two.close();
 	}

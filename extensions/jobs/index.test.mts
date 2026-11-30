@@ -246,7 +246,13 @@ describe("Command Jobs adapter", () => {
 			const schema = pi.tool("bash").outputSchema;
 			assert.ok("anyOf" in schema && Array.isArray(schema.anyOf));
 			assert.deepEqual(schema.anyOf[0], createBashToolDefinition(root).outputSchema);
-			assert.deepEqual(Object.keys(pi.tool("jobs").parameters.properties), ["action", "id", "cursor"]);
+			assert.deepEqual(Object.keys(pi.tool("jobs").parameters.properties), [
+				"action",
+				"id",
+				"cursor",
+				"tail",
+				"maxBytes",
+			]);
 			assert.equal(pi.tool("jobs").parameters.additionalProperties, false);
 			const output = compile(pi.tool("jobs").outputSchema);
 			const listed = { id: "fixture", status: "running", startedAt: 0, cancellationRequested: false };
@@ -260,8 +266,12 @@ describe("Command Jobs adapter", () => {
 			assert.equal(output.check({ jobs: [{ ...listed, endedAt: "invalid" }] }), false);
 			assert.deepEqual((await call("jobs", { action: "list" })).details, { jobs: [] });
 			await assert.rejects(call("jobs", { action: "status" }), /requires a job id/);
-			await assert.rejects(call("jobs", { action: "list", id: "x" }), /no id or cursor/);
+			await assert.rejects(call("jobs", { action: "list", id: "x" }), /no id, cursor, tail, or maxBytes/);
+			await assert.rejects(call("jobs", { action: "list", tail: true }), /no id, cursor, tail, or maxBytes/);
+			await assert.rejects(call("jobs", { action: "list", maxBytes: 1024 }), /no id, cursor, tail, or maxBytes/);
 			await assert.rejects(call("jobs", { action: "status", id: "x", cursor: 0 }), /Only logs/);
+			await assert.rejects(call("jobs", { action: "status", id: "x", tail: true }), /Only logs/);
+			await assert.rejects(call("jobs", { action: "cancel", id: "x", maxBytes: 1024 }), /Only logs/);
 			await assert.rejects(call("jobs", { action: "status", id: "unknown" }), /Unknown job/);
 		} finally {
 			await pi.shutdown();
@@ -1028,6 +1038,8 @@ describe("Command Jobs adapter", () => {
 			assert.equal((await trusted.call("bash", { command: 'printf "%s" "$JOB_FIXTURE"' })).content[0].text, "trusted");
 			const started = await trusted.call("bash", { command: 'printf "%s" "$JOB_FIXTURE"', background: true });
 			const id = jobOf(started).id;
+			assert.equal(jobOf(started).commandPreview, 'printf "%s" "$JOB_FIXTURE"');
+			assert.doesNotMatch(jobOf(started).commandPreview ?? "", /JOB_FIXTURE=trusted/);
 			await settled(trusted.call, id);
 			assert.equal(detailsOf(await trusted.call("jobs", { action: "logs", id })).text, "trusted");
 			assert.equal(
@@ -1042,6 +1054,60 @@ describe("Command Jobs adapter", () => {
 		} finally {
 			await trusted.pi.shutdown();
 			await untrusted.pi.shutdown();
+		}
+	});
+
+	it("supports tail and maxBytes log reads, enforces CheckStreak on tail reads, and delivers completions via steer only under steeringMode all", async () => {
+		const cwd = join(root, "steering-and-tail");
+		await mkdir(join(cwd, ".pi"), { recursive: true });
+		await writeFile(join(cwd, ".pi", "settings.json"), JSON.stringify({ steeringMode: "all" }));
+		const steerSession = setup(cwd, true, undefined, "tui");
+		const defaultSession = setup(cwd, false, undefined, "tui");
+		try {
+			// Verify steeringMode: "all" uses boundary wording and deliverAs: "steer" while busy.
+			steerSession.pi.idle = false;
+			const steerStart = await steerSession.call("bash", {
+				command: "printf 'a\\nb\\nc\\nd\\ne\\n'; exit 2",
+				background: true,
+			});
+			assert.match(textOf(steerStart), /next tool boundary/u);
+			const steerJob = jobOf(steerStart);
+			const steerSent = await completion(steerSession.pi, steerJob.id);
+			assert.equal(steerSent.options?.deliverAs, "steer");
+			assert.equal(steerSent.options?.triggerTurn, true);
+
+			// Verify default steeringMode ("one-at-a-time") keeps end-of-turn wording and deliverAs: "followUp".
+			defaultSession.pi.idle = false;
+			const defaultStart = await defaultSession.call("bash", { command: "printf ok", background: true });
+			assert.match(textOf(defaultStart), /after your turn ends/u);
+			const defaultSent = await completion(defaultSession.pi, jobOf(defaultStart).id);
+			assert.equal(defaultSent.options?.deliverAs, "followUp");
+
+			// Verify tail and maxBytes on settled logs and mutual exclusion with cursor.
+			await assert.rejects(
+				steerSession.call("jobs", { action: "logs", id: steerJob.id, tail: true, cursor: 0 }),
+				/cannot be combined/u,
+			);
+			const tailPage = detailsOf(
+				await steerSession.call("jobs", { action: "logs", id: steerJob.id, tail: true, maxBytes: 4 }),
+			);
+			assert.equal(tailPage.text, "d\ne\n");
+			assert.equal(tailPage.start, 6);
+			assert.equal(tailPage.next, 10);
+			assert.equal(tailPage.more, false);
+
+			// Verify tail: true on a running job counts toward CheckStreak and hits the 3rd-check refusal.
+			const running = jobOf(await steerSession.call("bash", { command: "sleep 10", background: true, timeout: 10 }));
+			await steerSession.call("jobs", { action: "logs", id: running.id, tail: true });
+			await steerSession.call("jobs", { action: "logs", id: running.id, tail: true });
+			await assert.rejects(
+				steerSession.call("jobs", { action: "logs", id: running.id, tail: true }),
+				/Refused: this would be check 3/u,
+			);
+			await steerSession.call("jobs", { action: "cancel", id: running.id });
+		} finally {
+			await steerSession.pi.shutdown();
+			await defaultSession.pi.shutdown();
 		}
 	});
 });

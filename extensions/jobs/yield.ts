@@ -10,6 +10,7 @@
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { arr, int, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
 import { JOB_COMPLETION_MESSAGE } from "./completion.ts";
+import { callsNoTool } from "./next-step.ts";
 
 export const YIELD_TOOL = "jobs_yield";
 export const YIELD_NOTE_CHARS = 1200;
@@ -62,7 +63,7 @@ export const YIELD_GUIDELINE =
 export const YIELD_ENDED_TEXT = "The turn ends here: write no chat text. Each job completion starts the next turn.";
 
 export const YIELD_REFUSED =
-	"No job completion is coming: this session has no running job and no completion still to arrive. Give your answer as a text message.";
+	"No job completion is coming: this session has no running job and no completion still to arrive. If you just started a background job in this same tool batch, call jobs_yield alone in the next turn; tool calls in one batch run in parallel. Otherwise, give your answer as a text message.";
 
 /** Custom message type of the request to state the complete answer again after a later job completion. */
 export const COMPLETE_ANSWER_TYPE = "jobs-complete-answer";
@@ -99,7 +100,8 @@ export class LateCompletion {
 			message.role === "assistant" &&
 			message.stopReason !== "error" &&
 			message.stopReason !== "aborted" &&
-			hasText(message.content)
+			hasText(message.content) &&
+			callsNoTool(message.content)
 		) {
 			this.answered = true;
 		}
@@ -159,6 +161,9 @@ export function registerYield(pi: Pick<ExtensionAPI, "registerTool" | "on">, opt
 		promptGuidelines: [YIELD_GUIDELINE],
 		parameters: YieldParams,
 		outputSchema: YieldOutputSchema,
+		// A nested call's `terminate` does not reach the model's tool batch, so a script that called the tool would
+		// continue the turn while its result reads as a yield. Only the model's own batch can end the turn.
+		exposure: "model-only",
 		async execute(_callId, input: Static<typeof YieldParams>, signal, _update, _ctx: ExtensionContext) {
 			signal?.throwIfAborted();
 			if (typeof input?.note !== "string" || input.note.trim().length === 0 || input.note.length > YIELD_NOTE_CHARS)

@@ -15,7 +15,7 @@ import {
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import type { DisplayJob } from "./agent-activity.ts";
-import { completionTail, displayText } from "./completion.ts";
+import { displayText } from "./completion.ts";
 import type { JobLogs, JobSnapshot } from "./manager.ts";
 
 /** What the view reads and does; the extension binds it to its job manager. */
@@ -143,14 +143,25 @@ function oneLine(text: string): string {
 	return displayText(text).replace(/\t/gu, "  ").replace(/\n/gu, " ").trimEnd();
 }
 
-/** The last lines of a job's retained output as a terminal would leave them: a carriage return rewrites its line. */
+/** Retained output lines as a terminal would leave them: pages through the full retained tail and collapses carriage returns. */
 export function outputLines(source: Pick<JobsSource, "logs">, id: string): string[] {
-	const tail = completionTail((cursor) => source.logs(id, cursor));
-	if (tail.text === "") return [];
-	return tail.text.split("\n").map((line) => {
-		const text = line.replace(/\r+$/u, "");
-		return oneLine(text.slice(text.lastIndexOf("\r") + 1));
-	});
+	let cursor: number | undefined;
+	let text = "";
+	for (let pages = 0; pages < 32; pages++) {
+		const page = source.logs(id, cursor);
+		text += page.text;
+		if (!page.more) break;
+		if (cursor !== undefined && page.next <= cursor) break;
+		cursor = page.next;
+	}
+	if (text === "") return [];
+	return text
+		.replace(/\n$/u, "")
+		.split("\n")
+		.map((line) => {
+			const trimmed = line.replace(/\r+$/u, "");
+			return oneLine(trimmed.slice(trimmed.lastIndexOf("\r") + 1));
+		});
 }
 
 /** The folder with the home directory written as `~`. */
@@ -198,11 +209,15 @@ export interface JobsViewOptions {
 	readonly selected?: { id?: string };
 }
 
-/** The view component: Up and Down select, `c` cancels the selected running job, Escape closes. */
+/** The view component: Up and Down select, PageUp/PageDown scroll output, `c` cancels the selected running job, Escape closes. */
 export class JobsView {
+	readonly capturesViewportInput = true;
 	private rows: JobRow[] = [];
 	private output: string[] = [];
 	private top = 0;
+	private scrollOffset = 0;
+	private maxScroll = 0;
+	private outputHeight = 1;
 	private size = { width: 0, height: 0 };
 	private list = { top: 0, height: 0 };
 	private keyRow = { y: -1, targets: [] as KeyTarget[] };
@@ -221,8 +236,13 @@ export class JobsView {
 
 	/** Reads the jobs and the selected job's output again; the timer and every input call this, not each paint. */
 	refresh(): void {
+		const previousId = this.selection.id;
 		this.rows = jobRows(this.options.source.list(), this.now());
 		if (!this.rows.some((row) => row.id === this.selection.id)) this.selection.id = this.rows[0]?.id;
+		if (this.selection.id !== previousId) {
+			this.scrollOffset = 0;
+			this.maxScroll = 0;
+		}
 		const selected = this.selected();
 		try {
 			this.output = !selected || selected.agent ? [] : outputLines(this.options.source, selected.id);
@@ -245,8 +265,16 @@ export class JobsView {
 	private move(delta: number): void {
 		if (this.rows.length === 0) return;
 		const index = Math.min(this.rows.length - 1, Math.max(0, this.selectedIndex() + delta));
-		this.selection.id = this.rows[index]?.id;
+		if (this.selection.id !== this.rows[index]?.id) {
+			this.selection.id = this.rows[index]?.id;
+			this.scrollOffset = 0;
+		}
 		this.refresh();
+	}
+
+	private scrollOutput(delta: number): void {
+		if (this.maxScroll <= 0) return;
+		this.scrollOffset = Math.max(0, Math.min(this.maxScroll, this.scrollOffset + delta));
 	}
 
 	private cancelSelected(): void {
@@ -260,10 +288,11 @@ export class JobsView {
 		this.refresh();
 	}
 
-	/** The keys that work now; Cancel only while the selected job runs. */
+	/** The keys that work now; Cancel only while the selected job runs; Scroll when retained output exceeds the pane. */
 	keys(): Array<{ key: string; text: string; label: string }> {
 		const keys: Array<{ key: string; text: string; label: string }> = [];
 		if (this.rows.length > 1) keys.push({ key: "up/down", text: "↑↓", label: "select" });
+		if (this.maxScroll > 0) keys.push({ key: "pgup/pgdn", text: "pgup/pgdn", label: "scroll" });
 		const row = this.selected();
 		if (row?.state === "running" && !row.agent) keys.push({ key: "c", text: "c", label: "cancel" });
 		keys.push({ key: "escape", text: "esc", label: "close" });
@@ -277,21 +306,31 @@ export class JobsView {
 		}
 		if (matchesKey(data, "up")) this.move(-1);
 		else if (matchesKey(data, "down")) this.move(1);
+		else if (matchesKey(data, "pageUp")) this.scrollOutput(Math.max(1, this.outputHeight - 1));
+		else if (matchesKey(data, "pageDown")) this.scrollOutput(-Math.max(1, this.outputHeight - 1));
 		else if ((decodeKittyPrintable(data) ?? data) === "c") this.cancelSelected();
 		else return;
 		this.options.requestRender();
 	}
 
-	/** Completed left clicks select a row or run a key-row control; wheel turns move the selection. */
+	/** Completed left clicks select a row or run a key-row control; wheel turns move the selection or scroll output. */
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
 		if (event.shift || event.alt || event.ctrl) return undefined;
 		if (event.width !== this.size.width || event.height !== this.size.height) return undefined;
-		if (event.type === "wheel") {
-			this.move((event.wheelDelta ?? 0) < 0 ? -1 : 1);
-			return { handled: true };
-		}
+		if (event.type === "wheel") return this.handleWheel(event);
 		if (event.button !== "left" || (event.type !== "press" && event.type !== "click")) return undefined;
 		return this.handleControl(event);
+	}
+
+	private handleWheel(event: TuiMouseEvent): TuiMouseEventResult {
+		const up = (event.wheelDelta ?? 0) < 0;
+		if (event.y > this.list.top + this.list.height && this.maxScroll > 0) {
+			this.scrollOutput(up ? 3 : -3);
+			this.options.requestRender();
+		} else {
+			this.move(up ? -1 : 1);
+		}
+		return { handled: true };
 	}
 
 	private handleControl(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -303,6 +342,7 @@ export class JobsView {
 			const row = this.rows[this.top + event.y - this.list.top];
 			if (event.y < this.list.top || event.y >= this.list.top + this.list.height || !row) return undefined;
 			if (event.type === "click") {
+				if (this.selection.id !== row.id) this.scrollOffset = 0;
 				this.selection.id = row.id;
 				this.refresh();
 			}
@@ -313,7 +353,13 @@ export class JobsView {
 	private clickKey(target: KeyTarget): void {
 		if (target.key === "escape") this.options.close();
 		else if (target.key === "c") this.cancelSelected();
-		else this.move(target.key === "up" ? -1 : 1);
+		else if (target.key === "pgup") {
+			this.scrollOutput(Math.max(1, this.outputHeight - 1));
+			this.options.requestRender();
+		} else if (target.key === "pgdn") {
+			this.scrollOutput(-Math.max(1, this.outputHeight - 1));
+			this.options.requestRender();
+		} else this.move(target.key === "up" ? -1 : 1);
 	}
 
 	/** Exactly the view's rows; without jobs it keeps to its title, the empty-state line and the key row. */
@@ -357,9 +403,12 @@ export class JobsView {
 			.slice(this.top, this.top + listHeight)
 			.map((row) => this.jobRow(row, width, row.id === this.selection.id));
 		const selected = this.selected();
-		if (selected) lines.push(this.outputRule(selected, width));
-		const outputHeight = height - lines.length;
+		const outputHeight = Math.max(0, height - lines.length - (selected ? 1 : 0));
+		this.outputHeight = Math.max(1, outputHeight);
 		if (selected?.agent) {
+			this.maxScroll = 0;
+			this.scrollOffset = 0;
+			lines.push(this.outputRule(selected, width));
 			const detail = [
 				`${agentLabel(selected.agent)} · ${selected.agent.identity}`,
 				selected.command,
@@ -374,13 +423,18 @@ export class JobsView {
 			return lines;
 		}
 		const theme = this.options.theme;
-		const output =
+		const wrappedOutput =
 			this.output.length > 0
-				? this.output
-						.slice(-outputHeight)
-						.flatMap((line) => (line === "" ? [""] : wrapTextWithAnsi(line, Math.max(1, width - 1))))
-						.slice(-outputHeight)
-						.map((line) => ` ${line}`)
+				? this.output.flatMap((line) => (line === "" ? [""] : wrapTextWithAnsi(line, Math.max(1, width - 1))))
+				: [];
+		this.maxScroll = Math.max(0, wrappedOutput.length - outputHeight);
+		this.scrollOffset = Math.min(this.scrollOffset, this.maxScroll);
+		if (selected) lines.push(this.outputRule(selected, width));
+		const end = wrappedOutput.length - this.scrollOffset;
+		const start = Math.max(0, end - outputHeight);
+		const output =
+			wrappedOutput.length > 0
+				? wrappedOutput.slice(start, end).map((line) => ` ${line}`)
 				: [
 						theme.fg(
 							"muted",
@@ -410,7 +464,8 @@ export class JobsView {
 		const theme = this.options.theme;
 		const rule = (text: string) => theme.fg("borderMuted", text);
 		const head = `${rule("─")}${theme.fg("muted", row.agent ? " Agent job " : " Output ")}`;
-		const outcome = outcomeText(row);
+		const baseOutcome = outcomeText(row);
+		const outcome = [this.scrollOffset > 0 ? "scrolled" : "", baseOutcome].filter(Boolean).join(" · ");
 		const tail =
 			outcome && visibleWidth(head) + visibleWidth(outcome) + 6 <= width
 				? `${theme.fg("muted", ` ${outcome} `)}${rule("─")}`
@@ -428,6 +483,7 @@ export class JobsView {
 			if (x + control.length > width) break;
 			text += `${theme.fg("accent", key.text)} ${theme.fg("muted", key.label)}  `;
 			if (key.key === "up/down") targets.push({ x, width: 1, key: "up" }, { x: x + 1, width: 1, key: "down" });
+			else if (key.key === "pgup/pgdn") targets.push({ x, width: 4, key: "pgup" }, { x: x + 5, width: 4, key: "pgdn" });
 			else targets.push({ x, width: control.length, key: key.key });
 			x += control.length + 2;
 		}

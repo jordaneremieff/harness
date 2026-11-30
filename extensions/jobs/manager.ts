@@ -33,11 +33,16 @@ export interface JobLogs {
 	id: string;
 	text: string;
 	earliest: number;
+	start?: number;
 	next: number;
 	end: number;
 	gap: boolean;
 	more: boolean;
 	pendingBytes: number;
+}
+export interface PageLogsOptions {
+	readonly tail?: boolean;
+	readonly maxBytes?: number;
 }
 
 /** Expected UTF-8 sequence length from a lead byte; 1 for an invalid lead. */
@@ -142,30 +147,85 @@ function continuationBound(buffer: Buffer, offset: number, length: number): numb
 }
 
 /** Decode and shrink the page until replacement characters also fit the byte limit. */
-function fitUtf8Page(buffer: Buffer, offset: number, length: number): { length: number; text: string } {
+function fitUtf8Page(
+	buffer: Buffer,
+	offset: number,
+	length: number,
+	maxBytes: number,
+): { length: number; text: string } {
 	let size = length;
 	let text = buffer.subarray(offset, offset + size).toString("utf8");
-	while (Buffer.byteLength(text) > JOB_LIMITS.pageBytes) {
-		size -= Math.max(1, Math.ceil((Buffer.byteLength(text) - JOB_LIMITS.pageBytes) / 3));
+	while (Buffer.byteLength(text) > maxBytes) {
+		size -= Math.max(1, Math.ceil((Buffer.byteLength(text) - maxBytes) / 3));
 		size = continuationBound(buffer, offset, size);
 		text = buffer.subarray(offset, offset + size).toString("utf8");
 	}
 	return { length: size, text };
 }
 
+/** Advance past UTF-8 continuation bytes so a tail slice does not start mid-character. */
+function forwardUtf8Bound(buffer: Buffer, start: number, limit: number): number {
+	let index = start;
+	while (index < limit && (buffer[index] & 0xc0) === 0x80) index++;
+	return index;
+}
+
+/** Start offset within `[minStart, end)` keeping at most `pageLines` trailing lines. */
+function tailLineStart(buffer: Buffer, minStart: number, end: number): number {
+	if (end <= minStart) return end;
+	let lines = 0;
+	// Ignore one trailing newline so `"a\nb\n"` counts as two lines, not three.
+	const last = buffer[end - 1] === 10 ? end - 2 : end - 1;
+	for (let index = last; index >= minStart; index--) {
+		if (buffer[index] === 10 && ++lines === JOB_LIMITS.pageLines) return index + 1;
+	}
+	return minStart;
+}
+
 /** One bounded page of a job's retained tail, measured in original output bytes; shared by every job runtime. */
-export function pageLogs(id: string, buffer: Buffer, end: number, running: boolean, cursor = 0): JobLogs {
-	if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > end) throw new Error("Invalid log cursor");
+export function pageLogs(
+	id: string,
+	buffer: Buffer,
+	end: number,
+	running: boolean,
+	cursor = 0,
+	options: PageLogsOptions = {},
+): JobLogs {
+	const maxBytes = options.maxBytes ?? JOB_LIMITS.pageBytes;
+	if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > JOB_LIMITS.pageBytes)
+		throw new Error(`Invalid maxBytes: must be an integer from 1 to ${JOB_LIMITS.pageBytes}`);
 	const earliest = end - buffer.length;
-	const start = Math.max(cursor, earliest);
-	const offset = start - earliest;
 	const readable = running ? readableUtf8Length(buffer) : buffer.length;
 	const pendingBytes = buffer.length - readable;
-	let length = Math.max(0, Math.min(readable - offset, JOB_LIMITS.pageBytes));
+	if (options.tail) {
+		let windowStart = forwardUtf8Bound(buffer, Math.max(0, readable - maxBytes), readable);
+		windowStart = tailLineStart(buffer, windowStart, readable);
+		let text = buffer.subarray(windowStart, readable).toString("utf8");
+		while (Buffer.byteLength(text) > maxBytes && windowStart < readable) {
+			const step = Math.max(1, Math.ceil((Buffer.byteLength(text) - maxBytes) / 3));
+			windowStart = forwardUtf8Bound(buffer, Math.min(readable, windowStart + step), readable);
+			text = buffer.subarray(windowStart, readable).toString("utf8");
+		}
+		return {
+			id,
+			text,
+			earliest,
+			start: earliest + windowStart,
+			next: earliest + readable,
+			end,
+			gap: false,
+			more: false,
+			pendingBytes,
+		};
+	}
+	if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > end) throw new Error("Invalid log cursor");
+	const start = Math.max(cursor, earliest);
+	const offset = start - earliest;
+	let length = Math.max(0, Math.min(readable - offset, maxBytes));
 	length = lineBound(buffer, offset, length);
 	// Preserve complete UTF-8 characters across ordinary page boundaries.
 	if (offset + length < buffer.length) length = continuationBound(buffer, offset, length);
-	const page = fitUtf8Page(buffer, offset, length);
+	const page = fitUtf8Page(buffer, offset, length, maxBytes);
 	const next = start + page.length;
 	return {
 		id,
@@ -192,6 +252,7 @@ export class JobManager {
 		env?: NodeJS.ProcessEnv,
 		timeoutSeconds?: number,
 		owner?: string,
+		preview?: string,
 	): JobSnapshot {
 		if (this.closed) throw new Error("Job manager is closed");
 		validateStartArgs(command, cwd, operations, timeoutSeconds, env);
@@ -207,7 +268,7 @@ export class JobManager {
 		const job: Job = {
 			snapshot: {
 				id: randomUUID(),
-				commandPreview: commandPreview(command),
+				commandPreview: preview ?? commandPreview(command),
 				cwd,
 				...(owner === undefined ? {} : { owner }),
 				status: "running",
@@ -277,9 +338,10 @@ export class JobManager {
 		await job.done;
 		return this.snapshot(job);
 	}
-	logs(id: string, cursor = 0): JobLogs {
+	logs(id: string, cursor?: number, options?: PageLogsOptions): JobLogs {
+		if (options?.tail && cursor !== undefined) throw new Error("tail cannot be combined with cursor");
 		const job = this.get(id);
-		return pageLogs(id, job.tail.read(), job.end, job.snapshot.status === "running", cursor);
+		return pageLogs(id, job.tail.read(), job.end, job.snapshot.status === "running", cursor, options);
 	}
 	cancel(id: string): JobSnapshot {
 		const job = this.get(id);

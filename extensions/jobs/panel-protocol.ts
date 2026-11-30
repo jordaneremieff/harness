@@ -3,6 +3,8 @@ import { displayText } from "./completion.ts";
 
 export const OPEN_LIMIT = 8;
 export const FINISHED_LIMIT = 12;
+export const OUTPUT_MAX_BYTES = 16 * 1024;
+export const COMPLETION_SCAN_LIMIT = 200;
 export const JOB_STATES = [
 	"Queued",
 	"Running",
@@ -13,6 +15,7 @@ export const JOB_STATES = [
 	"Timed out",
 	"Lost",
 ] as const;
+export const OUTPUT_SOURCES = ["live", "completion", "unavailable"] as const;
 
 export type PanelJob = {
 	id: number;
@@ -27,12 +30,29 @@ export type PanelJob = {
 };
 
 type Cursor = Record<string, JsonValue>;
-export type PanelRequest = { op: "list"; cursor?: Cursor };
+export type PanelRequest =
+	| { op: "list"; cursor?: Cursor }
+	| { op: "output"; id: number }
+	| { op: "cancel"; id: number };
 export type PanelSnapshot = {
 	jobs: PanelJob[];
 	observedAt: number;
 	next?: Cursor;
 	openIncomplete?: true;
+};
+export type PanelOutputSource = (typeof OUTPUT_SOURCES)[number];
+export type PanelOutput = {
+	id: number;
+	observedAt: number;
+	available: boolean;
+	source: PanelOutputSource;
+	text: string;
+	omitted: boolean;
+	outputBytes: number;
+};
+export type PanelCancel = {
+	job: PanelJob;
+	observedAt: number;
 };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -41,6 +61,10 @@ function object(value: unknown): value is Record<string, unknown> {
 
 function cursor(value: unknown): value is Cursor {
 	return object(value) && Object.keys(value).length > 0 && Buffer.byteLength(JSON.stringify(value)) <= 256;
+}
+
+function positiveId(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 export function panelText(value: string, max: number): string {
@@ -52,11 +76,22 @@ export function panelText(value: string, max: number): string {
 }
 
 export function readPanelRequest(value: JsonValue): PanelRequest {
-	if (!object(value) || value.op !== "list" || Object.keys(value).some((key) => key !== "op" && key !== "cursor"))
-		throw new Error("Jobs accepts only { op: 'list', cursor? }.");
-	if (!Object.hasOwn(value, "cursor")) return { op: "list" };
-	if (!cursor(value.cursor)) throw new Error("Use the continuation from the last Jobs page.");
-	return { op: "list", cursor: value.cursor };
+	if (!object(value) || typeof value.op !== "string")
+		throw new Error("Jobs accepts { op: 'list', cursor? }, { op: 'output', id }, or { op: 'cancel', id }.");
+	const keys = Object.keys(value);
+	if (value.op === "list") {
+		if (keys.some((key) => key !== "op" && key !== "cursor"))
+			throw new Error("Jobs list accepts only { op: 'list', cursor? }.");
+		if (!Object.hasOwn(value, "cursor")) return { op: "list" };
+		if (!cursor(value.cursor)) throw new Error("Use the continuation from the last Jobs page.");
+		return { op: "list", cursor: value.cursor };
+	}
+	if (value.op === "output" || value.op === "cancel") {
+		if (keys.some((key) => key !== "op" && key !== "id") || !positiveId(value.id))
+			throw new Error(`Jobs ${value.op} requires a positive integer job id.`);
+		return { op: value.op, id: value.id };
+	}
+	throw new Error("Jobs accepts { op: 'list', cursor? }, { op: 'output', id }, or { op: 'cancel', id }.");
 }
 
 function finite(value: unknown): value is number {
@@ -66,9 +101,7 @@ function finite(value: unknown): value is number {
 function readJob(value: unknown): PanelJob {
 	if (
 		!object(value) ||
-		!finite(value.id) ||
-		!Number.isSafeInteger(value.id) ||
-		value.id < 1 ||
+		!positiveId(value.id) ||
 		typeof value.command !== "string" ||
 		typeof value.state !== "string" ||
 		!JOB_STATES.some((state) => state === value.state)
@@ -108,4 +141,35 @@ export function readPanelSnapshot(value: unknown, older: boolean): PanelSnapshot
 		...(value.next === undefined ? {} : { next: value.next }),
 		...(value.openIncomplete === true ? { openIncomplete: true } : {}),
 	};
+}
+
+export function readPanelOutput(value: unknown): PanelOutput {
+	if (
+		!object(value) ||
+		!positiveId(value.id) ||
+		!finite(value.observedAt) ||
+		typeof value.available !== "boolean" ||
+		typeof value.source !== "string" ||
+		!OUTPUT_SOURCES.some((source) => source === value.source) ||
+		typeof value.text !== "string" ||
+		Buffer.byteLength(value.text) > OUTPUT_MAX_BYTES * 2 ||
+		typeof value.omitted !== "boolean" ||
+		!finite(value.outputBytes) ||
+		value.outputBytes < 0
+	)
+		throw new Error("Invalid job output from the host.");
+	return {
+		id: value.id,
+		observedAt: value.observedAt,
+		available: value.available,
+		source: value.source as PanelOutputSource,
+		text: displayText(value.text),
+		omitted: value.omitted,
+		outputBytes: Math.floor(value.outputBytes),
+	};
+}
+
+export function readPanelCancel(value: unknown): PanelCancel {
+	if (!object(value) || !finite(value.observedAt)) throw new Error("Invalid job cancellation response from the host.");
+	return { job: readJob(value.job), observedAt: value.observedAt };
 }

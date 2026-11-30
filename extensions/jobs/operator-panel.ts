@@ -9,13 +9,20 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
+import { displayText } from "./completion.ts";
 import {
 	panelText,
+	readPanelCancel,
+	readPanelOutput,
 	readPanelSnapshot,
 	type PanelJob,
+	type PanelOutput,
 	type PanelRequest,
 	type PanelSnapshot,
 } from "./panel-protocol.ts";
+
+export const LIST_TICK_MS = 1000;
+export const DETAIL_REFRESH_MS = 2000;
 
 type ViewTheme = Pick<Theme, "bold" | "fg">;
 
@@ -33,8 +40,10 @@ interface PanelHost extends ViewHost {
 type Action = {
 	id: string;
 	label: string;
+	short?: string;
 	key: string;
 	primary: boolean;
+	tone?: "accent" | "danger";
 	disabled?: string;
 	run(): void;
 };
@@ -48,6 +57,20 @@ type View = {
 	keys?(): readonly { keys: readonly string[]; label: string; priority?: number }[];
 	dispose?(): void;
 };
+
+interface OutputEntry {
+	readonly output?: PanelOutput;
+	readonly pending: boolean;
+	readonly error?: string;
+}
+
+function isOpenState(state: PanelJob["state"]): boolean {
+	return state === "Queued" || state === "Running" || state === "Stopping";
+}
+
+function isCancellable(state: PanelJob["state"]): boolean {
+	return state === "Queued" || state === "Running";
+}
 
 function resizeRows(lines: string[], width: number, height: number): string[] {
 	return Array.from({ length: height }, (_, i) => truncateToWidth(lines[i] ?? "", width));
@@ -66,7 +89,49 @@ function duration(job: PanelJob, observedAt: number): string | undefined {
 	return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
 }
 
-function detailLines(job: PanelJob, observedAt: number, theme: ViewTheme, width: number): string[] {
+/** Normalize raw text into displayable terminal lines, collapsing carriage-return rewrites. */
+function terminalLines(text: string): string[] {
+	if (!text) return [];
+	return text
+		.replace(/\n$/u, "")
+		.split("\n")
+		.map((line) => {
+			const trimmed = line.replace(/\r+$/u, "");
+			return displayText(trimmed.slice(trimmed.lastIndexOf("\r") + 1))
+				.replace(/\t/gu, "  ")
+				.trimEnd();
+		});
+}
+
+function outputHeader(entry: OutputEntry | undefined, theme: ViewTheme): string {
+	if (entry?.error) return theme.fg("warning", `Output unavailable · ${entry.error}`);
+	if (entry?.pending && !entry.output) return theme.fg("muted", "Reading output…");
+	const out = entry?.output;
+	if (!out) return theme.fg("muted", "Output");
+	if (!out.available) return theme.fg("muted", "Output unavailable.");
+	const parts = [out.source === "live" ? "Live output" : "Completion excerpt"];
+	if (out.outputBytes > 0) parts.push(`${out.outputBytes} bytes`);
+	if (out.omitted) parts.push("earlier output omitted");
+	if (entry.pending) parts.push("refreshing…");
+	return theme.fg("muted", parts.join(" · "));
+}
+
+function outputBodyLines(entry: OutputEntry | undefined, job: PanelJob, theme: ViewTheme, width: number): string[] {
+	if (entry?.error || (entry?.pending && !entry.output)) return [];
+	const out = entry?.output;
+	if (!out?.available) return [];
+	const lines = terminalLines(out.text);
+	if (lines.length === 0) return [theme.fg("muted", isOpenState(job.state) ? "No output yet." : "No output.")];
+	return lines.flatMap((line) => (line === "" ? [""] : wrapTextWithAnsi(line, Math.max(1, width))));
+}
+
+function metadataLines(
+	job: PanelJob,
+	observedAt: number,
+	theme: ViewTheme,
+	width: number,
+	cancelError?: string,
+): string[] {
 	const elapsed = duration(job, observedAt);
 	const facts = [job.state, ...(elapsed ? [elapsed] : [])];
 	if (job.exitCode !== undefined) facts.push(job.exitCode === null ? "no exit code" : `exit ${job.exitCode}`);
@@ -74,6 +139,7 @@ function detailLines(job: PanelJob, observedAt: number, theme: ViewTheme, width:
 	return [
 		...wrapTextWithAnsi(theme.bold(`#${job.id} · ${facts.join(" · ")}`), width),
 		...(job.error ? wrapTextWithAnsi(theme.fg("error", job.error), width) : []),
+		...(cancelError ? wrapTextWithAnsi(theme.fg("error", `Cancel failed · ${cancelError}`), width) : []),
 		...(job.startedAt === undefined ? [] : [`Started ${new Date(job.startedAt).toLocaleString()}`]),
 		...(job.endedAt === undefined ? [] : [`Ended ${new Date(job.endedAt).toLocaleString()}`]),
 		"",
@@ -82,26 +148,136 @@ function detailLines(job: PanelJob, observedAt: number, theme: ViewTheme, width:
 	];
 }
 
-function jobDetail(host: ViewHost, read: () => { job: PanelJob; observedAt: number } | undefined): View {
+function detailLines(
+	job: PanelJob,
+	observedAt: number,
+	entry: OutputEntry | undefined,
+	theme: ViewTheme,
+	width: number,
+	cancelError?: string,
+): string[] {
+	const meta = metadataLines(job, observedAt, theme, width, cancelError);
+	const header = outputHeader(entry, theme);
+	const output = outputBodyLines(entry, job, theme, width);
+	return [...meta, "", ...wrapTextWithAnsi(header, width), ...output];
+}
+
+function splitDetailLines(
+	job: PanelJob,
+	observedAt: number,
+	entry: OutputEntry | undefined,
+	theme: ViewTheme,
+	width: number,
+	height: number,
+	cancelError?: string,
+): string[] {
+	const meta = metadataLines(job, observedAt, theme, width, cancelError);
+	const header = wrapTextWithAnsi(outputHeader(entry, theme), width);
+	const output = outputBodyLines(entry, job, theme, width);
+	const remaining = height - meta.length - 1 - header.length;
+	if (remaining <= 0) return [...meta, "", ...header];
+	// Show the end of the output in split mode so the latest progress stays visible without scrolling.
+	const preview = output.length > remaining ? output.slice(-remaining) : output;
+	return [...meta, "", ...header, ...preview];
+}
+
+function cancelAction(
+	job: PanelJob | undefined,
+	cancelling: boolean,
+	onCancel: (id: number) => void,
+): Action | undefined {
+	if (!job) return undefined;
+	const disabled = cancelling
+		? "Cancellation is in flight."
+		: job.state === "Stopping"
+			? "Cancellation already requested."
+			: !isCancellable(job.state)
+				? "Only queued or running jobs can be cancelled."
+				: undefined;
+	return {
+		id: "cancel",
+		label: cancelling ? "Cancelling…" : "Cancel job",
+		short: "cancel",
+		key: "c",
+		primary: true,
+		tone: "danger",
+		...(disabled ? { disabled } : {}),
+		run: () => {
+			if (!disabled) onCancel(job.id);
+		},
+	};
+}
+
+interface DetailState {
+	readonly job: PanelJob;
+	readonly observedAt: number;
+	readonly output?: OutputEntry;
+	readonly cancelling: boolean;
+	readonly cancelError?: string;
+}
+
+function jobDetail(
+	host: ViewHost,
+	read: () => DetailState | undefined,
+	onRefreshOutput: () => void,
+	onCancel: (id: number) => void,
+): View {
 	let offset = 0;
 	let maxOffset = 0;
 	let pageHeight = 1;
+	let followBottom = true;
+	let disposed = false;
+
+	const timer = setInterval(() => {
+		if (disposed || host.signal.aborted) return;
+		const current = read();
+		if (!current || !isOpenState(current.job.state)) return;
+		if (current.output?.pending || current.output?.error) return;
+		onRefreshOutput();
+	}, DETAIL_REFRESH_MS);
+	timer.unref?.();
+
 	function move(by: number): void {
 		offset = Math.max(0, Math.min(maxOffset, offset + by));
+		followBottom = offset >= maxOffset;
 		host.requestRender();
 	}
+
 	return {
 		title: "Job detail",
+		actions: () => {
+			const current = read();
+			const actions: Action[] = [
+				{
+					id: "refresh",
+					label: "Refresh output",
+					short: "refresh",
+					key: "r",
+					primary: true,
+					...(current?.output?.pending ? { disabled: "An output read is in progress." } : {}),
+					run: () => {
+						if (!current?.output?.pending) onRefreshOutput();
+					},
+				},
+			];
+			const cancel = cancelAction(current?.job, current?.cancelling ?? false, onCancel);
+			if (cancel) actions.push(cancel);
+			return actions;
+		},
 		keys: () => (maxOffset > 0 ? [{ keys: ["pageUp", "pageDown"], label: "read" }] : []),
 		render(width, height) {
 			if (width < 1 || height < 1) return resizeRows([], width, height);
 			const current = read();
 			const lines = current
-				? detailLines(current.job, current.observedAt, host.theme, width)
+				? detailLines(current.job, current.observedAt, current.output, host.theme, width, current.cancelError)
 				: ["This job is no longer on the page."];
 			pageHeight = height;
 			maxOffset = Math.max(0, lines.length - height);
-			offset = Math.min(offset, maxOffset);
+			if (current && isOpenState(current.job.state) && followBottom && current.output?.output?.text) {
+				offset = maxOffset;
+			} else {
+				offset = Math.min(offset, maxOffset);
+			}
 			return resizeRows(lines.slice(offset), width, height);
 		},
 		handleInput(data) {
@@ -109,6 +285,10 @@ function jobDetail(host: ViewHost, read: () => { job: PanelJob; observedAt: numb
 			else if (matchesKey(data, "pageDown")) move(pageHeight);
 			else return false;
 			return true;
+		},
+		dispose() {
+			disposed = true;
+			clearInterval(timer);
 		},
 	};
 }
@@ -128,24 +308,155 @@ function selectionOffset(data: string, pageHeight: number): number {
 	return 0;
 }
 
+function linkSignal(parent: AbortSignal): { controller: AbortController; detach: () => void } {
+	const controller = new AbortController();
+	const onAbort = () => controller.abort();
+	if (parent.aborted) controller.abort();
+	else parent.addEventListener("abort", onAbort, { once: true });
+	return { controller, detach: () => parent.removeEventListener("abort", onAbort) };
+}
+
 function jobsView(host: PanelHost): View {
 	let snapshot: PanelSnapshot | undefined;
+	let snapshotReceivedAt = 0;
+	let displaySecondsDelta = 0;
 	let selected: number | undefined;
 	let older = false;
 	let pending = false;
 	let error: string | undefined;
+	let cancelError: string | undefined;
 	let disposed = false;
 	let list: SelectList | undefined;
 	let layout: { width: number; height: number; listWidth: number; listRows: number } | undefined;
 	let listPage: PanelSnapshot | undefined;
 	let listHeight = 0;
+	let listDelta = -1;
+	const outputs = new Map<number, OutputEntry>();
+	const cancelling = new Set<number>();
+	let outputAbort: AbortController | undefined;
+	let listTick: ReturnType<typeof setInterval> | undefined;
 	const inactive = () => disposed || host.signal.aborted;
+
+	function effectiveObservedAt(): number {
+		if (!snapshot) return Date.now();
+		if (older || !snapshot.jobs.some((job) => isOpenState(job.state))) return snapshot.observedAt;
+		return snapshot.observedAt + Math.max(0, Date.now() - snapshotReceivedAt);
+	}
+
+	function syncListTick(): void {
+		const needsTick = !inactive() && !older && Boolean(snapshot?.jobs.some((job) => isOpenState(job.state)));
+		if (needsTick && !listTick) {
+			listTick = setInterval(() => {
+				if (inactive() || !snapshot || older || !snapshot.jobs.some((job) => isOpenState(job.state))) {
+					stopListTick();
+					return;
+				}
+				const nextDelta = Math.floor(Math.max(0, Date.now() - snapshotReceivedAt) / 1000);
+				if (nextDelta !== displaySecondsDelta) {
+					displaySecondsDelta = nextDelta;
+					host.requestRender();
+				}
+			}, LIST_TICK_MS);
+			listTick.unref?.();
+		} else if (!needsTick && listTick) {
+			stopListTick();
+		}
+	}
+
+	function stopListTick(): void {
+		if (listTick !== undefined) clearInterval(listTick);
+		listTick = undefined;
+	}
+
+	function abortOutput(): void {
+		outputAbort?.abort();
+		outputAbort = undefined;
+	}
+
+	function applyCancelUpdate(cancelled: ReturnType<typeof readPanelCancel>): void {
+		if (!snapshot) return;
+		snapshot = {
+			...snapshot,
+			observedAt: Math.max(snapshot.observedAt, cancelled.observedAt),
+			jobs: snapshot.jobs.map((job) => (job.id === cancelled.job.id ? cancelled.job : job)),
+		};
+		snapshotReceivedAt = Date.now();
+		displaySecondsDelta = 0;
+		listPage = undefined;
+		syncListTick();
+	}
+
+	function finishOutputRead(id: number, previous: PanelOutput | undefined, cause: unknown): void {
+		const message = cause instanceof Error ? cause.message : "Could not read job output.";
+		outputs.set(id, { output: previous, pending: false, error: panelText(message, 160) });
+	}
+
+	function stillCurrent(controller: AbortController): boolean {
+		return !inactive() && !controller.signal.aborted;
+	}
+
+	async function loadOutput(id: number): Promise<void> {
+		if (inactive()) return;
+		abortOutput();
+		const { controller, detach } = linkSignal(host.signal);
+		outputAbort = controller;
+		const previous = outputs.get(id)?.output;
+		outputs.set(id, { output: previous, pending: true });
+		host.requestRender();
+		try {
+			const answer = await host.request({ op: "output", id }, controller.signal);
+			if (stillCurrent(controller)) outputs.set(id, { output: readPanelOutput(answer.data), pending: false });
+		} catch (cause) {
+			if (stillCurrent(controller)) finishOutputRead(id, previous, cause);
+		} finally {
+			detach();
+			if (outputAbort === controller) outputAbort = undefined;
+			if (!inactive()) host.requestRender();
+		}
+	}
+
+	function recordCancelFailure(cause: unknown): void {
+		if (inactive()) return;
+		const message = cause instanceof Error ? cause.message : "Could not cancel the job.";
+		cancelError = panelText(message, 160);
+	}
+
+	/** Cancellation runs independently of list/output refresh state so background reads never block operator intervention. */
+	async function cancelJob(id: number): Promise<void> {
+		if (inactive() || cancelling.has(id)) return;
+		cancelling.add(id);
+		cancelError = undefined;
+		host.requestRender();
+		try {
+			const answer = await host.request({ op: "cancel", id }, host.signal);
+			if (!inactive()) applyCancelUpdate(readPanelCancel(answer.data));
+		} catch (cause) {
+			recordCancelFailure(cause);
+		} finally {
+			cancelling.delete(id);
+			if (!inactive()) host.requestRender();
+		}
+	}
+
+	function selectJob(id: number | undefined): void {
+		const changed = id !== selected;
+		selected = id;
+		cancelError = undefined;
+		if (changed && id !== undefined) void loadOutput(id);
+	}
 
 	function accept(data: JsonValue | undefined, isOlder: boolean): void {
 		const next = readPanelSnapshot(data, isOlder);
+		const previousSelected = selected;
 		if (isOlder || !next.jobs.some(({ id }) => id === selected)) selected = next.jobs[0]?.id;
 		snapshot = next;
+		snapshotReceivedAt = Date.now();
+		displaySecondsDelta = 0;
 		older = isOlder;
+		cancelError = undefined;
+		syncListTick();
+		if (selected !== undefined && (selected !== previousSelected || !outputs.has(selected) || !isOlder))
+			void loadOutput(selected);
 	}
 
 	function fail(cause: unknown): void {
@@ -158,7 +469,7 @@ function jobsView(host: PanelHost): View {
 		error = undefined;
 		try {
 			const answer = await host.request(request, host.signal);
-			if (!inactive()) accept(answer.data, request.cursor !== undefined);
+			if (!inactive()) accept(answer.data, request.op === "list" && request.cursor !== undefined);
 		} catch (cause) {
 			fail(cause);
 		} finally {
@@ -173,10 +484,22 @@ function jobsView(host: PanelHost): View {
 		const id = selected;
 		if (id === undefined) return;
 		host.push((detailHost) =>
-			jobDetail(detailHost, () => {
-				const job = snapshot?.jobs.find((entry) => entry.id === id);
-				return job && snapshot ? { job, observedAt: snapshot.observedAt } : undefined;
-			}),
+			jobDetail(
+				detailHost,
+				() => {
+					const job = snapshot?.jobs.find((entry) => entry.id === id);
+					if (!job || !snapshot) return undefined;
+					return {
+						job,
+						observedAt: effectiveObservedAt(),
+						output: outputs.get(id),
+						cancelling: cancelling.has(id),
+						cancelError,
+					};
+				},
+				() => void loadOutput(id),
+				(jobId) => void cancelJob(jobId),
+			),
 		);
 	}
 
@@ -190,10 +513,11 @@ function jobsView(host: PanelHost): View {
 	function renderList(page: PanelSnapshot, width: number, height: number): string[] {
 		const items = page.jobs;
 		const visible = items.length > height && height > 1 ? height - 1 : height;
-		if (!list || listPage !== page || listHeight !== visible) {
+		const observed = effectiveObservedAt();
+		if (!list || listPage !== page || listHeight !== visible || listDelta !== displaySecondsDelta) {
 			list = new SelectList(
 				items.map((job) => {
-					const elapsed = duration(job, page.observedAt);
+					const elapsed = duration(job, observed);
 					return {
 						value: String(job.id),
 						label: `${job.state}${elapsed ? ` ${elapsed}` : ""} · ${job.command || "Command unavailable"}`,
@@ -210,47 +534,58 @@ function jobsView(host: PanelHost): View {
 			);
 			list.setSelectedIndex(items.findIndex(({ id }) => id === selected));
 			list.onSelectionChange = (item) => {
-				selected = Number(item.value);
+				selectJob(Number(item.value));
 				host.requestRender();
 			};
 			listPage = page;
 			listHeight = visible;
+			listDelta = displaySecondsDelta;
 		}
 		return list.render(width).slice(0, height);
+	}
+
+	function olderAction(): Action | undefined {
+		const cursor = snapshot?.next;
+		if (cursor === undefined) return undefined;
+		const disabled = pending
+			? "A Jobs read is in progress."
+			: error !== undefined
+				? "Refresh the stale snapshot first."
+				: undefined;
+		return {
+			id: "older",
+			label: "Older jobs",
+			key: "]",
+			primary: true,
+			...(disabled ? { disabled } : {}),
+			run: () => {
+				if (!disabled) void load({ op: "list", cursor });
+			},
+		};
 	}
 
 	void load();
 	return {
 		title: "Jobs",
-		actions: () => [
-			{
-				id: "refresh",
-				label: older ? "Latest jobs" : "Refresh",
-				key: "r",
-				primary: true,
-				...(pending ? { disabled: "A Jobs read is in progress." } : {}),
-				run: () => void load(),
-			},
-			...(snapshot?.next === undefined
-				? []
-				: [
-						{
-							id: "older",
-							label: "Older jobs",
-							key: "]",
-							primary: true,
-							...(pending
-								? { disabled: "A Jobs read is in progress." }
-								: error !== undefined
-									? { disabled: "Refresh the stale snapshot first." }
-									: {}),
-							run: () => {
-								if (error === undefined && snapshot?.next !== undefined)
-									void load({ op: "list", cursor: snapshot.next });
-							},
-						},
-					]),
-		],
+		actions: () => {
+			const selectedJob = snapshot?.jobs.find(({ id }) => id === selected);
+			const cancel = cancelAction(selectedJob, selected !== undefined && cancelling.has(selected), (id) => {
+				void cancelJob(id);
+			});
+			const olderPage = olderAction();
+			return [
+				{
+					id: "refresh",
+					label: older ? "Latest jobs" : "Refresh",
+					key: "r",
+					primary: true,
+					...(pending ? { disabled: "A Jobs read is in progress." } : {}),
+					run: () => void load(),
+				},
+				...(cancel ? [cancel] : []),
+				...(olderPage ? [olderPage] : []),
+			];
+		},
 		keys: () => {
 			const count = snapshot?.jobs.length ?? 0;
 			return [
@@ -275,7 +610,17 @@ function jobsView(host: PanelHost): View {
 			if (!split) return resizeRows([top, ...rows], width, height);
 			const detailWidth = width - listWidth - 3;
 			const job = snapshot.jobs.find(({ id }) => id === selected);
-			const details = job ? detailLines(job, snapshot.observedAt, host.theme, detailWidth) : [];
+			const details = job
+				? splitDetailLines(
+						job,
+						effectiveObservedAt(),
+						outputs.get(job.id),
+						host.theme,
+						detailWidth,
+						height - 1,
+						cancelError,
+					)
+				: [];
 			const side = resizeRows(rows, listWidth, height - 1);
 			return resizeRows(
 				[
@@ -299,8 +644,9 @@ function jobsView(host: PanelHost): View {
 			if (!offset) return false;
 			const index = snapshot.jobs.findIndex(({ id }) => id === selected);
 			const next = Math.max(0, Math.min(snapshot.jobs.length - 1, index + offset));
-			selected = snapshot.jobs[next]?.id;
+			const nextId = snapshot.jobs[next]?.id;
 			list.setSelectedIndex(next);
+			selectJob(nextId);
 			host.requestRender();
 			return true;
 		},
@@ -324,6 +670,8 @@ function jobsView(host: PanelHost): View {
 		},
 		dispose() {
 			disposed = true;
+			stopListTick();
+			abortOutput();
 		},
 	};
 }

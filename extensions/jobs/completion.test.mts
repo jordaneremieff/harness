@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COMPLETION_LIMITS, completionContent, completionTail, type JobCompletionDetails } from "./completion.ts";
+import {
+	COMPLETION_LIMITS,
+	completionContent,
+	completionTail,
+	completionTailLimits,
+	type JobCompletionDetails,
+} from "./completion.ts";
 import { pageLogs } from "./manager.ts";
 
 test("completion retains the actual final line across every page of the tail window", () => {
@@ -59,4 +65,38 @@ test("completion labels retained backend errors by terminal status", () => {
 		};
 		assert.ok(completionContent(details).includes(`${label}: retained diagnostic`));
 	}
+});
+
+test("failed and timed_out jobs retain a larger completion tail and omission points to tail mode", () => {
+	assert.deepEqual(completionTailLimits("succeeded"), {
+		tailBytes: COMPLETION_LIMITS.tailBytes,
+		tailLines: COMPLETION_LIMITS.tailLines,
+	});
+	assert.deepEqual(completionTailLimits("failed"), {
+		tailBytes: COMPLETION_LIMITS.failureTailBytes,
+		tailLines: COMPLETION_LIMITS.failureTailLines,
+	});
+	assert.deepEqual(completionTailLimits("timed_out"), {
+		tailBytes: COMPLETION_LIMITS.failureTailBytes,
+		tailLines: COMPLETION_LIMITS.failureTailLines,
+	});
+	const output = Buffer.from(Array.from({ length: 220 }, (_, i) => `line-${String(i).padStart(3, "0")}\n`).join(""));
+	const okTail = completionTail(
+		(cursor) => pageLogs("ok", output, output.length, false, cursor),
+		completionTailLimits("succeeded"),
+	);
+	const failTail = completionTail(
+		(cursor) => pageLogs("bad", output, output.length, false, cursor),
+		completionTailLimits("failed"),
+	);
+	assert.equal(okTail.text.trimEnd().split("\n").length, COMPLETION_LIMITS.tailLines);
+	assert.equal(failTail.text.trimEnd().split("\n").length, COMPLETION_LIMITS.failureTailLines);
+	assert.equal(failTail.text.trimEnd().split("\n").at(-1), "line-219");
+	assert.equal(failTail.omitted, true);
+	const text = completionContent({
+		job: { id: "bad", status: "failed", exitCode: 1, startedAt: 1, endedAt: 2, cancellationRequested: false },
+		command: "npm test",
+		tail: failTail,
+	});
+	assert.ok(text.includes('jobs {"action":"logs","id":"bad","tail":true}'));
 });

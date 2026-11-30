@@ -165,7 +165,16 @@ test("native codemode composes Bash and managed jobs in an ordinary session", { 
 			const failure = await tools.bash({command: "printf failure >&2; exit 7"});
 			let rejected = false;
 			try { await tools.jobs({action: "status", id: "unknown"}); } catch { rejected = true; }
-			return {success, failure, rejected, empty: await tools.jobs({action: "list"})};
+			let yieldExposed = true;
+			try { void tools.jobs_yield; } catch { yieldExposed = false; }
+			return {
+				success,
+				failure,
+				rejected,
+				yieldExposed,
+				yieldListed: ALL_TOOLS.some((entry) => entry.name === "jobs_yield"),
+				empty: await tools.jobs({action: "list"}),
+			};
 		`);
 		assert.equal(foreground.success.output, "composed");
 		assert.equal(foreground.success.exit_code, 0);
@@ -174,6 +183,8 @@ test("native codemode composes Bash and managed jobs in an ordinary session", { 
 		assert.equal(foreground.failure.output, "failure");
 		assert.equal(foreground.failure.exit_code, 7);
 		assert.equal(foreground.rejected, true);
+		assert.equal(foreground.yieldExposed, false, "jobs_yield is model-only and hidden from codemode scripts");
+		assert.equal(foreground.yieldListed, false, "jobs_yield is omitted from ALL_TOOLS");
 		assert.deepEqual(foreground.empty, { jobs: [] });
 		assert.ok(nested.some((event) => event.name === "bash" && event.isError));
 
