@@ -922,7 +922,7 @@ class DurablePolicyRuntime {
 			return "[policy] The approval gate changed after preflight; retry and inspect the current action.";
 		if (gatedNow) {
 			if (plan.candidate === undefined)
-				return "[policy] Final approval evidence is unavailable; retry with complete bounded arguments.";
+				return "[policy] Final execution input is unavailable; retry with complete bounded arguments.";
 			if (this.uncoveredApproval(plan, observed.tool, observed.rules))
 				return "[policy] Native approval requires loaded wrappers and explicit selector.tools for every gate; reload policy after a new exact-tool rule.";
 			const reason =
