@@ -1620,8 +1620,12 @@ export class AgentManager {
 				if (versionError) throw versionError;
 				return client.request(operation, body);
 			});
-		if (params.model !== undefined) {
-			const outcome = await send("configure", { sessionId, model: params.model });
+		if (params.model !== undefined || params.thinkingLevel !== undefined) {
+			const outcome = await send("configure", {
+				sessionId,
+				...(params.model === undefined ? {} : { model: params.model }),
+				...(params.thinkingLevel === undefined ? {} : { thinkingLevel: params.thinkingLevel }),
+			});
 			if ((outcome as { outcome?: string })?.outcome === "failed") return outcome;
 		}
 		return {

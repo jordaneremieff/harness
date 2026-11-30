@@ -968,6 +968,27 @@ it("serializes concurrent registrations for the same ordinary primary", async (t
 	assert.deepEqual(events, ["open:first", "close:first", "open:second"]);
 });
 
+it("sends the reasoning level in a thinking-only attach before reading status", async (t) => {
+	const root = fixtureRoot(t);
+	const calls: Array<[string, unknown]> = [];
+	const manager = new AgentManager(
+		managerOptions(root, {
+			acquire: async (metadata) =>
+				fakeConnection(metadata, async (method, params) => {
+					calls.push([method, params]);
+					return {};
+				}),
+		}),
+	);
+	t.after(() => manager.close());
+	const { storageId: sessionId } = createRecord(manager, root);
+	await manager.control("attach", { sessionId, thinkingLevel: "high" }, { id: "primary", cwd: root });
+	assert.deepEqual(calls, [
+		["configure", { sessionId, thinkingLevel: "high" }],
+		["status", { sessionId }],
+	]);
+});
+
 it("names the peer's older loaded code and replacement steps on strict observation failure", async (t) => {
 	const root = fixtureRoot(t);
 	const peer = { ...HOST_CONTRACT, upstream: { ...HOST_CONTRACT.upstream, codingAgent: "1.3.0", durable: "1.3.0" } };

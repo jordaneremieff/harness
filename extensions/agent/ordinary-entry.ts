@@ -1238,8 +1238,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	});
 	register(
 		"agent_attach",
-		"Connect to a Durable storage host without new input. Retained unfinished work resumes automatically.",
-		obj({ sessionId: id, model: opt(str()), trust: maybeTrust }, {}),
+		"Connect to a Durable storage host without new input. Optionally set its model or reasoning level while idle. Retained unfinished work resumes automatically.",
+		obj({ sessionId: id, model: opt(str()), thinkingLevel: opt(StringEnum(THINKING_LEVELS)), trust: maybeTrust }, {}),
 		(input, ctx, _callId, _admissionCaller, signal) => control("attach", input, ctx, signal),
 	);
 	register(

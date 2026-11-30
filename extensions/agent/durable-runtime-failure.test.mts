@@ -55,6 +55,23 @@ it("joins a reload in progress without opening a replacement after shutdown star
 	}
 });
 
+it("applies a thinking-only attach to the retained model", async (t) => {
+	const { metadata } = runtimeFixture(t);
+	const runtime = await createDurableRuntime(
+		{ ...metadata, model: { provider: testModel.provider, modelId: testModel.id } },
+		{ modelRuntime: await createTestRuntime() },
+	);
+	t.after(() => runtime.close());
+	const result = (await runtime.request(
+		"attach",
+		{ sessionId: metadata.storageId, thinkingLevel: "high" },
+		"thinking-only-attach",
+	)) as {
+		conversation: { agent: { thinkingLevel: string } };
+	};
+	assert.equal(result.conversation.agent.thinkingLevel, "high");
+});
+
 // Construction and reload each load the host services and the Agent extension stack in this process; the bound matches the other host-loading tests.
 for (const reloaded of [false, true])
 	it(`publishes fatal Session closure${reloaded ? " after reload" : ""} to runtime supervision and retains recovery due`, {

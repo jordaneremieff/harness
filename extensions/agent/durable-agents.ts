@@ -2860,7 +2860,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const attachTool = durable.defineTool({
 		name: "agent_attach",
-		description: "Reopen a stored conversation without starting work. An explicit model repairs its idle selection.",
+		description:
+			"Reopen a stored conversation without new input. Optionally set its model or reasoning level while idle.",
 		parameters: AttachParams,
 		replay: "unsafe",
 		execute: async (args: AttachInput) =>

@@ -1036,7 +1036,7 @@ export async function createDurableRuntime(
 		params: Record<string, unknown>,
 		sessionId: string,
 	): Promise<unknown> {
-		if (params.model !== undefined) {
+		if (params.model !== undefined || params.thinkingLevel !== undefined) {
 			const outcome = await client.request("configure", params);
 			if ((outcome as { outcome?: string })?.outcome === "failed") return outcome;
 		}
@@ -1654,8 +1654,8 @@ export async function createDurableRuntime(
 		}
 	}
 	async function attach(params: Record<string, unknown>): Promise<unknown> {
-		if (params.model !== undefined) {
-			params.model = configuredModel(params.model);
+		if (params.model !== undefined || params.thinkingLevel !== undefined) {
+			if (params.model !== undefined) params.model = configuredModel(params.model);
 			const outcome = await host.request("configure", params);
 			if ((outcome as { outcome?: string })?.outcome === "failed") return outcome;
 		}
