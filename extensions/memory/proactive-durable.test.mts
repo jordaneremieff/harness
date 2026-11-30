@@ -25,7 +25,10 @@ function textOf(message: TranscriptContext["messages"][number]): string {
 function notices(request: TranscriptContext): string[] {
 	return request.messages.map(textOf).filter((text) => text.startsWith("Memory notice."));
 }
-async function fixture(t: TestContext) {
+type BeforeRequest = Durable.GenerationHooks["beforeRequest"];
+type WrapRequest = (hook: BeforeRequest, fresh: BeforeRequest) => BeforeRequest;
+
+async function fixture(t: TestContext, wrapRequest?: WrapRequest) {
 	const root = mkdtempSync(join(tmpdir(), "memory-durable-boundaries-"));
 	const corpus = proactiveCorpus(root);
 	const previous = { PI_MEMORY_DIR: process.env.PI_MEMORY_DIR, PI_MEMORY_PROACTIVE: process.env.PI_MEMORY_PROACTIVE };
@@ -49,19 +52,39 @@ async function fixture(t: TestContext) {
 		rmSync(root, { recursive: true, force: true });
 	});
 	const contribution = createMemoryContribution("memory-fixture", { emit: () => {}, on: () => () => {} }, () => {});
-	registry.install(
-		await contribution.create({
-			durable: Durable,
-			services: {} as never,
-			cwd: root,
-			agentDir: root,
-			storageId: "memory-boundary-fixture",
-			harness,
-			signal: new AbortController().signal,
-			onClose: () => {},
-			inventory: { contributions: [], ordinaryOnly: [] },
-		}),
-	);
+	const host = {
+		durable: Durable,
+		services: {} as never,
+		cwd: root,
+		agentDir: root,
+		storageId: "memory-boundary-fixture",
+		harness,
+		signal: new AbortController().signal,
+		onClose: () => {},
+		inventory: { contributions: [], ordinaryOnly: [] },
+	};
+	const extension = await contribution.create(host);
+	if (wrapRequest) {
+		const hook = extension.hooks?.[0];
+		const fresh = (await contribution.create(host)).hooks?.[0];
+		assert.ok(hook && fresh);
+		const handlers = hook.handlers as Durable.GenerationHooks;
+		registry.install({
+			...extension,
+			hooks: [
+				{
+					...hook,
+					handlers: {
+						...handlers,
+						beforeRequest: wrapRequest(
+							handlers.beforeRequest,
+							(fresh.handlers as Durable.GenerationHooks).beforeRequest,
+						),
+					},
+				},
+			],
+		});
+	} else registry.install(extension);
 	const agent = { model: { provider: "faux", modelId: "faux-1" } };
 	const requests: TranscriptContext[] = [];
 	const create = () => harness.createConversation({ ownership: { kind: "ownerless" }, agent }, BACKGROUND_CONTEXT);
@@ -163,6 +186,35 @@ test("Durable recalls from a long task brief through bounded extraction", async 
 	assert.equal(textOf(request.messages[index + 1]), found[0]);
 	const entries = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
 	assert.equal(entries.items.filter((entry) => entry.kind === "memory.notice").length, 1);
+});
+
+test("a failed notice memo retries without loss or a duplicate audit entry", { timeout: 15000 }, async (t) => {
+	for (const cold of [false, true]) {
+		await t.test(cold ? "fresh hook cache" : "same hook cache", async (t) => {
+			let faults = 0;
+			const { create, drive } = await fixture(t, (hook, fresh) => async (request, api, context) => {
+				const memo = ((...args: unknown[]) => {
+					if (args.length === 3) {
+						faults++;
+						throw new Error("memo commit interrupted");
+					}
+					return Reflect.apply(api.memo, api, args);
+				}) as typeof api.memo;
+				await hook(request, { ...api, memo }, context);
+				return await (cold ? fresh : hook)(request, api, context);
+			});
+			const conversation = await create();
+			const found = notices(await drive(conversation, recallText));
+			assert.equal(faults, 1);
+			assert.equal(found.length, 1, "memo failure does not advance the recall watermark");
+			const entries = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+			assert.equal(
+				entries.items.filter((entry) => entry.kind === "memory.notice").length,
+				1,
+				"retry uses the same transaction identity after the entry committed",
+			);
+		});
+	}
 });
 
 test("a failed selected read preserves earlier Durable notices and a later request recovers", async (t) => {

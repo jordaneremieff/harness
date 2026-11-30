@@ -93,6 +93,13 @@ export function createMemoryContribution(
 			host.onClose(() => memorySourceCache.clear());
 			const { defineExtension, defineTool, section } = host.durable;
 			const configuration = () => readSettings({ agentDir: host.agentDir }).values;
+			const noticeAudit = host.durable.defineDoc<{ recorded: Record<string, true> }>({
+				kind: "memory.notice-audit",
+				version: 1,
+				scope: "task",
+				checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 31,
+				initial: () => ({ recorded: {} }),
+			});
 			const indexes = new Map<Durable.ConversationId, Promise<string | undefined>>();
 			let observation: Durable.CommitObservation | undefined;
 			host.onClose(() => observation?.detach());
@@ -177,11 +184,13 @@ export function createMemoryContribution(
 				hooks: [
 					host.durable.hook(
 						host.durable.GenerationTask,
-						durableRecall(configuration, async (data, api, context) => {
-							await host.harness.commit(
-								(tx) => tx.appendEntry(api.conversationId, { kind: "memory.notice", data }),
-								context,
-							);
+						durableRecall(configuration, async (occurrence, data, api, context) => {
+							await host.harness.commit(async (tx) => {
+								const audit = await tx.doc(noticeAudit, api.taskId);
+								if (Object.hasOwn(audit.recorded, occurrence)) return;
+								await tx.appendEntry(api.conversationId, { kind: "memory.notice", data });
+								audit.recorded[occurrence] = true;
+							}, context);
 						}),
 					),
 				],

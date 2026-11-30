@@ -5,6 +5,7 @@ import { inputDigest, memoryNotice, noteKey, type Notice } from "./proactive.ts"
 
 import { DurableRecallState, type RecallState as State, type SavedNotice as Saved } from "./durable-state.ts";
 type Recorder = (
+	occurrence: string,
 	notice: { slug: string | null; digest: string | null; kind: string; inputDigest: string },
 	api: HookApi,
 	context: Context,
@@ -50,12 +51,13 @@ function insertNotices(messages: readonly Message[], users: User[], saved: Saved
 }
 async function recordNotice(
 	record: Recorder | undefined,
-	notice: Parameters<Recorder>[0],
+	occurrence: string,
+	notice: Parameters<Recorder>[1],
 	api: HookApi,
 	context: Context,
 ): Promise<boolean> {
 	try {
-		await record?.(notice, api, context);
+		await record?.(occurrence, notice, api, context);
 		return true;
 	} catch (error) {
 		if (context.abortSignal?.aborted) throw error;
@@ -97,6 +99,7 @@ async function collectNotices(
 		if (
 			!(await recordNotice(
 				record,
+				occurrence,
 				{ slug: notice.slug, digest: notice.digest, kind: notice.kind, inputDigest: notice.inputDigest },
 				api,
 				context,
@@ -137,7 +140,6 @@ export function durableRecall(
 			context,
 			record,
 		);
-		state.watermark = occurrences.at(-1) as string;
 		return state.notices;
 	};
 	const requestNotices = async (
@@ -149,11 +151,16 @@ export function durableRecall(
 	): Promise<Saved[]> => {
 		try {
 			const memoName = `memory:notices:${users.at(-1)?.occurrence}`;
-			const saved = await api.memo<Saved[]>(memoName, context);
-			if (saved !== undefined) return saved;
-			const notices = await prepare(messages, users, root, api, context);
-			if (context.abortSignal?.aborted) return [];
-			return await api.memo(memoName, notices, context);
+			let saved = await api.memo<Saved[]>(memoName, context);
+			if (saved === undefined) {
+				const notices = await prepare(messages, users, root, api, context);
+				if (context.abortSignal?.aborted) return [];
+				saved = await api.memo(memoName, notices, context);
+			}
+			if (!context.abortSignal?.aborted) {
+				conversations.set(api.conversationId, { watermark: users.at(-1)?.occurrence as string, notices: saved });
+			}
+			return saved;
 		} catch (error) {
 			if (context.abortSignal?.aborted) throw error;
 			return conversations.get(api.conversationId)?.notices ?? [];
@@ -170,7 +177,6 @@ export function durableRecall(
 			}
 			const saved = await requestNotices(request.messages, users, config.dir, api, context);
 			if (context.abortSignal?.aborted) return undefined;
-			conversations.set(api.conversationId, { watermark: users.at(-1)?.occurrence as string, notices: saved });
 			return saved.length ? { messages: insertNotices(request.messages, users, saved) } : undefined;
 		},
 	};

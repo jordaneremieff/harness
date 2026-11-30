@@ -823,7 +823,10 @@ contribution in `durable.ts`. The ordinary factory in `index.ts` emits it on the
 `durable:contribution` channel with the entrypoint path as its source. The
 [agent extension](../agent/README.md) owns contribution discovery and host
 installation. Corpus files and revision history stay external. Bounded notice
-payloads enter generation-task memos for stable request retries.
+payloads enter generation-task memos for stable request retries. The recall
+watermark advances only after the memo is available. The audit entry and its
+occurrence marker commit together, so the same generation task cannot append
+the same notice twice if it retries before the memo persists.
 
 The contribution offers the same tools as the ordinary form, with the same
 names, parameter schemas, descriptions, and execution against the configured corpus.
