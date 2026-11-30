@@ -764,6 +764,37 @@ test("collector contention defers twice and reports the third consecutive busy a
 	await collector.shutdown();
 });
 
+test("a forced flush follows an active publication and shutdown drains later days", async () => {
+	await using f = await fixture();
+	const dayBefore = "2026-09-06";
+	const earlier = "2026-09-05";
+	const gate = Promise.withResolvers<void>();
+	const collector = new Collector(
+		{
+			commit: async (input, day, signal) => {
+				if (input.day === earlier) await gate.promise;
+				return f.store.commit(input, day, signal);
+			},
+		},
+		{ now: () => Date.parse(TODAY) },
+	);
+	assert.ok(collector.admit(batch(1, 1, earlier).cells[0]));
+	const first = collector.observed();
+	assert.ok(collector.admit(batch(1, 1, dayBefore).cells[0]));
+	const forced = collector.flush(true);
+	gate.resolve();
+	await Promise.all([first, forced]);
+	assert.equal((await f.store.capture(TODAY)).shards[dayBefore]?.cells[0]?.counters.readRequests, 1);
+	assert.ok(collector.admit(batch(1, 1, dayBefore).cells[0]));
+	assert.ok(collector.admit(batch(1, 1, TODAY).cells[0]));
+	collector.incident("writeFailures");
+	await Promise.all([collector.shutdown(), collector.shutdown()]);
+	const { shards } = await f.store.capture(TODAY);
+	assert.equal(shards[dayBefore]?.cells[0]?.counters.readRequests, 2);
+	assert.equal(shards[TODAY]?.cells[0]?.counters.readRequests, 1);
+	assert.equal(shards[TODAY]?.health.writeFailures, 1);
+});
+
 test("a busy shutdown probe reports its lost tail without another attempt", async (t) => {
 	let calls = 0;
 	const warnings: string[] = [];

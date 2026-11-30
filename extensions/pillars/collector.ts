@@ -66,6 +66,7 @@ export class Collector {
 	private refused = new Set<string>();
 	private sealed?: Batch;
 	private active?: Promise<void>;
+	private closing?: Promise<void>;
 	private publicationBlocked = false;
 	private busyAttempts = 0;
 	private platformWarned = false;
@@ -131,7 +132,7 @@ export class Collector {
 	}
 
 	admit(source: Cell): boolean {
-		if (this.closed || this.saturated) return false;
+		if (this.closing || this.saturated) return false;
 		if (!this.prune()) return false;
 		if (!inWindow(source.day, utcDay(this.now())) || this.refused.has(source.day)) return false;
 		let cell = structuredClone(source);
@@ -253,15 +254,18 @@ export class Collector {
 	}
 
 	async flush(immediate = false, signal?: AbortSignal): Promise<void> {
-		if (this.closed || this.publicationBlocked) return;
-		if (this.active) {
+		if (this.closing) return this.closing;
+		while (this.active) {
 			await this.active;
-			return;
+			if (this.closing) return this.closing;
+			if (!immediate) return;
 		}
-		if (!immediate && this.now() - this.lastAttempt < 1000) return;
+		if (signal?.aborted || this.publicationBlocked || (!immediate && this.now() - this.lastAttempt < 1000)) return;
 		this.seal();
-		if (!this.sealed) return;
-		const batch = this.sealed;
+		if (this.sealed) await this.publishOne(this.sealed, signal);
+	}
+
+	private async publishOne(batch: Batch, signal?: AbortSignal): Promise<void> {
 		this.lastAttempt = this.now();
 		this.active = this.attempt(batch, signal);
 		try {
@@ -270,11 +274,23 @@ export class Collector {
 			this.active = undefined;
 		}
 	}
-	async shutdown(): Promise<void> {
-		if (this.closed) return;
+	shutdown(): Promise<void> {
+		return (this.closing ??= this.drain());
+	}
+
+	private async drain(): Promise<void> {
 		await this.active;
 		this.shuttingDown = true;
-		await this.flush(true);
-		this.closed = true;
+		try {
+			while (!this.publicationBlocked) {
+				this.seal();
+				const batch = this.sealed;
+				if (!batch) break;
+				await this.publishOne(batch);
+				if (this.sealed === batch) break;
+			}
+		} finally {
+			this.closed = true;
+		}
 	}
 }

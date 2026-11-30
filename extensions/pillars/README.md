@@ -577,8 +577,11 @@ a hard process-RSS promise: the Pi host and other extensions share that process.
 
 The collector attempts publication on its first eligible observation, later
 eligible observations, turn completion and shutdown. Ordinary observations are
-coalesced to at most one attempt per second. A deferred or contended batch stays
-buffered until another publication event; no retry timer probes the lock.
+coalesced to at most one attempt per second. A forced flush waits for any active
+attempt, then checks for buffered work. Shutdown stops new observations and
+drains buffered batches until the queue is empty or publication cannot progress.
+A deferred or contended batch stays buffered until another publication event;
+no retry timer probes the lock.
 A retained busy batch produces no warning or `writeFailures` incident until three
 consecutive busy attempts, which distinguish one collision from repeated deferral
 without a timed retry. The third attempt produces one warning and incident per
