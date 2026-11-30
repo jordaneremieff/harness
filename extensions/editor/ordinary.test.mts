@@ -491,6 +491,43 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 	}
 	assert.match(continuedPrompt, /Follow-up recovered within the current run/);
 
+	const { id: secondThread } = workspace.run(
+		{ op: "note", target: { kind: "file", key: doc }, text: "Second thread." },
+		"Person",
+	);
+	const busyTurn = latch();
+	const bothQueued = latch();
+	session.setFollowUpMode("all");
+	faux.setResponses([
+		async () => {
+			busyTurn.open();
+			await bothQueued.promise;
+			return fauxAssistantMessage("Answer to the initial prompt.");
+		},
+		call({ op: "reply", root, id: thread, text: "Only this reply belongs on the first thread." }),
+		fauxAssistantMessage("Automatic answer for the second thread."),
+	]);
+	const answering = session.prompt("Place two invitations together.");
+	await busyTurn.promise;
+	try {
+		assert.equal((await pane("send", { id: thread, to: actor, message: "Reply explicitly here." })).accepted, true);
+		assert.equal(
+			(await pane("send", { id: secondThread, to: actor, message: "Answer this separately." })).accepted,
+			true,
+		);
+	} finally {
+		bothQueued.open();
+		await answering;
+	}
+	assert.equal(
+		(await pane("thread", { id: thread })).messages.at(-1).text,
+		"Only this reply belongs on the first thread.",
+	);
+	assert.match(
+		(await pane("thread", { id: secondThread })).messages.at(-1).text,
+		/^Automatic answer for the second thread\./,
+	);
+
 	assert.deepEqual(await runtime.newSession(), { cancelled: false });
 	assert.deepEqual(await members(workspace.dir), []);
 	faux.setResponses([call({ op: "join" }), fauxAssistantMessage("Connected")]);

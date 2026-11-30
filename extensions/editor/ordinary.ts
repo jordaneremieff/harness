@@ -43,11 +43,14 @@ function toolPath(path: unknown, cwd: string): string | undefined {
 	return resolve(cwd, value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value);
 }
 
-function activeInvite(binding: Binding, doc?: unknown): Invitation | undefined {
+function activeInvite(binding: Binding, input: { doc?: unknown; id?: unknown }): Invitation | undefined {
 	const working = [...binding.pending.values()].filter((item) => item.placement === "working");
 	return (
-		working.find(({ invite }) => doc === invite.doc || (invite.doc && doc === resolve(invite.root, invite.doc)))
-			?.invite ?? working.at(-1)?.invite
+		working.find(({ invite }) => input.id === invite.thread)?.invite ??
+		working.find(
+			({ invite }) => input.doc === invite.doc || (invite.doc && input.doc === resolve(invite.root, invite.doc)),
+		)?.invite ??
+		working.at(-1)?.invite
 	);
 }
 
@@ -186,7 +189,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 			signal?.throwIfAborted();
 			const binding = getBinding(ctx);
 			const room = await binding.room;
-			const { content, value } = editorResult(await room.tool(input, signal, activeInvite(binding, input.doc)));
+			const { content, value } = editorResult(await room.tool(input, signal, activeInvite(binding, input)));
 			return { content, structuredContent: value, details: undefined };
 		},
 	});
@@ -239,7 +242,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		if (event.isError || !path || !change || (event.toolName === "edit" && !isBuiltIn("edit"))) return;
 		const binding = getBinding(ctx);
 		const room = await binding.room.catch(() => undefined);
-		await room?.reportFile(path, change, activeInvite(binding, path)).catch(() => {});
+		await room?.reportFile(path, change, activeInvite(binding, { doc: path })).catch(() => {});
 	});
 	pi.on("turn_end", async (event, ctx) => {
 		const binding = sessionBinding(ctx);
