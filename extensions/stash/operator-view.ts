@@ -872,14 +872,26 @@ class StashView implements View {
 	}
 
 	private headerClick(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-		if (event.type !== "click") return undefined;
-		const scope = this.scopeSpans(event.width).find((span) => event.x >= span.x && event.x < span.x + span.width);
+		if (event.type !== "click" || event.button !== "left") return undefined;
+		const spans = this.scopeSpans(event.width);
+		const scope = spans.find((span) => event.x >= span.x && event.x < span.x + span.width);
 		if (scope) {
 			this.switchScope(scope.id);
 			return { handled: true };
 		}
 		this.region = "search";
-		if (event.x >= LABEL_COLUMNS) this.search.handleMouse({ ...event, x: event.x - LABEL_COLUMNS });
+		const room = Math.max(LABEL_COLUMNS + 1, (spans[0]?.x ?? event.width) - 1);
+		if (event.x >= LABEL_COLUMNS && event.x < room) {
+			// Pi Input subtracts two prompt columns even when the prompt is empty.
+			this.search.handleMouse({
+				...event,
+				type: "press",
+				x: event.x - LABEL_COLUMNS + 2,
+				y: 0,
+				width: room - LABEL_COLUMNS + 2,
+				height: 1,
+			});
+		}
 		return { handled: true, focus: true };
 	}
 

@@ -5,7 +5,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Frame, type View, type ViewHost } from "./frame.ts";
 import { loadArchive, loadRecent, loadSelectedPreview } from "./browser-views.ts";
@@ -81,9 +81,9 @@ function layeredHost() {
 	});
 	return {
 		notices,
-		open: (ops: StashOperations) => {
+		open: (ops: StashOperations, state = createStashViewState()) => {
 			const controller = new AbortController();
-			const view = stashView(make(controller), ops, createStashViewState()) as View & {
+			const view = stashView(make(controller), ops, state) as View & {
 				readonly selected: StashEntry | undefined;
 			};
 			layers.push({ view, controller });
@@ -146,6 +146,37 @@ function typeInto(view: View, text: string): void {
 	view.focused = true;
 	for (const character of text) view.handleInput(character);
 }
+
+test("a click places the search cursor within a scrolled query with a wide character", async () => {
+	const { dir } = await storeWithTwoRecords();
+	const state = createStashViewState();
+	const prefix = "prefix".repeat(12);
+	state.filter = `${prefix}A界Btail`;
+	const view = layeredHost().open(storeOperations(dir), state);
+	view.focused = true;
+	view.handleInput("/");
+	const width = 46;
+	const height = 30;
+	const header = screenOf(view, width, height).split("\n")[0] ?? "";
+	const target = header.indexOf("Btail");
+	assert.ok(target >= 0 && !header.includes(prefix), `scrolled query: ${header}`);
+	const x = visibleWidth(header.slice(0, target));
+	view.handleMouse?.({
+		type: "click",
+		button: "left",
+		x,
+		y: 0,
+		screenX: x,
+		screenY: 0,
+		width,
+		height,
+		shift: false,
+		alt: false,
+		ctrl: false,
+	});
+	view.handleInput("X");
+	assert.equal(state.filter, `${prefix}A界XBtail`);
+});
 
 test("close, reopen, and pick up follow the store, and release returns to open with its valid actions", async () => {
 	const { dir } = await storeWithTwoRecords();
