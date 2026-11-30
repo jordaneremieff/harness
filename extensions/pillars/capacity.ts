@@ -240,7 +240,10 @@ function validateObserverVersions(value: Record<string, unknown>): void {
 		if (value.resourceClass === "overflow") {
 			if (version !== "other") fail();
 		} else {
-			text(version, /^\d+\.\d+\.\d+$/);
+			text(
+				version,
+				field === "piVersion" ? /^\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$/ : /^\d+\.\d+\.\d+$/,
+			);
 			if (version.length > 32) fail();
 		}
 	}

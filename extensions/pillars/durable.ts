@@ -10,34 +10,32 @@
  * registration makes the host await the final flush. The contribution also
  * supplies the `pillars` command for the judgment actions.
  */
-import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
+
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type * as Durable from "@earendil-works/pi-durable";
+import type { ToolCall } from "@earendil-works/pi-ai";
 import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { VERSION } from "@earendil-works/pi-coding-agent";
-import type { ToolCall } from "@earendil-works/pi-ai";
-import { int, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
+import type * as Durable from "@earendil-works/pi-durable";
+import { int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 import {
 	ACCESS_DESCRIPTION,
-	access,
 	type AccessPage,
+	access,
 	CONSULT_GUIDANCE,
 	GOVERNANCE_GUIDANCE,
-	parseAccess,
 	PROMPT_SNIPPET,
+	parseAccess,
 } from "./access.ts";
-import { browserEntries } from "./inventory.ts";
-import { type Catalog, loadCatalog, readBody, type Resource, resourceById, resourceByPath } from "./catalog.ts";
-import { readPanelRequest, type PillarsPanelAnswer } from "./panel-protocol.ts";
 import type { Stage } from "./capacity.ts";
+import { type Catalog, loadCatalog, type Resource, readBody, resourceById, resourceByPath } from "./catalog.ts";
 import { Collector, utcDay } from "./collector.ts";
 import { judgmentPrompt, parseJudgmentRequest } from "./commands.ts";
 import {
 	DRAFT_GUIDANCE,
 	DraftInputError,
-	draftAssessment,
 	DraftSchema,
+	draftAssessment,
 	freshReading,
 	isReading,
 	type Reading,
@@ -47,8 +45,11 @@ import {
 	splitDraft,
 } from "./draft.ts";
 import { InputError } from "./input.ts";
-import { accessEvidence, type DeliveryExtent, extract, readEvidence, type ResultEvidence } from "./observation.ts";
+import { browserEntries } from "./inventory.ts";
+import { accessEvidence, type DeliveryExtent, extract, type ResultEvidence, readEvidence } from "./observation.ts";
+import { type PillarsPanelAnswer, readPanelRequest } from "./panel-protocol.ts";
 import { createReader, errorResponse, parseRequest, TOOL_DESCRIPTION } from "./readback.ts";
+import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
 import { PillarsStore } from "./store.ts";
 
 const USAGE_CAPTURES_PER_HOST = 4;
@@ -389,6 +390,17 @@ export function pillarsDurableContribution(
 				collector?.admit(cell);
 			}
 
+			let warnedObservation = false;
+			async function observeSafely(context: Context, operation: () => Promise<void>): Promise<void> {
+				try {
+					await operation();
+				} catch {
+					if (context.abortSignal?.aborted || warnedObservation) return;
+					warnedObservation = true;
+					process.stderr.write("Pillars observation was unavailable. Unpersisted loss remains unknown.\n");
+				}
+			}
+
 			async function observeRequest(call: ToolCall, api: Durable.HookApi, context: Context): Promise<void> {
 				if (closing || collector === undefined) return;
 				const agent = await resolvedAgent(api, context);
@@ -589,7 +601,7 @@ export function pillarsDurableContribution(
 				hooks: [
 					hook(ToolTask, {
 						beforeTool: async (call, api, context) => {
-							await observeRequest(call, api, context);
+							await observeSafely(context, () => observeRequest(call, api, context));
 							return undefined;
 						},
 						afterTool: async (call, result, api, context) => {
@@ -599,7 +611,7 @@ export function pillarsDurableContribution(
 								)
 							)
 								return undefined;
-							await observeResult(call, result, api, context);
+							await observeSafely(context, () => observeResult(call, result, api, context));
 							await assessNested(call, result, api, context);
 							return undefined;
 						},
@@ -609,7 +621,7 @@ export function pillarsDurableContribution(
 							if (collector === undefined || closing) return undefined;
 							const flush = flushChain.then(() => collector.flush(true, context.abortSignal));
 							flushChain = flush.catch(() => undefined);
-							await flush;
+							await observeSafely(context, () => flush);
 							return undefined;
 						},
 					}),

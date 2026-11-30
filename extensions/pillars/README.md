@@ -405,8 +405,9 @@ The default overview ranks resources by requests, then class and identifier.
 It retains the leading 63 concrete identities and folds remaining identities
 into an explicit overflow row. The revisions view retains every admitted joint
 row: UTC day, request/result stage, resource, model, reasoning, reference digest,
-observer version, and Pi version. Follow every page before inferring that an
-exact row is absent. Overflow never proves zero activity for a concrete identity.
+observer version, and Pi version, including its prerelease suffix. Follow every
+page before inferring that an exact row is absent. Overflow never proves zero
+activity for a concrete identity.
 
 ```text
 /pillars usage

@@ -1,28 +1,28 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { compile, obj } from "@earendil-works/pi-schema";
-import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { draftAssessment, MAX_DRAFT_CHARACTERS, READING_SYSTEM_PROMPT, type Reading } from "./draft.ts";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { createEventBus, VERSION } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { createEventBus, VERSION } from "@earendil-works/pi-coding-agent";
-import { publishSettings, type SettingsBus, type SettingsPublication } from "./settings.ts";
-import { utcDay } from "./collector.ts";
+import { compile, obj } from "@earendil-works/pi-schema";
+import { type Cell, zero } from "./capacity.ts";
+import { Collector, utcDay } from "./collector.ts";
+import { draftAssessment, MAX_DRAFT_CHARACTERS, READING_SYSTEM_PROMPT, type Reading } from "./draft.ts";
 import { type DurableContributionHost, pillarsDurableContribution } from "./durable.ts";
-import { PillarsStore } from "./store.ts";
-import { zero, type Cell } from "./capacity.ts";
 import { PAGE_ROWS } from "./readback.ts";
+import { publishSettings, type SettingsBus, type SettingsPublication } from "./settings.ts";
+import { PillarsStore } from "./store.ts";
 
 const ENTRY_SOURCE = fileURLToPath(new URL("./index.ts", import.meta.url));
 const LEAD_TEXT = "heuristic-proof-burden: the draft ships the change without the check it names.";
@@ -291,6 +291,34 @@ test("native settings replace the factory snapshot with the host agent directory
 		await opened.harness.close(BACKGROUND_CONTEXT);
 		stopFactory();
 		collected.dispose();
+	}
+});
+
+test("a Durable observation fault does not change the source tool result", async (t) => {
+	const fixture = await makeFixture(t);
+	useFixtureEnvironment(t, fixture);
+	const opened = await openContribution(fixture);
+	try {
+		const admit = t.mock.method(Collector.prototype, "admit", () => {
+			throw new Error("Test observation fault");
+		});
+		opened.faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("pillars", { resource: "principle-one" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Consulted."),
+		]);
+		const submission = await opened.root.submit({ type: "input", content: "Consult." }, BACKGROUND_CONTEXT);
+		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+		const [result] = toolResults((await opened.root.context(BACKGROUND_CONTEXT)).messages);
+		assert.ok(result);
+		assert.equal(result.isError, false);
+		assert.equal(detailsSchema(result), "pillars-source");
+		assert.equal(JSON.parse(textOf(result)).text, "# Principle one\n\nChecked evidence.\n");
+		assert.equal(admit.mock.callCount(), 2);
+		assert.equal(opened.reports.length, 0);
+	} finally {
+		await opened.closeAll();
+		opened.controller.abort();
+		await opened.harness.close(BACKGROUND_CONTEXT);
 	}
 });
 

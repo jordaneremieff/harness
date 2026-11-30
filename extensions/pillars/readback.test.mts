@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 import { type Cell, emptyShard, overflowCell, type Snapshot, zero } from "./capacity.ts";
-import { StoreCorruptError } from "./store.ts";
+import { extract } from "./observation.ts";
 import {
 	corruptSlotMessage,
 	createReader,
@@ -17,6 +19,7 @@ import {
 	validateExport,
 	validateResponse,
 } from "./readback.ts";
+import { PillarsStore, StoreCorruptError } from "./store.ts";
 
 const DAY = "2026-09-07";
 const NOW = Date.parse(`${DAY}T00:00:00Z`);
@@ -292,6 +295,29 @@ test("malformed shards never become empty or partial success", async () => {
 	assert.equal(response.kind, "error");
 	assert(!JSON.stringify(response).includes("PRIVATE_ERROR"));
 });
+test("an observed prerelease Pi version remains distinct in usage and export", async (t) => {
+	const input = {
+		stage: "tool_request" as const,
+		day: DAY,
+		resource: { resourceClass: "entry" as const, resourceId: "probe", path: "probe.md" },
+		piVersion: "1.8.0-rc.1",
+	};
+	const root = await mkdtemp(join(process.env.PI_TEST_FIXTURE_ROOT ?? process.cwd(), ".pillars-version-test-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const store = new PillarsStore(join(root, "store"));
+	assert.equal(
+		await store.commit({ owner: "a".repeat(32), seq: 1, day: DAY, cells: [extract(input)] }, DAY),
+		"committed",
+	);
+	const view = createReader(() => store.capture(DAY), { now: () => NOW });
+	const response = page(await view.read({ view: "revisions" }));
+	assert.equal(response.view === "revisions" && response.rows[0].piVersion, input.piVersion);
+	const doc = await view.exportCapture();
+	validateExport(doc);
+	assert.equal(doc.rows[0].piVersion, input.piVersion);
+	assert.throws(() => extract({ ...input, piVersion: "1.8.0-rc..1" }), /store_corrupt/u);
+});
+
 test("export projection excludes receipts, preserves totals, and validates exact meaning", async () => {
 	const store = snapshot(40);
 	store.shards[DAY].receipts = [{ owner: "c".repeat(32), seq: 1 }];
