@@ -680,14 +680,12 @@ export class DurableHost {
 			await host.refreshIdle(context);
 			return host;
 		} catch (error) {
-			await opened?.capacityReports?.close().catch(() => undefined);
-			await opened?.unplacedWatchEnd?.close().catch(() => undefined);
-			continuity?.close();
-			await hookReports.close();
-			try {
-				await harness.close(BACKGROUND_CONTEXT);
-			} catch {
-				// Retain the open failure.
+			if (opened) await opened.close().catch(() => undefined);
+			else {
+				continuity?.close();
+				providerModels.close();
+				await hookReports.close().catch(() => undefined);
+				await harness.close(BACKGROUND_CONTEXT).catch(() => undefined);
 			}
 			throw error;
 		}
@@ -1818,14 +1816,25 @@ export class DurableHost {
 		if (this.closed) return;
 		this.closed = true;
 		this.lifecycle.abort(new DurableHostClosedError());
-		await this.recovery?.close();
-		await this.providerNotices?.close();
-		await this.capacityReports?.close();
-		await this.unplacedWatchEnd?.close();
-		await this.hookReports?.close();
-		this.continuity?.close();
-		this.providerModels?.close();
-		await this.harness.close(BACKGROUND_CONTEXT);
+		const closeInOrder = [
+			() => this.recovery?.close(),
+			() => this.providerNotices?.close(),
+			() => this.capacityReports?.close(),
+			() => this.unplacedWatchEnd?.close(),
+			() => this.hookReports?.close(),
+			() => this.continuity?.close(),
+			() => this.providerModels?.close(),
+			() => this.harness.close(BACKGROUND_CONTEXT),
+		];
+		const errors: unknown[] = [];
+		for (const release of closeInOrder) {
+			try {
+				await release();
+			} catch (error) {
+				errors.push(error);
+			}
+		}
+		if (errors.length > 0) throw errors[0];
 	}
 }
 

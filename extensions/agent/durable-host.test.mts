@@ -42,6 +42,27 @@ import {
 	toolCallMessage,
 } from "./durable-host-fixture.mts";
 
+import { ProviderModels } from "./provider-models.ts";
+import { ProviderRetryNotices } from "./provider-notices.ts";
+import { StrandedInputRecovery } from "./stranded-inputs.ts";
+
+it("closes startup resources when the first idle read fails", async (t) => {
+	const failure = new Error("First idle read failed");
+	const provider = t.mock.method(ProviderModels.prototype, "close");
+	const notices = t.mock.method(ProviderRetryNotices.prototype, "close");
+	const recovery = t.mock.method(StrandedInputRecovery.prototype, "close");
+	t.mock.method(DurableHost.prototype, "refreshIdle", async () => {
+		throw failure;
+	});
+	const options = hostOptions(
+		join(fixtureRoot(t), "startup.sqlite"),
+		await fixtureRuntime("answer"),
+		fixtureRegistry(),
+	);
+	await assert.rejects(DurableHost.open(options), (error) => error === failure);
+	assert.deepEqual([provider.mock.callCount(), notices.mock.callCount(), recovery.mock.callCount()], [1, 1, 1]);
+});
+
 const fixturePath = fileURLToPath(new URL("./durable-host-fixture.mts", import.meta.url));
 /** Byte bound for captured child output; oldest bytes drop first. */
 const CAPTURE_LIMIT = 64 * 1024;
