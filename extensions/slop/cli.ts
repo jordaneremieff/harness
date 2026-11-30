@@ -3,12 +3,13 @@ import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { proseKinds } from "./vocabulary.ts";
+import { segment } from "./detect.ts";
 import { readRegular } from "./files.ts";
 import { fileInput } from "./input.ts";
-import { segment } from "./detect.ts";
 import { check, runCheck } from "./operations.ts";
 import { terminalText } from "./presentation-text.ts";
+import { retryCatalogLock } from "./store.ts";
+import { proseKinds } from "./vocabulary.ts";
 
 const usage = "Usage: slop check [--staged | --range A..B | --commit-file F | --text-file F --kind K | PATH...]";
 
@@ -52,6 +53,19 @@ function loadText(cwd: string, file: string): string {
 	if (!bytes) throw new Error(`${file}: file does not exist.`);
 	return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
+function checkTextFile(
+	options: Parameters<typeof check>[0],
+	cwd: string,
+	file: string,
+	textFile: boolean,
+	kind: ReturnType<typeof parse>["kind"],
+) {
+	const text = loadText(cwd, file);
+	const path = textFile ? relative(cwd, resolve(cwd, file)) : undefined;
+	const lines = segment({ kind: kind ?? "reply", path, text });
+	return retryCatalogLock(() => runCheck(options, { lines, skipped: [] }));
+}
+
 async function main(argv: string[]): Promise<number> {
 	const [action, ...args] = argv;
 	if (action === "--help" || (args.length === 1 && args[0] === "--help")) {
@@ -63,16 +77,14 @@ async function main(argv: string[]): Promise<number> {
 	const cwd = process.cwd();
 	const { staged, range, file, textFile, kind, paths } = parse(args);
 	let result: Awaited<ReturnType<typeof check>>;
-	if (file !== undefined) {
-		const text = loadText(cwd, file);
-		const path = textFile ? relative(cwd, resolve(cwd, file)) : undefined;
-		result = runCheck(options, { lines: segment({ kind: kind ?? "reply", path, text }), skipped: [] });
-	} else if (paths.length) {
+	if (file !== undefined) result = await checkTextFile(options, cwd, file, textFile, kind);
+	else if (paths.length) {
 		const inputs = paths.map((path) => fileInput(cwd, path));
-		result = runCheck(options, {
+		const collected = {
 			lines: inputs.flatMap((input) => input.lines),
 			skipped: inputs.flatMap((input) => input.skipped),
-		});
+		};
+		result = await retryCatalogLock(() => runCheck(options, collected));
 	} else result = await check(options, cwd, { diff: staged ? { staged: true } : range !== undefined ? { range } : {} });
 	console.log(terminalText(result.content[0].text));
 	return result.details.ok ? 0 : 1;

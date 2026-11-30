@@ -2,17 +2,18 @@ import type { Context } from "@earendil-works/chord/context";
 import type * as Durable from "@earendil-works/pi-durable";
 import { checkPrompt, checkUsage, parseCheckHint } from "./command.ts";
 import {
+	CHECK_DESCRIPTION,
 	catalogSection,
 	check,
-	CHECK_DESCRIPTION,
 	inspectCatalog,
-	record,
 	RECORD_DESCRIPTION,
 	RECORD_GUIDELINES,
+	record,
 	VIEW_DESCRIPTION,
 } from "./operations.ts";
-import { CheckParams, RecordParams, ViewParams } from "./tool-contract.ts";
 import { publishSettings, type SettingsBus } from "./settings.ts";
+import { retryCatalogLock } from "./store.ts";
+import { CheckParams, RecordParams, ViewParams } from "./tool-contract.ts";
 
 interface Host {
 	readonly durable: typeof Durable;
@@ -72,7 +73,8 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 						description: VIEW_DESCRIPTION,
 						parameters: ViewParams,
 						replay: "safe",
-						execute: async (args) => result(inspectCatalog(options, args)),
+						execute: async (args, _api, context) =>
+							result(await retryCatalogLock(() => inspectCatalog(options, args), context.abortSignal)),
 					}),
 					defineTool({
 						name: "slop_check",
@@ -91,12 +93,15 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 						replay: "unsafe",
 						execute: async (args, api, context) => {
 							const agent = await api.agent(context);
-							context.abortSignal?.throwIfAborted();
 							return result(
-								record(options, args, {
-									session: `${host.storageId}:${api.conversationId}`,
-									model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : null,
-								}),
+								await retryCatalogLock(
+									() =>
+										record(options, args, {
+											session: `${host.storageId}:${api.conversationId}`,
+											model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : null,
+										}),
+									context.abortSignal,
+								),
 							);
 						},
 					}),

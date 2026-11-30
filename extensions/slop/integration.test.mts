@@ -3,24 +3,25 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import { InMemoryCredentialStore, InMemoryModelsStore, type TranscriptContext } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
 	type ExtensionAPI,
 	type ExtensionCommandContext,
 	type ExtensionContext,
+	type ExtensionToolContext,
 	ModelRuntime,
 	SessionManager,
 	SettingsManager,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { Component, TUI } from "@earendil-works/pi-tui";
@@ -182,6 +183,22 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	assert.ok(String(message.content).endsWith(`Operator hint:\n${hint}`));
 	assert.deepEqual(message.details, { hint });
 	assert.deepEqual(delivery, { triggerTurn: true, deliverAs: "steer" });
+	assert.ok(record);
+	const lock = join(dir, ".write-lock");
+	const toolCtx = { sessionManager: { getSessionId: () => "fixture" } } as ExtensionToolContext;
+	const disable = (signal?: AbortSignal) =>
+		record.execute("record", { action: "disable", id: "field-note" }, signal, undefined, toolCtx);
+	mkdirSync(lock);
+	const result = disable();
+	setImmediate(() => rmSync(lock, { recursive: true }));
+	const content = (await result).content[0];
+	assert.equal(content?.type === "text" ? content.text : "", "field-note is off.");
+	mkdirSync(lock);
+	const abort = new AbortController();
+	const refused = disable(abort.signal);
+	abort.abort();
+	await assert.rejects(refused, { name: "AbortError" });
+	rmSync(lock, { recursive: true });
 	hooks.get("session_shutdown")?.({});
 	assert.equal(events.count("harness:tool-display:request"), 0);
 	assert.equal(events.count("harness:settings:request"), 0);

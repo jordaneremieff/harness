@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delayRetry } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import lockfile from "proper-lockfile";
 import {
@@ -103,6 +104,21 @@ function writeState(root: string, { imported, disabled, removed }: CatalogState,
 	if (Buffer.byteLength(content) > stateLimit) throw new Error("catalog.json: exceeds 1 MiB.");
 	writeEntries?.();
 	atomicWrite(root, "catalog.json", content, stateLimit);
+}
+
+export async function retryCatalogLock<T>(operation: () => T, signal?: AbortSignal): Promise<T> {
+	const waits = [15, 30, 60, 120];
+	for (const delay of waits) {
+		signal?.throwIfAborted();
+		try {
+			return operation();
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ELOCKED") throw error;
+			await delayRetry(delay, undefined, { signal });
+		}
+	}
+	signal?.throwIfAborted();
+	return operation();
 }
 
 function writeExclusive<T>(root: string, operation: () => T): T {

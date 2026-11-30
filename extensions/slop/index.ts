@@ -5,16 +5,19 @@ import { checkPrompt, checkRequestDetails, parseCheckHint } from "./command.ts";
 import { toolDisplay } from "./display.ts";
 import { slopContribution } from "./durable.ts";
 import {
+	CHECK_DESCRIPTION,
 	catalogSection,
 	check,
-	CHECK_DESCRIPTION,
 	inspectCatalog,
-	record,
 	RECORD_DESCRIPTION,
 	RECORD_GUIDELINES,
+	record,
 	SNIPPETS,
 	VIEW_DESCRIPTION,
 } from "./operations.ts";
+import { singleLine } from "./presentation-text.ts";
+import { publishSettings, readSettings } from "./settings.ts";
+import { type Identity, readCatalog, retryCatalogLock, setDisabled } from "./store.ts";
 import {
 	type CheckArgs,
 	CheckParams,
@@ -23,9 +26,6 @@ import {
 	type ViewArgs,
 	ViewParams,
 } from "./tool-contract.ts";
-import { singleLine } from "./presentation-text.ts";
-import { publishSettings, readSettings } from "./settings.ts";
-import { type Identity, readCatalog, setDisabled } from "./store.ts";
 import type { ViewState } from "./view.ts";
 
 function identity(ctx: ExtensionContext): Identity {
@@ -58,7 +58,7 @@ export default function slopExtension(pi: ExtensionAPI) {
 		description: VIEW_DESCRIPTION,
 		promptSnippet: SNIPPETS.slop,
 		parameters: ViewParams,
-		execute: async (_id, args: ViewArgs) => inspectCatalog(options, args),
+		execute: async (_id, args: ViewArgs, signal) => retryCatalogLock(() => inspectCatalog(options, args), signal),
 	});
 	pi.registerTool<typeof CheckParams>({
 		...checkCard,
@@ -77,10 +77,8 @@ export default function slopExtension(pi: ExtensionAPI) {
 		promptSnippet: SNIPPETS.record,
 		promptGuidelines: RECORD_GUIDELINES,
 		parameters: RecordParams,
-		execute: async (_id, args: RecordArgs, signal, _update, ctx) => {
-			signal?.throwIfAborted();
-			return record(options, args, identity(ctx));
-		},
+		execute: async (_id, args: RecordArgs, signal, _update, ctx) =>
+			retryCatalogLock(() => record(options, args, identity(ctx)), signal),
 	});
 
 	pi.on("before_agent_start", (event) => {
@@ -104,14 +102,20 @@ export default function slopExtension(pi: ExtensionAPI) {
 		opening = true;
 		try {
 			const { openView } = await import("./view.ts");
+			const initial = !closed ? await retryCatalogLock(() => readCatalog(root())) : [];
 			if (!closed)
-				await openView(ctx, state, {
-					entries: () => readCatalog(root()),
-					setDisabled: (id, disabled) => setDisabled(root(), id, disabled, identity(ctx)),
-					attach: (close) => {
-						closeView = close;
+				await openView(
+					ctx,
+					state,
+					{
+						entries: () => readCatalog(root()),
+						setDisabled: (id, disabled) => setDisabled(root(), id, disabled, identity(ctx)),
+						attach: (close) => {
+							closeView = close;
+						},
 					},
-				});
+					initial,
+				);
 		} finally {
 			opening = false;
 			closeView = undefined;

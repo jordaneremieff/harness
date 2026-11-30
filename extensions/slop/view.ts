@@ -4,17 +4,17 @@ import {
 	Markdown,
 	type MarkdownTheme,
 	matchesKey,
+	type TUI,
+	type TuiMouseEvent,
 	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
-	type TUI,
-	type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import type { Scope } from "./catalog.ts";
-import { scopes } from "./vocabulary.ts";
 import { searchEntry, stateLabel } from "./operations.ts";
 import { singleLine, terminalText } from "./presentation-text.ts";
-import type { CatalogEntry } from "./store.ts";
+import { type CatalogEntry, retryCatalogLock } from "./store.ts";
+import { scopes } from "./vocabulary.ts";
 
 export type ViewState = { query: string; selected?: string; scope?: Scope };
 type Operations = {
@@ -56,6 +56,7 @@ class SlopView {
 	private openMore?: () => void;
 	private notice?: { level: "muted" | "error"; text: string };
 	private catalog: CatalogEntry[] = [];
+	private pending?: AbortController;
 	private catalogError?: string;
 	private entries: CatalogEntry[] = [];
 	private targets: Target[] = [];
@@ -71,14 +72,18 @@ class SlopView {
 	private readonly state: ViewState;
 	private readonly ops: Operations;
 	readonly close: () => void;
-	constructor(tui: TUI, theme: Theme, state: ViewState, ops: Operations, close: () => void) {
+	constructor(tui: TUI, theme: Theme, state: ViewState, ops: Operations, close: () => void, initial?: CatalogEntry[]) {
 		this.tui = tui;
 		this.theme = theme;
 		this.state = state;
 		this.ops = ops;
-		this.close = close;
+		this.close = () => {
+			this.pending?.abort();
+			close();
+		};
 		this.input.setValue(singleLine(state.query));
-		this.loadCatalog();
+		if (initial) this.catalog = initial;
+		else this.loadCatalog();
 	}
 	invalidate() {
 		this.input.invalidate();
@@ -114,9 +119,11 @@ class SlopView {
 		}
 	}
 	private applyState() {
-		if (!this.confirm) return;
+		if (!this.confirm || this.pending) return;
 		const { id, disabled } = this.confirm;
-		try {
+		const pending = new AbortController();
+		this.pending = pending;
+		void retryCatalogLock(() => {
 			this.catalog = this.ops.entries();
 			const entry = this.catalog.find((item) => item.id === id);
 			if (!entry || entry.disabled !== disabled)
@@ -125,9 +132,15 @@ class SlopView {
 			this.loadCatalog();
 			this.confirm = undefined;
 			this.notice = { level: "muted", text: `${id} is ${disabled ? "active" : "off"}.` };
-		} catch (error) {
-			this.notice = { level: "error", text: String(error instanceof Error ? error.message : error) };
-		}
+		}, pending.signal)
+			.catch((error: unknown) => {
+				if (!pending.signal.aborted)
+					this.notice = { level: "error", text: String(error instanceof Error ? error.message : error) };
+			})
+			.finally(() => {
+				this.pending = undefined;
+				this.tui.requestRender();
+			});
 	}
 	private scrollBy(delta: number) {
 		this.scroll = Math.max(0, Math.min(this.scrollLimit, this.scroll + delta));
@@ -136,6 +149,7 @@ class SlopView {
 		if (this.more) this.more = undefined;
 		else if (this.focus === "search") this.focus = "list";
 		else if (this.confirm) {
+			this.pending?.abort();
 			this.confirm = undefined;
 			this.notice = undefined;
 		} else if (this.nested || this.focus === "read") {
@@ -415,10 +429,15 @@ class SlopView {
 	}
 }
 
-export async function openView(ctx: ExtensionContext, state: ViewState, ops: Operations): Promise<void> {
+export async function openView(
+	ctx: ExtensionContext,
+	state: ViewState,
+	ops: Operations,
+	initial?: CatalogEntry[],
+): Promise<void> {
 	await ctx.ui.custom<void>((tui, theme, _keys, done) => {
-		const close = () => done();
-		ops.attach(close);
-		return new SlopView(tui, theme, state, ops, close);
+		const view = new SlopView(tui, theme, state, ops, () => done(), initial);
+		ops.attach(view.close);
+		return view;
 	});
 }

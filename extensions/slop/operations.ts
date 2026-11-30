@@ -7,14 +7,15 @@ import {
 	compareStarter,
 	type Identity,
 	importEntries,
-	selectPrompt,
 	readCatalog,
 	readLexicon,
 	removeEntry,
+	retryCatalogLock,
 	saveEntry,
+	selectPrompt,
 	setDisabled,
 } from "./store.ts";
-import { catalogPreviewRows, type CheckArgs, type RecordArgs, type ViewArgs } from "./tool-contract.ts";
+import { type CheckArgs, catalogPreviewRows, type RecordArgs, type ViewArgs } from "./tool-contract.ts";
 import { domains } from "./vocabulary.ts";
 
 export const VIEW_DESCRIPTION =
@@ -225,8 +226,7 @@ export async function check(options: ReadOptions, cwd: string, args: CheckArgs, 
 	} else if (path !== undefined) input = fileInput(cwd, path, kind);
 	else if (diff !== undefined) input = await diffInput(cwd, { ...diff, kind }, signal);
 	else throw new Error("No input.");
-	signal?.throwIfAborted();
-	return runCheck(options, input, entries);
+	return retryCatalogLock(() => runCheck(options, input, entries), signal);
 }
 
 const actionFields = {
