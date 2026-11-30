@@ -256,6 +256,22 @@ import Testing
         }
     }
 
+    @Test func outlineGripClickPreservesTheDisplayedWidth() async throws {
+        try await withSurface(product: true) { _, model, _ in
+            await model.sendCommand("applySettings", args: ["outlineWidth": 314])
+            let widths = try await model.page.callJavaScript("""
+                const grip = document.querySelector('#grip');
+                const before = grip.getAttribute('aria-valuenow');
+                // A synthetic pointer has no OS capture to grant.
+                grip.setPointerCapture = () => {};
+                grip.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1 }));
+                grip.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+                return [before, grip.getAttribute('aria-valuenow')];
+                """) as? [String]
+            #expect(widths == ["314", "314"])
+        }
+    }
+
     @Test func nativeMenuCommandsReachThePageWithTheirArguments() async throws {
         try await withSurface { surface, model, _ in
             _ = try await model.page.callJavaScript("""

@@ -450,20 +450,26 @@
 			{ passive: true },
 		);
 		const grip = get("#grip");
-		let width = 252;
+		let drag: { pointerId: number; width?: number } | undefined;
 		listen(grip, "pointerdown", ((e: PointerEvent) => {
+			if (drag) return;
 			grip.setPointerCapture(e.pointerId);
+			drag = { pointerId: e.pointerId };
 			app.setAttribute("data-resizing", "");
 		}) as EventListener);
 		listen(grip, "pointermove", ((e: PointerEvent) => {
-			if (!grip.hasPointerCapture(e.pointerId)) return;
-			width = e.clientX - app.getBoundingClientRect().left;
+			if (drag?.pointerId !== e.pointerId || !grip.hasPointerCapture(e.pointerId)) return;
+			const width = e.clientX - app.getBoundingClientRect().left;
 			app.dataset.outline = width < 120 ? "closed" : "open";
-			setWidth(Math.min(width, app.clientWidth * 0.45), false);
+			drag.width = Math.min(width, app.clientWidth * 0.45);
+			setWidth(drag.width, false);
 		}) as EventListener);
-		const endResize = () => {
+		const endResize: EventListener = (event) => {
+			if (!drag || drag.pointerId !== (event as PointerEvent).pointerId) return;
+			const { width } = drag;
+			drag = undefined;
 			app.removeAttribute("data-resizing");
-			setWidth(width);
+			if (width !== undefined) setWidth(width);
 		};
 		listen(grip, "pointerup", endResize);
 		listen(grip, "pointercancel", endResize);
@@ -471,7 +477,7 @@
 		listen(grip, "keydown", ((e: KeyboardEvent) => {
 			if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
 			e.preventDefault();
-			width = Number(grip.getAttribute("aria-valuenow")) + (e.key === "ArrowRight" ? 16 : -16);
+			const width = Number(grip.getAttribute("aria-valuenow")) + (e.key === "ArrowRight" ? 16 : -16);
 			app.dataset.outline = width < 120 ? "closed" : "open";
 			setWidth(width);
 		}) as EventListener);
