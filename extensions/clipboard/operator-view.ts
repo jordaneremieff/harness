@@ -74,6 +74,7 @@ class ClipboardView {
 	private readonly ops: ClipboardOperations;
 	private readonly state: ClipboardViewState;
 	private recent: Read<{ entries: ClipboardEntry[]; hasMore: boolean }> = { state: "idle" };
+	private recentLoad = 0;
 	private archive: ClipboardEntry[] = [];
 	private archiveStatus = "Type text, then press Enter or choose Search archive.";
 	private searched = "";
@@ -149,17 +150,18 @@ class ClipboardView {
 	}
 
 	private async loadRecent(): Promise<void> {
+		const load = ++this.recentLoad;
 		this.recent = { state: "pending" };
 		this.host.requestRender();
 		try {
 			const value = await this.ops.recent(this.host.signal);
-			if (this.host.signal.aborted) return;
+			if (this.host.signal.aborted || load !== this.recentLoad) return;
 			this.recent = { state: "ready", value };
 		} catch (error) {
-			if (this.host.signal.aborted) return;
+			if (this.host.signal.aborted || load !== this.recentLoad) return;
 			this.recent = { state: "failed", error: message(error) };
 		}
-		this.refreshItems();
+		if (this.state.scope === "recent") this.refreshItems();
 	}
 
 	private async search(continuation: boolean): Promise<void> {

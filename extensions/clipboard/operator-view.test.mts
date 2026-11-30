@@ -229,6 +229,31 @@ test("returning from an empty scope restarts the aborted preview", async (t) => 
 	);
 });
 
+for (const outcome of ["success", "failure"] as const) {
+	test(`a late older recent ${outcome} cannot replace a refresh`, async () => {
+		const oldEntry = makeEntry("old body", "old label");
+		const newEntry = makeEntry("new body", "new label");
+		const old = Promise.withResolvers<{ entries: ClipboardEntry[]; hasMore: boolean }>();
+		let loads = 0;
+		const view = clipboardView(
+			viewHost(),
+			{
+				recent: () => (++loads === 1 ? old.promise : Promise.resolve({ entries: [newEntry], hasMore: false })),
+				search: assert.fail,
+				preview: async (entry) => entry,
+				restore: assert.fail,
+			},
+			createClipboardViewState(),
+		) as Browser<ClipboardEntry>;
+		act(view, "Refresh");
+		assert.ok(await waitFor(() => view.selected?.id === newEntry.id));
+		if (outcome === "success") old.resolve({ entries: [oldEntry], hasMore: false });
+		else old.reject(new Error("superseded read"));
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(view.selected?.id, newEntry.id);
+	});
+}
+
 test("Refresh retries the selected record's failed read, and Restore stays unavailable until it succeeds", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "clipboard-view-"));
 	assert.equal(await appendEntry(dir, makeEntry("the exact copied text", "kept label")), null);
