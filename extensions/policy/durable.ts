@@ -1502,7 +1502,8 @@ class DurablePolicyRuntime {
 			const pin = call.pins.get(rule.id);
 			if (pin && selected === true && !observation.complete(pin, frame.factsFor(rule), call.turn, now)) stale += 1;
 		}
-		const guides = evaluatePrograms(current, "completion", context).filter(
+		const guideContext = { ...context, states: this.statesOf(observation, now, call.turn) };
+		const guides = evaluatePrograms(current, "completion", guideContext).filter(
 			(evaluation) => evaluation.action.kind === "guide",
 		);
 		if (PROJECTION_MODES.includes(mode)) this.retainGuidance(state, observation, guides, now, call.turn);

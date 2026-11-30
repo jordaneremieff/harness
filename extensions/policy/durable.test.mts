@@ -1045,6 +1045,45 @@ test("distinct tool tasks with one provider call id each receive their own resul
 	}
 });
 
+test("native completion guidance observes the second completed error", async (t) => {
+	const records: PolicyRecord[] = [];
+	const fixture = await openFixture({
+		mode: "annotate",
+		append: async (_dir, entries) => {
+			for (const entry of entries) records.push(JSON.parse(entry.json) as PolicyRecord);
+		},
+		extension: DurableModule.defineExtension({
+			name: "completion-fixture",
+			tools: [
+				DurableModule.defineTool({
+					name: "sample_error",
+					parameters: obj({}, { open: false }),
+					description: "Return a local sample error.",
+					execute: async () => ({ isError: true, output: [{ type: "text", text: "Sample error." }] }),
+				}),
+			],
+		}),
+	});
+	t.after(fixture.close);
+	for (const id of ["error-one", "error-two"]) {
+		await submit(
+			fixture,
+			[
+				fauxAssistantMessage(fauxToolCall("sample_error", {}, { id }), { stopReason: "toolUse" }),
+				fauxAssistantMessage("Recorded."),
+			],
+			"Read the sample result.",
+		);
+	}
+	await fixture.closeHost();
+	assert.deepEqual(
+		records
+			.filter((record) => record.tool === "sample_error")
+			.map((record) => record.classes.includes("recovery.repeated-errors")),
+		[false, true],
+	);
+});
+
 test("a result correction is the outcome that completion rules and telemetry observe", async () => {
 	const counter = { executed: 0 };
 	const fixture = await openFixture({ mode: "enforce", extension: verdictExtension(["BAD", "GOOD"], counter) });
