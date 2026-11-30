@@ -155,6 +155,33 @@ it("embedded inspectors receive pointer cells in the rendered view, even in a sh
 	}
 });
 
+it("a click outside a focused inspector dismisses its More menu without closing the view", async () => {
+	const width = 210;
+	const height = 24;
+	const f = fixture(width, height, source([row("one", { state: "idle" })]));
+	const lines = () => visible(f.ui.render(width));
+	try {
+		await turn();
+		await turn();
+		f.ui.openViewAction("Inspector body", () => ({
+			title: "Inspector body",
+			render: () => ["Body remains"],
+			handleInput: () => false,
+			actions: () => [{ id: "hidden", label: "Hidden action", run: () => assert.fail("the action must not run") }],
+		}));
+		lines();
+		f.ui.handleInput("x");
+		assert.ok(lines().some((line) => line.includes("Hidden action")));
+		const p = point(lines(), "/ Find");
+		f.ui.handleMouse(event(p.x + 2, p.y, width, height));
+		assert.equal(f.ui.focus.region, "find");
+		assert.ok(lines().some((line) => line.includes("Body remains")));
+		assert.ok(!lines().some((line) => line.includes("Hidden action")), "More is gone from the unfocused inspector");
+	} finally {
+		f.ui.dispose();
+	}
+});
+
 it("the More menu wheel reaches Agent controls, whose list opens Details only when chosen", async () => {
 	const f = fixture(140, 24, source([row("one", { state: "idle" })]));
 	const lines = () => visible(f.ui.render(140));

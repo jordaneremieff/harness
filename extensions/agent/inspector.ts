@@ -67,7 +67,7 @@ function failureView(title: string, text: string, theme: Theme): View {
 }
 
 export class Inspector implements Component, Focusable {
-	focused = true;
+	private hasFocus = true;
 	private readonly options: InspectorOptions;
 	private readonly layers: Layer[] = [];
 	private readonly hits = new HitMap();
@@ -75,6 +75,13 @@ export class Inspector implements Component, Focusable {
 	private notice?: Notice;
 	private closed = false;
 	private expanded = false;
+	get focused(): boolean {
+		return this.hasFocus;
+	}
+	set focused(value: boolean) {
+		this.hasFocus = value;
+		if (!value) this.bar.closeMenu();
+	}
 	get capturesViewportInput(): boolean {
 		return this.options.expandKey !== undefined;
 	}
