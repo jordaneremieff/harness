@@ -292,6 +292,22 @@ test("a fresh reading returns bounded leads and turns every failure into a reaso
 	});
 });
 
+test("the reading distinguishes its own deadline from a provider abort", async () => {
+	const input = { request: {}, draft: "A draft.", inventory: "Inventory." };
+	assert.deepEqual(await freshReading(async () => answer("", { stopReason: "aborted" }), input, undefined), {
+		status: "unavailable",
+		reason: "the model request was aborted",
+	});
+	const rejectsOnAbort = (_context: ModelContext, options: SimpleStreamOptions) =>
+		new Promise<AssistantMessage>((_resolve, reject) =>
+			options.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+		);
+	assert.deepEqual(await freshReading(rejectsOnAbort, input, undefined, 1), {
+		status: "unavailable",
+		reason: "it did not finish within 0 seconds",
+	});
+});
+
 test("a stored reading is accepted only in the two shapes the module writes", () => {
 	assert.equal(isReading(leads), true);
 	assert.equal(isReading(unavailable), true);

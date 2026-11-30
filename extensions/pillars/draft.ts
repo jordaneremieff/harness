@@ -214,9 +214,8 @@ function failed(detail: string | undefined): Reading {
 	};
 }
 
-function interpret(message: AssistantMessage, timedOut: boolean, timeoutMs: number): Reading {
-	if (timedOut || message.stopReason === "aborted")
-		return { status: "unavailable", reason: `it did not finish within ${Math.round(timeoutMs / 1000)} seconds` };
+function interpret(message: AssistantMessage): Reading {
+	if (message.stopReason === "aborted") return { status: "unavailable", reason: "the model request was aborted" };
 	if (message.stopReason === "error") return failed(message.errorMessage);
 	const leads = messageText(message.content).trim();
 	if (!leads) return { status: "unavailable", reason: "the reading returned no text" };
@@ -239,6 +238,10 @@ export async function freshReading(
 	const cancel = () => controller.abort();
 	signal?.addEventListener("abort", cancel, { once: true });
 	let timedOut = false;
+	const timeout = (): Reading => ({
+		status: "unavailable",
+		reason: `it did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
+	});
 	const timer = setTimeout(() => {
 		timedOut = true;
 		controller.abort();
@@ -249,9 +252,13 @@ export async function freshReading(
 			maxTokens: READING_MAX_TOKENS,
 			reasoning: "low",
 		});
-		return signal?.aborted ? CANCELLED : interpret(message, timedOut, timeoutMs);
+		return signal?.aborted ? CANCELLED : timedOut ? timeout() : interpret(message);
 	} catch (error) {
-		return signal?.aborted ? CANCELLED : failed(error instanceof Error ? error.message : undefined);
+		return signal?.aborted
+			? CANCELLED
+			: timedOut
+				? timeout()
+				: failed(error instanceof Error ? error.message : undefined);
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", cancel);
