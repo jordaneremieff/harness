@@ -230,12 +230,21 @@ interface ChangeEntry {
 	removeAbort: () => void;
 }
 
+interface ObservationBinding {
+	readonly client: TransportClient;
+	readonly contract: RuntimeContract;
+	readonly token: string;
+	readonly setup: AbortController;
+	readonly ready: Promise<void>;
+	subscription?: TransportSubscription;
+	closing?: Promise<void>;
+}
+
 interface ObservationEntry {
 	readonly id: number;
 	readonly scope: HostObservationScope;
 	readonly listeners: Set<HostObservationListener>;
-	token: string | undefined;
-	subscription: TransportSubscription | undefined;
+	binding?: ObservationBinding;
 	frame: ObservationFrame | undefined;
 	state?: HostObservationState;
 	disposed: boolean;
@@ -1309,8 +1318,6 @@ class HostConnectionImpl implements HostConnection {
 			id,
 			scope,
 			listeners: new Set(),
-			token: undefined,
-			subscription: undefined,
 			frame: undefined,
 			disposed: false,
 			removeAbort: () => {},
@@ -1324,7 +1331,8 @@ class HostConnectionImpl implements HostConnection {
 			entry.removeAbort = () => signal.removeEventListener("abort", onAbort);
 		}
 		try {
-			await this.bindObservation(entry);
+			const context = signal === undefined ? BACKGROUND_CONTEXT : withAbortSignal(signal, BACKGROUND_CONTEXT);
+			await awaitWithContext(this.setupObservation(entry), context);
 			if (signal?.aborted) throw abortReason(signal);
 		} catch (error) {
 			await this.releaseObservation(id);
@@ -1358,50 +1366,112 @@ class HostConnectionImpl implements HostConnection {
 		};
 	}
 
-	/** Reopen one observation on the current client link and deliver its baseline. */
-	private async bindObservation(entry: ObservationEntry): Promise<void> {
-		if (this.closedValue || entry.disposed) return;
-		const token = randomUUID();
-		const opened = (await this.request("observe-open", observationParams(entry.scope, token), { requestId: token })) as
-			| { frame?: unknown }
-			| undefined;
+	private async setupObservation(entry: ObservationEntry): Promise<void> {
+		while (!this.closedValue && !entry.disposed) {
+			if (this.recovery) await this.recovery;
+			if (this.closedValue || entry.disposed) return;
+			const client = this.client;
+			try {
+				await this.bindObservation(entry);
+			} catch (error) {
+				if (!this.observationLinkChanged(client)) throw error;
+			}
+			if (!this.observationLinkChanged(client)) return;
+		}
+	}
 
-		if (this.closedValue || entry.disposed) {
-			void this.closeObservationToken(token);
-			return;
+	private observationLinkChanged(client: TransportClient): boolean {
+		return client !== this.client || (!client.connected && this.recovery !== undefined);
+	}
+
+	/** One token and one setup per transport link, even if initial setup overlaps recovery. */
+	private bindObservation(entry: ObservationEntry): Promise<void> {
+		if (entry.binding?.client === this.client) return entry.binding.ready;
+		const previous = entry.binding;
+		const binding: ObservationBinding = {
+			client: this.client,
+			contract: this.runtimeContractValue,
+			token: randomUUID(),
+			setup: new AbortController(),
+			ready: Promise.resolve().then(() => this.openObservationBinding(entry, binding)),
+		};
+		entry.binding = binding;
+		if (previous) void this.releaseObservationBinding(previous);
+		return binding.ready;
+	}
+
+	private async openObservationBinding(entry: ObservationEntry, binding: ObservationBinding): Promise<void> {
+		const { client, token } = binding;
+		const current = () =>
+			!this.closedValue && !entry.disposed && entry.binding === binding && this.client === client && client.connected;
+		if (!current()) return;
+		let retained = false;
+		try {
+			// Caller cancellation stops its wait. Keep the open response so a late token can be closed on this link.
+			const opened = (await this.observationRequest(binding, "observe-open", observationParams(entry.scope, token))) as
+				| { frame?: unknown }
+				| undefined;
+			if (!current()) return;
+			binding.subscription = await hostAttempt(
+				(setup) =>
+					client.subscribe(
+						"observation",
+						token,
+						(value) => {
+							if (!current()) return;
+							if (value === null) this.failObservation(entry);
+							else if (isObservationFrame(value)) this.deliverObservation(entry, value, false);
+						},
+						setup,
+					),
+				this.launchOptions.requestTimeoutMs,
+				binding.setup.signal,
+			);
+			if (!current()) return;
+			const baseline = isObservationFrame(binding.subscription.value) ? binding.subscription.value : opened?.frame;
+			if (!isObservationFrame(baseline)) throw new Error("durable host observation produced no frame");
+			retained = true;
+			this.deliverObservation(entry, baseline, true);
+		} finally {
+			if (!retained) await this.closeObservationBinding(binding);
 		}
-		const subscription = await hostAttempt(
-			(setup) =>
-				this.client.subscribe(
-					"observation",
-					token,
-					(value) => {
-						if (value === null) {
-							this.failObservation(entry);
-							return;
-						}
-						if (isObservationFrame(value)) this.deliverObservation(entry, value, false);
+	}
+
+	private observationRequest(
+		binding: ObservationBinding,
+		method: "observe-open" | "observe-close",
+		params: Record<string, unknown>,
+	): Promise<unknown> {
+		const versionError = hostRequestVersionError(method, binding.contract);
+		if (versionError) return Promise.reject(versionError);
+		return hostAttempt(
+			(deadline) =>
+				binding.client.request(
+					{
+						method,
+						params,
+						requestId: method === "observe-open" ? binding.token : randomUUID(),
+						contract: HOST_CONTRACT.operations[method],
 					},
-					setup,
+					deadline,
 				),
-			this.launchOptions.requestTimeoutMs,
-		).catch((error: unknown) => {
-			void this.closeObservationToken(token);
-			throw error;
-		});
-		if (this.closedValue || entry.disposed) {
-			await subscription.dispose().catch(() => undefined);
-			void this.closeObservationToken(token);
-			return;
-		}
-		const openedFrame = isObservationFrame(opened?.frame) ? opened.frame : undefined;
-		const baseline = isObservationFrame(subscription.value) ? subscription.value : openedFrame;
-		const previous = entry.subscription;
-		entry.token = token;
-		entry.subscription = subscription;
-		if (baseline !== undefined) entry.frame = baseline;
-		if (previous) await previous.dispose().catch(() => undefined);
-		if (!this.closedValue && !entry.disposed && baseline !== undefined) this.deliverObservation(entry, baseline, true);
+			this.launchOptions.requestTimeoutMs ?? hostRequestBudget(method),
+		);
+	}
+
+	private async releaseObservationBinding(binding: ObservationBinding): Promise<void> {
+		binding.setup.abort();
+		await binding.ready.catch(() => undefined);
+		await this.closeObservationBinding(binding);
+	}
+
+	private closeObservationBinding(binding: ObservationBinding): Promise<void> {
+		binding.closing ??= (async () => {
+			if (binding.subscription) await binding.subscription.dispose().catch(() => undefined);
+			if (binding.client.connected)
+				await this.observationRequest(binding, "observe-close", { token: binding.token }).catch(() => undefined);
+		})();
+		return binding.closing;
 	}
 
 	private deliverObservation(
@@ -1428,18 +1498,9 @@ class HostConnectionImpl implements HostConnection {
 		entry.disposed = true;
 		entry.removeAbort();
 		this.observationEntries.delete(id);
-		const token = entry.token;
-		entry.token = undefined;
-		const subscription = entry.subscription;
-		entry.subscription = undefined;
-		if (subscription) await subscription.dispose().catch(() => undefined);
-		if (token !== undefined) await this.closeObservationToken(token);
-	}
-
-	private async closeObservationToken(token: string): Promise<void> {
-		if (this.closedValue) return;
-		if (hostRequestVersionError("observe-close", this.runtimeContractValue)) return;
-		await this.request("observe-close", { token }).catch(() => undefined);
+		const binding = entry.binding;
+		entry.binding = undefined;
+		if (binding) await this.releaseObservationBinding(binding);
 	}
 
 	private markObservationUnavailable(entry: ObservationEntry, state: "unavailable" | "retired" = "unavailable"): void {
@@ -1470,9 +1531,9 @@ class HostConnectionImpl implements HostConnection {
 		for (const entry of [...this.observationEntries.values()]) {
 			entry.disposed = true;
 			entry.removeAbort();
-			const subscription = entry.subscription;
-			entry.subscription = undefined;
-			if (subscription) void subscription.dispose().catch(() => undefined);
+			const binding = entry.binding;
+			entry.binding = undefined;
+			if (binding) void this.releaseObservationBinding(binding);
 			this.notifyObservationUnavailable(entry, state);
 		}
 		this.observationEntries.clear();
@@ -1606,8 +1667,12 @@ class HostConnectionImpl implements HostConnection {
 		for (const entry of this.changeEntries.values()) void this.bindChangeEntry(entry).catch(() => undefined);
 		// A recovered observation starts from the host's current snapshot; the new
 		// subscription's baseline replaces any stale frame.
-		for (const entry of [...this.observationEntries.values()])
-			void this.bindObservation(entry).catch(() => this.failObservation(entry));
+		for (const entry of [...this.observationEntries.values()]) {
+			if (entry.frame === undefined) continue;
+			void this.bindObservation(entry).catch(() => {
+				if (link.client === this.client) this.failObservation(entry);
+			});
+		}
 		for (const call of calls) {
 			if (!this.pending.has(call)) continue;
 			if (!isRetrySafeHostMethod(call.method) || call.attempts >= this.retryAttempts) {

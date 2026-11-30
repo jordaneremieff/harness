@@ -7,7 +7,7 @@ import { onStoredCommit } from "./commit-observation.ts";
  * live observation methods. The runtime forwards commits as change
  * notifications so the host pump publishes frames.
  */
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DurableHost } from "./durable-host.ts";
@@ -31,6 +31,8 @@ async function createRuntime(
 	});
 	const openedMarker = join(metadata.cwd, "observation-opened");
 	const snapshotMarker = join(metadata.cwd, "snapshot-gated");
+	const openTokens = join(metadata.cwd, "observation-tokens");
+	const notify = process.env.DURABLE_TEST_NOTIFY;
 	const rejectReopen = process.env.DURABLE_TEST_OBSERVATION_REOPEN === "fail" && existsSync(openedMarker);
 	const holdReopen = process.env.DURABLE_TEST_OBSERVATION_REOPEN === "hold" && existsSync(openedMarker);
 	let finishSnapshot: (() => void) | undefined;
@@ -55,7 +57,12 @@ async function createRuntime(
 				await publishFixtureMarker(process.env.DURABLE_TEST_NOTIFY, "observation-reopen-refused");
 			throw new Error("observation reopen refused");
 		}
+		const holdFirst = process.env.DURABLE_TEST_OBSERVATION_SETUP === "hold" && !existsSync(openedMarker);
 		writeFileSync(openedMarker, "opened");
+		if (process.env.DURABLE_TEST_OBSERVATION_SETUP === "hold") {
+			appendFileSync(openTokens, `${process.pid}:${input?.token}\n`);
+			if (holdFirst && notify) await publishFixtureMarker(notify, "observation-first-held");
+		}
 		if (holdReopen && process.env.DURABLE_TEST_NOTIFY) {
 			await publishFixtureMarker(process.env.DURABLE_TEST_NOTIFY, "observation-reopen-held");
 			const result = await durable.request("observe-open", input);
@@ -69,7 +76,10 @@ async function createRuntime(
 			const input = (params ?? undefined) as Record<string, unknown> | undefined;
 			if (method === "snapshot" && input?.fixtureHold === true && !existsSync(snapshotMarker)) await holdSnapshot();
 			if (method === "observe-open") return openObservation(input);
-			return durable.request(method, input);
+			const result = await durable.request(method, input);
+			if (method === "observe-close" && process.env.DURABLE_TEST_OBSERVATION_SETUP === "hold" && notify)
+				await publishFixtureMarker(notify, `observation-closed:${input?.token}`);
+			return result;
 		},
 		close: async () => {
 			await durable.close();

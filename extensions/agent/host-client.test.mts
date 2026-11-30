@@ -1126,6 +1126,84 @@ it("a successful owner close differs from local transport disposal", async (t) =
 	await owner.close();
 });
 
+it("cancels a held observation setup and closes the late token on its original link", { timeout: 10000 }, async (t) => {
+	const root = fixtureRoot(t);
+	const markers = markerFixture(t, root);
+	const metadata = fixtureMetadata(root);
+	const release = markers.hold("observation-first-held");
+	const connection = await acquireHost(
+		metadata,
+		observationLaunch({ env: { DURABLE_TEST_OBSERVATION_SETUP: "hold", DURABLE_TEST_NOTIFY: markers.notifyPath } }),
+	);
+	track(t, connection.pid);
+	t.after(async () => {
+		release();
+		await connection.close();
+	});
+	const controller = new AbortController();
+	assert.ok(connection.observe);
+	const pending = connection.observe(
+		{ scope: "conversation", sessionId: metadata.storageId },
+		{ signal: controller.signal },
+	);
+	const rejected = assert.rejects(pending, /observation cancelled/u);
+	void rejected.catch(() => undefined);
+	await markers.marker("observation-first-held");
+	const token = readFileSync(join(root, "observation-tokens"), "utf8").trim().split(":")[1];
+	assert.ok(token);
+	let settled = false;
+	void rejected.then(
+		() => {
+			settled = true;
+		},
+		() => undefined,
+	);
+	controller.abort(new Error("observation cancelled"));
+	try {
+		await new Promise<void>(setImmediate);
+		assert.equal(settled, true, "the caller must not wait for the held open");
+	} finally {
+		release();
+		await rejected;
+	}
+	await markers.marker(`observation-closed:${token}`);
+	assert.equal(connection.closed, false);
+});
+
+it("binds a pending observation only once on a replacement link", { timeout: 15000 }, async (t) => {
+	const root = fixtureRoot(t);
+	const markers = markerFixture(t, root);
+	const metadata = fixtureMetadata(root);
+	const release = markers.hold("observation-first-held");
+	const connection = await acquireHost(
+		metadata,
+		observationLaunch({ env: { DURABLE_TEST_OBSERVATION_SETUP: "hold", DURABLE_TEST_NOTIFY: markers.notifyPath } }),
+	);
+	const firstPid = connection.pid;
+	track(t, firstPid);
+	t.after(async () => {
+		release();
+		await connection.close();
+	});
+	const pending = observeFrames(connection, { scope: "conversation", sessionId: metadata.storageId });
+	void pending.catch(() => undefined);
+	await markers.marker("observation-first-held");
+	process.kill(firstPid, "SIGKILL");
+	const admission = connection.request("submit", {
+		sessionId: metadata.storageId,
+		message: "Resume work",
+		requestId: "recover-pending-observation",
+	});
+	const [observation] = await Promise.all([pending, admission]);
+	track(t, connection.pid);
+	assert.notEqual(connection.pid, firstPid);
+	assert.equal(observation.frame.scope, "conversation");
+	await observation.close();
+	const records = readFileSync(join(root, "observation-tokens"), "utf8").trim().split("\n");
+	assert.equal(records.filter((line) => line.startsWith(`${firstPid}:`)).length, 1);
+	assert.equal(records.filter((line) => line.startsWith(`${connection.pid}:`)).length, 1);
+});
+
 it("close during a held observation rebind prevents every late live callback", { timeout: 15000 }, async (t) => {
 	const root = fixtureRoot(t),
 		markers = markerFixture(t, root),
