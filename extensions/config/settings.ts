@@ -120,7 +120,7 @@ function plainObject(value: unknown): value is Record<string, unknown> {
 	const prototype = Object.getPrototypeOf(value);
 	return prototype === Object.prototype || prototype === null;
 }
-function settingsPath({ agentDir, env = process.env }: ReadOptions): string {
+export function settingsPath({ agentDir, env = process.env }: ReadOptions): string {
 	if (!isAbsolute(agentDir) || !textValid(agentDir) || agentDir.length > 4096)
 		throw new Error("agentDir must be an absolute directory path");
 	const override = env.PI_HARNESS_FILE;

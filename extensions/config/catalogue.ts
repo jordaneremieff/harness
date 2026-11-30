@@ -29,7 +29,7 @@ import type {
 	ToolRow,
 	ValueSchema,
 } from "./protocol.ts";
-import { CUSTOM_TYPES, type CustomEntry, type CustomType, settings as ownSettings } from "./settings.ts";
+import { CUSTOM_TYPES, type CustomEntry, type CustomType, settings as ownSettings, settingsPath } from "./settings.ts";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 export type ToolInfoLike = {
@@ -75,14 +75,14 @@ export type Snapshot = {
 };
 
 export function documentSpecs(host: ConfigHost): Record<DocumentName, DocumentSpec> {
-	const override = host.env.PI_HARNESS_FILE;
+	const harness: DocumentSpec = { name: "harness", scope: "machine", kind: "harness", path: "" };
+	try {
+		harness.path = settingsPath(host);
+	} catch {
+		harness.pathProblem = "PI_HARNESS_FILE or the agent directory does not give a valid machine document path.";
+	}
 	return {
-		harness: {
-			name: "harness",
-			scope: "machine",
-			kind: "harness",
-			path: resolve(host.agentDir, override ?? "harness.json"),
-		},
+		harness,
 		"pi-global": { name: "pi-global", scope: "global", kind: "pi", path: join(host.agentDir, "settings.json") },
 		"pi-project": {
 			name: "pi-project",
@@ -108,10 +108,6 @@ function documentState(spec: DocumentSpec, read: DocumentRead, host: ConfigHost)
 		writable: read.status === "loaded" || read.status === "missing",
 	};
 	if (!state.writable) state.reason = `${read.problem ?? "The file is unavailable."} Config does not replace it.`;
-	if (spec.name === "harness" && host.env.PI_HARNESS_FILE !== undefined && !host.env.PI_HARNESS_FILE.length) {
-		state.writable = false;
-		state.reason = "PI_HARNESS_FILE is empty in this process.";
-	}
 	if (spec.name === "pi-project" && !host.projectTrusted) {
 		state.writable = false;
 		state.reason =

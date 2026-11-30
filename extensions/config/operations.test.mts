@@ -6,6 +6,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	readlinkSync,
 	rmSync,
 	statSync,
@@ -484,6 +485,24 @@ describe("harness settings", () => {
 			Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 10,
 		relation: (values: Record<string, unknown>) => ((values.low as number) >= (values.limit as number) ? ["low"] : []),
 	};
+
+	it("keeps invalid machine document paths unavailable and unwritable", async () => {
+		for (const override of ["notes\n.json", "notes\u200d.json", "x".repeat(4097), ""]) {
+			const { backend, agentDir, harnessPath } = fixture({ env: { PI_HARNESS_FILE: override } });
+			const before = '{ "version": 1 }\n';
+			writeFileSync(harnessPath, before);
+			const state = backend.catalogue().context.documents.find((item) => item.document === "harness");
+			assert.equal(state?.status, "unavailable");
+			assert.equal(state.writable, false);
+			assert.match(state.reason ?? "", /PI_HARNESS_FILE/);
+			const result = await commit(backend, [
+				{ id: "harness:/sample/limit", action: "set", value: 6, raw: true, base: { present: false } },
+			]);
+			assert.equal(result.outcome, "rejected");
+			assert.equal(readFileSync(harnessPath, "utf8"), before);
+			assert.deepEqual(readdirSync(agentDir), ["harness.json"]);
+		}
+	});
 
 	it("writes a valid owner value and preserves other sections", async () => {
 		const { backend, bus, agentDir, harnessPath, env } = fixture();

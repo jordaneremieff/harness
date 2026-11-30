@@ -13,6 +13,7 @@ export type DocumentSpec = {
 	name: DocumentName;
 	scope: Scope;
 	path: string;
+	pathProblem?: string;
 	/** `harness`: strict envelope `{version: 1}` without a byte-order mark. `pi`: Pi's settings file. */
 	kind: "harness" | "pi";
 };
@@ -57,6 +58,7 @@ export function parseDocument(spec: DocumentSpec, bytes: Uint8Array): DocumentRe
 }
 /** Reads with a nonblocking open so a nonregular path cannot block the host. */
 export function readDocument(spec: DocumentSpec): DocumentRead {
+	if (spec.pathProblem) return { status: "unavailable", revision: null, problem: spec.pathProblem };
 	let fd: number | undefined;
 	try {
 		fd = openSync(spec.path, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -97,6 +99,7 @@ export async function withLockedDocument<T>(
 	decide: (current: DocumentRead) => LockedWrite<T>,
 	options: { createParent?: boolean } = {},
 ): Promise<CommitOutcome<T>> {
+	if (spec.pathProblem) throw new Error(spec.pathProblem);
 	const parent = dirname(spec.path);
 	try {
 		await stat(parent);
