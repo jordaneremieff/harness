@@ -142,6 +142,7 @@ import {
 	renderAgentApplicationMessage,
 	renderAgentCompactionMessage,
 	renderAgentPeerMessage,
+	renderAgentPeerQuestionEndedMessage,
 	renderAgentPlanningBudgetMessage,
 	type AgentToolCard,
 } from "./tool-cards.ts";
@@ -1719,6 +1720,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.registerCommand("id", createIdCommand());
 	pi.registerCommand("restart", createRestartCommand({ hosts: agentRestartHosts, managedChild: () => false }));
 	pi.registerMessageRenderer("agent.peer", renderAgentPeerMessage);
+	pi.registerMessageRenderer(PEER_QUESTION_ENDED, renderAgentPeerQuestionEndedMessage);
 	pi.registerMessageRenderer("application-message", renderAgentApplicationMessage);
 	pi.registerMessageRenderer(SELF_COMPACTION_NOTICE, renderAgentCompactionMessage);
 	pi.registerMessageRenderer(PLANNING_BUDGET_NOTICE, renderAgentPlanningBudgetMessage);

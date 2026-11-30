@@ -2781,6 +2781,16 @@ function messageText(content: Parameters<MessageRenderer>[0]["content"]): string
 		: content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
+export const renderAgentPeerQuestionEndedMessage: MessageRenderer = (message, options, theme) => {
+	const source = messageText(message.content);
+	const prefix = displayPrefix(source, SOURCE_DISPLAY_LIMIT);
+	return ordinaryMessageCard(message, options, theme, {
+		title: "Questions closed unanswered",
+		body: [new Text(theme.fg("customMessageText", displayText(prefix)), 0, 0)],
+		limit: peerLimit({}, source, prefix),
+	});
+};
+
 function applicationReference(id: unknown): string {
 	const digits = text(id).match(/^[0-9a-f]{8}(?=-)/iu)?.[0];
 	return digits ? `#${digits.toLowerCase()}` : "";

@@ -17,6 +17,7 @@ import {
 import register from "./index.ts";
 import type { FinalReportRead } from "./open-work-schema.ts";
 import { OrdinaryContinuity, PLANNING_BUDGET_NOTICE } from "./ordinary-continuity.ts";
+import { PEER_QUESTION_ENDED } from "./peer-questions.ts";
 import { SelfCompaction, SELF_COMPACTION_NOTICE } from "./self-compaction.ts";
 import {
 	renderAgentApplicationMessage,
@@ -90,6 +91,35 @@ it("the ordinary entry registers a renderer for each displayed agent message", a
 	assert.equal(renderers.get(SELF_COMPACTION_NOTICE), renderAgentCompactionMessage);
 	assert.equal(renderers.get(PLANNING_BUDGET_NOTICE), renderAgentPlanningBudgetMessage);
 	assert.equal(renderers.get("agent.peer"), renderAgentPeerMessage);
+});
+
+it("Pi shows unanswered questions in a safe, bounded agent message card", async (t) => {
+	expandKey(t);
+	const renderer = (await registeredRenderers()).get(PEER_QUESTION_ENDED);
+	assert.ok(renderer, "the ordinary entry registers the renderer for the displayed notice");
+	const content = [
+		"Question one\u0007 closed unanswered",
+		"Question two closed unanswered",
+		"Question three closed unanswered",
+		"Question four closed unanswered",
+		"x".repeat(33_000),
+		"Past the bound",
+	].join("\n");
+	const card = new CustomMessageComponent(
+		{ role: "custom", customType: PEER_QUESTION_ENDED, display: true, timestamp: 0, content },
+		renderer,
+	);
+	const collapsed = card.render(56).map((line) => stripVTControlCharacters(line).trim());
+	assert.ok(collapsed.includes("[agent] Questions closed unanswered"));
+	assert.ok(collapsed.includes("Question one closed unanswered"));
+	assert.ok(collapsed.includes("Question three closed unanswered"));
+	assert.ok(!collapsed.includes("Question four closed unanswered"));
+	assert.match(collapsed.join("\n"), /more lines, ctrl\+o to expand/u);
+	card.setExpanded(true);
+	const expanded = card.render(56).join("\n");
+	assert.match(expanded, /Question four closed unanswered/u);
+	assert.match(stripVTControlCharacters(expanded), /Truncated: showing 32000/u);
+	assert.doesNotMatch(expanded, /\u0007|Past the bound/u);
 });
 
 it("Pi paints a report's authored Markdown, counts hidden rows and discloses its source on click", async (t) => {
