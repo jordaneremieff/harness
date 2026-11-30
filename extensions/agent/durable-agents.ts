@@ -908,11 +908,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const hostControl = async (
 		method: "command" | "compact",
 		params: Readonly<Record<string, unknown>>,
+		context: Context,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		if (dispatch === undefined)
 			return errorResult(`Host control ${method} is unavailable: this contribution has no dispatch callback.`);
 		try {
-			const value = await dispatch(method, params);
+			const value = await dispatch(method, params, context);
 			return textResult(
 				controlText(value),
 				method === "command" ? commandDetails(value, params.name) : compactionDetails(value),
@@ -928,11 +929,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		params: Readonly<Record<string, unknown>>,
 		failure: string,
 		schema: Parameters<typeof structuredObservation>[0],
+		context: Context,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		if (dispatch === undefined)
 			return errorResult(`${failure}: the host control is unavailable; this contribution has no dispatch callback.`);
 		try {
-			const value = await dispatch(method, params);
+			const value = await dispatch(method, params, context);
 			const structured = structuredObservation(schema, value) as Record<string, JsonValue>;
 			return {
 				...nativeStructuredObservation(
@@ -1106,8 +1108,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		perform: AgentControlDispatch,
 		method: AgentControlMethod,
 		params: Readonly<Record<string, unknown>>,
+		context: Context,
 		capture?: DispatchCapture,
-		context?: Context,
 	): Promise<unknown> => {
 		const input = capture && isInputDispatch(method, params);
 		const outgoing = input ? await beginInputDispatch(capture, method, params) : undefined;
@@ -1135,12 +1137,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		method: AgentControlMethod,
 		params: Readonly<Record<string, unknown>>,
 		failure: string,
+		context: Context,
 		capture?: DispatchCapture,
-		context?: Context,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		if (dispatch === undefined) return errorResult(`${failure}: no dispatch callback.`);
 		try {
-			const raw = await dispatchValue(dispatch, method, params, capture, context);
+			const raw = await dispatchValue(dispatch, method, params, context, capture);
 			const value = method === "report" ? projectReportReceipt(raw) : raw;
 			const shown = controlText(value);
 			return textResult(
@@ -1674,14 +1676,18 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		try {
 			if (args.prompt !== undefined) await retainDispatch(api, context);
 			// The host's creation key covers the prompt as given; the host creates an idle agent for a blank one.
-			result = await dispatch("spawn", {
-				...given,
-				preferenceSnapshot: await preferenceSnapshot(api, context),
-				cwd,
-				origin: "model",
-				senderIdentity: identity(api.conversationId),
-				requestId: `spawn:${host.storageId}:${api.taskId}`,
-			});
+			result = await dispatch(
+				"spawn",
+				{
+					...given,
+					preferenceSnapshot: await preferenceSnapshot(api, context),
+					cwd,
+					origin: "model",
+					senderIdentity: identity(api.conversationId),
+					requestId: `spawn:${host.storageId}:${api.taskId}`,
+				},
+				context,
+			);
 		} catch (error) {
 			return {
 				kind: "error",
@@ -1851,6 +1857,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 							requestId: `resolve:${host.storageId}:${api.taskId}`,
 						},
 						"Handle resolution failed",
+						context,
 						{ api, context },
 					);
 				const hostCwd = resolve(host.cwd);
@@ -1944,6 +1951,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				whenBusy,
 			},
 			`Delivery to ${sessionId} failed`,
+			context,
 			{ api, context },
 		);
 	};
@@ -2043,7 +2051,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				expectReply: true,
 			},
 			`Question to ${args.sessionId} failed`,
-			undefined,
 			context,
 		);
 		if (result.isError === true) await api.commit((tx) => releaseNativeQuestion(tx, api.conversationId, id), context);
@@ -2103,6 +2110,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 						requestId: `agent-deliver:${host.storageId}:${api.taskId}`,
 					},
 					"Task delivery failed",
+					context,
 					{ api, context },
 				);
 			reportTo = localConversation(replyTo, api.conversationId);
@@ -2183,6 +2191,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				requestId: `${scheduleId}:delivery`,
 			},
 			`Scheduling an input for ${args.sessionId} failed`,
+			context,
 		);
 		await scheduledFact(api, context, scheduled, `${scheduleId}:delivery`);
 		return scheduled;
@@ -2200,6 +2209,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	function sendReport(
 		args: SendInput,
 		api: Durable.ToolExecutionApi<ControlDetails>,
+		context: Context,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> | Durable.ToolExecutionResult<ControlDetails> {
 		if (args.deliverAt !== undefined || args.replyTo !== undefined || args.checkInMinutes !== undefined)
 			return errorResult("Report mode takes a recipient and message, not scheduling, replyTo, or check-ins");
@@ -2214,6 +2224,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				...(args.passive === undefined ? {} : { passive: args.passive }),
 			},
 			"Report delivery failed",
+			context,
 		);
 	}
 
@@ -2224,7 +2235,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> {
 		if (args.passive !== undefined && args.mode !== "report")
 			return errorResult("passive is valid only for report mode");
-		if (args.mode === "report") return sendReport(args, api);
+		if (args.mode === "report") return sendReport(args, api, context);
 		return args.deliverAt === undefined
 			? sendTarget(
 					api,
@@ -2372,7 +2383,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				...(args.background === true ? { background: true } : {}),
 			},
 			`Abort of ${resolved} failed`,
-			undefined,
 			wait,
 		);
 		return unconfirmedWhenWaitEnded(stopped, resolved, wait, deadline);
@@ -2392,6 +2402,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					"timer-cancel",
 					{ sessionId: args.sessionId, timerId },
 					`Cancellation of timer ${timerId} failed`,
+					context,
 				);
 				// Only a cancellation before firing closes the scheduled request; a fired timer keeps its admitted input.
 				// The receipt's identity selects the request: a receipt without one closes nothing.
@@ -2482,7 +2493,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				requestId,
 			},
 			`Fork of ${args.sessionId} failed`,
-			undefined,
 			context,
 		);
 		if (forked.isError || args.prompt === undefined) return forked;
@@ -2500,8 +2510,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				requestId: `${requestId}:prompt`,
 			},
 			`Fork ${sessionId} exists, but its prompt admission failed`,
-			{ api, context },
 			context,
+			{ api, context },
 		);
 	};
 
@@ -2558,7 +2568,6 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 						requestId: `rewind:${host.storageId}:${api.taskId}`,
 					},
 					`Rewind of ${args.sessionId} failed`,
-					undefined,
 					context,
 				);
 			}
@@ -2603,13 +2612,17 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				`Configure of ${args.sessionId} failed: the host control is unavailable; this contribution has no dispatch callback.`,
 			);
 		try {
-			const result = await dispatch("configure", {
-				sessionId: args.sessionId,
-				...defined(args, ["name", "model", "thinkingLevel", "preset"]),
-				preferenceSnapshot: await preferenceSnapshot(api, context),
-				senderIdentity: identity(api.conversationId),
-				requestId: `configure:${host.storageId}:${api.taskId}`,
-			});
+			const result = await dispatch(
+				"configure",
+				{
+					sessionId: args.sessionId,
+					...defined(args, ["name", "model", "thinkingLevel", "preset"]),
+					preferenceSnapshot: await preferenceSnapshot(api, context),
+					senderIdentity: identity(api.conversationId),
+					requestId: `configure:${host.storageId}:${api.taskId}`,
+				},
+				context,
+			);
 			const parsed: unknown = JSON.parse(JSON.stringify(result ?? null));
 			if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
 				return errorResult(`Configure of ${args.sessionId} failed: the host returned no configuration outcome.`);
@@ -2668,7 +2681,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				}
 				const params: Record<string, unknown> = { sessionId: args.sessionId };
 				if (args.instructions !== undefined) params.instructions = args.instructions;
-				return hostControl("compact", params);
+				return hostControl("compact", params, context);
 			},
 		}),
 		callers: ["model"] as const,
@@ -2679,14 +2692,18 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		description: "Invoke a command registered with the session host by name against one conversation.",
 		parameters: CommandParams,
 		replay: "unsafe",
-		execute: async (args: CommandInput, api) =>
-			hostControl("command", {
-				sessionId: args.sessionId,
-				name: args.name,
-				invocationId: `task:${api.taskId}`,
-				origin: "model",
-				...defined(args, ["args"]),
-			}),
+		execute: async (args: CommandInput, api, context) =>
+			hostControl(
+				"command",
+				{
+					sessionId: args.sessionId,
+					name: args.name,
+					invocationId: `task:${api.taskId}`,
+					origin: "model",
+					...defined(args, ["args"]),
+				},
+				context,
+			),
 	});
 
 	const publicStatus = (value: unknown): Durable.ToolExecutionResult<ControlDetails> => {
@@ -2728,14 +2745,23 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		return publicStatus(projected);
 	};
 
-	const readStoragePage = async (args: StatusInput): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
+	const readStoragePage = async (
+		args: StatusInput,
+		context: Context,
+	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		let input = storageStatusPageInput(args);
-		let result = await hostObservation("status", { ...input }, "Storage status failed", StatusToolOutputSchema);
+		let result = await hostObservation(
+			"status",
+			{ ...input },
+			"Storage status failed",
+			StatusToolOutputSchema,
+			context,
+		);
 		if (result.isError) return result;
 		let projected = projectStorageStatus(result.details);
 		while (projected.format === "refused" && projected.cause === "byte-limit" && input.limit > 1) {
 			input = { ...input, limit: Math.ceil(input.limit / 2) };
-			result = await hostObservation("status", { ...input }, "Storage status failed", StatusToolOutputSchema);
+			result = await hostObservation("status", { ...input }, "Storage status failed", StatusToolOutputSchema, context);
 			if (result.isError) return result;
 			projected = projectStorageStatus(result.details);
 		}
@@ -2762,6 +2788,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			defined(args, ["sessionId"]),
 			`Status of ${args.sessionId ?? "the storage"} failed`,
 			StatusToolOutputSchema,
+			context,
 		);
 	};
 
@@ -2784,14 +2811,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				} catch (error) {
 					return errorResult(error instanceof Error ? error.message : String(error));
 				}
-				if (args.view === "storage-page") return readStoragePage(args);
+				if (args.view === "storage-page") return readStoragePage(args, context);
 				const result = await readStatus(args, api, context, selection);
 				if (result.isError || args.view === "fleet") return result;
 				if (args.sessionId !== undefined) return selectedStatus(args, result, api, context);
 				const projected = projectStorageStatus(result.details);
 				if (projected.format === "refused" && projected.cause === "byte-limit") {
 					const input = storageStatusPageInput({ view: "storage-page", storageId: host.storageId });
-					return readStoragePage({ ...input, limit: Math.ceil(input.limit / 2) });
+					return readStoragePage({ ...input, limit: Math.ceil(input.limit / 2) }, context);
 				}
 				return publicStatus(projected);
 			},
@@ -2806,12 +2833,13 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"Discover retained conversations through the session host's common observation. An exact retained handle match comes first, with or without the leading @. A query then observes other storages whose catalog record carries it. While coverage.complete is false, a page without rows is not absence: call agent_list again with the fields of coverage.next.",
 			parameters: ListParams,
 			replay: "safe",
-			execute: async (args: ListInput) =>
+			execute: async (args: ListInput, _api, context) =>
 				hostObservation(
 					"profile-list",
 					{ global: true, ...defined(args, ["query", "cwd", "limit", "cursor"]) },
 					"List of retained conversations failed",
 					ProfiledListOutputSchema,
+					context,
 				),
 		}),
 		structuredOutputSchema: ProfiledListOutputSchema,
@@ -2824,7 +2852,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"Read compact history or activity. Ordinary primary targets support activity/history over bounded latest-retained ancestry, not the live selected branch; pass a clipped entry's textCursor as cursor to page its complete allowed text. Durable targets include role/kind, readable text, named tool calls with argument summaries, and tool result excerpts. Truncation is marked. Use exact with entryId and offset 0 for retained redacted JSON; nextOffset continues it. Pass nextCursor as cursor: a history, branch or activity cursor keeps the view and filters of its read; a search continuation repeats view and query. Branch remains raw. Result uses submissionId, a conversation-qualified native requestId, or the separate retained operationId. Missing results return unavailable; supplied selectors must agree. Result answerContinuation pages readable answer text; receiptGroup.next pages recipient references with receiptCursor. When the request declared work, the answer is a state note: work.finalReport.read pages its final report with finalReport true. Follow each returned call unchanged. Images, signatures, and redacted thinking stay omitted.",
 			parameters: InspectParams,
 			replay: "safe",
-			execute: async (args: InspectInput) => {
+			execute: async (args: InspectInput, _api, context) => {
 				if (args.receiptCursor !== undefined && args.view !== "result")
 					return errorResult("receiptCursor selects only the result view");
 				if (args.finalReport !== undefined && args.view !== "result")
@@ -2852,6 +2880,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					},
 					`Inspect of ${args.sessionId ?? "the calling conversation"} failed`,
 					InspectToolOutputSchema,
+					context,
 				);
 			},
 		}),
@@ -2864,11 +2893,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			"Reopen a stored conversation without new input. Optionally set its model or reasoning level while idle.",
 		parameters: AttachParams,
 		replay: "unsafe",
-		execute: async (args: AttachInput) =>
+		execute: async (args: AttachInput, _api, context) =>
 			dispatchControl(
 				"attach",
 				{ sessionId: args.sessionId, ...defined(args, ["model", "thinkingLevel"]) },
 				`Attach to ${args.sessionId} failed`,
+				context,
 			),
 	});
 
@@ -2898,6 +2928,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					senderIdentity: identity(api.conversationId),
 					requestId: `place:${host.storageId}:${api.taskId}`,
 				},
+				context,
 				{ api, context },
 			);
 		} catch (error) {
@@ -2940,7 +2971,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			"Reset one conversation's active context with an optional handoff. History, identity, files, settings, and timers stay. The write places at the next native boundary while the conversation is busy and starts no model turn.",
 		parameters: ResetParams,
 		replay: "safe",
-		execute: async (args: ResetInput, api) =>
+		execute: async (args: ResetInput, api, context) =>
 			dispatchControl(
 				"reset",
 				{
@@ -2949,6 +2980,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					requestId: `reset:${host.storageId}:${api.taskId}`,
 				},
 				`Reset of ${args.sessionId} failed`,
+				context,
 			),
 	});
 
@@ -3003,7 +3035,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"Read or revision-check an agent's durable role and sourced expertise. Default target: yourself. Profile edits work at a busy tool boundary and start no model turn. Saved expertise is evidence, not fresh authority.",
 			parameters: ProfileParams,
 			replay: "safe",
-			execute: async (args, api) =>
+			execute: async (args, api, context) =>
 				hostObservation(
 					args.action === "read" ? "profile-read" : "profile-update",
 					{
@@ -3014,6 +3046,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					},
 					"Profile operation failed",
 					ProfileOutputSchema,
+					context,
 				),
 		}),
 		structuredOutputSchema: ProfileOutputSchema,
@@ -3025,7 +3058,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			"Discover, form and use shared purpose threads with full agent peers. Create preserves purpose, authority/source, restrictions, acceptance and integrator. Join or leave freely; post contribution or sourced carried-authority. Joining opts into passive notices at existing boundaries. Posts wake only explicit notify recipients. Read returns the frame, members and paged exchange. No automatic replies or check-ins.",
 		parameters: CollaborationParams,
 		replay: "safe",
-		execute: async (args, api) =>
+		execute: async (args, api, context) =>
 			dispatchControl(
 				args.action === "list"
 					? "collaboration-list"
@@ -3039,6 +3072,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					requestId: `collaboration:${host.storageId}:${api.taskId}`,
 				},
 				"Collaboration request failed",
+				context,
 			),
 	});
 

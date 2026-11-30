@@ -1418,12 +1418,12 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 		join(agentDir, "harness.json"),
 		JSON.stringify(machineConfig({ presets: { review: { model: "faux/faux-1", checkInMinutes: 2 } } })),
 	);
-	const seen: Array<{ method: string; params: Readonly<Record<string, unknown>> }> = [];
+	const seen: Array<{ method: string; params: Readonly<Record<string, unknown>>; signal: AbortSignal | undefined }> = [];
 	const extension = createAgentContribution({
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
-		dispatch: async (method, params) => {
-			seen.push({ method, params });
+		dispatch: async (method, params, callContext) => {
+			seen.push({ method, params, signal: callContext?.abortSignal });
 			return {
 				sessionId: "foreign-storage",
 				selection: { marker: "retained" },
@@ -1453,6 +1453,7 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 		["resolve-agent", "spawn", "place", "configure"],
 	);
 	for (const entry of seen) {
+		assert.ok(entry.signal instanceof AbortSignal, `${entry.method} tool context has no abort signal`);
 		assert.equal(entry.params.preset, "review");
 		assert.ok(entry.params.preferenceSnapshot);
 	}
