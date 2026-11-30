@@ -89,9 +89,13 @@ export class Inspector implements Component, Focusable {
 		try {
 			const view = options.open(this.host(controller));
 			this.layers.push({ view, controller });
-			view.focusEdge?.(false);
+			this.focusEdge(false);
 		} catch (error) {
-			this.layers.push({ view: failureView(options.title, failureText(error), options.theme), controller });
+			controller.abort();
+			this.layers.push({
+				view: failureView(options.title, failureText(error), options.theme),
+				controller: new AbortController(),
+			});
 		}
 	}
 
@@ -142,8 +146,7 @@ export class Inspector implements Component, Focusable {
 			const view = open(this.host(controller));
 			this.layers.push({ view, controller });
 			this.notice = undefined;
-			this.bar.closeMenu();
-			view.focusEdge?.(false);
+			this.focusEdge(false);
 		} catch (error) {
 			controller.abort();
 			this.notice = { text: failureText(error), kind: "error" };
@@ -202,14 +205,29 @@ export class Inspector implements Component, Focusable {
 		}
 	}
 
-	private fail(error: unknown): void {
-		const layer = this.top();
+	private fail(error: unknown, layer = this.top()): void {
 		if (!layer) return;
-		disposeLayer(layer);
-		this.layers[this.layers.length - 1] = {
+		const index = this.layers.indexOf(layer);
+		if (index < 0) return;
+		const failed = this.layers.splice(index);
+		for (const mounted of failed.reverse()) disposeLayer(mounted);
+		this.layers.push({
 			view: failureView(layer.view.title, failureText(error), this.options.theme),
 			controller: new AbortController(),
-		};
+		});
+		this.bar.closeMenu();
+		this.options.requestRender();
+	}
+
+	private runView<T>(run: (view: View) => T, refused: T): T {
+		const layer = this.top();
+		if (!layer) return refused;
+		try {
+			return run(layer.view);
+		} catch (error) {
+			this.fail(error, layer);
+			return refused;
+		}
 	}
 
 	close(then?: () => unknown): void {
@@ -224,7 +242,7 @@ export class Inspector implements Component, Focusable {
 		if (!action) return;
 		this.bar.closeMenu();
 		if (action.disabled) this.show({ text: action.disabled, kind: "warning" });
-		else action.run();
+		else this.runView(() => action.run(), undefined);
 	}
 
 	/** Send one key through the route a key press takes; key-row clicks use this. */
@@ -382,13 +400,14 @@ export class Inspector implements Component, Focusable {
 	/** Move focus one step inside the inspector; false at its edge, so the embedding view moves on. */
 	focusNext(backward: boolean): boolean {
 		this.bar.closeMenu();
-		return this.top()?.view.focusNext?.(backward) ?? false;
+		if (!this.top()) return false;
+		return this.runView((view) => view.focusNext?.(backward) ?? false, true);
 	}
 
 	/** Focus enters the inspector: the view's first region, or its last going backward. */
 	focusEdge(backward: boolean): void {
 		this.bar.closeMenu();
-		this.top()?.view.focusEdge?.(backward);
+		this.runView((view) => view.focusEdge?.(backward), undefined);
 	}
 
 	private escape(): void {
@@ -397,7 +416,7 @@ export class Inspector implements Component, Focusable {
 			return;
 		}
 		const layer = this.top();
-		if (layer?.view.escape?.()) return;
+		if (layer && this.runView((view) => view.escape?.() ?? false, true)) return;
 		const cancel = this.actions().find((action) => action.key === "escape");
 		if (cancel) this.invoke(cancel.id);
 		else if (layer && this.layers.length > 1) this.leave(layer.controller);
@@ -420,9 +439,7 @@ export class Inspector implements Component, Focusable {
 
 	/** Tab moves through the view's regions and wraps at its edge. */
 	private traverse(backward: boolean): void {
-		const view = this.top()?.view;
-		this.bar.closeMenu();
-		if (view && !view.focusNext?.(backward)) view.focusEdge?.(backward);
+		if (!this.focusNext(backward)) this.focusEdge(backward);
 	}
 
 	/**

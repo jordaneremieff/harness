@@ -193,6 +193,50 @@ it("a disabled action explains itself and does not run", () => {
 	assert.match(lines().join("\n"), /The request is still running/u);
 });
 
+it("a failing view action, Escape or focus callback stays inside the inspector", () => {
+	function fail(): never {
+		throw new Error("view operation failed");
+	}
+	for (const [hook, run] of [
+		["action key", (frame: Inspector) => frame.handleInput("a")],
+		["footer action", (frame: Inspector) => click(frame, 2, 11)],
+		[
+			"More action",
+			(frame: Inspector) => {
+				frame.handleInput("x");
+				frame.handleInput("\r");
+			},
+		],
+		["Escape", (frame: Inspector) => frame.handleInput(ESCAPE)],
+		["Tab", (frame: Inspector) => frame.handleInput("\t")],
+		["focus traversal", (frame: Inspector) => frame.focusNext(false)],
+		["focus entry", (frame: Inspector) => frame.focusEdge(false)],
+	] as const) {
+		let ready = false;
+		const { inspector, lines, closes } = mount((host) => ({
+			...probe("Root", {
+				actions: () => [
+					{ id: "apply", label: "Apply", key: "a", primary: true, run: fail },
+					{ id: "later", label: "Later", run: fail },
+				],
+				escape: fail,
+			})(host),
+			focusNext: fail,
+			focusEdge: () => {
+				if (ready) fail();
+			},
+		}));
+		lines();
+		ready = true;
+		assert.doesNotThrow(() => run(inspector), hook);
+		assert.match(lines().join("\n"), /view operation failed/u, hook);
+		assert.equal(closes(), 0, hook);
+		assert.equal(probes.get("Root")?.host?.signal.aborted, true, hook);
+		assert.equal(probes.get("Root")?.disposed, true, hook);
+		inspector.dispose();
+	}
+});
+
 it("a view that fails while drawing is replaced by its reason, and a view that cannot open says why", () => {
 	const broken = mount(
 		probe("Root", {
