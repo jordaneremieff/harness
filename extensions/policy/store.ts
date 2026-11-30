@@ -255,8 +255,10 @@ export class PolicyWriter implements TelemetryWriter {
 			} catch (error) {
 				if (error instanceof TelemetryAcquisitionExpiredError) return "dropped";
 				if (!(error instanceof TelemetryLockBusyError)) throw error;
-				this.lock = error.holder;
-				this.transition("pressure");
+				if (this.state !== "failed") {
+					this.lock = error.holder;
+					this.transition("pressure");
+				}
 				await this.backoff(started);
 			}
 		}
@@ -281,7 +283,7 @@ export class PolicyWriter implements TelemetryWriter {
 				}
 				if (outcome === "dropped") {
 					this.releaseBatch(batch.length, bytes, "lost");
-					this.transition("pressure");
+					this.transition(this.state === "failed" ? "failed" : "pressure");
 					continue;
 				}
 				this.releaseBatch(batch.length, bytes);

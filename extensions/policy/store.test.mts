@@ -1045,6 +1045,33 @@ describe("PolicyWriter recovery", () => {
 		await writer.close();
 	});
 
+	it("keeps a write failure visible through recovery lock contention", async (t) => {
+		let now = 0;
+		t.mock.method(performance, "now", () => now);
+		t.mock.method(Math, "random", () => 0);
+		let attempts = 0;
+		const states: string[] = [];
+		const writer = new PolicyWriter(
+			"/unused",
+			(health) => states.push(health.state),
+			async () => {
+				if (++attempts === 1) throw new Error("disk unavailable");
+				if (attempts === 2) throw new TelemetryLockBusyError("sample lock");
+			},
+		);
+		assert.equal(writer.enqueue(entry()), true);
+		await settled();
+		now = TELEMETRY_RESUME_BASE_MS;
+		assert.equal(writer.enqueue(entry()), true);
+		await settled();
+		const duringRecovery = writer.health();
+		await writer.close();
+		assert.equal(duringRecovery.state, "failed");
+		assert.equal(duringRecovery.reason, "disk unavailable");
+		assert.deepEqual(writer.health().recovery, { stops: 1, resumes: 1 });
+		assert.deepEqual(states, ["failed", "ok"]);
+	});
+
 	it("doubles the wait after each failed attempt up to its limit and starts again after a completed append", async (t) => {
 		let now = 0;
 		t.mock.method(performance, "now", () => now);
