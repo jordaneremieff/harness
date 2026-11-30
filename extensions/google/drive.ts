@@ -2,6 +2,7 @@ import { extname, join } from "node:path";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import {
 	ATTACHMENT_MAX_BYTES,
+	checkNewDestination,
 	ensurePrivateDir,
 	publishStagedFile,
 	readSnapshot,
@@ -174,6 +175,16 @@ export const driveTools: ToolSpec[] = [
 			execute: async (value, runtime, signal) =>
 				runtime.run({ scopes: read }, signal, async (operation) => {
 					const args = value as { fileId: string; path: string; mimeType?: string };
+					await checkNewDestination(args.path);
+					if (!item.export) {
+						const metadata = await operation.call<Record<string, unknown>>("drive", ["files", "get"], {
+							params: { fileId: args.fileId, fields: "size" },
+						});
+						if (typeof metadata?.size !== "string" || !/^\d+$/.test(metadata.size))
+							throw new GoogleError("BACKEND_SCHEMA_ERROR", "Drive did not report a valid file size before download.");
+						if (Number(metadata.size) > ATTACHMENT_MAX_BYTES)
+							throw new GoogleError("SIZE_LIMIT", `Drive download exceeds ${ATTACHMENT_MAX_BYTES} bytes.`);
+					}
 					await ensurePrivateDir(join(operation.stateDir, "work", "downloads"));
 					const staged = join(operation.stateDir, "work", "downloads", `${crypto.randomUUID()}.download`);
 					try {

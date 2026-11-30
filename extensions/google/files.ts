@@ -95,11 +95,7 @@ export function decodeBase64Url(input: string, maxBytes: number): Buffer {
 	return bytes;
 }
 
-/** Publish with an atomic hard-link creation so a concurrent destination is never overwritten. */
-export async function writeNewFile(
-	destination: string,
-	bytes: Buffer,
-): Promise<{ path: string; bytes: number; sha256: string }> {
+export async function checkNewDestination(destination: string): Promise<void> {
 	if (!isAbsolute(destination)) throw new GoogleError("INVALID_ARGUMENT", "The destination path must be absolute.");
 	const parent = dirname(destination);
 	const parentInfo = await stat(parent).catch((error: NodeJS.ErrnoException) => {
@@ -110,7 +106,15 @@ export async function writeNewFile(
 		error.code === "ENOENT" ? undefined : Promise.reject(error),
 	);
 	if (existing) throw new GoogleError("FILE_EXISTS", `Refusing to overwrite or follow the destination: ${destination}`);
-	const temporary = join(parent, `.${basename(destination)}.${randomUUID()}.tmp`);
+}
+
+/** Publish with an atomic hard-link creation so a concurrent destination is never overwritten. */
+export async function writeNewFile(
+	destination: string,
+	bytes: Buffer,
+): Promise<{ path: string; bytes: number; sha256: string }> {
+	await checkNewDestination(destination);
+	const temporary = join(dirname(destination), `.${basename(destination)}.${randomUUID()}.tmp`);
 	let handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
 	try {
 		await handle.writeFile(bytes);

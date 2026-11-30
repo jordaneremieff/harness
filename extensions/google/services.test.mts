@@ -43,7 +43,9 @@ test("Drive excludes trash after evaluating both alternatives in a list query", 
 });
 
 test("drive_file_download publishes the downloaded bytes and refuses an existing destination", async () => {
-	const fake = await createFake({ responses: { "drive files get": { output: "file bytes", stdout: "" } } });
+	const fake = await createFake({
+		responses: { "drive files get": [{ stdout: { size: "10" } }, { output: "file bytes", stdout: "" }] },
+	});
 	try {
 		const folder = join(fake.root, "out");
 		await mkdir(folder);
@@ -55,6 +57,42 @@ test("drive_file_download publishes the downloaded bytes and refuses an existing
 		await writeFile(existing, "keep");
 		assert.equal(errorCode(await fake.tool("drive_file_download", { fileId: "f1", path: existing })), "FILE_EXISTS");
 		assert.equal(await readFile(existing, "utf8"), "keep");
+	} finally {
+		await fake.cleanup();
+	}
+});
+
+test("Drive checks the destination and blob size before it asks for remote bytes", async () => {
+	const fake = await createFake({
+		responses: {
+			"drive files get huge": { stdout: { size: "999999999" }, output: "unused" },
+			"drive files get unknown": { stdout: {}, output: "unused" },
+			"drive files export": { output: "unused", stdout: "" },
+		},
+	});
+	try {
+		const path = join(fake.root, "new.txt");
+		assert.equal(errorCode(await fake.tool("drive_file_download", { fileId: "huge", path })), "SIZE_LIMIT");
+		assert.equal(
+			errorCode(await fake.tool("drive_file_download", { fileId: "unknown", path })),
+			"BACKEND_SCHEMA_ERROR",
+		);
+		const badPath = join(fake.root, "missing", "new.txt");
+		assert.equal(errorCode(await fake.tool("drive_file_download", { fileId: "huge", path: badPath })), "FILE_ERROR");
+		assert.equal(
+			errorCode(await fake.tool("drive_file_export", { fileId: "doc", path: badPath, mimeType: "text/plain" })),
+			"FILE_ERROR",
+		);
+		const calls = await fake.calls();
+		assert.deepEqual(
+			methodCalls(calls, "drive files get").map((call) => params(call.args)),
+			[
+				{ fileId: "huge", fields: "size" },
+				{ fileId: "unknown", fields: "size" },
+			],
+		);
+		assert.equal(methodCalls(calls, "drive files export").length, 0);
+		await assert.rejects(readFile(path), { code: "ENOENT" });
 	} finally {
 		await fake.cleanup();
 	}

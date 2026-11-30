@@ -33,6 +33,10 @@ and `tasks_delete` removes one task; these tools cannot restore either.
 Downloads, exports and attachments are written to an explicit absolute path
 whose parent exists. The tools never overwrite an existing file, never follow a
 symlink at the destination, and never take a file name from Google content.
+Drive checks the destination before downloads and exports. A download also
+requires Drive to report a size no greater than 25 MiB before it fetches the
+file. Both methods check the staged bytes against the 25 MiB limit before
+writing to the requested path.
 Uploads and attachments read explicit absolute local paths once. For
 `drive_file_upload`, `mimeType` describes the local file bytes. If omitted, the
 tool uses the local filename extension for recognised formats and otherwise
