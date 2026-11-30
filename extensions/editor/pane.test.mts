@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import type { PaneEvent } from "./pane-events.ts";
 import { preparePane } from "./pane-launch.ts";
 import { notifyPanes } from "./pane-registry.ts";
+import { startPaneService } from "./pane-service.ts";
+import type { Invitation } from "./participants.ts";
 import { EditorRoom } from "./room.ts";
 import { Workspace } from "./store.ts";
 
@@ -201,6 +203,71 @@ test("the pane-owned child outlives a session, attaches another and delivers liv
 	const store = new Workspace(root, agentDir);
 	assert.equal(store.run({ op: "read", doc }, "You").text, "Other writer\n");
 	store.close();
+});
+
+test("a lost invitation receipt leaves a request open for the admitted conversation to answer", async (t) => {
+	const dir = await realpath(await mkdtemp(join(tmpdir(), "editor-invitation-")));
+	const root = join(dir, "project");
+	const agentDir = join(dir, "agent");
+	await mkdir(root);
+	await mkdir(agentDir, { mode: 0o700 });
+	let admitted: Invitation | undefined;
+	let rejected: Invitation | undefined;
+	const recipient = { id: "ordinary:recipient", label: "Pi", kind: "ordinary" } as const;
+	const room = new EditorRoom(agentDir, root, recipient, async (invitation) => {
+		if (invitation.message === "Refuse this request.") {
+			rejected = invitation;
+			throw Error("The conversation declined the request.");
+		}
+		admitted = invitation;
+	});
+	const workspace = new Workspace(root, agentDir);
+	const service = await startPaneService({
+		root,
+		agentDir,
+		paneId: randomUUID(),
+		participant: recipient,
+		appPid: process.pid,
+	});
+	t.after(async () => {
+		await Promise.all([service.close(), room.close()]);
+		workspace.close();
+		await rm(dir, { recursive: true, force: true });
+	});
+	await room.tool({ op: "join" });
+	const { id: thread } = workspace.run(
+		{ op: "note", target: { kind: "folder", key: "" }, text: "Please reply." },
+		"You",
+	);
+	assert.equal(typeof thread, "string");
+	const original = globalThis.fetch;
+	t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+		const response = await original(...args);
+		if (!String(args[0]).endsWith("/invite") || !response.ok) return response;
+		await response.text();
+		return new Response("{");
+	});
+	const send = (message: string) =>
+		original(`http://127.0.0.1:${service.port}/api`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${service.token}` },
+			body: JSON.stringify({ op: "send", id: thread, to: recipient.id, message }),
+			signal: AbortSignal.timeout(3000),
+		});
+	const uncertain = await send("Answer this request.");
+	assert.ok(!uncertain.ok);
+	assert.match(await uncertain.text(), /No receipt.*Check the thread/);
+	assert.ok(admitted);
+	assert.equal(workspace.requestStatus(thread as string, admitted.id)?.state, "queued");
+	await room.requestState(admitted, "working");
+	await room.requestState(admitted, "answered", "Late answer.");
+	assert.equal(workspace.requestStatus(thread as string, admitted.id)?.state, "answered");
+	assert.match(JSON.stringify(workspace.run({ op: "thread", id: thread }, "You").messages), /Late answer/);
+	const refused = await send("Refuse this request.");
+	assert.ok(!refused.ok);
+	assert.match(await refused.text(), /The conversation declined the request/);
+	assert.ok(rejected);
+	assert.equal(workspace.requestStatus(thread as string, rejected.id)?.state, "failed");
 });
 
 test("pane scans remove the records of exited apps and keep those of live apps", async (t) => {

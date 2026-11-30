@@ -4,7 +4,14 @@ import { browse } from "./browse.ts";
 import { authorised, json, jsonBody, listen, type Payload } from "./local.ts";
 import { type FileReport, PaneEvents, type RequestState } from "./pane-events.ts";
 import { notifyPanes, paneIdPattern, registerPane, type PaneControl, type PaneRecord } from "./pane-registry.ts";
-import { invite, isParticipant, members, type Invitation, type Participant } from "./participants.ts";
+import {
+	invite,
+	isParticipant,
+	members,
+	type Invitation,
+	type Participant,
+	UnconfirmedInvitation,
+} from "./participants.ts";
 import { projectReplace } from "./project-search.ts";
 import { Workspace } from "./store.ts";
 import { fileName, locate, signature } from "./store-files.ts";
@@ -276,7 +283,9 @@ export async function startPaneService(config: PaneConfig) {
 		try {
 			await invite(store.dir, to, item);
 		} catch (error) {
-			if (store.finishRequest(id, item.id, recipient, undefined, true)) await publishRequest(id, item.id);
+			if (!(error instanceof UnconfirmedInvitation) && store.finishRequest(id, item.id, recipient, undefined, true)) {
+				await publishRequest(id, item.id);
+			}
 			throw error;
 		}
 		return { accepted: true, ...(warning ? { warning } : {}) };

@@ -227,6 +227,12 @@ export async function members(dir: string): Promise<Participant[]> {
 		.map(({ id, label, kind }) => ({ id, label, kind }))
 		.sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
 }
+export class UnconfirmedInvitation extends Error {
+	constructor() {
+		super("No receipt from the selected conversation. Check the thread before you send again.");
+	}
+}
+
 export async function invite(dir: string, target: string, request: Invitation): Promise<Participant> {
 	const candidates = (await endpoints(dir)).filter((e) => e.id === target);
 	const live = (await Promise.all(candidates.map(present)))
@@ -240,6 +246,7 @@ export async function invite(dir: string, target: string, request: Invitation): 
 		);
 	const e = live[0];
 	let response: Response;
+	let receipt: { accepted?: unknown; error?: unknown } | null;
 	try {
 		response = await fetch(`http://127.0.0.1:${e.port}/invite`, {
 			method: "POST",
@@ -248,11 +255,11 @@ export async function invite(dir: string, target: string, request: Invitation): 
 			redirect: "error",
 			signal: AbortSignal.timeout(10000),
 		});
+		receipt = await response.json();
 	} catch {
-		throw Error("No receipt from the selected conversation. Check the thread before you send again.");
+		throw new UnconfirmedInvitation();
 	}
-	const result = await response.json();
-	if (!response.ok || result.accepted !== true)
-		throw Error(typeof result.error === "string" ? result.error : "Conversation did not confirm the invitation.");
-	return { id: e.id, label: e.label, kind: e.kind };
+	if (response.ok && receipt?.accepted === true) return { id: e.id, label: e.label, kind: e.kind };
+	if (response.status >= 400 && response.status < 500 && typeof receipt?.error === "string") throw Error(receipt.error);
+	throw new UnconfirmedInvitation();
 }
