@@ -15,7 +15,7 @@ const KIND_SENTENCES = {
 	task: "",
 	lead: "You lead this outcome. Do the work yourself, divide it, or use helpers selectively. Keep the exact result reference of each delegated part and let results arrive as events. Return one answer that covers the whole result and names any gap.",
 	review:
-		"Test the claim and its omitted cases against the defining sources, not the author's conclusion. Repeating the author's commands alone is not independent review. If prior exposure matters, distinguish relevant material you already saw from sources you opened, without quoting private context. Give each finding a disposition and its evidence.",
+		"Test a premise that could change the conclusion against the defining sources and a case that could disprove it. Repeating the author's commands alone is not independent review. Give each finding a disposition and its evidence. State what you did not examine. If prior exposure matters, distinguish it from what you checked during this review without quoting private context.",
 	partner:
 		"This is a shared inquiry. Challenge the framing and the approach where the evidence supports it, and propose a better route or a changed division of work when you find one.",
 	handoff:
@@ -117,8 +117,7 @@ const lines = (value: string): string[] => value.split(/\r\n|\n|\r/u);
 
 export function renderBrief(input: Record<string, unknown>) {
 	const kind = BRIEF_KINDS.find((kind) => kind === input.kind) ?? "task";
-	const parts = [`# ${kind[0]?.toUpperCase()}${kind.slice(1)} brief`];
-	if (KIND_SENTENCES[kind]) parts.push(KIND_SENTENCES[kind]);
+	const parts: string[] = [];
 	const sections: (typeof BRIEF_SECTIONS)[number][] = [];
 	const counts: Partial<Record<(typeof BRIEF_SECTIONS)[number], number>> = {};
 	for (const name of BRIEF_SECTIONS) {
@@ -129,7 +128,7 @@ export function renderBrief(input: Record<string, unknown>) {
 				const words = text(quote);
 				const citation = text(source);
 				const boundary = text(scope);
-				if (!words && !citation) return [];
+				if (!words || !citation) return [];
 				const metadata = `Source: ${punctuate(citation)}${boundary ? ` Scope: ${punctuate(boundary)}` : ""}`;
 				return [
 					`${lines(words)
@@ -154,10 +153,15 @@ export function renderBrief(input: Record<string, unknown>) {
 		sections.push(name);
 		parts.push(`## ${titles[name]}\n${body}`);
 	}
-	parts.push(
+	const rendered = [
+		`# ${kind[0]?.toUpperCase()}${kind.slice(1)} brief`,
+		counts.operator ? "" : "The requester supplied this brief. It carries no quoted operator decision.",
+		KIND_SENTENCES[kind],
+		...parts,
 		"Make every other tool call first. Give the complete result in your last message, or in the agent_work complete report when you declared open work.",
-	);
-	const rendered = parts.join("\n\n");
+	]
+		.filter(Boolean)
+		.join("\n\n");
 	return { text: rendered, brief: { kind, characters: Array.from(rendered).length, sections }, counts };
 }
 

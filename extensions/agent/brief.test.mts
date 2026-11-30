@@ -111,6 +111,8 @@ test("renders the exact minimal brief and omits empty optional sections", () => 
 		rendered.text,
 		`# Task brief
 
+The requester supplied this brief. It carries no quoted operator decision.
+
 ## Objective
 Count 🧭.
 
@@ -130,7 +132,7 @@ test("renders each non-task kind's instruction and no extra punctuation after a 
 	const cases = {
 		Lead: "You lead this outcome. Do the work yourself, divide it, or use helpers selectively. Keep the exact result reference of each delegated part and let results arrive as events. Return one answer that covers the whole result and names any gap.",
 		Review:
-			"Test the claim and its omitted cases against the defining sources, not the author's conclusion. Repeating the author's commands alone is not independent review. If prior exposure matters, distinguish relevant material you already saw from sources you opened, without quoting private context. Give each finding a disposition and its evidence.",
+			"Test a premise that could change the conclusion against the defining sources and a case that could disprove it. Repeating the author's commands alone is not independent review. Give each finding a disposition and its evidence. State what you did not examine. If prior exposure matters, distinguish it from what you checked during this review without quoting private context.",
 		Partner:
 			"This is a shared inquiry. Challenge the framing and the approach where the evidence supports it, and propose a better route or a changed division of work when you find one.",
 		Handoff:
@@ -139,7 +141,7 @@ test("renders each non-task kind's instruction and no extra punctuation after a 
 	for (const [kind, instruction] of Object.entries(cases)) {
 		assert.ok(
 			renderBrief({ ...required, kind: kind.toLowerCase() }).text.startsWith(
-				`# ${kind} brief\n\n${instruction}\n\n## Objective`,
+				`# ${kind} brief\n\nThe requester supplied this brief. It carries no quoted operator decision.\n\n${instruction}\n\n## Objective`,
 			),
 		);
 	}
@@ -150,6 +152,21 @@ test("renders each non-task kind's instruction and no extra punctuation after a 
 		}).text,
 		/^> Yes\.\n> Proceed\.\nSource: Which thread\? Scope: This task\?$/mu,
 	);
+});
+
+test("does not attribute an unsourced quote or a source without a quote to the operator", () => {
+	const input = {
+		...required,
+		operator: [{ quote: "Do not attribute this." }, { source: "Decision log." }],
+	};
+	const { text, brief } = renderBrief(input);
+	assert.match(text, /The requester supplied this brief/u);
+	assert.doesNotMatch(text, /Operator decisions|Do not attribute this|Decision log/u);
+	assert.ok(!brief.sections.includes("operator"));
+	assert.deepEqual(briefInputProblems(input, []), [
+		"operator[0].source must not be blank.",
+		"operator[1].quote must not be blank.",
+	]);
 });
 
 test("recognises path tokens without treating URLs, globs or prose as local files", () => {
