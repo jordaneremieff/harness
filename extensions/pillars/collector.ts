@@ -275,7 +275,8 @@ export class Collector {
 		}
 	}
 	shutdown(): Promise<void> {
-		return (this.closing ??= this.drain());
+		this.closing ??= this.drain();
+		return this.closing;
 	}
 
 	private async drain(): Promise<void> {

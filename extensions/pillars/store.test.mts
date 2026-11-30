@@ -777,11 +777,14 @@ test("a forced flush follows an active publication and shutdown drains later day
 	await using f = await fixture();
 	const dayBefore = "2026-09-06";
 	const earlier = "2026-09-05";
-	const gate = Promise.withResolvers<void>();
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
 	const collector = new Collector(
 		{
 			commit: async (input, day, signal) => {
-				if (input.day === earlier) await gate.promise;
+				if (input.day === earlier) await gate;
 				return f.store.commit(input, day, signal);
 			},
 		},
@@ -791,7 +794,7 @@ test("a forced flush follows an active publication and shutdown drains later day
 	const first = collector.observed();
 	assert.ok(collector.admit(batch(1, 1, dayBefore).cells[0]));
 	const forced = collector.flush(true);
-	gate.resolve();
+	release();
 	await Promise.all([first, forced]);
 	assert.equal((await f.store.capture(TODAY)).shards[dayBefore]?.cells[0]?.counters.readRequests, 1);
 	assert.ok(collector.admit(batch(1, 1, dayBefore).cells[0]));
