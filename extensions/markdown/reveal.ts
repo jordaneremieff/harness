@@ -416,6 +416,7 @@ export async function openStored(
 	signal: AbortSignal,
 	options: {
 		gui: boolean;
+		runtime?: RevealRuntime;
 		storeId?: string;
 		pin?: PinnedRevision;
 		presentation?: Presentation;
@@ -430,7 +431,8 @@ export async function openStored(
 		signal,
 		options,
 	);
-	if (outcome.state !== "reveal-failed") options.used?.({ id: outcome.documentId, title: outcome.title });
+	if (outcome.state === "accepted" || outcome.state === "saved")
+		options.used?.({ id: outcome.documentId, title: outcome.title });
 	return revealNotice(outcome, options.level);
 }
 export type RevealLevel = "info" | "warning" | "error";
@@ -453,6 +455,7 @@ async function launchEditorPane(
 		return "Editor pane creation is unconfirmed. Do not retry automatically.";
 	return pane.outcome === "created" ? undefined : `${pane.detail} No separate window was selected.`;
 }
+type EditorReveal = { accepted: boolean; notice: string };
 async function revealEditor(
 	root: string,
 	intent: EditorOpenIntent,
@@ -461,7 +464,7 @@ async function revealEditor(
 	origin: LaunchOrigin | null,
 	options: EditorRevealOptions,
 	target?: StoredTarget,
-): Promise<string> {
+): Promise<EditorReveal> {
 	const processRuntime = options.runtime ?? runtime;
 	if (processRuntime.platform !== "darwin") throw new Error("The Markdown editor requires macOS 26 or later.");
 	signal.throwIfAborted();
@@ -482,7 +485,7 @@ async function revealEditor(
 		const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live, target);
 		if (notice) {
 			options.level?.("warning");
-			return notice;
+			return { accepted: false, notice };
 		}
 	} else {
 		const launch = await liveArguments(command.show, options.live, { origin: "operator", ...target });
@@ -501,24 +504,31 @@ async function editorLaunchNotice(
 	processRuntime: RevealRuntime,
 	presentation: Presentation,
 	level?: (level: RevealLevel) => void,
-): Promise<string> {
+): Promise<EditorReveal> {
 	if ((intent === "edit" || intent === "copy") && input) {
 		const accepted = await waitForAcceptance(input, signal, processRuntime.acceptanceMs ?? 5000).catch(() => false);
 		if (!accepted) level?.("warning");
-		return accepted
-			? "The Markdown editor accepted the selected revision. Native edits retain private recovery; captured records stay unchanged."
-			: "The editor launch was requested; document acceptance is unconfirmed. Do not retry automatically.";
+		return {
+			accepted,
+			notice: accepted
+				? "The Markdown editor accepted the selected revision. Native edits retain private recovery; captured records stay unchanged."
+				: "The editor launch was requested; document acceptance is unconfirmed. Do not retry automatically.",
+		};
 	}
-	return presentation === "pane"
-		? "Rex created the editor pane. Editor focus and readiness are not yet confirmed."
-		: "The editor window launch was requested. Editor focus and readiness are not yet confirmed.";
+	return {
+		accepted: false,
+		notice:
+			presentation === "pane"
+				? "Rex created the editor pane. Editor focus and readiness are not yet confirmed."
+				: "The editor window launch was requested. Editor focus and readiness are not yet confirmed.",
+	};
 }
 /** Explicit client-local editor actions; none starts model work or sends conversation text. */
 export async function openScratchpad(signal: AbortSignal, options: EditorRevealOptions = {}): Promise<string> {
 	signal.throwIfAborted();
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
 	const origin = await captureOrigin(signal, options.runtime ?? runtime);
-	return revealEditor(root, "scratchpad", undefined, signal, origin, options);
+	return (await revealEditor(root, "scratchpad", undefined, signal, origin, options)).notice;
 }
 export async function openEditorFile(
 	path: string,
@@ -530,14 +540,14 @@ export async function openEditorFile(
 		throw new Error("Edit file requires an explicit absolute path without control characters.");
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
 	const origin = await captureOrigin(signal, options.runtime ?? runtime);
-	return revealEditor(root, "file", path, signal, origin, options);
+	return (await revealEditor(root, "file", path, signal, origin, options)).notice;
 }
 async function openEditorSelection(
 	select: () => Promise<SavedDocument>,
 	intent: "edit" | "copy",
 	signal: AbortSignal,
 	options: EditorRevealOptions,
-): Promise<string> {
+): Promise<EditorReveal> {
 	signal.throwIfAborted();
 	const [saved, origin] = await Promise.all([select(), captureOrigin(signal, options.runtime ?? runtime)]);
 	signal.throwIfAborted();
@@ -572,8 +582,8 @@ export async function openEditorStored(
 		return selected;
 	};
 	const result = await openEditorSelection(select, intent, signal, options);
-	if (selected) options.used?.({ id: selected.documentId, title: selected.title });
-	return result;
+	if (result.accepted && selected) options.used?.({ id: selected.documentId, title: selected.title });
+	return result.notice;
 }
 export async function openEditorResponse(
 	response: ResponseSnapshot,

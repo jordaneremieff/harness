@@ -156,16 +156,40 @@ test("Edit a Copy passes an exact pinned revision and never edits the stored sou
 			};
 		},
 	};
+	const uses: string[] = [];
 	const result = await openEditorStored(f.dir, first.document.id, "copy", new AbortController().signal, {
 		runtime,
+		used: ({ id }) => uses.push(id),
 		storeId: identity.storeId,
 		pin: { revision: 1, digest: first.revision.digest },
 	});
 	assert.match(result, /accepted the selected revision/u);
+	assert.deepEqual(uses, [first.document.id]);
 	assert.equal((await store.get(first.document.id, 1)).source, "first source");
 	assert.equal((await store.get(first.document.id)).source, "later source");
 	assert.equal((await store.list()).documents.length, 1);
 	assert.deepEqual(await readdir(join(f.dir, "opens")), []);
+});
+
+test("an unconfirmed editor open does not report use of the selected revision", async (t) => {
+	const f = await fixture(t);
+	const stored = await new MarkdownStore(f.dir).create({ title: "Saved", source: "Source" });
+	const uses: string[] = [];
+	const runtime: RevealRuntime = {
+		platform: "darwin",
+		run: async (_exe, args) => ({
+			stdout:
+				args[1] === "capture"
+					? JSON.stringify(origin)
+					: JSON.stringify({ version: 1, outcome: "uncertain", detail: "Unconfirmed." }),
+		}),
+	};
+	const notice = await openEditorStored(f.dir, stored.document.id, "edit", new AbortController().signal, {
+		runtime,
+		used: ({ id }) => uses.push(id),
+	});
+	assert.match(notice, /unconfirmed/u);
+	assert.deepEqual(uses, []);
 });
 
 for (const state of ["unavailable", "stale", "uncertain"] as const)

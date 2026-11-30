@@ -59,6 +59,24 @@ async function fixture(build: unknown = { contract: 1 }) {
 		},
 	};
 }
+test("stored reader references require a successful selection or confirmed open", async (t) => {
+	const f = await fixture();
+	t.after(f.cleanup);
+	const uses: string[] = [];
+	const used = ({ id }: { id: string }) => uses.push(id);
+	const signal = new AbortController().signal;
+	const notConfirmed = await openStored(f.store.root, f.saved.documentId, signal, {
+		gui: true,
+		runtime: f.runtime,
+		presentation: "window",
+		used,
+	});
+	assert.match(notConfirmed, /reader did not confirm/u);
+	assert.equal(uses.length, 0);
+	await openStored(f.store.root, f.saved.documentId, signal, { gui: false, used });
+	assert.deepEqual(uses, [f.saved.documentId]);
+});
+
 test("reveal opens the client app for a host-store document with pinned identity and request-only origin", async () => {
 	const f = await fixture();
 	try {
