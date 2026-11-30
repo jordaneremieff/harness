@@ -90,6 +90,17 @@ export type CommitOutcome<T> =
 	| { written: false; result: T; read: DocumentRead }
 	| { written: true; result: T; before: string | null; after: string; readback: "matched" | "changed" };
 
+async function prepareParent(spec: DocumentSpec, createParent = false): Promise<void> {
+	if (spec.pathProblem) throw new Error(spec.pathProblem);
+	const parent = dirname(spec.path);
+	try {
+		await stat(parent);
+	} catch (error) {
+		if (!(isObject(error) && error.code === "ENOENT") || !createParent) throw error;
+		await mkdir(parent, { recursive: true });
+	}
+}
+
 /**
  * Runs one read, check and replacement under the owner's lock: `proper-lockfile` on the
  * resolved path with `realpath: false`, the protocol Pi uses for its settings files.
@@ -99,14 +110,7 @@ export async function withLockedDocument<T>(
 	decide: (current: DocumentRead) => LockedWrite<T>,
 	options: { createParent?: boolean; openFile?: typeof open } = {},
 ): Promise<CommitOutcome<T>> {
-	if (spec.pathProblem) throw new Error(spec.pathProblem);
-	const parent = dirname(spec.path);
-	try {
-		await stat(parent);
-	} catch (error) {
-		if (!(isObject(error) && error.code === "ENOENT") || !options.createParent) throw error;
-		await mkdir(parent, { recursive: true });
-	}
+	await prepareParent(spec, options.createParent);
 	let compromised = false;
 	const release = await lockfile.lock(spec.path, {
 		realpath: false,
