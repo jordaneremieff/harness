@@ -18,10 +18,10 @@ export function statusesView(host: ViewHost, read: (() => ReadonlyMap<string, st
 	return new Browser<Entry>({
 		title: "Statuses",
 		host,
-		items: () => [...(read?.() ?? [])].map(([key, text]) => ({ key, text: sanitizeDisplay(text) })),
+		items: () => [...(read?.() ?? [])].map(([key, text]) => ({ key, text: sanitizeDisplay(text, false) })),
 		key: (entry) => entry.key,
-		line: (entry) => `${host.theme.fg("accent", plainLine(entry.key))}  ${entry.text}\x1b[0m`,
-		detail: (entry) => (entry ? `${plainLine(entry.key)}\n\n${entry.text}\x1b[0m` : "Select a status to read it."),
+		line: (entry) => `${plainLine(entry.key)}  ${entry.text}`,
+		detail: (entry) => (entry ? `${plainLine(entry.key)}\n\n${entry.text}` : "Select a status to read it."),
 		status: (count) =>
 			read ? `${count} extension status entries` : "Enable the statusline (/statusline) to read extension statuses.",
 		empty: () => "No extension has set a status.",

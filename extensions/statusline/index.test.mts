@@ -965,6 +965,25 @@ describe("status clicks", () => {
 });
 
 describe("Statuses view", () => {
+	it("renders publisher status values as plain text in the list and reader", async () => {
+		const { handlers, commands } = makePi();
+		const mocks = makeCtx({ statuses: new Map([["lint", "\x1b[8;31mCheck passed\x1b[22m"]]) });
+		await handlers.get("session_start")(sessionStart, mocks.ctx);
+		const footer = installFooter(mocks);
+		try {
+			const done = mocks.onNextFrame((frame) => {
+				const rows = frame.render(110).join("\n");
+				assert.match(rows, /lint {2}Check passed/);
+				assert.equal(rows.match(/Check passed/g)?.length, 2);
+				assert.doesNotMatch(rows, /\x1b\[(8;31|22)m/);
+			});
+			await commands.get("statuses").handler("", mocks.ctx);
+			await done;
+		} finally {
+			footer.dispose();
+		}
+	});
+
 	it("opens a narrow detail and pages within the view", async () => {
 		const text = Array.from({ length: 30 }, () => "unbroken status content").join(" ");
 		const { handlers, commands } = makePi();
