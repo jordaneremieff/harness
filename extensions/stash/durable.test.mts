@@ -77,8 +77,18 @@ async function startHarness(
 	const faux = fauxProvider({ models: [{ id: "faux-1", contextWindow }] });
 	const models = createModels();
 	models.setProvider(faux.provider);
+	const registry = createRegistry();
+	const storage = new MemoryStorage();
+	const reports: Durable.Report[] = [];
+	const harness = await Harness.open(
+		storage,
+		{ models, registry, onReport: (report) => reports.push(report) },
+		context,
+	);
+	t.after(() => harness.close(context));
 	const host: StashDurableHost = {
 		durable: Durable,
+		harness,
 		services: {
 			modelRuntime: models,
 			settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
@@ -121,7 +131,6 @@ async function startHarness(
 				}),
 			}
 		: native;
-	const registry = createRegistry();
 	registry.install(extension);
 	if (gateFixture) {
 		registry.install(
@@ -174,20 +183,23 @@ async function startHarness(
 		t.after(() => sandbox.close());
 		registry.install(createCodemodeExtension({ sandbox, models: false }));
 	}
-	const storage = new MemoryStorage();
-	const reports: Durable.Report[] = [];
-	const harness = await Harness.open(
-		storage,
-		{ models, registry, onReport: (report) => reports.push(report) },
-		context,
-	);
 	const root = await harness.root(context, {
 		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir },
 	});
-	t.after(async () => {
-		await harness.close(context);
-	});
-	return { harness, root, faux, host, contribution, extension, storeDir, workdir, launches, storage, bus, reports };
+	return {
+		harness,
+		root,
+		faux,
+		host,
+		contribution,
+		extension,
+		storeDir,
+		workdir,
+		launches,
+		storage,
+		bus,
+		reports,
+	};
 }
 
 function messageText(message: Message | undefined): string {
@@ -1552,7 +1564,7 @@ test("native capacity request reads share a deadline and cancel each stalled API
 				signal = bounded.abortSignal;
 				return new Promise<never>(() => {});
 			};
-			const pending = { episode: 1, conversation: String(h.root.id), text: "Frozen notice." };
+			const pending = "Frozen notice.";
 			const api = {
 				conversationId: h.root.id,
 				snapshot: (token: unknown, _id: unknown, bounded: typeof context) =>
@@ -1608,6 +1620,79 @@ test("native capacity request reads share a deadline and cancel each stalled API
 	const waiting = hooks.beforeRequest({ messages: [] }, api, parent.context);
 	parent.cancel(new Error("caller cancelled"));
 	await assert.rejects(Promise.resolve(waiting), /caller cancelled/);
+});
+
+test("a reset during a failed request re-arms the same generation on retry", { timeout: 30000 }, async (t) => {
+	const h = await startHarness(t, 2000);
+	gateThresholds(t, "100");
+	const command = h.contribution.commands?.[0];
+	assert.ok(command);
+	await answerWith(
+		h.root,
+		h.faux,
+		[
+			async () => {
+				assert.match(
+					String(
+						await command.run({
+							args: "capacity reset",
+							conversation: h.root,
+							context,
+							host: h.host,
+							invocationId: "capacity-retry-reset",
+							harness: h.harness,
+						}),
+					),
+					/episode reset to 2/,
+				);
+				return fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" });
+			},
+			fauxAssistantMessage("retried answer"),
+			fauxAssistantMessage("continued answer"),
+		],
+		"Context ".repeat(300),
+	);
+	const text = await modelText(h.root);
+	assert.match(text, /retried answer/);
+	assert.equal(occurrences(text, "[stash-capacity"), 1);
+	assert.match(text, /\[stash-capacity e=2 c=\d+ /);
+});
+
+test("a committed compaction boundary invalidates a memo from the old context", { timeout: 30000 }, async (t) => {
+	const h = await startHarness(t, 2000);
+	gateThresholds(t, "100");
+	await h.root.commit(
+		(tx) =>
+			tx.appendEntry(Durable.UserEntry, h.root.id, {
+				model: [{ role: "user", content: "Earlier context ".repeat(100), timestamp: 1 }],
+			}),
+		context,
+	);
+	await answerWith(
+		h.root,
+		h.faux,
+		[
+			async () => {
+				const entries = await h.root.entries({}, 10, undefined, context);
+				const firstKept = entries.items.find((entry) => entry.kind === "pi.user");
+				assert.ok(firstKept);
+				await h.root.commit(
+					(tx) =>
+						tx.appendEntry(Durable.CompactionEntry, h.root.id, {
+							head: firstKept.id,
+							data: { reason: "overflow" },
+							model: [{ role: "user", content: "Compact summary.", timestamp: 2 }],
+						}),
+					context,
+				);
+				return fauxAssistantMessage("Answer at the new boundary");
+			},
+			fauxAssistantMessage("unexpected continuation"),
+		],
+		"Small latest question",
+	);
+	assert.equal(h.faux.state.callCount, 1);
+	assert.equal(occurrences(await modelText(h.root), "[stash-capacity"), 0);
 });
 
 test("issues one capacity notice per threshold crossing and re-arms through the command", {
@@ -2388,8 +2473,11 @@ async function recover(
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);
+	const registry = createRegistry();
+	const harness = await Harness.open(await openNodeSqliteStorage(storagePath), { models, registry }, context);
 	const host: StashDurableHost = {
 		durable: Durable,
+		harness,
 		services: {
 			modelRuntime: models,
 			settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
@@ -2404,14 +2492,12 @@ async function recover(
 		onClose: () => {},
 		inventory: { contributions: [], ordinaryOnly: [] },
 	};
-	const registry = createRegistry();
 	registry.install(
 		stashDurableContribution(fileURLToPath(new URL("./index.ts", import.meta.url)), createEventBus(), () => {}).create(
 			host,
 		),
 	);
 	faux.setResponses([fauxAssistantMessage(answer)]);
-	const harness = await Harness.open(await openNodeSqliteStorage(storagePath), { models, registry }, context);
 	harness.resume();
 	const root = await harness.root(context, {
 		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir },

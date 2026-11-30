@@ -45,8 +45,11 @@ async function main(): Promise<number> {
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);
+	const registry = createRegistry();
+	const harness = await Harness.open(await openNodeSqliteStorage(storagePath), { models, registry }, context);
 	const host: StashDurableHost = {
 		durable: Durable,
+		harness,
 		services: { modelRuntime: models } as unknown as AgentSessionServices,
 		cwd: workdir,
 		agentDir: workdir,
@@ -58,7 +61,6 @@ async function main(): Promise<number> {
 		onClose: () => {},
 		inventory: { contributions: [], ordinaryOnly: [] },
 	};
-	const registry = createRegistry();
 	const contribution = stashDurableContribution(
 		fileURLToPath(new URL("./index.ts", import.meta.url)),
 		createEventBus(),
@@ -75,7 +77,6 @@ async function main(): Promise<number> {
 		),
 		fauxAssistantMessage("recovered"),
 	]);
-	const harness = await Harness.open(await openNodeSqliteStorage(storagePath), { models, registry }, context);
 	const root = await harness.root(context, {
 		agent: { model: { provider: "faux", modelId: "faux-1" }, cwd: workdir },
 	});

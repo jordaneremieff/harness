@@ -1053,7 +1053,9 @@ Durable differences from the ordinary entrypoint:
   native worker with the same independent ownership contract. Native callers do
   not use the ordinary UI admission status.
 - Capacity notices are delivered through the generation run's `onYield`
-  continuation and re-armed by compaction or an explicit reset.
+  continuation. A task memo applies only to the same capacity episode and
+  committed context head. A retry after compaction or an explicit reset
+  evaluates the new boundary.
 
 ## Storage
 

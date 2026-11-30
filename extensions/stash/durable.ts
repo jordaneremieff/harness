@@ -107,6 +107,7 @@ export interface StashDurableHost {
 	readonly cwd: string;
 	readonly agentDir: string;
 	readonly storageId: string;
+	readonly harness: Durable.Harness;
 	readonly launchIndependent: IndependentCommandLaunch;
 	readonly signal: AbortSignal;
 	/** Register a shutdown cleanup; the host awaits it after aborting the signal. */
@@ -252,8 +253,6 @@ interface CapacityLatches {
 	checkpoint: boolean;
 	decision: boolean;
 }
-
-type CapacityMemo = { episode: number; conversation: string; text: string };
 
 /** Total context tokens from provider usage, matching Pi's context-token calculation. */
 function usageContextTokens(usage: AssistantMessage["usage"] | undefined): number {
@@ -1156,6 +1155,16 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 		fork: "initial",
 		initial: () => ({ episode: 1 }),
 	});
+	// Compaction can change the active context without replacing the generation task.
+	const capacityMemoBoundary = async (api: Durable.HookApi, context: Context) => {
+		const doc = await api.snapshot(capacityDoc, api.conversationId, context);
+		checkCapacityCancellation(context);
+		const marker = await host.harness.commit((tx) => tx.latestHeadMarker(api.conversationId), context);
+		checkCapacityCancellation(context);
+		const episode = doc?.episode ?? 1;
+		const name = `stash:capacity:${episode}:${marker?.id ?? 0}`;
+		return { episode, name };
+	};
 	const launchDoc = host.durable.defineDocFamily<CapturedCreation, null>({
 		kind: "stash.launch",
 		version: 1,
@@ -1612,14 +1621,10 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 						state.decisionRoundOpen = false;
 						await restoreNativeRefusals(state, host, api, context);
 						const conversation = String(api.conversationId);
-						const doc = await api.snapshot(capacityDoc, api.conversationId, context);
+						const { episode, name } = await capacityMemoBoundary(api, context);
+						const pending = await api.memo<string>(name, context);
 						checkCapacityCancellation(context);
-						const episode = doc?.episode ?? 1;
-						const pending = await api.memo<CapacityMemo>("capacity", context);
-						checkCapacityCancellation(context);
-						if (pending !== undefined && pending.episode === episode && pending.conversation === conversation) {
-							return undefined;
-						}
+						if (pending !== undefined) return undefined;
 						const latches = scanCapacityNotices(request.messages, episode, conversation);
 						const agent = await api.snapshot(host.durable.AgentDoc, api.conversationId, context);
 						checkCapacityCancellation(context);
@@ -1633,17 +1638,13 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 						});
 						if (!crossing.checkpoint && !crossing.decision) return undefined;
 						await api.memo(
-							"capacity",
-							{
-								episode,
-								conversation,
-								text: [
-									capacityNoticeText(estimate, crossing, episode, conversation, config.stopPercent),
-									compactionLeadText(config, threshold),
-								]
-									.filter(Boolean)
-									.join("\n"),
-							},
+							name,
+							[
+								capacityNoticeText(estimate, crossing, episode, conversation, config.stopPercent),
+								compactionLeadText(config, threshold),
+							]
+								.filter(Boolean)
+								.join("\n"),
 							context,
 						);
 						return undefined;
@@ -1651,14 +1652,12 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 				},
 				onYield: async (_answer: AssistantMessage, api, parent) =>
 					capacityRead(parent, async (context) => {
-						const pending = await api.memo<CapacityMemo>("capacity", context);
+						if (!readCapacityConfig().enabled) return undefined;
+						const { name } = await capacityMemoBoundary(api, context);
+						const pending = await api.memo<string>(name, context);
 						checkCapacityCancellation(context);
 						if (pending === undefined) return undefined;
-						const doc = await api.snapshot(capacityDoc, api.conversationId, context);
-						checkCapacityCancellation(context);
-						const episode = doc?.episode ?? 1;
-						if (pending.episode !== episode || pending.conversation !== String(api.conversationId)) return undefined;
-						return { kind: "continue" as const, continue: pending.text };
+						return { kind: "continue" as const, continue: pending };
 					}),
 			}),
 		],

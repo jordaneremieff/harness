@@ -269,6 +269,7 @@ test("native creation replaces the ordinary publisher with the host agent direct
 	const host: StashDurableHost = {
 		durable: Durable,
 		services: {} as AgentSessionServices,
+		harness: {} as Durable.Harness,
 		cwd: join(root, "project"),
 		agentDir: nativeDir,
 		storageId: "fixture-storage",
@@ -321,8 +322,12 @@ test("native tools use file settings and resolve checkpoint paths against their 
 	const faux = fauxProvider({ provider: "acme", models: [{ id: "model-x", contextWindow: 100000 }] });
 	const models = createModels();
 	models.setProvider(faux.provider);
+	const registry = Durable.createRegistry();
+	const context = BACKGROUND_CONTEXT;
+	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
 	const host: StashDurableHost = {
 		durable: Durable,
+		harness,
 		services: {
 			modelRuntime: models,
 			settingsManager: SettingsManager.inMemory({ compaction: { enabled: false } }),
@@ -339,10 +344,7 @@ test("native tools use file settings and resolve checkpoint paths against their 
 			throw new Error("No launch in this fixture.");
 		},
 	};
-	const registry = Durable.createRegistry();
 	registry.install(contribution.create(host));
-	const context = BACKGROUND_CONTEXT;
-	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
 	t.after(async () => {
 		await harness.close(context);
 		for (const cleanup of cleanups) await cleanup();
