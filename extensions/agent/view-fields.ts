@@ -62,8 +62,15 @@ export class TextField {
 	}
 
 	handleMouse(event: TuiMouseEvent, labelWidth: number): TuiMouseEventResult | undefined {
+		if (event.type !== "click" || event.button !== "left") return undefined;
 		if (event.x < labelWidth) return { handled: true, focus: true };
-		return this.input.handleMouse({ ...event, x: event.x - labelWidth, width: Math.max(1, event.width - labelWidth) });
+		// Input handles a press and subtracts its default prompt width even with an empty prompt.
+		return this.input.handleMouse({
+			...event,
+			type: "press",
+			x: event.x - labelWidth + 2,
+			width: Math.max(1, event.width - labelWidth),
+		});
 	}
 
 	render(width: number, theme: Theme, labelWidth: number, placeholder = ""): string {

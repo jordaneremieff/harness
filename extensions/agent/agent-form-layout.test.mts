@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { CURSOR_MARKER, KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import {
+	CURSOR_MARKER,
+	KeybindingsManager,
+	setKeybindings,
+	TUI_KEYBINDINGS,
+	visibleWidth,
+} from "@earendil-works/pi-tui";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { Inspector } from "./inspector.ts";
 import { actionView, type AgentFormHost } from "./agent-forms.ts";
 import { createDashboardState } from "./dashboard-state.ts";
 import { type FormCall, fixture, formsHost, row, source, theme, turn } from "./dashboard-test-fixture.mts";
 import type { AgentProfile } from "./profile-schema.ts";
+import { Form } from "./view-form.ts";
 
 initTheme("dark");
 setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));
@@ -43,6 +50,55 @@ it("the New conversation form reveals the Directory field after two Tabs at 60x2
 		assert.ok(directory.includes(CURSOR_MARKER), "and it holds the caret");
 	} finally {
 		f.ui.dispose();
+	}
+});
+
+it("a form field click places the caret after a wide character in both full and scrolled text", () => {
+	const value = "prefix-0123456789-界tail";
+	for (const width of [50, 27]) {
+		let changed: string | undefined;
+		const frame = new Inspector({
+			theme,
+			target: { id: "one", label: "One" },
+			title: "Edit label",
+			open: (host) =>
+				new Form({
+					title: "Edit label",
+					heading: "Change the label",
+					fields: [{ kind: "text", id: "label", label: "Label", value }],
+					action: { label: "Apply" },
+					host,
+					submit: async () => undefined,
+					change: (values) => {
+						changed = values.label;
+					},
+				}),
+			rows: () => 12,
+			requestRender: () => {},
+			close: () => {},
+		});
+		const rows = frame.render(width).map(plain);
+		const y = rows.findIndex((line) => line.includes("界tail"));
+		assert.ok(y > 0);
+		assert.equal(rows[y].includes(value), width === 50);
+		const x = visibleWidth(rows[y].slice(0, rows[y].indexOf("tail")));
+		frame.handleMouse({
+			type: "click",
+			button: "left",
+			x,
+			y,
+			screenX: x,
+			screenY: y,
+			width,
+			height: 12,
+			shift: false,
+			alt: false,
+			ctrl: false,
+			clickCount: 1,
+		});
+		frame.handleInput("X");
+		assert.equal(changed, value.replace("界tail", "界Xtail"));
+		frame.dispose();
 	}
 });
 
