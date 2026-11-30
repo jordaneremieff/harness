@@ -1071,11 +1071,13 @@
 			const link = target.closest("a");
 			if (!link) return false;
 			event.preventDefault();
+			const href = link.getAttribute("href");
+			if (href?.startsWith("reader-action:")) return true;
 			if (controller.lock === "reading" || event.metaKey) {
-				void host.request("command", { name: "openLink", args: { href: link.getAttribute("href") } });
+				void host.request("command", { name: "openLink", args: { href } });
 				return true;
 			}
-			controller.emit("link", { href: link.getAttribute("href"), element: link });
+			controller.emit("link", { href, element: link });
 			return false;
 		}
 		function toggleClickedCheckbox(event: MouseEvent, el: HTMLElement, target: Element) {

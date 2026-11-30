@@ -697,7 +697,7 @@
 		}
 		if (fields.kind === "details") return detailsReply(m);
 		if (fields.kind === "image") {
-			ensure(string(m.address, META) && number(m.width) && number(m.height));
+			ensure(string(m.address, META, true) && number(m.width) && number(m.height));
 			labelledRows(m.facts);
 			return;
 		}

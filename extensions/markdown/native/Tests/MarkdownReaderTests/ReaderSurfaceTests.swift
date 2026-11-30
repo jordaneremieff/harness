@@ -35,10 +35,25 @@ import Testing
         }
     }
 
-    private func withSurface(_ body: @MainActor (ReaderSurface, ReaderModel, URL) async throws -> Void) async throws {
+    private func stageProductWeb(_ resources: URL) throws -> URL {
+        let stage = Process()
+        stage.currentDirectoryURL = Self.worktreeRoot
+        stage.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        stage.arguments = ["node", "--input-type=module", "-e", """
+            import { stageWeb } from './extensions/markdown/native/build.mts';
+            stageWeb(process.argv[1]);
+            """, resources.path]
+        try stage.run()
+        stage.waitUntilExit()
+        guard stage.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
+        return resources.appendingPathComponent("web", isDirectory: true)
+    }
+
+    private func withSurface(product: Bool = false, _ body: @MainActor (ReaderSurface, ReaderModel, URL) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let webRoot = try stageWebRoot()
-        defer { try? FileManager.default.removeItem(at: webRoot) }
+        let root = product ? Self.worktreeRoot.appendingPathComponent(".build/fixture-root/\(UUID().uuidString)", isDirectory: true) : try stageWebRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let webRoot = product ? try stageProductWeb(root) : root
         let directory = Self.worktreeRoot.appendingPathComponent(".build/reader-surface-tests/\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -162,6 +177,50 @@ import Testing
             let ready = try await request("query", fields: ["kind": "reviewComments", "documentKey": key.uuidString], to: model)
             #expect(ready["available"] as? Bool == true)
             #expect(ready["pending"] == nil && (ready["comments"] as? [[String: Any]])?.isEmpty == true)
+        }
+    }
+
+    @Test func renderedImageControlsInspectTheRecordedImageInBothModes() async throws {
+        let fixture = try PaneRun(); defer { fixture.remove() }
+        let local = fixture.root.appendingPathComponent("images.md")
+        try Data("![Missing](missing.png)\n\n![Embedded](data:image/png;base64,iVBORw0KGgo=)\n".utf8).write(to: local)
+        try await withSurface(product: true) { surface, model, drafts in
+            let workspace = EditorWorkspace(directory: drafts, store: fixture.store)
+            surface.setWorkspace(workspace)
+            guard case .shown = await workspace.openReading(.file(path: local.path)) else {
+                Issue.record("The image document did not open.")
+                return
+            }
+            for lock in ["reading", "writing"] {
+                if lock == "writing" {
+                    _ = try await model.page.callJavaScript("document.querySelector('#b-edit').click();")
+                }
+                for (selector, index) in [("a.img-open img", 1), ("a.img-inspect", 0)] {
+                    let actual = try await model.page.callJavaScript("""
+                        const image = document.querySelector(selector);
+                        const overlay = document.querySelector('#overlay');
+                        if (!image || !image.closest('a').getAttribute('href').startsWith('reader-action:inspect-image/')) return false;
+                        if (document.querySelector('#b-edit').getAttribute('aria-pressed') !== (lock === 'writing' ? 'true' : 'false')) return false;
+                        const applied = new Promise(resolve => {
+                            const observer = new MutationObserver(() => {
+                                if (!overlay.hidden && overlay.querySelector('.image-view')) finish(true);
+                            });
+                            function finish(value) { clearTimeout(timer); observer.disconnect(); resolve(value); }
+                            const timer = setTimeout(() => finish(false), 750);
+                            observer.observe(overlay, { childList: true, attributes: true });
+                        });
+                        image.click();
+                        return await applied;
+                        """, arguments: ["selector": selector, "lock": lock])
+                    if actual as? Bool != true {
+                        let notice = try await model.page.callJavaScript("return document.querySelector('#notices').textContent;") as? String
+                        Issue.record("\(lock): \(selector) did not open image inspection. \(notice ?? "")")
+                    }
+                    #expect(model.inspection.facts?.index == index)
+                    #expect(try await model.page.callJavaScript("return document.querySelector('#linkcard').hidden;") as? Bool == true)
+                    await model.closeImageInspection()
+                }
+            }
         }
     }
 

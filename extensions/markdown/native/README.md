@@ -131,6 +131,8 @@ agent apply or claim with `busy`, reason `held`, and a message that names the UT
 A claim lasts at most 90 seconds and never blocks the person. Release removes it; an
 applied operation removes the handle's claims.
 
+Click an image or its placeholder's Details control to inspect it in either mode. An image inside a Markdown link keeps that link's normal behaviour.
+
 Image insertion returns prepared edits from native without applying them. The page commits
 those edits as person history. Captured sources acquire a copy only when the edits arrive.
 

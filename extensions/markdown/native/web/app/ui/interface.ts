@@ -644,13 +644,19 @@
 			doc,
 			"click",
 			((event: MouseEvent) => {
-				const target = event.target as Element,
-					image = target.closest<HTMLImageElement>("img");
-				if (image && !target.closest("a")) {
+				const target = event.target as Element;
+				const anchor = target.closest<HTMLAnchorElement>("a");
+				let image: HTMLElement | null = null;
+				if (anchor?.getAttribute("href")?.startsWith("reader-action:inspect-image/")) {
+					if (anchor.classList.contains("img-open")) image = anchor.querySelector("img[data-image]");
+					else if (anchor.classList.contains("img-inspect")) image = anchor.closest("[data-image]");
+				} else if (!anchor) image = target.closest("img[data-image]");
+				const index = Number(image?.dataset.image || NaN);
+				if (Number.isSafeInteger(index) && index >= 0) {
 					event.preventDefault();
 					event.stopImmediatePropagation();
-					const images = [...doc.querySelectorAll("img")];
-					views.show("image", { index: images.indexOf(image) });
+					views.show("image", { index });
+					return;
 				}
 				const link = target.closest<HTMLAnchorElement>('a[href^="#"]');
 				if (link && controller.lock === "reading") {
