@@ -13,8 +13,8 @@ export interface HitRegion {
 	readonly height: number;
 	/** A completed left click inside the region. Coordinates are local to the region. */
 	click?(event: TuiMouseEvent): ClickResult;
-	/** A wheel turn inside the region, in logical lines; negative is up. */
-	wheel?(delta: number): void;
+	/** A wheel turn in logical lines (negative is up), with coordinates local to the region. */
+	wheel?(delta: number, event: TuiMouseEvent): void;
 }
 
 /**
@@ -80,20 +80,19 @@ export class HitMap {
 		if (event.type === "wheel" && Number.isFinite(delta) && delta !== 0) {
 			const region = this.find(event, "wheel");
 			if (!region?.wheel) return undefined;
-			region.wheel(Math.max(-100, Math.min(100, Math.trunc(delta))));
+			const bounded = Math.max(-100, Math.min(100, Math.trunc(delta)));
+			region.wheel(bounded, { ...this.local(event, region), wheelDelta: bounded });
 			return { handled: true, render: true };
 		}
 		if (event.type !== "click" || event.button !== "left") return undefined;
 		const region = this.find(event, "click");
 		if (!region?.click) return undefined;
-		const result = region.click({
-			...event,
-			x: event.x - region.x,
-			y: event.y - region.y,
-			width: region.width,
-			height: region.height,
-		});
+		const result = region.click(this.local(event, region));
 		if (result === false) return undefined;
 		return { handled: true, render: true, ...(typeof result === "object" && result !== null ? result : {}) };
+	}
+
+	private local(event: TuiMouseEvent, region: HitRegion): TuiMouseEvent {
+		return { ...event, x: event.x - region.x, y: event.y - region.y, width: region.width, height: region.height };
 	}
 }

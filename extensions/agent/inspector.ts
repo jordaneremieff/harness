@@ -348,17 +348,18 @@ export class Inspector implements Component, Focusable {
 	}
 
 	render(width: number): string[] {
-		const height = Math.max(4, Math.floor(this.options.rows(this.expanded)));
+		const height = Math.max(1, Math.floor(this.options.rows(this.expanded)));
 		this.size = { width, height };
 		this.hits.begin(width, height);
 		const header = this.renderHeader(width);
-		const crumb = this.renderCrumb(width);
+		const footerRows = this.options.footer === false || height < 2 ? 0 : 1;
+		const room = height - 1 - footerRows;
+		const crumb = room >= 2 ? this.renderCrumb(width) : undefined;
 		this.bodyY = crumb ? 2 : 1;
-		const notice = this.noticeText();
-		const footerRows = this.options.footer === false ? 0 : 1;
-		const bodyHeight = Math.max(1, height - this.bodyY - footerRows - (notice ? 1 : 0));
+		const notice = room - (crumb ? 1 : 0) >= 2 ? this.noticeText() : "";
+		const bodyHeight = height - this.bodyY - footerRows - (notice ? 1 : 0);
 		this.bodyHeight = bodyHeight;
-		const body = this.renderBody(width, bodyHeight);
+		const body = bodyHeight > 0 ? this.renderBody(width, bodyHeight) : [];
 		// The view has laid itself out for this size, so its keys are current; the key row then
 		// decides what More lists, so it is laid out before the menu.
 		const footer = footerRows ? this.renderFooter(width, this.hits, height - 1) : undefined;

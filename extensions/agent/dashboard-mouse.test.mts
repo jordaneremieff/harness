@@ -117,6 +117,44 @@ it("a control click opens its form beside the conversation, the inspector wheel 
 	}
 });
 
+it("embedded inspectors receive pointer cells in the rendered view, even in a short pane", async () => {
+	for (const [width, height] of [
+		[210, 24],
+		[80, 11],
+	]) {
+		const f = fixture(width, height, source([row("one", { state: "idle" })]));
+		const received: TuiMouseEvent[] = [];
+		try {
+			await turn();
+			await turn();
+			if (height === 11) {
+				f.ui.selectIdentity("one");
+				f.ui.handleInput("retained draft");
+			}
+			f.ui.openViewAction("Pointer probe", () => ({
+				title: "Pointer probe",
+				render: () => ["First inspector row", "Second inspector row"],
+				handleInput: () => false,
+				handleMouse: (value) => {
+					received.push(value);
+					return { handled: true };
+				},
+			}));
+			const p = point(visible(f.ui.render(width)), "First inspector row");
+			const wheel = event(p.x + 7, p.y, width, height, { type: "wheel", wheelDelta: 2, button: "none" });
+			if (height === 24) f.ui.handleMouse(wheel);
+			else f.ui.handleMouse(event(p.x + 7, p.y, width, height));
+			assert.deepEqual(
+				received.map(({ x, y, screenX, screenY }) => [x, y, screenX, screenY]),
+				[[7, 0, p.x + 7, p.y]],
+			);
+			if (height === 11) assert.ok(received[0].height <= 2, "the click reaches the short body");
+		} finally {
+			f.ui.dispose();
+		}
+	}
+});
+
 it("the More menu wheel reaches Agent controls, whose list opens Details only when chosen", async () => {
 	const f = fixture(140, 24, source([row("one", { state: "idle" })]));
 	const lines = () => visible(f.ui.render(140));

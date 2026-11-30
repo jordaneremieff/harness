@@ -3344,25 +3344,12 @@ export class AgentDashboard implements Component, Focusable {
 			width,
 			height,
 			click: (event) => {
-				const result = inspector.frame.handleMouse({ ...event, x: event.x, y: event.y, width, height });
+				const result = inspector.frame.handleMouse(event);
 				this.region = "inspector";
 				return result ?? { handled: true, focus: true };
 			},
-			wheel: (delta) => {
-				inspector.frame.handleMouse({
-					type: "wheel",
-					button: "none",
-					x: 0,
-					y: Math.floor(height / 2),
-					screenX: x0,
-					screenY: y0,
-					width,
-					height,
-					shift: false,
-					alt: false,
-					ctrl: false,
-					wheelDelta: delta,
-				});
+			wheel: (_delta, event) => {
+				inspector.frame.handleMouse(event);
 			},
 		});
 		return lines;
