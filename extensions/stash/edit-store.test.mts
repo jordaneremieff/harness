@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import fs, { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import fs, { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +35,60 @@ async function assertClean(dir: string) {
 }
 
 describe("exact stash body edits", () => {
+	it("cancels after target enumeration before sweeping unread artifacts", async (t) => {
+		const source = await fixture("resolve-cancel-source");
+		const dir = join(root, "resolve-cancel-new-store");
+		const path = join(dir, `${source.id}.md`);
+		await mkdir(dir, { mode: 0o700 });
+		await writeFile(path, source.content);
+		await fs.chmod(path, 0o640);
+		const controller = new AbortController();
+		const original = fs.readdir;
+		t.mock.method(fs, "readdir", async (...args: Parameters<typeof original>) => {
+			const entries = await original(...args);
+			if (args[0] === dir) controller.abort();
+			return entries;
+		});
+		syncBuiltinESMExports();
+		t.after(() => {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		});
+		await assert.rejects(
+			editStash(dir, source.id, { expectedDigest: source.digest, edits: replacement }, controller.signal),
+			/cancelled/,
+		);
+		assert.equal((await stat(path)).mode & 0o777, 0o640, "cancelled enumeration does not sweep permissions");
+	});
+
+	it("cancels the edit source read before a second read", async (t) => {
+		const source = await fixture("body-read-cancel");
+		const controller = new AbortController();
+		let reads = 0;
+		const original = fs.open;
+		t.mock.method(fs, "open", async (...args: Parameters<typeof original>) => {
+			const handle = await original(...args);
+			if (args[0] !== source.path) return handle;
+			const read = handle.read.bind(handle);
+			handle.read = async (...readArgs: Parameters<typeof read>) => {
+				if (++reads === 1) controller.abort();
+				return read(...readArgs);
+			};
+			return handle;
+		});
+		syncBuiltinESMExports();
+		t.after(() => {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		});
+		await assert.rejects(
+			editStash(source.dir, source.id, { expectedDigest: source.digest, edits: replacement }, controller.signal),
+			/cancelled/,
+		);
+		assert.equal(reads, 1);
+		assert.equal(await readFile(source.path, "utf8"), source.content);
+		await assertClean(source.dir);
+	});
 	it("returns the raw-byte digest and preserves frontmatter, title, and source bytes", async () => {
 		const source = await fixture("byte-preservation");
 		const original = source.content

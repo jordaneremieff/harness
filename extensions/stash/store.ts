@@ -662,7 +662,7 @@ async function withArtifactMutation<T>(
 	change: (located: Extract<LocatedArtifact, { ok: true }>) => Promise<T>,
 ): Promise<T> {
 	checkMutationSignal(signal);
-	const located = await resolveStash(dir, idOrPrefix);
+	const located = await resolveStash(dir, idOrPrefix, signal);
 	if ("error" in located) {
 		const candidates = located.candidates?.length ? ` Candidates: ${located.candidates.join(", ")}.` : "";
 		throw new Error(`${located.error}.${candidates}`);
@@ -941,7 +941,7 @@ export async function editStash(
 	checkMutationSignal(signal);
 	validateEdits(input);
 	return withArtifactMutation(dir, idOrPrefix, signal, async (located) => {
-		const source = await readMutationSource(located.path);
+		const source = await readMutationSource(located.path, "mutable", signal);
 		checkMutationSignal(signal);
 		if (source.digest !== input.expectedDigest) {
 			throw new Error(

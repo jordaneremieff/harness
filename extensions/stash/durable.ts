@@ -178,7 +178,7 @@ async function withStashTarget<T>(
 	change: (dir: string, id: string) => Promise<T>,
 ): Promise<T> {
 	if (signal?.aborted) throw new Error("stash lifecycle change cancelled");
-	const target = await resolveStash(handovers, id);
+	const target = await resolveStash(handovers, id, signal);
 	if ("error" in target) throw readFailure(target);
 	return withFileMutationQueue(target.path, async () => {
 		if (signal?.aborted) throw new Error("stash lifecycle change cancelled");
