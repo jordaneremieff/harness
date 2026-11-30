@@ -238,10 +238,11 @@ export async function freshReading(
 	const cancel = () => controller.abort();
 	signal?.addEventListener("abort", cancel, { once: true });
 	let timedOut = false;
-	const timeout = (): Reading => ({
-		status: "unavailable",
-		reason: `it did not finish within ${Math.round(timeoutMs / 1000)} seconds`,
-	});
+	function interruption(): Reading | undefined {
+		if (signal?.aborted) return CANCELLED;
+		if (timedOut)
+			return { status: "unavailable", reason: `it did not finish within ${Math.round(timeoutMs / 1000)} seconds` };
+	}
 	const timer = setTimeout(() => {
 		timedOut = true;
 		controller.abort();
@@ -252,13 +253,9 @@ export async function freshReading(
 			maxTokens: READING_MAX_TOKENS,
 			reasoning: "low",
 		});
-		return signal?.aborted ? CANCELLED : timedOut ? timeout() : interpret(message);
+		return interruption() ?? interpret(message);
 	} catch (error) {
-		return signal?.aborted
-			? CANCELLED
-			: timedOut
-				? timeout()
-				: failed(error instanceof Error ? error.message : undefined);
+		return interruption() ?? failed(error instanceof Error ? error.message : undefined);
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", cancel);
