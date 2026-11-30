@@ -41,7 +41,7 @@ import {
 	TROLL_FLAG,
 	trollArgv,
 } from "./launch.ts";
-import { renderReply } from "./presentation.ts";
+import { renderReply, renderSubmitCall } from "./presentation.ts";
 import { publishSettings, readSettings } from "./settings.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8");
@@ -69,7 +69,7 @@ interface Running {
 	text: string;
 	leaf: string | null;
 	started: boolean;
-	wake?: () => void;
+	wake?: (started: boolean) => void;
 	giveUp?: ReturnType<typeof setTimeout>;
 }
 
@@ -90,6 +90,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 	// In a troll session: the origin from --troll, and the connections that wait for answers.
 	let origin: { id: string; pid?: number } | undefined;
 	const waiting = new Set<() => void>();
+	const lifetime = new AbortController();
 
 	pi.registerMessageRenderer(REPLY_TYPE, renderReply);
 	pi.registerFlag(TROLL_FLAG, {
@@ -133,6 +134,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 
 	function finish(entry: Running, fields: ReplyFields): void {
 		if (running === entry) running = undefined;
+		entry.wake?.(false);
 		clearTimeout(entry.giveUp);
 		if (!entry.exchange.answered) {
 			entry.exchange.status("refused", "The session closed before its run started.");
@@ -170,16 +172,19 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 		};
 		running = entry;
 		const started = new Promise<boolean>((resolve) => {
-			const timer = setTimeout(() => resolve(false), timing.startWaitMs);
-			entry.wake = () => {
+			const timer = setTimeout(() => entry.wake?.(false), timing.startWaitMs);
+			timer.unref();
+			entry.wake = (didStart) => {
 				clearTimeout(timer);
-				resolve(true);
+				entry.wake = undefined;
+				resolve(didStart);
 			};
 		});
 		try {
 			pi.sendUserMessage(request.text);
 		} catch {
 			running = undefined;
+			entry.wake?.(false);
 			exchange.status("refused", "Pi did not take the message. Nothing was submitted.");
 			return;
 		}
@@ -246,21 +251,34 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 		);
 	}
 
+	function followReply(target: string, round: number, submission: Awaited<ReturnType<typeof submitTo>>): void {
+		if (closed) {
+			submission.close();
+			return;
+		}
+		if (submission.status.outcome !== "submitted" && submission.status.outcome !== "waiting") return;
+		waiting.add(submission.close);
+		void submission.reply.then((reply) => {
+			waiting.delete(submission.close);
+			if (!closed) notice(target, round, reply ?? { outcome: "lost" }, true);
+		});
+	}
+
 	async function deliver(target: string, round: number, text: string, signal?: AbortSignal): Promise<Outcome> {
+		const admission = signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
+		admission.throwIfAborted();
 		const path = await resolveTarget(target);
+		admission.throwIfAborted();
 		if (typeof path !== "string") return path;
-		signal?.throwIfAborted();
 		pi.appendEntry(SENT_TYPE, { session: target, round });
 		try {
-			const submission = await submitTo(path, { version: 1, op: "submit", target, from: own ?? "", round, text });
+			const submission = await submitTo(
+				path,
+				{ version: 1, op: "submit", target, from: own ?? "", round, text },
+				admission,
+			);
 			const { outcome, detail } = submission.status;
-			if (outcome === "submitted" || outcome === "waiting") {
-				waiting.add(submission.close);
-				void submission.reply.then((reply) => {
-					waiting.delete(submission.close);
-					if (!closed) notice(target, round, reply ?? { outcome: "lost" }, true);
-				});
-			}
+			followReply(target, round, submission);
 			return { outcome, detail, round };
 		} catch (error) {
 			if (error instanceof EndpointError && error.reason === "absent")
@@ -285,16 +303,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 				"Use troll_submit to deliver each round to the target session unless the operator's instruction asks for another process. A submitted result means the target started its run; its answer arrives later as a troll-reply message.",
 			],
 			parameters: SubmitParams,
-			renderCall(args, theme, context) {
-				const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
-				const call = (args ?? {}) as { session?: unknown; message?: unknown };
-				const session = typeof call.session === "string" ? call.session : "";
-				const message = typeof call.message === "string" ? call.message : "";
-				text.setText(
-					`${theme.fg("toolTitle", theme.bold("troll_submit "))}${theme.fg("muted", `to ${session}`)}${message ? `\n${message}` : ""}`,
-				);
-				return text;
-			},
+			renderCall: renderSubmitCall,
 			renderResult(result, _options, theme, context) {
 				const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
 				const details = result.details as { outcome?: string; round?: number } | undefined;
@@ -356,7 +365,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 		if (!entry || entry.started || event.messageType !== "user" || event.prompt !== entry.text) return;
 		entry.started = true;
 		clearTimeout(entry.giveUp);
-		entry.wake?.();
+		entry.wake?.(true);
 	});
 
 	pi.on("agent_settled", (event, ctx) => {
@@ -367,6 +376,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 
 	pi.on("session_shutdown", () => {
 		closed = true;
+		lifetime.abort();
 		if (running) finish(running, { outcome: "closed", text: "", truncated: false, otherInputs: 0 });
 		endpoint?.close();
 		endpoint = undefined;

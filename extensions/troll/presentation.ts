@@ -1,4 +1,4 @@
-import type { MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
+import type { MessageRenderer, Theme, ToolRenderContext } from "@earendil-works/pi-coding-agent";
 import { Box, MouseRegion, stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ExchangeOutcome } from "./exchange.ts";
 
@@ -14,7 +14,7 @@ const labels: Record<ExchangeOutcome, string> = {
 };
 const localExpansion = new WeakMap<object, { global: boolean; expanded: boolean }>();
 
-export function safeText(text: string): string {
+function safeText(text: string): string {
 	return stripTerminalSequences(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, " ");
 }
 
@@ -84,3 +84,33 @@ export const renderReply: MessageRenderer = (message, options, theme) => {
 	);
 	return box;
 };
+
+const CALL_DISPLAY_LIMIT = 8_000;
+export function renderSubmitCall(args: unknown, theme: Theme, context: ToolRenderContext) {
+	const { session, message } = (args ?? {}) as { session?: unknown; message?: unknown };
+	const target = typeof session === "string" ? safeText(session.slice(0, 128)).replace(/\s+/gu, " ") : "";
+	const body = typeof message === "string" ? message : "";
+	const boundary = body.charCodeAt(CALL_DISPLAY_LIMIT - 1);
+	const limitAt = boundary >= 0xd800 && boundary <= 0xdbff ? CALL_DISPLAY_LIMIT - 1 : CALL_DISPLAY_LIMIT;
+	const retained = body.slice(0, limitAt);
+	const excerpt = safeText(retained);
+	const title = theme.fg("toolTitle", theme.bold("troll_submit"));
+	const head = target ? `${title} ${theme.fg("accent", target)}` : title;
+	const limit =
+		retained.length < body.length
+			? theme.fg("warning", `[Truncated: showing ${retained.length} of ${body.length} characters]`)
+			: undefined;
+	return {
+		render(width: number) {
+			if (width <= 0) return [];
+			const rows = excerpt ? wrapTextWithAnsi(excerpt, width) : [];
+			const visible = context.expanded ? rows : rows.slice(0, 5);
+			const lines = [head, ...visible.map((line) => theme.fg("toolOutput", line))];
+			if (limit) lines.push(limit);
+			if (!context.expanded && context.keyText("app.tools.expand") && rows.length > 5)
+				lines.push(replyHint(theme, rows.length - 5, context.keyText("app.tools.expand")));
+			return lines.map((line) => truncateToWidth(line, width));
+		},
+		invalidate() {},
+	};
+}

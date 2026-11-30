@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
+import type { MessageRenderer, Theme, ToolRenderContext } from "@earendil-works/pi-coding-agent";
 import {
 	EndpointError,
 	endpointPath,
@@ -294,6 +294,47 @@ test("an accepted submission keeps its connection until the reply, and a closed 
 	}
 });
 
+test("abort before submission sends nothing; abort before status closes the request", async () => {
+	const root = scratch();
+	let count = 0;
+	let notify!: () => void;
+	const received = new Promise<void>((resolve) => {
+		notify = resolve;
+	});
+	const endpoint = await openEndpoint(root, "target-1", (exchange) => {
+		count++;
+		if (exchange.request.text === "Pre-aborted") return exchange.status("refused", "Fixture.");
+		notify();
+	});
+	try {
+		await assert.rejects(submit(endpoint.path, { ...submitRequest, text: "Pre-aborted" }, AbortSignal.abort()), {
+			name: "AbortError",
+		});
+		assert.equal(count, 0);
+		const controller = new AbortController();
+		const pending = submit(endpoint.path, submitRequest, controller.signal);
+		await received;
+		controller.abort();
+		await assert.rejects(pending, (error: unknown) => error instanceof EndpointError && error.reason === "uncertain");
+	} finally {
+		endpoint.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("endpoint close releases accepted requests that have no reply", async () => {
+	const root = scratch();
+	const endpoint = await openEndpoint(root, "target-1", (exchange) => exchange.status("waiting", "Not started."));
+	const accepted = await submit(endpoint.path, submitRequest);
+	try {
+		endpoint.close();
+		assert.equal(await accepted.reply, undefined);
+	} finally {
+		accepted.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("the request deadline covers only the request, so a slow status still arrives", async () => {
 	const dir = join(scratch(), "troll");
 	const endpoint = await openEndpoint(
@@ -454,13 +495,18 @@ test("round state counts submissions and retains halts until the operator writes
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type ToolResult = { details: Record<string, unknown> };
+type RegisteredTool = {
+	name: string;
+	execute: (...args: unknown[]) => Promise<ToolResult>;
+	renderCall?: (args: unknown, theme: Theme, context: ToolRenderContext) => { render(width: number): string[] };
+};
 function fakePi(
 	flags: Record<string, string> = {},
 	onUserMessage?: (text: string) => void,
 	branch: BranchEntry[] = [],
 ) {
 	const handlers = new Map<string, Handler[]>();
-	const tools = new Map<string, { execute: (...args: unknown[]) => Promise<ToolResult> }>();
+	const tools = new Map<string, RegisteredTool>();
 	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const renderers = new Map<string, MessageRenderer>();
 	const sent: Array<{ message: Record<string, unknown>; options: Record<string, unknown> }> = [];
@@ -472,8 +518,7 @@ function fakePi(
 		getFlag: (name: string) => flags[name],
 		registerCommand: (name: string, definition: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
 			commands.set(name, definition),
-		registerTool: (definition: { name: string; execute: (...args: unknown[]) => Promise<ToolResult> }) =>
-			tools.set(definition.name, definition),
+		registerTool: (definition: RegisteredTool) => tools.set(definition.name, definition),
 		on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
 		sendMessage: (message: Record<string, unknown>, options: Record<string, unknown>) =>
 			sent.push({ message, options }),
@@ -567,6 +612,32 @@ const startsRun =
 					ctx,
 				),
 		);
+test("the submit card bounds and sanitizes its text without changing call arguments", async () => {
+	await withAgentDir(async () => {
+		const fixture = fakePi({ troll: "target-1" });
+		registerTroll(fixture.pi as never, timing);
+		const ctx = fakeContext("troll-1", []);
+		await fixture.fire("session_start", {}, ctx);
+		try {
+			const render = fixture.tools.get("troll_submit")?.renderCall;
+			assert.ok(render);
+			const theme = { fg: (_name: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
+			const args = { session: "target-1", message: `\u001b[31m${"line of text\n".repeat(750)}not in preview` };
+			const display = (expanded: boolean) =>
+				render(args, theme, { expanded, keyText: () => "ctrl+o" } as ToolRenderContext).render(80);
+			const collapsed = display(false);
+			assert.equal(collapsed.length, 8);
+			assert.equal(collapsed[0], "troll_submit target-1");
+			assert.match(collapsed.at(-1) ?? "", /more lines, ctrl\+o to expand/u);
+			const expanded = display(true).join("\n");
+			assert.match(expanded, /Truncated: showing 8000 of /u);
+			assert.doesNotMatch(expanded, /\u001b\[31m|not in preview/u);
+		} finally {
+			await fixture.fire("session_shutdown", {}, ctx);
+		}
+	});
+});
+
 const outcomeOf = (sent: { message: Record<string, unknown> } | undefined) =>
 	(sent?.message.details as Record<string, unknown> | undefined)?.outcome;
 

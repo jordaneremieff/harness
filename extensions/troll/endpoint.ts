@@ -312,7 +312,12 @@ export async function openEndpoint(
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
-	const server = createServer((socket) => serve(socket, handle, options.requestDeadlineMs ?? REQUEST_DEADLINE_MS));
+	const sockets = new Set<Socket>();
+	const server = createServer((socket) => {
+		sockets.add(socket);
+		socket.once("close", () => sockets.delete(socket));
+		serve(socket, handle, options.requestDeadlineMs ?? REQUEST_DEADLINE_MS);
+	});
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(path, () => {
@@ -328,6 +333,10 @@ export async function openEndpoint(
 		path,
 		close() {
 			server.close();
+			for (const socket of sockets) {
+				if (socket.writableEnded) socket.destroySoon();
+				else socket.destroy();
+			}
 			try {
 				if (lstatSync(path).ino === inode) unlinkSync(path);
 			} catch {
@@ -405,7 +414,8 @@ const parsedReply = (line: string): Reply | undefined => {
  * Sends one submission and reads the target's status. An accepted submission keeps the connection until its reply.
  * An absent endpoint received nothing; an uncertain one may have taken the message.
  */
-export function submit(path: string, request: SubmitRequest): Promise<Submission> {
+export async function submit(path: string, request: SubmitRequest, signal?: AbortSignal): Promise<Submission> {
+	signal?.throwIfAborted();
 	return new Promise((resolve, reject) => {
 		let connected = false;
 		let status: Status | undefined;
@@ -414,17 +424,24 @@ export function submit(path: string, request: SubmitRequest): Promise<Submission
 			settleReply = done;
 		});
 		const socket = createConnection(path);
-		const fail = (error: EndpointError) => {
+		const stopAdmissionWait = () => {
 			clearTimeout(deadline);
+			signal?.removeEventListener("abort", abort);
+		};
+		const fail = (error: EndpointError) => {
+			stopAdmissionWait();
 			socket.destroy();
 			reject(error);
 		};
+		const abort = () =>
+			fail(new EndpointError(connected ? "uncertain" : "absent", "The troll stopped waiting for admission."));
 		const deadline = setTimeout(
 			() => fail(new EndpointError(connected ? "uncertain" : "absent", "The session did not answer in time.")),
 			STATUS_DEADLINE_MS,
 		);
+		signal?.addEventListener("abort", abort, { once: true });
 		const first = (line: string) => {
-			clearTimeout(deadline);
+			stopAdmissionWait();
 			try {
 				status = parseStatus(line);
 			} catch {
