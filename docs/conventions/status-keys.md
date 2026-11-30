@@ -22,6 +22,7 @@ key, and a consumer must not parse a sibling's status text.
 | Key | Publisher and presentation contract | Meaning | Cleared by |
 |---|---|---|---|
 | `agent` | [Agent roster and coverage](../../extensions/agent/README.md#roster-and-coverage) | A dot for work that this session sent with the agent tools, then working and total agents created by the current primary session, including agents they create, with observed native cost. Each primary receives its own figures. | No agents in that session scope and no such work out, primary lifecycle cleanup, or manager close. Retained idle agents remain in scope. |
+| `apps` | [App Pane setup](../../extensions/apps/README.md#setup-and-permissions) | App Pane is updating. A click shows App Pane instructions. | The update ends or the session shuts down. |
 | `jobs` | [Background job status](../../extensions/jobs/README.md#footer-status-and-terminal-records) | A dot, the local running/started count from the first local job, and a separate active count from this session's connected agents when nonzero. | No local history and no observed agent jobs, or session shutdown. The next runtime restores local history. |
 | `stash` | [Background distillation](../../extensions/stash/README.md#background-distillation) | A `/stash new` request is starting. The status covers admission, not the work that follows. | The last pending admission returns or fails, or the session shuts down. |
 
