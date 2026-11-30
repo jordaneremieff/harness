@@ -27,7 +27,9 @@ export function fileInput(cwd: string, path: string, kind?: ProseKind): Collecte
 	if (kind !== undefined && inferred !== undefined && inferred !== "document")
 		throw new Error("Omit kind for recognised code files; their extension selects code and comment checks.");
 	if (!kind && !inferred) {
-		if (!statSync(full).isFile()) throw new Error(`${path}: not a regular file`);
+		const stats = statSync(full, { throwIfNoEntry: false });
+		if (stats === undefined) throw new Error(`${path}: file does not exist`);
+		if (!stats.isFile()) throw new Error(`${path}: not a regular file`);
 		return { lines: [], skipped: [`${name}: unsupported file kind`] };
 	}
 	const bytes = readRegular(full, inputLimit);
