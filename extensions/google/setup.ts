@@ -90,24 +90,24 @@ function runCommand(
 			cwd: options.cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
-		const capture = () => ({ decoder: new StringDecoder("utf8"), output: "", line: "", overlong: false });
+		const capture = () => ({ decoder: new StringDecoder("utf8"), output: "", line: "" as string | null });
 		const streams = { stdout: capture(), stderr: capture() };
 		const captureLimit = 65_536;
+		const extendLine = (stream: ReturnType<typeof capture>, piece: string) => {
+			if (stream.line === null) return;
+			stream.line = stream.line.length + piece.length <= captureLimit ? stream.line + piece : null;
+		};
 		const append = (stream: ReturnType<typeof capture>, text: string, end = false) => {
 			stream.output = (stream.output + text).slice(-captureLimit);
 			if (!options.onLine) return;
-			const lines = text.split("\n");
-			for (let index = 0; index < lines.length; index++) {
-				const piece = lines[index];
-				if (!stream.overlong) {
-					stream.overlong = stream.line.length + piece.length > captureLimit;
-					if (!stream.overlong) stream.line += piece;
-				}
-				if (!end && index === lines.length - 1) break;
-				if (!stream.overlong && stream.line.trim()) options.onLine(stream.line.replace(/\r$/, ""));
+			const lines = (end ? `${text}\n` : text).split("\n");
+			const tail = lines.pop() ?? "";
+			for (const piece of lines) {
+				extendLine(stream, piece);
+				if (stream.line?.trim()) options.onLine(stream.line.replace(/\r$/, ""));
 				stream.line = "";
-				stream.overlong = false;
 			}
+			extendLine(stream, tail);
 		};
 		const forward = (chunk: Buffer, sink: LoginStream) => {
 			const stream = streams[sink];
@@ -152,18 +152,18 @@ async function downloadBytes(
 	try {
 		if (!response.ok) throw new GoogleError("DOWNLOAD_FAILED", `${label} returned HTTP ${response.status}.`, true);
 		if (Number(response.headers.get("content-length")) > maxBytes) throw overLimit();
-		const chunks: Uint8Array[] = [];
+		if (!reader) return Buffer.alloc(0);
+		const buffer = Buffer.allocUnsafe(maxBytes);
 		let bytes = 0;
-		if (reader) {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				bytes += value.byteLength;
-				if (bytes > maxBytes) throw overLimit();
-				if (value.byteLength) chunks.push(value);
-			}
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			const next = bytes + value.byteLength;
+			if (next > maxBytes) throw overLimit();
+			buffer.set(value, bytes);
+			bytes = next;
 		}
-		return Buffer.concat(chunks, bytes);
+		return buffer.subarray(0, bytes);
 	} catch (error) {
 		void reader?.cancel().catch(() => undefined);
 		throw error;

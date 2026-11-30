@@ -9,7 +9,7 @@ import {
 	removeQuietly,
 	stageBytes,
 } from "./files.ts";
-import { GRANTS, SCOPES } from "./gws.ts";
+import { GRANTS, type Operation, SCOPES } from "./gws.ts";
 import { external, GoogleError, ok, TextBudget } from "./result.ts";
 import type { ToolSpec } from "./tools.ts";
 
@@ -88,6 +88,16 @@ function uploadContentType(filename: string, source: string | undefined, target:
 	if (!mimeType && target)
 		throw new GoogleError("INVALID_ARGUMENT", "Specify the source file's mimeType to convert this file.");
 	return mimeType ?? "application/octet-stream";
+}
+
+async function requireDownloadSize(operation: Operation, fileId: string): Promise<void> {
+	const metadata = await operation.call<Record<string, unknown>>("drive", ["files", "get"], {
+		params: { fileId, fields: "size" },
+	});
+	if (typeof metadata?.size !== "string" || !/^\d+$/.test(metadata.size))
+		throw new GoogleError("BACKEND_SCHEMA_ERROR", "Drive did not report a valid file size before download.");
+	if (Number(metadata.size) > ATTACHMENT_MAX_BYTES)
+		throw new GoogleError("SIZE_LIMIT", `Drive download exceeds ${ATTACHMENT_MAX_BYTES} bytes.`);
 }
 
 export const driveTools: ToolSpec[] = [
@@ -176,15 +186,7 @@ export const driveTools: ToolSpec[] = [
 				runtime.run({ scopes: read }, signal, async (operation) => {
 					const args = value as { fileId: string; path: string; mimeType?: string };
 					await checkNewDestination(args.path);
-					if (!item.export) {
-						const metadata = await operation.call<Record<string, unknown>>("drive", ["files", "get"], {
-							params: { fileId: args.fileId, fields: "size" },
-						});
-						if (typeof metadata?.size !== "string" || !/^\d+$/.test(metadata.size))
-							throw new GoogleError("BACKEND_SCHEMA_ERROR", "Drive did not report a valid file size before download.");
-						if (Number(metadata.size) > ATTACHMENT_MAX_BYTES)
-							throw new GoogleError("SIZE_LIMIT", `Drive download exceeds ${ATTACHMENT_MAX_BYTES} bytes.`);
-					}
+					if (!item.export) await requireDownloadSize(operation, args.fileId);
 					await ensurePrivateDir(join(operation.stateDir, "work", "downloads"));
 					const staged = join(operation.stateDir, "work", "downloads", `${crypto.randomUUID()}.download`);
 					try {
