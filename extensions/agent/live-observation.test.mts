@@ -573,7 +573,9 @@ it("open is idempotent for one token and rejects an unknown conversation", { tim
 		service.open("same", { scope: "conversation", conversationId: 999 as ConversationId }),
 		/different scope/u,
 	);
-	assert.equal((await service.frame("same"))?.kind, first.kind);
+	const frame = await service.frame("same");
+	assert.equal(frame?.scope, "conversation");
+	assert.equal(frame.conversationId, ROOT);
 	assert.equal(service.watches, 1);
 	await assert.rejects(
 		service.open("missing", { scope: "conversation", conversationId: 999 as ConversationId }),
