@@ -404,8 +404,9 @@ land in the browser: in a dialog, in a Save sheet's file name, or in the page.
 `navigate` avoids the most common cause by letting the page navigate itself.
 For the rest, `browser_act` and `browser_evaluate` watch the keyboard. The
 first such call on a browser process starts a small JXA program, which
-watches that process until two minutes after the last call on it, so a dialog
-that page code opens between calls is handled too. The program gives the
+watches that process until two minutes after the last call on it, or until
+the Pi session or Durable host that owns it closes. This lets the watch handle
+a dialog that page code opens between calls. The program gives the
 keyboard back to the application the operator used last, a few tens of
 milliseconds after the browser took it, but only for an activation that it can
 attribute to the agent:

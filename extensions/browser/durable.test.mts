@@ -20,6 +20,7 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
 import { browserDurableContribution, type DurableContributionHost } from "./durable.ts";
+import { createFocusWatcher } from "./focus.ts";
 import type { BrowserDeps } from "./operations.ts";
 import type { OsaReply } from "./osa.ts";
 
@@ -272,7 +273,10 @@ function neverUnlessAborted(signal: AbortSignal | undefined): Promise<never> {
 	});
 }
 
-async function nativeExtension(deps: BrowserDeps): Promise<Durable.Extension> {
+async function nativeExtension(
+	deps: BrowserDeps,
+	onClose: DurableContributionHost["onClose"] = () => {},
+): Promise<Durable.Extension> {
 	const contribution = browserDurableContribution(
 		source,
 		createEventBus(),
@@ -286,7 +290,7 @@ async function nativeExtension(deps: BrowserDeps): Promise<Durable.Extension> {
 		agentDir: getAgentDir(),
 		storageId: "browser-durable-test",
 		signal: new AbortController().signal,
-		onClose: () => {},
+		onClose,
 		inventory: { contributions: [{ name: "browser", source, commands: [] }], ordinaryOnly: [] },
 	};
 	return await contribution.create(host);
@@ -338,6 +342,39 @@ function toolText(message: ToolResultMessage | undefined): string {
 }
 
 describe("browser durable contribution", () => {
+	it("stops a starting focus watch on Durable host close", async () => {
+		let stops = 0;
+		const watch = createFocusWatcher({
+			idleMs: 120_000,
+			readyMs: 500,
+			now: () => 1,
+			spawnProgram: () => ({
+				onLine() {},
+				onExit() {},
+				send() {},
+				stop() {
+					stops++;
+				},
+			}),
+		});
+		const closes: Parameters<DurableContributionHost["onClose"]>[0][] = [];
+		await nativeExtension(
+			{
+				...fakeDeps().deps,
+				watchFocus: watch,
+			},
+			(close) => closes.push(close),
+		);
+		const focus = watch(42, 1);
+		assert.equal(stops, 0);
+		for (const close of closes) await close();
+		assert.equal(stops, 1);
+		assert.equal(await focus.ready, false);
+		const later = watch(42, 2);
+		assert.equal(await later.ready, false);
+		assert.match(later.finish()?.unavailable ?? "", /closed/);
+	});
+
 	it("declares the six tools, replay classes, and guidance", async () => {
 		const extension = await nativeExtension(fakeDeps().deps);
 		assert.equal(extension.name, "browser");

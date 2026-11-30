@@ -305,6 +305,7 @@ interface Program {
 	/** Operations in progress; the idle time starts when the last one finishes. */
 	active: number;
 	idle: ReturnType<typeof setTimeout> | null;
+	retire(reason: string, stop: boolean): void;
 }
 
 /**
@@ -312,11 +313,14 @@ interface Program {
  * with the first act or evaluate on that process and stops `idleMs` after the last one,
  * so a dialog that page code opens between operations is still handled and reported once.
  */
-export function createFocusWatcher(options: FocusOptions): FocusWatcher {
+export function createFocusWatcher(options: FocusOptions): FocusWatcher & { dispose(): void } {
 	const programs = new Map<number, Program>();
+	const closedReason = "The focus watch owner closed.";
+	let closed = false;
 
 	const launch = (pid: number): Program => {
 		let settle: (value: boolean) => void = () => {};
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		const program: Program = {
 			process: null,
 			ready: new Promise<boolean>((resolve) => {
@@ -329,21 +333,33 @@ export function createFocusWatcher(options: FocusOptions): FocusWatcher {
 			reportedUntil: options.now(),
 			active: 0,
 			idle: null,
+			retire(reason, stop) {
+				if (program.exited) return;
+				program.exited = true;
+				if (!program.started) program.failure ??= reason;
+				clearTimeout(timer);
+				if (program.idle !== null) clearTimeout(program.idle);
+				settle(false);
+				if (programs.get(pid) === program) programs.delete(pid);
+				if (stop) program.process?.stop();
+			},
 		};
 		try {
 			program.process = options.spawnProgram(pid);
 		} catch (error) {
-			program.exited = true;
-			program.failure = `The focus watch could not start: ${error instanceof Error ? error.message : String(error)}`;
-			settle(false);
+			program.retire(
+				`The focus watch could not start: ${error instanceof Error ? error.message : String(error)}`,
+				false,
+			);
 			return program;
 		}
-		const timer = setTimeout(() => {
+		timer = setTimeout(() => {
 			program.failure ??= `The focus watch did not start within ${options.readyMs} ms.`;
 			settle(false);
 		}, options.readyMs);
 		timer.unref?.();
 		program.process.onLine((line) => {
+			if (program.exited) return;
 			const event = parse(line);
 			if (!event) return;
 			if (event.type === "ready") {
@@ -355,13 +371,7 @@ export function createFocusWatcher(options: FocusOptions): FocusWatcher {
 			program.events.push(event);
 			if (program.events.length > EVENT_LIMIT) program.events.splice(0, program.events.length - EVENT_LIMIT);
 		});
-		program.process.onExit((reason) => {
-			clearTimeout(timer);
-			program.exited = true;
-			if (!program.started) program.failure ??= reason;
-			settle(false);
-			if (programs.get(pid) === program) programs.delete(pid);
-		});
+		program.process.onExit((reason) => program.retire(reason, false));
 		return program;
 	};
 
@@ -385,14 +395,12 @@ export function createFocusWatcher(options: FocusOptions): FocusWatcher {
 	const release = (pid: number, own: Program): void => {
 		own.active = Math.max(0, own.active - 1);
 		if (own.active > 0 || own.exited || programs.get(pid) !== own) return;
-		own.idle = setTimeout(() => {
-			if (programs.get(pid) === own) programs.delete(pid);
-			own.process?.stop();
-		}, options.idleMs);
+		own.idle = setTimeout(() => own.retire("The focus watch reached its idle limit.", true), options.idleMs);
 		own.idle.unref?.();
 	};
 
-	return (pid, startedAt) => {
+	const watch: FocusWatcher = (pid, startedAt) => {
+		if (closed) return { ready: Promise.resolve(false), arm() {}, finish: () => ({ unavailable: closedReason }) };
 		let program = programs.get(pid);
 		if (!program || program.exited) {
 			program = launch(pid);
@@ -419,6 +427,12 @@ export function createFocusWatcher(options: FocusOptions): FocusWatcher {
 			},
 		};
 	};
+	return Object.assign(watch, {
+		dispose() {
+			closed = true;
+			for (const program of programs.values()) program.retire(closedReason, true);
+		},
+	});
 }
 
 /** The production watch program: `osascript` running {@link FOCUS_PROGRAM}. */

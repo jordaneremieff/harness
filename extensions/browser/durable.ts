@@ -135,6 +135,7 @@ export function browserDurableContribution(
 			const disposeSettings = publishSettings(bus, { agentDir: host.agentDir });
 			host.onClose(disposeSettings);
 			const deps = createDeps(host.agentDir);
+			host.onClose(() => deps.watchFocus?.dispose?.());
 			const offered = offeredTools(deps.readAccess());
 			const { defineExtension, defineTool, section } = host.durable;
 			const tools = [

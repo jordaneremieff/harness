@@ -14,7 +14,9 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type JsonObject, type Tool, validateToolArguments } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { productionDeps } from "./capability.ts";
 import { toolDisplay } from "./display.ts";
+import { createFocusWatcher } from "./focus.ts";
 import registerBrowser from "./index.ts";
 
 const source = fileURLToPath(new URL("./index.ts", import.meta.url));
@@ -121,6 +123,35 @@ afterEach(() => {
 });
 
 describe("browser extension entrypoint", () => {
+	it("stops an idle focus watch on ordinary session shutdown", async () => {
+		const { api, shutdown } = fixture();
+		let stops = 0;
+		const watch = createFocusWatcher({
+			idleMs: 120_000,
+			readyMs: 500,
+			now: () => 1,
+			spawnProgram: () => ({
+				onLine: (listener) => listener('{"type":"ready","at":1}'),
+				onExit: () => {},
+				send: () => {},
+				stop: () => {
+					stops++;
+				},
+			}),
+		});
+		registerBrowser(api as unknown as ExtensionAPI, (agentDir) => ({
+			...productionDeps(agentDir),
+			watchFocus: watch,
+		}));
+		const focus = watch(42, 1);
+		assert.equal(await focus.ready, true);
+		focus.finish();
+		assert.equal(stops, 0);
+		shutdown();
+		shutdown();
+		assert.equal(stops, 1);
+	});
+
 	it("publishes inert display records for every renderer and withdraws the listener at shutdown", async () => {
 		process.env.PI_BROWSER_ACCESS = JSON.stringify({ chrome: "interact" });
 		const { api, tools, emitted, shutdown } = fixture();

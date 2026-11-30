@@ -70,7 +70,7 @@ export interface BrowserDeps extends SessionDeps, CaptureDeps {
 	/** Names in a folder, or none when it cannot be read. */
 	listFolder: (path: string) => Promise<string[]>;
 	/** Watches the keyboard focus during browser_act and browser_evaluate; absent means no watch. */
-	watchFocus?: FocusWatcher;
+	watchFocus?: FocusWatcher & { dispose?(): void };
 }
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };

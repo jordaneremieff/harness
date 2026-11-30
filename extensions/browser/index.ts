@@ -19,6 +19,7 @@ import { toolDisplay } from "./display.ts";
 import { browserDurableContribution } from "./durable.ts";
 import {
 	type ActParams,
+	type BrowserDeps,
 	browserAct,
 	browserCapture,
 	browserEvaluate,
@@ -33,7 +34,10 @@ import {
 } from "./operations.ts";
 import { publishSettings } from "./settings.ts";
 
-export default function registerBrowser(pi: ExtensionAPI) {
+export default function registerBrowser(
+	pi: ExtensionAPI,
+	createDeps: (agentDir: string) => BrowserDeps = productionDeps,
+) {
 	const agentDir = getAgentDir();
 	const disposeSettings = publishSettings(pi.events, { agentDir });
 	pi.on("session_shutdown", disposeSettings);
@@ -41,7 +45,8 @@ export default function registerBrowser(pi: ExtensionAPI) {
 		"durable:contribution",
 		browserDurableContribution(fileURLToPath(import.meta.url), pi.events, disposeSettings),
 	);
-	const deps = productionDeps(agentDir);
+	const deps = createDeps(agentDir);
+	pi.on("session_shutdown", () => deps.watchFocus?.dispose?.());
 	const offered = offeredTools(deps.readAccess());
 	const display = toolDisplay();
 	const renderers = new Map(display.tools.map((record) => [record.name, record]));
