@@ -125,8 +125,16 @@ class RegexLimitError extends EditorError {
 	}
 }
 
+class RegexWorkerError extends Error {
+	constructor() {
+		super("The regular expression worker stopped before it returned a result.");
+	}
+}
+
+type MatchWorker = { worker: Worker; failed?: () => void; stopped?: Promise<unknown> };
+
 class Matcher {
-	#worker?: Worker;
+	#worker?: MatchWorker;
 	readonly pattern: RegExp;
 	readonly regex: boolean;
 	readonly scan: Scan;
@@ -137,31 +145,54 @@ class Matcher {
 		this.scan = scan;
 	}
 
-	async run(job: MatchJob): Promise<MatchResult> {
-		this.scan.signal?.throwIfAborted();
-		if (!this.regex) return matchText(this.pattern, job);
-		this.#worker ??= new Worker(new URL("./project-match.ts", import.meta.url), {
+	#startWorker(): MatchWorker {
+		const worker = new Worker(new URL("./project-match.ts", import.meta.url), {
 			workerData: MATCH_WORKER,
 			resourceLimits: { maxOldGenerationSizeMb: 64 },
 		});
-		const worker = this.#worker;
+		const entry: MatchWorker = { worker };
+		const lost = () => {
+			if (this.#worker === entry) this.#worker = undefined;
+			entry.failed?.();
+		};
+		worker.on("error", lost);
+		worker.once("exit", lost);
+		return entry;
+	}
+
+	#stopWorker(entry: MatchWorker): Promise<unknown> {
+		if (this.#worker === entry) this.#worker = undefined;
+		entry.stopped ??= entry.worker.terminate().catch(() => {});
+		return entry.stopped;
+	}
+
+	async run(job: MatchJob): Promise<MatchResult> {
+		this.scan.signal?.throwIfAborted();
+		if (!this.regex) return matchText(this.pattern, job);
+		let entry: MatchWorker;
+		try {
+			entry = this.#worker ??= this.#startWorker();
+		} catch {
+			throw new RegexWorkerError();
+		}
+		const { worker } = entry;
 		const signal = this.scan.signal;
 		return new Promise((resolve, reject) => {
 			const clean = () => {
 				clearTimeout(timer);
 				signal?.removeEventListener("abort", abort);
 				worker.off("message", received);
-				worker.off("error", failed);
+				entry.failed = undefined;
 			};
 			const received = (result: MatchResult) => {
 				clean();
 				resolve(result);
 			};
-			const failed = (error: Error) => {
+			const failed = (error: unknown) => {
 				clean();
-				reject(error);
+				void this.#stopWorker(entry).then(() => reject(error));
 			};
-			const abort = () => failed(signal?.reason as Error);
+			const abort = () => failed(signal?.reason);
 			const timer = setTimeout(
 				() => {
 					failed(new RegexLimitError());
@@ -170,8 +201,12 @@ class Matcher {
 			);
 			signal?.addEventListener("abort", abort, { once: true });
 			worker.once("message", received);
-			worker.once("error", failed);
-			worker.postMessage({ source: this.pattern.source, flags: this.pattern.flags, job });
+			entry.failed = () => failed(new RegexWorkerError());
+			try {
+				worker.postMessage({ source: this.pattern.source, flags: this.pattern.flags, job });
+			} catch {
+				entry.failed();
+			}
 		});
 	}
 
@@ -182,7 +217,7 @@ class Matcher {
 	}
 
 	async close(): Promise<void> {
-		await this.#worker?.terminate();
+		if (this.#worker) await this.#stopWorker(this.#worker);
 	}
 }
 
@@ -414,6 +449,7 @@ export async function projectReplace(
 			return true;
 		} catch (error) {
 			signal?.throwIfAborted();
+			if (error instanceof RegexWorkerError) return skip({ path: item.doc, code: "worker", reason: error.message });
 			const noted = skip(fileError(item.doc, error));
 			if (!(error instanceof RegexLimitError)) return noted;
 			scan.limited = true;

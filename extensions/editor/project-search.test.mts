@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { Worker } from "node:worker_threads";
 import { projectReplace, projectSearch } from "./project-search.ts";
 import { Workspace } from "./store.ts";
 
@@ -117,6 +118,32 @@ test("replace expands regex groups only in regex mode and writes drafts, not dis
 	const second = await projectReplace(peer, { query: "dog1", replacement: "$1", paths: [path] });
 	assert.deepEqual(second.changed, [{ doc: path, rev: 2, count: 1 }]);
 	assert.equal(store.run({ op: "read", doc: path }, "You").text, "$1 dog2\n");
+});
+
+test("replace reports a lost regex worker and processes the next file with a fresh worker", async (t) => {
+	const { root, store } = fixture(t);
+	writeFileSync(join(root, "first"), "cat");
+	writeFileSync(join(root, "second"), "cat");
+	const postMessage = Worker.prototype.postMessage;
+	let dropped = false;
+	t.mock.method(Worker.prototype, "postMessage", function (this: Worker, ...args: Parameters<Worker["postMessage"]>) {
+		if (dropped) return postMessage.apply(this, args);
+		dropped = true;
+		void this.terminate();
+	});
+	const result = await projectReplace(store, {
+		query: "cat",
+		regex: true,
+		replacement: "dog",
+		paths: ["first", "second"],
+	});
+	assert.deepEqual(
+		result.changed.map(({ doc }) => doc),
+		["second"],
+	);
+	assert.equal(result.skipped[0]?.path, "first");
+	assert.match(result.skipped[0]?.reason ?? "", /worker/);
+	assert.equal(store.run({ op: "read", doc: "second" }, "You").text, "dog");
 });
 
 test("a stale replacement cannot overwrite a peer edit or a changed disk file", (t) => {
