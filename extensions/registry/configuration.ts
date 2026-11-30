@@ -6,16 +6,7 @@ import {
 	type SettingsPublication,
 } from "./configuration-protocol.ts";
 import { boundResult, escapeJsonControls, isoTime, oneLine, queryLine, type Outcome } from "./format.ts";
-import {
-	decodeCursor,
-	encodeCursor,
-	hasAnySelector,
-	matchesSearch,
-	paginate,
-	parseQuery,
-	type Query,
-	type RawParams,
-} from "./query.ts";
+import { encodeCursor, matchesSearch, paginate, type Query } from "./query.ts";
 
 export interface SettingsSnapshot {
 	publications: SettingsPublication[];
@@ -60,15 +51,6 @@ export function settingsReader(bus: SettingsBus) {
 			collector = undefined;
 		},
 	};
-}
-
-export function settingQuery(params: RawParams): boolean {
-	try {
-		const query = params.cursor === undefined ? parseQuery(params) : decodeCursor(params.cursor).query;
-		return query.kind === "setting" && !(params.cursor !== undefined && hasAnySelector(params));
-	} catch {
-		return false;
-	}
 }
 
 function declarationDetail({

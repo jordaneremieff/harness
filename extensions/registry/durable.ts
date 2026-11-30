@@ -17,7 +17,7 @@ import { publishSettings, readSettings } from "./settings.ts";
 import { RegistryNotes, type NoteResource } from "./notes.ts";
 import { noteKnowledge, noteResource } from "./notes-host.ts";
 import type { SettingsBus } from "./configuration-protocol.ts";
-import { settingQuery, settingsReader } from "./configuration.ts";
+import { settingsReader } from "./configuration.ts";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
 import { calculateContextTokens, type SourceInfo } from "@earendil-works/pi-coding-agent";
@@ -28,11 +28,11 @@ import {
 	RegistryParams,
 } from "./contract.ts";
 import type { ContextSnapshot } from "./host.ts";
-import { type DurableLookupContext, lookup, lookupIsError } from "./lookup.ts";
+import { type DurableLookupContext, lookup, lookupIsError, type LookupResult, prepareLookup } from "./lookup.ts";
 import { readDurableModels, readSettingsScope, type DurableModelReader } from "./models.ts";
 import { ObservationStore, type ObservableOptions } from "./observer.ts";
 import { RegistryOutputSchema } from "./output.ts";
-import { decodeCursor, hasAnySelector, type RawParams } from "./query.ts";
+import type { RawParams } from "./query.ts";
 import type { HostSnapshot, ObservationSnapshot, SurfaceAvailability } from "./records.ts";
 
 /** One configured skill, as the host resource loader reports it. */
@@ -443,16 +443,22 @@ function combineSignals(toolSignal: AbortSignal | undefined, hostSignal: AbortSi
 /** Chord context a tool call receives. */
 type ToolContext = Parameters<Durable.ToolExecutionApi["agent"]>[0];
 
-/** The query is a model query when the fresh kind says so or its cursor carries one. */
-function modelQueryOf(args: { readonly kind?: string; readonly cursor?: string }): boolean {
-	if (args.kind === "model") return true;
-	if (args.cursor === undefined) return false;
-	try {
-		return decodeCursor(args.cursor).query.kind === "model";
-	} catch {
-		/* The query layer returns the bounded validation error. */
-		return false;
-	}
+function queryModels(host: RegistryDurableHost, agent: Durable.Agent | undefined, at: number) {
+	return readDurableModels(
+		host.services.modelRuntime,
+		agent ?? {},
+		at,
+		readSettingsScope(host.cwd, host.agentDir, at, host.services.settingsManager.isProjectTrusted()),
+	);
+}
+
+function toolResult(result: LookupResult) {
+	return {
+		output: [{ type: "text" as const, text: result.text }],
+		structuredOutput: JSON.parse(JSON.stringify(result.structuredContent)) as Durable.JsonObject,
+		details: JSON.parse(JSON.stringify(result.details)) as Durable.JsonObject,
+		isError: lookupIsError(result.outcome),
+	};
 }
 
 /** Read the call's native facts; an aborted call probes nothing. */
@@ -471,6 +477,45 @@ async function resolveCall(
 		/* An unresolved agent leaves the offered-tool surface unavailable. */
 	}
 	return { snapshot: readDurableSnapshot(host, api.registry, agent, at), agent };
+}
+
+async function executeLookup(
+	host: RegistryDurableHost,
+	settings: ReturnType<typeof settingsReader>,
+	hostEpoch: string,
+	params: RawParams,
+	api: Durable.ToolExecutionApi,
+	context: ToolContext,
+) {
+	const at = Date.now();
+	const signal = combineSignals(context.abortSignal, host.signal);
+	const plan = prepareLookup(params, at, signal);
+	if ("outcome" in plan) return toolResult(plan);
+	const { snapshot, agent } = await resolveCall(host, api, context, signal, at);
+	const kind = plan.mode === "query" && !signal.aborted ? plan.query.kind : undefined;
+	const contextSnapshot =
+		plan.mode === "summary" && !signal.aborted ? await readContextEstimate(host, api, agent, at, context) : undefined;
+	const result = await lookup(
+		{
+			params,
+			snapshot,
+			settings: kind === "setting" ? settings.read() : undefined,
+			session: {
+				cwd: host.cwd,
+				storageId: host.storageId,
+				conversationId: String(api.conversationId),
+				agentId: agentIdentity(host, api.conversationId),
+			},
+			readContext: () => contextSnapshot ?? durableContext(agent, at),
+			contextBoundary: DURABLE_CONTEXT_BOUNDARY,
+			models: kind === "model" ? queryModels(host, agent, at) : undefined,
+			epoch: `${hostEpoch}:${String(api.conversationId)}`,
+			signal,
+			durable: durableLookupContext(host),
+		},
+		plan,
+	);
+	return toolResult(result);
 }
 
 export function createRegistryDurableContribution(
@@ -517,50 +562,8 @@ export function createRegistryDurableContribution(
 				deferred: true,
 				structuredOutputSchema: RegistryOutputSchema,
 				replay: "safe",
-				execute: async (args, api, context) => {
-					const at = Date.now();
-					const signal = combineSignals(context.abortSignal, host.signal);
-					const { snapshot, agent } = await resolveCall(host, api, context, signal, at);
-					const params = args as RawParams;
-					const contextSnapshot =
-						params.cursor === undefined && !hasAnySelector(params) && !signal.aborted
-							? await readContextEstimate(host, api, agent, at, context)
-							: undefined;
-					const result = await lookup({
-						params,
-						snapshot,
-						...(settingQuery(params) && !signal.aborted ? { settings: configuredSettings.read() } : {}),
-						session: {
-							cwd: host.cwd,
-							storageId: host.storageId,
-							conversationId: String(api.conversationId),
-							agentId: agentIdentity(host, api.conversationId),
-						},
-						readContext: () => contextSnapshot ?? durableContext(agent, at),
-						contextBoundary: DURABLE_CONTEXT_BOUNDARY,
-						...(modelQueryOf(args) && !signal.aborted
-							? {
-									models: readDurableModels(
-										host.services.modelRuntime,
-										agent ?? {},
-										at,
-										readSettingsScope(host.cwd, host.agentDir, at, host.services.settingsManager.isProjectTrusted()),
-									),
-								}
-							: {}),
-						epoch: `${hostEpoch}:${String(api.conversationId)}`,
-						signal,
-						durable: durableLookupContext(host),
-					});
-					const details = JSON.parse(JSON.stringify(result.details)) as Durable.JsonObject;
-					const structuredOutput = JSON.parse(JSON.stringify(result.structuredContent)) as Durable.JsonObject;
-					return {
-						output: [{ type: "text", text: result.text }],
-						structuredOutput,
-						details,
-						isError: lookupIsError(result.outcome),
-					};
-				},
+				execute: (args, api, context) =>
+					executeLookup(host, configuredSettings, hostEpoch, args as RawParams, api, context),
 			});
 			const guidance = durable.section("registry", (input) =>
 				input.agent.tools.some((candidate) => candidate.name === "registry")

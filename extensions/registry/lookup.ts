@@ -454,9 +454,9 @@ function staleCursor(request: LookupRequest, why: string): LookupResult {
 	});
 }
 
-function cancelledLookupResult(request: LookupRequest): LookupResult {
+function cancelledLookupResult(at: number): LookupResult {
 	return finish("cancelled", {
-		header: baseHeader("cancelled", request.snapshot.at, [
+		header: baseHeader("cancelled", at, [
 			"The call was cancelled before any registry read or file open.",
 			"",
 			...BOUNDARY_LINES,
@@ -477,13 +477,40 @@ function isLookupResult(value: ResolvedQuery | LookupResult): value is LookupRes
 	return "outcome" in value;
 }
 
-/** Resolve a fresh query or a cursor, returning the stale result when a cursor cannot resume. */
-function resolveCursor(request: LookupRequest, params: RawParams, fingerprint: string): ResolvedQuery | LookupResult {
-	if (params.cursor === undefined) return { query: parseQuery(params), offset: 0, expectedStamp: undefined };
-	if (hasAnySelector(params)) {
-		throw new QueryError("invalid_arguments", "cursor resumes its own encoded query: pass cursor as the only argument");
+type LookupPlan = { mode: "summary" } | { mode: "query"; query: Query; cursor?: CursorState };
+
+/** Validate selectors and cursor bytes before a host acquires query evidence. */
+export function prepareLookup(params: RawParams, at: number, signal?: AbortSignal): LookupPlan | LookupResult {
+	try {
+		const query = parseQuery(params);
+		if (signal?.aborted) return cancelledLookupResult(at);
+		if (params.cursor === undefined) return hasAnySelector(params) ? { mode: "query", query } : { mode: "summary" };
+		if (hasAnySelector(params))
+			throw new QueryError(
+				"invalid_arguments",
+				"cursor resumes its own encoded query: pass cursor as the only argument",
+			);
+		const cursor = decodeCursor(params.cursor);
+		return { mode: "query", query: cursor.query, cursor };
+	} catch (error) {
+		if (!(error instanceof QueryError)) throw error;
+		return finish(error.reason, {
+			header: baseHeader(error.reason, at, [error.message, ...BOUNDARY_LINES]),
+			blocks: [],
+			footer: [],
+			details: { reason: error.reason, message: error.message },
+		});
 	}
-	const state: CursorState = decodeCursor(params.cursor);
+}
+
+/** Resolve a fresh query or a cursor, returning the stale result when a cursor cannot resume. */
+function resolveCursor(
+	request: LookupRequest,
+	plan: Extract<LookupPlan, { mode: "query" }>,
+	fingerprint: string,
+): ResolvedQuery | LookupResult {
+	const state = plan.cursor;
+	if (!state) return { query: plan.query, offset: 0, expectedStamp: undefined };
 	if (state.epoch !== request.epoch) return staleCursor(request, "the session changed since the cursor was issued");
 	if (state.query.kind === "setting") {
 		return settingsPage({
@@ -586,16 +613,14 @@ function listingResult(
 	});
 }
 
-async function runLookup(request: LookupRequest): Promise<LookupResult> {
-	const { params, snapshot } = request;
-	parseQuery(params);
+async function runLookup(request: LookupRequest, plan: LookupPlan): Promise<LookupResult> {
+	const { snapshot } = request;
+	if (request.signal?.aborted) return cancelledLookupResult(snapshot.at);
 	const records = buildRecords(snapshot);
-
-	if (request.signal?.aborted) return cancelledLookupResult(request);
-	if (params.cursor === undefined && !hasAnySelector(params)) return hostSummary(request, records);
+	if (plan.mode === "summary") return hostSummary(request, records);
 
 	const fingerprint = fingerprintRecords(records);
-	const resolved = resolveCursor(request, params, fingerprint);
+	const resolved = resolveCursor(request, plan, fingerprint);
 	if (isLookupResult(resolved)) return resolved;
 	const { query, offset, expectedStamp } = resolved;
 
@@ -623,16 +648,7 @@ async function runLookup(request: LookupRequest): Promise<LookupResult> {
 	return listingResult(request, query, selected, offset, fingerprint);
 }
 
-export async function lookup(request: LookupRequest): Promise<LookupResult> {
-	try {
-		return await runLookup(request);
-	} catch (error) {
-		if (!(error instanceof QueryError)) throw error;
-		return finish(error.reason, {
-			header: baseHeader(error.reason, request.snapshot.at, [error.message, ...BOUNDARY_LINES]),
-			blocks: [],
-			footer: [],
-			details: { reason: error.reason, message: error.message },
-		});
-	}
+export async function lookup(request: LookupRequest, plan?: LookupPlan): Promise<LookupResult> {
+	const prepared = plan ?? prepareLookup(request.params, request.snapshot.at, request.signal);
+	return "outcome" in prepared ? prepared : runLookup(request, prepared);
 }

@@ -604,6 +604,37 @@ test("reports the Durable agent identity for the root and a non-root conversatio
 	}
 });
 
+test("invalid native queries leave the agent, resource loader and settings scope unread", async () => {
+	const { services, probes } = fixture();
+	const extension = await createRegistryDurableContribution(REGISTRY_SOURCE, settingsBus).create(
+		host({
+			...services,
+			settingsManager: {
+				isProjectTrusted: () => {
+					probes.push("trust");
+					return false;
+				},
+			},
+		}),
+	);
+	const tool = extension.tools?.[0];
+	assert.ok(tool);
+	const api = {
+		conversationId: 1,
+		agent: async () => {
+			probes.push("agent");
+			return undefined;
+		},
+		registry: { tools: () => [{ extension, tool }] },
+	} as unknown as Durable.ToolExecutionApi;
+	for (const args of [{ kind: "model", contains: "sample" }, { cursor: "malformed" }]) {
+		const result = await tool.execute(args, api, BACKGROUND_CONTEXT);
+		assert.equal(objectOf(result.structuredOutput).outcome, "invalid_arguments");
+		assert.equal(result.isError, true);
+	}
+	assert.deepEqual(probes, []);
+});
+
 test("unresolved native agent leaves callable evidence unavailable", async () => {
 	const { services } = fixture();
 	const extension = await createRegistryDurableContribution(REGISTRY_SOURCE, settingsBus).create(host(services));

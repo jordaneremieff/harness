@@ -14,7 +14,7 @@ import { publishSettings, readSettings } from "./settings.ts";
 import { RegistryNotes } from "./notes.ts";
 import { noteKnowledge, ordinaryNoteResources } from "./notes-host.ts";
 import { toolDisplay } from "./display.ts";
-import { settingQuery, settingsReader } from "./configuration.ts";
+import { settingsReader } from "./configuration.ts";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -25,12 +25,12 @@ import {
 	RegistryParams,
 } from "./contract.ts";
 import { createRegistryDurableContribution } from "./durable.ts";
-import { lookup, lookupIsError } from "./lookup.ts";
+import { lookup, lookupIsError, prepareLookup } from "./lookup.ts";
 import { RegistryOutputSchema } from "./output.ts";
 import { readContext } from "./host.ts";
 import { readModels } from "./models.ts";
 import { ObservationStore } from "./observer.ts";
-import { decodeCursor, type RawParams } from "./query.ts";
+import type { RawParams } from "./query.ts";
 import { projectNamespace, type HostSnapshot, type ObservationSnapshot, type SurfaceAvailability } from "./records.ts";
 
 export { RegistryParams };
@@ -227,47 +227,24 @@ export default function registerRegistry(pi: ExtensionAPI) {
 		async execute(_toolCallId, params: Static<typeof RegistryParams>, signal, _onUpdate, ctx) {
 			const at = Date.now();
 			const abortSignal = signal ? AbortSignal.any([signal, sessionAbort.signal]) : sessionAbort.signal;
-			if (abortSignal.aborted) {
-				const result = await lookup({
-					params: params as RawParams,
-					epoch,
-					signal: abortSignal,
-					session: {},
-					snapshot: {
-						tools: [],
-						activeTools: [],
-						commands: [],
-						observation: null,
-						availability: { tools: false, activeTools: false, commands: false },
-						at,
-					},
-				});
-				return {
-					content: [{ type: "text" as const, text: result.text }],
-					details: result.details,
-					structuredContent: result.structuredContent,
-					isError: lookupIsError(result.outcome),
-				};
-			}
-			const snapshot = readSnapshot(pi, observations.snapshot(), at, ctx);
-			let modelQuery = params.kind === "model";
-			if (params.cursor !== undefined) {
-				try {
-					modelQuery = decodeCursor(params.cursor).query.kind === "model";
-				} catch {
-					/* The query layer returns the bounded validation error. */
-				}
-			}
-			const result = await lookup({
-				...(modelQuery ? { models: readModels(ctx, at) } : {}),
-				...(settingQuery(params) ? { settings: configuredSettings.read() } : {}),
-				params: params as RawParams,
-				snapshot,
-				session: sessionFacts(ctx),
-				readContext: () => readContext(ctx, at),
-				epoch,
-				signal: abortSignal,
-			});
+			const plan = prepareLookup(params as RawParams, at, abortSignal);
+			const kind = "mode" in plan && plan.mode === "query" ? plan.query.kind : undefined;
+			const result =
+				"outcome" in plan
+					? plan
+					: await lookup(
+							{
+								...(kind === "model" ? { models: readModels(ctx, at) } : {}),
+								...(kind === "setting" ? { settings: configuredSettings.read() } : {}),
+								params: params as RawParams,
+								snapshot: readSnapshot(pi, observations.snapshot(), at, ctx),
+								session: sessionFacts(ctx),
+								readContext: () => readContext(ctx, at),
+								epoch,
+								signal: abortSignal,
+							},
+							plan,
+						);
 			return {
 				content: [{ type: "text" as const, text: result.text }],
 				details: result.details,

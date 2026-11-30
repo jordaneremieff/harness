@@ -61,6 +61,21 @@ function fixture() {
 }
 
 describe("Pi adapter", () => {
+	it("rejects invalid selectors before read access to the ordinary host", async () => {
+		const { pi, tool } = fixture();
+		let reads = 0;
+		const all = pi.getAllTools;
+		pi.getAllTools = () => {
+			reads++;
+			return all();
+		};
+		for (const params of [{ kind: "model", contains: "sample" }, { cursor: "malformed" }] as const) {
+			const result = await tool.execute("invalid", params, undefined, undefined, context);
+			assert.equal(result.details?.outcome, "invalid_arguments");
+		}
+		assert.equal(reads, 0);
+	});
+
 	it("flags invalid queries but preserves structured data and limited-coverage status", async () => {
 		const { tool } = fixture();
 		const invalid = await tool.execute("invalid", { cursor: "malformed" }, undefined, undefined, context);
