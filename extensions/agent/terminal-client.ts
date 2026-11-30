@@ -137,6 +137,8 @@ export class TerminalController {
 	private readonly listeners = new Set<() => void>();
 	private readonly remember?: (id: string) => void;
 	private readonly importModule?: TerminalControllerOptions["importModule"];
+	private readonly offAvailability: () => void;
+	private observedLive = false;
 	private loading?: Promise<void>;
 
 	constructor(options: TerminalControllerOptions) {
@@ -152,13 +154,20 @@ export class TerminalController {
 			observeLive: (id, scope, listener, signal) => this.manager.observeLive(id, scope, listener, signal),
 			subscribeRoster: (listener) => this.manager.subscribeRoster(listener),
 		});
+		this.offAvailability = this.source.subscribe(() => {
+			const id = this.selectedId;
+			if (!id || this.closed) return;
+			const wasLive = this.observedLive;
+			this.observedLive = this.source.availability(id)?.state === "live";
+			if (!wasLive && this.observedLive) this.loadSelection(id, ++this.generation);
+		});
 	}
 
 	get selected(): string | undefined {
 		return this.selectedId;
 	}
 
-	/** Changes with every new selection, including a reconnect of the same target. */
+	/** Changes on selection, reconnect or discovery of a live host. */
 	get revision(): number {
 		return this.generation;
 	}
@@ -182,14 +191,19 @@ export class TerminalController {
 		if (this.closed || id === this.selectedId) return;
 		const generation = ++this.generation;
 		this.selectedId = id;
+		this.observedLive = id !== undefined && this.source.availability(id)?.state === "live";
 		this.display = noDisplayModules;
 		this.panels = noPanelModules;
 		this.modelCatalog = new Map();
-		if (!id) {
-			this.notify();
-			return;
+		this.loading = undefined;
+		if (id) {
+			this.remember?.(id);
+			this.loadSelection(id, generation);
 		}
-		this.remember?.(id);
+		this.notify();
+	}
+
+	private loadSelection(id: string, generation: number): void {
 		this.loading = Promise.all([this.loadModules(id), this.loadModels(id)]).then(([modules, models]) => {
 			if (this.closed || generation !== this.generation) return;
 			this.display = modules.display;
@@ -197,7 +211,6 @@ export class TerminalController {
 			this.modelCatalog = models;
 			this.notify();
 		});
-		this.notify();
 	}
 
 	/** Resolves when the selected conversation's owner modules are loaded or refused. */
@@ -280,7 +293,9 @@ export class TerminalController {
 				{ sessionId: id, message: text, whenBusy: mode, origin: "operator", replyTo: id },
 				this.caller,
 			);
-			return { raw, text: terminalAdmission(raw, id, mode) };
+			const receipt = { raw, text: terminalAdmission(raw, id, mode) };
+			if (this.selectedId === id) this.source.refresh(id);
+			return receipt;
 		} catch (error) {
 			const inputs = this.failedInputs.get(id) ?? [];
 			inputs.push({ text, mode });
@@ -319,6 +334,7 @@ export class TerminalController {
 		if (selected === id) {
 			this.selectedId = undefined;
 			this.select(id);
+			this.source.refresh(id);
 		}
 	}
 
@@ -373,6 +389,7 @@ export class TerminalController {
 		if (this.closed) return this.closing;
 		this.closed = true;
 		this.generation++;
+		this.offAvailability();
 		this.source.select(undefined);
 		this.source.releaseTasks();
 		this.listeners.clear();

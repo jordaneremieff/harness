@@ -168,9 +168,9 @@ the status response identity changed with its introduction. A host and a client
 from different releases refuse each other through the existing operation
 identity check. No reader accepts the older shape.
 
-Client. After a successful attach the client reads the live host's `status`
-inventory and imports each advertised module under the managed Pi peer
-resolver. It calls the export and keeps only fields that
+Client. On selection and when observation connects to a live host, the client
+reads the host's `status` inventory and imports each advertised module under the
+managed Pi peer resolver. It calls the export and keeps only fields that
 `presentationRecords` accepts: a tool name plus `renderCall`, `renderResult`,
 and `renderShell`. A module that is missing, throws, exports no function,
 publishes another version, or repeats a name already supplied costs only its own

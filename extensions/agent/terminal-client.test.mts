@@ -277,6 +277,69 @@ it("a selection loads owner renderers from its host inventory and replaces them 
 	}
 });
 
+it("a cold terminal selection gains owner cards, panels and models when the same host becomes live", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "agent-terminal-wake-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	for (const name of ["index.ts", "display.ts", "panel.ts"]) writeFileSync(join(root, name), "");
+	const f = fixture();
+	const controller = new TerminalController({
+		manager: f.manager,
+		caller: { id: "terminal", cwd: "/work" },
+		importModule: async () => ({
+			toolDisplay: () => ({ version: 1, tools: [{ name: "live_tool", renderCall: () => ({ render: () => [] }) }] }),
+			operatorPanel: () => ({
+				version: 2,
+				title: "Live panel",
+				open: () => ({ title: "Live panel", render: () => [], handleInput: () => false }),
+			}),
+		}),
+	});
+	const s = screenFixture(controller);
+	try {
+		await settle(() => controller.selected === "a" && f.observers.has("a"));
+		await controller.displaySettled();
+		assert.equal(controller.toolDisplay("live_tool"), undefined);
+		assert.deepEqual(controller.panels.panels, []);
+		assert.equal(controller.modelInfo("test", "model"), undefined);
+		f.observers.get("a")?.(undefined, false, "unavailable");
+		f.responses.set("status", {
+			inventory: {
+				contributions: [
+					{
+						name: "fixture",
+						source: join(root, "index.ts"),
+						commands: [{ name: "browse", description: "Browse" }],
+						display: { version: 1, entry: "./display.ts", export: "toolDisplay" },
+						panel: { version: 1, entry: "./panel.ts", export: "operatorPanel", command: "browse" },
+					},
+				],
+				ordinaryOnly: [],
+			},
+		});
+		f.responses.set("models", {
+			models: [{ provider: "test", modelId: "model", reasoning: true, contextWindow: 64000 }],
+			source: "available-snapshot",
+			observedAt: new Date().toISOString(),
+		});
+		f.observers.get("a")?.(conversationFrame(), true, "live");
+		await controller.displaySettled();
+		assert.equal(controller.selected, "a");
+		assert.equal(typeof controller.toolDisplay("live_tool")?.renderCall, "function");
+		assert.equal(controller.panels.panels[0]?.module?.title, "Live panel");
+		assert.equal(controller.modelInfo("test", "model")?.contextWindow, 64000);
+		f.observers.get("a")?.(conversationFrame({ revision: 2 }), true, "live");
+		await controller.displaySettled();
+		assert.deepEqual(
+			f.calls.filter((call) => call.method === "models").map((call) => call.launch),
+			[false, false],
+		);
+		assert.ok(!f.calls.some((call) => call.method === "attach" || call.method === "submit"));
+	} finally {
+		s.screen.dispose();
+		await controller.close();
+	}
+});
+
 it("a late display answer from an earlier selection never replaces the current source", async () => {
 	const f = fixture();
 	const gate = deferred<unknown>();

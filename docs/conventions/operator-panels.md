@@ -260,9 +260,9 @@ or credentials. It is trusted local code, not a sandbox.
 
 ### Client
 
-When the operator selects a conversation, the attached terminal reads the live
-host's `status` inventory and imports each admitted panel module through the
-managed Pi peer resolver, the same way it imports display modules. A stored or
+On selection and when observation connects to a live host, the attached terminal
+reads the host's `status` inventory. It imports each admitted panel module through
+the managed Pi peer resolver, the same way it imports display modules. A stored or
 stopped host advertises none; selection never starts a host. A module that is
 missing, throws, or has another shape costs only its own view: the destination
 stays listed as unavailable with a bounded reason. Modules are replaced as a

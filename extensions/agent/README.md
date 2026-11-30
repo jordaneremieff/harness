@@ -710,8 +710,9 @@ reported for another size does nothing.
 Selected cost, usage and model facts follow the observation already open for
 the target. Each live frame refreshes the name, state, unplaced-input facts, model and
 reasoning level without rescanning the store. Model name, reasoning support and
-context window come from the host's `models` read once per selection. The read
-uses a running host, or a launch the same manager already owns, and never starts
+context window come from the host's `models` read on selection and when live
+observation connects or reconnects. The read uses a running host or a launch
+the same manager already owns, and never starts
 one; with no running host, and for a model the host did not list, the facts
 row shows the model identifier without a context bar. When the
 observation is lost, the last facts stay on screen under a warning.
@@ -719,9 +720,9 @@ observation is lost, the last facts stay on screen under a warning.
 Owner tool cards come from a presentation-only module each owning extension
 advertises through its admitted contribution (see
 [tool display](../../docs/conventions/tool-display.md#presentation-modules-for-the-attached-terminal)).
-When the operator selects a conversation, the client reads the live host's
-inventory and imports those modules locally, without running any extension
-factory or tool. A stored or stopped host advertises none. An advertised module that fails to load leaves the remaining renderers
+On selection and when observation connects to a live host, the client reads
+its inventory again. It imports the modules locally, without running any
+extension factory or tool. A stored or stopped host advertises none. An advertised module that fails to load leaves the remaining renderers
 available. The client reports the load diagnostic once. A cold read with no
 inventory uses the local definitions without a diagnostic. When the lookup
 changes, the selected transcript rebuilds from retained entries and keeps its
