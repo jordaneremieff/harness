@@ -7,6 +7,7 @@ export const JOB_LIMITS = Object.freeze({
 	active: 8,
 	retained: 32,
 	logBytes: 256 * 1024,
+	minPageBytes: 4,
 	pageBytes: 16 * 1024,
 	pageLines: 200,
 	commandBytes: 64 * 1024,
@@ -156,7 +157,9 @@ function fitUtf8Page(
 	let size = length;
 	let text = buffer.subarray(offset, offset + size).toString("utf8");
 	while (Buffer.byteLength(text) > maxBytes) {
-		size -= Math.max(1, Math.ceil((Buffer.byteLength(text) - maxBytes) / 3));
+		const step = Math.max(1, Math.ceil((Buffer.byteLength(text) - maxBytes) / 3));
+		// A one-byte slice fits even if decoding replaces it with U+FFFD.
+		size = Math.max(1, size - step);
 		size = continuationBound(buffer, offset, size);
 		text = buffer.subarray(offset, offset + size).toString("utf8");
 	}
@@ -192,8 +195,8 @@ export function pageLogs(
 	options: PageLogsOptions = {},
 ): JobLogs {
 	const maxBytes = options.maxBytes ?? JOB_LIMITS.pageBytes;
-	if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > JOB_LIMITS.pageBytes)
-		throw new Error(`Invalid maxBytes: must be an integer from 1 to ${JOB_LIMITS.pageBytes}`);
+	if (!Number.isSafeInteger(maxBytes) || maxBytes < JOB_LIMITS.minPageBytes || maxBytes > JOB_LIMITS.pageBytes)
+		throw new Error(`Invalid maxBytes: must be an integer from ${JOB_LIMITS.minPageBytes} to ${JOB_LIMITS.pageBytes}`);
 	const earliest = end - buffer.length;
 	const readable = running ? readableUtf8Length(buffer) : buffer.length;
 	const pendingBytes = buffer.length - readable;

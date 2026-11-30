@@ -1058,17 +1058,20 @@ test("a finite background command continues its conversation once with its outco
 	}
 });
 
-test("the offered bash carries the time-limit guidance and keeps timeout optional", { timeout: 15_000 }, async () => {
+test("offered job tools expose the time limit and log page limits", { timeout: 15_000 }, async () => {
 	type Offered = {
 		description?: string;
-		parameters?: { properties?: Record<string, { description?: string }>; required?: string[] };
+		parameters?: { properties?: Record<string, { description?: string; minimum?: number }>; required?: string[] };
 	};
 	let offered: Offered | undefined;
+	let offeredJobs: Offered | undefined;
 	const { harness, close } = await openHarness(new Durable.MemoryStorage(), () => fauxAssistantMessage("Done."), {
 		onTranscript: (messages) => {
-			for (const message of messages)
-				if (message.role === "system")
-					offered = (message.toolsAdded?.find((tool) => tool.name === "bash") as Offered | undefined) ?? offered;
+			for (const message of messages) {
+				if (message.role !== "system") continue;
+				offered = (message.toolsAdded?.find((tool) => tool.name === "bash") as Offered | undefined) ?? offered;
+				offeredJobs = (message.toolsAdded?.find((tool) => tool.name === "jobs") as Offered | undefined) ?? offeredJobs;
+			}
 		},
 	});
 	try {
@@ -1080,6 +1083,7 @@ test("the offered bash carries the time-limit guidance and keeps timeout optiona
 		assert.ok(offered.description?.endsWith(timeoutGuidance("run")), offered.description);
 		assert.equal(offered.parameters?.properties?.timeout?.description, TIMEOUT_DESCRIPTION);
 		assert.equal(offered.parameters?.required?.includes("timeout"), false, "timeout stays optional");
+		assert.equal(offeredJobs?.parameters?.properties?.maxBytes?.minimum, 4);
 	} finally {
 		await close();
 	}

@@ -330,7 +330,8 @@ per host process.
 Pass these management requests to `jobs`. Use the returned `next` cursor for
 the next log page, rather than the illustrative cursor above. Pass `tail: true`
 (without `cursor`) to read the last readable page ending at `end`, and optional
-`maxBytes` (`1` to `16384`) to cap the returned byte size below 16 KiB. Read
+`maxBytes` (`4` to `16384`) to cap the returned byte size below 16 KiB. The
+minimum leaves room for one UTF-8 character or an invalid-byte replacement. Read
 `more` to check whether another page is available. Use these requests for logs
 and cancellation while a job runs, not to poll for completion; the completion
 message above carries the outcome.

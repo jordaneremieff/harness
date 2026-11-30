@@ -438,6 +438,30 @@ test("invalid input leaves no registered work and caller environment mutations d
 	await manager.dispose();
 });
 
+test("the smallest log page makes progress through malformed bytes and four-byte glyphs", async (t) => {
+	const manager = new JobManager();
+	t.after(() => manager.dispose());
+	const buffer = Buffer.concat([Buffer.from([0xff]), Buffer.from("😀")]);
+	const job = manager.start("fixture", cwd, {
+		exec: async (_command, _cwd, { onData }) => {
+			onData(buffer);
+			return { exitCode: 0 };
+		},
+	});
+	await manager.wait(job.id);
+	for (const maxBytes of [1, 2, 3]) {
+		assert.throws(() => manager.logs(job.id, 0, { maxBytes }), /maxBytes.*4/);
+	}
+	const first = manager.logs(job.id, 0, { maxBytes: 4 });
+	assert.equal(first.text, "�");
+	assert.equal(first.next, 1);
+	assert.equal(first.more, true);
+	const second = manager.logs(job.id, first.next, { maxBytes: 4 });
+	assert.equal(second.text, "😀");
+	assert.equal(second.next, buffer.length);
+	assert.equal(second.more, false);
+});
+
 test("tail and maxBytes log reads return bounded recent slices with UTF-8 alignment and start byte", async () => {
 	const manager = new JobManager();
 	const lines = Array.from({ length: 260 }, (_, i) => `row-${String(i).padStart(3, "0")}-€\n`).join("");

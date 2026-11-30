@@ -72,8 +72,8 @@ const JobsParameters = obj(
 		),
 		maxBytes: opt(
 			int({
-				description: `Logs only: cap returned page bytes (1 to ${JOB_LIMITS.pageBytes}, default ${JOB_LIMITS.pageBytes})`,
-				minimum: 1,
+				description: `Logs only: cap returned page bytes (${JOB_LIMITS.minPageBytes} to ${JOB_LIMITS.pageBytes}, default ${JOB_LIMITS.pageBytes})`,
+				minimum: JOB_LIMITS.minPageBytes,
 				maximum: JOB_LIMITS.pageBytes,
 			}),
 		),

@@ -254,6 +254,9 @@ describe("Command Jobs adapter", () => {
 				"maxBytes",
 			]);
 			assert.equal(pi.tool("jobs").parameters.additionalProperties, false);
+			const inputs = compile(pi.tool("jobs").parameters);
+			assert.equal(inputs.check({ action: "logs", id: "fixture", maxBytes: 3 }), false);
+			assert.equal(inputs.check({ action: "logs", id: "fixture", maxBytes: 4 }), true);
 			const output = compile(pi.tool("jobs").outputSchema);
 			const listed = { id: "fixture", status: "running", startedAt: 0, cancellationRequested: false };
 			assert.equal(output.check({ jobs: [listed] }), true, "unfinished job fields remain optional");
