@@ -89,6 +89,30 @@ function skipBacktickSpan(text: string, index: number): number {
 	return end === -1 ? text.length : end + 1;
 }
 
+function skipBalancedSpan(
+	text: string,
+	index: number,
+	open: string,
+	reasons: Set<string>,
+	nesting: number,
+	quotedParameter: boolean,
+): number | undefined {
+	const char = text[index];
+	const next = text[index + 1];
+	if (char === "\\") return index + 2;
+	if (char === "'" || (char === "$" && next === "'")) {
+		// Quote interpretation in a double-quoted parameter depends on the operator.
+		if (quotedParameter) reasons.add("unsupported-shell");
+		return afterSingleQuote(text, char === "$" ? index + 1 : index, text.length, reasons, char === "$");
+	}
+	if (char === '"') return skipDoubleQuoted(text, index + 1, nesting, reasons);
+	if (char === "`") return skipBacktickSpan(text, index);
+	if (char !== "$") return undefined;
+	if (next === "{") return skipBalanced(text, index + 1, "{", "}", reasons, nesting + 1, quotedParameter);
+	if (open === "{" && next === "(") return skipBalanced(text, index + 1, "(", ")", reasons, nesting + 1);
+	return undefined;
+}
+
 /** Consume a balanced shell body and return the index after its close. */
 function skipBalanced(
 	text: string,
@@ -106,30 +130,14 @@ function skipBalanced(
 	let depth = 0;
 	let index = start;
 	while (index < text.length) {
-		const char = text[index];
-		const next = text[index + 1];
-		if (char === "\\") index += 2;
-		else if (char === "'" || (char === "$" && next === "'")) {
-			// Quote interpretation in a double-quoted parameter depends on the operator.
-			if (quotedParameter) reasons.add("unsupported-shell");
-			index = afterSingleQuote(text, char === "$" ? index + 1 : index, text.length, reasons, char === "$");
-		} else if (char === '"') index = skipDoubleQuoted(text, index + 1, nesting, reasons);
-		else if (char === "`") index = skipBacktickSpan(text, index);
-		else if (char === "$" && (next === "{" || (open === "{" && next === "("))) {
-			index = skipBalanced(
-				text,
-				index + 1,
-				next,
-				next === "{" ? "}" : ")",
-				reasons,
-				nesting + 1,
-				quotedParameter && next === "{",
-			);
-		} else {
-			if (char === open) depth++;
-			if (char === close && --depth === 0) return index + 1;
-			index++;
+		const span = skipBalancedSpan(text, index, open, reasons, nesting, quotedParameter);
+		if (span !== undefined) {
+			index = span;
+			continue;
 		}
+		const char = text[index++];
+		if (char === open) depth++;
+		if (char === close && --depth === 0) return index;
 	}
 	reasons.add("malformed-shell");
 	return text.length;

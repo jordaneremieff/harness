@@ -74,7 +74,23 @@ it("places the field cursor at a completed click after wide and scrolled text", 
 		const line = plain(field.render(width, viewTheme, 2));
 		const last = line.lastIndexOf("b");
 		assert.ok(last > 2);
-		field.handleMouse({ type: "click", button: "left", x: last + 1, y: 0, width, height: 1 }, 2);
+		const x = last + 1;
+		field.handleMouse(
+			{
+				type: "click",
+				button: "left",
+				x,
+				y: 0,
+				screenX: x,
+				screenY: 0,
+				width,
+				height: 1,
+				shift: false,
+				alt: false,
+				ctrl: false,
+			},
+			2,
+		);
 		field.handleInput("X");
 		assert.equal(field.value, value.slice(0, -1) + "Xb");
 	}
