@@ -83,7 +83,7 @@ Ordinary and Durable sessions use the same `editor` tool. Each successful operat
 
 Only the person in the native pane sends a request; an edit, note, new view or `show` never wakes a model. Ordinary Pi receives an [application message](../../docs/conventions/application-messages.md); Durable receives an input on the selected conversation. A text request includes the file, original one-based range and quoted context. With unsaved changes in the draft, use `editor read` and change the draft through the Editor tool. If the draft is clean, ordinary file tools also work.
 
-Editor posts the answering run's visible final text to the thread unless the session already used `editor reply` for that request. Answers over 4 KiB are cut at a character boundary and marked. Durable capture reads the exact submission's answer while that host is available. If that host stops before Editor sees the answer, the conversation can still post with `editor reply` after it reconnects.
+In ordinary Pi, Editor posts the first complete answer after the request enters a turn, even if queued work continues the run. Editor does not post an automatic answer if the session already used `editor reply` for that request. Answers over 4 KiB are cut at a character boundary and marked. Durable capture reads the exact submission's answer while that host is available. If that host stops before Editor sees the answer, the conversation can still post with `editor reply` after it reconnects.
 
 ## Pane service
 
