@@ -1027,6 +1027,10 @@ export class ConfigBackend {
 			item.result.resolved = entry.resolved;
 			item.result.apply = applyFor(entry, after.host);
 		}
+		this.notifyChange();
+	}
+
+	private notifyChange(): void {
 		for (const listener of this.listeners) {
 			try {
 				listener();
@@ -1235,7 +1239,7 @@ export class ConfigBackend {
 		const activated = after.filter((name) => !before.includes(name));
 		const deactivated = before.filter((name) => !after.includes(name));
 		const applied = jsonEqual([...after].sort(), [...next].sort());
-		if (changed) for (const listener of this.listeners) listener();
+		if (changed) this.notifyChange();
 		return {
 			applied,
 			active: after,

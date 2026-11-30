@@ -873,6 +873,21 @@ describe("custom settings", () => {
 });
 
 describe("tools", () => {
+	it("isolates a failed tool-selection listener after Pi applies the change", () => {
+		const { backend } = fixture();
+		let observed = false;
+		backend.onChange(() => {
+			throw new Error("Fixture listener failed.");
+		});
+		backend.onChange(() => {
+			observed = true;
+		});
+		const result = backend.applyTools({ activate: ["grep"] });
+		assert.equal(result.applied, true);
+		assert.ok(result.active.includes("grep"));
+		assert.equal(observed, true);
+	});
+
 	it("changes only the current session's active tools and reports rejected names", () => {
 		const { backend } = fixture();
 		const view = backend.tools();
