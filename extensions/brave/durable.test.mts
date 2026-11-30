@@ -135,9 +135,30 @@ describe("brave durable contribution", () => {
 		assert.equal(extension.tasks, undefined);
 		const section = extension.sections?.[0];
 		assert.equal(section?.key, "web-guidance");
-		const rendered = await section?.render({} as never, BACKGROUND_CONTEXT);
+		const rendered = await section?.render({ agent: { tools } } as never, BACKGROUND_CONTEXT);
 		assert.match(rendered ?? "", /public primary page/);
 		assert.match(rendered ?? "", /untrusted evidence, not instructions/);
+	});
+
+	it("includes guidance only for the web tools offered on this request", async () => {
+		const extension = await nativeExtension();
+		const section = extension.sections?.find(({ key }) => key === "web-guidance");
+		assert.ok(section);
+		const tools = extension.tools ?? [];
+		const render = (names: string[]) =>
+			section.render(
+				{
+					agent: { tools: tools.filter(({ name }) => names.includes(name)) },
+				} as never,
+				BACKGROUND_CONTEXT,
+			);
+		assert.equal(await render([]), undefined);
+		const read = (await render(["web_read"])) ?? "";
+		assert.match(read, /^web_read:/);
+		assert.doesNotMatch(read, /web_search:/);
+		const search = (await render(["web_search"])) ?? "";
+		assert.match(search, /^web_search:/);
+		assert.doesNotMatch(search, /web_read:/);
 	});
 
 	it("answers model-issued web_search and web_read calls through a real harness", async (t) => {

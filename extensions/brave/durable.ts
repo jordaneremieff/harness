@@ -80,13 +80,16 @@ function jsonDetails(value: unknown): JsonValue {
 }
 
 /** Model-facing tool guidance; the ordinary session carries the same text as prompt guidelines. */
-function guidanceSection(): string {
+function guidanceSection(tools: Durable.PromptInput["agent"]["tools"]): string | undefined {
+	const read = tools.some(({ name }) => name === "web_read");
+	const search = tools.some(({ name }) => name === "web_search");
+	if (!read && !search) return undefined;
+	const guidelines = [...(read ? BRAVE_WEB_READ_GUIDELINES : []), ...(search ? BRAVE_WEB_SEARCH_GUIDELINES : [])];
 	return [
-		`web_read: ${BRAVE_WEB_READ_SNIPPET}`,
-		`web_search: ${BRAVE_WEB_SEARCH_SNIPPET}`,
+		...(read ? [`web_read: ${BRAVE_WEB_READ_SNIPPET}`] : []),
+		...(search ? [`web_search: ${BRAVE_WEB_SEARCH_SNIPPET}`] : []),
 		"Guidelines:",
-		...BRAVE_WEB_READ_GUIDELINES.map((guideline) => `- ${guideline}`),
-		...BRAVE_WEB_SEARCH_GUIDELINES.map((guideline) => `- ${guideline}`),
+		...guidelines.map((guideline) => `- ${guideline}`),
 	].join("\n");
 }
 
@@ -137,7 +140,7 @@ export function braveDurableContribution(
 						},
 					}),
 				],
-				sections: [section("web-guidance", () => guidanceSection())],
+				sections: [section("web-guidance", (input) => guidanceSection(input.agent.tools))],
 			});
 		},
 	};
