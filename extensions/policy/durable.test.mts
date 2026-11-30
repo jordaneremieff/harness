@@ -2642,7 +2642,9 @@ test("the policy command serves the attached panel: reads, an effect-labelled ap
 				call({ op: "approve", proposalId: "a7e1336b-c7ab-4e1c-aba2-85813115dcce" }, origin),
 				/operator origin/i,
 			);
-			assert.equal(((await call({ op: "refresh" }, origin)) as { data: { op: string } }).data.op, "refresh");
+			const read = await call({ op: "refresh" }, origin);
+			assert.notEqual(typeof read, "string");
+			assert.equal(readPanelAnswer({ op: "refresh" }, typeof read === "string" ? undefined : read.data).op, "refresh");
 		}
 		const auditContext = { sessionManager: { getSessionId: () => "panel-test" }, model: null };
 		const proposal = await fixture.policy.proposeAdd(

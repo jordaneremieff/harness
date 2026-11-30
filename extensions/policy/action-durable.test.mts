@@ -377,6 +377,7 @@ test("native wrapper reports a newly applicable gate as an unexecuted denial", {
 	const f = await fixture({
 		afterHook: async (call) => {
 			if (call.name === SEND) await policy.enable("machine.write", "Restore local sample gate.", controlAudit());
+			return undefined;
 		},
 	});
 	policy = f.policy;
