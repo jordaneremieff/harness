@@ -722,7 +722,14 @@ export class PolicyRuntime {
 				fresh.executionStarted = call.executionStarted;
 				this.pending.set(event.toolCallId, fresh);
 				call = fresh;
-			} else call.input = inputSnapshot(event.input);
+			} else {
+				call.input = inputSnapshot(event.input);
+				call.matches.clear();
+				for (const [id, truth] of captureProgramEvidence(call.rules, this.contextFor(call), call.input)) {
+					if (truth === true) call.matches.add(id);
+				}
+				call.classes = [...call.matches];
+			}
 		}
 		call.prepared = true;
 		return call;

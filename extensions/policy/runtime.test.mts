@@ -57,6 +57,24 @@ function rule(id: string, program: FactsProgram): RuleRecord {
 		staleOverride: false,
 	};
 }
+it("uses the input visible at policy admission for captured match classes", async () => {
+	const match = rule("observed-command", {
+		phase: "input",
+		when: yes,
+		action: { kind: "guide", text: "Matched the original command." },
+		onUnavailable: "skip",
+	});
+	match.matcher = { kind: "declarative", language: "command-shape/v1", spec: { command: "printf" } };
+	const f = fixture([match], "enforce", obj({ command: str() }), false, "/unused", "bash");
+	const input = { command: "printf original" };
+	await f.runtime.toolStart({ toolName: "bash", toolCallId: "changed", args: input }, f.ctx);
+	input.command = "echo updated";
+	await f.runtime.toolCall({ type: "tool_call", toolName: "bash", toolCallId: "changed", input }, f.ctx);
+	await f.finish("changed");
+	await f.writer.close();
+	assert.equal(f.records[0]?.classes.includes("observed-command"), false);
+});
+
 it("binds reset revisions to runtime instance, exact selector, and current period", () => {
 	const records = [
 		rule("sample", {
