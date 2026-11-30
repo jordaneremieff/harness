@@ -40,7 +40,7 @@ import {
 } from "./capacity-reports.ts";
 import { THREAD_NOTICE_ENTRY_KIND, threadNoticeRequestHooks } from "./thread-notice-request.ts";
 import type { ProviderRetryNotice } from "./provider-block.ts";
-import { readInputProviderBlock, initializeProviderControl, reconcileProviderControls } from "./provider-block.ts";
+import { snapshotInputProviderBlock, initializeProviderControl, reconcileProviderControls } from "./provider-block.ts";
 import { storageStatusCoverage, storageStatusScanInput } from "./storage-status.ts";
 import { matchesSchema } from "./schema-check.ts";
 import { admitPassiveWrite, placeLeftoverWrites, StrandedInputRecovery } from "./stranded-inputs.ts";
@@ -1248,7 +1248,7 @@ export class DurableHost {
 			return outcome;
 		}
 		if (status.status === "done") return { ...common, status: "done", answerEntryId: status.answer };
-		const providerBlock = await this.harness.commit((tx) => readInputProviderBlock(tx, status.id), context);
+		const providerBlock = await snapshotInputProviderBlock(this.harness, status.id, context);
 		return {
 			...common,
 			status: "unanswered",

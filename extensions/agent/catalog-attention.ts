@@ -50,19 +50,11 @@ export async function projectCatalogAttention(
 	sources: readonly CatalogAttentionSource[],
 	context: Context = BACKGROUND_CONTEXT,
 ): Promise<CatalogAttentionHints> {
-	const { readProviderBlock } = await loadProviderBlock();
+	const { snapshotProviderBlock } = await loadProviderBlock();
 	const inspection = await harness.inspect(context);
-	const blocks = await harness.commit(async (tx) => {
-		const result = new Map<ConversationId, string>();
-		for (const source of sources) {
-			const block = await readProviderBlock(tx, source.conversationId);
-			if (block !== undefined) result.set(source.conversationId, block.blockId);
-		}
-		return result;
-	}, context);
 	const rows: CatalogAttentionHint[] = [];
 	for (const source of sources) {
-		const blockId = blocks.get(source.conversationId);
+		const blockId = (await snapshotProviderBlock(harness, source.conversationId, context))?.blockId;
 		if (blockId !== undefined) {
 			rows.push({ identity: source.identity, kind: "provider-blocked", blockId });
 			continue;

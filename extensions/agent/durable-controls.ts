@@ -47,7 +47,9 @@ import {
 	linkProviderRecovery,
 	readInputRecovery,
 	readInputProviderBlock,
-	readProviderBlock,
+	snapshotProviderBlock,
+	snapshotInputProviderBlock,
+	snapshotInputRecovery,
 	type ProviderRetryNotice,
 } from "./provider-block.ts";
 import { modelFailureText, type ProviderBlockFact } from "./provider-block-facts.ts";
@@ -1040,7 +1042,7 @@ export async function readOutcome(
 	context: Context,
 ): Promise<DurableRunOutcome> {
 	const outcome = await readNativeOutcome(harness, submissionId, context);
-	const recoveryOf = await harness.commit((tx) => readInputRecovery(tx, submissionId), context);
+	const recoveryOf = await snapshotInputRecovery(harness, submissionId, context);
 	return { ...outcome, ...(recoveryOf === undefined ? {} : { recoveryOf }) };
 }
 async function readNativeOutcome(
@@ -1062,7 +1064,7 @@ async function readNativeOutcome(
 			usage,
 		};
 	if (settled.status === "unanswered") {
-		const providerBlock = await harness.commit((tx) => readInputProviderBlock(tx, settled.id), context);
+		const providerBlock = await snapshotInputProviderBlock(harness, settled.id, context);
 		return {
 			submissionId: settled.id,
 			conversationId: settled.conversationId,
@@ -1596,7 +1598,7 @@ export async function configureConversation(
 	const resolved = resolveConfiguration(patch, before, options.models);
 	if (resolved.error !== undefined)
 		return configurationResult(options.sessionId, before, patch, before, resolved, undefined, fileExists);
-	const expectedBlock = await conversation.commit((tx) => readProviderBlock(tx, conversation.id), context);
+	const expectedBlock = await snapshotProviderBlock(harness, conversation.id, context);
 	const applied = await applyConfiguration(
 		conversation,
 		patch,

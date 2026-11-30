@@ -216,7 +216,7 @@ export async function retainProviderBlock(
 	await associateProviderBlock(tx, attempt.inputs, block);
 	return block;
 }
-/** Frozen-copy observation never creates optional provider documents. */
+/** Observation never creates optional provider documents. */
 export async function snapshotProviderBlock(
 	harness: Harness,
 	conversationId: ConversationId,

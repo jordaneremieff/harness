@@ -90,14 +90,7 @@ import {
 	type OpenWorkView,
 	type RequestWork,
 } from "./open-work.ts";
-import {
-	snapshotProviderBlock,
-	snapshotInputProviderBlock,
-	snapshotInputRecovery,
-	readProviderBlock,
-	readInputProviderBlock,
-	readInputRecovery,
-} from "./provider-block.ts";
+import { snapshotProviderBlock, snapshotInputProviderBlock, snapshotInputRecovery } from "./provider-block.ts";
 import { modelFailureText, PROVIDER_BLOCK_ERROR, type ProviderBlockFact } from "./provider-block-facts.ts";
 import type { CommunicationView } from "./communication.ts";
 import { captureCommunicationReader, type CapturedCommunicationReader } from "./communication-observation.ts";
@@ -1006,9 +999,7 @@ export async function readConversationStatus(
 	]);
 	const liveTaskIds = new Set(inspection.tasks.map((task) => Number(task.record.id)));
 	const backlog = await backlogFacts(harness, conversationId, options.now ?? Date.now(), context);
-	const providerBlock = frozenObservations.has(harness)
-		? await snapshotProviderBlock(harness, conversationId, context)
-		: await harness.commit((tx) => readProviderBlock(tx, conversationId), context);
+	const providerBlock = await snapshotProviderBlock(harness, conversationId, context);
 	// A status read commits nothing: a transaction read would create the document of a conversation that has none.
 	const openWork = await openWorkStatus({ harness, context }, storageId, conversationId);
 	return {
@@ -1430,7 +1421,7 @@ async function dashboardError(
 	const block =
 		input.submissionId === undefined
 			? undefined
-			: await observedInputProviderBlock(harness, input.submissionId as SubmissionId, context);
+			: await snapshotInputProviderBlock(harness, input.submissionId as SubmissionId, context);
 	if (block === undefined) return `${error}\n[provider evidence ${input.limited ? "lookup limited" : "unavailable"}]`;
 	return `${block.error}${block.errorRedacted ? "\n[provider error redacted]" : ""}${block.errorTruncated ? "\n[provider error truncated]" : ""}`;
 }
@@ -3042,17 +3033,6 @@ async function resultAnswer(
 		: { answer: assistantTextOf(answer.model) };
 }
 
-function observedInputRecovery(harness: Harness, id: SubmissionId, context: Context) {
-	return frozenObservations.has(harness)
-		? snapshotInputRecovery(harness, id, context)
-		: harness.commit((tx) => readInputRecovery(tx, id), context);
-}
-function observedInputProviderBlock(harness: Harness, id: SubmissionId, context: Context) {
-	return frozenObservations.has(harness)
-		? snapshotInputProviderBlock(harness, id, context)
-		: harness.commit((tx) => readInputProviderBlock(tx, id), context);
-}
-
 function fitsResult(page: ResultPage): boolean {
 	return Buffer.byteLength(JSON.stringify(page), "utf8") <= RESULT_PAGE_BYTES;
 }
@@ -3244,7 +3224,7 @@ async function readResult(
 	const usage = await readUsage(harness, context);
 	const sessionId = durableIdentity(storageId, conversation.id === 1 ? undefined : conversation.id);
 	if (record === undefined) return unavailableResult(sessionId, conversation.id, params, target.reason, usage);
-	const recoveryOf = await observedInputRecovery(harness, record.id, context);
+	const recoveryOf = await snapshotInputRecovery(harness, record.id, context);
 	const base = {
 		...(recoveryOf === undefined ? {} : { recoveryOf }),
 		view: "result" as const,
@@ -3299,7 +3279,7 @@ async function settledResult(
 		...(work === undefined ? {} : { work: resultWork(work, record) }),
 	};
 	if (record.status === "done") return readResultBody(harness, selected, record, params, context, groupFor);
-	const providerBlock = await observedInputProviderBlock(harness, record.id, context);
+	const providerBlock = await snapshotInputProviderBlock(harness, record.id, context);
 	const page = {
 		...selected,
 		...(record.entry === undefined ? {} : { entryId: record.entry }),

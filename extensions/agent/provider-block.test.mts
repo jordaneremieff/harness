@@ -25,6 +25,7 @@ import {
 	retainProviderBlock,
 	readProviderBlock,
 	ProviderControlDoc,
+	ProviderInputDoc,
 	retainDeferredAttempt,
 	readDeferredAttempt,
 } from "./provider-block.ts";
@@ -137,6 +138,19 @@ async function fixture(t: { after(fn: () => Promise<void>): void }, messages = [
 	assert.ok(provider);
 	return { host, models, adapter, model, storagePath: join(root, "storage.sqlite"), sessionId: provider.sessionId };
 }
+
+it("reads a successful outcome without creating a provider input document", async (t) => {
+	const { host } = await fixture(t);
+	await host.resume();
+	const accepted = await host.submit({ message: "Say hello", requestId: "observe-success" });
+	const input = await host.harness.submission(accepted.submissionId, BACKGROUND_CONTEXT);
+	assert.ok(input);
+	assert.equal((await input.wait(BACKGROUND_CONTEXT)).status, "done");
+	const document = () => host.harness.snapshot(ProviderInputDoc, String(accepted.submissionId), BACKGROUND_CONTEXT);
+	assert.equal(await document(), undefined);
+	assert.equal((await host.wait(accepted.submissionId)).status, "done");
+	assert.equal(await document(), undefined);
+});
 
 it("replaces terminal raw text, keeps stream/result agreement and partial usage, and makes zero calls while blocked", async (t) => {
 	const { host, models, adapter, model, sessionId } = await fixture(t);
