@@ -372,8 +372,9 @@ help. Its structured request union is `{ op: "list", cursor? }`,
 `{ jobs, observedAt, next?, openIncomplete? }`; `output` reads up to 16 KiB /
 200 lines from the host process's live ring buffer or falls back to a bounded
 scan of the conversation's `jobs.completion` entries (`source`: `live`,
-`completion`, or `unavailable`); `cancel` aborts an owned queued or running
-task quietly and returns `{ job, observedAt }`. The latest page reads at most
+`completion`, or `unavailable`). Each `output` reply includes the current job
+state so the detail view detects settlement without a list refresh. `cancel`
+aborts an owned queued or running task quietly and returns `{ job, observedAt }`. The latest page reads at most
 eight pending tasks, eight running tasks, and twelve finished tasks. Older
 pages read at most twelve finished tasks. `openIncomplete` marks a bounded
 prefix when the open-task reads reach their limits. The command previews are

@@ -513,7 +513,7 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 		id: number,
 		observedAt: number,
 		tail: { text: string; omitted: boolean; outputBytes: number },
-	): PanelOutput {
+	): Omit<PanelOutput, "job"> {
 		return {
 			id,
 			observedAt,
@@ -530,7 +530,7 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 		id: number,
 		observedAt: number,
 		context: Context,
-	): Promise<PanelOutput | undefined> {
+	): Promise<Omit<PanelOutput, "job"> | undefined> {
 		const page = await conversation.entries({}, COMPLETION_SCAN_LIMIT, undefined, context);
 		for (const item of page.items) {
 			if (item.kind !== JOB_COMPLETION_MESSAGE) continue;
@@ -548,12 +548,14 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 		context: Context,
 	): Promise<PanelOutput> {
 		const record = await ownedPanelTask(conversation, id, context);
+		const job = panelJob(record, conversation.id);
 		const observedAt = Date.now();
 		const entry = harness === undefined ? undefined : liveByHarness.get(harness)?.get(id);
 		if (entry !== undefined) {
 			const page = entry.logs(String(id), undefined, { tail: true, maxBytes: OUTPUT_MAX_BYTES });
 			return {
 				id,
+				job,
 				observedAt,
 				available: true,
 				source: "live",
@@ -563,10 +565,10 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 			};
 		}
 		if (record.state.status === "running" && record.state.checkpoint.phase === "deliver")
-			return panelOutputFromTail(id, observedAt, record.state.checkpoint.completion.tail);
+			return { ...panelOutputFromTail(id, observedAt, record.state.checkpoint.completion.tail), job };
 		const fromEntry = await scanCompletionOutput(conversation, id, observedAt, context);
-		if (fromEntry) return fromEntry;
-		return { id, observedAt, available: false, source: "unavailable", text: "", omitted: false, outputBytes: 0 };
+		if (fromEntry) return { ...fromEntry, job };
+		return { id, job, observedAt, available: false, source: "unavailable", text: "", omitted: false, outputBytes: 0 };
 	}
 
 	async function cancelPanelJob(

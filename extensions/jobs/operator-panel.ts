@@ -373,12 +373,12 @@ function jobsView(host: PanelHost): View {
 		outputAbort = undefined;
 	}
 
-	function applyCancelUpdate(cancelled: ReturnType<typeof readPanelCancel>): void {
-		if (!snapshot) return;
+	function applyJobUpdate(update: { job: PanelJob; observedAt: number }): void {
+		if (!snapshot?.jobs.some(({ id }) => id === update.job.id) || update.observedAt < snapshot.observedAt) return;
 		snapshot = {
 			...snapshot,
-			observedAt: Math.max(snapshot.observedAt, cancelled.observedAt),
-			jobs: snapshot.jobs.map((job) => (job.id === cancelled.job.id ? cancelled.job : job)),
+			observedAt: update.observedAt,
+			jobs: snapshot.jobs.map((job) => (job.id === update.job.id ? update.job : job)),
 		};
 		snapshotReceivedAt = Date.now();
 		displaySecondsDelta = 0;
@@ -405,7 +405,12 @@ function jobsView(host: PanelHost): View {
 		host.requestRender();
 		try {
 			const answer = await host.request({ op: "output", id }, controller.signal);
-			if (stillCurrent(controller)) outputs.set(id, { output: readPanelOutput(answer.data), pending: false });
+			if (stillCurrent(controller)) {
+				const output = readPanelOutput(answer.data);
+				if (output.id !== id) throw new Error("Output is for a different job.");
+				applyJobUpdate(output);
+				outputs.set(id, { output, pending: false });
+			}
 		} catch (cause) {
 			if (stillCurrent(controller)) finishOutputRead(id, previous, cause);
 		} finally {
@@ -429,7 +434,7 @@ function jobsView(host: PanelHost): View {
 		host.requestRender();
 		try {
 			const answer = await host.request({ op: "cancel", id }, host.signal);
-			if (!inactive()) applyCancelUpdate(readPanelCancel(answer.data));
+			if (!inactive()) applyJobUpdate(readPanelCancel(answer.data));
 		} catch (cause) {
 			recordCancelFailure(cause);
 		} finally {

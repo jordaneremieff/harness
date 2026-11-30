@@ -43,6 +43,7 @@ export type PanelSnapshot = {
 export type PanelOutputSource = (typeof OUTPUT_SOURCES)[number];
 export type PanelOutput = {
 	id: number;
+	job: PanelJob;
 	observedAt: number;
 	available: boolean;
 	source: PanelOutputSource;
@@ -158,8 +159,11 @@ export function readPanelOutput(value: unknown): PanelOutput {
 		value.outputBytes < 0
 	)
 		throw new Error("Invalid job output from the host.");
+	const job = readJob(value.job);
+	if (job.id !== value.id) throw new Error("Job output has a different job ID.");
 	return {
 		id: value.id,
+		job,
 		observedAt: value.observedAt,
 		available: value.available,
 		source: value.source as PanelOutputSource,

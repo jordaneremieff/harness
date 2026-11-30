@@ -863,6 +863,8 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 		assert.ok(typeof finishedOutRaw !== "string");
 		const finishedOut = readPanelOutput(finishedOutRaw.data);
 		assert.equal(finishedOut.available, true);
+		assert.equal(finishedOut.job.id, finished[0]);
+		assert.equal(finishedOut.job.state, "Failed");
 		assert.match(finishedOut.text, /PROTECTED OUTPUT/u);
 		await assert.rejects(request(other, { op: "output", id: finished[0] }), /Unknown job ID/u);
 		await assert.rejects(request(other, { op: "cancel", id: Number(liveId) }), /Unknown job ID/u);
@@ -1775,6 +1777,7 @@ test("durable jobs delivers completions at the next tool boundary, supports tail
 		const completedOut = readPanelOutput(completedRaw.data);
 		assert.equal(completedOut.available, true);
 		assert.equal(completedOut.source, "completion");
+		assert.equal(completedOut.job.state, "Failed");
 		assert.match(completedOut.text, /l4/u);
 
 		const cancelledRaw = await command.run({
@@ -1789,6 +1792,7 @@ test("durable jobs delivers completions at the next tool boundary, supports tail
 		const cancelledOut = readPanelOutput(cancelledRaw.data);
 		assert.equal(cancelledOut.available, false);
 		assert.equal(cancelledOut.source, "unavailable");
+		assert.equal(cancelledOut.job.state, "Cancelled");
 	} finally {
 		await two.close();
 	}

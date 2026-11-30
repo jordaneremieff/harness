@@ -65,6 +65,12 @@ const firstPage: PanelSnapshot = {
 	next,
 };
 
+function pageJob(id: number) {
+	const job = firstPage.jobs.find((entry) => entry.id === id);
+	assert.ok(job);
+	return job;
+}
+
 function mouse(type: TuiMouseEvent["type"], x: number, y: number, width: number, height: number): TuiMouseEvent {
 	return { type, x, y, width, height, button: "left", screenX: x, screenY: y, shift: false, alt: false, ctrl: false };
 }
@@ -86,6 +92,7 @@ test("the panel reads list and selected output on demand, cancels stale output r
 	assert.deepEqual(pending[1]?.data, { op: "output", id: 3 });
 	pending[1]?.reply({
 		id: 3,
+		job: pageJob(3),
 		observedAt,
 		available: true,
 		source: "live",
@@ -108,6 +115,7 @@ test("the panel reads list and selected output on demand, cancels stale output r
 	assert.deepEqual(pending[2]?.data, { op: "output", id: 5 });
 	pending[2]?.reply({
 		id: 5,
+		job: pageJob(5),
 		observedAt,
 		available: true,
 		source: "completion",
@@ -129,6 +137,7 @@ test("the panel reads list and selected output on demand, cancels stale output r
 	assert.deepEqual(pending[4]?.data, { op: "output", id: 5 });
 	pending[4]?.reply({
 		id: 5,
+		job: pageJob(5),
 		observedAt,
 		available: true,
 		source: "completion",
@@ -195,7 +204,8 @@ test("cancel stays enabled during pending reads, transitions the row to Stopping
 	const manyLines = `${Array.from({ length: 40 }, (_, i) => `out-${String(i).padStart(2, "0")}`).join("\n")}\n`;
 	pending[1]?.reply({
 		id: 3,
-		observedAt: observedAt + 1000,
+		job: pageJob(3),
+		observedAt,
 		available: true,
 		source: "live",
 		text: manyLines,
@@ -203,6 +213,7 @@ test("cancel stays enabled during pending reads, transitions the row to Stopping
 		omitted: false,
 	});
 	await Promise.resolve();
+	assert.match(view.render(110, 10).join("\n"), /Stopping/u, "older output cannot undo cancellation");
 	assert.equal(view.handleInput("\r"), true);
 	const detail = nested();
 	assert.ok(detail);
@@ -219,6 +230,54 @@ test("cancel stays enabled during pending reads, transitions the row to Stopping
 	assert.deepEqual(pending.at(-1)?.data, { op: "output", id: 3 });
 	detail.dispose?.();
 	view.dispose?.();
+});
+
+test("a detail output refresh replaces the running job state with its terminal state", async () => {
+	const { view, pending, nested } = fixture();
+	try {
+		pending[0]?.reply(firstPage);
+		await Promise.resolve();
+		pending[1]?.reply({
+			id: 3,
+			job: pageJob(3),
+			observedAt,
+			available: true,
+			source: "live",
+			text: "started",
+			outputBytes: 7,
+			omitted: false,
+		});
+		await Promise.resolve();
+		view.render(65, 10);
+		assert.equal(view.handleInput("\r"), true);
+		const detail = nested();
+		assert.ok(detail);
+		assert.ok(detail.actions?.().some((action) => action.id === "cancel"));
+		detail
+			.actions?.()
+			.find((action) => action.id === "refresh")
+			?.run();
+		assert.deepEqual(pending[2]?.data, { op: "output", id: 3 });
+		pending[2]?.reply({
+			id: 3,
+			job: { ...pageJob(3), state: "Succeeded", exitCode: 0, endedAt: observedAt + 1000 },
+			observedAt: observedAt + 1000,
+			available: true,
+			source: "completion",
+			text: "finished",
+			outputBytes: 8,
+			omitted: false,
+		});
+		await Promise.resolve();
+		assert.match(detail.render(65, 10).join("\n"), /#3 · Succeeded.*exit 0[\s\S]*finished/u);
+		assert.equal(
+			detail.actions?.().find((action) => action.id === "cancel")?.disabled,
+			"Only queued or running jobs can be cancelled.",
+		);
+	} finally {
+		nested()?.dispose?.();
+		view.dispose?.();
+	}
 });
 
 test("empty and unavailable are distinct, and an answer after withdrawal cannot update the panel", async () => {
