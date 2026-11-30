@@ -98,6 +98,10 @@ describe("appendRecord", () => {
 				"openssl enc -k [redacted] -pass [redacted]; printf sibling",
 			],
 			["mysql -pfirst-placeholder -psecond-placeholder", "mysql -p[redacted] -p[redacted]"],
+			[
+				"curl -A 'Sample; preview' -u first-placeholder -u second-placeholder",
+				"curl -A 'Sample; preview' -u [redacted] -u [redacted]",
+			],
 		]);
 		for (const command of cases.keys()) {
 			const call = startCall("bash", "c1", { command }, at);

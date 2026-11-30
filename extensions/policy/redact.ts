@@ -86,34 +86,65 @@ function redactLongFlags(text: string): string {
 	);
 }
 
-function redactToolFlag(text: string, tool: string, flags: string, attached = false): string {
+const ESCAPED_TOOL_UNIT = String.raw`\\[\s\S]`;
+const QUOTED_TOOL_SPAN = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')`;
+const ESCAPED_TOOL_QUOTES = String.raw`(?:\\"(?:(?!\\")[\s\S])*\\"|\\'(?:(?!\\')[\s\S])*\\')`;
+const TOOL_VALUE = String.raw`(?:${ESCAPED_TOOL_QUOTES}|${QUOTED_TOOL_SPAN}|(?:${ESCAPED_TOOL_UNIT}|[^\s;&|"'\\])+)`;
+const TOOL_GAP = String.raw`(?:[ \t]|\\\n)+`;
+const TOOL_BREAK = String.raw`(?<stop>[;|&\n])`;
+
+function toolFlagPrefix(flags: string, gap: string, attached?: string): string {
+	const separated = `(?:${flags})(?:=|${gap})`;
+	return `(?<prefix>(?<![ \\t])${gap}(?:${separated}${attached ? `|${attached}` : ""}))`;
+}
+
+function markToolFlags(text: string, tool: string, token: RegExp, masked: Uint8Array, scanAllAnchors: boolean): void {
 	const command = new RegExp(`\\b${tool}\\b`, "gi");
-	const separator = attached ? "(?:=|[ \\t]+)?" : "(?:=|[ \\t]+)";
-	const token = new RegExp(`([ \\t]+(?:${flags})${separator})${VALUE}|([;|&\\n])`, "gi");
-	let result = "";
-	let copied = 0;
 	for (let start = command.exec(text); start; start = command.exec(text)) {
 		token.lastIndex = command.lastIndex;
 		for (let match = token.exec(text); match; match = token.exec(text)) {
-			if (match[3]) break;
-			result += text.slice(copied, match.index) + match[1] + PLACEHOLDER;
-			copied = token.lastIndex;
+			if (match.groups?.stop) break;
+			const prefix = match.groups?.prefix;
+			if (prefix) masked.fill(1, match.index + prefix.length, token.lastIndex);
 		}
-		// Continue in the next command segment, not at an already redacted flag.
+		if (scanAllAnchors) continue;
 		if (token.lastIndex === 0) break;
 		command.lastIndex = token.lastIndex;
+	}
+}
+
+function maskToolFlag(text: string, tool: string, flags: string, masked: Uint8Array, attached?: string): void {
+	const textToken = new RegExp(`${toolFlagPrefix(flags, "[ \\t]+", attached)}${VALUE}|${TOOL_BREAK}`, "gi");
+	const lexicalToken = new RegExp(
+		`${toolFlagPrefix(flags, TOOL_GAP, attached)}${TOOL_VALUE}|${ESCAPED_TOOL_QUOTES}|${QUOTED_TOOL_SPAN}|${ESCAPED_TOOL_UNIT}|${TOOL_BREAK}`,
+		"gi",
+	);
+	// Raw text recognition also covers command-shaped text inside quoting and substitutions.
+	// Both scans see the same text, so a replacement cannot hide a later match.
+	markToolFlags(text, tool, textToken, masked, false);
+	markToolFlags(text, tool, lexicalToken, masked, true);
+}
+
+function applyMaskedValues(text: string, masked: Uint8Array): string {
+	let result = "";
+	let copied = 0;
+	for (let index = masked.indexOf(1); index !== -1; index = masked.indexOf(1, copied)) {
+		result += text.slice(copied, index) + PLACEHOLDER;
+		const next = masked.indexOf(0, index + 1);
+		copied = next === -1 ? text.length : next;
 	}
 	return result + text.slice(copied);
 }
 
 function redactKnownToolFlags(text: string): string {
-	let result = text;
-	result = redactToolFlag(result, "curl", "-u|--user");
-	result = redactToolFlag(result, "sshpass", "-p");
-	result = redactToolFlag(result, "redis-cli", "-a");
-	result = redactToolFlag(result, "docker[ \\t]+login", "-p");
-	result = redactToolFlag(result, "openssl", "-k|-pass");
-	return redactToolFlag(result, "mysql", "-p", true);
+	const masked = new Uint8Array(text.length);
+	maskToolFlag(text, "curl", "-u|--user", masked);
+	maskToolFlag(text, "sshpass", "-p", masked);
+	maskToolFlag(text, "redis-cli", "-a", masked);
+	maskToolFlag(text, "docker[ \\t]+login", "-p", masked);
+	maskToolFlag(text, "openssl", "-k|-pass", masked);
+	maskToolFlag(text, "mysql", "-p", masked, "-p");
+	return applyMaskedValues(text, masked);
 }
 
 function redactOpaqueBase64(text: string): string {
@@ -133,11 +164,11 @@ export function redactCommand(command: string): string {
 		/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
 		PLACEHOLDER,
 	);
+	text = redactKnownToolFlags(text);
 	text = redactJsonValues(text);
 	text = redactHeaders(text);
 	text = redactNamedAssignments(text);
 	text = redactLongFlags(text);
-	text = redactKnownToolFlags(text);
 	text = text.replace(
 		/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
 		(_match, scheme: string) => `${scheme} ${PLACEHOLDER}`,

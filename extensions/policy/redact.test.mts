@@ -85,6 +85,36 @@ describe("redactCommand", () => {
 		for (const [command, expected] of cases) assert.equal(redactCommand(command), expected);
 	});
 
+	it("redacts flags past quoted and escaped separators", () => {
+		const samples = [
+			"curl -A 'Sample; preview' -u sample-placeholder",
+			'curl -A "Sample | preview" --user="sample placeholder"',
+			String.raw`curl -A Sample\&preview -u sample-placeholder`,
+			"curl \\\n-u sample-placeholder; printf -u plain",
+			String.raw`sample="curl -u \"sample placeholder\""`,
+			String.raw`sample="curl -A \"Sample & preview\" -u sample-placeholder"`,
+			"TOKEN=$(curl -u sample-placeholder)",
+		];
+		for (const text of samples) {
+			const redacted = redactCommand(text);
+			assert.doesNotMatch(redacted, /placeholder/);
+			assert.match(redacted, /-u(?:ser=|\s+)\[redacted\]|--user=\[redacted\]/);
+		}
+		assert.equal(redactCommand("curl -u sample-placeholder; printf -u plain"), `curl -u ${REDACTED}; printf -u plain`);
+	});
+
+	it("retains tool flag recognition inside existing command text forms", () => {
+		const samples = [
+			"sample=`curl -u sample-placeholder preview`",
+			"(curl -u sample-placeholder preview)",
+			"diff <(curl -u sample-placeholder preview) plain",
+			'sample="curl -u sample-placeholder preview"',
+			'export SAMPLE="mysql -psample-placeholder preview"',
+			`sh -c 'printf "curl -u sample-placeholder preview"'`,
+		];
+		for (const text of samples) assert.doesNotMatch(redactCommand(text), /placeholder/);
+	});
+
 	it("redacts authorization, API-key, and cookie headers", () => {
 		assert.equal(
 			redactCommand('curl -H "Authorization: Bearer abcdefghijklmnop" https://host'),

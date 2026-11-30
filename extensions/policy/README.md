@@ -1949,8 +1949,11 @@ control artifacts are not telemetry payload capture.
 
 [redact.ts](redact.ts) removes recognized credentials from recorded command text
 before persistence. Sensitive assignments, quoted JSON fields, credential flags,
-and recognizable token shapes remain redacted. The scan checks repeated
-credential flags within each supported tool command. Colon labels require a structural
+and recognizable token shapes remain redacted. The tool flag scan retains
+text-wide recognition of tool names, including inside quoted command text. It
+checks repeated flags and respects quoted or escaped separators. It runs before
+assignment redaction so that other substitutions cannot hide a recognised tool
+name. Colon labels require a structural
 text boundary: an optionally indented physical line start, or the start of a
 `-H`/`--header` argument. Header arguments support separate and attached short
 forms, separate and equals long forms, and quoted or unquoted values. Inline
