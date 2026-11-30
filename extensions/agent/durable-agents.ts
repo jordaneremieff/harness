@@ -581,7 +581,7 @@ const SteerParams = obj(
 	{},
 );
 
-import { InterruptSelection, interruptConflict } from "./interrupt-schema.ts";
+import { InterruptSelection, abortConflict } from "./interrupt-schema.ts";
 const AbortParams = obj(
 	{
 		interrupt: opt(InterruptSelection),
@@ -2384,14 +2384,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		parameters: AbortParams,
 		replay: "unsafe",
 		execute: async (args: AbortInput, api, context) => {
-			if (interruptConflict(args))
-				return errorResult("interrupt cannot be combined with release, background or timerId");
-			if (args.release === true && args.background === true)
-				return errorResult("release cannot be combined with background; abort with background first, then release");
-			if (args.timerId !== undefined && args.release === true)
-				return errorResult("release cannot be combined with timerId");
-			if (args.timerId !== undefined && args.background === true)
-				return errorResult("background cannot be combined with timerId");
+			const conflict = abortConflict(args);
+			if (conflict !== undefined) return errorResult(conflict);
 			if (args.timerId !== undefined) {
 				const timerId = args.timerId;
 				const cancelled = await dispatchControl(

@@ -16,3 +16,13 @@ export function interruptConflict(input: {
 }): boolean {
 	return !!input.interrupt && (!!input.release || !!input.background || input.timerId !== undefined);
 }
+
+export function abortConflict(input: Parameters<typeof interruptConflict>[0]): string | undefined {
+	if (interruptConflict(input)) return "interrupt cannot be combined with release, background or timerId";
+	if (input.release === true && input.background === true)
+		return "release cannot be combined with background; abort with background first, then release";
+	if (input.timerId === undefined) return undefined;
+	if (input.release === true) return "release cannot be combined with timerId";
+	if (input.background === true) return "background cannot be combined with timerId";
+	return undefined;
+}

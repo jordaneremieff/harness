@@ -190,7 +190,7 @@ const StringEnum = <const T extends readonly string[]>(
 ): Schema<T[number]> => ({ type: "string", enum: [...values], ...options });
 const id = str({ minLength: 1, maxLength: 256 });
 const maybeTrust = opt(bool());
-import { InterruptSelection, interruptConflict } from "./interrupt-schema.ts";
+import { InterruptSelection, abortConflict } from "./interrupt-schema.ts";
 const abort = obj(
 	{
 		interrupt: opt(InterruptSelection),
@@ -1222,16 +1222,10 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		(input, ctx, _callId, _admissionCaller, signal) => steer(input, ctx, signal),
 	);
 	register("agent_abort", ABORT_DESCRIPTION, abort, (input, ctx, _callId, _admissionCaller, signal) => {
-		if (input.interrupt) {
-			if (interruptConflict(input)) throw new Error("interrupt cannot be combined with release, background or timerId");
+		const conflict = abortConflict(input);
+		if (conflict !== undefined) throw new Error(conflict);
+		if (input.interrupt)
 			return control("interrupt-continue", { sessionId: input.sessionId, interrupt: input.interrupt }, ctx, signal);
-		}
-		if (input.release === true && input.background === true)
-			throw new Error("release cannot be combined with background; abort with background first, then release");
-		if (input.timerId !== undefined && input.release === true)
-			throw new Error("release cannot be combined with timerId");
-		if (input.timerId !== undefined && input.background === true)
-			throw new Error("background cannot be combined with timerId");
 		if (input.timerId !== undefined)
 			return control("timer-cancel", { sessionId: input.sessionId, timerId: input.timerId }, ctx, signal).then(
 				(cancelled) => {
