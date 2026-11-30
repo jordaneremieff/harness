@@ -1,3 +1,4 @@
+import type { SourceInfo } from "@earendil-works/pi-coding-agent";
 import { arr, bool, int, lit, map, nul, num, obj, oneOf, opt, str, union, unknown } from "@earendil-works/pi-schema";
 import { applicationTimings } from "./configuration-protocol.ts";
 import { AUTH_SOURCES } from "./models.ts";
@@ -16,7 +17,8 @@ const sourceInfo = obj({
 	scope: oneOf(["user", "project", "temporary"]),
 	origin: oneOf(["package", "top-level"]),
 	baseDir: opt(text),
-});
+	changelogPath: opt(text),
+} satisfies Record<keyof SourceInfo, unknown>);
 const attestedBoolean = obj({ value: bool(), evidence, at: num() });
 const attestedText = obj({ value: text, evidence, at: num() });
 const resource = obj({

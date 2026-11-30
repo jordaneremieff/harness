@@ -86,6 +86,30 @@ function validate(result: LookupResult) {
 }
 
 describe("native structured registry output", () => {
+	it("preserves package provenance in resource and resolved records", async () => {
+		const packageSource = {
+			...sourceInfo,
+			origin: "package" as const,
+			baseDir: "/fixtures/package",
+			changelogPath: "/fixtures/package/CHANGELOG.md",
+		};
+		const host = snapshot();
+		host.commands = [{ name: "guide", source: "prompt", sourceInfo: packageSource }];
+		const listing = validate(await run({ kind: "prompt" }, { snapshot: host }));
+		const records = listing.structuredContent.records as Record<string, unknown>[];
+		assert.deepEqual(records[0].sourceInfo, packageSource);
+		const match = validate(
+			await run(
+				{ name: "guide", contains: "read" },
+				{
+					snapshot: host,
+					scan: async () => ({ outcome: "ok", matches: [], bytesRead: 0, fileSize: 0, truncated: false }),
+				},
+			),
+		);
+		assert.deepEqual(match.structuredContent.resolved, { kind: "prompt", name: "guide", sourceInfo: packageSource });
+	});
+
 	it("validates null capabilities and selection evidence without removing model fields", async () => {
 		const unknown: ModelSnapshot = {
 			...models,
