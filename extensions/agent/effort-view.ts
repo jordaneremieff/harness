@@ -1058,7 +1058,8 @@ export class EffortView {
 		const pad = " ".repeat(margin);
 		const section = this.detailSections(width, x, y, margin, includeIntegration);
 		const editor = this.composing ? this.composer.render(width, this.composerCaption()) : [];
-		const notice = this.notice && (!this.noticeFor || this.noticeFor === this.selected) ? this.notice : "";
+		const selection = this.selectedThread ?? this.selected;
+		const notice = this.notice && (!this.noticeFor || this.noticeFor === selection) ? this.notice : "";
 		const noticeLines = notice
 			? [
 					theme.fg(

@@ -1936,6 +1936,36 @@ it("the footer keeps a disabled command listed and explains it when used", async
 	}
 });
 
+it("a thread selection shows its disabled action notice without leaking it to another row", async () => {
+	const current = awareness();
+	current.threads.items = [
+		{
+			id: "store/thread",
+			title: "Related thread",
+			purpose: "Review a change",
+			updatedAt: 1000,
+			closed: false,
+			members: 1,
+		},
+	];
+	const f = fixture(164, 44, source(), { efforts: async () => current });
+	try {
+		await turn();
+		f.ui.openNamedAction("efforts");
+		await turn();
+		f.ui.handleInput("\x1b[B");
+		f.ui.handleInput("\x1b[B");
+		const show = () => stripVTControlCharacters(f.ui.render(164).join("\n"));
+		assert.match(show(), /Related thread/u);
+		f.ui.handleInput("o");
+		assert.match(show(), /Select an effort, not a thread/u);
+		f.ui.handleInput("\x1b[A");
+		assert.doesNotMatch(show(), /Select an effort, not a thread/u);
+	} finally {
+		f.ui.dispose();
+	}
+});
+
 /** A result the test settles later, in either direction. */
 function later<T>() {
 	let resolve!: (value: T) => void;
