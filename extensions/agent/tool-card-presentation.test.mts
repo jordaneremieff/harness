@@ -500,7 +500,10 @@ it("scheduled messages and timer cancellation name their actual outcomes without
 		const deadline = new Date(2026, 10, day, 14, 32, 45, 123);
 		const deliverAt = deadline.toISOString();
 		const args = { sessionId: targetId, message: "Later", deliverAt };
-		assert.ok(screen(nativeRow("agent_send", args, undefined)).includes(`deliver at ${shownTime}`));
+		for (const requested of [deliverAt, deadline.getTime()]) {
+			const call = nativeRow("agent_send", { ...args, deliverAt: requested }, undefined);
+			assert.ok(screen(call).includes(`deliver at ${shownTime}`), `shows the scheduled time for ${requested}`);
+		}
 		const scheduled = nativeRow("agent_send", args, {
 			identity: targetId,
 			conversationId: 1,

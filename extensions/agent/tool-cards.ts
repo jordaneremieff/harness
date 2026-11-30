@@ -34,6 +34,7 @@ import { AnswerContinuationSchema } from "./observation-schema.ts";
 import { FinalReportReadSchema } from "./open-work-schema.ts";
 import { THREAD_NOTICE_DISPLAY_UNITS, threadEventTitle } from "./thread-notice-display.ts";
 import { threadRecoveryText, utcTime } from "./thread-notice-projection.ts";
+import { parseDeliverAt } from "./timer-input.ts";
 import { renderBrief } from "./brief.ts";
 import {
 	toolCallCard,
@@ -582,9 +583,18 @@ function resolvedTargetFact(selector: string, context: AgentCardContext): string
 	return identity && identity !== selector ? `  resolved target: ${identity}` : undefined;
 }
 
+function sendDeadline(value: unknown): string {
+	if (value === undefined) return "";
+	try {
+		return dashboardClock(parseDeliverAt(value));
+	} catch {
+		return "";
+	}
+}
+
 export function renderSendCall(value: unknown, theme: Theme, context: AgentCardContext): Component {
 	const args = record(value);
-	const deadline = dashboardClock(Date.parse(text(args.deliverAt)));
+	const deadline = sendDeadline(args.deliverAt);
 	const checkIn = count(args.checkInMinutes);
 	const subject = targetLabel(text(args.sessionId), context);
 	return toolCallCard(
