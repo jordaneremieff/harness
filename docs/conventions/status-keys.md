@@ -26,6 +26,7 @@ key, and a consumer must not parse a sibling's status text.
 | `config` | [Config native app](../../extensions/config/README.md#native-app) | Config is updating. A click runs `/config` to open its app. | The update ends or the session shuts down. |
 | `editor` | [Editor pane](../../extensions/editor/README.md) | Pi is connecting to Editor. A click runs `/editor` to open or connect to the current folder. | The command ends or the session shuts down. |
 | `jobs` | [Background job status](../../extensions/jobs/README.md#footer-status-and-terminal-records) | A dot, the local running/started count from the first local job, and a separate active count from this session's connected agents when nonzero. | No local history and no observed agent jobs, or session shutdown. The next runtime restores local history. |
+| `markdown` | [Markdown reader app updates](../../extensions/markdown/README.md#keeping-the-reader-app-current) | The Markdown reader app is updating. A click opens the Markdown document browser. | The update ends or the session shuts down. |
 | `stash` | [Background distillation](../../extensions/stash/README.md#background-distillation) | A `/stash new` request is starting. The status covers admission, not the work that follows. | The last pending admission returns or fails, or the session shuts down. |
 
 ## Rules
