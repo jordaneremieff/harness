@@ -69,14 +69,12 @@ elevated grant. UI hosts receive a warning that names the limit and how to retry
 Headless hosts receive a command error through Pi. Invalid input dispatches no
 kickoff. See the [notification convention](../../docs/conventions/emissions.md#notifications).
 
-The kickoff states who invoked the command. The ordinary command is an operator
-invocation: Pi runs a registered command only from the session's direct prompt
-surface (the editor, an RPC client's prompt, or the launch arguments) and never
-expands one from an extension-injected message. Evo cannot tell a person from a
-program that drives that surface; the program speaks for whoever runs it. The
+The kickoff records the invocation origin. Ordinary Pi supplies no authenticated
+caller origin to the command handler. Evo trusts the session driver and loaded
+extensions and records an ordinary invocation as an operator invocation. The
 Durable command receives its origin from the caller, as
-[Durable agents](#durable-agents) describes. Only an operator invocation carries
-the grant in [Authority](#authority).
+[Durable agents](#durable-agents) describes. Only an invocation recorded as an
+operator invocation carries the grant in [Authority](#authority).
 
 The kickoff encodes the direction as one JSON string on one line inside
 `<evo-direction-json>`. Escaped delimiters and newlines cannot create new prompt
