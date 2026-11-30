@@ -262,7 +262,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 			return { outcome, detail, round };
 		} catch (error) {
 			if (error instanceof EndpointError && error.reason === "absent")
-				return { outcome: "unavailable", detail: "The session's troll endpoint closed. Nothing was submitted." };
+				return { outcome: "unavailable", detail: "The session's troll endpoint closed. Nothing was submitted.", round };
 			return {
 				outcome: "uncertain",
 				detail:

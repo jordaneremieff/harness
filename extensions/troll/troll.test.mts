@@ -714,6 +714,36 @@ test("a troll prefers the origin pane, refuses an ambiguous target and reports r
 	});
 });
 
+test("a target that closes before submission leaves no round to report at restart", async (t) => {
+	await withAgentDir(async (agentDir) => {
+		const target = await openEndpoint(join(agentDir, "troll"), "target-1", () => {
+			assert.fail("nothing reached the target");
+		});
+		const branch = [message("u0", "user", "Go.")];
+		const troll = fakePi({ troll: `target-1@${process.pid}` }, undefined, branch);
+		const append = troll.pi.appendEntry;
+		t.mock.method(troll.pi, "appendEntry", (type: string, data: unknown) => {
+			const entry = append(type, data);
+			if (type === "troll-sent") target.close();
+			return entry;
+		});
+		const ctx = fakeContext("troll-1", branch);
+		registerTroll(troll.pi as never, timing);
+		try {
+			await troll.fire("session_start", {}, ctx);
+			const tool = troll.tools.get("troll_submit");
+			assert.ok(tool);
+			const result = await tool.execute("c1", { session: "target-1", message: "Why?" }, undefined, undefined, ctx);
+			assert.equal(result.details.outcome, "unavailable");
+			branch.push(message("s1", "toolResult", [], { toolName: "troll_submit", details: result.details }));
+			assert.deepEqual(waitingRounds(branch), []);
+		} finally {
+			target.close();
+			await troll.fire("session_shutdown", {}, ctx);
+		}
+	});
+});
+
 test("only the troll's own prompt confirms its run, and a resumed troll keeps its role without the flag", async () => {
 	await withAgentDir(async () => {
 		const targetContext = fakeContext("target-1", []);
