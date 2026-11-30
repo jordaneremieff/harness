@@ -1,4 +1,4 @@
-import type { MessageRenderer, Theme, ToolRenderContext } from "@earendil-works/pi-coding-agent";
+import type { KeybindingHints, MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
 import { Box, MouseRegion, stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { ExchangeOutcome } from "./exchange.ts";
 
@@ -86,7 +86,11 @@ export const renderReply: MessageRenderer = (message, options, theme) => {
 };
 
 const CALL_DISPLAY_LIMIT = 8_000;
-export function renderSubmitCall(args: unknown, theme: Theme, context: ToolRenderContext) {
+export function renderSubmitCall(
+	args: unknown,
+	theme: Theme,
+	context: Pick<KeybindingHints, "keyText"> & { expanded: boolean },
+) {
 	const { session, message } = (args ?? {}) as { session?: unknown; message?: unknown };
 	const target = typeof session === "string" ? safeText(session.slice(0, 128)).replace(/\s+/gu, " ") : "";
 	const body = typeof message === "string" ? message : "";

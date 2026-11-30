@@ -4,7 +4,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { MessageRenderer, Theme, ToolRenderContext } from "@earendil-works/pi-coding-agent";
+import type { KeybindingHints, MessageRenderer, Theme } from "@earendil-works/pi-coding-agent";
 import {
 	EndpointError,
 	endpointPath,
@@ -498,7 +498,11 @@ type ToolResult = { details: Record<string, unknown> };
 type RegisteredTool = {
 	name: string;
 	execute: (...args: unknown[]) => Promise<ToolResult>;
-	renderCall?: (args: unknown, theme: Theme, context: ToolRenderContext) => { render(width: number): string[] };
+	renderCall?: (
+		args: unknown,
+		theme: Theme,
+		context: Pick<KeybindingHints, "keyText"> & { expanded: boolean },
+	) => { render(width: number): string[] };
 };
 function fakePi(
 	flags: Record<string, string> = {},
@@ -623,8 +627,7 @@ test("the submit card bounds and sanitizes its text without changing call argume
 			assert.ok(render);
 			const theme = { fg: (_name: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
 			const args = { session: "target-1", message: `\u001b[31m${"line of text\n".repeat(750)}not in preview` };
-			const display = (expanded: boolean) =>
-				render(args, theme, { expanded, keyText: () => "ctrl+o" } as ToolRenderContext).render(80);
+			const display = (expanded: boolean) => render(args, theme, { expanded, keyText: () => "ctrl+o" }).render(80);
 			const collapsed = display(false);
 			assert.equal(collapsed.length, 8);
 			assert.equal(collapsed[0], "troll_submit target-1");
