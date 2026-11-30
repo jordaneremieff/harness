@@ -359,8 +359,8 @@ describe("writeStash + listStashes", () => {
 				"[REDACTED]\n\nResult: keep this text.",
 				1,
 			],
-			["escaped line breaks", `\"example\": \"${header}\\r\\n${body}\\n${body}\"`, '\"example\": \"[REDACTED]\"', 1],
-			["unfinished string", `\"example\": \"${header}\\n${body}\\n${body}`, '\"example\": \"[REDACTED]', 1],
+			["escaped line breaks", `"example": "${header}\\r\\n${body}\\n${body}"`, '"example": "[REDACTED]"', 1],
+			["unfinished string", `"example": "${header}\\n${body}\\n${body}`, '"example": "[REDACTED]', 1],
 			[
 				"bare marker in prose",
 				`The text starts with ${header} and continues.`,

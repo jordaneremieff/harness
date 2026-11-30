@@ -29,7 +29,7 @@ const ARMOUR_LINE = String.raw`(?:${ARMOUR_BREAK}[ \t]*)+`;
 const ARMOUR_HEADER = String.raw`[A-Za-z][A-Za-z0-9-]*:[^\r\n"\\]*`;
 const ARMOUR_BODY = String.raw`(?:[A-Za-z0-9+/]+={0,2}|=[A-Za-z0-9+/]{4})[ \t]*(?=${ARMOUR_BREAK}|"|$)`;
 const TRUNCATED_PRIVATE_KEY = new RegExp(
-	String.raw`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:${ARMOUR_LINE}${ARMOUR_HEADER})*(?:${ARMOUR_LINE}${ARMOUR_BODY})+`,
+	`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:${ARMOUR_LINE}${ARMOUR_HEADER})*(?:${ARMOUR_LINE}${ARMOUR_BODY})+`,
 	"g",
 );
 
