@@ -71,7 +71,7 @@ A saved change in one host is not applied in other processes; each process appli
 
 The Config tool cards distinguish matches and discovery coverage, saved and loaded values, validation and writes, and tool selection in this session versus defaults for new sessions. Search pages give the exact next call on expansion. Secret entries show set state only, and edit cards withhold supplied values and bases. An oversized edit receipt is an output error. The card and the model receive the known edit outcome and a direction to read the settings before another edit. The ordinary transcript, dashboard, and attached terminal use the same renderers. See the [emission grammar](../../docs/conventions/emissions.md). In interactive Pi, `/config help` opens a local view without adding a conversation message.
 
-Tool results never include complete files or secret values. Ordinary sessions and Durable agents register the same tools over the same backend. Durable hosts expose no current-session tool controls, so `config_tools` only reads there. Edits are not replayed after process loss: an interrupted edit may have been committed, so read the entry before you retry.
+Tool results never include complete files or secret values. Ordinary sessions and Durable agents register the same tools over the same backend. Durable hosts expose no current-session tool controls, so `config_tools` only reads there. Concurrent requests with the same `requestId` and changes share one result in the same backend. Reusing that ID for different changes while the request is in progress or its receipt remains cached is refused. Edits are not replayed after process loss: an interrupted edit may have been committed, so read the entry before you retry.
 
 ## Native app
 

@@ -846,6 +846,7 @@ function selectTools(
 export class ConfigBackend {
 	private readonly listeners = new Set<() => void>();
 	private readonly receipts = new Map<string, { fingerprint: string; result: EditResult }>();
+	private readonly pending = new Map<string, { fingerprint: string; result: Promise<EditResult> }>();
 	private readonly host: () => ConfigHost;
 
 	constructor(host: () => ConfigHost) {
@@ -1037,6 +1038,23 @@ export class ConfigBackend {
 		const fingerprint = JSON.stringify(request);
 		const replayed = this.replay(request, fingerprint);
 		if (replayed) return replayed;
+		const id = request.requestId;
+		if (!id) return this.editOnce(request, fingerprint);
+		const existing = this.pending.get(id);
+		if (existing) {
+			if (existing.fingerprint !== fingerprint) throw new Error("This requestId was used for different changes.");
+			return structuredClone(await existing.result);
+		}
+		const result = Promise.resolve().then(() => this.editOnce(request, fingerprint));
+		this.pending.set(id, { fingerprint, result });
+		try {
+			return structuredClone(await result);
+		} finally {
+			this.pending.delete(id);
+		}
+	}
+
+	private async editOnce(request: EditRequest, fingerprint: string): Promise<EditResult> {
 		const snapshot = this.snapshot();
 		const items = planChanges(snapshot, request);
 		const byDocument = groupByDocument(items);

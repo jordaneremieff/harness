@@ -429,6 +429,28 @@ describe("Pi settings", () => {
 		assert.equal(result.outcome, "committed", result.summary);
 	});
 
+	it("shares the committed receipt with concurrent retries of the same request", async () => {
+		const { backend, globalPath } = fixture();
+		writeFileSync(globalPath, '{ "theme": "dark" }\n');
+		const request: EditRequest = {
+			requestId: "sample-save",
+			mode: "commit",
+			changes: [
+				{ id: "pi:/theme", scope: "global", action: "set", value: "light", base: { present: true, value: "dark" } },
+			],
+		};
+		const first = backend.edit(request);
+		const retry = backend.edit(request);
+		const reused = backend.edit({ ...request, changes: [{ ...request.changes[0], value: "dark" }] });
+		const results = await Promise.allSettled([first, retry, reused]);
+		assert.equal(results[0].status, "fulfilled");
+		assert.equal(results[0].value.outcome, "committed");
+		assert.deepEqual(results[1], results[0]);
+		assert.equal(results[2].status, "rejected");
+		assert.match(String(results[2].reason), /used for different changes/);
+		assert.deepEqual(json(globalPath), { theme: "light" });
+	});
+
 	it("waits for Pi's lock and keeps a cooperating Pi writer's change", async () => {
 		const { backend, globalPath, agentDir, cwd } = fixture();
 		writeFileSync(globalPath, JSON.stringify({ theme: "dark" }));
