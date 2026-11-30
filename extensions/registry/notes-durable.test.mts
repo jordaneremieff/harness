@@ -15,7 +15,7 @@ import { createRegistryDurableContribution, type RegistryDurableHost } from "./d
 import { publishSettings } from "./settings.ts";
 
 type Create = ReturnType<typeof createRegistryDurableContribution>["create"];
-async function fixture(create?: Create) {
+async function fixture(create?: Create, omitFirstOuterOutput = false) {
 	const root = await mkdtemp(join(tmpdir(), "registry-notes-durable-"));
 	const cwd = join(root, "workspace"),
 		agentDir = join(root, "agent");
@@ -65,6 +65,23 @@ async function fixture(create?: Create) {
 		create ?? createRegistryDurableContribution("/fixture/registry/index.ts", createEventBus()).create
 	)(host);
 	const registry = Durable.createRegistry();
+	if (omitFirstOuterOutput) {
+		let omitted = false;
+		registry.install(
+			Durable.defineExtension({
+				name: "omit-output",
+				hooks: [
+					Durable.hook(Durable.ToolTask, {
+						afterTool(call, result) {
+							if (call.name !== "outer" || omitted) return;
+							omitted = true;
+							return { ...result, output: undefined };
+						},
+					}),
+				],
+			}),
+		);
+	}
 	registry.install(extension);
 	registry.install(
 		Durable.defineExtension({
@@ -114,7 +131,7 @@ async function fixture(create?: Create) {
 		).wait(BACKGROUND_CONTEXT);
 		assert.equal(result.status, "done");
 		const { messages } = await target.context(BACKGROUND_CONTEXT);
-		const message = messages.find((message) => message.role === "toolResult" && message.toolCallId === id);
+		const message = messages.findLast((message) => message.role === "toolResult" && message.toolCallId === id);
 		assert.ok(message && message.role === "toolResult");
 		return message;
 	}
@@ -212,6 +229,18 @@ test("Durable notes obey fresh file and environment off switches", async () => {
 		await sample.close();
 	}
 });
+test("Durable drops queued notes when an outer result has no output array", async () => {
+	const sample = await fixture(undefined, true);
+	try {
+		const first = await sample.run("reused", "outer");
+		assert.doesNotMatch(text(first), /\[registry\]/);
+		const later = await sample.run("reused", "outer");
+		assert.equal(text(later), "outer result");
+	} finally {
+		await sample.close();
+	}
+});
+
 test("Durable nested notes reach only the outermost model-issued result", async () => {
 	const sample = await fixture();
 	try {

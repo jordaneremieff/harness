@@ -661,6 +661,9 @@ export class RegistryNotes {
 		this.queued.clear();
 		this.count = 0;
 	}
+	discard(id: string): void {
+		this.queued.delete(id);
+	}
 	private fits(notes: string[], note: string): boolean {
 		return notes.length < 2 && Buffer.byteLength([...notes, note].join("")) <= 1600;
 	}

@@ -577,8 +577,12 @@ export function createRegistryDurableContribution(
 				hooks: [
 					durable.hook(durable.ToolTask, {
 						afterTool(call, result, api) {
-							if (!Array.isArray(result.output) && call.parent === undefined) return;
-							const appended = conversationNotes(String(api.conversationId)).result(
+							const conversationId = String(api.conversationId);
+							if (!Array.isArray(result.output) && call.parent === undefined) {
+								notes.get(conversationId)?.discard(call.id);
+								return;
+							}
+							const appended = conversationNotes(conversationId).result(
 								{ name: call.name, input: call.arguments },
 								call.id,
 								call.parent?.callId,
