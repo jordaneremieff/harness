@@ -22,6 +22,8 @@ const NEW_FILE_BYTES = 4 * 1024 * 1024;
 const DIFF_FILE_BYTES = 2 * 1024 * 1024;
 const DIFF_BYTES = 128 * 1024;
 const LIST_BYTES = 4 * 1024 * 1024;
+const HISTORY_PAGE = 50;
+const HISTORY_MAX_OFFSET = 10_000;
 const GIT_ENV = {
 	HOME: "/var/empty",
 	PATH: "/usr/bin:/bin",
@@ -67,7 +69,7 @@ type Repo = { worktree: string; metadata: string; common?: string; externalCommo
 type RepoObserver = (prefix: string, read: () => Promise<string>) => Promise<void>;
 type StatusFile = { path: string; status: string };
 type Run = { output: Buffer; limited: boolean; exit?: number };
-type Command = (args: string[], bytes: number, acceptedExit?: number) => Promise<Run>;
+type Command = (args: string[], bytes: number, acceptedExit?: number, input?: Buffer) => Promise<Run>;
 const STATUS_FLAGS = [
 	"--porcelain=v1",
 	"-z",
@@ -287,12 +289,13 @@ function run(
 	maxBuffer: number,
 	signal?: AbortSignal,
 	acceptedExit?: number,
+	input?: Buffer,
 ): Promise<Run> {
 	signal?.throwIfAborted();
 	const timeout = Math.ceil(end - performance.now());
 	if (timeout <= 0 || maxBuffer <= 0) return Promise.resolve({ output: Buffer.alloc(0), limited: true });
 	return new Promise((resolve, reject) => {
-		execFile(
+		const child = execFile(
 			program,
 			args,
 			{ cwd, env: GIT_ENV, encoding: "buffer", maxBuffer, timeout, killSignal: "SIGKILL", signal },
@@ -305,6 +308,10 @@ function run(
 				}
 			},
 		);
+		if (input) {
+			child.stdin?.on("error", () => {}); // Git can exit before reading input; its exit status remains authoritative.
+			child.stdin?.end(input);
+		}
 	});
 }
 
@@ -377,7 +384,7 @@ async function gitCommand(root: string, repo: Repo, end: number, signal?: AbortS
 	const profile = repo.externalCommon
 		? ["-D", `ADMIN=${repo.metadata}`, "-D", `COMMON=${repo.externalCommon}`, "-p", READ_ONLY + LINKED_METADATA]
 		: ["-p", READ_ONLY];
-	return (args, bytes, acceptedExit) =>
+	return (args, bytes, acceptedExit, input) =>
 		run(
 			"/usr/bin/sandbox-exec",
 			[
@@ -408,6 +415,7 @@ async function gitCommand(root: string, repo: Repo, end: number, signal?: AbortS
 			bytes,
 			signal,
 			acceptedExit,
+			input,
 		);
 }
 
@@ -457,11 +465,21 @@ async function headText(command: Command, file: string) {
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const REGULAR_MODE = /^100(?:644|755)$/u;
 type Availability = "text" | "absent" | "unavailable" | "limited" | "notRepository";
-type PaneBase = { state: Availability; prefix?: string; text?: string };
+type PaneBase = { state: Availability; prefix?: string; text?: string; comparedWith?: string };
+type ComparisonBase = { prefix: string; commit: string };
+type ChangesSelection = { prefix?: unknown; comparisonBase?: unknown };
 type Source = "present" | "absent" | "unavailable";
 type Change = "added" | "modified" | "deleted" | "untracked" | "conflicted" | "typeChanged";
 type Counts = { added: number; removed: number };
 type PaneChange = { path: string; status: Change; source: Source } & Partial<Counts>;
+type PaneChanges = {
+	repo: boolean;
+	prefix: string;
+	branch: string;
+	files: PaneChange[];
+	limited: boolean;
+	comparedWith?: string;
+};
 
 function paneDocument(input: unknown): string {
 	if (typeof input !== "string") throw new EditorError("Use a folder-relative file path.", "invalid");
@@ -490,14 +508,34 @@ async function comparisonBase(command: Command, file: string): Promise<PaneBase>
 	if (tree.exit === 1) return absentHead(command);
 	const oid = decoder.decode(tree.output).trim();
 	if (!OBJECT_ID.test(oid)) return { state: "unavailable" };
-	const entry = await command(["ls-tree", "-z", oid, "--", file], 8192);
+	return regularTreeText(command, oid, file);
+}
+
+type TreeBlob = { state: "blob"; bytes: Buffer; executable: boolean } | { state: "limited" | "absent" | "unavailable" };
+
+async function regularTreeBlob(command: Command, tree: string, file: string): Promise<TreeBlob> {
+	const entry = await command(["ls-tree", "-z", tree, "--", file], 8192);
 	if (entry.limited) return { state: "limited" };
 	if (!entry.output.length) return { state: "absent" };
-	const record = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/u.exec(decoder.decode(entry.output));
-	if (!record || record[2] !== file) return { state: "unavailable" };
-	const blob = await command(["cat-file", "blob", record[1]], MAX_FILE_BYTES + 1);
+	const record = /^100(644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/u.exec(decoder.decode(entry.output));
+	if (!record || record[3] !== file) return { state: "unavailable" };
+	const blob = await command(["cat-file", "blob", record[2]], MAX_FILE_BYTES + 1);
 	if (blob.limited || blob.output.length > MAX_FILE_BYTES) return { state: "limited" };
-	return { state: "text", text: decode(blob.output).text };
+	return { state: "blob", bytes: blob.output, executable: record[1] === "755" };
+}
+
+async function regularTreeText(command: Command, tree: string, file: string): Promise<PaneBase> {
+	const blob = await regularTreeBlob(command, tree, file);
+	return blob.state === "blob" ? { state: "text", text: decode(blob.bytes).text } : blob;
+}
+
+function selectedBase(value: unknown): ComparisonBase | undefined {
+	if (value === undefined) return;
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		throw new EditorError("Use a Git folder and full commit ID for the comparison base.", "invalid");
+	}
+	const { prefix, commit } = value as { prefix?: unknown; commit?: unknown };
+	return { prefix: historyPrefix(prefix), commit: commitId(commit) };
 }
 
 export async function gitPaneBase(
@@ -505,10 +543,13 @@ export async function gitPaneBase(
 	inputDoc: unknown,
 	signal?: AbortSignal,
 	observe?: RepoObserver,
+	inputBase?: unknown,
 ): Promise<PaneBase> {
 	const doc = paneDocument(inputDoc);
+	const selection = selectedBase(inputBase);
 	const end = performance.now() + GIT_TIME;
 	let prefix: string | undefined;
+	let comparedWith: string | undefined;
 	try {
 		signal?.throwIfAborted();
 		const repo = await paneRepo(root, doc, signal);
@@ -516,13 +557,19 @@ export async function gitPaneBase(
 		prefix = relative(root, repo.worktree);
 		await observeRepo(root, repo, observe);
 		const command = await gitCommand(root, repo, end, signal);
-		const base = command
-			? await comparisonBase(command, relative(repo.worktree, join(root, doc)))
-			: { state: "limited" as const };
-		return { ...base, prefix };
+		if (!command) return { state: "limited", prefix };
+		const file = relative(repo.worktree, join(root, doc));
+		if (selection?.prefix !== prefix) return { ...(await comparisonBase(command, file)), prefix };
+		if (!(await verifyCommit(command, selection.commit))) return { state: "limited", prefix };
+		comparedWith = selection.commit;
+		return { ...(await regularTreeText(command, comparedWith, file)), prefix, comparedWith };
 	} catch {
 		signal?.throwIfAborted();
-		return { state: "unavailable", ...(prefix === undefined ? {} : { prefix }) };
+		return {
+			state: "unavailable",
+			...(prefix === undefined ? {} : { prefix }),
+			...(comparedWith ? { comparedWith } : {}),
+		};
 	}
 }
 
@@ -594,9 +641,9 @@ function diskDiff(result: Run, prefix: string): DiskDiff {
 	return diff;
 }
 
-async function compareDisk(command: Command, prefix: string, signal?: AbortSignal): Promise<DiskDiff> {
+async function compareDisk(command: Command, prefix: string, signal?: AbortSignal, commit = "HEAD"): Promise<DiskDiff> {
 	try {
-		const result = await command(["diff", ...DIFF_FLAGS, "--raw", "--numstat", "-z", "HEAD", "--"], STATUS_BYTES);
+		const result = await command(["diff", ...DIFF_FLAGS, "--raw", "--numstat", "-z", commit, "--"], STATUS_BYTES);
 		return diskDiff(result, prefix ? `${prefix}/` : "");
 	} catch {
 		signal?.throwIfAborted();
@@ -653,17 +700,142 @@ function diskChange(
 	return { ...row, status: status === "untracked" ? status : "added", ...addedFromDisk(location, budget) };
 }
 
+function partialChange(budget: ChangeBudget) {
+	budget.limited = true;
+	return {};
+}
+
+async function reappearedChange(context: MovedChanges, location: Location): Promise<Partial<Counts> | undefined> {
+	const { root, prefix, command, commit, budget, signal } = context;
+	const { stat } = location;
+	try {
+		if (!stat || stat.size > MAX_FILE_BYTES || Number(stat.size) + 1 > budget.remaining) return partialChange(budget);
+		budget.remaining -= Number(stat.size) + 1;
+		const file = historyPath(prefix, location.doc);
+		const base = await regularTreeBlob(command, commit, file);
+		if (base.state !== "blob" || base.bytes.length + 1 > budget.remaining) return partialChange(budget);
+		budget.remaining -= base.bytes.length + 1;
+		if (base.bytes.equals(readBytes(location))) {
+			return base.executable === !!(stat.mode & 0o100n) ? undefined : { added: 0, removed: 0 };
+		}
+		const result = await command(
+			["diff", "--no-index", ...DIFF_FLAGS, "--numstat", "-z", "--", "-", `./${file}`],
+			8192,
+			1,
+			base.bytes,
+		);
+		const after = diskLocation(root, location.doc).location?.stat;
+		if (after && signature(after) === signature(stat) && !result.limited) {
+			return reappearedCounts(result.output) ?? partialChange(budget);
+		}
+	} catch {
+		signal?.throwIfAborted();
+	}
+	return partialChange(budget);
+}
+
+function reappearedCounts(output: Buffer): Partial<Counts> | undefined {
+	const record = /^(\d+|-)\t(\d+|-)\t/u.exec(output.toString());
+	if (!record) return;
+	return record[1] === "-" || record[2] === "-" ? {} : { added: Number(record[1]), removed: Number(record[2]) };
+}
+
+type MovedChanges = {
+	root: string;
+	prefix: string;
+	command: Command;
+	commit: string;
+	diff: DiskDiff;
+	budget: ChangeBudget;
+	signal?: AbortSignal;
+};
+
+function movedCandidates(status: ReturnType<typeof parseStatus>, diff: DiskDiff) {
+	const raw = new Map(Array.from(diff.facts, ([path, fact]) => [path, fact.status]));
+	for (const file of status.files) {
+		const code = fallbackStatus(file.status);
+		if (code === "conflicted" || (code === "untracked" && !diff.limited && !raw.has(file.path)))
+			raw.set(file.path, code);
+	}
+	return raw;
+}
+
+async function movedRow(
+	context: MovedChanges,
+	row: PaneChange,
+	location: Location | undefined,
+): Promise<PaneChange | undefined> {
+	const { path, status, source } = row;
+	const { budget, diff } = context;
+	const fact = diff.facts.get(path);
+	if (status === "conflicted" || source === "unavailable" || fact?.regular === false) return row;
+	if (status === "untracked") return source === "present" ? { ...row, ...addedFromDisk(location, budget) } : undefined;
+	if (status === "deleted" && source === "present" && location) {
+		const counts = await reappearedChange(context, location);
+		return counts && { ...row, status: "modified", ...counts };
+	}
+	if (source !== (status === "deleted" ? "absent" : "present")) {
+		// A sparse checkout can report an index difference for an omitted file.
+		budget.limited = true;
+		return;
+	}
+	if (Number(location?.stat?.size ?? 0n) > MAX_FILE_BYTES) {
+		budget.limited = true;
+		return row;
+	}
+	return { ...row, ...diff.counts.get(path) };
+}
+
+async function movedDiskChanges(
+	root: string,
+	prefix: string,
+	command: Command,
+	commit: string,
+	status: ReturnType<typeof parseStatus>,
+	end: number,
+	signal?: AbortSignal,
+	observeFile?: (path: string, stamp: string | undefined) => void,
+) {
+	const diff = await compareDisk(command, prefix, signal, commit);
+	const sparse = await command(["config", "--bool", "--get", "core.sparseCheckout"], 512, 1);
+	const files: PaneChange[] = [];
+	const budget = {
+		remaining: NEW_FILE_BYTES,
+		limited:
+			status.limited || diff.limited || !status.branch || sparse.limited || sparse.output.toString().trim() === "true",
+	};
+	const context: MovedChanges = { root, prefix, command, commit, budget, diff, signal };
+	for (const [path, code] of movedCandidates(status, diff)) {
+		signal?.throwIfAborted();
+		if (files.length === STATUS_FILES || performance.now() >= end) {
+			budget.limited = true;
+			break;
+		}
+		const { source, location } = diskLocation(root, path);
+		observeFile?.(path, location?.stat && signature(location.stat));
+		const file = await movedRow(context, { path, status: code, source }, location);
+		if (file) files.push(file);
+	}
+	return { files, limited: budget.limited };
+}
+
 export async function gitPaneChanges(
 	root: string,
 	inputDoc: unknown,
 	signal?: AbortSignal,
 	observe?: RepoObserver,
 	observeFile?: (path: string, stamp: string | undefined) => void,
-) {
+	input: ChangesSelection = {},
+): Promise<PaneChanges> {
 	const doc = inputDoc === undefined ? undefined : paneDocument(inputDoc);
+	const requested = input.prefix === undefined ? undefined : historyPrefix(input.prefix);
+	if (doc !== undefined && requested !== undefined)
+		throw new EditorError("Select either a Git folder or a file.", "invalid");
+	const selection = selectedBase(input.comparisonBase);
 	const end = performance.now() + GIT_TIME;
 	signal?.throwIfAborted();
-	const repo = await paneRepo(root, doc, signal);
+	const repo =
+		requested === undefined ? await paneRepo(root, doc, signal) : await explicitRepo(root, requested, signal);
 	const files: PaneChange[] = [];
 	if (!repo) return { repo: false, prefix: "", branch: "", files, limited: false };
 	const prefix = relative(root, repo.worktree);
@@ -671,7 +843,32 @@ export async function gitPaneChanges(
 	const command = await gitCommand(root, repo, end, signal);
 	if (!command) return { repo: true, prefix, branch: "", files, limited: true };
 	const status = parseStatus(root, repo, await command(["status", ...STATUS_FLAGS], STATUS_BYTES));
+	if (selection?.prefix === prefix) {
+		const comparedWith = selection.commit;
+		if (!(await verifyCommit(command, comparedWith)))
+			return { repo: true, prefix, branch: status.branch, files, limited: true };
+		const result = await movedDiskChanges(root, prefix, command, comparedWith, status, end, signal, observeFile);
+		return { repo: true, prefix, branch: status.branch, comparedWith, ...result };
+	}
+	return {
+		repo: true,
+		prefix,
+		branch: status.branch,
+		...(await defaultDiskChanges(root, prefix, command, status, end, signal, observeFile)),
+	};
+}
+
+async function defaultDiskChanges(
+	root: string,
+	prefix: string,
+	command: Command,
+	status: ReturnType<typeof parseStatus>,
+	end: number,
+	signal?: AbortSignal,
+	observeFile?: (path: string, stamp: string | undefined) => void,
+) {
 	const raw = new Map<string, Change>();
+	const files: PaneChange[] = [];
 	for (const file of status.files) {
 		if (file.status !== "??" || !raw.has(file.path)) raw.set(file.path, fallbackStatus(file.status));
 	}
@@ -690,7 +887,247 @@ export async function gitPaneChanges(
 		const file = diskChange(root, path, code, status.unborn, diff, budget, observeFile);
 		if (file) files.push(file);
 	}
-	return { repo: true, prefix, branch: status.branch, files, limited: budget.limited };
+	return { files, limited: budget.limited };
+}
+
+type HistoryCommit = { id: string; subject: string; author: string; time: number };
+type HistoryFile = { path: string; status: Exclude<Change, "untracked" | "conflicted"> } & Partial<Counts>;
+type HistoryPage = { prefix?: string; anchor?: string; next?: number; limited: boolean; commits: HistoryCommit[] };
+type HistoryFiles = { parent?: string; limited: boolean; files: HistoryFile[] };
+
+async function explicitRepo(root: string, prefix: string, signal?: AbortSignal): Promise<Repo | undefined> {
+	let worktree = root;
+	for (const part of ["", ...(prefix ? prefix.split("/") : [])]) {
+		signal?.throwIfAborted();
+		worktree = join(worktree, part);
+		const entry = await stat(worktree);
+		if (!entry) return;
+		if (!entry.isDirectory() || (await realpath(worktree)) !== worktree) {
+			throw new EditorError("Use the exact Git folder without symlinks.", "invalid");
+		}
+	}
+	return repoAt(root, worktree);
+}
+
+function historyPrefix(value: unknown): string {
+	if (typeof value !== "string") throw new EditorError("Select a Git folder for this history request.", "invalid");
+	return value === "" ? value : fileName(value);
+}
+
+function historyPath(prefix: string, doc: string): string {
+	if (!prefix) return doc;
+	if (!doc.startsWith(`${prefix}/`)) throw new EditorError("Use a file inside the selected Git folder.", "invalid");
+	return fileName(doc.slice(prefix.length + 1));
+}
+
+function commitId(value: unknown): string {
+	if (typeof value !== "string" || !OBJECT_ID.test(value)) {
+		throw new EditorError("Use a full lowercase Git commit ID.", "invalid");
+	}
+	return value;
+}
+
+async function verifyCommit(command: Command, id: string): Promise<boolean> {
+	const resolved = await command(["rev-parse", "--verify", "--quiet", "--end-of-options", `${id}^{commit}`], 512, 1);
+	if (resolved.limited) return false;
+	// An annotated tag, a ref with a hex name, or a partial ID resolves to a different ID.
+	if (resolved.exit || resolved.output.toString().trimEnd() !== id) {
+		throw new EditorError("The Git commit is unavailable or the ID does not identify a commit.", "invalid");
+	}
+	return true;
+}
+
+async function snapshotHead(command: Command): Promise<{ anchor?: string; limited: boolean }> {
+	// Look up HEAD exactly; revision lookup can fall back to a tag named HEAD in an unborn repository.
+	const head = await command(["show-ref", "--head", "--verify", "HEAD"], 512, 128);
+	if (head.limited) return { limited: true };
+	if (head.exit) {
+		const state = (await absentHead(command)).state;
+		if (state === "absent" || state === "limited") return { limited: state === "limited" };
+		throw new EditorError("Git HEAD is unavailable.", "invalid");
+	}
+	const [id, name] = head.output.toString().trimEnd().split(" ");
+	if (name !== "HEAD") throw new EditorError("Invalid Git HEAD record.", "invalid");
+	const anchor = commitId(id);
+	return { anchor, limited: !(await verifyCommit(command, anchor)) };
+}
+
+function readHistoryPage(result: Run, prefix: string, anchor: string, offset: number): HistoryPage {
+	const page: HistoryPage = { prefix, anchor, limited: result.limited, commits: [] };
+	const records = completeRecords(result.output);
+	for (const idBytes of records) {
+		const subject = records.next().value;
+		const author = records.next().value;
+		const time = records.next().value?.toString();
+		const id = idBytes.toString();
+		if (!subject || !author || !time || !OBJECT_ID.test(id) || !/^-?\d+$/u.test(time) || !Number.isSafeInteger(+time)) {
+			page.limited = true;
+			break;
+		}
+		if (page.commits.length === HISTORY_PAGE) {
+			page.next = offset + page.commits.length;
+			break;
+		}
+		page.commits.push({ id, subject: subject.toString(), author: author.toString(), time: Number(time) });
+	}
+	if (page.limited && page.commits.length && page.next === undefined) page.next = offset + page.commits.length;
+	if (page.next !== undefined && page.next > HISTORY_MAX_OFFSET) {
+		delete page.next;
+		page.limited = true;
+	}
+	return page;
+}
+
+type HistoryInput = { prefix?: unknown; doc?: unknown; anchor?: unknown; offset?: unknown };
+
+function historyOffset(offset: unknown, anchor?: string): number {
+	if (offset === undefined) return 0;
+	if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > HISTORY_MAX_OFFSET) {
+		throw new EditorError("Invalid Git history offset.", "invalid");
+	}
+	if (offset !== 0 && !anchor) throw new EditorError("Git history continuation requires its snapshot ID.", "invalid");
+	return offset;
+}
+
+function historyRequest(input: HistoryInput) {
+	const doc = input.doc === undefined ? undefined : paneDocument(input.doc);
+	const anchor = input.anchor === undefined ? undefined : commitId(input.anchor);
+	const offset = historyOffset(input.offset, anchor);
+	const requested = input.prefix === undefined ? undefined : historyPrefix(input.prefix);
+	if (requested === undefined && (doc === undefined || anchor !== undefined || input.offset !== undefined)) {
+		throw new EditorError("Select a Git folder for this history request.", "invalid");
+	}
+	const explicitFile = requested !== undefined && doc !== undefined ? historyPath(requested, doc) : undefined;
+	return { doc, anchor, offset, requested, explicitFile };
+}
+
+export async function gitPaneCommits(root: string, input: HistoryInput, signal?: AbortSignal): Promise<HistoryPage> {
+	const { doc, anchor, offset, requested, explicitFile } = historyRequest(input);
+	const end = performance.now() + GIT_TIME;
+	const repo =
+		requested === undefined ? await paneRepo(root, doc, signal) : await explicitRepo(root, requested, signal);
+	if (!repo) return { limited: false, commits: [] };
+	const prefix = relative(root, repo.worktree);
+	const paths = doc === undefined ? [] : [explicitFile ?? historyPath(prefix, doc)];
+	const command = await gitCommand(root, repo, end, signal);
+	const empty: HistoryPage = { prefix, limited: true, commits: [], ...(anchor ? { anchor } : {}) };
+	if (!command) return empty;
+	const snapshot = anchor ? { anchor, limited: !(await verifyCommit(command, anchor)) } : await snapshotHead(command);
+	if (snapshot.limited || !snapshot.anchor) return { ...empty, ...snapshot };
+	const result = await command(
+		[
+			"log",
+			"-z",
+			"--no-follow",
+			"--no-decorate",
+			"--no-notes",
+			"--no-show-signature",
+			"--no-color",
+			"--no-patch",
+			"--encoding=UTF-8",
+			"--format=%H%x00%s%x00%an%x00%ct",
+			`--skip=${offset}`,
+			`--max-count=${HISTORY_PAGE + 1}`,
+			"--end-of-options",
+			snapshot.anchor,
+			"--",
+			...paths,
+		],
+		STATUS_BYTES,
+	);
+	return readHistoryPage(result, prefix, snapshot.anchor, offset);
+}
+
+export async function gitPaneCommitText(
+	root: string,
+	input: { prefix?: unknown; doc?: unknown; commit?: unknown },
+	signal?: AbortSignal,
+): Promise<PaneBase> {
+	const prefix = historyPrefix(input.prefix);
+	const file = historyPath(prefix, paneDocument(input.doc));
+	const id = commitId(input.commit);
+	const end = performance.now() + GIT_TIME;
+	try {
+		const repo = await explicitRepo(root, prefix, signal);
+		if (!repo) return { state: "notRepository" };
+		const command = await gitCommand(root, repo, end, signal);
+		if (!command || !(await verifyCommit(command, id))) return { state: "limited", prefix };
+		return { ...(await regularTreeText(command, id, file)), prefix };
+	} catch {
+		signal?.throwIfAborted();
+		return { state: "unavailable", prefix };
+	}
+}
+
+async function commitTrees(command: Command, id: string) {
+	const result = await command(["cat-file", "commit", id], STATUS_BYTES);
+	// Git's revision walk can suppress parents at shallow boundaries. Read the actual commit header.
+	const end = result.output.indexOf("\n\n");
+	if (end < 0) {
+		throw new EditorError("The Git commit header is unavailable.", result.limited ? "limit" : "invalid");
+	}
+	const [treeLine, nextLine] = result.output.subarray(0, end).toString().split("\n", 2);
+	if (!treeLine.startsWith("tree ")) throw new EditorError("Invalid Git commit tree.", "invalid");
+	const tree = commitId(treeLine.slice(5));
+	if (tree.length !== id.length) throw new EditorError("Invalid Git commit tree.", "invalid");
+	if (nextLine?.startsWith("parent ")) {
+		const parent = commitId(nextLine.slice(7));
+		if (!(await verifyCommit(command, parent)))
+			throw new EditorError("The Git parent check reached its limit.", "limit");
+		return { tree, parent, before: `${parent}^{tree}` };
+	}
+	if (!nextLine?.startsWith("author ")) throw new EditorError("Invalid Git commit header.", "invalid");
+	// Compare the root against the empty tree for this repository's object format, without writing it.
+	const empty = await command(["hash-object", "-t", "tree", "/dev/null"], 512);
+	if (empty.limited) throw new EditorError("The Git root check reached its limit.", "limit");
+	return { tree, before: commitId(empty.output.toString().trimEnd()) };
+}
+
+function historyFiles(diff: DiskDiff, parent?: string): HistoryFiles {
+	const page: HistoryFiles = { limited: diff.limited, files: [], ...(parent ? { parent } : {}) };
+	for (const [path, fact] of diff.facts) {
+		if (page.files.length === STATUS_FILES || fact.status === "untracked" || fact.status === "conflicted") {
+			page.limited = true;
+			break;
+		}
+		page.files.push({ path, status: fact.status, ...(fact.regular ? diff.counts.get(path) : undefined) });
+	}
+	return page;
+}
+
+export async function gitPaneCommitFiles(
+	root: string,
+	input: { prefix?: unknown; commit?: unknown },
+	signal?: AbortSignal,
+): Promise<HistoryFiles> {
+	const prefix = historyPrefix(input.prefix);
+	const id = commitId(input.commit);
+	const end = performance.now() + GIT_TIME;
+	const repo = await explicitRepo(root, prefix, signal);
+	if (!repo) throw new EditorError("The selected Git folder has no repository.", "not_found");
+	const command = await gitCommand(root, repo, end, signal);
+	if (!command || !(await verifyCommit(command, id)))
+		throw new EditorError("The Git commit check reached its limit.", "limit");
+	const { tree, parent, before } = await commitTrees(command, id);
+	const result = await command(
+		[
+			`--attr-source=${tree}`,
+			"diff-tree",
+			...DIFF_FLAGS,
+			"--ignore-submodules=none",
+			"--no-relative",
+			"--no-commit-id",
+			"--raw",
+			"--numstat",
+			"-r",
+			"-z",
+			before,
+			tree,
+			"--",
+		],
+		STATUS_BYTES,
+	);
+	return historyFiles(diskDiff(result, prefix ? `${prefix}/` : ""), parent);
 }
 
 export async function gitBrowse(

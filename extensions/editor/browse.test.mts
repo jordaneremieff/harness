@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
-import { gitPaneBase, gitPaneChanges } from "./browse-git.ts";
+import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
 import { browse } from "./browse.ts";
 import { PaneGitWatch } from "./pane-git-watch.ts";
 import { startPaneService } from "./pane-service.ts";
@@ -18,12 +18,18 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
 	return path;
 }
 
-function git(root: string, ...args: string[]): void {
-	execFileSync("/usr/bin/git", args, {
+function git(root: string, ...args: string[]): string {
+	return execFileSync("/usr/bin/git", args, {
 		cwd: root,
 		env: { PATH: "/usr/bin:/bin", HOME: "/var/empty", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" },
+		encoding: "utf8",
 		timeout: 5000,
-	});
+	}).trimEnd();
+}
+
+function commit(root: string, ...args: string[]): string {
+	git(root, "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "commit", "-q", ...args);
+	return git(root, "rev-parse", "HEAD");
 }
 
 async function repo(root: string, branch: string, tracked = "tracked.txt"): Promise<void> {
@@ -432,6 +438,140 @@ test("pane Git counts unborn files from disk, leaves unsupported rows visible an
 	assert.deepEqual(await gitPaneBase(root, "empty"), { state: "unavailable", prefix: "" });
 });
 
+test("pane Git compares current bytes against one selected commit, even with a clean HEAD", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	await writeFile(join(root, "deleted.txt"), "one\ntwo");
+	await writeFile(join(root, "returned.txt"), "old\n");
+	await writeFile(join(root, "restored.txt"), "same\n");
+	git(root, "add", ".");
+	commitFixture(root);
+	const commit = git(root, "rev-parse", "HEAD").trim();
+	const comparisonBase = { prefix: "", commit };
+	git(root, "rm", "deleted.txt", "returned.txt", "restored.txt");
+	await writeFile(join(root, "tracked.txt"), "committed\nsecond line\n");
+	await writeFile(join(root, "added.txt"), "new tracked\n");
+	git(root, "add", ".");
+	commitFixture(root);
+
+	const pane = await freshnessPane(t, root);
+	assert.deepEqual((await pane.call("gitChanges", { observe: false })).files, []);
+	const clean = await pane.call("gitChanges", { prefix: "", comparisonBase, observe: false });
+	assert.equal(clean.comparedWith, commit);
+	assert.equal(clean.limited, false);
+	assert.deepEqual(clean.files, [
+		{ path: "added.txt", status: "added", source: "present", added: 1, removed: 0 },
+		{ path: "deleted.txt", status: "deleted", source: "absent", added: 0, removed: 2 },
+		{ path: "restored.txt", status: "deleted", source: "absent", added: 0, removed: 1 },
+		{ path: "returned.txt", status: "deleted", source: "absent", added: 0, removed: 1 },
+		{ path: "tracked.txt", status: "modified", source: "present", added: 2, removed: 1 },
+	]);
+	await writeFile(join(root, "tracked.txt"), "working\n");
+	await writeFile(join(root, "returned.txt"), "new\nlast line");
+	await writeFile(join(root, "restored.txt"), "same\n");
+	await writeFile(join(root, "untracked.txt"), "untracked\n");
+	const working = await pane.call("gitChanges", { doc: "deleted.txt", comparisonBase, observe: false });
+	assert.equal(working.comparedWith, commit);
+	assert.equal(working.limited, false);
+	assert.deepEqual(working.files, [
+		{ path: "added.txt", status: "added", source: "present", added: 1, removed: 0 },
+		{ path: "deleted.txt", status: "deleted", source: "absent", added: 0, removed: 2 },
+		{ path: "returned.txt", status: "modified", source: "present", added: 2, removed: 1 },
+		{ path: "tracked.txt", status: "modified", source: "present", added: 1, removed: 1 },
+		{ path: "untracked.txt", status: "untracked", source: "present", added: 1, removed: 0 },
+	]);
+	assert.deepEqual(await pane.call("gitBase", { doc: "deleted.txt", comparisonBase }), {
+		state: "text",
+		prefix: "",
+		text: "one\ntwo",
+		comparedWith: commit,
+	});
+	assert.deepEqual(await pane.call("gitBase", { doc: "added.txt", comparisonBase }), {
+		state: "absent",
+		prefix: "",
+		comparedWith: commit,
+	});
+	assert.deepEqual(await pane.call("gitBase", { doc: "deleted.txt" }), { state: "absent", prefix: "" });
+	await assert.rejects(
+		pane.call("gitBase", { doc: "tracked.txt", comparisonBase: { prefix: "", commit: `${commit}^` } }),
+	);
+	await assert.rejects(pane.call("gitChanges", { doc: "tracked.txt", prefix: "", comparisonBase, observe: false }));
+});
+
+test("pane Git resolves an exact nested checkout without borrowing a one-shot base or lease", async (t) => {
+	const root = await fixture(t);
+	const inner = join(root, "nested");
+	await mkdir(inner);
+	await repo(root, "outer");
+	await repo(inner, "inner");
+	const outerCommit = git(root, "rev-parse", "HEAD").trim();
+	const innerCommit = git(inner, "rev-parse", "HEAD").trim();
+	git(inner, "checkout", "--detach", "-q");
+	await writeFile(join(inner, "tracked.txt"), "nested text\n");
+	git(inner, "add", "tracked.txt");
+	commitFixture(inner);
+	const pane = await freshnessPane(t, root);
+	await pane.call("watch", { docs: [], changes: true, version: 1 });
+	await pane.call("gitChanges", { prefix: "" });
+	const fallback = await pane.call("gitChanges", {
+		prefix: "nested",
+		comparisonBase: { prefix: "", commit: outerCommit },
+		observe: false,
+	});
+	assert.deepEqual(fallback, { repo: true, prefix: "nested", branch: "HEAD (no branch)", limited: false, files: [] });
+	assert.deepEqual(
+		await pane.call("gitBase", {
+			doc: "nested/tracked.txt",
+			comparisonBase: { prefix: "", commit: outerCommit },
+		}),
+		{ state: "text", prefix: "nested", text: "nested text\n" },
+	);
+	const moved = await pane.call("gitChanges", {
+		prefix: "nested",
+		comparisonBase: { prefix: "nested", commit: innerCommit },
+		observe: false,
+	});
+	assert.equal(moved.comparedWith, innerCommit);
+	assert.deepEqual(moved.files, [
+		{ path: "nested/tracked.txt", status: "modified", source: "present", added: 1, removed: 1 },
+	]);
+	const reset = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
+	assert.deepEqual(
+		reset.events.filter(({ type }: { type: string }) => type === "git"),
+		[{ type: "git", prefixes: [""] }],
+	);
+});
+
+test("pane Git marks a sparse or row-limited moved comparison partial", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	await mkdir(join(root, "omitted"));
+	await writeFile(join(root, "omitted", "example.txt"), "before\n");
+	git(root, "add", ".");
+	commitFixture(root);
+	const commit = git(root, "rev-parse", "HEAD").trim();
+	const input = { comparisonBase: { prefix: "", commit } };
+	await writeFile(join(root, "omitted", "example.txt"), "after\n");
+	git(root, "add", ".");
+	commitFixture(root);
+	git(root, "sparse-checkout", "set", "included");
+	const sparse = await gitPaneChanges(root, undefined, undefined, undefined, undefined, input);
+	assert.equal(sparse.comparedWith, commit);
+	assert.equal(sparse.limited, true);
+	assert.ok(sparse.files.every(({ path }) => path !== "omitted/example.txt"));
+
+	git(root, "sparse-checkout", "disable");
+	await Promise.all(
+		Array.from({ length: 410 }, (_, i) => writeFile(join(root, `added-${String(i).padStart(3, "0")}`), "a\n")),
+	);
+	git(root, "add", ".");
+	commitFixture(root);
+	const capped = await gitPaneChanges(root, undefined, undefined, undefined, undefined, input);
+	assert.equal(capped.comparedWith, commit);
+	assert.equal(capped.files.length, 400);
+	assert.equal(capped.limited, true);
+});
+
 test("pane Git scopes both replies to the nearest repository over its private API", async (t) => {
 	const root = await fixture(t);
 	const agentDir = await fixture(t);
@@ -448,11 +588,11 @@ test("pane Git scopes both replies to the nearest repository over its private AP
 		appPid: process.pid,
 	});
 	t.after(() => service.close());
-	const request = async (op: string, doc?: string) => {
+	const request = async (op: string, doc?: string, fields?: Record<string, unknown>) => {
 		const response = await fetch(`http://127.0.0.1:${service.port}/api`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json", Authorization: `Bearer ${service.token}` },
-			body: JSON.stringify({ op, doc }),
+			body: JSON.stringify({ op, doc, ...fields }),
 			signal: AbortSignal.timeout(3000),
 		});
 		assert.equal(response.status, 200);
@@ -472,7 +612,246 @@ test("pane Git scopes both replies to the nearest repository over its private AP
 		prefix: "linked",
 		text: "original\n",
 	});
-	await assert.rejects(browse(root, { op: "gitChanges" }), /Unknown file navigation operation/);
+	const history = await request("gitCommits", "linked/tracked.txt");
+	assert.equal(history.prefix, "linked");
+	assert.equal(history.anchor, git(linked, "rev-parse", "HEAD"));
+	assert.deepEqual(await request("gitCommits", "not-in-a-worktree"), { commits: [], limited: false });
+	assert.deepEqual(await request("gitCommitFiles", undefined, { prefix: history.prefix, commit: history.anchor }), {
+		limited: false,
+		files: [{ path: "linked/tracked.txt", status: "added", added: 1, removed: 0 }],
+	});
+	assert.deepEqual(
+		await request("gitCommitText", "linked/tracked.txt", { prefix: history.prefix, commit: history.anchor }),
+		{
+			state: "text",
+			prefix: "linked",
+			text: "original\n",
+		},
+	);
+	for (const op of ["gitChanges", "gitCommits", "gitCommitFiles", "gitCommitText"]) {
+		await assert.rejects(browse(root, { op }), /Unknown file navigation operation/);
+	}
+});
+
+test("pane Git history pages stay on the original HEAD after the branch moves", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	const initial = git(root, "rev-parse", "HEAD");
+	const tree = git(root, "rev-parse", "HEAD^{tree}");
+	let tip = initial;
+	for (let i = 1; i <= 51; i++) {
+		tip = git(
+			root,
+			"-c",
+			"user.name=Tester",
+			"-c",
+			"user.email=test@example.invalid",
+			"commit-tree",
+			tree,
+			"-p",
+			tip,
+			"-m",
+			`Commit ${i}`,
+		);
+	}
+	git(root, "update-ref", "HEAD", tip);
+	const first = await gitPaneCommits(root, { prefix: "" });
+	assert.equal(first.anchor, tip);
+	assert.equal(first.prefix, "");
+	assert.equal(first.next, 50);
+	assert.equal(first.limited, false);
+	assert.equal(first.commits.length, 50);
+	assert.deepEqual(first.commits[0], {
+		id: tip,
+		subject: "Commit 51",
+		author: "Tester",
+		time: Number(git(root, "show", "-s", "--format=%ct", tip)),
+	});
+	const intervening = commit(root, "--allow-empty", "-m", "New HEAD");
+	const second = await gitPaneCommits(root, { prefix: "", anchor: first.anchor, offset: first.next });
+	assert.equal(second.anchor, tip);
+	assert.equal(second.next, undefined);
+	assert.equal(second.limited, false);
+	assert.deepEqual(
+		second.commits.map(({ subject }) => subject),
+		["Commit 1", "Initial"],
+	);
+	assert.equal(second.commits[1].id, initial);
+	assert.equal((await gitPaneCommits(root, { prefix: "" })).anchor, intervening);
+	await assert.rejects(gitPaneCommits(root, { prefix: "", offset: 1 }), /requires its snapshot/);
+	await assert.rejects(gitPaneCommits(root, { prefix: "", anchor: tip, offset: 10_001 }), /history offset/);
+});
+
+test("pane Git history resolves a nested repository only on initial file history", async (t) => {
+	const root = await fixture(t);
+	const nested = join(root, "nested");
+	await mkdir(join(nested, "lib"), { recursive: true });
+	await mkdir(join(root, "plain"));
+	await repo(root, "outer");
+	await repo(nested, "inner", "lib/special[1].txt");
+	const initial = git(nested, "rev-parse", "HEAD");
+	await writeFile(join(nested, "lib/special1.txt"), "unrelated commit\n");
+	git(nested, "add", "lib/special1.txt");
+	const tip = commit(nested, "-m", "Other path");
+	await rm(join(nested, "lib"), { recursive: true });
+	await symlink("nested", join(root, "linked-folder"));
+	const doc = "nested/lib/special[1].txt";
+	const byFile = await gitPaneCommits(root, { doc });
+	assert.equal(byFile.prefix, "nested");
+	assert.equal(byFile.anchor, tip);
+	assert.deepEqual(
+		byFile.commits.map(({ id }) => id),
+		[initial],
+	);
+	assert.deepEqual(await gitPaneCommits(root, { prefix: "nested", anchor: tip, doc }), byFile);
+	assert.deepEqual((await gitPaneCommits(root, { prefix: "", doc })).commits, []);
+	assert.deepEqual(await gitPaneCommits(root, { prefix: "plain", doc: "plain/x" }), { commits: [], limited: false });
+	assert.deepEqual(await gitPaneCommitText(root, { prefix: "nested", doc, commit: initial }), {
+		state: "text",
+		prefix: "nested",
+		text: "original\n",
+	});
+	assert.deepEqual(await gitPaneCommitFiles(root, { prefix: "nested", commit: initial }), {
+		limited: false,
+		files: [{ path: doc, status: "added", added: 1, removed: 0 }],
+	});
+	await assert.rejects(gitPaneCommits(root, { doc, anchor: tip }), /Select a Git folder/);
+	await assert.rejects(gitPaneCommits(root, { doc, offset: 0 }), /Select a Git folder/);
+	await assert.rejects(
+		gitPaneCommits(root, { prefix: "nested", doc: "tracked.txt" }),
+		/inside the selected Git folder/,
+	);
+	await assert.rejects(gitPaneCommits(root, { prefix: "../nested" }), /folder-relative/);
+	await assert.rejects(gitPaneCommits(root, { prefix: "linked-folder/missing" }), /without symlinks/);
+});
+
+test("pane Git commit files compare merges to their first actual parent and omit nontext counts", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	const initial = git(root, "rev-parse", "HEAD");
+	await writeFile(join(root, "delete"), "delete me\n");
+	await writeFile(join(root, "becomes-link"), "regular\n");
+	git(root, "add", "--", "delete", "becomes-link");
+	const first = commit(root, "-m", "First parent");
+	git(root, "checkout", "-qb", "side", initial);
+	await writeFile(join(root, "tracked.txt"), "replacement\nnew line\n");
+	await writeFile(join(root, "binary"), Buffer.from([0, 1]));
+	await writeFile(join(root, "large"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
+	git(root, "add", ".");
+	const side = commit(root, "-m", "Second parent");
+	git(root, "checkout", "-q", "main");
+	git(
+		root,
+		"-c",
+		"user.name=Tester",
+		"-c",
+		"user.email=test@example.invalid",
+		"merge",
+		"--no-ff",
+		"--no-commit",
+		"side",
+	);
+	await unlink(join(root, "delete"));
+	await unlink(join(root, "becomes-link"));
+	await symlink("tracked.txt", join(root, "becomes-link"));
+	git(root, "add", "-A");
+	const merge = commit(root, "-m", "Merge changes");
+	assert.equal(git(root, "rev-parse", "HEAD^2"), side);
+	await writeFile(join(root, ".gitattributes"), "tracked.txt -diff\n");
+	await writeFile(join(root, "tracked.txt"), "uncommitted working text\n");
+	const input = { prefix: "", commit: merge };
+	const facts = await gitPaneCommitFiles(root, input);
+	assert.equal(facts.parent, first);
+	assert.equal(facts.limited, false);
+	assert.deepEqual(
+		facts.files.filter(({ path }) => path !== "large"),
+		[
+			{ path: "becomes-link", status: "typeChanged" },
+			{ path: "binary", status: "added" },
+			{ path: "delete", status: "deleted", added: 0, removed: 1 },
+			{ path: "tracked.txt", status: "modified", added: 2, removed: 1 },
+		],
+	);
+	assert.deepEqual(await gitPaneCommitText(root, { ...input, doc: "tracked.txt" }), {
+		state: "text",
+		prefix: "",
+		text: "replacement\nnew line\n",
+	});
+	for (const [doc, state] of [
+		["becomes-link", "unavailable"],
+		["binary", "unavailable"],
+		["delete", "absent"],
+		["large", "limited"],
+	]) {
+		assert.deepEqual(await gitPaneCommitText(root, { ...input, doc }), { state, prefix: "" });
+	}
+	const blob = git(root, "rev-parse", "HEAD:tracked.txt");
+	git(root, "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "tag", "-am", "Annotated", "tag");
+	const tag = git(root, "rev-parse", "refs/tags/tag");
+	const wrongWidth = "a".repeat(64);
+	git(root, "update-ref", `refs/tags/${wrongWidth}`, merge);
+	for (const id of [blob, tag, wrongWidth]) {
+		await assert.rejects(gitPaneCommitFiles(root, { prefix: "", commit: id }), /does not identify a commit/);
+		assert.deepEqual(await gitPaneCommitText(root, { prefix: "", doc: "tracked.txt", commit: id }), {
+			state: "unavailable",
+			prefix: "",
+		});
+	}
+	for (const id of ["HEAD", `${merge}^`, merge.slice(1), merge.toUpperCase()]) {
+		await assert.rejects(gitPaneCommits(root, { prefix: "", anchor: id }), /full lowercase/);
+	}
+	await writeFile(join(root, ".git", "shallow"), `${merge}\n`);
+	await unlink(join(root, ".git", "objects", first.slice(0, 2), first.slice(2)));
+	assert.equal((await gitPaneCommits(root, { prefix: "" })).commits.length, 1);
+	await assert.rejects(gitPaneCommitFiles(root, input), /does not identify a commit/);
+});
+
+test("pane Git history accepts SHA-256 IDs and distinguishes a root from an unborn branch", async (t) => {
+	const root = await fixture(t);
+	git(root, "init", "-q", "-b", "main", "--object-format=sha256");
+	assert.deepEqual(await gitPaneCommits(root, { prefix: "" }), { prefix: "", commits: [], limited: false });
+	await writeFile(join(root, "first"), "text\n");
+	git(root, "add", "first");
+	const id = commit(root, "-m", "Root");
+	assert.equal(id.length, 64);
+	assert.equal((await gitPaneCommits(root, { prefix: "", anchor: id })).commits[0].id, id);
+	assert.deepEqual(await gitPaneCommitFiles(root, { prefix: "", commit: id }), {
+		limited: false,
+		files: [{ path: "first", status: "added", added: 1, removed: 0 }],
+	});
+	assert.deepEqual(await gitPaneCommitText(root, { prefix: "", commit: id, doc: "first" }), {
+		prefix: "",
+		state: "text",
+		text: "text\n",
+	});
+	const short = id.slice(0, 40);
+	await assert.rejects(gitPaneCommitFiles(root, { prefix: "", commit: short }), /does not identify a commit/);
+	await assert.rejects(gitPaneCommits(root, { prefix: "" }, AbortSignal.abort()), { name: "AbortError" });
+	git(root, "update-ref", "refs/tags/HEAD", id);
+	git(root, "symbolic-ref", "HEAD", "refs/heads/unborn");
+	assert.deepEqual(await gitPaneCommits(root, { prefix: "" }), { prefix: "", commits: [], limited: false });
+});
+
+test("pane Git history reports limits without incomplete records", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	await Promise.all(
+		Array.from({ length: 405 }, (_, i) => writeFile(join(root, `item-${String(i).padStart(3, "0")}`), "new\n")),
+	);
+	git(root, "add", ".");
+	const largeCommit = commit(root, "-m", "Many files");
+	const first = await gitPaneCommitFiles(root, { prefix: "", commit: largeCommit });
+	assert.equal(first.limited, true);
+	assert.equal(first.files.length, 400);
+	assert.deepEqual(first.files[399], { path: "item-399", status: "added", added: 1, removed: 0 });
+	await writeFile(join(root, "message"), `${"X".repeat(300 * 1024)}\n`);
+	const oversized = commit(root, "--allow-empty", "-F", "message");
+	assert.deepEqual(await gitPaneCommits(root, { prefix: "" }), {
+		prefix: "",
+		anchor: oversized,
+		limited: true,
+		commits: [],
+	});
 });
 
 async function freshnessPane(t: Parameters<typeof fixture>[0], root: string) {

@@ -50,6 +50,49 @@ struct WorkspaceScreenTests {
         screen.view.layoutSubtreeIfNeeded()
     }
 
+    @Test func diffMenusUseTheClickedTabAndRejectAnOldStatusTarget() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.baseText = "let old = 1\nreturn 3"
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 820)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let first = try #require(screen.currentEditor)
+        try await eventually { first.comparison?.hunks.count == 1 }
+        let status = try #require(children(screen.view, WorkspaceButton.self).first { $0.accessibilityLabel() == "Show Diff" })
+        let event = try pointer(.rightMouseDown, x: 0, in: window)
+        func item(_ id: String, in menu: NSMenu) throws -> NSMenuItem {
+            try #require(menu.items.first { $0.representedObject as? String == id })
+        }
+        let original = try #require(status.menu(for: event))
+        #expect(original.items.compactMap { $0.representedObject as? String } == ["git.toggleDiff", "change.next", "change.previous", "git.showChanges"])
+        #expect(original.items.map(\.isSeparatorItem) == [false, true, false, false, false])
+        let show = try item("git.showChanges", in: original)
+        for _ in 0..<2 {
+            original.performActionForItem(at: original.index(of: show))
+            #expect(screen.registry.command("view.git")?.isOn?() == true)
+        }
+        try await screen.open("b.swift")
+        let second = try #require(screen.currentEditor)
+        original.performActionForItem(at: try original.index(of: item("git.toggleDiff", in: original)))
+        #expect(screen.currentSourceEditor === second)
+
+        let tab = try tab(api.primary, in: screen.view)
+        let tabMenu = try #require(tab.menu(for: event))
+        let enter = try item("git.toggleDiff", in: tabMenu)
+        #expect(enter.title == "Show Diff   cmd+option+Y")
+        tabMenu.performActionForItem(at: tabMenu.index(of: enter))
+        #expect(screen.currentEditor === first && screen.currentSourceEditor == nil)
+        let diffMenu = try #require(status.menu(for: event))
+        #expect(try item("git.toggleDiff", in: diffMenu).title == "Show Source   cmd+option+Y")
+        let exitMenu = try #require(tab.menu(for: event))
+        let exit = try item("git.toggleDiff", in: exitMenu)
+        #expect(exit.title == "Show Source   cmd+option+Y")
+        exitMenu.performActionForItem(at: exitMenu.index(of: exit))
+        #expect(screen.currentSourceEditor === first)
+    }
+
     @Test func sidebarWidthKeepsAUsableStageAndReturnsToTheChosenWidth() {
         #expect(WorkspaceLayout.sidebar(chosen: nil, pane: 900) == 288)
         #expect(WorkspaceLayout.sidebar(chosen: 438, pane: 900) == 438)
@@ -83,6 +126,70 @@ struct WorkspaceScreenTests {
         #expect(screen.registry.run("git.toggleDiff"))
         try await screen.open(api.primary, line: 2)
         #expect(screen.currentSourceEditor === editor && editor.caretPosition.line == 2)
+    }
+
+    @Test func diffStatusFitsTheCommitAndPreservesActionsAndAnUnsentWarning() throws {
+        _ = NSApplication.shared
+        let chrome = WorkspaceChrome(root: "/project")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = chrome
+        defer { chrome.clearNotice(); window.contentView = nil }
+        func resize(_ width: CGFloat) {
+            window.setContentSize(NSSize(width: width, height: 520))
+            chrome.layoutSubtreeIfNeeded()
+        }
+        chrome.setEditorStatus(branch: "main", position: "Line 12, Column 3", compactPosition: "Ln 12, Col 3",
+                               indentation: "Spaces: 4", language: "Swift", format: "LF")
+        chrome.setStatus("", "Draft", canSave: true)
+        chrome.setSessionStatus("Editor session")
+        let item = (title: "2 changes vs 1a2b3c4", help: "Show Diff: +2 −1 lines (cmd+option+Y)")
+        let commit = "1a2b3c4" + String(repeating: "a", count: 33)
+        chrome.setDiffButton(item, showing: false, comparisonCommit: commit)
+        resize(760)
+        let button = try #require(children(chrome, WorkspaceButton.self).first { $0.accessibilityLabel() == "Show Diff" })
+        let foot = try #require(button.superview)
+        #expect(button.title == item.title && button.imagePosition == .imageLeading)
+        #expect(button.frame.width >= button.fittingSize.width && foot.bounds.contains(button.frame))
+        resize(210)
+        #expect(button.title == "1a2b3c4" && button.imagePosition == .noImage)
+        #expect(button.frame.width >= button.fittingSize.width && foot.bounds.contains(button.frame))
+        #expect(button.accessibilityLabel() == "Show Diff" && button.accessibilityValue() as? String == item.title)
+        #expect(button.accessibilityHelp()?.contains(item.help) == true && button.toolTip?.contains(item.title) == true)
+        var toggles = 0
+        var resets = 0
+        chrome.onToggleDiff = { toggles += 1 }
+        chrome.onContextMenu = { target in
+            guard case .diff = target else { return nil }
+            let menu = NSMenu()
+            menu.addItem(WorkspaceChoice("Compare with Last Commit") { resets += 1 })
+            return menu
+        }
+        button.performClick(nil)
+        let menu = try #require(button.menu(for: pointer(.rightMouseDown, x: 80, in: window)))
+        let reset = try #require(menu.items.first { $0.title == "Compare with Last Commit" })
+        NSApp.sendAction(try #require(reset.action), to: reset.target, from: reset)
+        #expect(toggles == 1 && resets == 1)
+
+        let warning = "Send or clear the unsent request before closing Editor."
+        chrome.notify(warning)
+        let notice = try #require(children(foot, NSTextField.self).first { $0.stringValue == warning })
+        let font = try #require(notice.font)
+        let noticeWidth = ceil((warning as NSString).size(withAttributes: [.font: font]).width) + 4
+        let wrap = try #require(children(foot, WorkspaceButton.self).first { $0.toolTip == "Wrap lines" })
+        let fixedWidth = button.frame.minX + (foot.bounds.width - wrap.frame.minX)
+        resize(fixedWidth + button.frame.width + noticeWidth + 20)
+        #expect(button.title == "1a2b3c4")
+        #expect(!notice.isHidden && notice.frame.width >= noticeWidth && !notice.frame.intersects(button.frame))
+        chrome.clearNotice()
+        resize(760)
+        #expect(button.title == item.title)
+
+        chrome.setDiffButton(("1 change", "Show Diff"), showing: false)
+        resize(210)
+        #expect(button.title == "1 change" && button.imagePosition == .imageLeading)
+        #expect(button.frame.width <= foot.bounds.width * 0.29 && foot.bounds.contains(button.frame))
+        #expect(button.accessibilityValue() as? String == "1 change" && button.toolTip == "Show Diff")
     }
 
     @Test func changeCommandsSendWorkspaceAndSourceRequestsToTheSamePolicy() async throws {
@@ -501,7 +608,10 @@ struct WorkspaceScreenTests {
         #expect((paneMenu.items.first as? WorkspaceChoice)?.contextWindow === window)
         #expect(textMenu.items.prefix(2).compactMap { $0.representedObject as? String } == ["collaboration.ask", "collaboration.addNote"])
         let paths = try #require(textMenu.items.first { $0.title == "Copy Path" }?.submenu)
-        #expect(paths.items.map(\.title) == ["Path", "Relative Path", "Reference"])
+        #expect(paths.items.map(\.title) == ["Relative Path", "Full Path", "Reference"])
+        #expect(screen.registry.command("file.copyPath")?.title == "Copy Path")
+        #expect(screen.registry.command("file.copyRelativePath")?.title == "Copy Relative Path")
+        #expect(screen.registry.command("file.copyReference")?.title == "Copy Reference")
         let go = try #require(textMenu.items.first { $0.title == "Go to" }?.submenu)
         #expect(try item("go.line", in: go).isEnabled)
         let edit = try #require(textMenu.items.first { $0.title == "Edit" }?.submenu)
@@ -509,7 +619,9 @@ struct WorkspaceScreenTests {
         #expect(!textMenu.items.contains { ["git.showChange", "git.revertChange"].contains($0.representedObject as? String ?? "") })
         #expect(try item("collaboration.addNote", in: gutterMenu).title == "Add Note on Line…")
         #expect(try item("line.copy", in: gutterMenu).isEnabled)
-        #expect(try item("file.copyReference", in: gutterMenu).title == "Copy Reference")
+        let gutterPaths = try #require(gutterMenu.item(withTitle: "Copy Path")?.submenu)
+        #expect(gutterPaths.items.map(\.title) == ["Relative Path", "Full Path", "Reference"])
+        #expect(try item("file.copyReference", in: gutterPaths).isEnabled)
         let minimapIDs = minimapMenu.items.compactMap { $0.representedObject as? String }
         #expect(minimapIDs == ["view.minimap", "collaboration.paneNote"] ||
             minimapIDs == ["view.minimap", "git.toggleDiff", "collaboration.paneNote"])
@@ -543,6 +655,92 @@ struct WorkspaceScreenTests {
         })
         #expect(findField.stringValue.isEmpty)
         #expect(source.selectedRange() == end)
+    }
+
+    @Test func workingDiffLineActionsUseTheClickedDraftAnchorWithoutMovingTheCaret() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.baseText = "old heading\n  👋🏽 context\nold tail\n"
+        api.text = "new heading\nadded line\n  👋🏽 context\nnew tail\n"
+        api.onDisk = api.text
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 950)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let editor = try #require(screen.currentEditor)
+        try await eventually { editor.comparison?.hunks.count == 2 }
+        let source = editor.textView
+        let caret = NSRange(location: 1, length: 0)
+        source.setSelectedRange(caret)
+        var asks: [TrackedDraftRange] = [], notes: [Fields] = []
+        editor.onAsk = { asks.append($0) }
+        editor.onNote = { notes.append($0) }
+        #expect(screen.registry.run("git.toggleDiff"))
+        screen.view.layoutSubtreeIfNeeded()
+        let stage = try #require(children(screen.view, FileDiffStage.self).first)
+        let table = try #require(children(stage, NSTableView.self).first)
+        let model = try #require(stage.shownComparison)
+        let firstHunk = stage.selectedHunkID
+        let ask = "collaboration.ask", note = "collaboration.addNote"
+        let viewRows = FileDiffRows(model)
+        let contextRow = try #require((0..<viewRows.count).first {
+            guard case .line(let row) = viewRows[$0] else { return false }
+            return row.kind == .context && row.newLine == 2 && row.oldLine == 1
+        })
+        func menu(at row: Int) throws -> NSMenu {
+            let rect = table.rect(ofRow: row)
+            let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            return try #require(table.menu(for: pointer(.rightMouseDown, x: point.x, y: point.y, in: window)))
+        }
+        func index(_ id: String, in menu: NSMenu) throws -> Int {
+            try #require(menu.items.firstIndex { $0.representedObject as? String == id })
+        }
+        let context = try menu(at: contextRow)
+        let askIndex = try index(ask, in: context)
+        let noteIndex = try index(note, in: context)
+        #expect(context.items[askIndex].title.hasPrefix("Ask About Line…"))
+        #expect(context.items[noteIndex].title == "Add Note on Line…")
+        let removed = try menu(at: 0)
+        let added = try menu(at: 1)
+        for menu in [removed, added] {
+            #expect(!menu.items.contains { $0.title.hasPrefix("Ask About Line…") || $0.representedObject as? String == note })
+            #expect(menu.items.contains { $0.representedObject as? String == "git.revertChange" })
+        }
+        source.isEditable = false
+        #expect(try menu(at: contextRow).items.allSatisfy { ![ask, note].contains($0.representedObject as? String ?? "") })
+        context.performActionForItem(at: askIndex)
+        context.performActionForItem(at: noteIndex)
+        #expect(asks.isEmpty && notes.isEmpty)
+        source.isEditable = true
+
+        context.performActionForItem(at: noteIndex)
+        try await eventually { notes.count == 1 }
+        #expect(stage.isShowingDiff && stage.selectedHunkID == firstHunk && source.selectedRange() == caret)
+        context.performActionForItem(at: askIndex)
+        #expect(!stage.isShowingDiff && source.selectedRange() == caret)
+        let span = try #require(asks.first)
+        let asked = try await editor.requestAnchor(span)
+        let clicked = (api.text as NSString).range(of: "  👋🏽 context")
+        for anchor in [asked, try #require(notes.first)] {
+            #expect(anchor["doc"] as? String == api.primary)
+            #expect(anchor["rev"] as? Int == api.rev)
+            #expect(anchor["start"] as? Int == clicked.location && anchor["end"] as? Int == NSMaxRange(clicked))
+        }
+
+        #expect(screen.registry.run("git.toggleDiff"))
+        screen.view.layoutSubtreeIfNeeded()
+        #expect(stage.shownComparison?.id == model.id)
+        context.performActionForItem(at: askIndex)
+        context.performActionForItem(at: noteIndex)
+        #expect(stage.isShowingDiff && asks.count == 1 && notes.count == 1)
+        let currentMenu = try menu(at: contextRow)
+        let currentAsk = try index(ask, in: currentMenu)
+        let currentNote = try index(note, in: currentMenu)
+        source.insertText("inserted\n", replacementRange: NSRange(location: 0, length: 0))
+        currentMenu.performActionForItem(at: currentAsk)
+        currentMenu.performActionForItem(at: currentNote)
+        try await eventually { editor.comparison?.id != nil && editor.comparison?.id != model.id }
+        #expect(stage.isShowingDiff && asks.count == 1 && notes.count == 1)
     }
 
     @Test func textNoteReceivesReplyAndDraftWithoutOpeningTheComposedTab() async throws {
@@ -916,6 +1114,9 @@ struct WorkspaceScreenTests {
         let menu = try #require(inactive.menu(for: event))
         #expect(!menu.allowsContextMenuPlugIns)
         #expect(screen.currentEditor?.doc == "b.swift")
+        let paths = try #require(menu.item(withTitle: "Copy Path")?.submenu)
+        #expect(paths.items.map(\.title) == ["Relative Path", "Full Path"])
+        #expect(paths.items.map { $0.representedObject as? String } == ["file.copyRelativePath", "file.copyPath"])
         let close = try #require(menu.items.first { $0.representedObject as? String == "file.closeTab" })
         #expect(close.title == "Close Tab   cmd+W" && close.attributedTitle != nil)
         #expect(NSApp.sendAction(try #require(close.action), to: close.target, from: close))

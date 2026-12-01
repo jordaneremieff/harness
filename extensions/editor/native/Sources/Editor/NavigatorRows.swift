@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 final class NavigatorNode {
-    enum Kind { case folder, file, more, section, tab }
+    enum Kind { case folder, file, more, section, tab, commit }
     let kind: Kind
     let path: String
     let title: String
@@ -194,18 +194,14 @@ final class NavigatorCell: NSTableCellView {
         let removeWidth = min(textWidth, labelWidth(removals))
         let addWidth = min(textWidth - removeWidth, labelWidth(additions))
         let countsWidth = addWidth + removeWidth
-        let besideCounts = max(0, textWidth - countsWidth - (countsWidth > 0 ? gap : 0))
-        let countsWithName = countsWidth > 0 && labelWidth(detail) > besideCounts
-        let firstLineWidth = countsWithName ? besideCounts : textWidth
+        let firstLineWidth = max(0, textWidth - countsWidth - (countsWidth > 0 ? gap : 0))
         let nameFit = labelWidth(name)
         let showInlineContext = !contextOnOwnLine && !context.stringValue.isEmpty && nameFit + gap + 24 <= firstLineWidth
         name.frame = NSRect(x: left, y: y, width: showInlineContext ? nameFit : firstLineWidth, height: textHeight)
         editor?.frame = NSRect(x: left - 3, y: y, width: textWidth + 3, height: textHeight)
-        let detailY = y - detailSpace
-        detail.frame = NSRect(x: left, y: detailY, width: countsWithName ? textWidth : besideCounts, height: detailSpace)
-        let countsY = countsWithName ? y : detailY, countsHeight = countsWithName ? textHeight : detailSpace
-        additions.frame = NSRect(x: left + textWidth - countsWidth, y: countsY, width: addWidth, height: countsHeight)
-        removals.frame = NSRect(x: left + textWidth - removeWidth, y: countsY, width: removeWidth, height: countsHeight)
+        detail.frame = NSRect(x: left, y: y - detailSpace, width: textWidth, height: detailSpace)
+        additions.frame = NSRect(x: left + textWidth - countsWidth, y: y, width: addWidth, height: textHeight)
+        removals.frame = NSRect(x: left + textWidth - removeWidth, y: y, width: removeWidth, height: textHeight)
         if contextOnOwnLine {
             context.frame = NSRect(x: left, y: y - detailSpace - contextSpace, width: textWidth, height: contextSpace)
         } else {

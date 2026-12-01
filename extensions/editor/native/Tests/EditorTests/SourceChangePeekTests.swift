@@ -140,17 +140,20 @@ struct SourceChangePeekTests {
         let revealed = text.convert(clip.bounds, from: clip)
         #expect(revealed.minY <= first.minY && revealed.maxY >= band.frame.maxY)
 
-        for width: CGFloat in [818, 222] {
+        for (width, x): (CGFloat, CGFloat) in [(818, 120), (222, 260)] {
             window.setContentSize(NSSize(width: width, height: 440))
             editor.view.layoutSubtreeIfNeeded()
             let originalY = band.frame.minY
-            let start = NSPoint(x: 120, y: band.frame.minY + 7)
+            let start = NSPoint(x: x, y: band.frame.minY + 7)
             clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: start, size: clip.bounds.size)).origin)
             editor.scroll.reflectScrolledClipView(clip)
             band.layoutSubtreeIfNeeded()
             let viewport = text.convert(clip.bounds, from: clip)
-            #expect(viewport.minX > 0)
-            #expect(band.frame.minX > viewport.minX && band.frame.maxX < viewport.maxX)
+            #expect(viewport.minX == x)
+            let leftMargin = min(text.textContainerInset.width, floor(viewport.width / 8))
+            #expect(band.frame.minX == viewport.minX + leftMargin)
+            #expect(band.frame.maxX == viewport.maxX)
+            #expect(band.visibleRect.maxX == band.bounds.maxX)
             #expect(band.frame.minY == originalY && band.frame.minY < viewport.minY)
             #expect(band.visibleRect.height > 0 && band.visibleRect.height < band.bounds.height)
             for name in ["Close Change Peek", "Previous Change", "Next Change", "Show Diff", "Revert Change", "Note on File…", "Copy Old Text"] {
@@ -162,6 +165,37 @@ struct SourceChangePeekTests {
         try #require(button("Close Change Peek", in: band)).performClick(nil)
         #expect(band.superview == nil && text.selectedRange() == selection && window.firstResponder === text)
         #expect(editor.scroll.gutter.changePeekCoverage == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func copyActionsReportTheirResultWithoutLeavingSource() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let api = PeekTestAPI()
+        let screen = WorkspaceScreen(api: api, root: "/project", pasteboard: board)
+        let window = makeWindow(screen.view)
+        defer { screen.stop(); window.contentView = nil }
+        try await screen.start(file: api.doc)
+        let editor = try #require(screen.currentEditor)
+        try await until { editor.comparison?.hunks.count == 2 }
+        let selected = NSRange(location: 0, length: 3)
+        editor.textView.setSelectedRange(selected)
+        func check(_ text: String, _ notice: String) {
+            #expect(board.string(forType: .string) == text)
+            let status = descendants(screen.chrome).compactMap { $0 as? NSTextField }.first { $0.stringValue == notice }
+            #expect(status != nil && status?.isHiddenOrHasHiddenAncestor == false)
+        }
+        let hunk = try #require(editor.comparison?.hunks.first)
+        #expect(screen.showSourceChangePeek(hunk.id, in: editor))
+        let band = try #require(editor.textView.subviews.compactMap { $0 as? SourceChangePeek }.first)
+        try #require(button("Copy Old Text", in: band)).performClick(nil)
+        check("old one\n", "Old text copied.")
+        #expect(editor.shownChangePeek == hunk.id && window.firstResponder === editor.textView)
+        #expect(screen.registry.run("edit.copy")); check("new", "Text copied.")
+        #expect(screen.registry.run("line.copy")); check("new one\n", "Line copied.")
+        #expect(screen.registry.run("file.copyReference")); check("sample.swift:1", "Reference copied.")
+        #expect(screen.registry.run("file.copyRelativePath")); check("sample.swift", "Relative path copied.")
+        #expect(screen.registry.run("file.copyPath")); check("/project/sample.swift", "Path copied.")
+        #expect(editor.textView.selectedRange() == selected && !editor.hasPending)
     }
 
     @Test(.timeLimit(.minutes(1))) func theShortWorkspaceShowsBothChangeRowsBelowTheSourceAnchor() async throws {

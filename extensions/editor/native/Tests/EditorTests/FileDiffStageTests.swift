@@ -287,6 +287,41 @@ struct FileDiffStageTests {
         #expect(stage.selectedHunkID == fresh.hunks.first?.id && clip.bounds.minY == 0)
     }
 
+    @Test func explicitBaseSwitchDropsPositionAndPendingActionsEvenWhenBaseTextMatches() throws {
+        _ = NSApplication.shared
+        let old = (1...30).map { "old \($0)\ncontext \($0)\n" }.joined()
+        let new = (1...30).map { "new \($0)\ncontext \($0)\n" }.joined()
+        let first = try #require(CodeChangeDiff.compare(base: old, current: new))
+        let refreshed = try #require(CodeChangeDiff.compare(base: old, current: new + "last line\n"))
+        let stage = FileDiffStage(source: NSView(), path: "sample.txt")
+        let window = makeWindow(stage)
+        defer { window.contentView = nil }
+        stage.update(.ready(first))
+        stage.showDiff(hunk: first.hunks[20].id)
+        stage.layoutSubtreeIfNeeded()
+        let table = try #require(visibleDescendants(stage).compactMap { $0 as? NSTableView }.first)
+        let clip = try #require(table.enclosingScrollView?.contentView)
+        #expect(stage.selectedHunkID == first.hunks[20].id && clip.bounds.minY > 0)
+        #expect(stage.preserveSelectionAfterRevert(first.hunks[20].id) { true })
+
+        stage.update(.loading)
+        stage.showDiff(hunk: refreshed.hunks[19].id, focus: false)
+        stage.invalidateComparisonForBaseChange()
+        #expect(stage.isShowingDiff && stage.selectedHunkID == nil && table.numberOfRows == 0)
+        stage.update(.ready(refreshed))
+        stage.layoutSubtreeIfNeeded()
+        #expect(stage.selectedHunkID == refreshed.hunks.first?.id && clip.bounds.minY == 0)
+
+        stage.showDiff(hunk: refreshed.hunks[20].id)
+        stage.layoutSubtreeIfNeeded()
+        #expect(clip.bounds.minY > 0)
+        stage.invalidateComparisonForBaseChange()
+        #expect(stage.isShowingDiff && stage.selectedHunkID == nil && table.numberOfRows == 0)
+        stage.update(.ready(refreshed))
+        stage.layoutSubtreeIfNeeded()
+        #expect(stage.selectedHunkID == refreshed.hunks.first?.id && clip.bounds.minY == 0)
+    }
+
     @Test func contextMenuUsesTheClickedUnchangedLineWithoutSelectingIt() throws {
         _ = NSApplication.shared
         let model = try #require(CodeChangeDiff.compare(base: "old\ncontext\nold two\n", current: "new\ncontext\nnew two\n"))
@@ -334,6 +369,10 @@ struct FileDiffStageTests {
 
         let historical = FileDiffStage(source: nil, path: "file.txt", historicalRevision: "abc")
         historical.menuRegistry = CommandRegistry()
+        historical.sourceTargetForRow = { _, _ in
+            Issue.record("Historical context must not resolve a live draft target")
+            return nil
+        }
         historical.stepsAcrossFiles = true
         historical.onOpenSourceLine = { _ in Issue.record("Historical rows must not open live source") }
         historical.onShowSource = { Issue.record("Historical rows must not show live source") }
@@ -342,8 +381,19 @@ struct FileDiffStageTests {
         let window = makeWindow(historical)
         defer { window.contentView = nil }
         historical.update(.ready(model)); historical.showDiff(); historical.layoutSubtreeIfNeeded()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var notice: String?
+        historical.clipboard = EditorClipboard(pasteboard: board, notify: { notice = $0 })
         let menu = try rowMenu(in: historical, window: window, row: 0)
-        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Copy Line", "Copy Reference", "Next Change", "Previous Change"])
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Copy Line"))
+        #expect(board.string(forType: .string) == "old" && notice == "Line copied.")
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Copy Reference"))
+        #expect(board.string(forType: .string) == "file.txt (commit abc) (old line 1)" && notice == "Reference copied.")
+        let readOnlyTitles = ["Copy Line", "Copy Reference", "Next Change", "Previous Change"]
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == readOnlyTitles)
+        let context = try rowMenu(in: historical, window: window, row: 2)
+        #expect(context.items.filter { !$0.isSeparatorItem }.map(\.title) == readOnlyTitles)
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Next Change"))
         #expect(historical.selectedHunkID == model.hunks.last?.id)
     }
@@ -467,22 +517,107 @@ struct FileDiffStageTests {
         defer { window.contentView = nil }
         stage.update(.ready(comparison))
         stage.showDiff(hunk: comparison.hunks.last?.id)
-        for width: CGFloat in [818, 618, 210] {
+        let movedCommit = "1a2b3c4" + String(repeating: "a", count: 33)
+        stage.onCompareWithLastCommit = {}
+        for commit in [nil, movedCommit] {
+            stage.comparisonCommit = commit
+            for width: CGFloat in [818, 618, 210] {
+                window.setContentSize(NSSize(width: width, height: 480))
+                stage.layoutSubtreeIfNeeded()
+                let views = visibleDescendants(stage)
+                let label = try #require(views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Change 50 of 50") })
+                #expect(label.stringValue.hasSuffix("+50   −50"))
+                let font = try #require(label.font)
+                let drawingWidth = try #require(label.cell?.drawingRect(forBounds: label.bounds).width)
+                let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
+                #expect(drawingWidth >= textWidth)
+                let source = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Source" })
+                #expect(source.isEnabled && source.superview?.bounds.contains(source.frame) == true)
+                #expect(!source.frame.intersects(label.frame))
+                let previous = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Previous" })
+                #expect(previous.imagePosition == (width == 210 ? .imageOnly : .imageLeading))
+                let reset = views.compactMap { $0 as? NSButton }.filter { $0.title == "Compare with Last Commit" }
+                #expect(reset.count == (commit == nil ? 0 : 1))
+                #expect(reset.allSatisfy { $0.frame.minY > max(label.frame.maxY, source.frame.maxY) })
+            }
+        }
+    }
+
+    @Test func movedBaseHeaderKeepsItsLabelAndOneResetActionInsideTheStage() throws {
+        _ = NSApplication.shared
+        let stage = FileDiffStage(source: NSView(), path: "sample.txt")
+        let window = makeWindow(stage, width: 620)
+        defer { window.contentView = nil }
+        let commit = "1a2b3c4" + String(repeating: "a", count: 33)
+        var resets = 0
+        stage.onCompareWithLastCommit = { resets += 1 }
+        stage.comparisonCommit = commit
+        stage.update(.loading)
+        #expect(!visibleDescendants(stage).compactMap { $0 as? NSTextField }.contains { $0.toolTip == commit })
+        stage.showDiff(focus: false)
+        stage.layoutSubtreeIfNeeded()
+        let label = try #require(visibleDescendants(stage).compactMap { $0 as? NSTextField }.first { $0.toolTip == commit })
+        let reset = try #require(visibleDescendants(stage).compactMap { $0 as? NSButton }.first { $0.title == "Compare with Last Commit" })
+        let toolbar = try #require(label.superview)
+        #expect(label.stringValue == "Compared with 1a2b3c4")
+        #expect(label.frame.intersects(reset.frame) == false)
+        #expect(abs(label.frame.midY - reset.frame.midY) < 5)
+        for width: CGFloat in [210, 125] {
             window.setContentSize(NSSize(width: width, height: 480))
             stage.layoutSubtreeIfNeeded()
-            let views = visibleDescendants(stage)
-            let label = try #require(views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Change 50 of 50") })
-            #expect(label.stringValue.hasSuffix("+50   −50"))
-            let font = try #require(label.font)
-            let drawingWidth = try #require(label.cell?.drawingRect(forBounds: label.bounds).width)
-            let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
-            #expect(drawingWidth >= textWidth)
-            let source = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Source" })
-            #expect(source.isEnabled && source.superview?.bounds.contains(source.frame) == true)
-            #expect(!source.frame.intersects(label.frame))
-            let previous = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Previous" })
-            #expect(previous.imagePosition == (width == 210 ? .imageOnly : .imageLeading))
+            #expect(toolbar.bounds.contains(label.frame) && toolbar.bounds.contains(reset.frame))
+            #expect(label.frame.height > 0 && reset.frame.height > 0)
+            #expect(label.frame.maxY <= reset.frame.minY)
         }
+        reset.performClick(nil)
+        #expect(resets == 1)
+        stage.comparisonCommit = nil
+        #expect(label.isHidden && reset.isHidden)
+        reset.performClick(nil)
+        #expect(resets == 1)
+    }
+
+    @Test func baseChangeClearsOldMarksAndRevertWithoutMovingTheSourceCaret() {
+        _ = NSApplication.shared
+        let draft = "new one\nsame\nsame\nsame\nnew two\n"
+        let old = "old one\nsame\nsame\nsame\nold two\n"
+        let one = "old one\nsame\nsame\nsame\nnew two\n"
+        let commit = "1a2b3c4" + String(repeating: "a", count: 33)
+        let editor = CodeEditor(api: FileDiffTestAPI(), record: ["doc": "sample.txt", "rev": 1, "dirty": true, "text": draft])
+        defer { editor.stop() }
+        let page = WorkspaceGitPage(editor: editor, revert: { _ in })
+        func install(_ base: String, commit: String? = nil) {
+            var reply: Fields = ["state": "text", "text": base, "prefix": ""]
+            if let commit { reply["comparedWith"] = commit }
+            page.install(reply, editor: editor, prepared: CodeChangeDiff.compare(base: base, current: draft))
+        }
+        install(old)
+        editor.go(line: 2)
+        let caret = editor.caretPosition
+        #expect(page.button(for: editor)?.title == "2 changes")
+        page.showDiff(focus: false)
+        #expect(!editor.changeMarks.isEmpty && page.stage.onRevertHunk != nil)
+        page.invalidate(editor, changingBase: true)
+        page.update(editor)
+        #expect(page.stage.isShowingDiff && page.stage.shownComparison == nil)
+        #expect(editor.comparison == nil && editor.changeMarks.isEmpty && page.stage.onRevertHunk == nil)
+        #expect(editor.caretPosition.line == caret.line && editor.caretPosition.column == caret.column)
+        install(old, commit: commit)
+        #expect(page.button(for: editor)?.title == "2 changes vs 1a2b3c4")
+        install(one, commit: commit)
+        #expect(page.button(for: editor)?.title == "1 change vs 1a2b3c4")
+        install(draft, commit: commit)
+        page.stage.showSource()
+        #expect(page.button(for: editor)?.title == "0 changes vs 1a2b3c4")
+        install(draft)
+        #expect(page.stage.comparisonCommit == nil && page.button(for: editor)?.title == "Diff")
+
+        let fixed = WorkspaceReadOnlyChange(path: "sample.txt", detail: "Commit", commitRevision: commit)
+        fixed.stage.comparisonCommit = commit
+        fixed.stage.onCompareWithLastCommit = { Issue.record("A historical comparison must not reset a working base.") }
+        #expect(!visibleDescendants(fixed.stage).compactMap { $0 as? NSTextField }.contains { $0.toolTip == commit })
+        fixed.installFixed(.loading)
+        #expect(fixed.stage.comparisonCommit == nil && fixed.stage.onCompareWithLastCommit == nil)
     }
 
     private func rowMenu(in stage: FileDiffStage, window: NSWindow, row: Int) throws -> NSMenu {

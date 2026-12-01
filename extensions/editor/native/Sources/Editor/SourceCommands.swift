@@ -63,8 +63,15 @@ struct SourceCommandAction {
     }
 }
 
+extension CommandMenuEntry {
+    static func copyPath(relative: CommandMenuEntry, full: CommandMenuEntry, reference: CommandMenuEntry? = nil) -> Self {
+        .submenu("Copy Path", [relative, full] + (reference.map { [$0] } ?? []))
+    }
+}
+
 extension CommandRegistry {
     func sourceMenu(for target: SourceCommandTarget) -> NSMenu {
+        let paths = CommandMenuEntry.copyPath(relative: "file.copyRelativePath", full: "file.copyPath", reference: "file.copyReference")
         let fold: CommandMenuEntry = .command(
             target.line.map(target.editor.textView.isFolded(line:)) == true ? "fold.unfold" : "fold.selection")
         let engagement: [CommandMenuEntry] = ["collaboration.ask", "collaboration.addNote"]
@@ -78,13 +85,13 @@ extension CommandRegistry {
                 ["find.find", "find.project", .submenu("Go to", ["go.line", "go.symbol", "bracket.jump"])],
                 ["text.lineComment", fold, .submenu("Edit", ["find.replace", "line.select", "text.indent", "text.outdent"])],
                 changes,
-                [.submenu("Copy Path", ["file.copyPath", "file.copyRelativePath", "file.copyReference"]), "file.revealSidebar", "file.revealFinder"],
+                [paths, "file.revealSidebar", "file.revealFinder"],
                 ["collaboration.noteFile"],
             ]
         case .gutter:
             groups = [
                 engagement,
-                ["line.select", "line.copy", "file.copyReference"],
+                ["line.select", "line.copy", paths],
                 [fold],
                 changes,
                 ["view.lineNumbers", "view.gitGutter", "view.foldButtons"],
@@ -124,13 +131,13 @@ extension WorkspaceScreen {
                 (view.sourceSettings.copyLineWithEmptySelection && (target == nil || target?.line != nil) && view.source.length > 0)
         }
         add("edit.cut", "Cut", category: "Edit", keys: "cmd+X", enabled: { canEdit($0) && canCopy($0, $1) }) { editor, target in
-            editor.textView.copy(to: .general, cut: true, ranges: target?.ranges, preserveSelection: target?.selection.isEmpty == true)
+            editor.textView.copy(cut: true, ranges: target?.ranges, preserveSelection: target?.selection.isEmpty == true)
         }
         add("edit.copy", "Copy", category: "Edit", keys: "cmd+C", enabled: canCopy) { editor, target in
-            editor.textView.copy(to: .general, cut: false, ranges: target?.ranges)
+            editor.textView.copy(cut: false, ranges: target?.ranges)
         }
         add("edit.paste", "Paste", category: "Edit", keys: "cmd+V", enabled: { editor, _ in
-            canEdit(editor) && NSPasteboard.general.availableType(from: [.string]) != nil
+            canEdit(editor) && editor.textView.clipboard.pasteboard.availableType(from: [.string]) != nil
         }) { editor, target in
             // Preserve an unrelated selection. A bare caret follows the pasted text as usual.
             let previous = editor.textView.sourceSelections
@@ -139,7 +146,7 @@ extension WorkspaceScreen {
                 guard target?.activate() != false else { return }
                 editor.focus()
             }
-            editor.textView.paste(from: .general, reindent: false, ranges: target?.ranges, preserveSelection: preserve)
+            editor.textView.paste(from: editor.textView.clipboard.pasteboard, reindent: false, ranges: target?.ranges, preserveSelection: preserve)
         }
         add("edit.selectAll", "Select All", category: "Edit", keys: "cmd+A", enabled: { editor, _ in editor.textView.source.length > 0 }) { editor, target in
             guard target?.activate() != false else { return }
@@ -155,19 +162,19 @@ extension WorkspaceScreen {
         }) { editor, target in
             guard let line = copyLineLocation(editor, target) else { return }
             let range = editor.textView.lineRange(line)
-            editor.textView.copy(to: .general, cut: false, ranges: [range], forceLines: true)
+            editor.textView.copy(cut: false, ranges: [range], forceLines: true)
         }
         func path(_ id: String, _ title: String, category: String = "File", submenuTitle: String? = nil,
                   run: @escaping @MainActor (String) -> Void) {
             add(id, title, category: category, requiresSource: false, sourceTitle: { _ in submenuTitle ?? title },
                 enabled: { editor, _ in !editor.doc.hasPrefix("scratch:") }) { editor, _ in run(editor.doc) }
         }
-        path("file.copyPath", "Copy Path", submenuTitle: "Path") { copyPath($0, false) }
+        path("file.copyPath", "Copy Path", submenuTitle: "Full Path") { copyPath($0, false) }
         path("file.copyRelativePath", "Copy Relative Path", submenuTitle: "Relative Path") { copyPath($0, true) }
         path("file.revealSidebar", "Reveal in Sidebar", run: revealInSidebar)
         path("file.revealFinder", "Reveal in Finder", run: revealInFinder)
         path("collaboration.noteFile", "Note on This File…", category: "Conversations", run: noteOnFile)
-        add("file.copyReference", "Copy Reference", category: "File", sourceTitle: { $0.location.area == .text ? "Reference" : "Copy Reference" }, enabled: { editor, target in
+        add("file.copyReference", "Copy Reference", category: "File", sourceTitle: { _ in "Reference" }, enabled: { editor, target in
             !editor.doc.hasPrefix("scratch:") && (target == nil || target?.line != nil)
         }) { editor, target in
             let view = editor.textView
@@ -177,9 +184,7 @@ extension WorkspaceScreen {
             let first = selected.map { view.line(at: $0.location) } ?? target?.line ?? view.line(at: view.selectedRange().location)
             let last = selected.map { view.line(at: max($0.location, NSMaxRange($0) - 1)) } ?? first
             let location = first == last ? "\(first + 1)" : "\(first + 1)-\(last + 1)"
-            let board = NSPasteboard.general
-            board.clearContents()
-            board.setString("\(editor.doc):\(location)", forType: .string)
+            view.clipboard.write("\(editor.doc):\(location)", notice: "Reference copied.")
         }
         func note(_ id: String, _ title: String, keys: String? = nil, asking: Bool) {
             func anchor(_ editor: CodeEditor, _ target: SourceCommandTarget?) -> NSRange? {

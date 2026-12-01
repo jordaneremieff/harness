@@ -237,7 +237,7 @@ struct ProjectNavigatorTests {
         #expect(table.numberOfRows == 0)
     }
 
-    @Test func narrowChangesRowsPaintBothCountsAndGiveTheFileNameRoom() async throws {
+    @Test func narrowChangesRowsKeepCountsBesideTheNameAndStateOnItsOwnLine() async throws {
         _ = NSApplication.shared
         let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 250), styleMask: .borderless, backing: .buffered, defer: false)
@@ -258,8 +258,32 @@ struct ProjectNavigatorTests {
         window.displayIfNeeded()
         let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? NavigatorCell)
         cell.layoutSubtreeIfNeeded()
-        let basenameWidth = (name as NSString).size(withAttributes: [.font: try #require(cell.name.font)]).width
-        #expect(cell.name.frame.width >= basenameWidth + 6)
+        func expectRowLayout(_ row: NavigatorCell, width: CGFloat) throws {
+            row.layoutSubtreeIfNeeded()
+            #expect(row.bounds.width == width)
+            let visible = [row.additions, row.removals].filter { !$0.isHidden }
+            for count in visible {
+                let font = try #require(count.font)
+                let inkWidth = (count.stringValue as NSString).size(withAttributes: [.font: font]).width
+                #expect(count.frame.width >= ceil(inkWidth))
+                #expect(count.frame.midY == row.name.frame.midY)
+                #expect(count.alignment == .right)
+                #expect(row.detail.frame.maxY <= count.frame.minY)
+            }
+            let firstCount = visible.first?.frame.minX ?? row.detail.frame.maxX
+            let rightmost = visible.last?.frame.maxX ?? row.detail.frame.maxX
+            #expect(rightmost == row.detail.frame.maxX)
+            #expect(row.detail.frame.width >= row.detail.intrinsicContentSize.width)
+            #expect(row.name.frame.maxX <= firstCount)
+            let font = try #require(row.name.font)
+            let nameWidth = ceil((row.name.stringValue as NSString).size(withAttributes: [.font: font]).width) + 6
+            if row.context.isHidden {
+                #expect(row.name.frame.maxX == firstCount - (visible.isEmpty ? 0 : 5))
+            } else {
+                #expect(row.name.frame.width >= nameWidth)
+            }
+        }
+        try expectRowLayout(cell, width: 200)
         let view = nav.view
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -287,12 +311,17 @@ struct ProjectNavigatorTests {
         #expect(untracked.accessibilityLabel() == "z-new.ts\nUntracked\n+2")
         nav.setDraftChanges(["src/\(name)": NavigatorDraftChange(repositoryPrefix: "", added: 50, removed: 50)], unscopedPaths: [])
         nav.view.layoutSubtreeIfNeeded()
-        let updated = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NavigatorCell)
-        updated.layoutSubtreeIfNeeded()
-        #expect(updated.detail.stringValue == "Modified · Unsaved")
-        #expect(updated.detail.frame.width >= updated.detail.intrinsicContentSize.width)
-        #expect(!updated.detail.frame.intersects(updated.additions.frame))
-        #expect(!updated.detail.frame.intersects(updated.removals.frame))
+        for width: CGFloat in [200, 196] {
+            window.setContentSize(.init(width: width, height: 250))
+            nav.view.layoutSubtreeIfNeeded()
+            let updated = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NavigatorCell)
+            #expect(updated.detail.stringValue == "Modified · Unsaved")
+            #expect(updated.additions.stringValue == "+50" && updated.removals.stringValue == "−50")
+            for index in 0..<4 {
+                let row = try #require(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NavigatorCell)
+                try expectRowLayout(row, width: width)
+            }
+        }
     }
 
     @Test func changesOmitOnlyDraftOnlyPathsThatMatchTheBase() {
@@ -367,6 +396,21 @@ struct ProjectNavigatorTests {
         let node = try #require(table.item(atRow: 4))
         let item = try #require(nav.outlineView(table, pasteboardWriterForItem: node) as? NSPasteboardItem)
         #expect(item.string(forType: .init("app.pi.editor.path")) == doc)
+        var previews: [String] = []
+        nav.onPreviewChange = { path, _ in previews.append(path) }
+        for (row, path) in [(3, "Sources"), (4, doc)] {
+            let menu = try rowMenu(row, in: table, window: window)
+            let submenu = try #require(menu.item(withTitle: "Copy Path")?.submenu)
+            #expect(submenu.items.map(\.title) == ["Relative Path", "Full Path"])
+            #expect(submenu.items.map { $0.representedObject as? String } == ["navigator.copyRelativePath", "navigator.copyPath"])
+            #expect((menu.item(withTitle: "Open Diff") != nil) == (row == 4))
+            submenu.performActionForItem(at: 0)
+            submenu.performActionForItem(at: 1)
+            #expect(actions == [.copyRelativePath(path), .copyPath(path)])
+            actions.removeAll()
+            if let preview = menu.item(withTitle: "Open Diff") { menu.performActionForItem(at: menu.index(of: preview)) }
+        }
+        #expect(previews == [doc])
         try pressKey(table, row: 4, code: 120, text: "\u{F705}")
         let rename = try #require(descendant(nav.view, NSTextField.self, where: { $0.accessibilityLabel() == "Rename main.swift" }))
         if let editor = rename.currentEditor() { editor.string = "Updated.swift" }
@@ -387,6 +431,243 @@ struct ProjectNavigatorTests {
         #expect(descendant(nav.view, NSSearchField.self)?.isHidden == false)
     }
 
+    @Test func historyLoadsOnDemandAndKeepsPaginationAndPreviewInTheSelectedRepository() async throws {
+        _ = NSApplication.shared
+        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 225, height: 470), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = nav.view
+        defer { nav.stop(); window.orderOut(nil) }
+        let file = "Nested/main.swift"
+        let first = String(repeating: "a", count: 40), parent = String(repeating: "b", count: 40)
+        api.changeReply = ["repo": true, "prefix": "Nested", "branch": "main", "files": [
+            ["path": file, "status": "modified", "source": "present"],
+        ]]
+        api.commitReplies = [
+            ["prefix": "Nested", "anchor": first, "next": 1, "commits": [
+                ["id": first, "subject": "Adjust spacing", "author": "Author", "time": 1_700_000_000],
+            ]],
+            ["prefix": "Nested", "anchor": first, "commits": [
+                ["id": parent, "subject": "Start the project", "author": "Author", "time": 1_690_000_000],
+            ]],
+            ["prefix": "Nested", "anchor": first, "commits": [
+                ["id": first, "subject": "Adjust spacing", "author": "Author", "time": 1_700_000_000],
+            ]],
+        ]
+        api.commitFilesReply = ["parent": parent, "files": [
+            ["path": file, "status": "modified", "added": 9, "removed": 1],
+        ]]
+        var workingPreviews: [String] = [], commitPreviews: [NavigatorCommitFile] = [], eagerOpens: [String] = []
+        var branchMenuRequests: [String] = []
+        nav.onBranchMenu = { branchMenuRequests.append($0); return NSMenu() }
+        nav.onPreviewCommitFile = { commitPreviews.append($0) }
+        nav.onPreviewChange = { path, _ in workingPreviews.append(path) }
+        nav.onOpen = { path, _ in eagerOpens.append(path) }
+        nav.showChanges(doc: file)
+        let table = try #require(descendant(nav.view, NSTableView.self))
+        try await awaitRow("main.swift", in: table)
+        #expect(api.commitRequests.isEmpty)
+        let label = try #require(descendant(nav.view, WorkspaceMenuLabel.self))
+        let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        #expect(label.menu(for: click) != nil)
+        #expect(branchMenuRequests == ["main"])
+        try pressKey(table, row: 0)
+        let commits = try #require(descendant(nav.view, NSButton.self) { $0.accessibilityLabel() == "Show commits" })
+        commits.performClick(nil)
+        try await awaitRow("Adjust spacing", in: table)
+        try await awaitRow("More commits…", index: 1, in: table)
+        #expect(api.commitRequests[0]["prefix"] as? String == "Nested")
+        #expect(api.commitRequests[0]["anchor"] == nil)
+        try pressKey(table, row: 1)
+        try await awaitRow("Start the project", index: 1, in: table)
+        #expect(api.commitRequests[1]["anchor"] as? String == first)
+        #expect(api.commitRequests[1]["offset"] as? Int == 1)
+        try pressKey(table, row: 0)
+        try await awaitLabel("Commit Files", in: nav.view)
+        try await awaitRow("main.swift", in: table)
+        #expect(label.stringValue == "Adjust spacing" && label.accessibilityRole() == .staticText)
+        #expect(label.menu(for: click) == nil && branchMenuRequests == ["main"])
+        #expect(api.commitFileRequests.first?["prefix"] as? String == "Nested")
+        #expect(api.commitFileRequests.first?["commit"] as? String == first)
+        try pressKey(table, row: 0)
+        #expect(commitPreviews == [NavigatorCommitFile(prefix: "Nested", commit: first, parent: parent, path: file, subject: "Adjust spacing")])
+        let backToCommits = try #require(descendant(nav.view, NSButton.self) { $0.accessibilityLabel() == "Back to Commits" })
+        backToCommits.performClick(nil)
+        try await awaitRow("Start the project", index: 1, in: table)
+        let backToChanges = try #require(descendant(nav.view, NSButton.self) { $0.accessibilityLabel() == "Back to Changes" })
+        backToChanges.performClick(nil)
+        try await awaitRow("main.swift", in: table)
+        #expect(table.selectedRow == 0)
+        #expect(workingPreviews == [file])
+        #expect(eagerOpens.isEmpty)
+        let fileHistory = try #require(descendant(nav.view, NSButton.self) { $0.accessibilityLabel() == "Show history of the selected file" })
+        fileHistory.performClick(nil)
+        try await awaitRow("Adjust spacing", in: table)
+        try await awaitLabel("File History", in: nav.view)
+        #expect(api.commitRequests[2]["doc"] as? String == file)
+        #expect(api.commitRequests[2]["prefix"] as? String == "Nested")
+    }
+
+    @Test func emptyCommitMovesAndResetsComparisonInItsExactRepository() async throws {
+        _ = NSApplication.shared
+        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 430), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = nav.view
+        defer { nav.stop(); window.orderOut(nil) }
+        let commit = "1a2b3c4" + String(repeating: "d", count: 33)
+        let file = "Nested/working.txt"
+        let root: Fields = ["repo": true, "prefix": "", "branch": "root-main"]
+        let nested: Fields = ["repo": true, "prefix": "Nested", "branch": "nested-main", "files": [
+            ["path": file, "status": "modified", "source": "present"],
+        ]]
+        api.commitReplies = [["prefix": "Nested", "anchor": commit, "commits": [
+            ["id": commit, "subject": "Empty commit", "author": "Author", "time": 1_700_000_000],
+        ]]]
+        api.commitFilesReply = ["files": [] as [Fields]]
+        var compared: [String] = [], requestsAtAction: [Int] = []
+        nav.onCompareWithCommit = { prefix, id in
+            compared += [prefix, id]
+            requestsAtAction.append(api.changeRequests.count)
+            api.changeReply = nested
+            nav.setComparisonBase(prefix: prefix, commit: id)
+        }
+        nav.onCompareWithLastCommit = {
+            requestsAtAction.append(api.changeRequests.count)
+            nav.setComparisonBase(prefix: nil, commit: nil)
+        }
+        defer { nav.onCompareWithCommit = nil; nav.onCompareWithLastCommit = nil }
+        api.changeReply = root
+        nav.showChanges()
+        try await awaitLabel("root-main", in: nav.view)
+        let reset = try #require(descendant(nav.view, NSButton.self) { $0.title == "Compare with Last Commit" })
+        #expect(reset.isHidden)
+        nav.showFileHistory(file)
+        let table = try #require(descendant(nav.view, NSTableView.self))
+        try await awaitRow("Empty commit", in: table)
+        #expect(api.commitRequests.first?["doc"] as? String == file)
+        #expect(api.commitRequests.first?["prefix"] == nil)
+        try pressKey(table, row: 0)
+        try await awaitLabel("No changed files", in: nav.view)
+        let compare = try #require(descendant(nav.view, NSButton.self) { $0.title == "Compare Working Tree with This Commit" })
+        nav.view.layoutSubtreeIfNeeded()
+        #expect(!compare.isHidden && compare.frame.width <= 182 && compare.frame.height > 27)
+        #expect(NSApp.sendAction(try #require(compare.action), to: compare.target, from: compare))
+        try await awaitRow("working.txt", in: table)
+        try await awaitLabel("Compared with 1a2b3c4", in: nav.view)
+        try await awaitLabel("nested-main", in: nav.view)
+        #expect(compared == ["Nested", commit])
+        #expect(api.changeRequests.last?["prefix"] as? String == "Nested")
+        #expect(api.changeRequests.last?["doc"] == nil)
+        #expect(compare.isHidden && !reset.isHidden)
+        let label = try #require(descendant(nav.view, NSTextField.self) { $0.stringValue == "Compared with 1a2b3c4" })
+        let branch = try #require(descendant(nav.view, WorkspaceMenuLabel.self))
+        let list = try #require(table.enclosingScrollView)
+        nav.view.layoutSubtreeIfNeeded()
+        #expect(label.cell?.wraps == true)
+        #expect(branch.frame.maxY <= label.frame.minY && label.frame.maxY <= reset.frame.minY)
+        #expect(reset.frame.maxY <= list.frame.minY && list.frame.height > 240)
+
+        api.changeReply = root
+        nav.showChanges()
+        try await awaitLabel("root-main", in: nav.view)
+        #expect(label.isHidden && reset.isHidden)
+        api.changeReply = nested
+        nav.showChanges(doc: file)
+        try await awaitLabel("Compared with 1a2b3c4", in: nav.view)
+        #expect(!reset.isHidden)
+        #expect(NSApp.sendAction(try #require(reset.action), to: reset.target, from: reset))
+        try await awaitRow("working.txt", in: table)
+        #expect(label.isHidden && reset.isHidden)
+        #expect(requestsAtAction == [1, 4])
+        #expect(api.changeRequests.count == 5)
+        #expect(api.changeRequests.last?["prefix"] as? String == "Nested")
+        #expect(api.changeRequests.last?["doc"] == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func comparisonResetClearsCachedRowsBeforeTheReplacementReply(reopen: Bool) async throws {
+        _ = NSApplication.shared
+        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = nav.view
+        defer { nav.stop(); api.releaseHeldChanges(); window.orderOut(nil) }
+        let prefix = "Nested", doc = "Nested/working.txt"
+        let base = String(repeating: "a", count: 40)
+        let old: Fields = ["repo": true, "prefix": prefix, "branch": "main", "files": [
+            ["path": doc, "status": "modified", "source": "present", "added": 12, "removed": 4],
+            ["path": "Nested/z-old.txt", "status": "deleted", "source": "absent", "added": 0, "removed": 2],
+        ]]
+        let current: Fields = ["repo": true, "prefix": prefix, "branch": "main", "files": [
+            ["path": doc, "status": "modified", "source": "present", "added": 2, "removed": 1],
+        ]]
+        api.changeReply = old
+        var previews: [String] = []
+        nav.onPreviewChange = { path, _ in previews.append(path) }
+        nav.setComparisonBase(prefix: prefix, commit: base)
+        nav.showChanges(doc: doc)
+        let table = try #require(descendant(nav.view, NSTableView.self))
+        try await awaitRow("z-old.txt", index: 1, in: table)
+        try await awaitLabel("Compared with aaaaaaa", in: nav.view)
+        nav.setDraftChanges([doc: .init(repositoryPrefix: prefix, added: 30, removed: 10)])
+        #expect(nav.orderedChangeFiles.first?.added == 30)
+        nav.view.layoutSubtreeIfNeeded()
+        let menu = try rowMenu(0, in: table, window: window)
+        let stale = try #require(menu.item(withTitle: "Open Diff"))
+
+        api.holdChanges = true
+        nav.refreshGit(in: [prefix], changesVisible: true)
+        try await api.awaitHeldChange(2)
+        #expect(table.numberOfRows == 2)
+        #expect(nav.orderedChangeFiles.first?.added == 30)
+        if reopen { nav.view.isHidden = true }
+        nav.setComparisonBase(prefix: nil, commit: nil)
+        if reopen {
+            nav.view.isHidden = false
+            nav.showChanges(doc: doc)
+        } else {
+            nav.refreshGit(in: [prefix], changesVisible: true)
+        }
+        try await api.awaitHeldChange(3)
+        #expect(table.numberOfRows == 0)
+        #expect(nav.orderedChangeFiles.isEmpty)
+        try await awaitLabel("Loading…", in: nav.view)
+        #expect(NSApp.sendAction(try #require(stale.action), to: stale.target, from: stale))
+        #expect(previews.isEmpty)
+        api.replyToHeldChange(2, with: old)
+        api.replyToHeldChange(3, with: current)
+        try await awaitRow("working.txt", in: table)
+        #expect(table.numberOfRows == 1)
+        #expect(nav.orderedChangeFiles.first?.unsaved == true)
+        #expect(nav.orderedChangeFiles.first?.added == nil)
+        #expect(NSApp.sendAction(try #require(stale.action), to: stale.target, from: stale))
+        #expect(previews.isEmpty)
+        let freshMenu = try rowMenu(0, in: table, window: window)
+        let fresh = try #require(freshMenu.item(withTitle: "Open Diff"))
+        #expect(NSApp.sendAction(try #require(fresh.action), to: fresh.target, from: fresh))
+        #expect(previews == [doc])
+    }
+
+    @Test func comparisonChangeKeepsCachedRowsAndDraftCountsForAnUnrelatedRepository() async throws {
+        _ = NSApplication.shared
+        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = nav.view
+        defer { nav.stop(); window.orderOut(nil) }
+        let prefix = "Elsewhere", doc = "Elsewhere/other.txt"
+        api.changeReply = ["repo": true, "prefix": prefix, "branch": "other", "files": [
+            ["path": doc, "status": "modified", "source": "present", "added": 7, "removed": 1],
+        ]]
+        nav.setDraftChanges([doc: .init(repositoryPrefix: prefix, added: 8, removed: 2)])
+        nav.showChanges(doc: doc)
+        let table = try #require(descendant(nav.view, NSTableView.self))
+        try await awaitRow("other.txt", in: table)
+        nav.setComparisonBase(prefix: "Nested", commit: String(repeating: "b", count: 40))
+        nav.refreshGit(in: ["Nested"], changesVisible: true)
+        #expect(table.numberOfRows == 1)
+        #expect(nav.orderedChangeFiles.first?.added == 8)
+        #expect(api.changeRequests.count == 1)
+    }
+
     @Test func statusMarksAndFileIconsRepresentDifferentKinds() {
         #expect(NavigatorGitMark(status: " M") == .modified)
         #expect(NavigatorGitMark(status: "AM") == .added)
@@ -402,10 +683,36 @@ struct ProjectNavigatorTests {
 private final class NavigatorFixture: EditorAPI {
     var searchKind: String?
     var changePaths: [String] = []
+    var changeRequests: [Fields] = []
     var changeReply: Fields = [:]
+    var holdChanges = false
+    private var heldChanges: [Int: CheckedContinuation<Void, any Error>] = [:]
+    private var releasedChanges: [Int: Fields] = [:]
     var failChanges = false
+    var commitRequests: [Fields] = []
+    var commitFileRequests: [Fields] = []
+    var commitReplies: [Fields] = []
+    var commitFilesReply: Fields = [:]
     var treePaths: [String] = []
     var lateFolder = false
+
+    func awaitHeldChange(_ request: Int) async throws {
+        let clock = ContinuousClock(), until = clock.now.advanced(by: .seconds(2))
+        while heldChanges[request] == nil, clock.now < until { await Task.yield() }
+        try #require(heldChanges[request] != nil)
+    }
+
+    func replyToHeldChange(_ request: Int, with reply: Fields) {
+        guard let held = heldChanges.removeValue(forKey: request) else { return }
+        releasedChanges[request] = reply
+        held.resume()
+    }
+
+    func releaseHeldChanges() {
+        for change in heldChanges.values { change.resume(throwing: CancellationError()) }
+        heldChanges.removeAll()
+    }
+
     func call(_ op: String, _ fields: Fields) async throws -> Fields {
         switch op {
         case "tree":
@@ -425,9 +732,23 @@ private final class NavigatorFixture: EditorAPI {
         case "git":
             return ["repo": true, "branch": "main", "files": [["path": "Sources/main.swift", "status": " M"]], "limited": false]
         case "gitChanges":
+            changeRequests.append(fields)
             changePaths.append(fields["doc"] as? String ?? "")
             if failChanges { throw EditorIssue(code: "invalid", message: "Git unavailable") }
+            if holdChanges {
+                let request = changeRequests.count
+                try await withCheckedThrowingContinuation { heldChanges[request] = $0 }
+                let reply = releasedChanges.removeValue(forKey: request)
+                return try #require(reply)
+            }
             return changeReply
+        case "gitCommits":
+            commitRequests.append(fields)
+            guard !commitReplies.isEmpty else { throw EditorIssue(code: "invalid", message: "Unexpected history request") }
+            return commitReplies.removeFirst()
+        case "gitCommitFiles":
+            commitFileRequests.append(fields)
+            return commitFilesReply
         default: throw EditorIssue(code:"invalid",message:"Unexpected operation.")
         }
     }

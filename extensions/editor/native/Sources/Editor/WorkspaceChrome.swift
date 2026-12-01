@@ -73,6 +73,8 @@ final class WorkspaceChrome: NSView {
     private let sidebarButton = WorkspaceButton("", symbol: "sidebar.left", help: "Toggle sidebar")
     private let changes = WorkspaceButton("", symbol: "square.stack.3d.up", help: "Toggle Changes panel (cmd+option+G)")
     private let diffButton = WorkspaceButton("Diff", symbol: "plus.forwardslash.minus", help: "Show Diff")
+    private var diffTitle = ""
+    private var diffShortCommit: String?
     private let wrap = WorkspaceButton("", symbol: "text.word.spacing", help: "Wrap lines")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let panels: [(name: String, button: WorkspaceButton)] = [
@@ -279,13 +281,19 @@ final class WorkspaceChrome: NSView {
         if details.stringValue != detail { details.stringValue = detail; layoutStatus() }
     }
 
-    func setDiffButton(_ item: (title: String, help: String)?, showing: Bool) {
+    func setDiffButton(_ item: (title: String, help: String)?, showing: Bool, comparisonCommit: String? = nil) {
         let hidden = item == nil
-        guard diffButton.isHidden != hidden || diffButton.title != (item?.title ?? "") || diffButton.toolTip != item?.help || diffButton.isOn != showing else { return }
+        let title = item?.title ?? ""
+        let shortCommit = hidden ? nil : comparisonCommit.map { String($0.prefix(7)) }
+        let help = item.map { shortCommit == nil ? $0.help : "\($0.title) · \($0.help)" }
+        guard diffButton.isHidden != hidden || diffTitle != title || diffShortCommit != shortCommit ||
+                diffButton.toolTip != help || diffButton.isOn != showing else { return }
+        diffTitle = title
+        diffShortCommit = shortCommit
         diffButton.isHidden = hidden
         diffButton.isOn = showing
-        diffButton.title = item?.title ?? ""
-        diffButton.toolTip = item?.help
+        diffButton.toolTip = help
+        diffButton.setAccessibilityHelp(help)
         diffButton.setAccessibilityLabel(showing ? "Show Source" : "Show Diff")
         diffButton.setAccessibilityValue(item?.title)
         layoutStatus()
@@ -921,14 +929,37 @@ final class WorkspaceChrome: NSView {
         }
         let notices = !status.stringValue.isEmpty
         let minimumPosition = notices ? 0 : compactPosition.map { measure(position, $0) } ?? 0
+        var reservedStatus = minimumPosition
         var left = changes.frame.maxX + 6
         if !diffButton.isHidden {
-            let width = max(0, min(diffButton.fittingSize.width + 6, w * 0.29, right - left - 5))
+            let available = max(0, right - left - 5)
+            let width: CGFloat
+            func presentDiff(_ title: String, _ imagePosition: NSControl.ImagePosition) {
+                if diffButton.title != title { diffButton.title = title }
+                if diffButton.imagePosition != imagePosition { diffButton.imagePosition = imagePosition }
+            }
+            if let shortCommit = diffShortCommit, let cell = diffButton.cell?.copy() as? NSButtonCell {
+                func measureDiff(_ title: String, _ imagePosition: NSControl.ImagePosition) -> CGFloat {
+                    cell.title = title
+                    cell.imagePosition = imagePosition
+                    return ceil(cell.cellSize.width) + 6
+                }
+                let compactWidth = measureDiff(shortCommit, .noImage)
+                let fullWidth = measureDiff(diffTitle, .imageLeading)
+                reservedStatus = min(notices ? measure(status) : minimumPosition, max(0, available - 6 - compactWidth))
+                let budget = available - (reservedStatus > 0 ? reservedStatus + 6 : 0)
+                let fitsFull = fullWidth <= budget
+                presentDiff(fitsFull ? diffTitle : shortCommit, fitsFull ? .imageLeading : .noImage)
+                width = min(fitsFull ? fullWidth : compactWidth, budget)
+            } else {
+                presentDiff(diffTitle, .imageLeading)
+                width = min(diffButton.fittingSize.width + 6, w * 0.29, available)
+            }
             diffButton.frame = NSRect(x: left, y: 2, width: width, height: buttonHeight)
             left += width + 5
         }
         for label in [session, details, format] {
-            let budget = right - left - minimumPosition - 16
+            let budget = right - left - reservedStatus - 16
             label.isHidden = budget < 24 || label.stringValue.isEmpty || (label === format && w < 520) || (label === details && w < 390)
             guard !label.isHidden else { continue }
             let width = min(measure(label), w * (label === session ? 0.28 : 0.19), budget)
@@ -937,7 +968,7 @@ final class WorkspaceChrome: NSView {
         }
         for button in [language, indentation] {
             let width = min(button.fittingSize.width + 8, w * 0.22)
-            button.isHidden = button.title.isEmpty || right - width - left - 6 < minimumPosition
+            button.isHidden = button.title.isEmpty || right - width - left - 6 < reservedStatus
             guard !button.isHidden else { continue }
             right -= width
             button.frame = NSRect(x: right, y: 2, width: width, height: buttonHeight)

@@ -18,10 +18,12 @@ final class FileDiffStage: NSView {
         }
     }
 
+    var clipboard = EditorClipboard()
     var menuRegistry: CommandRegistry?
     var canUseRowMenu: (() -> Bool)?
     var canStepFromRow: (() -> Bool)?
     var onStepFromRow: ((Int, FileDiffRows.Anchor) -> Void)?
+    var sourceTargetForRow: ((UUID, Int) -> SourceCommandTarget?)?
     var onOpenSourceLine: ((Int) -> Void)?
     var onStepChange: ((Int) -> Void)? { didSet { if isShowingDiff { updateActions() } } }
     var stepsAcrossFiles = false { didSet { if isShowingDiff { updateActions() } } }
@@ -30,6 +32,8 @@ final class FileDiffStage: NSView {
     var onAskHunk: ((CodeChangeHunkID) -> Void)? { didSet { if isShowingDiff { updateActions() } } }
     var canAskHunk: ((CodeChangeHunkID) -> Bool)? { didSet { if isShowingDiff { updateActions() } } }
     var onNoteFile: (() -> Void)? { didSet { if isShowingDiff { updateActions() } } }
+    var comparisonCommit: String? { didSet { if comparisonCommit != oldValue { updateComparisonHeader() } } }
+    var onCompareWithLastCommit: (() -> Void)? { didSet { updateComparisonHeader() } }
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     private(set) var isShowingDiff: Bool
@@ -60,6 +64,8 @@ final class FileDiffStage: NSView {
     private let revert = WorkspaceButton("Revert Change", help: "Revert the selected change in the draft")
     private let ask = WorkspaceButton("Ask…")
     private let summary = NSTextField(wrappingLabelWithString: "")
+    private let comparisonBase = NSTextField(wrappingLabelWithString: "")
+    private let compareWithLast = WorkspaceButton("Compare with Last Commit")
     private let state = NSTextField(wrappingLabelWithString: "")
     override var isFlipped: Bool { true }
 
@@ -73,11 +79,17 @@ final class FileDiffStage: NSView {
         if let source { addSubview(source) }
         addSubview(diffSurface)
         diffSurface.addSubview(toolbar)
-        [summary, previous, next, sourceButton, revert, ask].forEach { toolbar.addSubview($0) }
+        [summary, previous, next, sourceButton, revert, ask, comparisonBase, compareWithLast].forEach { toolbar.addSubview($0) }
         diffSurface.addSubview(state)
         previous.run = { [weak self] in self?.onStepChange?(-1) }
         next.run = { [weak self] in self?.onStepChange?(1) }
         sourceButton.run = { [weak self] in self?.onShowSource?() }
+        compareWithLast.run = { [weak self] in
+            guard let self, isShowingDiff, historicalRevision == nil, comparisonCommit != nil else { return }
+            onCompareWithLastCommit?()
+        }
+        compareWithLast.cell?.wraps = true
+        compareWithLast.cell?.isScrollable = false
         diffSurface.onUndo = { [weak self] in self?.onUndo?() }
         diffSurface.onRedo = { [weak self] in self?.onRedo?() }
         summary.lineBreakMode = .byWordWrapping
@@ -116,6 +128,12 @@ final class FileDiffStage: NSView {
             resetPosition()
         }
         present()
+    }
+
+    func invalidateComparisonForBaseChange() {
+        resetPosition()
+        comparisonCommit = nil
+        update(.loading)
     }
 
     func showDiff(hunk: CodeChangeHunkID? = nil, focus: Bool = true) {
@@ -253,8 +271,10 @@ final class FileDiffStage: NSView {
         if hasLiveSource {
             location.append(action("git.toggleDiff", "Show Source", available: { $0.onShowSource != nil }) { $0.onShowSource?() })
         }
-        var copy = [action("line.copy", "Copy Line") { _ in Self.copyRowValue(text) }]
-        if let reference { copy.append(action("file.copyReference", "Copy Reference") { _ in Self.copyRowValue(reference) }) }
+        var copy = [action("line.copy", "Copy Line") { $0.clipboard.write(text, notice: "Line copied.") }]
+        if let reference {
+            copy.append(action("file.copyReference", "Copy Reference") { $0.clipboard.write(reference, notice: "Reference copied.") })
+        }
         var move: [CommandMenuEntry] = []
         if let anchor {
             for (direction, id, title) in [(1, "change.next", "Next Change"), (-1, "change.previous", "Previous Change")] {
@@ -275,18 +295,20 @@ final class FileDiffStage: NSView {
         if let hunk, hasLiveSource {
             change.append(action("git.revertChange", "Revert Change", available: { $0.onRevertHunk != nil }) { $0.performRevert(hunk) })
             change.append(action("collaboration.ask", "Ask…", available: { $0.isAskAvailable(hunk) }) { $0.onAskHunk?(hunk) })
+        } else if hasLiveSource, line.kind == .context, let newLine = line.newLine,
+                  let target = sourceTargetForRow?(comparisonID, newLine) {
+            for id in ["collaboration.ask", "collaboration.addNote"] {
+                guard let sourceAction = registry.command(id)?.source, let title = sourceAction.title?(target) else { continue }
+                change.append(action(id, title, available: { _ in
+                    target.isAvailable() && sourceAction.isEnabled(target)
+                }) { [weak registry] _ in registry?.run(id, at: target) })
+            }
         }
         change.append(action("collaboration.noteFile", "Note on File…", available: {
             $0.onNoteFile != nil && !(hasLiveSource && hunk.map($0.isAskAvailable) == true)
         }) { $0.onNoteFile?() })
         let menu = registry.contextMenu([location, copy, move, change])
         return menu.items.isEmpty ? nil : menu
-    }
-
-    private static func copyRowValue(_ value: String) {
-        let board = NSPasteboard.general
-        board.clearContents()
-        board.setString(value, forType: .string)
     }
 
     private func rowActions(_ id: CodeChangeHunkID) -> [FileDiffRowAction] {
@@ -314,6 +336,7 @@ final class FileDiffStage: NSView {
     private func containsShownChange(_ id: CodeChangeHunkID) -> Bool { shownComparison?.hunk(id) != nil }
 
     private func updateActions() {
+        updateComparisonHeader()
         let id = selectedHunkID
         let exactAsk = id.map(isAskAvailable) ?? (onAskHunk != nil)
         revert.isHidden = !isShowingDiff || onRevertHunk == nil
@@ -345,8 +368,19 @@ final class FileDiffStage: NSView {
 
     private func changeCount(_ count: Int) -> String { count == 1 ? "1 change" : "\(count) changes" }
 
+    private func updateComparisonHeader() {
+        let commit = historicalRevision == nil ? comparisonCommit : nil
+        comparisonBase.stringValue = commit.map { "Compared with \($0.prefix(7))" } ?? ""
+        comparisonBase.toolTip = commit
+        comparisonBase.isHidden = !isShowingDiff || commit == nil
+        compareWithLast.isHidden = comparisonBase.isHidden || onCompareWithLastCommit == nil
+        needsLayout = true
+    }
+
     @objc private func applyLook() {
         summary.font = WorkspaceStyle.interfaceFont(-1, weight: .medium)
+        comparisonBase.font = summary.font
+        comparisonBase.textColor = WorkspaceStyle.theme.secondaryText
         state.font = WorkspaceStyle.interfaceFont()
         summary.textColor = WorkspaceStyle.theme.secondaryText
         state.textColor = WorkspaceStyle.theme.secondaryText
@@ -427,7 +461,32 @@ final class FileDiffStage: NSView {
             }
             y += rowHeight
         }
-        return y
+        return layoutComparisonHeader(below: y, margin: margin, rowHeight: height)
+    }
+
+    private func layoutComparisonHeader(below top: CGFloat, margin: CGFloat, rowHeight: CGFloat) -> CGFloat {
+        guard !comparisonBase.isHidden else { return top }
+        let available = max(0, bounds.width - 2 * margin)
+        guard available > 0 else { return top }
+        let gap: CGFloat = 8
+        let labelWidth = ceil(comparisonBase.intrinsicContentSize.width)
+        let font = compareWithLast.font ?? WorkspaceStyle.interfaceFont()
+        let buttonTitle = compareWithLast.title as NSString
+        let buttonWidth = ceil(buttonTitle.size(withAttributes: [.font: font]).width) + 20
+        let inline = !compareWithLast.isHidden && labelWidth + gap + buttonWidth <= available
+        let fittedLabelWidth = min(labelWidth, available)
+        let labelBounds = NSRect(x: 0, y: 0, width: fittedLabelWidth, height: .greatestFiniteMagnitude)
+        let labelHeight = ceil(comparisonBase.cell?.cellSize(forBounds: labelBounds).height ?? rowHeight)
+        let baseHeight = max(rowHeight, labelHeight + 4)
+        comparisonBase.frame = NSRect(x: margin, y: top + floor((baseHeight - labelHeight) / 2), width: fittedLabelWidth, height: labelHeight)
+        guard !compareWithLast.isHidden else { return top + baseHeight }
+        let width = min(buttonWidth, available)
+        let lines = buttonTitle.boundingRect(with: NSSize(width: max(1, width - 20), height: .greatestFiniteMagnitude),
+                                             options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
+        let buttonHeight = max(rowHeight, ceil(lines) + 12)
+        compareWithLast.frame = NSRect(x: inline ? bounds.width - margin - width : margin,
+                                      y: (inline ? top : top + baseHeight) + 2, width: width, height: buttonHeight - 4)
+        return top + (inline ? max(baseHeight, buttonHeight) : baseHeight + buttonHeight)
     }
 }
 

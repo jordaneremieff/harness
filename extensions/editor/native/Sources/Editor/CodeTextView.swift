@@ -233,6 +233,7 @@ final class CodeClipView: NSClipView {
 
 @MainActor
 final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @preconcurrency NSTextStorageDelegate {
+    var clipboard = EditorClipboard()
     var onSourceMenu: ((SourceMenuLocation) -> NSMenu?)?
     var onFind: (() -> Void)?
     var onCoordinateEdit: ((DraftCoordinateEdit) -> Void)?
@@ -428,7 +429,7 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
         super.insertText(text, replacementRange: replacementRange)
     }
 
-    override func paste(_ sender: Any?) { paste(from: .general, reindent: false) }
+    override func paste(_ sender: Any?) { paste(from: clipboard.pasteboard, reindent: false) }
 
     func paste(from board: NSPasteboard, reindent: Bool, ranges: [NSRange]? = nil, preserveSelection: Bool = false) {
         guard let value = board.string(forType: .string) else { return }
@@ -444,10 +445,10 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
         })
     }
 
-    override func copy(_ sender: Any?) { copy(to: .general, cut: false) }
-    override func cut(_ sender: Any?) { copy(to: .general, cut: true) }
+    override func copy(_ sender: Any?) { copy(cut: false) }
+    override func cut(_ sender: Any?) { copy(cut: true) }
 
-    func copy(to board: NSPasteboard, cut: Bool, ranges: [NSRange]? = nil,
+    func copy(cut: Bool, ranges: [NSRange]? = nil,
               preserveSelection: Bool = false, forceLines: Bool = false) {
         let ranges = ranges ?? sourceSelections
         let wholeLine = forceLines || ranges.allSatisfy { $0.length == 0 }
@@ -457,8 +458,8 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
             let text = source.substring(with: range)
             return wholeLine && !text.hasSuffix("\n") ? text + "\n" : text
         }
-        board.clearContents()
-        board.setString(values.joined(separator: wholeLine ? "" : "\n"), forType: .string)
+        let notice = wholeLine && targets.count == 1 ? "Line copied." : "Text copied."
+        guard clipboard.write(values.joined(separator: wholeLine ? "" : "\n"), notice: cut ? nil : notice) else { return }
         if cut { _ = edit(targets.map { preserveSelection ? TextEdit(range: $0, replacement: "") : .caret($0, "") }) }
     }
 

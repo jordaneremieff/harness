@@ -7,6 +7,7 @@ final class WorkspaceGitPage {
     private enum Base { case pending, outside, unavailable(String), comparable(exists: Bool) }
     private var base: Base = .pending
     private var checkingBase = false
+    private var changingBase = false
     private let revert: ((CodeChangeHunkID) -> Void)?
     private(set) var prefix: String?
     let stage: FileDiffStage
@@ -26,10 +27,15 @@ final class WorkspaceGitPage {
         if !checkingBase, case .comparable(exists: true) = base { return true }; return false
     }
 
-    func invalidate(_ editor: CodeEditor) {
+    func invalidate(_ editor: CodeEditor, changingBase: Bool = false) {
         checkingBase = true
         stage.onRevertHunk = nil
         editor.closeChangePeek()
+        if changingBase {
+            self.changingBase = true
+            stage.invalidateComparisonForBaseChange()
+            editor.setBaseText(nil)
+        }
     }
 
     func showDiff(hunk: CodeChangeHunkID? = nil, focus: Bool = true) {
@@ -40,16 +46,23 @@ final class WorkspaceGitPage {
     func button(for editor: CodeEditor) -> (title: String, help: String)? {
         let action = stage.isShowingDiff ? "Show Source" : "Show Diff"
         let shortcut = "cmd+option+Y"
+        func compared(_ title: String) -> String {
+            stage.comparisonCommit.map { "\(title) vs \($0.prefix(7))" } ?? title
+        }
+        if changingBase { return ("Diff", "\(action) · checking Git (\(shortcut))") }
         switch base {
         case .outside: return nil
         case .pending: return ("Diff", "\(action) · checking Git (\(shortcut))")
-        case .unavailable(let reason): return ("Diff unavailable", "\(action): \(reason) (\(shortcut))")
+        case .unavailable(let reason): return (compared("Diff unavailable"), "\(action): \(reason) (\(shortcut))")
         case .comparable:
             guard let diff = editor.comparison else {
-                return editor.comparisonPending ? ("Diff", "\(action) · comparing (\(shortcut))") : ("Diff unavailable", "\(action): the comparison exceeds the limit (\(shortcut))")
+                return editor.comparisonPending ? (compared("Diff"), "\(action) · comparing (\(shortcut))")
+                    : (compared("Diff unavailable"), "\(action): the comparison exceeds the limit (\(shortcut))")
             }
             let changes = diff.hunks.count
-            let title = changes == 0 ? (stage.isShowingDiff ? "Source" : "Diff") : changes == 1 ? "1 change" : "\(changes) changes"
+            let title: String
+            if changes == 0, stage.comparisonCommit == nil { title = stage.isShowingDiff ? "Source" : "Diff" }
+            else { title = compared(changes == 1 ? "1 change" : "\(changes) changes") }
             return (title, "\(action): +\(diff.added) −\(diff.removed) lines (\(shortcut))")
         }
     }
@@ -60,8 +73,13 @@ final class WorkspaceGitPage {
     }
 
     func install(_ reply: Fields?, editor: CodeEditor, prepared: CodeChangeDiff? = nil) {
+        let nextPrefix = reply?["prefix"] as? String
+        let comparedWith = nextPrefix == nil ? nil : NavigatorCommit.objectID(reply?["comparedWith"])
+        if !changingBase, stage.comparisonCommit != comparedWith { invalidate(editor, changingBase: true) }
+        prefix = nextPrefix
         checkingBase = false
-        prefix = reply?["prefix"] as? String
+        changingBase = false
+        stage.comparisonCommit = comparedWith
         switch (reply?["state"] as? String, reply?["text"] as? String) {
         case ("text", let text?): base = .comparable(exists: true); editor.setBaseText(text, prepared: prepared)
         case ("absent", _): base = .comparable(exists: false); editor.setBaseText("", prepared: prepared)
@@ -73,6 +91,7 @@ final class WorkspaceGitPage {
     }
 
     func update(_ editor: CodeEditor) {
+        if changingBase { stage.update(.loading); return }
         let allowsRevert = hasExistingBase && !editor.conflicted && editor.textView.isEditable && revert != nil
         if allowsRevert != (stage.onRevertHunk != nil) { stage.onRevertHunk = allowsRevert ? revert : nil }
         switch base {
@@ -91,22 +110,25 @@ final class WorkspaceGitPage {
 @MainActor
 final class WorkspaceReadOnlyChange {
     let path: String
-    let detail: String
+    let commitRevision: String?
+    private(set) var detail: String
     let stage: FileDiffStage
     private(set) var workingPrefix: String?
     private(set) var workingRevision = 0
     private(set) var needsWorkingRefresh = false
 
-    init(path: String, detail: String) {
+    init(path: String, detail: String, commitRevision: String? = nil) {
         self.path = path
+        self.commitRevision = commitRevision
         self.detail = detail
-        self.stage = FileDiffStage(source: nil, path: path)
+        self.stage = FileDiffStage(source: nil, path: path, historicalRevision: commitRevision)
     }
 
-    func invalidateWorking() {
+    func invalidateWorking(changingBase: Bool = false) {
         workingRevision += 1
         needsWorkingRefresh = true
-        stage.update(.loading)
+        if changingBase { stage.invalidateComparisonForBaseChange() }
+        else { stage.update(.loading) }
     }
 
     func installWorking(_ result: FileDiffStage.Comparison, prefix: String?) {
@@ -116,10 +138,13 @@ final class WorkspaceReadOnlyChange {
         stage.update(result)
     }
 
-    func installFixed(_ result: FileDiffStage.Comparison) {
+    func installFixed(_ result: FileDiffStage.Comparison, detail: String? = nil) {
+        if let detail { self.detail = detail }
         workingRevision += 1
         workingPrefix = nil
         needsWorkingRefresh = false
+        stage.comparisonCommit = nil
+        stage.onCompareWithLastCommit = nil
         stage.update(result)
     }
 

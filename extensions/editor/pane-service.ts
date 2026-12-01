@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { gitPaneBase, gitPaneChanges } from "./browse-git.ts";
+import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
 import { browse } from "./browse.ts";
 import { authorised, json, jsonBody, listen, type Payload } from "./local.ts";
 import { type FileReport, type PaneEvent, PaneEvents, type RequestState } from "./pane-events.ts";
@@ -368,7 +368,7 @@ export async function startPaneService(config: PaneConfig) {
 
 	async function readGitChanges(input: Payload, signal: AbortSignal) {
 		if (input.observe !== undefined && typeof input.observe !== "boolean") throw Error("Invalid Git observation flag.");
-		if (input.observe === false) return gitPaneChanges(store.root, input.doc, signal);
+		if (input.observe === false) return gitPaneChanges(store.root, input.doc, signal, undefined, undefined, input);
 		const request = gitWatch.beginChanges();
 		const stamps = new Map<string, string | undefined>();
 		const reply = await gitPaneChanges(
@@ -377,6 +377,7 @@ export async function startPaneService(config: PaneConfig) {
 			signal,
 			(prefix, read) => gitWatch.observeChanges(request, prefix, read),
 			(path, stat) => stamps.set(path, stat),
+			input,
 		);
 		signal.throwIfAborted();
 		gitWatch.finishChanges(
@@ -438,10 +439,17 @@ export async function startPaneService(config: PaneConfig) {
 		[
 			"gitBase",
 			(input, signal) =>
-				gitPaneBase(store.root, input.doc, signal, (prefix, read) =>
-					gitWatch.observeDoc(input.doc as string, prefix, read),
+				gitPaneBase(
+					store.root,
+					input.doc,
+					signal,
+					(prefix, read) => gitWatch.observeDoc(input.doc as string, prefix, read),
+					input.comparisonBase,
 				),
 		],
+		["gitCommits", (input, signal) => gitPaneCommits(store.root, input, signal)],
+		["gitCommitFiles", (input, signal) => gitPaneCommitFiles(store.root, input, signal)],
+		["gitCommitText", (input, signal) => gitPaneCommitText(store.root, input, signal)],
 		[
 			"events",
 			(input, signal) => {

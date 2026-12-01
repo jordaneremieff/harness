@@ -9,7 +9,9 @@ enum NavigatorFileAction: Equatable {
 /// The project tree, open tabs, saved-file search and Changes views of the sidebar.
 @MainActor
 final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
-    private enum Mode { case files, search, changes }
+    private enum Mode { case files, search, changes, history, commitFiles }
+    private enum ChangeScope: Equatable { case document(String?), repository(String) }
+    private struct ComparisonBase: Equatable { let prefix: String; let commit: String }
     private static let pathType = NSPasteboard.PasteboardType("app.pi.editor.path")
 
     private let api: any EditorAPI
@@ -18,6 +20,12 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private let count = NSTextField(labelWithString: "")
     private let branchLabel = WorkspaceMenuLabel("", opensMenuOnClick: true)
     private let reload = WorkspaceButton("", symbol: "arrow.clockwise", help: "Refresh list")
+    private let commitsButton = WorkspaceButton("Commits", symbol: "clock", help: "Show commits")
+    private let fileHistoryButton = WorkspaceButton("File History", symbol: "doc", help: "Show history of the selected file")
+    private let backHistory = WorkspaceButton("", symbol: "chevron.left", help: "Back to Changes")
+    private let chooseBase = WorkspaceButton("Compare Working Tree with This Commit")
+    private let baseLabel = NSTextField(wrappingLabelWithString: "")
+    private let resetBase = WorkspaceButton("Compare with Last Commit")
     private let query = NSSearchField()
     private let kind = NSSegmentedControl(labels: ["File names", "Contents"], trackingMode: .selectOne, target: nil, action: nil)
     private let list = NSScrollView()
@@ -30,13 +38,19 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private var selectedTab: String?
     private var flat: [NavigatorNode] = []
     private var mode: Mode = .files
-    private var changeScope: String?
+    private var changeScope: ChangeScope = .document(nil)
+    private var comparisonBase: ComparisonBase?
     private var changes: NavigatorChanges?
+    private var changeMenuRevision = 0
     private var changeRows: [NavigatorNode] = []
     private var draftChanges: [String: NavigatorDraftChange] = [:]
     private var unscopedDraftPaths: Set<String> = []
     private var selectedChange: String?
     private var changesError = false
+    private var history: NavigatorHistory?
+    private var historyRows: [NavigatorNode] = []
+    private var historyMessage = ""
+    private let relativeTime = RelativeDateTimeFormatter()
     private(set) var orderedChangeFiles: [NavigatorChangeFile] = []
     private var marks: [String: NavigatorGitMark] = [:]
     private var gitTask: Task<Void, Never>?
@@ -71,6 +85,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     var onOpen: ((String, Int?) -> Void)?
     var onPreview: ((String) -> Void)?
     var onPreviewChange: ((String, NavigatorChangeSource) -> Void)?
+    var onPreviewCommitFile: ((NavigatorCommitFile) -> Void)?
+    var onCompareWithCommit: ((String, String) -> Void)? { didSet { refreshChrome() } }
+    var onCompareWithLastCommit: (() -> Void)? { didSet { refreshChrome() } }
     var onSelectTab: ((String) -> Void)?
     var onCloseTab: ((String) -> Void)?
     var onNote: ((String, String) -> Void)?
@@ -89,7 +106,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         heading.lineBreakMode = .byTruncatingMiddle; count.lineBreakMode = .byTruncatingTail
         branchLabel.lineBreakMode = .byTruncatingMiddle
         branchLabel.context = { [weak self] in
-            guard let self else { return nil }
+            guard let self, mode == .changes else { return nil }
             return onBranchMenu?(branchLabel.stringValue)
         }
         query.placeholderString = "Find files by name"; query.setAccessibilityLabel("Project query")
@@ -109,7 +126,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         outline.setDraggingSourceOperationMask([], forLocal: false)
         outline.backgroundColor = .clear; list.drawsBackground = false
         list.hasVerticalScroller = true; list.autohidesScrollers = true; list.documentView = outline
-        for v in [heading, branchLabel, count, reload, query, kind, list] { canvas.addSubview(v) }
+        chooseBase.cell?.lineBreakMode = .byWordWrapping
+        chooseBase.cell?.wraps = true
+        for v in [heading, branchLabel, baseLabel, count, reload, commitsButton, fileHistoryButton, backHistory, chooseBase, resetBase, query, kind, list] {
+            canvas.addSubview(v)
+        }
         canvas.arrange = { [weak self] in self?.arrange($0) }
         outline.handleKey = { [weak self] in self?.handleTreeKey($0) ?? false }
         outline.menuAt = { [weak self] index in
@@ -117,6 +138,14 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             return menu(at: index)?.editorContextMenu(in: outline.window)
         }
         reload.run = { [weak self] in self?.refresh() }
+        commitsButton.run = { [weak self] in self?.showCommits() }
+        fileHistoryButton.run = { [weak self] in
+            guard let self, mode == .changes, let node = outline.item(atRow: outline.selectedRow) as? NavigatorNode else { return }
+            showFileHistory(node.path, prefix: changes?.prefix)
+        }
+        backHistory.run = { [weak self] in self?.returnFromHistory() }
+        chooseBase.run = { [weak self] in self?.compareWithSelectedCommit() }
+        resetBase.run = { [weak self] in self?.compareWithLastCommit() }
         NotificationCenter.default.addObserver(self, selector: #selector(applyStyle), name: .workspaceStyleDidChange, object: nil)
         reloadRows()
         applyStyle()
@@ -150,7 +179,10 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     func showChanges(doc: String? = nil) {
-        let scope = doc.flatMap { Self.isNamedPath($0) ? $0 : nil }
+        showChanges(in: .document(doc.flatMap { Self.isNamedPath($0) ? $0 : nil }))
+    }
+
+    private func showChanges(in scope: ChangeScope) {
         if scope != changeScope {
             changeScope = scope
             changes = nil
@@ -158,8 +190,33 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         loadChanges()
     }
 
+    func setComparisonBase(prefix: String?, commit: String?) {
+        let next = prefix.flatMap { prefix in
+            NavigatorCommit.objectID(commit).map { ComparisonBase(prefix: prefix, commit: $0) }
+        }
+        guard next != comparisonBase else { return }
+        let affected = Set([comparisonBase?.prefix, next?.prefix].compactMap { $0 })
+        comparisonBase = next
+        draftChanges = draftChanges.mapValues { draft in
+            affected.contains(draft.repositoryPrefix) ? NavigatorDraftChange(repositoryPrefix: draft.repositoryPrefix) : draft
+        }
+        if let changes, !changes.isRepository || !affected.contains(changes.prefix) { return }
+        changes = nil
+        changesError = false
+        changeMenuRevision += 1
+        if mode == .changes {
+            generation += 1
+            task?.cancel(); task = nil
+        }
+        updateChangeRows()
+    }
+
     func focusChanges() {
-        if mode == .changes { canvas.window?.makeFirstResponder(outline) }
+        if mode == .changes || showsHistory { canvas.window?.makeFirstResponder(outline) }
+    }
+
+    func showFileHistory(_ path: String) {
+        showFileHistory(path, prefix: nil)
     }
 
     func setDraftChanges(_ drafts: [String: NavigatorDraftChange], unscopedPaths: Set<String> = []) {
@@ -246,7 +303,13 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         if mode != .files { pendingReveal = nil }
         if mode == .search, clear { flat = [] }
         if clear || oldMode != mode { outline.deselectAll(nil); reloadRows() }
-        outline.setAccessibilityLabel(mode == .changes ? "Changed files" : "Project results")
+        let label = switch mode {
+        case .changes: "Changed files"
+        case .history: "Commits"
+        case .commitFiles: "Commit files"
+        default: "Project results"
+        }
+        outline.setAccessibilityLabel(label)
         refreshChrome()
         return generation
     }
@@ -528,7 +591,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         updateChangeRows()
         let g = reset(.changes, clear: false)
         restoreChangeSelection()
-        var fields: Fields = [:]; fields["doc"] = changeScope
+        var fields: Fields = [:]
+        switch changeScope {
+        case .document(let doc): fields["doc"] = doc
+        case .repository(let prefix): fields["prefix"] = prefix
+        }
         task = Task { [weak self, api] in
             do {
                 let data = try await api.call("gitChanges", fields)
@@ -539,6 +606,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             } catch {
                 guard let self, g == generation, !Task.isCancelled else { return }
                 task = nil
+                if error is CancellationError { return }
                 changes = nil; changesError = true
                 updateChangeRows()
                 onError?(error.localizedDescription)
@@ -604,6 +672,159 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         onPreviewChange?(file.path, file.source)
     }
 
+    // MARK: Commit history
+
+    var showsHistory: Bool { mode == .history || mode == .commitFiles }
+
+    private var activeComparisonBase: ComparisonBase? {
+        guard mode == .changes, let changes, changes.isRepository,
+              let comparisonBase, changes.prefix == comparisonBase.prefix else { return nil }
+        return comparisonBase
+    }
+
+    private func compareWithSelectedCommit() {
+        guard mode == .commitFiles, let prefix = history?.prefix, let commit = history?.selectedCommit,
+              let onCompareWithCommit else { return }
+        onCompareWithCommit(prefix, commit.id)
+        history = nil
+        historyRows = []
+        showChanges(in: .repository(prefix))
+        focusChanges()
+    }
+
+    private func compareWithLastCommit() {
+        guard let base = activeComparisonBase, let onCompareWithLastCommit else { return }
+        onCompareWithLastCommit()
+        showChanges(in: .repository(base.prefix))
+        focusChanges()
+    }
+
+    private func showCommits() {
+        guard mode == .changes, let changes, changes.isRepository else { return }
+        history = NavigatorHistory(doc: nil, prefix: changes.prefix)
+        loadHistory()
+        focusChanges()
+    }
+
+    private func showFileHistory(_ path: String, prefix: String?) {
+        guard Self.isNamedPath(path) else { return }
+        history = NavigatorHistory(doc: path, prefix: prefix)
+        loadHistory()
+        focusChanges()
+    }
+
+    private func returnFromHistory() {
+        if mode == .commitFiles {
+            let selected = history?.selectedCommit?.id
+            rebuildCommitRows()
+            _ = reset(.history)
+            if let node = historyRows.first(where: { $0.path == selected }) { select(node, scroll: true) }
+        } else if mode == .history {
+            let otherScope = changes == nil || history?.prefix != changes?.prefix ? history?.doc : nil
+            history = nil
+            historyRows = []
+            if let otherScope { showChanges(doc: otherScope) }
+            else { loadChanges() }
+        }
+        focusChanges()
+    }
+
+    private func loadHistory(after offset: Int? = nil) {
+        guard let history else { return }
+        var fields: Fields = [:]
+        fields["prefix"] = history.prefix; fields["doc"] = history.doc
+        if let offset {
+            fields["anchor"] = history.anchor; fields["offset"] = offset
+        } else { historyRows = [] }
+        requestHistory("gitCommits", fields, mode: .history, retainRows: offset != nil) { navigator, data in
+            guard navigator.history?.accept(data, after: offset) == true else {
+                navigator.historyMessage = "Commit history is unavailable"
+                return
+            }
+            navigator.rebuildCommitRows()
+        }
+    }
+
+    private func rebuildCommitRows() {
+        guard let history else { return }
+        let now = Date()
+        historyRows = history.commits.map { commit in
+            let node = NavigatorNode(.commit, path: commit.id, title: commit.subject)
+            let date = relativeTime.localizedString(for: commit.time, relativeTo: now)
+            node.detail = [commit.author, date].filter { !$0.isEmpty }.joined(separator: " · ")
+            return node
+        }
+        if history.next != nil { historyRows.append(NavigatorNode(.more, path: "", title: "More commits…")) }
+        if history.prefix == nil { historyMessage = "No local Git repository" }
+        else if history.commits.isEmpty { historyMessage = history.limited ? "Commit history is incomplete" : "No commits" }
+        else { historyMessage = history.limited ? "Partial results" : "" }
+    }
+
+    private func loadCommitFiles(_ commit: NavigatorCommit) {
+        guard let prefix = history?.prefix else { return }
+        history?.selectedCommit = commit
+        history?.parent = nil
+        historyRows = []
+        requestHistory("gitCommitFiles", ["prefix": prefix, "commit": commit.id], mode: .commitFiles) { navigator, data in
+            let parent = NavigatorCommit.objectID(data["parent"])
+            guard data["parent"] == nil || parent != nil else {
+                navigator.historyMessage = "Commit files are unavailable"
+                return
+            }
+            navigator.history?.parent = parent
+            navigator.historyRows = (data["files"] as? [Fields] ?? []).compactMap { item in
+                guard let path = item["path"] as? String, Self.isNamedPath(path),
+                      prefix.isEmpty || path.hasPrefix(prefix + "/"),
+                      let state = (item["status"] as? String).flatMap(NavigatorChangeFile.Status.init(rawValue:)) else { return nil }
+                let file = NavigatorChangeFile(path: path, source: .unavailable, status: state,
+                    added: item["added"] as? Int, removed: item["removed"] as? Int, unsaved: false)
+                let node = NavigatorNode(.file, path: path, title: (path as NSString).lastPathComponent)
+                node.change = file; node.detail = file.detail; node.context = Self.parent(of: path)
+                return node
+            }
+            let limited = data["limited"] as? Bool == true
+            if navigator.historyRows.isEmpty { navigator.historyMessage = limited ? "Commit files are incomplete" : "No changed files" }
+            else { navigator.historyMessage = limited ? "Partial results" : "" }
+        }
+    }
+
+    private func requestHistory(_ op: String, _ fields: Fields, mode nextMode: Mode, retainRows: Bool = false,
+                                apply: @escaping (ProjectNavigator, Fields) -> Void) {
+        let oldSelection = retainRows ? (outline.item(atRow: outline.selectedRow) as? NavigatorNode)?.path : nil
+        historyMessage = "Loading…"
+        let g = reset(nextMode, clear: !retainRows)
+        task = Task { [weak self, api] in
+            do {
+                let data = try await api.call(op, fields)
+                guard let self, g == generation, !Task.isCancelled else { return }
+                task = nil
+                apply(self, data)
+                reloadRows()
+                if let oldSelection, let node = historyRows.first(where: { $0.path == oldSelection }) { select(node, scroll: false) }
+            } catch {
+                guard let self, g == generation, !Task.isCancelled else { return }
+                task = nil
+                historyMessage = mode == .history ? "Could not load commits" : "Could not load commit files"
+                onError?(error.localizedDescription)
+            }
+            self?.refreshChrome()
+        }
+    }
+
+    private func activateHistory(_ node: NavigatorNode) {
+        guard task == nil else { return }
+        switch mode {
+        case .history:
+            if node.kind == .more, let next = history?.next { loadHistory(after: next) }
+            else if let commit = history?.commits.first(where: { $0.id == node.path }) { loadCommitFiles(commit) }
+        case .commitFiles:
+            guard let history, let prefix = history.prefix, let commit = history.selectedCommit else { return }
+            onPreviewCommitFile?(NavigatorCommitFile(prefix: prefix, commit: commit.id, parent: history.parent,
+                path: node.path, subject: commit.subject))
+        default: break
+        }
+    }
+
     private func finish(_ label: String, _ data: Fields) {
         count.stringValue = label + (data["limited"] as? Bool == true ? " · Partial results" : "")
         reloadRows(); refreshChrome()
@@ -616,6 +837,8 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         heading.font = WorkspaceStyle.interfaceFont(weight: .semibold)
         count.font = WorkspaceStyle.interfaceFont(-2)
         branchLabel.font = WorkspaceStyle.interfaceFont(-1, weight: .medium)
+        baseLabel.font = WorkspaceStyle.interfaceFont(-1)
+        baseLabel.textColor = theme.secondaryText
         heading.textColor = theme.text; count.textColor = theme.secondaryText; branchLabel.textColor = theme.text
         query.font = WorkspaceStyle.interfaceFont(-1); query.textColor = theme.text
         query.backgroundColor = theme.editor; kind.selectedSegmentBezelColor = theme.chosen
@@ -641,12 +864,38 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
                 else if total == 0 { count.stringValue = changes.isLimited ? "Changes list is incomplete" : "No changed files" }
                 else { count.stringValue = (total == 1 ? "1 changed file" : "\(total) changed files") + (changes.isLimited ? " · Partial results" : "") }
             } else { count.stringValue = "Loading…" }
+        case .history:
+            heading.stringValue = history?.doc == nil ? "Commits" : "File History"
+            count.stringValue = historyMessage
+        case .commitFiles:
+            heading.stringValue = "Commit Files"
+            count.stringValue = historyMessage
         }
-        let branch = changes?.isRepository == true ? changes?.branch ?? "" : ""
-        branchLabel.stringValue = branch
-        branchLabel.toolTip = branch
-        branchLabel.setAccessibilityLabel("Branch: \(branch)")
-        branchLabel.isHidden = mode != .changes || branch.isEmpty
+        let detail: String
+        switch mode {
+        case .changes: detail = changes?.isRepository == true ? changes?.branch ?? "" : ""
+        case .history: detail = history?.doc ?? ""
+        case .commitFiles: detail = history?.selectedCommit?.subject ?? ""
+        default: detail = ""
+        }
+        branchLabel.stringValue = detail
+        branchLabel.toolTip = detail
+        branchLabel.setAccessibilityLabel(mode == .changes ? "Branch: \(detail)" : detail)
+        branchLabel.setAccessibilityRole(mode == .changes ? .menuButton : .staticText)
+        branchLabel.isHidden = detail.isEmpty
+        let base = activeComparisonBase
+        baseLabel.stringValue = base.map { "Compared with \($0.commit.prefix(7))" } ?? ""
+        baseLabel.toolTip = base?.commit
+        baseLabel.isHidden = base == nil
+        resetBase.isHidden = base == nil || onCompareWithLastCommit == nil
+        chooseBase.isHidden = mode != .commitFiles || history?.selectedCommit == nil || history?.prefix == nil || onCompareWithCommit == nil
+        commitsButton.isHidden = mode != .changes || changes?.isRepository != true
+        fileHistoryButton.isHidden = commitsButton.isHidden
+        fileHistoryButton.isEnabled = mode == .changes && outline.selectedRow >= 0
+        backHistory.isHidden = !showsHistory
+        let backLabel = mode == .commitFiles ? (history?.doc == nil ? "Back to Commits" : "Back to File History") : "Back to Changes"
+        backHistory.setAccessibilityLabel(backLabel)
+        backHistory.toolTip = backLabel
         heading.toolTip = heading.stringValue
         heading.isHidden = mode == .files
         reload.isHidden = mode == .files
@@ -659,7 +908,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private func arrange(_ bounds: NSRect) {
         let w = bounds.width, h = bounds.height
         let headerHeight = heading.isHidden ? 5 : max(36, ceil(heading.font?.boundingRectForFont.height ?? 18) + 12)
-        heading.frame = NSRect(x: 12, y: 6, width: max(0, w - 48), height: max(0, headerHeight - 12))
+        let headingX: CGFloat = showsHistory ? 35 : 12
+        heading.frame = NSRect(x: headingX, y: 6, width: max(0, w - headingX - 36), height: max(0, headerHeight - 12))
+        backHistory.frame = NSRect(x: 6, y: (headerHeight - 26) / 2, width: 25, height: 26)
         reload.frame = NSRect(x: w - 31, y: (headerHeight - 26) / 2, width: 25, height: 26)
         var y = headerHeight
         if !branchLabel.isHidden {
@@ -675,6 +926,28 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             let height = ceil(count.font?.boundingRectForFont.height ?? 17) + 2
             count.frame = NSRect(x: 12, y: y, width: max(0, w - 24), height: height); y += height + 3
         }
+        if !baseLabel.isHidden {
+            let width = max(0, w - 24)
+            let available = NSRect(x: 0, y: 0, width: width, height: 1_000)
+            let height = max(18, ceil(baseLabel.cell?.cellSize(forBounds: available).height ?? 18))
+            baseLabel.frame = NSRect(x: 12, y: y, width: width, height: height)
+            y += height + 3
+        }
+        for button in [chooseBase, resetBase] where !button.isHidden {
+            let width = min(max(0, w - 18), ceil(button.intrinsicContentSize.width) + 8)
+            let available = NSRect(x: 0, y: 0, width: max(0, width - 12), height: 1_000)
+            let measured = ceil(button.cell?.cellSize(forBounds: available).height ?? 18)
+            let height = max(27, measured + 6)
+            button.frame = NSRect(x: 9, y: y, width: width, height: height)
+            y += height + 2
+        }
+        if !commitsButton.isHidden {
+            let available = max(0, w - 20)
+            let commitsWidth = min(ceil(commitsButton.intrinsicContentSize.width) + 8, available / 2)
+            commitsButton.frame = NSRect(x: 9, y: y, width: commitsWidth, height: 27)
+            fileHistoryButton.frame = NSRect(x: 9 + commitsWidth + 4, y: y, width: max(0, available - commitsWidth - 4), height: 27)
+            y += 29
+        }
         list.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y))
         column.width = max(30, list.contentSize.width)
     }
@@ -689,12 +962,14 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         case .files: openSectionCount + 1 + root.rowCount
         case .search: flat.count
         case .changes: changeRows.count
+        case .history, .commitFiles: historyRows.count
         }
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if let node = item as? NavigatorNode { return node.row(at: index) }
         if mode == .changes { return changeRows[index] }
+        if showsHistory { return historyRows[index] }
         if mode == .search { return flat[index] }
         if index == openSectionCount { return foldersHeading }
         if index > openSectionCount { return root.row(at: index - openSectionCount - 1) }
@@ -708,6 +983,10 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         (item as? NavigatorNode)?.kind != .section
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        if mode == .changes { fileHistoryButton.isEnabled = outline.selectedRow >= 0 }
     }
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
@@ -783,6 +1062,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             let file = WorkspaceFileIcon.forPath(node.path)
             icon = (file.symbol, file.colour)
         case .more: icon = ("ellipsis", theme.secondaryText)
+        case .commit: icon = ("clock", theme.secondaryText)
         case .tab:
             let role = tab?.colourRole.flatMap { theme.role($0) }
             icon = (tab?.symbol ?? "doc.text", tab?.warns == true ? theme.warning : role ?? theme.secondaryText)
@@ -796,9 +1076,10 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             cell.setAccessibilityValue(node.path == selectedTab ? "Selected" : "")
         } else {
             cell.setClose(title: nil, unsaved: false, run: nil)
-            cell.toolTip = mode == .changes ? node.path : nil
+            cell.toolTip = mode == .changes || mode == .commitFiles ? node.path : node.kind == .commit ? node.title : nil
+            let label = cell.section || node.kind == .commit || (showsHistory && node.kind == .more) ? node.title : node.path
             let counts = [cell.additions.stringValue, cell.removals.stringValue].filter { !$0.isEmpty }.joined(separator: " ")
-            cell.setAccessibilityLabel([cell.section ? node.title : node.path, node.detail, counts, mark?.label ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
+            cell.setAccessibilityLabel([label, node.detail, counts, mark?.label ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
             cell.setAccessibilityValue(mode == .changes && isCurrent(node) ? "Selected" : "")
         }
         cell.needsLayout = true
@@ -858,6 +1139,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         let row = outline.clickedRow
         if mode == .changes { previewChange(at: row); return }
         guard row >= 0, let node = outline.item(atRow: row) as? NavigatorNode else { return }
+        if showsHistory { activateHistory(node); return }
         if let event = NSApplication.shared.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
            outline.frameOfOutlineCell(atRow: row).contains(outline.convert(event.locationInWindow, from: nil)) { return }
         if mode == .files, node.kind == .file {
@@ -872,6 +1154,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     private func handleTreeKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if showsHistory, flags.isEmpty, event.keyCode == 53 { returnFromHistory(); return true }
         if mode == .changes, flags.isEmpty {
             let selected = outline.selectedRow
             switch event.keyCode {
@@ -895,6 +1178,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func activate(_ node: NavigatorNode) {
+        if showsHistory { activateHistory(node); return }
         switch node.kind {
         case .folder:
             if outline.isItemExpanded(node) { outline.collapseItem(node) }
@@ -903,11 +1187,12 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             if let folder = node.parent, let offset = folder.next { load(folder, offset: offset) }
         case .file: onOpen?(node.path, node.line)
         case .tab: onSelectTab?(node.path)
-        case .section: break
+        case .section, .commit: break
         }
     }
 
     private func menu(at row: Int) -> NSMenu? {
+        guard !showsHistory else { return nil }
         let node = row >= 0 ? outline.item(atRow: row) as? NavigatorNode : nil
         if let tab = node?.tab {
             if let onTabMenu { return onTabMenu(tab.key) }
@@ -952,15 +1237,17 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
                 groups.append([action("navigator.rename", "Rename…", enabled: { $0.onFileAction != nil && $0.fileActionsAvailable() }) { $0.beginRename(node) },
                                file("navigator.duplicate", "Duplicate…", .duplicate(path)), file("navigator.move", "Move to…", .moveToPath(path)),
                                file("navigator.trash", "Move to Trash…", .remove(path))])
-                groups.append([file("navigator.copyPath", "Copy Path", .copyPath(path)),
-                               file("navigator.copyRelativePath", "Copy Relative Path", .copyRelativePath(path)),
-                               file("navigator.reveal", "Reveal in Finder", .reveal(path))])
-            } else {
-                groups.append([file("navigator.reveal", "Reveal in Finder", .reveal(path))])
             }
         }
+        var paths: [CommandMenuEntry] = []
+        if !path.isEmpty {
+            paths.append(.copyPath(relative: file("navigator.copyRelativePath", "Relative Path", .copyRelativePath(path)),
+                                   full: file("navigator.copyPath", "Full Path", .copyPath(path))))
+        }
+        if origin == .files { paths.append(file("navigator.reveal", "Reveal in Finder", .reveal(path))) }
+        groups.append(paths)
         if !directory {
-            groups.append([action("navigator.previewChange", "Show Git Diff", enabled: { $0.onPreviewChange != nil }) { $0.onPreviewChange?(path, .present) }])
+            groups.append([action("navigator.previewChange", "Open Diff", enabled: { $0.onPreviewChange != nil }) { $0.onPreviewChange?(path, .present) }])
         }
         groups.append([action("navigator.note", directory ? "Note on Folder…" : "Note on File…", enabled: { $0.onNote != nil }) {
             $0.onNote?(directory ? "folder" : "file", path)
@@ -969,8 +1256,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func changeMenu(path: String) -> NSMenu {
+        let revision = changeMenuRevision
         func item(_ navigator: ProjectNavigator) -> NavigatorChangeFile? {
-            guard navigator.mode == .changes else { return nil }
+            guard navigator.mode == .changes, navigator.changeMenuRevision == revision else { return nil }
             return navigator.orderedChangeFiles.first { $0.path == path }
         }
         func action(_ id: String, _ title: String,
@@ -998,8 +1286,8 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             },
             action("navigator.open", "Open Source", enabled: { $0.onOpen != nil && $1.source == .present }) { $0.onOpen?($1.path, nil) },
         ], [
-            .submenu("Copy Path", [fileAction("navigator.copyRelativePath", "Relative Path", .copyRelativePath(path)),
-                                   fileAction("navigator.copyPath", "Full Path", .copyPath(path))]),
+            .copyPath(relative: fileAction("navigator.copyRelativePath", "Relative Path", .copyRelativePath(path)),
+                      full: fileAction("navigator.copyPath", "Full Path", .copyPath(path))),
             fileAction("navigator.reveal", "Reveal in Finder", .reveal(path), requiresDiskFile: true),
         ], [action("navigator.note", "Note on File…", enabled: { navigator, _ in navigator.onNote != nil }) {
             $0.onNote?("file", $1.path)
@@ -1118,6 +1406,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         case .files: reloadTree()
         case .search: search(delay: false)
         case .changes: loadChanges()
+        case .history:
+            if let history { self.history = NavigatorHistory(doc: history.doc, prefix: history.prefix) }
+            loadHistory()
+        case .commitFiles:
+            if let commit = history?.selectedCommit { loadCommitFiles(commit) }
         }
     }
 }

@@ -290,8 +290,8 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         guard let last = textView.caretRect(at: max(tail.location, NSMaxRange(tail) - 1)) else { return }
         let clip = scroll.contentView
         let viewport = textView.convert(clip.bounds, from: clip)
-        let margin = min(textView.textContainerInset.width, floor(viewport.width / 8))
-        let width = max(0, viewport.width - 2 * margin)
+        let left = viewport.minX + min(textView.textContainerInset.width, floor(viewport.width / 8))
+        let width = max(0, viewport.maxX - left)
         let preferred = peek.preferredHeight(maximum: min(280, viewport.height * 0.55), width: width)
         let anchor = textView.sourceRow(at: last.midY)?.rect ?? last
         let topEdge = anchor.maxY
@@ -308,7 +308,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         let bottomEdge = bottomRow.map { row in
             desiredBottom > row.minY ? min(limit, row.maxY) : desiredBottom
         } ?? desiredBottom
-        let frame = NSRect(x: viewport.minX + margin, y: topEdge, width: width, height: bottomEdge - topEdge)
+        let frame = NSRect(x: left, y: topEdge, width: width, height: bottomEdge - topEdge)
         if peek.frame != frame { peek.frame = frame }
         scroll.gutter.changePeekCoverage = frame.height > 0 ? frame.minY..<frame.maxY : nil
         scroll.setChangePeekBottom(frame.maxY + textView.textContainerInset.height)
@@ -335,9 +335,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     private func copyChangePeekOldText(_ id: CodeChangeHunkID) {
         guard let comparison = currentPeek(id), let hunk = comparison.hunk(id), !hunk.oldLines.isEmpty else { return }
         let old = comparison.oldLines[hunk.oldLines].lazy.map(\.text).joined(separator: "")
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(old, forType: .string)
+        textView.clipboard.write(old, notice: "Old text copied.")
     }
 
     func closeChangePeek(returnFocus: Bool = false) {

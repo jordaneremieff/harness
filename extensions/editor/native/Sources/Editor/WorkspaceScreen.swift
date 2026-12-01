@@ -18,9 +18,10 @@ final class WorkspaceScreen {
     /// belongs to this pane: it changes no draft, thread or other participant's view.
     private typealias Group = SessionLayout.Group
 
-    let api: any EditorAPI
+    let api: WorkspaceGitQueries
     let root: String
     let chrome: WorkspaceChrome
+    private let clipboard: EditorClipboard
     var view: NSView { chrome }
     let files: WorkspaceFiles
     let registry = CommandRegistry()
@@ -38,6 +39,7 @@ final class WorkspaceScreen {
     private var buffers: [String: CodeEditor] = [:]
     private var gitPages: [String: WorkspaceGitPage] = [:]
     private var comparisons: [String: WorkspaceReadOnlyChange] = [:]
+    private var commitPreviewLoads: [String: Task<Void, Never>] = [:]
     private var readOnlyGitRefresh: Task<Void, Never>?
     private lazy var closedChanges = WorkspaceClosedChanges(api: api) { [weak self] in self?.publishDraftChanges() }
     private(set) var recentDocuments: [String] = []
@@ -90,9 +92,10 @@ final class WorkspaceScreen {
     var isDisconnected: Bool { disconnected }
 
     /// `defaults` keeps the layout a person chose for this pane between launches.
-    init(api: any EditorAPI, root: String, defaults: UserDefaults = .standard, files: WorkspaceFiles = WorkspaceFiles(),
-         makeSavePanel: @escaping (String, String, String) -> any WorkspaceSaveChoosing = { WorkspaceSavePanel(root: $0, doc: $1, title: $2) }) {
+    init(api service: any EditorAPI, root: String, defaults: UserDefaults = .standard, files: WorkspaceFiles = WorkspaceFiles(),
+         pasteboard: NSPasteboard = .general, makeSavePanel: @escaping (String, String, String) -> any WorkspaceSaveChoosing = { WorkspaceSavePanel(root: $0, doc: $1, title: $2) }) {
         self.makeSavePanel = makeSavePanel
+        let api = WorkspaceGitQueries(service)
         self.api = api
         self.root = root
         self.files = files
@@ -100,7 +103,9 @@ final class WorkspaceScreen {
         preferences = SettingsStore(file: files.settings)
         // The look is known before the first view exists, so nothing repaints after it shows.
         WorkspaceStyle.apply(theme: EditorTheme(palette: palette, flavour: appearance.shownFlavour), settings: preferences.base)
-        chrome = WorkspaceChrome(root: root, defaults: defaults)
+        let chromeView = WorkspaceChrome(root: root, defaults: defaults)
+        chrome = chromeView
+        clipboard = EditorClipboard(pasteboard: pasteboard, notify: { [weak chromeView] in chromeView?.notify($0) })
         navigator = ProjectNavigator(api: api)
         collaboration = Collaboration(api: api)
         requests = WorkspaceRequests(api: api)
@@ -140,10 +145,16 @@ final class WorkspaceScreen {
         navigator.onCloseTab = chrome.onClose
         navigator.onLayoutChange = { [weak self] in self?.scheduleLayoutWrite() }
         navigator.onBranch = { [weak self] branch in self?.branch = branch; self?.refreshStatus() }
+        navigator.onCompareWithCommit = { [weak self] prefix, commit in
+            guard let id = NavigatorCommit.objectID(commit) else { return }
+            self?.setComparisonBase(.init(prefix: prefix, commit: id), listWillReload: true)
+        }
+        navigator.onCompareWithLastCommit = { [weak self] in self?.setComparisonBase(nil, listWillReload: true) }
         navigator.onFileAction = { [weak self] in self?.fileAction($0) }
         navigator.onNote = { [weak self] in self?.note($0, $1) }
         navigator.onNewFile = { [weak self] folder in self?.fileAction(.newFile(folder)) }
         navigator.onPreviewChange = { [weak self] path, source in self?.previewChange(path, source: source) }
+        navigator.onPreviewCommitFile = { [weak self] file in self?.previewCommitFile(file) }
         navigator.onError = { [weak self] text in
             guard let self, !disconnected else { return }
             chrome.setMessage(text)
@@ -380,6 +391,8 @@ final class WorkspaceScreen {
         layoutWrite?.cancel(); layoutWrite = nil
         selectionStatusTimer?.invalidate(); selectionStatusTimer = nil
         previewChain?.cancel(); previewChain = nil
+        for load in commitPreviewLoads.values { load.cancel() }
+        commitPreviewLoads.removeAll()
         for observer in scrollObservers.values { NotificationCenter.default.removeObserver(observer) }
         scrollObservers.removeAll()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
@@ -465,6 +478,7 @@ final class WorkspaceScreen {
         }
         if let existing = buffers[doc] { return existing }
         let editor = CodeEditor(api: api, record: record)
+        editor.textView.clipboard = clipboard
         buffers[doc] = editor
         updateClosedChanges()
         updateWatchedFiles()
@@ -779,7 +793,9 @@ final class WorkspaceScreen {
                                 unsaved: editor.dirty, warns: warns, preview: previewKeys.contains(key), colourRole: icon.role)
         }
         if let page = comparisons[key] {
-            return WorkspaceTab(key: key, label: (page.path as NSString).lastPathComponent, detail: page.detail,
+            let name = (page.path as NSString).lastPathComponent
+            let label = page.commitRevision.map { "\($0) · \(name)" } ?? name
+            return WorkspaceTab(key: key, label: label, detail: page.detail,
                                 symbol: "doc.text.magnifyingglass", preview: previewKeys.contains(key))
         }
         guard let id = viewID(for: key), let label = viewHeaders.first(where: { $0["id"] as? String == id })?["title"] as? String else { return nil }
@@ -983,10 +999,26 @@ final class WorkspaceScreen {
         })
         gitPages[editor.doc] = page
         let stage = page.stage
+        stage.clipboard = clipboard
         stage.menuRegistry = registry
         stage.canUseRowMenu = { [weak self, weak editor, weak stage] in
             guard let self, let editor, let stage else { return false }
             return !stopped && visibleGroup(for: editor) != nil && editor.comparison?.id == stage.shownComparison?.id
+        }
+        stage.sourceTargetForRow = { [weak self, weak editor, weak stage] comparisonID, line in
+            guard let self, let editor, let stage, !disconnected, editor.textView.isEditable,
+                  let comparison = editor.comparison, comparison.id == comparisonID,
+                  comparison.newLines.indices.contains(line) else { return nil }
+            let location = editor.textView.menuLocation(in: .gutter, line: line)
+            return SourceCommandTarget(editor: editor, location: location, isAvailable: { [weak self, weak editor, weak stage] in
+                guard let self, let editor, let stage else { return false }
+                return !stopped && !disconnected && editor.textView.isEditable && visibleGroup(for: editor) != nil &&
+                    gitPages[editor.doc]?.stage === stage && stage.shownComparison?.id == comparisonID &&
+                    editor.comparison?.id == comparisonID
+            }, activate: { [weak self, weak editor] in
+                guard let self, let editor, let group = visibleGroup(for: editor) else { return false }
+                activate(group); showSource(editor); return true
+            })
         }
         stage.canStepFromRow = { [weak self, weak editor] in
             guard let self, let editor else { return false }
@@ -995,6 +1027,11 @@ final class WorkspaceScreen {
         stage.onStepFromRow = { [weak self, weak editor] direction, anchor in
             guard let self, let editor, let group = visibleGroup(for: editor) else { return }
             activate(group); runChangeStep(direction, in: editor, line: nil, peek: nil, diffRow: anchor)
+        }
+        stage.onCompareWithLastCommit = { [weak self, weak page] in
+            guard let self, let page, let selected = api.base, page.prefix == selected.prefix,
+                  page.stage.comparisonCommit == selected.commit else { return }
+            registry.run("git.compareWithLastCommit")
         }
         editor.onGutterChange = { [weak self, weak editor] id, line in
             guard let self, let editor, let group = visibleGroup(for: editor) else { return false }
@@ -1346,6 +1383,46 @@ final class WorkspaceScreen {
         }
     }
 
+    private func previewCommitFile(_ file: NavigatorCommitFile) {
+        guard !stopped, !disconnected, panel == .git else { return }
+        previewRequest += 1
+        let preview = WorkspaceCommitPreview(file: file)
+        let key = preview.key
+        if let page = comparisons[key] {
+            placeChangePreview(key)
+            page.stage.showDiff(focus: !chrome.showsSideBySide)
+            return
+        }
+        let page = WorkspaceReadOnlyChange(path: file.path, detail: preview.detail(), commitRevision: preview.revision)
+        configureReadOnlyStage(page, key: key)
+        comparisons[key] = page
+        previewKeys.insert(key)
+        placeChangePreview(key)
+        page.stage.showDiff(focus: !chrome.showsSideBySide)
+        // The selection is synchronous; the read only updates the page that owns it.
+        commitPreviewLoads[key] = Task { [weak self, weak page, api] in
+            let result = try? await preview.load(using: api)
+            guard let self, let page, comparisons[key] === page else { return }
+            commitPreviewLoads[key] = nil
+            guard let result, !Task.isCancelled, !stopped, !disconnected else { return }
+            page.installFixed(result.comparison, detail: preview.detail(deleted: result.deleted))
+            refresh()
+        }
+    }
+
+    private func configureReadOnlyStage(_ page: WorkspaceReadOnlyChange, key: String) {
+        page.stage.clipboard = clipboard
+        page.stage.menuRegistry = registry
+        page.stage.canUseRowMenu = { [weak self, weak page] in
+            guard let self, let page else { return false }
+            return !stopped && comparisons[key] === page && groups.contains { $0.selected == key }
+        }
+        page.stage.onStepChange = { [weak self] direction in
+            guard let self, let group = groups.first(where: { $0.selected == key }) else { return }
+            activate(group.id); registry.run(direction > 0 ? "change.next" : "change.previous")
+        }
+    }
+
     private func previewReadOnly(_ path: String, detail: String, content: FileDiffStage.Comparison,
                                  tracksDeletion: Bool = false, workingPrefix: String? = nil) {
         let key = "comparison:" + path
@@ -1353,11 +1430,7 @@ final class WorkspaceScreen {
         if comparisons[key] == nil { previewKeys.insert(key) }
         comparisons[key] = page
         updateWatchedFiles()
-        page.stage.menuRegistry = registry
-        page.stage.canUseRowMenu = { [weak self, weak page] in
-            guard let self, let page else { return false }
-            return !stopped && comparisons[key] === page && groups.contains { $0.selected == key }
-        }
+        configureReadOnlyStage(page, key: key)
         page.stage.canStepFromRow = { [weak self] in
             guard let self else { return false }
             return !stopped && !disconnected
@@ -1368,22 +1441,25 @@ final class WorkspaceScreen {
         }
         page.stage.onNoteFile = { [weak self] in self?.note("file", path) }
         page.stage.stepsAcrossFiles = true
-        page.stage.onStepChange = { [weak self] direction in
-            guard let self, let group = groups.first(where: { $0.selected == key }) else { return }
-            activate(group.id); registry.run(direction > 0 ? "change.next" : "change.previous")
+        page.stage.onCompareWithLastCommit = { [weak self, weak page] in
+            guard let self, let page, let selected = api.base, page.workingPrefix == selected.prefix,
+                  page.stage.comparisonCommit == selected.commit else { return }
+            registry.run("git.compareWithLastCommit")
         }
-        if let workingPrefix { page.installWorking(content, prefix: workingPrefix) }
-        else if tracksDeletion { page.invalidateWorking() }
+        if let workingPrefix {
+            page.stage.comparisonCommit = api.base.flatMap { $0.prefix == workingPrefix ? $0.commit : nil }
+            page.installWorking(content, prefix: workingPrefix)
+        } else if tracksDeletion { page.invalidateWorking() }
         else { page.installFixed(content) }
         placeChangePreview(key)
         page.stage.showDiff(focus: !chrome.showsSideBySide)
     }
 
-    private func refreshReadOnlyGit(in prefixes: Set<String>) {
+    private func refreshReadOnlyGit(in prefixes: Set<String>, changingBase: Bool) {
         guard !stopped, !disconnected else { return }
         for (key, page) in comparisons where key.hasPrefix("comparison:") {
             guard let prefix = page.workingPrefix, prefixes.contains(prefix) else { continue }
-            page.invalidateWorking()
+            page.invalidateWorking(changingBase: changingBase)
         }
         startReadOnlyGitRefresh()
     }
@@ -1412,6 +1488,7 @@ final class WorkspaceScreen {
             guard readOnlyGitIsCurrent(key, page, generation: generation, revision: revision) else { continue }
             let content = await WorkspaceReadOnlyChange.workingContent(path: page.path, changes: changes, base: base)
             guard readOnlyGitIsCurrent(key, page, generation: generation, revision: revision) else { continue }
+            page.stage.comparisonCommit = NavigatorCommit.objectID(base?["comparedWith"])
             page.installWorking(content, prefix: base?["prefix"] as? String)
         }
     }
@@ -1422,6 +1499,13 @@ final class WorkspaceScreen {
     }
 
     private func registerGitCommands() {
+        registry.register(EditorCommand("git.compareWithLastCommit", "Compare with Last Commit", category: "Git",
+            isEnabled: { [weak self] in self?.api.base != nil }) { [weak self] in self?.setComparisonBase(nil) })
+        registry.register(EditorCommand("git.fileHistory", "File History", category: "Git", isEnabled: { [weak self] in
+            self?.comparisonScope != nil
+        }) { [weak self] in
+            guard let self, let path = comparisonScope else { return }; showFileHistory(path)
+        })
         registry.register(EditorCommand("git.toggleDiff", "Show Diff", category: "Git", keys: "cmd+option+Y",
             dynamicTitle: { [weak self] in
                 guard let self, let editor = currentEditor else { return "Show Diff" }
@@ -1450,17 +1534,26 @@ final class WorkspaceScreen {
         }
     }
 
-    private func refreshGit(in prefixes: Set<String>) {
+    private func setComparisonBase(_ base: WorkspaceGitQueries.Base?, listWillReload: Bool = false) {
+        guard !stopped, !disconnected, api.base != base else { return }
+        let affected = Set([api.base?.prefix, base?.prefix].compactMap { $0 })
+        api.select(base)
+        navigator.setComparisonBase(prefix: base?.prefix, commit: base?.commit)
+        refreshGit(in: affected, changingBase: true, listWillReload: listWillReload)
+        refreshStatus()
+    }
+
+    private func refreshGit(in prefixes: Set<String>, changingBase: Bool = false, listWillReload: Bool = false) {
         gitGeneration += 1
         for (doc, page) in gitPages where page.prefix.map(prefixes.contains) ?? true {
             guard let editor = buffers[doc] else { continue }
-            page.invalidate(editor)
+            page.invalidate(editor, changingBase: changingBase)
             expectedGitBases[doc] = UUID()
         }
         startGitBaseReads()
         closedChanges.invalidateBase(in: prefixes)
-        navigator.refreshGit(in: prefixes, changesVisible: panel == .git)
-        refreshReadOnlyGit(in: prefixes)
+        navigator.refreshGit(in: prefixes, changesVisible: !listWillReload && panel == .git)
+        refreshReadOnlyGit(in: prefixes, changingBase: changingBase)
     }
 
     private func refreshGitBase(_ editor: CodeEditor) {
@@ -1507,7 +1600,7 @@ final class WorkspaceScreen {
 
     private func refreshStatus() {
         let page = currentEditor.flatMap { gitPages[$0.doc] }
-        chrome.setDiffButton(currentEditor.flatMap { page?.button(for: $0) }, showing: page?.stage.isShowingDiff == true)
+        chrome.setDiffButton(currentEditor.flatMap { page?.button(for: $0) }, showing: page?.stage.isShowingDiff == true, comparisonCommit: page?.stage.comparisonCommit)
         if let editor = currentEditor {
             let status = disconnected ? "Service stopped" : editor.conflicted ? "Local conflict" : editor.diskConflict ? "Disk changed" : editor.hasPending ? "Local edits" : editor.dirty ? "Draft" : "Saved"
             let caret = editor.caretPosition
@@ -1549,22 +1642,24 @@ final class WorkspaceScreen {
         }
     }
 
+    private func showChangesMenuEntry(when available: @escaping (WorkspaceScreen) -> Bool = { _ in true }) -> CommandMenuEntry {
+        registry.menuAction("git.showChanges", "Show Changes", isEnabled: { [weak self] in
+            guard let self, !stopped, confirmation == nil else { return false }
+            return available(self)
+        }) { [weak self] in
+            guard let self else { return }
+            if panel == .git && !navigator.showsHistory { navigator.focusChanges() } else { showNavigator(.git) }
+        }
+    }
+
     private func chromeContextMenu(_ target: WorkspaceChrome.ContextMenuTarget) -> NSMenu? {
         switch target {
         case .branch(let name):
             guard !name.isEmpty else { return nil }
             return registry.contextMenu([[
-                registry.menuAction("git.showChanges", "Show Changes", isEnabled: { [weak self] in
-                    self.map { $0.confirmation == nil } == true
-                }) { [weak self] in
-                    guard let self else { return }
-                    if panel == .git { navigator.focusChanges() } else { showNavigator(.git) }
-                },
+                showChangesMenuEntry(),
                 registry.menuAction("git.copyBranch", "Copy Branch Name") { [weak self] in
-                    let paste = NSPasteboard.general
-                    paste.clearContents()
-                    paste.setString(name, forType: .string)
-                    self?.chrome.notify("Branch name copied.")
+                    self?.clipboard.write(name, notice: "Branch name copied.")
                 },
             ]])
         case .sidebarHeader(let name):
@@ -1577,9 +1672,30 @@ final class WorkspaceScreen {
             return registry.contextMenu([fileActions, panels])
         case .sidebarButton: return registry.contextMenu([[sidebarMenuEntry], ["view.files", "view.search", "view.git", "view.notes"]])
         case .changes: return registry.contextMenu([["view.git"]])
-        case .diff: return registry.contextMenu([["git.toggleDiff"]])
+        case .diff: return diffStatusMenu()
         case .wrap: return registry.contextMenu([wrapMenuEntries()])
         }
+    }
+
+    private func diffStatusMenu() -> NSMenu {
+        guard let editor = currentEditor, let page = gitPages[editor.doc] else { return registry.contextMenu([]) }
+        let path = editor.doc
+        let showing = page.stage.isShowingDiff
+        let base = api.base.flatMap { $0.prefix == page.prefix ? $0 : nil }
+        func live(_ screen: WorkspaceScreen) -> Bool {
+            screen.currentEditor === editor && editor.doc == path && screen.gitPages[path] === page
+        }
+        func command(_ id: String, when available: @escaping (WorkspaceScreen) -> Bool = { _ in true }) -> CommandMenuEntry {
+            registry.menuAction(id, registry.command(id)?.resolvedTitle ?? id, isEnabled: { [weak self] in
+                guard let self, !stopped, confirmation == nil, live(self), available(self) else { return false }
+                return registry.command(id)?.isEnabled() == true
+            }) { [weak self] in self?.registry.run(id) }
+        }
+        return registry.contextMenu([
+            [command("git.toggleDiff", when: { _ in page.stage.isShowingDiff == showing })],
+            [command("change.next"), command("change.previous"), showChangesMenuEntry(when: live)],
+            base.map { selected in [command("git.compareWithLastCommit", when: { $0.api.base == selected && page.prefix == selected.prefix })] } ?? [],
+        ])
     }
 
     private func wrapMenuEntries() -> [CommandMenuEntry] {
@@ -1631,21 +1747,31 @@ final class WorkspaceScreen {
 
     // MARK: Sidebar and commands
 
-    private func showNavigator(_ want: Panel) {
+    private func showNavigator(_ want: Panel, restoring: Bool = false) {
         selectionRequest += 1
         panel = want; present()
         switch want {
         case .git:
-            navigator.showChanges(doc: comparisonScope)
-            updateClosedChanges(); navigator.focusChanges()
+            if !restoring || !navigator.showsHistory {
+                navigator.showChanges(doc: comparisonScope)
+                updateClosedChanges()
+            }
+            navigator.focusChanges()
         case .search: navigator.showSearch()
         default: navigator.showFiles()
         }
     }
+    private func showFileHistory(_ path: String) {
+        selectionRequest += 1
+        panel = .git
+        present()
+        navigator.showFileHistory(path)
+    }
+
     private func toggle(_ want: Panel) {
         if panel == want { selectionRequest += 1; panel = nil; present(); focusCurrentPage() }
         else if want == .notes { selectionRequest += 1; panel = .notes; present(); collaboration.showInbox() }
-        else { showNavigator(want) }
+        else { showNavigator(want, restoring: panel == nil && lastPanel == want) }
     }
     private func note(_ kind: String, _ key: String) { compose(["target":["kind":kind,"key":key]]) }
     private func compose(_ anchor: Fields) {
@@ -2053,6 +2179,7 @@ final class WorkspaceScreen {
             compositions[id] = nil
         }
         let removedComparison = comparisons.removeValue(forKey: key) != nil
+        commitPreviewLoads.removeValue(forKey: key)?.cancel()
         if removedComparison { updateWatchedFiles() }
         previewKeys.remove(key)
         pendingPositions.removeValue(forKey: key)
@@ -2116,10 +2243,7 @@ final class WorkspaceScreen {
     private func fileURL(_ path: String) -> URL { URL(fileURLWithPath: root, isDirectory: true).appendingPathComponent(path) }
 
     private func copyPath(_ path: String, relative: Bool) {
-        let paste = NSPasteboard.general
-        paste.clearContents()
-        paste.setString(relative ? path : fileURL(path).path, forType: .string)
-        chrome.notify(relative ? "Relative path copied." : "Path copied.")
+        clipboard.write(relative ? path : fileURL(path).path, notice: relative ? "Relative path copied." : "Path copied.")
     }
 
     private func includes(_ child: String, in parent: String) -> Bool { child == parent || child.hasPrefix(parent + "/") }
@@ -2416,7 +2540,7 @@ final class WorkspaceScreen {
         func action(_ id: String, _ title: String, enabled: @escaping (WorkspaceScreen, Group) -> Bool = { _, _ in true },
                     _ run: @escaping (WorkspaceScreen) -> Void) -> CommandMenuEntry {
             registry.menuAction(id, title, isEnabled: { [weak self] in
-                guard let self, let group = liveGroup(self), confirmation == nil else { return false }
+                guard let self, !stopped, let group = liveGroup(self), confirmation == nil else { return false }
                 return enabled(self, group)
             }) { [weak self] in if let self { run(self) } }
         }
@@ -2429,7 +2553,18 @@ final class WorkspaceScreen {
                 files = [action("file.revealSidebar", "Reveal in Sidebar") {
                     if $0.panel != .files { $0.showNavigator(.files) }
                     $0.navigator.revealFile(path)
-                }, action("file.copyPath", "Copy Path") { $0.copyPath(path, relative: false) }]
+                }, .copyPath(relative: action("file.copyRelativePath", "Relative Path") { $0.copyPath(path, relative: true) },
+                             full: action("file.copyPath", "Full Path") { $0.copyPath(path, relative: false) }),
+                   action("git.fileHistory", "File History") { $0.showFileHistory(path) }]
+                if let page = gitPages[path] {
+                    let showing = page.stage.isShowingDiff
+                    files.insert(action("git.toggleDiff", showing ? "Show Source" : "Show Diff", enabled: { screen, _ in
+                        screen.gitPages[path] === page && page.offersComparison && page.stage.isShowingDiff == showing
+                    }) { screen in
+                        if screen.selected != key { screen.selectCached(key) }
+                        screen.registry.run("git.toggleDiff")
+                    }, at: 0)
+                }
             }
         } else if let id = viewID(for: key) {
             notes.append(action("collaboration.composedTabNote", "Note on This Composed Tab…") { $0.note("view", id) })
