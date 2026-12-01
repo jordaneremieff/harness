@@ -891,7 +891,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         if let tab = node?.tab {
             let menu = NSMenu()
             menu.addItem(WorkspaceChoice("Close \(tab.label)") { [weak self] in self?.onCloseTab?(tab.key) })
-            return menu
+            return menu.editorContextMenu(in: outline.window)
         }
         if node === openHeading || (node == nil && mode != .files) { return nil }
         let menu = NSMenu()
@@ -938,7 +938,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             })
         }
         menu.addItem(WorkspaceChoice(dir ? "Note on folder…" : "Note on file…") { [weak self] in self?.onNote?(dir ? "folder" : "file", path) })
-        return menu
+        return menu.editorContextMenu(in: outline.window)
     }
 
     private func beginRename(_ node: NavigatorNode) {

@@ -211,7 +211,7 @@ final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegat
         guard !entries.isEmpty else { return nil }
         let menu = NSMenu()
         for item in entries { menu.addItem(WorkspaceChoice(item.title, item.run)) }
-        return menu
+        return menu.editorContextMenu(in: table.window)
     }
 
     @objc private func scrolled() {

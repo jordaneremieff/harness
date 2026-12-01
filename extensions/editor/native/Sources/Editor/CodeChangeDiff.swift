@@ -200,6 +200,7 @@ struct CodeChangeDiff: Sendable {
     private static func wordChanges(_ old: String, _ new: String, matcher: inout CodeDiffMatcher) -> ([NSRange], [NSRange]) {
         var vocabulary = Vocabulary()
         let a = tokens(old, vocabulary: &vocabulary), b = tokens(new, vocabulary: &vocabulary)
+        guard similarWords(a.meaningful, b.meaningful) else { return ([], []) }
         let changes = matcher.changes(from: a.ids, to: b.ids)
         func ranges(_ changes: [Range<Int>], in tokens: [NSRange]) -> [NSRange] {
             changes.compactMap { change in
@@ -210,13 +211,28 @@ struct CodeChangeDiff: Sendable {
         return (ranges(changes.map(\.old), in: a.ranges), ranges(changes.map(\.new), in: b.ranges))
     }
 
-    private static func tokens(_ text: String, vocabulary: inout Vocabulary) -> (ids: [Int], ranges: [NSRange]) {
+    private static func similarWords(_ a: [Int], _ b: [Int]) -> Bool {
+        let needed = (max(a.count, b.count) + 1) / 2
+        guard needed > 0, min(a.count, b.count) >= needed else { return false }
+        var available: [Int: Int] = [:]
+        for token in a { available[token, default: 0] += 1 }
+        var overlap = 0
+        for token in b {
+            guard let count = available[token], count > 0 else { continue }
+            overlap += 1
+            if overlap == needed { return true }
+            available[token] = count - 1
+        }
+        return false
+    }
+
+    private static func tokens(_ text: String, vocabulary: inout Vocabulary) -> (ids: [Int], ranges: [NSRange], meaningful: [Int]) {
         enum Kind { case space, word, punctuation }
         func kind(_ character: Character) -> Kind {
             if character.isWhitespace { return .space }
             return character.isLetter || character.isNumber || character == "_" ? .word : .punctuation
         }
-        var ids: [Int] = [], ranges: [NSRange] = []
+        var ids: [Int] = [], ranges: [NSRange] = [], meaningful: [Int] = []
         var index = text.startIndex, offset = 0
         while index < text.endIndex, text[index] != "\n", text[index] != "\r\n" {
             let start = index, category = kind(text[index])
@@ -228,10 +244,17 @@ struct CodeChangeDiff: Sendable {
             }
             let token = text[start..<index]
             let length = token.utf16.count
-            ids.append(vocabulary.id(token.utf8))
-            ranges.append(NSRange(location: offset, length: length))
+            // Indentation changes affect the line tint, not the word ranges.
+            if offset != 0 || category != .space {
+                let id = vocabulary.id(token.utf8)
+                ids.append(id)
+                ranges.append(NSRange(location: offset, length: length))
+                if category == .word || (category == .punctuation && token.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation })) {
+                    meaningful.append(id)
+                }
+            }
             offset += length
         }
-        return (ids, ranges)
+        return (ids, ranges, meaningful)
     }
 }

@@ -164,7 +164,7 @@ final class WorkspaceChrome: NSView {
             guard let self else { return NSMenu() }
             let menu = noteMenu("folder", "")
             menu.insertItem(WorkspaceChoice("Refresh Files") { [weak self] in self?.onCommand?("refreshFiles") }, at: 0)
-            return menu
+            return menu.editorContextMenu(in: window)
         }
         sidebarButton.run = { [weak self] in self?.onCommand?("sidebar") }
         changes.run = { [weak self] in self?.onSidebar?("git") }
@@ -183,7 +183,10 @@ final class WorkspaceChrome: NSView {
         }
         more.context = { [weak self] in self?.onPaneMenu?() ?? NSMenu() }
         wrap.run = { [weak self] in self?.onCommand?("wrap") }
-        wrap.context = { [weak self] in self?.noteMenu("setting", "line-wrap") ?? NSMenu() }
+        wrap.context = { [weak self] in
+            guard let self else { return NSMenu() }
+            return noteMenu("setting", "line-wrap").editorContextMenu(in: window)
+        }
         hideMessage.run = { [weak self] in self?.clearMessage() }
 
         sidebarEdge.onDrag = { [weak self] position in self?.resizeSidebar(to: position) }

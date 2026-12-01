@@ -136,6 +136,42 @@ struct EditorLookTests {
         #expect(note.title == "Note on This File…" && note.attributedTitle == nil)
     }
 
+    @Test func contextMenuPreparesEveryLevelAndMakesOnlyTheOwningWindowKeyOnChoice() throws {
+        final class KeyRecorder: NSWindow {
+            var calls = 0
+            override var isKeyWindow: Bool { calls > 0 }
+            override func makeKey() { calls += 1 }
+        }
+        let owner = KeyRecorder(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        let other = KeyRecorder(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        let registry = CommandRegistry()
+        var ran = false
+        registry.register(EditorCommand("ask", "Ask…") {
+            #expect(owner.isKeyWindow)
+            #expect(other.calls == 0)
+            ran = true
+        })
+        let menu = registry.menu(entries: [[], [.submenu("Go to", ["missing", "ask"])], ["missing"]], hideUnavailable: true)
+        let submenu = try #require(menu.items.first?.submenu)
+        menu.insertItem(.separator(), at: 0)
+        menu.addItem(.separator())
+        submenu.insertItem(.separator(), at: 0)
+        submenu.addItem(.separator())
+        submenu.addItem(.separator())
+        submenu.addItem(WorkspaceChoice("Another Action") {})
+        submenu.addItem(.separator())
+        _ = menu.editorContextMenu(in: owner)
+        #expect(menu.items.map(\.isSeparatorItem) == [false])
+        #expect(submenu.items.map(\.isSeparatorItem) == [false, true, false])
+        #expect(!menu.allowsContextMenuPlugIns && !submenu.allowsContextMenuPlugIns)
+        menu.cancelTracking()
+        #expect(owner.calls == 0 && !ran)
+        submenu.performActionForItem(at: 0)
+        #expect(owner.calls == 1 && ran)
+        submenu.performActionForItem(at: 0)
+        #expect(owner.calls == 1)
+    }
+
     private func key(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
                                       characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))

@@ -42,8 +42,8 @@ struct CodeChangeDiffTests {
     }
 
     @Test func keepsSeparatedChangedWordsAndGraphemeOffsets() throws {
-        let base = "👩🏽‍🚀 old / same / left\n"
-        let current = "👨🏽‍🚀 new / same / right\n"
+        let base = "    👩🏽‍🚀 old / same middle / left end\n"
+        let current = "\t👨🏽‍🚀 new / same middle / right end\n"
         let diff = try #require(CodeChangeDiff.compare(base: base, current: current))
         let hunk = try #require(diff.hunks.first)
         func highlighted(_ text: String, _ ranges: [NSRange]) -> [String] {
@@ -53,6 +53,25 @@ struct CodeChangeDiffTests {
         #expect(highlighted(current, hunk.newWords[0]) == ["👨🏽‍🚀", "new", "right"])
         let delimiter = try #require(CodeChangeDiff.compare(base: "a\n", current: "a")?.hunks.first)
         #expect(delimiter.oldWords == [[]] && delimiter.newWords == [[]])
+    }
+
+    @Test(arguments: [("    let one = 7;\n", "\tprint(debug);\n"),
+                      ("    return count\n", "\treturn count\n"),
+                      ("a b b\n", "a a a a z\n"),
+                      ("x\n", "x long replacement\n"),
+                      ("x long replacement\n", "x\n")])
+    func unrelatedOrIndentOnlyRowsKeepLineChangesWithoutWordMarks(base: String, current: String) throws {
+        let diff = try #require(CodeChangeDiff.compare(base: base, current: current))
+        let hunk = try #require(diff.hunks.first)
+        #expect(diff.added == 1 && diff.removed == 1)
+        #expect(hunk.oldWords == [[]] && hunk.newWords == [[]])
+    }
+
+    @Test func twoTokenLinesKeepATokenSubstitutionAtTheOverlapBoundary() throws {
+        let base = "    x = 1\n", current = "\tx = 2\n"
+        let hunk = try #require(CodeChangeDiff.compare(base: base, current: current)?.hunks.first)
+        #expect(hunk.oldWords == [[NSRange(location: 8, length: 1)]])
+        #expect(hunk.newWords == [[NSRange(location: 5, length: 1)]])
     }
 
     @Test(arguments: [false, true])

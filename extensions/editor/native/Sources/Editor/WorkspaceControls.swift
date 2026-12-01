@@ -70,13 +70,37 @@ final class WorkspaceButton: NSButton {
 @MainActor
 final class WorkspaceChoice: NSMenuItem {
     private let run: () -> Void
+    weak var contextWindow: NSWindow?
+
     init(_ title: String, _ run: @escaping () -> Void) {
         self.run = run
         super.init(title: title, action: #selector(choose), keyEquivalent: "")
         target = self
     }
     required init(coder: NSCoder) { fatalError("Unsupported archive") }
-    @objc private func choose() { run() }
+    @objc private func choose() {
+        guard isEnabled else { return }
+        if let contextWindow, !contextWindow.isKeyWindow { contextWindow.makeKey() }
+        run()
+    }
+}
+
+extension NSMenu {
+    @MainActor func editorContextMenu(in window: NSWindow?) -> NSMenu {
+        allowsContextMenuPlugIns = false
+        var previousWasSeparator = true
+        for item in items {
+            if item.isSeparatorItem {
+                if previousWasSeparator { removeItem(item) }
+            } else {
+                (item as? WorkspaceChoice)?.contextWindow = window
+                _ = item.submenu?.editorContextMenu(in: window)
+            }
+            previousWasSeparator = item.isSeparatorItem
+        }
+        if let last = items.last, last.isSeparatorItem { removeItem(last) }
+        return self
+    }
 }
 
 /// A flat surface with an optional line along one edge.

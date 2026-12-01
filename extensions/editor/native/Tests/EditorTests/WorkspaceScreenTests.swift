@@ -135,6 +135,39 @@ struct WorkspaceScreenTests {
         #expect(last.direction == -1 && last.editor === editor && last.line == 1)
     }
 
+    @Test func revertingDiffChangesSelectsThePhysicalNeighbourAndKeepsAnEmptyDiff() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.baseText = "old first\nkeep one\nkeep two\nold third\nkeep three\nold last\n"
+        api.text = "new first\nkeep one\nnew centre\nsecond added line\nkeep two\nnew third\nkeep three\nnew last\n"
+        api.onDisk = api.text
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 818)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let editor = try #require(screen.currentEditor)
+        try await eventually { editor.comparison?.hunks.count == 4 }
+        #expect(screen.registry.run("git.toggleDiff"))
+        let stage = try #require(children(screen.view, FileDiffStage.self).first)
+        func revert(at index: Int, remaining: Int, selected: Int?) async throws {
+            let prior = try #require(editor.comparison)
+            stage.showDiff(hunk: prior.hunks[index].id)
+            #expect(screen.registry.run("git.revertChange"))
+            try await eventually { stage.shownComparison?.hunks.count == remaining }
+            let revised = try #require(stage.shownComparison)
+            #expect(revised.id != prior.id)
+            #expect(stage.selectedHunkID == selected.map { revised.hunks[$0].id })
+            #expect(stage.isShowingDiff && screen.currentSourceEditor == nil)
+        }
+        try await revert(at: 1, remaining: 3, selected: 1)
+        #expect(stage.shownComparison?.hunks[1].sourceLine == 3)
+        try await revert(at: 2, remaining: 2, selected: 1)
+        try await revert(at: 1, remaining: 1, selected: 0)
+        try await revert(at: 0, remaining: 0, selected: nil)
+        #expect(editor.textView.string == api.baseText)
+        #expect(children(stage, NSTextField.self).contains { $0.stringValue == "No changes in this file." })
+    }
+
     @Test func aNewPathOffersDiffButNeverARevertToAnInventedFile() async throws {
         _ = NSApplication.shared
         let api = WorkspaceFixture()
@@ -387,6 +420,11 @@ struct WorkspaceScreenTests {
         #expect(window.firstResponder === responder)
         #expect(screen.currentEditor === active)
         #expect(!textMenu.allowsContextMenuPlugIns)
+        #expect((textMenu.items.first as? WorkspaceChoice)?.contextWindow === window)
+        let paneMenu = try #require(screen.chrome.onPaneMenu?())
+        #expect(!paneMenu.allowsContextMenuPlugIns)
+        #expect(paneMenu.items.last?.isSeparatorItem == false)
+        #expect((paneMenu.items.first as? WorkspaceChoice)?.contextWindow === window)
         #expect(textMenu.items.prefix(2).compactMap { $0.representedObject as? String } == ["collaboration.ask", "collaboration.addNote"])
         let paths = try #require(textMenu.items.first { $0.title == "Copy Path" }?.submenu)
         #expect(paths.items.map(\.title) == ["Path", "Relative Path", "Reference"])

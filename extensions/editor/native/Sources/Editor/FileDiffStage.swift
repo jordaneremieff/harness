@@ -42,6 +42,36 @@ final class FileDiffStage: NSView {
     private var comparison: Comparison
     private var diff: FileDiffTablePane?
     private var pendingHunk: CodeChangeHunkID?
+    private var revertSelection: RevertSelection?
+
+    private struct RevertSelection {
+        let comparisonID: UUID
+        let oldOffset: Int
+        let newOffset: Int
+
+        init?(in comparison: CodeChangeDiff, reverting id: CodeChangeHunkID) {
+            guard let index = comparison.hunks.firstIndex(where: { $0.id == id }) else { return nil }
+            comparisonID = comparison.id
+            let reverted = comparison.hunks[index]
+            if index + 1 < comparison.hunks.count {
+                let successor = comparison.hunks[index + 1]
+                oldOffset = successor.oldRange.location
+                newOffset = successor.newRange.location + reverted.oldRange.length - reverted.newRange.length
+            } else if index > 0 {
+                let predecessor = comparison.hunks[index - 1]
+                oldOffset = predecessor.oldRange.location
+                newOffset = predecessor.newRange.location
+            } else { return nil }
+        }
+
+        func hunk(in comparison: CodeChangeDiff) -> CodeChangeHunkID? {
+            func distance(_ hunk: CodeChangeHunk) -> (Int, Int) {
+                (abs(hunk.oldRange.location - oldOffset), abs(hunk.newRange.location - newOffset))
+            }
+            return comparison.hunks.min { distance($0) < distance($1) }?.id
+        }
+    }
+
     private let diffSurface = FileDiffSurface()
     private let toolbar = WorkspaceRegion(.chrome, line: .bottom)
     private let previous = WorkspaceButton("Previous", symbol: "chevron.up", help: "Previous Change")
@@ -49,7 +79,7 @@ final class FileDiffStage: NSView {
     private let sourceButton = WorkspaceButton("Source", help: "Show Source")
     private let revert = WorkspaceButton("Revert Change", help: "Revert the selected change in the draft")
     private let ask = WorkspaceButton("Ask…")
-    private let summary = NSTextField(labelWithString: "")
+    private let summary = NSTextField(wrappingLabelWithString: "")
     private let state = NSTextField(wrappingLabelWithString: "")
     override var isFlipped: Bool { true }
 
@@ -69,7 +99,8 @@ final class FileDiffStage: NSView {
         sourceButton.run = { [weak self] in self?.onShowSource?() }
         diffSurface.onUndo = { [weak self] in self?.onUndo?() }
         diffSurface.onRedo = { [weak self] in self?.onRedo?() }
-        summary.lineBreakMode = .byTruncatingTail
+        summary.lineBreakMode = .byWordWrapping
+        summary.maximumNumberOfLines = 0
         state.alignment = .center
         revert.run = { [weak self] in
             guard let self, let id = selectedHunkID else { return }
@@ -88,6 +119,7 @@ final class FileDiffStage: NSView {
     func setPath(_ path: String) {
         guard path != self.path else { return }
         self.path = path
+        revertSelection = nil
         diff?.setPath(path)
     }
 
@@ -95,14 +127,24 @@ final class FileDiffStage: NSView {
         guard comparison != self.comparison else { return }
         self.comparison = comparison
         guard isShowingDiff else { return }
-        if comparison == .notComparable, source != nil { isShowingDiff = false; pendingHunk = nil }
+        switch comparison {
+        case .notComparable:
+            revertSelection = nil
+            if source != nil { isShowingDiff = false; pendingHunk = nil }
+        case .unavailable:
+            revertSelection = nil
+        case .ready(let value) where value.hunks.isEmpty:
+            revertSelection = nil
+        case .loading, .ready:
+            break
+        }
         present()
     }
 
     func showDiff(hunk: CodeChangeHunkID? = nil, focus: Bool = true) {
         guard source == nil || comparison != .notComparable else { return }
         isShowingDiff = true
-        if let hunk { pendingHunk = hunk }
+        if let hunk { pendingHunk = hunk; revertSelection = nil }
         present()
         if focus {
             if let diff, !diff.isHidden { diff.focus() }
@@ -114,7 +156,15 @@ final class FileDiffStage: NSView {
         guard source != nil, isShowingDiff else { return }
         isShowingDiff = false
         pendingHunk = nil
+        revertSelection = nil
         present()
+    }
+
+    func preserveSelectionAfterRevert(_ id: CodeChangeHunkID, revert: () -> Bool) -> Bool {
+        revertSelection = shownComparison.flatMap { RevertSelection(in: $0, reverting: id) }
+        let changed = revert()
+        if !changed { revertSelection = nil }
+        return changed
     }
 
     private func present() {
@@ -149,6 +199,10 @@ final class FileDiffStage: NSView {
                 page.show(value)
                 page.isHidden = false
                 if let pendingHunk { page.select(hunk: pendingHunk); self.pendingHunk = nil }
+                if let revertSelection, revertSelection.comparisonID != value.id {
+                    if let hunk = revertSelection.hunk(in: value) { page.select(hunk: hunk) }
+                    self.revertSelection = nil
+                }
                 if responder === diffSurface { page.focus() }
             }
         }
@@ -269,7 +323,8 @@ final class FileDiffStage: NSView {
         let gap: CGFloat = 4
         let available = max(0, bounds.width - 2 * margin)
         let height = max(29, WorkspaceStyle.settings.interfaceSize + 15)
-        let labelWidth = summary.isHidden ? 0 : ceil(summary.intrinsicContentSize.width)
+        let labelWidth = summary.isHidden ? 0 : ceil((summary.stringValue as NSString).size(
+            withAttributes: [.font: summary.font ?? WorkspaceStyle.interfaceFont(-1)]).width) + 8
         let actions: [Item] = [sourceButton, revert, ask].filter { !$0.isHidden }.map {
             ($0, min(available, max(40, ceil($0.intrinsicContentSize.width) + 12)))
         }
@@ -281,45 +336,39 @@ final class FileDiffStage: NSView {
             items.reduce(0) { $0 + $1.width } + CGFloat(max(items.count - 1, 0)) * gap
         }
         let normalSteps: [Item] = zip(stepping, stepWidths).map { ($0, $1) }
-        let compact = labelWidth + span(normalSteps) + span(actions) + 2 * gap > available
+        let label: [Item] = labelWidth > 0 ? [(summary, min(labelWidth, available))] : []
+        let compact = span(label + normalSteps + actions) > available
         let stepItems: [Item] = zip(stepping, stepWidths).map { button, width in
             if compact, button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
             if !compact, button.imagePosition != .imageLeading { button.imagePosition = .imageLeading }
-            return (button, compact ? 29 : width)
+            return (button, min(available, compact ? 29 : width))
         }
-        let summaryWidth = min(labelWidth, max(0, available - span(stepItems) - gap))
-        let leading = (summaryWidth > 0 ? [(summary as NSView, summaryWidth)] : []) + stepItems
-        summary.frame = .zero
+        let items = label + stepItems + actions
         var rows: [[Item]] = [[]]
-        var leadingWidth = span(leading)
-        for item in actions {
-            let extra = leadingWidth > 0 || !rows[rows.count - 1].isEmpty ? gap : 0
-            if leadingWidth + span(rows.last ?? []) + extra + item.width > available,
-               leadingWidth > 0 || rows.last?.isEmpty == false {
-                rows.append([])
-                leadingWidth = 0
-            }
-            rows[rows.count - 1].append(item)
+        for item in items {
+            let last = rows.count - 1
+            if !rows[last].isEmpty, span(rows[last] + [item]) > available { rows.append([item]) }
+            else { rows[last].append(item) }
         }
-        var x = margin
-        for item in leading {
-            if item.view === summary {
-                let labelHeight = summary.intrinsicContentSize.height
-                summary.frame = NSRect(x: x, y: floor((height - labelHeight) / 2), width: item.width, height: labelHeight)
-            } else {
-                item.view.frame = NSRect(x: x, y: 2, width: item.width, height: height - 5)
+        var y: CGFloat = 0
+        for row in rows {
+            let rowLabel = row.first.flatMap { $0.view === summary ? $0.width : nil }
+            let labelHeight = rowLabel.map { width in
+                ceil(summary.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height ?? 0) + 4
+            } ?? 0
+            let rowHeight = max(height, labelHeight + 4)
+            var x = margin
+            for (index, item) in row.enumerated() {
+                if actions.first(where: { $0.view === item.view }) != nil {
+                    x = bounds.width - margin - span(Array(row[index...]))
+                }
+                let itemHeight = item.view === summary ? labelHeight : height - 5
+                item.view.frame = NSRect(x: x, y: floor(y + (rowHeight - itemHeight) / 2), width: item.width, height: itemHeight)
+                x += item.width + gap
             }
-            x += item.width + gap
+            y += rowHeight
         }
-        for (row, items) in rows.enumerated() {
-            var end = bounds.width - margin
-            for item in items.reversed() {
-                end -= item.width
-                item.view.frame = NSRect(x: end, y: CGFloat(row) * height + 2, width: item.width, height: height - 5)
-                end -= gap
-            }
-        }
-        return CGFloat(rows.count) * height
+        return y
     }
 }
 

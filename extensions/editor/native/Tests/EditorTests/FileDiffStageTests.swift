@@ -187,6 +187,8 @@ struct FileDiffStageTests {
                                                    clickCount: 1, pressure: 0))
         let menu = try #require(table.menu(for: event))
         #expect(menu.items.map(\.title) == ["Revert Change"])
+        #expect(!menu.allowsContextMenuPlugIns)
+        #expect((menu.items.first as? WorkspaceChoice)?.contextWindow === window)
         menu.performActionForItem(at: 0)
         #expect(reverted == second)
         #expect(stage.selectedHunkID == first)
@@ -294,6 +296,39 @@ struct FileDiffStageTests {
         readOnly.update(.ready(value))
         #expect(readOnly.shownComparison?.id == value.id)
         #expect(!visibleDescendants(readOnly).compactMap { $0 as? NSButton }.contains { $0.title == "Source" })
+    }
+
+    @Test func aLongSummaryFitsBeforeButtonsAtFullAndNarrowWidths() throws {
+        _ = NSApplication.shared
+        let old = (1...50).map { "old \($0)\ncontext \($0)\n" }.joined()
+        let new = (1...50).map { "new \($0)\ncontext \($0)\n" }.joined()
+        let comparison = try #require(CodeChangeDiff.compare(base: old, current: new))
+        #expect(comparison.hunks.count == 50)
+        let stage = FileDiffStage(source: NSView(), path: "sample.txt")
+        stage.onStepChange = { _ in }
+        stage.onShowSource = {}
+        stage.onRevertHunk = { _ in }
+        stage.onNoteFile = {}
+        let window = makeWindow(stage, width: 818)
+        defer { window.contentView = nil }
+        stage.update(.ready(comparison))
+        stage.showDiff(hunk: comparison.hunks.last?.id)
+        for width: CGFloat in [818, 618, 210] {
+            window.setContentSize(NSSize(width: width, height: 480))
+            stage.layoutSubtreeIfNeeded()
+            let views = visibleDescendants(stage)
+            let label = try #require(views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Change 50 of 50") })
+            #expect(label.stringValue.hasSuffix("+50   −50"))
+            let font = try #require(label.font)
+            let drawingWidth = try #require(label.cell?.drawingRect(forBounds: label.bounds).width)
+            let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
+            #expect(drawingWidth >= textWidth)
+            let source = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Source" })
+            #expect(source.isEnabled && source.superview?.bounds.contains(source.frame) == true)
+            #expect(!source.frame.intersects(label.frame))
+            let previous = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Previous" })
+            #expect(previous.imagePosition == (width == 210 ? .imageOnly : .imageLeading))
+        }
     }
 
     private func makeWindow(_ view: NSView, width: CGFloat = 820) -> NSWindow {

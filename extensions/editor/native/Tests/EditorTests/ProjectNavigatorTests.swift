@@ -31,7 +31,11 @@ struct ProjectNavigatorTests {
         let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        let item = try #require(table.menu(for: event)?.items.first { $0.title == title })
+        let menu = try #require(table.menu(for: event))
+        let item = try #require(menu.items.first { $0.title == title })
+        #expect(!menu.allowsContextMenuPlugIns)
+        #expect(menu.items.first?.isSeparatorItem == false && menu.items.last?.isSeparatorItem == false)
+        #expect((item as? WorkspaceChoice)?.contextWindow === window)
         #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
     }
     private func awaitLabel(_ text: String, in view: NSView) async throws {

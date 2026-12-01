@@ -948,7 +948,7 @@ final class WorkspaceScreen {
             }, activate: { [weak self, weak editor] in
                 guard let self, let editor, let group = visibleGroup(for: editor) else { return false }
                 activate(group); return true
-            }))
+            })).editorContextMenu(in: editor.textView.window)
         }
     }
 
@@ -1044,7 +1044,10 @@ final class WorkspaceScreen {
 
     private func revertChange(_ id: CodeChangeHunkID, in editor: CodeEditor) {
         guard canRevertChange(in: editor), visibleGroup(for: editor) != nil else { return }
-        if editor.revertChange(id) { chrome.notify("Reverted change in draft.") }
+        guard let stage = gitPages[editor.doc]?.stage else { return }
+        if stage.preserveSelectionAfterRevert(id, revert: { editor.revertChange(id) }) {
+            chrome.notify("Reverted change in draft.")
+        }
     }
 
     private func updateClosedChanges() {
@@ -2004,6 +2007,7 @@ final class WorkspaceScreen {
         let layouts = Self.layoutChoices.map { CommandMenuEntry.command("layout.\($0.0.rawValue)") }
         return registry.menu(entries: [["view.commandPalette", "view.settings"], ["file.newScratch", "file.newFile", "file.reopenTab"],
                                        ["view.sidebar", .submenu("Layout", layouts)], ["collaboration.paneNote"]], hideUnavailable: true)
+            .editorContextMenu(in: chrome.window)
     }
 
     private func tabMenu(_ key: String) -> NSMenu {
@@ -2042,7 +2046,7 @@ final class WorkspaceScreen {
                 menu.addItem(WorkspaceChoice("Copy Path") { [weak self] in self?.copyPath(path, relative: false) })
             }
         }
-        return menu
+        return menu.editorContextMenu(in: chrome.window)
     }
     private func workspaceMenu() -> NSMenu {
         let menu = NSMenu()
@@ -2087,7 +2091,7 @@ final class WorkspaceScreen {
         if let selected {
             menu.addItem(.separator()); menu.addItem(WorkspaceChoice("Close current tab") { [weak self] in self?.act { _ = try await $0.closeTab(selected) } })
         }
-        return menu
+        return menu.editorContextMenu(in: chrome.window)
     }
 }
 
