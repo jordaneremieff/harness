@@ -1,9 +1,9 @@
 import AppKit
 
 extension CodeTextView {
-    func selectedLineBlocks() -> [ClosedRange<Int>] {
+    func selectedLineBlocks(_ ranges: [NSRange]? = nil) -> [ClosedRange<Int>] {
         var blocks: [ClosedRange<Int>] = []
-        for selection in sourceSelections {
+        for selection in ranges ?? sourceSelections {
             let first = line(at: selection.location)
             let last = line(at: max(selection.location, NSMaxRange(selection) - 1))
             if let previous = blocks.last, first <= previous.upperBound + 1 {
@@ -17,8 +17,8 @@ extension CodeTextView {
         NSUnionRange(lineRange(lines.lowerBound), lineRange(lines.upperBound))
     }
 
-    func indentLines(increase: Bool) {
-        let edits: [TextEdit] = selectedLineBlocks().flatMap { lines in
+    func indentLines(increase: Bool, ranges: [NSRange]? = nil) {
+        let edits: [TextEdit] = selectedLineBlocks(ranges).flatMap { lines in
             lines.compactMap { line in
                 let details = leadingIndent(on: line)
                 let start = lineRange(line).location
@@ -71,11 +71,11 @@ extension CodeTextView {
         return edits
     }
 
-    func toggleComment(block: Bool) {
+    func toggleComment(block: Bool, ranges: [NSRange]? = nil, preserveSelection: Bool = false) {
         let language = syntax.engine.language
         let text = source
         if !block, let marker = language.lineComment {
-            let rows = selectedLineBlocks().flatMap(Array.init)
+            let rows = selectedLineBlocks(ranges).flatMap(Array.init)
             let heads = rows.compactMap { line -> Int? in
                 let prefix = leadingIndent(on: line)
                 return prefix.blank ? nil : contents(of: line).location + prefix.length
@@ -98,25 +98,25 @@ extension CodeTextView {
             return
         }
         guard let pair = language.blockComment else { return }
-        let ranges = sourceSelections.map { $0.length > 0 ? $0 : contents(of: line(at: $0.location)) }
-        let unique = Array(Set(ranges)).sorted { $0.location < $1.location }
+        let regions = (ranges ?? sourceSelections).map { $0.length > 0 ? $0 : contents(of: line(at: $0.location)) }
+        let unique = Array(Set(regions)).sorted { $0.location < $1.location }
         let left = pair.open.utf16.count, right = pair.close.utf16.count
         _ = edit(unique.map { range in
             let value = text.substring(with: range)
             if value.hasPrefix(pair.open), value.hasSuffix(pair.close), range.length >= left + right {
                 let body = NSRange(location: range.location + left, length: range.length - left - right)
                 return TextEdit(range: range, replacement: text.substring(with: body),
-                                selection: NSRange(location: 0, length: body.length))
+                                selection: preserveSelection ? nil : NSRange(location: 0, length: body.length))
             }
             let end = NSMaxRange(range)
             if range.location >= left, end + right <= text.length,
                text.substring(with: NSRange(location: range.location - left, length: left)) == pair.open,
                text.substring(with: NSRange(location: end, length: right)) == pair.close {
                 return TextEdit(range: NSRange(location: range.location - left, length: left + range.length + right),
-                                replacement: value, selection: NSRange(location: 0, length: range.length))
+                                replacement: value, selection: preserveSelection ? nil : NSRange(location: 0, length: range.length))
             }
             return TextEdit(range: range, replacement: pair.open + value + pair.close,
-                            selection: NSRange(location: left, length: range.length))
+                            selection: preserveSelection ? nil : NSRange(location: left, length: range.length))
         })
     }
 

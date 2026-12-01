@@ -6,7 +6,7 @@ extension WorkspaceScreen {
         let find = FindPanelState()
         let project = PanelProjectSearch()
         onPanelEditorChange = { [weak find] in find?.activeEditorChanged($0) }
-        let editing: @MainActor () -> Bool = { [weak self] in self?.currentEditor != nil }
+        let editing: @MainActor () -> Bool = { [weak self] in self?.currentSourceEditor != nil }
         for (id, replaced) in [("view.search", "cmd+P"), ("view.searchContents", "cmd+shift+F")] {
             if var command = registry.command(id), command.shortcut?.label == replaced {
                 command.shortcut = nil
@@ -19,17 +19,38 @@ extension WorkspaceScreen {
                 if let self { body(self) }
             })
         }
+        func addSource(_ id: String, _ title: String, _ category: String, keys: String, submenuTitle: String? = nil,
+                       enabled: @escaping @MainActor () -> Bool,
+                       _ body: @escaping @MainActor (WorkspaceScreen, SourceCommandTarget?) -> Void) {
+            let source = SourceCommandAction(title: { _ in submenuTitle ?? title }) { [weak self] target in
+                guard let self, target.activate() else { return }
+                body(self, target)
+            }
+            registry.register(EditorCommand(id, title, category: category, keys: keys, isEnabled: enabled, source: source) { [weak self] in
+                if let self { body(self, nil) }
+            })
+        }
         add("go.anything", "Go to Anything…", "Go", keys: "cmd+P") { quick.show(in: $0, mode: .anything) }
-        add("go.line", "Go to Line…", "Go", keys: "control+G", enabled: editing) { quick.show(in: $0, mode: .line) }
-        add("go.symbol", "Go to Symbol…", "Go", keys: "cmd+R", enabled: editing) { quick.show(in: $0, mode: .symbols) }
+        addSource("go.line", "Go to Line…", "Go", keys: "control+G", submenuTitle: "Line…", enabled: editing) { screen, _ in
+            quick.show(in: screen, mode: .line)
+        }
+        addSource("go.symbol", "Go to Symbol…", "Go", keys: "cmd+R", submenuTitle: "Symbol…", enabled: editing) { screen, _ in
+            quick.show(in: screen, mode: .symbols)
+        }
         add("view.commandPalette", "Show Command Palette…", "View", keys: "cmd+shift+P") { $0.showCommandPalette() }
-        add("find.find", "Find…", "Find", keys: "cmd+F", enabled: editing) { find.show(in: $0, replace: false) }
-        add("find.replace", "Replace…", "Find", keys: "cmd+option+F", enabled: editing) { find.show(in: $0, replace: true) }
+        addSource("find.find", "Find…", "Find", keys: "cmd+F", enabled: editing) { screen, target in
+            find.show(in: screen, replace: false, sourceSelection: target?.selection)
+        }
+        addSource("find.replace", "Replace…", "Find", keys: "cmd+option+F", enabled: editing) { screen, target in
+            find.show(in: screen, replace: true, sourceSelection: target?.selection)
+        }
         add("find.next", "Find Next", "Find", keys: "cmd+G", enabled: editing) { find.move(in: $0, backwards: false) }
         add("find.previous", "Find Previous", "Find", keys: "cmd+shift+G", enabled: editing) { find.move(in: $0, backwards: true) }
         add("find.useSelection", "Use Selection for Find", "Find", keys: "cmd+E", enabled: editing) { find.useSelection(in: $0, replace: false) }
         add("find.useSelectionForReplace", "Use Selection for Replace", "Find", keys: "cmd+shift+E", enabled: editing) { find.useSelection(in: $0, replace: true) }
-        add("find.project", "Find in Files…", "Find", keys: "cmd+shift+F") { project.show(in: $0) }
+        addSource("find.project", "Find in Project…", "Find", keys: "cmd+shift+F", enabled: { true }) { screen, target in
+            project.show(in: screen, sourceSelection: target.map { $0.selectedAnchor.map { [$0] } ?? [] })
+        }
         add("find.nextResult", "Next Result", "Find", keys: "F4", enabled: { project.hasResults }) { project.move(in: $0, backwards: false) }
         add("find.previousResult", "Previous Result", "Find", keys: "shift+F4", enabled: { project.hasResults }) { project.move(in: $0, backwards: true) }
         add("view.settings", "Settings…", "View", keys: "cmd+,") { $0.showSettingsPanel() }

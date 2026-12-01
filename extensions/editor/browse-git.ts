@@ -1,12 +1,23 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { decode, EditorError, fileName, isWithin, MAX_FILE_BYTES } from "./store-files.ts";
+import {
+	decode,
+	EditorError,
+	fileName,
+	isWithin,
+	type Location,
+	locate,
+	MAX_FILE_BYTES,
+	MissingParentError,
+	readBytes,
+} from "./store-files.ts";
 
 const GIT_TIME = 1_500;
 const STATUS_BYTES = 256 * 1024;
 const STATUS_FILES = 400;
+const NEW_FILE_BYTES = 4 * 1024 * 1024;
 const DIFF_FILE_BYTES = 2 * 1024 * 1024;
 const DIFF_BYTES = 128 * 1024;
 const LIST_BYTES = 4 * 1024 * 1024;
@@ -53,8 +64,8 @@ const LINKED_METADATA = `
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 type Repo = { worktree: string; metadata: string; externalCommon?: string };
 type StatusFile = { path: string; status: string };
-type Run = { output: Buffer; limited: boolean };
-type Command = (args: string[], bytes: number, acceptOne?: boolean) => Promise<Run>;
+type Run = { output: Buffer; limited: boolean; exit?: number };
+type Command = (args: string[], bytes: number, acceptedExit?: number) => Promise<Run>;
 const STATUS_FLAGS = [
 	"--porcelain=v1",
 	"-z",
@@ -148,7 +159,7 @@ async function repoAt(root: string, worktree: string): Promise<Repo | undefined>
 	return { worktree, metadata };
 }
 
-async function selectedLocation(root: string, doc: string | undefined, signal?: AbortSignal) {
+async function selectedLocation(root: string, doc: string | undefined, signal?: AbortSignal, checkFile = true) {
 	const worktrees = [root];
 	if (doc === undefined) return { worktrees, fileBytes: 0 };
 	const parts = doc.split("/");
@@ -162,6 +173,7 @@ async function selectedLocation(root: string, doc: string | undefined, signal?: 
 		if (!entry.isDirectory() || (await realpath(path)) !== path) throw new Error("Use a file path without symlinks.");
 		worktrees.push(path);
 	}
+	if (!checkFile) return { worktrees, fileBytes: 0 };
 	const selected = join(path, leaf);
 	const entry = await stat(selected);
 	if (entry && (!entry.isFile() || (await realpath(selected)) !== selected)) {
@@ -178,6 +190,16 @@ async function findRepo(root: string, worktrees: string[], signal?: AbortSignal)
 	}
 }
 
+function gitOutput(error: ExecFileException | null, output: Buffer, stderr: Buffer, acceptedExit?: number): Run {
+	if (!error) return { output, limited: false };
+	if (typeof error.code === "number" && error.code === acceptedExit) {
+		return { output, limited: false, exit: acceptedExit };
+	}
+	if (error.killed || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return { output, limited: true };
+	const message = stderr.toString().trim().slice(0, 600);
+	throw Error(message ? `Git unavailable: ${message}` : "Git or its read-only sandbox is unavailable.");
+}
+
 function run(
 	program: string,
 	args: string[],
@@ -185,7 +207,7 @@ function run(
 	end: number,
 	maxBuffer: number,
 	signal?: AbortSignal,
-	acceptOne = false,
+	acceptedExit?: number,
 ): Promise<Run> {
 	signal?.throwIfAborted();
 	const timeout = Math.ceil(end - performance.now());
@@ -197,12 +219,11 @@ function run(
 			{ cwd, env: GIT_ENV, encoding: "buffer", maxBuffer, timeout, killSignal: "SIGKILL", signal },
 			(error, stdout, stderr) => {
 				if (signal?.aborted) return reject(signal.reason);
-				if (!error || (acceptOne && error.code === 1)) return resolve({ output: stdout, limited: false });
-				if (error.killed || error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
-					return resolve({ output: stdout, limited: true });
+				try {
+					resolve(gitOutput(error, stdout, stderr, acceptedExit));
+				} catch (failure) {
+					reject(failure);
 				}
-				const message = stderr.toString().trim().slice(0, 600);
-				reject(new Error(message ? `Git unavailable: ${message}` : "Git or its read-only sandbox is unavailable."));
 			},
 		);
 	});
@@ -261,7 +282,7 @@ function diffText(result: Run): string | undefined {
 async function makePatch(command: Command, file: string, untracked: boolean, unborn: boolean): Promise<Run> {
 	if (untracked) {
 		// Force a relative operand even if the name begins with a dash or colon.
-		return command(["diff", "--no-index", ...DIFF_FLAGS, "--", "/dev/null", `./${file}`], DIFF_BYTES, true);
+		return command(["diff", "--no-index", ...DIFF_FLAGS, "--", "/dev/null", `./${file}`], DIFF_BYTES, 1);
 	}
 	if (!unborn) return command(["diff", ...DIFF_FLAGS, "HEAD", "--", file], DIFF_BYTES);
 	const staged = await command(["diff", ...DIFF_FLAGS, "--cached", "--", file], DIFF_BYTES);
@@ -277,7 +298,7 @@ async function gitCommand(root: string, repo: Repo, end: number, signal?: AbortS
 	const profile = repo.externalCommon
 		? ["-D", `ADMIN=${repo.metadata}`, "-D", `COMMON=${repo.externalCommon}`, "-p", READ_ONLY + LINKED_METADATA]
 		: ["-p", READ_ONLY];
-	return (args, bytes, acceptOne = false) =>
+	return (args, bytes, acceptedExit) =>
 		run(
 			"/usr/bin/sandbox-exec",
 			[
@@ -307,7 +328,7 @@ async function gitCommand(root: string, repo: Repo, end: number, signal?: AbortS
 			end,
 			bytes,
 			signal,
-			acceptOne,
+			acceptedExit,
 		);
 }
 
@@ -338,7 +359,7 @@ export async function gitFiles(root: string, end: number, maximum: number, signa
 
 async function headText(command: Command, file: string) {
 	const empty = { repo: true, tracked: false, limited: false };
-	const tree = await command(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], 512, true);
+	const tree = await command(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], 512, 1);
 	if (tree.limited) return { ...empty, limited: true };
 	const oid = tree.output.toString().trim();
 	if (!oid) return empty;
@@ -352,6 +373,230 @@ async function headText(command: Command, file: string) {
 	const blob = await command(["cat-file", "blob", match[1]], MAX_FILE_BYTES + 1);
 	if (blob.limited || blob.output.length > MAX_FILE_BYTES) return { repo: true, tracked: true, limited: true };
 	return { repo: true, tracked: true, limited: false, text: decode(blob.output).text };
+}
+
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+const REGULAR_MODE = /^100(?:644|755)$/u;
+type Availability = "text" | "absent" | "unavailable" | "limited" | "notRepository";
+type PaneBase = { state: Availability; prefix?: string; text?: string };
+type Source = "present" | "absent" | "unavailable";
+type Change = "added" | "modified" | "deleted" | "untracked" | "conflicted" | "typeChanged";
+type Counts = { added: number; removed: number };
+type PaneChange = { path: string; status: Change; source: Source } & Partial<Counts>;
+
+function paneDocument(input: unknown): string {
+	if (typeof input !== "string") throw new EditorError("Use a folder-relative file path.", "invalid");
+	return fileName(input);
+}
+
+async function paneRepo(root: string, doc: string | undefined, signal?: AbortSignal) {
+	const { worktrees } = await selectedLocation(root, doc, signal, false);
+	return findRepo(root, worktrees, signal);
+}
+
+async function absentHead(command: Command): Promise<PaneBase> {
+	// A failed HEAD lookup is not enough to infer an unborn branch.
+	const target = await command(["symbolic-ref", "--quiet", "HEAD"], 4096, 1);
+	if (target.limited) return { state: "limited" };
+	const ref = decoder.decode(target.output).trimEnd();
+	if (target.exit || !ref.startsWith("refs/heads/") || /[\0\r\n]/u.test(ref)) return { state: "unavailable" };
+	const known = await command(["show-ref", "--exists", ref], 4096, 2);
+	if (known.limited) return { state: "limited" };
+	return { state: known.exit === 2 ? "absent" : "unavailable" };
+}
+
+async function comparisonBase(command: Command, file: string): Promise<PaneBase> {
+	const tree = await command(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], 512, 1);
+	if (tree.limited) return { state: "limited" };
+	if (tree.exit === 1) return absentHead(command);
+	const oid = decoder.decode(tree.output).trim();
+	if (!OBJECT_ID.test(oid)) return { state: "unavailable" };
+	const entry = await command(["ls-tree", "-z", oid, "--", file], 8192);
+	if (entry.limited) return { state: "limited" };
+	if (!entry.output.length) return { state: "absent" };
+	const record = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t([^\0]+)\0$/u.exec(decoder.decode(entry.output));
+	if (!record || record[2] !== file) return { state: "unavailable" };
+	const blob = await command(["cat-file", "blob", record[1]], MAX_FILE_BYTES + 1);
+	if (blob.limited || blob.output.length > MAX_FILE_BYTES) return { state: "limited" };
+	return { state: "text", text: decode(blob.output).text };
+}
+
+export async function gitPaneBase(root: string, inputDoc: unknown, signal?: AbortSignal): Promise<PaneBase> {
+	const doc = paneDocument(inputDoc);
+	const end = performance.now() + GIT_TIME;
+	let prefix: string | undefined;
+	try {
+		signal?.throwIfAborted();
+		const repo = await paneRepo(root, doc, signal);
+		if (!repo) return { state: "notRepository" };
+		prefix = relative(root, repo.worktree);
+		const command = await gitCommand(root, repo, end, signal);
+		const base = command
+			? await comparisonBase(command, relative(repo.worktree, join(root, doc)))
+			: { state: "limited" as const };
+		return { ...base, prefix };
+	} catch {
+		signal?.throwIfAborted();
+		return { state: "unavailable", ...(prefix === undefined ? {} : { prefix }) };
+	}
+}
+
+function fallbackStatus(status: string): Change {
+	if (status === "??") return "untracked";
+	if (status.includes("U") || status === "DD" || status === "AA") return "conflicted";
+	if (status.includes("T")) return "typeChanged";
+	if (status[0] === "A") return "added";
+	if (status.includes("D")) return "deleted";
+	return "modified";
+}
+
+function diskLocation(root: string, path: string): { source: Source; location?: Location } {
+	try {
+		const location = locate(root, path);
+		return location.stat ? { source: "present", location } : { source: "absent" };
+	} catch (error) {
+		return { source: error instanceof MissingParentError ? "absent" : "unavailable" };
+	}
+}
+
+function newLineCounts(location: Location): Counts | undefined {
+	try {
+		const { text } = decode(readBytes(location));
+		let added = 0;
+		for (let offset = text.indexOf("\n"); offset >= 0; offset = text.indexOf("\n", offset + 1)) added++;
+		return { added: added + Number(text.length !== 0 && !text.endsWith("\n")), removed: 0 };
+	} catch {
+		return;
+	}
+}
+
+type DiskFact = { status: Change; regular: boolean };
+type DiskDiff = { facts: Map<string, DiskFact>; counts: Map<string, Counts>; limited: boolean };
+type ChangeBudget = { remaining: number; limited: boolean };
+
+function readDiffFact(record: string): DiskFact {
+	const match = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([ADMTU])$/u.exec(record);
+	if (!match) throw Error("Invalid Git file summary.");
+	const [, oldMode, newMode, code] = match;
+	return {
+		status: fallbackStatus(`${code} `),
+		regular: [oldMode, newMode].every((mode) => mode === "000000" || REGULAR_MODE.test(mode)),
+	};
+}
+
+function addDiffCounts(counts: Map<string, Counts>, prefix: string, record: string): void {
+	const match = /^(\d+|-)\t(\d+|-)\t([^\0]+)$/u.exec(record);
+	if (!match) throw Error("Invalid Git line counts.");
+	const path = fileName(prefix + match[3]);
+	const added = Number(match[1]);
+	const removed = Number(match[2]);
+	if (Number.isSafeInteger(added) && Number.isSafeInteger(removed)) counts.set(path, { added, removed });
+}
+
+function diskDiff(result: Run, prefix: string): DiskDiff {
+	const diff: DiskDiff = { facts: new Map(), counts: new Map(), limited: result.limited };
+	const records = completeRecords(result.output);
+	for (const bytes of records) {
+		const raw = bytes[0] === 58;
+		const rawPath = raw ? records.next().value : undefined;
+		try {
+			if (rawPath) diff.facts.set(fileName(prefix + decoder.decode(rawPath)), readDiffFact(decoder.decode(bytes)));
+			else addDiffCounts(diff.counts, prefix, decoder.decode(bytes));
+		} catch {
+			diff.limited = true;
+		}
+	}
+	return diff;
+}
+
+async function compareDisk(command: Command, prefix: string, signal?: AbortSignal): Promise<DiskDiff> {
+	try {
+		const result = await command(["diff", ...DIFF_FLAGS, "--raw", "--numstat", "-z", "HEAD", "--"], STATUS_BYTES);
+		return diskDiff(result, prefix ? `${prefix}/` : "");
+	} catch {
+		signal?.throwIfAborted();
+		return { facts: new Map(), counts: new Map(), limited: true };
+	}
+}
+
+function addedFromDisk(location: Location | undefined, budget: ChangeBudget): Counts | undefined {
+	if (!location?.stat) return;
+	const bytes = Number(location.stat.size);
+	if (bytes > MAX_FILE_BYTES || bytes + 1 > budget.remaining) {
+		budget.limited = true;
+		return;
+	}
+	budget.remaining -= bytes + 1;
+	return newLineCounts(location);
+}
+
+function trackedChange(row: PaneChange, size: number, diff: DiskDiff, budget: ChangeBudget): PaneChange | undefined {
+	const fact = diff.facts.get(row.path);
+	if (!fact) {
+		// A staged change can cancel out against the worktree.
+		if (diff.limited || row.source === "unavailable") return row;
+		return;
+	}
+	if (fact.status === "deleted" && row.source === "present") {
+		// The index dropped the path but a disk file occupies it: the deletion count is not a disk comparison.
+		return { ...row, status: "modified" };
+	}
+	row.status = fact.status;
+	if (!fact.regular || row.source !== (fact.status === "deleted" ? "absent" : "present")) return row;
+	if (size > MAX_FILE_BYTES) {
+		budget.limited = true;
+		return row;
+	}
+	return { ...row, ...diff.counts.get(row.path) };
+}
+
+function diskChange(
+	root: string,
+	path: string,
+	status: Change,
+	unborn: boolean,
+	diff: DiskDiff,
+	budget: ChangeBudget,
+): PaneChange | undefined {
+	const { source, location } = diskLocation(root, path);
+	const row: PaneChange = { path, status, source };
+	if (status === "conflicted") return row;
+	if (status !== "untracked" && !unborn) return trackedChange(row, Number(location?.stat?.size ?? 0n), diff, budget);
+	if (source === "absent") return;
+	return { ...row, status: status === "untracked" ? status : "added", ...addedFromDisk(location, budget) };
+}
+
+export async function gitPaneChanges(root: string, inputDoc: unknown, signal?: AbortSignal) {
+	const doc = inputDoc === undefined ? undefined : paneDocument(inputDoc);
+	const end = performance.now() + GIT_TIME;
+	signal?.throwIfAborted();
+	const repo = await paneRepo(root, doc, signal);
+	const files: PaneChange[] = [];
+	if (!repo) return { repo: false, prefix: "", branch: "", files, limited: false };
+	const prefix = relative(root, repo.worktree);
+	const command = await gitCommand(root, repo, end, signal);
+	if (!command) return { repo: true, prefix, branch: "", files, limited: true };
+	const status = parseStatus(root, repo, await command(["status", ...STATUS_FLAGS], STATUS_BYTES));
+	const raw = new Map<string, Change>();
+	for (const file of status.files) {
+		if (file.status !== "??" || !raw.has(file.path)) raw.set(file.path, fallbackStatus(file.status));
+	}
+	const compare = status.branch && !status.unborn && [...raw.values()].some((code) => code !== "untracked");
+	const diff: DiskDiff = compare
+		? await compareDisk(command, prefix, signal)
+		: { facts: new Map(), counts: new Map(), limited: !status.branch };
+	const budget = { remaining: NEW_FILE_BYTES, limited: status.limited || diff.limited };
+	for (const [path, code] of raw) {
+		signal?.throwIfAborted();
+		if (performance.now() >= end) {
+			budget.limited = true;
+			files.push({ path, status: code, source: "unavailable" });
+			continue;
+		}
+		const file = diskChange(root, path, code, status.unborn, diff, budget);
+		if (file) files.push(file);
+	}
+	return { repo: true, prefix, branch: status.branch, files, limited: budget.limited };
 }
 
 export async function gitBrowse(

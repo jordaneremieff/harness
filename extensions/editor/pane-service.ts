@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { gitPaneBase, gitPaneChanges } from "./browse-git.ts";
 import { browse } from "./browse.ts";
 import { authorised, json, jsonBody, listen, type Payload } from "./local.ts";
 import { type FileReport, PaneEvents, type RequestState } from "./pane-events.ts";
@@ -394,6 +395,8 @@ export async function startPaneService(config: PaneConfig) {
 		["session", selectSession],
 		["watch", watchPaths],
 		["send", handoff],
+		["gitChanges", (input, signal) => gitPaneChanges(store.root, input.doc, signal)],
+		["gitBase", (input, signal) => gitPaneBase(store.root, input.doc, signal)],
 		[
 			"events",
 			(input, signal) => {

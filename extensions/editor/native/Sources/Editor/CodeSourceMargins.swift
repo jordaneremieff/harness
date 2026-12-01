@@ -136,13 +136,20 @@ final class CodeGutterView: NSView {
         }
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let editor else { return nil }
+        let point = editor.convert(event.locationInWindow, from: nil)
+        return editor.onSourceMenu?(editor.menuLocation(in: .gutter, line: editor.sourceRow(at: point.y)?.line))
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let editor else { return }
+        if event.modifierFlags.contains(.control), let menu = menu(for: event) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
-        guard let row = editor.visibleRows(in: editor.visibleRect).first(where: {
-            let rect = convert($0.rect, from: editor)
-            return point.y >= rect.minY && point.y < rect.maxY
-        })?.line else { return }
+        guard let row = editor.sourceRow(at: editor.convert(point, from: self).y)?.line else { return }
         if point.x <= (editor.sourceSettings.gitGutter ? 18 : 12), let id = editor.threadMarker(on: row) {
             editor.openThread?(id)
         } else if editor.sourceSettings.foldButtons, point.x >= bounds.maxX - 17,
@@ -227,14 +234,26 @@ final class CodeMinimapView: NSView {
         }
     }
 
-    override func mouseDown(with event: NSEvent) { scroll(with: event) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let editor else { return nil }
+        return editor.onSourceMenu?(editor.menuLocation(in: .minimap, line: nil))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), let menu = menu(for: event) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        } else { scroll(with: event) }
+    }
     override func mouseDragged(with event: NSEvent) { scroll(with: event) }
 
     private func scroll(with event: NSEvent) {
-        guard let editor, chart.height > 0 else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        let ratio = min(1, max(0, (point.y - chart.minY) / chart.height))
-        onScroll?(min(editor.lineCount - 1, Int(ratio * CGFloat(editor.lineCount))))
+        if let line = line(at: convert(event.locationInWindow, from: nil).y) { onScroll?(line) }
+    }
+
+    private func line(at y: CGFloat) -> Int? {
+        guard let editor, chart.height > 0 else { return nil }
+        let ratio = min(1, max(0, (y - chart.minY) / chart.height))
+        return min(editor.lineCount - 1, Int(ratio * CGFloat(editor.lineCount)))
     }
 }
 

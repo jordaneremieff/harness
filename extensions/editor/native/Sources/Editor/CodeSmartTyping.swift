@@ -246,12 +246,12 @@ extension CodeTextView {
         return TextBracketMatch(offset: offset, mate: nil, kind: "tag")
     }
 
-    func selectBrackets(jump: Bool) {
+    func selectBrackets(jump: Bool, ranges: [NSRange]? = nil) {
         let text = source
         let data = bracketData
         guard !data.isEmpty else { return }
         let chars = CharacterSet(charactersIn: data.map { $0.pair.open }.joined())
-        let result = sourceSelections.map { selection -> NSRange in
+        let result = (ranges ?? sourceSelections).map { selection -> NSRange in
             if let match = adjacentBracket(around: selection.location, searchLimit: text.length), let mate = match.mate, jump {
                 return NSRange(location: mate, length: 0)
             }

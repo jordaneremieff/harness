@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, opendir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
+import { gitPaneBase, gitPaneChanges } from "./browse-git.ts";
 import { browse } from "./browse.ts";
+import { startPaneService } from "./pane-service.ts";
 import { browsePage } from "./results.ts";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
@@ -352,6 +355,123 @@ test("Git base reads a regular file from HEAD instead of disk or the index", asy
 		tracked: true,
 		limited: true,
 	});
+});
+
+test("pane Git reports disk changes against HEAD instead of staged changes", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	await writeFile(join(root, "deleted"), "one\ntwo");
+	await writeFile(join(root, "binary"), Buffer.from([0, 1]));
+	await writeFile(join(root, "restored"), "original\n");
+	await writeFile(join(root, "recreated"), "old\n");
+	git(root, "add", "deleted", "binary", "restored", "recreated");
+	git(root, "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "commit", "-qm", "More files");
+	await writeFile(join(root, "tracked.txt"), "staged\n");
+	await writeFile(join(root, "restored"), "staged\n");
+	git(root, "add", "tracked.txt", "restored");
+	await writeFile(join(root, "tracked.txt"), "disk\nsecond line\n");
+	await writeFile(join(root, "restored"), "original\n");
+	git(root, "rm", "recreated");
+	await writeFile(join(root, "recreated"), "new\ncontent");
+	await writeFile(join(root, "new"), "draft\r\nlast line");
+	await writeFile(join(root, "staged-add"), "first\n");
+	git(root, "add", "staged-add");
+	await writeFile(join(root, "staged-add"), "new\nlast\n");
+	await writeFile(join(root, "binary"), Buffer.from([0, 2]));
+	await unlink(join(root, "deleted"));
+	const index = join(root, ".git", "index");
+	const before = await stat(index, { bigint: true });
+	assert.deepEqual(await gitPaneChanges(root, undefined), {
+		repo: true,
+		prefix: "",
+		branch: "main",
+		limited: false,
+		files: [
+			{ path: "binary", status: "modified", source: "present" },
+			{ path: "deleted", status: "deleted", source: "absent", added: 0, removed: 2 },
+			{ path: "recreated", status: "modified", source: "present" },
+			{ path: "staged-add", status: "added", source: "present", added: 2, removed: 0 },
+			{ path: "tracked.txt", status: "modified", source: "present", added: 2, removed: 1 },
+			{ path: "new", status: "untracked", source: "present", added: 2, removed: 0 },
+		],
+	});
+	assert.equal((await stat(index, { bigint: true })).mtimeNs, before.mtimeNs);
+	assert.deepEqual(await gitPaneBase(root, "deleted"), { state: "text", prefix: "", text: "one\ntwo" });
+	assert.deepEqual(await gitPaneBase(root, "binary"), { state: "unavailable", prefix: "" });
+});
+
+test("pane Git counts unborn files from disk, leaves unsupported rows visible and reports limits", async (t) => {
+	const root = await fixture(t);
+	git(root, "init", "-q", "-b", "unborn");
+	await writeFile(join(root, "staged"), "original index\n");
+	git(root, "add", "staged");
+	await writeFile(join(root, "staged"), "one\ntwo\n");
+	await writeFile(join(root, "big"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
+	await writeFile(join(root, "empty"), "");
+	await symlink("staged", join(root, "link"));
+	assert.deepEqual(await gitPaneChanges(root, undefined), {
+		repo: true,
+		prefix: "",
+		branch: "unborn",
+		limited: true,
+		files: [
+			{ path: "staged", status: "added", source: "present", added: 2, removed: 0 },
+			{ path: "big", status: "untracked", source: "present" },
+			{ path: "empty", status: "untracked", source: "present", added: 0, removed: 0 },
+			{ path: "link", status: "untracked", source: "unavailable" },
+		],
+	});
+	assert.deepEqual(await gitPaneBase(root, "staged"), { state: "absent", prefix: "" });
+	git(root, "add", "big", "link");
+	git(root, "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "commit", "-qm", "Initial");
+	assert.deepEqual(await gitPaneBase(root, "big"), { state: "limited", prefix: "" });
+	assert.deepEqual(await gitPaneBase(root, "link"), { state: "unavailable", prefix: "" });
+	assert.deepEqual(await gitPaneBase(root, "empty"), { state: "absent", prefix: "" });
+	await writeFile(join(root, ".git", "refs", "heads", "unborn"), `${"1".repeat(40)}\n`);
+	assert.deepEqual(await gitPaneBase(root, "empty"), { state: "unavailable", prefix: "" });
+});
+
+test("pane Git scopes both replies to the nearest repository over its private API", async (t) => {
+	const root = await fixture(t);
+	const agentDir = await fixture(t);
+	const primary = await fixture(t);
+	const linked = join(root, "linked");
+	await repo(primary, "main");
+	git(primary, "worktree", "add", "-q", "-b", "linked", linked);
+	await writeFile(join(linked, "tracked.txt"), "linked\nchange");
+	const service = await startPaneService({
+		root,
+		agentDir,
+		paneId: randomUUID(),
+		participant: { id: "ordinary:git-test", label: "Pi", kind: "ordinary" },
+		appPid: process.pid,
+	});
+	t.after(() => service.close());
+	const request = async (op: string, doc?: string) => {
+		const response = await fetch(`http://127.0.0.1:${service.port}/api`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${service.token}` },
+			body: JSON.stringify({ op, doc }),
+			signal: AbortSignal.timeout(3000),
+		});
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+	assert.deepEqual(await request("gitChanges"), { repo: false, prefix: "", branch: "", files: [], limited: false });
+	assert.deepEqual(await request("gitBase", "not-in-a-worktree"), { state: "notRepository" });
+	assert.deepEqual(await request("gitChanges", "linked/tracked.txt"), {
+		repo: true,
+		prefix: "linked",
+		branch: "linked",
+		limited: false,
+		files: [{ path: "linked/tracked.txt", status: "modified", source: "present", added: 2, removed: 1 }],
+	});
+	assert.deepEqual(await request("gitBase", "linked/tracked.txt"), {
+		state: "text",
+		prefix: "linked",
+		text: "original\n",
+	});
+	await assert.rejects(browse(root, { op: "gitChanges" }), /Unknown file navigation operation/);
 });
 
 test("Git ignores project diff helpers and does not read an external config include", async (t) => {

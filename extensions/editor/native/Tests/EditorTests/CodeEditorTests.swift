@@ -239,9 +239,11 @@ struct CodeEditorTests {
         fixture.insert("B", at: 0)
         let location = try fixture.point(at: 2)
         let expected = NSRange(location: 2, length: emoji.utf16.count)
-        #expect(fixture.textView.noteRange(at: location, selection: NSRange(location: 0, length: 0)) == expected)
+        #expect(fixture.textView.menuLocation(at: location).anchor == expected)
         let selected = NSRange(location: 1, length: expected.length + 2)
-        #expect(fixture.textView.noteRange(at: location, selection: selected) == selected)
+        fixture.textView.setSelectedRange(selected)
+        #expect(fixture.textView.menuLocation(at: location).anchor == selected)
+        #expect(fixture.textView.selectedRange() == selected)
 
         let current = try await fixture.note(at: location)
         #expect(current.anchor?["rev"] == 2)
@@ -251,17 +253,23 @@ struct CodeEditorTests {
 
         let historical = try await fixture.note(at: location) { fixture.insert("new ", at: 0) }
         #expect(historical.anchor == nil)
-        #expect(historical.status?.contains("Select it again") == true)
+        #expect(historical.status?.contains("Open the menu again") == true)
     }
 
-    @Test func theContextMenuOpensFindWithoutAShortcut() throws {
-        let fixture = try Fixture(text: "one\n")
-        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 400, y: 100), modifierFlags: [],
-                                                    timestamp: 0, windowNumber: fixture.window.windowNumber, context: nil,
-                                                    eventNumber: 0, clickCount: 1, pressure: 1))
-        let find = try #require(fixture.textView.menu(for: event)?.items.first { $0.title == "Find…" })
-        #expect(NSApp.sendAction(try #require(find.action), to: find.target, from: find))
-        #expect(fixture.scroll.isFindBarVisible)
+    @Test func sourceMenuAnchorsBlankAndTrailingSpaceToTheLogicalLine() throws {
+        let fixture = try Fixture(text: "first\n\nlast")
+        let view = fixture.textView
+        let blank = view.contents(of: 1)
+        let blankCaret = try #require(view.caretRect(at: blank.location))
+        let point = NSPoint(x: view.visibleRect.maxX - 30, y: blankCaret.midY)
+        let atBlank = view.menuLocation(at: point)
+        #expect(atBlank.line == 1)
+        #expect(atBlank.anchor == view.lineRange(1))
+        let lastCaret = try #require(view.caretRect(at: view.source.length))
+        let below = view.menuLocation(at: NSPoint(x: point.x, y: lastCaret.maxY + 30))
+        #expect(below.line == 2)
+        #expect(below.anchor == view.contents(of: 2))
+        #expect(below.insertion == view.source.length)
     }
 
     @Test func emptyDraftFillsViewportAndOffersNativeFind() throws {
@@ -389,12 +397,105 @@ struct CodeEditorTests {
         var updates = stream.makeAsyncIterator()
         fixture.editor.setBaseText("one\nold\nthree\n")
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified)])
-        fixture.editor.run(.nextChange)
+        fixture.editor.moveToChange(direction: 1)
         #expect(fixture.editor.caretPosition.line == 2)
         fixture.insert("extra\n", at: fixture.textView.lineRange(2).location)
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 2, kind: .added)])
-        fixture.editor.run(.nextChange)
-        #expect(fixture.editor.caretPosition.line == 3)
+        fixture.editor.moveToChange(direction: 1)
+        #expect(fixture.editor.caretPosition.line == 2)
+        fixture.insert("tail\n", at: fixture.textView.source.length)
+        #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 2, kind: .added),
+                                        CodeChangeMark(line: 4, kind: .added)])
+        fixture.editor.moveToChange(direction: 1, fromLine: 2)
+        #expect(fixture.editor.caretPosition.line == 5)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func revertsAChangeInTheDraftWithUndoAndRedo() async throws {
+        let draft = "😀 same\né new\nkeep\nlast"
+        let base = "😀 same\ne\u{301} old\nkeep\nlast\n"
+        let fixture = try Fixture(text: draft)
+        let editor = fixture.editor
+        defer { editor.stop() }
+        var comparisons = comparisonUpdates(editor).makeAsyncIterator()
+        editor.setBaseText(base)
+        let comparison = try #require(await comparisons.next())
+        let middle = try #require(comparison.hunks.first)
+        let end = try #require(comparison.hunks.last)
+        var asked: TrackedDraftRange?
+        editor.onAsk = { asked = $0 }
+        #expect(editor.askChange(middle.id))
+        let span = try #require(asked)
+        #expect(span.range == NSRange(location: 8, length: 6))
+        let anchor = try await editor.requestAnchor(span)
+        #expect(anchor["start"] as? Int == 8 && anchor["end"] as? Int == 14)
+        #expect(editor.revertChange(end.id))
+        #expect(fixture.textView.string.utf8.elementsEqual((draft + "\n").utf8))
+        #expect(!editor.revertChange(middle.id))
+        let history = try #require(fixture.textView.undoManager)
+        history.undo()
+        #expect(fixture.textView.string.utf8.elementsEqual(draft.utf8))
+        history.redo()
+        #expect(fixture.textView.string.utf8.elementsEqual((draft + "\n").utf8))
+        try await editor.flush()
+        #expect(fixture.api.patches.count == 1)
+        #expect(editor.dirty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func refusesAnOldChangeAfterBaseOrDraftChanges() async throws {
+        let fixture = try Fixture(text: "one\nnew\nend\n")
+        let editor = fixture.editor
+        defer { editor.stop() }
+        var comparisons = comparisonUpdates(editor).makeAsyncIterator()
+        editor.setBaseText("one\ne\u{301}\nend\n")
+        let first = try #require(await comparisons.next())
+        let firstID = try #require(first.hunks.first).id
+        editor.setBaseText("one\né\nend\n")
+        #expect(editor.comparisonPending && editor.comparison == nil)
+        #expect(!editor.revertChange(firstID))
+        let next = try #require(await comparisons.next())
+        let nextID = try #require(next.hunks.first).id
+        #expect(nextID != firstID)
+        fixture.insert("!", at: 0)
+        #expect(editor.comparison == nil)
+        #expect(!editor.revertChange(nextID))
+        #expect(!editor.askChange(nextID))
+        #expect(fixture.textView.string == "!one\nnew\nend\n")
+        editor.setBaseText(nil)
+        #expect(!editor.comparisonPending && editor.comparison == nil)
+        #expect(editor.changeMarks.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func reversesInsertionsAndDeletionsWithoutInventedAskAnchors() async throws {
+        let fixture = try Fixture(text: "a\nb\nextra\n")
+        let editor = fixture.editor
+        defer { editor.stop() }
+        var comparisons = comparisonUpdates(editor).makeAsyncIterator()
+        editor.setBaseText("a\nremoved\nb\n")
+        let comparison = try #require(await comparisons.next())
+        let deletion = try #require(comparison.hunks.first).id
+        #expect(editor.changeAskRange(deletion) == nil)
+        #expect(editor.revertChange(deletion))
+        #expect(fixture.textView.string == "a\nremoved\nb\nextra\n")
+        let next = try #require(await comparisons.next())
+        let insertion = try #require(next.hunks.first).id
+        #expect(editor.revertChange(insertion))
+        #expect(fixture.textView.string == "a\nremoved\nb\n")
+        editor.setBaseText("")
+        let untracked = try #require(await comparisons.next())
+        #expect(untracked.added == 3 && untracked.removed == 0)
+        fixture.insert(String(repeating: "x", count: 8_193), at: 0)
+        let large = try #require(await comparisons.next())
+        let oversized = try #require(large.hunks.first)
+        #expect(oversized.newRange.length > 8_192)
+        #expect(editor.changeAskRange(oversized.id) == nil)
+    }
+
+    private func comparisonUpdates(_ editor: CodeEditor) -> AsyncStream<CodeChangeDiff> {
+        AsyncStream { continuation in
+            editor.onComparison = { [weak editor] in
+                if let comparison = editor?.comparison { continuation.yield(comparison) }
+            }
+        }
     }
 
     @Test func highlightedViewportEditsAndScrollsNearTheFileLimit() throws {
@@ -493,7 +594,18 @@ private final class Fixture {
     }
 
     func note(at point: NSPoint, beforeAction: () -> Void = {}) async throws -> (anchor: [String: Int]?, status: String?) {
-        try await withCheckedThrowingContinuation { continuation in
+        let registry = CommandRegistry()
+        let command = "collaboration.addNote"
+        registry.register(EditorCommand(command, "Add Note…", source: SourceCommandAction { target in
+            if let range = target.anchor { target.editor.addNote(range) }
+        }) {})
+        editor.onSourceMenu = { [weak editor] location in
+            guard let editor else { return nil }
+            return registry.sourceMenu(for: SourceCommandTarget(editor: editor, location: location,
+                                                                 isAvailable: { true }, activate: { true }))
+        }
+        defer { editor.onSourceMenu = nil }
+        return try await withCheckedThrowingContinuation { continuation in
             editor.onNote = { [weak self] anchor in
                 self?.editor.onNote = nil
                 self?.editor.onStatus = nil
@@ -508,7 +620,7 @@ private final class Fixture {
             guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: textView.convert(point, to: nil),
                                                 modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
-                  let menu = textView.menu(for: event), let note = menu.items.first, note.title == "Add Note…",
+                  let menu = textView.menu(for: event), let note = menu.items.first(where: { $0.representedObject as? String == command }),
                   let action = note.action else {
                 editor.onNote = nil
                 editor.onStatus = nil

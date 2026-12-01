@@ -7,6 +7,9 @@ final class NavigatorNode {
     let path: String
     let title: String
     var detail = ""
+    var context = ""
+    var contextOnOwnLine = false
+    var change: NavigatorChangeFile?
     var line: Int?
     var tab: WorkspaceTab?
     /// Nil until the first page is read.
@@ -95,15 +98,15 @@ final class NavigatorCanvas: NSView {
 @MainActor
 final class NavigatorRow: NSTableRowView {
     var isTab = false
-    var isCurrentTab = false { didSet { if isCurrentTab != oldValue { needsDisplay = true } } }
+    var isCurrent = false { didSet { if isCurrent != oldValue { needsDisplay = true } } }
     var isFolder = false
 
     override func drawBackground(in dirtyRect: NSRect) {
-        if isCurrentTab { drawChoice(WorkspaceStyle.theme.chosen) }
+        if isCurrent { drawChoice(WorkspaceStyle.theme.chosen) }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        if !isCurrentTab { drawChoice(isTab ? WorkspaceStyle.theme.inactiveSelection : WorkspaceStyle.theme.chosen) }
+        if !isCurrent { drawChoice(isTab ? WorkspaceStyle.theme.inactiveSelection : WorkspaceStyle.theme.chosen) }
     }
 
     override func drawDraggingDestinationFeedback(in dirtyRect: NSRect) {
@@ -128,12 +131,16 @@ final class NavigatorCell: NSTableCellView {
     static let accessoryWidth: CGFloat = 22
     let name = NSTextField(labelWithString: "")
     let detail = NSTextField(labelWithString: "")
+    let context = NSTextField(labelWithString: "")
+    let additions = NSTextField(labelWithString: "")
+    let removals = NSTextField(labelWithString: "")
     let badge = NSTextField(labelWithString: "")
     let icon = NSImageView()
     // A close control always has its own hit area, including when it shows the unsaved mark.
     let close = WorkspaceButton("", symbol: "xmark")
     var section = false
     var reservesBadge = false
+    var contextOnOwnLine = false
     var editor: NSTextField? {
         didSet {
             oldValue?.removeFromSuperview()
@@ -149,10 +156,12 @@ final class NavigatorCell: NSTableCellView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         name.lineBreakMode = .byTruncatingMiddle; detail.lineBreakMode = .byTruncatingTail
-        name.allowsExpansionToolTips = true; detail.allowsExpansionToolTips = true
+        context.lineBreakMode = .byTruncatingMiddle
+        name.allowsExpansionToolTips = true; detail.allowsExpansionToolTips = true; context.allowsExpansionToolTips = true
         badge.alignment = .center
+        additions.alignment = .right; removals.alignment = .right
         icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
-        for view in [icon, name, detail, badge, close] { addSubview(view) }
+        for view in [icon, name, detail, context, additions, removals, badge, close] { addSubview(view) }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -164,6 +173,11 @@ final class NavigatorCell: NSTableCellView {
         updateClose()
     }
 
+    private func labelWidth(_ label: NSTextField) -> CGFloat {
+        guard !label.stringValue.isEmpty, let font = label.font else { return 0 }
+        return ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width) + 6
+    }
+
     override func layout() {
         super.layout()
         let h = bounds.height, w = bounds.width
@@ -171,13 +185,30 @@ final class NavigatorCell: NSTableCellView {
         let right = Self.trailingInset + (reservesBadge || !close.isHidden ? Self.accessoryWidth : 0)
         let textHeight = ceil(name.font?.boundingRectForFont.height ?? 18) + 2
         let detailHeight = ceil(detail.font?.boundingRectForFont.height ?? 14) + 1
-        let multi = !detail.stringValue.isEmpty
-        let y = multi ? (h + detailHeight - textHeight) / 2 : (h - textHeight) / 2
+        let detailSpace = detail.stringValue.isEmpty ? 0 : detailHeight
+        let contextSpace = contextOnOwnLine ? detailHeight : 0
+        let y = (h + detailSpace + contextSpace - textHeight) / 2
         let textWidth = max(0, w - left - right)
         icon.frame = NSRect(x: 8, y: (h - 17) / 2, width: 17, height: 17)
-        name.frame = NSRect(x: left, y: y, width: textWidth, height: textHeight)
+        let gap: CGFloat = 5
+        let nameFit = labelWidth(name)
+        let showInlineContext = !contextOnOwnLine && !context.stringValue.isEmpty && nameFit + gap + 24 <= textWidth
+        name.frame = NSRect(x: left, y: y, width: showInlineContext ? nameFit : textWidth, height: textHeight)
         editor?.frame = NSRect(x: left - 3, y: y, width: textWidth + 3, height: textHeight)
-        detail.frame = NSRect(x: left, y: y - detailHeight, width: textWidth, height: multi ? detailHeight : 0)
+        let removeWidth = min(textWidth, labelWidth(removals))
+        let addWidth = min(textWidth - removeWidth, labelWidth(additions))
+        let countsWidth = addWidth + removeWidth
+        let detailY = y - detailSpace
+        detail.frame = NSRect(x: left, y: detailY, width: max(0, textWidth - countsWidth - (countsWidth > 0 ? gap : 0)), height: detailSpace)
+        additions.frame = NSRect(x: left + textWidth - countsWidth, y: detailY, width: addWidth, height: detailSpace)
+        removals.frame = NSRect(x: left + textWidth - removeWidth, y: detailY, width: removeWidth, height: detailSpace)
+        if contextOnOwnLine {
+            context.frame = NSRect(x: left, y: y - detailSpace - contextSpace, width: textWidth, height: contextSpace)
+        } else {
+            let contextX = name.frame.maxX + gap
+            context.frame = NSRect(x: contextX, y: y, width: max(0, left + textWidth - contextX), height: textHeight)
+        }
+        context.isHidden = !contextOnOwnLine && !showInlineContext
         let accessory = NSRect(x: max(0, w - Self.trailingInset - Self.accessoryWidth), y: (h - 20) / 2, width: Self.accessoryWidth, height: 20)
         badge.frame = accessory.insetBy(dx: 0, dy: 3)
         close.frame = accessory

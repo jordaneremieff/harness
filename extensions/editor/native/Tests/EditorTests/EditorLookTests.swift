@@ -114,6 +114,28 @@ struct EditorLookTests {
         #expect(Shortcut("cmd+K cmd+U")?.label == "cmd+K cmd+U")
     }
 
+    @Test func registryMenusAlignShortcutWordsWithoutReplacingTheNativeTitle() throws {
+        let registry = CommandRegistry()
+        registry.register(EditorCommand("cut", "Cut", keys: "cmd+X") {})
+        registry.register(EditorCommand("previous", "Previous Tab", keys: "cmd+option+left") {})
+        registry.register(EditorCommand("note", "Note on This File…") {})
+        let menu = registry.menu(entries: [[.submenu("Go to", ["cut", "previous", "note"])]])
+        let items = try #require(menu.items.first?.submenu?.items)
+        let cut = try #require(items.first { $0.representedObject as? String == "cut" })
+        let previous = try #require(items.first { $0.representedObject as? String == "previous" })
+        let note = try #require(items.first { $0.representedObject as? String == "note" })
+        let cutLabel = try #require(cut.attributedTitle)
+        let previousLabel = try #require(previous.attributedTitle)
+        #expect(cut.title == "Cut   cmd+X")
+        #expect(previous.title == "Previous Tab   cmd+option+left")
+        #expect(cutLabel.string == cut.title && previousLabel.string == previous.title)
+        #expect(abs(cutLabel.size().width - previousLabel.size().width) < 0.5)
+        #expect((cutLabel.attribute(.foregroundColor, at: cutLabel.length - 1, effectiveRange: nil) as? NSColor) == .secondaryLabelColor)
+        #expect(cutLabel.attribute(.foregroundColor, at: 0, effectiveRange: nil) == nil)
+        #expect(cut.keyEquivalent.isEmpty && previous.keyEquivalent.isEmpty)
+        #expect(note.title == "Note on This File…" && note.attributedTitle == nil)
+    }
+
     private func key(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
                                       characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))

@@ -8,7 +8,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     private let undoHistory = UndoManager()
     private var sharedText: String
     private var sharedDirty: Bool
-    private var editGeneration = 0
+    private(set) var editGeneration = 0
     private var pending = false
     private var refreshAfterComposition = false
     private var debounce: Task<Void, Never>?
@@ -16,6 +16,9 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var gitBase: String?
+    private var comparisonRevision = 0
+    private var comparedRevision: Int?
+    private var lastComparison: CodeChangeDiff?
     private var decorationTimer: Timer?
     private var decorationTask: Task<Void, Never>?
     private var decorationRevision = 0
@@ -32,6 +35,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     private(set) var diskConflict: Bool
     var onStatus: ((String) -> Void)?
     var onChange: (() -> Void)?
+    var onSourceMenu: ((SourceMenuLocation) -> NSMenu?)?
     var onNote: ((Fields) -> Void)?
     var onAsk: ((TrackedDraftRange) -> Void)?
     var onReviewChange: (() -> Void)?
@@ -45,6 +49,13 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     var indentation: (spaces: Bool, width: Int) { textView.indentation }
     private(set) var changeMarks: [CodeChangeMark] = []
     var onChangeMarks: (() -> Void)?
+    var onComparison: (() -> Void)?
+    var comparison: CodeChangeDiff? {
+        !stopped && comparedRevision == comparisonRevision && !textView.hasMarkedText() ? lastComparison : nil
+    }
+    var comparisonPending: Bool {
+        !stopped && gitBase != nil && (comparedRevision != comparisonRevision || textView.hasMarkedText())
+    }
 
     init(api: any EditorAPI, record: Fields) {
         self.api = api
@@ -90,11 +101,15 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         textView.delegate = self
         textView.selectionChanged = { [weak self] in self?.onSelectionChange?() }
         textView.selectionCharacters.onReady = { [weak self] in self?.onSelectionChange?() }
-        textView.noteTarget = { [weak self] range in self?.noteItem(range, asking: false) }
-        textView.askTarget = { [weak self] range in self?.noteItem(range, asking: true) }
-        textView.onCompositionEnd = { [weak self] in self?.resumeDeferredRefresh() }
+        textView.onSourceMenu = { [weak self] location in self?.onSourceMenu?(location) }
+        textView.onCompositionEnd = { [weak self] in
+            guard let self else { return }
+            if comparisonPending { scheduleDecorations() }
+            resumeDeferredRefresh()
+        }
         textView.onCoordinateEdit = { [weak self] edit in
             guard let self else { return }
+            comparisonRevision += 1
             revisionMap.edit(edit)
             if !textView.threadMarks.isEmpty { scroll.gutter.needsLayout = true }
         }
@@ -149,19 +164,55 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         onChange?()
     }
 
-    /// The text of the file in the last Git commit, for change marks; nil when it has none.
+    /// Nil is unavailable. Empty text is a known, comparable base.
     func setBaseText(_ text: String?) {
-        guard gitBase != text else { return }
+        switch (gitBase, text) {
+        case (.none, .none): return
+        case let (.some(previous), .some(next)) where previous.utf8.elementsEqual(next.utf8): return
+        default: break
+        }
         gitBase = text
-        publishChangeMarks([])
+        comparisonRevision += 1
+        lastComparison = nil
+        publishChangeMarks(nil)
+        onComparison?()
         scheduleDecorations(immediate: true)
     }
 
-    func moveToChange(direction: Int) {
-        let line = caretPosition.line - 1
-        let target = direction > 0 ? changeMarks.first { $0.line > line } ?? changeMarks.first
-            : changeMarks.last { $0.line < line } ?? changeMarks.last
-        if let target { go(line: target.line + 1) }
+    func change(atLine line: Int) -> CodeChangeHunkID? { comparison?.hunk(atLine: line)?.id }
+
+    func moveToChange(direction: Int, fromLine: Int? = nil) {
+        let line = fromLine ?? (caretPosition.line - 1)
+        if let target = comparison?.nextHunk(fromLine: line, direction: direction) { go(line: target.sourceLine + 1) }
+    }
+
+    @discardableResult
+    func revealChange(_ id: CodeChangeHunkID) -> Bool {
+        guard let hunk = comparison?.hunk(id) else { return false }
+        go(line: hunk.sourceLine + 1)
+        return true
+    }
+
+    @discardableResult
+    func revertChange(_ id: CodeChangeHunkID) -> Bool {
+        guard !conflicted, textView.isEditable, let inverse = comparison?.inverse(id) else {
+            onStatus?("This change is no longer available to revert. Review the current diff.")
+            return false
+        }
+        return applyUndo([DraftTextChange(range: inverse.range, oldText: inverse.expected, newText: inverse.replacement)],
+                         name: "Revert Change")
+    }
+
+    func changeAskRange(_ id: CodeChangeHunkID) -> NSRange? {
+        guard !conflicted, let range = comparison?.hunk(id)?.newRange, (1...8192).contains(range.length) else { return nil }
+        return range
+    }
+
+    @discardableResult
+    func askChange(_ id: CodeChangeHunkID) -> Bool {
+        guard let range = changeAskRange(id), let onAsk else { return false }
+        onAsk(track(range))
+        return true
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -250,11 +301,11 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         textView.select([range], reveal: range)
     }
 
-    private func publishChangeMarks(_ marks: [CodeChangeMark]) {
+    private func publishChangeMarks(_ result: CodeChangeDiff?) {
+        let marks = result?.marks ?? []
         guard changeMarks != marks else { return }
         changeMarks = marks
-        let entries = Dictionary(marks.map { ($0.line, $0.kind) }, uniquingKeysWith: { first, _ in first })
-        scroll.setChanges(entries)
+        scroll.setChanges(result?.gutter ?? [:])
         onChangeMarks?()
     }
 
@@ -280,21 +331,28 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         decorationTimer = nil
         let generation = decorationRevision
         let snapshot = textView.string
-        let base = gitBase
+        let comparisonRevision = self.comparisonRevision
+        let base = comparisonPending && !textView.hasMarkedText() ? gitBase : nil
         let drawMap = textView.sourceSettings.minimap
         let language = textView.syntax.engine.language.id
         let tabWidth = indentation.width
         decorationTask = Task { [weak self] in
             let compute = Task.detached(priority: .utility) {
-                let marks = base.map { CodeChangeDiff.between(base: $0, current: snapshot) } ?? []
-                let map = drawMap ? CodeMapRow.overview(snapshot, language: language, tabWidth: tabWidth) : []
-                return (marks, map)
+                let comparison = base.flatMap { CodeChangeDiff.compare(base: $0, current: snapshot) }
+                let map = drawMap && !Task.isCancelled ? CodeMapRow.overview(snapshot, language: language, tabWidth: tabWidth) : []
+                return (comparison, map)
             }
-            let (marks, map) = await withTaskCancellationHandler(operation: { await compute.value }, onCancel: { compute.cancel() })
+            let (comparison, map) = await withTaskCancellationHandler(operation: { await compute.value }, onCancel: { compute.cancel() })
             guard !Task.isCancelled, let self, decorationRevision == generation else { return }
-            publishChangeMarks(marks)
+            decorationTask = nil
             scroll.minimap.rows = map
             scroll.minimap.needsDisplay = true
+            if base != nil, self.comparisonRevision == comparisonRevision {
+                comparedRevision = comparisonRevision
+                lastComparison = comparison
+                publishChangeMarks(comparison)
+                onComparison?()
+            }
         }
     }
 
@@ -323,10 +381,13 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         decorationTask = nil
         onStatus = nil
         onChange = nil
+        onSourceMenu = nil
         onNote = nil
         onAsk = nil
         onReviewChange = nil
         onChangeMarks = nil
+        onComparison = nil
+        lastComparison = nil
         onSelectionChange = nil
         textView.selectionCharacters.invalidate()
     }
@@ -672,18 +733,19 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
             manager.beginUndoGrouping()
         }
         manager.registerUndo(withTarget: self) { target in
-            MainActor.assumeIsolated { target.applyUndo(changes, name: name, removeReview: removeReview) }
+            MainActor.assumeIsolated { _ = target.applyUndo(changes, name: name, removeReview: removeReview) }
         }
         manager.setActionName(name)
         if group { manager.endUndoGrouping() }
     }
 
-    private func applyUndo(_ changes: [DraftTextChange], name: String, removeReview: UUID?) {
-        guard !textView.hasMarkedText(), !conflicted,
+    @discardableResult
+    private func applyUndo(_ changes: [DraftTextChange], name: String, removeReview: UUID? = nil) -> Bool {
+        guard !stopped, !textView.hasMarkedText(), !conflicted,
               changes.allSatisfy({ NSMaxRange($0.range) <= textView.source.length &&
                   textView.source.substring(with: $0.range).utf8.elementsEqual($0.oldText.utf8) }) else {
             onStatus?("The text changed. This edit was not reversed.")
-            return
+            return false
         }
         registerUndo(inverse(of: changes), name: name)
         textView.applyDraftChanges(changes)
@@ -692,6 +754,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
             updateReviewMarks()
         }
         textView.didChangeText()
+        return true
     }
 
     func updateThreadAnchors(_ anchors: [CodeThreadAnchor]) {
@@ -710,7 +773,12 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         ask(range)
     }
 
-    private func ask(_ range: NSRange) {
+    func canEngage(_ range: NSRange, asking: Bool) -> Bool {
+        (asking ? onAsk != nil : onNote != nil) && !conflicted && !textView.hasMarkedText() &&
+            range.length > 0 && range.length <= 8192 && NSMaxRange(range) <= textView.source.length
+    }
+
+    func ask(_ range: NSRange) {
         guard !conflicted, !textView.hasMarkedText(), range.length > 0, range.length <= 8192 else {
             onStatus?("Select up to 8,192 UTF-16 units of source to ask about.")
             return
@@ -744,26 +812,9 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         textView.revealSourceRange(range)
     }
 
-    private func noteItem(_ range: NSRange, asking: Bool) -> NSMenuItem? {
-        guard (asking ? onAsk != nil : onNote != nil), range.length > 0, range.length <= 8192, !conflicted else { return nil }
-        let item = NSMenuItem(title: asking ? "Ask…" : "Add Note…", action: #selector(addNote(_:)), keyEquivalent: "")
-        item.tag = asking ? 1 : 0
-        item.target = self
-        item.representedObject = NoteAnchor(doc: doc, generation: editGeneration, range: range)
-        return item
-    }
-
-    private struct NoteAnchor {
-        let doc: String
-        let generation: Int
-        let range: NSRange
-    }
-
-    @objc private func addNote(_ item: NSMenuItem) {
-        guard let anchor = item.representedObject as? NoteAnchor, anchor.doc == doc,
-              anchor.generation == editGeneration else { onStatus?(Self.changedAnchorIssue.message); return }
-        if item.tag == 1 { ask(anchor.range); return }
-        let span = track(anchor.range)
+    func addNote(_ range: NSRange) {
+        guard canEngage(range, asking: false) else { return }
+        let span = track(range)
         Task { [weak self] in
             guard let self else { return }
             do { onNote?(try await requestAnchor(span)) }

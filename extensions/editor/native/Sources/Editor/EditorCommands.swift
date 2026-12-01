@@ -62,12 +62,16 @@ struct KeyChord: Hashable, Sendable {
         }
     }
 
-    /// The words that Editor shows for this chord, such as `cmd+shift+P`.
-    var label: String {
+    /// The label that Editor shows for this chord, such as `cmd+shift+P`.
+    var label: String { chordLabel(arrowGlyphs: true) }
+    var wordLabel: String { chordLabel(arrowGlyphs: false) }
+
+    private func chordLabel(arrowGlyphs: Bool) -> String {
         let words = Self.modifierOrder.filter { flags.contains($0.1) }.map(\.0)
         let isFunction = key.count > 1 && key.hasPrefix("f") && key.dropFirst().allSatisfy(\.isNumber)
-        let key = Self.glyphs[key] ?? (key.count == 1 || isFunction ? key.uppercased() : key)
-        return (words + [key]).joined(separator: "+")
+        let name = key.count == 1 || isFunction ? key.uppercased() : key
+        let label = arrowGlyphs ? Self.glyphs[key] ?? name : name
+        return (words + [label]).joined(separator: "+")
     }
 }
 
@@ -82,34 +86,49 @@ struct Shortcut: Hashable, Sendable {
     }
 
     var label: String { chords.map(\.label).joined(separator: " ") }
+    var wordLabel: String { chords.map(\.wordLabel).joined(separator: " ") }
 }
 
 /// An action that a person can run from the command palette, a menu or its shortcut.
 struct EditorCommand {
     let id: String
     let title: String
+    let dynamicTitle: (@MainActor () -> String)?
     /// Groups the command in the palette, as in "View: Toggle Minimap".
     let category: String?
     var shortcut: Shortcut?
+    let shortcutInTextFields: Bool
     var isEnabled: @MainActor () -> Bool
     /// The state of a command that switches something on or off.
     var isOn: (@MainActor () -> Bool)?
+    let source: SourceCommandAction?
     let run: @MainActor () -> Void
 
     init(_ id: String, _ title: String, category: String? = nil, keys: String? = nil,
+         shortcutInTextFields: Bool = true, dynamicTitle: (@MainActor () -> String)? = nil,
          isEnabled: @escaping @MainActor () -> Bool = { true }, isOn: (@MainActor () -> Bool)? = nil,
-         run: @escaping @MainActor () -> Void) {
+         source: SourceCommandAction? = nil, run: @escaping @MainActor () -> Void) {
         self.id = id
         self.title = title
+        self.dynamicTitle = dynamicTitle
         self.category = category
         shortcut = keys.flatMap(Shortcut.init)
+        self.shortcutInTextFields = shortcutInTextFields
         self.isEnabled = isEnabled
         self.isOn = isOn
+        self.source = source
         self.run = run
     }
 
-    /// The name that the palette shows.
-    var caption: String { category.map { "\($0): \(title)" } ?? title }
+    @MainActor var resolvedTitle: String { dynamicTitle?() ?? title }
+    @MainActor var caption: String { category.map { "\($0): \(resolvedTitle)" } ?? resolvedTitle }
+}
+
+enum CommandMenuEntry: ExpressibleByStringLiteral {
+    case command(String)
+    case submenu(String, [CommandMenuEntry])
+
+    init(stringLiteral value: String) { self = .command(value) }
 }
 
 /// The commands of the workspace and their shortcuts. Standard text keys (cmd+A, cmd+C, cmd+V,
@@ -148,34 +167,136 @@ final class CommandRegistry {
     @discardableResult
     func run(_ id: String) -> Bool {
         guard let command = command(id), command.isEnabled() else { return false }
+        recordRun(id)
+        command.run()
+        return true
+    }
+
+    @discardableResult
+    func run(_ id: String, at target: SourceCommandTarget) -> Bool {
+        guard target.isAvailable() else { target.reportStale(); return false }
+        guard let action = command(id)?.source, action.isEnabled(target) else { return false }
+        recordRun(id)
+        action.run(target)
+        return true
+    }
+
+    private func recordRun(_ id: String) {
         recent.removeAll { $0 == id }
         recent.insert(id, at: 0)
         if recent.count > 40 { recent.removeLast() }
-        command.run()
-        return true
+    }
+
+    func menu(groups: [[String]]) -> NSMenu {
+        menu(entries: groups.map { $0.map(CommandMenuEntry.command) })
+    }
+
+    private struct MenuRow {
+        let item: NSMenuItem
+        let title: String
+        let shortcut: String?
+    }
+
+    func menu(entries: [[CommandMenuEntry]], at target: SourceCommandTarget? = nil,
+              hideUnavailable: Bool = false, alwaysShow: Set<String> = []) -> NSMenu {
+        let targetAvailable = target?.isAvailable() ?? false
+        func row(for entry: CommandMenuEntry) -> MenuRow? {
+            let id: String
+            switch entry {
+            case .command(let key): id = key
+            case .submenu(let title, let entries):
+                let children = entries.compactMap(row(for:))
+                guard !children.isEmpty else { return nil }
+                let submenu = NSMenu(title: title)
+                populate(submenu, groups: [children])
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = submenu
+                return MenuRow(item: item, title: title, shortcut: nil)
+            }
+            guard let command = command(id), target == nil || command.source != nil else { return nil }
+            let title: String
+            let enabled: Bool
+            let on: Bool
+            if let target, let action = command.source {
+                enabled = targetAvailable && action.isEnabled(target)
+                guard enabled || !hideUnavailable || alwaysShow.contains(id) else { return nil }
+                title = action.title?(target) ?? command.title
+                on = action.isOn?(target) == true
+            } else {
+                enabled = command.isEnabled()
+                guard enabled || !hideUnavailable || alwaysShow.contains(id) else { return nil }
+                title = command.resolvedTitle
+                on = command.isOn?() == true
+            }
+            let shortcut = command.shortcut?.wordLabel
+            let label = shortcut.map { title + "   " + $0 } ?? title
+            let item = WorkspaceChoice(label) { [weak self] in
+                if let target { self?.run(id, at: target) }
+                else { self?.run(id) }
+            }
+            item.representedObject = id
+            item.isEnabled = enabled
+            if on { item.state = .on }
+            return MenuRow(item: item, title: title, shortcut: shortcut)
+        }
+        let menu = NSMenu()
+        if target != nil { menu.allowsContextMenuPlugIns = false }
+        populate(menu, groups: entries.map { $0.compactMap(row(for:)) })
+        return menu
+    }
+
+    private func populate(_ menu: NSMenu, groups: [[MenuRow]]) {
+        menu.autoenablesItems = false
+        let rows = groups.flatMap { $0 }
+        let keyed = rows.filter { $0.shortcut != nil }
+        if !keyed.isEmpty {
+            let font: [NSAttributedString.Key: Any] = [.font: menu.font ?? NSFont.menuFont(ofSize: 0)]
+            func width(_ label: String) -> CGFloat { (label as NSString).size(withAttributes: font).width }
+            let titleWidth = rows.map { width($0.title) }.max() ?? 0
+            let shortcutWidth = keyed.compactMap(\.shortcut).map(width).max() ?? 0
+            let rightEdge = ceil(titleWidth + 18 + shortcutWidth)
+            for row in keyed {
+                guard let shortcut = row.shortcut else { continue }
+                let label = NSMutableAttributedString(string: row.item.title, attributes: font)
+                let start = label.length - shortcut.utf16.count
+                // Widen the separator without changing the visible or accessible text.
+                label.addAttribute(.kern, value: max(0, rightEdge - label.size().width), range: NSRange(location: start - 2, length: 1))
+                let colour = row.item.isEnabled ? NSColor.secondaryLabelColor : NSColor.disabledControlTextColor
+                label.addAttribute(.foregroundColor, value: colour, range: NSRange(location: start, length: shortcut.utf16.count))
+                row.item.attributedTitle = label
+            }
+        }
+        for group in groups where !group.isEmpty {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            group.forEach { menu.addItem($0.item) }
+        }
     }
 
     /// Handles a key press that belongs to a shortcut and reports whether it did. A press during
     /// text composition, or a plain typing key in a text field, is left alone.
     func handle(_ event: NSEvent, textInput: Bool, composing: Bool) -> Bool {
         guard !composing, let chord = KeyChord(event: event) else { return false }
+        let single = Shortcut(chords: [chord]).flatMap { bindings[$0] }.flatMap(command)
+        let fieldKeepsKey = textInput && single?.shortcutInTextFields == false
         if let first = pending {
             pending = nil
             onPending?(nil)
-            if let shortcut = Shortcut(chords: [first, chord]), let id = bindings[shortcut] { run(id); return true }
-            return chord.flags.contains(.command) || chord.flags.contains(.control)
+            if let shortcut = Shortcut(chords: [first, chord]), let id = bindings[shortcut], let command = command(id) {
+                guard !textInput || command.shortcutInTextFields else { return false }
+                run(id); return true
+            }
+            return !fieldKeepsKey && (chord.flags.contains(.command) || chord.flags.contains(.control))
         }
         let modified = chord.flags.contains(.command) || chord.flags.contains(.control) || chord.key.hasPrefix("f") && chord.key.count > 1
         // A field keeps its own keys: typing, option and arrow moves, and the standard edit keys.
-        if textInput && !modified { return false }
+        if fieldKeepsKey || (textInput && !modified) { return false }
         if prefixes.contains(chord) {
             pending = chord
             onPending?(chord.label)
             return true
         }
-        guard let shortcut = Shortcut(chords: [chord]), let id = bindings[shortcut],
-              let command = command(id), command.isEnabled() else { return false }
-        run(id)
+        guard let single, single.isEnabled() else { return false }
+        run(single.id)
         return true
     }
 

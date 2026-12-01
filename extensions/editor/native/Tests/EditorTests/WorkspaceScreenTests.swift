@@ -60,6 +60,120 @@ struct WorkspaceScreenTests {
         #expect(WorkspaceLayout.fitsBeside(pane: 480))
     }
 
+    @Test func diffCountTogglesTheSameTabAndKeepsSourceNavigationHonest() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.baseText = "let old = 1\nreturn 3"
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 820)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let editor = try #require(screen.currentEditor)
+        try await eventually { editor.comparison?.hunks.count == 1 }
+        let button = try #require(children(screen.view, WorkspaceButton.self).first { $0.accessibilityLabel() == "Show Diff" })
+        #expect(button.title == "1 change" && button.toolTip?.contains("+1 −1") == true)
+        button.performClick(nil)
+        #expect(screen.currentEditor === editor && screen.currentSourceEditor == nil)
+        #expect(tabs(screen.view) == [[api.primary]])
+        #expect(button.isOn && button.accessibilityLabel() == "Show Source")
+        #expect(screen.registry.command("git.toggleDiff")?.resolvedTitle == "Show Source")
+        #expect(screen.registry.command("find.replace")?.isEnabled() == false)
+        #expect(screen.registry.run("git.toggleDiff"))
+        #expect(screen.currentSourceEditor === editor && !button.isOn)
+        #expect(screen.registry.run("git.toggleDiff"))
+        try await screen.open(api.primary, line: 2)
+        #expect(screen.currentSourceEditor === editor && editor.caretPosition.line == 2)
+    }
+
+    @Test func changeCommandsSendWorkspaceAndSourceRequestsToTheSamePolicy() async throws {
+        _ = NSApplication.shared
+        let screen = WorkspaceScreen(api: WorkspaceFixture(), root: "/project")
+        let window = window(screen, width: 820)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: "sample.swift")
+        let editor = try #require(screen.currentEditor)
+        var steps: [(direction: Int, editor: CodeEditor?, line: Int?)] = []
+        var activationAllowed = false
+        var activationCount = 0
+        screen.registerTextCommands(canStepChange: { $0 == nil || $0 === editor },
+                                    stepChange: { steps.append(($0, $1, $2)) })
+        func key(_ code: UInt16, _ character: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: character,
+                charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
+        }
+        let down = try key(125, "\u{f701}", [.command, .option])
+        let up = try key(126, "\u{f700}", [.command, .option])
+        let registry = screen.registry
+        for (id, keys) in [("change.next", "cmd+option+down"), ("change.previous", "cmd+option+up")] {
+            let chord = try #require(KeyChord(keys))
+            #expect(registry.commands.filter { $0.shortcut?.chords.first == chord }.map(\.id) == [id])
+            #expect(registry.menu(groups: [[id]]).items.first?.title.hasSuffix(keys) == true)
+        }
+        #expect(!registry.handle(down, textInput: true, composing: false))
+        #expect(!registry.handle(up, textInput: false, composing: true))
+        #expect(registry.handle(try key(40, "k", .command), textInput: false, composing: false))
+        #expect(!registry.handle(up, textInput: true, composing: false))
+        #expect(steps.isEmpty)
+        #expect(registry.handle(down, textInput: false, composing: false))
+        #expect(registry.handle(up, textInput: false, composing: false))
+        #expect(registry.run("change.next"))
+        #expect(steps.map(\.direction) == [1, -1, 1])
+        #expect(steps.allSatisfy { $0.editor == nil && $0.line == nil })
+
+        let location = editor.textView.menuLocation(in: .gutter, line: 1)
+        let target = SourceCommandTarget(editor: editor, location: location, isAvailable: { true }, activate: {
+            activationCount += 1
+            return activationAllowed
+        })
+        registry.run("change.previous", at: target)
+        #expect(activationCount == 1 && steps.count == 3)
+        activationAllowed = true
+        #expect(registry.run("change.previous", at: target))
+        #expect(activationCount == 2)
+        let last = try #require(steps.last)
+        #expect(last.direction == -1 && last.editor === editor && last.line == 1)
+    }
+
+    @Test func aNewPathOffersDiffButNeverARevertToAnInventedFile() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.baseAbsent = true
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 820)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let editor = try #require(screen.currentEditor)
+        try await eventually { editor.comparison?.added == 2 }
+        #expect(screen.registry.run("git.toggleDiff"))
+        #expect(!screen.registry.run("git.revertChange"))
+        #expect(!children(screen.view, NSButton.self).contains { $0.title == "Revert Change" && !$0.isHiddenOrHasHiddenAncestor })
+        #expect(editor.textView.string == api.onDisk)
+        let empty = CodeEditor(api: api, record: ["doc": "empty.swift", "text": "", "rev": 1, "dirty": false])
+        defer { empty.stop() }
+        let page = WorkspaceGitPage(editor: empty, revert: { _ in })
+        page.install(["state": "text", "prefix": "", "text": ""], editor: empty)
+        #expect(page.hasExistingBase && page.stage.onRevertHunk != nil)
+        page.install(["state": "absent", "prefix": ""], editor: empty)
+        #expect(!page.hasExistingBase && page.stage.onRevertHunk == nil)
+    }
+
+    @Test func aRequestedDiffWaitsForTheFirstBaseInsteadOfFallingBackToSource() async throws {
+        _ = NSApplication.shared
+        let doc: Fields = ["doc": "a.swift", "rev": 1, "dirty": false, "text": "new\n"]
+        let editor = CodeEditor(api: WorkspaceFixture(), record: doc)
+        defer { editor.stop() }
+        let page = WorkspaceGitPage(editor: editor)
+        page.showDiff(focus: false)
+        #expect(page.stage.isShowingDiff)
+        page.install(["state": "text", "prefix": "", "text": "old\n"], editor: editor)
+        try await eventually { editor.comparison?.hunks.count == 1 }
+        page.update(editor)
+        #expect(page.stage.isShowingDiff)
+        page.install(["state": "notRepository"], editor: editor)
+        #expect(!page.stage.isShowingDiff && !page.offersComparison)
+    }
+
     @Test func previewsReplaceEachOtherAndReturnOrStay() async throws {
         _ = NSApplication.shared
         let suite = "EditorTests.\(UUID().uuidString)"
@@ -226,6 +340,91 @@ struct WorkspaceScreenTests {
         #expect(await screen.prepareToClose())
     }
 
+    @Test func sourceMenuEditsTheClickedLineWithoutChangingAnotherGroupsSelection() async throws {
+        _ = NSApplication.shared
+        let suite = "EditorTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let screen = WorkspaceScreen(api: WorkspaceFixture(), root: "/project", defaults: defaults)
+        let window = window(screen, width: 1_200)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: "sample.swift")
+        let clicked = try #require(screen.currentEditor)
+        screen.chooseArrangement(.rows2)
+        try await screen.open("b.swift", awayFrom: "doc:sample.swift")
+        let active = try #require(screen.currentEditor)
+        #expect(clicked !== active)
+        let source = clicked.textView
+        screen.view.layoutSubtreeIfNeeded()
+        source.prepareVisibleText()
+        let selection = NSRange(location: 0, length: 3)
+        source.setSelectedRange(selection)
+        active.textView.setSelectedRange(selection)
+        let priorActiveText = active.textView.string
+
+        let secondLine = source.contents(of: 1)
+        let row = try #require(source.caretRect(at: secondLine.location))
+        let blank = source.convert(NSPoint(x: source.visibleRect.maxX - 40, y: row.midY), to: nil)
+        let first = try #require(source.caretRect(at: selection.location))
+        let inside = source.convert(NSPoint(x: first.minX + 1, y: first.midY), to: nil)
+        let responder = window.firstResponder
+        _ = try #require(source.menu(for: pointer(.rightMouseDown, x: inside.x, y: inside.y, in: window)))
+        #expect(source.selectedRange() == selection)
+        let gutter = clicked.scroll.gutter
+        let gutterPoint = gutter.convert(NSPoint(x: gutter.bounds.midX, y: gutter.convert(row, from: source).midY), to: nil)
+        let gutterMenu = try #require(gutter.menu(for: pointer(.rightMouseDown, x: gutterPoint.x, y: gutterPoint.y, in: window)))
+        #expect(source.selectedRange() == selection)
+        let minimap = clicked.scroll.minimap
+        let minimapPoint = minimap.convert(NSPoint(x: minimap.bounds.midX, y: 10), to: nil)
+        let minimapMenu = try #require(minimap.menu(for: pointer(.rightMouseDown, x: minimapPoint.x, y: minimapPoint.y, in: window)))
+        #expect(source.selectedRange() == selection)
+        let textMenu = try #require(source.menu(for: pointer(.rightMouseDown, x: blank.x, y: blank.y, in: window)))
+        func item(_ id: String, in menu: NSMenu) throws -> NSMenuItem {
+            try #require(menu.items.first { $0.representedObject as? String == id })
+        }
+        #expect(source.selectedRange() == NSRange(location: NSMaxRange(secondLine), length: 0))
+        #expect(active.textView.selectedRange() == selection)
+        #expect(window.firstResponder === responder)
+        #expect(screen.currentEditor === active)
+        #expect(!textMenu.allowsContextMenuPlugIns)
+        #expect(textMenu.items.prefix(2).compactMap { $0.representedObject as? String } == ["collaboration.ask", "collaboration.addNote"])
+        let paths = try #require(textMenu.items.first { $0.title == "Copy Path" }?.submenu)
+        #expect(paths.items.map(\.title) == ["Path", "Relative Path", "Reference"])
+        let go = try #require(textMenu.items.first { $0.title == "Go to" }?.submenu)
+        #expect(try item("go.line", in: go).isEnabled)
+        let edit = try #require(textMenu.items.first { $0.title == "Edit" }?.submenu)
+        #expect(try item("find.replace", in: edit).isEnabled)
+        #expect(!textMenu.items.contains { ["git.showChange", "git.revertChange"].contains($0.representedObject as? String ?? "") })
+        #expect(try item("collaboration.addNote", in: gutterMenu).title == "Add Note on Line…")
+        #expect(try item("line.copy", in: gutterMenu).isEnabled)
+        #expect(try item("file.copyReference", in: gutterMenu).title == "Copy Reference")
+        #expect(try item("view.lineNumbers", in: gutterMenu).state == .on)
+        let minimapIDs = minimapMenu.items.compactMap { $0.representedObject as? String }
+        #expect(minimapIDs == ["view.minimap", "collaboration.paneNote"] ||
+            minimapIDs == ["view.minimap", "git.toggleDiff", "collaboration.paneNote"])
+        #expect(try item("view.minimap", in: minimapMenu).state == .on)
+        #expect(!textMenu.items.contains { $0.title == "Speech" || $0.title.hasPrefix("Look Up") })
+        let comment = try item("text.lineComment", in: textMenu)
+        #expect(comment.isEnabled)
+        #expect(comment.title == "Toggle Comment   cmd+/")
+        #expect(NSApp.sendAction(try #require(comment.action), to: comment.target, from: comment))
+        #expect(source.string.hasSuffix("\n// return 3"))
+        let end = NSRange(location: source.source.length, length: 0)
+        #expect(source.selectedRange() == end)
+        #expect(active.textView.string == priorActiveText)
+        #expect(active.textView.selectedRange() == selection)
+
+        let findMenu = try #require(source.menu(for: pointer(.rightMouseDown, x: blank.x, y: blank.y, in: window)))
+        let find = try item("find.find", in: findMenu)
+        #expect(NSApp.sendAction(try #require(find.action), to: find.target, from: find))
+        #expect(screen.currentEditor === clicked)
+        let findField = try #require(children(screen.view, NSTextField.self).first {
+            $0.accessibilityLabel() == "Find in this file" && !$0.isHiddenOrHasHiddenAncestor
+        })
+        #expect(findField.stringValue.isEmpty)
+        #expect(source.selectedRange() == end)
+    }
+
     @Test func textNoteReceivesReplyAndDraftWithoutOpeningTheComposedTab() async throws {
         _ = NSApplication.shared
         let api = WorkspaceFixture()
@@ -240,7 +439,12 @@ struct WorkspaceScreenTests {
         let selected = NSRange(location: 4,length: 2)
         source.insertText("👋🏽", replacementRange: selected)
         let range = (source.string as NSString).range(of: "👋🏽")
-        let noteItem = try #require(source.noteTarget?(range))
+        view.layoutSubtreeIfNeeded()
+        source.prepareVisibleText()
+        let caret = try #require(source.caretRect(at: range.location))
+        let point = source.convert(NSPoint(x: caret.minX + 1, y: caret.midY), to: nil)
+        let event = try pointer(.rightMouseDown, x: point.x, y: point.y, in: window)
+        let noteItem = try #require(source.menu(for: event)?.items.first { $0.representedObject as? String == "collaboration.addNote" })
         let selector = try #require(noteItem.action)
         #expect(NSApp.sendAction(selector, to: noteItem.target, from: noteItem))
         try await eventually { self.children(view, NSTextView.self).contains { $0.accessibilityLabel() == "Note" } }
@@ -813,6 +1017,8 @@ private final class WorkspaceFixture: EditorAPI {
     let member = "agent:18"
     let id = "page-1"
     let scratch = "scratch:1b1d2d47-ecae-43ed-a270-7f20cf183161"
+    var baseText: String?
+    var baseAbsent = false
     var onDisk = "let 🌊 = 1\nreturn 3"
     var diskChanged = false
     var primary = "sample.swift"
@@ -923,7 +1129,12 @@ private final class WorkspaceFixture: EditorAPI {
             text = onDisk
             rev += 1
             return ["doc": doc, "title": doc, "rev": rev, "dirty": false, "text": text]
-        case "git": return fields["base"] as? Bool == true ? ["tracked": false] : ["branch": "main", "files": []]
+        case "git": return ["branch": "main", "files": []]
+        case "gitChanges": return ["repo": true, "prefix": "", "branch": "main", "files": []]
+        case "gitBase":
+            if let baseText { return ["state": "text", "prefix": "", "text": baseText] }
+            if baseAbsent { return ["state": "absent", "prefix": ""] }
+            return ["state": "notRepository"]
         case "save":
             if fields["doc"] as? String == primary, fields["path"] == nil {
                 #expect(fields["rev"] as? Int == rev)

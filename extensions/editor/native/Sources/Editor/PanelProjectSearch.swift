@@ -176,7 +176,7 @@ final class PanelProjectSearch {
 
     var hasResults: Bool { panel.hasResults }
 
-    func show(in screen: WorkspaceScreen) {
+    func show(in screen: WorkspaceScreen, sourceSelection: [NSRange]? = nil) {
         panel.onFind = { [weak self, weak screen] in
             guard let self, let screen else { return }
             search(in: screen)
@@ -204,11 +204,15 @@ final class PanelProjectSearch {
             else { panel.onClose?() }
         }
         panel.onDetach = { [weak self] in self?.detached() }
-        if !seeded {
+        if !seeded || sourceSelection != nil {
             seeded = true
-            if let editor = screen.currentEditor, let range = editor.findSelections.first, range.length > 0, range.length <= 512 {
+            if let editor = screen.currentSourceEditor, let range = (sourceSelection ?? editor.findSelections).first,
+               range.length > 0, range.length <= 512, NSMaxRange(range) <= editor.findText.length {
                 let text = editor.findText.substring(with: range)
-                if text.utf8.count <= 512, !text.contains(where: \.isNewline) { panel.query.stringValue = text }
+                if text.utf8.count <= 512, !text.contains(where: \.isNewline), panel.query.stringValue != text {
+                    invalidateSearch()
+                    panel.query.stringValue = text
+                }
             }
         }
         panel.updateControls()
@@ -358,15 +362,15 @@ private final class ProjectSearchSurface: QuickSurface, NSTextFieldDelegate, NST
     let query = NSTextField()
     private let scope = NSTextField()
     private let replacement = NSTextField()
-    private let heading = QuickSurface.label("Find in Files")
+    private let heading = QuickSurface.label("Find in Project")
     private let resultStatus = QuickSurface.label("Enter a query, then press return.")
     private let help = QuickSurface.label("F4 / shift+F4  Next / previous match")
     private let labels = [QuickSurface.label("Find"), QuickSurface.label("Where"), QuickSurface.label("Replace")]
-    private let find = WorkspaceButton("Find", help: "Find in Files (return)")
+    private let find = WorkspaceButton("Find", help: "Find in Project (return)")
     private let replace = WorkspaceButton("Replace All…", help: "Replace all matches in project drafts")
     private let cancel = WorkspaceButton("Cancel", help: "Cancel replacement")
     private let confirm = WorkspaceButton("Replace Drafts", help: "Confirm replacement in project drafts")
-    private let close = WorkspaceButton("", symbol: "xmark", help: "Close Find in Files (esc)")
+    private let close = WorkspaceButton("", symbol: "xmark", help: "Close Find in Project (esc)")
     private let regex = WorkspaceButton("Regex", help: "Use regular expression")
     private let matchCase = WorkspaceButton("Case", help: "Match case")
     private let word = WorkspaceButton("Word", help: "Match whole words")

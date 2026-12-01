@@ -175,6 +175,10 @@ private final class SourcePopupLayer: NSView {
 
 @MainActor
 final class CodeClipView: NSClipView {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        (documentView as? CodeTextView)?.menu(for: event) ?? super.menu(for: event)
+    }
+
     override var documentRect: NSRect {
         var rect = super.documentRect
         if let source = documentView as? CodeTextView, source.sourceSettings.scrollPastEnd {
@@ -186,8 +190,7 @@ final class CodeClipView: NSClipView {
 
 @MainActor
 final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @preconcurrency NSTextStorageDelegate {
-    var noteTarget: ((NSRange) -> NSMenuItem?)?
-    var askTarget: ((NSRange) -> NSMenuItem?)?
+    var onSourceMenu: ((SourceMenuLocation) -> NSMenu?)?
     var onFind: (() -> Void)?
     var onCoordinateEdit: ((DraftCoordinateEdit) -> Void)?
     var onCompositionEnd: (() -> Void)?
@@ -384,26 +387,28 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
 
     override func paste(_ sender: Any?) { paste(from: .general, reindent: false) }
 
-    func paste(from board: NSPasteboard, reindent: Bool) {
+    func paste(from board: NSPasteboard, reindent: Bool, ranges: [NSRange]? = nil, preserveSelection: Bool = false) {
         guard let value = board.string(forType: .string) else { return }
         let text = Self.unixNewlines(value)
-        let selections = sourceSelections
+        let selections = ranges ?? sourceSelections
         var parts = text.components(separatedBy: "\n")
         if parts.count == selections.count + 1, parts.last == "" { parts.removeLast() }
         let distribute = selections.count > 1 && parts.count == selections.count
         _ = edit(selections.enumerated().map { index, range in
-            let insertion = distribute ? parts[index] : text
-            return .caret(range, reindent ? indentedPaste(insertion, at: range.location) : insertion)
+            let part = distribute ? parts[index] : text
+            let insertion = reindent ? indentedPaste(part, at: range.location) : part
+            return preserveSelection ? TextEdit(range: range, replacement: insertion) : .caret(range, insertion)
         })
     }
 
     override func copy(_ sender: Any?) { copy(to: .general, cut: false) }
     override func cut(_ sender: Any?) { copy(to: .general, cut: true) }
 
-    func copy(to board: NSPasteboard, cut: Bool) {
-        let ranges = sourceSelections
-        let wholeLine = ranges.allSatisfy { $0.length == 0 }
-        guard !wholeLine || sourceSettings.copyLineWithEmptySelection else { return }
+    func copy(to board: NSPasteboard, cut: Bool, ranges: [NSRange]? = nil,
+              preserveSelection: Bool = false, forceLines: Bool = false) {
+        let ranges = ranges ?? sourceSelections
+        let wholeLine = forceLines || ranges.allSatisfy { $0.length == 0 }
+        guard forceLines || !wholeLine || sourceSettings.copyLineWithEmptySelection else { return }
         let targets = wholeLine ? Array(Set(ranges.map { line(at: $0.location) })).sorted().map { lineRange($0) } : ranges
         let values = targets.map { range -> String in
             let text = source.substring(with: range)
@@ -411,7 +416,7 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
         }
         board.clearContents()
         board.setString(values.joined(separator: wholeLine ? "" : "\n"), forType: .string)
-        if cut { _ = edit(targets.map { .caret($0, "") }) }
+        if cut { _ = edit(targets.map { preserveSelection ? TextEdit(range: $0, replacement: "") : .caret($0, "") }) }
     }
 
     override func doCommand(by selector: Selector) {
@@ -453,7 +458,9 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
             return
         }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
-        if flags == .command || flags == .option {
+        if flags == .control, let menu = menu(for: event) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        } else if flags == .command || flags == .option {
             window?.makeFirstResponder(self)
             let offset = offset(at: convert(event.locationInWindow, from: nil))
             drag = (offset, flags == .command ? selections : [], flags == .option)
@@ -494,25 +501,74 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
         else { super.performTextFinderAction(sender) }
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let selection = selectedRange()
-        let point = convert(event.locationInWindow, from: nil)
-        let range = noteRange(at: point, selection: selection)
-        let result = super.menu(for: event) ?? NSMenu()
-        let find = NSMenuItem(title: "Find…", action: #selector(performTextFinderAction(_:)), keyEquivalent: "")
-        find.tag = NSTextFinder.Action.showFindInterface.rawValue
-        find.target = self
-        result.insertItem(find, at: 0)
-        result.insertItem(.separator(), at: 1)
-        guard let range else { return result }
-        // The default menu can select a word at the click; use the prior selection or clicked grapheme.
-        let actions = [askTarget?(range), noteTarget?(range)].compactMap { $0 }
-        for (index, item) in actions.enumerated() { result.insertItem(item, at: index) }
-        if !actions.isEmpty { result.insertItem(.separator(), at: actions.count) }
-        return result
+    override func rightMouseDown(with event: NSEvent) {
+        if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+        else { super.rightMouseDown(with: event) }
     }
 
-    func noteRange(at point: NSPoint, selection: NSRange) -> NSRange? {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let onSourceMenu else { return nil }
+        let location = menuLocation(at: convert(event.locationInWindow, from: nil))
+        let menu = onSourceMenu(location)
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        let pointerClick = event.type == .rightMouseDown || (event.type == .leftMouseDown && flags == .control)
+        if menu != nil, pointerClick, location.selection.isEmpty {
+            let caret = TextSelection(anchor: location.insertion, head: location.insertion)
+            if selections != [caret] { setSelections([caret]) }
+        }
+        return menu
+    }
+
+    func menuLocation(at point: NSPoint) -> SourceMenuLocation {
+        let row = sourceRow(at: point.y)
+        let glyph = row == nil ? nil : grapheme(at: point)
+        let line = glyph.map { self.line(at: $0.location) } ?? row?.line ?? lineBelowSource(at: point.y)
+        let matching = glyph.flatMap { glyph in
+            selections.reversed().first { NSLocationInRange(glyph.location, $0.range) }?.range
+        }
+        let selection = matching == nil ? [] : sourceSelections
+        let insertion: Int
+        if let row {
+            let content = contents(of: row.line)
+            let fragment = NSIntersectionRange(row.chars, content)
+            insertion = fragment.length > 0
+                ? min(NSMaxRange(fragment), max(fragment.location, offset(at: point))) : content.location
+        } else { insertion = source.length }
+        return SourceMenuLocation(area: .text, line: line, insertion: insertion, selection: selection,
+                                  anchor: matching.map { source.rangeOfComposedCharacterSequences(for: $0) } ??
+                                      glyph ?? line.flatMap(engagementRange(on:)))
+    }
+
+    func menuLocation(in area: SourceMenuLocation.Area, line: Int?) -> SourceMenuLocation {
+        SourceMenuLocation(area: area, line: line, insertion: line.map { contents(of: $0).location } ?? source.length,
+                           selection: [], anchor: line.flatMap(engagementRange(on:)))
+    }
+
+    func sourceRow(at y: CGFloat) -> (line: Int, rect: NSRect, chars: NSRange)? {
+        let strip = NSRect(x: 0, y: y, width: max(1, visibleRect.maxX), height: 1)
+        if let row = visibleRows(in: strip).first(where: { y >= $0.rect.minY && y < $0.rect.maxY }) { return row }
+        if source.length == 0, let caret = caretRect(at: 0), y >= caret.minY && y < caret.maxY {
+            return (0, caret, NSRange(location: 0, length: 0))
+        }
+        return nil
+    }
+
+    private func lineBelowSource(at y: CGFloat) -> Int? {
+        let visible = visibleRect
+        guard y > textContainerOrigin.y else { return nil }
+        let rows = visibleRows(in: NSRect(x: 0, y: visible.minY, width: max(1, visible.maxX), height: visible.height))
+        let last = line(at: visibleOffset(source.length))
+        guard let row = rows.last, row.line == last, y >= row.rect.maxY else { return nil }
+        return last
+    }
+
+    private func engagementRange(on line: Int) -> NSRange? {
+        let content = contents(of: line)
+        let range = content.length > 0 ? content : lineRange(line)
+        return range.length > 0 ? range : nil
+    }
+
+    private func grapheme(at point: NSPoint) -> NSRange? {
         guard let layout = layoutManager, let container = textContainer, let source = textStorage?.mutableString,
               source.length > 0 else { return nil }
         let origin = textContainerOrigin
@@ -526,9 +582,6 @@ final class CodeTextView: NSTextView, @preconcurrency NSLayoutManagerDelegate, @
         guard glyphRect.contains(hit) else { return nil }
         let offset = layout.characterIndexForGlyph(at: glyph)
         guard offset < source.length, source.character(at: offset) != 10 else { return nil }
-        if NSLocationInRange(offset, selection) {
-            return source.rangeOfComposedCharacterSequences(for: selection)
-        }
         return source.rangeOfComposedCharacterSequence(at: offset)
     }
 

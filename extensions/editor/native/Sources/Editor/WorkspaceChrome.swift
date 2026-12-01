@@ -34,6 +34,8 @@ final class WorkspaceChrome: NSView {
     var onActivate: ((Int) -> Void)?
     var onTabMenu: ((String) -> NSMenu)?
     var onMenu: (() -> NSMenu)?
+    var onPaneMenu: (() -> NSMenu)?
+    var onToggleDiff: (() -> Void)?
     var onIndentationMenu: (() -> NSMenu)?
     var onLanguageMenu: (() -> NSMenu)?
     var onGeometryChange: (() -> Void)?
@@ -66,12 +68,14 @@ final class WorkspaceChrome: NSView {
     private let details = NSTextField(labelWithString: "")
     private let session = NSTextField(labelWithString: "")
     private let sidebarButton = WorkspaceButton("", symbol: "sidebar.left", help: "Toggle sidebar")
+    private let changes = WorkspaceButton("", symbol: "square.stack.3d.up", help: "Toggle Changes panel (cmd+option+G)")
+    private let diffButton = WorkspaceButton("Diff", symbol: "plus.forwardslash.minus", help: "Show Diff")
     private let wrap = WorkspaceButton("", symbol: "text.word.spacing", help: "Wrap lines")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let panels: [(name: String, button: WorkspaceButton)] = [
         ("files", WorkspaceButton("", symbol: "folder", help: "Project files (cmd+O)")),
         ("search", WorkspaceButton("", symbol: "magnifyingglass", help: "Project search (cmd+P)")),
-        ("git", WorkspaceButton("", symbol: "arrow.triangle.branch", help: "Local Git")),
+        ("git", WorkspaceButton("", symbol: "square.stack.3d.up", help: "Changes (cmd+option+G)")),
         ("notes", WorkspaceButton("", symbol: "bubble.left.and.bubble.right", help: "Conversations (cmd+option+T)")),
     ]
     private let more = WorkspaceButton("", symbol: "ellipsis.circle", help: "Workspace actions")
@@ -120,9 +124,8 @@ final class WorkspaceChrome: NSView {
     private var creep: Task<Void, Never>?
     private var fileTarget: WorkspaceDrop?
 
-    var expandedPanel = false { didSet { if expandedPanel != oldValue { needsLayout = true } } }
     var keepsEmptyGroups = false
-    var showsSideBySide: Bool { WorkspaceLayout.fitsBeside(pane: bounds.width) && !expandedPanel }
+    var showsSideBySide: Bool { WorkspaceLayout.fitsBeside(pane: bounds.width) }
     var sidebarWidth: CGFloat { side.isHidden ? 0 : sidebarEdge.isHidden ? side.frame.width : sidebarEdge.position }
     /// A stage with room for a second tab group. A wide sidebar yields to the second group
     /// down to its own limit, so the room is the one the stage would then have.
@@ -153,7 +156,8 @@ final class WorkspaceChrome: NSView {
         side.addSubview(sidebarHeader)
         for view in panels.map(\.button) + [folder] { sidebarHeader.addSubview(view) }
         for view in [message, hideMessage, messageAction] { banner.addSubview(view) }
-        for view in [sidebarButton, branch, status, details, position, indentation, language, format, session, wrap, more] { foot.addSubview(view) }
+        diffButton.isHidden = true
+        for view in [sidebarButton, changes, diffButton, branch, status, details, position, indentation, language, format, session, wrap, more] { foot.addSubview(view) }
 
         for (name, button) in panels { button.run = { [weak self] in self?.onSidebar?(name) } }
         panels[0].button.context = { [weak self] in
@@ -163,6 +167,8 @@ final class WorkspaceChrome: NSView {
             return menu
         }
         sidebarButton.run = { [weak self] in self?.onCommand?("sidebar") }
+        changes.run = { [weak self] in self?.onSidebar?("git") }
+        diffButton.run = { [weak self] in self?.onToggleDiff?() }
         more.run = { [weak self] in
             guard let self else { return }
             openMenu(onMenu?(), at: more)
@@ -175,7 +181,7 @@ final class WorkspaceChrome: NSView {
             guard let self else { return }
             openMenu(onLanguageMenu?(), at: language)
         }
-        more.context = { [weak self] in self?.noteMenu("pane", "workspace") ?? NSMenu() }
+        more.context = { [weak self] in self?.onPaneMenu?() ?? NSMenu() }
         wrap.run = { [weak self] in self?.onCommand?("wrap") }
         wrap.context = { [weak self] in self?.noteMenu("setting", "line-wrap") ?? NSMenu() }
         hideMessage.run = { [weak self] in self?.clearMessage() }
@@ -223,7 +229,7 @@ final class WorkspaceChrome: NSView {
         menu.addItem(WorkspaceChoice("Note on this \(kind)…") { [weak self] in self?.onNote?(kind, key) })
         return menu
     }
-    override func menu(for event: NSEvent) -> NSMenu? { noteMenu("pane", "workspace") }
+    override func menu(for event: NSEvent) -> NSMenu? { onPaneMenu?() }
 
     // MARK: Overlays
 
@@ -265,6 +271,18 @@ final class WorkspaceChrome: NSView {
         statusText = text
         if notice == nil { showStatus() }
         if details.stringValue != detail { details.stringValue = detail; layoutStatus() }
+    }
+
+    func setDiffButton(_ item: (title: String, help: String)?, showing: Bool) {
+        let hidden = item == nil
+        guard diffButton.isHidden != hidden || diffButton.title != (item?.title ?? "") || diffButton.toolTip != item?.help || diffButton.isOn != showing else { return }
+        diffButton.isHidden = hidden
+        diffButton.isOn = showing
+        diffButton.title = item?.title ?? ""
+        diffButton.toolTip = item?.help
+        diffButton.setAccessibilityLabel(showing ? "Show Source" : "Show Diff")
+        diffButton.setAccessibilityValue(item?.title)
+        layoutStatus()
     }
 
     func setSessionStatus(_ label: String?) {
@@ -342,6 +360,8 @@ final class WorkspaceChrome: NSView {
     /// Shows a panel in the sidebar, or none, and marks the button of the panel on show.
     func setSidebar(_ panel: NSView?, named name: String?) {
         for (candidate, button) in panels { button.isOn = panel != nil && candidate == name }
+        changes.isOn = panel != nil && name == "git"
+        changes.setAccessibilityValue(changes.isOn ? "Shown" : "Hidden")
         sidebarButton.isOn = panel != nil
         sidebarButton.setAccessibilityValue(panel != nil ? "Shown" : "Hidden")
         guard accessory !== panel else { return }
@@ -881,6 +901,7 @@ final class WorkspaceChrome: NSView {
         let square = min(28, w / 5)
         let buttonHeight = max(0, h - 4)
         sidebarButton.frame = NSRect(x: 4, y: 2, width: square, height: buttonHeight)
+        changes.frame = NSRect(x: sidebarButton.frame.maxX, y: 2, width: square, height: buttonHeight)
         var right = w - 4
         for button in [more, wrap] {
             right -= square
@@ -890,16 +911,22 @@ final class WorkspaceChrome: NSView {
             guard let font = label.font else { return 0 }
             return ceil(((text ?? label.stringValue) as NSString).size(withAttributes: [.font: font]).width) + 4
         }
+        let notices = !status.stringValue.isEmpty
+        let minimumPosition = notices ? 0 : compactPosition.map { measure(position, $0) } ?? 0
+        var left = changes.frame.maxX + 6
+        if !diffButton.isHidden {
+            let width = max(0, min(diffButton.fittingSize.width + 6, w * 0.29, right - left - 5))
+            diffButton.frame = NSRect(x: left, y: 2, width: width, height: buttonHeight)
+            left += width + 5
+        }
         for label in [session, details, format] {
-            label.isHidden = label.stringValue.isEmpty || (label === format && w < 520) || (label === details && w < 390)
+            let budget = right - left - minimumPosition - 16
+            label.isHidden = budget < 24 || label.stringValue.isEmpty || (label === format && w < 520) || (label === details && w < 390)
             guard !label.isHidden else { continue }
-            let width = min(measure(label), w * (label === session ? 0.28 : 0.19))
+            let width = min(measure(label), w * (label === session ? 0.28 : 0.19), budget)
             right -= width + 8
             label.frame = centredLabel(label, x: right, width: width, height: h)
         }
-        var left = square + 10
-        let notices = !status.stringValue.isEmpty
-        let minimumPosition = notices ? 0 : compactPosition.map { measure(position, $0) } ?? 0
         for button in [language, indentation] {
             let width = min(button.fittingSize.width + 8, w * 0.22)
             button.isHidden = button.title.isEmpty || right - width - left - 6 < minimumPosition

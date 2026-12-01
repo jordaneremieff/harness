@@ -6,26 +6,23 @@ enum NavigatorFileAction: Equatable {
     case moveToPath(String), remove(String), copyPath(String), copyRelativePath(String), reveal(String)
 }
 
-/// The project tree, open tabs, saved-file search and local Git views of the sidebar.
+/// The project tree, open tabs, saved-file search and Changes views of the sidebar.
 @MainActor
 final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate {
-    private enum Mode { case files, search, git, diff }
+    private enum Mode { case files, search, changes }
     private static let pathType = NSPasteboard.PasteboardType("app.pi.editor.path")
 
     private let api: any EditorAPI
     private let canvas = NavigatorCanvas()
     private let heading = NSTextField(labelWithString: "Project files")
     private let count = NSTextField(labelWithString: "")
-    private let back = WorkspaceButton("", symbol: "chevron.backward", help: "Go back")
+    private let branchLabel = NSTextField(labelWithString: "")
     private let reload = WorkspaceButton("", symbol: "arrow.clockwise", help: "Refresh list")
-    private let openFile = WorkspaceButton("Open", symbol: "doc", help: "Open file for editing")
     private let query = NSSearchField()
     private let kind = NSSegmentedControl(labels: ["File names", "Contents"], trackingMode: .selectOne, target: nil, action: nil)
     private let list = NSScrollView()
     private let outline = NavigatorOutline()
     private let column = NSTableColumn(identifier: .init("Path"))
-    private let diffBox = NSScrollView()
-    private let patch = NSTextView()
     private let openHeading = NavigatorNode(.section, path: "", title: "OPEN FILES")
     private let foldersHeading = NavigatorNode(.section, path: "", title: "FOLDERS")
     private var root = NavigatorNode(.folder, path: "", title: "")
@@ -33,8 +30,14 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private var selectedTab: String?
     private var flat: [NavigatorNode] = []
     private var mode: Mode = .files
-    private var gitScope: String?
-    private var selectedDiff: String?
+    private var changeScope: String?
+    private var changes: NavigatorChanges?
+    private var changeRows: [NavigatorNode] = []
+    private var draftChanges: [String: NavigatorDraftChange] = [:]
+    private var unscopedDraftPaths: Set<String> = []
+    private var selectedChange: String?
+    private var changesError = false
+    private(set) var orderedChangeFiles: [NavigatorChangeFile] = []
     private var marks: [String: NavigatorGitMark] = [:]
     private var gitTask: Task<Void, Never>?
     private var gitRevision = 0
@@ -51,9 +54,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     var view: NSView { canvas }
     var expandedFolders: [String] { expanded.sorted() }
-    /// The narrowest width that shows the listed names in full. A diff has no such width.
+    /// The narrowest width that shows the listed names in full.
     var fittingWidth: CGFloat? {
-        guard mode != .diff, outline.numberOfRows > 0 else { return nil }
+        guard outline.numberOfRows > 0 else { return nil }
         var widest: CGFloat = 0
         for row in 0..<min(outline.numberOfRows, 600) {
             guard let node = outline.item(atRow: row) as? NavigatorNode else { continue }
@@ -67,19 +70,20 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
     var onOpen: ((String, Int?) -> Void)?
     var onPreview: ((String) -> Void)?
+    var onPreviewChange: ((String, NavigatorChangeSource) -> Void)?
     var onSelectTab: ((String) -> Void)?
     var onCloseTab: ((String) -> Void)?
     var onNote: ((String, String) -> Void)?
     var onNewFile: ((String) -> Void)?
     var onFileAction: ((NavigatorFileAction) -> Void)?
     var onError: ((String) -> Void)?
-    var onExpand: ((Bool) -> Void)?
     var onLayoutChange: (() -> Void)?
     var onBranch: ((String?) -> Void)?
 
     init(api: any EditorAPI) {
         self.api = api; super.init()
         heading.lineBreakMode = .byTruncatingMiddle; count.lineBreakMode = .byTruncatingTail
+        branchLabel.lineBreakMode = .byTruncatingMiddle
         query.placeholderString = "Find files by name"; query.setAccessibilityLabel("Project query")
         query.delegate = self; query.sendsSearchStringImmediately = true
         kind.selectedSegment = 0; kind.target = self; kind.action = #selector(switchQuery); kind.controlSize = .small
@@ -97,17 +101,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         outline.setDraggingSourceOperationMask([], forLocal: false)
         outline.backgroundColor = .clear; list.drawsBackground = false
         list.hasVerticalScroller = true; list.autohidesScrollers = true; list.documentView = outline
-        patch.font = .monospacedSystemFont(ofSize: 12, weight: .regular); patch.isEditable = false; patch.isSelectable = true
-        patch.isRichText = false; patch.textContainerInset = .init(width: 8, height: 6)
-        patch.isVerticallyResizable = true; patch.isHorizontallyResizable = false; patch.autoresizingMask = [.width]
-        patch.textContainer?.widthTracksTextView = true; patch.setAccessibilityLabel("Git diff")
-        diffBox.hasVerticalScroller = true; diffBox.autohidesScrollers = true; diffBox.documentView = patch
-        for v in [heading, count, back, reload, openFile, query, kind, list, diffBox] { canvas.addSubview(v) }
+        for v in [heading, branchLabel, count, reload, query, kind, list] { canvas.addSubview(v) }
         canvas.arrange = { [weak self] in self?.arrange($0) }
         outline.handleKey = { [weak self] in self?.handleTreeKey($0) ?? false }
         outline.menuAt = { [weak self] index in self?.menu(at: index) }
-        back.run = { [weak self] in self?.loadGit(nil) }; reload.run = { [weak self] in self?.refresh() }
-        openFile.run = { [weak self] in guard let self, let path = selectedDiff else { return }; onOpen?(path, nil) }
+        reload.run = { [weak self] in self?.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(applyStyle), name: .workspaceStyleDidChange, object: nil)
         reloadRows()
         applyStyle()
@@ -140,13 +138,33 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         query.selectText(nil)
     }
 
-    func showGit(doc: String? = nil) { gitScope = doc; loadGit(nil) }
+    func showChanges(doc: String? = nil) {
+        let scope = doc.flatMap { Self.isNamedPath($0) ? $0 : nil }
+        if scope != changeScope {
+            changeScope = scope
+            changes = nil
+        }
+        loadChanges()
+    }
+
+    func focusChanges() {
+        if mode == .changes { canvas.window?.makeFirstResponder(outline) }
+    }
+
+    func setDraftChanges(_ drafts: [String: NavigatorDraftChange], unscopedPaths: Set<String> = []) {
+        let named = drafts.filter { Self.isNamedPath($0.key) }
+        let unscoped = Set(unscopedPaths.filter(Self.isNamedPath))
+        guard named != draftChanges || unscoped != unscopedDraftPaths else { return }
+        draftChanges = named; unscopedDraftPaths = unscoped
+        updateChangeRows()
+    }
 
     func refreshFiles() {
         if mode == .files, rename == nil { reloadTree() }
         else {
             refreshAfterRename = mode == .files
             refreshGitStatus()
+            if mode == .changes { loadChanges() }
         }
     }
 
@@ -214,10 +232,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         let oldMode = mode
         mode = newMode
         outline.flat = mode != .files
-        if mode != .files { pendingReveal = nil; if clear { flat = [] } }
+        if mode != .files { pendingReveal = nil }
+        if mode == .search, clear { flat = [] }
         if clear || oldMode != mode { outline.deselectAll(nil); reloadRows() }
+        outline.setAccessibilityLabel(mode == .changes ? "Changed files" : "Project results")
         refreshChrome()
-        if (oldMode == .diff) != (mode == .diff) { onExpand?(mode == .diff) }
         return generation
     }
 
@@ -259,6 +278,10 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         !path.isEmpty && !path.contains("\0") && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
             !$0.isEmpty && $0 != "." && $0 != ".."
         }
+    }
+
+    private static func isNamedPath(_ path: String) -> Bool {
+        !path.hasPrefix("scratch:") && isProjectPath(path)
     }
 
     private static func parent(of path: String) -> String {
@@ -460,78 +483,103 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     /// Updates project-wide Git marks and the branch without reading or switching panels.
     func refreshGitStatus() {
-        let revision = beginGitStatus()
+        gitTask?.cancel()
+        gitRevision += 1
+        let revision = gitRevision
         gitTask = Task { [weak self, api] in
             guard !Task.isCancelled else { return }
             let data = try? await api.call("git", [:])
             guard let self, revision == gitRevision, !Task.isCancelled else { return }
             gitTask = nil
-            if let data { observeGit(data, projectWide: true) }
+            if let data { observeGit(data) }
         }
     }
 
-    private func beginGitStatus() -> Int {
-        gitTask?.cancel(); gitTask = nil
-        gitRevision += 1
-        return gitRevision
-    }
-
-    private func observeGit(_ data: Fields, projectWide: Bool) {
+    private func observeGit(_ data: Fields) {
         let previous = marks
-        if projectWide { marks = [:] }
+        marks = [:]
         for item in data["files"] as? [Fields] ?? [] {
             guard let path = item["path"] as? String, let status = item["status"] as? String else { continue }
             marks[path] = NavigatorGitMark(status: status)
         }
-        if projectWide {
-            let branch = data["branch"] as? String
-            onBranch?(data["repo"] as? Bool == true && branch?.isEmpty == false ? branch : nil)
-        }
+        let branch = data["branch"] as? String
+        onBranch?(data["repo"] as? Bool == true && branch?.isEmpty == false ? branch : nil)
         if mode == .files, marks != previous { repaintVisibleRows() }
     }
 
-    private func loadGit(_ diff: String?) {
-        selectedDiff = diff
-        let scope = diff ?? gitScope
-        let revision = scope == nil ? beginGitStatus() : gitRevision
-        var fields: Fields = [:]; fields["doc"] = scope
-        if diff != nil { patch.string = "" }
-        fetch("git", fields, mode: diff == nil ? .git : .diff) { [weak self] data in
-            guard let self else { return }
-            if revision == gitRevision { observeGit(data, projectWide: scope == nil) }
-            guard data["repo"] as? Bool == true else { finish("No local Git repository", data); return }
-            let branch = data["branch"] as? String ?? ""
-            if diff != nil {
-                let output = data["diff"] as? String ?? ""
-                paintDiff(output)
-                patch.scrollToBeginningOfDocument(nil)
-                let label = output.isEmpty ? "No diff available" : "Working tree diff"
-                finish([branch, label].filter { !$0.isEmpty }.joined(separator: " · "), data)
-            } else {
-                flat = (data["files"] as? [Fields] ?? []).compactMap { item in
-                    guard let path = item["path"] as? String, let status = item["status"] as? String else { return nil }
-                    let node = NavigatorNode(.file, path: path, title: path)
-                    node.detail = status == "??" ? "Untracked" : "Index / worktree: \(status)"
-                    return node
-                }
-                finish([branch, flat.isEmpty ? "No changed files" : "\(flat.count) changed files"].filter { !$0.isEmpty }.joined(separator: " · "), data)
+    private func loadChanges() {
+        changesError = false
+        updateChangeRows()
+        let g = reset(.changes, clear: false)
+        restoreChangeSelection()
+        var fields: Fields = [:]; fields["doc"] = changeScope
+        task = Task { [weak self, api] in
+            do {
+                let data = try await api.call("gitChanges", fields)
+                guard let self, g == generation, !Task.isCancelled else { return }
+                task = nil
+                changes = NavigatorChanges(data)
+                updateChangeRows()
+            } catch {
+                guard let self, g == generation, !Task.isCancelled else { return }
+                task = nil
+                changes = nil; changesError = true
+                updateChangeRows()
+                onError?(error.localizedDescription)
             }
         }
     }
 
-    private func paintDiff(_ text: String) {
-        let theme = WorkspaceStyle.theme
-        let base: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: theme.text]
-        let result = NSMutableAttributedString(string: text, attributes: base)
-        let content = text as NSString
-        var start = 0
-        while start < content.length {
-            let line = content.lineRange(for: NSRange(location: start, length: 0))
-            let colour: NSColor? = switch content.character(at: start) { case 43: theme.added; case 45: theme.deleted; case 64: theme.accent; default: nil }
-            if let colour { result.addAttribute(.foregroundColor, value: colour, range: line) }
-            start = NSMaxRange(line)
+    private func updateChangeRows() {
+        let previous = orderedChangeFiles
+        let files = changes?.files(with: draftChanges, unscopedPaths: unscopedDraftPaths) ?? []
+        orderedChangeFiles = files
+        if previous.map(\.path) != files.map(\.path) {
+            let names = files.map { ($0.path as NSString).lastPathComponent }
+            var occurrences: [String: Int] = [:]
+            for name in names { occurrences[name, default: 0] += 1 }
+            changeRows = zip(files, names).map { file, name in
+                let node = NavigatorNode(.file, path: file.path, title: name)
+                node.change = file
+                node.detail = file.detail
+                node.contextOnOwnLine = occurrences[name, default: 0] > 1
+                let parent = Self.parent(of: file.path)
+                node.context = parent.isEmpty && node.contextOnOwnLine ? "Project root" : parent
+                return node
+            }
+            if mode == .changes {
+                reloadRows()
+                restoreChangeSelection()
+            }
+        } else {
+            for (row, file) in files.enumerated() where previous[row] != file {
+                let node = changeRows[row]
+                node.change = file
+                node.detail = file.detail
+                if mode == .changes { repaint(node) }
+            }
         }
-        patch.textStorage?.setAttributedString(result)
+        if mode == .changes { refreshChrome() }
+    }
+
+    private func restoreChangeSelection() {
+        if let selectedChange, let node = changeRows.first(where: { $0.path == selectedChange }) {
+            select(node, scroll: false)
+        } else {
+            outline.deselectAll(nil)
+        }
+    }
+
+    private func previewChange(at row: Int) {
+        guard orderedChangeFiles.indices.contains(row) else { return }
+        let file = orderedChangeFiles[row]
+        let previous = selectedChange
+        selectedChange = file.path
+        let node = changeRows[row]
+        select(node, scroll: true)
+        if previous != file.path, let old = changeRows.first(where: { $0.path == previous }) { repaint(old) }
+        repaint(node)
+        onPreviewChange?(file.path, file.source)
     }
 
     private func finish(_ label: String, _ data: Fields) {
@@ -545,13 +593,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         let theme = WorkspaceStyle.theme
         heading.font = WorkspaceStyle.interfaceFont(weight: .semibold)
         count.font = WorkspaceStyle.interfaceFont(-2)
-        heading.textColor = theme.text; count.textColor = theme.secondaryText
+        branchLabel.font = WorkspaceStyle.interfaceFont(-1, weight: .medium)
+        heading.textColor = theme.text; count.textColor = theme.secondaryText; branchLabel.textColor = theme.text
         query.font = WorkspaceStyle.interfaceFont(-1); query.textColor = theme.text
         query.backgroundColor = theme.editor; kind.selectedSegmentBezelColor = theme.chosen
-        for button in [back, reload, openFile] { button.contentTintColor = theme.secondaryText }
-        patch.backgroundColor = theme.chrome
-        let selectedRange = patch.selectedRange()
-        paintDiff(patch.string); patch.setSelectedRange(selectedRange)
+        reload.contentTintColor = theme.secondaryText
         canvas.needsDisplay = true; canvas.needsLayout = true
         outline.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outline.numberOfRows))
         repaintVisibleRows()
@@ -564,30 +610,40 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             count.stringValue = treeError ? "Could not refresh folders" : root.children == nil ? "Loading…"
                 : root.rowCount == 0 ? "Empty folder" : root.limited ? "Partial results" : ""
         case .search: heading.stringValue = "Project search"
-        case .git: heading.stringValue = "Local Git"
-        case .diff: heading.stringValue = selectedDiff ?? "Diff"
+        case .changes:
+            heading.stringValue = "Changes"
+            if changesError { count.stringValue = "Could not load changes" }
+            else if let changes {
+                let total = orderedChangeFiles.count
+                if !changes.isRepository { count.stringValue = "No local Git repository" }
+                else if total == 0 { count.stringValue = changes.isLimited ? "Changes list is incomplete" : "No changed files" }
+                else { count.stringValue = (total == 1 ? "1 changed file" : "\(total) changed files") + (changes.isLimited ? " · Partial results" : "") }
+            } else { count.stringValue = "Loading…" }
         }
+        let branch = changes?.isRepository == true ? changes?.branch ?? "" : ""
+        branchLabel.stringValue = branch
+        branchLabel.toolTip = branch
+        branchLabel.setAccessibilityLabel("Branch: \(branch)")
+        branchLabel.isHidden = mode != .changes || branch.isEmpty
         heading.toolTip = heading.stringValue
         heading.isHidden = mode == .files
         reload.isHidden = mode == .files
         count.toolTip = count.stringValue
         count.isHidden = count.stringValue.isEmpty
-        back.isHidden = mode != .diff
         query.isHidden = mode != .search; kind.isHidden = mode != .search
-        diffBox.isHidden = mode != .diff; openFile.isHidden = mode != .diff; list.isHidden = mode == .diff
         canvas.needsLayout = true
     }
 
     private func arrange(_ bounds: NSRect) {
         let w = bounds.width, h = bounds.height
-        let leading: CGFloat = back.isHidden ? 12 : 37
-        let controls: CGFloat = openFile.isHidden ? 36 : 100
         let headerHeight = heading.isHidden ? 5 : max(36, ceil(heading.font?.boundingRectForFont.height ?? 18) + 12)
-        back.frame = NSRect(x: 4, y: (headerHeight - 26) / 2, width: 28, height: 26)
-        heading.frame = NSRect(x: leading, y: 6, width: max(0, w - leading - controls), height: max(0, headerHeight - 12))
+        heading.frame = NSRect(x: 12, y: 6, width: max(0, w - 48), height: max(0, headerHeight - 12))
         reload.frame = NSRect(x: w - 31, y: (headerHeight - 26) / 2, width: 25, height: 26)
-        openFile.frame = NSRect(x: w - 99, y: (headerHeight - 26) / 2, width: 66, height: 26)
         var y = headerHeight
+        if !branchLabel.isHidden {
+            let height = ceil(branchLabel.font?.boundingRectForFont.height ?? 17) + 2
+            branchLabel.frame = NSRect(x: 12, y: y, width: max(0, w - 24), height: height); y += height + 3
+        }
         if mode == .search {
             let queryHeight = max(24, ceil(query.font?.boundingRectForFont.height ?? 18) + 8)
             kind.frame = NSRect(x: 9, y: y, width: max(0, w - 18), height: 24); y += 29
@@ -597,7 +653,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             let height = ceil(count.font?.boundingRectForFont.height ?? 17) + 2
             count.frame = NSRect(x: 12, y: y, width: max(0, w - 24), height: height); y += height + 3
         }
-        let area = NSRect(x: 0, y: y, width: w, height: max(0, h - y)); list.frame = area; diffBox.frame = area
+        list.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y))
         column.width = max(30, list.contentSize.width)
     }
 
@@ -607,12 +663,17 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         if let node = item as? NavigatorNode { return node.rowCount }
-        return mode == .files ? openSectionCount + 1 + root.rowCount : flat.count
+        return switch mode {
+        case .files: openSectionCount + 1 + root.rowCount
+        case .search: flat.count
+        case .changes: changeRows.count
+        }
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if let node = item as? NavigatorNode { return node.row(at: index) }
-        guard mode == .files else { return flat[index] }
+        if mode == .changes { return changeRows[index] }
+        if mode == .search { return flat[index] }
         if index == openSectionCount { return foldersHeading }
         if index > openSectionCount { return root.row(at: index - openSectionCount - 1) }
         if index == 0 { return openHeading }
@@ -630,8 +691,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let node = item as? NavigatorNode else { return 24 }
         let textHeight = ceil(nameFont(node).boundingRectForFont.height) + 8
-        let detailHeight = node.detail.isEmpty ? 0 : ceil(WorkspaceStyle.interfaceFont(-2).boundingRectForFont.height)
-        return max(24, textHeight + detailHeight)
+        let detailLines = (node.detail.isEmpty ? 0 : 1) + (node.contextOnOwnLine ? 1 : 0)
+        let detailHeight = ceil(WorkspaceStyle.interfaceFont(-2).boundingRectForFont.height)
+        return max(24, textHeight + CGFloat(detailLines) * detailHeight)
     }
 
     private func nameFont(_ node: NavigatorNode) -> NSFont {
@@ -646,7 +708,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         guard let node = item as? NavigatorNode else { return nil }
         let row = NavigatorRow()
         row.isTab = node.kind == .tab
-        row.isCurrentTab = row.isTab && node.path == selectedTab
+        row.isCurrent = isCurrent(node)
         row.isFolder = node.kind == .folder || node === foldersHeading
         return row
     }
@@ -671,7 +733,18 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         cell.name.font = nameFont(node)
         cell.name.textColor = cell.section || node.kind == .more || tab?.preview == true ? theme.secondaryText : theme.text
         cell.detail.stringValue = node.detail; cell.detail.textColor = theme.secondaryText
-        cell.detail.font = WorkspaceStyle.interfaceFont(-2)
+        cell.context.stringValue = node.context; cell.context.textColor = theme.mutedText
+        cell.contextOnOwnLine = node.contextOnOwnLine; cell.context.isHidden = node.context.isEmpty
+        let detailFont = WorkspaceStyle.interfaceFont(-2)
+        cell.detail.font = detailFont; cell.context.font = detailFont
+        if let added = node.change?.added, let removed = node.change?.removed {
+            cell.additions.stringValue = added > 0 ? "+\(added)" : ""
+            cell.removals.stringValue = removed > 0 ? "−\(removed)" : ""
+        } else { cell.additions.stringValue = ""; cell.removals.stringValue = "" }
+        cell.additions.font = detailFont; cell.additions.textColor = theme.added
+        cell.removals.font = detailFont; cell.removals.textColor = theme.deleted
+        cell.additions.isHidden = cell.additions.stringValue.isEmpty
+        cell.removals.isHidden = cell.removals.stringValue.isEmpty
         cell.badge.stringValue = mark?.letter ?? ""
         cell.badge.font = WorkspaceStyle.interfaceFont(-2, weight: .semibold)
         cell.badge.textColor = mark?.colour ?? theme.mutedText
@@ -701,11 +774,16 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             cell.setAccessibilityValue(node.path == selectedTab ? "Selected" : "")
         } else {
             cell.setClose(title: nil, unsaved: false, run: nil)
-            cell.toolTip = nil
-            cell.setAccessibilityLabel([cell.section ? node.title : node.path, node.detail, mark?.label ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
-            cell.setAccessibilityValue("")
+            cell.toolTip = mode == .changes ? node.path : nil
+            let counts = [cell.additions.stringValue, cell.removals.stringValue].filter { !$0.isEmpty }.joined(separator: " ")
+            cell.setAccessibilityLabel([cell.section ? node.title : node.path, node.detail, counts, mark?.label ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
+            cell.setAccessibilityValue(mode == .changes && isCurrent(node) ? "Selected" : "")
         }
         cell.needsLayout = true
+    }
+
+    private func isCurrent(_ node: NavigatorNode) -> Bool {
+        (node.kind == .tab && node.path == selectedTab) || (mode == .changes && node.path == selectedChange)
     }
 
     private func repaint(_ node: NavigatorNode) {
@@ -716,7 +794,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private func repaint(row: Int, node: NavigatorNode) {
         if let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? NavigatorCell { style(cell, node: node) }
         if let view = outline.rowView(atRow: row, makeIfNecessary: false) as? NavigatorRow {
-            view.isCurrentTab = view.isTab && node.path == selectedTab
+            view.isCurrent = isCurrent(node)
             view.needsDisplay = true
         }
     }
@@ -756,6 +834,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     @objc private func clicked() {
         let row = outline.clickedRow
+        if mode == .changes { previewChange(at: row); return }
         guard row >= 0, let node = outline.item(atRow: row) as? NavigatorNode else { return }
         if let event = NSApplication.shared.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown,
            outline.frameOfOutlineCell(atRow: row).contains(outline.convert(event.locationInWindow, from: nil)) { return }
@@ -770,8 +849,22 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func handleTreeKey(_ event: NSEvent) -> Bool {
-        guard let node = outline.item(atRow: outline.selectedRow) as? NavigatorNode else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if mode == .changes, flags.isEmpty {
+            let selected = outline.selectedRow
+            switch event.keyCode {
+            case 36, 76:
+                if selected >= 0 { previewChange(at: selected); return true }
+            case 125, 126:
+                guard !changeRows.isEmpty else { return false }
+                let down = event.keyCode == 125
+                let target = selected < 0 ? (down ? 0 : changeRows.count - 1) : selected + (down ? 1 : -1)
+                previewChange(at: target)
+                return true
+            default: break
+            }
+        }
+        guard let node = outline.item(atRow: outline.selectedRow) as? NavigatorNode else { return false }
         if flags.isEmpty, event.keyCode == 36 || event.keyCode == 76 { activate(node); return true }
         guard mode == .files, node.kind == .file || node.kind == .folder, onFileAction != nil else { return false }
         if flags.isEmpty, event.keyCode == 120 { beginRename(node); return true }
@@ -786,8 +879,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             else { outline.expandItem(node) }
         case .more:
             if let folder = node.parent, let offset = folder.next { load(folder, offset: offset) }
-        case .file:
-            if mode == .git { loadGit(node.path) } else { onOpen?(node.path, node.line) }
+        case .file: onOpen?(node.path, node.line)
         case .tab: onSelectTab?(node.path)
         case .section: break
         }
@@ -805,7 +897,8 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         let menu = NSMenu()
         let path = node?.path ?? ""
         let dir = node?.kind != .file
-        if !dir {
+        let change = mode == .changes && orderedChangeFiles.indices.contains(row) ? orderedChangeFiles[row] : nil
+        if !dir, change == nil || change?.source == .present {
             menu.addItem(WorkspaceChoice("Open file") { [weak self] in self?.onOpen?(path, node?.line) })
         }
         if mode == .files {
@@ -833,8 +926,16 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
             }
             menu.addItem(.separator())
         }
-        if !dir {
-            menu.addItem(WorkspaceChoice("Show Git diff") { [weak self] in self?.gitScope = path; self?.loadGit(path) })
+        if !dir, onPreviewChange != nil {
+            menu.addItem(WorkspaceChoice("Show Git diff") { [weak self] in
+                guard let self else { return }
+                if let change {
+                    guard mode == .changes, let index = orderedChangeFiles.firstIndex(where: { $0.path == change.path }) else { return }
+                    previewChange(at: index)
+                } else {
+                    onPreviewChange?(path, .present)
+                }
+            })
         }
         menu.addItem(WorkspaceChoice(dir ? "Note on folder…" : "Note on file…") { [weak self] in self?.onNote?(dir ? "folder" : "file", path) })
         return menu
@@ -949,10 +1050,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     private func refresh() {
         switch mode {
-        case .diff: loadGit(selectedDiff)
         case .files: reloadTree()
         case .search: search(delay: false)
-        case .git: loadGit(nil)
+        case .changes: loadChanges()
         }
     }
 }

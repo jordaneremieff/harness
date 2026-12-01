@@ -8,16 +8,24 @@ enum TextCommand {
     case upper, lower, title, snake, camel, kebab
     case sort, reverse, unique, trimWhitespace, transpose, pasteIndent
     case fold, unfold, foldLevel(Int)
-    case nextChange, previousChange
     case setIndentation(Bool, Int), convertIndentation(Bool)
 }
 
 extension WorkspaceScreen {
-    func registerTextCommands() {
+    func registerTextCommands(canStepChange: @escaping @MainActor (CodeEditor?) -> Bool,
+                              stepChange: @escaping @MainActor (Int, CodeEditor?, Int?) -> Void) {
+        func addChange(_ id: String, _ title: String, keys: String, direction: Int) {
+            let source = SourceCommandAction(isEnabled: { canStepChange($0.editor) }) { target in
+                guard target.activate() else { return }
+                stepChange(direction, target.editor, target.line)
+            }
+            registry.register(EditorCommand(id, title, category: "Git", keys: keys, shortcutInTextFields: false,
+                isEnabled: { canStepChange(nil) }, source: source) { stepChange(direction, nil, nil) })
+        }
         func add(_ id: String, _ title: String, _ category: String, _ keys: String? = nil, _ command: TextCommand) {
             registry.register(EditorCommand(id, title, category: category, keys: keys,
-                isEnabled: { [weak self] in self?.currentEditor != nil }) { [weak self] in
-                guard let editor = self?.currentEditor else { return }
+                isEnabled: { [weak self] in self?.currentSourceEditor != nil }, source: sourceAction(command)) { [weak self] in
+                guard let editor = self?.currentSourceEditor else { return }
                 editor.focus()
                 editor.run(command)
             })
@@ -28,7 +36,7 @@ extension WorkspaceScreen {
         add("select.splitLines", "Split Selection into Lines", "Selection", "cmd+shift+L", .splitSelection)
         add("select.caretAbove", "Add Caret Above", "Selection", "control+shift+up", .caretAbove)
         add("select.caretBelow", "Add Caret Below", "Selection", "control+shift+down", .caretBelow)
-        add("text.lineComment", "Toggle Line Comment", "Text", "cmd+/", .lineComment)
+        add("text.lineComment", "Toggle Comment", "Text", "cmd+/", .lineComment)
         add("text.blockComment", "Toggle Block Comment", "Text", "cmd+option+/", .blockComment)
         add("text.indent", "Indent", "Text", "cmd+]", .indent)
         add("text.outdent", "Outdent", "Text", "cmd+[", .outdent)
@@ -59,8 +67,8 @@ extension WorkspaceScreen {
         add("fold.unfoldAll", "Unfold All", "Code Folding", "cmd+K cmd+J", .foldLevel(0))
         add("fold.clear", "Unfold All", "Code Folding", "cmd+K cmd+0", .foldLevel(0))
         for level in 1...9 { add("fold.level\(level)", "Fold to Level \(level)", "Code Folding", "cmd+K cmd+\(level)", .foldLevel(level)) }
-        add("change.next", "Next Change", "Git", nil, .nextChange)
-        add("change.previous", "Previous Change", "Git", nil, .previousChange)
+        addChange("change.next", "Next Change", keys: "cmd+option+down", direction: 1)
+        addChange("change.previous", "Previous Change", keys: "cmd+option+up", direction: -1)
         add("indentation.convertSpaces", "Convert to Spaces", "Indentation", nil, .convertIndentation(true))
         add("indentation.convertTabs", "Convert to Tabs", "Indentation", nil, .convertIndentation(false))
         for width in [2, 4, 8] {
@@ -68,13 +76,59 @@ extension WorkspaceScreen {
             add("indentation.tabs\(width)", "Tabs: \(width)", "Indentation", nil, .setIndentation(false, width))
         }
     }
+
+    private func sourceAction(_ command: TextCommand) -> SourceCommandAction? {
+        switch command {
+        case .lineComment, .indent, .outdent:
+            return SourceCommandAction(isEnabled: { target in
+                let view = target.editor.textView
+                guard target.line != nil, view.isEditable, !view.hasMarkedText() else { return false }
+                if command == .lineComment {
+                    let language = view.syntax.engine.language
+                    return language.lineComment != nil || language.blockComment != nil
+                }
+                return true
+            }) { target in
+                let view = target.editor.textView
+                if command == .lineComment {
+                    view.toggleComment(block: false, ranges: target.ranges, preserveSelection: target.selection.isEmpty)
+                } else { view.indentLines(increase: command == .indent, ranges: target.ranges) }
+            }
+        case .selectLine:
+            return SourceCommandAction(isEnabled: { $0.line != nil }) { target in
+                guard let line = target.line, target.activate() else { return }
+                target.editor.focus()
+                target.editor.textView.select([target.editor.textView.lineRange(line)])
+            }
+        case .jumpBracket:
+            func range(_ target: SourceCommandTarget) -> NSRange {
+                target.selectedAnchor ?? NSRange(location: target.location.insertion, length: 0)
+            }
+            return SourceCommandAction(title: { _ in "Matching Bracket" }, isEnabled: { target in
+                target.line != nil && target.editor.textView.adjacentBracket(around: range(target).location,
+                    searchLimit: 16_384, viewport: true)?.mate != nil
+            }) { target in
+                guard target.activate() else { return }
+                target.editor.focus()
+                target.editor.textView.selectBrackets(jump: true, ranges: [range(target)])
+            }
+        case .fold, .unfold:
+            return SourceCommandAction(isEnabled: { target in
+                guard let line = target.line else { return false }
+                let view = target.editor.textView
+                return command == .unfold ? view.isFolded(line: line) : !view.isFolded(line: line) && view.canFold(line: line)
+            }) { target in
+                guard let line = target.line else { return }
+                target.editor.textView.toggleFold(line: line)
+            }
+        default: return nil
+        }
+    }
 }
 
 extension CodeEditor {
     func run(_ command: TextCommand) {
         switch command {
-        case .nextChange: moveToChange(direction: 1)
-        case .previousChange: moveToChange(direction: -1)
         case .setIndentation(let spaces, let width): chooseIndentation(spaces: spaces, width: width)
         case .convertIndentation(let spaces): convertIndentation(spaces: spaces)
         default: textView.run(command)

@@ -32,13 +32,4 @@ struct TextLineIndexTests {
         replace(0, storage.length, "")
         replace(0, 0, "one\ntwo\n")
     }
-
-    @Test func showsSeparatedChangeHunksAndADelimiterOnlyDeletion() {
-        #expect(CodeChangeDiff.between(base: "a\nold\nb\nremoved\nc\n", current: "a\nnew\nb\nc\nextra\n") == [
-            CodeChangeMark(line: 1, kind: .modified),
-            CodeChangeMark(line: 3, kind: .deleted),
-            CodeChangeMark(line: 4, kind: .added),
-        ])
-        #expect(CodeChangeDiff.between(base: "a\n", current: "a") == [CodeChangeMark(line: 0, kind: .deleted)])
-    }
 }

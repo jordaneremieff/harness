@@ -17,17 +17,21 @@ final class FindPanelState {
     private var stale = true
     private var epoch: UInt = 0
 
-    func show(in screen: WorkspaceScreen, replace: Bool) {
-        guard let editor = screen.currentEditor else { return }
+    func show(in screen: WorkspaceScreen, replace: Bool, sourceSelection: [NSRange]? = nil) {
+        guard let editor = screen.currentSourceEditor else { return }
         screen.revealEditorForFind()
         if let existing = panel, self.editor === editor, existing.showsReplace == replace {
+            if let sourceSelection, sourceSelection != selection {
+                selection = sourceSelection
+                if options.inSelection { scan() }
+            }
             existing.focus(existing.findField)
             return
         }
         if let panel { screen.chrome.dismissOverlay(panel) }
         self.editor = editor
-        selection = editor.findSelections
-        if query.isEmpty { query = selectedText(in: editor) ?? "" }
+        selection = sourceSelection ?? editor.findSelections
+        if query.isEmpty { query = selectedText(in: editor, ranges: selection) ?? "" }
         let bar = FindBar(replace: replace, query: query, replacement: replacement, options: options)
         panel = bar
         bar.onEdit = { [weak self, weak bar] in
@@ -114,8 +118,8 @@ final class FindPanelState {
         }
     }
 
-    private func selectedText(in editor: CodeEditor) -> String? {
-        guard let range = editor.findSelections.first, range.length > 0, range.length <= 2_048,
+    private func selectedText(in editor: CodeEditor, ranges: [NSRange]? = nil) -> String? {
+        guard let range = (ranges ?? editor.findSelections).first, range.length > 0, range.length <= 2_048,
               NSMaxRange(range) <= editor.findText.length else { return nil }
         return editor.findText.substring(with: range)
     }

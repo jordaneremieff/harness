@@ -36,6 +36,9 @@ final class WorkspaceScreen {
     private var panel: Panel? = .files
     private var lastPanel: Panel = .files
     private var buffers: [String: CodeEditor] = [:]
+    private var gitPages: [String: WorkspaceGitPage] = [:]
+    private var comparisons: [String: WorkspaceReadOnlyChange] = [:]
+    private lazy var closedChanges = WorkspaceClosedChanges(api: api) { [weak self] in self?.publishDraftChanges() }
     private(set) var recentDocuments: [String] = []
     var onPanelEditorChange: ((CodeEditor?) -> Void)?
     private weak var panelEditor: CodeEditor?
@@ -51,7 +54,6 @@ final class WorkspaceScreen {
     private var stopped = false
     private var selectionRequest = 0
     private var activeMutation = false
-    private var expandedNavigator = false
     private var monitor: Task<Void, Never>?
     private var watchTask: Task<Void, Never>?
     private var watchedPaths: [String] = []
@@ -100,10 +102,13 @@ final class WorkspaceScreen {
         welcome = WorkspaceLanding(folder: URL(fileURLWithPath: root).lastPathComponent)
         welcome.files.run = { [weak self] in self?.showNavigator(.files) }
         welcome.new.run = { [weak self] in self?.command("scratch") }
+        welcome.context = { [weak self] in self?.paneMenu() }
+        chrome.onPaneMenu = { [weak self] in self?.paneMenu() ?? NSMenu() }
+        chrome.onToggleDiff = { [weak self] in self?.registry.run("git.toggleDiff") }
         chrome.onCommand = { [weak self] in self?.command($0) }
         chrome.onSidebar = { [weak self] name in
             guard let self, let panel = Panel(rawValue: name) else { return }
-            toggle(panel)
+            if panel == .git { registry.run("view.git") } else { toggle(panel) }
         }
         chrome.onSelect = { [weak self] key in
             guard let self else { return }
@@ -134,10 +139,7 @@ final class WorkspaceScreen {
         navigator.onFileAction = { [weak self] in self?.fileAction($0) }
         navigator.onNote = { [weak self] in self?.note($0, $1) }
         navigator.onNewFile = { [weak self] folder in self?.fileAction(.newFile(folder)) }
-        navigator.onExpand = { [weak self] expanded in
-            guard let self else { return }; expandedNavigator = expanded
-            if expanded { panel = .git }; present()
-        }
+        navigator.onPreviewChange = { [weak self] path, source in self?.previewChange(path, source: source) }
         navigator.onError = { [weak self] text in
             guard let self, !disconnected else { return }
             chrome.setMessage(text)
@@ -154,8 +156,15 @@ final class WorkspaceScreen {
         appearance.onChange = { [weak self] in self?.applyLook() }
         preferences.onChange = { [weak self] in self?.applyLook() }
         registerWorkspaceCommands()
-        registerTextCommands()
+        registerTextCommands(canStepChange: { [weak self] in self?.canStepChange(in: $0) == true },
+                             stepChange: { [weak self] in self?.stepChange($0, in: $1, fromLine: $2) })
         registerPanelCommands()
+        registerSourceCommands(copyPath: { [weak self] in self?.copyPath($0, relative: $1) },
+                               revealInSidebar: { [weak self] path in
+                                   self?.showNavigator(.files); self?.navigator.revealFile(path)
+                               }, revealInFinder: { [weak self] path in self?.fileAction(.reveal(path)) },
+                               noteOnFile: { [weak self] path in self?.note("file", path) })
+        registerGitCommands()
         registry.onPending = { [weak self] chord in
             guard let self else { return }
             if let chord { chrome.notify("\(chord) was pressed. Waiting for the second key.") } else { chrome.notify("") }
@@ -212,7 +221,7 @@ final class WorkspaceScreen {
         switch panel {
         case .files: try await navigator.start()
         case .search: navigator.showSearch()
-        case .git: navigator.showGit()
+        case .git: navigator.showChanges(doc: comparisonScope); updateClosedChanges()
         case .notes: collaboration.showInbox()
         case nil: break
         }
@@ -308,7 +317,6 @@ final class WorkspaceScreen {
         }
         if !disk.isEmpty {
             navigator.refreshFiles()
-            navigator.refreshGitStatus()
         }
         if workspace {
             do { try await refreshCompositions() }
@@ -367,7 +375,7 @@ final class WorkspaceScreen {
         watchTask?.cancel(); watchTask = nil
         for task in tasks.values { task.cancel() }
         tasks.removeAll()
-        requests.stop(); collaboration.stop(); navigator.stop()
+        requests.stop(); collaboration.stop(); navigator.stop(); closedChanges.stop()
         for editor in buffers.values { editor.stop() }
     }
 
@@ -398,6 +406,22 @@ final class WorkspaceScreen {
         return String(key.dropFirst(5))
     }
     var currentEditor: CodeEditor? { editor(for: selected) }
+    var currentSourceEditor: CodeEditor? {
+        guard let editor = currentEditor, gitPages[editor.doc]?.stage.isShowingDiff != true else { return nil }
+        return editor
+    }
+
+    private var comparisonScope: String? {
+        if let editor = currentEditor, !editor.doc.hasPrefix("scratch:") { return editor.doc }
+        return selected.flatMap { comparisons[$0]?.path }
+    }
+
+    private func focusCurrentPage() {
+        if let editor = currentSourceEditor { editor.focus() }
+        else if let editor = currentEditor, let stage = gitPages[editor.doc]?.stage { stage.showDiff() }
+        else if let key = selected, let page = comparisons[key] { page.stage.showDiff() }
+        else { chrome.window?.makeFirstResponder(nil) }
+    }
 
     /// Puts a key in a group when none holds it, and returns the index of its group. A page that
     /// sends the person to a file stays on show when the stage has a second group: the file
@@ -429,9 +453,12 @@ final class WorkspaceScreen {
         if let existing = buffers[doc] { return existing }
         let editor = CodeEditor(api: api, record: record)
         buffers[doc] = editor
+        updateClosedChanges()
         updateWatchedFiles()
         recordFormat(record, for: doc)
         observePosition(of: editor)
+        configureSourceMenu(editor)
+        configureGitPage(editor)
         refreshGitBase(editor)
         editor.apply(settings: preferences.settings(language: editor.languageID), theme: WorkspaceStyle.theme)
         editor.onStatus = { [weak self, weak editor] text in
@@ -442,6 +469,7 @@ final class WorkspaceScreen {
         editor.onChange = { [weak self, weak editor] in
             guard let self, let editor else { return }
             if editor.hasPending { keepPreview(fileKey(editor.doc)) }
+            publishDraftChanges()
             refresh()
             if !editor.diskConflict { diskConflictAcknowledged.remove(editor.doc) }
             if currentEditor === editor && (editor.conflicted || editor.diskConflict) { conflictMessage(editor) }
@@ -481,7 +509,7 @@ final class WorkspaceScreen {
             editor = try makeBuffer(record)
         }
         let key = fileKey(editor.doc)
-        if !preservePreview { previewKeys.remove(key) }
+        if !preservePreview { previewKeys.remove(key); gitPages[editor.doc]?.stage.showSource() }
         if let source, groupIndex(of: source) != nil, groups.count == 1 {
             let chosen = fixedLayout
             chooseArrangement(chrome.fitsSecondGroup ? .columns2 : .rows2)
@@ -497,7 +525,7 @@ final class WorkspaceScreen {
             recentDocuments.removeAll { $0 == editor.doc }
             recentDocuments.insert(editor.doc, at: 0)
             if recentDocuments.count > 40 { recentDocuments.removeLast() }
-            editor.focus()
+            focusCurrentPage()
         }
         if editor.conflicted || editor.diskConflict { conflictMessage(editor) }
     }
@@ -505,6 +533,14 @@ final class WorkspaceScreen {
     private func select(_ key: String, focus: Bool = true) async throws {
         if key.hasPrefix("doc:") {
             try await openDocument(String(key.dropFirst(4)), focus: focus, preservePreview: true)
+            return
+        }
+        if let comparison = comparisons[key], let index = groupIndex(of: key) {
+            selectionRequest += 1
+            groups[index].selected = key; active = groups[index].id
+            if !chrome.showsSideBySide { panel = nil }
+            present(reveal: key)
+            comparison.stage.showDiff(focus: focus)
             return
         }
         let id = String(key.dropFirst(5))
@@ -527,7 +563,7 @@ final class WorkspaceScreen {
         active = groups[index].id
         if !chrome.showsSideBySide { panel = nil }
         present(reveal: key)
-        currentEditor?.focus()
+        focusCurrentPage()
     }
 
     private func composition(_ id: String) -> CompositionPage {
@@ -636,6 +672,7 @@ final class WorkspaceScreen {
         guard state["unchanged"] as? Bool != true else { return }
         sequence = next
         documents = state["docs"] as? [Fields] ?? []
+        updateClosedChanges()
         viewHeaders = state["views"] as? [Fields] ?? []
         collaboration.update(state: state)
         if paint { refresh() }
@@ -687,7 +724,7 @@ final class WorkspaceScreen {
         let shown = Set(composed)
         for index in groups.indices {
             groups[index].keys.removeAll { key in
-                key.hasPrefix("view:") ? !shown.contains(key) : editor(for: key) == nil
+                key.hasPrefix("view:") ? !shown.contains(key) : editor(for: key) == nil && comparisons[key] == nil
             }
             if let key = groups[index].selected, !groups[index].keys.contains(key) { groups[index].selected = groups[index].keys.last }
         }
@@ -725,12 +762,18 @@ final class WorkspaceScreen {
             return WorkspaceTab(key: key, label: name, detail: doc, symbol: warns ? "exclamationmark.triangle" : icon.symbol,
                                 unsaved: editor.dirty, warns: warns, preview: previewKeys.contains(key), colourRole: icon.role)
         }
+        if let page = comparisons[key] {
+            return WorkspaceTab(key: key, label: (page.path as NSString).lastPathComponent, detail: page.detail,
+                                symbol: "doc.text.magnifyingglass", preview: previewKeys.contains(key))
+        }
         guard let id = viewID(for: key), let label = viewHeaders.first(where: { $0["id"] as? String == id })?["title"] as? String else { return nil }
         return WorkspaceTab(key: key, label: label, detail: "Composed tab: " + label, symbol: "rectangle.3.group")
     }
 
     private func page(for group: Group) -> NSView? {
-        if let page = editor(for: group.selected)?.view ?? viewID(for: group.selected).flatMap({ compositions[$0]?.view }) { return page }
+        if let key = group.selected, let page = comparisons[key] { return page.stage }
+        if let editor = editor(for: group.selected) { return gitPages[editor.doc]?.stage ?? editor.view }
+        if let page = viewID(for: group.selected).flatMap({ compositions[$0]?.view }) { return page }
         return groups.count == 1 ? welcome : nil
     }
 
@@ -748,7 +791,7 @@ final class WorkspaceScreen {
         navigator.showOpenTabs(shown.flatMap(\.tabs), selected: selected)
         refreshStatus()
         restoreVisiblePositions()
-        let editor = currentEditor
+        let editor = currentSourceEditor
         if editor !== panelEditor {
             panelEditor = editor
             onPanelEditorChange?(editor)
@@ -756,7 +799,6 @@ final class WorkspaceScreen {
     }
     private func present(reveal: String? = nil) {
         if let panel { lastPanel = panel }
-        chrome.expandedPanel = expandedNavigator && panel != nil && panel != .notes
         welcome.listsFiles = panel == .files
         refresh(reveal: reveal)
         chrome.setSidebar(panel == nil ? nil : panel == .notes ? collaboration.view : navigator.view, named: panel?.rawValue)
@@ -863,6 +905,10 @@ final class WorkspaceScreen {
                 groups[index].selected = transient?.previous.flatMap { groups[index].keys.contains($0) ? $0 : nil } ?? groups[index].keys.first
             }
         }
+        for index in groups.indices {
+            groups[index].keys.removeAll { comparisons[$0] != nil }
+            if let key = groups[index].selected, comparisons[key] != nil { groups[index].selected = groups[index].keys.last }
+        }
         let keys = groups.flatMap(\.keys)
         let positions = Dictionary(uniqueKeysWithValues: keys.compactMap { key in
             (pendingPositions[key] ?? editor(for: key).map(WorkspacePosition.init)).map { (key, $0) }
@@ -893,15 +939,219 @@ final class WorkspaceScreen {
         }
     }
 
+    private func configureSourceMenu(_ editor: CodeEditor) {
+        editor.onSourceMenu = { [weak self, weak editor] location in
+            guard let self, let editor else { return NSMenu() }
+            return registry.sourceMenu(for: SourceCommandTarget(editor: editor, location: location, isAvailable: { [weak self, weak editor] in
+                guard let self, let editor, gitPages[editor.doc]?.stage.isShowingDiff != true else { return false }
+                return visibleGroup(for: editor) != nil
+            }, activate: { [weak self, weak editor] in
+                guard let self, let editor, let group = visibleGroup(for: editor) else { return false }
+                activate(group); return true
+            }))
+        }
+    }
+
+    private func visibleGroup(for editor: CodeEditor) -> Int? {
+        guard buffers[editor.doc] === editor else { return nil }
+        return groups.first(where: { $0.selected == fileKey(editor.doc) })?.id
+    }
+
+    private func configureGitPage(_ editor: CodeEditor) {
+        guard !editor.doc.hasPrefix("scratch:") else { return }
+        let page = WorkspaceGitPage(editor: editor, revert: { [weak self, weak editor] id in
+            guard let self, let editor else { return }; revertChange(id, in: editor)
+        })
+        gitPages[editor.doc] = page
+        let stage = page.stage
+        stage.onOpenSourceLine = { [weak self, weak editor] line in
+            guard let self, let editor, let group = visibleGroup(for: editor) else { return }
+            activate(group); editor.go(line: line + 1); editor.focus(); refresh()
+        }
+        stage.onStepChange = { [weak self, weak editor] direction in
+            guard let self, let editor, let group = visibleGroup(for: editor) else { return }
+            activate(group); registry.run(direction > 0 ? "change.next" : "change.previous")
+        }
+        stage.onShowSource = { [weak self, weak editor] in
+            guard let self, let editor, let group = visibleGroup(for: editor), gitPages[editor.doc]?.stage.isShowingDiff == true else { return }
+            activate(group); registry.run("git.toggleDiff")
+        }
+        stage.canAskHunk = { [weak editor] id in editor?.changeAskRange(id) != nil }
+        stage.onAskHunk = { [weak self, weak editor] id in
+            guard let self, let editor, editor.changeAskRange(id) != nil, let group = visibleGroup(for: editor) else { return }
+            activate(group); showSource(editor); editor.askChange(id)
+        }
+        stage.onNoteFile = { [weak self, weak editor] in
+            guard let self, let editor else { return }; note("file", editor.doc)
+        }
+        stage.onUndo = { [weak editor] in editor?.textView.undoManager?.undo() }
+        stage.onRedo = { [weak editor] in editor?.textView.undoManager?.redo() }
+        editor.onComparison = { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            gitPages[editor.doc]?.update(editor); publishDraftChanges()
+            if currentEditor === editor { refreshStatus() }
+        }
+    }
+
+    private func showSource(_ editor: CodeEditor) {
+        gitPages[editor.doc]?.stage.showSource()
+        editor.focus(); refresh()
+    }
+
+    private func toggleDiff(_ editor: CodeEditor) {
+        guard let page = gitPages[editor.doc], page.offersComparison else { return }
+        if page.stage.isShowingDiff { showSource(editor) }
+        else {
+            requests.hide(returnFocus: false)
+            page.showDiff(hunk: editor.change(atLine: editor.caretPosition.line - 1))
+            page.update(editor); refresh()
+        }
+    }
+
+    private func selectedChange(_ editor: CodeEditor) -> CodeChangeHunkID? {
+        if let stage = gitPages[editor.doc]?.stage, stage.isShowingDiff { return stage.selectedHunkID }
+        return editor.change(atLine: editor.caretPosition.line - 1)
+    }
+
+    private func showChange(_ id: CodeChangeHunkID, in editor: CodeEditor) {
+        guard editor.comparison?.hunks.contains(where: { $0.id == id }) == true else { return }
+        gitPages[editor.doc]?.showDiff(hunk: id)
+        refresh()
+    }
+
+    private func canStepChange(in editor: CodeEditor?) -> Bool {
+        if let editor = editor ?? currentEditor { return editor.comparison?.hunks.isEmpty == false }
+        return selected.flatMap { comparisons[$0]?.stage.shownComparison }?.hunks.isEmpty == false
+    }
+
+    private func stepChange(_ direction: Int, in editor: CodeEditor?, fromLine line: Int?) {
+        let editor = editor ?? currentEditor
+        let stage = editor.flatMap { gitPages[$0.doc]?.stage } ?? selected.flatMap { comparisons[$0]?.stage }
+        if let stage, let model = stage.shownComparison {
+            let next: CodeChangeHunk?
+            if let id = stage.selectedHunkID, let current = model.hunk(id) {
+                next = model.nextHunk(fromLine: current.sourceLine, direction: direction)
+            } else { next = direction > 0 ? model.hunks.first : model.hunks.last }
+            if let next { stage.showDiff(hunk: next.id) }
+        } else if let editor {
+            editor.focus(); editor.moveToChange(direction: direction, fromLine: line)
+        }
+    }
+
+    private func canRevertChange(in editor: CodeEditor) -> Bool {
+        gitPages[editor.doc]?.hasExistingBase == true && !disconnected && !editor.conflicted && editor.textView.isEditable && !editor.textView.hasMarkedText()
+    }
+
+    private func revertChange(_ id: CodeChangeHunkID, in editor: CodeEditor) {
+        guard canRevertChange(in: editor), visibleGroup(for: editor) != nil else { return }
+        if editor.revertChange(id) { chrome.notify("Reverted change in draft.") }
+    }
+
+    private func updateClosedChanges() {
+        guard panel == .git else { return }
+        closedChanges.update(documents: documents, excluding: Set(buffers.keys))
+        publishDraftChanges()
+    }
+
+    private func publishDraftChanges() {
+        var dirty = closedChanges.drafts, unscoped = closedChanges.unscopedPaths
+        for (path, editor) in buffers where !path.hasPrefix("scratch:") {
+            dirty[path] = nil; unscoped.remove(path)
+            guard editor.dirty else { continue }
+            guard let prefix = gitPages[path]?.prefix else { unscoped.insert(path); continue }
+            dirty[path] = NavigatorDraftChange(repositoryPrefix: prefix, added: editor.comparison?.added, removed: editor.comparison?.removed)
+        }
+        navigator.setDraftChanges(dirty, unscopedPaths: unscoped)
+    }
+
+    private func previewChange(_ path: String, source: NavigatorChangeSource) {
+        previewRequest += 1
+        let request = previewRequest, selection = selectionRequest
+        enqueuePreview { screen in
+            guard screen.previewRequest == request, screen.selectionRequest == selection else { return }
+            if source == .present || screen.buffers[path]?.dirty == true {
+                do {
+                    guard let key = try await screen.preview(path, line: nil, request: request, selection: selection, source: false),
+                          let editor = screen.editor(for: key), let page = screen.gitPages[editor.doc] else { return }
+                    page.showDiff(focus: !screen.chrome.showsSideBySide); page.update(editor)
+                    screen.refresh(); return
+                } catch let issue as EditorIssue where ["invalid", "limit", "not_found"].contains(issue.code) {
+                    guard screen.previewRequest == request, screen.selectionRequest == selection else { return }
+                    screen.previewReadOnly(path, detail: "Working tree", content: .unavailable(issue.message)); return
+                }
+            }
+            guard source == .absent else {
+                screen.previewReadOnly(path, detail: "Working tree", content: .unavailable("This file has no text preview.")); return
+            }
+            let base = try await screen.api.call("gitBase", ["doc": path])
+            let model: CodeChangeDiff?
+            if base["state"] as? String == "text", let before = base["text"] as? String {
+                model = await Task.detached(priority: .userInitiated) { CodeChangeDiff.compare(base: before, current: "") }.value
+            } else { model = nil }
+            guard !screen.stopped, screen.previewRequest == request, screen.selectionRequest == selection else { return }
+            screen.previewReadOnly(path, detail: "Deleted", content: model.map(FileDiffStage.Comparison.ready) ?? .unavailable("The deleted text is unavailable."))
+        }
+    }
+
+    private func previewReadOnly(_ path: String, detail: String, content: FileDiffStage.Comparison) {
+        let key = "comparison:" + path
+        let page = comparisons[key] ?? WorkspaceReadOnlyChange(path: path, detail: "\(path) · \(detail)")
+        if comparisons[key] == nil { previewKeys.insert(key) }
+        comparisons[key] = page
+        page.stage.onNoteFile = { [weak self] in self?.note("file", path) }
+        page.stage.onStepChange = { [weak self] direction in
+            guard let self, let group = groups.first(where: { $0.selected == key }) else { return }
+            activate(group.id); registry.run(direction > 0 ? "change.next" : "change.previous")
+        }
+        page.stage.update(content)
+        let index = place(key)
+        let others = groups[index].keys.filter { $0 != key && previewKeys.contains($0) }
+        groups[index].selected = key; active = groups[index].id
+        for other in others { removeTab(other, remember: false) }
+        if !chrome.showsSideBySide { panel = nil }
+        present(reveal: key); page.stage.showDiff(focus: !chrome.showsSideBySide)
+    }
+
+    private func registerGitCommands() {
+        registry.register(EditorCommand("git.toggleDiff", "Show Diff", category: "Git", keys: "cmd+option+Y",
+            dynamicTitle: { [weak self] in
+                guard let self, let editor = currentEditor else { return "Show Diff" }
+                return gitPages[editor.doc]?.stage.isShowingDiff == true ? "Show Source" : "Show Diff"
+            }, isEnabled: { [weak self] in
+                guard let self, let editor = currentEditor else { return false }; return gitPages[editor.doc]?.offersComparison == true
+            }, source: SourceCommandAction(isEnabled: { [weak self] in self?.gitPages[$0.editor.doc]?.offersComparison == true }, run: { [weak self] target in
+                if target.activate() { self?.toggleDiff(target.editor) }
+            })) { [weak self] in
+                guard let self, let editor = currentEditor else { return }; toggleDiff(editor)
+            })
+        for (id, title, reverts) in [("git.showChange", "Show Change", false), ("git.revertChange", "Revert Change", true)] {
+            let perform: (CodeChangeHunkID, CodeEditor) -> Void = { [weak self] id, editor in
+                if reverts { self?.revertChange(id, in: editor) } else { self?.showChange(id, in: editor) }
+            }
+            let allowed: (CodeEditor) -> Bool = { [weak self] editor in
+                !reverts || self?.canRevertChange(in: editor) == true
+            }
+            registry.register(EditorCommand(id, title, category: "Git", isEnabled: { [weak self] in
+                guard let self, let editor = currentEditor else { return false }; return allowed(editor) && selectedChange(editor) != nil
+            }, source: SourceCommandAction(isEnabled: { target in allowed(target.editor) && target.change != nil }, run: { target in
+                guard let change = target.change, target.activate() else { return }; perform(change, target.editor)
+            })) { [weak self] in
+                guard let self, let editor = currentEditor, let change = selectedChange(editor) else { return }; perform(change, editor)
+            })
+        }
+    }
+
     private func refreshGitBase(_ editor: CodeEditor) {
         let doc = editor.doc
         guard !doc.hasPrefix("scratch:") else { return }
         let token = UUID()
         expectedGitBases[doc] = token
         act { [weak editor] screen in
-            let data = try? await screen.api.call("git", ["doc": doc, "base": true])
+            let data = try? await screen.api.call("gitBase", ["doc": doc])
             guard let editor, screen.buffers[doc] === editor, screen.expectedGitBases[doc] == token else { return }
-            editor.setBaseText(data?["text"] as? String)
+            screen.gitPages[doc]?.install(data, editor: editor)
+            screen.publishDraftChanges()
+            if screen.currentEditor === editor { screen.refreshStatus() }
             screen.expectedGitBases.removeValue(forKey: doc)
         }
     }
@@ -921,6 +1171,8 @@ final class WorkspaceScreen {
     }
 
     private func refreshStatus() {
+        let page = currentEditor.flatMap { gitPages[$0.doc] }
+        chrome.setDiffButton(currentEditor.flatMap { page?.button(for: $0) }, showing: page?.stage.isShowingDiff == true)
         if let editor = currentEditor {
             let status = disconnected ? "Service stopped" : editor.conflicted ? "Local conflict" : editor.diskConflict ? "Disk changed" : editor.hasPending ? "Local edits" : editor.dirty ? "Draft" : "Saved"
             let caret = editor.caretPosition
@@ -939,6 +1191,9 @@ final class WorkspaceScreen {
             let format = [ending, encoding].compactMap { $0 }.joined(separator: "  ·  ")
             chrome.setEditorStatus(branch: branch, position: at, compactPosition: "Ln \(caret.line), Col \(caret.column)", indentation: "\(indentation.spaces ? "Spaces" : "Tabs"): \(indentation.width)", language: editor.languageName, format: format)
             chrome.setStatus("", status, canSave: !disconnected && !editor.conflicted)
+        } else if let key = selected, let page = comparisons[key] {
+            chrome.setEditorStatus(branch: branch, position: page.detail, indentation: nil, language: nil, format: "")
+            chrome.setStatus("", "Read only", canSave: false)
         } else if let id = viewID(for: selected), let h = viewHeaders.first(where: { $0["id"] as? String == id }) {
             chrome.setEditorStatus(branch: branch, position: h["title"] as? String ?? "Composed tab", indentation: nil, language: nil, format: "")
             chrome.setStatus("", "Composed", canSave: false)
@@ -998,13 +1253,15 @@ final class WorkspaceScreen {
         selectionRequest += 1
         panel = want; present()
         switch want {
-        case .git: navigator.showGit(doc: currentEditor.flatMap { $0.doc.hasPrefix("scratch:") ? nil : $0.doc })
+        case .git:
+            navigator.showChanges(doc: comparisonScope)
+            updateClosedChanges(); navigator.focusChanges()
         case .search: navigator.showSearch()
         default: navigator.showFiles()
         }
     }
     private func toggle(_ want: Panel) {
-        if panel == want { selectionRequest += 1; panel = nil; present(); currentEditor?.focus() }
+        if panel == want { selectionRequest += 1; panel = nil; present(); focusCurrentPage() }
         else if want == .notes { selectionRequest += 1; panel = .notes; present(); collaboration.showInbox() }
         else { showNavigator(want) }
     }
@@ -1026,7 +1283,7 @@ final class WorkspaceScreen {
         case "refreshFiles": navigator.refreshFiles()
         case "search": showNavigator(.search)
         case "searchContents": selectionRequest += 1; panel = .search; present(); navigator.showSearch(contents: true)
-        case "git": showNavigator(.git)
+        case "git": toggle(.git)
         case "find": registry.run("find.find")
         case "wrap":
             preferences.set("wordWrap", .flag(!preferences.base.wordWrap))
@@ -1138,7 +1395,7 @@ final class WorkspaceScreen {
         if !commit { previewRequest += 1 }
         enqueuePreview { screen in
             guard let current = screen.transient else {
-                if focus { screen.currentEditor?.focus() }
+                if focus { screen.focusCurrentPage() }
                 return
             }
             screen.transient = nil
@@ -1153,7 +1410,7 @@ final class WorkspaceScreen {
             } else if screen.groups.contains(where: { $0.id == current.group }) { screen.active = current.group }
             screen.panel = current.panel
             screen.present(reveal: current.previous)
-            if focus { screen.currentEditor?.focus() }
+            if focus { screen.focusCurrentPage() }
         }
     }
 
@@ -1193,7 +1450,7 @@ final class WorkspaceScreen {
         }
     }
 
-    private func preview(_ doc: String, line: Int?, request: Int, selection: Int) async throws -> String? {
+    private func preview(_ doc: String, line: Int?, request: Int, selection: Int, source: Bool = true) async throws -> String? {
         let home = active
         let editor: CodeEditor
         if let existing = buffers[doc] { editor = existing }
@@ -1205,6 +1462,7 @@ final class WorkspaceScreen {
         let key = fileKey(editor.doc)
         let alreadyOpen = groupIndex(of: key) != nil
         if !alreadyOpen, !editor.dirty { previewKeys.insert(key) }
+        if source { gitPages[editor.doc]?.stage.showSource() }
         let index = place(key)
         let others = groups[index].keys.filter { $0 != key && previewKeys.contains($0) }
         groups[index].selected = key
@@ -1388,7 +1646,7 @@ final class WorkspaceScreen {
 
     private func removeTab(_ key: String, remember: Bool = true) {
         guard let index = groupIndex(of: key), let order = groups[index].keys.firstIndex(of: key) else { return }
-        if remember {
+        if remember, comparisons[key] == nil {
             let position = pendingPositions[key] ?? editor(for: key).map(WorkspacePosition.init)
             closedTabs.append((key, groups[index].id, order, position))
             if closedTabs.count > 30 { closedTabs.removeFirst() }
@@ -1396,6 +1654,8 @@ final class WorkspaceScreen {
         if let editor = editor(for: key) {
             requests.close(editor)
             buffers.removeValue(forKey: editor.doc)
+            gitPages.removeValue(forKey: editor.doc)
+            updateClosedChanges()
             updateWatchedFiles()
             unobservePosition(of: editor.doc)
             expectedGitBases.removeValue(forKey: editor.doc)
@@ -1406,6 +1666,7 @@ final class WorkspaceScreen {
             hiddenViews[id] = viewHeaders.first(where: { $0["id"] as? String == id })?["rev"] as? Int
             compositions[id] = nil
         }
+        comparisons[key] = nil
         previewKeys.remove(key)
         pendingPositions.removeValue(forKey: key)
         groups[index].keys.remove(at: order)
@@ -1506,6 +1767,9 @@ final class WorkspaceScreen {
     private func remapDocument(_ source: String, to destination: String, editor: CodeEditor) {
         buffers.removeValue(forKey: source)
         buffers[destination] = editor
+        gitPages[source] = nil
+        configureGitPage(editor)
+        updateClosedChanges()
         updateWatchedFiles()
         formats[destination] = formats.removeValue(forKey: source)
         expectedGitBases.removeValue(forKey: source)
@@ -1600,6 +1864,7 @@ final class WorkspaceScreen {
                 return
             }
             let key = screen.fileKey(editor.doc)
+            screen.gitPages[editor.doc]?.stage.showSource()
             screen.previewKeys.remove(key)
             if !screen.groups.contains(where: { $0.selected == key }) {
                 let responder = screen.chrome.window?.firstResponder
@@ -1627,14 +1892,14 @@ final class WorkspaceScreen {
 
     private func registerWorkspaceCommands() {
         func add(_ id: String, _ title: String, _ category: String, keys: String? = nil,
-                 enabled: @escaping @MainActor () -> Bool = { true }, on: (@MainActor () -> Bool)? = nil,
+                 enabled: @escaping @MainActor () -> Bool = { true }, on: (@MainActor () -> Bool)? = nil, inSource: Bool = false,
                  _ run: @escaping @MainActor (WorkspaceScreen) -> Void) {
-            registry.register(EditorCommand(id, title, category: category, keys: keys, isEnabled: enabled, isOn: on) { [weak self] in
-                if let self { run(self) }
-            })
+            let action: @MainActor () -> Void = { [weak self] in if let self { run(self) } }
+            let source = inSource ? SourceCommandAction(isEnabled: { _ in enabled() }, isOn: { _ in on?() == true }, run: { _ in action() }) : nil
+            registry.register(EditorCommand(id, title, category: category, keys: keys, isEnabled: enabled, isOn: on, source: source, run: action))
         }
         let editing: @MainActor () -> Bool = { [weak self] in self?.currentEditor != nil }
-        add("collaboration.ask", "Ask About Selection…", "Conversations", keys: "cmd+shift+A", enabled: editing) { $0.currentEditor?.askSelection() }
+        add("collaboration.paneNote", "Note on This Pane…", "Conversations", inSource: true) { $0.note("pane", "workspace") }
         add("collaboration.resume", "Resume Unsent Request", "Conversations", enabled: { [weak self] in self?.requests.hasUnpostedText == true }) { $0.requests.resumeDraft() }
         add("collaboration.showChange", "Show Latest External Change", "File", enabled: { [weak self] in
             self?.currentEditor?.reviews.isEmpty == false
@@ -1660,7 +1925,7 @@ final class WorkspaceScreen {
         add("view.files", "Show Project Files", "View", keys: "cmd+O") { $0.command("files") }
         add("view.search", "Show Project Search", "View", keys: "cmd+P") { $0.command("search") }
         add("view.searchContents", "Search Text in Files", "View", keys: "cmd+shift+F") { $0.command("searchContents") }
-        add("view.git", "Show Local Git", "View") { $0.command("git") }
+        add("view.git", "Toggle Changes Panel", "Git", keys: "cmd+option+G", on: { [weak self] in self?.panel == .git }) { $0.command("git") }
         add("view.notes", "Show Conversations", "View", keys: "cmd+option+T") { $0.command("notes") }
         add("view.sidebar", "Toggle Side Bar", "View", keys: "cmd+K cmd+B", on: { [weak self] in self?.panel != nil }) { $0.command("sidebar") }
         add("go.nextTab", "Next Tab", "Go", keys: "cmd+shift+]") { $0.command("next") }
@@ -1680,8 +1945,7 @@ final class WorkspaceScreen {
             add("layout.focusGroup\(number)", "Focus Group \(number)", "Layout", keys: "control+\(number)", enabled: available) { screen in
                 let group = screen.groups[number - 1]
                 screen.activate(group.id)
-                if let editor = screen.currentEditor { editor.focus() }
-                else { screen.chrome.window?.makeFirstResponder(nil) }
+                screen.focusCurrentPage()
                 screen.present(reveal: group.selected)
             }
             add("layout.moveToGroup\(number)", "Move Tab to Group \(number)", "Layout", keys: "control+shift+\(number)", enabled: available) { screen in
@@ -1696,7 +1960,7 @@ final class WorkspaceScreen {
             }
         }
         func addToggle(_ key: String, _ title: String) {
-            add("view.\(key)", "Toggle \(title)", "View", on: { [weak self] in self?.preferences.base.flag(key) ?? false }) { screen in
+            add("view.\(key)", "Toggle \(title)", "View", on: { [weak self] in self?.preferences.base.flag(key) ?? false }, inSource: true) { screen in
                 screen.preferences.set(key, .flag(!screen.preferences.base.flag(key)))
             }
         }
@@ -1706,6 +1970,7 @@ final class WorkspaceScreen {
         addToggle("indentGuides", "Indent Guides")
         addToggle("highlightLine", "Current Line Highlight")
         addToggle("gitGutter", "Change Marks")
+        addToggle("foldButtons", "Fold Buttons")
         func zoom(_ delta: Double?) -> @MainActor @Sendable (WorkspaceScreen) -> Void {
             { screen in
                 let size = screen.preferences.base.number("fontSize")
@@ -1734,6 +1999,12 @@ final class WorkspaceScreen {
         (.rows2, "Two Rows", "cmd+option+shift+2"), (.rows3, "Three Rows", "cmd+option+shift+3"),
         (.grid, "Four Groups in a Grid", "cmd+option+5"),
     ]
+
+    private func paneMenu() -> NSMenu {
+        let layouts = Self.layoutChoices.map { CommandMenuEntry.command("layout.\($0.0.rawValue)") }
+        return registry.menu(entries: [["view.commandPalette", "view.settings"], ["file.newScratch", "file.newFile", "file.reopenTab"],
+                                       ["view.sidebar", .submenu("Layout", layouts)], ["collaboration.paneNote"]], hideUnavailable: true)
+    }
 
     private func tabMenu(_ key: String) -> NSMenu {
         let menu = NSMenu()
@@ -1805,7 +2076,7 @@ final class WorkspaceScreen {
             } }
             menu.addItem(withTitle:"Composed tabs",action:nil,keyEquivalent:"").submenu = pages
         }
-        menu.addItem(.separator()); choice("Project Search", "search"); choice("Local Git", "git"); choice("Conversations   cmd+option+T", "notes")
+        menu.addItem(.separator()); choice("Project Search", "search"); choice("Changes   cmd+option+G", "git"); choice("Conversations   cmd+option+T", "notes")
         menu.addItem(.separator())
         let wrap = WorkspaceChoice("Wrap lines") { [weak self] in
             self?.command("wrap")
@@ -1823,6 +2094,8 @@ final class WorkspaceScreen {
 /// The page of a stage without a selected tab.
 @MainActor
 private final class WorkspaceLanding: NSView {
+    var context: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { context?() }
     let files = WorkspaceButton("Project files",symbol: "folder")
     let new = WorkspaceButton("New scratch",symbol: "square.and.pencil")
     /// The sidebar already lists the project files, so the page needs no control for them.
