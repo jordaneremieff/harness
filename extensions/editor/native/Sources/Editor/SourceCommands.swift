@@ -85,7 +85,7 @@ extension CommandRegistry {
                 ["find.find", "find.project", .submenu("Go to", ["go.line", "go.symbol", "bracket.jump"])],
                 ["text.lineComment", fold, .submenu("Edit", ["find.replace", "line.select", "text.indent", "text.outdent"])],
                 changes,
-                [paths, "file.revealSidebar", "file.revealFinder"],
+                [paths, "file.revealSidebar", "file.revealFinder", "git.fileHistory"],
                 ["collaboration.noteFile"],
             ]
         case .gutter:

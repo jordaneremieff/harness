@@ -64,7 +64,7 @@ final class FileDiffStage: NSView {
     private let revert = WorkspaceButton("Revert Change", help: "Revert the selected change in the draft")
     private let ask = WorkspaceButton("Ask…")
     private let summary = NSTextField(wrappingLabelWithString: "")
-    private let comparisonBase = NSTextField(wrappingLabelWithString: "")
+    private let comparisonBase = NSTextField(labelWithString: "")
     private let compareWithLast = WorkspaceButton("Compare with Last Commit")
     private let state = NSTextField(wrappingLabelWithString: "")
     override var isFlipped: Bool { true }
@@ -94,6 +94,8 @@ final class FileDiffStage: NSView {
         diffSurface.onRedo = { [weak self] in self?.onRedo?() }
         summary.lineBreakMode = .byWordWrapping
         summary.maximumNumberOfLines = 0
+        comparisonBase.maximumNumberOfLines = 1
+        comparisonBase.lineBreakMode = .byTruncatingTail
         state.alignment = .center
         revert.run = { [weak self] in
             guard let self, let id = selectedHunkID else { return }
@@ -369,12 +371,18 @@ final class FileDiffStage: NSView {
     private func changeCount(_ count: Int) -> String { count == 1 ? "1 change" : "\(count) changes" }
 
     private func updateComparisonHeader() {
-        let commit = historicalRevision == nil ? comparisonCommit : nil
+        let commit = displayedComparisonCommit
         comparisonBase.stringValue = commit.map { "Compared with \($0.prefix(7))" } ?? ""
-        comparisonBase.toolTip = commit
+        let description = commit.map { "Compared with \($0)" }
+        comparisonBase.toolTip = description
+        comparisonBase.setAccessibilityLabel(description)
         comparisonBase.isHidden = !isShowingDiff || commit == nil
         compareWithLast.isHidden = comparisonBase.isHidden || onCompareWithLastCommit == nil
         needsLayout = true
+    }
+
+    private var displayedComparisonCommit: String? {
+        historicalRevision == nil ? comparisonCommit : nil
     }
 
     @objc private func applyLook() {
@@ -469,20 +477,31 @@ final class FileDiffStage: NSView {
         let available = max(0, bounds.width - 2 * margin)
         guard available > 0 else { return top }
         let gap: CGFloat = 8
-        let labelWidth = ceil(comparisonBase.intrinsicContentSize.width)
-        let font = compareWithLast.font ?? WorkspaceStyle.interfaceFont()
+        let labelFont = comparisonBase.font ?? WorkspaceStyle.interfaceFont(-1, weight: .medium)
+        let buttonFont = compareWithLast.font ?? WorkspaceStyle.interfaceFont()
         let buttonTitle = compareWithLast.title as NSString
-        let buttonWidth = ceil(buttonTitle.size(withAttributes: [.font: font]).width) + 20
-        let inline = !compareWithLast.isHidden && labelWidth + gap + buttonWidth <= available
-        let fittedLabelWidth = min(labelWidth, available)
-        let labelBounds = NSRect(x: 0, y: 0, width: fittedLabelWidth, height: .greatestFiniteMagnitude)
+        let buttonWidth = ceil(buttonTitle.size(withAttributes: [.font: buttonFont]).width) + 20
+        let shortID = displayedComparisonCommit.map { String($0.prefix(7)) } ?? ""
+        let fullText = shortID.isEmpty ? "" : "Compared with \(shortID)"
+        func measuredLabelWidth(_ text: String) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: labelFont]).width) + 8
+        }
+        let fullWidth = measuredLabelWidth(fullText)
+        let shortWidth = measuredLabelWidth(shortID)
+        let inline = !compareWithLast.isHidden && shortWidth + gap + buttonWidth <= available
+        let labelSpace = inline ? available - gap - buttonWidth : available
+        let showsFullText = fullWidth <= labelSpace
+        let labelText = showsFullText ? fullText : shortID
+        let labelWidth = min(showsFullText ? fullWidth : shortWidth, labelSpace)
+        if comparisonBase.stringValue != labelText { comparisonBase.stringValue = labelText }
+        let labelBounds = NSRect(x: 0, y: 0, width: max(1, labelWidth), height: .greatestFiniteMagnitude)
         let labelHeight = ceil(comparisonBase.cell?.cellSize(forBounds: labelBounds).height ?? rowHeight)
         let baseHeight = max(rowHeight, labelHeight + 4)
-        comparisonBase.frame = NSRect(x: margin, y: top + floor((baseHeight - labelHeight) / 2), width: fittedLabelWidth, height: labelHeight)
+        comparisonBase.frame = NSRect(x: margin, y: top + floor((baseHeight - labelHeight) / 2), width: labelWidth, height: labelHeight)
         guard !compareWithLast.isHidden else { return top + baseHeight }
         let width = min(buttonWidth, available)
         let lines = buttonTitle.boundingRect(with: NSSize(width: max(1, width - 20), height: .greatestFiniteMagnitude),
-                                             options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
+                                             options: [.usesLineFragmentOrigin], attributes: [.font: buttonFont]).height
         let buttonHeight = max(rowHeight, ceil(lines) + 12)
         compareWithLast.frame = NSRect(x: inline ? bounds.width - margin - width : margin,
                                       y: (inline ? top : top + baseHeight) + 2, width: width, height: buttonHeight - 4)

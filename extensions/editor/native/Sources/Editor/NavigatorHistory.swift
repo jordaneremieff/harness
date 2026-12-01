@@ -2,7 +2,8 @@ import Foundation
 
 struct NavigatorCommit: Equatable {
     let id: String
-    let subject: String
+    let rawSubject: String
+    var subject: String { rawSubject.isEmpty ? "No commit subject" : rawSubject }
     let author: String
     let time: Date
 
@@ -10,7 +11,7 @@ struct NavigatorCommit: Equatable {
         guard let id = Self.objectID(data["id"]), let subject = data["subject"] as? String,
               let author = data["author"] as? String, let seconds = data["time"] as? Int else { return nil }
         self.id = id
-        self.subject = subject.isEmpty ? "No commit subject" : subject
+        rawSubject = subject
         self.author = author
         time = Date(timeIntervalSince1970: TimeInterval(seconds))
     }
@@ -19,6 +20,16 @@ struct NavigatorCommit: Equatable {
         guard let value = value as? String, [40, 64].contains(value.utf8.count),
               value.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
         return value
+    }
+}
+
+struct NavigatorCommitParent {
+    let id: String?
+
+    init?(_ data: Fields) {
+        let reported = data["parent"]
+        id = NavigatorCommit.objectID(reported)
+        if reported != nil && id == nil { return nil }
     }
 }
 
@@ -39,7 +50,7 @@ struct NavigatorHistory {
     private(set) var next: Int?
     private(set) var limited = false
     var selectedCommit: NavigatorCommit?
-    var parent: String?
+    var parent: NavigatorCommitParent?
 
     mutating func accept(_ data: Fields, after offset: Int?) -> Bool {
         let reportedPrefix = data["prefix"] as? String

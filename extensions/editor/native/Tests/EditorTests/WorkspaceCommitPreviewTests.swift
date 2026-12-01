@@ -88,6 +88,43 @@ struct WorkspaceCommitPreviewTests {
         #expect(api.reads == [api.parent, api.slow, api.parent, api.deleted])
     }
 
+    @Test func openCurrentFileKeepsThePreviewWhenMissingAndOpensARestoredPath() async throws {
+        _ = NSApplication.shared
+        let api = HistoryPreviewFixture(), screen = WorkspaceScreen(api: api, root: "/project")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 818, height: 520), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = screen.view
+        defer { screen.stop(); window.orderOut(nil) }
+        screen.view.layoutSubtreeIfNeeded()
+        try await screen.start(file: nil)
+        screen.command("git")
+        let commits = try await wait { descendants(screen.view, NSButton.self).first { $0.accessibilityLabel() == "Show commits" && !$0.isHiddenOrHasHiddenAncestor } }
+        commits.performClick(nil)
+        let outline = try await wait { descendants(screen.view, NSOutlineView.self).first { $0.numberOfRows == 2 } }
+        try choose(1, in: outline)
+        try await selectFile(in: outline)
+        let stage = try await wait { descendants(screen.view, FileDiffStage.self).first { $0.shownComparison?.removed == 2 } }
+        let comparison = try #require(stage.shownComparison?.id)
+        let rect = outline.rect(ofRow: 0)
+        let point = outline.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let click = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try #require(outline.menu(for: click))
+        let item = try #require(menu.item(withTitle: "Open Current File"))
+        let action = try #require(item.action)
+        #expect(api.currentReads.isEmpty)
+        #expect(NSApp.sendAction(action, to: item.target, from: item))
+        _ = try await wait {
+            descendants(screen.view, NSTextField.self).first { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == "\(api.path) is not in the working tree." }
+        }
+        #expect(screen.currentEditor == nil && stage.shownComparison?.id == comparison)
+        #expect(outline.accessibilityLabel() == "Commit files" && outline.selectedRow == 0)
+        api.currentText = "Restored text\n"
+        #expect(NSApp.sendAction(action, to: item.target, from: item))
+        let editor = try await wait { screen.currentEditor }
+        #expect(editor.doc == api.path && editor.textView.string == api.currentText)
+        #expect(api.currentReads == [api.path, api.path])
+    }
+
     @Test func reopeningWorkingChangesAfterACommitPreviewReadsTheResetBase() async throws {
         _ = NSApplication.shared
         let api = HistoryPreviewFixture(), screen = WorkspaceScreen(api: api, root: "/project")
@@ -137,13 +174,13 @@ struct WorkspaceCommitPreviewTests {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { descendants($0, type) }
     }
 
-    private func wait<T>(_ value: () -> T?) async throws -> T {
+    private func wait<T>(at sourceLocation: SourceLocation = #_sourceLocation, _ value: () -> T?) async throws -> T {
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(2))
         while clock.now < end {
             if let result = value() { return result }
             await Task.yield()
         }
-        return try #require(value())
+        return try #require(value(), sourceLocation: sourceLocation)
     }
 }
 
@@ -159,6 +196,8 @@ private final class HistoryPreviewFixture: EditorAPI {
     var slowRead: CheckedContinuation<Fields, Never>?
     var didFinishSlowRead = false
     var parentOverride: Fields?
+    var currentReads: [String] = []
+    var currentText: String?
 
     func finishSlowRead() {
         slowRead?.resume(returning: ["state": "text", "text": "stale", "prefix": prefix])
@@ -170,6 +209,11 @@ private final class HistoryPreviewFixture: EditorAPI {
         switch op {
         case "state": return ["seq": 1, "docs": [] as [Fields]]
         case "tree": return ["entries": [] as [Fields]]
+        case "read":
+            let doc = try #require(fields["doc"] as? String)
+            currentReads.append(doc)
+            guard let currentText, doc == path else { throw EditorIssue(code: "not_found", message: "File not found: \(doc)") }
+            return ["doc": doc, "title": "Example.swift", "rev": 1, "text": currentText, "dirty": false]
         case "git", "gitChanges": return ["repo": true, "branch": "main", "prefix": prefix, "files": [] as [Fields], "limited": false]
         case "gitCommits": return ["prefix": prefix, "anchor": slow, "commits": [
             ["id": slow, "subject": "Modify file", "author": "Author", "time": 1_700_000_000],

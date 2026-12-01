@@ -607,8 +607,12 @@ struct WorkspaceScreenTests {
         #expect(paneMenu.items.last?.isSeparatorItem == false)
         #expect((paneMenu.items.first as? WorkspaceChoice)?.contextWindow === window)
         #expect(textMenu.items.prefix(2).compactMap { $0.representedObject as? String } == ["collaboration.ask", "collaboration.addNote"])
-        let paths = try #require(textMenu.items.first { $0.title == "Copy Path" }?.submenu)
+        let copyPath = try #require(textMenu.item(withTitle: "Copy Path"))
+        let paths = try #require(copyPath.submenu)
         #expect(paths.items.map(\.title) == ["Relative Path", "Full Path", "Reference"])
+        let fileGroup = textMenu.items.dropFirst(textMenu.index(of: copyPath)).prefix { !$0.isSeparatorItem }
+        #expect(fileGroup.last?.representedObject as? String == "git.fileHistory")
+        #expect(gutterMenu.item(withTitle: "File History") == nil)
         #expect(screen.registry.command("file.copyPath")?.title == "Copy Path")
         #expect(screen.registry.command("file.copyRelativePath")?.title == "Copy Relative Path")
         #expect(screen.registry.command("file.copyReference")?.title == "Copy Reference")
@@ -655,6 +659,91 @@ struct WorkspaceScreenTests {
         })
         #expect(findField.stringValue.isEmpty)
         #expect(source.selectedRange() == end)
+    }
+
+    @Test func sourceFileHistoryTargetsTheClickedEditorAndRejectsStaleAndScratchTargets() async throws {
+        _ = NSApplication.shared
+        let suite = "EditorTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let api = WorkspaceFixture()
+        let screen = WorkspaceScreen(api: api, root: "/project", defaults: defaults)
+        let window = window(screen, width: 1_200)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let clicked = try #require(screen.currentEditor)
+        screen.chooseArrangement(.rows2)
+        try await screen.open("b.swift", awayFrom: "doc:\(api.primary)")
+        let active = try #require(screen.currentEditor)
+        #expect(clicked !== active)
+        let location = SourceMenuLocation(area: .text, line: 0, insertion: 0, selection: [], anchor: nil)
+        let oldMenu = try #require(clicked.onSourceMenu?(location))
+        let oldHistory = try #require(oldMenu.item(withTitle: "File History"))
+        clicked.textView.insertText("// ", replacementRange: NSRange(location: 0, length: 0))
+        let recent = screen.registry.recent
+        #expect(NSApp.sendAction(try #require(oldHistory.action), to: oldHistory.target, from: oldHistory))
+        #expect(screen.registry.recent == recent)
+        #expect(api.historyDocuments.isEmpty)
+
+        let menu = try #require(clicked.onSourceMenu?(location))
+        let history = try #require(menu.item(withTitle: "File History"))
+        #expect(history.representedObject as? String == "git.fileHistory")
+        #expect(NSApp.sendAction(try #require(history.action), to: history.target, from: history))
+        try await eventually { api.historyDocuments == [api.primary] }
+        #expect(screen.currentEditor === active)
+
+        #expect(screen.registry.run("file.newScratch"))
+        try await eventually { screen.currentEditor?.doc == api.scratch }
+        let scratch = try #require(screen.currentEditor)
+        let scratchMenu = try #require(scratch.onSourceMenu?(location))
+        #expect(scratchMenu.item(withTitle: "File History") == nil)
+        #expect(api.historyDocuments == [api.primary])
+    }
+
+    @Test func filesMenuOpensFileHistoryAndPreviewsItsCommitReadOnly() async throws {
+        _ = NSApplication.shared
+        let suite = "EditorTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let api = WorkspaceFixture()
+        let commit = String(repeating: "a", count: 40)
+        api.historyCommit = commit
+        let screen = WorkspaceScreen(api: api, root: "/project", defaults: defaults)
+        let window = window(screen, width: 1_200)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: "active.swift")
+        #expect(screen.currentEditor?.doc == "active.swift")
+        screen.command("files")
+        screen.view.layoutSubtreeIfNeeded()
+        let outline = try #require(children(screen.view, NSOutlineView.self).first {
+            $0.accessibilityLabel() == "Project results" && !$0.isHiddenOrHasHiddenAncestor
+        })
+        func fileRow() -> Int? {
+            (0..<outline.numberOfRows).first { row in
+                guard let node = outline.item(atRow: row) as? NavigatorNode else { return false }
+                return node.kind == .file && node.path == api.primary
+            }
+        }
+        try await eventually { fileRow() != nil }
+        let clickedRow = try #require(fileRow())
+        let rect = outline.rect(ofRow: clickedRow)
+        let point = outline.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let menu = try #require(outline.menu(for: pointer(.rightMouseDown, x: point.x, y: point.y, in: window)))
+        let history = try #require(menu.item(withTitle: "File History"))
+        #expect(NSApp.sendAction(try #require(history.action), to: history.target, from: history))
+        try await eventually { outline.accessibilityLabel() == "Commits" && outline.numberOfRows == 1 }
+        #expect(api.historyDocuments == [api.primary])
+        outline.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        outline.keyDown(with: enter)
+        try await eventually {
+            self.children(screen.view, FileDiffStage.self).contains { $0.shownComparison?.added == 1 }
+        }
+        let stage = try #require(children(screen.view, FileDiffStage.self).first { $0.shownComparison?.added == 1 })
+        #expect(stage.onRevertHunk == nil && stage.onShowSource == nil)
+        #expect(screen.currentEditor == nil)
+        #expect(children(screen.view, WorkspaceTabView.self).contains { $0.isChosen && $0.item.key == "commit:\(commit):\(api.primary)" })
     }
 
     @Test func workingDiffLineActionsUseTheClickedDraftAnchorWithoutMovingTheCaret() async throws {
@@ -1414,6 +1503,8 @@ private final class WorkspaceFixture: EditorAPI {
     var baseAbsent = false
     var watchesChanges = false
     var changeReads = 0
+    var historyDocuments: [String] = []
+    var historyCommit: String?
     var onDisk = "let 🌊 = 1\nreturn 3"
     var diskChanged = false
     var primary = "sample.swift"
@@ -1531,6 +1622,18 @@ private final class WorkspaceFixture: EditorAPI {
         case "gitChanges":
             changeReads += 1
             return ["repo": true, "prefix": "", "branch": "main", "files": []]
+        case "gitCommits":
+            historyDocuments.append(try #require(fields["doc"] as? String))
+            guard let historyCommit else { return ["prefix": "", "commits": [] as [Fields]] }
+            return ["prefix": "", "anchor": historyCommit, "commits": [
+                ["id": historyCommit, "subject": "Add sample", "author": "Author", "time": 1_700_000_000],
+            ]]
+        case "gitCommitFiles":
+            #expect(fields["commit"] as? String == historyCommit)
+            return ["files": [] as [Fields]]
+        case "gitCommitText":
+            #expect(fields["commit"] as? String == historyCommit && fields["doc"] as? String == primary)
+            return ["state": "text", "prefix": "", "text": "historic content\n"]
         case "gitBase":
             if let baseText { return ["state": "text", "prefix": "", "text": baseText] }
             if baseAbsent { return ["state": "absent", "prefix": ""] }

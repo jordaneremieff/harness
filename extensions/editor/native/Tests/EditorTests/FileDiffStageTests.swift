@@ -546,28 +546,42 @@ struct FileDiffStageTests {
     @Test func movedBaseHeaderKeepsItsLabelAndOneResetActionInsideTheStage() throws {
         _ = NSApplication.shared
         let stage = FileDiffStage(source: NSView(), path: "sample.txt")
-        let window = makeWindow(stage, width: 620)
+        let window = makeWindow(stage, width: 818)
         defer { window.contentView = nil }
-        let commit = "1a2b3c4" + String(repeating: "a", count: 33)
+        let shortID = "1a2b3c4"
+        let commit = shortID + String(repeating: "a", count: 33)
+        let fullText = "Compared with \(shortID)"
+        let description = "Compared with \(commit)"
         var resets = 0
         stage.onCompareWithLastCommit = { resets += 1 }
         stage.comparisonCommit = commit
         stage.update(.loading)
-        #expect(!visibleDescendants(stage).compactMap { $0 as? NSTextField }.contains { $0.toolTip == commit })
+        #expect(!visibleDescendants(stage).compactMap { $0 as? NSTextField }.contains { $0.toolTip == description })
         stage.showDiff(focus: false)
         stage.layoutSubtreeIfNeeded()
-        let label = try #require(visibleDescendants(stage).compactMap { $0 as? NSTextField }.first { $0.toolTip == commit })
+        let label = try #require(visibleDescendants(stage).compactMap { $0 as? NSTextField }.first { $0.toolTip == description })
         let reset = try #require(visibleDescendants(stage).compactMap { $0 as? NSButton }.first { $0.title == "Compare with Last Commit" })
         let toolbar = try #require(label.superview)
-        #expect(label.stringValue == "Compared with 1a2b3c4")
-        #expect(label.frame.intersects(reset.frame) == false)
-        #expect(abs(label.frame.midY - reset.frame.midY) < 5)
-        for width: CGFloat in [210, 125] {
+        let labelFont = try #require(label.font)
+        let singleLineHeight = label.frame.height
+        let compactWidth = label.frame.width + reset.frame.width + label.frame.minX * 2
+        for (width, expected, inline): (CGFloat, String, Bool) in [
+            (818, fullText, true), (compactWidth, shortID, true), (210, fullText, false), (125, shortID, false), (818, fullText, true),
+        ] {
             window.setContentSize(NSSize(width: width, height: 480))
             stage.layoutSubtreeIfNeeded()
+            #expect(label.stringValue == expected)
+            #expect(label.toolTip == description)
+            #expect(label.accessibilityLabel() == description)
+            #expect(label.maximumNumberOfLines == 1 && label.frame.height == singleLineHeight)
+            let drawingWidth = try #require(label.cell?.drawingRect(forBounds: label.bounds).width)
+            #expect(drawingWidth >= (expected as NSString).size(withAttributes: [.font: labelFont]).width)
             #expect(toolbar.bounds.contains(label.frame) && toolbar.bounds.contains(reset.frame))
-            #expect(label.frame.height > 0 && reset.frame.height > 0)
-            #expect(label.frame.maxY <= reset.frame.minY)
+            #expect(!label.frame.intersects(reset.frame))
+            if inline { #expect(abs(label.frame.midY - reset.frame.midY) < 5) }
+            else { #expect(label.frame.maxY <= reset.frame.minY) }
+            let resetFont = try #require(reset.font)
+            #expect(reset.frame.height >= (reset.title as NSString).size(withAttributes: [.font: resetFont]).height)
         }
         reset.performClick(nil)
         #expect(resets == 1)
@@ -615,7 +629,7 @@ struct FileDiffStageTests {
         let fixed = WorkspaceReadOnlyChange(path: "sample.txt", detail: "Commit", commitRevision: commit)
         fixed.stage.comparisonCommit = commit
         fixed.stage.onCompareWithLastCommit = { Issue.record("A historical comparison must not reset a working base.") }
-        #expect(!visibleDescendants(fixed.stage).compactMap { $0 as? NSTextField }.contains { $0.toolTip == commit })
+        #expect(!visibleDescendants(fixed.stage).compactMap { $0 as? NSTextField }.contains { $0.toolTip == "Compared with \(commit)" })
         fixed.installFixed(.loading)
         #expect(fixed.stage.comparisonCommit == nil && fixed.stage.onCompareWithLastCommit == nil)
     }

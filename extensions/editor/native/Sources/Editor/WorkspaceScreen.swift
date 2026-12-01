@@ -139,6 +139,17 @@ final class WorkspaceScreen {
             guard let self, panel != nil, panel != .notes else { return nil }
             return navigator.fittingWidth
         }
+        navigator.clipboard = clipboard
+        navigator.onOpenCurrentFile = { [weak self] path in
+            self?.act { screen in
+                do { try await screen.open(path) }
+                catch let issue as EditorIssue where issue.code == "not_found" {
+                    screen.chrome.notify("\(path) is not in the working tree.")
+                } catch let issue as EditorIssue where issue.code == "invalid" {
+                    screen.chrome.notify("Could not open \(path) in the working tree.")
+                }
+            }
+        }
         navigator.onOpen = { [weak self] path, line in self?.act { try await $0.open(path, line: line) } }
         navigator.onPreview = { [weak self] in self?.previewFromTree($0) }
         navigator.onSelectTab = chrome.onSelect
@@ -155,6 +166,7 @@ final class WorkspaceScreen {
         navigator.onNewFile = { [weak self] folder in self?.fileAction(.newFile(folder)) }
         navigator.onPreviewChange = { [weak self] path, source in self?.previewChange(path, source: source) }
         navigator.onPreviewCommitFile = { [weak self] file in self?.previewCommitFile(file) }
+        navigator.onShowFileHistory = { [weak self] path in self?.showFileHistory(path) }
         navigator.onError = { [weak self] text in
             guard let self, !disconnected else { return }
             chrome.setMessage(text)
@@ -1503,7 +1515,9 @@ final class WorkspaceScreen {
             isEnabled: { [weak self] in self?.api.base != nil }) { [weak self] in self?.setComparisonBase(nil) })
         registry.register(EditorCommand("git.fileHistory", "File History", category: "Git", isEnabled: { [weak self] in
             self?.comparisonScope != nil
-        }) { [weak self] in
+        }, source: SourceCommandAction(isEnabled: { !$0.editor.doc.hasPrefix("scratch:") }, run: { [weak self] target in
+            self?.showFileHistory(target.editor.doc)
+        })) { [weak self] in
             guard let self, let path = comparisonScope else { return }; showFileHistory(path)
         })
         registry.register(EditorCommand("git.toggleDiff", "Show Diff", category: "Git", keys: "cmd+option+Y",

@@ -50,6 +50,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private var history: NavigatorHistory?
     private var historyRows: [NavigatorNode] = []
     private var historyMessage = ""
+    private var historyPreview: Task<Void, Never>?
     private let relativeTime = RelativeDateTimeFormatter()
     private(set) var orderedChangeFiles: [NavigatorChangeFile] = []
     private var marks: [String: NavigatorGitMark] = [:]
@@ -86,6 +87,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     var onPreview: ((String) -> Void)?
     var onPreviewChange: ((String, NavigatorChangeSource) -> Void)?
     var onPreviewCommitFile: ((NavigatorCommitFile) -> Void)?
+    var onShowFileHistory: ((String) -> Void)?
+    var onOpenCurrentFile: ((String) -> Void)?
+    var clipboard = EditorClipboard()
     var onCompareWithCommit: ((String, String) -> Void)? { didSet { refreshChrome() } }
     var onCompareWithLastCommit: (() -> Void)? { didSet { refreshChrome() } }
     var onSelectTab: ((String) -> Void)?
@@ -161,6 +165,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     func stop() {
+        cancelHistoryPreview()
         generation += 1; task?.cancel(); task = nil
         treeRequested = false; pendingReveal = nil
         cancelLoads()
@@ -293,6 +298,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func reset(_ newMode: Mode, clear: Bool = true) -> Int {
+        cancelHistoryPreview()
         generation += 1; task?.cancel(); task = nil
         cancelLoads(); treeRequested = false
         refreshAfterRename = false
@@ -683,8 +689,12 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func compareWithSelectedCommit() {
-        guard mode == .commitFiles, let prefix = history?.prefix, let commit = history?.selectedCommit,
-              let onCompareWithCommit else { return }
+        guard mode == .commitFiles, let commit = history?.selectedCommit else { return }
+        compareWithCommit(commit)
+    }
+
+    private func compareWithCommit(_ commit: NavigatorCommit) {
+        guard let prefix = history?.prefix, let onCompareWithCommit else { return }
         onCompareWithCommit(prefix, commit.id)
         history = nil
         historyRows = []
@@ -766,8 +776,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         history?.parent = nil
         historyRows = []
         requestHistory("gitCommitFiles", ["prefix": prefix, "commit": commit.id], mode: .commitFiles) { navigator, data in
-            let parent = NavigatorCommit.objectID(data["parent"])
-            guard data["parent"] == nil || parent != nil else {
+            guard let parent = NavigatorCommitParent(data) else {
                 navigator.historyMessage = "Commit files are unavailable"
                 return
             }
@@ -790,7 +799,6 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     private func requestHistory(_ op: String, _ fields: Fields, mode nextMode: Mode, retainRows: Bool = false,
                                 apply: @escaping (ProjectNavigator, Fields) -> Void) {
-        let oldSelection = retainRows ? (outline.item(atRow: outline.selectedRow) as? NavigatorNode)?.path : nil
         historyMessage = "Loading…"
         let g = reset(nextMode, clear: !retainRows)
         task = Task { [weak self, api] in
@@ -798,9 +806,10 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
                 let data = try await api.call(op, fields)
                 guard let self, g == generation, !Task.isCancelled else { return }
                 task = nil
+                let selectedPath = retainRows ? (outline.item(atRow: outline.selectedRow) as? NavigatorNode)?.path : nil
                 apply(self, data)
                 reloadRows()
-                if let oldSelection, let node = historyRows.first(where: { $0.path == oldSelection }) { select(node, scroll: false) }
+                if let selectedPath, let node = historyRows.first(where: { $0.path == selectedPath }) { select(node, scroll: false) }
             } catch {
                 guard let self, g == generation, !Task.isCancelled else { return }
                 task = nil
@@ -811,17 +820,93 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         }
     }
 
+    private func cancelHistoryPreview() {
+        historyPreview?.cancel()
+        historyPreview = nil
+    }
+
+    private func previewFileHistoryCommit(_ commit: NavigatorCommit) {
+        guard let prefix = history?.prefix, let path = history?.doc, onPreviewCommitFile != nil else { return }
+        cancelHistoryPreview()
+        historyPreview = Task { [weak self, api] in
+            defer { if !Task.isCancelled { self?.historyPreview = nil } }
+            do {
+                // File history already establishes the path; the bounded file list is only needed for its verified parent.
+                let data = try await api.call("gitCommitFiles", ["prefix": prefix, "commit": commit.id])
+                guard let self, !Task.isCancelled,
+                      (outline.item(atRow: outline.selectedRow) as? NavigatorNode)?.path == commit.id else { return }
+                guard let parent = NavigatorCommitParent(data) else {
+                    onError?("The first parent is unavailable.")
+                    return
+                }
+                onPreviewCommitFile?(NavigatorCommitFile(prefix: prefix, commit: commit.id, parent: parent.id,
+                    path: path, subject: commit.subject))
+            } catch {
+                if !Task.isCancelled { self?.onError?(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func previewCommitFile(_ node: NavigatorNode) {
+        guard let prefix = history?.prefix, let commit = history?.selectedCommit, let parent = history?.parent else { return }
+        onPreviewCommitFile?(NavigatorCommitFile(prefix: prefix, commit: commit.id, parent: parent.id,
+            path: node.path, subject: commit.subject))
+    }
+
     private func activateHistory(_ node: NavigatorNode) {
-        guard task == nil else { return }
         switch mode {
         case .history:
-            if node.kind == .more, let next = history?.next { loadHistory(after: next) }
-            else if let commit = history?.commits.first(where: { $0.id == node.path }) { loadCommitFiles(commit) }
-        case .commitFiles:
-            guard let history, let prefix = history.prefix, let commit = history.selectedCommit else { return }
-            onPreviewCommitFile?(NavigatorCommitFile(prefix: prefix, commit: commit.id, parent: history.parent,
-                path: node.path, subject: commit.subject))
+            if node.kind == .more {
+                if task == nil, let next = history?.next { loadHistory(after: next) }
+            } else if let commit = history?.commits.first(where: { $0.id == node.path }) {
+                if history?.doc == nil { loadCommitFiles(commit) }
+                else {
+                    select(node, scroll: false)
+                    previewFileHistoryCommit(commit)
+                }
+            }
+        case .commitFiles: previewCommitFile(node)
         default: break
+        }
+    }
+
+    private func historyMenu(_ node: NavigatorNode) -> NSMenu? {
+        let origin = mode, revision = generation
+        guard let history, let prefix = history.prefix else { return nil }
+        func action(_ id: String, _ title: String, enabled: @escaping (ProjectNavigator) -> Bool = { _ in true },
+                    run: @escaping (ProjectNavigator) -> Void) -> CommandMenuEntry {
+            menuRegistry.menuAction(id, title, isEnabled: { [weak self] in
+                guard let self, generation == revision, mode == origin,
+                      historyRows.contains(where: { $0 === node }) else { return false }
+                return enabled(self)
+            }) { [weak self] in if let self { run(self) } }
+        }
+        switch node.kind {
+        case .commit:
+            guard let commit = history.commits.first(where: { $0.id == node.path }) else { return nil }
+            return menuRegistry.contextMenu([[
+                action("history.showCommitFiles", "Show Commit Files") { $0.loadCommitFiles(commit) },
+                action("history.compareWithCommit", "Compare Working Tree with This Commit", enabled: { $0.onCompareWithCommit != nil }) {
+                    $0.compareWithCommit(commit)
+                },
+            ], [
+                action("history.copyCommitID", "Copy Commit ID") { $0.clipboard.write(commit.id, notice: "Commit ID copied.") },
+                action("history.copySubject", "Copy Subject") { $0.clipboard.write(commit.rawSubject, notice: "Commit subject copied.") },
+            ]])
+        case .file:
+            let path = node.path
+            func copy(_ id: String, _ title: String, _ value: NavigatorFileAction) -> CommandMenuEntry {
+                action(id, title, enabled: { $0.onFileAction != nil && $0.fileActionsAvailable() }) { $0.onFileAction?(value) }
+            }
+            return menuRegistry.contextMenu([[
+                action("history.openChange", "Open Change", enabled: { $0.onPreviewCommitFile != nil }) { $0.previewCommitFile(node) },
+                action("history.openCurrentFile", "Open Current File") { $0.onOpenCurrentFile?(path) },
+            ], [
+                .copyPath(relative: copy("navigator.copyRelativePath", "Relative Path", .copyRelativePath(path)),
+                          full: copy("navigator.copyPath", "Full Path", .copyPath(path))),
+                action("git.fileHistory", "File History") { $0.showFileHistory(path, prefix: prefix) },
+            ]])
+        default: return nil
         }
     }
 
@@ -1155,6 +1240,17 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private func handleTreeKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if showsHistory, flags.isEmpty, event.keyCode == 53 { returnFromHistory(); return true }
+        if mode == .history, history?.doc != nil, flags.isEmpty, event.keyCode == 125 || event.keyCode == 126 {
+            let down = event.keyCode == 125
+            let selected = outline.selectedRow
+            let row = selected < 0 ? (down ? 0 : historyRows.count - 1) : selected + (down ? 1 : -1)
+            guard historyRows.indices.contains(row) else { return true }
+            let node = historyRows[row]
+            select(node, scroll: true)
+            if node.kind == .commit { activateHistory(node) }
+            else { cancelHistoryPreview() }
+            return true
+        }
         if mode == .changes, flags.isEmpty {
             let selected = outline.selectedRow
             switch event.keyCode {
@@ -1192,8 +1288,8 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func menu(at row: Int) -> NSMenu? {
-        guard !showsHistory else { return nil }
         let node = row >= 0 ? outline.item(atRow: row) as? NavigatorNode : nil
+        if showsHistory { return node.flatMap(historyMenu) }
         if let tab = node?.tab {
             if let onTabMenu { return onTabMenu(tab.key) }
             return menuRegistry.contextMenu([[menuRegistry.menuAction("file.closeTab", "Close \(tab.label)", isEnabled: { [weak self] in
@@ -1247,7 +1343,13 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         if origin == .files { paths.append(file("navigator.reveal", "Reveal in Finder", .reveal(path))) }
         groups.append(paths)
         if !directory {
-            groups.append([action("navigator.previewChange", "Open Diff", enabled: { $0.onPreviewChange != nil }) { $0.onPreviewChange?(path, .present) }])
+            var comparison = [action("navigator.previewChange", "Open Diff", enabled: { $0.onPreviewChange != nil }) { $0.onPreviewChange?(path, .present) }]
+            if origin == .files, Self.isNamedPath(path) {
+                comparison.append(action("git.fileHistory", "File History", enabled: { $0.onShowFileHistory != nil }) {
+                    $0.onShowFileHistory?(path)
+                })
+            }
+            groups.append(comparison)
         }
         groups.append([action("navigator.note", directory ? "Note on Folder…" : "Note on File…", enabled: { $0.onNote != nil }) {
             $0.onNote?(directory ? "folder" : "file", path)
@@ -1257,6 +1359,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
 
     private func changeMenu(path: String) -> NSMenu {
         let revision = changeMenuRevision
+        let prefix = changes?.prefix
         func item(_ navigator: ProjectNavigator) -> NavigatorChangeFile? {
             guard navigator.mode == .changes, navigator.changeMenuRevision == revision else { return nil }
             return navigator.orderedChangeFiles.first { $0.path == path }
@@ -1285,6 +1388,9 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
                 $0.onPreviewChange?($1.path, $1.source)
             },
             action("navigator.open", "Open Source", enabled: { $0.onOpen != nil && $1.source == .present }) { $0.onOpen?($1.path, nil) },
+            action("git.fileHistory", "File History", enabled: {
+                $0.changes?.isRepository == true && $0.changes?.prefix == prefix && Self.isNamedPath($1.path)
+            }) { $0.showFileHistory($1.path, prefix: prefix) },
         ], [
             .copyPath(relative: fileAction("navigator.copyRelativePath", "Relative Path", .copyRelativePath(path)),
                       full: fileAction("navigator.copyPath", "Full Path", .copyPath(path))),

@@ -83,6 +83,8 @@ struct ProjectNavigatorTests {
         let query = try #require(descendant(nav.view,NSSearchField.self))
         query.stringValue = "call()"; nav.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:query))
         try await awaitRow("Sources/main.swift:4",in:table)
+        let resultMenu = try rowMenu(0, in: table, window: window)
+        #expect(resultMenu.item(withTitle: "File History") == nil)
         try pressKey(table, row: 0)
         #expect(opened?.0 == "Sources/main.swift"); #expect(opened?.1 == 4)
         #expect(api.searchKind == "text")
@@ -124,7 +126,7 @@ struct ProjectNavigatorTests {
         let changeMenu = try rowMenu(0, in: table, window: window)
         #expect(table.selectedRow == 2 && !changeMenu.allowsContextMenuPlugIns)
         #expect(changeMenu.items.filter { !$0.isSeparatorItem }.map(\.title) ==
-            ["Open Diff", "Open Source", "Copy Path", "Reveal in Finder", "Note on File…"])
+            ["Open Diff", "Open Source", "File History", "Copy Path", "Reveal in Finder", "Note on File…"])
         let paths = try #require(changeMenu.item(withTitle: "Copy Path")?.submenu)
         #expect(paths.items.map(\.title) == ["Relative Path", "Full Path"])
         try choose(try #require(paths.item(withTitle: "Relative Path")))
@@ -149,10 +151,11 @@ struct ProjectNavigatorTests {
         #expect(api.changePaths == [path])
 
         let unavailableMenu = try rowMenu(1, in: table, window: window)
-        #expect(unavailableMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Copy Path", "Note on File…"])
+        #expect(unavailableMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["File History", "Copy Path", "Note on File…"])
         let deletedMenu = try rowMenu(2, in: table, window: window)
-        #expect(deletedMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Open Diff", "Copy Path", "Note on File…"])
+        #expect(deletedMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Open Diff", "File History", "Copy Path", "Note on File…"])
         let previewDeleted = try #require(deletedMenu.item(withTitle: "Open Diff"))
+        let historyDeleted = try #require(deletedMenu.item(withTitle: "File History"))
         let files = try #require(api.changeReply["files"] as? [Fields])
         api.changeReply["files"] = files + [["path": "Nested/!first.txt", "status": "added", "source": "present"]]
         let reload = try #require(descendant(nav.view, NSButton.self) { $0.accessibilityLabel() == "Refresh list" })
@@ -168,6 +171,16 @@ struct ProjectNavigatorTests {
         #expect(table.selectedRow == 2)
         #expect((table.rowView(atRow: 2, makeIfNecessary: true) as? NavigatorRow)?.isCurrent == true)
 
+        api.changeReply["prefix"] = ""
+        api.changeReply["branch"] = "root-main"
+        reload.performClick(nil)
+        try await awaitLabel("root-main", in: nav.view)
+        try choose(historyDeleted)
+        #expect(!nav.showsHistory)
+        #expect(api.commitRequests.isEmpty)
+
+        api.changeReply["prefix"] = "Nested"
+        api.changeReply["branch"] = "feature/changes"
         api.changeReply["files"] = files.filter { ($0["path"] as? String) != "Nested/old.swift" }
         reload.performClick(nil)
         try await awaitRow("image.bin", index: 1, in: table)
@@ -175,6 +188,22 @@ struct ProjectNavigatorTests {
         try choose(previewDeleted)
         #expect(previewed.count == 5)
         #expect(table.selectedRow == 1)
+        try choose(historyDeleted)
+        #expect(!nav.showsHistory)
+        #expect(api.commitRequests.isEmpty)
+
+        api.changeReply["files"] = files
+        reload.performClick(nil)
+        try await awaitRow("old.swift", index: 2, in: table)
+        api.commitReplies = [["prefix": "Nested", "commits": [] as [Fields]]]
+        let liveDeletedMenu = try rowMenu(2, in: table, window: window)
+        #expect(table.selectedRow == 1)
+        try choose(try #require(liveDeletedMenu.item(withTitle: "File History")))
+        try await awaitLabel("No commits", in: nav.view)
+        #expect(api.commitRequests.count == 1)
+        #expect(api.commitRequests.first?["doc"] as? String == "Nested/old.swift")
+        #expect(api.commitRequests.first?["prefix"] as? String == "Nested")
+        #expect(opened == [path])
     }
 
     @Test func changesMatchDraftCountsAndKeepUnknownCountsAndRepositoryStatesDistinct() async throws {
@@ -396,14 +425,16 @@ struct ProjectNavigatorTests {
         let node = try #require(table.item(atRow: 4))
         let item = try #require(nav.outlineView(table, pasteboardWriterForItem: node) as? NSPasteboardItem)
         #expect(item.string(forType: .init("app.pi.editor.path")) == doc)
-        var previews: [String] = []
+        var previews: [String] = [], historyPaths: [String] = []
         nav.onPreviewChange = { path, _ in previews.append(path) }
+        nav.onShowFileHistory = { historyPaths.append($0) }
         for (row, path) in [(3, "Sources"), (4, doc)] {
             let menu = try rowMenu(row, in: table, window: window)
             let submenu = try #require(menu.item(withTitle: "Copy Path")?.submenu)
             #expect(submenu.items.map(\.title) == ["Relative Path", "Full Path"])
             #expect(submenu.items.map { $0.representedObject as? String } == ["navigator.copyRelativePath", "navigator.copyPath"])
             #expect((menu.item(withTitle: "Open Diff") != nil) == (row == 4))
+            #expect((menu.item(withTitle: "File History") != nil) == (row == 4))
             submenu.performActionForItem(at: 0)
             submenu.performActionForItem(at: 1)
             #expect(actions == [.copyRelativePath(path), .copyPath(path)])
@@ -429,6 +460,17 @@ struct ProjectNavigatorTests {
         #expect(branch == "main")
         #expect(api.treePaths == treeReads)
         #expect(descendant(nav.view, NSSearchField.self)?.isHidden == false)
+
+        nav.showFiles()
+        try await awaitRow("main.swift", index: 2, in: table)
+        let fileMenu = try rowMenu(2, in: table, window: window)
+        let history = try #require(fileMenu.item(withTitle: "File History"))
+        fileMenu.performActionForItem(at: fileMenu.index(of: history))
+        #expect(historyPaths == [doc])
+        nav.showSearch()
+        fileMenu.performActionForItem(at: fileMenu.index(of: history))
+        #expect(historyPaths == [doc])
+        #expect(api.commitRequests.isEmpty)
     }
 
     @Test func historyLoadsOnDemandAndKeepsPaginationAndPreviewInTheSelectedRepository() async throws {
@@ -508,6 +550,129 @@ struct ProjectNavigatorTests {
         #expect(api.commitRequests[2]["prefix"] as? String == "Nested")
     }
 
+    private func choose(_ title: String, in menu: NSMenu) throws {
+        let item = try #require(menu.item(withTitle: title))
+        #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+    }
+
+    @Test func fileHistoryPreviewsLatestSelectionWithTheVerifiedParentAndNoMatchingFileRow() async throws {
+        _ = NSApplication.shared
+        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 215, height: 330), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = nav.view
+        defer { nav.stop(); api.replyToHeldCommitFiles(); window.orderOut(nil) }
+        let prefix = "Nested", file = "Nested/file.swift"
+        let first = String(repeating: "a", count: 40), second = String(repeating: "b", count: 40)
+        let parent = String(repeating: "c", count: 40)
+        api.commitReplies = [["prefix": prefix, "anchor": first, "commits": [
+            ["id": first, "subject": "First shown", "author": "Author", "time": 10],
+            ["id": second, "subject": "Second shown", "author": "Author", "time": 1],
+        ]]]
+        api.holdCommitFilesFor = first
+        api.commitFilesReply = ["parent": parent, "files": [] as [Fields], "limited": true]
+        var previews: [NavigatorCommitFile] = []
+        nav.onPreviewCommitFile = { previews.append($0) }
+        nav.showFileHistory(file)
+        let table = try #require(descendant(nav.view, NSTableView.self))
+        try await awaitRow("First shown", in: table)
+        try pressKey(table, row: 0)
+        try await eventually { api.hasHeldCommitFiles }
+        try pressKey(table, code: 125, text: "\u{F701}")
+        try await eventually { previews.count == 1 }
+        #expect(previews == [.init(prefix: prefix, commit: second, parent: parent, path: file, subject: "Second shown")])
+        #expect(api.commitFileRequests.map { $0["commit"] as? String } == [first, second])
+        #expect(api.commitFileRequests.allSatisfy { $0["prefix"] as? String == prefix })
+        #expect(table.numberOfRows == 2 && table.selectedRow == 1)
+        #expect(window.firstResponder === table)
+        try await awaitLabel("File History", in: nav.view)
+        api.replyToHeldCommitFiles()
+        try await eventually { api.repliedToHeldCommitFiles }
+        #expect(previews.map(\.commit) == [second])
+    }
+
+    @Test func historyMenusActOnTheClickedIdentityAndOfferOpenForDeletedFiles() async throws {
+        _ = NSApplication.shared
+        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 250, height: 330), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = nav.view
+        defer { nav.stop(); window.orderOut(nil) }
+        let prefix = "Nested", file = "Nested/current.txt", deleted = "Nested/deleted.txt"
+        let first = String(repeating: "a", count: 40), second = String(repeating: "b", count: 40)
+        let page: Fields = ["prefix": prefix, "anchor": first, "commits": [
+            ["id": first, "subject": "Current selection", "author": "Author", "time": 10],
+            ["id": second, "subject": "Clicked subject", "author": "Author", "time": 1],
+        ]]
+        api.commitReplies = [page, page]
+        api.commitFilesReply = ["files": [
+            ["path": file, "status": "added"], ["path": deleted, "status": "deleted"],
+            ["path": "Elsewhere/outside.txt", "status": "added"],
+        ]]
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var notices: [String] = [], opened: [String] = [], actions: [NavigatorFileAction] = []
+        var previews: [NavigatorCommitFile] = [], compared: [String] = []
+        nav.clipboard = EditorClipboard(pasteboard: board) { notices.append($0) }
+        nav.onOpenCurrentFile = { opened.append($0) }
+        nav.onFileAction = { actions.append($0) }
+        nav.onPreviewCommitFile = { previews.append($0) }
+        nav.onCompareWithCommit = { compared += [$0, $1] }
+        nav.showFileHistory(file)
+        let table = try #require(descendant(nav.view, NSTableView.self))
+        try await awaitRow("Clicked subject", index: 1, in: table)
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let commits = try rowMenu(1, in: table, window: window)
+        #expect(commits.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+            ["Show Commit Files", "Compare Working Tree with This Commit", "Copy Commit ID", "Copy Subject"])
+        try choose("Copy Commit ID", in: commits)
+        #expect(board.string(forType: .string) == second)
+        try choose("Copy Subject", in: commits)
+        #expect(board.string(forType: .string) == "Clicked subject")
+        #expect(notices == ["Commit ID copied.", "Commit subject copied."])
+        #expect(table.selectedRow == 0)
+        try choose("Show Commit Files", in: commits)
+        try await awaitRow("deleted.txt", index: 1, in: table)
+        #expect(table.numberOfRows == 2)
+        #expect(api.commitFileRequests.first?["commit"] as? String == second)
+        try choose("Copy Commit ID", in: commits)
+        #expect(board.string(forType: .string) == "Clicked subject")
+
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        let fileMenu = try rowMenu(0, in: table, window: window)
+        let deletedMenu = try rowMenu(1, in: table, window: window)
+        #expect(fileMenu.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+            ["Open Change", "Open Current File", "Copy Path", "File History"])
+        #expect(deletedMenu.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+            ["Open Change", "Open Current File", "Copy Path", "File History"])
+        try choose("Open Current File", in: fileMenu)
+        try choose("Open Current File", in: deletedMenu)
+        #expect(opened == [file, deleted])
+        try choose("Open Change", in: deletedMenu)
+        #expect(previews == [.init(prefix: prefix, commit: second, parent: nil, path: deleted, subject: "Clicked subject")])
+        let paths = try #require(fileMenu.item(withTitle: "Copy Path")?.submenu)
+        try choose("Relative Path", in: paths)
+        try choose("Full Path", in: paths)
+        #expect(actions == [.copyRelativePath(file), .copyPath(file)])
+        #expect(table.selectedRow == 1)
+        try choose("File History", in: deletedMenu)
+        try await awaitRow("Clicked subject", index: 1, in: table)
+        try choose("Open Current File", in: deletedMenu)
+        #expect(opened == [file, deleted])
+        #expect(api.commitRequests.last?["doc"] as? String == deleted)
+        #expect(api.commitRequests.last?["prefix"] as? String == prefix)
+        let compareMenu = try rowMenu(1, in: table, window: window)
+        try choose("Compare Working Tree with This Commit", in: compareMenu)
+        try await eventually { !api.changeRequests.isEmpty }
+        #expect(compared == [prefix, second])
+        #expect(api.changeRequests.last?["prefix"] as? String == prefix)
+        #expect(api.changeRequests.last?["doc"] == nil)
+    }
+
+    private func eventually(_ condition: () -> Bool) async throws {
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(2))
+        while !condition(), clock.now < deadline { await Task.yield() }
+        try #require(condition())
+    }
+
     @Test func emptyCommitMovesAndResetsComparisonInItsExactRepository() async throws {
         _ = NSApplication.shared
         let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
@@ -546,7 +711,8 @@ struct ProjectNavigatorTests {
         try await awaitRow("Empty commit", in: table)
         #expect(api.commitRequests.first?["doc"] as? String == file)
         #expect(api.commitRequests.first?["prefix"] == nil)
-        try pressKey(table, row: 0)
+        let menu = try rowMenu(0, in: table, window: window)
+        try choose("Show Commit Files", in: menu)
         try await awaitLabel("No changed files", in: nav.view)
         let compare = try #require(descendant(nav.view, NSButton.self) { $0.title == "Compare Working Tree with This Commit" })
         nav.view.layoutSubtreeIfNeeded()
@@ -693,6 +859,10 @@ private final class NavigatorFixture: EditorAPI {
     var commitFileRequests: [Fields] = []
     var commitReplies: [Fields] = []
     var commitFilesReply: Fields = [:]
+    var holdCommitFilesFor: String?
+    private var heldCommitFiles: CheckedContinuation<Void, Never>?
+    var hasHeldCommitFiles: Bool { heldCommitFiles != nil }
+    private(set) var repliedToHeldCommitFiles = false
     var treePaths: [String] = []
     var lateFolder = false
 
@@ -711,6 +881,11 @@ private final class NavigatorFixture: EditorAPI {
     func releaseHeldChanges() {
         for change in heldChanges.values { change.resume(throwing: CancellationError()) }
         heldChanges.removeAll()
+    }
+
+    func replyToHeldCommitFiles() {
+        heldCommitFiles?.resume()
+        heldCommitFiles = nil
     }
 
     func call(_ op: String, _ fields: Fields) async throws -> Fields {
@@ -748,6 +923,10 @@ private final class NavigatorFixture: EditorAPI {
             return commitReplies.removeFirst()
         case "gitCommitFiles":
             commitFileRequests.append(fields)
+            if let holdCommitFilesFor, fields["commit"] as? String == holdCommitFilesFor {
+                await withCheckedContinuation { heldCommitFiles = $0 }
+                repliedToHeldCommitFiles = true
+            }
             return commitFilesReply
         default: throw EditorIssue(code:"invalid",message:"Unexpected operation.")
         }
