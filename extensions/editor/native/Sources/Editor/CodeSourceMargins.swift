@@ -51,6 +51,10 @@ struct CodeMapRow: Sendable {
 final class CodeGutterView: NSView {
     weak var editor: CodeTextView?
     var changes: [Int: CodeChangeKind] = [:]
+    var onChangeClick: ((Int) -> Bool)?
+    var changePeekCoverage: Range<CGFloat>? {
+        didSet { if changePeekCoverage != oldValue { needsDisplay = true } }
+    }
     private var threadMarkerLines: Set<Int> = []
     override var isFlipped: Bool { true }
 
@@ -88,6 +92,7 @@ final class CodeGutterView: NSView {
             let row = cell.line
             guard row != last else { continue }
             last = row
+            guard changePeekCoverage?.contains(cell.rect.midY) != true else { continue }
             let rect = convert(cell.rect, from: editor)
             guard rect.minY < dirtyRect.maxY, rect.maxY > dirtyRect.minY else { continue }
             let isActive = appearance.highlightLine && row == active
@@ -139,6 +144,7 @@ final class CodeGutterView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let editor else { return nil }
         let point = editor.convert(event.locationInWindow, from: nil)
+        guard changePeekCoverage?.contains(point.y) != true else { return nil }
         return editor.onSourceMenu?(editor.menuLocation(in: .gutter, line: editor.sourceRow(at: point.y)?.line))
     }
 
@@ -149,7 +155,9 @@ final class CodeGutterView: NSView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
-        guard let row = editor.sourceRow(at: editor.convert(point, from: self).y)?.line else { return }
+        let sourceY = editor.convert(point, from: self).y
+        guard changePeekCoverage?.contains(sourceY) != true, let row = editor.sourceRow(at: sourceY)?.line else { return }
+        if editor.sourceSettings.gitGutter, (0..<9).contains(point.x), changes[row] != nil, onChangeClick?(row) == true { return }
         if point.x <= (editor.sourceSettings.gitGutter ? 18 : 12), let id = editor.threadMarker(on: row) {
             editor.openThread?(id)
         } else if editor.sourceSettings.foldButtons, point.x >= bounds.maxX - 17,

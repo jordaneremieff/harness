@@ -102,6 +102,34 @@ test("human splices and guarded agent edits share a revision without implicit fi
 	assert.equal(readFileSync(file, "utf8"), "start 🏡 other\n");
 });
 
+test("a draft is clean when its saved bytes match disk, including after an inverse edit", (t) => {
+	const { root, open } = fixture(t);
+	const doc = "source.txt";
+	const path = join(root, doc);
+	const original = "\ufeffone\r\ntwo\r\n";
+	writeFileSync(path, original);
+	const pane = open();
+	const peer = open();
+	const first = call(pane, "read", { doc });
+	const edited = call(pane, "edit", { doc, rev: first.rev, find: "one", replace: "done" });
+	assert.equal(edited.dirty, true);
+	const undo = call(pane, "patch", { doc, rev: edited.rev, start: 0, end: 1, text: "" });
+	assert.equal(undo.dirty, false);
+	assert.equal(undo.rev, 3);
+	assert.equal(call(peer, "read", { doc }).dirty, false);
+	assert.deepEqual(peer.projectDrafts(10), []);
+	assert.equal(readFileSync(path, "utf8"), original);
+
+	const again = call(pane, "edit", { doc, rev: undo.rev, find: "one", replace: "done" });
+	writeFileSync(path, original.replace("one", "six"));
+	const inverse = call(pane, "edit", { doc, rev: again.rev, find: "done", replace: "one" });
+	assert.equal(inverse.dirty, true);
+	assert.equal(call(pane, "read", { doc }).diskChanged, true);
+	pane.replaceProjectText(pane.projectText(doc), "six\ntwo\n");
+	assert.equal(call(peer, "read", { doc }).dirty, false);
+	assert.equal(readFileSync(path, "utf8"), original.replace("one", "six"));
+});
+
 test("clean disk changes become revisions and dirty disk conflicts preserve both versions", (t) => {
 	const { root, open } = fixture(t);
 	const doc = "source.txt";

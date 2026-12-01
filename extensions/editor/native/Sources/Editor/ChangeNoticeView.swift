@@ -9,7 +9,8 @@ final class ChangeNoticeView: NSView {
     private let close = WorkspaceButton("", symbol: "xmark", help: "Dismiss this change notice")
     private weak var editor: CodeEditor?
     private var review: DraftChangeReview?
-    private let popover = NSPopover()
+    private var comparison: ChangeComparisonView?
+    private var available = NSRect.zero
 
     override var isFlipped: Bool { true }
 
@@ -22,7 +23,7 @@ final class ChangeNoticeView: NSView {
         [label, show, undo, older, close].forEach { addSubview($0) }
         show.run = { [weak self] in
             guard let self, let review else { return }
-            showDiff(review, from: show)
+            if comparison != nil { closeComparison() } else { showDiff(review) }
         }
         undo.run = { [weak self] in
             guard let self, let review else { return }
@@ -37,8 +38,6 @@ final class ChangeNoticeView: NSView {
             guard let self, let review else { return }
             editor?.dismissReview(review)
         }
-        popover.behavior = .transient
-        popover.animates = false
         NotificationCenter.default.addObserver(self, selector: #selector(applyLook), name: .workspaceStyleDidChange, object: nil)
         applyLook()
     }
@@ -46,9 +45,11 @@ final class ChangeNoticeView: NSView {
 
     func update(_ editor: CodeEditor, select index: Int = 0) {
         self.editor = editor
-        review = editor.reviews.indices.contains(index) ? editor.reviews[index] : nil
+        let next = editor.reviews.indices.contains(index) ? editor.reviews[index] : nil
+        if review !== next { closeComparison() }
+        review = next
         older.isHidden = editor.reviews.count < 2
-        guard let review else { popover.close(); isHidden = true; return }
+        guard let review else { isHidden = true; return }
         isHidden = false
         label.stringValue = "\(review.author) changed this file"
         if editor.reviews.count > 1 { label.stringValue += "  ·  \(index + 1)/\(editor.reviews.count)" }
@@ -81,24 +82,39 @@ final class ChangeNoticeView: NSView {
         label.frame = NSRect(x: x, y: 7, width: max(0, w - x - 126), height: 16)
     }
 
-    func showLatest(in editor: CodeEditor, fallback: NSView) {
+    func showLatest(in editor: CodeEditor) {
         guard let latest = editor.reviews.first else { return }
         update(editor)
-        layoutSubtreeIfNeeded()
-        showDiff(latest, from: frame.isEmpty ? fallback : show)
+        showDiff(latest)
     }
 
-    private func showDiff(_ review: DraftChangeReview, from anchor: NSView) {
-        guard let editor else { return }
-        if popover.isShown { popover.close() }
+    func layoutComparison(in viewport: NSRect) {
+        available = viewport
+        guard let comparison else { return }
+        let edge = viewport.insetBy(dx: 6, dy: 6)
+        let width = max(0, min(490, edge.width))
+        let bottom = frame.isEmpty ? edge.maxY : min(edge.maxY, frame.minY - 4)
+        let height = max(0, min(320, bottom - edge.minY))
+        comparison.frame = NSRect(x: edge.maxX - width, y: bottom - height, width: width, height: height)
+    }
+
+    private func closeComparison() {
+        comparison?.removeFromSuperview()
+        comparison = nil
+        show.title = "Show"
+        show.setAccessibilityLabel("Show")
+    }
+
+    private func showDiff(_ review: DraftChangeReview) {
+        guard let editor, let superview else { return }
         if let first = review.hunks.first(where: { $0.span.intact }) { editor.textView.revealSourceRange(first.span.range) }
-        let content = ChangeComparisonView(review: review)
-        let controller = NSViewController()
-        controller.view = content
-        popover.contentViewController = controller
-        popover.contentSize = NSSize(width: min(490, max(280, window?.frame.width ?? 490)), height: 320)
-        let edge: NSRectEdge = anchor.isFlipped ? .minY : .maxY
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge)
+        closeComparison()
+        let content = ChangeComparisonView(review: review, close: { [weak self] in self?.closeComparison() })
+        superview.addSubview(content, positioned: .above, relativeTo: self)
+        comparison = content
+        show.title = "Hide"
+        show.setAccessibilityLabel("Hide")
+        layoutComparison(in: available)
     }
 }
 
@@ -107,10 +123,15 @@ private final class ChangeComparisonView: NSView {
     override var isFlipped: Bool { true }
     private let page = CollaborationLayout()
 
-    init(review: DraftChangeReview) {
+    init(review: DraftChangeReview, close: @escaping () -> Void) {
         super.init(frame: .zero)
+        clipsToBounds = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("External change details")
         addSubview(page.view)
-        page.add(CollaborationLabel("Change by \(review.author)", style: .heading))
+        let dismiss = collaborationButton("Close", run: close)
+        page.add(page.row([CollaborationLabel("Change by \(review.author)", style: .heading), CollaborationLayout.spacer(), dismiss]))
         for (index, excerpt) in review.excerpts.enumerated() {
             if review.excerpts.count > 1 { page.add(CollaborationLabel("Part \(index + 1)", style: .heading)) }
             addText("Before", snippet: excerpt.before, colour: WorkspaceStyle.theme.deleted)
@@ -121,7 +142,12 @@ private final class ChangeComparisonView: NSView {
         }
     }
     required init?(coder: NSCoder) { nil }
-    override func layout() { super.layout(); page.view.frame = bounds }
+    override func layout() { super.layout(); page.view.frame = bounds.insetBy(dx: 1, dy: 1) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        WorkspaceStyle.theme.panel.setFill(); bounds.fill()
+        WorkspaceStyle.theme.panelBorder.setStroke(); NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+    }
 
     private func addText(_ caption: String, snippet: ReviewExcerpt.Snippet, colour: NSColor) {
         page.add(CollaborationLabel(caption, style: .secondary))

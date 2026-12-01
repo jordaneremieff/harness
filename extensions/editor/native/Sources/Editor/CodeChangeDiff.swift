@@ -42,10 +42,12 @@ struct CodeChangeDiff: Sendable {
     let marks: [CodeChangeMark]
     let gutter: [Int: CodeChangeKind]
 
-    func hunk(_ id: CodeChangeHunkID) -> CodeChangeHunk? {
+    func index(of id: CodeChangeHunkID) -> Int? {
         guard id.comparison == self.id, hunks.indices.contains(id.index) else { return nil }
-        return hunks[id.index]
+        return id.index
     }
+
+    func hunk(_ id: CodeChangeHunkID) -> CodeChangeHunk? { index(of: id).map { hunks[$0] } }
 
     func hunk(atLine line: Int) -> CodeChangeHunk? {
         var lower = 0, upper = hunks.count

@@ -13,11 +13,51 @@ struct FileDiffRows {
         let hunk: Int?
         let text: CodeChangeLine
         let words: [NSRange]
+
+        func sourceDestination(in comparison: CodeChangeDiff) -> Int? {
+            if let newLine { return newLine }
+            guard let oldLine, let hunk else { return nil }
+            let change = comparison.hunks[hunk]
+            let counterpart = change.newLines.lowerBound + oldLine - change.oldLines.lowerBound
+            return change.newLines.contains(counterpart) ? counterpart : nil
+        }
+
+        func reference(path: String, liveSource: Bool, revision: String?) -> String? {
+            if let newLine, liveSource { return "\(path):\(newLine + 1)" }
+            let file = revision.map { "\(path) (commit \($0))" } ?? path
+            if let newLine { return "\(file) (new line \(newLine + 1))" }
+            if let oldLine { return "\(file) (old line \(oldLine + 1))" }
+            return nil
+        }
+
+        func anchor(in comparison: CodeChangeDiff) -> Anchor? {
+            if let hunk { return .change(comparison.hunks[hunk].id) }
+            return oldLine.map(Anchor.context)
+        }
+    }
+
+    enum Anchor {
+        case change(CodeChangeHunkID)
+        case context(oldLine: Int)
     }
 
     enum Row {
         case line(Line)
         case omission(id: Int, count: Int)
+    }
+
+    struct PositionAnchor {
+        enum Side { case context, omitted, removed, added(Int) }
+
+        let oldLine: Int
+        let side: Side
+
+        var isChange: Bool {
+            switch side {
+            case .removed, .added: true
+            case .context, .omitted: false
+            }
+        }
     }
 
     private enum Content {
@@ -34,19 +74,22 @@ struct FileDiffRows {
 
     let comparison: CodeChangeDiff
     private var runs: [Run] = []
-    private var changeRuns: [Int] = []
+    private var changeRuns: [Int: Int] = [:]
     private(set) var count = 0
 
-    init(_ comparison: CodeChangeDiff) {
+    init(_ comparison: CodeChangeDiff, only hunk: CodeChangeHunkID? = nil) {
         self.comparison = comparison
+        if let hunk {
+            if let index = comparison.index(of: hunk) { appendChange(index) }
+            return
+        }
         guard !comparison.hunks.isEmpty else { return }
         var old = 0
         var new = 0
         for (index, hunk) in comparison.hunks.enumerated() {
             appendContext(old: old, new: new, length: hunk.oldLines.lowerBound - old,
                           keepFirst: index > 0, keepLast: true)
-            changeRuns.append(runs.count)
-            append(.change(index), count: hunk.oldLines.count + hunk.newLines.count)
+            appendChange(index)
             old = hunk.oldLines.upperBound
             new = hunk.newLines.upperBound
         }
@@ -82,8 +125,83 @@ struct FileDiffRows {
     }
 
     func firstRow(ofChange index: Int) -> Int? {
-        guard changeRuns.indices.contains(index) else { return nil }
-        return runs[changeRuns[index]].start
+        guard let runIndex = changeRuns[index] else { return nil }
+        return runs[runIndex].start
+    }
+
+    func anchor(at row: Int) -> PositionAnchor? {
+        switch self[row] {
+        case .omission(let id, _):
+            guard case .omission(let old, _, _) = runs[id].content else { return nil }
+            return PositionAnchor(oldLine: old, side: .omitted)
+        case .line(let line):
+            if let old = line.oldLine { return PositionAnchor(oldLine: old, side: line.kind == .removed ? .removed : .context) }
+            guard let index = line.hunk, let new = line.newLine else { return nil }
+            let hunk = comparison.hunks[index]
+            let offset = new - hunk.newLines.lowerBound
+            let old = hunk.oldLines.lowerBound + min(offset, max(0, hunk.oldLines.count - 1))
+            return PositionAnchor(oldLine: old, side: .added(offset))
+        case nil:
+            return nil
+        }
+    }
+
+    mutating func revealContext(at anchor: PositionAnchor?) {
+        guard let anchor, case .context = anchor.side, let index = runIndex(atOldLine: anchor.oldLine) else { return }
+        _ = expand(index)
+    }
+
+    func row(at anchor: PositionAnchor, preferChange: Bool = false) -> Int? {
+        if anchor.isChange, let index = nearestChange(atOldLine: anchor.oldLine), let first = firstRow(ofChange: index) {
+            let hunk = comparison.hunks[index]
+            if hunk.oldLines.contains(anchor.oldLine) || hunk.oldLines.lowerBound == anchor.oldLine {
+                switch anchor.side {
+                case .removed where !hunk.oldLines.isEmpty:
+                    return first + anchor.oldLine - hunk.oldLines.lowerBound
+                case .added(let offset) where !hunk.newLines.isEmpty:
+                    return first + hunk.oldLines.count + min(offset, hunk.newLines.count - 1)
+                default: return first
+                }
+            }
+            if preferChange { return first }
+        }
+        guard let index = runIndex(atOldLine: anchor.oldLine) else { return count > 0 ? count - 1 : nil }
+        let run = runs[index]
+        let range = oldRange(of: run.content)
+        return run.start + min(run.count - 1, max(0, anchor.oldLine - range.lowerBound))
+    }
+
+    private func nearestChange(atOldLine line: Int) -> Int? {
+        var low = 0, high = comparison.hunks.count
+        while low < high {
+            let mid = (low + high) / 2
+            if comparison.hunks[mid].oldLines.lowerBound < line { low = mid + 1 }
+            else { high = mid }
+        }
+        if low == 0 { return comparison.hunks.isEmpty ? nil : 0 }
+        let before = comparison.hunks[low - 1].oldLines
+        let last = before.last ?? before.lowerBound
+        if low == comparison.hunks.count || max(0, line - last) < comparison.hunks[low].oldLines.lowerBound - line {
+            return low - 1
+        }
+        return low
+    }
+
+    private func runIndex(atOldLine line: Int) -> Int? {
+        var low = 0, high = runs.count
+        while low < high {
+            let mid = (low + high) / 2
+            if oldRange(of: runs[mid].content).upperBound <= line { low = mid + 1 }
+            else { high = mid }
+        }
+        return runs.indices.contains(low) ? low : nil
+    }
+
+    private func oldRange(of content: Content) -> Range<Int> {
+        switch content {
+        case .context(let old, _, let count), .omission(let old, _, let count): old..<(old + count)
+        case .change(let index): comparison.hunks[index].oldLines
+        }
     }
 
     /// Returns the inserted rows so the table can retain its visible rows and selection.
@@ -117,6 +235,12 @@ struct FileDiffRows {
         guard length > 0 else { return }
         runs.append(Run(content: content, start: count, count: length))
         count += length
+    }
+
+    private mutating func appendChange(_ index: Int) {
+        let hunk = comparison.hunks[index]
+        changeRuns[index] = runs.count
+        append(.change(index), count: hunk.oldLines.count + hunk.newLines.count)
     }
 
     private mutating func appendContext(old: Int, new: Int, length: Int, keepFirst: Bool, keepLast: Bool) {

@@ -147,7 +147,10 @@ struct WorkspaceScreenTests {
         try await screen.start(file: api.primary)
         let editor = try #require(screen.currentEditor)
         try await eventually { editor.comparison?.hunks.count == 4 }
-        #expect(screen.registry.run("git.toggleDiff"))
+        let gutter = try #require(editor.textView.onSourceMenu?(editor.textView.menuLocation(in: .gutter, line: 0)))
+        let toggle = try #require(gutter.items.first { $0.representedObject as? String == "git.toggleDiff" })
+        #expect(toggle.title.hasPrefix("Show Diff"))
+        #expect(NSApp.sendAction(try #require(toggle.action), to: toggle.target, from: toggle))
         let stage = try #require(children(screen.view, FileDiffStage.self).first)
         func revert(at index: Int, remaining: Int, selected: Int?) async throws {
             let prior = try #require(editor.comparison)
@@ -166,6 +169,77 @@ struct WorkspaceScreenTests {
         try await revert(at: 0, remaining: 0, selected: nil)
         #expect(editor.textView.string == api.baseText)
         #expect(children(stage, NSTextField.self).contains { $0.stringValue == "No changes in this file." })
+    }
+
+    @Test func diffKeepsTheCurrentChangeAtItsVisibleOffsetThroughUndoRedoAndDraftRefresh() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.primary = "sample.txt"
+        func text(_ version: String) -> String {
+            (1...50).map { item in
+                "\(version) \(item)\n" + (1...12).map { "context \(item).\($0)\n" }.joined()
+            }.joined()
+        }
+        api.baseText = text("old")
+        api.text = text("new")
+        api.onDisk = api.text
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 818)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let editor = try #require(screen.currentEditor)
+        try await eventually { editor.comparison?.hunks.count == 50 }
+        #expect(screen.registry.run("git.toggleDiff"))
+        let stage = try #require(children(screen.view, FileDiffStage.self).first)
+        let start = try #require(stage.shownComparison)
+        stage.showDiff(hunk: start.hunks[29].id)
+        screen.view.layoutSubtreeIfNeeded()
+        let table = try #require(children(stage, NSTableView.self).first)
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        let offset: CGFloat = 83
+        func selectedY() -> CGFloat { table.convert(table.rect(ofRow: table.selectedRow), to: clip).minY }
+        clip.scroll(to: NSPoint(x: 0, y: selectedY() - offset))
+        scroll.reflectScrolledClipView(clip)
+        let initialOrigin = clip.bounds.minY
+        #expect(initialOrigin > clip.bounds.height)
+
+        let oldLine = start.hunks[30].oldLines.lowerBound
+        func checkPosition(changes: Int, after previous: UUID) async throws -> UUID {
+            try await eventually { stage.shownComparison?.hunks.count == changes && stage.shownComparison?.id != previous }
+            screen.view.layoutSubtreeIfNeeded()
+            let model = try #require(stage.shownComparison)
+            let id = try #require(stage.selectedHunkID)
+            #expect(model.hunk(id)?.oldLines.lowerBound == oldLine)
+            #expect(abs(selectedY() - clip.bounds.minY - offset) <= 1)
+            #expect(clip.bounds.minY > clip.bounds.height && screen.currentSourceEditor == nil)
+            return model.id
+        }
+        func sendEditSelector(_ name: String) throws {
+            let responder = try #require(window.firstResponder)
+            #expect(responder.tryToPerform(NSSelectorFromString(name), with: nil))
+        }
+
+        #expect(screen.registry.run("git.revertChange"))
+        let reverted = try await checkPosition(changes: 49, after: start.id)
+        try sendEditSelector("undo:")
+        let restored = try await checkPosition(changes: 50, after: reverted)
+        try sendEditSelector("redo:")
+        let redone = try await checkPosition(changes: 49, after: restored)
+
+        try await editor.flush()
+        api.text = (1...6).map { "agent insertion \($0)\n" }.joined() + api.text
+        api.rev += 1
+        try await screen.refreshProjectDrafts([api.primary])
+        let agentEdit = try await checkPosition(changes: 49, after: redone)
+        #expect(clip.bounds.minY > initialOrigin)
+
+        api.text = (1...5).map { "external insertion \($0)\n" }.joined() + api.text
+        api.onDisk = api.text
+        api.readAuthor = "Disk"
+        api.rev += 1
+        try await screen.synchronise()
+        _ = try await checkPosition(changes: 49, after: agentEdit)
     }
 
     @Test func aNewPathOffersDiffButNeverARevertToAnInventedFile() async throws {
@@ -436,11 +510,19 @@ struct WorkspaceScreenTests {
         #expect(try item("collaboration.addNote", in: gutterMenu).title == "Add Note on Line…")
         #expect(try item("line.copy", in: gutterMenu).isEnabled)
         #expect(try item("file.copyReference", in: gutterMenu).title == "Copy Reference")
-        #expect(try item("view.lineNumbers", in: gutterMenu).state == .on)
         let minimapIDs = minimapMenu.items.compactMap { $0.representedObject as? String }
         #expect(minimapIDs == ["view.minimap", "collaboration.paneNote"] ||
             minimapIDs == ["view.minimap", "git.toggleDiff", "collaboration.paneNote"])
-        #expect(try item("view.minimap", in: minimapMenu).state == .on)
+        for (id, title, menu) in [("view.lineNumbers", "Line Numbers", gutterMenu),
+                                   ("view.gitGutter", "Change Marks", gutterMenu),
+                                   ("view.foldButtons", "Fold Buttons", gutterMenu),
+                                   ("view.minimap", "Minimap", minimapMenu)] {
+            let setting = try item(id, in: menu)
+            let command = try #require(screen.registry.command(id))
+            #expect(setting.title == title)
+            #expect(setting.state == (command.isOn?() == true ? .on : .off))
+            #expect(command.caption == "View: Toggle \(title)")
+        }
         #expect(!textMenu.items.contains { $0.title == "Speech" || $0.title.hasPrefix("Look Up") })
         let comment = try item("text.lineComment", in: textMenu)
         #expect(comment.isEnabled)
@@ -807,7 +889,12 @@ struct WorkspaceScreenTests {
             let item = try #require(menu?.items.first { $0.title == title })
             #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
         }
-        try choose("Indent with tabs", in: screen.chrome.onIndentationMenu?())
+        let indentation = try #require(children(screen.view, WorkspaceButton.self).first { $0.toolTip == "Indentation options" })
+        let event = try pointer(.rightMouseDown, x: 0, y: 0, in: window)
+        let menu = try #require(indentation.menu(for: event))
+        #expect(!menu.allowsContextMenuPlugIns)
+        #expect(menu.items.map(\.title) == screen.chrome.onIndentationMenu?().items.map(\.title))
+        try choose("Indent with Tabs", in: menu)
         try choose("Width: 6", in: screen.chrome.onIndentationMenu?())
         #expect(!editor.indentation.spaces && editor.indentation.width == 6)
         try choose("Python", in: screen.chrome.onLanguageMenu?())
@@ -815,6 +902,50 @@ struct WorkspaceScreenTests {
         let labels = children(screen.view, NSTextField.self).map(\.stringValue)
         #expect(labels.contains { $0.contains("Line 2, Column 1") })
         #expect(labels.contains { $0.contains("UTF-8") && $0.contains("LF") })
+    }
+
+    @Test func workspaceContextMenusKeepTheClickedTabAndBranch() async throws {
+        _ = NSApplication.shared
+        let screen = WorkspaceScreen(api: WorkspaceFixture(), root: "/project")
+        let window = window(screen, width: 1_080)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: "sample.swift")
+        try await screen.open("b.swift")
+        let event = try pointer(.rightMouseDown, x: 0, y: 0, in: window)
+        let inactive = try tab("sample.swift", in: screen.view)
+        let menu = try #require(inactive.menu(for: event))
+        #expect(!menu.allowsContextMenuPlugIns)
+        #expect(screen.currentEditor?.doc == "b.swift")
+        let close = try #require(menu.items.first { $0.representedObject as? String == "file.closeTab" })
+        #expect(close.title == "Close Tab   cmd+W" && close.attributedTitle != nil)
+        #expect(NSApp.sendAction(try #require(close.action), to: close.target, from: close))
+        try await eventually { !screen.openDocuments.contains("sample.swift") }
+        #expect(screen.currentEditor?.doc == "b.swift")
+
+        screen.chrome.setEditorStatus(branch: "feature/test", position: "", indentation: nil, language: nil, format: "")
+        let label = try #require(children(screen.view, WorkspaceMenuLabel.self).first { $0.stringValue == "feature/test" })
+        let branch = try #require(label.menu(for: event))
+        #expect(!branch.allowsContextMenuPlugIns)
+        #expect(label.accessibilityRole() == .menuButton)
+        #expect(branch.items.map(\.title) == ["Show Changes", "Copy Branch Name"])
+        let show = try #require(branch.items.first)
+        #expect(NSApp.sendAction(try #require(show.action), to: show.target, from: show))
+        #expect(screen.registry.command("view.git")?.isOn?() == true)
+        #expect(NSApp.sendAction(try #require(show.action), to: show.target, from: show))
+        #expect(screen.registry.command("view.git")?.isOn?() == true)
+        let folder = try #require(children(screen.view, WorkspaceMenuLabel.self).first { $0.accessibilityLabel() == "Project folder" })
+        let header = try #require(folder.menu(for: event))
+        #expect(!header.allowsContextMenuPlugIns)
+        #expect(header.items.contains { $0.representedObject as? String == "view.files" })
+
+        let sidebar = try #require(children(screen.view, WorkspaceButton.self).first { $0.accessibilityLabel() == "Toggle sidebar" })
+        let sidebarMenu = try #require(sidebar.menu(for: event))
+        let toggle = try #require(sidebarMenu.items.first { $0.representedObject as? String == "view.sidebar" })
+        #expect(toggle.title.hasPrefix("Side Bar   ") && toggle.state == .on)
+        #expect(screen.registry.command("view.sidebar")?.caption == "View: Toggle Side Bar")
+        #expect(NSApp.sendAction(try #require(toggle.action), to: toggle.target, from: toggle))
+        #expect(screen.registry.command("view.sidebar")?.isOn?() == false)
+        #expect(screen.registry.recent.first == "view.sidebar")
     }
 
     @Test func narrowStatusUsesTheWholeCompactPosition() async throws {
@@ -911,6 +1042,29 @@ struct WorkspaceScreenTests {
         #expect(editor.textView.string.hasPrefix("unsent"))
         #expect(!editor.textView.isEditable)
         #expect(await screen.prepareToClose())
+    }
+
+    @Test func aRepositoryEventUpdatesTheOpenComparisonWithoutADiskWriteOrSelectionChange() async throws {
+        _ = NSApplication.shared
+        let api = WorkspaceFixture()
+        api.baseText = "old\nreturn 3"; api.emitsEvents = true
+        let screen = WorkspaceScreen(api: api, root: "/project")
+        let window = window(screen, width: 820)
+        defer { screen.stop(); window.orderOut(nil) }
+        try await screen.start(file: api.primary)
+        let editor = try #require(screen.currentEditor)
+        try await eventually { editor.comparison?.hunks.count == 1 && api.waitingForEvents }
+        #expect(screen.registry.run("view.git"))
+        try await eventually { api.watchesChanges && api.changeReads > 0 }
+        let reads = api.changeReads
+        #expect(screen.registry.run("git.toggleDiff"))
+        api.baseText = api.onDisk
+        api.event(.git([""]))
+        try await eventually { editor.comparison?.hunks.isEmpty == true && api.changeReads > reads }
+        #expect(screen.currentEditor === editor && screen.currentSourceEditor == nil)
+        #expect(api.savedPath == nil && editor.textView.string == api.onDisk)
+        #expect(screen.registry.run("view.git"))
+        try await eventually { !api.watchesChanges }
     }
 
     @Test func workspaceEventsRefreshAnUnselectedDraftAndOpenAnAttachedFile() async throws {
@@ -1057,6 +1211,8 @@ private final class WorkspaceFixture: EditorAPI {
     let scratch = "scratch:1b1d2d47-ecae-43ed-a270-7f20cf183161"
     var baseText: String?
     var baseAbsent = false
+    var watchesChanges = false
+    var changeReads = 0
     var onDisk = "let 🌊 = 1\nreturn 3"
     var diskChanged = false
     var primary = "sample.swift"
@@ -1077,7 +1233,7 @@ private final class WorkspaceFixture: EditorAPI {
     var savedPath: String?
     var savedText: String?
     var savedReplacement: String?
-    enum FixtureEvent: Sendable { case workspace, attach(String, Int), members, file(Int), show(String) }
+    enum FixtureEvent: Sendable { case workspace, attach(String, Int), members, file(Int), show(String), git([String]) }
     var readAuthor = "Agent"
     var sessionActive = false
     private var participant: Fields { ["id": member, "label": "Agent", "kind": "ordinary"] }
@@ -1104,13 +1260,16 @@ private final class WorkspaceFixture: EditorAPI {
             cursor += 1
             let row: Fields = switch event {
             case .workspace: ["type":"workspace", "seq":seq]
+            case let .git(prefixes): ["type":"git", "prefixes":prefixes]
             case let .attach(doc, line): ["type":"attach", "doc":doc, "line":line]
             case .members: ["type":"members", "members":[participant]]
             case let .file(rev): ["type":"file", "path":primary, "change":"modified", "rev":rev, "by":participant]
             case let .show(doc): ["type":"show", "doc":doc, "start":3, "end":10, "message":"Look here", "by":participant]
             }
             return ["cursor":cursor,"events":[row]]
-        case "watch": return ["watched":(fields["docs"] as? [String])?.count ?? 0]
+        case "watch":
+            watchesChanges = fields["changes"] as? Bool == true
+            return ["watched":(fields["docs"] as? [String])?.count ?? 0]
         case "state":
             let current: Any = sessionActive ? participant as Any : NSNull()
             let live: [Fields] = sessionActive ? [participant] : []
@@ -1168,7 +1327,9 @@ private final class WorkspaceFixture: EditorAPI {
             rev += 1
             return ["doc": doc, "title": doc, "rev": rev, "dirty": false, "text": text]
         case "git": return ["branch": "main", "files": []]
-        case "gitChanges": return ["repo": true, "prefix": "", "branch": "main", "files": []]
+        case "gitChanges":
+            changeReads += 1
+            return ["repo": true, "prefix": "", "branch": "main", "files": []]
         case "gitBase":
             if let baseText { return ["state": "text", "prefix": "", "text": baseText] }
             if baseAbsent { return ["state": "absent", "prefix": ""] }

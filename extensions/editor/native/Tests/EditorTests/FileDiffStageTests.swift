@@ -3,6 +3,13 @@ import Testing
 @testable import Editor
 
 @MainActor
+private final class ContextMenuWindow: NSWindow {
+    private(set) var wasMadeKey = false
+    override var isKeyWindow: Bool { wasMadeKey }
+    override func makeKey() { wasMadeKey = true }
+}
+
+@MainActor
 @Suite(.serialized)
 struct FileDiffStageTests {
     @Test func aChangedRowKeepsBothLineSystemsAndMapsBackToSource() throws {
@@ -160,10 +167,16 @@ struct FileDiffStageTests {
         let current = "first new\ncontext\nsecond new\n"
         let comparison = try #require(CodeChangeDiff.compare(base: base, current: current))
         let stage = FileDiffStage(source: NSTextView(), path: "sample.txt")
-        let window = makeWindow(stage)
+        stage.menuRegistry = CommandRegistry()
+        let window = ContextMenuWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 480),
+                                       styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = stage
         defer { window.contentView = nil }
         var reverted: CodeChangeHunkID?
-        stage.onRevertHunk = { reverted = $0 }
+        stage.onRevertHunk = { id in
+            #expect(window.isKeyWindow)
+            reverted = id
+        }
         stage.update(.ready(comparison))
         stage.showDiff()
         stage.layoutSubtreeIfNeeded()
@@ -186,12 +199,153 @@ struct FileDiffStageTests {
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                                    clickCount: 1, pressure: 0))
         let menu = try #require(table.menu(for: event))
-        #expect(menu.items.map(\.title) == ["Revert Change"])
+        let revert = menu.indexOfItem(withTitle: "Revert Change")
+        try #require(revert >= 0)
         #expect(!menu.allowsContextMenuPlugIns)
-        #expect((menu.items.first as? WorkspaceChoice)?.contextWindow === window)
-        menu.performActionForItem(at: 0)
+        #expect(menu.items.first?.isSeparatorItem == false && menu.items.last?.isSeparatorItem == false)
+        #expect((menu.items[revert] as? WorkspaceChoice)?.contextWindow === window)
+        #expect(!window.isKeyWindow && stage.selectedHunkID == first)
+        menu.performActionForItem(at: revert)
         #expect(reverted == second)
         #expect(stage.selectedHunkID == first)
+
+        reverted = nil
+        stage.setPath("renamed.txt")
+        menu.performActionForItem(at: revert)
+        #expect(reverted == nil)
+        let renamedMenu = try #require(table.menu(for: event))
+        stage.update(.ready(try #require(CodeChangeDiff.compare(base: base, current: current))))
+        renamedMenu.performActionForItem(at: renamedMenu.indexOfItem(withTitle: "Revert Change"))
+        #expect(reverted == nil)
+
+        let currentMenu = try #require(table.menu(for: event))
+        let currentRevert = currentMenu.indexOfItem(withTitle: "Revert Change")
+        try #require(currentRevert >= 0)
+        stage.update(.loading)
+        #expect(stage.selectedHunkID == nil)
+        currentMenu.performActionForItem(at: currentRevert)
+        #expect(reverted == nil)
+        let revised = try #require(CodeChangeDiff.compare(base: base, current: current + "inserted\n"))
+        stage.update(.ready(revised))
+        currentMenu.performActionForItem(at: currentRevert)
+        #expect(reverted == nil)
+        #expect(stage.selectedHunkID == revised.hunks.first?.id)
+    }
+
+    @Test func diffRestoresContextSelectionAndAnIndependentViewportOnlyWithinTheSameComparisonBase() throws {
+        _ = NSApplication.shared
+        let old = (1...30).map { "old \($0)\ncontext \($0)\n" }.joined()
+        let new = (1...30).map { "new \($0)\ncontext \($0)\n" }.joined()
+        let before = try #require(CodeChangeDiff.compare(base: old, current: new))
+        let after = try #require(CodeChangeDiff.compare(base: old, current: "inserted\nalso inserted\n" + new))
+        let stage = FileDiffStage(source: NSView(), path: "sample.txt")
+        let window = makeWindow(stage)
+        defer { window.contentView = nil }
+        stage.update(.ready(before))
+        stage.showDiff()
+        stage.layoutSubtreeIfNeeded()
+        let table = try #require(visibleDescendants(stage).compactMap { $0 as? NSTableView }.first)
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        func contextRow(_ comparison: CodeChangeDiff, after index: Int) throws -> Int {
+            let rows = FileDiffRows(comparison)
+            let change = comparison.hunks[index]
+            return try #require(rows.firstRow(ofChange: index)) + change.oldLines.count + change.newLines.count
+        }
+        func y(_ row: Int) -> CGFloat { table.convert(table.rect(ofRow: row), to: clip).minY }
+        table.selectRowIndexes(IndexSet(integer: try contextRow(before, after: 3)), byExtendingSelection: false)
+        let firstVisible = try contextRow(before, after: 19)
+        clip.scroll(to: NSPoint(x: 0, y: y(firstVisible) + 6))
+        scroll.reflectScrolledClipView(clip)
+        #expect(y(table.selectedRow) < clip.bounds.minY)
+
+        stage.update(.loading)
+        stage.layoutSubtreeIfNeeded()
+        #expect(table.isHiddenOrHasHiddenAncestor && table.numberOfRows == 0)
+        stage.update(.ready(after))
+        stage.layoutSubtreeIfNeeded()
+        #expect(table.selectedRow == (try contextRow(after, after: 3)))
+        #expect(stage.selectedHunkID == nil)
+        #expect(abs(clip.bounds.minY - (y(try contextRow(after, after: 19)) + 6)) <= 1)
+
+        stage.showDiff(hunk: after.hunks[18].id)
+        stage.layoutSubtreeIfNeeded()
+        #expect(stage.selectedHunkID == after.hunks[18].id)
+        stage.showSource()
+        stage.showDiff(hunk: after.hunks[4].id)
+        stage.layoutSubtreeIfNeeded()
+        #expect(stage.selectedHunkID == after.hunks[4].id)
+        stage.showDiff(hunk: after.hunks[18].id)
+        stage.layoutSubtreeIfNeeded()
+        #expect(clip.bounds.minY > 0)
+
+        let freshBase = old.replacingOccurrences(of: "old 1\n", with: "base 1\n")
+        let fresh = try #require(CodeChangeDiff.compare(base: freshBase, current: new))
+        stage.update(.loading)
+        stage.update(.ready(fresh))
+        stage.layoutSubtreeIfNeeded()
+        #expect(stage.selectedHunkID == fresh.hunks.first?.id && clip.bounds.minY == 0)
+    }
+
+    @Test func contextMenuUsesTheClickedUnchangedLineWithoutSelectingIt() throws {
+        _ = NSApplication.shared
+        let model = try #require(CodeChangeDiff.compare(base: "old\ncontext\nold two\n", current: "new\ncontext\nnew two\n"))
+        let stage = FileDiffStage(source: NSTextView(), path: "notes.txt")
+        stage.menuRegistry = CommandRegistry()
+        stage.stepsAcrossFiles = true
+        var stepped: FileDiffRows.Anchor?, opened: Int?
+        stage.onStepFromRow = { _, anchor in stepped = anchor }
+        stage.onOpenSourceLine = { opened = $0 }
+        stage.onShowSource = { }
+        stage.onNoteFile = { }
+        let window = makeWindow(stage)
+        defer { window.contentView = nil }
+        stage.update(.ready(model)); stage.showDiff(); stage.layoutSubtreeIfNeeded()
+        let first = stage.selectedHunkID
+        let menu = try rowMenu(in: stage, window: window, row: 2)
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == [
+            "Go to Line in Source", "Show Source", "Copy Line", "Copy Reference", "Next Change", "Previous Change", "Note on File…",
+        ])
+        #expect(stage.selectedHunkID == first)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Next Change"))
+        let anchor = try #require(stepped)
+        guard case .context(let oldLine) = anchor else { Issue.record("Expected the clicked context anchor"); return }
+        #expect(oldLine == 1)
+        #expect(WorkspaceChangeOrder(-1).next(in: model, fromRow: anchor)?.id == first)
+        #expect(WorkspaceChangeOrder(1).next(in: model, fromRow: anchor)?.id == model.hunks.last?.id)
+        #expect(stage.selectedHunkID == first)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Go to Line in Source"))
+        #expect(opened == 1 && !stage.isShowingDiff)
+    }
+
+    @Test func readOnlyMenusCopyTheCorrectSideAndHistoricalNavigationStaysInTheFile() throws {
+        _ = NSApplication.shared
+        let model = try #require(CodeChangeDiff.compare(base: "old\ncontext\nsecond old\n", current: "new\ncontext\nsecond new\n"))
+        let rows = FileDiffRows(model)
+        guard case .line(let old) = rows[0], case .line(let new) = rows[1] else { Issue.record("Expected changed lines"); return }
+        #expect(diffDisplayedText(old.text) == "old")
+        #expect(old.reference(path: "file.txt", liveSource: false, revision: "abc") == "file.txt (commit abc) (old line 1)")
+        #expect(new.reference(path: "file.txt", liveSource: false, revision: "abc") == "file.txt (commit abc) (new line 1)")
+        #expect(new.reference(path: "file.txt", liveSource: true, revision: nil) == "file.txt:1")
+        let deletion = try #require(CodeChangeDiff.compare(base: "gone\n", current: ""))
+        guard case .line(let deleted) = FileDiffRows(deletion)[0] else { Issue.record("Expected a removed line"); return }
+        #expect(deleted.sourceDestination(in: deletion) == nil)
+        #expect(deleted.reference(path: "file.txt", liveSource: false, revision: nil) == "file.txt (old line 1)")
+
+        let historical = FileDiffStage(source: nil, path: "file.txt", historicalRevision: "abc")
+        historical.menuRegistry = CommandRegistry()
+        historical.stepsAcrossFiles = true
+        historical.onOpenSourceLine = { _ in Issue.record("Historical rows must not open live source") }
+        historical.onShowSource = { Issue.record("Historical rows must not show live source") }
+        historical.onStepFromRow = { _, _ in Issue.record("Historical rows must not step across files") }
+        historical.onRevertHunk = { _ in Issue.record("Historical rows must not revert") }
+        let window = makeWindow(historical)
+        defer { window.contentView = nil }
+        historical.update(.ready(model)); historical.showDiff(); historical.layoutSubtreeIfNeeded()
+        let menu = try rowMenu(in: historical, window: window, row: 0)
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Copy Line", "Copy Reference", "Next Change", "Previous Change"])
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Next Change"))
+        #expect(historical.selectedHunkID == model.hunks.last?.id)
     }
 
     @Test func selectedChangePaintsItsWholeMarginWithoutReplacingRowTints() throws {
@@ -329,6 +483,20 @@ struct FileDiffStageTests {
             let previous = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Previous" })
             #expect(previous.imagePosition == (width == 210 ? .imageOnly : .imageLeading))
         }
+    }
+
+    private func rowMenu(in stage: FileDiffStage, window: NSWindow, row: Int) throws -> NSMenu {
+        let table = try #require(visibleDescendants(stage).compactMap { $0 as? NSTableView }.first)
+        let bounds = table.rect(ofRow: row)
+        let point = table.convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                   clickCount: 1, pressure: 0))
+        let menu = try #require(table.menu(for: event))
+        #expect(!menu.allowsContextMenuPlugIns)
+        #expect(menu.items.first?.isSeparatorItem == false && menu.items.last?.isSeparatorItem == false)
+        for item in menu.items.compactMap({ $0 as? WorkspaceChoice }) { #expect(item.contextWindow === window) }
+        return menu
     }
 
     private func makeWindow(_ view: NSView, width: CGFloat = 820) -> NSWindow {

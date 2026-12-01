@@ -6,6 +6,7 @@ import AppKit
 final class WorkspaceGitPage {
     private enum Base { case pending, outside, unavailable(String), comparable(exists: Bool) }
     private var base: Base = .pending
+    private var checkingBase = false
     private let revert: ((CodeChangeHunkID) -> Void)?
     private(set) var prefix: String?
     let stage: FileDiffStage
@@ -13,6 +14,7 @@ final class WorkspaceGitPage {
     init(editor: CodeEditor, revert: ((CodeChangeHunkID) -> Void)? = nil) {
         self.revert = revert
         stage = FileDiffStage(source: editor.view, path: editor.doc)
+        stage.stepsAcrossFiles = true
         stage.update(.notComparable)
     }
 
@@ -21,7 +23,13 @@ final class WorkspaceGitPage {
     }
 
     var hasExistingBase: Bool {
-        if case .comparable(exists: true) = base { return true }; return false
+        if !checkingBase, case .comparable(exists: true) = base { return true }; return false
+    }
+
+    func invalidate(_ editor: CodeEditor) {
+        checkingBase = true
+        stage.onRevertHunk = nil
+        editor.closeChangePeek()
     }
 
     func showDiff(hunk: CodeChangeHunkID? = nil, focus: Bool = true) {
@@ -46,11 +54,17 @@ final class WorkspaceGitPage {
         }
     }
 
-    func install(_ reply: Fields?, editor: CodeEditor) {
+    struct Prepared {
+        let base: Fields
+        let comparison: CodeChangeDiff
+    }
+
+    func install(_ reply: Fields?, editor: CodeEditor, prepared: CodeChangeDiff? = nil) {
+        checkingBase = false
         prefix = reply?["prefix"] as? String
         switch (reply?["state"] as? String, reply?["text"] as? String) {
-        case ("text", let text?): base = .comparable(exists: true); editor.setBaseText(text)
-        case ("absent", _): base = .comparable(exists: false); editor.setBaseText("")
+        case ("text", let text?): base = .comparable(exists: true); editor.setBaseText(text, prepared: prepared)
+        case ("absent", _): base = .comparable(exists: false); editor.setBaseText("", prepared: prepared)
         case ("notRepository", _): base = .outside; editor.setBaseText(nil)
         case ("limited", _): base = .unavailable("The comparison exceeds the Git read limit."); editor.setBaseText(nil)
         default: base = .unavailable("The comparison text is unavailable."); editor.setBaseText(nil)
@@ -79,10 +93,62 @@ final class WorkspaceReadOnlyChange {
     let path: String
     let detail: String
     let stage: FileDiffStage
+    private(set) var workingPrefix: String?
+    private(set) var workingRevision = 0
+    private(set) var needsWorkingRefresh = false
 
     init(path: String, detail: String) {
         self.path = path
         self.detail = detail
         self.stage = FileDiffStage(source: nil, path: path)
+    }
+
+    func invalidateWorking() {
+        workingRevision += 1
+        needsWorkingRefresh = true
+        stage.update(.loading)
+    }
+
+    func installWorking(_ result: FileDiffStage.Comparison, prefix: String?) {
+        workingRevision += 1
+        if let prefix { workingPrefix = prefix }
+        needsWorkingRefresh = false
+        stage.update(result)
+    }
+
+    func installFixed(_ result: FileDiffStage.Comparison) {
+        workingRevision += 1
+        workingPrefix = nil
+        needsWorkingRefresh = false
+        stage.update(result)
+    }
+
+    static func workingContent(path: String, changes: Fields?, base: Fields?) async -> FileDiffStage.Comparison {
+        guard let prefix = base?["prefix"] as? String, changes?["repo"] as? Bool == true,
+              changes?["prefix"] as? String == prefix, let files = changes?["files"] as? [Fields] else {
+            return .unavailable("The working-tree comparison is unavailable.")
+        }
+        let before: String
+        if let file = files.first(where: { $0["path"] as? String == path }) {
+            switch file["source"] as? String {
+            case "present": return .unavailable("The file is back on disk. Open it from Files to view its current text.")
+            case "absent":
+                guard base?["state"] as? String == "text", let text = base?["text"] as? String else {
+                    return .unavailable("The deleted text is unavailable.")
+                }
+                guard !text.isEmpty else { return .unavailable("The file is deleted. The last committed file had no text.") }
+                before = text
+            default: return .unavailable("The working-tree file could not be verified.")
+            }
+        } else {
+            // A missing row is conclusive only in a complete result from the same repository.
+            guard changes?["limited"] as? Bool == false else {
+                return .unavailable("The Git read limit prevents a complete comparison.")
+            }
+            before = ""
+        }
+        let job = Task.detached(priority: .utility) { CodeChangeDiff.compare(base: before, current: "") }
+        let model = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+        return model.map(FileDiffStage.Comparison.ready) ?? .unavailable("This comparison is too large to display.")
     }
 }

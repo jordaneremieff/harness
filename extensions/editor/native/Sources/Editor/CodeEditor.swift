@@ -19,6 +19,8 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     private var comparisonRevision = 0
     private var comparedRevision: Int?
     private var lastComparison: CodeChangeDiff?
+    private var changePeek: SourceChangePeek?
+    private var changePeekLines: ClosedRange<Int>?
     private var decorationTimer: Timer?
     private var decorationTask: Task<Void, Never>?
     private var decorationRevision = 0
@@ -36,6 +38,8 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     var onStatus: ((String) -> Void)?
     var onChange: (() -> Void)?
     var onSourceMenu: ((SourceMenuLocation) -> NSMenu?)?
+    var onGutterChange: ((CodeChangeHunkID, Int) -> Bool)?
+    var shownChangePeek: CodeChangeHunkID? { changePeek?.change }
     var onNote: ((Fields) -> Void)?
     var onAsk: ((TrackedDraftRange) -> Void)?
     var onReviewChange: (() -> Void)?
@@ -102,6 +106,10 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         textView.selectionChanged = { [weak self] in self?.onSelectionChange?() }
         textView.selectionCharacters.onReady = { [weak self] in self?.onSelectionChange?() }
         textView.onSourceMenu = { [weak self] location in self?.onSourceMenu?(location) }
+        scroll.gutter.onChangeClick = { [weak self] line in
+            guard let self, let id = change(atLine: line) else { return false }
+            return onGutterChange?(id, line) ?? false
+        }
         textView.onCompositionEnd = { [weak self] in
             guard let self else { return }
             if comparisonPending { scheduleDecorations() }
@@ -110,6 +118,13 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         textView.onCoordinateEdit = { [weak self] edit in
             guard let self else { return }
             comparisonRevision += 1
+            if let peek = changePeek {
+                // Change the document frame after text storage finishes its edit callback.
+                DispatchQueue.main.async { [weak self, weak peek] in
+                    guard let self, let peek, changePeek === peek, comparison == nil else { return }
+                    closeChangePeek()
+                }
+            }
             revisionMap.edit(edit)
             if !textView.threadMarks.isEmpty { scroll.gutter.needsLayout = true }
         }
@@ -165,16 +180,20 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     }
 
     /// Nil is unavailable. Empty text is a known, comparable base.
-    func setBaseText(_ text: String?) {
-        switch (gitBase, text) {
-        case (.none, .none): return
-        case let (.some(previous), .some(next)) where previous.utf8.elementsEqual(next.utf8): return
-        default: break
+    func setBaseText(_ text: String?, prepared: CodeChangeDiff? = nil) {
+        if prepared == nil {
+            switch (gitBase, text) {
+            case (.none, .none): return
+            case let (.some(previous), .some(next)) where previous.utf8.elementsEqual(next.utf8): return
+            default: break
+            }
         }
         gitBase = text
         comparisonRevision += 1
-        lastComparison = nil
-        publishChangeMarks(nil)
+        lastComparison = prepared
+        if prepared != nil { comparedRevision = comparisonRevision }
+        closeChangePeek(returnFocus: true)
+        publishChangeMarks(prepared)
         onComparison?()
         scheduleDecorations(immediate: true)
     }
@@ -213,6 +232,124 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
         guard let range = changeAskRange(id), let onAsk else { return false }
         onAsk(track(range))
         return true
+    }
+
+    @discardableResult
+    func showChangePeek(_ id: CodeChangeHunkID, atLine: Int? = nil, canRevert: @escaping () -> Bool,
+                        onRevert: @escaping (CodeChangeHunkID) -> Void, onAsk: @escaping (CodeChangeHunkID) -> Void,
+                        onNoteFile: (() -> Void)?, onStep: @escaping (Int, CodeChangeHunkID) -> Void,
+                        onShowDiff: ((CodeChangeHunkID) -> Void)? = nil) -> Bool {
+        guard let comparison, let hunk = comparison.hunk(id), !textView.isHiddenOrHasHiddenAncestor,
+              textView.window != nil else { return false }
+        let first = hunk.newLines.first ?? hunk.sourceLine
+        let last = hunk.newLines.last ?? hunk.sourceLine
+        let range = NSUnionRange(textView.lineRange(first), textView.lineRange(last))
+        textView.unfold(intersecting: range)
+        let view = changePeek ?? SourceChangePeek(path: doc)
+        changePeekLines = first...last
+        changePeek = view
+        view.onClose = { [weak self] in self?.closeChangePeek(returnFocus: true) }
+        func writable(_ editor: CodeEditor) -> Bool { !editor.conflicted && editor.textView.isEditable && canRevert() }
+        view.onRevert = { [weak self] selected in
+            guard let self, currentPeek(selected) != nil, writable(self) else { return }
+            closeChangePeek(returnFocus: true)
+            onRevert(selected)
+        }
+        view.onAsk = { [weak self] selected in
+            guard let self, currentPeek(selected) != nil, self.onAsk != nil, changeAskRange(selected) != nil else { return }
+            closeChangePeek(returnFocus: false)
+            onAsk(selected)
+        }
+        view.onNoteFile = onNoteFile.map { note in { [weak self] selected in
+            guard let self, currentPeek(selected) != nil else { return }
+            closeChangePeek(returnFocus: false)
+            note()
+        } }
+        view.onCopyOld = { [weak self] selected in self?.copyChangePeekOldText(selected) }
+        view.onStep = { [weak self] direction, selected in
+            guard let self, currentPeek(selected) != nil else { return }
+            onStep(direction, selected)
+        }
+        view.onShowDiff = onShowDiff.map { show in { [weak self] selected in
+            guard self?.currentPeek(selected) != nil else { return }
+            show(selected)
+        } }
+        view.show(comparison, id: id, canRevert: writable(self), canAsk: self.onAsk != nil && changeAskRange(id) != nil)
+        if view.superview == nil { textView.addSubview(view) }
+        scroll.onChangePeekViewport = { [weak self] in self?.layoutChangePeek() }
+        focus()
+        layoutChangePeek(reveal: true)
+        scroll.exposeChangePeek(changePeek)
+        return changePeek != nil
+    }
+
+    private func layoutChangePeek(reveal: Bool = false) {
+        guard let peek = changePeek, let lines = changePeekLines else { return }
+        if textView.isHidden(line: lines.upperBound) { closeChangePeek(); return }
+        let tail = textView.contents(of: lines.upperBound)
+        guard let last = textView.caretRect(at: max(tail.location, NSMaxRange(tail) - 1)) else { return }
+        let clip = scroll.contentView
+        let viewport = textView.convert(clip.bounds, from: clip)
+        let margin = min(textView.textContainerInset.width, floor(viewport.width / 8))
+        let width = max(0, viewport.width - 2 * margin)
+        let preferred = peek.preferredHeight(maximum: min(280, viewport.height * 0.55), width: width)
+        let anchor = textView.sourceRow(at: last.midY)?.rect ?? last
+        let topEdge = anchor.maxY
+        // Keep the adjacent source row visible even if the hunk spans more than the viewport.
+        let limit = topEdge + max(0, viewport.height - anchor.height)
+        let desiredBottom = min(limit, topEdge + preferred)
+        // The lower edge can be outside the currently laid-out source on first reveal.
+        if let layout = textView.layoutManager, let container = textView.textContainer {
+            let origin = textView.textContainerOrigin
+            let strip = NSRect(x: 0, y: desiredBottom - origin.y, width: max(1, viewport.maxX - origin.x), height: 1)
+            layout.ensureLayout(forBoundingRect: strip, in: container)
+        }
+        let bottomRow = textView.sourceRow(at: desiredBottom)?.rect
+        let bottomEdge = bottomRow.map { row in
+            desiredBottom > row.minY ? min(limit, row.maxY) : desiredBottom
+        } ?? desiredBottom
+        let frame = NSRect(x: viewport.minX + margin, y: topEdge, width: width, height: bottomEdge - topEdge)
+        if peek.frame != frame { peek.frame = frame }
+        scroll.gutter.changePeekCoverage = frame.height > 0 ? frame.minY..<frame.maxY : nil
+        scroll.setChangePeekBottom(frame.maxY + textView.textContainerInset.height)
+        guard reveal, let first = textView.caretRect(at: textView.lineRange(lines.lowerBound).location) else { return }
+        let top = min(first.minY, frame.minY)
+        let bottom = frame.maxY
+        var offset = clip.bounds.origin
+        if bottom - top > viewport.height { offset.y += bottom - viewport.maxY }
+        else if top < viewport.minY { offset.y += top - viewport.minY }
+        else if bottom > viewport.maxY { offset.y += bottom - viewport.maxY }
+        let constrained = clip.constrainBoundsRect(NSRect(origin: offset, size: clip.bounds.size)).origin
+        if constrained != clip.bounds.origin {
+            clip.scroll(to: constrained)
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    private func currentPeek(_ id: CodeChangeHunkID) -> CodeChangeDiff? {
+        guard shownChangePeek == id, let comparison, comparison.hunk(id) != nil,
+              !textView.isHiddenOrHasHiddenAncestor else { return nil }
+        return comparison
+    }
+
+    private func copyChangePeekOldText(_ id: CodeChangeHunkID) {
+        guard let comparison = currentPeek(id), let hunk = comparison.hunk(id), !hunk.oldLines.isEmpty else { return }
+        let old = comparison.oldLines[hunk.oldLines].lazy.map(\.text).joined(separator: "")
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(old, forType: .string)
+    }
+
+    func closeChangePeek(returnFocus: Bool = false) {
+        guard let peek = changePeek else { return }
+        changePeek = nil
+        changePeekLines = nil
+        scroll.onChangePeekViewport = nil
+        peek.removeFromSuperview()
+        scroll.exposeChangePeek(nil)
+        scroll.gutter.changePeekCoverage = nil
+        scroll.setChangePeekBottom(nil)
+        if returnFocus, !textView.isHiddenOrHasHiddenAncestor { focus() }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -360,6 +497,7 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard !stopped else { return }
+        closeChangePeek(returnFocus: true)
         let firstPendingEdit = !pending
         pending = true
         editGeneration += 1
@@ -373,6 +511,8 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
 
     func stop() {
         stopped = true
+        closeChangePeek()
+        onGutterChange = nil
         debounce?.cancel()
         debounce = nil
         decorationTimer?.invalidate()

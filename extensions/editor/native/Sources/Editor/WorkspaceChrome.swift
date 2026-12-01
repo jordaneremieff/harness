@@ -39,7 +39,10 @@ final class WorkspaceChrome: NSView {
     var onIndentationMenu: (() -> NSMenu)?
     var onLanguageMenu: (() -> NSMenu)?
     var onGeometryChange: (() -> Void)?
-    var onNote: ((String, String) -> Void)?
+    enum ContextMenuTarget {
+        case branch(String), sidebarHeader(String?), sidebarButton, changes, diff, wrap
+    }
+    var onContextMenu: ((ContextMenuTarget) -> NSMenu?)?
     /// Returns the sidebar width that shows its content in full, when the content has one.
     var onFitSidebar: (() -> CGFloat?)?
 
@@ -56,9 +59,9 @@ final class WorkspaceChrome: NSView {
     private let sidebarEdge = WorkspaceDivider(label: "Sidebar width")
     private var columnEdges: [WorkspaceDivider] = []
     private var rowEdges: [WorkspaceDivider] = []
-    private let folder: NSTextField
+    private let folder: WorkspaceMenuLabel
     private let status = NSTextField(labelWithString: "")
-    private let branch = NSTextField(labelWithString: "")
+    private let branch = WorkspaceMenuLabel("", opensMenuOnClick: true)
     private let position = NSTextField(labelWithString: "")
     private var fullPosition = ""
     private var compactPosition: String?
@@ -137,7 +140,7 @@ final class WorkspaceChrome: NSView {
 
     init(root: String, defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        folder = NSTextField(labelWithString: URL(fileURLWithPath: root).lastPathComponent)
+        folder = WorkspaceMenuLabel(URL(fileURLWithPath: root).lastPathComponent)
         super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         if let stored = defaults.object(forKey: Self.sidebarKey) as? Double, stored.isFinite, (1...10_000).contains(stored) {
             sidebarChoice = stored
@@ -159,16 +162,22 @@ final class WorkspaceChrome: NSView {
         diffButton.isHidden = true
         for view in [sidebarButton, changes, diffButton, branch, status, details, position, indentation, language, format, session, wrap, more] { foot.addSubview(view) }
 
-        for (name, button) in panels { button.run = { [weak self] in self?.onSidebar?(name) } }
-        panels[0].button.context = { [weak self] in
-            guard let self else { return NSMenu() }
-            let menu = noteMenu("folder", "")
-            menu.insertItem(WorkspaceChoice("Refresh Files") { [weak self] in self?.onCommand?("refreshFiles") }, at: 0)
-            return menu.editorContextMenu(in: window)
+        for (name, button) in panels {
+            button.run = { [weak self] in self?.onSidebar?(name) }
+            button.context = { [weak self] in self?.onContextMenu?(.sidebarHeader(name)) ?? NSMenu() }
+        }
+        sidebarHeader.context = { [weak self] in self?.onContextMenu?(.sidebarHeader(nil)) }
+        folder.context = { [weak self] in self?.onContextMenu?(.sidebarHeader(nil)) }
+        branch.context = { [weak self] in
+            guard let self else { return nil }
+            return onContextMenu?(.branch(branch.stringValue))
         }
         sidebarButton.run = { [weak self] in self?.onCommand?("sidebar") }
+        sidebarButton.context = { [weak self] in self?.onContextMenu?(.sidebarButton) ?? NSMenu() }
         changes.run = { [weak self] in self?.onSidebar?("git") }
+        changes.context = { [weak self] in self?.onContextMenu?(.changes) ?? NSMenu() }
         diffButton.run = { [weak self] in self?.onToggleDiff?() }
+        diffButton.context = { [weak self] in self?.onContextMenu?(.diff) ?? NSMenu() }
         more.run = { [weak self] in
             guard let self else { return }
             openMenu(onMenu?(), at: more)
@@ -181,12 +190,11 @@ final class WorkspaceChrome: NSView {
             guard let self else { return }
             openMenu(onLanguageMenu?(), at: language)
         }
-        more.context = { [weak self] in self?.onPaneMenu?() ?? NSMenu() }
+        more.context = { [weak self] in self?.onMenu?() ?? NSMenu() }
+        indentation.context = { [weak self] in self?.onIndentationMenu?() ?? NSMenu() }
+        language.context = { [weak self] in self?.onLanguageMenu?() ?? NSMenu() }
         wrap.run = { [weak self] in self?.onCommand?("wrap") }
-        wrap.context = { [weak self] in
-            guard let self else { return NSMenu() }
-            return noteMenu("setting", "line-wrap").editorContextMenu(in: window)
-        }
+        wrap.context = { [weak self] in self?.onContextMenu?(.wrap) ?? NSMenu() }
         hideMessage.run = { [weak self] in self?.clearMessage() }
 
         sidebarEdge.onDrag = { [weak self] position in self?.resizeSidebar(to: position) }
@@ -223,15 +231,10 @@ final class WorkspaceChrome: NSView {
     }
 
     private func openMenu(_ menu: NSMenu?, at button: NSView) {
-        guard let menu, menu.numberOfItems > 0, button.window != nil else { return }
+        guard let window = button.window, let menu = menu?.editorContextMenu(in: window), menu.numberOfItems > 0 else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY), in: button)
     }
 
-    private func noteMenu(_ kind: String, _ key: String) -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(WorkspaceChoice("Note on this \(kind)…") { [weak self] in self?.onNote?(kind, key) })
-        return menu
-    }
     override func menu(for event: NSEvent) -> NSMenu? { onPaneMenu?() }
 
     // MARK: Overlays
@@ -463,7 +466,9 @@ final class WorkspaceChrome: NSView {
         tab.onPress = { [weak self] in self?.onSelect?(key) }
         tab.onKeep = { [weak self] in self?.onKeepTab?(key) }
         tab.onClose = { [weak self] in self?.onClose?(key) }
-        tab.onMenu = { [weak self] in self?.onTabMenu?(key) ?? NSMenu() }
+        tab.onMenu = { [weak self, weak tab] in
+            (self?.onTabMenu?(key) ?? NSMenu()).editorContextMenu(in: tab?.window)
+        }
         tab.onDragStart = { [weak self, weak tab] press in
             guard let self, let tab else { return false }
             return beginDrag(tab, pressedAt: press)

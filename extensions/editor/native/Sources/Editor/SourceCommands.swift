@@ -68,7 +68,7 @@ extension CommandRegistry {
         let fold: CommandMenuEntry = .command(
             target.line.map(target.editor.textView.isFolded(line:)) == true ? "fold.unfold" : "fold.selection")
         let engagement: [CommandMenuEntry] = ["collaboration.ask", "collaboration.addNote"]
-        let changes: [CommandMenuEntry] = ["git.showChange", "git.revertChange", "change.next", "change.previous"]
+        let changes: [CommandMenuEntry] = ["git.showChange", "git.revertChange", "change.next", "change.previous", "git.toggleDiff"]
         let groups: [[CommandMenuEntry]]
         switch target.location.area {
         case .text:
@@ -77,7 +77,7 @@ extension CommandRegistry {
                 ["edit.cut", "edit.copy", "edit.paste", "edit.selectAll"],
                 ["find.find", "find.project", .submenu("Go to", ["go.line", "go.symbol", "bracket.jump"])],
                 ["text.lineComment", fold, .submenu("Edit", ["find.replace", "line.select", "text.indent", "text.outdent"])],
-                changes + ["git.toggleDiff"],
+                changes,
                 [.submenu("Copy Path", ["file.copyPath", "file.copyRelativePath", "file.copyReference"]), "file.revealSidebar", "file.revealFinder"],
                 ["collaboration.noteFile"],
             ]

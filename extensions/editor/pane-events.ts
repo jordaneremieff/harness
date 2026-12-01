@@ -20,6 +20,7 @@ export type ShowEvent = {
 };
 export type PaneEvent =
 	| { type: "workspace"; seq: number }
+	| { type: "git"; prefixes: string[] }
 	| FileEvent
 	| { type: "attach"; participant: Participant; doc?: string; line?: number }
 	| ShowEvent

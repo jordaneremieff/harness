@@ -509,21 +509,44 @@ export class Workspace {
 		this.#setAuthor(row.doc, row.rev, row.author);
 	}
 
+	#diskHash(target: Location, stamp: string): string {
+		if (this.#lastDiskCheck?.doc !== target.doc || this.#lastDiskCheck.stamp !== stamp) {
+			this.#lastDiskCheck = { doc: target.doc, stamp, hash: digest(readBytes(target)) };
+		}
+		return this.#lastDiskCheck.hash;
+	}
+
 	#dirtyDisk(row: Document, target: Location | undefined): boolean {
 		if (!target) return true;
 		if (!target.stat) return row.base !== null;
 		if (row.base === null) return true;
 		const stamp = signature(target.stat);
 		if (stamp === row.stamp) return false;
-		if (this.#lastDiskCheck?.doc !== row.doc || this.#lastDiskCheck.stamp !== stamp) {
-			try {
-				this.#lastDiskCheck = { doc: row.doc, stamp, hash: digest(readBytes(target)) };
-			} catch (error) {
-				if (error instanceof EditorError || (error as NodeJS.ErrnoException).code) return true;
-				throw error;
-			}
+		try {
+			return this.#diskHash(target, stamp) !== row.base;
+		} catch (error) {
+			if (error instanceof EditorError || (error as NodeJS.ErrnoException).code) return true;
+			throw error;
 		}
-		return this.#lastDiskCheck.hash !== row.base;
+	}
+
+	// Compare the bytes a save would write. An unreadable or replaced path must not clear a draft by accident.
+	#matchingDisk(
+		row: Pick<Document, "doc" | "base" | "stamp" | "eol" | "bom">,
+		text: string,
+		size: number,
+		target?: Location,
+	) {
+		if (row.base === null) return;
+		try {
+			const file = target ?? locate(this.root, row.doc);
+			if (file.doc !== row.doc || file.stat?.size !== BigInt(size)) return;
+			const stamp = signature(file.stat);
+			const base = stamp === row.stamp ? row.base : this.#diskHash(file, stamp);
+			if (digest(encode(text, row.eol, row.bom === 1)) === base) return { base, stamp };
+		} catch (error) {
+			if (!(error instanceof EditorError) && !(error as NodeJS.ErrnoException).code) throw error;
+		}
 	}
 
 	#peek(doc: string, row: Document | undefined): Location | undefined {
@@ -641,7 +664,7 @@ export class Workspace {
 	replaceProjectText(previous: ProjectText, text: string, author = YOU): { doc: string; rev: number } {
 		const { doc, eol, bom } = previous;
 		plainText(text);
-		assertFileSize(text, eol, bom);
+		const size = assertFileSize(text, eol, bom);
 		return this.#transaction(true, () => {
 			const row = this.#get(doc);
 			if (row?.seq !== previous.seq)
@@ -651,16 +674,15 @@ export class Workspace {
 				throw new EditorError("The disk file changed during replace. Search again.", "conflict");
 			}
 			const rev = (row?.rev ?? 0) + 1;
-			if (!row)
-				this.#add(
-					{ doc, rev, dirty: 1, author, base: previous.base, stamp: previous.stamp, eol, bom: Number(bom) as 0 | 1 },
-					text,
-				);
+			const basis = { doc, base: previous.base, stamp: previous.stamp, eol, bom: Number(bom) as 0 | 1 };
+			const match = this.#matchingDisk(basis, text, size, target);
+			const dirty = match ? 0 : 1;
+			if (!row) this.#add({ ...basis, ...match, rev, dirty, author }, text);
 			else {
 				this.#sql("UPDATE bodies SET text = ? WHERE doc = ?").run(text, doc);
 				this.#sql(
-					"UPDATE documents SET rev = ?, dirty = 1, base = ?, stamp = ?, eol = ?, bom = ?, seq = ? WHERE doc = ?",
-				).run(rev, previous.base, previous.stamp, eol, Number(bom), this.#bump(), doc);
+					"UPDATE documents SET rev = ?, dirty = ?, base = ?, stamp = ?, eol = ?, bom = ?, seq = ? WHERE doc = ?",
+				).run(rev, dirty, match?.base ?? basis.base, match?.stamp ?? basis.stamp, eol, basis.bom, this.#bump(), doc);
 				this.#setAuthor(doc, rev, author);
 			}
 			return { doc, rev };
@@ -760,13 +782,21 @@ export class Workspace {
 			}
 			withinText(old, start, end);
 			const next = old.slice(0, start) + replacement + old.slice(end);
-			assertFileSize(next, row.eol, row.bom === 1);
+			const size = assertFileSize(next, row.eol, row.bom === 1);
 			if (next === old) return { doc, rev: row.rev, dirty: row.dirty === 1 };
 			const rev = row.rev + 1;
+			const match = this.#matchingDisk(row, next, size);
 			this.#sql("UPDATE bodies SET text = ? WHERE doc = ?").run(next, doc);
-			this.#sql("UPDATE documents SET rev = ?, dirty = 1, seq = ? WHERE doc = ?").run(rev, this.#bump(), doc);
+			this.#sql("UPDATE documents SET rev = ?, dirty = ?, base = ?, stamp = ?, seq = ? WHERE doc = ?").run(
+				rev,
+				match ? 0 : 1,
+				match?.base ?? row.base,
+				match?.stamp ?? row.stamp,
+				this.#bump(),
+				doc,
+			);
 			this.#setAuthor(doc, rev, author);
-			return { doc, rev, dirty: true };
+			return { doc, rev, dirty: !match };
 		});
 	}
 

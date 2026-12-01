@@ -44,7 +44,9 @@ final class WorkspaceButton: NSButton {
         contentTintColor = preferredTint ?? (isOn ? WorkspaceStyle.theme.text : WorkspaceStyle.theme.secondaryText)
         needsDisplay = true
     }
-    override func menu(for event: NSEvent) -> NSMenu? { context?() ?? super.menu(for: event) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        context?().editorContextMenu(in: window) ?? super.menu(for: event)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         if isEnabled, isOn || hovering || isHighlighted {
@@ -103,9 +105,44 @@ extension NSMenu {
     }
 }
 
+@MainActor
+final class WorkspaceMenuLabel: NSTextField {
+    var context: (() -> NSMenu?)?
+    private let opensMenuOnClick: Bool
+
+    init(_ title: String, opensMenuOnClick: Bool = false) {
+        self.opensMenuOnClick = opensMenuOnClick
+        super.init(frame: .zero)
+        stringValue = title
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        if opensMenuOnClick { setAccessibilityRole(.menuButton) }
+    }
+    required init?(coder: NSCoder) { nil }
+    override func menu(for event: NSEvent) -> NSMenu? { context?()?.editorContextMenu(in: window) }
+    override func mouseDown(with event: NSEvent) {
+        if !showMenu() { super.mouseDown(with: event) }
+    }
+    override func accessibilityPerformPress() -> Bool { showMenu() || super.accessibilityPerformPress() }
+
+    private func showMenu() -> Bool {
+        guard opensMenuOnClick, let window, let menu = context?()?.editorContextMenu(in: window),
+              menu.numberOfItems > 0 else { return false }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY), in: self)
+        return true
+    }
+}
+
 /// A flat surface with an optional line along one edge.
 @MainActor
 final class WorkspaceRegion: NSView {
+    var context: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? {
+        context?()?.editorContextMenu(in: window) ?? super.menu(for: event)
+    }
     enum Edge { case top, bottom }
     /// The role of a surface; its colour follows the theme.
     enum Surface { case chrome, content, bar, panel }

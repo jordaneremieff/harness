@@ -180,6 +180,19 @@ struct CodeEditorTests {
         try #require(button("Show", in: editor.scroll)).performClick(nil)
         #expect(view.visibleRect.minY > start)
         #expect(view.selectedRange() == selection)
+        let dismiss = try #require(button("Close", in: editor.scroll))
+        var outer: NSView? = dismiss
+        while outer != nil, outer?.accessibilityLabel() != "External change details" { outer = outer?.superview }
+        let details = try #require(outer)
+        for width in [818, 255] {
+            editor.scroll.setFrameSize(NSSize(width: width, height: 450))
+            editor.scroll.layoutSubtreeIfNeeded()
+            let rect = details.convert(details.bounds, to: editor.scroll)
+            #expect(!rect.isEmpty && editor.scroll.bounds.contains(rect))
+            #expect(details.window === view.window)
+        }
+        dismiss.performClick(nil)
+        #expect(details.superview == nil)
         try #require(button("Undo", in: editor.scroll)).performClick(nil)
         #expect(view.string == before)
         #expect(editor.reviews.isEmpty)

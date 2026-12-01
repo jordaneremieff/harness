@@ -13,6 +13,45 @@ final class CodeScrollView: NSScrollView {
     private var docked = false
     private var dockHeight: CGFloat = 0
     var requestHeight: CGFloat = 240
+    var onChangePeekViewport: (() -> Void)?
+    private var changePeekBottom: CGFloat?
+    private var heightBeforeChangePeek: CGFloat?
+    private weak var accessibleChangePeek: SourceChangePeek?
+
+    // The text area's accessibility child list omits the overlay, even though direct hits find it.
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren()
+        guard let peek = accessibleChangePeek, !peek.isHiddenOrHasHiddenAncestor else { return children }
+        let native = children ?? []
+        if native.contains(where: { ($0 as AnyObject) === peek }) { return native }
+        return native + [peek]
+    }
+
+    func exposeChangePeek(_ peek: SourceChangePeek?) {
+        guard accessibleChangePeek !== peek else { return }
+        accessibleChangePeek?.setAccessibilityParent(nil)
+        accessibleChangePeek = peek
+        peek?.setAccessibilityParent(self)
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+    }
+
+    func setChangePeekBottom(_ bottom: CGFloat?) {
+        guard bottom != changePeekBottom, let text = documentView as? CodeTextView else { return }
+        let previous = changePeekBottom
+        changePeekBottom = bottom
+        let viewport = contentView.bounds.size
+        let documentHeight = text.frame.height
+        if let bottom, bottom > documentHeight { heightBeforeChangePeek = heightBeforeChangePeek ?? documentHeight }
+        text.minSize = NSSize(width: viewport.width, height: max(viewport.height, bottom ?? 0))
+        if let bottom, bottom > text.frame.height {
+            text.setFrameSize(NSSize(width: text.frame.width, height: bottom))
+        } else if bottom == nil, let original = heightBeforeChangePeek {
+            heightBeforeChangePeek = nil
+            if text.frame.height <= max(viewport.height, previous ?? 0) {
+                text.setFrameSize(NSSize(width: text.frame.width, height: max(original, viewport.height)))
+            }
+        }
+    }
 
     func bindSourceMargins(to text: CodeTextView) {
         gutter.editor = text
@@ -91,18 +130,21 @@ final class CodeScrollView: NSScrollView {
         minimap.needsDisplay = true
         caretOverlay.synchronize(restart: false)
         if request != nil || !changeNotice.isHidden { needsLayout = true }
+        onChangePeekViewport?()
     }
 
     override func layout() {
         super.layout()
         guard let text = documentView as? CodeTextView else { return }
         let viewport = contentView.bounds.size
-        if text.minSize != viewport { text.minSize = viewport }
+        let minimum = NSSize(width: viewport.width, height: max(viewport.height, changePeekBottom ?? 0))
+        if text.minSize != minimum { text.minSize = minimum }
         let frame = text.frame.size
-        let size = NSSize(width: max(frame.width, viewport.width), height: max(frame.height, viewport.height))
+        let size = NSSize(width: max(frame.width, minimum.width), height: max(frame.height, minimum.height))
         if size != frame { text.setFrameSize(size) }
         text.updateWrapWidth(viewport.width)
         layoutCollaborationOverlays(text)
+        onChangePeekViewport?()
     }
 
     func showRequest(_ view: RequestCardView?, anchor: TrackedDraftRange?) {
@@ -126,7 +168,7 @@ final class CodeScrollView: NSScrollView {
         guard !editor.reviews.isEmpty else { return }
         if changeNotice.isHidden { updateChangeNotice(editor) }
         layoutSubtreeIfNeeded()
-        changeNotice.showLatest(in: editor, fallback: contentView)
+        changeNotice.showLatest(in: editor)
     }
 
     func repositionCollaboration() {
@@ -160,6 +202,7 @@ final class CodeScrollView: NSScrollView {
             let width = min(330, max(0, viewport.width - 12))
             changeNotice.frame = width >= 135 && viewport.height >= 36
                 ? NSRect(x: viewport.maxX - width - 6, y: viewport.maxY - 36, width: width, height: 30) : .zero
+            changeNotice.layoutComparison(in: viewport)
         }
     }
 }

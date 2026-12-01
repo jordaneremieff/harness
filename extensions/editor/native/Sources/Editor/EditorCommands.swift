@@ -126,6 +126,7 @@ struct EditorCommand {
 
 enum CommandMenuEntry: ExpressibleByStringLiteral {
     case command(String)
+    case contextual(EditorCommand, toolTip: String?)
     case submenu(String, [CommandMenuEntry])
 
     init(stringLiteral value: String) { self = .command(value) }
@@ -197,50 +198,74 @@ final class CommandRegistry {
         let shortcut: String?
     }
 
+    func contextMenu(_ entries: [[CommandMenuEntry]]) -> NSMenu {
+        menu(entries: entries, hideUnavailable: true, contextual: true)
+    }
+
+    func menuAction(_ id: String, _ title: String, toolTip: String? = nil,
+                    isEnabled: @escaping @MainActor () -> Bool = { true }, isOn: (@MainActor () -> Bool)? = nil,
+                    run: @escaping @MainActor () -> Void) -> CommandMenuEntry {
+        var choice = EditorCommand(id, title, isEnabled: isEnabled, isOn: isOn, run: run)
+        choice.shortcut = command(id)?.shortcut
+        return .contextual(choice, toolTip: toolTip)
+    }
+
     func menu(entries: [[CommandMenuEntry]], at target: SourceCommandTarget? = nil,
               hideUnavailable: Bool = false, alwaysShow: Set<String> = []) -> NSMenu {
+        menu(entries: entries, at: target, hideUnavailable: hideUnavailable, alwaysShow: alwaysShow, contextual: target != nil)
+    }
+
+    private func menu(entries: [[CommandMenuEntry]], at target: SourceCommandTarget? = nil,
+                      hideUnavailable: Bool, alwaysShow: Set<String> = [], contextual: Bool) -> NSMenu {
         let targetAvailable = target?.isAvailable() ?? false
+        func makeMenu(_ title: String = "") -> NSMenu {
+            let menu = NSMenu(title: title)
+            if contextual { menu.allowsContextMenuPlugIns = false }
+            return menu
+        }
+        func actionRow(_ command: EditorCommand, title: String, enabled: Bool, on: Bool,
+                       toolTip: String? = nil, run: @escaping @MainActor () -> Void) -> MenuRow? {
+            guard enabled || !hideUnavailable || alwaysShow.contains(command.id) else { return nil }
+            let shortcut = command.shortcut?.wordLabel
+            let item = WorkspaceChoice(shortcut.map { title + "   " + $0 } ?? title, run)
+            item.representedObject = command.id
+            item.toolTip = toolTip
+            item.isEnabled = enabled
+            if on { item.state = .on }
+            return MenuRow(item: item, title: title, shortcut: shortcut)
+        }
         func row(for entry: CommandMenuEntry) -> MenuRow? {
-            let id: String
             switch entry {
-            case .command(let key): id = key
+            case .command(let id):
+                guard let command = command(id) else { return nil }
+                if let target {
+                    guard let action = command.source else { return nil }
+                    return actionRow(command, title: action.title?(target) ?? command.title,
+                                     enabled: targetAvailable && action.isEnabled(target), on: action.isOn?(target) == true) { [weak self] in
+                        self?.run(id, at: target)
+                    }
+                }
+                return actionRow(command, title: command.resolvedTitle, enabled: command.isEnabled(), on: command.isOn?() == true) { [weak self] in
+                    self?.run(id)
+                }
+            case .contextual(let command, let toolTip):
+                guard target == nil else { return nil }
+                return actionRow(command, title: command.resolvedTitle, enabled: command.isEnabled(), on: command.isOn?() == true,
+                                 toolTip: toolTip) {
+                    guard command.isEnabled() else { return }
+                    command.run()
+                }
             case .submenu(let title, let entries):
                 let children = entries.compactMap(row(for:))
                 guard !children.isEmpty else { return nil }
-                let submenu = NSMenu(title: title)
+                let submenu = makeMenu(title)
                 populate(submenu, groups: [children])
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.submenu = submenu
                 return MenuRow(item: item, title: title, shortcut: nil)
             }
-            guard let command = command(id), target == nil || command.source != nil else { return nil }
-            let title: String
-            let enabled: Bool
-            let on: Bool
-            if let target, let action = command.source {
-                enabled = targetAvailable && action.isEnabled(target)
-                guard enabled || !hideUnavailable || alwaysShow.contains(id) else { return nil }
-                title = action.title?(target) ?? command.title
-                on = action.isOn?(target) == true
-            } else {
-                enabled = command.isEnabled()
-                guard enabled || !hideUnavailable || alwaysShow.contains(id) else { return nil }
-                title = command.resolvedTitle
-                on = command.isOn?() == true
-            }
-            let shortcut = command.shortcut?.wordLabel
-            let label = shortcut.map { title + "   " + $0 } ?? title
-            let item = WorkspaceChoice(label) { [weak self] in
-                if let target { self?.run(id, at: target) }
-                else { self?.run(id) }
-            }
-            item.representedObject = id
-            item.isEnabled = enabled
-            if on { item.state = .on }
-            return MenuRow(item: item, title: title, shortcut: shortcut)
         }
-        let menu = NSMenu()
-        if target != nil { menu.allowsContextMenuPlugIns = false }
+        let menu = makeMenu()
         populate(menu, groups: entries.map { $0.compactMap(row(for:)) })
         return menu
     }

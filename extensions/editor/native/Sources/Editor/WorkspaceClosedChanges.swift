@@ -51,10 +51,14 @@ final class WorkspaceClosedChanges {
         fill()
     }
 
-    func invalidateBase() {
+    func invalidateBase(in prefixes: Set<String>? = nil) {
         guard !stopped else { return }
-        for task in running.values { task.cancel() }
-        entries = entries.mapValues { Entry(revision: $0.revision) }
+        for (path, entry) in entries {
+            if let prefixes, case .repository(let draft) = entry.scope, !prefixes.contains(draft.repositoryPrefix) { continue }
+            if prefixes != nil, case .outside = entry.scope { continue }
+            running[path]?.cancel()
+            entries[path] = Entry(revision: entry.revision)
+        }
         publish()
         fill()
     }

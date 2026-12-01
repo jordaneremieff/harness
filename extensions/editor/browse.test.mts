@@ -8,6 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { gitPaneBase, gitPaneChanges } from "./browse-git.ts";
 import { browse } from "./browse.ts";
+import { PaneGitWatch } from "./pane-git-watch.ts";
 import { startPaneService } from "./pane-service.ts";
 import { browsePage } from "./results.ts";
 
@@ -472,6 +473,159 @@ test("pane Git scopes both replies to the nearest repository over its private AP
 		text: "original\n",
 	});
 	await assert.rejects(browse(root, { op: "gitChanges" }), /Unknown file navigation operation/);
+});
+
+async function freshnessPane(t: Parameters<typeof fixture>[0], root: string) {
+	const service = await startPaneService({
+		root,
+		agentDir: await fixture(t),
+		paneId: randomUUID(),
+		participant: { id: "ordinary:git-freshness", label: "Pi", kind: "ordinary" },
+		appPid: process.pid,
+	});
+	t.after(() => service.close());
+	const call = async (op: string, fields: Record<string, unknown> = {}, signal = AbortSignal.timeout(4000)) => {
+		const response = await fetch(`http://127.0.0.1:${service.port}/api`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${service.token}` },
+			body: JSON.stringify({ op, ...fields }),
+			signal,
+		});
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+	let { cursor } = await call("events", { since: 0 });
+	return {
+		call,
+		async nextGit(expected: string[]) {
+			const signal = AbortSignal.timeout(8000);
+			for (;;) {
+				const batch = await call("events", { since: cursor }, signal);
+				cursor = batch.cursor;
+				const invalidations = (batch.events as { type: string; prefixes?: string[] }[]).filter(
+					({ type }) => type === "git",
+				);
+				if (!invalidations.length) continue;
+				assert.deepEqual(invalidations, [{ type: "git", prefixes: expected }]);
+				return;
+			}
+		},
+	};
+}
+
+function commitFixture(root: string): void {
+	git(root, "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "commit", "-qm", "Fixture change");
+}
+
+test("pane Git invalidates an open file after an external fixture commit without a disk change", async (t) => {
+	const root = await fixture(t);
+	await repo(root, "main");
+	const tracked = join(root, "tracked.txt");
+	await writeFile(tracked, "now committed\n");
+	git(root, "add", "tracked.txt");
+	const pane = await freshnessPane(t, root);
+	await pane.call("watch", { docs: ["tracked.txt"], version: 1 });
+	assert.equal((await pane.call("gitBase", { doc: "tracked.txt" })).text, "original\n");
+	const before = await stat(tracked, { bigint: true });
+	commitFixture(root);
+	const after = await stat(tracked, { bigint: true });
+	assert.deepEqual(
+		[after.ino, after.mtimeNs, after.ctimeNs, after.size],
+		[before.ino, before.mtimeNs, before.ctimeNs, before.size],
+	);
+	await pane.nextGit([""]);
+	assert.equal((await pane.call("gitBase", { doc: "tracked.txt" })).text, "now committed\n");
+});
+
+test("pane Git watches only the selected linked Changes scope and notices loose refs, index and known paths", async (t) => {
+	const root = await fixture(t);
+	const primary = await fixture(t);
+	const linked = join(root, "linked");
+	await repo(root, "outer");
+	await repo(primary, "main");
+	git(primary, "worktree", "add", "-q", "-b", "linked", linked);
+	const pane = await freshnessPane(t, root);
+	await pane.call("gitBase", { doc: "tracked.txt" });
+	await pane.call("watch", { docs: [], changes: true, version: 1 });
+	await writeFile(join(linked, "tracked.txt"), "linked change\n");
+	assert.equal((await pane.call("gitChanges", { doc: "linked/tracked.txt" })).prefix, "linked");
+
+	await writeFile(join(root, "tracked.txt"), "unselected root\n");
+	git(root, "add", "tracked.txt");
+	commitFixture(root);
+	await writeFile(join(linked, "tracked.txt"), "disk bytes\n");
+	await pane.nextGit(["linked"]);
+
+	git(linked, "add", "tracked.txt");
+	await pane.nextGit(["linked"]);
+	commitFixture(linked);
+	await pane.nextGit(["linked"]);
+	assert.deepEqual((await pane.call("gitChanges", { doc: "linked/tracked.txt" })).files, []);
+
+	// Packing refs changes shared metadata without editing this worktree or changing its index.
+	git(primary, "pack-refs", "--all");
+	await pane.nextGit(["linked"]);
+	const reset = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
+	assert.deepEqual(
+		reset.events.filter(({ type }: { type: string }) => type === "git"),
+		[{ type: "git", prefixes: ["linked"] }],
+	);
+	await pane.call("watch", { docs: [], changes: false, version: 2 });
+	const hidden = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
+	assert.ok(hidden.events.every(({ type }: { type: string }) => type !== "git"));
+});
+
+test("a one-shot Git Changes read leaves the observing repository unchanged", async (t) => {
+	const root = await fixture(t);
+	const nested = join(root, "nested");
+	await mkdir(nested);
+	await repo(root, "outer");
+	await repo(nested, "inner");
+	await writeFile(join(root, "tracked.txt"), "outer edit\n");
+	await writeFile(join(nested, "tracked.txt"), "first nested edit\n");
+	const pane = await freshnessPane(t, root);
+	await pane.call("watch", { docs: [], changes: true, version: 1 });
+	assert.equal((await pane.call("gitChanges", { doc: "nested/tracked.txt" })).prefix, "nested");
+	const other = await pane.call("gitChanges", { doc: "tracked.txt", observe: false });
+	assert.equal(other.prefix, "");
+	assert.equal(other.branch, "outer");
+	assert.ok(other.files.some(({ path }: { path: string }) => path === "tracked.txt"));
+
+	const reset = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
+	assert.deepEqual(
+		reset.events.filter(({ type }: { type: string }) => type === "git"),
+		[{ type: "git", prefixes: ["nested"] }],
+	);
+	await writeFile(join(nested, "tracked.txt"), "second nested edit\n");
+	await pane.nextGit(["nested"]);
+});
+
+test("pane Git keeps live scopes past idle expiry and coalesces exact repository prefixes", async (t) => {
+	let now = 1;
+	t.mock.method(performance, "now", () => now);
+	const watch = new PaneGitWatch();
+	let state = "before";
+	let offScopeReads = 0;
+	const read = async () => state;
+	await watch.observeDoc("source.txt", "", read);
+	await watch.observeDoc("other/source.txt", "other", async () => {
+		offScopeReads++;
+		return state;
+	});
+	watch.setWatches(new Set(["source.txt"]), true);
+	const request = watch.beginChanges();
+	await watch.observeChanges(request, "linked", read);
+	watch.finishChanges(request, "linked", new Map([["linked/changed.txt", "before"]]));
+	now += 60_000;
+	state = "after";
+	watch.fileChanged("source.txt");
+	assert.deepEqual(await watch.scan(() => state), ["", "linked"]);
+	assert.equal(offScopeReads, 1);
+	assert.deepEqual(await watch.scan(() => state), []);
+	watch.setWatches(new Set(), false);
+	assert.deepEqual(watch.prefixes(), []);
+	watch.stop();
+	assert.deepEqual(await watch.scan(() => state), []);
 });
 
 test("Git ignores project diff helpers and does not read an external config include", async (t) => {

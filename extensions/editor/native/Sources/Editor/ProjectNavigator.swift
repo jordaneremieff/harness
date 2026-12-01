@@ -16,7 +16,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private let canvas = NavigatorCanvas()
     private let heading = NSTextField(labelWithString: "Project files")
     private let count = NSTextField(labelWithString: "")
-    private let branchLabel = NSTextField(labelWithString: "")
+    private let branchLabel = WorkspaceMenuLabel("", opensMenuOnClick: true)
     private let reload = WorkspaceButton("", symbol: "arrow.clockwise", help: "Refresh list")
     private let query = NSSearchField()
     private let kind = NSSegmentedControl(labels: ["File names", "Contents"], trackingMode: .selectOne, target: nil, action: nil)
@@ -76,14 +76,22 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     var onNote: ((String, String) -> Void)?
     var onNewFile: ((String) -> Void)?
     var onFileAction: ((NavigatorFileAction) -> Void)?
+    var fileActionsAvailable: () -> Bool = { true }
     var onError: ((String) -> Void)?
     var onLayoutChange: (() -> Void)?
     var onBranch: ((String?) -> Void)?
+    var onBranchMenu: ((String) -> NSMenu?)?
+    var onTabMenu: ((String) -> NSMenu)?
+    var menuRegistry = CommandRegistry()
 
     init(api: any EditorAPI) {
         self.api = api; super.init()
         heading.lineBreakMode = .byTruncatingMiddle; count.lineBreakMode = .byTruncatingTail
         branchLabel.lineBreakMode = .byTruncatingMiddle
+        branchLabel.context = { [weak self] in
+            guard let self else { return nil }
+            return onBranchMenu?(branchLabel.stringValue)
+        }
         query.placeholderString = "Find files by name"; query.setAccessibilityLabel("Project query")
         query.delegate = self; query.sendsSearchStringImmediately = true
         kind.selectedSegment = 0; kind.target = self; kind.action = #selector(switchQuery); kind.controlSize = .small
@@ -104,7 +112,10 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         for v in [heading, branchLabel, count, reload, query, kind, list] { canvas.addSubview(v) }
         canvas.arrange = { [weak self] in self?.arrange($0) }
         outline.handleKey = { [weak self] in self?.handleTreeKey($0) ?? false }
-        outline.menuAt = { [weak self] index in self?.menu(at: index) }
+        outline.menuAt = { [weak self] index in
+            guard let self else { return nil }
+            return menu(at: index)?.editorContextMenu(in: outline.window)
+        }
         reload.run = { [weak self] in self?.refresh() }
         NotificationCenter.default.addObserver(self, selector: #selector(applyStyle), name: .workspaceStyleDidChange, object: nil)
         reloadRows()
@@ -481,6 +492,11 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         }
     }
 
+    func refreshGit(in prefixes: Set<String>, changesVisible: Bool) {
+        if prefixes.contains("") { refreshGitStatus() }
+        if changesVisible, mode == .changes, changes.map({ prefixes.contains($0.prefix) }) ?? true { loadChanges() }
+    }
+
     /// Updates project-wide Git marks and the branch without reading or switching panels.
     func refreshGitStatus() {
         gitTask?.cancel()
@@ -570,15 +586,21 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
         }
     }
 
+    func highlightChange(_ path: String) {
+        let previous = selectedChange
+        selectedChange = path
+        guard mode == .changes else { return }
+        if previous != path, let old = changeRows.first(where: { $0.path == previous }) { repaint(old) }
+        if let node = changeRows.first(where: { $0.path == path }) {
+            select(node, scroll: true)
+            repaint(node)
+        } else { outline.deselectAll(nil) }
+    }
+
     private func previewChange(at row: Int) {
         guard orderedChangeFiles.indices.contains(row) else { return }
         let file = orderedChangeFiles[row]
-        let previous = selectedChange
-        selectedChange = file.path
-        let node = changeRows[row]
-        select(node, scroll: true)
-        if previous != file.path, let old = changeRows.first(where: { $0.path == previous }) { repaint(old) }
-        repaint(node)
+        highlightChange(file.path)
         onPreviewChange?(file.path, file.source)
     }
 
@@ -886,59 +908,102 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     private func menu(at row: Int) -> NSMenu? {
-        let node = outline.item(atRow: row) as? NavigatorNode
-        guard node?.kind != .more else { return nil }
+        let node = row >= 0 ? outline.item(atRow: row) as? NavigatorNode : nil
         if let tab = node?.tab {
-            let menu = NSMenu()
-            menu.addItem(WorkspaceChoice("Close \(tab.label)") { [weak self] in self?.onCloseTab?(tab.key) })
-            return menu.editorContextMenu(in: outline.window)
+            if let onTabMenu { return onTabMenu(tab.key) }
+            return menuRegistry.contextMenu([[menuRegistry.menuAction("file.closeTab", "Close \(tab.label)", isEnabled: { [weak self] in
+                self?.tabs.contains { $0.tab?.key == tab.key } == true && self?.onCloseTab != nil
+            }) { [weak self] in self?.onCloseTab?(tab.key) }]])
         }
-        if node === openHeading || (node == nil && mode != .files) { return nil }
-        let menu = NSMenu()
+        if mode == .changes { return node?.change.map { changeMenu(path: $0.path) } }
+        guard node?.kind != .more, node !== openHeading, node != nil || mode == .files else { return nil }
+        return treeMenu(at: node)
+    }
+
+    private func treeMenu(at node: NavigatorNode?) -> NSMenu {
+        let origin = mode
         let path = node?.path ?? ""
-        let dir = node?.kind != .file
-        let change = mode == .changes && orderedChangeFiles.indices.contains(row) ? orderedChangeFiles[row] : nil
-        if !dir, change == nil || change?.source == .present {
-            menu.addItem(WorkspaceChoice("Open file") { [weak self] in self?.onOpen?(path, node?.line) })
+        let directory = node?.kind != .file
+        let line = node?.line
+        let parent = directory ? path : Self.parent(of: path)
+        func available(_ navigator: ProjectNavigator) -> Bool {
+            navigator.mode == origin && (node.map { navigator.outline.row(forItem: $0) >= 0 } ?? true)
         }
-        if mode == .files {
-            let parent = dir ? path : Self.parent(of: path)
-            menu.addItem(WorkspaceChoice("New file in this folder…") { [weak self] in
-                guard let self else { return }
-                if let onFileAction { onFileAction(.newFile(parent)) } else { onNewFile?(parent) }
-            })
-            if onFileAction != nil {
-                func action(_ label: String, _ value: NavigatorFileAction) {
-                    menu.addItem(WorkspaceChoice(label) { [weak self] in self?.onFileAction?(value) })
-                }
-                action("New folder…", .newFolder(parent))
-                if let node, !path.isEmpty {
-                    menu.addItem(.separator())
-                    menu.addItem(WorkspaceChoice("Rename…") { [weak self] in self?.beginRename(node) })
-                    action("Duplicate…", .duplicate(path))
-                    action("Move to…", .moveToPath(path))
-                    action("Move to Trash…", .remove(path))
-                    menu.addItem(.separator())
-                    action("Copy path", .copyPath(path))
-                    action("Copy relative path", .copyRelativePath(path))
-                }
-                action("Reveal in Finder", .reveal(path))
+        func action(_ id: String, _ title: String, enabled: @escaping (ProjectNavigator) -> Bool,
+                    run: @escaping (ProjectNavigator) -> Void) -> CommandMenuEntry {
+            menuRegistry.menuAction(id, title, isEnabled: { [weak self] in
+                self.map { available($0) && enabled($0) } == true
+            }) { [weak self] in if let self { run(self) } }
+        }
+        func file(_ id: String, _ title: String, _ actionValue: NavigatorFileAction) -> CommandMenuEntry {
+            action(id, title, enabled: { $0.onFileAction != nil && $0.fileActionsAvailable() }) { $0.onFileAction?(actionValue) }
+        }
+        var groups: [[CommandMenuEntry]] = []
+        if !directory {
+            groups.append([action("navigator.open", "Open File", enabled: { $0.onOpen != nil }) { $0.onOpen?(path, line) }])
+        }
+        if origin == .files {
+            groups.append([action("navigator.newFile", "New File in This Folder…", enabled: {
+                ($0.onFileAction != nil || $0.onNewFile != nil) && $0.fileActionsAvailable()
+            }) {
+                if let fileAction = $0.onFileAction { fileAction(.newFile(parent)) } else { $0.onNewFile?(parent) }
+            }, file("navigator.newFolder", "New Folder…", .newFolder(parent))])
+            if let node, !path.isEmpty {
+                groups.append([action("navigator.rename", "Rename…", enabled: { $0.onFileAction != nil && $0.fileActionsAvailable() }) { $0.beginRename(node) },
+                               file("navigator.duplicate", "Duplicate…", .duplicate(path)), file("navigator.move", "Move to…", .moveToPath(path)),
+                               file("navigator.trash", "Move to Trash…", .remove(path))])
+                groups.append([file("navigator.copyPath", "Copy Path", .copyPath(path)),
+                               file("navigator.copyRelativePath", "Copy Relative Path", .copyRelativePath(path)),
+                               file("navigator.reveal", "Reveal in Finder", .reveal(path))])
+            } else {
+                groups.append([file("navigator.reveal", "Reveal in Finder", .reveal(path))])
             }
-            menu.addItem(.separator())
         }
-        if !dir, onPreviewChange != nil {
-            menu.addItem(WorkspaceChoice("Show Git diff") { [weak self] in
-                guard let self else { return }
-                if let change {
-                    guard mode == .changes, let index = orderedChangeFiles.firstIndex(where: { $0.path == change.path }) else { return }
-                    previewChange(at: index)
-                } else {
-                    onPreviewChange?(path, .present)
-                }
-            })
+        if !directory {
+            groups.append([action("navigator.previewChange", "Show Git Diff", enabled: { $0.onPreviewChange != nil }) { $0.onPreviewChange?(path, .present) }])
         }
-        menu.addItem(WorkspaceChoice(dir ? "Note on folder…" : "Note on file…") { [weak self] in self?.onNote?(dir ? "folder" : "file", path) })
-        return menu.editorContextMenu(in: outline.window)
+        groups.append([action("navigator.note", directory ? "Note on Folder…" : "Note on File…", enabled: { $0.onNote != nil }) {
+            $0.onNote?(directory ? "folder" : "file", path)
+        }])
+        return menuRegistry.contextMenu(groups)
+    }
+
+    private func changeMenu(path: String) -> NSMenu {
+        func item(_ navigator: ProjectNavigator) -> NavigatorChangeFile? {
+            guard navigator.mode == .changes else { return nil }
+            return navigator.orderedChangeFiles.first { $0.path == path }
+        }
+        func action(_ id: String, _ title: String,
+                    enabled: @escaping (ProjectNavigator, NavigatorChangeFile) -> Bool,
+                    run: @escaping (ProjectNavigator, NavigatorChangeFile) -> Void) -> CommandMenuEntry {
+            menuRegistry.menuAction(id, title, isEnabled: { [weak self] in
+                guard let self, let file = item(self) else { return false }
+                return enabled(self, file)
+            }) { [weak self] in
+                guard let self, let file = item(self) else { return }
+                run(self, file)
+            }
+        }
+        func fileAction(_ id: String, _ title: String, _ value: NavigatorFileAction,
+                        requiresDiskFile: Bool = false) -> CommandMenuEntry {
+            action(id, title, enabled: { navigator, file in
+                let source = navigator.changes?.diskSource(at: file.path) ?? file.source
+                return navigator.onFileAction != nil && navigator.fileActionsAvailable() &&
+                    (!requiresDiskFile || source == .present)
+            }) { navigator, _ in navigator.onFileAction?(value) }
+        }
+        return menuRegistry.contextMenu([[
+            action("navigator.previewChange", "Open Diff", enabled: { $0.onPreviewChange != nil && $1.source != .unavailable }) {
+                $0.onPreviewChange?($1.path, $1.source)
+            },
+            action("navigator.open", "Open Source", enabled: { $0.onOpen != nil && $1.source == .present }) { $0.onOpen?($1.path, nil) },
+        ], [
+            .submenu("Copy Path", [fileAction("navigator.copyRelativePath", "Relative Path", .copyRelativePath(path)),
+                                   fileAction("navigator.copyPath", "Full Path", .copyPath(path))]),
+            fileAction("navigator.reveal", "Reveal in Finder", .reveal(path), requiresDiskFile: true),
+        ], [action("navigator.note", "Note on File…", enabled: { navigator, _ in navigator.onNote != nil }) {
+            $0.onNote?("file", $1.path)
+        }]])
     }
 
     private func beginRename(_ node: NavigatorNode) {

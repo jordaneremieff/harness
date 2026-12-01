@@ -3,7 +3,8 @@ import { isAbsolute } from "node:path";
 import { gitPaneBase, gitPaneChanges } from "./browse-git.ts";
 import { browse } from "./browse.ts";
 import { authorised, json, jsonBody, listen, type Payload } from "./local.ts";
-import { type FileReport, PaneEvents, type RequestState } from "./pane-events.ts";
+import { type FileReport, type PaneEvent, PaneEvents, type RequestState } from "./pane-events.ts";
+import { PaneGitWatch } from "./pane-git-watch.ts";
 import { notifyPanes, paneIdPattern, registerPane, type PaneControl, type PaneRecord } from "./pane-registry.ts";
 import {
 	invite,
@@ -138,6 +139,7 @@ export async function startPaneService(config: PaneConfig) {
 	const token = randomBytes(32).toString("hex");
 	const controlToken = randomBytes(32).toString("hex");
 	const events = new PaneEvents();
+	const gitWatch = new PaneGitWatch();
 	const watched = new Map<string, string | undefined>();
 	let currentSession: Participant | null = config.participant;
 	let live: Participant[] = [];
@@ -196,6 +198,7 @@ export async function startPaneService(config: PaneConfig) {
 
 	function diskChange({ path, change, by, thread }: FileReport) {
 		if (watched.has(path)) watched.set(path, stamp(path));
+		gitWatch.fileChanged(path);
 		// Invalid or missing disk files still need a file event so open drafts can show the conflict.
 		let rev: number | undefined;
 		try {
@@ -228,6 +231,8 @@ export async function startPaneService(config: PaneConfig) {
 			try {
 				checkDisk();
 				workspace();
+				const prefixes = await gitWatch.scan(stamp);
+				if (!closed && prefixes.length) events.publish({ type: "git", prefixes });
 				await refreshMembers();
 			} catch {
 				/* A producer can leave during a scan. Check again on the next scan. */
@@ -321,9 +326,11 @@ export async function startPaneService(config: PaneConfig) {
 		const version = input.version;
 		if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1)
 			throw Error("Invalid watch version.");
+		if (input.changes !== undefined && typeof input.changes !== "boolean") throw Error("Invalid Changes visibility.");
 		if (version > watchVersion) {
 			const docs = new Set(input.docs.map((doc) => fileName(field({ doc }, "doc", FIELD_LIMIT))));
 			replaceWatchedPaths(docs, version);
+			gitWatch.setWatches(docs, input.changes === true);
 		}
 		return { watched: watched.size };
 	}
@@ -350,12 +357,44 @@ export async function startPaneService(config: PaneConfig) {
 		const after = stamp(result.doc);
 		if (watched.has(result.doc)) watched.set(result.doc, after);
 		if (after !== undefined && after !== before) {
+			gitWatch.fileChanged(result.doc);
 			void broadcast({
 				op: "file",
 				event: { type: "file", path: result.doc, change: before === undefined ? "created" : "modified" },
 			});
 		}
 		return result;
+	}
+
+	async function readGitChanges(input: Payload, signal: AbortSignal) {
+		if (input.observe !== undefined && typeof input.observe !== "boolean") throw Error("Invalid Git observation flag.");
+		if (input.observe === false) return gitPaneChanges(store.root, input.doc, signal);
+		const request = gitWatch.beginChanges();
+		const stamps = new Map<string, string | undefined>();
+		const reply = await gitPaneChanges(
+			store.root,
+			input.doc,
+			signal,
+			(prefix, read) => gitWatch.observeChanges(request, prefix, read),
+			(path, stat) => stamps.set(path, stat),
+		);
+		signal.throwIfAborted();
+		gitWatch.finishChanges(
+			request,
+			reply.repo ? reply.prefix : undefined,
+			new Map(reply.files.filter(({ path }) => stamps.has(path)).map(({ path }) => [path, stamps.get(path)])),
+		);
+		return reply;
+	}
+
+	function retainedEventState(): PaneEvent[] {
+		const prefixes = gitWatch.prefixes();
+		const state: PaneEvent[] = [
+			{ type: "workspace", seq },
+			{ type: "members", members: live },
+		];
+		if (prefixes.length) state.push({ type: "git", prefixes });
+		return state;
 	}
 
 	const paneActions = new Map<string, (input: Payload, signal: AbortSignal) => Payload | Promise<Payload>>([
@@ -395,16 +434,19 @@ export async function startPaneService(config: PaneConfig) {
 		["session", selectSession],
 		["watch", watchPaths],
 		["send", handoff],
-		["gitChanges", (input, signal) => gitPaneChanges(store.root, input.doc, signal)],
-		["gitBase", (input, signal) => gitPaneBase(store.root, input.doc, signal)],
+		["gitChanges", readGitChanges],
+		[
+			"gitBase",
+			(input, signal) =>
+				gitPaneBase(store.root, input.doc, signal, (prefix, read) =>
+					gitWatch.observeDoc(input.doc as string, prefix, read),
+				),
+		],
 		[
 			"events",
 			(input, signal) => {
 				if (input.since === 0) eventFeedStarted = true;
-				return events.after(input.since as number, signal, () => [
-					{ type: "workspace", seq },
-					{ type: "members", members: live },
-				]);
+				return events.after(input.since as number, signal, retainedEventState);
 			},
 		],
 	]);
@@ -507,6 +549,7 @@ export async function startPaneService(config: PaneConfig) {
 			if (closed) return;
 			closed = true;
 			clearTimeout(scan);
+			gitWatch.stop();
 			await server.close();
 			store.close();
 			await record.close();

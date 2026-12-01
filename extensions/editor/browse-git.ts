@@ -12,6 +12,7 @@ import {
 	MAX_FILE_BYTES,
 	MissingParentError,
 	readBytes,
+	signature,
 } from "./store-files.ts";
 
 const GIT_TIME = 1_500;
@@ -62,7 +63,8 @@ const LINKED_METADATA = `
   (subpath (string-append common "/reftable")))`;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-type Repo = { worktree: string; metadata: string; externalCommon?: string };
+type Repo = { worktree: string; metadata: string; common?: string; externalCommon?: string };
+type RepoObserver = (prefix: string, read: () => Promise<string>) => Promise<void>;
 type StatusFile = { path: string; status: string };
 type Run = { output: Buffer; limited: boolean; exit?: number };
 type Command = (args: string[], bytes: number, acceptedExit?: number) => Promise<Run>;
@@ -155,6 +157,7 @@ async function repoAt(root: string, worktree: string): Promise<Repo | undefined>
 		const common = await pointerPath(commondir);
 		if (!isWithin(root, common)) throw new Error("Git common metadata is outside the selected folder.");
 		await canonicalMetadata(common);
+		return { worktree, metadata, common };
 	}
 	return { worktree, metadata };
 }
@@ -188,6 +191,82 @@ async function findRepo(root: string, worktrees: string[], signal?: AbortSignal)
 		const repo = await repoAt(root, worktrees[index]);
 		if (repo) return repo;
 	}
+}
+
+async function regularMetadata(path: string) {
+	try {
+		const parent = dirname(path);
+		if ((await realpath(parent)) !== parent) return;
+		const metadata = await lstat(path, { bigint: true });
+		if (metadata.isFile() && (await realpath(path)) === path) return metadata;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+	}
+}
+
+async function metadataStamp(path: string): Promise<string> {
+	const metadata = await regularMetadata(path);
+	return metadata ? signature(metadata) : "";
+}
+
+async function headRecord(path: string) {
+	const metadata = await regularMetadata(path);
+	if (!metadata || metadata.size > 4096n) return { stamp: "", ref: undefined };
+	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		const opened = await file.stat({ bigint: true });
+		const stamp = signature(opened);
+		if (stamp !== signature(metadata)) return { stamp: "", ref: undefined };
+		const bytes = Buffer.alloc(Number(opened.size) + 1);
+		const { bytesRead } = await file.read(bytes, 0, bytes.length, null);
+		if (BigInt(bytesRead) !== opened.size || signature(await file.stat({ bigint: true })) !== stamp) {
+			return { stamp: "", ref: undefined };
+		}
+		const ref = /^ref: (refs\/[^\0-\x20\x7f\\]+)\r?\n?$/u.exec(decoder.decode(bytes.subarray(0, bytesRead)))?.[1];
+		return {
+			stamp,
+			ref: ref && !ref.split("/").some((part) => !part || part === "." || part === "..") ? ref : undefined,
+		};
+	} finally {
+		await file.close();
+	}
+}
+
+// Read the same registered roots the sandbox accepts, and only the files that affect this worktree's state.
+async function repoFingerprint(root: string, worktree: string): Promise<string> {
+	try {
+		await canonicalMetadata(worktree);
+		const repo = await repoAt(root, worktree);
+		if (!repo) return "absent";
+		const common = repo.externalCommon ?? repo.common ?? repo.metadata;
+		const head = await headRecord(join(repo.metadata, "HEAD"));
+		const files = [
+			join(repo.metadata, "index"),
+			join(common, "packed-refs"),
+			join(common, "reftable", "tables.list"),
+			join(common, "config"),
+			join(repo.metadata, "config.worktree"),
+			join(common, "info", "exclude"),
+			join(common, "info", "attributes"),
+		];
+		if (head.ref) files.push(join(common, head.ref));
+		return JSON.stringify([
+			repo.metadata,
+			common,
+			// A top-level entry can appear without changing any already-known file or Git metadata.
+			signature(await lstat(worktree, { bigint: true })),
+			head.stamp,
+			head.ref,
+			...(await Promise.all(files.map(metadataStamp))),
+		]);
+	} catch {
+		return "unavailable";
+	}
+}
+
+async function observeRepo(root: string, repo: Repo, observe?: RepoObserver): Promise<void> {
+	if (observe) await observe(relative(root, repo.worktree), () => repoFingerprint(root, repo.worktree));
 }
 
 function gitOutput(error: ExecFileException | null, output: Buffer, stderr: Buffer, acceptedExit?: number): Run {
@@ -421,7 +500,12 @@ async function comparisonBase(command: Command, file: string): Promise<PaneBase>
 	return { state: "text", text: decode(blob.output).text };
 }
 
-export async function gitPaneBase(root: string, inputDoc: unknown, signal?: AbortSignal): Promise<PaneBase> {
+export async function gitPaneBase(
+	root: string,
+	inputDoc: unknown,
+	signal?: AbortSignal,
+	observe?: RepoObserver,
+): Promise<PaneBase> {
 	const doc = paneDocument(inputDoc);
 	const end = performance.now() + GIT_TIME;
 	let prefix: string | undefined;
@@ -430,6 +514,7 @@ export async function gitPaneBase(root: string, inputDoc: unknown, signal?: Abor
 		const repo = await paneRepo(root, doc, signal);
 		if (!repo) return { state: "notRepository" };
 		prefix = relative(root, repo.worktree);
+		await observeRepo(root, repo, observe);
 		const command = await gitCommand(root, repo, end, signal);
 		const base = command
 			? await comparisonBase(command, relative(repo.worktree, join(root, doc)))
@@ -557,8 +642,10 @@ function diskChange(
 	unborn: boolean,
 	diff: DiskDiff,
 	budget: ChangeBudget,
+	observeFile?: (path: string, stamp: string | undefined) => void,
 ): PaneChange | undefined {
 	const { source, location } = diskLocation(root, path);
+	if (observeFile) observeFile(path, location?.stat && signature(location.stat));
 	const row: PaneChange = { path, status, source };
 	if (status === "conflicted") return row;
 	if (status !== "untracked" && !unborn) return trackedChange(row, Number(location?.stat?.size ?? 0n), diff, budget);
@@ -566,7 +653,13 @@ function diskChange(
 	return { ...row, status: status === "untracked" ? status : "added", ...addedFromDisk(location, budget) };
 }
 
-export async function gitPaneChanges(root: string, inputDoc: unknown, signal?: AbortSignal) {
+export async function gitPaneChanges(
+	root: string,
+	inputDoc: unknown,
+	signal?: AbortSignal,
+	observe?: RepoObserver,
+	observeFile?: (path: string, stamp: string | undefined) => void,
+) {
 	const doc = inputDoc === undefined ? undefined : paneDocument(inputDoc);
 	const end = performance.now() + GIT_TIME;
 	signal?.throwIfAborted();
@@ -574,6 +667,7 @@ export async function gitPaneChanges(root: string, inputDoc: unknown, signal?: A
 	const files: PaneChange[] = [];
 	if (!repo) return { repo: false, prefix: "", branch: "", files, limited: false };
 	const prefix = relative(root, repo.worktree);
+	await observeRepo(root, repo, observe);
 	const command = await gitCommand(root, repo, end, signal);
 	if (!command) return { repo: true, prefix, branch: "", files, limited: true };
 	const status = parseStatus(root, repo, await command(["status", ...STATUS_FLAGS], STATUS_BYTES));
@@ -593,7 +687,7 @@ export async function gitPaneChanges(root: string, inputDoc: unknown, signal?: A
 			files.push({ path, status: code, source: "unavailable" });
 			continue;
 		}
-		const file = diskChange(root, path, code, status.unborn, diff, budget);
+		const file = diskChange(root, path, code, status.unborn, diff, budget, observeFile);
 		if (file) files.push(file);
 	}
 	return { repo: true, prefix, branch: status.branch, files, limited: budget.limited };

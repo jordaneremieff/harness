@@ -2,6 +2,17 @@ import AppKit
 
 private let diffLineDisplayLimit = 4_096
 
+func diffDisplayedText(_ line: CodeChangeLine) -> String {
+    let text = line.text
+    if line.range.length > diffLineDisplayLimit {
+        let prefix = text.utf16.prefix(diffLineDisplayLimit)
+        if let unit = prefix.last, (0xd800...0xdbff).contains(unit) { return String(decoding: prefix.dropLast(), as: UTF16.self) }
+        return String(decoding: prefix, as: UTF16.self)
+    }
+    // CRLF is one Swift character; the diff ranges still count two UTF-16 code units.
+    return text.utf8.last == 10 ? String(text.dropLast()) : text
+}
+
 struct FileDiffRowAction {
     let title: String
     let run: () -> Void
@@ -9,9 +20,35 @@ struct FileDiffRowAction {
 
 @MainActor
 final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    struct Position {
+        fileprivate enum Viewport {
+            case selection(offset: CGFloat?)
+            case row(FileDiffRows.PositionAnchor, offset: CGFloat)
+        }
+
+        let comparisonID: UUID
+        fileprivate let base: [CodeChangeLine]
+        fileprivate let selection: FileDiffRows.PositionAnchor?
+        fileprivate let viewport: Viewport
+        fileprivate let x: CGFloat
+
+        func matchesBase(of comparison: CodeChangeDiff) -> Bool {
+            comparisonID == comparison.id || (base.count == comparison.oldLines.count &&
+                base.elementsEqual(comparison.oldLines) { $0.text.utf8.elementsEqual($1.text.utf8) })
+        }
+    }
+
+    private enum ScrollTarget {
+        case reveal(Int)
+        case offset(row: Int, y: CGFloat, x: CGFloat)
+    }
+
     var onSelection: (() -> Void)?
     var onOpenLine: ((Int) -> Void)?
     var actions: ((CodeChangeHunkID) -> [FileDiffRowAction])?
+    var onRowMenu: ((CodeChangeDiff, FileDiffRows.Line) -> NSMenu?)?
+    var keepsSourceFocus = false { didSet { table.keepsSourceFocus = keepsSourceFocus } }
+    var onEscape: (() -> Void)? { didSet { table.onEscape = onEscape } }
     var selectedChangeNumber: Int? { selectedLine?.hunk.map { $0 + 1 } }
     var selectedHunkID: CodeChangeHunkID? {
         guard let index = selectedLine?.hunk else { return nil }
@@ -29,7 +66,8 @@ final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegat
     private var hoverPoint: NSPoint?
     private var hoverHunk: CodeChangeHunkID?
     private var rows: FileDiffRows?
-    private var pendingScrollRow: Int?
+    private var projectedHunk: CodeChangeHunkID?
+    private var pendingScroll: ScrollTarget?
     private var oldSyntax: FileDiffSyntax?
     private var newSyntax: FileDiffSyntax?
     private var path: String
@@ -89,26 +127,94 @@ final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegat
     }
     required init?(coder: NSCoder) { nil }
 
-    func show(_ comparison: CodeChangeDiff) {
-        guard rows?.comparison.id != comparison.id else { return }
+    func show(_ comparison: CodeChangeDiff, only hunk: CodeChangeHunkID? = nil, restoring position: Position? = nil) {
+        let sameComparison = rows?.comparison.id == comparison.id
+        guard !sameComparison || projectedHunk != hunk else { return }
+        let restore = hunk == nil ? position.flatMap { $0.matchesBase(of: comparison) ? $0 : nil } : nil
+        var next = FileDiffRows(comparison, only: hunk)
+        var selected = hunk == nil ? next.firstRow(ofChange: 0) : nil
+        pendingScroll = hunk == nil ? .offset(row: 0, y: 0, x: 0) : nil
+        if let restore {
+            next.revealContext(at: restore.selection)
+            if case .row(let anchor, _) = restore.viewport { next.revealContext(at: anchor) }
+            selected = restore.selection.flatMap { next.row(at: $0, preferChange: true) }
+            switch restore.viewport {
+            case .selection(let offset):
+                if let selected {
+                    pendingScroll = offset.map { .offset(row: selected, y: $0, x: restore.x) } ?? .reveal(selected)
+                }
+            case .row(let anchor, let offset):
+                if let row = next.row(at: anchor) { pendingScroll = .offset(row: row, y: offset, x: restore.x) }
+            }
+        }
         hoverPoint = nil
         hideHoverActions()
-        rows = FileDiffRows(comparison)
-        oldSyntax = nil
-        newSyntax = nil
+        rows = next
+        projectedHunk = hunk
+        if !sameComparison {
+            oldSyntax = nil
+            newSyntax = nil
+        }
         neededWidth = 0
-        scroll.contentView.scroll(to: .zero)
         numberWidth = widthForNumbers()
         table.reloadData()
-        if let first = rows?.firstRow(ofChange: 0) { select(row: first, scroll: false) }
+        if let selected { select(row: selected, scroll: false) }
+        else { table.deselectAll(nil) }
         needsLayout = true
+    }
+
+    func position(afterReverting id: CodeChangeHunkID? = nil) -> Position? {
+        guard projectedHunk == nil, let rows, rows.count > 0 else { return nil }
+        let comparison = rows.comparison
+        let clip = scroll.contentView
+        var visible = clip.bounds
+        if case .offset(let row, let y, let x) = pendingScroll { visible = bounds(at: row, y: y, x: x) }
+        func offset(of row: Int) -> CGFloat? {
+            guard (0..<rows.count).contains(row) else { return nil }
+            let rect = table.convert(table.rect(ofRow: row), to: clip)
+            guard rect.maxY > visible.minY, rect.minY < visible.maxY else { return nil }
+            return rect.minY - visible.minY
+        }
+
+        let selected = table.selectedRow
+        var selection = rows.anchor(at: selected)
+        let viewport: Position.Viewport
+        if let id {
+            guard let index = comparison.index(of: id),
+                  let reverted = rows.firstRow(ofChange: index) else { return nil }
+            let neighbour = index + 1 < comparison.hunks.count ? index + 1 : index - 1
+            guard let row = rows.firstRow(ofChange: neighbour) else { return nil }
+            selection = rows.anchor(at: row)
+            let reference = selectedHunkID == id ? selected : reverted
+            viewport = .selection(offset: offset(of: reference))
+        } else if let offset = offset(of: selected) {
+            viewport = .selection(offset: offset)
+        } else if case .reveal(let row) = pendingScroll, row == selected {
+            viewport = .selection(offset: nil)
+        } else {
+            let top = table.convert(NSPoint(x: visible.midX, y: visible.minY), from: clip)
+            let row = max(0, table.row(at: top))
+            guard let anchor = rows.anchor(at: row) else { return nil }
+            viewport = .row(anchor, offset: table.convert(table.rect(ofRow: row), to: clip).minY - visible.minY)
+        }
+        return Position(comparisonID: comparison.id, base: comparison.oldLines, selection: selection, viewport: viewport, x: visible.minX)
+    }
+
+    private var columnHeaderHeight: CGFloat { WorkspaceStyle.settings.interfaceSize + 9 }
+
+    func preferredHeight(maximum: CGFloat, minimumRows: Int) -> CGFloat {
+        let count = rows?.count ?? 0
+        let minimum = columnHeaderHeight + table.rowHeight * CGFloat(min(count, minimumRows))
+        let ideal = columnHeaderHeight + table.rowHeight * CGFloat(count) + 10
+        return max(minimum, min(maximum, ideal))
     }
 
     func clear() {
         guard rows != nil else { return }
         hideHoverActions()
         rows = nil
-        pendingScrollRow = nil
+        projectedHunk = nil
+        pendingScroll = nil
         oldSyntax = nil
         newSyntax = nil
         table.reloadData()
@@ -124,14 +230,14 @@ final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegat
     func focus() { window?.makeFirstResponder(table) }
 
     func select(hunk: CodeChangeHunkID) {
-        guard let rows, let index = rows.comparison.hunks.firstIndex(where: { $0.id == hunk }),
+        guard let rows, let index = rows.comparison.index(of: hunk),
               let row = rows.firstRow(ofChange: index) else { return }
         select(row: row, scroll: true)
     }
 
     private func select(row: Int, scroll: Bool) {
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        if scroll { pendingScrollRow = row; needsLayout = true }
+        if scroll { pendingScroll = .reveal(row); needsLayout = true }
         onSelection?()
     }
 
@@ -206,12 +312,8 @@ final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegat
     }
 
     private func menu(forRow row: Int) -> NSMenu? {
-        guard let rows, case .line(let line) = rows[row], let hunk = line.hunk else { return nil }
-        let entries = actions?(rows.comparison.hunks[hunk].id) ?? []
-        guard !entries.isEmpty else { return nil }
-        let menu = NSMenu()
-        for item in entries { menu.addItem(WorkspaceChoice(item.title, item.run)) }
-        return menu.editorContextMenu(in: table.window)
+        guard let rows, case .line(let line) = rows[row] else { return nil }
+        return onRowMenu?(rows.comparison, line)?.editorContextMenu(in: table.window)
     }
 
     @objc private func scrolled() {
@@ -329,24 +431,40 @@ final class FileDiffTablePane: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     override func layout() {
         super.layout()
-        let top = min(bounds.height, WorkspaceStyle.settings.interfaceSize + 9)
+        let top = min(bounds.height, columnHeaderHeight)
         header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
         scroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
         let width = max(scroll.contentSize.width, neededWidth)
         if codeColumn.width != width { codeColumn.width = width }
         if table.frame.width != width { table.setFrameSize(NSSize(width: width, height: table.frame.height)) }
-        if scroll.contentSize.height > 0, let row = pendingScrollRow {
-            pendingScrollRow = nil
-            table.scrollRowToVisible(row)
+        if scroll.contentSize.height > 0, let pendingScroll {
+            self.pendingScroll = nil
+            switch pendingScroll {
+            case .reveal(let row): table.scrollRowToVisible(row)
+            case .offset(let row, let y, let x) where row < table.numberOfRows:
+                let clip = scroll.contentView
+                clip.scroll(to: bounds(at: row, y: y, x: x).origin)
+                scroll.reflectScrolledClipView(clip)
+            case .offset: break
+            }
         }
         positionColumnLabels()
         positionHoverActions()
+    }
+
+    private func bounds(at row: Int, y: CGFloat, x: CGFloat) -> NSRect {
+        let clip = scroll.contentView
+        let rect = table.convert(table.rect(ofRow: row), to: clip)
+        return clip.constrainBoundsRect(NSRect(x: x, y: rect.minY - y, width: clip.bounds.width, height: clip.bounds.height))
     }
 }
 
 @MainActor
 private final class FileDiffTable: NSTableView {
+    var keepsSourceFocus = false
+    override var acceptsFirstResponder: Bool { !keepsSourceFocus && super.acceptsFirstResponder }
     var onReturn: (() -> Void)?
+    var onEscape: (() -> Void)?
     var onHover: ((NSPoint?) -> Void)?
     var onMenu: ((Int) -> NSMenu?)?
     private var hoverTracking: NSTrackingArea?
@@ -365,7 +483,8 @@ private final class FileDiffTable: NSTableView {
     override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 36 || event.keyCode == 76 { onReturn?() }
+        if event.keyCode == 53, let onEscape { onEscape() }
+        else if event.keyCode == 36 || event.keyCode == 76 { onReturn?() }
         else { super.keyDown(with: event) }
     }
 }
@@ -435,7 +554,7 @@ private final class FileDiffCell: NSTableCellView {
             neededWidth = 0
         case .line(let line):
             expand?.isHidden = true
-            let text = displayText(line.text)
+            let text = diffDisplayedText(line.text)
             let settings = WorkspaceStyle.settings
             let font = settings.sourceFont
             let paragraph = NSMutableParagraphStyle()
@@ -476,22 +595,11 @@ private final class FileDiffCell: NSTableCellView {
         needsLayout = true
     }
 
-    private func displayText(_ line: CodeChangeLine) -> String {
-        let text = line.text
-        if line.range.length > diffLineDisplayLimit {
-            let prefix = text.utf16.prefix(diffLineDisplayLimit)
-            if let unit = prefix.last, (0xd800...0xdbff).contains(unit) { return String(decoding: prefix.dropLast(), as: UTF16.self) }
-            return String(decoding: prefix, as: UTF16.self)
-        }
-        // CRLF is one Swift character; the diff ranges still count two UTF-16 code units.
-        return text.utf8.last == 10 ? String(text.dropLast()) : text
-    }
-
     override func accessibilityLabel() -> String? {
         switch item {
         case .omission(_, let count): "\(count) unchanged lines"
         case .line(let line):
-            [line.oldLine.map { "Old line \($0 + 1)" }, line.newLine.map { "New line \($0 + 1)" }, displayText(line.text),
+            [line.oldLine.map { "Old line \($0 + 1)" }, line.newLine.map { "New line \($0 + 1)" }, diffDisplayedText(line.text),
              line.text.range.length > diffLineDisplayLimit ? "Line display limit" : nil]
                 .compactMap { $0 }.joined(separator: ": ")
         case nil: nil

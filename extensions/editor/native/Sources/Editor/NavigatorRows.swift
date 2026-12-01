@@ -191,22 +191,26 @@ final class NavigatorCell: NSTableCellView {
         let textWidth = max(0, w - left - right)
         icon.frame = NSRect(x: 8, y: (h - 17) / 2, width: 17, height: 17)
         let gap: CGFloat = 5
-        let nameFit = labelWidth(name)
-        let showInlineContext = !contextOnOwnLine && !context.stringValue.isEmpty && nameFit + gap + 24 <= textWidth
-        name.frame = NSRect(x: left, y: y, width: showInlineContext ? nameFit : textWidth, height: textHeight)
-        editor?.frame = NSRect(x: left - 3, y: y, width: textWidth + 3, height: textHeight)
         let removeWidth = min(textWidth, labelWidth(removals))
         let addWidth = min(textWidth - removeWidth, labelWidth(additions))
         let countsWidth = addWidth + removeWidth
+        let besideCounts = max(0, textWidth - countsWidth - (countsWidth > 0 ? gap : 0))
+        let countsWithName = countsWidth > 0 && labelWidth(detail) > besideCounts
+        let firstLineWidth = countsWithName ? besideCounts : textWidth
+        let nameFit = labelWidth(name)
+        let showInlineContext = !contextOnOwnLine && !context.stringValue.isEmpty && nameFit + gap + 24 <= firstLineWidth
+        name.frame = NSRect(x: left, y: y, width: showInlineContext ? nameFit : firstLineWidth, height: textHeight)
+        editor?.frame = NSRect(x: left - 3, y: y, width: textWidth + 3, height: textHeight)
         let detailY = y - detailSpace
-        detail.frame = NSRect(x: left, y: detailY, width: max(0, textWidth - countsWidth - (countsWidth > 0 ? gap : 0)), height: detailSpace)
-        additions.frame = NSRect(x: left + textWidth - countsWidth, y: detailY, width: addWidth, height: detailSpace)
-        removals.frame = NSRect(x: left + textWidth - removeWidth, y: detailY, width: removeWidth, height: detailSpace)
+        detail.frame = NSRect(x: left, y: detailY, width: countsWithName ? textWidth : besideCounts, height: detailSpace)
+        let countsY = countsWithName ? y : detailY, countsHeight = countsWithName ? textHeight : detailSpace
+        additions.frame = NSRect(x: left + textWidth - countsWidth, y: countsY, width: addWidth, height: countsHeight)
+        removals.frame = NSRect(x: left + textWidth - removeWidth, y: countsY, width: removeWidth, height: countsHeight)
         if contextOnOwnLine {
             context.frame = NSRect(x: left, y: y - detailSpace - contextSpace, width: textWidth, height: contextSpace)
         } else {
             let contextX = name.frame.maxX + gap
-            context.frame = NSRect(x: contextX, y: y, width: max(0, left + textWidth - contextX), height: textHeight)
+            context.frame = NSRect(x: contextX, y: y, width: max(0, left + firstLineWidth - contextX), height: textHeight)
         }
         context.isHidden = !contextOnOwnLine && !showInlineContext
         let accessory = NSRect(x: max(0, w - Self.trailingInset - Self.accessoryWidth), y: (h - 20) / 2, width: Self.accessoryWidth, height: 20)

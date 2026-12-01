@@ -71,6 +71,8 @@ struct NavigatorChanges {
         saved = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
+    func diskSource(at path: String) -> NavigatorChangeSource? { saved[path]?.source }
+
     func files(with drafts: [String: NavigatorDraftChange], unscopedPaths: Set<String>) -> [NavigatorChangeFile] {
         guard isRepository else { return [] }
         var result = saved

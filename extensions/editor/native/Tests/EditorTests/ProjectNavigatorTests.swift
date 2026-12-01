@@ -26,17 +26,22 @@ struct ProjectNavigatorTests {
         while !shown(), clock.now < until { await Task.yield() }
         try #require(shown())
     }
-    private func runRowAction(_ title: String, row: Int, in table: NSTableView, window: NSWindow) throws {
+    private func rowMenu(_ row: Int, in table: NSTableView, window: NSWindow) throws -> NSMenu {
         let rect = table.rect(ofRow: row)
         let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         let menu = try #require(table.menu(for: event))
-        let item = try #require(menu.items.first { $0.title == title })
-        #expect(!menu.allowsContextMenuPlugIns)
-        #expect(menu.items.first?.isSeparatorItem == false && menu.items.last?.isSeparatorItem == false)
-        #expect((item as? WorkspaceChoice)?.contextWindow === window)
-        #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+        func expectPrepared(_ menu: NSMenu) {
+            #expect(!menu.allowsContextMenuPlugIns)
+            #expect(menu.items.first?.isSeparatorItem != true && menu.items.last?.isSeparatorItem != true)
+            for item in menu.items {
+                if let choice = item as? WorkspaceChoice { #expect(choice.contextWindow === window) }
+                if let submenu = item.submenu { expectPrepared(submenu) }
+            }
+        }
+        expectPrepared(menu)
+        return menu
     }
     private func awaitLabel(_ text: String, in view: NSView) async throws {
         let clock = ContinuousClock(), until = clock.now.advanced(by: .seconds(2))
@@ -65,9 +70,10 @@ struct ProjectNavigatorTests {
         try await awaitRow("z.txt", index: 3, in: table)
         #expect(nav.fittingWidth.map { $0 > 60 } == true)
         var parent: String?; nav.onNewFile = { parent = $0 }
-        let place = table.rect(ofRow: 1)
-        let press = try #require(NSEvent.mouseEvent(with:.rightMouseDown,location:table.convert(NSPoint(x:place.midX,y:place.midY),to:nil),modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1))
-        let create = try #require(table.menu(for:press)?.items.first { $0.title == "New file in this folder…" })
+        let folderMenu = try rowMenu(1, in: table, window: window)
+        #expect(!folderMenu.allowsContextMenuPlugIns)
+        let create = try #require(folderMenu.items.first { $0.representedObject as? String == "navigator.newFile" })
+        #expect(create.title == "New File in This Folder…")
         #expect(NSApp.sendAction(try #require(create.action),to:create.target,from:create))
         #expect(parent == "Sources")
         try pressKey(table, row: 2)
@@ -91,6 +97,11 @@ struct ProjectNavigatorTests {
         var previewed: [String] = [], sources: [NavigatorChangeSource] = []
         nav.onPreviewChange = { previewed.append($0); sources.append($1) }
         var opened: [String] = []; nav.onOpen = { path, _ in opened.append(path) }
+        var actions: [NavigatorFileAction] = []; nav.onFileAction = { actions.append($0) }
+        var notes: [String] = []; nav.onNote = { notes.append("\($0):\($1)") }
+        func choose(_ item: NSMenuItem) throws {
+            #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+        }
         let path = "Nested/Sources/main.swift"
         api.changeReply = ["repo": true, "prefix": "Nested", "branch": "feature/changes", "limited": true, "files": [
             ["path": path, "status": "modified", "source": "present", "added": 1, "removed": 2],
@@ -110,19 +121,38 @@ struct ProjectNavigatorTests {
         nav.focusChanges()
         #expect(window.firstResponder === table)
         table.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
-        try runRowAction("Show Git diff", row: 0, in: table, window: window)
-        try pressKey(table, code: 125, text: "\u{F701}")
-        try pressKey(table, code: 125, text: "\u{F701}")
+        let changeMenu = try rowMenu(0, in: table, window: window)
+        #expect(table.selectedRow == 2 && !changeMenu.allowsContextMenuPlugIns)
+        #expect(changeMenu.items.filter { !$0.isSeparatorItem }.map(\.title) ==
+            ["Open Diff", "Open Source", "Copy Path", "Reveal in Finder", "Note on File…"])
+        let paths = try #require(changeMenu.item(withTitle: "Copy Path")?.submenu)
+        #expect(paths.items.map(\.title) == ["Relative Path", "Full Path"])
+        try choose(try #require(paths.item(withTitle: "Relative Path")))
+        try choose(try #require(paths.item(withTitle: "Full Path")))
+        try choose(try #require(changeMenu.item(withTitle: "Reveal in Finder")))
+        try choose(try #require(changeMenu.item(withTitle: "Note on File…")))
+        try choose(try #require(changeMenu.item(withTitle: "Open Source")))
+        try choose(try #require(changeMenu.item(withTitle: "Open Diff")))
+        #expect(actions == [.copyRelativePath(path), .copyPath(path), .reveal(path)])
+        #expect(notes == ["file:\(path)"])
+        #expect(opened == [path])
+        #expect(table.selectedRow == 2)
+        try pressKey(table, code: 126, text: "\u{F700}")
         try pressKey(table, code: 125, text: "\u{F701}")
         try pressKey(table, code: 126, text: "\u{F700}")
         #expect(previewed == [path, "Nested/image.bin", "Nested/old.swift", "Nested/image.bin"])
         #expect(sources == [.present, .unavailable, .absent, .unavailable])
-        #expect(opened.isEmpty)
+        #expect(opened == [path])
         #expect(table.selectedRow == 1)
         #expect(descendant(nav.view, NSTextView.self) == nil)
         #expect(table.numberOfRows == 3)
         #expect(api.changePaths == [path])
 
+        let unavailableMenu = try rowMenu(1, in: table, window: window)
+        #expect(unavailableMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Copy Path", "Note on File…"])
+        let deletedMenu = try rowMenu(2, in: table, window: window)
+        #expect(deletedMenu.items.filter { !$0.isSeparatorItem }.map(\.title) == ["Open Diff", "Copy Path", "Note on File…"])
+        let previewDeleted = try #require(deletedMenu.item(withTitle: "Open Diff"))
         let files = try #require(api.changeReply["files"] as? [Fields])
         api.changeReply["files"] = files + [["path": "Nested/!first.txt", "status": "added", "source": "present"]]
         let reload = try #require(descendant(nav.view, NSButton.self) { $0.accessibilityLabel() == "Refresh list" })
@@ -133,6 +163,18 @@ struct ProjectNavigatorTests {
         #expect((table.rowView(atRow: 2, makeIfNecessary: true) as? NavigatorRow)?.isCurrent == true)
         #expect(previewed.count == 4)
         #expect(api.changePaths == [path, path])
+        try choose(previewDeleted)
+        #expect(previewed.last == "Nested/old.swift" && sources.last == .absent)
+        #expect(table.selectedRow == 2)
+        #expect((table.rowView(atRow: 2, makeIfNecessary: true) as? NavigatorRow)?.isCurrent == true)
+
+        api.changeReply["files"] = files.filter { ($0["path"] as? String) != "Nested/old.swift" }
+        reload.performClick(nil)
+        try await awaitRow("image.bin", index: 1, in: table)
+        #expect(table.numberOfRows == 2)
+        try choose(previewDeleted)
+        #expect(previewed.count == 5)
+        #expect(table.selectedRow == 1)
     }
 
     @Test func changesMatchDraftCountsAndKeepUnknownCountsAndRepositoryStatesDistinct() async throws {
@@ -243,6 +285,14 @@ struct ProjectNavigatorTests {
         #expect(empty.accessibilityLabel() == "z-empty.ts\nUntracked")
         #expect(!untracked.additions.isHidden && untracked.removals.isHidden)
         #expect(untracked.accessibilityLabel() == "z-new.ts\nUntracked\n+2")
+        nav.setDraftChanges(["src/\(name)": NavigatorDraftChange(repositoryPrefix: "", added: 50, removed: 50)], unscopedPaths: [])
+        nav.view.layoutSubtreeIfNeeded()
+        let updated = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NavigatorCell)
+        updated.layoutSubtreeIfNeeded()
+        #expect(updated.detail.stringValue == "Modified · Unsaved")
+        #expect(updated.detail.frame.width >= updated.detail.intrinsicContentSize.width)
+        #expect(!updated.detail.frame.intersects(updated.additions.frame))
+        #expect(!updated.detail.frame.intersects(updated.removals.frame))
     }
 
     @Test func changesOmitOnlyDraftOnlyPathsThatMatchTheBase() {

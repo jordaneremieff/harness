@@ -188,13 +188,14 @@ export function decode(bytes: Buffer): { text: string; eol: Eol; bom: boolean } 
 	return { text: normalise(text), eol: (/\r\n|[\r\n]/u.exec(text)?.[0] as Eol | undefined) ?? "\n", bom };
 }
 
-export function assertFileSize(text: string, eol: Eol, bom: boolean): void {
+export function assertFileSize(text: string, eol: Eol, bom: boolean): number {
 	if (text.length > MAX_FILE_BYTES) throw new EditorError("Files are limited to 2 MiB.", "limit");
 	let size = Buffer.byteLength(text) + (bom ? BOM.length : 0);
 	if (eol === "\r\n") {
 		for (let start = text.indexOf("\n"); start !== -1; start = text.indexOf("\n", start + 1)) size++;
 	}
 	if (size > MAX_FILE_BYTES) throw new EditorError("Files are limited to 2 MiB.", "limit");
+	return size;
 }
 
 export function encode(text: string, eol: Eol, bom: boolean): Buffer {

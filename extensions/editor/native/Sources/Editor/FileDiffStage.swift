@@ -18,8 +18,13 @@ final class FileDiffStage: NSView {
         }
     }
 
+    var menuRegistry: CommandRegistry?
+    var canUseRowMenu: (() -> Bool)?
+    var canStepFromRow: (() -> Bool)?
+    var onStepFromRow: ((Int, FileDiffRows.Anchor) -> Void)?
     var onOpenSourceLine: ((Int) -> Void)?
     var onStepChange: ((Int) -> Void)? { didSet { if isShowingDiff { updateActions() } } }
+    var stepsAcrossFiles = false { didSet { if isShowingDiff { updateActions() } } }
     var onShowSource: (() -> Void)? { didSet { if isShowingDiff { updateActions() } } }
     var onRevertHunk: ((CodeChangeHunkID) -> Void)? { didSet { if isShowingDiff { updateActions() } } }
     var onAskHunk: ((CodeChangeHunkID) -> Void)? { didSet { if isShowingDiff { updateActions() } } }
@@ -33,44 +38,19 @@ final class FileDiffStage: NSView {
         return comparison
     }
     var selectedHunkID: CodeChangeHunkID? {
-        guard isShowingDiff, let diff, !diff.isHidden else { return nil }
-        return diff.selectedHunkID
+        guard let id = diff?.selectedHunkID, containsShownChange(id) else { return nil }
+        return id
     }
 
     private let source: NSView?
+    private let historicalRevision: String?
     private var path: String
+    private var rowMenuRevision = 0
     private var comparison: Comparison
     private var diff: FileDiffTablePane?
     private var pendingHunk: CodeChangeHunkID?
-    private var revertSelection: RevertSelection?
-
-    private struct RevertSelection {
-        let comparisonID: UUID
-        let oldOffset: Int
-        let newOffset: Int
-
-        init?(in comparison: CodeChangeDiff, reverting id: CodeChangeHunkID) {
-            guard let index = comparison.hunks.firstIndex(where: { $0.id == id }) else { return nil }
-            comparisonID = comparison.id
-            let reverted = comparison.hunks[index]
-            if index + 1 < comparison.hunks.count {
-                let successor = comparison.hunks[index + 1]
-                oldOffset = successor.oldRange.location
-                newOffset = successor.newRange.location + reverted.oldRange.length - reverted.newRange.length
-            } else if index > 0 {
-                let predecessor = comparison.hunks[index - 1]
-                oldOffset = predecessor.oldRange.location
-                newOffset = predecessor.newRange.location
-            } else { return nil }
-        }
-
-        func hunk(in comparison: CodeChangeDiff) -> CodeChangeHunkID? {
-            func distance(_ hunk: CodeChangeHunk) -> (Int, Int) {
-                (abs(hunk.oldRange.location - oldOffset), abs(hunk.newRange.location - newOffset))
-            }
-            return comparison.hunks.min { distance($0) < distance($1) }?.id
-        }
-    }
+    private var retainedPosition: FileDiffTablePane.Position?
+    private var revertPosition: FileDiffTablePane.Position?
 
     private let diffSurface = FileDiffSurface()
     private let toolbar = WorkspaceRegion(.chrome, line: .bottom)
@@ -83,9 +63,10 @@ final class FileDiffStage: NSView {
     private let state = NSTextField(wrappingLabelWithString: "")
     override var isFlipped: Bool { true }
 
-    init(source: NSView?, path: String) {
+    init(source: NSView?, path: String, historicalRevision: String? = nil) {
         self.source = source
         self.path = path
+        self.historicalRevision = historicalRevision
         isShowingDiff = source == nil
         comparison = source == nil ? .loading : .notComparable
         super.init(frame: .zero)
@@ -118,25 +99,21 @@ final class FileDiffStage: NSView {
 
     func setPath(_ path: String) {
         guard path != self.path else { return }
+        rowMenuRevision += 1
         self.path = path
-        revertSelection = nil
+        resetPosition()
         diff?.setPath(path)
+        present()
     }
 
     func update(_ comparison: Comparison) {
         guard comparison != self.comparison else { return }
+        rowMenuRevision += 1
         self.comparison = comparison
         guard isShowingDiff else { return }
-        switch comparison {
-        case .notComparable:
-            revertSelection = nil
-            if source != nil { isShowingDiff = false; pendingHunk = nil }
-        case .unavailable:
-            revertSelection = nil
-        case .ready(let value) where value.hunks.isEmpty:
-            revertSelection = nil
-        case .loading, .ready:
-            break
+        if comparison == .notComparable {
+            if source != nil { isShowingDiff = false }
+            resetPosition()
         }
         present()
     }
@@ -144,7 +121,7 @@ final class FileDiffStage: NSView {
     func showDiff(hunk: CodeChangeHunkID? = nil, focus: Bool = true) {
         guard source == nil || comparison != .notComparable else { return }
         isShowingDiff = true
-        if let hunk { pendingHunk = hunk; revertSelection = nil }
+        if let hunk { pendingHunk = hunk; revertPosition = nil }
         present()
         if focus {
             if let diff, !diff.isHidden { diff.focus() }
@@ -154,16 +131,23 @@ final class FileDiffStage: NSView {
 
     func showSource() {
         guard source != nil, isShowingDiff else { return }
+        rowMenuRevision += 1
         isShowingDiff = false
-        pendingHunk = nil
-        revertSelection = nil
+        resetPosition()
         present()
     }
 
+    private func resetPosition() {
+        pendingHunk = nil
+        retainedPosition = nil
+        revertPosition = nil
+        diff?.clear()
+    }
+
     func preserveSelectionAfterRevert(_ id: CodeChangeHunkID, revert: () -> Bool) -> Bool {
-        revertSelection = shownComparison.flatMap { RevertSelection(in: $0, reverting: id) }
+        revertPosition = diff?.position(afterReverting: id)
         let changed = revert()
-        if !changed { revertSelection = nil }
+        if !changed { revertPosition = nil }
         return changed
     }
 
@@ -175,11 +159,17 @@ final class FileDiffStage: NSView {
         state.isHidden = true
         var showsRows = false
         if isShowingDiff {
+            let position = diff?.position() ?? retainedPosition
             switch comparison {
             case .notComparable: showState("There is no Git comparison for this file.")
             case .loading: showState("Loading comparison…")
-            case .unavailable(let message): showState(message.isEmpty ? "Comparison is unavailable." : message)
-            case .ready(let value) where value.hunks.isEmpty: showState("No changes in this file.")
+            case .unavailable(let message):
+                revertPosition = nil
+                showState(message.isEmpty ? "Comparison is unavailable." : message)
+            case .ready(let value) where value.hunks.isEmpty:
+                retainedPosition = position.flatMap { $0.matchesBase(of: value) ? $0 : nil }
+                revertPosition = nil
+                showState("No changes in this file.")
             case .ready(let value):
                 let page: FileDiffTablePane
                 if let diff { page = diff }
@@ -187,24 +177,22 @@ final class FileDiffStage: NSView {
                     page = FileDiffTablePane(path: path)
                     page.onSelection = { [weak self] in self?.updateActions() }
                     page.actions = { [weak self] id in self?.rowActions(id) ?? [] }
-                    page.onOpenLine = { [weak self] line in
-                        guard let self, let open = onOpenSourceLine, source != nil else { return }
-                        showSource()
-                        open(line)
-                    }
+                    page.onRowMenu = { [weak self] model, line in self?.rowMenu(model, line: line) }
+                    page.onOpenLine = { [weak self] line in self?.openSourceLine(line) }
                     diff = page
                     diffSurface.addSubview(page, positioned: .below, relativeTo: toolbar)
                 }
                 showsRows = true
-                page.show(value)
+                let reverted = revertPosition.flatMap { $0.comparisonID != value.id ? $0 : nil }
+                page.show(value, restoring: reverted ?? position)
                 page.isHidden = false
                 if let pendingHunk { page.select(hunk: pendingHunk); self.pendingHunk = nil }
-                if let revertSelection, revertSelection.comparisonID != value.id {
-                    if let hunk = revertSelection.hunk(in: value) { page.select(hunk: hunk) }
-                    self.revertSelection = nil
-                }
+                if reverted != nil { revertPosition = nil }
+                retainedPosition = nil
                 if responder === diffSurface { page.focus() }
             }
+            if comparison == .loading { retainedPosition = position }
+            if case .unavailable = comparison { retainedPosition = position }
         }
         if !showsRows {
             if isShowingDiff, focused { window?.makeFirstResponder(diffSurface) }
@@ -228,6 +216,77 @@ final class FileDiffStage: NSView {
 
     private func performEngage(_ id: CodeChangeHunkID) {
         if isAskAvailable(id) { onAskHunk?(id) } else { onNoteFile?() }
+    }
+
+    private func openSourceLine(_ line: Int) {
+        guard source != nil, historicalRevision == nil, let open = onOpenSourceLine else { return }
+        showSource()
+        open(line)
+    }
+
+    private func rowMenu(_ model: CodeChangeDiff, line: FileDiffRows.Line) -> NSMenu? {
+        guard let registry = menuRegistry else { return nil }
+        let comparisonID = model.id, path = self.path, revision = rowMenuRevision
+        let hasLiveSource = source != nil && historicalRevision == nil
+        let destination = hasLiveSource ? line.sourceDestination(in: model) : nil
+        let reference = line.reference(path: path, liveSource: hasLiveSource, revision: historicalRevision)
+        let text = diffDisplayedText(line.text)
+        let hunk = line.hunk.map { model.hunks[$0].id }
+        let anchor = line.anchor(in: model)
+        let localStep = !stepsAcrossFiles || historicalRevision != nil
+        func action(_ id: String, _ title: String, available: @escaping (FileDiffStage) -> Bool = { _ in true },
+                    run: @escaping (FileDiffStage) -> Void) -> CommandMenuEntry {
+            registry.menuAction(id, title, isEnabled: { [weak self] in
+                guard let self, rowMenuRevision == revision, self.path == path, shownComparison?.id == comparisonID,
+                      !isHiddenOrHasHiddenAncestor, canUseRowMenu?() ?? true else { return false }
+                return available(self)
+            }) { [weak self] in
+                if let self { run(self) }
+            }
+        }
+        var location: [CommandMenuEntry] = []
+        if let destination {
+            location.append(action("git.openSourceLine", "Go to Line in Source", available: { $0.onOpenSourceLine != nil }) {
+                $0.openSourceLine(destination)
+            })
+        }
+        if hasLiveSource {
+            location.append(action("git.toggleDiff", "Show Source", available: { $0.onShowSource != nil }) { $0.onShowSource?() })
+        }
+        var copy = [action("line.copy", "Copy Line") { _ in Self.copyRowValue(text) }]
+        if let reference { copy.append(action("file.copyReference", "Copy Reference") { _ in Self.copyRowValue(reference) }) }
+        var move: [CommandMenuEntry] = []
+        if let anchor {
+            for (direction, id, title) in [(1, "change.next", "Next Change"), (-1, "change.previous", "Previous Change")] {
+                move.append(action(id, title, available: { stage in
+                    if localStep { return hunk == nil || (stage.shownComparison?.hunks.count ?? 0) > 1 }
+                    return stage.onStepFromRow != nil && (stage.canStepFromRow?() ?? true)
+                }) { stage in
+                    if localStep, let current = stage.shownComparison {
+                        let order = WorkspaceChangeOrder(direction)
+                        if let next = order.next(in: current, fromRow: anchor) ?? order.edge(in: current) {
+                            stage.showDiff(hunk: next.id)
+                        }
+                    } else { stage.onStepFromRow?(direction, anchor) }
+                })
+            }
+        }
+        var change: [CommandMenuEntry] = []
+        if let hunk, hasLiveSource {
+            change.append(action("git.revertChange", "Revert Change", available: { $0.onRevertHunk != nil }) { $0.performRevert(hunk) })
+            change.append(action("collaboration.ask", "Ask…", available: { $0.isAskAvailable(hunk) }) { $0.onAskHunk?(hunk) })
+        }
+        change.append(action("collaboration.noteFile", "Note on File…", available: {
+            $0.onNoteFile != nil && !(hasLiveSource && hunk.map($0.isAskAvailable) == true)
+        }) { $0.onNoteFile?() })
+        let menu = registry.contextMenu([location, copy, move, change])
+        return menu.items.isEmpty ? nil : menu
+    }
+
+    private static func copyRowValue(_ value: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(value, forType: .string)
     }
 
     private func rowActions(_ id: CodeChangeHunkID) -> [FileDiffRowAction] {
@@ -279,7 +338,7 @@ final class FileDiffStage: NSView {
         summary.isHidden = count == 0
         for button in [previous, next] {
             button.isHidden = count == 0 || onStepChange == nil
-            button.isEnabled = count > 1
+            button.isEnabled = count > 1 || stepsAcrossFiles
         }
         needsLayout = true
     }
