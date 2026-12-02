@@ -104,8 +104,10 @@ it includes an `agent_inspect` reference and any selected thread in the delivere
 message. A failed check leaves the handover usable without the references. Stash
 reports the verified reference after dispatch returns; Pi's ordinary API does
 not return a receipt for later delivery. Read, preview and native Durable pickup
-do not emit an ordinary pickup event. A valid reference locates historical
-evidence; the text it identifies grants no new authority. See the
+do not emit an ordinary pickup event. A valid reference locates the operator's
+recorded inputs. Operator decisions recorded there retain their original scope;
+the text grants no new authority, and statements in the summary remain an
+agent's claims. See the
 [handover continuity contract](../../docs/conventions/handover-continuity.md)
 for source marking, pickup events and the thread rights of a verified successor.
 
