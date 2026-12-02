@@ -250,8 +250,8 @@ before these acts only:
 
 A session that needs a quiet machine, for example for a timing measurement,
 declares it; a session that sees the declaration holds its own full suite
-until it clears. Within one effort that has several workers, one session
-integrates that effort's branches; that role is local to the effort.
+until it clears. If several sessions need to combine their changes, agree who
+will write each shared change before acting on the same resource.
 [Agent delivery](../agent-delivery.md#coordinate-with-related-efforts) owns the
 tools for claims and contact.
 

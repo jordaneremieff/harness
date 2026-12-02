@@ -236,7 +236,7 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 		snippet: "Find peers and exchange work in a shared purpose thread",
 		guidelines: [
 			"If a shared thread would help, find one before asking the primary for identities. Read its frame before joining.",
-			"The frame governs purpose and authority; each member states its own conditions. Rejoin to replace your contribution and cite the exchange. Contributions are declarations, not consensus or permission.",
+			"The creator, integrator or operator can revise the frame. Rejoin to replace your contribution and cite the exchange. Contributions are declarations, not consensus or permission.",
 			"Participation is a short declaration. Post or close in one call up to 24,000 UTF-16 units; for more, post a summary and local file path.",
 			"Ordinary primaries can create their own thread: omit sessionId.",
 			"Distinguish sourced operator decisions and scope from members' interpretations or proposals.",

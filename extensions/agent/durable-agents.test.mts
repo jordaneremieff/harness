@@ -43,7 +43,10 @@ import {
 	fauxText,
 	fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as Durable from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { declareOpenWork, openWorkStatus, openWorkItems, completeOpenWork } from "./open-work.ts";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { compile, obj } from "@earendil-works/pi-schema";
@@ -1469,6 +1472,60 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 		(await toolOutcomes(harness, root.id)).find((entry) => entry.name === "agent_place")?.text ?? "",
 		/retained/u,
 	);
+});
+
+it("renders native staffing notes only when the request can reach a model-choice control", async (t) => {
+	writeFileSync(
+		join(testAgentDir, "harness.json"),
+		JSON.stringify(
+			machineConfig({
+				presets: { standard: { model: `${model.provider}/${model.modelId}`, notes: "PRESET-NOTE" } },
+				preferences: { defaultPreset: "standard", enforceRoster: true, reportingNotes: "STAFFING-NOTE" },
+			}),
+		),
+	);
+	const route = createRoute();
+	const { registry, extension } = buildRegistry();
+	const sandbox = new CodemodeSandbox();
+	t.after(() => sandbox.close());
+	const toolSearch = createToolSearchExtension();
+	const codemode = createCodemodeExtension({ sandbox });
+	registry.install(toolSearch);
+	registry.install(codemode);
+	const control = (extension: Durable.Extension, name: string) => {
+		const tool = extension.tools?.find((candidate) => candidate.name === name);
+		assert.ok(tool);
+		return tool;
+	};
+	const spawn = control(extension, "agent_spawn");
+	const send = control(extension, "agent_send");
+	const search = control(toolSearch, "tool_search");
+	const script = control(codemode, "codemode");
+	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
+	t.after(() => harness.close(context));
+	const peer = await harness.createConversation({ ownership: { kind: "ownerless" }, agent: { model } }, context);
+	const cases = [
+		{ name: "send only", modelTools: [send], visible: false },
+		{ name: "direct staffing", modelTools: [spawn], visible: true },
+		{ name: "deferred staffing via search", modelTools: [search], visible: true },
+		{ name: "nested staffing via codemode", modelTools: [script], visible: true, conversation: peer },
+		{
+			name: "discovery without enabled staffing tools",
+			modelTools: [search, script, send],
+			tools: [search, script, send],
+			visible: false,
+		},
+	];
+	for (const entry of cases) {
+		const conversation = entry.conversation ?? root;
+		await conversation.configure({ modelTools: entry.modelTools, tools: entry.tools ?? null }, context);
+		await say(conversation, entry.name);
+		const prompt = getCurrentSystemPrompt(route.requests.at(-1) ?? []);
+		assert.equal(prompt.includes("STAFFING-NOTE"), entry.visible, entry.name);
+		assert.equal(prompt.includes("PRESET-NOTE"), entry.visible, entry.name);
+		assert.match(prompt, /Default preset: standard; enforceRoster: true/u);
+		assert.match(prompt, /Preset "standard": \{"model":"faux\/faux-1"/u);
+	}
 });
 
 it("uses isolated preferences despite an ambient agent directory", async (t) => {

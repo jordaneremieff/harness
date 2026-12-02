@@ -2354,10 +2354,14 @@ acceptance.
 
 After an explicit input stays unplaced for five minutes, the host retains one
 notice for that sender and stuck recipient, not one notice per queued input.
-The host also notifies reply recipients of the stuck recipient's current
-routed requests and open declared work, without a duplicate for a sender
-already notified. Automatic results,
-check-ins and timers produce no notice to their producer. Active thread-notice
+A due explicit input or child result also notifies the reply recipients of the
+stuck recipient's current requests and open declared work, without a duplicate
+for a sender already notified. A child result does not notify its producer.
+At an explicitly stopped conversation, a result remains as context and starts
+no run. Selected status identifies the held result without its body. A
+matching confirmed child dispatch or declared dependency permits one notice
+to the request's exact reply recipient. Check-ins and timers produce no notice
+to their producer. Active thread-notice
 senders receive a passive notice when all their covered inputs are thread
 notices. The notice counts inputs older than the five-minute threshold
 separately from newer queued inputs. Inputs stay queued; the notice withdraws or
@@ -2717,8 +2721,11 @@ the question.
 
 A received question owes the asker one report that the run ended without a
 reply, with the question's excerpt, when the recipient's run settles without a
-reply. After an aborted run (Esc), queued messages are placed without a run,
-so a question among them owes its notice at once. So are they when a waking
+reply, unless a successful `agent_yield` ended the run. A yield keeps the
+question open for a later run, including across a live extension reload. A
+later turn or an abort supersedes the yield. After an aborted run (Esc),
+queued messages are placed without a run, so a question among them owes its
+notice at once. So are they when a waking
 message never starts its run, as when Pi's run preparation throws: the inbox
 sees that the session is idle without the message although Pi began the run, a
 later run settled, or no start showed for 60 s, and then places the queued
@@ -4959,9 +4966,11 @@ no native submission becomes terminal without a replay, because a refusal or
 admission of that mode holds only at its original moment. A check-in task of
 such an intent ends without an admission.
 Elapsed time never changes eligibility. Status `deliveryError` names the state
-and reason without changing the response shape. Only active rows and pending
-intents keep delivery active. An unreachable socket, a reload refusal, a queued
-notice not yet in the transcript, or an `unsaved` refusal when the file is
+and reason without changing the response shape. Cold status samples one page
+of pending reports and identifies a parked report without its body. This is
+the last observed delivery state, not evidence that the ordinary recipient
+will never return. Only active rows and pending intents keep delivery active.
+An unreachable socket, a reload refusal, a queued notice not yet in the transcript, or an `unsaved` refusal when the file is
 present on recheck is transient. Active failed passes wait for the configured
 retry delay, which doubles after each failure up to 30 seconds
 and resets when no failed route remains. A native commit or explicit refresh
@@ -5802,7 +5811,9 @@ No watcher exists. Native declarations refresh on explicit
 host reload; native prompt sections and fresh receipts read current file facts.
 Direct file edits between these boundaries do not imply instant declaration
 refresh. Fresh, bounded prompt sections supply exclusion facts, context budgets,
-substitution order, reporting notes, and diagnostics of the machine document. Checks against the
+substitution order, and diagnostics of the machine document. Native requests
+include reporting notes and preset notes only when a staffing control is
+available directly, through tool search, or through Codemode. Checks against the
 local model catalog stay out of the sections: a provider can change its model list during a
 session, so creation checks the selected model and its receipt reports the result. An equal
 machine document renders identical text; observation times remain in receipts, not prompt sections.

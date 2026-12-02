@@ -117,7 +117,7 @@ import { readFleetStatus, validateFleetSelection, type FleetSelection } from "./
 import { readEffortAwareness, nativeIntentSelf, effortPrompt } from "./effort-awareness.ts";
 import type { EffortPrompt } from "./effort-awareness.ts";
 import { NativeEffortNotes, publishEffortNotes } from "./effort-notes-native.ts";
-import { offersToolSearch } from "./durable-tool-exposure.ts";
+import { offersCodemode, offersToolSearch } from "./durable-tool-exposure.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -3128,9 +3128,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		return [...SECTION_PREAMBLE, ...agentControlGuidanceLines(selected, offersToolSearch(input.agent))].join("\n");
 	});
 
-	const preferences = durable.section("agent-preferences", () =>
-		renderAgentPreferences(readPreferenceViews(host.agentDir).prompt),
-	);
+	const isModelChoice = (tool: Durable.ToolRegistration) => MODEL_CHOICE_TOOL_NAMES.has(tool.name);
+	const preferences = durable.section("agent-preferences", ({ agent }) => {
+		const includeStaffingNotes =
+			agent.tools.some(isModelChoice) ||
+			(offersToolSearch(agent) && agent.deferred.some(isModelChoice)) ||
+			(offersCodemode(agent) && agent.callable.some(isModelChoice));
+		return renderAgentPreferences(readPreferenceViews(host.agentDir).prompt, { includeStaffingNotes });
+	});
 
 	// Keep the section stable between baselines. The first request of a run reads awareness once;
 	// a change reaches the model as a frozen note after the message that started the run.
@@ -3170,7 +3175,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	// Model choices happen in conversations that can spawn, place or configure agents; others carry no section.
 	const providerBlocks = durable.section("agent-provider-blocks", (input) => {
-		if (!input.agent.tools.some((tool) => MODEL_CHOICE_TOOL_NAMES.has(tool.name))) return undefined;
+		if (!input.agent.tools.some(isModelChoice)) return undefined;
 		try {
 			return renderProviderBlockSection(processProviderBlockNotes(), Date.now());
 		} catch {

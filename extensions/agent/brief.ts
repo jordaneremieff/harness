@@ -13,11 +13,10 @@ export const briefEnum = <const T extends readonly string[]>(values: T, descript
 
 const KIND_SENTENCES = {
 	task: "",
-	lead: "You lead this outcome. Do the work yourself, divide it, or use helpers selectively. Keep the exact result reference of each delegated part and let results arrive as events. Return one answer that covers the whole result and names any gap.",
+	lead: "Return the full result and name any gap. If you delegate, keep the exact result references.",
 	review:
 		"Test a premise that could change the conclusion against the defining sources and a case that could disprove it. Repeating the author's commands alone is not independent review. Give each finding a disposition and its evidence. State what you did not examine. If prior exposure matters, distinguish it from what you checked during this review without quoting private context.",
-	partner:
-		"This is a shared inquiry. Challenge the framing and the approach where the evidence supports it, and propose a better route or a changed division of work when you find one.",
+	partner: "Challenge the framing or approach if the evidence points to a better one.",
 	handoff:
 		"This hands over existing work. Continue from the state below, keep its open references, and do not repeat finished steps.",
 } as const;
@@ -63,7 +62,7 @@ export function briefParameters<const P extends Properties, C extends Properties
 		kind: opt(
 			briefEnum(
 				BRIEF_KINDS,
-				"task: bounded contribution; lead: own and divide the outcome; review: independent judgment, not isolated context; partner: shared inquiry; handoff: continue existing work.",
+				"task: bounded contribution; lead: return the whole result; review: independent judgment, not isolated context; partner: shared inquiry; handoff: continue existing work.",
 			),
 		),
 		objective: str({ description: "Observable outcome." }),

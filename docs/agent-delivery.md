@@ -2,11 +2,11 @@
 
 This package-level workflow connects an invocation such as `/evo` to registered
 full Pi sessions. It owns outcome development and coordination, not a runtime
-adapter. The invoking session owns selection, synthesis, acceptance, and the
-integrated operator result, and remains free to investigate, implement, and
-verify substantive work itself. Participating extensions remain independently
-loadable; use their public controls, never sibling imports, private stores, or
-parsers for sibling-formatted output.
+adapter. The invoking session is responsible for the accepted result it returns
+to the operator. That responsibility does not prescribe who investigates,
+implements, verifies, or combines the work. Participating extensions remain
+independently loadable; use their public controls, never sibling imports,
+private stores, or parsers for sibling-formatted output.
 
 Read the invocation's direction and grant before orientation. The
 [evo invocation contract](../extensions/evo/README.md#invocation) defines directed
@@ -189,18 +189,24 @@ acknowledgments; send another message only for a changed condition or a handoff
 the agreement requires.
 
 To ask another ordinary session for an answer, send the question with
-`expectReply: true`. Its reply, or one notice that the recipient's run ended
-without a reply, arrives as an event; the asker does not wait or poll.
+`expectReply: true`. A recipient that pauses with `agent_yield` can reply when
+its work resumes. An unanswered completion or abort sends one notice. The
+asker does not wait or poll.
 
-Put an agreement that others must see in one peer thread for the real overlap.
-Record the governing frame and the order of shared mutations there. An ordinary
-primary creates the thread in its own thread storage; no agent is needed to
-hold it.
-A contact-thread claim links the effort to that retained exchange. Use the shared
-frame for the governing purpose and each member's `participation` declaration
-for its current hold, release, or continuing condition. Rejoin with a new
-`participation` to replace your declaration and cite the source exchange. Threads and Related efforts display these declarations;
-a member's release is not consensus, permission, or proof of machine availability.
+Use direct contact for a question or an exchange that needs no shared record.
+If others need to see an agreement about shared edits, record the purpose and
+order of the edits where they can all read it. A thread gives them one retained
+place. An ordinary primary can create one without a separate agent.
+
+The [peer thread contract](../extensions/agent/README.md#peer-threads) defines
+which fields a thread needs and who can revise its frame. Membership and posts
+do not grant authority.
+
+A contact-thread claim links the effort to the exchange. State your own hold,
+release, or continuing condition in `participation`. Rejoin to replace that
+declaration and cite the exchange. Threads and Related efforts display these
+declarations; a release is not consensus, permission, or proof of machine
+availability.
 
 A full suite needs no claim and no prior status read. A session that needs a
 quiet machine, such as for a timing measurement, declares it in its own
@@ -216,16 +222,16 @@ not locks.
 
 Ordinary primaries and native agents receive delegated answers through normal
 delivery while they stay responsive. Exact result and receipt reads return the
-currently committed facts; they do not hold a tool call open for a peer. The
-invoking session integrates the delivered results and remains free to perform
-the main work itself with selective assistance. Do not build a primary-side
+currently committed facts; they do not hold a tool call open for a peer.
+Use the results in the work that depends on them. Do not build a primary-side
 result buffer.
 
 Each session controls only its own workers, checkouts, and branches. Never
 control another session's resources or land its unmerged commits.
 Share advice, evidence, and
-review requests without treating discovery as permission. Resolve technical
-order in the thread; escalate only conflicting operator directions.
+review requests without treating discovery as permission. Agree on the order
+with the sessions that share the resource; escalate only conflicting operator
+directions.
 
 ## Collaborate from the shared purpose
 
@@ -247,21 +253,16 @@ failed bootstrap, or rejected trust decision is explicit. Do not silently
 substitute a reduced worker loop or separate implementation backend for a full
 session and call it full-session delivery.
 
-Where collaboration helps the use path, invite a full-session collaborator to
-develop or challenge the use path or its decisive uncertainty while the
-approach remains open, not only review a prescribed patch. Share discoveries
-that change selection or another task's question while they still affect the
-work. The coordinator owns the integrated outcome; peers revise their own
-arrangement against the shared purpose. Auxiliary helpers remain distinct from
-full-session implementation.
+If you ask a collaborator to help choose an approach, share the open question
+before the choice is settled. Share discoveries that change another task while
+they still affect the work. Auxiliary helpers remain distinct from full-session
+implementation.
 
-Keep concurrent edits disjoint. An owner's area follows the work, such as one
-behaviour with its implementation, tests, and documentation, not a file count.
-Within one effort, one session integrates its workers' branches and performs
-the effort's landing, activation, and publication; that session can also do
-substantive work. The role is local to the effort and gates no other effort.
-Worker branches merge through plain Git under the
-[development workflow](conventions/worktrees.md); no sibling source
+Keep concurrent edits disjoint. The edit boundary follows the work, such as
+one behaviour with its implementation, tests, and documentation, not a file
+count. Agree who performs each shared change, such as a merge, activation, or
+push, before acting on the same resource. Merge branches through plain Git
+under the [development workflow](conventions/worktrees.md); no sibling source
 synchronization or promotion command exists.
 
 ## Accept the outcome, not just the changes

@@ -510,7 +510,7 @@ export function renderPreferenceStatus(snapshot: PreferenceSnapshot): string[] {
 }
 
 /** Compact current facts, with explicit omitted coverage rather than silent clipping. */
-export function renderAgentPreferences(snapshot: PreferenceSnapshot): string {
+export function renderAgentPreferences(snapshot: PreferenceSnapshot, { includeStaffingNotes = true } = {}): string {
 	const lines = [
 		"Operator machine configuration for agent delegation. Creation checks the selected model against the local catalog and reports the result in its receipt.",
 		`Source: ${JSON.stringify(snapshot.source.path)}; ${snapshot.source.status}; digest ${snapshot.source.digest ?? "none"}.`,
@@ -519,13 +519,13 @@ export function renderAgentPreferences(snapshot: PreferenceSnapshot): string {
 		lines.push(
 			`Machine document is ${snapshot.source.status}. Previous preference text is not current. Invalid fields use safe defaults; valid environment settings remain available.`,
 		);
-	lines.push(...preferenceLines(snapshot.document));
+	lines.push(...preferenceLines(snapshot.document, includeStaffingNotes));
 	for (const fact of snapshot.diagnostics)
 		lines.push(`Diagnostic ${JSON.stringify(fact.field)}: ${JSON.stringify(fact.message)}`);
 	return boundedLines(lines);
 }
 
-function preferenceLines(document: AgentPreferences | undefined): string[] {
+function preferenceLines(document: AgentPreferences | undefined, includeStaffingNotes: boolean): string[] {
 	const lines: string[] = [];
 	const preferences = document?.preferences;
 	lines.push(
@@ -542,13 +542,14 @@ function preferenceLines(document: AgentPreferences | undefined): string[] {
 		lines.push(
 			`Quota substitution order: ${JSON.stringify(preferences.quotaSubstitutionOrder)}; deliberate selection, never automatic fallback.`,
 		);
-	if (preferences?.reportingNotes !== undefined)
+	if (includeStaffingNotes && preferences?.reportingNotes !== undefined)
 		lines.push(`Reporting notes: ${JSON.stringify(preferences.reportingNotes)}`);
-	for (const [key, value] of Object.entries(document?.presets ?? {})) {
-		const { role: _role, ...settings } = value;
-		lines.push(`Preset ${JSON.stringify(key)}: ${JSON.stringify(settings)}`);
-	}
-	return lines;
+	return lines.concat(
+		Object.entries(document?.presets ?? {}).map(([key, { role: _role, ...settings }]) => {
+			const visible = includeStaffingNotes ? settings : { ...settings, notes: undefined };
+			return `Preset ${JSON.stringify(key)}: ${JSON.stringify(visible)}`;
+		}),
+	);
 }
 
 function boundedLines(lines: string[]): string {

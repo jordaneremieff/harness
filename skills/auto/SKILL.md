@@ -98,11 +98,10 @@ agent instead.
    bear on it, and load the skills that the task calls for. Do not ask for
    approval of a plan.
 2. **Decide.** Settle open questions from evidence, the operator's recorded
-   preferences, the Pillars, and the repository's rules. Where you would
-   otherwise ask the operator to settle a close, consequential judgement, have
-   another agent challenge it, preferably one from another model family. Take
-   the reversible option when the evidence is balanced. Keep each
-   consequential decision and its reason for the report.
+   preferences, the Pillars, and the repository's rules. If a second view
+   would test a premise that changes the choice, consider asking another
+   agent to challenge it. Take the reversible option when the evidence is
+   balanced. Keep each consequential decision and its reason for the report.
 3. **Do all of it.** Complete every part of the task in this run, with no
    later phase, follow-up, or placeholder for work inside the task. Fix what
    the task depends on where the rules of that place allow the change, and

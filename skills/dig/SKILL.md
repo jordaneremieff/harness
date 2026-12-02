@@ -121,60 +121,45 @@ allocating independent work.
 **Complete when:** each facet has a named owner role and a route, a stated
 skip, or a stated limit, and every lead is attached to the facet it affects.
 
-## 3. Choose the arrangement and split into facets
+## 3. Choose the lines of inquiry
 
-After cheap orientation and before broad or deep reading, divide work under
-the task's instructions, then the session's. With neither, choose by
-the question. Consider evidence coverage, caller-only access, independence of
-checks, cost and whether the inquiries depend on each other. Counts of facets
-and source sizes inform cost; they do not set the arrangement. Reassess if
-new evidence changes the dependencies.
+After initial orientation, follow the task's instructions for any division of
+work, then the session's. Otherwise, split only when separate inquiries improve
+evidence coverage, independence, or progress. Consider access, dependencies,
+and cost. Keep coupled questions together and revisit the split if new evidence
+changes a dependency.
 
-Split the question into up to five facets that can proceed without waiting on
-each other. Pick the split that fits the question:
-
-- **Research:** one facet per source class or angle (primary documents,
-  implementation or source code, practitioner reports, prior art or
-  alternatives), plus one facet that looks for counter-evidence.
-- **Troubleshooting:** one facet per competing hypothesis, each with a
-  discriminating test; plus a facet that establishes the exact symptom,
-  timeline, and recent changes.
-- **Mixed or small:** fewer facets. One line of inquiry is correct when the
-  question has one.
+For research, compare the source classes that bear on the answer and look for
+counter-evidence. For troubleshooting, establish the symptom, timeline, and
+recent changes. Then test the competing explanations with observations that
+distinguish them. Use one line of inquiry when it answers the question.
 
 If delegation is unavailable, investigate directly within the task's limits.
 For a facet that requires independent evidence or unavailable access, name the
 gap. Do not substitute a reduced backend for a full agent session.
 
-Brief each assigned facet with these investigation details:
+If you ask for help, share the question, relevant sources, sourced authority
+and its scope, data and access restrictions, and where to return the evidence.
+Keep caller-only retrieval with the caller and share only permitted evidence,
+never credentials. Do not write outside the scratch directory.
 
-1. **Objective and boundaries:** the bounded facet question, starting sources
-   and the leads from section 2 that bear on it with their qualifications,
-   the copied scope and authority paragraph, the data and access restrictions
-   that apply, the scratch directory for local artifacts, and what not to do
-   (no writes outside scratch, no work on another facet's question without
-   telling its owner). Do not assume the contributor has your access: keep a
-   facet that needs caller-only retrieval here, or share only permitted
-   evidence, never credentials. Involve further agents only when the facet
-   itself warrants it, and still return one answer.
-2. **Method:** breadth first, then depth; prefer primary sources and direct
-   observation over summaries; try to disprove the leading answer; record
-   negative results with the scope searched.
-3. **Dependencies:** the other facets, who owns them, and who owns synthesis.
-   Share a finding that affects another facet with that facet's owner and the
-   synthesis owner, directly or in a shared thread when one exists.
-4. **Return:** at most 600 words, self-contained. For each claim give: the
-   statement, a status (`observed`, `inferred`, or `reported by a source`), a
-   direct pointer (path and lines, URL and quoted excerpt, commit, command and
-   its output), confidence, and what would refute it. Add conflicts, negative
-   results with scope, errors and authorization blocks, and unfinished work.
-   Large output goes to a file in the scratch directory and is cited by path.
+Start broad, then read deeply where evidence warrants it. Prefer primary
+sources and direct observation. Try to disprove the leading answer. Ask for a
+self-contained result of at most 600 words. Ask contributors to label each
+claim as observed, inferred, or reported by a source and give an exact pointer,
+confidence, and what would refute it. Keep conflicts, scoped negative results,
+errors, access limits, and unfinished work visible. Put large outputs in
+scratch and cite their paths.
+
+Send a discovery that changes another inquiry where its contributors and the
+people who need its result will see it. Use a shared thread if it reaches them;
+do not send the same discovery both there and directly without a need.
 
 When you delegate, retain each admitted result reference. Results arrive as
 events; do not poll.
 
-**Complete when:** each facet has an owner, each delegated facet has a brief
-and a result reference, and no facet duplicates another.
+**Complete when:** the chosen inquiries cover the question, and each delegated
+request has an exact result reference and a return path.
 
 ## 4. Receive results and check evidence
 
@@ -233,14 +218,11 @@ follow-up, or marked as a stated limit.
 
 ## 6. Follow up within bounds
 
-Default to at most two follow-up rounds, unless the operator's depth or cost
-limits allow more or require fewer. Start a round only when a named
-contradiction or gap could change the answer; each extra round needs that
-same test and stays inside the operator's limits. Pursue a follow-up where its
-context already sits: continue it yourself, or steer the contributor that holds
-it and verify that the correction changed its work before accepting the
-dependent result. Start a new agent only for a new facet or an independent
-check. Do not widen into a fresh survey.
+Follow up only when a named contradiction or gap could change the answer and
+another check fits the operator's limits. Reuse the context that already holds
+the evidence. If you steer a contributor, verify that the correction reached
+the dependent result. Use a separate inquiry when a different source or an
+independent check adds evidence. Do not widen into a fresh survey.
 
 Send the operator one brief interim notice only for a real wait, a blocker
 that needs their decision, or a finding that changes the question. Do not
