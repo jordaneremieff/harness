@@ -754,8 +754,21 @@ Task-local phrases such as “we can use a loop here” also match; the cue is n
 durable-fact classifier. It names a note only through the same strong recall gate.
 Input-source labels do not establish human authorship or create authority.
 
-Ordinary Pi captures raw input before expansion and inserts a separate generated
-message immediately after its exact admitted user message in the `context` hook.
+Ordinary Pi captures raw input before expansion. Memory uses retained Pi entry
+IDs to track admitted inputs and inserts each notice immediately after its
+matching row in `context_with_system`. It leaves system messages and tool pairs
+in place. It compares the request with Pi's compaction-aware session projection,
+not with earlier requests. Unmatched added rows do not count as inputs. Distinct
+rows keep their notices when they move. Memory pairs identical rows in order only
+when the request and the retained projection contain the same number of copies.
+The hook cannot distinguish a byte-for-byte replacement from the original row.
+
+A hidden or rewritten input has no matching row. Memory omits its notice rather
+than guess; a previously delivered notice returns unchanged if its exact row
+returns. This also applies to custom tasks that another hook rewrites before
+Memory runs: Pi does not send source IDs with hook rows. If a later hook rewrites
+a row in place, a notice already placed after that row remains there.
+
 Recall uses admitted content: an exact match to a pending raw capture permits
 recall regardless of that capture's source. It does not establish operator
 provenance. Queued, ambiguous and unresolved captures receive qualified source
@@ -780,10 +793,11 @@ Queued captures expire at run end, after Pi drains the queues. Distinct steering
 and follow-up inputs queued together each retain their notice. The adapter keeps
 at most 32 pending captures and opaque markers. Overflow withholds unproved
 queued storage cues until run end while retained content remains eligible for
-recall. A timestamp not newer than previous user context still abstains from raw
-correlation. Public input/start events supply no shared input ID for expanded
-command correlation; the adapter never interprets a command's expansion as raw
-operator intent.
+recall. An older timestamp still blocks correlation. If timestamps tie, a later
+retained entry ID permits recall, but a queued capture still needs a strictly
+newer timestamp for a storage cue. Public input/start events supply no shared
+input ID for expanded command correlation; the adapter never interprets a
+command's expansion as raw operator intent.
 
 The ordinary adapter retains 128 recent notice keys. Keys bind corpus root, slug
 and digest; storage keys also bind the input digest.
@@ -1181,15 +1195,14 @@ Run focused tests with `node --test --test-concurrency=1 extensions/memory/*.tes
 `proactive.test.mts` checks scorer gates, long-input extraction and its scan
 bound, storage cue boundaries, lifecycle, source bounds, deduplication,
 availability and settings. The controlled ordinary provider checks admission
-order, streamed input, stable notice bytes, delivery records, a long brief and the
-off switch. The Durable MemoryStorage regression checks notice
-bytes across provider retries, tool rounds and tasks, unknown provenance and
-non-context records. `proactive-adapter.test.mts` covers handled, rejected,
-aborted, transformed and expanded inputs, long-brief admission, plus ordinary
-source-read fault recovery.
-`proactive-provenance.test.mts` checks staggered duplicate admission, opaque
-markers, source labels, capture expiry and overflow. The native runtime test
-queues steering and follow-up together. `proactive-durable.test.mts` covers
+order, steering and follow-up in the same run, stable notice bytes, intact system
+and tool rows, delivery records, a long brief and the off switch. The Durable
+MemoryStorage regression checks notice bytes across provider retries, tool rounds
+and tasks, unknown provenance and non-context records. `proactive-adapter.test.mts`
+covers context edits, same-timestamp duplicates, compaction, tool pairing,
+input admission and source-read fault recovery. `proactive-provenance.test.mts`
+checks staggered duplicate admission, opaque markers, source labels, capture
+expiry and overflow. `proactive-durable.test.mts` covers
 identical queued occurrences, notice preservation across completed conversations,
 a long task brief, and Durable source-read fault recovery. `durable-state.test.mts` checks
 watermark-only eviction, the host byte budget and retention order.

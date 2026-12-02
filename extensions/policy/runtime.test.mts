@@ -1533,11 +1533,46 @@ describe("persistent context guidance placement", () => {
 	const ledger = async (f: ReturnType<typeof fixture>) =>
 		(
 			(await f.runtime.inspect("state", {}, f.ctx)) as {
-				guidanceRecords: Array<{ id: string; timestamp: number }>;
+				guidanceRecords: Array<{ id: string; timestamp: number; entryId: string; contribution: number }>;
 			}
 		).guidanceRecords;
 	const retirements = (f: ReturnType<typeof fixture>) =>
 		f.session.getEntries().filter((entry) => entry.type === "custom" && entry.customType === GUIDANCE_RETIREMENT_ENTRY);
+	it("replays a stable anchor after retained custom contributions change and selects a surviving summary", async (t) => {
+		const f = fixture([repeatableGuide()]);
+		t.after(() => f.writer.close());
+		const keepFrom = f.session.appendCustomMessageEntry("sample-note", "first fact", false);
+		f.session.appendCustomMessageEntry("sample-note", "second fact", false);
+		requestFromSession(f);
+		const raw = f.getTranscript();
+		const first = await f.project();
+		assert.ok(first?.emitted);
+		assert.equal((await ledger(f))[0].entryId, f.firstEntry);
+		assert.deepEqual(first.messages.slice(3), raw.slice(2));
+
+		const compactedNotes = { ...raw[2], content: "both facts" };
+		f.setTranscript([...raw.slice(0, 2), compactedNotes]);
+		const replay = await f.project();
+		assert.ok(replay);
+		assert.equal(replay.emitted, undefined);
+		assert.deepEqual(replay.messages, [...first.messages.slice(0, 3), compactedNotes]);
+		assert.equal((await guidanceHealth(f)).guidance.status, "ok");
+
+		const summary = f.session.appendCompaction("Earlier context", keepFrom, 100);
+		await f.handlers.get("session_compact")?.({}, f.ctx);
+		requestFromSession(f);
+		const after = await f.project();
+		assert.ok(after?.emitted);
+		assert.equal(after.messages[1].role, "compactionSummary");
+		assert.deepEqual(after.messages[2], notices(after.messages)[0]);
+		assert.deepEqual(after.messages.slice(3), f.getTranscript().slice(2));
+		assert.deepEqual(
+			(await ledger(f)).map((record) => record.entryId),
+			[summary],
+		);
+		assert.equal((await guidanceHealth(f)).guidance.status, "ok");
+	});
+
 	const editSource = async (f: ReturnType<typeof fixture>, text: string) => {
 		f.session.appendContextEdit(f.firstEntry, { content: [{ type: "text", text }] });
 		requestFromSession(f);

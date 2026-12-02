@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
 	SessionManager,
-	type ContextEvent,
+	type ContextWithSystemEvent,
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
@@ -42,11 +42,13 @@ function fixture(manager?: SessionManager) {
 	const hook = (name: string, event: unknown) => {
 		const handlers = hooks.get(name);
 		assert.ok(handlers?.length);
-		if (name !== "context") return handlers.map((handler) => handler(event, ctx)).at(-1);
-		const input = event as ContextEvent;
+		if (name !== "context_with_system") return handlers.map((handler) => handler(event, ctx)).at(-1);
+		const input = event as ContextWithSystemEvent;
 		let messages = input.messages;
 		for (const handler of handlers) {
-			const result = handler({ ...input, messages }, ctx) as { messages?: ContextEvent["messages"] } | undefined;
+			const result = handler({ ...input, messages }, ctx) as
+				| { messages?: ContextWithSystemEvent["messages"] }
+				| undefined;
 			if (result?.messages !== undefined) messages = result.messages;
 		}
 		return messages === input.messages ? undefined : { messages };
@@ -58,9 +60,12 @@ function fixture(manager?: SessionManager) {
 		session: (id: string) => {
 			sessionId = id;
 		},
-		project: (messages: ContextEvent["messages"]) =>
-			(hook("context", { type: "context", messages }) as { messages: ContextEvent["messages"] } | undefined)
-				?.messages ?? messages,
+		project: (messages: ContextWithSystemEvent["messages"]) =>
+			(
+				hook("context_with_system", { type: "context_with_system", messages }) as
+					| { messages: ContextWithSystemEvent["messages"] }
+					| undefined
+			)?.messages ?? messages,
 	};
 }
 function notice(sequence: number, passive = true, target = recipient) {
@@ -102,7 +107,7 @@ function notice(sequence: number, passive = true, target = recipient) {
 			display: entry.display,
 			details,
 			timestamp: sequence,
-		} as ContextEvent["messages"][number],
+		} as ContextWithSystemEvent["messages"][number],
 	};
 }
 it("freezes ordinary passive thread ranges without changing active or unmatched messages", () => {
@@ -114,7 +119,7 @@ it("freezes ordinary passive thread ranges without changing active or unmatched 
 		...notices[0].message,
 		content: "UNMATCHED_SOURCE",
 		timestamp: 11,
-	} as ContextEvent["messages"][number];
+	} as ContextWithSystemEvent["messages"][number];
 	const messages = [...notices.map((item) => item.message), active.message, unmatched];
 	const originals = structuredClone(messages),
 		entries = structuredClone(f.branch);
@@ -147,6 +152,32 @@ it("freezes ordinary passive thread ranges without changing active or unmatched 
 	assert.ok(reset[0].role === "custom" && typeof reset[0].content === "string");
 	assert.match(reset[0].content, /passive event range 1\.\.4/u);
 });
+it("collapses only matched notices around unchanged system messages", () => {
+	const f = fixture();
+	const first = notice(1);
+	const second = notice(2);
+	f.branch.push(first.entry, second.entry);
+	const system = {
+		role: "system" as const,
+		content: "Initial instructions",
+		timestamp: 0,
+		toJSON: () => assert.fail("the prompt must not be serialised to associate a notice"),
+	};
+	const patch = { ...system, content: "Prompt delta", sections: { now: "Follow-up instructions" }, timestamp: 2 };
+	const user = { role: "user" as const, content: "Unchanged conversation", timestamp: 3 };
+	const messages = [system, first.message, patch, second.message, user];
+	const projected = f.project(messages);
+	assert.equal(projected.length, 4);
+	assert.equal(projected[0], system);
+	assert.equal(projected[2], patch);
+	assert.equal(projected[3], user);
+	assert.ok(projected[1].role === "custom" && typeof projected[1].content === "string");
+	assert.match(projected[1].content, /passive event range 1\.\.2/u);
+
+	const duplicates = [...messages, structuredClone(first.message), structuredClone(second.message)];
+	assert.equal(f.project(duplicates), duplicates);
+});
+
 it("matches actual retained SDK tuples before the ordinary provider boundary", () => {
 	const manager = SessionManager.inMemory(),
 		f = fixture(manager);
@@ -235,7 +266,7 @@ it("does not serialise or replace a context without passive thread notices", () 
 	Object.defineProperty(messages[0], "toJSON", {
 		value: () => assert.fail("unrelated context must not be serialised"),
 	});
-	assert.equal(f.hook("context", { type: "context", messages }), undefined);
+	assert.equal(f.hook("context_with_system", { type: "context_with_system", messages }), undefined);
 });
 it("keeps the bounded passive group unchanged when later notices exceed 128 sources", () => {
 	const manager = SessionManager.inMemory(),

@@ -3067,11 +3067,13 @@ An ordinary session groups its passive notices in the same way at each provider
 request: the verified passive notices of one thread for this session, between
 two assistant messages, form one frozen range with the exact thread read call.
 Later notices form another range. Active notices and notices that do not match
-stay as they are, and the retained messages do not change. A range stays while
-its notices are in the context, so a compaction that removes them removes it.
-The session groups at most 128 passive notices and 256 KiB of one context,
-oldest first; later notices stay single messages. Source: `ordinary-entry.ts`
-(`ordinaryThreadSources`, the `context` handler) and
+stay as they are. The handler skips system messages during association, keeps
+prompt and tool changes in transcript order, and never edits retained messages.
+A range stays while its notices are in the context, so a compaction that
+removes them removes it. The session considers at most 128 retained notice
+sources and 256 KiB of source data per request, oldest first. Notices beyond
+these limits stay single messages. Source: `ordinary-entry.ts`
+(`ordinaryThreadSources`, the `context_with_system` handler) and
 `thread-notice-projection.ts` (`associateThreadNotices`,
 `projectThreadNotices`).
 
@@ -4521,12 +4523,12 @@ without that field closes nothing, and its request stays listed in later notes.
 After a compaction, each provider request carries one note from the Agent
 extension directly after the compaction summary. The note has the same text
 form as the native note. It is fixed for its compaction entry, names the entry
-ID, and has no time. Another `context` handler can change its absolute position
-only. If a retained fact is invalid or the summary does not match the request,
-the session adds no note, and the cause appears as a failure row in the
-untargeted `agent_status` overview. A fact that the session could not save also
-appears there, because the next note can omit or misstate that request. No note
-exists before the first compaction.
+ID, and has no time. Another `context_with_system` handler can change its
+position in the transcript. If a retained fact is invalid or the summary does
+not match the request, the session adds no note. The untargeted `agent_status`
+overview reports that failure and any fact the session could not save, because
+the next note can omit or misstate that request. No note exists before the
+first compaction.
 
 A turn whose context use crosses the `contextBudgetTokens` preference for the
 exact model, after a lower sample in the same context episode, retains one
@@ -4535,7 +4537,7 @@ starts a new episode. Unknown usage and a first sample above the budget give no
 notice. The notice enforces nothing and changes no Stash gate.
 
 Source: `ordinary-continuity.ts` (`recordAdmission`, `OrdinaryContinuity`),
-`ordinary-entry.ts` (the `context` and `turn_end` handlers), `manager.ts`
+`ordinary-entry.ts` (the `context_with_system` and `turn_end` handlers), `manager.ts`
 (`admission`, `continuityNoteFailure`), and `continuity-facts.ts`
 (`ordinaryContinuityText`).
 

@@ -9,7 +9,7 @@ import {
 	getPackageDir,
 	type AgentBeforeSettleEvent,
 	type AgentToolResult,
-	type ContextEvent,
+	type ContextWithSystemEvent,
 	type SessionStartEvent,
 	type TurnEndEvent,
 	type ExtensionAPI,
@@ -452,9 +452,11 @@ function admitExecutionInput(
 	return { admitted, admissionCaller };
 }
 
-function ordinaryThreadSources(ctx: ExtensionContext): ThreadNoticeSource<ContextEvent["messages"][number]>[] {
+function ordinaryThreadSources(
+	ctx: ExtensionContext,
+): ThreadNoticeSource<ContextWithSystemEvent["messages"][number]>[] {
 	let epoch = "initial";
-	const sources: ThreadNoticeSource<ContextEvent["messages"][number]>[] = [];
+	const sources: ThreadNoticeSource<ContextWithSystemEvent["messages"][number]>[] = [];
 	for (const entry of ctx.sessionManager.buildContextEntries()) {
 		if (entry.type === "message" && entry.message.role === "assistant") epoch = `entry:${entry.id}`;
 		if (entry.type !== "custom_message" || entry.customType !== "agent.peer") continue;
@@ -1916,10 +1918,13 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.on("session_info_changed", (event, ctx) => {
 		eventManager()?.updatePrimary(ctx.sessionManager.getSessionId(), { name: event.name });
 	});
-	pi.on("context", (event, ctx) => {
+	pi.on("context_with_system", (event, ctx) => {
 		const sources = ordinaryThreadSources(ctx);
-		if (sources.length === 0 && threadNoticeSnapshots.length === 0) return;
-		const associations = associateThreadNotices(event.messages, sources);
+		const associations = sources.length === 0 ? undefined : associateThreadNotices(event.messages, sources);
+		if (!associations?.items.length) {
+			threadNoticeSnapshots = [];
+			return;
+		}
 		const projection = projectThreadNotices({
 			scope: `${ctx.sessionManager.getSessionId()}:${threadNoticeLifecycle}`,
 			messages: event.messages,
@@ -1974,7 +1979,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.on("before_agent_start", (_event, ctx) => {
 		firstRequestOpen.set(ctx.sessionManager.getSessionId(), false);
 	});
-	pi.on("context", (event, ctx) => continuity.context(event, ctx));
+	pi.on("context_with_system", (event, ctx) => continuity.context(event, ctx));
 	pi.on("turn_end", (event, ctx) => continuity.turnEnd(event, ctx, selfCompaction.requested));
 	const inboxBoundary = (event: TurnEndEvent | AgentBeforeSettleEvent, ctx: ExtensionContext) => {
 		const inbox = primaryDeliveries.get(ctx.sessionManager.getSessionId())?.inbox.boundary();

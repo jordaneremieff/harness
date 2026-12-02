@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ExtensionAPI, ExtensionContext, InputSource } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	type ExtensionContext,
+	type InputSource,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { registerProactive } from "./proactive-ordinary.ts";
 import { failSelectedReads, proactiveCorpus, recallText } from "./proactive-fixture.mts";
 
@@ -16,11 +21,9 @@ function fixture(t: TestContext) {
 	type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 	const hooks = new Map<string, Handler>();
 	const records: Array<{ kind: string }> = [];
-	let branch: unknown[] = [];
-	const ctx = {
-		signal: new AbortController().signal,
-		sessionManager: { getBranch: () => branch },
-	} as unknown as ExtensionContext;
+	const sessionManager = SessionManager.inMemory(root);
+	const retained = new Set<AgentMessage>();
+	const ctx = { signal: new AbortController().signal, sessionManager } as unknown as ExtensionContext;
 	registerProactive(
 		{
 			on: (name: string, handler: Handler) => hooks.set(name, handler),
@@ -28,7 +31,7 @@ function fixture(t: TestContext) {
 		} as unknown as ExtensionAPI,
 		() => ({ dir: corpus, proactive: true }),
 	);
-	const contextHook = hooks.get("context");
+	const contextHook = hooks.get("context_with_system");
 	assert.ok(contextHook);
 	return {
 		records,
@@ -41,10 +44,17 @@ function fixture(t: TestContext) {
 		end() {
 			hooks.get("agent_end")?.({}, ctx);
 		},
-		async context(messages: AgentMessage[]) {
-			const result = (await contextHook({ messages }, ctx)) as { messages: AgentMessage[] };
-			branch = messages.map((message) => ({ type: "message", message }));
-			return result.messages;
+		async context(inputs: AgentMessage[]) {
+			for (const message of inputs) {
+				if (message.role !== "user" || retained.has(message)) continue;
+				retained.add(message);
+				sessionManager.appendMessage(message);
+			}
+			const { messages } = sessionManager.buildSessionProjection();
+			const result = (await contextHook({ messages: structuredClone(messages) }, ctx)) as
+				| { messages: AgentMessage[] }
+				| undefined;
+			return result?.messages ?? messages;
 		},
 	};
 }
@@ -157,7 +167,7 @@ test("unresolved raw provenance permits recall but queued captures expire at run
 	f.end();
 	f.input(text, "interactive", "steer");
 	f.end();
-	assert.equal(notices(await f.context([user(2)])).length, 0);
+	assert.deepEqual(notices(await f.context([user(2)])), unresolved);
 });
 
 test("unique queued provenance is labelled queued and extension input stays recall-only", async (t) => {

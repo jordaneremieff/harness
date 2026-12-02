@@ -71,9 +71,9 @@ message.
 
 ## Standing explanation and guidance
 
-Each application adds standing text in its own Pi `context` handler, to the
-messages of the request that Pi is about to send, never to the stored
-session:
+Each application adds standing text in its own Pi `context_with_system`
+handler. It changes only the application messages in the request, leaves
+system messages in place, and never edits the stored session:
 
 - The first application message in the request's messages, from any source,
   receives this explanation directly after its header line and one blank line,

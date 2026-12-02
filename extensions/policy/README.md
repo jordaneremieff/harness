@@ -769,18 +769,22 @@ behind it, and names one anchor: the stable identity of a conversation
 contribution (its entry id and contribution index) with the SHA-256 digest of
 its message as a content check. Every later request locates that contribution
 in the request and inserts the record immediately after its message, before
-later conversation messages, wherever compaction or edits moved it. Messages
-that only the request carries, such as system patches and notices added by
-other extensions, never take part in the mapping. Pi system messages and system
-patches keep their original relative order. A message is located only when the
-contributions and the request messages with the same content are equally
-many, matched in order; an ambiguous mapping is refused, never guessed. Record
-identity derives from the context epoch, anchor, rule pins and text, so a retry
-at the same boundary adds no duplicate.
+later conversation messages, wherever compaction or edits moved it. Policy does
+not insert guidance inside a tool batch. If no eligible source is present,
+Policy adds no record and consumes no allowance.
 
-Ordinary sessions register `context_with_system` and persist each new record
-as a non-context `policy_guidance` custom entry through `pi.appendEntry`.
-Retirement uses a `policy_guidance_retirement` custom entry whose `ids` name the
+A request-only message has no source; system messages and system patches keep
+their original relative order. Equal-content contributions and request messages
+match in occurrence order only when their counts agree. Record identity derives
+from the context epoch, anchor, rule pins and text, so a retry at the same
+boundary adds no duplicate.
+
+Ordinary sessions register `context_with_system`. New records use the latest
+eligible Pi conversation contribution, not an extension's custom message.
+Eligible sources include user and assistant messages, the result that closes a
+tool batch, branch and compaction summaries, and shell output that Pi shows to
+the model. Policy persists each new record as a non-context `policy_guidance`
+custom entry through `pi.appendEntry`. Retirement uses a `policy_guidance_retirement` custom entry whose `ids` name the
 retired records. Restoration folds both entry types in chronological order on
 the active branch before checking surviving sources in the selected projection.
 Restoring an earlier source digest never revives a retired record. An unchanged
@@ -805,9 +809,9 @@ against, separately from the epoch in which each record was created. After a
 boundary, records whose source contribution still exists with the same content
 keep their place; records whose source contribution was removed or replaced
 retire. A record is never moved to a new tail and never adopts a replacement
-contribution. A source that disappears or changes inside the validated epoch, or
-a mapping that is ambiguous, is a projection fault: Policy stops adding context
-guidance, keeps projecting what it can place, and reports `anchor-mismatch`.
+contribution. If a source disappears or changes inside the validated epoch, or
+if its request position is ambiguous or inside a tool batch, Policy stops adding
+context guidance, keeps projecting what it can place, and reports `anchor-mismatch`.
 
 The ledger holds at most 128 records and 256 KiB of serialized records per
 active epoch. Policy never evicts a record whose anchor is active. At capacity

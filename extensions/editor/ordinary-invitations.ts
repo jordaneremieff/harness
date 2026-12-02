@@ -1,4 +1,4 @@
-import type { ContextEvent, CustomMessageEntryDraft } from "@earendil-works/pi-coding-agent";
+import type { ContextWithSystemEvent, CustomMessageEntryDraft } from "@earendil-works/pi-coding-agent";
 import type { Invitation } from "./participants.ts";
 
 const MESSAGE_TYPE = "application-message";
@@ -15,7 +15,7 @@ export function expectsEditorRunAnswer(message: Message): boolean {
 const UUID = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 const LINE = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}\ud800-\udfff]+$/u;
 
-type Message = ContextEvent["messages"][number];
+type Message = ContextWithSystemEvent["messages"][number];
 type ContextFlags = { explanation?: true; guidance?: true };
 type ApplicationMessageDetails = {
 	version: 1;

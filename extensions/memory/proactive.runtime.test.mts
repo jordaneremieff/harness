@@ -21,28 +21,7 @@ import { isolateMachineSettings } from "./settings-fixture.mts";
 import { proactiveCorpus, recallText, writeRecall } from "./proactive-fixture.mts";
 isolateMachineSettings();
 
-/**
- * Raw-input correlation needs an admitted message newer than every earlier user message, and a controlled run can
- * finish inside one millisecond. Wait for the clock to pass the newest input before an admission that must correlate.
- */
-async function afterNewestInput(manager: SessionManager): Promise<void> {
-	const newest = Math.max(
-		-1,
-		...manager
-			.getBranch()
-			.flatMap((entry) =>
-				entry.type === "message" && (entry.message.role === "user" || entry.message.role === "custom")
-					? [entry.message.timestamp]
-					: [],
-			),
-	);
-	for (let turns = 0; Date.now() <= newest; turns++) {
-		assert.ok(turns < 100_000, "the clock did not pass the newest input timestamp");
-		await new Promise((resolve) => setImmediate(resolve));
-	}
-}
-
-test("native provider receives notices only at admission and preserves old bytes across streamed input and tool rounds", {
+test("ordinary requests splice notices at admitted inputs and preserve system and tool rows", {
 	timeout: 20000,
 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "memory-proactive-native-"));
@@ -91,7 +70,6 @@ test("native provider receives notices only at admission and preserves old bytes
 						parameters: obj({}, { open: true }),
 						async execute() {
 							assert.ok(session);
-							await afterNewestInput(manager);
 							await session.prompt("I prefer durable plain words", { streamingBehavior: "steer" });
 							await session.prompt("From now on use short paragraphs", { streamingBehavior: "followUp" });
 							return { content: [{ type: "text", text: "done" }], details: {} };
@@ -184,7 +162,20 @@ test("native provider receives notices only at admission and preserves old bytes
 		assert.equal(firstNotice.length, 1);
 		assert.match(firstNotice[0], /Memory candidate/);
 		assert.doesNotMatch(JSON.stringify(requests[0]), /durable plain words|short paragraphs/);
-		for (const request of requests.slice(1)) assert.equal(noticeTexts(request)[0], firstNotice[0]);
+		const firstSystem = requests[0].messages[0];
+		assert.equal(firstSystem?.role, "system");
+		assert.ok(firstSystem.toolsAdded?.some(({ name }) => name === "fixture_step"));
+		for (const request of requests.slice(1)) {
+			assert.equal(noticeTexts(request)[0], firstNotice[0]);
+			assert.deepEqual(request.messages[0], firstSystem);
+			const resultIndex = request.messages.findIndex(
+				(message) => message.role === "toolResult" && message.toolCallId === "fixture-call",
+			);
+			assert.ok(resultIndex > 0);
+			const call = request.messages[resultIndex - 1];
+			assert.equal(call.role, "assistant");
+			assert.ok(call.content.some((part) => part.type === "toolCall" && part.id === "fixture-call"));
+		}
 		for (const input of [recallText, "I prefer durable plain words", "From now on use short paragraphs"]) {
 			const request = requests.find((request) => request.messages.some((message) => textOf(message) === input));
 			assert.ok(request);
@@ -211,7 +202,6 @@ test("native provider receives notices only at admission and preserves old bytes
 			3,
 		);
 		writeRecall(corpus, "Changed source permits another recall.");
-		await afterNewestInput(manager);
 		await session.sendCustomMessage(
 			{ customType: "fixture-task", content: `${recallText}. I prefer carried text`, display: false },
 			{ triggerTurn: true },
@@ -221,7 +211,6 @@ test("native provider receives notices only at admission and preserves old bytes
 		assert.doesNotMatch(customNotices.at(-1) as string, /Memory check: this message uses preference/);
 		writeRecall(corpus, "Changed source permits recall from a long brief.");
 		const brief = `${recallText}. From now on I prefer long briefs.\n${"Unrelated filler words. ".repeat(120)}${recallText}.`;
-		await afterNewestInput(manager);
 		await session.prompt(brief);
 		const briefRequest = requests.at(-1) as TranscriptContext;
 		const briefIndex = briefRequest.messages.findIndex((message) => textOf(message) === brief);

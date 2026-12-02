@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
-	ContextEvent,
 	ContextEventResult,
+	ContextWithSystemEvent,
 	ExtensionContext,
 	SessionEntry,
 	TurnEndEvent,
@@ -227,7 +227,10 @@ export class OrdinaryContinuity {
 	 * is retained in the session, so the head states the same note after a reload, reopen or tree return
 	 * and the provider cache of the conversation stays valid.
 	 */
-	context(event: ContextEvent, ctx: Pick<ExtensionContext, "sessionManager">): ContextEventResult | undefined {
+	context(
+		event: ContextWithSystemEvent,
+		ctx: Pick<ExtensionContext, "sessionManager">,
+	): ContextEventResult | undefined {
 		const head = ctx.sessionManager.buildContextEntries()[0];
 		if (head?.type !== "compaction") return undefined;
 		const sessionId = ctx.sessionManager.getSessionId(),

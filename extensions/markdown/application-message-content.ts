@@ -1,4 +1,4 @@
-import type { ContextEvent, ContextEventResult } from "@earendil-works/pi-coding-agent";
+import type { ContextEventResult, ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
 import type { LivePrompt } from "./live-bridge.ts";
 import { isRecord, liveId } from "./live-protocol.ts";
 
@@ -118,8 +118,8 @@ function standingContent(
 	};
 }
 
-export function projectAskContext(messages: ContextEvent["messages"]): ContextEventResult | undefined {
-	let projected: ContextEvent["messages"] | undefined;
+export function projectAskContext(messages: ContextWithSystemEvent["messages"]): ContextEventResult | undefined {
+	let projected: ContextWithSystemEvent["messages"] | undefined;
 	let first = true;
 	for (const [index, message] of messages.entries()) {
 		if (message.role !== "custom" || typeof message.content !== "string") continue;

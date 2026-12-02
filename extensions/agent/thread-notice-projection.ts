@@ -111,25 +111,31 @@ function uniqueAssociations(candidates: Candidate[], incomplete: Set<string>): C
 	}
 	return items.sort((a, b) => a.index - b.index);
 }
-/** Only a unique complete tuple and validated source metadata establish association. */
-export function associateThreadNotices<T>(
-	messages: readonly T[],
-	sources: readonly ThreadNoticeSource<T>[],
-	sourceComplete = true,
-): ThreadNoticeAssociations {
+function indexTuples(messages: readonly { role: string }[]): Map<string, number[]> {
 	const tuples = new Map<string, number[]>();
-	for (let index = 0; index < messages.length; index++) {
-		const tuple = JSON.stringify(messages[index]);
+	for (const [index, message] of messages.entries()) {
+		if (message.role === "system") continue;
+		const tuple = JSON.stringify(message);
 		const matches = tuples.get(tuple) ?? [];
 		matches.push(index);
 		tuples.set(tuple, matches);
 	}
+	return tuples;
+}
+/** Only a unique complete tuple and validated source metadata establish association. */
+export function associateThreadNotices<T extends { role: string }>(
+	messages: readonly T[],
+	sources: readonly ThreadNoticeSource<T>[],
+	sourceComplete = true,
+): ThreadNoticeAssociations {
+	const tuples = indexTuples(messages);
 	const candidates: Candidate[] = [];
 	const incomplete = new Set<string>();
 	let bytes = 0;
 	let visited = 0;
 	for (; visited < sources.length && visited < 128; visited++) {
 		const source = sources[visited];
+		if (source.message.role === "system") continue;
 		bytes += Buffer.byteLength(JSON.stringify(source));
 		if (bytes > 256 * 1024) break;
 		const association = sourceAssociation(source, tuples);

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall, type Message } from "@earendil-works/pi-ai";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -219,6 +219,9 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 					noContextFiles: true,
 					extensionFactories: [
 						(pi) => {
+							pi.on("before_agent_start", (event) => {
+								if (event.messageType === "custom") event.systemPromptOptions.sections.fixture = "Invite instructions";
+							});
 							pi.on("turn_end", (event) => {
 								if (!restoreEarlier) return;
 								restoreEarlier = false;
@@ -319,10 +322,10 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 		quote: "Before",
 		message: "Apply the edit and report in this thread.",
 	};
-	let prompt = "";
+	let requestMessages: readonly Message[] = [];
 	faux.setResponses([
 		({ messages }) => {
-			prompt = JSON.stringify(messages);
+			requestMessages = structuredClone(messages);
 			return fauxAssistantMessage(fauxToolCall("inspect_editor", {}), { stopReason: "toolUse" });
 		},
 		call({ op: "edit", root, doc, rev, find: "Before", replace: "After" }),
@@ -332,8 +335,15 @@ test("ordinary Pi places editor invites, restores dropped follow-ups and withdra
 	workspace.setRequest(thread, request.id, "queued", recipient);
 	await invite(workspace.dir, actor, request);
 	await session.waitForIdle();
-	assert.match(prompt, /Editor guidance:/);
-	assert.match(prompt, /Apply the edit and report in this thread/);
+	const inviteIndex = requestMessages.findIndex(
+		(message) => message.role === "user" && JSON.stringify(message.content).includes(request.message),
+	);
+	assert.ok(inviteIndex > 1);
+	assert.match(JSON.stringify(requestMessages[inviteIndex].content), /Editor guidance:/);
+	const changedPrompt = requestMessages[inviteIndex - 1];
+	assert.ok(changedPrompt?.role === "system" && changedPrompt.sections?.fixture?.includes("Invite instructions"));
+	const initialPrompt = requestMessages[0];
+	assert.ok(initialPrompt?.role === "system" && !initialPrompt.sections?.fixture);
 	assert.ok(nestedRead && typeof nestedRead === "object" && "text" in nestedRead);
 	assert.equal(nestedRead.text, "Before");
 	assert.equal(workspace.run({ op: "read", doc }, "Person").text, "After");

@@ -107,7 +107,7 @@ export function markdownMessages(pi: ExtensionAPI) {
 	}
 	pi.on("turn_end", boundary);
 	pi.on("agent_before_settle", boundary);
-	pi.on("context", ({ messages }) => projectAskContext(messages));
+	pi.on("context_with_system", ({ messages }) => projectAskContext(messages));
 	pi.on("before_agent_start", (event) => {
 		// isIdle() is also false during manual compaction, even when the Ask itself starts the run.
 		if (event.messageType !== "custom") return;

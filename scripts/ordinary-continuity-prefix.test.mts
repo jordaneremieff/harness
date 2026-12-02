@@ -3,6 +3,7 @@
  * The provider records the full message array after every context hook in an isolated Pi SDK session.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,14 +11,21 @@ import { it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { Message } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
-import { createCodemodeExtension, createToolSearchExtension } from "@earendil-works/pi-coding-agent";
+import {
+	createCodemodeExtension,
+	createToolSearchExtension,
+	type ExtensionFactory,
+} from "@earendil-works/pi-coding-agent";
 import {
 	messageText,
 	noteHead,
 	noteIndexes,
 	ordinarySession,
 } from "../extensions/agent/ordinary-continuity-fixture.mts";
+import { registerOrdinary as editor } from "../extensions/editor/ordinary.ts";
+import { markdownMessages } from "../extensions/markdown/application-messages.ts";
 import memory from "../extensions/memory/index.ts";
+import { proactiveCorpus, recallText, writeRecall } from "../extensions/memory/proactive-fixture.mts";
 import pillars from "../extensions/pillars/index.ts";
 import policy from "../extensions/policy/index.ts";
 import registry from "../extensions/registry/index.ts";
@@ -135,3 +143,60 @@ it("keeps the ordinary provider prefix across idle inputs, tool discovery, and a
 	assert.deepEqual(noteIndexes(fourth), noteIndexes(third[0]));
 	assert.ok(retainedNotices().length >= retained);
 });
+
+const markdown: ExtensionFactory = (pi) => {
+	markdownMessages(pi);
+};
+for (const memoryFirst of [false, true]) {
+	it(`preserves direct input after application messages with Memory ${memoryFirst ? "first" : "last"}`, {
+		timeout: 20000,
+	}, async (t) => {
+		const store = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
+		t.after(() => rmSync(store, { recursive: true, force: true }));
+		const corpus = proactiveCorpus(store);
+		const f = await ordinarySession(t, {
+			after: memoryFirst ? [memory, editor, markdown] : [markdown, editor, memory],
+			env: { PI_MEMORY_DIR: corpus, PI_MEMORY_PROACTIVE: "true" },
+		});
+		for (const [source, application] of [
+			["markdown", "Markdown reader"],
+			["editor", "Editor"],
+		]) {
+			writeRecall(corpus, `Evidence for ${source}.`);
+			const id = randomUUID(),
+				subject = `Question from ${application}`;
+			const header = `[${application}] #${id.slice(0, 8)} · ${subject} · reply in your final message`;
+			const message = {
+				customType: "application-message",
+				display: true,
+				content: `${header}\n\n${recallText}`,
+				details: { version: 1, source, application, id, subject, reply: "final" },
+			};
+			await f.session.sendCustomMessage(message, { triggerTurn: true });
+			await f.session.waitForIdle();
+			const projected = f.requests.at(-1)?.messages ?? [];
+			const index = projected.findIndex((row) => row.role === "user" && messageText(row).includes(header));
+			assert.ok(index >= 0, `Pi projects the ${application} task`);
+			assert.ok(messageText(projected[index]).includes(`${application} guidance:`));
+			assert.equal(
+				messageText(projected[index + 1]).includes("Memory notice."),
+				memoryFirst,
+				"a rewritten task without a source ID is not a match",
+			);
+		}
+		writeRecall(corpus, "Evidence for the direct user.");
+		f.script.push({ tool: ["probe", {}] }, { text: "checked" });
+		const [request, continuation] = await f.prompt(recallText);
+		const task = request.messages.findLastIndex((row) => row.role === "user" && messageText(row).includes(recallText));
+		assert.ok(task >= 0);
+		assert.ok(messageText(request.messages[task + 1]).includes("Memory notice."));
+		assertPrefix(request.messages, continuation.messages, "tool continuation after the direct input");
+		assert.ok(
+			f.sessionManager
+				.getEntries()
+				.filter((entry) => entry.type === "custom_message" && entry.customType === "application-message")
+				.every((entry) => entry.type === "custom_message" && !String(entry.content).includes(" guidance:")),
+			"the application rewrites stay out of session history",
+		);
+	});
+}

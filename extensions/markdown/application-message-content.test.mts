@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ContextEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
 import {
 	applicationKey,
 	makeAskMessage,
@@ -32,7 +32,7 @@ const foreign = {
 	content: `${foreignHeader}\n\nNotice.`,
 };
 
-type Messages = ContextEvent["messages"];
+type Messages = ContextWithSystemEvent["messages"];
 function project(messages: Messages): Messages {
 	return projectAskContext(messages)?.messages ?? messages;
 }

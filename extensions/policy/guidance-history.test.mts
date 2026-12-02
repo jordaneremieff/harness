@@ -278,6 +278,86 @@ test("request-only messages never shift where a record lands", () => {
 	assert.equal(plan.addition?.record.anchor.entryId, "entry-2");
 });
 
+test("rewrites of ordinary custom contributions do not change new anchors or invalidate their records", () => {
+	const head = system({ preamble: "prompt" });
+	const stable = user("ordinary input", 1);
+	const patch = system({ tools: "patched" }, 2);
+	const custom = (content: string, timestamp: number) => ({ role: "custom", content, timestamp });
+	const notices = Array.from({ length: 32 }, (_, index) => custom(`extension contribution ${index}`, index + 3));
+	const sources = sourcesOf([stable, ...notices]).map((source) => ({
+		...source,
+		anchorEligible: source.message === stable,
+	}));
+	const raw = [head, stable, patch, ...notices];
+	const collapsed = [head, stable, patch, custom("projection of extension contributions", 3)];
+	const select = () => ({ text: "[policy] Frozen.", pins: [], ids: [] });
+	const options = { searchWholeTail: true };
+	for (const [first, later] of [
+		[raw, collapsed],
+		[collapsed, raw],
+	]) {
+		const plan = planGuidance(first, sources, guidanceHistory([]), same("epoch-one"), select, 50, options);
+		assert.ok(plan.addition);
+		assert.equal(plan.addition.record.anchor.entryId, "entry-0");
+		const replay = planGuidance(later, sources, plan.addition.history, same("epoch-one"), select, 60, options);
+		assert.equal(replay.status, "ok");
+		assert.equal(replay.addition, undefined);
+		assert.deepEqual(replay.messages, [head, stable, guidanceMessage(plan.addition.record), ...later.slice(2)]);
+	}
+
+	const unanchored = [head, patch, ...notices];
+	const plan = planGuidance(unanchored, sources.slice(1), guidanceHistory([]), same("epoch-one"), select, 50, options);
+	assert.equal(plan.status, "ok");
+	assert.equal(plan.addition, undefined);
+	assert.deepEqual(plan.messages, unanchored);
+});
+
+test("only the result that closes a tool batch offers an anchor inside the batch", () => {
+	const head = system({ preamble: "prompt" });
+	const prompt = user("first", 1);
+	const call = {
+		role: "assistant",
+		timestamp: 2,
+		content: ["first", "second"].map((id) => ({ type: "toolCall", id, name: "sample", arguments: {} })),
+	};
+	const result = (id: string, timestamp: number) => ({
+		role: "toolResult",
+		toolCallId: id,
+		toolName: "sample",
+		content: [{ type: "text", text: "done" }],
+		timestamp,
+	});
+	const first = result("first", 3);
+	const second = result("second", 4);
+	const messages = [head, prompt, call, first, system({ tools: "patched" }, 5), second];
+	const sources = sourcesOf(messages);
+	const select = () => ({ text: "[policy] After the tools.", pins: [], ids: [] });
+	const complete = planGuidance(messages, sources, guidanceHistory([]), same("epoch-one"), select, 50);
+	assert.ok(complete.addition);
+	assert.equal(complete.addition.record.anchor.entryId, "entry-3");
+	assert.deepEqual(complete.addition.messages, [...messages, guidanceMessage(complete.addition.record)]);
+
+	// A request-only result closes the batch but cannot supply a retained anchor.
+	for (const request of [messages, messages.slice(0, -1)]) {
+		const partial = planGuidance(request, sources.slice(0, -1), guidanceHistory([]), same("epoch-one"), select, 50);
+		assert.ok(partial.addition);
+		assert.equal(partial.addition.record.anchor.entryId, "entry-0");
+		assert.deepEqual(partial.addition.messages, [
+			head,
+			prompt,
+			guidanceMessage(partial.addition.record),
+			...request.slice(2),
+		]);
+	}
+
+	const previous = recordAt(sources[2], "[policy] Within the batch.");
+	const replay = planGuidance(messages, sources, guidanceHistory([previous]), same("epoch-one"), select, 50);
+	assert.equal(replay.status, "anchor-mismatch");
+	assert.deepEqual(replay.history.records, [previous]);
+	assert.deepEqual(replay.messages, messages);
+	assert.equal(replay.addition, undefined);
+});
+
 test("identical contents resolve by order and a request-only twin makes the mapping ambiguous", () => {
 	const twin = (timestamp: number): Draft => ({
 		role: "user",

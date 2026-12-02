@@ -4,6 +4,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import {
 	SessionManager,
 	type BoundaryResult,
+	type ContextWithSystemEvent,
 	type CustomMessageEntryDraft,
 	type ExtensionAPI,
 	type ExtensionContext,
@@ -94,6 +95,27 @@ function fixture() {
 		beforeSettle: (entries: CustomMessageEntryDraft[] = []) => boundary("agent_before_settle", [], entries),
 	};
 }
+
+test("the ordinary Ask context hook preserves system messages at their original indexes", () => {
+	const pi = fixture();
+	const { message } = pi.send(1);
+	const ask = { ...message, role: "custom" as const, timestamp: 2 };
+	const system = { role: "system" as const, content: "Initial instructions", timestamp: 0 };
+	const patch = { ...system, content: "Changed instructions", timestamp: 3 };
+	const messages: ContextWithSystemEvent["messages"] = [system, user, ask, patch];
+	assert.equal(pi.emit("context", { messages }), undefined);
+	assert.equal(pi.emit("context_with_system", { messages: [system, user, patch] }), undefined);
+	const result = pi.emit("context_with_system", { messages }) as { messages: ContextWithSystemEvent["messages"] };
+	assert.equal(result.messages.length, messages.length);
+	assert.equal(result.messages[0], system);
+	assert.equal(result.messages[1], user);
+	const projected = result.messages[2];
+	assert.ok(projected.role === "custom");
+	assert.match(String(projected.content), /Markdown reader guidance:/);
+	assert.equal(result.messages[3], patch);
+	assert.equal(pi.emit("context_with_system", result), undefined);
+	assert.equal(messages[2], ask);
+});
 
 test("an abort without a queue clear leaves future follow-ups alone", () => {
 	const pi = fixture();

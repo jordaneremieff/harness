@@ -194,7 +194,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.on("context", (event) => {
+	pi.on("context_with_system", (event) => {
 		const messages = addEditorApplicationContext(event.messages);
 		if (messages) return { messages };
 	});

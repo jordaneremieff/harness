@@ -1099,9 +1099,19 @@ export class PolicyRuntime {
 		const epochs: GuidanceEpochs = { epoch, validatedEpoch: restore ? undefined : this.guidanceEpoch };
 		if (restore || epoch !== this.guidanceEpoch) this.guidanceNotice = undefined;
 		const sources: GuidanceSource[] = [];
-		for (const { sourceEntry, messages } of projection.entries)
-			for (let contribution = 0; contribution < messages.length; contribution++)
-				sources.push({ entryId: sourceEntry.id, contribution, message: messages[contribution] });
+		for (const { sourceEntry, messages } of projection.entries) {
+			for (const [contribution, message] of messages.entries()) {
+				const anchorEligible =
+					sourceEntry.type === "branch_summary" ||
+					sourceEntry.type === "compaction" ||
+					(sourceEntry.type === "message" &&
+						(message.role === "user" ||
+							message.role === "assistant" ||
+							message.role === "toolResult" ||
+							(message.role === "bashExecution" && !message.excludeFromContext)));
+				sources.push({ entryId: sourceEntry.id, contribution, message, anchorEligible });
+			}
+		}
 		if (restore) this.restoreGuidance(ctx);
 		return { epochs, sources };
 	}
@@ -1254,6 +1264,7 @@ export class PolicyRuntime {
 						)
 				: undefined,
 			now,
+			{ searchWholeTail: true },
 		);
 		const { history, messages, status, emitted } = this.persistGuidancePlan(plan, now);
 		this.guidanceLedger = history;

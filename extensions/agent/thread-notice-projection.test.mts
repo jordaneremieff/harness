@@ -182,6 +182,30 @@ it("preserves transformed, duplicate, ambiguous, active, and unrelated message t
 		assert.deepEqual(result.messages, messages);
 	}
 });
+it("excludes system tuples on both sides without changing association indexes", () => {
+	const first = source(1);
+	const second = source(2);
+	const system = {
+		role: "system" as const,
+		toJSON: () => assert.fail("system messages must not be serialised"),
+	};
+	const messages = [system, structuredClone(first.message), system, structuredClone(second.message)];
+	const sources = [first, { ...first, message: system }, second];
+	const association = associateThreadNotices(messages, sources);
+	assert.equal(association.coverage, "complete");
+	assert.deepEqual(
+		association.items.map(({ index }) => index),
+		[1, 3],
+	);
+
+	const duplicate = associateThreadNotices([...messages, structuredClone(second.message)], sources);
+	assert.equal(duplicate.coverage, "partial");
+	assert.deepEqual(
+		duplicate.items.map(({ index }) => index),
+		[1],
+	);
+});
+
 it("bounds source association visits and bytes and exposes partial coverage", () => {
 	const sources = Array.from({ length: 129 }, (_, index) => source(index + 1));
 	const result = project(sources);

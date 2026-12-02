@@ -233,7 +233,7 @@ it("closes new requests from a replayed answer without retaining or waking for t
 const siblingNote =
 	(label: string): ExtensionFactory =>
 	(pi) => {
-		pi.on("context", (event) => {
+		pi.on("context_with_system", (event) => {
 			const index = event.messages.findIndex((message) => message.role === "compactionSummary");
 			if (index < 0) return undefined;
 			return {
@@ -312,6 +312,42 @@ it("keeps one stable request prefix through the whole context chain after automa
 		noteIndexes(later[0]),
 		"the note keeps its place in the two requests after a compaction",
 	);
+});
+
+it("keeps Pi's prompt and tool patches in the transcript after an ordinary compaction", {
+	timeout: 15_000,
+}, async (t) => {
+	let changed = false;
+	const loadout: ExtensionFactory = (pi) => {
+		pi.on("before_agent_start", ({ systemPromptOptions }) => {
+			systemPromptOptions.sections.fixture = changed ? "Changed instructions" : "Initial instructions";
+			if (changed)
+				systemPromptOptions.selectedTools = systemPromptOptions.selectedTools.filter((name) => name !== "agent_steer");
+		});
+	};
+	const f = await ordinarySession(t, { before: [loadout] });
+	await f.prompt("Start the conversation");
+	await f.session.compact();
+	changed = true;
+	f.script.push({ tool: ["probe", {}] }, { text: "After the tool result" });
+	const [first, second] = (await f.prompt("Use the remaining tools")).map(({ messages }) => messages);
+	assertNoteAfterSummary(first, f.state.summary, f.heads()[0]);
+	const [note] = noteIndexes(first);
+	const patch = first.findIndex(
+		(message) => message.role === "system" && message.sections?.fixture?.includes("Changed instructions"),
+	);
+	const toolPatch = first.findIndex(
+		(message) => message.role === "system" && message.toolsRemoved?.some(({ name }) => name === "agent_steer"),
+	);
+	assert.ok(first[0]?.role === "system" && first[0].sections?.fixture?.includes("Initial instructions"));
+	assert.ok(first[0].toolsAdded?.some(({ name }) => name === "agent_steer"));
+	assert.ok(patch > note);
+	assert.ok(toolPatch > note);
+	assert.deepEqual(second.slice(0, first.length), first);
+	const [assistant, result] = second.slice(first.length);
+	assert.ok(assistant?.role === "assistant" && result?.role === "toolResult");
+	const call = assistant.content.find((part) => part.type === "toolCall");
+	assert.equal(result.toolCallId, call?.id);
 });
 
 it("retains one own-budget notice per context episode in a real session", { timeout: 60000 }, async (t) => {

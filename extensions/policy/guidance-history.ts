@@ -28,6 +28,8 @@ export interface GuidanceSource {
 	readonly entryId: string;
 	readonly contribution: number;
 	readonly message: unknown;
+	/** Set to false if a request transform can replace or remove this contribution. */
+	readonly anchorEligible?: boolean;
 }
 
 export interface GuidanceAnchor {
@@ -81,7 +83,7 @@ export interface GuidanceProjection<M> {
 	readonly retained: GuidanceRecord[];
 	/** Records whose source contribution was removed or replaced across an epoch boundary. */
 	readonly retired: GuidanceRecord[];
-	/** Records that cannot be placed: a source lost inside the validated epoch, or an ambiguous request mapping. */
+	/** Records that cannot be placed safely: a lost source inside the epoch, or an ambiguous or unsafe request position. */
 	readonly mismatched: GuidanceRecord[];
 }
 
@@ -219,22 +221,59 @@ function sourceRef(entryId: string, contribution: number): string {
 	return `${entryId}\u0000${contribution}`;
 }
 
-/** The most request messages one tail search inspects. */
 const TAIL_CANDIDATES = 16;
+
+function addIndex<K>(groups: Map<K, number[]>, key: K, index: number): void {
+	const group = groups.get(key);
+	if (group) group.push(index);
+	else groups.set(key, [index]);
+}
+
+function toolCalls(content: unknown): Map<string, number> {
+	const pending = new Map<string, number>();
+	if (!Array.isArray(content)) return pending;
+	for (const part of content) {
+		const call = objectValue(part);
+		if (call?.type === "toolCall" && typeof call.id === "string") pending.set(call.id, (pending.get(call.id) ?? 0) + 1);
+	}
+	return pending;
+}
+
+/** A user message must not separate an assistant's tool calls from the results of the same batch. */
+function insideToolBatch(messages: readonly unknown[]): Set<number> {
+	const inside = new Set<number>();
+	let pending = new Map<string, number>();
+	for (const [position, value] of messages.entries()) {
+		const message = objectValue(value);
+		if (message?.role === "assistant") pending = toolCalls(message.content);
+		if (message?.role === "toolResult" && typeof message.toolCallId === "string") {
+			const count = pending.get(message.toolCallId) ?? 0;
+			if (count > 1) pending.set(message.toolCallId, count - 1);
+			else pending.delete(message.toolCallId);
+		}
+		if (pending.size) inside.add(position);
+	}
+	return inside;
+}
 
 /**
  * Resolves contributions of the conversation to positions in one request. A
  * message is located only when the contributions and the request messages with
  * the same content are equally many, matched in order; otherwise the mapping is
- * ambiguous and nothing is guessed. Request-only messages never take part.
+ * ambiguous and nothing is guessed. Request-only messages cannot supply an
+ * anchor; a request-only twin can still make the mapping ambiguous.
  */
 class RequestLocator {
 	private readonly refs = new Map<string, number>();
 	private readonly sourceGroups = new Map<string, number[]>();
 	private readonly requestGroups = new Map<string, number[]>();
 	private readonly sourceDigests = new Map<number, string>();
-	private readonly requestDigests = new Map<number, string>();
-	readonly positions: readonly number[];
+	private readonly matchedKeys = new Set<string>();
+	private readonly sourcePositions = new Map<number, number>();
+	private readonly anchorSources = new Map<number, number>();
+	private readonly anchorKeys = new Set<string>();
+	private readonly unsafePositions: ReadonlySet<number>;
+	private readonly positions: readonly number[];
 	private readonly messages: readonly unknown[];
 	private readonly sources: readonly GuidanceSource[];
 
@@ -242,6 +281,7 @@ class RequestLocator {
 		this.messages = messages;
 		this.sources = sources;
 		this.positions = positions;
+		this.unsafePositions = insideToolBatch(messages);
 		for (let index = 0; index < sources.length; index++) {
 			const source = sources[index];
 			if (!source) continue;
@@ -249,16 +289,10 @@ class RequestLocator {
 			if (!message || message.role === "system") continue;
 			this.refs.set(sourceRef(source.entryId, source.contribution), index);
 			const key = messageKey(message);
-			const group = this.sourceGroups.get(key);
-			if (group) group.push(index);
-			else this.sourceGroups.set(key, [index]);
+			if (source.anchorEligible !== false) this.anchorKeys.add(key);
+			addIndex(this.sourceGroups, key, index);
 		}
-		for (const position of positions) {
-			const key = messageKey(messages[position]);
-			const group = this.requestGroups.get(key);
-			if (group) group.push(position);
-			else this.requestGroups.set(key, [position]);
-		}
+		for (const position of positions) addIndex(this.requestGroups, messageKey(messages[position]), position);
 	}
 
 	sourceIndex(anchor: GuidanceAnchor): number | undefined {
@@ -274,51 +308,55 @@ class RequestLocator {
 		return digest;
 	}
 
-	private requestDigest(position: number): string {
-		let digest = this.requestDigests.get(position);
-		if (digest === undefined) {
-			digest = safeDigest(this.messages[position]);
-			this.requestDigests.set(position, digest);
+	/** Match one role/timestamp group once, by exact digest and occurrence order. */
+	private match(key: string): void {
+		if (this.matchedKeys.has(key)) return;
+		this.matchedKeys.add(key);
+		const sources = this.sourceGroups.get(key);
+		const requests = this.requestGroups.get(key);
+		if (!sources || !requests) return;
+		const bySourceDigest = new Map<string, number[]>();
+		for (const index of sources) {
+			const digest = this.sourceDigest(index);
+			if (digest) addIndex(bySourceDigest, digest, index);
 		}
-		return digest;
+		const byRequestDigest = new Map<string, number[]>();
+		for (const position of requests) {
+			const digest = safeDigest(this.messages[position]);
+			if (bySourceDigest.has(digest)) addIndex(byRequestDigest, digest, position);
+		}
+		for (const [digest, indexes] of bySourceDigest) {
+			const positions = byRequestDigest.get(digest);
+			if (positions?.length === indexes.length) this.matchOccurrences(indexes, positions);
+		}
 	}
 
-	/** Contributions and request positions that carry exactly this content. */
-	private equal(key: string, digest: string): { sources: number[]; requests: number[] } {
-		return {
-			sources: (this.sourceGroups.get(key) ?? []).filter((index) => this.sourceDigest(index) === digest),
-			requests: (this.requestGroups.get(key) ?? []).filter((position) => this.requestDigest(position) === digest),
-		};
+	private matchOccurrences(indexes: readonly number[], positions: readonly number[]): void {
+		for (const [rank, index] of indexes.entries()) {
+			const position = positions[rank];
+			if (this.unsafePositions.has(position)) continue;
+			this.sourcePositions.set(index, position);
+			if (this.sources[index].anchorEligible !== false) this.anchorSources.set(position, index);
+		}
 	}
 
-	/** The request position of one contribution, or undefined when the mapping is ambiguous. */
+	/** The request position of one contribution at a safe, unambiguous boundary. */
 	positionOf(index: number): number | undefined {
-		const digest = this.sourceDigest(index);
-		if (!digest) return undefined;
-		const { sources, requests } = this.equal(messageKey(this.sources[index]?.message), digest);
-		if (sources.length !== requests.length) return undefined;
-		const rank = sources.indexOf(index);
-		return rank < 0 ? undefined : requests[rank];
+		this.match(messageKey(this.sources[index]?.message));
+		return this.sourcePositions.get(index);
 	}
 
-	/** The contribution behind one request position, or undefined for a request-only or ambiguous message. */
-	sourceAt(position: number): number | undefined {
-		const digest = this.requestDigest(position);
-		if (!digest) return undefined;
-		const { sources, requests } = this.equal(messageKey(this.messages[position]), digest);
-		if (sources.length !== requests.length) return undefined;
-		const rank = requests.indexOf(position);
-		return rank < 0 ? undefined : sources[rank];
-	}
-
-	/** The anchor after the newest request message that has exactly one source contribution. */
-	tailAnchor(epoch: string): GuidanceAnchor | undefined {
-		for (let step = 0; step < TAIL_CANDIDATES; step++) {
-			const position = this.positions[this.positions.length - 1 - step];
-			if (position === undefined) return undefined;
-			const index = this.sourceAt(position);
-			const source = index === undefined ? undefined : this.sources[index];
-			if (index === undefined || !source) continue;
+	/** The latest safe request position with an unambiguous, eligible retained source. */
+	tailAnchor(epoch: string, searchWholeTail: boolean): GuidanceAnchor | undefined {
+		const first = searchWholeTail ? 0 : Math.max(0, this.positions.length - TAIL_CANDIDATES);
+		for (let tail = this.positions.length - 1; tail >= first; tail--) {
+			const position = this.positions[tail];
+			const key = messageKey(this.messages[position]);
+			if (this.unsafePositions.has(position) || !this.anchorKeys.has(key)) continue;
+			this.match(key);
+			const index = this.anchorSources.get(position);
+			if (index === undefined) continue;
+			const source = this.sources[index];
 			return {
 				epoch,
 				entryId: source.entryId,
@@ -474,8 +512,8 @@ interface Placement {
 /**
  * Match each record to its source contribution. A removed or replaced source
  * retires its record when the epoch changed since the ledger was last checked;
- * inside that epoch it is a projection fault. Only the messages actually
- * referenced, and the messages equal to them, are hashed.
+ * inside that epoch it is a projection fault. Only the referenced messages
+ * and their role/timestamp groups need hashing.
  */
 function placeRecords(locator: RequestLocator, history: GuidanceHistory, epochs: GuidanceEpochs): Placement {
 	const placement: Placement = { retained: [], retired: [], mismatched: [], insertions: new Map() };
@@ -571,6 +609,7 @@ export function planGuidance<M extends { role: string }>(
 	epochs: GuidanceEpochs,
 	select: (() => PreparedGuidanceSelection | undefined) | undefined,
 	now: number,
+	options?: { searchWholeTail?: boolean },
 ): GuidancePlan<M> {
 	const locator = locatorFor(messages, sources, stored);
 	const placement = placeRecords(locator, stored, epochs);
@@ -583,7 +622,7 @@ export function planGuidance<M extends { role: string }>(
 	const base = { history, messages: existing.messages };
 	if (faulted) return { ...base, status: "anchor-mismatch" };
 	const prepared = select?.();
-	const anchor = prepared ? locator.tailAnchor(epochs.epoch) : undefined;
+	const anchor = prepared ? locator.tailAnchor(epochs.epoch, options?.searchWholeTail === true) : undefined;
 	if (!prepared || !anchor) return { ...base, status: "ok" };
 	const record = guidanceRecord(anchor, now, prepared);
 	const appended = appendGuidance(history, record);

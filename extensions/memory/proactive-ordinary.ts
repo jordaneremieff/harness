@@ -1,39 +1,98 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ExtensionAPI, ExtensionContext, InputSource } from "@earendil-works/pi-coding-agent";
-import { inputDigest, memoryNotice, noteKey, type Notice } from "./proactive.ts";
+import {
+	type ExtensionAPI,
+	type ExtensionContext,
+	type InputSource,
+	sessionEntryToContextMessages,
+} from "@earendil-works/pi-coding-agent";
+import { memoryNotice, noteKey, type Notice } from "./proactive.ts";
 
+type InputMessage = Extract<AgentMessage, { role: "user" | "custom" }>;
+type CustomInput = Extract<InputMessage, { role: "custom" }>;
+type Boundary = { id: string | undefined; timestamp: number };
 type Capture = {
 	text: string;
 	source: InputSource | "custom";
-	after: number;
+	after: Boundary;
 	mode: "idle" | "queued" | "custom";
 	admitted: boolean;
+	custom?: CustomInput;
 };
 type Opaque = { mode: "opaque" };
 type Pending = Capture | Opaque;
 type Delivered = { notice: Notice; message: AgentMessage };
-function textOf(message: AgentMessage): string | undefined {
-	if (message.role !== "user" && message.role !== "custom") return undefined;
+function isInput(message: AgentMessage | undefined): message is InputMessage {
+	return message?.role === "user" || message?.role === "custom";
+}
+function textOf(message: InputMessage): string {
 	if (typeof message.content === "string") return message.content;
 	return message.content
 		.filter((part) => part.type === "text")
 		.map((part) => part.text)
 		.join("\n");
 }
-function occurrences(messages: AgentMessage[]): Array<{ message: AgentMessage; key: string }> {
-	let prefix = "";
-	return messages.map((message) => {
-		if (message.role === "user" || message.role === "custom")
-			prefix = inputDigest(`${prefix}:${message.role}:${message.timestamp}:${inputDigest(textOf(message) ?? "")}`);
-		return { message, key: prefix };
+type Occurrence = { id: string; raw: InputMessage; projected: InputMessage | undefined };
+function retainedInputs(ctx: ExtensionContext): Occurrence[] {
+	return ctx.sessionManager.buildSessionProjection().entries.flatMap(({ sourceEntry, messages }) => {
+		const raw = sessionEntryToContextMessages(sourceEntry)[0];
+		if (!isInput(raw)) return [];
+		const projected = messages[0];
+		return [{ id: sourceEntry.id, raw, projected: isInput(projected) ? projected : undefined }];
 	});
 }
-function matches(input: Pending, message: AgentMessage): input is Capture {
+
+type Group = { message: InputMessage; ids: string[]; positions: number[] };
+const bucketKey = (message: InputMessage) => `${message.role}:${message.timestamp}`;
+function inputGroups(inputs: Occurrence[]): Map<string, Group[]> {
+	const buckets = new Map<string, Group[]>();
+	for (const { id, projected } of inputs) {
+		if (!projected) continue;
+		const key = bucketKey(projected);
+		const bucket = buckets.get(key) ?? [];
+		const group = bucket.find(({ message }) => isDeepStrictEqual(message, projected));
+		if (group) group.ids.push(id);
+		else bucket.push({ message: projected, ids: [id], positions: [] });
+		buckets.set(key, bucket);
+	}
+	return buckets;
+}
+
+// Pi clones the hook rows without their entry IDs. Equal rows use occurrence order only when the counts agree.
+function matchPositions(inputs: Occurrence[], messages: AgentMessage[]): Map<string, number> {
+	const buckets = inputGroups(inputs);
+	for (const [position, message] of messages.entries()) {
+		if (!isInput(message)) continue;
+		const group = buckets.get(bucketKey(message))?.find((candidate) => isDeepStrictEqual(candidate.message, message));
+		group?.positions.push(position);
+	}
+	const positions = new Map<string, number>();
+	for (const { ids, positions: copies } of [...buckets.values()].flat()) {
+		if (ids.length !== copies.length) continue;
+		for (const [index, id] of ids.entries()) positions.set(id, copies[index]);
+	}
+	return positions;
+}
+function matches(
+	input: Pending,
+	message: InputMessage,
+	text: string,
+	index: number,
+	indexes: Map<string, number>,
+): input is Capture {
+	if (input.mode === "opaque" || input.text !== text) return false;
+	const earlier = input.after.id === undefined ? undefined : indexes.get(input.after.id);
+	if (earlier !== undefined && index <= earlier) return false;
+	if (
+		message.timestamp < input.after.timestamp ||
+		(message.timestamp === input.after.timestamp && earlier === undefined)
+	)
+		return false;
+	if (message.role === "user") return input.mode !== "custom";
+	const custom = input.custom;
 	return (
-		input.mode !== "opaque" &&
-		input.text === textOf(message) &&
-		message.timestamp > input.after &&
-		(message.role === "custom") === (input.mode === "custom")
+		custom !== undefined &&
+		isDeepStrictEqual({ ...custom, details: custom.details, timestamp: message.timestamp }, message)
 	);
 }
 function sourceClass(captures: Capture[], proven: boolean): string {
@@ -47,25 +106,34 @@ function sourceClass(captures: Capture[], proven: boolean): string {
 	if (!input.admitted) return "unresolved raw input; admission source is not proved";
 	return input.source === "extension" ? "carried extension input" : `direct ${input.source} input`;
 }
-function storageProven(captures: Capture[], pending: Pending[], opaquePending: boolean, overflow: boolean): boolean {
+function storageProven(
+	captures: Capture[],
+	pending: Pending[],
+	opaquePending: boolean,
+	overflow: boolean,
+	timestamp: number,
+): boolean {
 	if (captures.length !== 1 || opaquePending) return false;
 	const input = captures[0];
 	if (input.source !== "interactive" && input.source !== "rpc") return false;
 	if (input.mode === "idle") return input.admitted;
-	if (input.mode !== "queued" || overflow) return false;
+	if (input.mode !== "queued" || overflow || timestamp <= input.after.timestamp) return false;
 	return pending.filter((item) => item.mode !== "opaque" && item.text === input.text).length === 1;
 }
 
 /** Exact admitted content supports recall; storage additionally requires raw-input provenance. */
-function captureBoundary(ctx: ExtensionContext): number {
-	let after = -1;
+function captureBoundary(ctx: ExtensionContext): Boundary {
+	const after: Boundary = { id: undefined, timestamp: -1 };
 	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type === "message" && (entry.message.role === "user" || entry.message.role === "custom")) {
-			after = Math.max(after, entry.message.timestamp);
-		} else if (entry.type === "custom_message") {
-			const timestamp = Date.parse(entry.timestamp);
-			if (Number.isFinite(timestamp)) after = Math.max(after, timestamp);
-		}
+		const timestamp =
+			entry.type === "message" && isInput(entry.message)
+				? entry.message.timestamp
+				: entry.type === "custom_message"
+					? Date.parse(entry.timestamp)
+					: undefined;
+		if (timestamp === undefined || !Number.isFinite(timestamp)) continue;
+		after.id = entry.id;
+		after.timestamp = Math.max(after.timestamp, timestamp);
 	}
 	return after;
 }
@@ -119,7 +187,13 @@ export function registerProactive(
 			overflow = true;
 		}
 	};
-	const capture = (text: string, source: Capture["source"], mode: Capture["mode"], ctx: ExtensionContext) => {
+	const capture = (
+		text: string,
+		source: Capture["source"],
+		mode: Capture["mode"],
+		ctx: ExtensionContext,
+		custom?: CustomInput,
+	) => {
 		if (!configuration().proactive) return;
 		if (text.startsWith("/") || /<skill\b/i.test(text)) {
 			opaquePending = true;
@@ -127,7 +201,7 @@ export function registerProactive(
 			return;
 		}
 		if (!text.trim()) return;
-		append({ text, source, after: captureBoundary(ctx), mode, admitted: mode === "custom" });
+		append({ text, source, after: captureBoundary(ctx), mode, admitted: mode === "custom", custom });
 	};
 	pi.on("input", (event, ctx) => {
 		pending = pending.filter((input) => input.mode !== "idle" || input.admitted);
@@ -137,8 +211,7 @@ export function registerProactive(
 		if (event.messageType === "user") {
 			for (const input of pending) if (input.mode === "idle" && input.text === event.prompt) input.admitted = true;
 		} else {
-			const text = textOf(event.message);
-			if (text !== undefined) capture(text, "custom", "custom", ctx);
+			capture(textOf(event.message), "custom", "custom", ctx, event.message);
 		}
 	});
 	pi.on("tool_result", (event) => {
@@ -150,25 +223,16 @@ export function registerProactive(
 			remember(noteKey(config.dir, details.slug, details.digest));
 	});
 	const admit = async (
-		message: AgentMessage,
+		message: InputMessage,
 		key: string,
 		ctx: ExtensionContext,
 		dir: string | undefined,
+		text: string,
+		source: string,
+		allowStorage: boolean,
 	): Promise<Delivered | undefined> => {
 		if (delivered.size >= 128 || ctx.signal?.aborted) return undefined;
-		const captures = pending.filter((input): input is Capture => matches(input, message));
-		if (!captures.length) return undefined;
-		const allowStorage = storageProven(captures, pending, opaquePending, overflow);
-		// Ambiguous captures remain evidence until queue drain, including staggered admission.
-		if (captures.length === 1) pending = pending.filter((input) => input !== captures[0]);
-		const notice = await memoryNotice(
-			dir,
-			textOf(message) as string,
-			sourceClass(captures, allowStorage),
-			allowStorage,
-			representedKeys(),
-			ctx.signal,
-		);
+		const notice = await memoryNotice(dir, text, source, allowStorage, representedKeys(), ctx.signal);
 		if (!notice || ctx.signal?.aborted) return undefined;
 		const result: Delivered = {
 			notice,
@@ -191,39 +255,64 @@ export function registerProactive(
 		return result;
 	};
 	const prepareAdmission = async (
-		message: AgentMessage,
-		key: string,
+		{ id, raw }: Occurrence,
+		index: number,
+		indexes: Map<string, number>,
+		visible: boolean,
 		ctx: ExtensionContext,
 		dir: string | undefined,
-		fresh: boolean,
 	) => {
-		if (message.role !== "user" && message.role !== "custom") return undefined;
-		const prior = delivered.get(key);
-		if (prior || !fresh) return prior;
+		if (!pending.length) return undefined;
+		const text = textOf(raw);
+		const captures = pending.filter((input) => matches(input, raw, text, index, indexes));
+		if (!captures.length) return undefined;
+		const allowStorage = storageProven(captures, pending, opaquePending, overflow, raw.timestamp);
+		// Hidden or edited sources still consume an exact capture; another input must not borrow it.
+		// Ambiguous captures remain evidence until queue drain.
+		if (captures.length === 1) pending = pending.filter((input) => input !== captures[0]);
+		if (!visible) return undefined;
 		try {
-			return await admit(message, key, ctx, dir);
+			return await admit(raw, id, ctx, dir, text, sourceClass(captures, allowStorage), allowStorage);
 		} catch (error) {
 			if (ctx.signal?.aborted) throw error;
-			return delivered.get(key);
+			return undefined;
 		}
 	};
-	pi.on("context", async (event, ctx) => {
+	const noticePositions = async (
+		inputs: Occurrence[],
+		indexes: Map<string, number>,
+		previous: number,
+		positions: Map<string, number>,
+		ctx: ExtensionContext,
+		dir: string | undefined,
+	) => {
+		const insertions = new Map<number, AgentMessage>();
+		for (const [index, input] of inputs.entries()) {
+			const position = positions.get(input.id);
+			const visible = position !== undefined && isDeepStrictEqual(input.raw, input.projected);
+			let notice = delivered.get(input.id);
+			if (!notice && index > previous) notice = await prepareAdmission(input, index, indexes, visible, ctx, dir);
+			if (visible && notice) insertions.set(position, notice.message);
+		}
+		return insertions;
+	};
+	pi.on("context_with_system", async (event, ctx) => {
 		const config = configuration();
 		if (!config.proactive) return;
-		const inputs = occurrences(event.messages);
-		const positions = inputs.flatMap(({ message, key }, index) =>
-			message.role === "user" || message.role === "custom" ? [{ key, index }] : [],
-		);
-		const keys = new Set(positions.map(({ key }) => key));
-		const previous = positions.find(({ key }) => key === watermark)?.index ?? -1;
-		for (const [key] of delivered) if (!keys.has(key)) delivered.delete(key);
-		const messages: AgentMessage[] = [];
-		for (const [index, { message, key }] of inputs.entries()) {
-			messages.push(message);
-			const prior = await prepareAdmission(message, key, ctx, config.dir, index > previous);
-			if (prior) messages.push(prior.message);
-		}
-		watermark = positions.at(-1)?.key;
-		return { messages };
+		const inputs = retainedInputs(ctx);
+		const indexes = new Map(inputs.map(({ id }, index) => [id, index]));
+		const previous = watermark === undefined ? -1 : (indexes.get(watermark) ?? -1);
+		for (const id of delivered.keys()) if (!indexes.has(id)) delivered.delete(id);
+		watermark = inputs.at(-1)?.id;
+		if (!pending.length && !delivered.size) return;
+		const positions = matchPositions(inputs, event.messages);
+		const insertions = await noticePositions(inputs, indexes, previous, positions, ctx, config.dir);
+		if (!insertions.size) return;
+		return {
+			messages: event.messages.flatMap((message, index) => {
+				const notice = insertions.get(index);
+				return notice ? [message, notice] : [message];
+			}),
+		};
 	});
 }

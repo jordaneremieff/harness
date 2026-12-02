@@ -67,7 +67,9 @@ function fixture(budget: number | undefined = undefined) {
 	} as unknown as ExtensionContext["sessionManager"];
 	const request = (): AgentMessage[] => {
 		const messages = session.buildSessionContext().messages;
-		return continuity.context({ type: "context", messages }, { sessionManager: observed })?.messages ?? messages;
+		return (
+			continuity.context({ type: "context_with_system", messages }, { sessionManager: observed })?.messages ?? messages
+		);
 	};
 	return {
 		session,
@@ -338,11 +340,14 @@ it("reports a request that disagrees with the head and inserts no note", () => {
 		.messages.map((message) =>
 			message.role === "compactionSummary" ? { ...message, summary: "Another summary" } : message,
 		);
-	assert.equal(f.continuity.context({ type: "context", messages }, { sessionManager: f.session }), undefined);
+	assert.equal(
+		f.continuity.context({ type: "context_with_system", messages }, { sessionManager: f.session }),
+		undefined,
+	);
 	assert.deepEqual(f.diagnostics, [`The continuity note for context head ${headId} was not inserted: head-message`]);
 	assert.equal(
 		f.continuity.context(
-			{ type: "context", messages: messages.filter((message) => message.role !== "compactionSummary") },
+			{ type: "context_with_system", messages: messages.filter((message) => message.role !== "compactionSummary") },
 			{ sessionManager: f.session },
 		),
 		undefined,
@@ -458,7 +463,9 @@ it("reads the session's questions once per context head and lists those it close
 	continuity.start(id, session.getEntries());
 	const request = () => {
 		const messages = session.buildSessionContext().messages;
-		return continuity.context({ type: "context", messages }, { sessionManager: session })?.messages ?? messages;
+		return (
+			continuity.context({ type: "context_with_system", messages }, { sessionManager: session })?.messages ?? messages
+		);
 	};
 	const kept = session.appendMessage({ role: "user", content: "kept input", timestamp: 1 });
 	session.appendCompaction("Summary", kept, 100);
@@ -498,7 +505,7 @@ it("states the retained note of a head again in a reopened session instead of re
 	first.start(id, session.getEntries());
 	const request = (target: OrdinaryContinuity) => {
 		const messages = session.buildSessionContext().messages;
-		return target.context({ type: "context", messages }, { sessionManager: session })?.messages ?? messages;
+		return target.context({ type: "context_with_system", messages }, { sessionManager: session })?.messages ?? messages;
 	};
 	const kept = session.appendMessage({ role: "user", content: "kept input", timestamp: 1 });
 	session.appendCompaction("Summary", kept, 100);
@@ -543,7 +550,9 @@ it("a fork that copied the parent's retained note computes its own note for the 
 		}) as unknown as ExtensionContext["sessionManager"];
 	const request = (target: OrdinaryContinuity, id: string) => {
 		const messages = session.buildSessionContext().messages;
-		return target.context({ type: "context", messages }, { sessionManager: view(id) })?.messages ?? messages;
+		return (
+			target.context({ type: "context_with_system", messages }, { sessionManager: view(id) })?.messages ?? messages
+		);
 	};
 	const first = continuity();
 	first.start(parent, session.getEntries());
@@ -591,7 +600,7 @@ it("does not state a retained note entry that names no session", () => {
 	continuity.start(id, session.getEntries());
 	const messages = session.buildSessionContext().messages;
 	const [note] = noteText(
-		continuity.context({ type: "context", messages }, { sessionManager: session })?.messages ?? [],
+		continuity.context({ type: "context_with_system", messages }, { sessionManager: session })?.messages ?? [],
 	);
 	assert.match(note, new RegExp(`for context head entry ${head}\\.`, "u"));
 	assert.deepEqual(retained, [{ sessionId: id, headId: head, text: note }]);
