@@ -483,8 +483,6 @@ it("sends no notice to the producer of a result, a check-in or a timer, and a pa
 
 it("does not count a queued event of a sender as its notice", async (t) => {
 	const f = await open(t);
-	const step = await stepTask(f);
-	await routedRun(f, step.id, "served", "producer-a");
 	await admit(f, "result-1", "result", "producer-a");
 	f.clock.now = EPOCH + 1000;
 	await admit(f, "report-1", "report", "producer-a");
@@ -497,7 +495,7 @@ it("does not count a queued event of a sender as its notice", async (t) => {
 		[true, false, false],
 		"the due result is marked",
 	);
-	assert.deepEqual(await notices(f), [], "the due result produces no notice");
+	assert.deepEqual(await notices(f), [], "the due result does not notify its producer");
 
 	advance(f, EPOCH + 1000 + UNPLACED_NOTICE_MS);
 	const notice = await noticeFor(f, "producer-a");
@@ -510,7 +508,7 @@ it("does not count a queued event of a sender as its notice", async (t) => {
 	assert.deepEqual(
 		(await notices(f)).map((report) => report.sourceId),
 		[`unplaced:${f.id}:report-1`],
-		"the sender is the requester and gets no second row",
+		"the result did not consume its producer's sender notice",
 	);
 
 	const requester = await open(t);
@@ -570,7 +568,18 @@ it("sends one notice to each reply recipient of the current run's routed request
 	const eventWatch = await watchTask(event);
 	advance(event, EPOCH + UNPLACED_NOTICE_MS);
 	await event.harness.waitForTask(eventWatch, bounded());
-	assert.deepEqual(await notices(event), [], "a queued event alone notifies nobody");
+	const alerts = await notices(event);
+	assert.deepEqual(
+		alerts.map((report) => report.ownerId),
+		["requester-r"],
+	);
+	assert.equal(alerts[0].sourceId, `unplaced:${event.id}:run:${served.id}`);
+	assert.match(alerts[0].message, /A child result is still in the inbox/u);
+	assert.equal(alerts[0].replyTo, null);
+	assert.equal(
+		await event.harness.commit((tx) => unplacedSummary(tx, event.id), BACKGROUND_CONTEXT).then((s) => s.unplaced),
+		1,
+	);
 });
 
 it("sends no second notice after the storage is opened again", async (t) => {
@@ -643,13 +652,19 @@ it("notifies the reply recipient of open declared work when the current run serv
 		});
 		((await tx.doc(LiveDoc, f.id)) as LiveState).run = { taskId: step.id, inputs: [started.id], turns: 0 };
 	}, BACKGROUND_CONTEXT);
-	await admit(f, "stuck", "followUp", "sender-a");
+	await admit(f, "stuck-child-result", "result", "producer-p");
+	const waiting = await watchTask(f);
 	advance(f, EPOCH + UNPLACED_NOTICE_MS);
-	const notice = await noticeFor(f, "requester-w");
+	await f.harness.waitForTask(waiting, bounded());
+	const notice = (await notices(f)).find((report) => report.ownerId === "requester-w");
+	assert.ok(notice);
 	assert.equal(notice.sourceId, `unplaced:${f.id}:run:${step.id}`);
 	assert.equal(notice.passive, undefined);
 	assert.match(notice.message, /which holds open declared work for your request, did not place 1 admitted input/u);
-	assert.deepEqual((await notices(f)).map((report) => report.ownerId).sort(), ["requester-w", "sender-a"]);
+	assert.deepEqual(
+		(await notices(f)).map((report) => report.ownerId),
+		["requester-w"],
+	);
 
 	const closed = await open(t);
 	const run = await stepTask(closed);

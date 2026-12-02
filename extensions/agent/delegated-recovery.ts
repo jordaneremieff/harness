@@ -90,6 +90,15 @@ export async function confirmDispatch(tx: Tx, id: ConversationId, key: string, r
 		throw new Error("Conflicting child admission for a retained dispatch");
 	edge.result = { sessionId: result.sessionId, submissionId: result.submissionId, requestId: result.requestId };
 }
+/** A stop discards recovery edges, but their confirmed child references still identify exact notice routes. */
+export async function stoppedDispatchLinks(tx: Tx, id: ConversationId) {
+	const links: { parent: Binding; result: ResultReference }[] = [];
+	const active = new Set<number>((await tx.doc(LiveDoc, id)).run?.inputs ?? []);
+	for (const { parent, result } of (await tx.doc(Edges, id)).edges)
+		if (result !== undefined && active.has(parent.submissionId)) links.push({ parent, result });
+	return links;
+}
+
 export async function discardDispatches(tx: Tx, id: ConversationId, scope?: { before: EntryId } | { request: string }) {
 	if (!scope) {
 		await tx.retireDoc(Edges, id);

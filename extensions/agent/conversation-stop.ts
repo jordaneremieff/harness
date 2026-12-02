@@ -6,7 +6,12 @@
  * as context and starts no run. A delivery that carries only state notes is kept the same way on any conversation.
  */
 import { taskPathCrossesBackground } from "./abort-scope.ts";
-import { discardDispatches } from "./delegated-recovery.ts";
+import { discardDispatches, stoppedDispatchLinks } from "./delegated-recovery.ts";
+import { retainedReport, storeDeliveryRow } from "./delivery-store.ts";
+import { canonicalIdentity } from "./native-identity.ts";
+import { openWorkItems } from "./open-work.ts";
+import type { ResultReference } from "./result-schema.ts";
+import { UnplacedInputsDoc } from "./unplaced-inputs.ts";
 import { copyJson } from "@earendil-works/chord/json";
 import { setTimeout as delay } from "node:timers/promises";
 import { withAbortSignal, type Context } from "@earendil-works/chord/context";
@@ -18,6 +23,7 @@ import {
 	type ConversationId,
 	type Harness,
 	type HarnessInspection,
+	type InboxItem,
 	type JsonObject,
 	type SubmissionId,
 	type TaskId,
@@ -26,7 +32,7 @@ import {
 	type Tx,
 	type UserInput,
 } from "@earendil-works/pi-durable";
-import { inputLabel, type InputClass } from "./input-entry.ts";
+import { inputLabel, type InputClass, type InputLabel } from "./input-entry.ts";
 
 /** How long an abort request waits for the scope it marked to settle before it answers. */
 export const ABORT_ANSWER_MS = 15_000;
@@ -46,7 +52,16 @@ export const QUIET_INPUT_ENTRY_KIND = "agent.quiet-input";
  * A stop mark. `explicit` is the latest explicit input admitted after the mark: it ends the stop unless the stop itself
  * ended it, which a native abort does for an input admitted before its marks commit.
  */
-type StopMark = { stoppedAt: number | null; explicit: number | null };
+type StoppedResultRoute = {
+	readonly submissionId: number;
+	readonly replyTo: string;
+	readonly results: ResultReference[];
+};
+type StopMark = {
+	stoppedAt: number | null;
+	explicit: number | null;
+	results?: { at: number; routes: StoppedResultRoute[]; held?: true };
+};
 export const StoppedDoc = defineDoc<StopMark>({
 	kind: "agent.conversation-stop",
 	version: 1,
@@ -56,12 +71,36 @@ export const StoppedDoc = defineDoc<StopMark>({
 	initial: () => ({ stoppedAt: null, explicit: null }),
 	checkpointWhen: () => false,
 });
-export async function markStopped(tx: Tx, conversations: readonly ConversationId[], at: number): Promise<void> {
+/** Capture existing request attribution before the stop closes work and discards dispatches. */
+async function stoppedResultRoutes(tx: Tx, id: ConversationId): Promise<StoppedResultRoute[]> {
+	const routes = new Map<number, StoppedResultRoute>();
+	for (const { submissionId, replyTo, results } of await openWorkItems(tx, id))
+		if (results.length > 0) routes.set(submissionId, { submissionId, replyTo, results });
+	for (const { parent, result } of await stoppedDispatchLinks(tx, id)) {
+		const { submissionId, replyTo } = parent;
+		const prior = routes.get(submissionId);
+		if (prior === undefined || prior.replyTo === replyTo)
+			routes.set(submissionId, { submissionId, replyTo, results: [...(prior?.results ?? []), result] });
+	}
+	return [...routes.values()];
+}
+
+export async function markStopped(
+	tx: Tx,
+	conversations: readonly ConversationId[],
+	at: number,
+	storageId?: string,
+): Promise<void> {
+	const stopped = new Set(storageId === undefined ? [] : conversations.map((id) => canonicalIdentity(storageId, id)));
 	for (const id of conversations) {
 		const mark = await tx.doc(StoppedDoc, id);
+		const routes =
+			storageId === undefined ? [] : (await stoppedResultRoutes(tx, id)).filter((route) => !stopped.has(route.replyTo));
 		await discardDispatches(tx, id);
 		mark.stoppedAt = at;
 		mark.explicit = null;
+		if (routes.length > 0) mark.results = { at, routes };
+		else delete mark.results;
 	}
 }
 export async function noteExplicitInput(
@@ -80,6 +119,69 @@ export async function isStopped(tx: Tx, conversationId: ConversationId): Promise
 	if (record?.status === "unanswered" && record.reason === "aborted") return true;
 	if (record?.status !== "queued" && record?.status !== "placed") await tx.retireDoc(StoppedDoc, conversationId);
 	return false;
+}
+
+/** Only the body-free observation belongs to a requester; the result belongs to the stopped conversation. */
+export async function observeStoppedResult(
+	tx: Tx,
+	id: ConversationId,
+	self: string,
+	results: readonly ResultReference[],
+	now: number,
+	alreadyQueued = false,
+): Promise<void> {
+	const mark = await tx.doc(StoppedDoc, id);
+	if (mark.stoppedAt === null) return;
+	if (mark.results?.at !== mark.stoppedAt) mark.results = { at: mark.stoppedAt, routes: [] };
+	mark.results.held = true;
+	for (const route of mark.results.routes) {
+		if (
+			route.replyTo === self ||
+			!route.results.some((expected) =>
+				results.some(
+					(result) =>
+						expected.sessionId === result.sessionId &&
+						expected.submissionId === result.submissionId &&
+						(expected.requestId === undefined || expected.requestId === result.requestId),
+				),
+			)
+		)
+			continue;
+		const sourceId = `stopped-result:${id}:${route.submissionId}`;
+		if (await retainedReport(tx, route.replyTo, sourceId)) continue;
+		const arrival = alreadyQueued ? `waited in the inbox when ${self} stopped` : `reached ${self} while it was stopped`;
+		await storeDeliveryRow(
+			tx,
+			"report",
+			{
+				sourceId,
+				requestId: sourceId,
+				ownerId: route.replyTo,
+				senderIdentity: self,
+				replyTo: null,
+				direct: true,
+				message: `A child result for your request (submission ${route.submissionId}) ${arrival}. The result stays there as context and starts no run. This notice is not the result of your request.`,
+				createdAt: now,
+				acknowledged: false,
+			},
+			true,
+		);
+	}
+}
+
+/** A selected observation needs no change to the stop or the conversation's transcript. */
+export async function stoppedResultStatus(
+	harness: Harness,
+	id: ConversationId,
+	context: Context,
+): Promise<string | undefined> {
+	const mark = await harness.snapshot(StoppedDoc, id, context);
+	if (mark === undefined || mark.results?.held !== true || mark.results.at !== mark.stoppedAt) return undefined;
+	if (mark.explicit !== null) {
+		const record = await (await harness.submission(mark.explicit as SubmissionId, context))?.status(context);
+		if (record?.status !== "unanswered" || record.reason !== "aborted") return undefined;
+	}
+	return "This stopped conversation holds a child result as context. The result started no run.";
 }
 
 const QUIET_CLASSES: ReadonlySet<InputClass> = new Set(["result", "report", "check-in", "thread-notice", "timer"]);
@@ -151,6 +253,8 @@ export type StopOutcome =
 
 export interface StopOptions {
 	readonly now: number;
+	/** Source identity for body-free notices on the results this stop holds. */
+	readonly storageId?: string;
 	readonly answerWithinMs?: number;
 	/** Close settled work in the stop commit. Return requests whose closure still depends on input settlement. */
 	readonly captureWork: (
@@ -165,31 +269,56 @@ export interface StopOptions {
 /** Open declared work at the stop boundary, by conversation: only these items close as stopped. */
 export type StoppedWork = ReadonlyMap<ConversationId, readonly string[]>;
 
+function preservedLabel(entry: Parameters<typeof inputLabel>[0] | undefined): InputLabel | undefined {
+	const data = entry?.data;
+	return entry && typeof data === "object" && data !== null && "preserveOnStop" in data && data.preserveOnStop === true
+		? inputLabel(entry, "")
+		: undefined;
+}
+
 /** Withdraw the captured queue. Preserve selected automatic messages as passive writes in their original positions. */
-async function withdrawStoppedInputs(tx: Tx, scope: readonly ConversationId[], now: number): Promise<void> {
+async function withdrawStoppedInputs(
+	tx: Tx,
+	scope: readonly ConversationId[],
+	now: number,
+	storageId?: string,
+): Promise<void> {
 	const queues = await Promise.all(scope.map(async (id) => ({ id, inbox: await tx.doc(InboxDoc, id) })));
-	for (const { id, inbox } of queues) {
-		for (let index = 0; index < inbox.items.length; index++) {
-			const item = inbox.items[index];
-			if (item.mode === "write" || item.onAbort === "keep") continue;
-			const data = item.entry?.data;
-			const label =
-				item.entry &&
-				typeof data === "object" &&
-				data !== null &&
-				"preserveOnStop" in data &&
-				data.preserveOnStop === true
-					? inputLabel(item.entry, "")
-					: undefined;
-			tx.settleSubmission(item.id, { status: "unanswered", reason: "aborted" });
-			if (!label) {
-				inbox.items.splice(index--, 1);
-				continue;
-			}
-			const copy = await tx.createSubmission({ conversationId: id, type: "write", status: "queued" });
-			const entry = quietInputEntry(item.content, label, "stopped", now);
-			inbox.items.splice(index, 1, { id: copy.id, mode: "write", entry: copyJson(entry) as JsonObject });
+	for (const { id, inbox } of queues)
+		await withdrawStoppedQueue(
+			tx,
+			id,
+			inbox.items,
+			now,
+			storageId === undefined ? undefined : canonicalIdentity(storageId, id),
+		);
+}
+
+async function withdrawStoppedQueue(
+	tx: Tx,
+	id: ConversationId,
+	items: InboxItem[],
+	now: number,
+	self?: string,
+): Promise<void> {
+	if (items.length === 0) return;
+	const recorded = self === undefined ? [] : (await tx.doc(UnplacedInputsDoc, id)).inputs;
+	const references = new Map(recorded.map((row) => [row.submissionId, row.arrivedResults]));
+	for (let index = 0; index < items.length; index++) {
+		const item = items[index];
+		if (item.mode === "write" || item.onAbort === "keep") continue;
+		const label = preservedLabel(item.entry);
+		tx.settleSubmission(item.id, { status: "unanswered", reason: "aborted" });
+		if (!label) {
+			items.splice(index--, 1);
+			continue;
 		}
+		const copy = await tx.createSubmission({ conversationId: id, type: "write", status: "queued" });
+		const entry = quietInputEntry(item.content, label, "stopped", now);
+		const results = references.get(item.id) ?? [];
+		if (self !== undefined && (label.class === "result" || results.length > 0))
+			await observeStoppedResult(tx, id, self, results, now, true);
+		items.splice(index, 1, { id: copy.id, mode: "write", entry: copyJson(entry) as JsonObject });
 	}
 }
 
@@ -263,18 +392,18 @@ export async function captureStoppedWork(
 	tx: Tx,
 	scope: readonly ConversationId[],
 	background: boolean,
-	options: Pick<StopOptions, "now" | "captureWork">,
+	options: Pick<StopOptions, "now" | "storageId" | "captureWork">,
 ): Promise<{ work: StoppedWork; tasks: TaskId[] }> {
 	const tasks: TaskId[] = [];
 	for await (const id of scopedTasks(tx, scope, background, false)) tasks.push(id);
 	for (const id of tasks) (await tx.doc(CapturedStopTaskDoc, id)).captured = true;
+	await markStopped(tx, scope, options.now, options.storageId);
 	const open = new Map<ConversationId, readonly string[]>();
 	for (const id of scope) {
 		const requests = await options.captureWork(tx, id, scope);
 		if (requests.length > 0) open.set(id, requests);
 	}
-	await markStopped(tx, scope, options.now);
-	await withdrawStoppedInputs(tx, scope, options.now);
+	await withdrawStoppedInputs(tx, scope, options.now, options.storageId);
 	return { work: open, tasks };
 }
 

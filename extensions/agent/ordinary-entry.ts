@@ -168,10 +168,15 @@ function loadProfileDialog(): Promise<typeof import("./profile-dialog.ts")> {
 
 const ownerKey = Symbol.for("pi.extension.agent.owners");
 const processState = globalThis as typeof globalThis & {
-	[ownerKey]?: { managers: Map<string, AgentManager> };
+	[ownerKey]?: {
+		managers: Map<string, AgentManager>;
+		reloadedQuestions?: WeakMap<ExtensionContext["sessionManager"], { signal: AbortSignal; deferred: Set<string> }>;
+	};
 };
 processState[ownerKey] ??= { managers: new Map() };
 const owners = processState[ownerKey];
+owners.reloadedQuestions ??= new WeakMap();
+const reloadedQuestions = owners.reloadedQuestions;
 export function agentRestartHosts(): RestartHosts {
 	for (const manager of owners.managers.values())
 		if (manager.managerProtocol !== MANAGER_PROTOCOL)
@@ -580,6 +585,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		eventManager()?.setPrimaryWorkRefs(event.sessionId, list);
 	});
 	const peerQuestions = new Map<string, { questions: PeerQuestions; notices: OwedNotices }>();
+	let deferredByYield = false;
 	/** One endpoint read: the asked primary's process has ended. */
 	const sessionEnded = (peer: string) => primarySessionEnded(sessionsRoot(), peer);
 	/**
@@ -671,12 +677,13 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		const evicted = state.questions.received(question, senderIdentity, typeof message === "string" ? message : text);
 		if (evicted !== undefined) state.notices.owe([evicted]);
 	};
-	/** Every received question without a reply owes its notice: its run settled, or no run will take it. */
-	const noticeUnanswered = (ctx: ExtensionContext) => {
+	/** A received question owes its notice once the run that could answer it stops without a yield or reply. */
+	const noticeUnanswered = (ctx: ExtensionContext, deferred?: ReadonlySet<string>) => {
 		const state = peerQuestions.get(ctx.sessionManager.getSessionId());
 		if (state === undefined) return;
 		const unanswered = state.questions.unanswered();
-		if (unanswered.length > 0) state.notices.owe(unanswered);
+		const due = deferred === undefined ? unanswered : unanswered.filter((question) => !deferred.has(question.id));
+		if (due.length > 0) state.notices.owe(due);
 	};
 	/** Peer messages that start no run and that Pi holds to the end of the current turn, per session. */
 	const heldPlacements = new Map<string, Array<{ details: unknown; text: string }>>();
@@ -1748,6 +1755,10 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		retained: ReturnType<ExtensionContext["sessionManager"]["getEntries"]>,
 	) {
 		const sessionId = ctx.sessionManager.getSessionId();
+		const reloaded = reason === "reload" ? reloadedQuestions.get(ctx.sessionManager) : undefined;
+		reloadedQuestions.delete(ctx.sessionManager);
+		const deferred = reloaded?.signal.aborted === false ? reloaded.deferred : undefined;
+		deferredByYield = deferred !== undefined;
 		primaries.get(sessionId)?.abort();
 		primaryDeliveries.get(sessionId)?.inbox.close();
 		const abort = new AbortController();
@@ -1882,8 +1893,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			promptTrust: (cwd) => (ctx.hasUI ? promptProjectTrust(cwd, ctx.ui) : Promise.resolve(undefined)),
 		});
 		if (abort.signal.aborted) return;
-		// A received question still open at start lost its run with the earlier process, so its notice is due.
-		noticeUnanswered(ctx);
+		// An earlier process lost its run. A live reload preserves only questions whose notices were not yet due.
+		noticeUnanswered(ctx, deferred);
 		// A message can reach the file while the registration opens its channel.
 		observeSaved(ctx);
 	}
@@ -1966,7 +1977,13 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	};
 	pi.on("turn_end", inboxBoundary);
 	pi.on("agent_before_settle", inboxBoundary);
-	pi.on("tool_execution_end", (_event, ctx) => {
+	// Pi stops for a tool batch only when every result requests termination. The finalised results
+	// expose that flag at tool_execution_end, but the persisted tool messages do not carry it.
+	const terminatingCalls = new Set<string>();
+	let yieldedLastTurn = false;
+	pi.on("tool_execution_end", (event, ctx) => {
+		if (event.parentToolCallId === undefined && event.result?.terminate === true)
+			terminatingCalls.add(event.toolCallId);
 		eventManager()?.touchPrimary(ctx.sessionManager.getSessionId());
 	});
 	pi.on("agent_settled", (_event, ctx) => {
@@ -1976,7 +1993,11 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	// Pi emits an extension message_end for a peer message that starts a run or a steer taken at a boundary;
 	// a steer dropped by an abort never gets one. A message that starts no run gets none: sendPeer counts its
 	// immediate append, and one held to the end of a turn counts at the next turn start or settlement.
-	pi.on("turn_start", (_event, ctx) => placeHeld(ctx));
+	pi.on("turn_start", (_event, ctx) => {
+		terminatingCalls.clear();
+		yieldedLastTurn = false;
+		placeHeld(ctx);
+	});
 	// Pi names the custom message that starts a run while it prepares that run.
 	pi.on("before_agent_start", (event, ctx) => {
 		if (event.messageType !== "custom" || event.message.customType !== "agent.peer") return;
@@ -1990,12 +2011,20 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		placed(ctx, message.details, typeof message.content === "string" ? message.content : "");
 		showAgentCell(ctx);
 	});
-	// Questions and admissions change inside tool calls, and a placed reply closes a question.
-	pi.on("turn_end", (_event, ctx) => {
+	// A later turn (including an automatic continuation) supersedes this turn's yield.
+	pi.on("turn_end", (event, ctx) => {
+		yieldedLastTurn =
+			event.outcome === "completed" &&
+			event.toolResults.some((result) => result.toolName === ORDINARY_YIELD_TOOL && !result.isError) &&
+			event.toolResults.every((result) => terminatingCalls.has(result.toolCallId));
+		terminatingCalls.clear();
 		observeSaved(ctx);
 		showAgentCell(ctx);
 	});
 	pi.on("agent_settled", (event, ctx) => {
+		deferredByYield = yieldedLastTurn && !event.aborted;
+		yieldedLastTurn = false;
+		terminatingCalls.clear();
 		observeSaved(ctx);
 		const delivery = primaryDeliveries.get(ctx.sessionManager.getSessionId());
 		delivery?.retention.settled();
@@ -2004,7 +2033,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		// among them; its notice is due with those of the run that settled.
 		delivery?.flush(!event.aborted);
 		placeHeld(ctx);
-		noticeUnanswered(ctx);
+		if (!deferredByYield) noticeUnanswered(ctx);
 		showAgentCell(ctx);
 	});
 	pi.on("session_shutdown", async (event, ctx) => {
@@ -2019,14 +2048,24 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		workReferences.delete(id);
 		firstRequestOpen.delete(id);
 		heldPlacements.delete(id);
+		const waiting = event.reason === "reload" && deferredByYield ? peerQuestions.get(id) : undefined;
+		const deferred = waiting?.questions.unanswered().filter((question) => !waiting.notices.owes(question.id));
 		endQuestions(id);
 		continuity.end(id);
 		const abort = primaries.get(id);
-		if (!abort) return;
+		if (abort === undefined) return;
 		primaries.delete(id);
-		// A reload registers the same session again at once; its endpoint stays published until then, so
-		// no other session reads the session as ended in between.
-		if (event.reason === "reload" && observedManager?.suspendPrimary(id, abort)) return;
+		// A reload suspends the old channel without ending the live session. Transfer only questions
+		// still deferred by a yield, and only while that registration remains suspended.
+		if (event.reason === "reload" && observedManager?.suspendPrimary(id, abort)) {
+			if (deferred?.length) {
+				reloadedQuestions.set(ctx.sessionManager, {
+					signal: abort.signal,
+					deferred: new Set(deferred.map(({ id }) => id)),
+				});
+			}
+			return;
+		}
 		abort.abort();
 		await observedManager?.closePrimary(id, abort.signal);
 	});

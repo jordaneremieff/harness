@@ -62,7 +62,13 @@ import {
 	storeDeliveryRow,
 } from "./delivery-store.ts";
 import { abortScopeConversations } from "./abort-scope.ts";
-import { captureStoppedWork, PENDING_TASKS_LIMIT, recoverStoppedTasks, stopScope } from "./conversation-stop.ts";
+import {
+	captureStoppedWork,
+	PENDING_TASKS_LIMIT,
+	recoverStoppedTasks,
+	stoppedResultStatus,
+	stopScope,
+} from "./conversation-stop.ts";
 import { withdrawStorageWork } from "./thread-storage-work.ts";
 import { listCollaboration, readCollaboration, mutateCollaboration, type NoticeRouteStaging } from "./collaboration.ts";
 import { threadStorageRefusal, threadStorageServes } from "./identity.ts";
@@ -1125,6 +1131,7 @@ export class DurableHost {
 				...optionalParam("inputClass", this.inputClassParam(params)),
 				...optionalParam("inputSender", requestString(params, "inputSender")),
 				...(stateNotesOnly ? { stateNotesOnly: true } : {}),
+				arrivedResults: arrived.map(({ state: _state, ...reference }) => reference),
 			},
 			context,
 			this.now,
@@ -1418,7 +1425,14 @@ export class DurableHost {
 		const conversation = await this.target(params, context);
 		const status = await readConversationStatus(this.harness, this.storageId, conversation.id, options, context);
 		if (!status) throw new Error(`conversation ${this.identity(conversation.id)} does not exist`);
-		return { conversation: status, ...reported };
+		const heldResult = await stoppedResultStatus(this.harness, conversation.id, context);
+		return {
+			conversation: status,
+			...reported,
+			...(heldResult === undefined
+				? {}
+				: { deliveryError: [heldResult, this.deliveryError].filter(Boolean).join(" ") }),
+		};
 	}
 
 	private async listRequest(params: RequestParams | undefined, context: Context): Promise<unknown> {
@@ -1920,6 +1934,7 @@ export async function stopLiveConversation(
 		context,
 		{
 			now: now(),
+			storageId,
 			captureWork: (tx, id, scope) => closeSettledAtStop(tx, storageId, now, scope, id),
 			report,
 		},
@@ -1990,6 +2005,7 @@ export async function stopBeforeResume(
 		const scope = await abortScopeConversations(tx, conversation.id, background);
 		const { tasks, work } = await captureStoppedWork(tx, scope, background, {
 			now: Date.now(),
+			storageId,
 			captureWork: (tx, id, scope) => closeSettledAtStop(tx, storageId, Date.now, scope, id),
 		});
 		return { scope, tasks, work };

@@ -9,8 +9,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { SubmissionId } from "@earendil-works/pi-durable";
 import { AgentCatalog } from "./catalog.ts";
 import { deliveryState } from "./delivery-store.ts";
+import { recordReport } from "./durable-controls.ts";
 import { startDurableDelivery, type DurableDelivery } from "./durable-delivery.ts";
 import { DurableHost } from "./durable-host.ts";
+import { DurableObservation } from "./durable-observation.ts";
 import {
 	answerMessage,
 	fixtureModelId,
@@ -185,6 +187,74 @@ it("gives no copy of an ended owner's result to a registered primary, before or 
 	await counter.pass(delivery);
 	assert.deepEqual([early.received.length, late.received.length], [0, 0], "no other session received the row");
 	assert.equal(await acknowledged(host, id), false);
+});
+
+it("exposes a parked report in source status after its host retires without delivering it to another session", {
+	timeout: 30000,
+}, async (t) => {
+	const root = fixtureRoot(t);
+	const owner = randomUUID();
+	const host = await openSource(t, root, 0);
+	const file = saveTranscript(join(root, "owner.jsonl"), owner);
+	const primary = await registerPrimary(t, root, { id: owner, sessionFile: file });
+	await primary.close();
+	const otherId = randomUUID();
+	const unrelated = await registerPrimary(t, root, {
+		id: otherId,
+		sessionFile: saveTranscript(join(root, "other.jsonl"), otherId),
+	});
+	const report = await recordReport(
+		host.harness,
+		{
+			ownerId: owner,
+			senderIdentity: host.storageId,
+			requestId: "parked-report",
+			message: "body for the exact recipient only",
+		},
+		BACKGROUND_CONTEXT,
+	);
+	const counter = passCounter();
+	const { delivery } = watch(t, host, root, { onIdle: counter.onIdle });
+	await counter.pass(delivery);
+	const live = (await host.request("status", { sessionId: host.storageId })) as { deliveryError?: string };
+	assert.match(live.deliveryError ?? "", /parked: .* no live endpoint/u);
+	assert.doesNotMatch(live.deliveryError ?? "", /body for the exact recipient/u);
+	assert.deepEqual(unrelated.received, []);
+	assert.equal((await deliveryState(host.harness, BACKGROUND_CONTEXT))?.reports[0]?.acknowledged, false);
+	await delivery.close();
+	await host.close();
+
+	const observation = await DurableObservation.openSettled({
+		settledFrom: join(root, `${host.storageId}.sqlite`),
+		storageId: host.storageId,
+		registry: fixtureRegistry(),
+		models: await scriptedRuntime([]),
+	});
+	try {
+		for (const target of [{ sessionId: host.storageId }, { view: "storage-page", storageId: host.storageId }]) {
+			const cold = (await observation.request("status", target)) as { deliveryError?: string };
+			assert.match(cold.deliveryError ?? "", /Report delivery to .* was parked at the last delivery check/u);
+			assert.ok(cold.deliveryError?.includes(owner));
+			assert.doesNotMatch(JSON.stringify(cold), /body for the exact recipient/u);
+		}
+	} finally {
+		await observation.close();
+	}
+	assert.deepEqual(unrelated.received, []);
+
+	const replacement = await registerPrimary(t, root, { id: owner, sessionFile: file });
+	const reopened = await DurableHost.open({
+		...hostOptions(join(root, `${host.storageId}.sqlite`), await scriptedRuntime([]), fixtureRegistry()),
+		storageId: host.storageId,
+		cwd: root,
+	});
+	t.after(() => reopened.close());
+	const recovered = watch(t, reopened, root, { onIdle: counter.onIdle });
+	await counter.pass(recovered.delivery);
+	assert.equal(replacement.received[0]?.sourceId, `${host.storageId}:${report.sourceId}`);
+	assert.match(replacement.received[0]?.text ?? "", /body for the exact recipient/u);
+	assert.equal((await deliveryState(reopened.harness, BACKGROUND_CONTEXT, true))?.reports[0]?.acknowledged, true);
+	assert.deepEqual(unrelated.received, []);
 });
 
 /** Write a saved session header for `id`, as Pi writes it with the first message. */

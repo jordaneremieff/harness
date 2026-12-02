@@ -6,8 +6,11 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, SubmissionId, Tx } from "@earendil-works/pi-durable";
 import { ContinuityDoc, recordContinuityFact } from "./continuity-native.ts";
+import { bindDispatch, confirmDispatch } from "./delegated-recovery.ts";
+import { deliveryState } from "./delivery-store.ts";
 import { OpenWorkDoc } from "./open-work.ts";
 import { DurableHost } from "./durable-host.ts";
+import { DurableObservation } from "./durable-observation.ts";
 import {
 	deferred,
 	answerMessage,
@@ -228,6 +231,8 @@ it("keeps automatic inputs to a stopped conversation as context until an explici
 
 	await host.request("submit", { message: "Continue.", requestId: "explicit-1", origin: "operator" });
 	await waitIdle(host);
+	const status = (await host.request("status", { sessionId: host.storageId })) as { deliveryError?: string };
+	assert.equal(status.deliveryError, undefined, "an explicit input ends the stopped-result status");
 	const after = (await host.request("submit", {
 		message: "Another result.",
 		requestId: "result-2",
@@ -335,6 +340,19 @@ it("retains a withdrawn queued result across reopen without a new run", async (t
 	});
 	await host.request("abort", {});
 	await host.close();
+	const cold = await DurableObservation.openSettled({
+		settledFrom: join(root, "run.sqlite"),
+		storageId: host.storageId,
+		models,
+		registry: fixtureRegistry(),
+	});
+	try {
+		const status = (await cold.request("status", { sessionId: host.storageId })) as { deliveryError?: string };
+		assert.match(status.deliveryError ?? "", /This stopped conversation holds a child result as context/u);
+		assert.doesNotMatch(status.deliveryError ?? "", /queued result body/u);
+	} finally {
+		await cold.close();
+	}
 	const reopened = await DurableHost.open(
 		hostOptions(join(root, "run.sqlite"), models, fixtureRegistry()),
 		BACKGROUND_CONTEXT,
@@ -355,6 +373,96 @@ it("retains a withdrawn queued result across reopen without a new run", async (t
 		await reopened.close();
 	}
 });
+
+for (const timing of ["queued before stop", "admitted after stop", "after its declared work closed at stop"] as const) {
+	it(`alerts only the exact reply recipient of a child result ${timing}`, { timeout: 15000 }, async (t) => {
+		const { host, models } = await openHost(t);
+		const declared = timing === "after its declared work closed at stop";
+		const started = deferred();
+		if (!declared)
+			models.streamSimple = () => {
+				started.resolve();
+				return pending(answerMessage("in flight"));
+			};
+		const requester = "00000000-0000-4000-a000-000000000001";
+		const replyTo = "00000000-0000-4000-a000-000000000002";
+		const parent = { requestId: "parent-request", requester, replyTo, origin: "model" as const };
+		const input = (await host.request("task-submit", { ...parent, message: "Parent work" })) as {
+			submissionId: SubmissionId;
+		};
+		if (declared) await host.wait(input.submissionId, BACKGROUND_CONTEXT);
+		else await started.promise;
+		const result = { sessionId: `${fixtureStorageId}:7`, submissionId: 23, requestId: "child-request" };
+		await host.harness.commit(async (tx) => {
+			if (declared) {
+				(await tx.doc(OpenWorkDoc, host.root().id)).items.push({
+					...parent,
+					submissionId: input.submissionId,
+					results: [result],
+					note: "Wait for the child before sending the final report",
+					declaredAt: 1,
+					updatedAt: 1,
+				});
+				return;
+			}
+			const record = await tx.submission(input.submissionId);
+			assert.equal(record?.status, "placed");
+			assert.ok(record.entry !== undefined);
+			await bindDispatch(
+				tx,
+				host.root().id,
+				"dispatch",
+				{
+					...parent,
+					submissionId: input.submissionId,
+					self: fixtureStorageId,
+					entry: record.entry,
+				},
+				result.sessionId,
+				result.requestId,
+			);
+			await confirmDispatch(tx, host.root().id, "dispatch", result);
+		}, BACKGROUND_CONTEXT);
+		const reportRows = async () =>
+			(await deliveryState(host.harness, BACKGROUND_CONTEXT, true))?.reports.filter((report) =>
+				report.sourceId.startsWith("stopped-result:"),
+			);
+		const deliver = (requestId: string, mark = result) =>
+			host.request("submit", {
+				message: "Body belongs to the stopped lead only",
+				requestId,
+				whenBusy: "followUp",
+				provenance: { classification: "automatic" },
+				dependencyMarks: [{ ...mark, state: "arrived" }],
+			}) as Promise<{ quiet?: boolean; placement: string; deduped: boolean }>;
+		if (timing === "queued before stop") {
+			assert.equal((await deliver("result-delivery")).placement, "unplaced");
+			assert.deepEqual(await reportRows(), []);
+		}
+		await host.request("abort", {});
+		if (declared) {
+			const state = await host.harness.snapshot(OpenWorkDoc, host.root().id, BACKGROUND_CONTEXT);
+			assert.equal(state?.items[0]?.close?.status, "stopped");
+		}
+		if (timing !== "queued before stop") {
+			assert.equal((await deliver("unrelated-delivery", { ...result, requestId: "another-child" })).quiet, true);
+			assert.deepEqual(await reportRows(), []);
+			const unmatched = (await host.request("status", { sessionId: host.storageId })) as { deliveryError?: string };
+			assert.match(unmatched.deliveryError ?? "", /This stopped conversation holds a child result as context/u);
+			assert.doesNotMatch(JSON.stringify(unmatched), /Body belongs/u);
+			assert.equal((await deliver("result-delivery")).quiet, true);
+			assert.equal((await deliver("result-delivery")).deduped, true);
+		}
+		const reports = await reportRows();
+		assert.equal(reports?.length, 1);
+		assert.equal(reports[0].ownerId, replyTo);
+		assert.equal(reports[0].replyTo, null);
+		assert.match(reports[0].message, /starts no run/u);
+		assert.doesNotMatch(reports[0].message, /Body belongs/u);
+		assert.equal(await liveRun(host), false);
+		assert.equal(await host.harness.commit((tx) => isStopped(tx, host.root().id), BACKGROUND_CONTEXT), true);
+	});
+}
 
 it("keeps the stop if an in-flight abort withdraws the explicit input", async (t) => {
 	const { host, models } = await openHost(t);

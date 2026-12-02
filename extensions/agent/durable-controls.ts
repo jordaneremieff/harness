@@ -38,8 +38,10 @@ import {
 	admissionQuietness,
 	quietWhileStopped,
 	noteExplicitInput,
+	observeStoppedResult,
 	quietInputEntry,
 	QUIET_INPUT_ENTRY_KIND,
+	type QuietReason,
 } from "./conversation-stop.ts";
 import {
 	configureProviderRecovery,
@@ -77,6 +79,7 @@ import { COMMUNICATION_BODY_BYTES } from "./communication.ts";
 import type { CatalogIntentClaims, CatalogViewRow } from "./catalog-view.ts";
 import { admitPassiveWrite } from "./stranded-inputs.ts";
 import type { Context } from "@earendil-works/chord/context";
+import type { ResultReference } from "./result-schema.ts";
 import { awaitWithContext, withAbortSignal, BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { clampThinkingLevel, type Message, type Models, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
@@ -377,6 +380,8 @@ export interface DurableSubmitParams {
 	 * of a request whose declared work continues. Such an input is kept as context and starts no run.
 	 */
 	readonly stateNotesOnly?: boolean;
+	/** Exact results of this host-authored delivery, for a quiet arrival or stop conversion. */
+	readonly arrivedResults?: readonly ResultReference[];
 	/** Writes that belong to the input's admission and commit with it, also when a replay finds the input admitted. */
 	readonly withAdmission?: (tx: Tx) => Promise<unknown>;
 	readonly providerRetry?: ProviderRetryNotice;
@@ -926,22 +931,27 @@ async function admitConversation(
 		context,
 	);
 	const label = admissionLabel(params);
+	const quietness = {
+		inputClass: label.class,
+		expectsAnswer: ownerId !== undefined || params.requestContext !== undefined,
+		stateNotesOnly: params.stateNotesOnly === true,
+	};
+	const preserveOnStop = quietWhileStopped(label.class, quietness.expectsAnswer);
+	const results = preserveOnStop ? (params.arrivedResults ?? []) : [];
 	const draft = {
 		type: "input" as const,
 		content: message,
 		requestId,
 		whenBusy: placementMode(whenBusy),
-		entry: inputEntry(
-			origin,
-			inputAuthor(params),
-			label,
-			quietWhileStopped(label.class, ownerId !== undefined || params.requestContext !== undefined),
-		),
+		entry: inputEntry(origin, inputAuthor(params), label, preserveOnStop),
 	};
-	const quietness = {
-		inputClass: label.class,
-		expectsAnswer: ownerId !== undefined || params.requestContext !== undefined,
-		stateNotesOnly: params.stateNotesOnly === true,
+	const admitQuiet = async (tx: Tx, reason: QuietReason): Promise<SubmissionId> => {
+		const at = now();
+		const entry = quietInputEntry(message, { ...label, requestId }, reason, at);
+		const admitted = await admitPassiveWrite(tx, conversation, requestId, entry);
+		if (reason === "stopped" && params.senderIdentity !== undefined && (label.class === "result" || results.length > 0))
+			await observeStoppedResult(tx, conversation.id, params.senderIdentity, results, at);
+		return admitted;
 	};
 	let deduped = false;
 	let quiet = false;
@@ -958,8 +968,7 @@ async function admitConversation(
 		const reason = deduped ? undefined : await admissionQuietness(tx, conversation.id, quietness);
 		if (reason !== undefined) {
 			quiet = true;
-			const entry = quietInputEntry(message, { ...label, requestId }, reason, now());
-			return admitPassiveWrite(tx, conversation, requestId, entry);
+			return admitQuiet(tx, reason);
 		}
 		const retain = await prepareQueuedInputs(tx, conversation.id, params.senderIdentity);
 		let admitted: SubmissionId | undefined;
@@ -974,7 +983,7 @@ async function admitConversation(
 		if (!deduped && !quietWhileStopped(quietness.inputClass, quietness.expectsAnswer))
 			await noteExplicitInput(tx, conversation.id, admitted);
 		await linkProviderRecovery(tx, admitted, recoveryOf);
-		await retain([{ submissionId: admitted, requestId, admittedAt: now(), label }]);
+		await retain([{ submissionId: admitted, requestId, admittedAt: now(), label, arrivedResults: results }]);
 		return admitted;
 	}, context);
 	if (quiet) {

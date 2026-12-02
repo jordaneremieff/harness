@@ -18,6 +18,7 @@ import { retainedReport, storeDeliveryRow } from "./delivery-store.ts";
 import { openWorkItems } from "./open-work.ts";
 import { RequestContextDoc } from "./request-context.ts";
 import { inputLabel, type InputLabel } from "./input-entry.ts";
+import type { ResultReference } from "./result-schema.ts";
 
 export type InputClass =
 	| "operator"
@@ -36,6 +37,8 @@ export type UnplacedInput = {
 	/** External identity of the conversation that sent the input; empty when no session sent it. */
 	sender: string;
 	admittedAt: number;
+	/** Exact result references from the admission, while the input remains in the inbox. */
+	arrivedResults?: ResultReference[];
 	/** True after the sender received the one notice about this recipient. */
 	noticed: boolean;
 };
@@ -147,6 +150,7 @@ export interface QueuedInputRow {
 	readonly requestId: string;
 	readonly admittedAt: number;
 	readonly label?: Pick<InputLabel, "class" | "sender">;
+	readonly arrivedResults?: readonly ResultReference[];
 	/**
 	 * Class and sender for a native entry without a label; the sender also names the author of an operator entry,
 	 * which carries no data. A labelled entry keeps its own class and sender.
@@ -167,6 +171,7 @@ function retainQueuedRow(inputs: UnplacedInput[], inbox: readonly InboxItem[], r
 		class: label?.class ?? "followUp",
 		sender: label?.sender ?? "",
 		admittedAt: row.admittedAt,
+		...(row.arrivedResults?.length ? { arrivedResults: [...row.arrivedResults] } : {}),
 		noticed: false,
 	});
 	return true;
@@ -369,6 +374,7 @@ async function writeNotice(
 			senderIdentity,
 			message,
 			replyTo: null,
+			direct: true,
 			...(passive ? { passive } : {}),
 			acknowledged: false,
 			createdAt: now,
@@ -452,15 +458,16 @@ async function noticeRequesters(notice: NoticeContext): Promise<void> {
 	// One notice for each run. Without a run, inputs wait behind a stop or a failed run; the oldest waiting input
 	// names that wait, so a later wait of other inputs sends its own notice.
 	const wait = run === undefined ? `no-run:${due[0].submissionId}` : `run:${run.taskId}`;
+	const childResult = due.some((row) => row.class === "result") ? " A child result is still in the inbox." : "";
 	for (const [requester, kind] of requesters) {
-		const message = `Unplaced input notice: ${recipient}, ${REQUESTER_RELATION[kind]}, did not place ${plural(due.length)} for more than 5 minutes (oldest admitted ${new Date(due[0].admittedAt).toISOString()})${newerText(newer, "")}. Current step: ${notice.step}. The recipient places queued inputs at the end of its current tool round.`;
+		const message = `Unplaced input notice: ${recipient}, ${REQUESTER_RELATION[kind]}, did not place ${plural(due.length)} for more than 5 minutes (oldest admitted ${new Date(due[0].admittedAt).toISOString()})${newerText(newer, "")}.${childResult} Current step: ${notice.step}. The recipient places queued inputs at the end of its current tool round.`;
 		await writeNotice(tx, requester, recipient, `unplaced:${conversationId}:${wait}`, message, false, notice.now);
 	}
 }
 
 /**
- * Notify once for each sender whose explicit input stayed queued for the notice period, and once for each requester of
- * the conversation that is not such a sender. Every other due row is marked without a notice.
+ * Notify each sender of a due explicit input. A due explicit input or result also notifies the conversation's
+ * requesters, except those covered by a sender notice. A result does not notify its producer as a sender.
  */
 async function noticeDue(
 	tx: Tx,
@@ -472,7 +479,7 @@ async function noticeDue(
 	const due = state.inputs.filter((input) => !input.noticed && input.admittedAt + UNPLACED_NOTICE_MS <= now);
 	const explicit = due.filter((input) => EXPLICIT_CLASSES.has(input.class));
 	for (const row of due) if (!EXPLICIT_CLASSES.has(row.class)) row.noticed = true;
-	if (explicit.length === 0) return;
+	if (explicit.length === 0 && !due.some((input) => input.class === "result")) return;
 	const notice: NoticeContext = {
 		tx,
 		conversationId,

@@ -359,7 +359,7 @@ function assistant(step: { tool: string; args: Record<string, unknown> } | { tex
 		: { ...base, content: [{ type: "text", text: step.text }], stopReason: "stop" };
 }
 
-it("delivers a question, its reply as an event, and one notice when the recipient's run ends without a reply", {
+it("keeps ordinary peer questions open through yield and closes them on reply or unanswered completion", {
 	timeout: 60000,
 }, async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "peer-questions-")));
@@ -504,7 +504,16 @@ it("delivers a question, its reply as an event, and one notice when the recipien
 
 	let slowRecipient: Promise<Scripted> | undefined;
 	const a = await open("a");
-	const b = await open("b");
+	let continueBeforeSettle = false;
+	const b = await open("b", undefined, [
+		(pi) => {
+			pi.on("agent_before_settle", (event) => {
+				if (!continueBeforeSettle) return;
+				continueBeforeSettle = false;
+				return { entries: event.entries, continue: true };
+			});
+		},
+	]);
 	await run(b, "Review payment retries", [{ text: "Reviewing." }]);
 	const aId = a.manager.getSessionId();
 	const bId = b.manager.getSessionId();
@@ -536,6 +545,49 @@ it("delivers a question, its reply as an event, and one notice when the recipien
 	assert.deepEqual(facts(a), ["asked", "answered", "asked", "unanswered"]);
 	assert.deepEqual(facts(b), ["received", "replied", "received", "noticed"]);
 
+	const yieldCall = { tool: "agent_yield", args: { note: "The worker is checking the records." } };
+	const ask = (id: string, message: string) => ({
+		tool: "agent_send",
+		args: { sessionId: id, message, expectReply: true },
+	});
+	const askWhileRecipientYields = async (question: string, recipient = b) => {
+		const before = facts(recipient).length;
+		recipient.steps.push(yieldCall);
+		await run(a, question, [ask(recipient.manager.getSessionId(), question), { text: "Asked." }]);
+		await until("the recipient receives the question", () => facts(recipient).length > before);
+		await recipient.session.waitForIdle();
+		assert.deepEqual(facts(recipient).slice(before), ["received"], "a settled yield does not close the question");
+	};
+	await askWhileRecipientYields("Which region has retries?");
+	await b.session.reload();
+	await run(b, "The worker found the answer", [{ replyTo: aId, message: "Sydney." }, { text: "Answered." }]);
+	await until("A receives the answer after yield", () => peerTexts(a).some((text) => text.endsWith("Sydney.")));
+	assert.equal(facts(b).at(-1), "replied");
+	assert.equal(facts(a).at(-1), "answered");
+
+	const noticesFor = (question: string) =>
+		peerTexts(a).filter((text) => text.includes("without replying") && text.includes(JSON.stringify(question))).length;
+	assert.equal(noticesFor("Which region has retries?"), 0);
+	await askWhileRecipientYields("Which timeouts apply?");
+	await run(b, "The worker did not find the answer", [{ text: "No answer." }]);
+	await until("A receives the notice after the run that resumes", () => noticesFor("Which timeouts apply?") > 0);
+	assert.equal(noticesFor("Which timeouts apply?"), 1);
+
+	await askWhileRecipientYields("Which clients retry?");
+	const resuming = new Promise<void>((started) => b.steps.push({ hang: started }));
+	const resumed = b.session.prompt("Check the client list");
+	await resuming;
+	await b.session.abort();
+	await resumed.catch(() => undefined);
+	await until("A receives the notice after the resumed run aborts", () => noticesFor("Which clients retry?") > 0);
+	assert.equal(noticesFor("Which clients retry?"), 1);
+
+	continueBeforeSettle = true;
+	b.steps.push(yieldCall, { text: "No answer." });
+	await run(a, "Ask B before it continues", [ask(bId, "Which regions apply?"), { text: "Asked." }]);
+	await until("A receives the notice when Pi continues after the yield", () => noticesFor("Which regions apply?") > 0);
+	assert.equal(noticesFor("Which regions apply?"), 1);
+
 	// Questions to sessions that end close as unanswered at the next reconciliation point, once each.
 	const owners = (globalThis as unknown as Record<symbol, { managers: Map<string, AgentManager> }>)[
 		Symbol.for("pi.extension.agent.owners")
@@ -554,10 +606,6 @@ it("delivers a question, its reply as an event, and one notice when the recipien
 			},
 		};
 	};
-	const ask = (id: string, message: string) => ({
-		tool: "agent_send",
-		args: { sessionId: id, message, expectReply: true },
-	});
 	const lastResult = (s: Scripted, tool: string) => {
 		const entry = [...s.manager.getEntries()]
 			.reverse()
@@ -566,17 +614,17 @@ it("delivers a question, its reply as an event, and one notice when the recipien
 		return entry.message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
 	};
 	const live = await primary();
-	const leaving = await primary();
-	await run(a, "Ask the live and the leaving session", [
-		ask(live.id, "Live?"),
-		ask(leaving.id, "Leaving?"),
-		{ text: "Asked." },
-	]);
-	await leaving.end();
+	const leaving = await open("leaving");
+	const leavingId = leaving.manager.getSessionId();
+	await run(leaving, "Warm up", [{ text: "Warm." }]);
+	await run(a, "Ask the live session", [ask(live.id, "Live?"), { text: "Asked." }]);
+	await askWhileRecipientYields("Leaving?", leaving);
+	await leaving.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+	leaving.session.dispose();
 	await run(a, "Wait for answers", [{ tool: "agent_yield", args: { note: "Two questions are open." } }]);
 	const yielded = lastResult(a, "agent_yield");
 	assert.equal(yielded.split("closed unanswered").length - 1, 1, yielded);
-	assert.match(yielded, new RegExp(`to session ${leaving.id} closed unanswered: that session has ended`, "u"));
+	assert.match(yielded, new RegExp(`to session ${leavingId} closed unanswered: that session has ended`, "u"));
 
 	const second = await primary();
 	await run(a, "Ask the second session", [ask(second.id, "Second?"), { text: "Asked." }]);
@@ -584,7 +632,7 @@ it("delivers a question, its reply as an event, and one notice when the recipien
 	await run(a, "Ask the live session again", [ask(live.id, "Still live?"), { text: "Asked." }]);
 	const asked = lastResult(a, "agent_send");
 	assert.match(asked, new RegExp(`to session ${second.id} closed unanswered`, "u"));
-	assert.doesNotMatch(asked, new RegExp(leaving.id, "u"), "a closed question is reported once");
+	assert.doesNotMatch(asked, new RegExp(leavingId, "u"), "a closed question is reported once");
 
 	const fourth = await primary();
 	await run(a, "Ask the fourth session", [ask(fourth.id, "Fourth?"), { text: "Asked." }]);

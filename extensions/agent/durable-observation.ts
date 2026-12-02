@@ -73,12 +73,14 @@ import {
 	DeliveryStoreDoc,
 	latestReceipt,
 	migrateDeliveryStore,
+	pendingDeliveryPage,
 	retainedReceipt,
 	receiptReferencePage,
 	snapshotReceipt,
 } from "./delivery-store.ts";
 import type { AnswerContinuation, ReceiptGroup } from "./observation-schema.ts";
 import type { ReceiptReferencePage } from "./result-schema.ts";
+import { QUIET_INPUT_ENTRY_KIND, stoppedResultStatus } from "./conversation-stop.ts";
 import { timerStatusRows } from "./durable-timers.ts";
 import { readUnplacedSummary } from "./unplaced-inputs.ts";
 import {
@@ -614,6 +616,17 @@ async function newestTextOf(
 	entry: EntryRecord | undefined,
 	context: Context,
 ): Promise<string | null> {
+	const data = entry?.data;
+	if (
+		entry?.kind === QUIET_INPUT_ENTRY_KIND &&
+		data !== null &&
+		typeof data === "object" &&
+		"reason" in data &&
+		data.reason === "stopped" &&
+		"class" in data &&
+		(data.class === "result" || data.class === "report")
+	)
+		return `This stopped conversation kept a ${data.class} as context without a run.`;
 	if (entry !== undefined && threadNoticeEntry(entry)) {
 		try {
 			const [view] = await (await captureCommunicationReader(harness, storageId, conversation, context)).views([entry]);
@@ -3631,6 +3644,17 @@ export class DurableObservation {
 		return conversation;
 	}
 
+	/** Report only retained facts from one page; a cold reader does not recheck recipients or route deliveries. */
+	private async parkedReportStatus(context: Context): Promise<{ deliveryError?: string }> {
+		const { state } = await pendingDeliveryPage(this.harness, context, undefined, "report");
+		const sample = state.reports.find((report) => !report.acknowledged && report.delivery?.state === "parked");
+		return sample === undefined
+			? {}
+			: {
+					deliveryError: `Report delivery to ${sample.ownerId} was parked at the last delivery check. The report remains at its source and does not go to another session.`,
+				};
+	}
+
 	private async requestStatus(params: RequestParams | undefined, context: Context): Promise<unknown> {
 		const sessionId = requestString(params, "sessionId");
 		const conversationId = requestPositiveId(params?.conversationId, "conversationId");
@@ -3641,7 +3665,15 @@ export class DurableObservation {
 			const conversation = await this.target(params, context);
 			const status = await readConversationStatus(this.harness, this.storageId, conversation.id, options, context);
 			if (!status) throw new Error(`conversation ${this.identity(conversation.id)} does not exist`);
-			return { conversation: status };
+			const heldResult = await stoppedResultStatus(this.harness, conversation.id, context);
+			const parked = await this.parkedReportStatus(context);
+			return {
+				conversation: status,
+				...parked,
+				...(heldResult === undefined
+					? {}
+					: { deliveryError: [heldResult, parked.deliveryError].filter(Boolean).join(" ") }),
+			};
 		}
 		const input = storageStatusScanInput(params, this.storageId);
 		const page = await this.harness.commit((tx) => tx.scanConversations({}, input.limit, input.cursor), context);
@@ -3653,6 +3685,7 @@ export class DurableObservation {
 		return {
 			conversations,
 			coverage: storageStatusCoverage(this.storageId, input.limit, page.items.length, conversations.length, page.next),
+			...(await this.parkedReportStatus(context)),
 		};
 	}
 

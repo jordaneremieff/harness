@@ -278,6 +278,9 @@ export class OwedNotices {
 	get size(): number {
 		return this.owed.size;
 	}
+	owes(id: string): boolean {
+		return this.owed.has(id);
+	}
 	/** Mark questions due and send each notice that has not failed and is not already on its way. */
 	owe(questions: readonly OpenQuestion[]): void {
 		if (this.closed) return;
