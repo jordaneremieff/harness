@@ -4,7 +4,7 @@ import type { Static } from "@earendil-works/pi-schema";
 import { toolDisplayPublisher } from "./tool-display.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	type AgentToolResult,
@@ -59,11 +59,20 @@ import {
 	STASH_WRITE_DESCRIPTION,
 	STASH_WRITE_GUIDANCE,
 } from "./guidance.ts";
+import { captureHandoverLink, reportHandoverPickup, validThreadId } from "./handover.ts";
 import { captureHint, independentLauncher, launchCreation, readWriterExecution } from "./launch.ts";
 import { emptyListText, ListOutputSchema, recentListResult } from "./list-result.ts";
 import { loadArchive, loadRecent, loadSelectedPreview } from "./browser-views.ts";
 import type { StashOperations, StashViewState } from "./operator-view.ts";
-import { CompleteParams, EditParams, ListParams, ReadParams, RotateParams, WriteParams } from "./params.ts";
+import {
+	CompleteParams,
+	EditParams,
+	ListParams,
+	OrdinaryWriteParams,
+	ReadParams,
+	RotateParams,
+	WriteParams,
+} from "./params.ts";
 import { buildPickupMessage } from "./pickup.ts";
 import {
 	renderCompleteCall,
@@ -107,6 +116,7 @@ import {
 	rotateStash,
 	type StashLifecycleChange,
 	transitionStash,
+	verifyHandoverLink,
 	writeStash,
 } from "./store.ts";
 import { boundedOutput, sanitizeTerminalText } from "./text.ts";
@@ -198,6 +208,10 @@ async function currentBranch(pi: StashExecutionApi, cwd: string, signal?: AbortS
 	}
 }
 
+function checkWriteCancellation(signal: AbortSignal | undefined): void {
+	if (signal?.aborted) throw new Error("stash_write cancelled");
+}
+
 function currentSessionId(ctx: Pick<ExtensionContext, "sessionManager">): string | undefined {
 	try {
 		return ctx.sessionManager.getSessionId() ?? process.env.PI_SESSION_ID;
@@ -239,17 +253,19 @@ async function startCreation(
 	ctx: ExtensionCommandContext,
 	hint: string,
 	status: CreationStatus,
+	threadId?: string,
 ): Promise<void> {
 	const finishStatus = status.begin(ctx);
 	try {
 		// Materialize before the first await; subsequent caller turns cannot alter this source.
+		const sessionId = currentSessionId(ctx);
+		if (!sessionId) throw new Error("The source session identity is unavailable.");
+		const handoverLink = captureHandoverLink(pi.events, sessionId, threadId);
 		const source = prepareDistillSource(ctx.sessionManager.buildSessionProjection());
 		const capturedHint = captureHint(hint);
 		const redactions = mergeRedactionReports(source.redactions, capturedHint.redactions);
 		notifyCommandRedactions(pi, ctx, redactions);
 		const project = ctx.cwd;
-		const sessionId = currentSessionId(ctx);
-		if (!sessionId) throw new Error("The source session identity is unavailable.");
 		const destination = resolve(project, storeDir());
 		const launch = independentLauncher(pi.events);
 		const execution = readWriterExecution({ agentDir: getAgentDir() });
@@ -265,6 +281,7 @@ async function startCreation(
 				sessionId,
 				storeDir: destination,
 				...(branch ? { branch } : {}),
+				...(handoverLink ? { handoverLink } : {}),
 			},
 			invocationId,
 			execution,
@@ -309,7 +326,7 @@ const rotateLifecycle = (id: string, signal?: AbortSignal) =>
 
 /** Reserved first-token actions exposed by `/stash` autocomplete. */
 const STASH_VERBS: ReadonlyArray<{ value: string; label: string; description: string }> = [
-	{ value: "new", label: "new", description: "<hint> · distill the live session into a new stash" },
+	{ value: "new", label: "new", description: "[--thread <id>] <hint> · distill the live session into a new stash" },
 	{ value: "get", label: "get", description: "<id> [note] · pick up, optionally with an operator note" },
 	{ value: "complete", label: "complete", description: "<id> <outcome> · close an open or active stash" },
 	{ value: "release", label: "release", description: "<id> · return an active stash to open" },
@@ -341,6 +358,7 @@ const STASH_USAGE = [
 	"",
 	"Create:",
 	"  /stash new <hint>           distill the live session into a new stash (hint guides it)",
+	"  /stash new --thread <id> <hint>  explicitly select a collaboration thread for the handover",
 	"",
 	"Retrieve & manage:",
 	"  /stash                      browse & pick up (TUI panel or RPC list)",
@@ -421,20 +439,22 @@ async function deliverPickup(
 		return;
 	}
 	try {
+		const handoverLink = await verifyHandoverLink(dirname(activated.path), activated.id, activated.content);
 		const message = buildPickupMessage(activated.id, activated.content, {
 			currentCwd: ctx.cwd,
 			note,
+			handoverLink,
 			// An idempotent repickup means the artifact was already active: the
 			// recorded activation belongs to a predecessor this session supersedes.
 			activatedAt: activated.changed ? undefined : activated.meta.activatedAt,
 		});
-		if (ctx.isIdle()) {
-			pi.sendUserMessage(message);
-		} else {
-			pi.sendUserMessage(message, { deliverAs: "followUp" });
-			if (ctx.hasUI) ctx.ui.notify(`Queued stash ${activated.id} for pickup after the current turn.`, "info");
-		}
-		reportHandover(pi.events, currentSessionId(ctx), activated.id, activated.meta.title);
+		const sessionId = currentSessionId(ctx);
+		const busy = !ctx.isIdle();
+		if (busy) pi.sendUserMessage(message, { deliverAs: "followUp" });
+		else pi.sendUserMessage(message);
+		reportHandoverPickup(pi.events, sessionId, activated.id, handoverLink);
+		reportHandover(pi.events, sessionId, activated.id, activated.meta.title);
+		if (busy && ctx.hasUI) ctx.ui.notify(`Queued stash ${activated.id} for pickup after the current turn.`, "info");
 	} catch (error) {
 		fail(
 			`Stash ${activated.id} is active, but pickup delivery failed: ${safeLine(error instanceof Error ? error.message : String(error))}`,
@@ -650,32 +670,30 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 			],
 		};
 	});
-	registerTool<typeof WriteParams, Record<string, unknown>>({
+	registerTool<typeof OrdinaryWriteParams, Record<string, unknown>>({
 		name: "stash_write",
 		label: "Stash Write",
 		description: STASH_WRITE_DESCRIPTION,
 		promptSnippet: "Distill the current effort into a durable, discoverable handover artifact",
 		promptGuidelines: [STASH_WRITE_GUIDANCE],
-		parameters: WriteParams,
+		parameters: OrdinaryWriteParams,
 		renderCall: renderWriteCall,
 		renderResult: renderWriteResult,
-		async execute(_toolCallId, params: Static<typeof WriteParams>, signal, _onUpdate, ctx) {
-			if (signal?.aborted) throw new Error("stash_write cancelled");
-			const branch = await currentBranch(pi, ctx.cwd, signal);
-			if (signal?.aborted) throw new Error("stash_write cancelled");
+		async execute(_toolCallId, params: Static<typeof OrdinaryWriteParams>, signal, _onUpdate, ctx) {
+			checkWriteCancellation(signal);
 			const sessionId = currentSessionId(ctx);
 			try {
-				// The same deterministic redaction applies to model-supplied stash_write
-				// params: an artifact is durable, so no credential-shaped value may be
-				// published on the model's discretion on any write path.
+				const handoverLink = params.checkpoint ? undefined : captureHandoverLink(pi.events, sessionId, params.threadId);
+				const branch = await currentBranch(pi, ctx.cwd, signal);
+				checkWriteCancellation(signal);
 				const destination = params.checkpoint ? await checkpointDirectory() : storeDir();
-				if (signal?.aborted) throw new Error("stash_write cancelled");
-				const { record, path, redactions } = await writeStash(destination, {
-					...params,
-					project: ctx.cwd,
-					branch,
-					sessionId,
-				});
+				checkWriteCancellation(signal);
+				const { record, path, redactions } = await writeStash(
+					destination,
+					{ ...params, project: ctx.cwd, branch, sessionId },
+					undefined,
+					handoverLink,
+				);
 				if (params.checkpoint) {
 					return {
 						content: [
@@ -1078,9 +1096,12 @@ async function createCommand(
 	fail: CommandFailure,
 	status: CreationStatus,
 ): Promise<void> {
-	const hint = parts.slice(1).join(" ");
-	if (!hint) return fail("Usage: /stash new <hint>");
-	await startCreation(pi, ctx, hint, status);
+	const selectsThread = parts[1] === "--thread";
+	const threadId = selectsThread ? parts[2] : undefined;
+	if (selectsThread && !validThreadId(threadId)) return fail("Usage: /stash new --thread <thread-id> <hint>");
+	const hint = parts.slice(selectsThread ? 3 : 1).join(" ");
+	if (!hint) return fail("Usage: /stash new <hint> or /stash new --thread <thread-id> <hint>");
+	await startCreation(pi, ctx, hint, status, threadId);
 }
 
 async function helpCommand(ctx: ExtensionCommandContext, parts: string[], fail: CommandFailure): Promise<void> {

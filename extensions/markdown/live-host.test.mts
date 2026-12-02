@@ -77,6 +77,7 @@ function ordinaryMock(manager = SessionManager.inMemory()) {
 		},
 	};
 	const pi = {
+		events: createEventBus(),
 		on(name: string, handler: (...args: unknown[]) => void) {
 			const set = handlers.get(name) ?? new Set();
 			set.add(handler);
@@ -130,6 +131,101 @@ function assertPaneReply(state: LiveState, operationId: string, status: LiveStat
 	assert.equal(state.status, status);
 	assert.equal(state.text, text);
 }
+
+test("ordinary Ask provenance requires a live placement and preserves each authored field once", async () => {
+	const { pi, ctx, manager, event, sent } = ordinaryMock();
+	const marks: unknown[] = [];
+	pi.events.on("harness:operator-ask", (mark) => {
+		marks.push(mark);
+	});
+	const config = await ordinaryLive(pi).connection(ctx);
+	const binding = pane();
+	const operationId = randomUUID();
+	const overall = " \tOverall\r\n👩‍💻 ";
+	const comment = "  cafe\u0301?\n ";
+	const text = "Generated batch instructions.\n\nOverall comment:\nOverall\n\n> Excluded quote\n\nComment: café?";
+	const take = (custom: (typeof sent)[number][0]) => event("message_start", { message: { ...custom, role: "custom" } });
+	try {
+		assert.equal(
+			(await post(config, "/prompt", { ...binding, operationId, text, authored: [overall] })).status,
+			"rejected",
+		);
+		await post(config, "/connect", binding);
+		for (const authored of [
+			null,
+			"text",
+			[],
+			[null],
+			["word", false],
+			[" \t\n"],
+			["\ud800"],
+			["x".repeat(65537)],
+			["x".repeat(65536), "y".repeat(65536), "z"],
+			Array(52).fill("x"),
+		]) {
+			assert.equal((await post(config, "/prompt", { ...binding, operationId, text, authored })).status, "rejected");
+		}
+		assert.equal(sent.length, 0);
+		const malformed = Buffer.concat([
+			Buffer.from(`${JSON.stringify({ ...binding, operationId, text }).slice(0, -1)},"authored":["`),
+			Buffer.from([0xff]),
+			Buffer.from('"]}'),
+		]);
+		const rejectedBytes = await fetch(`${config.endpoint}/prompt`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
+			body: new Uint8Array(malformed),
+			signal: AbortSignal.timeout(5000),
+		});
+		assert.equal(rejectedBytes.status, 409);
+		assert.equal(sent.length, 0);
+
+		const noAuthored = { ...binding, operationId: randomUUID(), text: "Ask without authorship data" };
+		assert.equal((await post(config, "/prompt", noAuthored)).status, "requested");
+		await take(sent[0][0]);
+		assert.equal((await post(config, "/prompt", { ...noAuthored, authored: [noAuthored.text] })).status, "rejected");
+		const send = pi.sendMessage;
+		pi.sendMessage = () => {
+			throw new Error("No admission");
+		};
+		assert.equal(
+			(await post(config, "/prompt", { ...binding, operationId: randomUUID(), text, authored: [overall] })).status,
+			"rejected",
+		);
+		pi.sendMessage = send;
+		const packet = { ...binding, operationId, text, authored: [overall, comment, comment] };
+		assert.equal((await post(config, "/prompt", packet)).status, "requested");
+		assert.equal((await post(config, "/prompt", { ...packet, authored: undefined })).status, "rejected");
+		assert.equal(
+			(await post(config, "/prompt", { ...packet, authored: [overall.trim(), comment, comment] })).status,
+			"rejected",
+		);
+		assert.equal(
+			(await post(config, "/prompt", { ...packet, operationId: operationId.toUpperCase() })).status,
+			"requested",
+		);
+		const placed = sent[1][0];
+		assert.equal(sent.length, 2);
+		assert.match(String(placed.content), /Excluded quote/u);
+		assert.ok(!Object.hasOwn(placed.details as object, "authored"));
+		await take({ ...placed, content: "A different message with the same ID" });
+		assert.deepEqual(marks, []);
+		await take(placed);
+		await take(placed);
+		assert.deepEqual(
+			marks,
+			packet.authored.map((text, part) => ({
+				version: 1,
+				sessionId: manager.getSessionId(),
+				id: operationId,
+				part,
+				text,
+			})),
+		);
+	} finally {
+		await event("session_shutdown", { reason: "quit" });
+	}
+});
 
 test("ordinary pane prompts target the captured session and route replies by exact request ID", {
 	timeout: 10000,
@@ -326,6 +422,7 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 	});
 	runtime.registerNativeProvider(faux.provider);
 	let bindings = 0;
+	const marks: unknown[] = [];
 	let config!: LiveConfig, close: (() => void) | undefined;
 	let markStarted!: () => void, release!: () => void;
 	const started = new Promise<void>((resolve) => {
@@ -346,6 +443,9 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		extensionFactories: [
 			(pi) => {
 				const live = ordinaryLive(pi);
+				pi.events.on("harness:operator-ask", (mark) => {
+					marks.push(mark);
+				});
 				pi.on("session_start", async (_event, ctx) => {
 					++bindings;
 					config = await live.connection(ctx);
@@ -372,8 +472,25 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		await session.bindExtensions({ mode: "tui" });
 		const settled = pane();
 		const pending = pane();
-		const settledPrompt = { ...settled, operationId: randomUUID(), text: "Explain the document." };
-		const pendingPrompt = { ...pending, operationId: randomUUID(), text: "Explain the passage." };
+		const settledPrompt = {
+			...settled,
+			operationId: randomUUID(),
+			text: "Explain the document.",
+			authored: ["\tExplain the document.\r\n "],
+		};
+		const pendingPrompt = {
+			...pending,
+			operationId: randomUUID(),
+			text: "Explain the passage.",
+			authored: [" Explain the passage. "],
+		};
+		const expectedMark = ({ operationId, authored }: typeof settledPrompt) => ({
+			version: 1,
+			sessionId: manager.getSessionId(),
+			id: operationId,
+			part: 0,
+			text: authored[0],
+		});
 		const askIds = () =>
 			manager
 				.getBranch()
@@ -407,6 +524,7 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		assert.ok(projectedAsk);
 		assertEditGuidance(projectedAsk);
 		assert.deepEqual(askIds(), [settledPrompt.operationId]);
+		assert.deepEqual(marks, [expectedMark(settledPrompt)]);
 
 		const run = session.prompt("Start a run before the pending Ask.");
 		await Promise.race([started, run]);
@@ -419,12 +537,14 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 			"",
 		);
 		assert.deepEqual(askIds(), [settledPrompt.operationId]);
+		assert.deepEqual(marks, [expectedMark(settledPrompt)]);
 		// Interactive Escape clears the queue before aborting the run.
 		session.clearQueue();
 		const abort = session.abort();
 		release();
 		await Promise.all([abort, run]);
 		assert.deepEqual(askIds(), [settledPrompt.operationId, pendingPrompt.operationId]);
+		assert.deepEqual(marks, [expectedMark(settledPrompt), expectedMark(pendingPrompt)]);
 		const previous = config;
 		await session.reload({
 			beforeSessionStart: async () => {
@@ -464,7 +584,12 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 			"Pi reloaded. Check the conversation for the reply.",
 		);
 		assert.deepEqual(askIds(), [settledPrompt.operationId, pendingPrompt.operationId]);
-		const next = { ...settledPrompt, operationId: randomUUID(), text: "Ask after reload." };
+		const next = {
+			...settled,
+			operationId: randomUUID(),
+			text: "Ask after reload.",
+			authored: ["Ask after reload.\n"],
+		};
 		faux.setResponses([fauxAssistantMessage("Answered after reload.")]);
 		assert.equal((await post(config, "/prompt", next)).status, "requested");
 		await session.waitForIdle();
@@ -477,6 +602,7 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 			"Pi reloaded. Check the conversation for the reply.",
 		);
 		assert.deepEqual(askIds(), [settledPrompt.operationId, pendingPrompt.operationId, next.operationId]);
+		assert.deepEqual(marks, [expectedMark(settledPrompt), expectedMark(pendingPrompt), expectedMark(next)]);
 	} finally {
 		release();
 		await session?.abort();

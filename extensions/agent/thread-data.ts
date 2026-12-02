@@ -1,5 +1,9 @@
 import { stripVTControlCharacters } from "node:util";
-import type { CollaborationList, CollaborationPage } from "./collaboration-contract.ts";
+import {
+	COLLABORATION_CHARTER_FIELDS,
+	type CollaborationList,
+	type CollaborationPage,
+} from "./collaboration-contract.ts";
 
 /** One call to the collaboration owner, through the host's agent_collaborate route. */
 export type Collaborate = (input: Record<string, unknown>) => Promise<unknown>;
@@ -82,9 +86,11 @@ export function threadPage(value: unknown): value is CollaborationPage {
 		return false;
 	const thread = value.thread;
 	return (
-		["id", "title", "purpose", "authority", "source", "restrictions", "acceptance", "integrator", "creator"].every(
-			(key) => typeof thread[key] === "string" && thread[key].length <= 4000,
-		) &&
+		["id", "title", "creator"].every((key) => typeof thread[key] === "string" && thread[key].length <= 4000) &&
+		Object.entries({ ...COLLABORATION_CHARTER_FIELDS, integrator: 256 }).every(([key, max]) => {
+			const field = thread[key];
+			return field === undefined || (typeof field === "string" && field.length <= max);
+		}) &&
 		["revision", "sequence", "createdAt", "updatedAt"].every((key) => number(thread[key])) &&
 		typeof thread.closed === "boolean" &&
 		Array.isArray(thread.members) &&

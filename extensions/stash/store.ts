@@ -1,6 +1,6 @@
 /** Filesystem persistence for durable stash artifacts. */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants, type Dirent, type Stats } from "node:fs";
 import { chmod, type FileHandle, link, lstat, mkdir, open, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -16,6 +16,7 @@ import {
 	updateFrontmatter,
 	utcTimestamp,
 } from "./format.ts";
+import { type HandoverLink, readHandoverLink } from "./handover.ts";
 import { type RedactionReport, redactPayloadWithReport, redactSecrets, redactSecretsWithReport } from "./redact.ts";
 
 const HEADER_SCAN_BYTES = 16 * 1024;
@@ -197,22 +198,83 @@ async function cleanTemporary(path: string, published: boolean): Promise<void> {
 	}
 }
 
-/** Publish an ordinary artifact under the first free timestamp/title id. */
+const BINDING_KEY = ".handover-key";
+const HEX_DIGEST = /^[a-f0-9]{64}$/u;
+
+async function readBindingKey(path: string): Promise<Buffer> {
+	const { handle, info } = await openRegular(path);
+	try {
+		if ((info.mode & 0o7777) !== 0o600 || info.size !== 64) throw new Error("Invalid stash handover key file.");
+		const buffer = Buffer.alloc(65);
+		const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+		const text = buffer.subarray(0, bytesRead).toString("utf8");
+		if (HEX_DIGEST.exec(text)?.[0] !== text) throw new Error("Invalid stash handover key data.");
+		return Buffer.from(text, "hex");
+	} finally {
+		await handle.close();
+	}
+}
+
+async function bindingKeyForWrite(dir: string): Promise<Buffer> {
+	const path = join(dir, BINDING_KEY);
+	try {
+		return await readBindingKey(path);
+	} catch (error) {
+		if (!hasCode(error, "ENOENT")) throw error;
+	}
+	// Readers only see a complete key. A concurrent first writer uses the winner's key.
+	await publishArtifact(join(dir, `${BINDING_KEY}.${randomUUID()}.tmp`), path, randomBytes(32).toString("hex"));
+	return readBindingKey(path);
+}
+
+function handoverTag(key: Buffer, id: string, link: HandoverLink): Buffer {
+	const { operatorSource, threadId } = link;
+	return createHmac("sha256", key)
+		.update(
+			JSON.stringify(["stash-handover-v1", id, operatorSource.sessionId, operatorSource.snapshotId, threadId ?? null]),
+		)
+		.digest();
+}
+
+function bindHandover(markdown: string, key: Buffer, id: string, link: HandoverLink): string {
+	return updateFrontmatter(markdown, { ...link, handoverTag: handoverTag(key, id, link).toString("hex") });
+}
+
+/** Verify only the pickup tuple, not the editable body or the authority of its claims. */
+export async function verifyHandoverLink(dir: string, id: string, content: string): Promise<HandoverLink | undefined> {
+	const { meta } = parseFrontmatter(content);
+	const tag = meta.handoverTag;
+	if (meta.id !== id || typeof tag !== "string" || HEX_DIGEST.exec(tag)?.[0] !== tag) return;
+	const link = readHandoverLink(meta.operatorSource, meta.threadId);
+	if (!link) return;
+	try {
+		const key = await readBindingKey(join(dir, BINDING_KEY));
+		if (timingSafeEqual(Buffer.from(tag, "hex"), handoverTag(key, id, link))) return link;
+	} catch {
+		// Missing or unreadable binding data must not block ordinary pickup.
+	}
+}
+
+/** Publish an ordinary artifact without overwriting an existing file. */
 async function publishStash(
 	dir: string,
 	input: StashInput,
 	now: Date,
+	link?: HandoverLink,
 ): Promise<{ record: StashRecord; path: string; redactions: RedactionReport }> {
 	const scanned = redactPayloadWithReport(input);
 	input = scanned.payload;
 	await secureStore(dir, true);
 	const created = utcTimestamp(now);
-	const baseId = `${created}-${slugify(input.title)}`;
+	const key = link && (await bindingKeyForWrite(dir));
+	// A bound id must not be reassigned after rotation frees its original filename.
+	const baseId = `${created}-${slugify(input.title)}${key ? `-${randomUUID()}` : ""}`;
 
 	for (let attempt = 1; attempt <= 10_000; attempt++) {
 		const id = attempt === 1 ? baseId : `${baseId}-${attempt}`;
 		const record = recordFor(id, created, input);
-		const serialized = serializeForPublication(record);
+		const markdown = serializeArtifact(record);
+		const serialized = checkPublicationSize(link && key ? bindHandover(markdown, key, id, link) : markdown);
 		const path = join(dir, `${id}.md`);
 		const temporary = join(dir, `.${id}.${randomUUID()}.tmp`);
 		if (await publishArtifact(temporary, path, serialized)) return { record, path, redactions: scanned.report };
@@ -220,8 +282,7 @@ async function publishStash(
 	throw new Error(`could not allocate a unique stash id for ${baseId}`);
 }
 
-function serializeForPublication(record: StashRecord): string {
-	const markdown = serializeArtifact(record);
+function checkPublicationSize(markdown: string): string {
 	const bytes = Buffer.byteLength(markdown, "utf8");
 	if (bytes > MAX_STASH_BYTES) throw new Error(`stash artifact is ${bytes} bytes; maximum is ${MAX_STASH_BYTES}`);
 	return markdown;
@@ -230,7 +291,9 @@ function serializeForPublication(record: StashRecord): string {
 /** The store assigns the id and creation time on publication, never on preview. */
 export function previewStash(input: StashInput) {
 	const { payload, report } = redactPayloadWithReport(input);
-	const markdown = serializeForPublication(recordFor("(assigned on save)", "(assigned on save)", payload));
+	const markdown = checkPublicationSize(
+		serializeArtifact(recordFor("(assigned on save)", "(assigned on save)", payload)),
+	);
 	return { markdown, redactions: report };
 }
 
@@ -239,8 +302,9 @@ export async function writeStash(
 	dir: string,
 	input: StashInput,
 	now: Date = new Date(),
+	link?: HandoverLink,
 ): Promise<{ record: StashRecord; path: string; redactions: RedactionReport }> {
-	return publishStash(dir, input, now);
+	return publishStash(dir, input, now, link);
 }
 
 /** Retain this complete plan before publication. Its unique filename owns replay identity. */
@@ -253,6 +317,7 @@ export type StashPublication = {
 	serialized: string;
 	redactions: RedactionReport;
 	id: string;
+	link?: HandoverLink;
 };
 
 export function planStashPublication(
@@ -260,12 +325,13 @@ export function planStashPublication(
 	input: StashInput,
 	now: Date = new Date(),
 	checkpoint = false,
+	link?: HandoverLink,
 ): StashPublication {
 	const scanned = redactPayloadWithReport(input);
 	const operationId = randomUUID();
 	const created = utcTimestamp(now);
 	const id = `${created}-${slugify(scanned.payload.title)}-${operationId}`;
-	const serialized = serializeForPublication(recordFor(id, created, scanned.payload));
+	const serialized = checkPublicationSize(serializeArtifact(recordFor(id, created, scanned.payload)));
 	return {
 		version: 1,
 		operationId,
@@ -275,6 +341,7 @@ export function planStashPublication(
 		serialized,
 		redactions: scanned.report,
 		id,
+		...(!checkpoint && link ? { link } : {}),
 	};
 }
 
@@ -323,9 +390,13 @@ export async function writeReplayableStash(
 			const existing = await reacquirePublication(plan);
 			if (existing) return existing;
 			const temporary = join(dir, `.${plan.id}.${randomUUID()}.tmp`);
-			if (await publishArtifact(temporary, path, plan.serialized)) {
+			const serialized =
+				!plan.checkpoint && plan.link
+					? checkPublicationSize(bindHandover(plan.serialized, await bindingKeyForWrite(dir), plan.id, plan.link))
+					: plan.serialized;
+			if (await publishArtifact(temporary, path, serialized)) {
 				return {
-					record: normalizeMeta(`${plan.id}.md`, parseFrontmatter(plan.serialized).meta),
+					record: normalizeMeta(`${plan.id}.md`, parseFrontmatter(serialized).meta),
 					path,
 					redactions: plan.redactions,
 					archived: false,

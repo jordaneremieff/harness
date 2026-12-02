@@ -277,7 +277,7 @@ function mergeSpans(spans: Span[]): Span[] {
 	}
 	return merged;
 }
-function redact(escaped: string, result: TextObservation): string {
+function recognizedCredentialSpans(escaped: string): Span[] {
 	const spans = credentialSpans(escaped);
 	const decoded = controlView(escaped);
 	for (const whitespace of [false, true]) {
@@ -285,7 +285,14 @@ function redact(escaped: string, result: TextObservation): string {
 		for (const span of credentialSpans(view.text))
 			spans.push({ start: view.starts[span.start] ?? 0, end: view.ends[span.end - 1] ?? 0 });
 	}
-	const merged = mergeSpans(spans);
+	return spans;
+}
+/** Reject an entire exact original rather than project a redacted substitute. Callers bound the input. */
+export function hasRecognizedCredential(text: string): boolean {
+	return recognizedCredentialSpans(escapeControls(text)).length > 0;
+}
+function redact(escaped: string, result: TextObservation): string {
+	const merged = mergeSpans(recognizedCredentialSpans(escaped));
 	result.coverage.omissions.credentials += merged.length;
 	const chunks: string[] = [];
 	let offset = 0;

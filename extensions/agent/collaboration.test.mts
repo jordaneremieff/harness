@@ -273,7 +273,7 @@ it("validates frame identity, counters, members, and persisted frame bytes befor
 		{ authority: "x".repeat(4001) },
 		{ source: "" },
 		{ restrictions: null },
-		{ acceptance: undefined },
+		{ acceptance: null },
 		{ creator: "not-an-identity" },
 		{ creator: `${actor}\n` },
 		{ integrator: `${actor}:1` },
@@ -444,7 +444,7 @@ it("validates retained delivery counts without classifying arbitrary snapshot fa
 
 it("retains a shared frame and deduplicates the same mutation without any model admission", async (t) => {
 	const f = await fixture(t);
-	const input = mutation("create", "create", frame);
+	const input = mutation("create", "create", { ...frame, integrator: actor });
 	const first = await mutateCollaboration(f.host.harness, f.storageId, input, context);
 	const replay = await mutateCollaboration(f.host.harness, f.storageId, input, context);
 	assert.deepEqual(replay, { ...first, deduped: true });
@@ -460,6 +460,132 @@ it("retains a shared frame and deduplicates the same mutation without any model 
 	assert.equal(page.events[0].sender, actor);
 	assert.equal(page.events[0].origin, "model");
 	assert.equal(page.thread.integrator, actor);
+});
+
+it("retains a named discussion without a charter or integrator", async (t) => {
+	const f = await fixture(t);
+	const title = "Discussion";
+	const { threadId } = await mutateCollaboration(
+		f.host.harness,
+		f.storageId,
+		mutation("create", "create", { title }),
+		context,
+	);
+	await f.reopen();
+	const page = await readCollaboration(f.host.harness, { threadId }, context);
+	assert.equal(page.thread.title, title);
+	assert.equal(page.thread.creator, actor);
+	for (const key of ["purpose", "authority", "source", "restrictions", "acceptance", "integrator"])
+		assert.equal(Object.hasOwn(page.thread, key), false, key);
+	assert.equal(page.events[0].source, "");
+	assert.deepEqual((await listCollaboration(f.host.harness, { query: "discussion" }, context)).items, [
+		{ id: threadId, title, purpose: "", updatedAt: page.thread.updatedAt, closed: false, members: 1 },
+	]);
+});
+
+it("binds each verified handover to one thread and keeps custody separate from members and request routes", {
+	timeout: 15_000,
+}, async (t) => {
+	const f = await fixture(t);
+	const successorId = randomUUID();
+	const nextId = randomUUID();
+	const memberId = randomUUID();
+	const method = "collaboration-accept-handover";
+	const mutate = (action: string, requestId: string, fields: Record<string, unknown>) =>
+		mutateCollaboration(f.host.harness, f.storageId, mutation(action, requestId, fields), context);
+	const read = (threadId: string) => readCollaboration(f.host.harness, { threadId }, context);
+	const { threadId } = await mutate("create", "governed", { ...frame, integrator: peer });
+	const { threadId: unrelated } = await mutate("create", "unrelated", { title: "Unrelated discussion" });
+	const revise = (senderIdentity: string, requestId: string, id = threadId) =>
+		mutate("revise", requestId, { threadId: id, senderIdentity, title: "Revised discussion" });
+	await f.host.request("collaboration-read", { threadId, senderIdentity: memberId }, context);
+	await assert.rejects(revise(memberId, "read-only"), /Join the thread/u);
+	await assert.rejects(revise(successorId, "unverified"), /Join the thread/u);
+	await mutate("join", "join-member", { threadId, senderIdentity: memberId });
+	await assert.rejects(revise(memberId, "joined-only"), /verified successor/u);
+	const binding = { predecessorId: peer, successorId, handoverId: "original-handover", threadId };
+	await assert.rejects(
+		f.host.request(method, { ...binding, predecessorId: memberId }, context),
+		/does not hold custody/u,
+	);
+	await assert.rejects(f.host.request(method, { ...binding, threadId: unrelated }, context), /does not hold custody/u);
+	await assert.rejects(
+		f.host.request(method, { ...binding, threadId: `${peer}/${"0".repeat(32)}` }, context),
+		/different storage/u,
+	);
+	await assert.rejects(f.host.request(method, { ...binding, successorId: peer }, context), /distinct successor/u);
+
+	await f.host.resume();
+	const requestId = "unrelated-request";
+	const task = await f.host.submit({
+		requestId,
+		message: "Record the result",
+		ownerId: memberId,
+		origin: "model",
+		requestContext: { requestId, requester: actor, replyTo: memberId, origin: "model" },
+	});
+	await f.host.wait(task.submissionId, context);
+	const routes = await f.host.receipts(memberId, context);
+	assert.ok(routes.some((receipt) => receipt.requestId === requestId));
+	const ledger = await readRetainedDelivery(f.host.harness, context, true);
+	const original = await read(threadId);
+	const other = await read(unrelated);
+	assert.deepEqual(await f.host.request(method, binding, context), { accepted: true });
+	assert.deepEqual(await f.host.request(method, binding, context), { accepted: true });
+	await assert.rejects(f.host.request(method, { ...binding, successorId: nextId }, context), /already binds/u);
+	await assert.rejects(
+		f.host.request(method, { ...binding, predecessorId: actor, threadId: unrelated }, context),
+		/already binds/u,
+	);
+	assert.deepEqual(await read(threadId), original);
+	assert.deepEqual(await read(unrelated), other);
+	assert.deepEqual(await f.host.receipts(memberId, context), routes);
+	assert.deepEqual(await readRetainedDelivery(f.host.harness, context, true), ledger);
+
+	await f.reopen();
+	await assert.rejects(revise(successorId, "wrong-thread", unrelated), /Join the thread/u);
+	await revise(successorId, "verified");
+	await assert.rejects(
+		mutate("post", "not-a-member", { threadId, senderIdentity: successorId, message: "A post" }),
+		/Join the thread/u,
+	);
+	const revised = await read(threadId);
+	assert.deepEqual(revised.thread, {
+		...original.thread,
+		title: "Revised discussion",
+		revision: 2,
+		sequence: original.thread.sequence + 1,
+		updatedAt: revised.thread.updatedAt,
+	});
+	assert.equal(revised.events.at(-1)?.sender, successorId);
+	assert.equal(revised.events.at(-1)?.origin, "model");
+	assert.equal(revised.events.at(-1)?.source, "");
+	const chain = { ...binding, predecessorId: successorId, successorId: nextId, handoverId: "next-handover" };
+	assert.deepEqual(await f.host.request(method, chain, context), { accepted: true });
+	await revise(actor, "creator-retains-rights");
+	await mutate("revise", "operator-retains-rights", {
+		threadId,
+		senderIdentity: randomUUID(),
+		origin: "operator",
+		title: "Operator title",
+	});
+	await mutate("close", "successor-closes-without-joining", { threadId, senderIdentity: nextId, message: "Closed" });
+	const closed = await read(threadId);
+	assert.equal(closed.thread.closed, true);
+	assert.deepEqual(closed.thread.members, original.thread.members);
+	assert.deepEqual(await f.host.request(method, chain, context), { accepted: true });
+	await assert.rejects(f.host.request(method, { ...chain, handoverId: "closed-thread" }, context), /thread is closed/u);
+
+	const createdByPredecessor = {
+		...binding,
+		predecessorId: actor,
+		handoverId: "creator-handover",
+		threadId: unrelated,
+	};
+	assert.deepEqual(await f.host.request(method, createdByPredecessor, context), { accepted: true });
+	await mutate("join", "ordinary-join", { threadId: unrelated, senderIdentity: memberId });
+	await mutate("close", "ordinary-member-close", { threadId: unrelated, senderIdentity: memberId, message: "Closed" });
+	assert.equal((await read(unrelated)).events.at(-1)?.sender, memberId);
 });
 
 it("delivers measured length errors after Pi argument validation", async (t) => {
@@ -667,7 +793,7 @@ it("names recovery calls for participation, titles, and integrators", async (t) 
 	}
 	assert.throws(
 		() => collaborationIdentity("name", "integrator"),
-		/Call agent_list and copy the discovered identity into integrator; omit integrator to use the caller/u,
+		/Call agent_list and copy the discovered identity into integrator; omit integrator if no new integrator is needed/u,
 	);
 	const created = await mutateCollaboration(f.host.harness, f.storageId, mutation("create", "create", frame), context);
 	const threadId = created.threadId;
@@ -698,7 +824,7 @@ it("names recovery calls for participation, titles, and integrators", async (t) 
 			context,
 		),
 		{
-			message: `Only the creator, integrator or operator revises the governing frame; call agent_collaborate with action: post, threadId: ${threadId}, and message containing your proposal`,
+			message: `Only the creator, integrator, verified successor or operator revises the governing frame; call agent_collaborate with action: post, threadId: ${threadId}, and message containing your proposal`,
 		},
 	);
 });
@@ -720,8 +846,8 @@ it("recovers from full and closed threads by reading their frame and creating an
 		if (closed)
 			await f.host.request("collaboration-mutate", mutation("close", "close", { threadId, message: "Done" }), context);
 		const message = closed
-			? `This thread is closed; call agent_collaborate with action: read and threadId: ${threadId}, then action: create with sessionId: ${f.storageId} and title, purpose, authority, source, restrictions, and acceptance copied from the returned thread`
-			: `The thread reached its participant bound; call agent_collaborate with action: read and threadId: ${threadId}, then action: create without sessionId, with title, purpose, authority, source, restrictions, and acceptance copied from the returned thread`;
+			? `This thread is closed; call agent_collaborate with action: read and threadId: ${threadId}, then action: create with sessionId: ${f.storageId} and title and any charter fields copied from the returned thread`
+			: `The thread reached its participant bound; call agent_collaborate with action: read and threadId: ${threadId}, then action: create without sessionId, with title and any charter fields copied from the returned thread`;
 		await assert.rejects(
 			f.host.request(
 				"collaboration-mutate",
@@ -763,7 +889,7 @@ it("recovers from full and closed threads by reading their frame and creating an
 			},
 			frame,
 		);
-		assert.equal(page.thread.integrator, peer);
+		assert.equal(Object.hasOwn(page.thread, "integrator"), false);
 		assert.equal(page.thread.closed, false);
 		assert.deepEqual(
 			page.thread.members.map((member) => member.identity),
@@ -806,7 +932,7 @@ it("recovers an unauthorised nonmember revise by joining and posting a proposal"
 	assert.equal(page.events.at(-1)?.sender, peer);
 	await assert.rejects(
 		f.host.request("collaboration-mutate", mutation("revise", "still-refused", revise), context),
-		/Only the creator, integrator or operator revises/u,
+		/Only the creator, integrator, verified successor or operator revises/u,
 	);
 });
 
@@ -1069,12 +1195,15 @@ it("rejects invalid integrator, senderIdentity and indexed notify values without
 it("distinguishes required source text from excessive length and preserves optional-source behavior", async (t) => {
 	const f = await fixture(t);
 	const created = await mutateCollaboration(f.host.harness, f.storageId, mutation("create", "create", frame), context);
+	const required = "source is required and must be nonblank text";
+	const invalidSources = [
+		["", required],
+		[" ", required],
+		["x".repeat(2001), "source exceeds the maximum length of 2000 characters"],
+	] as const;
 	for (const action of ["create", "revise", "post"]) {
-		for (const [index, source] of [undefined, "", " ", "x".repeat(2001)].entries()) {
-			const message =
-				index === 3
-					? "source exceeds the maximum length of 2000 characters"
-					: "source is required and must be nonblank text";
+		const sources = action === "post" ? [[undefined, required] as const, ...invalidSources] : invalidSources;
+		for (const [index, [source, message]] of sources.entries()) {
 			await assert.rejects(
 				mutateCollaboration(
 					f.host.harness,
@@ -1201,7 +1330,7 @@ it("distinguishes carried authority from claims and keeps governing revisions an
 			mutation("revise", "bad-frame", { ...frame, threadId: created.threadId, senderIdentity: peer }),
 			context,
 		),
-		/creator, integrator or operator/u,
+		/creator, integrator, verified successor or operator/u,
 	);
 	await mutateCollaboration(
 		f.host.harness,
@@ -1530,8 +1659,10 @@ it("requires action-specific public fields and rejects discussion bodies on join
 		{ action: "post", threadId, participation: "Hold", message: "Post" },
 		{ action: "read", threadId, after: 0, before: 1 },
 		{ action: "read", threadId, knownFrameRevision: 1 },
-		{ action: "create", title: "Incomplete frame" },
+		{ action: "create", purpose: "Missing title" },
+		{ action: "create", title: "Blank optional text", purpose: " " },
 		{ action: "close", threadId },
+		{ action: "accept-handover", threadId, handoverId: "example", predecessorId: actor, successorId: peer },
 	];
 	for (const args of invalid) assert.throws(() => validate(args));
 	assert.throws(
@@ -1541,6 +1672,8 @@ it("requires action-specific public fields and rejects discussion bodies on join
 	);
 	const valid: Parameters<typeof validateToolArguments>[1]["arguments"][] = [
 		{ action: "create", ...frame, participation: "" },
+		{ action: "create", title: "Discussion" },
+		{ action: "revise", threadId, title: "New discussion title" },
 		{ action: "join", threadId },
 		{ action: "join", threadId, participation: "" },
 		{ action: "post", threadId, message: "Discussion" },

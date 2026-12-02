@@ -88,6 +88,7 @@ function ordinaryRoute(
 	pi: ExtensionAPI,
 	active: () => boolean,
 	ctx: ExtensionContext,
+	sessionId: string,
 	messages: ReturnType<typeof markdownMessages>,
 ): LiveRoute {
 	const checkAdmission = () => {
@@ -97,7 +98,19 @@ function ordinaryRoute(
 		checkAdmission,
 		submit: async (prompt, reply) => {
 			checkAdmission();
-			return messages.send(prompt, reply, ctx.isIdle());
+			const { operationId: id, authored } = prompt;
+			return messages.send(
+				prompt,
+				reply,
+				ctx.isIdle(),
+				authored &&
+					(() => {
+						if (!active()) return;
+						for (const [part, text] of authored.entries()) {
+							pi.events.emit("harness:operator-ask", { version: 1, sessionId, id, part, text });
+						}
+					}),
+			);
 		},
 		panesClosed: (closure) => {
 			if (!active()) return;
@@ -144,7 +157,7 @@ export function ordinaryLive(pi: ExtensionAPI, paneGraceMs?: number) {
 		const active = () => !stopped && current === bound && manager.getSessionId() === id;
 		const bridge = await bridges.get(
 			id,
-			() => ordinaryRoute(pi, active, ctx, messages),
+			() => ordinaryRoute(pi, active, ctx, id, messages),
 			`ordinary:${id}`,
 			record?.handoff,
 		);

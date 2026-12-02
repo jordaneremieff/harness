@@ -6,6 +6,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { DistillSource } from "./distill.ts";
+import { type HandoverLink, readHandoverLink } from "./handover.ts";
 import { mergeRedactionReports, readRedactionReport, redactSecretsWithReport } from "./redact.ts";
 import { readSettings, type ReadOptions } from "./settings.ts";
 
@@ -85,6 +86,7 @@ export type DistillInput = DistillSource & {
 	branch?: string;
 	sessionId: string;
 	storeDir: string;
+	handoverLink?: HandoverLink;
 };
 
 /** Bind retries to the original hint without retaining removed credential bytes. */
@@ -115,6 +117,15 @@ function readHintDigest(value: unknown): string {
 	return value;
 }
 
+function readDistillLink(link: JsonValue | undefined, sessionId: unknown): Pick<DistillInput, "handoverLink"> {
+	if (link === undefined) return {};
+	if (link && typeof link === "object" && !Array.isArray(link)) {
+		const handoverLink = readHandoverLink(link.operatorSource, link.threadId);
+		if (handoverLink && handoverLink.operatorSource.sessionId === sessionId) return { handoverLink };
+	}
+	throw new Error("Invalid stash creation handover link.");
+}
+
 /** Validate structured command input before any worker configuration or admission. */
 export function readDistillInput(data: JsonValue | undefined): DistillInput {
 	if (data === null || typeof data !== "object" || Array.isArray(data))
@@ -128,6 +139,7 @@ export function readDistillInput(data: JsonValue | undefined): DistillInput {
 	if (data.branch !== undefined && typeof data.branch !== "string") throw new Error("Invalid stash creation branch.");
 	if (!isAbsolute(data.project as string) || !isAbsolute(data.storeDir as string))
 		throw new Error("Stash creation requires absolute project and store paths.");
+	const link = readDistillLink(data.handoverLink, data.sessionId);
 	const hintDigest = readHintDigest(data.hintDigest);
 	const prior = readRedactionReport(data.redactions);
 	const hint = redactSecretsWithReport(data.hint as string);
@@ -143,5 +155,6 @@ export function readDistillInput(data: JsonValue | undefined): DistillInput {
 		sessionId: data.sessionId as string,
 		storeDir: data.storeDir as string,
 		...(data.branch === undefined ? {} : { branch: data.branch as string }),
+		...link,
 	};
 }

@@ -86,10 +86,11 @@ import Testing
                 $0["path"] as? String == "/connect" && ($0["body"] as? [String: Any])?["document"] as? String == destination.uuidString
             }
         }
-        let prompts = try #require(try await server.request(["op": "state"])["prompts"] as? [[String: String]])
+        let prompts = try await server.prompts()
         if navigation == .confirmed {
             #expect(submission == .submitted)
-            #expect(prompts == [["workspace": workspace.uuidString, "document": destination.uuidString, "operationId": request, "text": text]])
+            #expect(prompts == [PromptFixture(workspace: workspace.uuidString, document: destination.uuidString, operationId: request,
+                                               text: text, follows: nil, authored: [text])])
         } else {
             guard case .refused = submission else { Issue.record("An invalidated destination send was not refused"); return }
             #expect(prompts.isEmpty && client.isFreshPrompt(requestId: request))
@@ -116,9 +117,10 @@ import Testing
         selectedKey = logical; client.bind(document: reopened)
         let receipt = await client.submitAnnotation(requestId: request, threadId: request, text: "Why?", quote: nil, authoredRevision: 3)
         #expect(receipt == .submitted)
-        let prompts = try #require(try await server.request(["op": "state"])["prompts"] as? [[String: String]])
+        let prompts = try await server.prompts()
         #expect(prompts.count == 2 && prompts.first == prompts.last)
-        #expect(prompts.first?["document"] == first.uuidString && prompts.first?["text"]?.contains("revision 3") == true)
+        #expect(prompts.first?.document == first.uuidString && prompts.first?.text.contains("revision 3") == true)
+        #expect(prompts.first?.authored == ["Why?"])
         selectedKey = second; client.bind(document: second)
         _ = try await server.request(["op": "publish", "status": "answer", "text": "Because.", "operationId": request])
         try await eventually { replies == [logical] }
@@ -145,8 +147,9 @@ import Testing
         guard case .refused = await first.value else { Issue.record("A request crossed a buffer switch"); return }
         #expect(client.isFreshPrompt(requestId: request) && !client.hasPendingPrompt)
         #expect(await submit("After switch") == .submitted)
-        let prompts = try #require(try await server.request(["op": "state"])["prompts"] as? [[String: String]])
-        #expect(prompts.count == 1 && prompts.first?["text"] == "After switch" && prompts.first?["document"] == reopened.uuidString)
+        let prompts = try await server.prompts()
+        #expect(prompts.count == 1 && prompts.first?.text == "After switch" && prompts.first?.document == reopened.uuidString)
+        #expect(prompts.first?.authored == ["After switch"])
         #expect(!client.isFreshPrompt(requestId: request))
     }
 

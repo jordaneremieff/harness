@@ -2944,10 +2944,11 @@ related efforts first. These priority sources are related by contact or
 presence, so their active threads appear even when their storage lies outside
 the caller's project scope, for example in another repository.
 
-`create` needs `title`, `purpose`, `authority`, `source`, `restrictions`, and
-`acceptance`; `integrator` defaults to the caller. Without `sessionId`, or with
-the caller's own identity, the thread goes to the caller's own storage: a
-native agent's storage, or an ordinary primary's thread storage. Creating a
+`create` needs a nonblank `title`. The charter fields `purpose`, `authority`,
+`source`, `restrictions`, `acceptance`, and `integrator` are optional. The caller
+is the creator, but the thread has no integrator unless one is named. Without
+`sessionId`, or with the caller's own identity, the thread goes to the caller's
+own storage: a native agent's storage or an ordinary primary's thread storage. Creating a
 thread storage needs the primary's selected model as host metadata; the host
 never runs it. `sessionId` naming another participant storage places the
 thread there; naming another ordinary primary refuses, because that primary's
@@ -2991,15 +2992,21 @@ and reply reference.
 A frame is an attributed statement, not authenticated authority. A
 `carried-authority` post requires a source, but its label does not grant
 permission. Preserve the original operator decision and restrictions; challenge
-unsupported claims in a post. The creator, integrator, or operator can `revise`
-the complete frame. Revisions remain in the exchange; compare an event's
-revision with the current frame. The integrator is revisable, not a compulsory
-role in a fixed plan. Participants can split work into another thread, leave,
-or `close` with a retained conclusion. Closing ends mutations, not history.
+unsupported claims in a post. The creator, integrator, verified successor, or
+operator can `revise` the frame. Supply the title; omitted charter fields keep
+their current values. Revisions remain in the exchange. Compare an event's
+revision with the current frame. Participants can split work into another
+thread, leave, or `close` with a retained conclusion. Closing ends mutations,
+not history.
 
-Recovery from a full or closed thread reads its frame before creating another
-thread with all required fields. Because joining grants no permission to revise,
-a nonmember without that permission joins and posts a proposal instead.
+A verified [handover pickup](../../docs/conventions/handover-continuity.md) grants
+custody only for the thread explicitly carried from its creator, integrator,
+or another verified successor. Custody permits
+revision and closure without a join, but does not change membership, recorded
+roles, or request routes. Reading or joining grants no custody. A member without
+revision rights can post a proposal instead. To recover from a full or closed
+thread, read the frame and create another thread with its title and any charter
+fields worth retaining.
 
 Creating or joining opts into passive notices for later events. A passive
 notice is an event fact without message text: the thread, event sequence,
@@ -3206,9 +3213,9 @@ thread for the session.
 choose, Space ticks a member to wake on the next post, and Enter or a click
 opens that member's conversation in the Agents tab; Escape there returns to the
 thread. The pane shows one member per two rows and keeps the chosen member in
-view, so End and the wheel reach the last member. `d` (details) shows the frame as attributed claims: purpose, the
-carried operator direction, source, restrictions, acceptance, integrator,
-creator and the member declarations; the same key returns to the exchange. `r`
+view, so End and the wheel reach the last member. `d` (details) shows the charter
+fields that are present, the creator, and the member declarations. The same key
+returns to the exchange. `r`
 (reply) lists the posts newest first and marks or clears the reply target.
 The key footer lists the keys of the focused part: the list, Find, the
 exchange, a panel or the message field, where `enter post` and the newline keys

@@ -97,6 +97,7 @@ import {
 	deliveredResults,
 } from "./ordinary-continuity.ts";
 import { formatPrimaryObservation } from "./primary-observation.ts";
+import { OPERATOR_SNAPSHOT_GUIDANCE, registerOperatorProvenance } from "./operator-provenance.ts";
 import { PrimaryInbox } from "./primary-inbox.ts";
 import {
 	endedQuestionText,
@@ -267,7 +268,8 @@ const nativeEntryId = int({ minimum: 1 });
 const inspect = obj(
 	{
 		sessionId: id,
-		view: opt(StringEnum(["history", "activity", "branch", "search", "exact", "result"])),
+		view: opt(StringEnum(["history", "activity", "branch", "search", "exact", "result", "operator"])),
+		snapshotId: opt(str({ maxLength: 36, description: "Exact handover receipt; operator view only." })),
 		cursor: opt(
 			map(unknown(), {
 				description: "Opaque native cursor. Pass the returned next object unchanged.",
@@ -749,6 +751,9 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		const existing = owners.managers.get(root);
 		return existing !== undefined && existing.managerProtocol !== MANAGER_PROTOCOL ? undefined : getManager(root);
 	};
+	const operatorProvenance = registerOperatorProvenance(pi, sessionsRoot, (input) =>
+		getManager().acceptHandoverThread(input),
+	);
 	pi.events.on("durable:launch-provider", (query) => {
 		if (query === null || typeof query !== "object" || typeof (query as { provide?: unknown }).provide !== "function")
 			throw new Error("Independent launch discovery requires provide()");
@@ -1168,7 +1173,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_inspect",
-		"Read retained history, activity or results. Ordinary primaries expose latest-retained ancestry only (activity/history); page clipped text with textCursor. For Durable exact entries use entryId and offset 0, then nextOffset. Pass nextCursor as cursor; search repeats view and query. Result selectors must agree: submissionId, scoped requestId or distinct operationId. Follow answerContinuation for text, receiptGroup.next for recipients. For declared work the answer is a state note; follow work.finalReport.read for the final report. Exact and raw views omit images, signatures and redacted thinking.",
+		"Read retained history, activity or results. Ordinary primaries expose latest-retained ancestry only (activity/history); page clipped text with textCursor. For Durable exact entries use entryId and offset 0, then nextOffset. Pass nextCursor as cursor; search repeats view and query. Result selectors must agree: submissionId, scoped requestId or distinct operationId. Follow answerContinuation for text, receiptGroup.next for recipients. For declared work the answer is a state note; follow work.finalReport.read for the final report. Exact and raw views omit images, signatures and redacted thinking. " +
+			OPERATOR_SNAPSHOT_GUIDANCE,
 		inspect,
 		(input, ctx, _callId, _admissionCaller, signal) => {
 			if (input.requestId !== undefined && input.view !== "result")
@@ -1747,6 +1753,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			);
 			return;
 		}
+		operatorProvenance.bind(ctx);
 		await startPrimary(ctx, event.reason, retained);
 	});
 	async function startPrimary(
@@ -2037,6 +2044,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		showAgentCell(ctx);
 	});
 	pi.on("session_shutdown", async (event, ctx) => {
+		operatorProvenance.clear();
 		resetThreadNotices();
 		disposeFactorySettings();
 		selfCompaction.clear();

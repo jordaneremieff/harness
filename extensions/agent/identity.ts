@@ -126,6 +126,7 @@ export function isThreadStorage(record: { storageId: string; ownerId?: string },
 const THREAD_STORAGE_OPERATIONS: ReadonlySet<string> = new Set([
 	"collaboration-list",
 	"collaboration-read",
+	"collaboration-accept-handover",
 	"collaboration-mutate",
 	"collaboration-message-parts",
 	"inspect",

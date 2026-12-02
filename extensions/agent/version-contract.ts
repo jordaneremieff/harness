@@ -71,6 +71,7 @@ for (const method of [
 	"changes",
 	"collaboration-list",
 	"collaboration-read",
+	"collaboration-accept-handover",
 	"collaboration-mutate",
 	"collaboration-message-parts",
 	"models",
@@ -121,10 +122,10 @@ for (const method of ["snapshot", "observe-open", "observe-frame", "receipts", "
 
 operations["recovery-state"] = { ...operations["recovery-state"], response: "recovery-state/1.1.0" };
 operations.changes = { request: "changes/2.0.0", response: "changes/2.0.0" };
-operations["collaboration-read"] = { request: "collaboration-read/1.1.0", response: "collaboration-read/2.0.0" };
-operations["collaboration-mutate"] = { ...operations["collaboration-mutate"], request: "collaboration-mutate/2.0.0" };
+operations["collaboration-read"] = { request: "collaboration-read/1.1.0", response: "collaboration-read/3.0.0" };
+operations["collaboration-mutate"] = { ...operations["collaboration-mutate"], request: "collaboration-mutate/3.0.0" };
 operations["collaboration-message-parts"] = {
-	...operations["collaboration-message-parts"],
+	request: "collaboration-message-parts/2.0.0",
 	response: operations["collaboration-mutate"].response,
 };
 

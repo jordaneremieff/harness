@@ -50,6 +50,7 @@ import {
 	unknownTargetRefusal,
 } from "./identity.ts";
 import { storageStatusPageInput } from "./storage-status.ts";
+import { inspectOperatorSnapshot } from "./operator-provenance.ts";
 import { boundCatalogView, withAttentionHints, withModelEvidence, type CatalogView } from "./catalog-view.ts";
 import { projectCatalogAttention } from "./catalog-attention.ts";
 import type { HostMetadata } from "./host-protocol.ts";
@@ -1206,7 +1207,7 @@ export async function createDurableRuntime(
 		context.abortSignal?.throwIfAborted();
 		return awaitWithContext(request(method, params, controlRequestId(params)), context);
 	};
-	const dispatch: AgentControlDispatch = async (method, input, context = BACKGROUND_CONTEXT) => {
+	const dispatchHostControl: AgentControlDispatch = async (method, input, context = BACKGROUND_CONTEXT) => {
 		if (method === "resolve-target") {
 			const manager = new AgentManager({
 				root: dirname(dirname(metadata.storagePath)),
@@ -1228,6 +1229,14 @@ export async function createDurableRuntime(
 			return dispatchResolved(collaborationMutationMethod(params), params, context);
 		}
 		return dispatchResolved(method, params, context);
+	};
+	const dispatch: AgentControlDispatch = async (method, input, context = BACKGROUND_CONTEXT) => {
+		if (method === "inspect") {
+			if (input.view === "operator")
+				return inspectOperatorSnapshot(dirname(dirname(metadata.storagePath)), input, context.abortSignal);
+			if (input.snapshotId !== undefined) throw new Error("snapshotId requires the operator view");
+		}
+		return dispatchHostControl(method, input, context);
 	};
 	const restoreDispatch = publishAgentControlDispatch(dispatch);
 	/** Agent choices for the opened Harness; a missing retained model keeps its stored level for attach repair. */

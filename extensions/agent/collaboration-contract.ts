@@ -24,11 +24,11 @@ const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[numb
 
 const frameFields = {
 	title: textSchema(160),
-	purpose: textSchema(4000),
-	authority: textSchema(4000),
-	source: textSchema(2000),
-	restrictions: textSchema(4000),
-	acceptance: textSchema(4000),
+	purpose: opt(textSchema(4000)),
+	authority: opt(textSchema(4000)),
+	source: opt(textSchema(2000)),
+	restrictions: opt(textSchema(4000)),
+	acceptance: opt(textSchema(4000)),
 	integrator: opt(textSchema(256)),
 };
 const participation = opt(
@@ -98,40 +98,22 @@ export const CollaborationParams = obj({
 			description: "Read, join, leave, post, revise or close: select the retained thread.",
 		}),
 	),
-	title: opt(str({ minLength: 1, maxLength: 160, description: "Create and revise require the complete frame title." })),
+	title: opt(str({ minLength: 1, maxLength: 160, description: "Create and revise require a nonblank title." })),
 	purpose: opt(
-		str({ minLength: 1, maxLength: 4000, description: "Create and revise require the complete frame purpose." }),
+		str({ minLength: 1, maxLength: 4000, description: "Optional purpose. Revise preserves omitted charter fields." }),
 	),
-	authority: opt(
-		str({
-			minLength: 1,
-			maxLength: 4000,
-			description: "Create and revise require the attributed authority statement.",
-		}),
-	),
+	authority: opt(str({ minLength: 1, maxLength: 4000, description: "Optional attributed authority statement." })),
 	source: opt(
-		str({
-			minLength: 1,
-			maxLength: 2000,
-			description:
-				"Create, revise and carried-authority posts require source; join, leave, other posts and close accept it optionally.",
-		}),
+		str({ minLength: 1, maxLength: 2000, description: "Required for carried-authority posts; optional otherwise." }),
 	),
-	restrictions: opt(
-		str({ minLength: 1, maxLength: 4000, description: "Create and revise require the complete frame restrictions." }),
-	),
-	acceptance: opt(
-		str({
-			minLength: 1,
-			maxLength: 4000,
-			description: "Create and revise require the complete frame acceptance criteria.",
-		}),
-	),
+	restrictions: opt(str({ minLength: 1, maxLength: 4000, description: "Optional restrictions." })),
+	acceptance: opt(str({ minLength: 1, maxLength: 4000, description: "Optional acceptance criteria." })),
 	integrator: opt(
 		str({
 			minLength: 1,
 			maxLength: 256,
-			description: "Create and revise: exact integration identity; omission selects the caller.",
+			description:
+				"Optional exact integration identity. Create does not assign an integrator by default; revise preserves the current integrator if omitted.",
 		}),
 	),
 	participation,
@@ -242,17 +224,19 @@ function validateReadCursors(input: Record<string, unknown>): void {
 			);
 	}
 }
+export const COLLABORATION_CHARTER_FIELDS = {
+	purpose: 4000,
+	authority: 4000,
+	source: 2000,
+	restrictions: 4000,
+	acceptance: 4000,
+} as const;
+
 function validateActionText(input: Record<string, unknown>): void {
 	if (input.action === "create" || input.action === "revise") {
-		for (const [key, max] of [
-			["title", 160],
-			["purpose", 4000],
-			["authority", 4000],
-			["source", 2000],
-			["restrictions", 4000],
-			["acceptance", 4000],
-		] as const)
-			collaborationText(input, key, max);
+		collaborationText(input, "title", 160);
+		for (const [key, max] of Object.entries(COLLABORATION_CHARTER_FIELDS))
+			if (input[key] !== undefined) collaborationText(input, key, max);
 	}
 	if (input.action === "post" || input.action === "close")
 		collaborationText(input, "message", MAX_COLLABORATION_MESSAGE_UNITS);
@@ -261,14 +245,15 @@ function validateActionText(input: Record<string, unknown>): void {
 }
 
 export type CollaborationMember = { identity: string; contribution: string; joinedAt: number };
-export type CollaborationFrame = {
-	title: string;
-	purpose: string;
-	authority: string;
-	source: string;
-	restrictions: string;
-	acceptance: string;
-	integrator: string;
+export type CollaborationFrame = { title: string; integrator?: string } & Partial<
+	Record<keyof typeof COLLABORATION_CHARTER_FIELDS, string>
+>;
+
+export type CollaborationHandover = {
+	predecessorId: string;
+	successorId: string;
+	handoverId: string;
+	threadId: string;
 };
 export type CollaborationThread = CollaborationFrame & {
 	id: string;
@@ -398,7 +383,7 @@ export function collaborationSummary(thread: CollaborationThread): Collaboration
 	return {
 		id: thread.id,
 		title: thread.title,
-		purpose: textPrefix(thread.purpose, 160),
+		purpose: textPrefix(thread.purpose ?? "", 160),
 		updatedAt: thread.updatedAt,
 		closed: thread.closed,
 		members: thread.members.length,

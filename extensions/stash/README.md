@@ -82,6 +82,33 @@ defines. Checkpoints, failed operations and native tool runs emit nothing. The
 event lets another extension relate the sessions that share a handover; Stash
 does not depend on a listener.
 
+### Operator source reference
+
+Ordinary `stash_write` and `/stash new <hint>` request a pointer to the operator
+source from the calling session before any asynchronous work. Select a collaboration
+thread with `threadId` on ordinary `stash_write` or with
+`/stash new --thread <thread-id> <hint>`. Stash never guesses a thread. If no
+source is available, Stash saves an ordinary handover without either reference.
+Checkpoints and previews do not capture a source. The independent writer receives
+the captured pointer as invocation data, not as a field the model fills in.
+
+Stash binds the pointer and optional thread to the published handover id with a
+message authentication tag. The private key lives in `.handover-key` in the
+handover store and is created on the first bound write. This detects artifact
+edits within the same account; it does not defend against code that can read or
+replace the key. The tag covers the reference fields, not the editable summary.
+`stash_edit` changes only the body; lifecycle operations preserve the fields.
+
+Actual ordinary pickup, through `/stash get` or the browser, checks the tag before
+it includes an `agent_inspect` reference and any selected thread in the delivered
+message. A failed check leaves the handover usable without the references. Stash
+reports the verified reference after dispatch returns; Pi's ordinary API does
+not return a receipt for later delivery. Read, preview and native Durable pickup
+do not emit an ordinary pickup event. A valid reference locates historical
+evidence; the text it identifies grants no new authority. See the
+[handover continuity contract](../../docs/conventions/handover-continuity.md)
+for source marking, pickup events and the thread rights of a verified successor.
+
 ## Configuration
 
 See [Storage](#storage) for `PI_STASH_DIR` and the default artifact location,
@@ -1068,7 +1095,7 @@ has no session id.
 Flat files keep handovers independent of session lifetimes and project checkouts,
 with plain-text content available for direct inspection.
 
-Each artifact is `<utcTimestamp>-<slug>[-<collision>].md` with JSON-valued frontmatter and a Markdown body. The store provides these guarantees:
+Each artifact uses a UTC timestamp and title slug in its filename, with JSON-valued frontmatter and a Markdown body. A bound handover ID or an independent writer's publication ID also includes a UUID. The store provides these guarantees:
 
 - Recognized credentials are replaced with `[REDACTED]` before distillation and at artifact publication, including payload strings and project, branch, and session metadata. Recognized shapes include prefixed provider tokens, JWTs, Bearer and Basic credentials, private key blocks, URL userinfo passwords, and labeled assignments. An unclosed private key block requires an armour body line. Redaction covers the opening marker, armour headers before the body, and the connected body lines, including escaped line breaks in JSON strings. It stops before labelled prose that follows the body. Wrapped token continuations must occupy token-only lines; a next line with ordinary words is preserved. Assignment separators use horizontal whitespace and never consume the next line. Existing artifacts receive no automatic scrub.
 - Strong labels such as password, secret, and API key protect whole-line YAML/env assignments and quoted JSON members, including spaced passphrases. Inline bare values protect only the first token when it meets the existing minimum value length and contains a digit or is at least 20 characters long; trailing prose survives. Inline quoted single-token values retain the minimum length rule. Inline multi-word prose survives. Weak labels such as token and cookie retain the digit/length test, not the spaced-passphrase rule. A complete UUID-shaped value in an unquoted, bare inline weak-label colon reference remains intact; equals assignments, whole-line assignments, strong labels, and larger token values retain credential protection. This exception applies to all weak labels, not a particular reference protocol. A true UUID secret in the identical bare inline colon form is indistinguishable from a reference and also remains intact. HTTP URL values remain intact apart from userinfo passwords. A whole-line assignment and prose with the same form are inherently ambiguous; Stash protects that form. A token-only continuation line is also ambiguous and remains protected. This is not a general secret classifier, and values outside the patterns pass through unchanged.

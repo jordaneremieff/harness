@@ -11,6 +11,7 @@ import type { LivePromptReceipt } from "./live-protocol.ts";
 interface OpenAsk {
 	message: ReturnType<typeof makeAskMessage>;
 	reply: PromptReply;
+	onPlaced?: () => void;
 	phase: "starting" | "queued" | "restored" | "working";
 }
 
@@ -46,6 +47,13 @@ export function markdownMessages(pi: ExtensionAPI) {
 	let users = 0;
 	let boundaryLeaf: string | null | undefined;
 
+	function placed(key: string | undefined, content: unknown) {
+		const ask = key === undefined ? undefined : open.get(key);
+		if (!ask?.onPlaced || content !== ask.message.content) return;
+		const notify = ask.onPlaced;
+		delete ask.onPlaced;
+		notify();
+	}
 	function work(key: string) {
 		applications.add(key);
 		const ask = open.get(key);
@@ -116,6 +124,7 @@ export function markdownMessages(pi: ExtensionAPI) {
 		if (message.role !== "custom") return;
 		const key = applicationKey(message, true);
 		if (!key) return;
+		placed(key, message.content);
 		if (ctx.signal?.aborted) {
 			// Pi can place input on the stopped turn after an interrupted tool batch. It is no longer queued.
 			rememberLeaf(ctx);
@@ -129,7 +138,10 @@ export function markdownMessages(pi: ExtensionAPI) {
 		const key = applicationKey(message, true);
 		if (!key) return;
 		const ask = open.get(key);
-		if (!ask || message.content === ask.message.content) work(key);
+		if (!ask || message.content === ask.message.content) {
+			placed(key, message.content);
+			work(key);
+		}
 	}
 	pi.on("turn_start", (_event, ctx) => {
 		if (ctx.signal?.aborted || boundaryLeaf === undefined) return;
@@ -143,16 +155,22 @@ export function markdownMessages(pi: ExtensionAPI) {
 			ask.reply("error", "Pi did not keep this request in the context for the next turn.");
 		}
 	});
-	pi.on("agent_settled", ({ aborted }) =>
+	pi.on("agent_settled", ({ aborted }, ctx) => {
+		// A stopped run can keep a restored Ask without starting its next turn.
+		if (boundaryLeaf !== undefined && [...open.values()].some(({ onPlaced }) => onPlaced)) {
+			for (const message of retainedInputsAfter(ctx.sessionManager, boundaryLeaf)) {
+				if (message.role === "custom") placed(applicationKey(message, true), message.content);
+			}
+		}
 		finish(
 			aborted ? "Pi stopped before it answered this request." : "Pi ended the run without an answer to this request.",
-		),
-	);
+		);
+	});
 	return {
-		send(prompt: LivePrompt, reply: PromptReply, idle: boolean): LivePromptReceipt {
+		send(prompt: LivePrompt, reply: PromptReply, idle: boolean, onPlaced?: () => void): LivePromptReceipt {
 			const message = makeAskMessage(prompt);
 			const key = `${message.details.source}:${message.details.id.toLowerCase()}`;
-			open.set(key, { message, reply, phase: idle ? "starting" : "queued" });
+			open.set(key, { message, reply, onPlaced, phase: idle ? "starting" : "queued" });
 			try {
 				pi.sendMessage(message, { triggerTurn: true, deliverAs: "followUp" });
 			} catch {

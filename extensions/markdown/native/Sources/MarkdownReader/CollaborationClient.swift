@@ -138,6 +138,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     private struct PromptMessage {
         let text: String
         let follows: String?
+        let authored: [String]
     }
     private struct PendingPrompt {
         var operation: String
@@ -244,6 +245,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         // and then refers to that message.
         let carrier = requestId == threadId ? nil : thread?.contextRequest
         let input = PromptInput(text: text, quote: quote, range: range, authoredRevision: authoredRevision)
+        let authored = [text]
         return await submitPrepared(requestId: requestId, threadId: threadId, inputs: [input], text: text, quote: originalQuote, batch: false) {
             let revision = authoredRevision.map { "Comment written on revision \($0).\n\n" } ?? ""
             if let carrier {
@@ -252,14 +254,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
                       (revision + message).utf8.count <= 32768 else {
                     throw PromptRefusal(detail: "Shorten the comment before sending it.")
                 }
-                return PromptMessage(text: revision + message, follows: carrier)
+                return PromptMessage(text: revision + message, follows: carrier, authored: authored)
             }
             if thread?.batch == true { throw PromptRefusal(detail: "The batch did not reach the conversation. Send the batch first.") }
             guard let message = Self.annotationMessage(comment: text, quote: originalQuote, passage: passage(), generation: generation),
                   (revision + message).utf8.count <= 32768 else {
                 throw PromptRefusal(detail: "Shorten the comment or select a shorter passage.")
             }
-            return PromptMessage(text: revision + message, follows: nil)
+            return PromptMessage(text: revision + message, follows: nil, authored: authored)
         }
     }
 
@@ -271,9 +273,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             return .refused("A batch must start a new question thread.")
         }
         let inputs = annotations.map { PromptInput(text: $0.text, quote: $0.quote, range: $0.range, authoredRevision: $0.authoredRevision) }
+        let authored = (overall.map { [$0] } ?? []) + inputs.map(\.text)
         return await submitPrepared(requestId: requestId, threadId: threadId, inputs: inputs, overall: overall, authoredRevision: authoredRevision, text: "", quote: nil,
                                     batch: true) {
-            PromptMessage(text: try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision), follows: nil)
+            PromptMessage(text: try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision),
+                          follows: nil, authored: authored)
         }
     }
 
@@ -806,10 +810,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             promptIssue = "The selected document is not connected. Your comment was not sent."; return
         }
         if pendingPrompt == nil {
+            let authored = [prompt]
             guard let text = Self.annotationMessage(comment: prompt, quote: annotationQuote) else {
                 promptIssue = "Shorten the comment or select a smaller passage."; return
             }
-            pendingPrompt = PendingPrompt(operation: UUID().uuidString, binding: document, thread: "", message: PromptMessage(text: text, follows: nil), comment: prompt, quote: annotationQuote)
+            let message = PromptMessage(text: text, follows: nil, authored: authored)
+            pendingPrompt = PendingPrompt(operation: UUID().uuidString, binding: document, thread: "", message: message, comment: prompt, quote: annotationQuote)
         }
         if pendingPrompt?.thread.isEmpty == true, let operation = pendingPrompt?.operation {
             pendingPrompt?.thread = operation
@@ -839,6 +845,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         do {
             var body = identity(pending.binding); body["operationId"] = pending.operation; body["text"] = pending.message.text
             body["follows"] = pending.message.follows
+            body["authored"] = pending.message.authored
             let receipt: PromptReceipt = try await post("prompt", body: body)
             guard bridgePromptResults[key] == nil, self.pending(for: logical)?.operation == pending.operation else { return }
             guard receipt.ok else { throw Failure.response }

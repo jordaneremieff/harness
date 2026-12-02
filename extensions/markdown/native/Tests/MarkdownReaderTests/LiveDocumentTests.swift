@@ -128,6 +128,14 @@ import ReaderFeature
         try input.fileHandleForWriting.write(contentsOf: bytes)
         return try #require(JSONSerialization.jsonObject(with: await line()) as? [String: Any])
     }
+    func prompts() async throws -> [PromptFixture] {
+        try Self.prompts(in: try await request(["op": "state"]))
+    }
+    static func prompts(in state: [String: Any]) throws -> [PromptFixture] {
+        let fields = try #require(state["prompts"] as? [[String: Any]])
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        return try JSONDecoder().decode([PromptFixture].self, from: data)
+    }
     private func line() async throws -> Data {
         let handle = output.fileHandleForReading
         return try await Task.detached {
@@ -139,6 +147,19 @@ import ReaderFeature
             throw Failure.response
         }.value
     }
+}
+
+/// The `/prompt` body recorded by the bridge. `text` is the composed message; `authored` keeps
+/// only the text the person wrote, exactly as it was entered.
+struct PromptFixture: Decodable, Equatable {
+    let workspace: String
+    let document: String
+    let operationId: String
+    let text: String
+    let follows: String?
+    let authored: [String]
+
+    var authoredBytes: [[UInt8]] { authored.map { Array($0.utf8) } }
 }
 
 @Suite(.serialized) @MainActor struct LiveDocumentTests {
@@ -184,10 +205,11 @@ import ReaderFeature
         #expect(client.prompt == "Original comment plus new unsent text")
         #expect(client.annotationQuote == "Exact quote")
         let state = try await server.request(["op": "state"])
-        let prompts = try #require(state["prompts"] as? [[String: String]])
+        let prompts = try LiveTestBridge.prompts(in: state)
         #expect(prompts.count == 2)
         #expect(prompts[0] == prompts[1])
-        #expect(prompts[0]["text"] == CollaborationClient.annotationMessage(comment: "Original comment", quote: "Exact quote"))
+        #expect(prompts[0].text == CollaborationClient.annotationMessage(comment: "Original comment", quote: "Exact quote"))
+        #expect(prompts[0].authored == ["Original comment"])
         #expect(state["submissions"] as? Int == 1)
     }
 
@@ -277,12 +299,13 @@ import ReaderFeature
         #expect(await client.submitBatch(requestId: thread, threadId: thread, annotations: batch) == .submitted)
         #expect(client.currentAdmittedThreadId(for: document) == thread)
         #expect(await client.submitPrompt(requestId: followUp, threadId: thread, text: "Follow-up"))
-        let state = try await server.request(["op": "state"])
-        let prompts = try #require(state["prompts"] as? [[String: String]])
-        #expect(prompts.map { $0["operationId"] } == [thread, followUp])
-        #expect(try prompts.first?["text"] == CollaborationClient.batchMessage(batch))
-        #expect(prompts.first?["follows"] == nil && prompts.last?["follows"] == thread)
-        #expect(prompts.last?["text"] == "Keep that request’s comments as context.\n\nFollow-up")
+        let prompts = try await server.prompts()
+        #expect(prompts.map(\.operationId) == [thread, followUp])
+        let composed = try CollaborationClient.batchMessage(batch)
+        #expect(prompts.first?.text == composed)
+        #expect(prompts.first?.follows == nil && prompts.last?.follows == thread)
+        #expect(prompts.last?.text == "Keep that request’s comments as context.\n\nFollow-up")
+        #expect(prompts.map(\.authored) == [["First", "Second"], ["Follow-up"]])
     }
 
     @Test func anOverallCommentTravelsWithItsBatchAndStaysFollowUpContext() async throws {
@@ -292,13 +315,16 @@ import ReaderFeature
         client.start()
         try await eventually { client.status == "Agent connected" }
         let thread = UUID().uuidString, followUp = UUID().uuidString
-        let batch: [CollaborationClient.Annotation] = [.init(text: "First", quote: "A passage")]
-        #expect(await client.submitBatch(requestId: thread, threadId: thread, annotations: batch, overall: "Keep it short.") == .submitted)
-        #expect(await client.submitPrompt(requestId: followUp, threadId: thread, text: "And the title?"))
-        let prompts = try #require(try await server.request(["op": "state"])["prompts"] as? [[String: String]])
-        #expect(try prompts.first?["text"] == CollaborationClient.batchMessage(batch, overall: "Keep it short."))
-        #expect(prompts.last?["follows"] == thread)
-        #expect(prompts.last?["text"] == "Keep that request’s overall comment and comments as context.\n\nAnd the title?")
+        let overall = " \tKeep it short.\r\n👩‍💻 ", comment = "  cafe\u{301}\n ", follow = " \tAnd the title?\r\n "
+        let batch: [CollaborationClient.Annotation] = [.init(text: comment, quote: "A passage"), .init(text: comment, quote: "Another passage")]
+        #expect(await client.submitBatch(requestId: thread, threadId: thread, annotations: batch, overall: overall) == .submitted)
+        #expect(await client.submitPrompt(requestId: followUp, threadId: thread, text: follow))
+        let prompts = try await server.prompts()
+        let composed = try CollaborationClient.batchMessage(batch, overall: overall)
+        #expect(prompts.first?.text == composed)
+        #expect(prompts.last?.follows == thread)
+        #expect(prompts.last?.text == "Keep that request’s overall comment and comments as context.\n\nAnd the title?")
+        #expect(prompts.map(\.authoredBytes) == [[overall, comment, comment], [follow]].map { $0.map { Array($0.utf8) } })
     }
 
     @Test func ordinaryReplyReachesItsQuestionAndAllowsAFollowUp() async throws {
@@ -343,8 +369,9 @@ import ReaderFeature
         #expect(client.knowsPrompt(requestId: id, threadId: id))
         #expect(await client.submitBatch(requestId: id, threadId: id, annotations: items) == .submitted)
         let state = try await server.request(["op": "state"])
-        let posts = try #require(state["prompts"] as? [[String: String]])
+        let posts = try LiveTestBridge.prompts(in: state)
         #expect(posts.count == 2 && posts.first == posts.last)
+        #expect(posts.allSatisfy { $0.authored == ["Explain."] })
         #expect(state["submissions"] as? Int == 1)
     }
 
@@ -359,17 +386,18 @@ import ReaderFeature
         let first = try #require(PassageExcerpt(source: before, start: 12, end: 16))
         let moved = try #require(PassageExcerpt(source: after, start: 12 + 16, end: 16 + 16))
         #expect(first.lines != moved.lines)
-        let id = UUID().uuidString
-        let send = Task { await client.submitAnnotation(requestId: id, threadId: id, text: "Why?", quote: "word", range: range, passage: first, generation: 1) }
+        let id = UUID().uuidString, comment = "\t Why cafe\u{301}?\r\n "
+        let send = Task { await client.submitAnnotation(requestId: id, threadId: id, text: comment, quote: "word", range: range, passage: first, generation: 1) }
         try await eventually { try await server.request(["op": "state"])["submissions"] as? Int == 1 }
         _ = try await server.request(["op": "release"])
         #expect(await send.value == .unknown(retryable: true))
-        #expect(await client.submitAnnotation(requestId: id, threadId: id, text: "Why?", quote: "word", range: range, passage: moved, generation: 2) == .submitted)
-        let posts = try #require(try await server.request(["op": "state"])["prompts"] as? [[String: String]])
+        #expect(await client.submitAnnotation(requestId: id, threadId: id, text: comment, quote: "word", range: range, passage: moved, generation: 2) == .submitted)
+        let posts = try await server.prompts()
         #expect(posts.count == 2 && posts.first == posts.last)
-        #expect(posts.first?["text"]?.contains("line 3 ") == true)
+        #expect(posts.first?.text.contains("line 3 ") == true)
+        #expect(posts.map(\.authoredBytes) == [[Array(comment.utf8)], [Array(comment.utf8)]])
         let changed = NSRange(location: 13, length: 3)
-        #expect(await client.submitAnnotation(requestId: id, threadId: id, text: "Why?", quote: "word", range: changed, passage: moved) == .refused("The request ID names different comment text."))
+        #expect(await client.submitAnnotation(requestId: id, threadId: id, text: comment, quote: "word", range: changed, passage: moved) == .refused("The request ID names different comment text."))
     }
 
     @Test func aFollowUpRetryKeepsItsBodyAndContextRequest() async throws {
@@ -379,17 +407,19 @@ import ReaderFeature
         client.start()
         try await eventually { client.status == "Agent connected" }
         let thread = UUID().uuidString, followUp = UUID().uuidString
-        #expect(await client.submitPrompt(requestId: thread, threadId: thread, text: "Explain the document.") == true)
+        let plain = " \tExplain the document.\r\n "
+        #expect(await client.submitPrompt(requestId: thread, threadId: thread, text: plain) == true)
         let send = Task { await client.submitAnnotation(requestId: followUp, threadId: thread, text: "Explain more.", quote: nil) }
         try await eventually { try await server.request(["op": "state"])["submissions"] as? Int == 2 }
         _ = try await server.request(["op": "release"])
         #expect(await send.value == .unknown(retryable: true))
         #expect(await client.submitAnnotation(requestId: followUp, threadId: thread, text: "Explain more.", quote: nil) == .submitted)
         let state = try await server.request(["op": "state"])
-        let posts = try #require(state["prompts"] as? [[String: String]])
-        #expect(posts.map { $0["operationId"] } == [thread, followUp, followUp])
-        #expect(posts.first?["follows"] == nil && posts.last?["follows"] == thread)
-        #expect(posts.last?["text"] == "Explain more.")
+        let posts = try LiveTestBridge.prompts(in: state)
+        #expect(posts.map(\.operationId) == [thread, followUp, followUp])
+        #expect(posts.first?.follows == nil && posts.last?.follows == thread)
+        #expect(posts.first?.text == "Explain the document." && posts.last?.text == "Explain more.")
+        #expect(posts.map(\.authoredBytes) == [plain, "Explain more.", "Explain more."].map { [Array($0.utf8)] })
         #expect(posts.dropFirst().first == posts.last && state["submissions"] as? Int == 2)
     }
 
@@ -408,11 +438,12 @@ import ReaderFeature
             == .refused("This request was not admitted."))
         #expect(await client.submitAnnotation(requestId: second, threadId: thread, text: "Why this word?", quote: "word", range: range, passage: passage) == .submitted)
         #expect(await client.submitAnnotation(requestId: third, threadId: thread, text: "And then?", quote: "word", range: range, passage: passage) == .submitted)
-        let prompts = try #require(try await server.request(["op": "state"])["prompts"] as? [[String: String]])
-        #expect(prompts.map { $0["follows"] } == [nil, nil, second])
-        #expect(prompts[1]["text"]?.hasPrefix("Comment on line 3 in “Notes”") == true)
-        #expect(prompts[1]["text"]?.contains("\nThe ⟦word⟧ here.\n") == true)
-        #expect(prompts[2]["text"] == "Keep its passage as context.\n\nAnd then?")
+        let prompts = try await server.prompts()
+        #expect(prompts.map(\.follows) == [nil, nil, second])
+        #expect(prompts[1].text.hasPrefix("Comment on line 3 in “Notes”"))
+        #expect(prompts[1].text.contains("\nThe ⟦word⟧ here.\n"))
+        #expect(prompts[2].text == "Keep its passage as context.\n\nAnd then?")
+        #expect(prompts.map(\.authored) == [["Why?"], ["Why this word?"], ["And then?"]])
     }
 
     @Test func aRequestIDNamesExactlyTheInputsOfItsFirstSubmission() async throws {
@@ -987,9 +1018,10 @@ import ReaderFeature
         #expect(await client.submitPrompt(requestId: identity, threadId: identity, text: "Exact comment", quote: "passage"))
         #expect(!(await client.submitPrompt(requestId: identity, threadId: identity, text: "Changed comment", quote: "passage")))
         let state = try await server.request(["op": "state"])
-        let prompts = try #require(state["prompts"] as? [[String: String]])
+        let prompts = try LiveTestBridge.prompts(in: state)
         #expect(prompts.count == 2 && prompts[0] == prompts[1])
-        #expect(prompts[0]["operationId"] == identity)
+        #expect(prompts[0].operationId == identity)
+        #expect(prompts[0].authored == ["Exact comment"])
         #expect(states.allSatisfy { $0.0 == identity })
         #expect(states.contains { $0.1 == "unknown" })
         #expect(states.contains { $0.1 == "admitted" })
@@ -1109,12 +1141,13 @@ import ReaderFeature
         #expect(await client.submitPrompt(requestId: other, threadId: other, text: "Another thread"))
         #expect(client.currentAdmittedThreadId(for: document) == nil)
         let data = try await server.request(["op": "state"])
-        let prompts = try #require(data["prompts"] as? [[String: String]])
+        let prompts = try LiveTestBridge.prompts(in: data)
         #expect(prompts.count == 3)
-        #expect(prompts[0]["operationId"] == first && prompts[1]["operationId"] == followup)
-        #expect(prompts[0]["text"]?.contains("Original passage") == true)
-        #expect(prompts.map { $0["follows"] } == [nil, first, nil])
-        #expect(prompts[1]["text"] == "Keep its passage as context.\n\nExplain more")
+        #expect(prompts[0].operationId == first && prompts[1].operationId == followup)
+        #expect(prompts[0].text.contains("Original passage"))
+        #expect(prompts.map(\.follows) == [nil, first, nil])
+        #expect(prompts[1].text == "Keep its passage as context.\n\nExplain more")
+        #expect(prompts.map(\.authored) == [["Explain"], ["Explain more"], ["Another thread"]])
         _ = try await server.request(["op": "publish", "status": "answer", "text": "The actual answer.", "operationId": followup])
         try await eventually { states.contains { $0.request == followup && $0.state == "answered" } }
         #expect(states.contains { $0.thread == first && $0.detail == "The actual answer." })

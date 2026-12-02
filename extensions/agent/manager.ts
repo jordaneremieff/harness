@@ -29,6 +29,7 @@ import {
 } from "./peer-questions.ts";
 import { profileText, type AgentProfile } from "./profile-schema.ts";
 import { NativeListOutputSchema, observationSchema, structuredObservation } from "./observation-schema.ts";
+import { inspectOperatorSnapshot } from "./operator-provenance.ts";
 import {
 	composeListRow,
 	matchesListRow,
@@ -1339,6 +1340,10 @@ export class AgentManager {
 		options?: { readonly signal?: AbortSignal; readonly launch?: boolean },
 	): Promise<unknown> {
 		options?.signal?.throwIfAborted();
+		if (method === "inspect") {
+			if (input.view === "operator") return inspectOperatorSnapshot(this.options.root, input, options?.signal);
+			if (input.snapshotId !== undefined) throw new Error("snapshotId requires the operator view");
+		}
 		const work = abortable(this.resolveControl(method, input, caller, options), options?.signal);
 		if (method !== "abort" && method !== "release") return work;
 		return work.catch((error: unknown) => {
@@ -2267,7 +2272,7 @@ export class AgentManager {
 					resolved = await this.resolveTarget(value);
 				} catch (error) {
 					throw new Error(
-						`${field}: handle resolution failed: ${errorText(error)}. Call agent_list and copy a discovered identity into ${field}${field === "integrator" ? "; omit integrator to use the caller" : ""}`,
+						`${field}: handle resolution failed: ${errorText(error)}. Call agent_list and copy a discovered identity into ${field}${field === "integrator" ? "; omit integrator if no new integrator is needed" : ""}`,
 					);
 				}
 			}
@@ -2285,6 +2290,17 @@ export class AgentManager {
 		if (Array.isArray(params.notify))
 			params.notify = await Promise.all(params.notify.map((id, index) => resolveParticipant(id, `notify[${index}]`)));
 		return params;
+	}
+
+	/** The ordinary pickup hook calls this after it verifies the handover and its exact thread binding. */
+	async acceptHandoverThread(input: import("./collaboration-contract.ts").CollaborationHandover): Promise<void> {
+		const target = this.nativeTarget(collaborationStorage(input.threadId));
+		const operation = "collaboration-accept-handover";
+		await this.afterRetirement(target, true, undefined, (client) => {
+			const error = hostRequestVersionError(operation, client.runtimeContract);
+			if (error) throw error;
+			return client.request(operation, input);
+		});
 	}
 
 	/** Discovery uses published hints; scoped reads never acquire a storage writer. */

@@ -331,6 +331,7 @@ const HOST_RETRY_SAFE_METHODS: ReadonlySet<string> = new Set([
 	"resolve-agent",
 	"collaboration-list",
 	"collaboration-read",
+	"collaboration-accept-handover",
 	"collaboration-mutate",
 	"collaboration-message-parts",
 	"passive-submit",

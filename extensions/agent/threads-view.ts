@@ -352,7 +352,7 @@ export class ThreadsView {
 		return [...this.threads.values()]
 			.filter((thread) => {
 				if (!terms.length) return true;
-				const text = `${thread.title} ${thread.purpose}`.toLocaleLowerCase();
+				const text = `${thread.title} ${thread.purpose ?? ""}`.toLocaleLowerCase();
 				return terms.every((term) => text.includes(term));
 			})
 			.sort((a, b) => Number(a.closed) - Number(b.closed) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
@@ -2019,20 +2019,21 @@ export class ThreadsView {
 	private renderDetails(read: ThreadRead, x0: number, y0: number, width: number, height: number): string[] {
 		const theme = this.options.theme;
 		const thread = read.page.thread;
-		const field = (label: string, value: string) => [
-			theme.fg("muted", ` ${label}`),
-			...wrapTextWithAnsi(plainThreadText(value).trim() || "Not stated", Math.max(1, width - 3)).map(
-				(line) => `   ${line}`,
-			),
-			"",
-		];
+		const field = (label: string, value: string | undefined): string[] =>
+			value === undefined
+				? []
+				: [
+						theme.fg("muted", ` ${label}`),
+						...wrapTextWithAnsi(plainThreadText(value).trim(), Math.max(1, width - 3)).map((line) => `   ${line}`),
+						"",
+					];
 		const lines = [
 			...field("Purpose", thread.purpose),
 			...field("Operator direction (as carried)", thread.authority),
 			...field("Source", thread.source),
 			...field("Restrictions", thread.restrictions),
 			...field("Acceptance", thread.acceptance),
-			...field("Integrator", this.name(thread.integrator)),
+			...field("Integrator", thread.integrator === undefined ? undefined : this.name(thread.integrator)),
 			...field(
 				"Created by",
 				`${this.name(thread.creator)} · ${dashboardTime(thread.createdAt, this.options.exactTime())}`,

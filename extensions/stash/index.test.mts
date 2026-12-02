@@ -6,6 +6,8 @@ import { after, before, describe, it, mock } from "node:test";
 import { type ExtensionContext, SessionManager, type SessionShutdownEvent } from "@earendil-works/pi-coding-agent";
 import { CAPACITY_STATE, capacityReset, readCapacityState } from "./capacity.ts";
 import { buildDistillPrompt } from "./distill.ts";
+import { parseFrontmatter, updateFrontmatter } from "./format.ts";
+import type { OperatorSource } from "./handover.ts";
 import registerStash from "./index.ts";
 import { type IndependentCommandInput, type IndependentCommandLaunch, readDistillInput } from "./launch.ts";
 import { listStashes, readStash, transitionStash, writeStash } from "./store.ts";
@@ -145,6 +147,131 @@ it("reports handovers that the session writes, reads, edits or picks up, and nev
 	);
 	assert.deepEqual(reports.at(-1), { ...handover, sessionId: "editor" });
 	assert.equal(reports.length, 5);
+});
+
+it("freezes the ordinary source before git, and only actual verified pickup reports it", async () => {
+	const { tools, commands, pi, sent } = registry();
+	const writer = SessionManager.inMemory(dir);
+	const sessionId = writer.getSessionId();
+	const successor = SessionManager.inMemory(dir);
+	const source = { sessionId, snapshotId: "23456789-1234-4234-8234-123456789abc" };
+	const frozen = { ...source };
+	const threadId = `${sessionId}/${"a".repeat(32)}`;
+	const picks: unknown[] = [];
+	const observed: unknown[] = [];
+	pi.events.emit = (event, value) => {
+		if (event === "harness:handover-capture") {
+			const { accept, ...request } = value as { accept: (source: OperatorSource) => void };
+			observed.push(request);
+			accept(source);
+		} else if (event === "harness:handover-pickup") {
+			assert.ok(sent.length > picks.length, "delivery precedes the event");
+			picks.push(value);
+		}
+	};
+	let finishGit!: (result: Awaited<ReturnType<typeof pi.exec>>) => void;
+	const git = new Promise<Awaited<ReturnType<typeof pi.exec>>>((resolve) => {
+		finishGit = resolve;
+	});
+	pi.exec = () => git;
+	const ctx = { cwd: dir, sessionManager: writer };
+	const writing = tools
+		.get("stash_write")
+		.execute(
+			"write",
+			{ title: "Authenticated handover", summary: "Editable summary.", threadId },
+			undefined,
+			undefined,
+			ctx,
+		);
+	assert.deepEqual(observed, [{ version: 1, sessionId, threadId }]);
+	source.snapshotId = "3456789a-1234-4234-8234-123456789abc";
+	finishGit({ code: 0, stdout: "main\n", stderr: "", killed: false, truncated: false });
+	const written = await writing;
+	const id = String(written.details.id);
+	const path = String(written.details.path);
+	const stored = await readFile(path, "utf8");
+	assert.deepEqual(parseFrontmatter(stored).meta.operatorSource, frozen);
+	assert.equal(parseFrontmatter(stored).meta.threadId, threadId);
+	await tools.get("stash_read").execute("read", { id });
+	assert.deepEqual(picks, []);
+	assert.equal(sent.length, 0);
+	const pickupCtx = { mode: "print" as const, cwd: dir, sessionManager: successor, isIdle: () => true };
+	await commands.get("stash").handler(`get ${id}`, pickupCtx);
+	assert.deepEqual(picks, [
+		{ version: 1, sessionId: successor.getSessionId(), handoverId: id, operatorSource: frozen, threadId },
+	]);
+	assert.ok(sent[0].content.includes(`agent_inspect(${JSON.stringify({ view: "operator", ...frozen })})`));
+	assert.ok(sent[0].content.includes(`Selected collaboration thread: ${threadId}`));
+	assert.doesNotMatch(sent[0].content, /^handoverTag:/m);
+
+	const active = await readFile(path, "utf8");
+	const tampered = updateFrontmatter(active, { threadId: `${sessionId}/${"b".repeat(32)}` });
+	await writeFile(path, tampered);
+	await commands.get("stash").handler(`get ${id}`, pickupCtx);
+	assert.equal(picks.length, 1);
+	assert.match(sent[1].content, /Editable summary/);
+	assert.doesNotMatch(sent[1].content, /agent_inspect|^operatorSource:|^threadId:|^handoverTag:/m);
+
+	await writeFile(path, active);
+	pi.sendUserMessage = () => {
+		throw new Error("dispatch refused");
+	};
+	await assert.rejects(commands.get("stash").handler(`get ${id}`, pickupCtx), /dispatch refused/);
+	assert.equal(picks.length, 1);
+});
+
+it("does not add link fields or a key on preview, checkpoint or an unanswered capture", async (t) => {
+	const store = await mkdtemp(join(dir, "linkless-"));
+	process.env.PI_STASH_DIR = store;
+	t.after(async () => {
+		process.env.PI_STASH_DIR = dir;
+		await rm(store, { recursive: true, force: true });
+	});
+	const { tools, pi } = registry();
+	const manager = SessionManager.inMemory(dir);
+	let captures = 0;
+	pi.events.emit = (event, value) => {
+		if (event !== "harness:handover-capture") return;
+		captures++;
+		const { accept } = value as { accept: (source: OperatorSource) => void };
+		queueMicrotask(() =>
+			accept({ sessionId: manager.getSessionId(), snapshotId: "23456789-1234-4234-8234-123456789abc" }),
+		);
+	};
+	const ctx = { cwd: dir, sessionManager: manager };
+	const params = {
+		title: "No authorised link",
+		summary: "Written normally.",
+		threadId: `${manager.getSessionId()}/${"a".repeat(32)}`,
+	};
+	await tools.get("stash_preview").execute("preview", params, undefined, undefined, ctx);
+	assert.deepEqual(await readdir(store), []);
+	const checkpoint = await tools
+		.get("stash_write")
+		.execute("checkpoint", { ...params, checkpoint: true }, undefined, undefined, ctx);
+	assert.equal(captures, 0);
+	assert.deepEqual(await readdir(store), ["checkpoints"]);
+	assert.doesNotMatch(
+		await readFile(String(checkpoint.details.path), "utf8"),
+		/^operatorSource:|^threadId:|^handoverTag:/m,
+	);
+	const result = await tools.get("stash_write").execute(
+		"write",
+		{
+			...params,
+			operatorSource: { sessionId: manager.getSessionId(), snapshotId: "23456789-1234-4234-8234-123456789abc" },
+		},
+		undefined,
+		undefined,
+		ctx,
+	);
+	assert.equal(captures, 1);
+	assert.deepEqual((await readdir(store)).sort(), [`${result.details.id}.md`, "checkpoints"].sort());
+	assert.doesNotMatch(
+		await readFile(String(result.details.path), "utf8"),
+		/^operatorSource:|^threadId:|^handoverTag:/m,
+	);
 });
 
 it("previews the complete publication without touching the store or reporting a handover", async () => {
@@ -987,6 +1114,39 @@ function creationCtx(ui: TestUi = {}, extra: TestContext = {}): TestContext {
 }
 
 describe("stash creation", () => {
+	it("freezes the caller pointer and selected thread in the independent launch data", async () => {
+		const manager = SessionManager.inMemory(dir);
+		const sessionId = manager.getSessionId();
+		const source = { sessionId, snapshotId: "23456789-1234-4234-8234-123456789abc" };
+		const frozen = { ...source };
+		const threadId = `${sessionId}/${"a".repeat(32)}`;
+		const { commands, launches, pi } = registry();
+		const emit = pi.events.emit;
+		let captures = 0;
+		pi.events.emit = (event, data) => {
+			if (event !== "harness:handover-capture") return emit(event, data);
+			const { accept, ...request } = data as { accept: (value: OperatorSource) => void };
+			assert.deepEqual(request, { version: 1, sessionId, threadId });
+			captures++;
+			accept(source);
+		};
+		const creation = commands
+			.get("stash")
+			.handler(`new --thread ${threadId} the selected effort`, creationCtx({}, { sessionManager: manager }));
+		assert.equal(captures, 1);
+		assert.equal(launches.length, 0);
+		source.snapshotId = "3456789a-1234-4234-8234-123456789abc";
+		manager.appendMessage({ role: "user", content: "NEW_CALLER_INPUT", timestamp: 1 });
+		await creation;
+		const input = readDistillInput(launches[0].command.data);
+		assert.deepEqual(input.handoverLink, { operatorSource: frozen, threadId });
+		assert.equal(input.hint, "the selected effort");
+		assert.doesNotMatch(
+			buildDistillPrompt(input.hint, input.transcript, input.artifacts),
+			/NEW_CALLER_INPUT|23456789|[a]{32}/,
+		);
+	});
+
 	it("reports captured source and hint removals without a caller model turn in print mode", async () => {
 		const manager = SessionManager.inMemory(dir);
 		const token = "sk-abcdefgh" + "ijklmnop1234";

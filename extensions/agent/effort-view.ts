@@ -764,12 +764,12 @@ export class EffortView {
 		const t = page.thread;
 		return [
 			["Contact", this.contactSummary()],
-			["Contact purpose", plain(t.purpose)],
-			["Carried authority", plain(t.authority)],
-			["Authority source", plain(t.source)],
-			["Restrictions", plain(t.restrictions)],
-			["Acceptance", plain(t.acceptance)],
-			["Integrator", plain(t.integrator)],
+			["Contact purpose", plain(t.purpose ?? "")],
+			["Carried authority", plain(t.authority ?? "")],
+			["Authority source", plain(t.source ?? "")],
+			["Restrictions", plain(t.restrictions ?? "")],
+			["Acceptance", plain(t.acceptance ?? "")],
+			["Integrator", plain(t.integrator ?? "")],
 			[
 				"Member declarations",
 				memberDeclarationLines(t, (id) => id)

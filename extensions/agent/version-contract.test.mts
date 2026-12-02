@@ -271,10 +271,10 @@ it("refuses only thread read and mutation for a peer without forward reads and p
 	});
 	assert.deepEqual(HOST_CONTRACT.operations["collaboration-read"], {
 		request: "collaboration-read/1.1.0",
-		response: "collaboration-read/2.0.0",
+		response: "collaboration-read/3.0.0",
 	});
 	assert.deepEqual(HOST_CONTRACT.operations["collaboration-mutate"], {
-		request: "collaboration-mutate/2.0.0",
+		request: "collaboration-mutate/3.0.0",
 		response: "collaboration-mutate/1.0.0",
 	});
 	for (const [method, side] of [
@@ -307,11 +307,20 @@ it("refuses only thread read and mutation for a peer without forward reads and p
 	assert.equal(contractRefusal("collaboration-list", peer), undefined);
 });
 
+it("isolates an unavailable verified handover operation from all other operations", () => {
+	const old = { ...HOST_CONTRACT, operations: { ...HOST_CONTRACT.operations } };
+	delete old.operations["collaboration-accept-handover"];
+	assert.deepEqual(
+		Object.keys(HOST_CONTRACT.operations).filter((name) => contractRefusal(name, old) !== undefined),
+		["collaboration-accept-handover"],
+	);
+});
+
 it("isolates a missing segmented message operation from all earlier thread operations", () => {
 	const old = { ...HOST_CONTRACT, operations: { ...HOST_CONTRACT.operations } };
 	delete old.operations["collaboration-message-parts"];
 	assert.deepEqual(HOST_CONTRACT.operations["collaboration-message-parts"], {
-		request: "collaboration-message-parts/1.0.0",
+		request: "collaboration-message-parts/2.0.0",
 		response: "collaboration-mutate/1.0.0",
 	});
 	for (const method of ["collaboration-mutate", "collaboration-read", "collaboration-list"]) {

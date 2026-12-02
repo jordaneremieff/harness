@@ -70,7 +70,13 @@ import {
 	stopScope,
 } from "./conversation-stop.ts";
 import { withdrawStorageWork } from "./thread-storage-work.ts";
-import { listCollaboration, readCollaboration, mutateCollaboration, type NoticeRouteStaging } from "./collaboration.ts";
+import {
+	acceptCollaborationHandover,
+	listCollaboration,
+	readCollaboration,
+	mutateCollaboration,
+	type NoticeRouteStaging,
+} from "./collaboration.ts";
 import { threadStorageRefusal, threadStorageServes } from "./identity.ts";
 import { checkInMinutes } from "./check-in-options.ts";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
@@ -824,6 +830,9 @@ export class DurableHost {
 				return listCollaboration(this.harness, params ?? {}, requestContext);
 			case "collaboration-read":
 				return readCollaboration(this.harness, params ?? {}, requestContext);
+			case "collaboration-accept-handover":
+				await acceptCollaborationHandover(this.harness, this.storageId, params, requestContext);
+				return { accepted: true };
 			case "collaboration-mutate":
 			case "collaboration-message-parts":
 				return mutateCollaboration(

@@ -897,6 +897,30 @@ it("the thread header omits event counts and limits the purpose to two lines", a
 	assert.match(f.text(), /TAIL_MARKER/, "Details keeps the complete purpose");
 });
 
+it("details omit unset charter fields and keep the creator", async () => {
+	const discussion = page("t1", [event(1)]);
+	for (const key of ["purpose", "authority", "source", "restrictions", "acceptance", "integrator"] as const)
+		delete discussion.thread[key];
+	const f = setup(async (input) =>
+		input.action === "list"
+			? {
+					items: [thread("t1", { purpose: "" })],
+					nextCursor: null,
+					coverage: { complete: true, visited: 1, omitted: 0 },
+				}
+			: discussion,
+	);
+	await turn();
+	f.ui.openNamedAction("threads");
+	await settle();
+	f.ui.handleInput("\u001b[B");
+	await settle();
+	f.ui.handleInput("d");
+	await settle();
+	assert.match(f.text(), /Created by/u);
+	assert.doesNotMatch(f.text(), /Purpose|Operator direction|Source|Restrictions|Acceptance|Integrator|Not stated/u);
+});
+
 it("a post above 40 rendered lines previews 24 rows without moving its window top", async () => {
 	const paragraphs = Array.from({ length: 30 }, (_, index) => `Paragraph ${index + 1}`).join("\n\n");
 	const f = setup(

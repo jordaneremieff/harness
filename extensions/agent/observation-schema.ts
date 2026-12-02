@@ -17,6 +17,7 @@ import {
 	type Properties,
 	type Schema,
 } from "@earendil-works/pi-schema";
+import { OperatorSnapshotOutputSchema } from "./operator-provenance.ts";
 /**
  * Exact JSON schemas for the native Durable observation surface.
  *
@@ -997,7 +998,11 @@ export const InspectOutputSchema = union([
 	ResultOutputSchema,
 ]);
 /** Tool routing also accepts ordinary retained evidence; the native host contract stays separate. */
-export const InspectToolOutputSchema = union([InspectOutputSchema, OrdinaryPrimaryObservationSchema]);
+export const InspectToolOutputSchema = union([
+	InspectOutputSchema,
+	OrdinaryPrimaryObservationSchema,
+	OperatorSnapshotOutputSchema,
+]);
 
 /** The schema for one observation method, shared by ordinary and native tool declarations. */
 export function observationSchema(method: "list" | "status" | "inspect"): Schema {

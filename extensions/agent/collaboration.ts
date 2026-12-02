@@ -9,6 +9,7 @@ import {
 	type Tx,
 } from "@earendil-works/pi-durable";
 import {
+	COLLABORATION_CHARTER_FIELDS,
 	COLLABORATION_THREAD_ID,
 	CollaborationReadError,
 	MAX_COLLABORATION_MEMBERS,
@@ -26,6 +27,7 @@ import {
 	type CollaborationEventView,
 	type CollaborationForwardPage,
 	type CollaborationFrame,
+	type CollaborationHandover,
 	type CollaborationList,
 	type CollaborationMutationMethod,
 	type CollaborationPage,
@@ -72,6 +74,25 @@ export const CollaborationEvents = defineDocFamily<StoredEvent, null>({
 	checkpointWhen: () => false,
 	initial: () => ({ event: null }),
 });
+const CollaborationHandoverBindings = defineDocFamily<
+	{ binding: Omit<CollaborationHandover, "handoverId"> | null },
+	null
+>({
+	kind: "agent.collaboration.handover-binding",
+	version: 1,
+	scope: "session",
+	family: true,
+	checkpointWhen: () => false,
+	initial: () => ({ binding: null }),
+});
+const CollaborationCustody = defineDocFamily<{ handoverKey: string | null }, null>({
+	kind: "agent.collaboration.custody",
+	version: 1,
+	scope: "session",
+	family: true,
+	checkpointWhen: () => false,
+	initial: () => ({ handoverKey: null }),
+});
 const CollaborationMutations = defineDocFamily<StoredMutation, null>({
 	kind: "agent.collaboration.mutation",
 	version: 1,
@@ -82,7 +103,7 @@ const CollaborationMutations = defineDocFamily<StoredMutation, null>({
 });
 
 export function collaborationIdentity(value: unknown, field: string): string {
-	const requirement = `${field} requires an exact discovered identity: a canonical lowercase UUID for a bare root, or UUID:positive nonroot conversation ID (a safe integer greater than ${ROOT_CONVERSATION_ID}); a root uses the bare storage ID${field === "integrator" ? ". Call agent_list and copy the discovered identity into integrator; omit integrator to use the caller" : ""}`;
+	const requirement = `${field} requires an exact discovered identity: a canonical lowercase UUID for a bare root, or UUID:positive nonroot conversation ID (a safe integer greater than ${ROOT_CONVERSATION_ID}); a root uses the bare storage ID${field === "integrator" ? ". Call agent_list and copy the discovered identity into integrator; omit integrator if no new integrator is needed" : ""}`;
 	if (typeof value !== "string" || !ID.test(value)) throw new Error(requirement);
 	const suffix = value.split(":")[1];
 	if (suffix !== undefined && (!Number.isSafeInteger(Number(suffix)) || Number(suffix) <= ROOT_CONVERSATION_ID))
@@ -92,16 +113,68 @@ export function collaborationIdentity(value: unknown, field: string): string {
 function hash(value: string): string {
 	return createHash("sha256").update(value).digest("hex");
 }
-function frame(input: Record<string, unknown>, actor: string): CollaborationFrame {
-	return {
-		title: text(input, "title", 160),
-		purpose: text(input, "purpose", 4000),
-		authority: text(input, "authority", 4000),
-		source: text(input, "source", 2000),
-		restrictions: text(input, "restrictions", 4000),
-		acceptance: text(input, "acceptance", 4000),
-		integrator: collaborationIdentity(input.integrator === undefined ? actor : input.integrator, "integrator"),
-	};
+function frame(input: Record<string, unknown>, previous?: CollaborationFrame): CollaborationFrame {
+	const next: CollaborationFrame = { title: text(input, "title", 160) };
+	for (const key of Object.keys(COLLABORATION_CHARTER_FIELDS) as (keyof typeof COLLABORATION_CHARTER_FIELDS)[]) {
+		const value = input[key] === undefined ? previous?.[key] : text(input, key, COLLABORATION_CHARTER_FIELDS[key]);
+		if (value !== undefined) next[key] = value;
+	}
+	const integrator =
+		input.integrator === undefined ? previous?.integrator : collaborationIdentity(input.integrator, "integrator");
+	if (integrator !== undefined) next.integrator = integrator;
+	return next;
+}
+
+function custodyKey(threadId: string, successorId: string): string {
+	return hash(JSON.stringify([threadId, successorId]));
+}
+
+async function hasCustody(tx: Tx, threadId: string, actor: string): Promise<boolean> {
+	const { handoverKey } = await tx.doc(CollaborationCustody, custodyKey(threadId, actor), null);
+	if (handoverKey === null) return false;
+	const { binding } = await tx.doc(CollaborationHandoverBindings, handoverKey, null);
+	return binding?.threadId === threadId && binding.successorId === actor;
+}
+
+/** Only the checked pickup path submits a binding. Thread authority is decided by the canonical writer. */
+export async function acceptCollaborationHandover(
+	harness: Harness,
+	storageId: string,
+	input: Record<string, unknown> = {},
+	context: Context,
+): Promise<void> {
+	if (Object.keys(input).some((key) => !["threadId", "handoverId", "predecessorId", "successorId"].includes(key)))
+		throw new Error("Unexpected field in collaboration handover binding");
+	const threadId = text(input, "threadId", 128);
+	if (collaborationStorage(threadId) !== storageId) throw new Error("The thread belongs to a different storage host");
+	const handoverKey = hash(text(input, "handoverId", 256));
+	const predecessorId = collaborationIdentity(input.predecessorId, "predecessorId");
+	const successorId = collaborationIdentity(input.successorId, "successorId");
+	if (predecessorId === successorId) throw new Error("Thread custody requires a distinct successor");
+	await harness.commit(async (tx) => {
+		const receipt = await tx.doc(CollaborationHandoverBindings, handoverKey, null);
+		if (receipt.binding !== null) {
+			if (
+				receipt.binding.threadId !== threadId ||
+				receipt.binding.predecessorId !== predecessorId ||
+				receipt.binding.successorId !== successorId
+			)
+				throw new Error("This handover already binds a different thread, predecessor or successor");
+			return;
+		}
+		const stored = await tx.doc(CollaborationThreads, threadId, null);
+		const thread = readThread(stored, threadId);
+		requireOpenThread(thread, threadId, storageId);
+		if (
+			predecessorId !== thread.creator &&
+			predecessorId !== thread.integrator &&
+			!(await hasCustody(tx, threadId, predecessorId))
+		)
+			throw new Error("The predecessor does not hold custody of this thread");
+		const custody = await tx.doc(CollaborationCustody, custodyKey(threadId, successorId), null);
+		receipt.binding = { threadId, predecessorId, successorId };
+		custody.handoverKey ??= handoverKey;
+	}, context);
 }
 function recipients(input: Record<string, unknown>, actor: string): string[] {
 	if (input.notify === undefined) return [];
@@ -186,7 +259,7 @@ async function createThread(
 		throw new Error("This storage reached its thread bound; create a thread in another participant storage");
 	index.keys.push(id);
 	return {
-		...frame(input, actor),
+		...frame(input),
 		id,
 		creator: actor,
 		createdAt: now,
@@ -209,7 +282,7 @@ function joinThread(thread: CollaborationThread, input: Record<string, unknown>,
 	else {
 		if (thread.members.length >= MAX_MEMBERS)
 			throw new Error(
-				`The thread reached its participant bound; call agent_collaborate with action: read and threadId: ${thread.id}, then action: create without sessionId, with title, purpose, authority, source, restrictions, and acceptance copied from the returned thread`,
+				`The thread reached its participant bound; call agent_collaborate with action: read and threadId: ${thread.id}, then action: create without sessionId, with title and any charter fields copied from the returned thread`,
 			);
 		thread.members.push({ identity: actor, contribution, joinedAt: now });
 	}
@@ -230,14 +303,16 @@ function reviseThread(
 	input: Record<string, unknown>,
 	actor: string,
 	origin: string,
+	custody: boolean,
 ): string {
-	if (actor !== thread.creator && actor !== thread.integrator && origin !== "operator")
+	if (actor !== thread.creator && actor !== thread.integrator && origin !== "operator" && !custody)
 		throw new Error(
-			`Only the creator, integrator or operator revises the governing frame; call agent_collaborate with action: post, threadId: ${thread.id}, and message containing your proposal`,
+			`Only the creator, integrator, verified successor or operator revises the governing frame; call agent_collaborate with action: post, threadId: ${thread.id}, and message containing your proposal`,
 		);
-	Object.assign(thread, frame(input, actor));
+	const revised = frame(input, thread);
+	Object.assign(thread, revised);
 	thread.revision += 1;
-	return JSON.stringify(frame(input, actor));
+	return JSON.stringify(revised);
 }
 function postContent(input: Record<string, unknown>): { kind: string; message: string; source: string } {
 	const kind = input.kind === undefined ? "contribution" : text(input, "kind", 32);
@@ -256,11 +331,12 @@ function applyThreadAction(
 	actor: string,
 	origin: string,
 	now: number,
+	custody: boolean,
 ): { kind: string; message: string; source: string } {
 	const source = text(input, "source", 2000, true);
 	switch (action) {
 		case "create":
-			return { kind: action, message: JSON.stringify(frame(input, actor)), source };
+			return { kind: action, message: JSON.stringify(frame(input)), source };
 		case "join":
 			return { kind: action, message: joinThread(thread, input, actor, now), source };
 		case "leave":
@@ -273,7 +349,7 @@ function applyThreadAction(
 		case "post":
 			return postContent(input);
 		case "revise":
-			return { kind: action, message: reviseThread(thread, input, actor, origin), source };
+			return { kind: action, message: reviseThread(thread, input, actor, origin, custody), source };
 		case "close":
 			thread.closed = true;
 			return { kind: action, message: text(input, "message", MAX_COLLABORATION_MESSAGE_UNITS), source };
@@ -289,11 +365,17 @@ function requireOpenThread(
 	if (thread === null) throw new Error("Thread not found; repeat discovery or check threadId");
 	if (thread.closed)
 		throw new Error(
-			`This thread is closed; call agent_collaborate with action: read and threadId: ${id}, then action: create with sessionId: ${storageId} and title, purpose, authority, source, restrictions, and acceptance copied from the returned thread`,
+			`This thread is closed; call agent_collaborate with action: read and threadId: ${id}, then action: create with sessionId: ${storageId} and title and any charter fields copied from the returned thread`,
 		);
 }
-function requireParticipation(thread: CollaborationThread, action: string, actor: string, origin: string): void {
-	if (["create", "join"].includes(action) || origin === "operator") return;
+function requireParticipation(
+	thread: CollaborationThread,
+	action: string,
+	actor: string,
+	origin: string,
+	custody: boolean,
+): void {
+	if (["create", "join"].includes(action) || origin === "operator" || custody) return;
 	if (thread.members.some((item) => item.identity === actor)) return;
 	if (action === "revise" && actor !== thread.creator && actor !== thread.integrator)
 		throw new Error(
@@ -302,6 +384,9 @@ function requireParticipation(thread: CollaborationThread, action: string, actor
 	throw new Error(
 		`Join the thread before changing it; call agent_collaborate with action: join and threadId: ${thread.id}, then repeat action: ${action}`,
 	);
+}
+function mutationCustody(tx: Tx, threadId: string, action: string, actor: string): boolean | Promise<boolean> {
+	return (action === "revise" || action === "close") && hasCustody(tx, threadId, actor);
 }
 function replyReference(input: Record<string, unknown>, sequence: number): number | null {
 	const replyTo = input.replyTo ?? null;
@@ -421,14 +506,15 @@ export async function mutateCollaboration(
 		}
 		const thread = stored.thread;
 		requireOpenThread(thread, id, storageId);
-		requireParticipation(thread, action, actor, origin);
+		const custody = await mutationCustody(tx, id, action, actor);
+		requireParticipation(thread, action, actor, origin, custody);
 		if (unchangedJoin(thread, input, actor, action)) {
 			receipt.digest = digest;
 			receipt.threadId = id;
 			receipt.sequence = thread.sequence;
 			return { threadId: id, sequence: thread.sequence, deduped: false };
 		}
-		const content = applyThreadAction(thread, input, action, actor, origin, now);
+		const content = applyThreadAction(thread, input, action, actor, origin, now, custody);
 		const replyTo = replyReference(input, thread.sequence);
 		const event: CollaborationEvent = {
 			...content,
@@ -521,12 +607,10 @@ async function readIndex(session: Session, context: Context, storageId?: string)
 function validGoverningFrame(thread: Record<string, unknown>): boolean {
 	return (
 		validText(thread.title, 160) &&
-		validText(thread.purpose, 4000) &&
-		validText(thread.authority, 4000) &&
-		validText(thread.source, 2000) &&
-		validText(thread.restrictions, 4000) &&
-		validText(thread.acceptance, 4000) &&
-		validIdentity(thread.integrator)
+		Object.entries(COLLABORATION_CHARTER_FIELDS).every(
+			([key, max]) => thread[key] === undefined || validText(thread[key], max),
+		) &&
+		(thread.integrator === undefined || validIdentity(thread.integrator))
 	);
 }
 function validThreadState(thread: Record<string, unknown>): boolean {
@@ -607,10 +691,7 @@ function validEventContent(event: Record<string, unknown>): boolean {
 		return false;
 	const messageMaximum =
 		event.kind === "create" || event.kind === "revise" ? MAX_EVENT_BYTES : MAX_COLLABORATION_EVENT_MESSAGE_UNITS;
-	return (
-		validText(event.message, messageMaximum) &&
-		validText(event.source, 2000, !["create", "revise", "carried-authority"].includes(event.kind))
-	);
+	return validText(event.message, messageMaximum) && validText(event.source, 2000, event.kind !== "carried-authority");
 }
 function readEvent(snapshot: unknown, thread: CollaborationThread, sequence: number): CollaborationEvent {
 	const event = isRecord(snapshot) ? snapshot.event : undefined;
@@ -829,7 +910,10 @@ export async function listCollaboration(
 	let offset = start;
 	for (; offset < keys.length && offset - start < 64 && items.length < limit; offset++) {
 		const thread = readThread(await session.snapshot(CollaborationThreads, keys[offset], context), keys[offset], true);
-		if (!query || [thread.title, thread.purpose, thread.id].some((value) => value.toLocaleLowerCase().includes(query)))
+		if (
+			!query ||
+			[thread.title, thread.purpose ?? "", thread.id].some((value) => value.toLocaleLowerCase().includes(query))
+		)
 			items.push(collaborationSummary(thread));
 	}
 	return {

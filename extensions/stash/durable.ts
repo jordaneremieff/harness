@@ -1440,6 +1440,8 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 									summary: `${scanned.payload.summary}${notice ? `\n\n## Redaction notice\n\n${notice}` : ""}`,
 								},
 								new Date(runtime.now()),
+								false,
+								task.input.handoverLink,
 							);
 							await runtime.commit(
 								() => ({

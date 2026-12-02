@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
-import { parseFrontmatter } from "./format.ts";
+import { parseFrontmatter, updateFrontmatter } from "./format.ts";
 import {
 	editStash,
 	MAX_STASH_BYTES,
@@ -16,6 +16,7 @@ import {
 	resolveStoreDir,
 	rotateStash,
 	transitionStash,
+	verifyHandoverLink,
 	writeStash,
 } from "./store.ts";
 
@@ -49,6 +50,66 @@ describe("resolveStoreDir", () => {
 	it("resolves relative overrides against the host agentDir", () => {
 		assert.equal(resolveStoreDir({ PI_STASH_DIR: "relative" }, "/agent"), "/agent/relative");
 	});
+});
+
+it("binds concurrent publications to their own ids and preserves the tag across body and lifecycle changes", async () => {
+	const store = join(dir, "handover-binding");
+	const sessionId = "12345678-1234-4234-8234-123456789abc";
+	const source = { operatorSource: { sessionId, snapshotId: "23456789-1234-4234-8234-123456789abc" } };
+	const threadId = `${sessionId}/${"a".repeat(32)}`;
+	const now = at("2026-07-24T10:00:00Z");
+	const input = { title: "Bound publication", summary: "Original body." };
+	const [a, b] = await Promise.all([
+		writeStash(store, input, now, source),
+		writeStash(store, input, now, { ...source, threadId }),
+	]);
+	const aRead = await readStash(store, a.record.id);
+	const bRead = await readStash(store, b.record.id);
+	assert.ok(aRead.ok && bRead.ok);
+	assert.deepEqual(await verifyHandoverLink(store, aRead.id, aRead.content), source);
+	assert.deepEqual(await verifyHandoverLink(store, bRead.id, bRead.content), { ...source, threadId });
+	assert.equal(
+		await verifyHandoverLink(store, bRead.id, updateFrontmatter(aRead.content, { id: bRead.id })),
+		undefined,
+	);
+	assert.equal(
+		await verifyHandoverLink(store, bRead.id, updateFrontmatter(bRead.content, { threadId: undefined })),
+		undefined,
+	);
+	assert.equal(
+		await verifyHandoverLink(
+			store,
+			aRead.id,
+			updateFrontmatter(aRead.content, {
+				operatorSource: { sessionId, snapshotId: "3456789a-1234-4234-8234-123456789abc" },
+			}),
+		),
+		undefined,
+	);
+	const key = join(store, ".handover-key");
+	assert.equal((await stat(key)).mode & 0o777, 0o600);
+	assert.equal((await stat(a.path)).mode & 0o777, 0o600);
+	await assert.rejects(
+		editStash(store, aRead.id, {
+			expectedDigest: aRead.digest,
+			edits: [{ oldText: `operatorSource: ${JSON.stringify(source.operatorSource)}`, newText: "fake" }],
+		}),
+	);
+	await editStash(store, aRead.id, {
+		expectedDigest: aRead.digest,
+		edits: [{ oldText: "Original body.", newText: "Revised body." }],
+	});
+	const picked = await transitionStash(store, aRead.id, { action: "activate" });
+	assert.match(picked.content, /Revised body/);
+	assert.deepEqual(await verifyHandoverLink(store, picked.id, picked.content), source);
+	await transitionStash(store, aRead.id, { action: "release" });
+	await rotateStash(store, aRead.id);
+	const replacement = await writeStash(store, input, now);
+	assert.notEqual(replacement.record.id, aRead.id);
+	await chmod(key, 0o644);
+	assert.equal(await verifyHandoverLink(store, bRead.id, bRead.content), undefined);
+	await rm(key);
+	assert.equal(await verifyHandoverLink(store, bRead.id, bRead.content), undefined);
 });
 
 describe("unavailable lifecycle metadata", () => {

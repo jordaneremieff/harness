@@ -59,14 +59,17 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		const handle = connected.data.handle;
 		const operationId = randomUUID();
 		const follows = randomUUID();
-		const prompt = { ...pane, operationId, follows, text: "Fix this paragraph." };
+		const prompt = { ...pane, operationId, follows, text: "Fix this paragraph.", authored: ["\tFix this paragraph. "] };
+		assert.equal((await post({ ...config, token: "0".repeat(64) }, "/prompt", prompt)).status, 403);
 		assert.equal((await post(config, "/prompt", { ...prompt, follows: "not a request ID" })).data.status, "rejected");
 		assert.deepEqual((await post(config, "/prompt", prompt)).data, { ok: true, status: "admitted", submissionId: "7" });
 		assert.equal(
 			(await post(config, "/prompt", { ...prompt, operationId: operationId.toUpperCase() })).data.status,
 			"admitted",
 		);
-		assert.deepEqual(calls, [{ handle, operationId, follows, title: "Test pane", text: prompt.text }]);
+		assert.deepEqual(calls, [
+			{ handle, operationId, follows, title: "Test pane", text: prompt.text, authored: prompt.authored },
+		]);
 		assert.equal((await post(config, "/prompt", { ...prompt, follows: randomUUID() })).data.status, "rejected");
 		assert.equal((await post(config, "/prompt", { ...prompt, text: "Different" })).data.status, "rejected");
 		assert.equal(calls.length, 1);

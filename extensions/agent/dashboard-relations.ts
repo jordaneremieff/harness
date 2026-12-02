@@ -104,7 +104,7 @@ export function relatedWork(seeds: ReadonlySet<string>, pages: readonly Collabor
 		threads.push({
 			id: thread.id,
 			title: thread.title,
-			purpose: thread.purpose.slice(0, 160),
+			purpose: thread.purpose?.slice(0, 160) ?? "",
 			updatedAt: thread.updatedAt,
 			closed: thread.closed,
 			members: thread.members.length,

@@ -47,15 +47,32 @@ export interface LivePrompt {
 	title?: string;
 	follows?: string;
 	text: string;
+	authored?: string[];
 }
-function isPromptBody(body: Record<string, unknown>): body is Pick<LivePrompt, "operationId" | "follows" | "text"> {
+function validAuthored(value: unknown): value is string[] | undefined {
+	if (value === undefined) return true;
+	// Up to 50 annotations plus the optional overall comment, in reader send order.
+	if (!Array.isArray(value) || !value.length || value.length > 51) return false;
+	let total = 0;
+	for (const part of value) {
+		if (typeof part !== "string" || !part.trim() || !validUnicode(part)) return false;
+		const bytes = Buffer.byteLength(part);
+		total += bytes;
+		if (bytes > 64 * 1024 || total > LIVE_PROMPT_BYTES) return false;
+	}
+	return true;
+}
+function isPromptBody(
+	body: Record<string, unknown>,
+): body is Pick<LivePrompt, "operationId" | "follows" | "text" | "authored"> {
 	return (
 		liveId(body.operationId) &&
 		(body.follows === undefined || liveId(body.follows)) &&
 		typeof body.text === "string" &&
 		!!body.text.trim() &&
 		validUnicode(body.text) &&
-		Buffer.byteLength(body.text) <= LIVE_PROMPT_BYTES
+		Buffer.byteLength(body.text) <= LIVE_PROMPT_BYTES &&
+		validAuthored(body.authored)
 	);
 }
 export type PromptReply = (status: "working" | "answer" | "error", text: string) => void;
@@ -783,7 +800,9 @@ export class LiveBridge {
 			if (size > LIVE_WIRE_BYTES) throw new Error("The live Markdown envelope exceeds its limit.");
 			chunks.push(bytes);
 		}
-		const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+		const value: unknown = JSON.parse(
+			new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks)),
+		);
 		if (!isRecord(value)) throw new Error("The live Markdown envelope is not an object.");
 		return value;
 	}
@@ -1025,12 +1044,12 @@ export class LiveBridge {
 		const rejected = (message: string) => ({ ok: true, status: "rejected", message });
 		if (!isPromptBody(body)) return rejected("Invalid live Markdown prompt; this request was not submitted.");
 		const handle = liveHandle(binding);
-		const { operationId: suppliedId, text, follows } = body;
+		const { operationId: suppliedId, text, follows, authored } = body;
 		// Receipts compare UUIDs without case, but a retry uses the exact ID that the route received.
 		const uuid = suppliedId.toLowerCase();
 		const operationId =
 			[...this.prompts.keys(), ...this.fencedPrompts.keys()].find((id) => id.toLowerCase() === uuid) ?? suppliedId;
-		const fingerprint = JSON.stringify({ handle, text, follows });
+		const fingerprint = JSON.stringify({ handle, text, follows, authored });
 		if (this.fencedPrompts.has(operationId))
 			return {
 				ok: true,
@@ -1054,7 +1073,7 @@ export class LiveBridge {
 		if (!prior && this.prompts.size + this.fencedPrompts.size >= 128)
 			return rejected("The live prompt receipt limit is reached; this request was not submitted.");
 		const title = pane?.document === binding.document && pane.view.kind !== "loading" ? pane.view.title : undefined;
-		const prompt = { operationId, handle, title, follows, text };
+		const prompt: LivePrompt = { operationId, handle, title, follows, text, authored };
 		const promise = Promise.resolve()
 			.then(() => {
 				if (this.closed) return { status: "rejected" as const, message: "The route closed before submission." };

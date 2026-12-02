@@ -26,7 +26,15 @@ import { DISTILL_SYSTEM_PROMPT } from "./distill.ts";
 import { type StashDurableContribution, type StashDurableHost, stashDurableContribution } from "./durable.ts";
 import { captureHint, type DistillInput, type IndependentCommandInput, readDistillInput } from "./launch.ts";
 import { mergeRedactionReports, redactSecretsWithReport } from "./redact.ts";
-import { editStash, rotateStash, transitionStash, listStashes, readStash, writeStash } from "./store.ts";
+import {
+	editStash,
+	rotateStash,
+	transitionStash,
+	listStashes,
+	readStash,
+	verifyHandoverLink,
+	writeStash,
+} from "./store.ts";
 
 const context = BACKGROUND_CONTEXT;
 const env = ["PI_HARNESS_FILE", "PI_STASH_WRITER_MODEL", "PI_STASH_WRITER_THINKING_LEVEL"].map(
@@ -2145,6 +2153,39 @@ test("native creation uses tool-free generation and captured publication metadat
 	assert.equal(await admitCreation(h), taskId, "completed admission stays idempotent");
 	assert.equal(h.faux.state.callCount, 1);
 	assert.equal((await h.root.agent(context)).thinkingLevel, "off");
+});
+
+test("the independent writer authenticates the ordinary invocation pointer, not generated fields", {
+	timeout: 30000,
+}, async (t) => {
+	const h = await startHarness(t);
+	const sessionId = "12345678-1234-4234-8234-123456789abc";
+	const snapshotId = "23456789-1234-4234-8234-123456789abc";
+	const threadId = `${sessionId}/${"a".repeat(32)}`;
+	const link = { operatorSource: { sessionId, snapshotId }, threadId };
+	h.faux.setResponses([
+		(request) => {
+			const prompt = request.messages.map(messageText).join("\n");
+			assert.match(prompt, /CAPTURED_SOURCE/);
+			assert.ok(!prompt.includes(snapshotId) && !prompt.includes(threadId));
+			return fauxAssistantMessage(
+				JSON.stringify({
+					title: "Bound background artifact",
+					summary: "The model provides only prose.",
+					operatorSource: { sessionId, snapshotId: "3456789a-1234-4234-8234-123456789abc" },
+					threadId: `${sessionId}/${"b".repeat(32)}`,
+				}),
+			);
+		},
+	]);
+	const taskId = await admitCreation(h, "ordinary-invocation", { ...creationInput(h), sessionId, handoverLink: link });
+	const settled = await h.harness.waitForTask(taskId, context);
+	assert.equal(settled.state.outcome.status, "completed", JSON.stringify(settled.state.outcome));
+	const receipt = await creationReceipt(h.root);
+	assert.equal(typeof receipt.id, "string");
+	const saved = await readStash(h.storeDir, String(receipt.id));
+	assert.ok(saved.ok);
+	assert.deepEqual(await verifyHandoverLink(h.storeDir, saved.id, saved.content), link);
 });
 
 test("native creation corrects malformed output once and redacts before publication", { timeout: 30000 }, async (t) => {

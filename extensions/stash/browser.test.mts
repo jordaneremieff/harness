@@ -94,7 +94,7 @@ function extension(copied: string[] = []) {
 	const command = commands.get("stash");
 	const shortcut = shortcuts.get("ctrl+alt+s");
 	assert.ok(command && shortcut);
-	return { command, shortcut, sent };
+	return { command, shortcut, sent, events: pi.events };
 }
 
 interface Run {
@@ -202,12 +202,12 @@ async function settled(check: () => boolean): Promise<void> {
 }
 
 /** Focus the search field with `/`, type a title to filter to it, wait until that exact record was read, and return to the list. */
-async function choose(frame: Frame, record: { id: string; title: string }): Promise<void> {
+async function choose(frame: Frame, record: { id: string; title: string }, ready?: RegExp): Promise<void> {
 	await until(frame, /stashes/);
 	frame.handleInput("/");
 	for (const key of record.title) frame.handleInput(key);
 	frame.handleInput("\r");
-	await until(frame, new RegExp(`id: ${escapePattern(record.id)}`));
+	await until(frame, ready ?? new RegExp(`id: ${escapePattern(record.id)}`));
 }
 
 const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -253,6 +253,47 @@ describe("ordinary stash browser", () => {
 			assert.ok(stored.ok && /^state: "active"$/m.test(stored.content));
 		});
 	}
+
+	it("reports a verified link only after the actual browser pickup", async () => {
+		const successor = SessionManager.inMemory(dir).getSessionId();
+		const sessionId = SessionManager.inMemory(dir).getSessionId();
+		const link = {
+			operatorSource: { sessionId, snapshotId: "23456789-1234-4234-8234-123456789abc" },
+			threadId: `${sessionId}/${"a".repeat(32)}`,
+		};
+		const { record } = await writeStash(
+			dir,
+			{ title: "Browser thread link", summary: "Continue from the summary." },
+			undefined,
+			link,
+		);
+		const { command, sent, events } = extension();
+		const picks: unknown[] = [];
+		events.on("harness:handover-pickup", (value) => picks.push(value));
+		const preview = context(
+			async (frame) => {
+				await choose(frame, record, /Continue from the summary/);
+			},
+			{ session: successor },
+		);
+		await command.handler("", preview.ctx);
+		assert.deepEqual(picks, []);
+		assert.equal(sent.length, 0);
+		const pickup = context(
+			async (frame) => {
+				await until(frame, /Continue from the summary/);
+				act(frame, "Pick up");
+				assert.deepEqual(picks, []);
+			},
+			{ session: successor },
+		);
+		await command.handler("", pickup.ctx);
+		assert.equal(sent.length, 1);
+		assert.ok(
+			sent[0].content.includes(`agent_inspect(${JSON.stringify({ view: "operator", ...link.operatorSource })})`),
+		);
+		assert.deepEqual(picks, [{ version: 1, sessionId: successor, handoverId: record.id, ...link }]);
+	});
 
 	it("delivers an operator note ahead of the handover; Cancel returns without pickup and an empty note is a plain pickup", async () => {
 		const title = `Noted pickup ${Date.now()}`;

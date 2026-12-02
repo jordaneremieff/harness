@@ -4205,6 +4205,40 @@ it("creates an ordinary primary's thread in its own thread storage without an ag
 	assert.equal(page.coverage.catalog.storages, 1, "agent views count the agent and omit the thread storage");
 });
 
+it("routes a verified handover only to its thread storage writer", async (t) => {
+	const root = fixtureRoot(t);
+	const calls: Array<{ storageId: string; method: string; params: unknown }> = [];
+	const manager = new AgentManager(
+		managerOptions(root, {
+			acquire: async (metadata) =>
+				fakeConnection(metadata, async (method, params) => {
+					calls.push({ storageId: metadata.storageId, method, params });
+					return { accepted: true };
+				}),
+		}),
+	);
+	t.after(() => manager.close());
+	const predecessorId = randomUUID();
+	const successorId = randomUUID();
+	const { record } = manager.catalog.createThreadStorage({
+		cwd: root,
+		agentDir: root,
+		packageDir: root,
+		model: { provider: "acme", modelId: "model-x" },
+		thinkingLevel: "off",
+		ownerId: predecessorId,
+	});
+	const threadId = `${record.storageId}/${"0".repeat(32)}`;
+	const handover = { threadId, predecessorId, successorId, handoverId: "handover" };
+	await assert.rejects(
+		manager.collaborate({ action: "accept-handover", ...handover }, { id: successorId, cwd: root }),
+		/Unknown collaboration action/u,
+	);
+	assert.deepEqual(calls, []);
+	await manager.acceptHandoverThread(handover);
+	assert.deepEqual(calls, [{ storageId: record.storageId, method: "collaboration-accept-handover", params: handover }]);
+});
+
 it("routes only long posts and closes to the segmented mutation operation", async (t) => {
 	const root = fixtureRoot(t);
 	const manager = new AgentManager(managerOptions(root));

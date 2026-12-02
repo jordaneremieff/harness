@@ -41,6 +41,7 @@ import { hostname } from "node:os";
 import { IntentParams, validateIntentInput } from "./effort-schema.ts";
 import { agentRunControlDoc } from "./run-control-state.ts";
 import { storageStatusPageInput, validateStatusSelectors } from "./storage-status.ts";
+import { OPERATOR_SNAPSHOT_GUIDANCE } from "./operator-provenance.ts";
 import { agentChildrenDoc, type AgentChild } from "./children.ts";
 import { captureProviderRecovery, linkProviderRecovery } from "./provider-block.ts";
 import {
@@ -680,7 +681,8 @@ const PositiveId = int({ minimum: 1 });
 const InspectParams = obj(
 	{
 		sessionId: opt(str({ minLength: 1, description: "Default: the calling conversation." })),
-		view: opt(StringEnum(["activity", "history", "branch", "search", "exact", "result"])),
+		view: opt(StringEnum(["activity", "history", "branch", "search", "exact", "result", "operator"])),
+		snapshotId: opt(str({ maxLength: 36, description: "Exact handover receipt; operator view only." })),
 		limit: opt(int({ minimum: 1 })),
 		cursor: opt(
 			map(unknown(), {
@@ -2875,7 +2877,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		...durable.defineTool({
 			name: "agent_inspect",
 			description:
-				"Read compact history or activity. Ordinary primary targets support activity/history over bounded latest-retained ancestry, not the live selected branch; pass a clipped entry's textCursor as cursor to page its complete allowed text. Durable targets include role/kind, readable text, named tool calls with argument summaries, and tool result excerpts. Truncation is marked. Use exact with entryId and offset 0 for retained redacted JSON; nextOffset continues it. Pass nextCursor as cursor: a history, branch or activity cursor keeps the view and filters of its read; a search continuation repeats view and query. Branch remains raw. Result uses submissionId, a conversation-qualified native requestId, or the separate retained operationId. Missing results return unavailable; supplied selectors must agree. Result answerContinuation pages readable answer text; receiptGroup.next pages recipient references with receiptCursor. When the request declared work, the answer is a state note: work.finalReport.read pages its final report with finalReport true. Follow each returned call unchanged. Images, signatures, and redacted thinking stay omitted.",
+				"Read compact history or activity. Ordinary primary targets support activity/history over bounded latest-retained ancestry, not the live selected branch; pass a clipped entry's textCursor as cursor to page its complete allowed text. Durable targets include role/kind, readable text, named tool calls with argument summaries, and tool result excerpts. Truncation is marked. Use exact with entryId and offset 0 for retained redacted JSON; nextOffset continues it. Pass nextCursor as cursor: a history, branch or activity cursor keeps the view and filters of its read; a search continuation repeats view and query. Branch remains raw. Result uses submissionId, a conversation-qualified native requestId, or the separate retained operationId. Missing results return unavailable; supplied selectors must agree. Result answerContinuation pages readable answer text; receiptGroup.next pages recipient references with receiptCursor. When the request declared work, the answer is a state note: work.finalReport.read pages its final report with finalReport true. Follow each returned call unchanged. Images, signatures, and redacted thinking stay omitted. " +
+				OPERATOR_SNAPSHOT_GUIDANCE,
 			parameters: InspectParams,
 			replay: "safe",
 			execute: async (args: InspectInput, _api, context) => {
@@ -2902,9 +2905,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 							"operationId",
 							"receiptCursor",
 							"finalReport",
+							"snapshotId",
 						]),
 					},
-					`Inspect of ${args.sessionId ?? "the calling conversation"} failed`,
+					args.view === "operator"
+						? "Operator snapshot read failed"
+						: `Inspect of ${args.sessionId ?? "the calling conversation"} failed`,
 					InspectToolOutputSchema,
 					context,
 				);
