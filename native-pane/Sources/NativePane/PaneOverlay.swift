@@ -37,6 +37,7 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     public func start() {
         if case .searching = anchor.status { recordVisibility(.searching) }
         anchor.onChange = { [weak self] in self?.apply($0) }
+        anchor.onOrderLost = { [weak self] in self?.restoreOrder() }
         anchor.onMarker = { [weak self] in self?.onChange?() }
         anchor.start()
         activation = NSWorkspace.shared.notificationCenter.addObserver(
@@ -55,11 +56,12 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     private let paneLog: Logger
 
     public init(background: @escaping () -> NSColor, logger: Logger, eventDriven: Bool = false) {
-        anchor = TerminalAnchor(eventDriven: eventDriven, logger: logger)
         paneLog = logger
         let bounds = NSRect(x: 0, y: 0, width: 640, height: 480)
         content = PaneContentView(frame: bounds, background: background)
-        window = PaneWindow(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let window = PaneWindow(contentRect: bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        self.window = window
+        anchor = TerminalAnchor(eventDriven: eventDriven, logger: logger, panel: CGWindowID(exactly: window.windowNumber))
         window.contentView = content
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -129,16 +131,20 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     private func order() {
         guard let placement, window.isVisible else { return }
         let active = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if let cover = placement.coveredBy {
-            if window.level != .normal { window.level = .normal }
-            window.order(.below, relativeTo: Int(cover))
-        } else if active == placement.host || active == ProcessInfo.processInfo.processIdentifier {
+        if placement.coveredBy == nil, active == placement.host || active == ProcessInfo.processInfo.processIdentifier {
             if window.level != .floating { window.level = .floating }
             window.orderFrontRegardless()
         } else {
-            if window.level != .normal { window.level = .normal }
-            if let number = placement.window { window.order(.above, relativeTo: Int(number)) }
+            restoreOrder()
         }
+    }
+
+    /// Restore the panel immediately above its backing window without crossing a dialog or
+    /// another application that is already above the host. The content and focus do not change.
+    func restoreOrder() {
+        guard ready, window.isVisible, let placement else { return }
+        if window.level != .normal { window.level = .normal }
+        if let number = placement.window { window.order(.above, relativeTo: Int(number)) }
     }
 
     /// Gives the keyboard back to the terminal. The pane is a non-activating panel, so the

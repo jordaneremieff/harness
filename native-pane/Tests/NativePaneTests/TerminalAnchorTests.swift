@@ -40,6 +40,31 @@ import Testing
         #expect(!TerminalAnchor.backsPane(nil, host: 42, pane: pane))
     }
 
+    @Test func checksThePanelAgainstTheBackingWindowAndItsOverlappingHostWindows() {
+        let frame = CGRect(x: 120, y: 100, width: 380, height: 210)
+        func row(_ id: CGWindowID, _ pid: pid_t, _ bounds: CGRect = frame, layer: Int = 0) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
+             kCGWindowIsOnscreen as String: true, kCGWindowBounds as String: bounds.dictionaryRepresentation]
+        }
+        let host = row(7, 42), panel = row(8, 43), dialog = row(9, 42), otherApp = row(10, 44)
+        let beside = row(11, 42, frame.offsetBy(dx: frame.width, dy: 0)), floating = row(12, 42, layer: 3)
+        func order(_ frontToBack: [[String: Any]]) -> (cover: CGWindowID?, lost: Bool) {
+            AnchorWorker.windowOrder(frontToBack, host: 42, window: 7, panel: 8, over: frame)
+        }
+        #expect(!order([otherApp, beside, floating, panel, host]).lost)
+        #expect(order([otherApp, beside, floating, panel, host]).cover == nil)
+        #expect(order([otherApp, host]).lost)
+        #expect(!order([dialog, otherApp, panel, host]).lost)
+        #expect(order([dialog, otherApp, host]).lost)
+        let secondDialog = row(13, 42)
+        let aboveLowerDialog = order([dialog, panel, secondDialog, host])
+        #expect(aboveLowerDialog.cover == 13)
+        #expect(aboveLowerDialog.lost)
+        #expect(!order([otherApp]).lost)
+        #expect(!order([row(7, 99)]).lost)
+        #expect(!order([row(7, 42, .zero)]).lost)
+    }
+
     @Test func namesTheHostWindowOnlyWhenOneRecordFits() {
         let frame = CGRect(x: 0, y: 31, width: 1518, height: 522)
         func info(_ number: CGWindowID, title: String) -> [String: Any] {

@@ -19,6 +19,22 @@ struct PaneOverlayTests {
         #expect(overlay.window.frame == CGRect(x: 988, y: 89, width: 803, height: 161))
     }
 
+    @Test func lowersThePanelEvenWithoutARelativeWindowNumber() throws {
+        let overlay = PaneOverlay(background: { .clear }, logger: Logger(subsystem: "test.NativePane", category: "overlay"))
+        defer { overlay.stop() }
+        let screens = NSScreen.screens.map(\.frame)
+        let right = screens.map(\.maxX).max() ?? 0
+        let frame = CGRect(x: right + 4000, y: 100, width: 40, height: 40)
+        overlay.window.setFrame(frame, display: false)
+        try #require(!screens.contains { $0.intersects(overlay.window.frame) })
+        overlay.apply(.placed(.init(frame: frame, host: 0, window: nil, coveredBy: nil, covers: [])))
+        try #require(overlay.window.isVisible)
+        overlay.window.level = .floating
+        overlay.restoreOrder()
+        #expect(overlay.window.level == .normal)
+        #expect(!overlay.window.isKeyWindow)
+    }
+
     @Test func distinguishesAFullCoverFromAnUnconfirmedOrConcealedAnchor() {
         let overlay = PaneOverlay(background: { .black }, logger: Logger(subsystem: "test.NativePane", category: "overlay"))
         overlay.ready = false

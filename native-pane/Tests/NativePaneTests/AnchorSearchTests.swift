@@ -1,7 +1,33 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import Testing
 @testable import NativePane
+
+@Suite struct LiveTreeReplies {
+    @Test func treatsAnUnansweredRequestToAReapedProcessAsMissing() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try child.run()
+        let owner = AXUIElementCreateApplication(child.processIdentifier)
+        child.waitUntilExit()
+        guard case .missing = LiveTree.reply(.cannotComplete, nil as CFTypeRef?, owner: owner) else {
+            Issue.record("A reply with cannotComplete kept an element of a reaped process")
+            return
+        }
+    }
+
+    @Test func keepsUnansweredRequestsToLiveAndUnknownOwnersBusy() {
+        let live = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let unknown = AXUIElementCreateSystemWide()
+        for owner in [live, unknown] {
+            guard case .busy = LiveTree.reply(.cannotComplete, nil as CFTypeRef?, owner: owner) else {
+                Issue.record("A reply with cannotComplete discarded an element without proof of process exit")
+                continue
+            }
+        }
+    }
+}
 
 /// A screen of applications, windows and elements that answers like the accessibility interface,
 /// counts requests and can make elements answer late.

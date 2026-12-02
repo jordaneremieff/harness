@@ -73,6 +73,8 @@ public final class TerminalAnchor {
     public private(set) var status: Status = .searching
     public var onChange: ((Status) -> Void)?
     public var onMarker: (() -> Void)?
+    /// The placement is unchanged, but the panel is outside its place in the window stack.
+    var onOrderLost: (() -> Void)?
 
     /// One step of the worker.
     private let read: @Sendable (String) -> AnchorWorker.Result
@@ -104,11 +106,11 @@ public final class TerminalAnchor {
         self.init(eventDriven: eventDriven, logger: nil)
     }
 
-    init(eventDriven: Bool, logger: Logger?) {
+    init(eventDriven: Bool, logger: Logger?, panel: CGWindowID? = nil) {
         self.eventDriven = eventDriven
         self.logger = logger
         feed = StackingFeed.start(logger: logger)
-        let worker = AnchorWorker(feed: feed, eventDriven: eventDriven, logger: logger)
+        let worker = AnchorWorker(feed: feed, eventDriven: eventDriven, logger: logger, panel: panel)
         read = { worker.step(marker: $0) }
         windowInfo = Self.windowServerInfo
         idleInterval = nil
@@ -258,6 +260,7 @@ public final class TerminalAnchor {
         install(result.subscription)
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let next: Status
+        var orderLost = false
         switch result.state {
         case .untrusted: next = .untrusted
         case .searching: next = .searching
@@ -265,7 +268,9 @@ public final class TerminalAnchor {
             // This step may have read its place before the check; read it again.
             next = status
             wakePending = true
-        case .placed(let raw): next = .placed(raw.placement(primaryHeight: primaryHeight))
+        case .placed(let raw):
+            next = .placed(raw.placement(primaryHeight: primaryHeight))
+            orderLost = raw.orderLost
         case .concealed(let raw, let reason):
             recordConcealment(reason)
             next = .concealed(raw.placement(primaryHeight: primaryHeight))
@@ -291,6 +296,8 @@ public final class TerminalAnchor {
         if next != status {
             status = next
             onChange?(next)
+        } else if orderLost {
+            onOrderLost?()
         }
         let idle = idleInterval ?? (eventDriven && subscription?.paneGeometry == true ? 0.5 : 0.1)
         schedule(interval: result.slow ? 1 : Date() < fastUntil ? (eventDriven ? 1.0 / 30 : 1.0 / 60) : idle)
@@ -353,6 +360,7 @@ final class AnchorWorker: @unchecked Sendable {
         var window: CGWindowID?
         var coveredBy: CGWindowID?
         var covers: [CGRect] = []
+        var orderLost = false
 
         func placement(primaryHeight: CGFloat) -> TerminalAnchor.Placement {
             TerminalAnchor.Placement(
@@ -427,6 +435,7 @@ final class AnchorWorker: @unchecked Sendable {
     private var coversAt = Date.distantPast
     private let feed: StackingFeed?
     private let logger: Logger?
+    private let panel: CGWindowID?
     private var lastCoverScan: CoverDiagnostic?
 
     private struct CoverDiagnostic: Equatable {
@@ -470,10 +479,11 @@ final class AnchorWorker: @unchecked Sendable {
     private var subscription: Subscription?
     private var observedPair: (AXUIElement, AXUIElement)?
 
-    init(feed: StackingFeed?, eventDriven: Bool = false, logger: Logger? = nil) {
+    init(feed: StackingFeed?, eventDriven: Bool = false, logger: Logger? = nil, panel: CGWindowID? = nil) {
         self.feed = feed
         self.eventDriven = eventDriven
         self.logger = logger
+        self.panel = panel
     }
 
     func step(marker: String) -> Result {
@@ -536,7 +546,10 @@ final class AnchorWorker: @unchecked Sendable {
         let windowFrame = window.flatMap { tree.frame($0).value }
         let minimised = window.flatMap { (tree.read($0, kAXMinimizedAttribute).value as? NSNumber)?.boolValue } ?? false
         let number = windowFrame.flatMap { verifiedWindow(host: host, frame: $0, title: window.flatMap(title)) }
-        let coveredBy = number.flatMap { Self.hostWindowAbove(host: host, window: $0, over: frame) }
+        let order = number.flatMap { window -> (cover: CGWindowID?, lost: Bool)? in
+            guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow], window) as? [[String: Any]] else { return nil }
+            return Self.windowOrder(list, host: host, window: window, panel: panel, over: frame)
+        }
         let stacking = feed?.latest
         if let window, frame != coversFrame || stacking?.generation != coversGeneration || Date() >= coversAt.addingTimeInterval(Self.coverInterval) {
             // A scan that runs out of time or requests keeps the last covers and runs again on
@@ -558,7 +571,7 @@ final class AnchorWorker: @unchecked Sendable {
                 coversAt = Date()
             }
         }
-        let placement = RawPlacement(frame: frame, host: host, window: number, coveredBy: coveredBy, covers: covers)
+        let placement = RawPlacement(frame: frame, host: host, window: number, coveredBy: order?.cover, covers: covers, orderLost: order?.lost ?? false)
         let hidden = NSRunningApplication(processIdentifier: host)?.isHidden ?? false
         if minimised { return .concealed(placement, .minimised) }
         if hidden { return .concealed(placement, .applicationHidden) }
@@ -618,20 +631,28 @@ final class AnchorWorker: @unchecked Sendable {
         return cachedWindow
     }
 
-    /// The lowest window of `host` below the floating level that lies above `window` and over
-    /// `frame`, given in accessibility (top-left) coordinates.
-    static func hostWindowAbove(host: pid_t, window: CGWindowID, over frame: CGRect) -> CGWindowID? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], window) as? [[String: Any]] else { return nil }
-        var lowest: CGWindowID?
-        for info in list where (info[kCGWindowOwnerPID as String] as? pid_t) == host {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer < Int(CGWindowLevelForKey(.floatingWindow)),
+    /// Reads the front-to-back stack down to the backing window. The panel belongs above that
+    /// window and below any overlapping dialog of the host. Other apps are not evidence of loss.
+    static func windowOrder(_ list: [[String: Any]], host: pid_t, window: CGWindowID, panel: CGWindowID?, over frame: CGRect) -> (cover: CGWindowID?, lost: Bool) {
+        var cover: CGWindowID?
+        var sawPanel = false
+        var aboveCover = false
+        for info in list {
+            guard let number = info[kCGWindowNumber as String] as? CGWindowID else { continue }
+            if number == window {
+                let backed = TerminalAnchor.backsPane(info, host: host, pane: frame)
+                return (cover, panel != nil && backed && (!sawPanel || aboveCover))
+            }
+            if number == panel { sawPanel = true; continue }
+            guard (info[kCGWindowOwnerPID as String] as? pid_t) == host,
+                  let layer = info[kCGWindowLayer as String] as? Int, layer < Int(CGWindowLevelForKey(.floatingWindow)),
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.intersects(frame),
-                  let number = info[kCGWindowNumber as String] as? CGWindowID
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.intersects(frame)
             else { continue }
-            lowest = number
+            cover = number
+            if sawPanel { aboveCover = true }
         }
-        return lowest
+        return (cover, false)
     }
 
     // MARK: - Search

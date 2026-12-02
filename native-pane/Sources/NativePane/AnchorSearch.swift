@@ -1,9 +1,10 @@
 import Foundation
 import ApplicationServices
 import CoreGraphics
+import Darwin
 
-/// One answer of the accessibility interface: a value, no value, or no answer within the
-/// messaging timeout because the application is busy.
+/// One answer of the accessibility interface: a value, no value, or an unanswered request
+/// whose owner is not known to have exited.
 enum Reply<Value> {
     case value(Value)
     case missing
@@ -623,21 +624,15 @@ final class LiveTree: AccessibilityTree {
         var bounded = CFRange(location: range.location, length: min(range.length, limit))
         guard bounded.length > 0, let parameter = AXValueCreate(.cfRange, &bounded) else { return .missing }
         var result: CFTypeRef?
-        switch AXUIElementCopyParameterizedAttributeValue(node, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result) {
-        case .success: return (result as? String).map(Reply.value) ?? .missing
-        case .cannotComplete: return .busy
-        default: return .missing
-        }
+        let error = AXUIElementCopyParameterizedAttributeValue(node, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result)
+        return map(Self.reply(error, result, owner: node)) { $0 as? String }
     }
 
     func element(at point: CGPoint, in application: pid_t) -> Reply<AXUIElement> {
+        let app = AXUIElementCreateApplication(application)
         var result: AXUIElement?
-        let error = AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(application), Float(point.x), Float(point.y), &result)
-        switch error {
-        case .success: return result.map(Reply.value) ?? .missing
-        case .cannotComplete: return .busy
-        default: return .missing
-        }
+        let error = AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &result)
+        return Self.reply(error, result, owner: app)
     }
 
     func same(_ first: AXUIElement, _ second: AXUIElement) -> Bool {
@@ -646,14 +641,20 @@ final class LiveTree: AccessibilityTree {
 
     func read(_ node: AXUIElement, _ name: String) -> Reply<CFTypeRef> {
         var result: CFTypeRef?
-        return Self.reply(AXUIElementCopyAttributeValue(node, name as CFString, &result), result)
+        let error = AXUIElementCopyAttributeValue(node, name as CFString, &result)
+        return Self.reply(error, result, owner: node)
     }
 
-    static func reply(_ error: AXError, _ result: CFTypeRef?) -> Reply<CFTypeRef> {
+    static func reply<Value>(_ error: AXError, _ result: Value?, owner: AXUIElement) -> Reply<Value> {
         switch error {
-        case .success: result.map(Reply.value) ?? .missing
-        case .cannotComplete: .busy
-        default: .missing
+        case .success: return result.map(Reply.value) ?? .missing
+        case .cannotComplete:
+            // A retained element can still give its PID after its process exits, even though
+            // requests fail with the same error as an unanswered request from a live process.
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(owner, &pid) == .success, pid > 0 else { return .busy }
+            return kill(pid, 0) == -1 && errno == ESRCH ? .missing : .busy
+        default: return .missing
         }
     }
 

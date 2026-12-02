@@ -18,6 +18,36 @@ private final class PlacementReads: Sendable {
     }
 }
 
+@MainActor @Test func onlyAFreshUnchangedPlacementReportsLostOrder() async {
+    enum Event: Equatable { case placed, concealed, lost, unexpected }
+    let step = Mutex(0)
+    let anchor = TerminalAnchor(read: { _ in
+        let i = step.withLock { let i = $0; $0 += 1; return i }
+        let place = AnchorWorker.RawPlacement(frame: CGRect(x: 100, y: 100, width: 400, height: 300), host: 42, window: 7, orderLost: i >= 3)
+        switch i {
+        case 2: return AnchorWorker.Result(state: .unchanged)
+        case 3: return AnchorWorker.Result(state: .concealed(place, .applicationHidden))
+        default: return AnchorWorker.Result(state: .placed(place))
+        }
+    }, windowInfo: { _ in nil }, idleInterval: 0.02)
+    let (events, writer) = AsyncStream<Event>.makeStream()
+    anchor.onChange = { state in
+        switch state {
+        case .placed: writer.yield(.placed)
+        case .concealed: writer.yield(.concealed)
+        default: writer.yield(.unexpected)
+        }
+    }
+    anchor.onOrderLost = { writer.yield(.lost); writer.finish() }
+    let deadline = DispatchWorkItem { writer.finish() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: deadline)
+    defer { deadline.cancel(); anchor.stop() }
+    anchor.start()
+    var received: [Event] = []
+    for await event in events { received.append(event) }
+    #expect(received == [.placed, .concealed, .placed, .lost])
+}
+
 @MainActor @Test func aStalledPlacementStaysHiddenUntilAFreshRead() async {
     let reads = PlacementReads()
     let anchor = TerminalAnchor(read: { _ in reads.next() }, windowInfo: { _ in nil }, idleInterval: 60)
