@@ -27,7 +27,7 @@ export function planningBudgetSourceId(ownerId: string, producerIdentity: string
 		.digest("hex")}`;
 }
 export function planningBudgetBody(identity: string, tokens: number, budget: number, model: string): string {
-	return `Conversation ${identity} reached ${tokens} context tokens, at or above its planning budget of ${budget} for ${model}. The budget is a planning preference, not a limit.`;
+	return `Conversation ${identity} reached ${tokens} context tokens, at or above its planning budget of ${budget} for ${model}. The conversation receives a separate notice when eligible. The budget is a planning preference, not a limit.`;
 }
 export function planningBudgetSelfId(headId: number, runId: number): string {
 	return `agent.budget:${headId}:${runId}`;
