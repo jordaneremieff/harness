@@ -37,9 +37,11 @@ import {
 	DraftSchema,
 	draftAssessment,
 	freshReading,
-	isReading,
+	isReadingResult,
 	type Reading,
-	type ReadingCompletion,
+	readingAccounting,
+	type ReadingResult,
+	type ReadingRoute,
 	type RequestText,
 	requestText,
 	splitDraft,
@@ -227,7 +229,7 @@ export function pillarsDurableContribution(
 		panel: { version: 1, entry: "./operator-panel.ts", export: "operatorPanel", command: "pillars" },
 		commands: [pillarsCommand],
 		async create(host) {
-			const { GenerationTask, ToolTask, defineExtension, defineTool, hook, section } = host.durable;
+			const { GenerationTask, ProviderDoc, ToolTask, defineExtension, defineTool, hook, section } = host.durable;
 			publisher.stopFactory();
 			const stopSettings = publishSettings(publisher.bus, { agentDir: host.agentDir });
 			host.onClose(stopSettings);
@@ -313,15 +315,27 @@ export function pillarsDurableContribution(
 				);
 			}
 
-			async function conversationModel(
-				api: Durable.ToolExecutionApi,
-				context: Context,
-			): Promise<ReadingCompletion | string> {
+			async function conversationModel(api: Durable.ToolExecutionApi, context: Context): Promise<ReadingRoute> {
 				const reference = (await api.agent(context)).model;
-				if (reference === undefined) return "the conversation has no selected model";
+				if (reference === undefined) return { reason: "the conversation has no selected model" };
 				const model = api.models.getModel(reference.provider, reference.modelId);
-				if (model === undefined) return "the conversation's model is not in the model catalog";
-				return (modelContext, options) => api.models.completeSimple(model, modelContext, options);
+				if (model === undefined)
+					return {
+						model: { provider: reference.provider, id: reference.modelId },
+						reason: "the conversation's model is not in the model catalog",
+					};
+				const sessionId = (await api.snapshot(ProviderDoc, api.conversationId, context))?.sessionId;
+				if (!sessionId) return { model, reason: "the conversation has no provider session identity" };
+				return {
+					model,
+					async complete(modelContext, options) {
+						const message = await api.models.completeSimple(model, modelContext, { ...options, sessionId });
+						const notDispatched =
+							(message.stopReason === "error" || message.stopReason === "aborted") &&
+							message.diagnostics?.some((item) => item.type === "harness.provider.not_dispatched");
+						return { message, notDispatched };
+					},
+				};
 			}
 
 			/** The conversation's own model reads the request, the draft and the inventory without the conversation. */
@@ -330,17 +344,17 @@ export function pillarsDurableContribution(
 				inventory: string,
 				api: Durable.ToolExecutionApi,
 				context: Context,
-			): Promise<Reading> {
-				const prior = await api.memo<JsonValue>(READING_MEMO, context);
-				if (isReading(prior)) return prior;
+			): Promise<ReadingResult | undefined> {
+				const prior = await api.memo(READING_MEMO, context);
+				if (prior !== undefined) return isReadingResult(prior) ? prior : undefined;
 				const reading = await freshReading(
 					await conversationModel(api, context),
 					{ request: await conversationRequest(api, context), draft, inventory },
 					context.abortSignal,
 				);
 				if (context.abortSignal?.aborted) return reading;
-				const stored = await api.memo<JsonValue>(READING_MEMO, reading, context);
-				return isReading(stored) ? stored : reading;
+				const stored = await api.memo(READING_MEMO, reading, context);
+				return isReadingResult(stored) ? stored : undefined;
 			}
 
 			/** HookApi exposes no agent; the contract resolves it through the host Harness. */
@@ -435,10 +449,25 @@ export function pillarsDurableContribution(
 				);
 			}
 
-			/** The reading that this call's execution stored, or a stated absence. */
-			async function storedReading(api: Durable.HookApi, context: Context): Promise<Reading> {
-				const stored = await api.memo<JsonValue>(READING_MEMO, context);
-				return isReading(stored) ? stored : NO_READING;
+			async function storedReading(
+				api: Pick<Durable.HookApi, "memo">,
+				context: Context,
+			): Promise<ReadingResult | undefined> {
+				const stored = await api.memo(READING_MEMO, context);
+				return isReadingResult(stored) ? stored : undefined;
+			}
+
+			/** A host-written settlement can replace the tool's own result after its provider response was memoized. */
+			async function retainReading(
+				call: Durable.ToolHookCall,
+				result: Durable.ToolExecutionResult,
+				api: Durable.HookApi,
+				context: Context,
+			) {
+				if (call.name !== "pillars" || result.usage !== undefined) return undefined;
+				const reading = await storedReading(api, context);
+				if (reading === undefined) return undefined;
+				return { ...result, ...readingAccounting({ ...(result.details as Record<string, JsonValue>) }, reading) };
 			}
 
 			/**
@@ -468,7 +497,7 @@ export function pillarsDurableContribution(
 							model: [
 								{
 									role: "user",
-									content: draftAssessment(draft, reading, "nested"),
+									content: draftAssessment(draft, reading?.reading ?? NO_READING, "nested"),
 									timestamp: Date.now(),
 								},
 							],
@@ -531,24 +560,28 @@ export function pillarsDurableContribution(
 							async execute(args, api, context) {
 								const input = parsedInput(args);
 								const result = await access(catalog, input.source, context.abortSignal);
-								if (result.schema === "pillars-source") await recordDelivery(result, api, context);
-								const reading =
-									result.schema === "pillars-source" && input.draft !== undefined
-										? await readDraft(input.draft, result.text, api, context)
-										: undefined;
-								if (result.schema === "pillars-source-error")
+								if (result.schema === "pillars-source-error") {
+									const prior = input.draft === undefined ? undefined : await storedReading(api, context);
+									const accounting = readingAccounting(result, prior);
 									return {
 										output: [{ type: "text", text: JSON.stringify(result) }],
 										isError: true,
-										details: asDetails(result),
+										...accounting,
+										details: asDetails(accounting.details),
 									};
+								}
+								await recordDelivery(result, api, context);
+								const reading =
+									input.draft === undefined ? undefined : await readDraft(input.draft, result.text, api, context);
+								const accounting = readingAccounting(result, reading);
 								return {
 									output: [{ type: "text", text: JSON.stringify(result) }],
-									details: asDetails(result),
+									...accounting,
+									details: asDetails(accounting.details),
 									diagnostics:
-										input.draft === undefined || reading === undefined
+										input.draft === undefined
 											? []
-											: assessmentDiagnostics(input.draft, reading, context.abortSignal),
+											: assessmentDiagnostics(input.draft, reading?.reading ?? NO_READING, context.abortSignal),
 								};
 							},
 						}),
@@ -610,7 +643,7 @@ export function pillarsDurableContribution(
 									(diagnostic) => diagnostic.code !== undefined && HOST_RESULT_CODES.has(diagnostic.code),
 								)
 							)
-								return undefined;
+								return retainReading(call, result, api, context);
 							await observeSafely(context, () => observeResult(call, result, api, context));
 							await assessNested(call, result, api, context);
 							return undefined;

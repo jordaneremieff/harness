@@ -26,7 +26,8 @@ import {
 	draftAssessment,
 	DraftSchema,
 	freshReading,
-	type Reading,
+	readingAccounting,
+	type ReadingResult,
 	requestText,
 	splitDraft,
 } from "./draft.ts";
@@ -281,12 +282,25 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			});
 		}
 	}
-	function sendAssessment(toolCallId: string, draft: string, reading: Reading): void {
+	function sendAssessment(toolCallId: string, draft: string, reading: ReadingResult): void {
+		const nested = nestedCall(toolCallId);
 		pi.sendMessage(
 			{
 				customType: "pillars-draft",
-				content: draftAssessment(draft, reading, nestedCall(toolCallId) ? "nested" : "model"),
+				content: draftAssessment(draft, reading.reading, nested ? "nested" : "model"),
 				display: false,
+				// Pi counts nested usage on the parent result but does not retain child details.
+				...(nested
+					? {
+							details: {
+								toolCallId,
+								reading: reading.attempt,
+								...(reading.usage === undefined
+									? {}
+									: { allocation: { countedOn: "native-tool-result", usage: reading.usage } }),
+							},
+						}
+					: {}),
 			},
 			{ triggerTurn: false },
 		);
@@ -297,30 +311,35 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		draft: string,
 		inventory: string,
 		signal: AbortSignal | undefined,
-	): Promise<Reading> {
+	): Promise<ReadingResult> {
 		const model = ctx.model;
 		const messages = ctx.sessionManager
 			.getBranch()
 			.flatMap((entry) => (entry.type === "message" && entry.message.role === "user" ? [entry.message] : []));
 		return freshReading(
 			model === undefined
-				? "the session has no selected model"
-				: (context, streamOptions) => ctx.modelRegistry.streamSimple(model, context, streamOptions).result(),
+				? { reason: "the session has no selected model" }
+				: {
+						model,
+						complete: async (context, streamOptions) => ({
+							message: await ctx.modelRegistry.streamSimple(model, context, streamOptions).result(),
+						}),
+					},
 			{ request: requestText(messages), draft, inventory },
 			signal,
 		);
 	}
-	/** The assessment task follows the result; cancellation before it is sent leaves none. */
 	async function assessDraft(
 		ctx: ExtensionContext,
 		toolCallId: string,
-		draft: string,
+		draft: string | undefined,
 		inventory: string,
 		signal: AbortSignal | undefined,
-	): Promise<void> {
-		if (signal?.aborted) return;
+	): Promise<ReadingResult | undefined> {
+		if (draft === undefined) return undefined;
 		const reading = await readDraft(ctx, draft, inventory, signal);
 		if (!signal?.aborted) sendAssessment(toolCallId, draft, reading);
+		return reading;
 	}
 	pi.on("tool_call", async (event, ctx) => {
 		await observe(event, ctx, "tool_request");
@@ -360,14 +379,14 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 				);
 			}
 			const result = await access(catalog, input.source, signal);
-			if (result.schema === "pillars-source" && delivered.size < 4096 && Buffer.byteLength(id) <= 256) {
+			const content = [{ type: "text" as const, text: JSON.stringify(result) }];
+			if (result.schema === "pillars-source-error") return { content, details: result, isError: true };
+			if (delivered.size < 4096 && Buffer.byteLength(id) <= 256) {
 				const { resource, offset, endOffset, bodyBytes, referenceBodyDigest } = result;
 				delivered.set(id, { resource, offset, endOffset, bodyBytes, referenceBodyDigest });
 			}
-			if (result.schema === "pillars-source-error")
-				return { content: [{ type: "text", text: JSON.stringify(result) }], details: result, isError: true };
-			if (input.draft !== undefined) await assessDraft(ctx, id, input.draft, result.text, signal);
-			return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+			const reading = await assessDraft(ctx, id, input.draft, result.text, signal);
+			return { content, ...readingAccounting(result, reading) };
 		},
 	});
 	pi.registerTool({

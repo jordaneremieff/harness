@@ -158,7 +158,13 @@ it("replaces terminal raw text, keeps stream/result agreement and partial usage,
 	const raw =
 		"Weekly usage limit reached: token limit exceeded; reset 2026-10-11 00:00; api_key=sk-abcdefghijklmnopqrstuv";
 	let calls = 0;
-	const original = { ...answerMessage("partial progress"), stopReason: "error" as const, errorMessage: raw };
+	const serviceDiagnostic = { type: "test.provider", timestamp: 1 };
+	const original = {
+		...answerMessage("partial progress"),
+		stopReason: "error" as const,
+		errorMessage: raw,
+		diagnostics: [serviceDiagnostic, { type: "harness.provider.not_dispatched", timestamp: 2 }],
+	};
 	const context = { messages: [] };
 	const before = structuredClone(context);
 	models.streamSimple = (_model, received, options) => {
@@ -182,6 +188,8 @@ it("replaces terminal raw text, keeps stream/result agreement and partial usage,
 	assert.deepEqual(terminal?.type === "error" ? terminal.error : undefined, result);
 	assert.deepEqual(result.content, original.content);
 	assert.deepEqual(result.usage, original.usage);
+	assert.deepEqual(result.diagnostics, [serviceDiagnostic], "a provider cannot attest that the host blocked it");
+	assert.equal(original.diagnostics.length, 2, "the provider's original message remains intact");
 	assert.equal(original.errorMessage, raw);
 	const block = await host.harness.commit((tx) => readProviderBlock(tx, 1 as ConversationId), BACKGROUND_CONTEXT);
 	assert.ok(block);
@@ -198,6 +206,7 @@ it("replaces terminal raw text, keeps stream/result agreement and partial usage,
 	assert.doesNotMatch(notes[0].evidence, /abcdefghijkl/u);
 	const repeated = await adapter.models.completeSimple(model, context, { sessionId });
 	assert.equal(repeated.errorMessage, PROVIDER_BLOCK_ERROR);
+	assert.deepEqual(repeated.diagnostics, [{ type: "harness.provider.not_dispatched", timestamp: repeated.timestamp }]);
 	assert.equal(isContextOverflow(repeated), false);
 	assert.equal(isRetryableAssistantError(repeated), false);
 	assert.deepEqual(

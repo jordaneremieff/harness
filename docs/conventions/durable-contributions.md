@@ -393,6 +393,15 @@ surface. A model answer or an idle root does not prove publication succeeded.
   for the upstream API boundary.
 - Shared external stores, such as the memory corpus, stash store, clipboard
   archive, and policy store, stay external. Do not copy them into documents.
+- A model call from a tool uses the conversation's `ProviderDoc.sessionId`.
+  The host marks an assistant result that ends before it calls the provider
+  delegate with the diagnostic `harness.provider.not_dispatched`. This includes
+  a retained quota block. The host reserves this type and discards it from a
+  delegate's terminal result. Absence of the diagnostic does not establish that a
+  request reached the service or incurred a charge. Neither terminal error text
+  nor zero usage distinguishes a host refusal from a provider failure. Return
+  reported spend on the tool result's `usage`; the host accounts for it at
+  settlement, including for a nested call.
 - Model-facing usage guidance belongs in a prompt section of the contribution.
   Native codemode returns successful nested values without their info diagnostics.
   If a nested result requires a model assessment, use a public model-visible

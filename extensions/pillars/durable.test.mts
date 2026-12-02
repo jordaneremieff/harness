@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, SimpleStreamOptions, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -129,11 +129,16 @@ async function openContribution(
 		readonly storage?: Durable.Storage;
 		readonly extra?: readonly Durable.Extension[];
 		readonly publisher?: Parameters<typeof pillarsDurableContribution>[1];
+		readonly reading?: (options: SimpleStreamOptions | undefined) => AssistantMessage;
 	} = {},
 ) {
 	const faux = fauxProvider();
 	const models = createModels();
 	models.setProvider(faux.provider);
+	if (options.reading !== undefined) {
+		const reading = options.reading;
+		models.completeSimple = async (_model, _context, request) => reading(request);
+	}
 	const registry = Durable.createRegistry();
 	registry.install(CodingTools);
 	for (const extra of options.extra ?? []) registry.install(extra);
@@ -601,7 +606,7 @@ test("host-written settlements bypass corpus observation and draft assessment", 
 						diagnostics: [{ code, severity: "error", message: "Host settlement." }],
 						details: { schema: "pillars-source" },
 					},
-					{} as Durable.HookApi,
+					{ memo: async () => undefined } as unknown as Durable.HookApi,
 					BACKGROUND_CONTEXT,
 				),
 				undefined,
@@ -622,12 +627,18 @@ test("a draft returns one assessment diagnostic beside the unchanged source page
 	t.after(() => opened.controller.abort());
 	const { faux, harness, root } = opened;
 	const draft = `Ship the change unchecked. ${"The report repeats this claim. ".repeat(300)}`;
+	const provider = await harness.snapshot(Durable.ProviderDoc, root.id, BACKGROUND_CONTEXT);
+	assert.ok(provider?.sessionId);
 	try {
 		faux.setResponses([
 			fauxAssistantMessage([fauxToolCall("pillars", { draft }, { id: "draft-call" })], {
 				stopReason: "toolUse",
 			}),
-			readingStep(draft, "Check this plan."),
+			(context, options) => {
+				assert.equal(options?.cacheRetention, "none");
+				assert.equal(options?.sessionId, provider?.sessionId);
+				return readingStep(draft, "Check this plan.")(context);
+			},
 			fauxAssistantMessage("Corrected."),
 		]);
 		const settled = await (await root.submit({ type: "input", content: "Check this plan." }, BACKGROUND_CONTEXT)).wait(
@@ -647,10 +658,87 @@ test("a draft returns one assessment diagnostic beside the unchanged source page
 		assert.match(textOf(result), /beginning "Ship the change unchecked\./u);
 		assert.ok(!textOf(result).includes(draft), "the model-issued call already holds the draft");
 		assert.equal(detailsSchema(result), "pillars-source");
+		assert.ok(result.usage && result.usage.input > 0);
+		assert.deepEqual((await harness.usage(BACKGROUND_CONTEXT)).tools.pillars, result.usage);
+		assert.deepEqual((result.details as { reading?: unknown }).reading, {
+			dispatch: "responded",
+			outcome: "stop",
+			provider: faux.provider.id,
+			model: "faux-1",
+		});
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
 	}
 });
+
+const PARTIAL_USAGE: Usage = {
+	input: 231,
+	output: 7,
+	cacheRead: 2,
+	cacheWrite: 1,
+	cacheWrite1h: 1,
+	reasoning: 4,
+	totalTokens: 241,
+	cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.031, totalFromProvider: true },
+};
+
+for (const [stopReason, marker, usage, dispatch] of [
+	["error", true, undefined, "not-started"],
+	["aborted", true, undefined, "not-started"],
+	["error", false, undefined, "unknown"],
+	["error", false, PARTIAL_USAGE, "responded"],
+	["aborted", false, PARTIAL_USAGE, "responded"],
+] as const) {
+	test(`native draft records ${dispatch} ${stopReason}${usage ? " with partial usage" : " without a usage report"}`, async (t) => {
+		const fixture = await makeFixture(t);
+		useFixtureEnvironment(t, fixture);
+		const calls: Array<SimpleStreamOptions | undefined> = [];
+		const opened = await openContribution(fixture, {
+			reading(options) {
+				calls.push(options);
+				return {
+					...fauxAssistantMessage("", { stopReason, errorMessage: "Request ended before dispatch." }),
+					provider: "faux",
+					model: "faux-1",
+					...(usage === undefined ? {} : { usage, responseModel: "physical-1" }),
+					...(marker ? { diagnostics: [{ type: "harness.provider.not_dispatched", timestamp: 1 }] } : {}),
+				};
+			},
+		});
+		const { harness, root, faux } = opened;
+		try {
+			const draft = "Check the result.";
+			faux.setResponses([
+				fauxAssistantMessage(fauxToolCall("pillars", { draft }), { stopReason: "toolUse" }),
+				fauxAssistantMessage("Reviewed without leads."),
+			]);
+			const submission = await root.submit({ type: "input", content: "Check the result." }, BACKGROUND_CONTEXT);
+			assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+			assert.equal(faux.state.callCount, 2);
+			assert.equal(calls.length, 1);
+			assert.equal(calls[0]?.cacheRetention, "none");
+			assert.equal(
+				calls[0]?.sessionId,
+				(await harness.snapshot(Durable.ProviderDoc, root.id, BACKGROUND_CONTEXT))?.sessionId,
+			);
+			const [result] = toolResults((await root.context(BACKGROUND_CONTEXT)).messages);
+			assert.equal(result.isError, false);
+			assert.match(textOf(result), /the fresh reading.+was unavailable/iu);
+			assert.deepEqual((result.details as { reading?: unknown }).reading, {
+				dispatch,
+				outcome: stopReason,
+				provider: "faux",
+				model: "faux-1",
+				...(usage ? { responseModel: "physical-1" } : {}),
+			});
+			assert.deepEqual(result.usage, usage);
+			assert.deepEqual((await harness.usage(BACKGROUND_CONTEXT)).tools.pillars, usage);
+		} finally {
+			await harness.close(BACKGROUND_CONTEXT);
+			await opened.closeAll();
+		}
+	});
+}
 
 test("the pillars command steers the judgment prompt and reuses one invocation", async (t) => {
 	const fixture = await makeFixture(t);
@@ -786,6 +874,130 @@ test("a stored-safe call reruns after process loss and records one completed obs
 		await second.harness.close(BACKGROUND_CONTEXT);
 	}
 });
+
+for (const mode of ["direct", "nested", "aborted", "source-error"] as const) {
+	test(`${mode} settlement records a memoized reading's usage once`, async (t) => {
+		const fixture = await makeFixture(t);
+		useFixtureEnvironment(t, fixture);
+		const database = join(fixture.root, "session.sqlite");
+		const draft = "Test the read even when settlement stops.";
+		const parent = Durable.defineExtension({
+			name: "draft-parent",
+			tools: [
+				Durable.defineTool({
+					name: "call_draft",
+					description: "Call a draft check.",
+					parameters: obj({}),
+					replay: "safe",
+					async execute(_args, api, context) {
+						const receipt = await api.executeTool("pillars", { draft }, context, { key: "draft" });
+						assert.deepEqual(receipt.usage, PARTIAL_USAGE);
+						assert.deepEqual((receipt.details as { reading?: unknown }).reading, {
+							dispatch: "responded",
+							outcome: "error",
+							provider: "faux",
+							model: "faux-1",
+						});
+						return { output: [{ type: "text", text: "checked" }] };
+					},
+				}),
+			],
+		});
+		const extra = mode === "nested" ? [parent] : [];
+		let dispatches = 0;
+		const first = await openContribution(fixture, {
+			storage: await openNodeSqliteStorage(database),
+			extra,
+			reading() {
+				dispatches++;
+				return {
+					...fauxAssistantMessage("", { stopReason: "error" }),
+					provider: "faux",
+					model: "faux-1",
+					usage: PARTIAL_USAGE,
+				};
+			},
+		});
+		const tool = first.extension.tools?.find((tool) => tool.name === "pillars");
+		assert.ok(tool);
+		let notifyMemo!: () => void;
+		const memoized = new Promise<void>((resolve) => {
+			notifyMemo = resolve;
+		});
+		first.registry.install(
+			Durable.defineExtension({
+				name: "pause-after-reading",
+				wraps: [
+					Durable.wrapTool(tool, (original) => ({
+						...original,
+						async execute(args, api, context) {
+							const result = await original.execute(args, api, context);
+							assert.deepEqual(result.usage, PARTIAL_USAGE);
+							notifyMemo();
+							await aborted(context.abortSignal);
+							return result;
+						},
+					})),
+				],
+			}),
+		);
+		let submissionId: Durable.SubmissionId;
+		try {
+			first.faux.setResponses([
+				fauxAssistantMessage(mode === "nested" ? fauxToolCall("call_draft", {}) : fauxToolCall("pillars", { draft }), {
+					stopReason: "toolUse",
+				}),
+			]);
+			const initial = await first.root.submit({ type: "input", content: "Check the draft." }, BACKGROUND_CONTEXT);
+			submissionId = initial.id;
+			await Promise.race([
+				memoized,
+				initial.wait(BACKGROUND_CONTEXT).then(() => assert.fail("The run ended before it reached the reading memo.")),
+			]);
+			assert.equal(dispatches, 1);
+			assert.equal((await first.harness.usage(BACKGROUND_CONTEXT)).tools.pillars, undefined);
+			if (mode === "aborted") {
+				await first.root.abort(BACKGROUND_CONTEXT);
+				const [result] = toolResults((await first.root.context(BACKGROUND_CONTEXT)).messages);
+				assert.ok(result.isError);
+				assert.deepEqual(result.usage, PARTIAL_USAGE);
+				assert.deepEqual((await first.harness.usage(BACKGROUND_CONTEXT)).tools.pillars, PARTIAL_USAGE);
+				assert.doesNotMatch(textOf(result), /Pillars extension assessment task/);
+				return;
+			}
+		} finally {
+			await first.harness.close(BACKGROUND_CONTEXT);
+			first.controller.abort();
+			await first.closeAll();
+		}
+		if (mode === "source-error") await rm(join(fixture.corpus, "README.md"));
+		const second = await openContribution(fixture, {
+			storage: await openNodeSqliteStorage(database),
+			extra,
+			reading() {
+				dispatches++;
+				throw new Error("Replay started another reading.");
+			},
+		});
+		try {
+			second.faux.setResponses([fauxAssistantMessage("Recovered.")]);
+			const submission = await second.harness.submission(submissionId, BACKGROUND_CONTEXT);
+			assert.ok(submission);
+			assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+			assert.equal(dispatches, 1);
+			assert.equal(second.faux.state.callCount, 1, "only the continuation calls the model after reopen");
+			const [result] = toolResults((await second.root.context(BACKGROUND_CONTEXT)).messages);
+			assert.equal(result.isError, mode === "source-error");
+			assert.deepEqual(result.usage, mode === "nested" ? undefined : PARTIAL_USAGE);
+			if (mode === "source-error") assert.doesNotMatch(textOf(result), /Pillars extension assessment task/);
+			assert.deepEqual({ ...(await second.harness.usage(BACKGROUND_CONTEXT)).tools }, { pillars: PARTIAL_USAGE });
+		} finally {
+			await second.harness.close(BACKGROUND_CONTEXT);
+			second.controller.abort();
+			await second.closeAll();
+		}
+	});
+}
 
 test("the close flush completes before onClose resolves", async (t) => {
 	const fixture = await makeFixture(t);

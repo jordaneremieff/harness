@@ -290,8 +290,18 @@ cannot verify them. The request uses low reasoning, at most 4,096 output tokens 
 90-second limit, and the tool call waits for it. Cancellation of the call
 cancels the reading. A missing model, a provider failure, a timeout or an empty
 answer does not fail the call; the assessment task states that the reading was
-unavailable and why, and the check continues without leads. The reading counts
-against the session model's provider like any other request of the session.
+unavailable and why, and the check continues without leads. The reading requests
+`cacheRetention: "none"` for its isolated request; it does not change the main
+conversation's cache settings. Each provider decides how it honours that option.
+
+The tool records the reading's outcome, provider and model in native result
+metadata, including the provider's response model when supplied. Usage that Pi
+returns with evidence of a report is recorded once, including partial usage
+on an error or abort. The cost is the provider's billed total when Pi marks it
+as such, otherwise Pi's estimate. A local refusal before the request starts is
+distinct from an opaque failure. An all-zero placeholder does not establish
+what reached a provider or what the provider charged. An unmarked error or
+abort with no usage report stays unknown and adds no charge to the local totals.
 
 ### Assessment task
 
@@ -322,11 +332,19 @@ copy, which costs context but loses nothing. In Durable sessions, the
 model-issued form rides the tool result and the nested form is a conversation
 entry, as [Durable agents](#durable-agents) describes.
 
-The task uses `sendMessage` with `triggerTurn:false`; the extension starts no
-additional model turn and owns no assessment queue, pending state, or context
-transform. Source errors and cancellation before admission send no reading and
-no task.
-Cancellation after admission leaves the task in native history without requesting
+The ordinary task uses `sendMessage` with `triggerTurn:false`; the extension
+starts no additional model turn and owns no assessment queue, pending state,
+or context transform. Pi retains a model-issued reading's metadata and usage on
+the result. For a nested call, Pi folds its usage into the parent tool result
+and does not retain the child details. The nested assessment task carries
+the child's identity and outcome and, when reported, the draft's share of
+usage. The child call ID identifies the allocation even when the parent has
+multiple paid children. The allocation is descriptive: native tool usage
+already includes it. A model-issued ID of the nested form also gets the
+allocation, but its usage stays on its own result. If cancellation prevents
+the task, the child metadata has no retained carrier in ordinary Pi. Source
+errors and cancellation before a reading starts send no reading or assessment.
+Cancellation after task admission leaves it in native history without requesting
 another turn. Reload and session resume do not replay or duplicate it. This is
 not an action gate: other tools in the same batch still execute before the
 assessment reaches the model.
@@ -613,13 +631,17 @@ and readback functions with the ordinary entrypoint; no ordinary session API
 runs inside the Durable form.
 
 The tools declare replay class `safe`. A corpus read and an in-memory page
-capture repeat no external effect. A draft call keeps its reading in a task
-memo, so a replay after the memo is written reuses the reading; a replay after
-process loss before that point requests a new reading, which changes no
-external state. Attribution writes are deduplicated with
-stable task memo keys, so a replay after process loss does not silently count
-another access. Native `details` equal the ordinary tool details. Native tools
-return bounded model text through `output` and declare no structured output
+capture repeat no external effect. A draft call keeps its assessment and any
+reported usage together in a task memo. A replay after that write reuses the
+reading without another provider request. Pi adds the usage at tool settlement:
+for a model-issued call it writes the tool result; for a nested call it writes
+the child receipt. Neither the parent nor the assessment adds another charge.
+An abort settlement reuses that memo when Pi runs its result hook. Process loss
+before the memo can leave an unobserved charge and a replay can request another
+reading; an abort that stops the task before the memo can likewise leave usage
+unrecorded. Attribution writes use separate stable memo keys so a replay does
+not count another access. Native tools return bounded model text through
+`output` and declare no structured output
 schema. Code mode scripts receive the source page or usage response as a JSON
 string. Source errors and invalid arguments reject the script's call. The
 ordinary tools keep their `content` results and return no `structuredContent`.
@@ -640,8 +662,11 @@ ordinary entrypoint.
 
 Documented differences from the ordinary entrypoint:
 
-- The reading uses the conversation's model through the host's model catalog,
-  and its request text comes from the conversation's model context: user
+- The reading uses the conversation's model through the host's model catalog
+  and sends the persisted `ProviderDoc.sessionId`. This preserves the host's
+  provider and quota checks. A host diagnostic that establishes refusal before
+  dispatch records `not-started`, without synthetic usage. The request text
+  comes from the conversation's model context: user
   messages of every entry except this extension's own `pillars-draft` entries.
   Inputs that a host places under an application entry kind count when their
   model contribution is a user message.

@@ -125,12 +125,39 @@ test("native draft assessment follows source results without a context transform
 			modelsPath: null,
 			refreshOnCreate: false,
 		});
-		modelRuntime.registerNativeProvider(faux.provider);
+		const draftCost = {
+			input: 0.011,
+			output: 0.02,
+			cacheRead: 0,
+			cacheWrite: 0,
+			total: 0.031,
+			totalFromProvider: true,
+		};
+		let chargeDraft = false;
+		modelRuntime.registerNativeProvider({
+			...faux.provider,
+			streamSimple(model, context, options) {
+				const stream = faux.provider.streamSimple(model, context, options);
+				if (!chargeDraft || !isReading(context)) return stream;
+				const paid = ai.createAssistantMessageEventStream();
+				void stream.result().then((message) => paid.end({ ...message, usage: { ...message.usage, cost: draftCost } }));
+				return paid;
+			},
+		});
+		const otherUsage = {
+			input: 61,
+			output: 17,
+			cacheRead: 3,
+			cacheWrite: 5,
+			totalTokens: 86,
+			cost: { input: 0.003, output: 0.007, cacheRead: 0.001, cacheWrite: 0.002, total: 0.013 },
+		};
 		const errors: string[] = [];
 		async function create(manager: ReturnType<typeof sdk.SessionManager.create>) {
 			const settingsManager = sdk.SettingsManager.inMemory({
 				compaction: { enabled: false },
 				retry: { enabled: false },
+				cacheWarming: "off",
 			});
 			const loader = new sdk.DefaultResourceLoader({
 				cwd: root,
@@ -154,6 +181,15 @@ test("native draft assessment follows source results without a context transform
 								return { content: [{ type: "text", text: "Other result." }], details: undefined };
 							},
 						});
+						pi.registerTool({
+							name: "fixture_paid",
+							label: "Fixture spend",
+							description: "Return synthetic usage from a separate child call.",
+							parameters: obj({}),
+							async execute() {
+								return { content: [{ type: "text", text: "Paid child." }], details: undefined, usage: otherUsage };
+							},
+						});
 					},
 				],
 			});
@@ -167,7 +203,7 @@ test("native draft assessment follows source results without a context transform
 				settingsManager,
 				resourceLoader: loader,
 				sessionManager: manager,
-				tools: ["pillars", "fixture_echo", "codemode"],
+				tools: ["pillars", "fixture_echo", "fixture_paid", "codemode"],
 			});
 			await result.session.bindExtensions({ mode: "json", onError: (error) => errors.push(error.error) });
 			assert.equal(result.session.extensionRunner.hasHandlers("context"), false);
@@ -186,6 +222,26 @@ test("native draft assessment follows source results without a context transform
 		function assessments() {
 			return active().messages.filter((message) => message.role === "custom" && message.customType === "pillars-draft");
 		}
+		function resultFor(toolCallId: string) {
+			const result = active()
+				.sessionManager.getBranch()
+				.findLast(
+					(entry) =>
+						entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolCallId === toolCallId,
+				);
+			assert.ok(result?.type === "message" && result.message.role === "toolResult");
+			return result.message;
+		}
+		function assistantInput() {
+			return active()
+				.sessionManager.getBranch()
+				.reduce(
+					(total, entry) =>
+						entry.type === "message" && entry.message.role === "assistant" ? total + entry.message.usage.input : total,
+					0,
+				);
+		}
+		const responded = { dispatch: "responded", outcome: "stop", provider: faux.provider.id, model: "controlled" };
 		/** Providers receive the system prompt as the transcript's leading system message. */
 		function isReading(context: { messages: readonly { role: string; content: unknown }[] }): boolean {
 			const head = context.messages[0];
@@ -193,7 +249,8 @@ test("native draft assessment follows source results without a context transform
 		}
 		/** The fresh reading: a separate request that holds only the request text, the draft and the inventory. */
 		function reading(draft: string, request: string): FauxResponseStep {
-			return (context) => {
+			return (context, options) => {
+				assert.equal(options?.cacheRetention, "none");
 				assert.ok(isReading(context));
 				const head = context.messages[0];
 				assert.ok(head.role === "system" && !head.toolsAdded?.length, "the reading offers no tools");
@@ -336,6 +393,7 @@ test("native draft assessment follows source results without a context transform
 		});
 		let inventoryJSON = "";
 		await t.test("a draft task reaches the actual next request after every result in a tool batch", async () => {
+			const before = active().getSessionStats().tokens.input - assistantInput();
 			const done = responses(
 				ai.fauxAssistantMessage([
 					ai.fauxToolCall("pillars", { draft: proposal }, { id: "draft-read" }),
@@ -362,6 +420,10 @@ test("native draft assessment follows source results without a context transform
 			assert.ok(message.role === "custom" && !message.display);
 			assert.match(text(message), /agent-authored DATA/);
 			assert.doesNotMatch(text(message), /operator invoked/);
+			const result = resultFor("draft-read");
+			assert.deepEqual((result.details as { reading?: unknown }).reading, responded);
+			assert.ok(result.usage && result.usage.input > 0);
+			assert.equal(active().getSessionStats().tokens.input - assistantInput() - before, result.usage.input);
 		});
 		await t.test("host validation preserves combined-character drafts at the character limit", async () => {
 			const draft = "e\u0301".repeat(MAX_DRAFT_CHARACTERS);
@@ -383,15 +445,22 @@ test("native draft assessment follows source results without a context transform
 			done();
 			assert.equal(assessments().length, before + 1);
 		});
-		await t.test("a nested draft from a script carries its text in the task", async () => {
+		await t.test("a mixed paid parent retains the draft allocation and counts both children once", async () => {
 			const nested = "A draft that a script assembled outside the transcript, so the task must carry it.";
 			const before = assessments().length;
+			const initialInput = active().getSessionStats().tokens.input - assistantInput();
+			const initialCost = active().getSessionStats().cost;
+			let childUsage: import("@earendil-works/pi-ai").Usage | undefined;
+			const unsubscribe = active().subscribe((event) => {
+				if (event.type === "tool_execution_end" && event.toolCallId === "script-draft/1")
+					childUsage = event.result.usage;
+			});
 			const done = responses(
 				ai.fauxAssistantMessage(
 					ai.fauxToolCall(
 						"codemode",
 						{
-							code: `await tools.pillars({ draft: ${JSON.stringify(nested)} }); return "checked";`,
+							code: `await tools.pillars({ draft: ${JSON.stringify(nested)} }); await tools.fixture_paid({}); return "checked";`,
 						},
 						{ id: "script-draft" },
 					),
@@ -404,9 +473,79 @@ test("native draft assessment follows source results without a context transform
 					return ai.fauxAssistantMessage("The script draft was checked.");
 				},
 			);
-			await active().prompt("Check a draft from a script.");
-			done();
+			chargeDraft = true;
+			try {
+				await active().prompt("Check a draft from a script.");
+				done();
+			} finally {
+				chargeDraft = false;
+				unsubscribe();
+			}
 			assert.equal(assessments().length, before + 1);
+			const task = assessments().at(-1);
+			assert.ok(task?.role === "custom");
+			const result = resultFor("script-draft");
+			assert.ok(childUsage && childUsage.input > 0);
+			assert.deepEqual(childUsage.cost, draftCost);
+			assert.deepEqual(task.details, {
+				toolCallId: "script-draft/1",
+				reading: responded,
+				allocation: { countedOn: "native-tool-result", usage: childUsage },
+			});
+			assert.deepEqual(
+				result.nestedCalls?.calls.map(({ id, name }) => [id, name]),
+				[
+					["script-draft/1", "pillars"],
+					["script-draft/2", "fixture_paid"],
+				],
+			);
+			assert.deepEqual(result.usage, {
+				input: childUsage.input + otherUsage.input,
+				output: childUsage.output + otherUsage.output,
+				cacheRead: childUsage.cacheRead + otherUsage.cacheRead,
+				cacheWrite: childUsage.cacheWrite + otherUsage.cacheWrite,
+				totalTokens: childUsage.totalTokens + otherUsage.totalTokens,
+				cost: {
+					input: draftCost.input + otherUsage.cost.input,
+					output: draftCost.output + otherUsage.cost.output,
+					cacheRead: draftCost.cacheRead + otherUsage.cost.cacheRead,
+					cacheWrite: draftCost.cacheWrite + otherUsage.cost.cacheWrite,
+					total: draftCost.total + otherUsage.cost.total,
+					totalFromProvider: false,
+				},
+			});
+			const stats = active().getSessionStats();
+			assert.equal(stats.tokens.input - assistantInput() - initialInput, childUsage.input + otherUsage.input);
+			assert.equal(stats.cost, initialCost + draftCost.total + otherUsage.cost.total);
+		});
+		await t.test("an opaque error adds no charge and a partial report adds one", async () => {
+			for (const reported of [false, true]) {
+				const id = reported ? "partial-reading" : "no-usage-reading";
+				const before = active().getSessionStats().tokens.input - assistantInput();
+				const count = faux.state.callCount;
+				faux.setResponses([
+					ai.fauxAssistantMessage(ai.fauxToolCall("pillars", { draft: proposal }, { id })),
+					(context, options) => {
+						assert.ok(isReading(context));
+						assert.equal(options?.cacheRetention, "none");
+						if (!reported) throw new Error("Transport ended without a report.");
+						return ai.fauxAssistantMessage("Partial reading.", { stopReason: "error" });
+					},
+					ai.fauxAssistantMessage("Reviewed without leads."),
+				]);
+				await active().prompt("Check a draft with an unavailable reading.");
+				assert.equal(faux.state.callCount - count, 3);
+				const result = resultFor(id);
+				assert.equal(result.isError, false);
+				assert.deepEqual((result.details as { reading?: unknown }).reading, {
+					...responded,
+					outcome: "error",
+					dispatch: reported ? "responded" : "unknown",
+				});
+				if (reported) assert.ok(result.usage && result.usage.input > 0);
+				else assert.equal(result.usage, undefined);
+				assert.equal(active().getSessionStats().tokens.input - assistantInput() - before, result.usage?.input ?? 0);
+			}
 		});
 		await t.test("refused drafts and already-cancelled access send no reading or assessment", async () => {
 			const before = assessments().length;

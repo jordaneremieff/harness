@@ -36,6 +36,7 @@ import { processProviderBlockNotes } from "./provider-block-notes.ts";
 
 const STATE_ERROR = "Agent host: provider state failure; inspect retained state.";
 const ABORTED_ERROR = "Request was aborted";
+const NOT_DISPATCHED = "harness.provider.not_dispatched";
 /** The longest delay a Node timer holds; a larger request timeout means no deadline. */
 const TIMER_MAX_MS = 2_147_483_647;
 
@@ -68,11 +69,19 @@ function firstEventTimeout(ms: number): string {
 /** The single end of one request's output: later provider events, results, and state are dropped. */
 interface RequestEnd {
 	readonly ended: boolean;
+	dispatchStarted(): void;
 	/** The provider answered in time: any event, including a terminal one, meets the response deadline. */
 	responded(): void;
 	/** Record the partial message of one forwarded provider event. */
 	observe(event: AssistantMessageEvent): void;
 	finish(message: AssistantMessage): void;
+}
+
+/** The host alone attests that it stopped before dispatch; a delegate's diagnostic cannot attest for it. */
+function dispatchResult(message: AssistantMessage, dispatched: boolean): AssistantMessage {
+	if (!dispatched) return { ...message, diagnostics: [{ type: NOT_DISPATCHED, timestamp: message.timestamp }] };
+	if (!message.diagnostics?.some((item) => item.type === NOT_DISPATCHED)) return message;
+	return { ...message, diagnostics: message.diagnostics.filter((item) => item.type !== NOT_DISPATCHED) };
 }
 
 function requestEnd(
@@ -83,6 +92,7 @@ function requestEnd(
 	now: () => number,
 ): RequestEnd {
 	let ended = false;
+	let dispatched = false;
 	let partial: AssistantMessage | undefined;
 	let deadline: ReturnType<typeof setTimeout> | undefined;
 	const clearDeadline = (): void => {
@@ -94,7 +104,7 @@ function requestEnd(
 		ended = true;
 		clearDeadline();
 		bounds.signal?.removeEventListener("abort", abort);
-		finish(output, message);
+		finish(output, dispatchResult(message, dispatched));
 	};
 	const abort = (): void => {
 		controller.abort();
@@ -115,6 +125,9 @@ function requestEnd(
 	return {
 		get ended() {
 			return ended;
+		},
+		dispatchStarted() {
+			dispatched = true;
 		},
 		responded: clearDeadline,
 		observe(event) {
@@ -477,6 +490,7 @@ export class ProviderModels {
 		if (end.ended) return;
 		let stream: AssistantMessageEventStream;
 		try {
+			end.dispatchStarted();
 			stream = dispatch();
 		} catch (error) {
 			end.responded();

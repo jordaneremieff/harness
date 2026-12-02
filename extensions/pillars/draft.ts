@@ -1,4 +1,11 @@
-import type { AssistantMessage, Context as ModelContext, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type {
+	AssistantMessage,
+	Context as ModelContext,
+	JsonRepresentation,
+	SimpleStreamOptions,
+	StopReason,
+	Usage,
+} from "@earendil-works/pi-ai";
 import { str } from "@earendil-works/pi-schema";
 import { CORRECTION_TASK, JUDGMENT_AUTHORITY } from "./commands.ts";
 
@@ -177,7 +184,6 @@ export function readingContext(input: ReadingInput): ModelContext {
 	};
 }
 
-/** The outcome of one fresh reading; both forms are JSON so a Durable task can memoize them. */
 export type Reading =
 	| { readonly status: "read"; readonly leads: string }
 	| { readonly status: "unavailable"; readonly reason: string };
@@ -192,7 +198,45 @@ export function isReading(value: unknown): value is Reading {
 	);
 }
 
-export type ReadingCompletion = (context: ModelContext, options: SimpleStreamOptions) => Promise<AssistantMessage>;
+export type ReadingCompletion = (
+	context: ModelContext,
+	options: SimpleStreamOptions,
+) => Promise<{ readonly message: AssistantMessage; readonly notDispatched?: boolean }>;
+
+type ReadingModel = { readonly provider: string; readonly id: string };
+export type ReadingRoute =
+	| { readonly model: ReadingModel; readonly complete: ReadingCompletion }
+	| { readonly model?: ReadingModel; readonly reason: string };
+
+type ReadingAttempt = {
+	readonly dispatch: "not-started" | "unknown" | "responded";
+	readonly outcome: "not-started" | "no-result" | StopReason;
+	readonly provider?: string;
+	readonly model?: string;
+	readonly responseModel?: string;
+};
+
+/** The task memo keeps the assessment and the single result charge together. */
+export type ReadingResult = {
+	readonly reading: Reading;
+	readonly attempt: ReadingAttempt;
+	readonly usage?: JsonRepresentation<Usage>;
+};
+
+export function isReadingResult(value: unknown): value is ReadingResult {
+	if (typeof value !== "object" || value === null) return false;
+	const result = value as Partial<ReadingResult>;
+	return isReading(result.reading) && !!result.attempt && typeof result.attempt.outcome === "string";
+}
+
+/** Model-visible source output excludes this metadata; native usage is counted from the result field alone. */
+export function readingAccounting<T extends object>(details: T, result: ReadingResult | undefined) {
+	if (result === undefined) return { details };
+	return {
+		details: { ...details, reading: result.attempt },
+		...(result.usage === undefined ? {} : { usage: result.usage }),
+	};
+}
 
 export const READING_TIMEOUT_MS = 90_000;
 const READING_MAX_TOKENS = 4096;
@@ -227,13 +271,18 @@ function interpret(message: AssistantMessage): Reading {
  * It never throws: cancellation, a timeout, a provider failure or an empty answer become a reason.
  */
 export async function freshReading(
-	complete: ReadingCompletion | string,
+	route: ReadingRoute,
 	input: ReadingInput,
 	signal: AbortSignal | undefined,
 	timeoutMs = READING_TIMEOUT_MS,
-): Promise<Reading> {
-	if (typeof complete === "string") return { status: "unavailable", reason: complete };
-	if (signal?.aborted) return CANCELLED;
+): Promise<ReadingResult> {
+	const selected = route.model ? { provider: route.model.provider, model: route.model.id } : {};
+	const notStarted = (reading: Reading): ReadingResult => ({
+		reading,
+		attempt: { ...selected, dispatch: "not-started", outcome: "not-started" },
+	});
+	if ("reason" in route) return notStarted({ status: "unavailable", reason: route.reason });
+	if (signal?.aborted) return notStarted(CANCELLED);
 	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	signal?.addEventListener("abort", cancel, { once: true });
@@ -248,18 +297,57 @@ export async function freshReading(
 		controller.abort();
 	}, timeoutMs);
 	try {
-		const message = await complete(readingContext(input), {
+		const { message, notDispatched } = await route.complete(readingContext(input), {
 			signal: controller.signal,
 			maxTokens: READING_MAX_TOKENS,
 			reasoning: "low",
+			cacheRetention: "none",
 		});
-		return interruption() ?? interpret(message);
+		return readingResult(interruption() ?? interpret(message), message, notDispatched);
 	} catch (error) {
-		return interruption() ?? failed(error instanceof Error ? error.message : undefined);
+		return {
+			reading: interruption() ?? failed(error instanceof Error ? error.message : undefined),
+			attempt: { ...selected, dispatch: "unknown", outcome: "no-result" },
+		};
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", cancel);
 	}
+}
+
+function readingResult(reading: Reading, message: AssistantMessage, notDispatched: boolean | undefined): ReadingResult {
+	const usage = reportedUsage(message.usage);
+	const responded = usage !== undefined || !["error", "aborted", "pending"].includes(message.stopReason);
+	return {
+		reading,
+		attempt: {
+			dispatch: notDispatched ? "not-started" : responded ? "responded" : "unknown",
+			outcome: message.stopReason,
+			provider: message.provider,
+			model: message.model,
+			...(message.responseModel === undefined ? {} : { responseModel: message.responseModel }),
+		},
+		...(usage === undefined ? {} : { usage }),
+	};
+}
+
+/** Pi synthesizes all-zero usage on some failures. That shape does not establish a provider report or a refusal. */
+function reportedUsage(usage: Usage): JsonRepresentation<Usage> | undefined {
+	const { cost, ...tokens } = usage;
+	if (
+		cost.totalFromProvider !== true &&
+		![...Object.values(tokens), ...Object.values(cost)].some((value) => typeof value === "number" && value !== 0)
+	)
+		return undefined;
+	const { cacheWrite1h, reasoning, imageOutput, ...required } = tokens;
+	const { totalFromProvider, ...amounts } = cost;
+	return {
+		...required,
+		...(cacheWrite1h === undefined ? {} : { cacheWrite1h }),
+		...(reasoning === undefined ? {} : { reasoning }),
+		...(imageOutput === undefined ? {} : { imageOutput }),
+		cost: { ...amounts, ...(totalFromProvider === undefined ? {} : { totalFromProvider }) },
+	};
 }
 
 /** Where the draft stands: in the transcript as a model-issued call's argument, or only in a nested call. */

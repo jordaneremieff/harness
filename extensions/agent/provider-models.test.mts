@@ -64,6 +64,8 @@ it("ends a request at its caller's abort even when the provider ignores the sign
 	await read;
 	assert.equal(result.stopReason, "aborted");
 	assert.deepEqual(result.content, held.partial.content, "the aborted result keeps the partial content");
+	assert.deepEqual(result.usage, held.partial.usage);
+	assert.equal(result.diagnostics?.some(({ type }) => type === "harness.provider.not_dispatched") ?? false, false);
 	assert.deepEqual(events, ["start", "text_start", "error"]);
 	held.stream.push({ type: "done", reason: "stop", message: answerMessage("late") });
 	held.stream.end();
@@ -135,6 +137,7 @@ it("makes no provider request after an abort that came before dispatch", async (
 	controller.abort();
 	const result = await adapter.models.completeSimple(model, { messages: [] }, { sessionId, signal: controller.signal });
 	assert.equal(result.stopReason, "aborted");
+	assert.deepEqual(result.diagnostics, [{ type: "harness.provider.not_dispatched", timestamp: result.timestamp }]);
 	assert.equal(calls, 0);
 });
 
