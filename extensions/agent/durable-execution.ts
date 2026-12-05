@@ -171,17 +171,25 @@ function validateServerConfig(name: string, raw: unknown, scope: "global" | "pro
 	if (isRecord(value.toolExposure) && !Object.values(value.toolExposure).every((entry) => isExposure(entry))) {
 		return `server "${name}": invalid toolExposure`;
 	}
-	const auth = validateAuthFields(name, value, scope);
+	const auth = validateAuthFields(
+		name,
+		value.auth,
+		scope,
+		structural.kind === "http" ? structural.config.url : undefined,
+	);
 	if (typeof auth === "string") return auth;
 	return value as unknown as McpServerConfig;
 }
 
-function validateAuthFields(name: string, value: Record<string, unknown>, scope: "global" | "project"): true | string {
-	const auth = value.auth;
-	if (auth !== undefined) {
-		if (scope === "project") return `server "${name}": auth is only allowed in the global mcp.json`;
-		if (!isRecord(auth) || typeof auth.provider !== "string" || auth.provider === "")
-			return `server "${name}": auth.provider must be a provider name`;
+function validateAuthFields(name: string, auth: unknown, scope: "global" | "project", url?: string): true | string {
+	if (auth === undefined) return true;
+	if (scope === "project") return `server "${name}": auth is only allowed in the global mcp.json`;
+	if (!isRecord(auth) || typeof auth.provider !== "string" || auth.provider === "")
+		return `server "${name}": auth.provider must be a provider name`;
+	if (url !== undefined) {
+		const parsed = new URL(url);
+		if (parsed.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
+			return `server "${name}": auth requires an https URL, or http on localhost, 127.0.0.1, or [::1]`;
 	}
 	return true;
 }

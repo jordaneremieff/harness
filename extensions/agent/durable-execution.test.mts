@@ -1654,6 +1654,26 @@ it("reports malformed JSON after a BOM and does not read an untrusted project MC
 	assert.ok(globalError.errors[0]?.startsWith(`${f.source}:`));
 });
 
+it("accepts MCP provider auth only over HTTPS or loopback HTTP", (t) => {
+	const auth = { provider: "synthetic-provider" };
+	const f = mcpConfigFixture(
+		t,
+		{
+			secure: { url: "https://example.com/mcp", auth },
+			local: { url: "http://localhost:8000/mcp", auth },
+			v4: { url: "http://127.0.0.1/mcp", auth },
+			v6: { url: "http://[::1]/mcp", auth },
+			remote: { url: "http://example.com/mcp", auth },
+		},
+		{},
+	);
+	const config = loadMcpConfig({ ...f, projectTrusted: false });
+	assert.deepEqual(config.servers.map((entry) => entry.name).sort(), ["local", "secure", "v4", "v6"]);
+	assert.deepEqual(config.errors, [
+		`${f.source}: server "remote": auth requires an https URL, or http on localhost, 127.0.0.1, or [::1]`,
+	]);
+});
+
 it("applies trusted project selection without replacing global transport and auth", (t) => {
 	const base = {
 		url: "https://example.com/mcp",
