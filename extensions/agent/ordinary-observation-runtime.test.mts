@@ -322,12 +322,21 @@ it("native peer tools read ordinary retained work and errors without admitting p
 			assert.equal((await readRetainedDelivery(peer.harness, context, true))?.reports.length ?? 0, 0);
 			assert.equal(delivered.length, 0);
 		});
-	await t.test("native collaboration identifies a required source", async () => {
+	await t.test("native collaboration requires a source for carried authority but not for thread creation", async () => {
 		const { source: _source, ...withoutSource } = frame;
-		const result = await invoke("agent_collaborate", {
+		const created = await invoke("agent_collaborate", {
 			action: "create",
 			sessionId: record.storageId,
 			...withoutSource,
+		});
+		assert.equal(created.isError, false, JSON.stringify(created.diagnostics));
+		const { threadId } = created.structuredOutput as { threadId: string };
+		assert.equal(typeof threadId, "string");
+		const result = await invoke("agent_collaborate", {
+			action: "post",
+			threadId,
+			kind: "carried-authority",
+			message: "Keep the requested scope",
 		});
 		assert.equal(result.isError, true);
 		assert.match(JSON.stringify(result.diagnostics), /source is required and must be nonblank text/u);
