@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { Frame, type View, type ViewHost } from "./frame.ts";
+import { Frame, keyMatches, type View, type ViewHost } from "./frame.ts";
 import { loadArchive, loadRecent, loadSelectedPreview } from "./browser-views.ts";
 import { createStashViewState, type StashOperations, stashView } from "./operator-view.ts";
 import { rotateStash, transitionStash, writeStash, type StashEntry } from "./store.ts";
@@ -35,6 +35,13 @@ const waitFor = async (condition: () => boolean, rounds = 2000): Promise<boolean
 	}
 	return condition();
 };
+
+test("the search shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["/", "\u001b[47u", "\u001b[27;1;47~"])
+		assert.equal(keyMatches(data, "/"), true, JSON.stringify(data));
+	for (const data of ["\u001b[47;5u", "\u001b[27;3;47~"])
+		assert.equal(keyMatches(data, "/"), false, JSON.stringify(data));
+});
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;

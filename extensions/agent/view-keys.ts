@@ -1,4 +1,4 @@
-import { decodeKittyPrintable, type KeyId, matchesKey } from "@earendil-works/pi-tui";
+import { decodePrintableKey, type KeyId, matchesKey } from "@earendil-works/pi-tui";
 
 /** The key that opens More, and the chord that opens it while a text field has focus. */
 export const MORE_KEY = "x";
@@ -122,9 +122,8 @@ export function keysText(keys: readonly string[]): string {
 	return texts.every((text) => /^[↑↓←→]$/u.test(text)) ? texts.join("") : texts.join("/");
 }
 
-/** True when the input is the key; a printable character also matches its Kitty encoding. */
 export function keyMatches(data: string, key: string): boolean {
-	if (single(key)) return (decodeKittyPrintable(data) ?? data) === key;
+	if (single(key)) return (decodePrintableKey(data) ?? data) === key;
 	return matchesKey(data, key as KeyId);
 }
 

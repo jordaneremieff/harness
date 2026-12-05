@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionCommandContext, RegisteredCommand } from "@
 import type { TUI } from "@earendil-works/pi-tui";
 import { createAgentCommand } from "./command.ts";
 import { AgentDashboard } from "./dashboard.ts";
-import { keys, source, theme } from "./dashboard-test-fixture.mts";
+import { fixture, keys, source, theme } from "./dashboard-test-fixture.mts";
 import register from "./index.ts";
 
 it("/agent mounts one dashboard, not a primary projection, and releases the open guard", {
@@ -75,6 +75,23 @@ it("/agent mounts one dashboard, not a primary projection, and releases the open
 	ui.handleInput("\x1b");
 	await reopened;
 });
+it("the Help shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["?", "\u001b[47:63;2u", "\u001b[27;2;63~"]) {
+		const { ui } = fixture(120, 40);
+		try {
+			ui.render(120);
+			for (const modified of ["\u001b[63;5u", "\u001b[27;3;63~"]) {
+				ui.handleInput(modified);
+				assert.equal(ui.focus.inspector, undefined, JSON.stringify(modified));
+			}
+			ui.handleInput(data);
+			assert.equal(ui.focus.inspector, "Help", JSON.stringify(data));
+		} finally {
+			ui.dispose();
+		}
+	}
+});
+
 it("the sole entry shortcut names the dashboard and registers no primary observers", async () => {
 	const shortcuts: Array<{ key: string; description: string }> = [];
 	const events: string[] = [];

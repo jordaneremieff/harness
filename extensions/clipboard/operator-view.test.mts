@@ -8,7 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import type { Browser } from "./browser.ts";
-import type { View, ViewHost } from "./frame.ts";
+import { keyMatches, type View, type ViewHost } from "./frame.ts";
 import { loadRecentEntries, PREVIEW_CONTENT_CHARS, readExactEntry, searchArchive } from "./browser-operations.ts";
 import { appendEntry, makeEntry, type ClipboardEntry } from "./store.ts";
 import { clipboardView, createClipboardViewState, type ClipboardOperations } from "./operator-view.ts";
@@ -102,6 +102,13 @@ function extendQuery(view: Browser<ClipboardEntry>, text: string): void {
 	view.handleInput("/");
 	typeInto(view, text);
 }
+
+test("the search shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["/", "\u001b[47u", "\u001b[27;1;47~"])
+		assert.equal(keyMatches(data, "/"), true, JSON.stringify(data));
+	for (const data of ["\u001b[47;5u", "\u001b[27;3;47~"])
+		assert.equal(keyMatches(data, "/"), false, JSON.stringify(data));
+});
 
 test("a click places the search cursor within a scrolled query with a wide character", () => {
 	const state = createClipboardViewState();

@@ -225,6 +225,18 @@ describe("jobs view", () => {
 		assert.equal(closes(), 1);
 	});
 
+	it("the cancel shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+		for (const data of ["c", "\u001b[99u", "\u001b[27;1;99~"]) {
+			const { component, cancelled } = view([job("run", {})]);
+			for (const modified of ["\u001b[99;5u", "\u001b[27;3;99~"]) {
+				component.handleInput(modified);
+				assert.deepEqual(cancelled, [], JSON.stringify(modified));
+			}
+			component.handleInput(data);
+			assert.deepEqual(cancelled, ["run"], JSON.stringify(data));
+		}
+	});
+
 	it("shows an agent's name and command without reading logs or offering local cancellation", () => {
 		const agent = { identity: "aabbccdd:2", name: "Compiler" };
 		const observed = { ...job("agent:aabbccdd:2:7", { commandPreview: "make docs" }), agent };

@@ -6,7 +6,7 @@
 import { homedir } from "node:os";
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
-	decodeKittyPrintable,
+	decodePrintableKey,
 	matchesKey,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
@@ -308,7 +308,7 @@ export class JobsView {
 		else if (matchesKey(data, "down")) this.move(1);
 		else if (matchesKey(data, "pageUp")) this.scrollOutput(Math.max(1, this.outputHeight - 1));
 		else if (matchesKey(data, "pageDown")) this.scrollOutput(-Math.max(1, this.outputHeight - 1));
-		else if ((decodeKittyPrintable(data) ?? data) === "c") this.cancelSelected();
+		else if ((decodePrintableKey(data) ?? data) === "c") this.cancelSelected();
 		else return;
 		this.options.requestRender();
 	}

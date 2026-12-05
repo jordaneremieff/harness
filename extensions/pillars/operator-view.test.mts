@@ -12,7 +12,7 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { Frame, type View, type ViewHost } from "./frame.ts";
+import { Frame, keyMatches, type View, type ViewHost } from "./frame.ts";
 import { access, type AccessError, type AccessPage, type AccessRequest } from "./access.ts";
 import { loadCatalog, type Catalog } from "./catalog.ts";
 import { browserEntries, type BrowserEntry } from "./inventory.ts";
@@ -26,6 +26,13 @@ const theme = {
 	bg: (_color: string, text: string) => text,
 	bold: (text: string) => text,
 } as Theme;
+test("the search shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["/", "\u001b[47u", "\u001b[27;1;47~"])
+		assert.equal(keyMatches(data, "/"), true, JSON.stringify(data));
+	for (const data of ["\u001b[47;5u", "\u001b[27;3;47~"])
+		assert.equal(keyMatches(data, "/"), false, JSON.stringify(data));
+});
+
 const digest = "a".repeat(64);
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const page = (over: Partial<AccessPage> = {}): AccessPage => ({

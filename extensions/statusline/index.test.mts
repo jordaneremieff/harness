@@ -2,9 +2,16 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { ExtensionAPI, SlashCommandInfo } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import type { Frame } from "./frame.ts";
+import { type Frame, keyMatches } from "./frame.ts";
 import registerStatusline from "./index.ts";
 import type { SessionEntryLike } from "./metrics.ts";
+
+it("the field focus shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["/", "\u001b[47u", "\u001b[27;1;47~"])
+		assert.equal(keyMatches(data, "/"), true, JSON.stringify(data));
+	for (const data of ["\u001b[47;5u", "\u001b[27;3;47~"])
+		assert.equal(keyMatches(data, "/"), false, JSON.stringify(data));
+});
 
 // --- Fake timers: capture interval create/clear so tick ownership is testable ---
 

@@ -3,7 +3,7 @@
 import { basename } from "node:path";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
-	decodeKittyPrintable,
+	decodePrintableKey,
 	type KeyId,
 	matchesKey,
 	SelectList,
@@ -111,9 +111,8 @@ function keysText(keys: readonly string[]): string {
 	return texts.every((text) => /^[↑↓←→]$/u.test(text)) ? texts.join("") : texts.join("/");
 }
 
-/** True when the input is the key; a printable character also matches its Kitty encoding. */
 export function keyMatches(data: string, key: string): boolean {
-	if ([...key].length === 1) return (decodeKittyPrintable(data) ?? data) === key;
+	if ([...key].length === 1) return (decodePrintableKey(data) ?? data) === key;
 	return matchesKey(data, key as KeyId);
 }
 

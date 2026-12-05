@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { Browser } from "./browser.ts";
-import { Frame, type View, type ViewHost } from "./frame.ts";
+import { Frame, keyMatches, type View, type ViewHost } from "./frame.ts";
 import { PANE_PROTOCOL, type LivePane } from "./live-protocol.ts";
 import { markdownView, type MarkdownOperations, type MarkdownRow } from "./operator-view.ts";
 
@@ -55,6 +55,13 @@ function action(view: View, id: string) {
 	assert.equal(candidate.disabled, undefined);
 	candidate.run();
 }
+test("the search shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["/", "\u001b[47u", "\u001b[27;1;47~"])
+		assert.equal(keyMatches(data, "/"), true, JSON.stringify(data));
+	for (const data of ["\u001b[47;5u", "\u001b[27;3;47~"])
+		assert.equal(keyMatches(data, "/"), false, JSON.stringify(data));
+});
+
 test("the view lists prior responses and exposes matching read, recent and published actions", async () => {
 	const read: string[] = [];
 	const f = fixture({

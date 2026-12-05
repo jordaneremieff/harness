@@ -73,6 +73,24 @@ test("the view owns a claimed key; its action moves to More without that key", (
 	assert.equal(screen(frame).length, 20, "the Pi expand binding expands the frame");
 });
 
+test("the More shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt", () => {
+	for (const data of ["x", "\u001b[120u", "\u001b[27;1;120~"]) {
+		const frame = makeFrame(() => ({
+			title: "Policy",
+			render: () => [],
+			handleInput: () => false,
+			actions: () => [{ id: "change", label: "Change rules", run: () => assert.fail("action ran") }],
+		}));
+		screen(frame);
+		for (const modified of ["\u001b[120;5u", "\u001b[27;3;120~"]) {
+			frame.handleInput(modified);
+			assert.doesNotMatch(screen(frame).at(-1) ?? "", /esc close menu/u, JSON.stringify(modified));
+		}
+		frame.handleInput(data);
+		assert.match(screen(frame).at(-1) ?? "", /esc close menu/u, JSON.stringify(data));
+	}
+});
+
 test("filtered choices stage a value and Escape closes More before it cancels", () => {
 	const submits: string[] = [];
 	const frame = makeFrame(
