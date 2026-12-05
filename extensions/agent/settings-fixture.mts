@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { Message } from "@earendil-works/pi-ai";
-import { getCurrentTools, resolveTranscript } from "@earendil-works/pi-ai/utils/transcript";
+import { getCurrentTools, normalizeContext, resolveTranscript } from "@earendil-works/pi-ai/utils/transcript";
 
 export function machineConfig(section: { presets: unknown; preferences?: unknown }) {
 	return {
@@ -27,7 +27,7 @@ export async function assertPreferenceEdits(
 		...edited,
 		agent: { ...config.agent, preferences: { ...config.agent?.preferences, excludedProviders: ["fixture-provider"] } },
 	};
-	const folded = (messages: Message[]) => resolveTranscript({ messages }, false).messages;
+	const folded = (messages: Message[]) => resolveTranscript(normalizeContext({ messages }), false).messages;
 	const tools = getCurrentTools(before);
 	let previous = before;
 	for (const [label, contents] of [
