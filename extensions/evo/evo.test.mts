@@ -636,22 +636,22 @@ test("collaboration preserves the use path and accepts observed task improvement
 			/When other agents implement, use full Pi sessions with the selected workspace's resources, instructions, tools, extensions, trust decisions, and model configuration/,
 		],
 		[
-			"early shared development",
-			/collaborator to develop or challenge the use path or its decisive uncertainty while the approach remains open/,
+			"consultation before the choice",
+			/If you ask a collaborator to help choose an approach, share the open question before the choice is settled/,
 		],
-		["selection-changing discoveries", /Share discoveries that change selection or another task's question/],
+		["timely discoveries", /Share discoveries that change another task while they still affect the work/],
 		[
-			"integration and peer judgment",
-			/coordinator owns the integrated outcome; peers revise their own arrangement against the shared purpose/,
+			"result responsibility without fixed staffing",
+			/invoking session is responsible for the accepted result it returns to the operator\. That responsibility does not prescribe who investigates, implements, verifies, or combines the work/,
 		],
 		["disjoint edits", /Keep concurrent edits disjoint/],
 		[
-			"coherent ownership",
-			/owner's area follows the work, such as one behaviour with its implementation, tests, and documentation, not a file count/,
+			"edit boundary follows the work",
+			/edit boundary follows the work, such as one behaviour with its implementation, tests, and documentation, not a file count/,
 		],
 		[
-			"working integrator",
-			/one session integrates its workers' branches and performs the effort's landing, activation, and publication; that session can also do substantive work/,
+			"agreement before shared changes",
+			/Agree who performs each shared change, such as a merge, activation, or push, before acting on the same resource/,
 		],
 		[
 			"settlement is not acceptance",
