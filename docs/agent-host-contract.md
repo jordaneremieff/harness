@@ -362,12 +362,11 @@ bound. The transport identifier is independent of Chord's protocol number:
 a matching Chord protocol number does not establish adapter compatibility.
 There is no old codec, fallback, or automatic protocol negotiation. Chord
 checks its own protocol number in the first message after the identity: Chord
-1.7.0 speaks protocol 2 and refuses a protocol 1 peer there, and a protocol 1
+1.8.0 speaks protocol 4 and refuses a protocol 2 peer there, and a protocol 2
 peer refuses it in the same way. The client reports that refusal as
 `TransportProtocolError` with Chord's reason, for example
-`handshake: protocol 1, this host speaks 2`; the refusal takes milliseconds and
-admits no request. Processes of releases on either side of a Chord protocol
-change therefore share no link. The Agent's host client turns the refusal into
+`handshake: protocol 2, this host speaks 4`. The refusal admits no request.
+Processes on either side of a Chord protocol change share no link. The Agent's host client turns the refusal into
 an `unavailable` error that names the restart and starts no runner, and the
 manager and primary delivery identities change with the protocol, so retained
 managers and primary endpoints of the other release refuse by identity before
@@ -441,14 +440,14 @@ contracts, adapter internals and tests stay in their owning modules. The client
 exposes `request`, `subscribe`, `onClose`, `connected`, and `dispose`;
 `subscribe` returns a hydrated `value` and `dispose`.
 
-Sources: `transport/{index,endpoint,unix-link}.ts`; Chord 1.7.0
+Sources: `transport/{index,endpoint,unix-link}.ts`; Chord 1.8.0
 `dist/contracts/{declare,host-kind,params}.d.ts`,
 `dist/host/{host,facet,reference,attempt}.d.ts`,
 `dist/link/{link,message,part}.d.ts`, and the handshake check in
 `dist/link/channel.js`.
 
-The contract for a retained manager is `manager/10.1.0`; ordinary primary
-channels use `primary-delivery/5.0.0`. Both identities include the Chord link
+The contract for a retained manager is `manager/11.0.0`; ordinary primary
+channels use `primary-delivery/6.0.0`. Both identities include the Chord link
 protocol of the package transport. Native tool bindings use
 `native-controls/4.1.0;durable=<loaded Durable version>`.
 The primary message payload accepts optional `requireRetained:boolean`,
@@ -524,7 +523,25 @@ A consumer must possess an expected contract for the payload it implements. It m
 
 `D` below is the exact `@earendil-works/pi-durable` release loaded by that process, not a future version pinned by this document. A consumer of opaque native values compares it with the Durable representation it supports. The descriptor's `release` is currently `2.0.0`.
 
-The current descriptor requires `codingAgent: "1.5.0"` and `durable: "1.7.0"`. The coding agent must supply keybinding hints in render contexts. Durable must supply `Conversation.admit()` for transactions and distinguish tool and section wraps by `kind`, and its Chord dependency must supply remote contracts without variants and link protocol 2. The host observes stored commits with `observeCommits()`, reads the task graph through `observeTaskGraph()` and `watchTaskGraph()`, and reads conversation windows through `Conversation.watch()`; tool cards read the keybinding hints Pi injects into render contexts. Native timer and check-in deadline tasks use `TaskRuntime.sleepUntil()`; a check-in deadline task also sleeps on the `agent.check-in-parked` signal (`defineSignal`), which the source delivery watcher sends through `Harness.signal()` when it parks that notice. The `harness.chord/2` identity prelude and Chord v2 codec form a separate transport contract. These minimum versions identify required APIs. They do not pin dependencies, set an upper version limit or replace exact operation checks. Read floors from the loaded descriptor, not from the source release label. Sources: `extensions/agent/version-contract.ts`, `durable-timers.ts`, `durable-checkins.ts`, and the installed Durable `dist/types.d.ts`.
+The current descriptor requires `codingAgent: "1.8.0"` and `durable: "1.8.0"`.
+The ordinary host reads the custom transcript directory through
+`SessionManager.getCustomSessionDir()`. Durable opens SQLite schema 3, and its
+Chord dependency speaks link protocol 4. The endpoint still uses plain method
+contracts. The `harness.chord/2` identity prelude is an independent adapter
+contract. These floors identify required upstream APIs; they do not pin
+packages, set an upper version limit or replace exact operation checks. Read
+floors from the loaded descriptor, not the source release label. Sources:
+`extensions/agent/version-contract.ts`, coding-agent
+`dist/core/session-manager.d.ts`, Durable `dist/storage/sqlite/migrations.js`,
+and Chord `dist/link/channel.js`.
+
+The host observes stored commits with `observeCommits()`, reads the task graph
+with `observeTaskGraph()` and `watchTaskGraph()`, and reads conversation windows
+with `Conversation.watch()`. Native timer and check-in deadline tasks use
+`TaskRuntime.sleepUntil()`. A check-in deadline task also waits for the
+`agent.check-in-parked` signal. The source delivery watcher sends it through
+`Harness.signal()` when it parks the notice. Tool cards read the keybinding
+hints that Pi supplies in render contexts.
 
 For every member in the following set, request and response are both `<member>/1.0.0`, with no `durable` field:
 

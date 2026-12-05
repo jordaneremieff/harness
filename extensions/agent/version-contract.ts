@@ -134,9 +134,9 @@ export const HOST_CONTRACT: RuntimeContract = Object.freeze({
 	format: "pi.agent.contract/1",
 	release: "2.0.0",
 	upstream: Object.freeze({ codingAgent: CODING_AGENT_VERSION, durable: durableVersion }),
-	// Injected key hints set the coding-agent floor. The Durable floor is the release whose Chord dependency has
-	// remote contracts without variants and link protocol 2, which the package transport declares and speaks.
-	requires: Object.freeze({ codingAgent: "1.5.0", durable: "1.7.0" }),
+	// The ordinary session lookup uses getCustomSessionDir(). The Durable release supplies SQLite schema 3
+	// and depends on Chord with link protocol 4.
+	requires: Object.freeze({ codingAgent: "1.8.0", durable: "1.8.0" }),
 	operations: Object.freeze(
 		Object.fromEntries(Object.entries(operations).map(([name, contract]) => [name, Object.freeze(contract)])),
 	),
@@ -147,9 +147,9 @@ export const HOST_CONTRACT: RuntimeContract = Object.freeze({
  * delivery identities include the Chord link protocol of the package transport: a release whose Chord protocol
  * number differs renews both, so processes of the two releases refuse by identity before they try a link.
  */
-export const MANAGER_CONTRACT = "manager/10.1.0";
+export const MANAGER_CONTRACT = "manager/11.0.0";
 export const CONTROL_BINDING_CONTRACT = `native-controls/4.1.0;durable=${durableVersion}`;
-export const PRIMARY_DELIVERY_CONTRACT = "primary-delivery/5.0.0";
+export const PRIMARY_DELIVERY_CONTRACT = "primary-delivery/6.0.0";
 
 function record(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { getPackageDir, parseArgs, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getPackageDir, parseArgs, type ExtensionContext, type SessionManager } from "@earendil-works/pi-coding-agent";
 
 export interface RestartHosts {
 	/** A stable snapshot of this extension's process-local owners, not sibling work. */
@@ -222,21 +222,22 @@ export function createRestartCommand(options: RestartOptions) {
 		if (!ctx.hasUI || ctx.mode !== "tui" || options.managedChild(ctx)) throw new RestartRefusal(cliRefusal);
 		const cli = cliPath(host, options.packageDir ?? getPackageDir);
 		const { sessionFile, file } = savedFile(ctx);
-		const native = ctx.sessionManager;
+		// Pi passes the actual SessionManager; its read-only context type omits this getter.
+		const native = ctx.sessionManager as ExtensionContext["sessionManager"] &
+			Pick<SessionManager, "getCustomSessionDir">;
 		// Pi omits primary Bash and retained TUI compaction messages from these accessors; confirmation covers their loss.
 		if (!ctx.isIdle() || ctx.hasPendingMessages())
 			throw new RestartRefusal("Pi restart requires an idle session without queued work.");
 		const hosts = options.hosts();
 		if (hosts.refusal) throw new RestartRefusal(`Pi restart is unavailable: ${hosts.refusal}`);
-		const sessionDir = native.getSessionDir();
+		const customSessionDir = native.getCustomSessionDir();
 		const launch = {
 			executable: host.execPath,
 			args: [
 				host.execPath,
 				...host.execArgv,
 				cli,
-				"--session-dir",
-				sessionDir,
+				...(customSessionDir === undefined ? [] : ["--session-dir", customSessionDir]),
 				"--session",
 				sessionFile,
 				...resumeFlags(host.argv),
@@ -249,7 +250,6 @@ export function createRestartCommand(options: RestartOptions) {
 			identity: JSON.stringify([
 				native.getSessionId(),
 				sessionFile,
-				sessionDir,
 				ctx.cwd,
 				file.dev,
 				file.ino,

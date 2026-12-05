@@ -1,23 +1,26 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import type {
-	ExtensionAPI,
-	ExtensionCommandContext,
-	ExtensionContext,
-	InputEvent,
-	InputEventResult,
-	MessageStartEvent,
-	SessionEntry,
-	SessionStartEvent,
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import {
+	type ExtensionAPI,
+	type ExtensionCommandContext,
+	type ExtensionContext,
+	type InputEvent,
+	type InputEventResult,
+	type MessageStartEvent,
+	parseArgs,
+	type SessionEntry,
+	SessionManager,
+	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import pivot from "./index.ts";
 
-function fixture() {
+function fixture(sessionManager?: SessionManager) {
 	const hooks = new Map<string, unknown>();
 	const commands = new Map<string, Parameters<ExtensionAPI["registerCommand"]>[1]>();
 	const shortcuts = new Map<string, Parameters<ExtensionAPI["registerShortcut"]>[1]>();
@@ -26,8 +29,6 @@ function fixture() {
 	let entries: SessionEntry[] = [];
 	const state = {
 		cwd: "/work",
-		dir: "/test/sessions",
-		file: undefined as string | undefined,
 		id: "session-a",
 		parent: undefined as string | undefined,
 		ui: true,
@@ -42,9 +43,8 @@ function fixture() {
 			return state.ui;
 		},
 		ui: { notify: (text: string) => notifications.push(text) },
-		sessionManager: {
-			getSessionFile: () => state.file,
-			getSessionDir: () => state.dir,
+		sessionManager: sessionManager ?? {
+			getSessionFile: () => undefined,
 			getSessionId: () => state.id,
 			getHeader: () => ({ id: state.id, parentSession: state.parent }),
 			getEntries: () => entries,
@@ -106,37 +106,64 @@ function fixture() {
 	};
 }
 
-test("command and shortcut copy a launch with shell-safe cwd, session path and session directory", async (t) => {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "pivot-command-")));
-	t.after(() => rm(root, { recursive: true, force: true }));
-	const harness = fixture();
-	harness.state.cwd = join(root, "project's space $(false)");
-	harness.state.dir = join(root, "sessions' dir");
-	harness.state.file = join(harness.state.dir, "source's session.jsonl");
-	await mkdir(harness.state.cwd);
-	await mkdir(harness.state.dir);
-	await writeFile(harness.state.file, "{}");
-	await harness.command();
-	await harness.shortcut();
-	const [command, shortcut] = harness.clipboard;
-	assert.ok(command);
-	assert.equal(command, shortcut);
-	const { stdout } = await promisify(execFile)("/bin/sh", ["-c", `pi() { printf '%s\\0' "$PWD" "$@"; }; ${command}`]);
-	assert.deepEqual(stdout.split("\0").slice(0, -1), [
-		harness.state.cwd,
-		"--fork",
-		harness.state.file,
-		"--session-dir",
-		harness.state.dir,
-		"--pivot",
-	]);
-	assert.match(harness.notifications.at(-1) ?? "", /Paste the pivot command/);
-	const copies = harness.clipboard.length;
-	harness.state.copyError = new Error("clipboard unavailable");
-	await harness.command();
-	assert.equal(harness.clipboard.length, copies);
-	assert.match(harness.notifications.at(-1) ?? "", /Could not copy the pivot command.*clipboard unavailable/);
-});
+for (const storage of ["default", "custom", "explicit default"] as const) {
+	test(`command and shortcut produce a shell-safe fork with ${storage} storage`, async (t) => {
+		const root = await realpath(await mkdtemp(join(tmpdir(), "pivot-command-")));
+		const profile = join(root, "profile");
+		const previousProfile = process.env.PI_CODING_AGENT_DIR;
+		t.after(async () => {
+			if (previousProfile === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousProfile;
+			await rm(root, { recursive: true, force: true });
+		});
+		process.env.PI_CODING_AGENT_DIR = profile;
+		const cwd = join(root, "project's space $(false)");
+		await mkdir(cwd);
+		const oldCwd = join(root, "old project's workspace");
+		const original = SessionManager.create(oldCwd, join(root, "source's sessions"));
+		original.appendMessage(fauxAssistantMessage("saved conversation"));
+		const file = original.getSessionFile();
+		assert.ok(file);
+		const saved = await readFile(file, "utf8");
+		const defaultDir = SessionManager.create(cwd).getSessionDir();
+		assert.equal(dirname(defaultDir), join(profile, "sessions"));
+		const customDir = SessionManager.create(oldCwd).getSessionDir();
+		assert.notEqual(customDir, defaultDir);
+		const configured = storage === "custom" ? customDir : storage === "explicit default" ? defaultDir : undefined;
+		const expectedCustom = storage === "custom" ? customDir : undefined;
+		const harness = fixture(SessionManager.open(file, configured, cwd));
+		harness.state.cwd = cwd;
+		await harness.command();
+		await harness.shortcut();
+		const [command, shortcut] = harness.clipboard;
+		assert.ok(command);
+		assert.equal(command, shortcut);
+		const { stdout } = await promisify(execFile)("/bin/sh", ["-c", `pi() { printf '%s\\0' "$PWD" "$@"; }; ${command}`]);
+		const [targetCwd, ...args] = stdout.split("\0").slice(0, -1);
+		assert.equal(targetCwd, cwd);
+		assert.deepEqual(args, ["--fork", file, ...(expectedCustom ? ["--session-dir", expectedCustom] : []), "--pivot"]);
+		const parsed = parseArgs(args);
+		assert.equal(parsed.fork, file);
+		assert.equal(parsed.unknownFlags.get("pivot"), true);
+		const fork = SessionManager.forkFrom(parsed.fork, targetCwd, parsed.sessionDir);
+		assert.notEqual(fork.getSessionId(), original.getSessionId());
+		assert.equal(fork.getHeader()?.parentSession, file);
+		assert.equal(fork.getCwd(), cwd);
+		assert.equal(fork.getCustomSessionDir(), expectedCustom);
+		const target = fork.getSessionFile();
+		assert.ok(target);
+		assert.equal(dirname(target), expectedCustom ?? defaultDir);
+		assert.deepEqual(fork.getEntries(), original.getEntries());
+		assert.equal(await readFile(file, "utf8"), saved);
+		assert.match(harness.notifications.at(-1) ?? "", /Paste the pivot command/);
+		if (storage === "custom") {
+			harness.state.copyError = new Error("clipboard unavailable");
+			await harness.command();
+			assert.equal(harness.clipboard.length, 2);
+			assert.match(harness.notifications.at(-1) ?? "", /Could not copy the pivot command.*clipboard unavailable/);
+		}
+	});
+}
 
 test("does not touch the clipboard when a session is unsaved or the caller has no UI", async () => {
 	const harness = fixture();

@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, type ServerResponse } from "node:http";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { it, type TestContext } from "node:test";
+import { STATELESS_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
+import { loadMcpConfig } from "./durable-execution.ts";
 import {
 	answerMessage,
 	codemodeStream,
+	declaredTools,
 	executionFixture,
 	fixtureServerPath,
 	toolResultText,
@@ -125,6 +129,250 @@ async function processEvents(t: TestContext) {
 function stdio(port: string, env: Record<string, string> = {}) {
 	return { command: process.execPath, args: [fixtureServerPath], env: { MCP_FIXTURE_EVENTS_PORT: port, ...env } };
 }
+
+it("accepts protocol modes on full MCP entries but not selection overrides", async (t) => {
+	const fixture = await executionFixture(t, {
+		mcpServers: {
+			docs: { url: "https://example.test/mcp", protocol: STATELESS_PROTOCOL_VERSION },
+		},
+		projectMcpServers: {
+			docs: { protocol: "auto" },
+			local: { command: "unused", protocol: "auto" },
+			invalid: { url: "https://example.test/mcp", protocol: "2025-06-18" },
+		},
+	});
+	const config = loadMcpConfig({ agentDir: fixture.agentDir, cwd: fixture.cwd, projectTrusted: true });
+	assert.deepEqual(
+		config.servers.map(({ name, config }) => [name, config.protocol]),
+		[
+			["docs", STATELESS_PROTOCOL_VERSION],
+			["local", "auto"],
+		],
+	);
+	assert.match(config.errors[0], /an override can only set/u);
+	assert.match(config.errors[1], /protocol must be "auto" or "2026-07-28"/u);
+});
+
+for (const { mode, protocol, success, sequence } of [
+	{ mode: "stateless", success: true, sequence: ["start", "initialize", "server/discover", "tools/list"] },
+	{
+		mode: "stateless-fresh",
+		protocol: STATELESS_PROTOCOL_VERSION,
+		success: true,
+		sequence: ["start", "server/discover", "tools/list"],
+	},
+	{
+		mode: "stateless-fresh",
+		success: true,
+		sequence: ["start", "initialize", "server/discover", "start", "server/discover", "tools/list"],
+	},
+	{
+		mode: "stateless-never",
+		success: false,
+		sequence: ["start", "initialize", "server/discover", "start", "server/discover"],
+	},
+	{ mode: "stateless-fresh", protocol: "auto", success: false, sequence: ["start", "initialize", "server/discover"] },
+	{ mode: "stateless-silent", success: false, sequence: ["start", "initialize", "server/discover"] },
+	{ mode: "unsupported-initialize", success: false, sequence: ["start", "initialize"] },
+]) {
+	it(`uses the expected discovery sequence for stdio ${mode}, protocol ${protocol ?? "omitted"}`, {
+		timeout: 10000,
+	}, async (t) => {
+		const processes = await processEvents(t);
+		const fixture = await executionFixture(t, {
+			code: 'return await describeNamespace("docs");',
+			mcpServers: {
+				docs: {
+					...stdio(processes.port, { MCP_FIXTURE_MODE: mode, MCP_FIXTURE_EVENTS_FILE: "wire" }),
+					protocol,
+					timeout: mode === "stateless-silent" ? 0.5 : 5,
+				},
+			},
+		});
+		const result = (await fixture.submit("Discover documentation tools")).toolResults.at(-1);
+		assert.match(toolResultText(result), success ? /mcp__docs__list_topics/u : /MCP discovery could not finish/u);
+		const wire = readFileSync(join(fixture.cwd, "wire"), "utf8").trim().split("\n");
+		assert.deepEqual(
+			wire.filter((line) => !line.startsWith("notifications/")).map((line) => line.replace(/^started \d+$/u, "start")),
+			sequence,
+		);
+		const starts = sequence.filter((event) => event === "start").length;
+		await processes.started.waitForCount(starts);
+		assert.equal(new Set(processes.started).size, starts);
+		await fixture.close();
+		await processes.exited.waitForCount(starts);
+	});
+}
+
+async function statelessHttpServer(
+	t: TestContext,
+	mode: "accept" | "hold" | "decline" | "refuse-discovery" = "accept",
+) {
+	let tool = "first";
+	const requests = eventLog<{ method: string; protocol: string | undefined; mcpMethod: string | undefined }>();
+	const streams = eventLog<{ response: ServerResponse; id: number }>();
+	const closed = eventLog<number>();
+	const send = (response: ServerResponse, status: number, message: Record<string, unknown>) => {
+		response.writeHead(status, { "Content-Type": "application/json" });
+		response.end(JSON.stringify({ jsonrpc: "2.0", ...message }));
+	};
+	const event = (response: ServerResponse, message: Record<string, unknown>) => {
+		response.write(`data: ${JSON.stringify({ jsonrpc: "2.0", ...message })}\n\n`);
+	};
+	const subscribe = (response: ServerResponse, id: number, asksForChanges: boolean) => {
+		response.writeHead(200, { "Content-Type": "text/event-stream" });
+		const index = streams.length;
+		response.on("close", () => closed.push(index));
+		if (mode === "hold") response.flushHeaders();
+		else
+			event(response, {
+				method: "notifications/subscriptions/acknowledged",
+				params: {
+					notifications: { toolsListChanged: mode !== "decline" && asksForChanges },
+					_meta: { "io.modelcontextprotocol/subscriptionId": id },
+				},
+			});
+		streams.push({ response, id });
+	};
+	const listener = createHttpServer(async (request, response) => {
+		request.setEncoding("utf8");
+		let body = "";
+		for await (const chunk of request) body += chunk;
+		const { id, method, params } = JSON.parse(body || "{}") as {
+			id: number;
+			method: string;
+			params?: { notifications?: { toolsListChanged?: boolean } };
+		};
+		requests.push({
+			method,
+			protocol: request.headers["mcp-protocol-version"] as string | undefined,
+			mcpMethod: request.headers["mcp-method"] as string | undefined,
+		});
+		if (mode === "refuse-discovery")
+			return send(response, 400, { id, error: { code: -32022, message: "protocol refused" } });
+		if (method === "server/discover")
+			return send(response, 200, {
+				id,
+				result: { supportedVersions: [STATELESS_PROTOCOL_VERSION], capabilities: { tools: { listChanged: true } } },
+			});
+		if (method === "tools/list")
+			return send(response, 200, { id, result: { tools: [{ name: tool, inputSchema: { type: "object" } }] } });
+		if (method === "subscriptions/listen")
+			return subscribe(response, id, params?.notifications?.toolsListChanged === true);
+		send(response, 400, { id, error: { code: -32601, message: "unexpected method" } });
+	});
+	listener.listen(0, "127.0.0.1");
+	await once(listener, "listening");
+	t.after(() => {
+		listener.closeAllConnections();
+		listener.close();
+	});
+	const address = listener.address();
+	assert.ok(address && typeof address !== "string");
+	return {
+		url: `http://127.0.0.1:${address.port}/mcp`,
+		requests,
+		streams,
+		closed,
+		change(next: string, notify: boolean) {
+			tool = next;
+			const stream = streams.at(-1);
+			if (notify && stream)
+				event(stream.response, {
+					method: "notifications/tools/list_changed",
+					params: {
+						_meta: { "io.modelcontextprotocol/subscriptionId": stream.id },
+					},
+				});
+		},
+	};
+}
+
+it("refreshes live stateless tools on notifications and after a response stream ends", {
+	timeout: 15000,
+}, async (t) => {
+	const server = await statelessHttpServer(t);
+	const fixture = await executionFixture(t, {
+		stream: (context) => {
+			const message = context.messages.at(-1);
+			if (message?.role !== "user") return answerMessage();
+			const call = codemodeStream('return await describeNamespace("docs");')({ ...context, messages: [message] }, []);
+			return {
+				...call,
+				content: call.content.map((part) => (part.type === "toolCall" ? { ...part, id: randomUUID() } : part)),
+			};
+		},
+		mcpServers: { docs: { url: server.url, protocol: STATELESS_PROTOCOL_VERSION, exposure: "direct" } },
+		awaitReady: true,
+	});
+	const published = async (name: string) => {
+		const result = (await fixture.submit(`Discover ${name}`)).toolResults.at(-1);
+		assert.match(toolResultText(result), new RegExp(`mcp__docs__${name}\\b`, "u"));
+		const request = fixture.requests.at(-1);
+		assert.ok(request);
+		assert.deepEqual(
+			declaredTools(request).filter((tool) => tool.startsWith("mcp__docs__")),
+			[`mcp__docs__${name}`],
+		);
+	};
+	await published("first");
+	await server.streams.waitForCount(1);
+	server.change("second", true);
+	await server.requests.waitFor((requests) => requests.filter(({ method }) => method === "tools/list").length === 2);
+	await published("second");
+	server.streams[0].response.end();
+	server.change("third", false);
+	await server.streams.waitForCount(2);
+	await server.requests.waitFor((requests) => requests.filter(({ method }) => method === "tools/list").length === 3);
+	await published("third");
+	assert.deepEqual(
+		server.requests.map(({ method }) => method),
+		["server/discover", "tools/list", "subscriptions/listen", "tools/list", "subscriptions/listen", "tools/list"],
+	);
+	for (const { method, protocol, mcpMethod } of server.requests) {
+		assert.equal(protocol, STATELESS_PROTOCOL_VERSION);
+		assert.equal(mcpMethod, method);
+	}
+	await fixture.close();
+	await server.closed.waitFor((closed) => closed.includes(1));
+});
+
+for (const mode of ["decline", "hold"] as const) {
+	const title =
+		mode === "decline"
+			? "closes a stateless subscription when the server declines tool notifications"
+			: "closes a stateless subscription on shutdown even before acknowledgement";
+	it(title, { timeout: 10000 }, async (t) => {
+		const server = await statelessHttpServer(t, mode);
+		const fixture = await executionFixture(t, {
+			code: 'return await describeNamespace("docs");',
+			mcpServers: { docs: { url: server.url, protocol: STATELESS_PROTOCOL_VERSION } },
+		});
+		const result = (await fixture.submit("Discover documentation tools")).toolResults.at(-1);
+		assert.match(toolResultText(result), /mcp__docs__first/u);
+		await server.streams.waitForCount(1);
+		if (mode === "hold") await fixture.close();
+		await server.closed.waitForCount(1);
+		assert.deepEqual(
+			server.requests.map(({ method }) => method),
+			["server/discover", "tools/list", "subscriptions/listen"],
+		);
+	});
+}
+
+it("does not repeat an HTTP discovery refusal on a new transport", { timeout: 10000 }, async (t) => {
+	const server = await statelessHttpServer(t, "refuse-discovery");
+	const fixture = await executionFixture(t, {
+		code: 'return await describeNamespace("docs");',
+		mcpServers: { docs: { url: server.url } },
+	});
+	const result = (await fixture.submit("Discover documentation tools")).toolResults.at(-1);
+	assert.match(toolResultText(result), /MCP discovery could not finish.*protocol refused/u);
+	assert.deepEqual(
+		server.requests.map(({ method }) => method),
+		["initialize", "server/discover"],
+	);
+});
 
 for (const [form, expected] of [
 	['return await describeNamespace("one_more");', /mcp__one_more__list_topics/u],

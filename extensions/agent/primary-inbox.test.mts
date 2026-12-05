@@ -13,7 +13,12 @@ function fixture(t: TestContext) {
 	session.appendMessage({ role: "user", content: "Saved start", timestamp: Date.now() });
 	const file = session.getSessionFile();
 	assert.ok(file);
-	return { session, file, inbox: new PrimaryInbox(session), snapshot: `${file}.agent-inbox` };
+	return {
+		session,
+		inbox: new PrimaryInbox(session),
+		snapshot: `${file}.agent-inbox`,
+		reopen: () => SessionManager.open(file, root),
+	};
 }
 
 it("refuses a full inbox without evicting any admitted notice", (t) => {
@@ -26,7 +31,7 @@ it("refuses a full inbox without evicting any admitted notice", (t) => {
 	assert.throws(() => f.inbox.admit("overflow", "overflow", {}), /inbox is full/u);
 	f.inbox.admit("source:0", "duplicate", {});
 	assert.equal(readFileSync(f.snapshot, "utf8"), original);
-	const replay = new PrimaryInbox(SessionManager.open(f.file));
+	const replay = new PrimaryInbox(f.reopen());
 	assert.deepEqual(
 		replay.boundary()?.entries.map((entry) => entry.content),
 		ids,
@@ -40,7 +45,7 @@ it("refuses an unwritable replacement without admitting the new row", (t) => {
 	mkdirSync(`${f.snapshot}.new`);
 	assert.throws(() => f.inbox.admit("new", "new", {}), /EISDIR/u);
 	assert.deepEqual(
-		new PrimaryInbox(SessionManager.open(f.file)).boundary()?.entries.map((entry) => entry.content),
+		new PrimaryInbox(f.reopen()).boundary()?.entries.map((entry) => entry.content),
 		["prior"],
 	);
 });

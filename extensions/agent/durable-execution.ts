@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Context } from "@earendil-works/chord/context";
@@ -17,6 +18,7 @@ import type {
 	CallToolResult,
 	ContentBlock,
 	ListResourcesResult,
+	McpProtocolMode,
 	ReadResourceResult,
 	Resource,
 	ResourceTemplate,
@@ -31,7 +33,10 @@ import {
 	mcpNamespace,
 	McpClient,
 	McpError,
+	McpInitializeRejectedError,
+	McpTimeoutError,
 	normalizeMcpInputSchema,
+	STATELESS_PROTOCOL_VERSION,
 	StdioTransport,
 	StreamableHttpTransport,
 	toMcpModelContent,
@@ -474,6 +479,9 @@ interface DiscoveryAttempt {
 	waiters: number;
 }
 
+const MCP_STDIO_RESTART_TIMEOUT_MS = 10_000;
+const MCP_LISTEN_RETRY_DELAYS_MS = [1_000, 5_000, 30_000] as const;
+
 /** One configured MCP server: connection, reconnection, and tool refresh. */
 class McpServerConnection {
 	readonly entry: McpServerEntry;
@@ -701,39 +709,111 @@ class McpServerConnection {
 	}
 
 	private async open(): Promise<McpClient> {
+		const configured = this.entry.config.protocol;
+		let rejection: McpInitializeRejectedError | undefined;
+		for (;;) {
+			let transport: ReturnType<typeof createTransport> | undefined;
+			try {
+				transport = createTransport(this.entry, this.cwd, this.authProvider);
+				return await this.connectOnce(
+					transport,
+					rejection ? STATELESS_PROTOCOL_VERSION : (configured ?? "auto"),
+					rejection ? Math.min(this.timeoutMs, MCP_STDIO_RESTART_TIMEOUT_MS) : undefined,
+				);
+			} catch (error) {
+				// Some stdio servers refuse discovery on a process that received initialize.
+				if (
+					!this.closed &&
+					configured === undefined &&
+					rejection === undefined &&
+					transport instanceof StdioTransport &&
+					error instanceof McpInitializeRejectedError &&
+					!(error.discoverError instanceof McpTimeoutError)
+				) {
+					rejection = error;
+					continue;
+				}
+				throw this.openFailed(rejection ?? error, transport);
+			}
+		}
+	}
+
+	private openFailed(error: unknown, transport: ReturnType<typeof createTransport> | undefined): Error {
+		if (!this.closed) {
+			this.catalogKnown = false;
+			this.setTools([]);
+			this.hasResources = false;
+			this.instructions = undefined;
+			this.onTools();
+		}
+		const stderr = transport instanceof StdioTransport ? transport.stderr.trim() : "";
+		const mapped = mcpTransportError(this.entry, error);
+		return stderr === "" ? mapped : new Error(`${mapped.message}\n${stderr}`);
+	}
+
+	private async connectOnce(
+		transport: ReturnType<typeof createTransport>,
+		protocol: McpProtocolMode,
+		connectTimeoutMs: number | undefined,
+	): Promise<McpClient> {
 		const client = new McpClient({
 			name: "pi",
 			version: VERSION,
+			protocol,
 			requestTimeoutMs: this.timeoutMs,
+			...(connectTimeoutMs === undefined ? {} : { connectTimeoutMs }),
 			roots: [{ uri: pathToFileURL(this.cwd).href, name: basename(this.cwd) }],
 		});
 		client.onNotification("notifications/tools/list_changed", () => this.toolsChanged(client));
 		client.onClose(() => this.handleClose(client));
 		this.connecting = client;
-		let transport: StdioTransport | StreamableHttpTransport | undefined;
 		try {
-			transport = createTransport(this.entry, this.cwd, this.authProvider);
 			if (transport instanceof StdioTransport) guardStdio(transport, this.guardian);
 			await client.connect(transport);
 			await this.readToolCatalog(client);
 			this.client = client;
+			if (client.protocolVersion === STATELESS_PROTOCOL_VERSION && client.serverCapabilities?.tools?.listChanged)
+				void this.watchToolChanges(client);
 			return client;
 		} catch (error) {
 			await client.close().catch(() => undefined);
-			const stderr = transport instanceof StdioTransport ? transport.stderr.trim() : "";
-			const mapped = mcpTransportError(this.entry, error);
-			const failure = stderr === "" ? mapped : new Error(`${mapped.message}\n${stderr}`);
-			if (!this.closed) {
-				this.catalogKnown = false;
-				this.setTools([]);
-				this.hasResources = false;
-				this.instructions = undefined;
-				this.onTools();
-			}
-			throw failure;
+			throw error;
 		} finally {
 			if (this.connecting === client) this.connecting = undefined;
 		}
+	}
+
+	private async watchToolChanges(client: McpClient): Promise<void> {
+		const lifetime = new AbortController();
+		const dispose = client.onClose(() => lifetime.abort());
+		const current = () => this.client === client && !this.closed && client.connectionState === "connected";
+		const stableMs = MCP_LISTEN_RETRY_DELAYS_MS[MCP_LISTEN_RETRY_DELAYS_MS.length - 1];
+		let shortEnds = 0;
+		try {
+			for (let attempt = 0; current(); attempt++) {
+				const started = performance.now();
+				try {
+					if (!(await this.listenForToolChanges(client, lifetime.signal, attempt > 0))) return;
+				} catch {
+					// A failed stream takes the same path as one the server ended.
+				}
+				shortEnds = performance.now() - started > stableMs ? 1 : shortEnds + 1;
+				const retryMs = MCP_LISTEN_RETRY_DELAYS_MS[shortEnds - 1];
+				if (retryMs === undefined || !current()) return;
+				await delay(retryMs, undefined, { signal: lifetime.signal, ref: false }).catch(() => undefined);
+			}
+		} finally {
+			dispose();
+		}
+	}
+
+	private async listenForToolChanges(client: McpClient, signal: AbortSignal, reopened: boolean): Promise<boolean> {
+		const subscription = await client.listen({ toolsListChanged: true }, { signal });
+		const accepted = subscription.notifications.toolsListChanged === true;
+		if (!accepted || signal.aborted) subscription.close();
+		else if (reopened) this.toolsChanged(client); // Changes can arrive while no stream is open.
+		await subscription.closed;
+		return accepted;
 	}
 
 	private handleClose(client: McpClient): void {
@@ -748,7 +828,13 @@ class McpServerConnection {
 		this.catalogRevision++;
 		this.catalogKnown = false;
 		// Discovery-only transports update their catalogue on demand. Live sessions refresh immediately.
-		if (this.pinned && this.client === client) void this.use(() => this.getClient()).catch(() => undefined);
+		if (this.pinned && this.client === client) {
+			const pending = this.opening;
+			void this.use(async () => {
+				await pending?.catch(() => undefined);
+				if (this.client === client && !this.closed && !this.catalogKnown) await this.getClient();
+			}).catch(() => undefined);
+		}
 	}
 
 	private async readToolCatalog(client: McpClient): Promise<McpClient> {

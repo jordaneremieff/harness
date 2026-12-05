@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { backup, DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "node:test";
+import { promisify } from "node:util";
 import type { RuntimeContract } from "./version-contract.ts";
 
 interface Source {
@@ -66,6 +67,7 @@ function retainedStorage(path: string) {
 			entries: read("SELECT * FROM entries ORDER BY id LIMIT 5001"),
 			tasks: read("SELECT * FROM tasks ORDER BY id LIMIT 5001"),
 			submissions: read("SELECT * FROM submissions ORDER BY id LIMIT 5001"),
+			documents: read("SELECT * FROM documents ORDER BY id LIMIT 5001"),
 			revisions: read("SELECT * FROM document_revisions ORDER BY document_id, seq LIMIT 5001"),
 		};
 	} finally {
@@ -88,7 +90,7 @@ function discover(root: string, packageDir: string): Source {
 	return { root, packageDir, codingAgent, durable };
 }
 
-it("drains old native tool work before a fresh runtime migrates retained results to schema 2", {
+it("refuses incompatible links and migrates a drained schema 2 host to schema 3", {
 	timeout: 120000,
 }, async (t) => {
 	const oldRoot = process.env.PI_AGENT_TEST_OLD_SOURCE;
@@ -130,38 +132,47 @@ it("drains old native tool work before a fresh runtime migrates retained results
 				compaction: { enabled: false },
 			}),
 		);
+	const fixtureArgs = (source: Source, probe?: "connect" | "open-storage", storagePath = f.storagePath) => [
+		fileURLToPath(new URL("./host-upgrade-client-fixture.mts", import.meta.url)),
+		JSON.stringify({
+			sourceRoot: source.root,
+			syntheticRoot: realpathSync(f.root),
+			metadata: { ...f.metadata, packageDir: source.packageDir, storagePath },
+			probe,
+		}),
+	];
+	const fixtureEnv = (source: Source) => ({
+		PATH: process.env.PATH,
+		HOME: f.agentDir,
+		PI_AGENT_DIR: f.agentDir,
+		PI_CODING_AGENT_DIR: f.agentDir,
+		PI_AGENT_SESSIONS_DIR: f.root,
+		PI_PILLARS_DIR: join(f.agentDir, "pillars"),
+		PI_MEMORY_DIR: join(f.agentDir, "memory"),
+		PI_PACKAGE_DIR: source.packageDir,
+		PI_AGENT_IDLE_MINUTES: "0",
+		DURABLE_TEST_DIR: f.testDir,
+		DURABLE_TEST_CHILD_CWD: f.childCwd,
+		DURABLE_TEST_NOTIFY: barrier.notifyPath,
+	});
+	async function probe(source: Source, action: "connect" | "open-storage", pattern: RegExp, file?: string) {
+		const args = ["--experimental-import-meta-resolve", ...fixtureArgs(source, action, file)];
+		const { stdout } = await promisify(execFile)(process.execPath, args, {
+			cwd: f.cwd,
+			env: fixtureEnv(source),
+			timeout: 10000,
+			maxBuffer: 65536,
+		});
+		assert.match(stdout, pattern);
+	}
 	async function start(source: Source) {
 		settings(source);
 		const events = eventLog<Event>();
-		const child = spawn(
-			process.execPath,
-			[
-				fileURLToPath(new URL("./host-upgrade-client-fixture.mts", import.meta.url)),
-				JSON.stringify({
-					sourceRoot: source.root,
-					syntheticRoot: realpathSync(f.root),
-					metadata: { ...f.metadata, packageDir: source.packageDir },
-				}),
-			],
-			{
-				cwd: f.cwd,
-				env: {
-					PATH: process.env.PATH,
-					HOME: f.agentDir,
-					PI_AGENT_DIR: f.agentDir,
-					PI_CODING_AGENT_DIR: f.agentDir,
-					PI_AGENT_SESSIONS_DIR: f.root,
-					PI_PILLARS_DIR: process.env.PI_PILLARS_DIR,
-					PI_MEMORY_DIR: process.env.PI_MEMORY_DIR,
-					PI_PACKAGE_DIR: source.packageDir,
-					PI_AGENT_IDLE_MINUTES: "0",
-					DURABLE_TEST_DIR: f.testDir,
-					DURABLE_TEST_CHILD_CWD: f.childCwd,
-					DURABLE_TEST_NOTIFY: barrier.notifyPath,
-				},
-				stdio: ["ignore", "pipe", "pipe", "ipc"],
-			},
-		);
+		const child = spawn(process.execPath, fixtureArgs(source), {
+			cwd: f.cwd,
+			env: fixtureEnv(source),
+			stdio: ["ignore", "pipe", "pipe", "ipc"],
+		});
 		let output = "";
 		const append = (chunk: Buffer) => {
 			output = (output + chunk.toString()).slice(-65536);
@@ -197,7 +208,10 @@ it("drains old native tool work before a fresh runtime migrates retained results
 				child.send({ id: current, method, params });
 				await events.waitFor((rows) => rows.some((row) => row.id === current || row.kind === "exit"), 30000);
 				const event = events.find((row) => row.id === current);
-				assert.ok(event && event.kind === "result", `Control ${method} failed: ${JSON.stringify(event)}\n${output}`);
+				assert.ok(
+					event && event.kind === "result",
+					`Control ${method} failed: ${JSON.stringify(event)}\n${event?.output ?? output}`,
+				);
 				return event.result;
 			},
 		};
@@ -223,9 +237,15 @@ it("drains old native tool work before a fresh runtime migrates retained results
 	}
 	try {
 		const first = await start(old);
+		await probe(
+			next,
+			"connect",
+			/cannot open a link \(handshake: protocol 2, this host speaks 4\):.*Restart the caller/u,
+		);
+		const requestId = 'upgrade-"original"-\\ud800-🌱';
 		const submitted = (await first.request("submit", {
 			message: "CONTINUITY_CHILD",
-			requestId: "upgrade-original",
+			requestId,
 			ownerId: f.ownerId,
 			origin: "operator",
 		})) as { submissionId: number };
@@ -252,41 +272,90 @@ it("drains old native tool work before a fresh runtime migrates retained results
 		const storedBefore = retainedStorage(f.storagePath);
 		assert.deepEqual(
 			storedBefore.version.map((row) => ({ ...row })),
-			[{ singleton: 1, version: 1 }],
+			[{ singleton: 1, version: 2 }],
 		);
 		assert.ok(storedBefore.tasks.length > 0, "The old writer must retain native task records");
 		assert.ok(
 			storedBefore.tasks.every((row) => row.status === "terminal"),
 			"No live old task reaches the new scheduler",
 		);
-		const oldTasks = storedBefore.schema.find((row) => row.type === "table" && row.name === "tasks");
-		assert.ok(oldTasks && typeof oldTasks.sql === "string");
-		assert.doesNotMatch(oldTasks.sql, /'sleeping'/u, "The old writer must create the pre-migration task constraint");
+		assert.ok(storedBefore.documents.length > 0, "The old writer must retain native documents");
+		assert.ok(storedBefore.tasks.some((row) => row.kind === '"pi.tool"'));
+		assert.equal(
+			storedBefore.submissions.find((row) => row.id === submitted.submissionId)?.request_id,
+			JSON.stringify(requestId),
+		);
+		for (const [label, invalid] of [
+			["surrogate", "request-\ud800"],
+			["nul", "request-\0"],
+		]) {
+			const file = join(f.testDir, `${label}.sqlite`);
+			const source = new DatabaseSync(f.storagePath, { readOnly: true });
+			try {
+				await backup(source, file);
+			} finally {
+				source.close();
+			}
+			const db = new DatabaseSync(file);
+			try {
+				const row = storedBefore.submissions.find((record) => record.id === submitted.submissionId);
+				assert.equal(typeof row?.record, "string");
+				const record = JSON.parse(row?.record as string);
+				assert.equal(record.requestId, requestId);
+				db.prepare("UPDATE submissions SET request_id = ?, record = ? WHERE id = ?").run(
+					JSON.stringify(invalid),
+					JSON.stringify({ ...record, requestId: invalid }),
+					submitted.submissionId,
+				);
+			} finally {
+				db.close();
+			}
+			await probe(old, "open-storage", /^opened\n$/u, file);
+			const refusedBefore = retainedStorage(file);
+			await probe(next, "open-storage", /an indexed string holds a lone surrogate or NUL/u, file);
+			assert.deepEqual(
+				retainedStorage(file),
+				refusedBefore,
+				"A refused migration leaves the entire schema and rows intact",
+			);
+		}
 		const second = await start(next);
 		const storedAfter = retainedStorage(f.storagePath);
 		assert.deepEqual(
 			storedAfter.version.map((row) => ({ ...row })),
-			[{ singleton: 1, version: 2 }],
+			[{ singleton: 1, version: 3 }],
 		);
-		const newTasks = storedAfter.schema.find((row) => row.type === "table" && row.name === "tasks");
-		assert.ok(newTasks && typeof newTasks.sql === "string");
-		assert.match(newTasks.sql, /'sleeping'/u, "The new writer must apply the schema 2 task constraint");
-		assert.notEqual(newTasks.sql, oldTasks.sql, "Open must rebuild the task table");
-		const unchangedSchema = (rows: StoredRow[]) => rows.filter((row) => row.type !== "table" || row.name !== "tasks");
-		assert.deepEqual(
-			unchangedSchema(storedAfter.schema),
-			unchangedSchema(storedBefore.schema),
-			"Migration preserves all other schema objects, including task indexes",
-		);
-		for (const table of ["entries", "tasks", "submissions", "revisions"] as const) {
+		assert.deepEqual(storedAfter.schema, storedBefore.schema, "Migration preserves table and index definitions");
+		const indexed = {
+			entries: [],
+			tasks: ["kind"],
+			submissions: ["request_id"],
+			documents: ["kind", "key_value"],
+			revisions: [],
+		} as const;
+		for (const table of ["entries", "tasks", "submissions", "documents", "revisions"] as const) {
 			const key = (row: StoredRow) => (table === "revisions" ? `${row.document_id}:${row.seq}` : String(row.id));
 			const retainedKeys = new Set(storedBefore[table].map(key));
+			const expected = storedBefore[table].map((oldRow) => {
+				const row = { ...oldRow };
+				for (const column of indexed[table]) {
+					if (row[column] === null) continue;
+					assert.equal(typeof row[column], "string");
+					row[column] = JSON.parse(row[column] as string) as string;
+				}
+				return row;
+			});
 			assert.deepEqual(
-				storedAfter[table].filter((row) => retainedKeys.has(key(row))),
-				storedBefore[table],
-				`Open preserves existing ${table} records`,
+				storedAfter[table].filter((row) => retainedKeys.has(key(row))).map((row) => ({ ...row })),
+				expected,
+				`Open preserves existing ${table} records and decodes only their indexed strings`,
 			);
 		}
+		await probe(
+			old,
+			"connect",
+			/cannot open a link \(handshake: protocol 4, this host speaks 2\):.*Restart the caller/u,
+		);
 		assert.notEqual(second.ready.pid, first.ready.pid);
 		assert.notEqual(second.ready.contract?.operations.status.durable, first.ready.contract?.operations.status.durable);
 		const after = (await second.request("inspect", {
@@ -309,6 +378,9 @@ it("drains old native tool work before a fresh runtime migrates retained results
 		const stable = ({ usage: _usage, ...value }: Retained) => value;
 		assert.deepEqual(stable(retained), stable(before));
 		await second.request("close-host");
+		const drained = retainedStorage(f.storagePath);
+		await probe(old, "open-storage", /SQLite schema version 3 is newer than supported version 2/u);
+		assert.deepEqual(retainedStorage(f.storagePath), drained, "The old open refuses without changing stored rows");
 		const trace = join(f.testDir, "continuity.jsonl");
 		assert.ok(statSync(trace).size <= 65536);
 		const rows = readFileSync(trace, "utf8")
@@ -327,7 +399,7 @@ it("drains old native tool work before a fresh runtime migrates retained results
 			assert.equal(realpathSync(binding.packageDir), source.packageDir);
 		}
 		t.diagnostic(
-			`Drained transition: Pi/Durable ${old.durable} -> ${next.durable}; old writer exited before new open; SQLite schema 1 -> 2; retained rows and exact result preserved; followup succeeded; one tool effect, zero aborts`,
+			`Drained transition: Pi/Durable ${old.durable} -> ${next.durable}; old writer exited before new open; both incompatible links refused; SQLite schema 2 -> 3 and older reopen refused; retained rows and exact result preserved; followup succeeded; one tool effect, zero aborts`,
 		);
 	} finally {
 		release();

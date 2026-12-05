@@ -100,6 +100,7 @@ test("native draft assessment follows source results without a context transform
 }, async (t) => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "pillars-draft-test-")));
 	const corpus = join(root, "corpus");
+	const sessionsDir = join(root, "sessions");
 	const prior = {
 		PI_PILLARS_DIR: process.env.PI_PILLARS_DIR,
 		PI_PILLARS_COLLECT: process.env.PI_PILLARS_COLLECT,
@@ -295,7 +296,7 @@ test("native draft assessment follows source results without a context transform
 				assert.deepEqual(errors, []);
 			};
 		}
-		session = await create(sdk.SessionManager.create(root, join(root, "sessions")));
+		session = await create(sdk.SessionManager.create(root, sessionsDir));
 		let sourceJSON = "";
 		await t.test(
 			"registered validation rejects unsafe draft shapes without echoing contents or sending tasks",
@@ -624,7 +625,8 @@ test("native draft assessment follows source results without a context transform
 			active().dispose();
 			session = undefined;
 			assert.ok((await readFile(file, "utf8")).includes("pillars-draft"));
-			session = await create(sdk.SessionManager.open(file));
+			session = await create(sdk.SessionManager.open(file, sessionsDir));
+			assert.equal(active().sessionManager.getSessionDir(), sessionsDir);
 			assert.equal(faux.state.callCount, before);
 			assert.equal(assessments().length, count);
 			const done = responses((context) => {

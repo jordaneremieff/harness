@@ -35,10 +35,9 @@ export type StorageState = (typeof STORAGE_STATES)[number];
 const SETTLED: ReadonlySet<StorageState> = new Set(["version 2 only", "no pages"]);
 const STORAGE_FILE = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.sqlite$/u;
 /**
- * The SQLite schema version whose table layout the queries below read (Durable 1.5.2 opens schema 2). Another
- * installed schema version makes every storage `unreadable` until these queries are checked against it.
+ * These queries read schema 3, which stores indexed kinds as plain text. Recheck them before admitting a new schema.
  */
-const LAYOUT_SCHEMA_VERSION = 2;
+const LAYOUT_SCHEMA_VERSION = 3;
 
 type Classification = { state: StorageState; schema?: number };
 
@@ -69,13 +68,13 @@ async function classifySnapshot(tx: ReadExecutor): Promise<Classification> {
 		`SELECT r.version AS version, count(*) AS count FROM documents d
 		JOIN document_revisions r ON r.document_id = d.id AND r.seq = (SELECT max(seq) FROM document_revisions WHERE document_id = d.id)
 		WHERE d.kind = ? AND d.scope_kind = 'session' AND d.retired_at IS NULL GROUP BY r.version`,
-		JSON.stringify("agent.delivery-page"),
+		"agent.delivery-page",
 	);
 	if (!pages.some((row) => row.version === 1))
 		return { state: pages.length === 0 ? "no pages" : "version 2 only", schema };
 	const active = await tx.get<{ count: number }>(
 		"SELECT count(*) AS count FROM tasks WHERE kind = ? AND status <> 'terminal' AND json_extract(record, '$.version') = 1",
-		JSON.stringify("agent.reporter"),
+		"agent.reporter",
 	);
 	return { state: (active?.count ?? 0) > 0 ? "version 1 with active task" : "version 1", schema };
 }

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
 	chmodSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
@@ -14,9 +15,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { parseArgs, SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import {
 	armRestart,
@@ -52,7 +53,7 @@ function fixture() {
 	const state = {
 		session,
 		sessionId: "saved-session",
-		sessionDir: root,
+		customSessionDir: root as string | undefined,
 		leaf: "tip",
 		idle: true,
 		queued: false,
@@ -66,7 +67,7 @@ function fixture() {
 		sessionManager: {
 			getSessionFile: () => state.session,
 			getSessionId: () => state.sessionId,
-			getSessionDir: () => state.sessionDir,
+			getCustomSessionDir: () => state.customSessionDir,
 			getLeafId: () => state.leaf,
 		},
 		isIdle: () => state.idle,
@@ -331,9 +332,9 @@ for (const [name, change] of [
 		},
 	],
 	[
-		"session directory",
+		"custom session directory changes to default storage",
 		(f: Fixture) => {
-			f.state.sessionDir = join(f.root, "other");
+			f.state.customSessionDir = undefined;
 		},
 	],
 	[
@@ -431,7 +432,7 @@ test("restart permits a saved custom entry appended during confirmation", async 
 		assert.deepEqual(f.calls, ["confirm", "shutdown"]);
 		assert.deepEqual(f.notices, []);
 		assert.equal(f.events.listenerCount("exit"), 1);
-		assert.deepEqual(SessionManager.open(file).getEntry(entryId), native.getEntry(entryId));
+		assert.deepEqual(SessionManager.open(file, f.root).getEntry(entryId), native.getEntry(entryId));
 	} finally {
 		f.close();
 	}
@@ -525,6 +526,56 @@ test("accepted restart preserves Pi resume flags and uses the unchanged environm
 		f.close();
 	}
 });
+
+for (const storage of ["default", "custom", "explicit default"] as const) {
+	test(`restart reopens the same file and cwd with ${storage} storage`, async (t) => {
+		const f = fixture();
+		const profile = join(f.root, "profile");
+		const previousProfile = process.env.PI_CODING_AGENT_DIR;
+		t.after(() => {
+			if (previousProfile === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = previousProfile;
+			f.close();
+		});
+		process.env.PI_CODING_AGENT_DIR = profile;
+		const cwd = join(f.root, "project");
+		mkdirSync(cwd);
+		const original = SessionManager.create(cwd, f.root);
+		original.appendMessage(fauxAssistantMessage("saved conversation"));
+		const file = original.getSessionFile();
+		assert.ok(file);
+		const defaultDir = SessionManager.create(cwd).getSessionDir();
+		assert.equal(dirname(defaultDir), join(profile, "sessions"));
+		const customDir = join(f.root, "custom sessions");
+		const configured = storage === "custom" ? customDir : storage === "explicit default" ? defaultDir : undefined;
+		const expectedCustom = storage === "custom" ? customDir : undefined;
+		f.ctx.cwd = cwd;
+		f.ctx.sessionManager = SessionManager.open(file, configured);
+		let captured: string[] | undefined;
+		f.host.execve = (_file, args) => {
+			captured = args;
+			throw new Error("fixture does not replace the process");
+		};
+		const command = createRestartCommand({ ...f.options, write: () => {} });
+		await command.handler("", f.ctx);
+		assert.deepEqual(f.calls, ["confirm", "shutdown"]);
+		f.events.emit("exit", 0);
+		assert.ok(captured);
+		const parsed = parseArgs(captured.slice(3));
+		assert.equal(parsed.session, file);
+		assert.equal(parsed.sessionDir, expectedCustom);
+		const resumed = SessionManager.open(parsed.session, parsed.sessionDir);
+		assert.equal(resumed.getSessionId(), original.getSessionId());
+		assert.equal(resumed.getSessionFile(), file);
+		assert.equal(resumed.getCwd(), cwd);
+		assert.equal(resumed.getCustomSessionDir(), expectedCustom);
+		const next = resumed.newSession();
+		assert.ok(next);
+		assert.equal(dirname(next), expectedCustom ?? defaultDir);
+		resumed.appendMessage(fauxAssistantMessage("new conversation"));
+		assert.ok(statSync(next).isFile());
+	});
+}
 
 test("restart reads the token before shutdown and gives it only to the replacement environment", async () => {
 	const f = fixture();
@@ -649,12 +700,13 @@ test("restart replaces the process after graceful cleanup with the same PID", {
 	skip: typeof process.execve !== "function",
 	timeout: 15_000,
 }, () => {
-	const root = mkdtempSync(join(tmpdir(), "agent-restart-exit-"));
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-restart-exit-")));
 	try {
 		const sentinel = join(root, "cleanup");
-		const replacement = `import{readFileSync,writeSync}from'node:fs';writeSync(1,'REPLACED '+JSON.stringify({pid:process.pid,cleanup:readFileSync(${JSON.stringify(sentinel)},'utf8')})+'\\n');`;
+		const replacement = `import{readFileSync,writeSync}from'node:fs';writeSync(1,'REPLACED '+JSON.stringify({pid:process.pid,cwd:process.cwd(),cleanup:readFileSync(${JSON.stringify(sentinel)},'utf8')})+'\\n');`;
 		const source = `import{writeFileSync,writeSync}from'node:fs';import{armRestart}from${JSON.stringify(new URL("./restart.ts", import.meta.url).href)};writeSync(1,'BEFORE '+process.pid+'\\n');armRestart({executable:process.execPath,args:[process.execPath,'--input-type=module','-e',${JSON.stringify(replacement)}]});await Promise.resolve();writeFileSync(${JSON.stringify(sentinel)},'complete');writeSync(1,'CLEANUP complete\\n');process.exit(0);`;
 		const result = spawnSync(process.execPath, ["--input-type=module", "-e", source], {
+			cwd: root,
 			encoding: "utf8",
 			timeout: 12_000,
 			maxBuffer: 64 * 1024,
@@ -666,7 +718,7 @@ test("restart replaces the process after graceful cleanup with the same PID", {
 		assert.ok(before);
 		const after = /^REPLACED (.+)$/mu.exec(result.stdout);
 		assert.ok(after, result.stdout);
-		assert.deepEqual(JSON.parse(after[1]), { pid: Number(before[1]), cleanup: "complete" });
+		assert.deepEqual(JSON.parse(after[1]), { pid: Number(before[1]), cwd: root, cleanup: "complete" });
 		assert.ok(result.stdout.indexOf("CLEANUP complete\n") < result.stdout.indexOf("Restarting Pi."));
 		assert.ok(result.stdout.indexOf("Restarting Pi.") < result.stdout.indexOf("\nREPLACED "));
 	} finally {

@@ -421,7 +421,7 @@ the open conversation again, so a retitled thread shows its new title.
 No card keeps a reference to the card of an earlier display update, and a
 collapsed call card does not serialise its arguments, so the memory of a
 transcript does not grow with the frames it draws.
-The manager contract is `manager/10.1.0`; a reload over an older retained manager
+The manager contract is `manager/11.0.0`; a reload over an older retained manager
 refuses agent controls and requires a Pi restart.
 An inspection can page the answer, final report and receipt references
 independently. Expansion shows each available continuation with the arguments
@@ -3954,6 +3954,18 @@ uncertain call. The discovery pool does not evict HTTP connections, direct
 servers, active operations or stdio sessions after tool use, a resource read,
 or a paginated resource request.
 
+A full server entry may set `protocol: "2026-07-28"` to start with stateless
+`server/discover` instead of `initialize`. The default tries `initialize`
+first. With `protocol` omitted, a stdio server that refuses both requests gets
+one fresh process for stateless discovery. A discovery timeout does not start a
+new process. Explicit `"auto"` negotiates on the same transport without a
+stdio restart. HTTP does not use this restart.
+
+A stateless server that advertises tool list changes gets a subscription on its
+active connection. The host refreshes live tool registrations after a change
+or a stream reopen, and closes the subscription with its connection. An idle
+discovery-only stdio connection still follows the same reclamation rules.
+
 MCP configuration is read at host startup or native host reload. In a trusted
 project, an entry in `.pi/mcp.json` without `command`, `url`, or `type` overrides
 only `enabled`, `exposure`, and `toolExposure` of the same-named user server.
@@ -4245,7 +4257,7 @@ ordinary `AgentSession` behind a Durable transcript.
 
 The package declares Pi Durable, Codemode, MCP, Chord, and pi-schema as runtime dependencies.
 Core coding-agent services come from the primary's selected public Pi package
-entrypoint. The host requires Pi and Durable 1.5: it observes stored commits
+entrypoint. The host requires Pi and Durable 1.8 or later: it observes stored commits
 with `observeCommits()`, reads the task graph and conversation windows through
 watches and synchronous observers, and validates stored and protocol JSON with
 `@earendil-works/pi-schema`. Ordinary and native tool parameter and output schemas
@@ -4262,10 +4274,12 @@ operations still require the exact loaded Durable version. Agent documents decla
 remain deltas unless that document declares a base checkpoint. No private
 upstream implementation is imported or copied.
 
-A Durable 1.4 SQLite open upgrades schema 1 to schema 2 before the Harness opens.
-Old binaries do not reopen that schema. Keep retained old consumers on intact
-old source and dependencies until their owner-agreed transition; a source update
-alone does not replace their loaded classes or authorize a store migration.
+A Durable 1.8 SQLite open migrates schema 2 to schema 3 before the Harness opens.
+It converts indexed task kinds, submission request IDs, and document kinds and
+keys from JSON string literals to plain text. The migration refuses indexed NUL
+and lone surrogates instead of rewriting them. Older binaries refuse schema 3.
+Drain and retire the old host before the new host opens the store. A source
+update does not replace loaded code or authorise a store migration.
 
 Native Codemode admits two workers per process by default, with a 256 MiB
 QuickJS heap limit per worker. `PI_CODEMODE_MAX_WORKERS` selects another positive
@@ -4859,9 +4873,8 @@ schema <n>: <count>` line for each SQLite schema version it read.
 Every run classifies each storage through a read-only SQLite connection that
 writes nothing to the storage file or its WAL. Without a WAL file it opens the
 file with `immutable=1`, which creates no `-wal` or `-shm` file; a retained WAL
-is read, not written. The queries read Durable's SQLite table layout of schema
-version 2, the schema of the installed Durable release; under another installed
-schema version every storage reads `unreadable` until the queries are checked.
+is read, not written. The queries read schema 3 and match task and document
+kinds as plain text. Another schema requires a fresh check of those queries.
 A storage with an older schema is `older storage schema`: Pi's storage open
 applies its schema migration, so the command never opens it. That storage waits
 for the operator's schema migration decision, which a normal host open carries
@@ -5226,7 +5239,7 @@ unplaced-input facts separately from native task state.
 
 `recovery-state/1.1.0` is the response contract for the separate `deliveriesActive`
 field. `deliveriesPending` still reports all pending rows and governs marker
-clearance. `manager/10.1.0` uses the package's Chord transport with link protocol 2 and includes
+clearance. `manager/11.0.0` uses the package's Chord transport with link protocol 4 and includes
 primary registrations that a reload suspends and replaces, primary work references,
 recipient-scoped receipt associations, paged result inspection,
 retained primary acceptance, joined communication display and awaited primary endpoint teardown,
@@ -5250,7 +5263,7 @@ for immediate state reads and recipient-scoped reference pages. Inspect requests
 `receiptCursor`; the inspect response identity is its schema hash.
 `docs/agent-host-contract.md` lists every operation identity.
 `native-controls/4.1.0` binds the native tool inputs and dispatch behavior to
-the loaded Durable release. `primary-delivery/5.0.0` rides on Chord link protocol 2 and requires verified retained
+the loaded Durable release. `primary-delivery/6.0.0` uses Chord link protocol 4 and requires verified retained
 primary acceptance and carries retry notices, blocked causes, receipt
 associations and exact continuations. Delivered result references travel inside
 the unchanged notice details, so they do not change this identity.
@@ -5936,12 +5949,16 @@ place and opens its saved session. It refuses unsaved sessions, active primary
 work, and unsupported host modes. Independent Durable hosts continue. Other
 extensions' process-local work still ends with the primary process.
 
-The replacement keeps the current agent directory and repeats Pi's restriction
-and resource flags as typed, including tool lists, extension paths, and system
-prompts. It does not repeat the original prompt, session selectors, or flags
-registered by extensions. The recovery command printed before replacement also
-includes the repeated flags. Restart refuses arguments with terminal control
-characters, including line breaks in flag values.
+The replacement keeps the current agent directory and process working directory.
+It opens the saved session by absolute path and carries a custom session
+directory only when Pi uses one. Pi normally takes the session working directory
+from the saved file. If that directory is missing, Pi asks again on restart.
+The replacement repeats Pi's restriction and resource flags as typed, including
+tool lists, extension paths, and system prompts. It does not repeat the original
+prompt, other session selectors, or flags registered by extensions. The recovery
+command printed before replacement also includes the repeated flags. Restart
+refuses arguments with terminal control characters, including line breaks in flag
+values.
 
 On macOS, `/restart` reads the terminal's Program Resume token from the process's
 initial environment and passes it only to the replacement process. Pi clears its

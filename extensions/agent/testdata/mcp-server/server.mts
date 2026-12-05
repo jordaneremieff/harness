@@ -26,6 +26,8 @@ const silent = mode === "silent";
 const descriptorChange = process.env.MCP_FIXTURE_DESCRIPTOR_CHANGE;
 const reportCalls = mode === "drop-after-effect" || mode === "stateful" || descriptorChange !== undefined;
 let calls = 0;
+let initialized = false;
+const stateless = mode?.startsWith("stateless") === true;
 const ignoreClose = process.env.MCP_FIXTURE_IGNORE_CLOSE === "true";
 if (ignoreClose) {
 	process.on("SIGTERM", () => {});
@@ -61,6 +63,49 @@ const tools = [
 	},
 ];
 
+function initialize(id: number | undefined, protocolVersion: string | undefined): void {
+	initialized = true;
+	if (stateless) {
+		send({ id, error: { code: -32022, message: "initialize refused" } });
+		return;
+	}
+	send({
+		id,
+		result: {
+			protocolVersion: mode === "unsupported-initialize" ? "1900-01-01" : (protocolVersion ?? "2025-06-18"),
+			capabilities: { tools: {} },
+			serverInfo: { name: "dev-docs-fixture", version: "1.0.0" },
+			instructions: "Documentation fixture server. Use lookup-doc with a topic string.",
+		},
+	});
+}
+
+function discover(id: number | undefined): void {
+	if (mode === "stateless-silent") return;
+	if (mode === "stateless-never" || (mode === "stateless-fresh" && initialized)) {
+		send({ id, error: { code: -32601, message: "discovery refused" } });
+		return;
+	}
+	send({ id, result: { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } } });
+}
+
+function callTool(id: number | undefined, params?: { name?: string; arguments?: unknown }): void {
+	calls++;
+	if (reportCalls) report(`call ${params?.name} ${calls}`);
+	if (mode === "drop-after-effect") process.exit(0);
+	send({
+		id,
+		result: {
+			content: [
+				{
+					type: "text",
+					text: `called ${params?.name} ${JSON.stringify(params?.arguments ?? {})}${mode === "stateful" ? ` count ${calls}` : ""}`,
+				},
+			],
+		},
+	});
+}
+
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => {
 	if (!line.trim()) return;
@@ -69,35 +114,16 @@ input.on("line", (line) => {
 		method?: string;
 		params?: { protocolVersion?: string; name?: string; arguments?: unknown };
 	};
-	if (request.method === "initialize") report("initialize");
+	if (request.method === "initialize" || (stateless && request.method !== undefined)) report(request.method);
 	if (silent) return;
 	if (request.method === "initialize") {
-		send({
-			id: request.id,
-			result: {
-				protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
-				capabilities: { tools: {} },
-				serverInfo: { name: "dev-docs-fixture", version: "1.0.0" },
-				instructions: "Documentation fixture server. Use lookup-doc with a topic string.",
-			},
-		});
+		initialize(request.id, request.params?.protocolVersion);
+	} else if (request.method === "server/discover" && stateless) {
+		discover(request.id);
 	} else if (request.method === "tools/list") {
 		send({ id: request.id, result: { tools } });
 	} else if (request.method === "tools/call") {
-		calls++;
-		if (reportCalls) report(`call ${request.params?.name} ${calls}`);
-		if (mode === "drop-after-effect") process.exit(0);
-		send({
-			id: request.id,
-			result: {
-				content: [
-					{
-						type: "text",
-						text: `called ${request.params?.name} ${JSON.stringify(request.params?.arguments ?? {})}${mode === "stateful" ? ` count ${calls}` : ""}`,
-					},
-				],
-			},
-		});
+		callTool(request.id, request.params);
 	} else if (request.id !== undefined) {
 		send({ id: request.id, error: { code: -32601, message: "method not found" } });
 	}

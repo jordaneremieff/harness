@@ -78,10 +78,13 @@ async function currentStore(path: string, withReport: boolean): Promise<void> {
 	await harness.close(context);
 }
 
-/** A storage at the first Durable SQLite schema, as Pi releases before that schema's successor wrote it. */
+/** Schema 2 still stores indexed kinds as JSON string literals. */
 async function olderSchemaStore(path: string): Promise<void> {
 	const database = await openNodeSqliteDatabase(path);
-	await applySqliteMigrations(database, SQLITE_MIGRATIONS.slice(0, 1));
+	await applySqliteMigrations(
+		database,
+		SQLITE_MIGRATIONS.filter(({ version }) => version <= 2),
+	);
 	await database.close();
 }
 
@@ -165,7 +168,7 @@ it("counts storages in a dry run without writing, adopts version 1 storages unde
 		],
 		[3, 1, 1, 1, 1, 1, 1],
 	);
-	assert.ok(lines.includes("storage schema 1: 1"));
+	assert.ok(lines.includes("storage schema 2: 1"));
 	assert.ok(
 		lines.includes(
 			`storage ${drained[0].storageId}: version 1; storage ${drained[0].storagePath}; agent directory ${agentDir}`,
@@ -191,7 +194,7 @@ it("counts storages in a dry run without writing, adopts version 1 storages unde
 		[3, 1, 1, 1, 1],
 	);
 	assert.equal(fileState(older.storagePath), olderBefore);
-	assert.equal(await schemaOf(older.storagePath), 1);
+	assert.equal(await schemaOf(older.storagePath), 2);
 	assert.ok(
 		lines.includes(
 			`skipped ${older.storageId}: older storage schema; storage ${older.storagePath}; agent directory ${agentDir}`,

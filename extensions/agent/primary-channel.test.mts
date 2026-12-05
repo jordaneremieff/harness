@@ -844,7 +844,7 @@ it("rewrites the endpoint identity when a registered primary changes", async (t)
 	assert.equal("name" in cleared, false, "a cleared name leaves no stale record field");
 });
 
-it("publishes retained-acceptance semantics and refuses a pre-retention endpoint with the restart reason", async (t) => {
+it("refuses a retained endpoint from the other link protocol before it connects", async (t) => {
 	const root = testRoot(t);
 	const id = uuidV7();
 	const channel = await createPrimaryChannel(channelOptions(root, id));
@@ -852,13 +852,13 @@ it("publishes retained-acceptance semantics and refuses a pre-retention endpoint
 	const path = primaryEndpointPath(root, id);
 	const published = JSON.parse(readFileSync(path, "utf8")) as { version: string };
 	assert.equal(published.version, PRIMARY_ENDPOINT_VERSION);
-	assert.equal(published.version, "primary-delivery/5.0.0");
-	writeFileSync(path, JSON.stringify({ ...published, version: "primary-delivery/2.0.0" }));
+	assert.equal(published.version, "primary-delivery/6.0.0");
+	writeFileSync(path, JSON.stringify({ ...published, version: "primary-delivery/5.0.0" }));
 	await assert.rejects(
 		connectPrimaryChannel({ id, sessionsRoot: root }),
 		(error: unknown) =>
 			error instanceof PrimaryChannelUnavailableError &&
-			String(error).includes("endpoint version primary-delivery/2.0.0") &&
+			String(error).includes("endpoint version primary-delivery/5.0.0") &&
 			String(error).includes("Restart that Pi"),
 	);
 });

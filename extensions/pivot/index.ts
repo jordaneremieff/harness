@@ -1,5 +1,10 @@
 import { stat } from "node:fs/promises";
-import { copyToClipboard, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	copyToClipboard,
+	type ExtensionAPI,
+	type ExtensionContext,
+	type SessionManager,
+} from "@earendil-works/pi-coding-agent";
 
 const INTENT = "pivot.intent";
 const FRAME =
@@ -25,9 +30,13 @@ export default function pivot(pi: ExtensionAPI, copy = copyToClipboard): void {
 			ctx.ui.notify("There is no saved session to pivot from.", "warning");
 			return;
 		}
-		const dir = ctx.sessionManager.getSessionDir();
 		try {
-			await copy(`cd -- ${shellWord(ctx.cwd)} && pi --fork ${shellWord(file)} --session-dir ${shellWord(dir)} --pivot`);
+			// Pi passes the actual SessionManager; its read-only context type omits this getter.
+			const native = ctx.sessionManager as ExtensionContext["sessionManager"] &
+				Pick<SessionManager, "getCustomSessionDir">;
+			const dir = native.getCustomSessionDir();
+			const storage = dir === undefined ? "" : ` --session-dir ${shellWord(dir)}`;
+			await copy(`cd -- ${shellWord(ctx.cwd)} && pi --fork ${shellWord(file)}${storage} --pivot`);
 			ctx.ui.notify("Paste the pivot command into a new terminal.", "info");
 		} catch (error) {
 			ctx.ui.notify(`Could not copy the pivot command: ${String(error)}`, "error");

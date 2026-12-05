@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, writeSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { bindInstallationPackages } from "./installation-binding.ts";
@@ -11,6 +11,7 @@ interface Input {
 	sourceRoot: string;
 	syntheticRoot: string;
 	metadata: HostMetadata;
+	probe?: "connect" | "open-storage";
 }
 interface Command {
 	id: number;
@@ -25,6 +26,23 @@ for (const path of [input.metadata.agentDir, input.metadata.cwd, input.metadata.
 }
 bindInstallationPackages(input.metadata.packageDir, pathToFileURL(`${input.sourceRoot}/extensions/agent/`));
 const moduleUrl = (name: string) => pathToFileURL(join(input.sourceRoot, "extensions", "agent", name)).href;
+if (input.probe === "open-storage") {
+	const parent = moduleUrl("host-upgrade-client-fixture.mts");
+	const { openNodeSqliteStorage } = (await import(
+		import.meta.resolve("@earendil-works/pi-durable/storage/sqlite/node", parent)
+	)) as typeof import("@earendil-works/pi-durable/storage/sqlite/node");
+	const { BACKGROUND_CONTEXT } = (await import(
+		import.meta.resolve("@earendil-works/chord/context", parent)
+	)) as typeof import("@earendil-works/chord/context");
+	try {
+		const storage = await openNodeSqliteStorage(input.metadata.storagePath);
+		await storage.close(BACKGROUND_CONTEXT);
+		writeSync(1, "opened\n");
+	} catch (error) {
+		writeSync(1, `${String(error)}\n`);
+	}
+	process.exit(0);
+}
 const { connectHost, waitForHostRelease } = (await import(
 	moduleUrl("host-client.ts")
 )) as typeof import("./host-client.ts");
@@ -34,6 +52,16 @@ const { parseHostReadyLine, hostPaths } = (await import(
 const { eventLog, waitForProcessExit } = (await import(
 	moduleUrl("host-fixture.mts")
 )) as typeof import("./host-fixture.mts");
+if (input.probe === "connect") {
+	try {
+		const client = await connectHost(input.metadata, { retryAttempts: 0 });
+		await client.close();
+		writeSync(1, "connected\n");
+	} catch (error) {
+		writeSync(1, `${String(error)}\n`);
+	}
+	process.exit(0);
+}
 const runner = spawn(
 	process.execPath,
 	[join(input.sourceRoot, "extensions", "agent", "durable-runner.ts"), JSON.stringify(input.metadata)],
