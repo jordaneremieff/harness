@@ -364,8 +364,15 @@ The ordinary public contracts remain separate from Durable adoption:
   `systemPrompt` and `tools` fields.
 - `context` sees conversation messages without system entries;
   `context_with_system` owns its returned full transcript. A forced run prompt
-  still applies afterward. Keep conversation filters on the first hook unless
-  the second hook's prompt/tool ownership is required.
+  still applies afterward. When a `context` handler changes the visible list,
+  Pi rebuilds the request as one merged current system message followed by the
+  returned list (`restoreSystemMessages` in `dist/core/extensions/runner.js`,
+  `getCurrentSystemMessage` in pi-ai `dist/utils/transcript.js`). Every
+  mid-conversation section patch and tool addition then folds into the leading
+  prompt, so after any such change the provider loses the cached prefix even on
+  models that keep positional system messages. Make message edits in
+  `context_with_system` and keep system entries in place; a `context` handler
+  must return the list unchanged.
 - `finishTurn` runs after the tool batch, before steering consumption. Ending
   that low-level loop does not bypass session retries, recovery, or queued work.
   An aborted batch now completes calls that did not start with an
