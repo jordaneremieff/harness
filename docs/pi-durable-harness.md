@@ -26,7 +26,7 @@ runtime trial.
 
 ## Release review coverage
 
-<!-- pi-release-reviewed-through: 1.7.0 -->
+<!-- pi-release-reviewed-through: 1.8.0 -->
 
 This declaration records the latest Pi release through which the harness
 completed cumulative release intake. Its value is a numeric major.minor.patch
