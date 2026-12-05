@@ -88,7 +88,8 @@ window, filters, reference count, ordered source list, and each source's
 identity and position. Window and filter flags are refused with `--resume`.
 Each resumed output is cumulative, so the final output equals one complete pass
 over the same unchanged sources. Repeat until `continuation` is `null`. The token
-holds pending call pairings and repeated-call groups; its size grows with them.
+holds pending call pairings, groups of repeated calls, and the bounded
+cache and context observations; its size grows with them.
 
 A resumed collection does not count a source twice. `changes` lists sources whose
 state moved after the collection first used them:
@@ -111,9 +112,9 @@ new shapes. Do not add retired-schema readers to make old records appear current
 
 | Store | Current defining source | Collection |
 | --- | --- | --- |
-| Primary JSONL | Coding-agent `dist/core/session-manager.js` and `dist/core/usage-totals.js` | `message`, `usage`, `compaction`, `branch_summary` entries by envelope `timestamp` |
+| Primary JSONL | Coding-agent `dist/core/session-manager.js` and `dist/core/usage-totals.js` | `message`, `usage`, `compaction`, `branch_summary`, `custom_message`, `model_change`, and `thinking_level_change` entries by envelope `timestamp` |
 | Native JSONL | Same ordinary session format under the agent storage root | Same fields as primary; reported as a separate store |
-| Durable | `pi-durable/dist/storage/sqlite/migrations.js`, `dist/harness/generation.js`, `dist/harness/tool.js`, `dist/harness/compaction.js`, `dist/harness/usage.js`, `dist/entries.js` | `<storageId>.sqlite`: `tasks`, `entries`, and `pi.usage` documents; companion `<storageId>.json` catalog is metadata |
+| Durable | `pi-durable/dist/storage/sqlite/migrations.js`, `dist/harness/generation.js`, `dist/harness/tool.js`, `dist/harness/compaction.js`, `dist/harness/usage.js`, `dist/entries.js` | `<storageId>.sqlite`: `tasks`, `entries` (assistant, tool result, user, system, compaction, reset), and `pi.usage` documents; companion `<storageId>.json` catalog is metadata |
 
 The harness catalog layout is defined in `extensions/agent/catalog.ts` in the
 owning package. Catalog absence or invalid identity is reported separately and
@@ -209,6 +210,90 @@ overlap. Durable `recordUsage` adds each response, tool result, nested call, and
 compaction summary once, in the commit that writes it. A forked Durable
 conversation starts with an empty ledger (`fork: initial`). Copied JSONL history
 can still repeat records across files; do not present totals as unique spend.
+
+## Cache and context
+
+The `cache` and `context` sections use model messages, not raw task inputs. Both
+pair records only inside one conversation: one JSONL file, or one Durable
+conversation. Storage order decides sequence; timestamps do not reorder records.
+A resumed collection keeps its observations, so it can still pair a response
+whose earlier response was read in an earlier run. A split or capped collection
+cannot pair a response when the earlier response or the intervening events were
+never read, and it understates context weight when later responses were not
+read.
+
+### Cache
+
+`cache` sums the recorded prompt fields per provider/model: uncached `input`,
+`cacheRead`, `cacheWrite`, and `output`. `cacheHitRatio` is
+`cacheRead / (input + cacheRead + cacheWrite)`. The denominator is prompt
+tokens, not responses.
+
+A following response is eligible when its earlier response in the same
+conversation and model has a prompt above the fixed token limits:
+
+- eligible: earlier prompt `input + cacheRead + cacheWrite` > 20,000;
+- hit: present `cacheRead` is at least half that earlier prompt;
+- break: present `cacheRead` is below half, and present `input + cacheWrite`
+  is > 10,000.
+
+`cache.summary` reports eligible following responses, hits, breaks, and the
+remaining `other` eligible responses. `cache.models` reports sums for each model,
+break counts, re-billed tokens, and recorded `cost.input + cost.cacheWrite` at
+each break. `cache.causes` groups breaks by the observed events between the two
+responses in storage order:
+
+- `compaction`;
+- `model` and `thinking` changes;
+- `sections:<names>` for a system prompt patch, or `sections:many` above six
+  section names;
+- `toolsAdded` and `toolsRemoved`;
+- otherwise the idle bucket from the earlier response end, which is its
+  `timestamp + durationMs` when present, in `idle:<5m`, `idle:5-60m`, or
+  `idle:>60m`.
+
+A cause label can combine events in that fixed order. Each cause row carries
+its break count, re-billed `input + cacheWrite` tokens, recorded cost, and exact
+references to the breaking responses. A Durable reset ends a context episode
+but is not a cache cause label, because reset is not a prompt patch event in the
+stores. `cache.patches` reports, per patch type
+(section name, `toolsAdded`, `toolsRemoved`), the eligible following responses,
+breaks, and hits. A response belongs to every patch type observed between it
+and its earlier response, so patch denominators overlap. Hits stay visible so
+the denominator is not only failures.
+
+A break is an inference about prompt reuse, not proof of a cause. A provider
+can miss its cache without a recorded local event, and an observed event can
+coincide with a hit. Costs are recorded model metadata, not billing. Error and
+aborted responses are excluded as prompt evidence because their usage can be a
+failure placeholder; their count is `excludedResponses`. A response without
+finite prompt fields is not paired and is counted in `usageMissing`.
+
+### Context
+
+`context` reports inputs the model sees in one context episode: one JSONL file or
+one Durable conversation up to the next compaction or reset, or the end of the
+retained records. Each row reports `count`, text `chars`, `images` for image blocks,
+and `weight`. Weight is `chars` times the number of later assistant responses
+in the same episode. A later response re-reads the input even when its own usage
+is missing or its model is filtered out. `share` is the row's part of
+`totalWeight`.
+
+Rows are `tool:<name>` for tool results, `user` for user messages, and
+`custom:<type>` for extension custom messages. System prompt text is not a
+context row; the cache section measures its prompt effect. A compaction or
+reset summary is not counted as an input in the next episode. A JSONL
+`branch_summary` entry is not a reset, because only a compaction or Durable
+reset defines one; a branched file can therefore carry weight across branches.
+Images add to `count` and `images` but add no characters, so image weight is not
+estimated. Input text and tool output are measured and discarded; only counts,
+sizes, kinds, and references appear in the report.
+
+The sweep keeps one size record per input and computes an episode total from
+running response counts. It does not rescan every input for every response.
+`--tool` also limits tool result rows and removes excluded results from the
+weight denominator. `--model` does not change context rows because retained
+inputs do not name a model.
 
 ## Rows, references, and repetition
 

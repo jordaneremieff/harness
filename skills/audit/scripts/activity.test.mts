@@ -476,6 +476,8 @@ const comparable = (report: Awaited<ReturnType<typeof collect>>) => ({
 	models: report.models,
 	usage: report.usage,
 	repetition: report.repetition,
+	cache: report.cache,
+	context: report.context,
 	stores: report.stores.map((store) => ({
 		units: store.units,
 		records: store.coverage.recordsRead,
@@ -560,4 +562,218 @@ test("requires explicit zoned windows, finite positive bounds, known filters and
 	assert.throws(() => parseArgs(["--from", "2026-10-20", "--to", "2026-10-21"]));
 	assert.throws(() => parseArgs(["--resume", "x.json", "--tool", "bash"]));
 	assert.equal(parseArgs(["--resume", "x.json", "--records", "5"]).limits.records, 5);
+});
+
+const cacheUsage = (input: number, cacheRead: number, cacheWrite: number, costInput = 0, costCacheWrite = 0) => ({
+	input,
+	cacheRead,
+	cacheWrite,
+	output: 1,
+	reasoning: 0,
+	totalTokens: input + cacheRead + cacheWrite + 1,
+	cost: { input: costInput, output: 0, cacheRead: 0, cacheWrite: costCacheWrite, total: costInput + costCacheWrite },
+});
+const cached = (at: number, value: ReturnType<typeof cacheUsage>, extra: Record<string, unknown> = {}) => ({
+	role: "assistant",
+	provider: "p",
+	model: "m",
+	timestamp: at,
+	content: [],
+	usage: value,
+	stopReason: "stop",
+	...extra,
+});
+const pair = (at: number, first: Record<string, unknown>, second: Record<string, unknown>, middle = "") =>
+	line(first, at) + middle + line(second, at + 1000);
+
+test("measures cache hits and breaks at the threshold boundaries", async (t) => {
+	const f = await fixture(t);
+	await writeFile(
+		join(f.primary, "edge.jsonl"),
+		pair(time, cached(time, cacheUsage(20000, 0, 0)), cached(time + 1000, cacheUsage(20000, 0, 0))),
+	);
+	await writeFile(
+		join(f.primary, "over.jsonl"),
+		pair(time, cached(time, cacheUsage(20001, 0, 0)), cached(time + 1000, cacheUsage(10001, 10000, 0, 0.5, 0.25))),
+	);
+	await writeFile(
+		join(f.primary, "half.jsonl"),
+		pair(time, cached(time, cacheUsage(20002, 0, 0)), cached(time + 1000, cacheUsage(0, 10001, 0))),
+	);
+	await writeFile(
+		join(f.primary, "rebill.jsonl"),
+		pair(time, cached(time, cacheUsage(20001, 0, 0)), cached(time + 1000, cacheUsage(10000, 10000, 0))),
+	);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	const cache = report.cache;
+	assert.deepEqual([cache.sessions, cache.firstResponses], [4, 4]);
+	assert.deepEqual([cache.eligibleFollowingResponses, cache.hits, cache.breaks, cache.other], [3, 1, 1, 1]);
+	assert.deepEqual([cache.input, cache.cacheRead, cache.cacheWrite, cache.prompt], [120005, 30001, 0, 150006]);
+	assert.equal(cache.cacheHitRatio, 30001 / 150006);
+	assert.deepEqual([cache.rebilled, cache.breakCost, cache.breakCostMissing], [10001, 0.75, 0]);
+	assert.equal(cache.models.rows[0]?.model, "p/m");
+	assert.equal(cache.models.rows[0]?.cacheHitRatio, 30001 / 150006);
+	const idle = cache.causes.rows.find((row) => row.cause === "idle:<5m");
+	assert.deepEqual([idle?.breaks, idle?.rebilled, idle?.cost, idle?.refs.length], [1, 10001, 0.75, 1]);
+	const ref = idle?.refs[0];
+	assert.ok(ref && "file" in ref && typeof ref.file === "string" && ref.file.endsWith("over.jsonl"));
+});
+
+test("labels break causes from observed events and keeps patch hits visible", async (t) => {
+	const f = await fixture(t);
+	const prior = cached(time, cacheUsage(30000, 0, 0));
+	const broken = cached(time + 1000, cacheUsage(15000, 0, 0, 0.5, 0.25));
+	const hit = cached(time + 1000, cacheUsage(0, 20000, 0));
+	const event = (name: string, message: Record<string, unknown>) => entry({ type: name, ...message }, time + 500);
+	await writeFile(
+		join(f.primary, "compaction.jsonl"),
+		pair(time, prior, broken, entry({ type: "compaction", summary: "s" }, time + 500)),
+	);
+	await writeFile(
+		join(f.primary, "sections.jsonl"),
+		pair(
+			time,
+			prior,
+			broken,
+			line({ role: "system", content: "", sections: { a: "x", b: "y" }, timestamp: time + 500 }, time + 500),
+		),
+	);
+	await writeFile(
+		join(f.primary, "tools.jsonl"),
+		pair(
+			time,
+			prior,
+			broken,
+			line(
+				{
+					role: "system",
+					content: "",
+					sections: { a: "x" },
+					toolsAdded: [{ name: "read" }],
+					toolsRemoved: [{ name: "bash" }],
+					timestamp: time + 500,
+				},
+				time + 500,
+			),
+		),
+	);
+	const many = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`s${index}`, "x"]));
+	await writeFile(
+		join(f.primary, "many.jsonl"),
+		pair(time, prior, broken, line({ role: "system", content: "", sections: many, timestamp: time + 500 }, time + 500)),
+	);
+	await writeFile(
+		join(f.primary, "model.jsonl"),
+		pair(time, prior, broken, entry({ type: "model_change", provider: "p", modelId: "m" }, time + 500)),
+	);
+	await writeFile(
+		join(f.primary, "thinking.jsonl"),
+		pair(time, prior, broken, entry({ type: "thinking_level_change", thinkingLevel: "high" }, time + 500)),
+	);
+	await writeFile(
+		join(f.primary, "hit.jsonl"),
+		pair(
+			time,
+			prior,
+			hit,
+			line({ role: "system", content: "", sections: { a: "x" }, timestamp: time + 500 }, time + 500),
+		),
+	);
+	await writeFile(
+		join(f.primary, "idle.jsonl"),
+		line(cached(time, cacheUsage(30000, 0, 0), { durationMs: 360000 }), time) +
+			event("message", { message: { role: "user", content: "x", timestamp: time + 100 } }) +
+			line(cached(time + 420000, cacheUsage(15000, 0, 0)), time + 420000),
+	);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	const causes = Object.fromEntries(report.cache.causes.rows.map((row) => [row.cause, row]));
+	assert.deepEqual(Object.keys(causes).sort(), [
+		"compaction",
+		"idle:<5m",
+		"model",
+		"sections:a+b",
+		"sections:a+toolsAdded+toolsRemoved",
+		"sections:many",
+		"thinking",
+	]);
+	assert.equal(causes["sections:a+b"]?.breaks, 1);
+	assert.equal(causes["sections:a+b"]?.cost, 0.75);
+	assert.equal(causes["sections:a+b"]?.refs.length, 1);
+	const patches = Object.fromEntries(report.cache.patches.rows.map((row) => [row.patch, row]));
+	assert.deepEqual(patches["section:a"], { patch: "section:a", eligible: 3, breaks: 2, hits: 1, other: 0 });
+	assert.deepEqual(patches["section:b"], { patch: "section:b", eligible: 1, breaks: 1, hits: 0, other: 0 });
+	assert.deepEqual(patches.toolsAdded, { patch: "toolsAdded", eligible: 1, breaks: 1, hits: 0, other: 0 });
+	assert.equal(report.cache.hits, 1);
+	assert.equal(report.cache.breaks, 7);
+});
+
+test("measures context weight per input kind with a compaction reset", async (t) => {
+	const f = await fixture(t);
+	await writeFile(
+		join(f.primary, "context.jsonl"),
+		line({ role: "user", content: "abcdefghij", timestamp: time }, time) +
+			line(assistant(time + 1, []), time + 1) +
+			line(
+				toolResult("t", "read", false, time + 2, {
+					content: [{ type: "text", text: "x".repeat(100) }],
+				}),
+				time + 2,
+			) +
+			entry({ type: "custom_message", customType: "note", content: "private-custom" }, time + 3) +
+			line(assistant(time + 4, []), time + 4) +
+			entry({ type: "compaction", summary: "s" }, time + 5) +
+			line({ role: "user", content: "abcde", timestamp: time + 6 }, time + 6) +
+			line(assistant(time + 7, []), time + 7),
+	);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	const rows = Object.fromEntries(report.context.rows.map((row) => [row.kind, row]));
+	assert.equal(report.context.totalWeight, 139);
+	assert.deepEqual([rows.user?.count, rows.user?.chars, rows.user?.weight], [2, 15, 25]);
+	assert.deepEqual([rows["tool:read"]?.count, rows["tool:read"]?.chars, rows["tool:read"]?.weight], [1, 100, 100]);
+	assert.deepEqual([rows["custom:note"]?.count, rows["custom:note"]?.chars, rows["custom:note"]?.weight], [1, 14, 14]);
+	assert.equal(rows["tool:read"]?.share, 100 / 139);
+	assert.equal(rows.user?.share, 25 / 139);
+	assert.ok(!JSON.stringify(report.context).includes("abcdefghij"));
+	assert.ok(!JSON.stringify(report.context).includes("private-custom"));
+	assert.ok(!JSON.stringify(report.context).includes("x".repeat(20)));
+});
+
+test("collects Durable user, system and tool-result entries without raw task inputs", async (t) => {
+	const f = await fixture(t);
+	const path = join(f.durable, "store.sqlite");
+	const s = storage(t, path);
+	s.entry("pi.user", { role: "user", content: "abcdefghij", timestamp: time });
+	s.entry("pi.assistant", cached(time + 1, cacheUsage(30000, 0, 0)));
+	s.entry(
+		"pi.tool-result",
+		toolResult("t", "read", false, time + 2, { content: [{ type: "text", text: "y".repeat(50) }] }),
+	);
+	s.entry("pi.system", { role: "system", content: "", sections: { a: "x" }, timestamp: time + 3 });
+	s.entry("pi.assistant", cached(time + 4, cacheUsage(15000, 0, 0, 0.5, 0.25)));
+	await writeFile(path.replace(/sqlite$/u, "json"), JSON.stringify({ storageId: "store" }));
+	const report = await collect({ ...f.o, filters: only(["durable"]) });
+	assert.deepEqual([report.cache.eligibleFollowingResponses, report.cache.breaks], [1, 1]);
+	assert.equal(report.cache.causes.rows[0]?.cause, "sections:a");
+	assert.equal(report.cache.causes.rows[0]?.refs[0]?.sessionId, "store:1");
+	assert.equal(report.context.totalWeight, 70);
+	const rows = Object.fromEntries(report.context.rows.map((row) => [row.kind, row]));
+	assert.deepEqual([rows.user?.chars, rows.user?.weight], [10, 20]);
+	assert.deepEqual([rows["tool:read"]?.chars, rows["tool:read"]?.weight], [50, 50]);
+	assert.ok(!JSON.stringify(report.context).includes("abcdefghij"));
+});
+
+test("missing usage and error placeholders never create cache history", async (t) => {
+	const f = await fixture(t);
+	await writeFile(
+		join(f.primary, "missing.jsonl"),
+		line(cached(time, cacheUsage(30000, 0, 0)), time) +
+			line(cached(time + 1000, {} as ReturnType<typeof cacheUsage>), time + 1000) +
+			line(cached(time + 2000, cacheUsage(15000, 0, 0), { stopReason: "error" }), time + 2000),
+	);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	assert.equal(report.cache.responses, 1);
+	assert.equal(report.cache.usageMissing, 1);
+	assert.equal(report.cache.excludedResponses, 1);
+	assert.equal(report.cache.eligibleFollowingResponses, 0);
+	assert.equal(report.cache.breaks, 0);
 });
