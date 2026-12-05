@@ -119,6 +119,16 @@ function storage(t: { after: (fn: () => void) => void }, path: string) {
 			);
 			return id;
 		},
+		raw: (record: Record<string, unknown>, conversation = 1) => {
+			id++;
+			db.prepare("INSERT INTO entries VALUES (?, ?, NULL, ?, ?)").run(
+				id,
+				conversation,
+				id,
+				JSON.stringify({ ...record, id }),
+			);
+			return id;
+		},
 		ledger: (owner: number, value: unknown, kind = "base") => {
 			id++;
 			db.prepare("INSERT INTO documents VALUES (?, ?, NULL, ?)").run(
@@ -583,162 +593,258 @@ const cached = (at: number, value: ReturnType<typeof cacheUsage>, extra: Record<
 	stopReason: "stop",
 	...extra,
 });
-const pair = (at: number, first: Record<string, unknown>, second: Record<string, unknown>, middle = "") =>
-	line(first, at) + middle + line(second, at + 1000);
+const bashExecution = (at: number, command: string, output: string, extra: Record<string, unknown> = {}) => ({
+	role: "bashExecution",
+	command,
+	output,
+	exitCode: 0,
+	cancelled: false,
+	truncated: false,
+	timestamp: at,
+	...extra,
+});
+type MetricRow = { at: number; row: Record<string, unknown> };
+const metricEntry = (id: string, parentId: string | null, row: Record<string, unknown>, at: number) =>
+	`${JSON.stringify({ id, parentId, timestamp: new Date(at).toISOString(), ...row })}\n`;
+const messageRow = (message: Record<string, unknown>, at: number): MetricRow => ({
+	row: { type: "message", message },
+	at,
+});
+const activityRow = (row: Record<string, unknown>, at: number): MetricRow => ({ row, at });
+function metricFile(prefix: string, rows: MetricRow[]) {
+	let parent: string | null = null;
+	return rows
+		.map(({ row, at }, index) => {
+			const id = `${prefix}${index + 1}`;
+			const text = metricEntry(id, parent, row, at);
+			parent = id;
+			return text;
+		})
+		.join("");
+}
 
 test("measures cache hits and breaks at the threshold boundaries", async (t) => {
 	const f = await fixture(t);
-	await writeFile(
-		join(f.primary, "edge.jsonl"),
-		pair(time, cached(time, cacheUsage(20000, 0, 0)), cached(time + 1000, cacheUsage(20000, 0, 0))),
+	const write = (name: string, first: Record<string, unknown>, second: Record<string, unknown>) =>
+		writeFile(
+			join(f.primary, `${name}.jsonl`),
+			metricFile(name, [messageRow(first, time), messageRow(second, time + 1000)]),
+		);
+	await write("edge", cached(time, cacheUsage(20000, 0, 0)), cached(time + 1000, cacheUsage(20000, 0, 0)));
+	await write(
+		"over",
+		cached(time, cacheUsage(20001, 0, 0)),
+		cached(time + 1000, cacheUsage(1, 10000, 10000, 0.5, 0.25), { stopReason: "error" }),
 	);
-	await writeFile(
-		join(f.primary, "over.jsonl"),
-		pair(time, cached(time, cacheUsage(20001, 0, 0)), cached(time + 1000, cacheUsage(10001, 10000, 0, 0.5, 0.25))),
-	);
-	await writeFile(
-		join(f.primary, "half.jsonl"),
-		pair(time, cached(time, cacheUsage(20002, 0, 0)), cached(time + 1000, cacheUsage(0, 10001, 0))),
-	);
-	await writeFile(
-		join(f.primary, "rebill.jsonl"),
-		pair(time, cached(time, cacheUsage(20001, 0, 0)), cached(time + 1000, cacheUsage(10000, 10000, 0))),
-	);
+	await write("half", cached(time, cacheUsage(20002, 0, 0)), cached(time + 1000, cacheUsage(0, 10001, 0)));
+	await write("rebill", cached(time, cacheUsage(20001, 0, 0)), cached(time + 1000, cacheUsage(10000, 10000, 0)));
 	const report = await collect({ ...f.o, filters: only(["primary"]) });
 	const cache = report.cache;
-	assert.deepEqual([cache.sessions, cache.firstResponses], [4, 4]);
-	assert.deepEqual([cache.eligibleFollowingResponses, cache.hits, cache.breaks, cache.other], [3, 1, 1, 1]);
-	assert.deepEqual([cache.input, cache.cacheRead, cache.cacheWrite, cache.prompt], [120005, 30001, 0, 150006]);
+	assert.deepEqual([cache.responses, cache.usageMissing], [8, 0]);
+	assert.deepEqual([cache.following, cache.eligible, cache.hits, cache.breaks, cache.other], [4, 3, 1, 1, 1]);
+	assert.deepEqual(
+		[cache.input, cache.cacheRead, cache.cacheWrite, cache.prompt, cache.output],
+		[110005, 30001, 10000, 150006, 8],
+	);
 	assert.equal(cache.cacheHitRatio, 30001 / 150006);
 	assert.deepEqual([cache.rebilled, cache.breakCost, cache.breakCostMissing], [10001, 0.75, 0]);
-	assert.equal(cache.models.rows[0]?.model, "p/m");
-	assert.equal(cache.models.rows[0]?.cacheHitRatio, 30001 / 150006);
-	const idle = cache.causes.rows.find((row) => row.cause === "idle:<5m");
-	assert.deepEqual([idle?.breaks, idle?.rebilled, idle?.cost, idle?.refs.length], [1, 10001, 0.75, 1]);
+	const model = cache.models.rows[0];
+	assert.deepEqual(
+		[model?.model, model?.responses, model?.following, model?.eligible, model?.hits, model?.breaks, model?.other],
+		["p/m", 8, 4, 3, 1, 1, 1],
+	);
+	assert.equal(model?.cacheHitRatio, 30001 / 150006);
+	const idle = cache.causes.rows.find((row) => row.cause === "idle:unknown");
+	assert.deepEqual(
+		[idle?.model, idle?.breaks, idle?.rebilled, idle?.cost, idle?.refs.length],
+		["p/m", 1, 10001, 0.75, 1],
+	);
 	const ref = idle?.refs[0];
 	assert.ok(ref && "file" in ref && typeof ref.file === "string" && ref.file.endsWith("over.jsonl"));
 });
 
-test("labels break causes from observed events and keeps patch hits visible", async (t) => {
+test("counts a patched response even without a comparable previous prompt", async (t) => {
+	const f = await fixture(t);
+	const patch = messageRow({ role: "system", sections: { a: "x" }, timestamp: time + 1 }, time + 1);
+	const current = messageRow(cached(time + 2, cacheUsage(12000, 0, 0)), time + 2);
+	const other = messageRow(cached(time, cacheUsage(30000, 0, 0), { model: "b" }), time);
+	const unknown = messageRow(assistant(time + 2, [], { usage: undefined }), time + 2);
+	await writeFile(join(f.primary, "first.jsonl"), metricFile("first", [patch, current]));
+	await writeFile(join(f.primary, "model.jsonl"), metricFile("model", [other, patch, current]));
+	await writeFile(join(f.primary, "missing.jsonl"), metricFile("missing", [patch, unknown]));
+	const report = await collect({ ...f.o, filters: only(["primary"], { models: ["p/m"] }) });
+	const row = report.cache.patches.rows[0];
+	assert.deepEqual([row?.patch, row?.following, row?.eligible, row?.breaks], ["section:a", 3, 0, 0]);
+	assert.deepEqual([report.cache.following, report.cache.usageMissing], [0, 1]);
+});
+
+test("groups break causes by model and keeps individual patch outcomes", async (t) => {
 	const f = await fixture(t);
 	const prior = cached(time, cacheUsage(30000, 0, 0));
 	const broken = cached(time + 1000, cacheUsage(15000, 0, 0, 0.5, 0.25));
 	const hit = cached(time + 1000, cacheUsage(0, 20000, 0));
-	const event = (name: string, message: Record<string, unknown>) => entry({ type: name, ...message }, time + 500);
-	await writeFile(
-		join(f.primary, "compaction.jsonl"),
-		pair(time, prior, broken, entry({ type: "compaction", summary: "s" }, time + 500)),
+	const write = (name: string, middle?: MetricRow, second = broken) =>
+		writeFile(
+			join(f.primary, `${name}.jsonl`),
+			metricFile(name, [messageRow(prior, time), ...(middle ? [middle] : []), messageRow(second, time + 1000)]),
+		);
+	await write("compaction", activityRow({ type: "compaction", summary: "s" }, time + 500));
+	await write(
+		"sections",
+		messageRow({ role: "system", content: "", sections: { a: "x", b: "y" }, timestamp: time + 500 }, time + 500),
 	);
-	await writeFile(
-		join(f.primary, "sections.jsonl"),
-		pair(
-			time,
-			prior,
-			broken,
-			line({ role: "system", content: "", sections: { a: "x", b: "y" }, timestamp: time + 500 }, time + 500),
-		),
-	);
-	await writeFile(
-		join(f.primary, "tools.jsonl"),
-		pair(
-			time,
-			prior,
-			broken,
-			line(
-				{
-					role: "system",
-					content: "",
-					sections: { a: "x" },
-					toolsAdded: [{ name: "read" }],
-					toolsRemoved: [{ name: "bash" }],
-					timestamp: time + 500,
-				},
-				time + 500,
-			),
+	await write(
+		"tools",
+		messageRow(
+			{
+				role: "system",
+				content: "",
+				sections: { a: "x" },
+				toolsAdded: [{ name: "read" }],
+				toolsRemoved: [{ name: "bash" }],
+				timestamp: time + 500,
+			},
+			time + 500,
 		),
 	);
 	const many = Object.fromEntries(Array.from({ length: 7 }, (_, index) => [`s${index}`, "x"]));
-	await writeFile(
-		join(f.primary, "many.jsonl"),
-		pair(time, prior, broken, line({ role: "system", content: "", sections: many, timestamp: time + 500 }, time + 500)),
-	);
-	await writeFile(
-		join(f.primary, "model.jsonl"),
-		pair(time, prior, broken, entry({ type: "model_change", provider: "p", modelId: "m" }, time + 500)),
-	);
-	await writeFile(
-		join(f.primary, "thinking.jsonl"),
-		pair(time, prior, broken, entry({ type: "thinking_level_change", thinkingLevel: "high" }, time + 500)),
-	);
-	await writeFile(
-		join(f.primary, "hit.jsonl"),
-		pair(
-			time,
-			prior,
-			hit,
-			line({ role: "system", content: "", sections: { a: "x" }, timestamp: time + 500 }, time + 500),
-		),
+	await write("many", messageRow({ role: "system", content: "", sections: many, timestamp: time + 500 }, time + 500));
+	await write("model", activityRow({ type: "model_change", provider: "p", modelId: "m" }, time + 500));
+	await write("thinking", activityRow({ type: "thinking_level_change", thinkingLevel: "high" }, time + 500));
+	await write(
+		"hit",
+		messageRow({ role: "system", content: "", sections: { a: "x" }, timestamp: time + 500 }, time + 500),
+		hit,
 	);
 	await writeFile(
 		join(f.primary, "idle.jsonl"),
-		line(cached(time, cacheUsage(30000, 0, 0), { durationMs: 360000 }), time) +
-			event("message", { message: { role: "user", content: "x", timestamp: time + 100 } }) +
-			line(cached(time + 420000, cacheUsage(15000, 0, 0)), time + 420000),
+		metricFile("idle", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0), { durationMs: 360000 }), time),
+			messageRow({ role: "user", content: "x", timestamp: time + 100 }, time + 100),
+			messageRow(cached(time + 420000, cacheUsage(15000, 0, 0)), time + 420000),
+		]),
 	);
-	const report = await collect({ ...f.o, filters: only(["primary"]) });
-	const causes = Object.fromEntries(report.cache.causes.rows.map((row) => [row.cause, row]));
-	assert.deepEqual(Object.keys(causes).sort(), [
-		"compaction",
-		"idle:<5m",
-		"model",
-		"sections:a+b",
-		"sections:a+toolsAdded+toolsRemoved",
-		"sections:many",
-		"thinking",
+	await writeFile(
+		join(f.primary, "unknown.jsonl"),
+		metricFile("unknown", [
+			messageRow(prior, time),
+			messageRow({ role: "user", content: "x", timestamp: time + 100 }, time + 100),
+			messageRow(broken, time + 1000),
+		]),
+	);
+	await writeFile(
+		join(f.primary, "negative.jsonl"),
+		metricFile("negative", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0), { durationMs: 600000 }), time),
+			messageRow({ role: "user", content: "x", timestamp: time + 100 }, time + 100),
+			messageRow(cached(time + 1000, cacheUsage(15000, 0, 0)), time + 1000),
+		]),
+	);
+	for (const gap of [300000, hour, hour + 1]) {
+		const start = time + gap;
+		await writeFile(
+			join(f.primary, `${gap}.jsonl`),
+			metricFile(`${gap}-`, [
+				messageRow({ ...prior, durationMs: 0 }, time),
+				messageRow({ ...broken, timestamp: start }, start),
+			]),
+		);
+	}
+	const report = await collect({ ...f.o, to: time + 2 * hour, filters: only(["primary"]) });
+	const causes = new Map(report.cache.causes.rows.map((row) => [`${row.model}|${row.cause}`, row]));
+	assert.deepEqual([...causes.keys()].sort(), [
+		"p/m|compaction",
+		"p/m|idle:5-60m",
+		"p/m|idle:<5m",
+		"p/m|idle:>60m",
+		"p/m|idle:unknown",
+		"p/m|model",
+		"p/m|sections:a+b",
+		"p/m|sections:a+toolsAdded+toolsRemoved",
+		"p/m|sections:many",
+		"p/m|thinking",
 	]);
-	assert.equal(causes["sections:a+b"]?.breaks, 1);
-	assert.equal(causes["sections:a+b"]?.cost, 0.75);
-	assert.equal(causes["sections:a+b"]?.refs.length, 1);
-	const patches = Object.fromEntries(report.cache.patches.rows.map((row) => [row.patch, row]));
-	assert.deepEqual(patches["section:a"], { patch: "section:a", eligible: 3, breaks: 2, hits: 1, other: 0 });
-	assert.deepEqual(patches["section:b"], { patch: "section:b", eligible: 1, breaks: 1, hits: 0, other: 0 });
-	assert.deepEqual(patches.toolsAdded, { patch: "toolsAdded", eligible: 1, breaks: 1, hits: 0, other: 0 });
-	assert.equal(report.cache.hits, 1);
-	assert.equal(report.cache.breaks, 7);
+	assert.equal(causes.get("p/m|idle:unknown")?.breaks, 2);
+	assert.equal(causes.get("p/m|idle:5-60m")?.breaks, 2);
+	assert.equal(causes.get("p/m|idle:>60m")?.breaks, 1);
+	assert.deepEqual(
+		[
+			causes.get("p/m|sections:a+b")?.rebilled,
+			causes.get("p/m|sections:a+b")?.cost,
+			causes.get("p/m|sections:a+b")?.refs.length,
+		],
+		[15000, 0.75, 1],
+	);
+	const patches = new Map(report.cache.patches.rows.map((row) => [`${row.model}|${row.patch}`, row]));
+	assert.deepEqual(
+		[
+			patches.get("p/m|section:a")?.following,
+			patches.get("p/m|section:a")?.eligible,
+			patches.get("p/m|section:a")?.breaks,
+			patches.get("p/m|section:a")?.hits,
+			patches.get("p/m|section:a")?.other,
+		],
+		[3, 3, 2, 1, 0],
+	);
+	for (const patch of ["section:b", "toolsAdded", "toolsRemoved", "sections:many"]) {
+		const row = patches.get(`p/m|${patch}`);
+		assert.deepEqual([row?.following, row?.eligible, row?.breaks, row?.hits, row?.other], [1, 1, 1, 0, 0]);
+	}
+	assert.equal(patches.has("p/m|section:s0"), false);
+	assert.ok((patches.get("p/m|section:a")?.refs.length ?? 0) > 0);
+	assert.deepEqual(
+		[report.cache.following, report.cache.eligible, report.cache.hits, report.cache.breaks],
+		[13, 13, 1, 12],
+	);
 });
 
-test("measures context weight per input kind with a compaction reset", async (t) => {
+test("measures context weight per input kind and filters downstream responses", async (t) => {
 	const f = await fixture(t);
 	await writeFile(
 		join(f.primary, "context.jsonl"),
-		line({ role: "user", content: "abcdefghij", timestamp: time }, time) +
-			line(assistant(time + 1, []), time + 1) +
-			line(
+		metricFile("context", [
+			messageRow({ role: "user", content: "abcdefghij", timestamp: time }, time),
+			messageRow(assistant(time + 1, []), time + 1),
+			messageRow(
 				toolResult("t", "read", false, time + 2, {
 					content: [{ type: "text", text: "x".repeat(100) }],
 				}),
 				time + 2,
-			) +
-			entry({ type: "custom_message", customType: "note", content: "private-custom" }, time + 3) +
-			line(assistant(time + 4, []), time + 4) +
-			entry({ type: "compaction", summary: "s" }, time + 5) +
-			line({ role: "user", content: "abcde", timestamp: time + 6 }, time + 6) +
-			line(assistant(time + 7, []), time + 7),
+			),
+			activityRow({ type: "custom_message", customType: "note", content: "private-custom" }, time + 3),
+			messageRow(bashExecution(time + 3.5, "echo hi", "hello"), time + 3.5),
+			messageRow(bashExecution(time + 3.6, "xx", "yy", { excludeFromContext: true }), time + 3.6),
+			messageRow(assistant(time + 4, []), time + 4),
+			activityRow({ type: "compaction", summary: "s" }, time + 5),
+			messageRow({ role: "user", content: "abcde", timestamp: time + 6 }, time + 6),
+			messageRow(assistant(time + 7, []), time + 7),
+		]),
 	);
 	const report = await collect({ ...f.o, filters: only(["primary"]) });
 	const rows = Object.fromEntries(report.context.rows.map((row) => [row.kind, row]));
-	assert.equal(report.context.totalWeight, 139);
+	assert.equal(report.context.totalWeight, 151);
 	assert.deepEqual([rows.user?.count, rows.user?.chars, rows.user?.weight], [2, 15, 25]);
 	assert.deepEqual([rows["tool:read"]?.count, rows["tool:read"]?.chars, rows["tool:read"]?.weight], [1, 100, 100]);
 	assert.deepEqual([rows["custom:note"]?.count, rows["custom:note"]?.chars, rows["custom:note"]?.weight], [1, 14, 14]);
-	assert.equal(rows["tool:read"]?.share, 100 / 139);
-	assert.equal(rows.user?.share, 25 / 139);
+	assert.deepEqual([rows.bashExecution?.count, rows.bashExecution?.chars, rows.bashExecution?.weight], [1, 12, 12]);
+	assert.equal(rows["tool:read"]?.share, 100 / 151);
+	const selected = await collect({ ...f.o, filters: only(["primary"], { models: ["p/m"] }) });
+	assert.equal(selected.context.totalWeight, 151);
+	const excluded = await collect({ ...f.o, filters: only(["primary"], { models: ["other/model"] }) });
+	assert.equal(excluded.context.totalWeight, 0);
+	const noTools = await collect({ ...f.o, filters: only(["primary"], { tools: ["bash"] }) });
+	const noToolRows = Object.fromEntries(noTools.context.rows.map((row) => [row.kind, row]));
+	assert.equal(noTools.context.totalWeight, 51);
+	assert.equal(noToolRows["tool:read"], undefined);
+	assert.equal(noToolRows.user?.weight, 25);
 	assert.ok(!JSON.stringify(report.context).includes("abcdefghij"));
 	assert.ok(!JSON.stringify(report.context).includes("private-custom"));
+	assert.ok(!JSON.stringify(report.context).includes("echo hi"));
+	assert.ok(!JSON.stringify(report.context).includes("hello"));
 	assert.ok(!JSON.stringify(report.context).includes("x".repeat(20)));
 });
 
-test("collects Durable user, system and tool-result entries without raw task inputs", async (t) => {
+test("counts Durable user, system, tool result and arbitrary custom kinds", async (t) => {
 	const f = await fixture(t);
 	const path = join(f.durable, "store.sqlite");
 	const s = storage(t, path);
@@ -748,32 +854,189 @@ test("collects Durable user, system and tool-result entries without raw task inp
 		"pi.tool-result",
 		toolResult("t", "read", false, time + 2, { content: [{ type: "text", text: "y".repeat(50) }] }),
 	);
+	s.entry("pi.notice", { role: "user", content: "extension-notice", timestamp: time + 2.5 });
 	s.entry("pi.system", { role: "system", content: "", sections: { a: "x" }, timestamp: time + 3 });
 	s.entry("pi.assistant", cached(time + 4, cacheUsage(15000, 0, 0, 0.5, 0.25)));
 	await writeFile(path.replace(/sqlite$/u, "json"), JSON.stringify({ storageId: "store" }));
 	const report = await collect({ ...f.o, filters: only(["durable"]) });
-	assert.deepEqual([report.cache.eligibleFollowingResponses, report.cache.breaks], [1, 1]);
+	assert.deepEqual([report.cache.following, report.cache.eligible, report.cache.breaks], [1, 1, 1]);
+	assert.equal(report.cache.causes.rows[0]?.model, "p/m");
 	assert.equal(report.cache.causes.rows[0]?.cause, "sections:a");
 	assert.equal(report.cache.causes.rows[0]?.refs[0]?.sessionId, "store:1");
-	assert.equal(report.context.totalWeight, 70);
+	assert.equal(report.context.totalWeight, 86);
 	const rows = Object.fromEntries(report.context.rows.map((row) => [row.kind, row]));
 	assert.deepEqual([rows.user?.chars, rows.user?.weight], [10, 20]);
 	assert.deepEqual([rows["tool:read"]?.chars, rows["tool:read"]?.weight], [50, 50]);
+	assert.deepEqual(
+		[rows["custom:pi.notice"]?.count, rows["custom:pi.notice"]?.chars, rows["custom:pi.notice"]?.weight],
+		[1, 16, 16],
+	);
 	assert.ok(!JSON.stringify(report.context).includes("abcdefghij"));
+	assert.ok(!JSON.stringify(report.context).includes("extension-notice"));
 });
 
-test("missing usage and error placeholders never create cache history", async (t) => {
+test("separates Durable episodes at a reset with no model or timestamp", async (t) => {
+	const f = await fixture(t);
+	const path = join(f.durable, "reset.sqlite");
+	const s = storage(t, path);
+	s.entry("pi.user", { role: "user", content: "abcdefghij", timestamp: time });
+	s.entry("pi.assistant", cached(time + 1, cacheUsage(30000, 0, 0)));
+	s.raw({ kind: "pi.reset" });
+	s.entry("pi.user", { role: "user", content: "abcde", timestamp: time + 3 });
+	s.entry("pi.assistant", cached(time + 4, cacheUsage(15000, 0, 0)));
+	await writeFile(path.replace(/sqlite$/u, "json"), JSON.stringify({ storageId: "reset" }));
+	const report = await collect({ ...f.o, filters: only(["durable"]) });
+	assert.deepEqual([report.cache.responses, report.cache.following, report.cache.breaks], [2, 0, 0]);
+	assert.equal(report.cache.causes.rows.length, 0);
+	assert.equal(report.context.totalWeight, 15);
+	const rows = Object.fromEntries(report.context.rows.map((row) => [row.kind, row]));
+	assert.deepEqual([rows.user?.count, rows.user?.chars, rows.user?.weight], [2, 15, 15]);
+});
+
+test("resumes Durable reset and multi-message entries at the same window boundaries", async (t) => {
+	const f = await fixture(t);
+	const path = join(f.durable, "window.sqlite");
+	const s = storage(t, path);
+	const user = (content: string, timestamp: number) => ({ role: "user", content, timestamp });
+	s.entry("pi.assistant", cached(time, cacheUsage(30000, 0, 0)));
+	s.raw({ kind: "pi.reset", head: 2, model: [user("new", time + 1)] });
+	s.entry("pi.assistant", cached(time + 2, cacheUsage(12500, 0, 0)));
+	s.raw({ kind: "sample.notice", model: [user("outside", time - 1), user("inside", time + 1)] }, 2);
+	s.entry("pi.assistant", cached(time + 2, cacheUsage(12500, 0, 0)), 2);
+	const options = { ...f.o, filters: only(["durable"]) };
+	const single = await collect(options);
+	const rows = Object.fromEntries(single.context.rows.map((row) => [row.kind, row]));
+	assert.deepEqual([rows.reset?.weight, rows["custom:sample.notice"]?.weight, single.cache.following], [3, 6, 0]);
+	assert.equal(rows["custom:sample.notice"]?.refs[0]?.at, new Date(time + 1).toISOString());
+	let report = await collect({ ...options, limits: { ...defaults, records: 1 } });
+	const previous = join(f.root, "previous.json");
+	for (let run = 1; report.continuation !== null; run++) {
+		assert.ok(run <= 6, "each resume must advance past any earlier reset");
+		await writeFile(previous, JSON.stringify(report));
+		report = await collect(parseArgs(["--resume", previous, "--records", "1"]));
+	}
+	assert.deepEqual(report.context, single.context);
+	assert.deepEqual(report.cache, single.cache);
+});
+
+test("blocks cache adjacency across a filtered intervening model", async (t) => {
 	const f = await fixture(t);
 	await writeFile(
-		join(f.primary, "missing.jsonl"),
-		line(cached(time, cacheUsage(30000, 0, 0)), time) +
-			line(cached(time + 1000, {} as ReturnType<typeof cacheUsage>), time + 1000) +
-			line(cached(time + 2000, cacheUsage(15000, 0, 0), { stopReason: "error" }), time + 2000),
+		join(f.primary, "aba.jsonl"),
+		metricFile("aba", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0), { model: "a" }), time),
+			messageRow(cached(time + 1000, cacheUsage(25000, 0, 0), { model: "b" }), time + 1000),
+			messageRow(cached(time + 2000, cacheUsage(12000, 0, 0), { model: "a" }), time + 2000),
+		]),
+	);
+	const filtered = await collect({ ...f.o, filters: only(["primary"], { models: ["p/a"] }) });
+	assert.deepEqual([filtered.cache.responses, filtered.cache.usageMissing], [2, 0]);
+	assert.deepEqual([filtered.cache.following, filtered.cache.eligible, filtered.cache.breaks], [0, 0, 0]);
+	assert.deepEqual(
+		filtered.cache.models.rows.map((row) => row.model),
+		["p/a"],
+	);
+	assert.deepEqual([filtered.cache.models.rows[0]?.responses, filtered.cache.models.rows[0]?.input], [2, 42000]);
+	const unfiltered = await collect({ ...f.o, filters: only(["primary"]) });
+	assert.deepEqual([unfiltered.cache.responses, unfiltered.cache.following, unfiltered.cache.breaks], [3, 0, 0]);
+});
+
+test("sums measured aborted usage and uses it as a cache predecessor", async (t) => {
+	const f = await fixture(t);
+	await writeFile(
+		join(f.primary, "aborted.jsonl"),
+		metricFile("aborted", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0)), time),
+			messageRow(cached(time + 1000, cacheUsage(25000, 0, 0), { stopReason: "aborted" }), time + 1000),
+			messageRow(cached(time + 2000, cacheUsage(12000, 0, 0)), time + 2000),
+		]),
 	);
 	const report = await collect({ ...f.o, filters: only(["primary"]) });
-	assert.equal(report.cache.responses, 1);
-	assert.equal(report.cache.usageMissing, 1);
-	assert.equal(report.cache.excludedResponses, 1);
-	assert.equal(report.cache.eligibleFollowingResponses, 0);
-	assert.equal(report.cache.breaks, 0);
+	assert.deepEqual([report.cache.responses, report.cache.usageMissing], [3, 0]);
+	assert.deepEqual([report.cache.following, report.cache.eligible, report.cache.breaks], [2, 2, 2]);
+	assert.deepEqual([report.cache.models.rows[0]?.responses, report.cache.models.rows[0]?.input], [3, 67000]);
+	const idle = report.cache.causes.rows.find((row) => row.cause === "idle:unknown");
+	assert.equal(idle?.breaks, 2);
+});
+
+test("a response missing prompt fields blocks cache adjacency and is counted", async (t) => {
+	const f = await fixture(t);
+	const partial = { input: 20000 } as ReturnType<typeof cacheUsage>;
+	await writeFile(
+		join(f.primary, "partial.jsonl"),
+		metricFile("partial", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0)), time),
+			messageRow(cached(time + 1000, partial), time + 1000),
+			messageRow(cached(time + 2000, cacheUsage(12000, 0, 0)), time + 2000),
+		]),
+	);
+	await writeFile(
+		join(f.primary, "absent.jsonl"),
+		metricFile("absent", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0)), time),
+			messageRow(cached(time + 1000, {} as ReturnType<typeof cacheUsage>), time + 1000),
+			messageRow(cached(time + 2000, cacheUsage(12000, 0, 0)), time + 2000),
+		]),
+	);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	assert.deepEqual([report.cache.responses, report.cache.usageMissing], [6, 2]);
+	assert.deepEqual([report.cache.following, report.cache.eligible, report.cache.breaks], [0, 0, 0]);
+	assert.deepEqual([report.cache.models.rows[0]?.responses, report.cache.models.rows[0]?.input], [6, 104000]);
+	assert.equal(report.cache.models.rows[0]?.cacheHitRatio, null);
+});
+
+test("sibling branches never share a cache pair or context weight", async (t) => {
+	const f = await fixture(t);
+	const root = messageRow({ role: "user", content: "abcdefghij", timestamp: time }, time);
+	const base = messageRow(cached(time + 1, cacheUsage(100, 0, 0)), time + 1);
+	const xTool = messageRow(
+		toolResult("x", "x", false, time + 2, { content: [{ type: "text", text: "x".repeat(100) }] }),
+		time + 2,
+	);
+	const xAssistant = messageRow(cached(time + 3, cacheUsage(30000, 0, 0)), time + 3);
+	const yTool = messageRow(
+		toolResult("y", "y", false, time + 4, { content: [{ type: "text", text: "y".repeat(100) }] }),
+		time + 4,
+	);
+	const yAssistant = messageRow(cached(time + 5, cacheUsage(30000, 0, 0)), time + 5);
+	const content =
+		metricEntry("b1", null, root.row, root.at) +
+		metricEntry("b2", "b1", base.row, base.at) +
+		metricEntry("x1", "b2", xTool.row, xTool.at) +
+		metricEntry("x2", "x1", xAssistant.row, xAssistant.at) +
+		metricEntry("y1", "b2", yTool.row, yTool.at) +
+		metricEntry("y2", "y1", yAssistant.row, yAssistant.at);
+	await writeFile(join(f.primary, "branch.jsonl"), content);
+	const report = await collect({ ...f.o, filters: only(["primary"]) });
+	assert.deepEqual([report.cache.eligible, report.cache.breaks], [0, 0]);
+	const rows = Object.fromEntries(report.context.rows.map((row) => [row.kind, row]));
+	assert.equal(rows.user?.weight, 20);
+	assert.deepEqual([rows["tool:x"]?.weight, rows["tool:y"]?.weight], [100, 100]);
+	assert.ok(report.stores[0].coverage.attributionGaps > 0);
+});
+
+test("a resumed collection keeps a following response across an intervening patch", async (t) => {
+	const f = await fixture(t);
+	await writeFile(
+		join(f.primary, "cross.jsonl"),
+		metricFile("cross", [
+			messageRow(cached(time, cacheUsage(30000, 0, 0)), time),
+			messageRow({ role: "system", content: "", sections: { a: "x" }, timestamp: time + 500 }, time + 500),
+			messageRow(cached(time + 1000, cacheUsage(12000, 0, 0)), time + 1000),
+		]),
+	);
+	const single = await collect({ ...f.o, filters: only(["primary"]) });
+	assert.deepEqual([single.cache.following, single.cache.eligible, single.cache.breaks], [1, 1, 1]);
+	assert.equal(single.cache.causes.rows[0]?.model, "p/m");
+	assert.equal(single.cache.causes.rows[0]?.cause, "sections:a");
+	const output = join(f.root, "previous.json");
+	let report = await collect({ ...f.o, filters: only(["primary"]), limits: { ...defaults, records: 1 } });
+	let runs = 0;
+	while (report.continuation !== null) {
+		assert.ok(runs++ < 20, "resumption makes progress");
+		await writeFile(output, JSON.stringify(report));
+		report = await collect(parseArgs(["--resume", output, "--records", "1"]));
+	}
+	assert.deepEqual(report.cache, single.cache);
+	assert.equal(report.cache.breaks, 1);
 });

@@ -128,6 +128,7 @@ function coverage() {
 		outsideWindow: 0,
 		olderRecordStops: 0,
 		outOfOrderRecords: 0,
+		attributionGaps: 0,
 		changedFiles: 0,
 		trailingFragments: 0,
 		ledgerDocuments: 0,
@@ -151,6 +152,7 @@ type ToolRow = {
 	errorRefs: Ref[];
 };
 type ModelRow = {
+	cache: ReturnType<typeof modelCache>;
 	responses: number;
 	errorResponses: number;
 	abortedResponses: number;
@@ -173,7 +175,14 @@ type SessionRow = {
 type Repeat = { tool: string; times: number[]; errorTimes: number[]; refs: Ref[] };
 /** Per session: call key to `[fingerprint, tool, time, ref]`, and call key to error flag of its result. */
 type Pairing = { calls: Map<string, [string, string, number, Ref]>; results: Map<string, boolean> };
-type JsonlCursor = { snapshotSize: number; end: number; atEnd: boolean; skipping: boolean; lastTime: number | null };
+type JsonlCursor = {
+	snapshotSize: number;
+	end: number;
+	atEnd: boolean;
+	skipping: boolean;
+	lastTime: number | null;
+	expectedParent?: string | null;
+};
 type SqliteCursor = {
 	maxTasks: number;
 	maxEntries: number;
@@ -189,39 +198,32 @@ type Source = {
 	inWindow: number;
 	cursor?: JsonlCursor | SqliteCursor;
 	pairing?: Pairing;
+	frontiers?: Map<string, Frontier>;
 	changeNoted?: boolean;
 };
 type StoreState = { kind: StoreKind; roots: string[]; units: Units; coverage: Coverage; sources: Source[] };
-/** One assistant response kept for cache pairing, in storage order within its conversation. */
-type CacheResponse = {
-	order: number;
+const breakTotals = () => ({ breaks: 0, rebilled: 0, cost: 0, costMissing: 0 });
+type BreakTotals = ReturnType<typeof breakTotals>;
+type Cause = BreakTotals & { model: string; cause: string; refs: Ref[] };
+const comparisons = () => ({ following: 0, eligible: 0, hits: 0, breaks: 0, other: 0 });
+const modelCache = () => ({ ...breakTotals(), ...comparisons(), usageMissing: 0 });
+type Patch = ReturnType<typeof comparisons> & { model: string; patch: string; refs: Ref[] };
+type PromptUsage = { read: number; rebilled: number; cost: number | null };
+type Outcome = "hits" | "breaks" | "other";
+type Following = {
 	model: string;
-	time: number;
-	durationMs: number | null;
-	input: number;
-	cacheRead: number;
-	cacheWrite: number;
-	output: number;
-	outputMissing: boolean;
-	costInput: number | null;
-	costCacheWrite: number | null;
 	ref: Ref;
+	time: number | null;
+	usage?: PromptUsage;
+	compaction?: true;
+	modelChange?: true;
+	thinking?: true;
+	sections?: string[] | null;
+	toolsAdded?: true;
+	toolsRemoved?: true;
 };
-/** One prompt event between responses; storage order separates events per conversation. */
-type CacheEvent = {
-	order: number;
-	ref: Ref;
-	compaction?: boolean;
-	model?: boolean;
-	thinking?: boolean;
-	sections?: string[];
-	toolsAdded?: boolean;
-	toolsRemoved?: boolean;
-};
-type CacheSession = { responses: CacheResponse[]; events: CacheEvent[] };
-/** One model-visible input; characters only, never its content. */
-type ContextInput = { order: number; kind: string; chars: number; images: number; ref: Ref };
-type ContextSession = { inputs: ContextInput[]; responses: number[]; boundaries: number[] };
+type Frontier = { later: number; next?: Following };
+type ContextWeight = { count: number; chars: number; images: number; weight: number; refs: Ref[] };
 type State = {
 	version: 2;
 	from: number;
@@ -241,8 +243,8 @@ type State = {
 		callsWithoutResult: number;
 		resultsWithoutCall: number;
 	};
-	cache: { sessions: Map<string, CacheSession>; missing: number; excluded: number };
-	context: { sessions: Map<string, ContextSession> };
+	cache: { causes: Map<string, Cause>; patches: Map<string, Patch> };
+	context: Map<string, ContextWeight>;
 	changes: Array<{ path: string; change: string }>;
 };
 type Ctx = {
@@ -296,7 +298,15 @@ function toolRow(x: Ctx, name: string) {
 function modelRow(x: Ctx, name: string) {
 	let row = x.state.models.get(name);
 	if (!row) {
-		row = { responses: 0, errorResponses: 0, abortedResponses: 0, usage: usageSum(), refs: [], errorRefs: [] };
+		row = {
+			cache: modelCache(),
+			responses: 0,
+			errorResponses: 0,
+			abortedResponses: 0,
+			usage: usageSum(),
+			refs: [],
+			errorRefs: [],
+		};
 		x.state.models.set(name, row);
 	}
 	return row;
@@ -357,104 +367,154 @@ function pairing(x: Ctx) {
 	x.source.pairing ??= { calls: new Map(), results: new Map() };
 	return x.source.pairing;
 }
-function cacheSession(x: Ctx, session: string) {
-	let row = x.state.cache.sessions.get(session);
+type At = { session: string; ref: Ref; time: number; durable: boolean };
+function frontier(x: Ctx, session: string): Frontier {
+	x.source.frontiers ??= new Map();
+	const rows = x.source.frontiers;
+	let row = rows.get(session);
 	if (!row) {
-		row = { responses: [], events: [] };
-		x.state.cache.sessions.set(session, row);
+		row = { later: 0 };
+		rows.set(session, row);
 	}
 	return row;
 }
-function contextSession(x: Ctx, session: string) {
-	let row = x.state.context.sessions.get(session);
-	if (!row) {
-		row = { inputs: [], responses: [], boundaries: [] };
-		x.state.context.sessions.set(session, row);
-	}
-	return row;
+function breakPath(x: Ctx, session: string) {
+	const next = x.source.frontiers?.get(session)?.next;
+	if (next) notePatches(x.state, next);
+	if (x.source.frontiers?.delete(session)) x.store.coverage.attributionGaps++;
 }
-/** Keeps one response for pairing; error and aborted placeholders are not prompt evidence. */
-function observeResponse(m: ObjectValue, r: At, x: Ctx, model: string) {
-	const usage = object(m.usage);
-	if (m.stopReason === "error" || m.stopReason === "aborted") {
-		x.state.cache.excluded++;
-		return;
-	}
-	if (
-		Object.keys(usage).length === 0 ||
-		!finite(usage.input) ||
-		!finite(usage.cacheRead) ||
-		!finite(usage.cacheWrite)
-	) {
-		x.state.cache.missing++;
-		return;
-	}
-	const cost = object(usage.cost);
-	const responseTime = stamp(m.timestamp);
-	cacheSession(x, r.session).responses.push({
-		order: r.order,
-		model,
-		time: Number.isFinite(responseTime) ? responseTime : r.time,
-		durationMs: finite(m.durationMs) ? m.durationMs : null,
-		input: usage.input,
-		cacheRead: usage.cacheRead,
-		cacheWrite: usage.cacheWrite,
-		output: finite(usage.output) ? usage.output : 0,
-		outputMissing: !finite(usage.output),
-		costInput: finite(cost.input) ? cost.input : null,
-		costCacheWrite: finite(cost.cacheWrite) ? cost.cacheWrite : null,
-		ref: r.ref,
-	});
+function eventFacts(pending: Following): string[] {
+	return [
+		...(pending.compaction ? ["compaction"] : []),
+		...(pending.modelChange ? ["model"] : []),
+		...(pending.thinking ? ["thinking"] : []),
+		...(pending.sections === null
+			? ["sections:many"]
+			: pending.sections?.length
+				? [`sections:${[...pending.sections].sort().join("+")}`]
+				: []),
+		...(pending.toolsAdded ? ["toolsAdded"] : []),
+		...(pending.toolsRemoved ? ["toolsRemoved"] : []),
+	];
 }
-/** Records one observed prompt event; a leading prompt declares sections and is not a patch. */
+function idleCause(start: unknown, duration: unknown, following: number | null): string {
+	if (!finite(start) || !finite(duration) || following === null) return "idle:unknown";
+	const gap = following - (start + duration);
+	if (gap < 0) return "idle:unknown";
+	return gap < 300000 ? "idle:<5m" : gap <= 3600000 ? "idle:5-60m" : "idle:>60m";
+}
+/** A selected response can follow a patch even when no previous prompt supports a comparison. */
+function notePatches(state: State, next: Following, outcome?: Outcome) {
+	const patches = next.sections === null ? ["sections:many"] : (next.sections ?? []).map((name) => `section:${name}`);
+	if (next.toolsAdded) patches.push("toolsAdded");
+	if (next.toolsRemoved) patches.push("toolsRemoved");
+	for (const patch of patches) {
+		const key = JSON.stringify([next.model, patch]);
+		const row = state.cache.patches.get(key) ?? { model: next.model, patch, ...comparisons(), refs: [] };
+		row.following++;
+		if (outcome !== undefined) {
+			row.eligible++;
+			row[outcome]++;
+			if (outcome === "breaks") pushRef(row.refs, next.ref, state.refs);
+		}
+		state.cache.patches.set(key, row);
+	}
+}
+function notePair(x: Ctx, next: Following, usage: PromptUsage, prompt: number, m: ObjectValue): Outcome | undefined {
+	const model = modelRow(x, next.model).cache;
+	model.following++;
+	if (prompt <= 20000) return undefined;
+	const outcome = usage.read >= prompt / 2 ? "hits" : usage.rebilled > 10000 ? "breaks" : "other";
+	model.eligible++;
+	model[outcome]++;
+	if (outcome === "breaks") {
+		const cause = eventFacts(next).join("+") || idleCause(m.timestamp, m.durationMs, next.time);
+		const key = JSON.stringify([next.model, cause]);
+		const row = x.state.cache.causes.get(key) ?? { model: next.model, cause, ...breakTotals(), refs: [] };
+		row.breaks++;
+		for (const totals of [row, model]) {
+			totals.rebilled += usage.rebilled;
+			if (usage.cost === null) totals.costMissing++;
+			else totals.cost += usage.cost;
+		}
+		pushRef(row.refs, next.ref, x.state.refs);
+		x.state.cache.causes.set(key, row);
+	}
+	return outcome;
+}
+function measuredPrompt(value: unknown): PromptUsage | undefined {
+	const u = object(value);
+	if (!finite(u.input) || !finite(u.cacheRead) || !finite(u.cacheWrite)) return undefined;
+	const cost = object(u.cost);
+	return {
+		read: u.cacheRead,
+		rebilled: u.input + u.cacheWrite,
+		cost: finite(cost.input) && finite(cost.cacheWrite) ? cost.input + cost.cacheWrite : null,
+	};
+}
+/** Both stores scan backwards. The following response carries only the intervening facts it needs for one comparison. */
+function observeResponse(m: ObjectValue, r: At, x: Ctx, model: string, included: boolean) {
+	const state = frontier(x, r.session),
+		next = state.next;
+	delete state.next;
+	const measured = included ? measuredPrompt(m.usage) : undefined;
+	const usage = text(m.model) && text(m.provider) ? measured : undefined;
+	if (next) {
+		const outcome =
+			next.usage && next.model === model && usage
+				? notePair(x, next, next.usage, usage.rebilled + usage.read, m)
+				: undefined;
+		notePatches(x.state, next, outcome);
+	}
+	if (!included) return;
+	state.later++;
+	if (!measured) modelRow(x, model).cache.usageMissing++;
+	state.next = { model, ref: r.ref, time: finite(m.timestamp) ? m.timestamp : null, usage };
+}
 function observeSystem(m: ObjectValue, r: At, x: Ctx) {
-	const sections = Object.keys(object(m.sections));
-	const toolsAdded = Array.isArray(m.toolsAdded) && m.toolsAdded.length > 0;
-	const toolsRemoved = Array.isArray(m.toolsRemoved) && m.toolsRemoved.length > 0;
-	if (sections.length === 0 && !toolsAdded && !toolsRemoved) return;
-	cacheSession(x, r.session).events.push({
-		order: r.order,
-		ref: r.ref,
-		...(sections.length ? { sections } : {}),
-		...(toolsAdded ? { toolsAdded } : {}),
-		...(toolsRemoved ? { toolsRemoved } : {}),
-	});
+	const next = frontier(x, r.session).next;
+	if (!next) return;
+	if (Array.isArray(m.toolsAdded) && m.toolsAdded.length > 0) next.toolsAdded = true;
+	if (Array.isArray(m.toolsRemoved) && m.toolsRemoved.length > 0) next.toolsRemoved = true;
+	if (next.sections !== null) {
+		const names = new Set(next.sections);
+		for (const name of Object.keys(object(m.sections))) {
+			names.add(name);
+			if (names.size > 6) break;
+		}
+		next.sections = names.size > 6 ? null : [...names];
+	}
 }
-function observeEvent(kind: "model" | "thinking", r: At, x: Ctx) {
-	cacheSession(x, r.session).events.push({ order: r.order, ref: r.ref, [kind]: true });
-}
-/** A compaction or reset ends a context episode; its summary text is not counted as a later input. */
-function observeBoundary(r: At, x: Ctx) {
-	contextSession(x, r.session).boundaries.push(r.order);
-}
-function observeCompaction(r: At, x: Ctx) {
-	observeBoundary(r, x);
-	cacheSession(x, r.session).events.push({ order: r.order, ref: r.ref, compaction: true });
-}
-function contentChars(content: unknown): { chars: number; images: number } {
-	if (typeof content === "string") return { chars: content.length, images: 0 };
-	let chars = 0,
+function observeInput(kind: string, content: unknown, r: At, x: Ctx) {
+	let chars = typeof content === "string" ? content.length : 0,
 		images = 0;
 	for (const block of Array.isArray(content) ? content : []) {
 		const item = object(block);
 		if (item.type === "text" && typeof item.text === "string") chars += item.text.length;
-		else if (item.type === "image") images++;
+		if (item.type === "image") images++;
 	}
-	return { chars, images };
+	const row = x.state.context.get(kind) ?? { count: 0, chars: 0, images: 0, weight: 0, refs: [] };
+	row.count++;
+	row.chars += chars;
+	row.images += images;
+	row.weight += chars * frontier(x, r.session).later;
+	pushRef(row.refs, r.ref, x.state.refs);
+	x.state.context.set(kind, row);
 }
-/** Keeps input size and order only; private text is measured and discarded. */
-function observeInput(kind: string, content: unknown, r: At, x: Ctx) {
-	const { chars, images } = contentChars(content);
-	contextSession(x, r.session).inputs.push({ order: r.order, kind, chars, images, ref: r.ref });
+function observeCompaction(r: At, x: Ctx) {
+	const state = frontier(x, r.session);
+	state.later = 0;
+	if (state.next) state.next.compaction = true;
 }
 
 function countResponse(m: ObjectValue, r: At, x: Ctx) {
 	const u = x.store.units,
 		f = x.state.filters,
 		session = sessionRow(x, r);
-	contextSession(x, r.session).responses.push(r.order);
 	const model = `${text(m.provider) ?? "unknown"}/${text(m.model) ?? "unknown"}`;
-	if (selected(f.models, model)) {
+	const included = selected(f.models, model);
+	observeResponse(m, r, x, model, included);
+	if (included) {
 		const row = modelRow(x, model);
 		session.responses++;
 		addUsage(session.responseUsage, m.usage);
@@ -472,12 +532,10 @@ function countResponse(m: ObjectValue, r: At, x: Ctx) {
 		}
 		addUsage(row.usage, m.usage);
 		addUsage(category(x, "responses"), m.usage);
-		observeResponse(m, r, x, model);
 	}
 	for (const item of Array.isArray(m.content) ? m.content : []) countCall(object(item), r, x);
 }
 
-type At = { session: string; ref: Ref; time: number; order: number; durable: boolean };
 function countCall(block: ObjectValue, r: At, x: Ctx) {
 	const name = text(block.name);
 	if (block.type !== "toolCall" || !name || !selected(x.state.filters.tools, name)) return;
@@ -554,7 +612,16 @@ function countMessage(message: unknown, r: At, x: Ctx) {
 		if (selected(x.state.filters.tools, name)) observeInput(`tool:${name}`, m.content, r, x);
 	}
 	if (m.role === "user") observeInput("user", m.content, r, x);
+	if (m.role === "custom") observeInput(`custom:${text(m.customType) ?? "unknown"}`, m.content, r, x);
+	if (m.role === "bashExecution" && !m.excludeFromContext)
+		observeInput(
+			"bashExecution",
+			[m.command, m.output].map((text) => ({ type: "text", text })),
+			r,
+			x,
+		);
 	if (m.role === "system") observeSystem(m, r, x);
+	if (typeof m.role !== "string") breakPath(x, r.session);
 }
 /** Usage carriers outside assistant messages that the ordinary session format defines. */
 function countCarrier(row: ObjectValue, r: At, x: Ctx) {
@@ -597,12 +664,22 @@ function countActivity(row: ObjectValue, at: At, x: Ctx) {
 	if (row.type === "message") countMessage(row.message, at, x);
 	else if (row.type === "custom_message")
 		observeInput(`custom:${text(row.customType) ?? "unknown"}`, row.content, at, x);
-	else if (row.type === "model_change") observeEvent("model", at, x);
-	else if (row.type === "thinking_level_change") observeEvent("thinking", at, x);
-	else if (row.type === "compaction") {
+	else if (row.type === "model_change" || row.type === "thinking_level_change") {
+		const next = frontier(x, at.session).next;
+		if (next) next[row.type === "model_change" ? "modelChange" : "thinking"] = true;
+	} else if (row.type === "compaction") {
 		observeCompaction(at, x);
 		countCarrier(row, at, x);
 	} else countCarrier(row, at, x);
+}
+/** A parent that does not match the preceding physical entry marks a branch switch or an unread link. */
+function followParent(row: ObjectValue, cursor: JsonlCursor, x: Ctx) {
+	if (row.type !== "session") {
+		if (cursor.expectedParent !== undefined && (cursor.expectedParent === null || cursor.expectedParent !== row.id))
+			breakPath(x, x.source.path);
+		cursor.expectedParent = text(row.parentId) ?? null;
+	}
+	if (row.type === "context_edit" || row.type === "branch_summary") breakPath(x, x.source.path);
 }
 /** Returns true when the backward read reached a record older than the window. */
 function countLine(line: Buffer, byte: number, cursor: JsonlCursor, x: Ctx): boolean {
@@ -610,11 +687,13 @@ function countLine(line: Buffer, byte: number, cursor: JsonlCursor, x: Ctx): boo
 	c.recordsRead++;
 	x.run.records++;
 	if (line.length > x.limits.recordBytes) {
+		breakPath(x, x.source.path);
 		cap(c, "recordBytes");
 		c.unsupportedRecords++;
 		return false;
 	}
 	const row = parseRecord(line.toString("utf8"), c);
+	followParent(row, cursor, x);
 	const time = stamp(row.timestamp);
 	if (Number.isFinite(time)) {
 		if (cursor.lastTime !== null && time > cursor.lastTime) c.outOfOrderRecords++;
@@ -623,10 +702,12 @@ function countLine(line: Buffer, byte: number, cursor: JsonlCursor, x: Ctx): boo
 	if (!jsonlActivity.has(String(row.type))) return false;
 	const where = place(row.timestamp, x.state);
 	if (where === "missing") {
+		breakPath(x, x.source.path);
 		c.missingTimestamps++;
 		return false;
 	}
 	if (where !== "in") {
+		breakPath(x, x.source.path);
 		c.outsideWindow++;
 		if (where === "older") c.olderRecordStops++;
 		return where === "older";
@@ -636,11 +717,9 @@ function countLine(line: Buffer, byte: number, cursor: JsonlCursor, x: Ctx): boo
 		session: x.source.path,
 		ref: [x.storeIndex, x.sourceIndex, byte, text(row.id) ?? null, time],
 		time,
-		order: byte,
 		durable: false,
 	};
-	if (row.type === "message") countMessage(row.message, at, x);
-	else countActivity(row, at, x);
+	countActivity(row, at, x);
 	return false;
 }
 /** Splits complete lines from the end of `buffer`; returns the unprocessed prefix length, or -1 after an older record. */
@@ -691,6 +770,7 @@ function dropTail(buffer: Buffer, position: number, cursor: JsonlCursor, c: Cove
 }
 function keepCarry(buffer: Buffer, rest: number, cursor: JsonlCursor, x: Ctx): Buffer {
 	if (rest <= x.limits.recordBytes) return buffer.subarray(0, rest);
+	breakPath(x, x.source.path);
 	cap(x.store.coverage, "recordBytes");
 	x.store.coverage.unsupportedRecords++;
 	cursor.skipping = true;
@@ -763,22 +843,33 @@ function countTask(record: ObjectValue, x: Ctx) {
 	else if (object(record.input).kind === "nested") u.nestedToolTasks++;
 	else x.store.coverage.unsupportedRecords++;
 }
+function countEntryMessage(kind: unknown, m: ObjectValue, at: At, x: Ctx) {
+	if (kind === "pi.compaction") observeCompaction(at, x);
+	else if (kind === "pi.assistant" || kind === "pi.tool-result") countMessage(m, at, x);
+	else if (m.role === "system") observeSystem(m, at, x);
+	else if (m.role === "user") {
+		const inputKind = kind === "pi.user" ? "user" : kind === "pi.reset" ? "reset" : `custom:${text(kind) ?? "unknown"}`;
+		observeInput(inputKind, m.content, at, x);
+	}
+}
 function countEntry(record: ObjectValue, conversation: number, entry: number, x: Ctx) {
-	const message = object(Array.isArray(record.model) ? record.model[0] : undefined);
-	const session = `${storageId(x.source.path)}:${conversation}`,
-		time = stamp(message.timestamp),
-		at: At = {
-			session,
-			ref: [x.storeIndex, x.sourceIndex, conversation, entry, time],
-			time,
-			order: entry,
-			durable: true,
-		};
-	if (record.kind === "pi.user") observeInput("user", message.content, at, x);
-	else if (record.kind === "pi.system") observeSystem(message, at, x);
-	else if (record.kind === "pi.compaction") observeCompaction(at, x);
-	else if (record.kind === "pi.reset") observeBoundary(at, x);
-	else countMessage(message, at, x);
+	const session = `${storageId(x.source.path)}:${conversation}`;
+	const messages = Array.isArray(record.model) ? record.model : [];
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const m = object(messages[index]);
+		if (place(m.timestamp, x.state) !== "in") {
+			breakPath(x, session);
+			continue;
+		}
+		const time = stamp(m.timestamp);
+		const at: At = { session, time, durable: true, ref: [x.storeIndex, x.sourceIndex, conversation, entry, time] };
+		countEntryMessage(record.kind, m, at, x);
+	}
+	if (
+		record.kind !== "pi.compaction" &&
+		(record.kind === "pi.reset" || record.head !== undefined || (Array.isArray(record.edits) && record.edits.length))
+	)
+		breakPath(x, session);
 }
 const storageId = (path: string) => basename(path).replace(/\.sqlite$/u, "");
 type Scan = { table: "tasks" | "entries"; sql: string };
@@ -786,46 +877,63 @@ const scans: Scan[] = [
 	{ table: "tasks", sql: "json_extract(record, '$.kind') IN ('pi.tool', 'pi.generation', 'pi.compaction')" },
 	{
 		table: "entries",
-		sql: "json_extract(record, '$.kind') IN ('pi.assistant', 'pi.tool-result', 'pi.user', 'pi.system', 'pi.compaction', 'pi.reset')",
+		sql: "json_type(record, '$.model[0]') IS NOT NULL OR head IS NOT NULL OR json_array_length(record, '$.edits') > 0 OR json_extract(record, '$.kind') = 'pi.reset'",
 	},
 ];
 type Row = Record<string, SQLOutputValue>;
+/** A public entry can carry several messages. The first timestamp alone does not date them all. */
+function rowWindow(
+	row: Row,
+	content: StatementSync,
+	x: Ctx,
+): { where: ReturnType<typeof place> | "oversized"; record?: ObjectValue } {
+	const first = place(row.t, x.state);
+	if (first === "in" || !row.multiple) return { where: first };
+	if (Number(row.bytes) > x.limits.recordBytes) return { where: "oversized" };
+	const record = parseRecord(String(content.get(row.id)?.record), x.store.coverage);
+	const inside = Array.isArray(record.model) && record.model.some((m) => place(object(m).timestamp, x.state) === "in");
+	return { where: inside ? "in" : first, record };
+}
 /** Counts one candidate row from the private copy, whose bytes the copy already counted. */
-function scanRow(row: Row, content: StatementSync, scan: Scan, cursor: SqliteCursor, x: Ctx): boolean {
-	const c = x.store.coverage,
-		bytes = Number(row.bytes),
-		where = place(row.t, x.state);
+function scanRow(row: Row, content: StatementSync, scan: Scan, cursor: SqliteCursor, x: Ctx) {
+	const c = x.store.coverage;
 	c.rowsScanned++;
-	if (where !== "in") {
-		if (where === "missing") c.missingTimestamps++;
-		else c.outsideWindow++;
-		cursor.below = Number(row.id);
-		return true;
-	}
-	c.recordsRead++;
-	x.run.records++;
-	x.source.inWindow++;
 	cursor.below = Number(row.id);
-	if (bytes > x.limits.recordBytes) {
-		cap(c, "recordBytes");
-		c.unsupportedRecords++;
-		return true;
+	const selection = rowWindow(row, content, x);
+	if (selection.where === "in") {
+		c.recordsRead++;
+		x.run.records++;
+		x.source.inWindow++;
 	}
-	const record = parseRecord(String(content.get(row.id)?.record), c);
+	if (selection.where !== "in" || Number(row.bytes) > x.limits.recordBytes) {
+		// In particular, a reset without a model message is a gap, not a dated input.
+		if (scan.table === "entries") breakPath(x, `${storageId(x.source.path)}:${row.conversation}`);
+		if (selection.where === "missing") c.missingTimestamps++;
+		else if (selection.where === "newer" || selection.where === "older") c.outsideWindow++;
+		else {
+			cap(c, "recordBytes");
+			c.unsupportedRecords++;
+		}
+		return;
+	}
+	const record = selection.record ?? parseRecord(String(content.get(row.id)?.record), c);
 	if (scan.table === "tasks") countTask(record, x);
 	else countEntry(record, Number(row.conversation), Number(row.id), x);
-	return true;
 }
 /** Visits one table newest identifier first, selecting the window before records consume the record budget. */
 function scanTable(db: DatabaseSync, scan: Scan, cursor: SqliteCursor, x: Ctx): boolean {
 	const max = scan.table === "tasks" ? cursor.maxTasks : cursor.maxEntries;
 	const time = scan.table === "tasks" ? "$.startedAt" : "$.model[0].timestamp";
+	const multiple = scan.table === "entries" ? "json_type(record, '$.model[1]') IS NOT NULL" : "0";
 	const rows = db
-		.prepare(`SELECT id, ${scan.table === "entries" ? "conversation_id" : "0"} AS conversation, json_extract(record, '${time}') AS t,
-		length(CAST(record AS BLOB)) AS bytes FROM ${scan.table} WHERE id <= ? AND id < ? AND ${scan.sql} ORDER BY id DESC`)
+		.prepare(`SELECT id, ${scan.table === "entries" ? "conversation_id" : "0"} AS conversation, json_extract(record, '${time}') AS t, ${multiple} AS multiple,
+		length(CAST(record AS BLOB)) AS bytes FROM ${scan.table} WHERE id <= ? AND id < ? AND (${scan.sql}) ORDER BY id DESC`)
 		.iterate(max, cursor.below ?? max + 1);
 	const content = db.prepare(`SELECT record FROM ${scan.table} WHERE id = ?`);
-	for (const row of rows) if (exhausted(x) || !scanRow(row, content, scan, cursor, x)) return false;
+	for (const row of rows) {
+		if (exhausted(x)) return false;
+		scanRow(row, content, scan, cursor, x);
+	}
 	return true;
 }
 /** Adds each current conversation `pi.usage` document. It is a lifetime ledger: never windowed or added to records. */
@@ -1046,8 +1154,13 @@ async function fileStamp(path: string) {
 async function sqliteStamp(path: string) {
 	return `${await fileStamp(path)}+${await fileStamp(`${path}-wal`)}`;
 }
+function finishFrontiers(state: State, source: Source) {
+	for (const row of source.frontiers?.values() ?? []) if (row.next) notePatches(state, row.next);
+	delete source.frontiers;
+}
 /** Folds one finished source's calls into repeated-call groups; each session lies within one source. */
 function fold(state: State, source: Source, sourceKey: string) {
+	finishFrontiers(state, source);
 	const p = source.pairing;
 	source.pairing = undefined;
 	if (!p) return;
@@ -1185,8 +1298,8 @@ function newState(o: Options): State {
 		ledger: { models: new Map(), tools: new Map(), storages: 0 },
 		sessions: new Map(),
 		repetition: { keys: new Map(), fingerprints: 0, callsWithoutResult: 0, resultsWithoutCall: 0 },
-		cache: { sessions: new Map(), missing: 0, excluded: 0 },
-		context: { sessions: new Map() },
+		cache: { causes: new Map(), patches: new Map() },
+		context: new Map(),
 		changes: [],
 	};
 }
@@ -1418,370 +1531,101 @@ function usageReport(state: State, n: number) {
 		},
 	};
 }
-type CacheModelReport = {
-	responses: number;
-	input: number;
-	cacheRead: number;
-	cacheWrite: number;
-	output: number;
-	outputMissing: number;
-	breaks: number;
-	rebilled: number;
-	breakCost: number;
-	breakCostMissing: number;
-	refs: Ref[];
-};
-function emptyCacheModel(): CacheModelReport {
+const breakKeys = ["breaks", "rebilled", "cost", "costMissing"] as const;
+const patchKeys = ["following", "eligible", "hits", "breaks", "other"] as const;
+const contextKeys = ["count", "chars", "images", "weight"] as const;
+const roundCost = (cost: number) => Math.round(cost * 1e9) / 1e9;
+function cacheModelSums(rows: ModelRow[]) {
+	const usage = usageSum();
+	for (const row of rows) mergeUsage(usage, row.usage);
+	const { input, output, cacheRead, cacheWrite } = usage.tokens;
+	const prompt = input + cacheRead + cacheWrite;
+	const missing = usage.missingTokenFields;
+	const complete = !usage.missing && !missing.input && !missing.cacheRead && !missing.cacheWrite;
+	const totals = sumRows(
+		rows.map((row) => row.cache),
+		[...patchKeys, "usageMissing", "rebilled", "cost", "costMissing"],
+	);
 	return {
-		responses: 0,
-		input: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		output: 0,
-		outputMissing: 0,
-		breaks: 0,
-		rebilled: 0,
-		breakCost: 0,
-		breakCostMissing: 0,
-		refs: [],
+		responses: rows.reduce((n, row) => n + row.responses, 0),
+		input,
+		output,
+		cacheRead,
+		cacheWrite,
+		outputMissing: usage.missing + missing.output,
+		prompt,
+		cacheHitRatio: complete && prompt > 0 ? cacheRead / prompt : null,
+		following: totals.following,
+		eligible: totals.eligible,
+		hits: totals.hits,
+		breaks: totals.breaks,
+		other: totals.other,
+		usageMissing: totals.usageMissing,
+		rebilled: totals.rebilled,
+		breakCost: roundCost(totals.cost),
+		breakCostMissing: totals.costMissing,
 	};
-}
-function addCacheModel(into: CacheModelReport, from: CacheModelReport) {
-	for (const key of [
-		"responses",
-		"input",
-		"cacheRead",
-		"cacheWrite",
-		"output",
-		"outputMissing",
-		"breaks",
-		"rebilled",
-		"breakCost",
-		"breakCostMissing",
-	] as const)
-		into[key] += from[key];
-}
-type CacheCause = { breaks: number; tokens: number; cost: number; costMissing: number; refs: Ref[] };
-type CachePatch = { eligible: number; breaks: number; hits: number; other: number };
-type CacheAcc = {
-	models: Map<string, CacheModelReport>;
-	causes: Map<string, CacheCause>;
-	patches: Map<string, CachePatch>;
-	sessions: number;
-	firstResponses: number;
-	eligible: number;
-	hits: number;
-	breaks: number;
-	other: number;
-};
-function emptyCacheAcc(): CacheAcc {
-	return {
-		models: new Map(),
-		causes: new Map(),
-		patches: new Map(),
-		sessions: 0,
-		firstResponses: 0,
-		eligible: 0,
-		hits: 0,
-		breaks: 0,
-		other: 0,
-	};
-}
-function addCacheResponse(acc: CacheAcc, byModel: Map<string, CacheResponse[]>, response: CacheResponse, state: State) {
-	const row = acc.models.get(response.model) ?? emptyCacheModel();
-	row.responses++;
-	row.input += response.input;
-	row.cacheRead += response.cacheRead;
-	row.cacheWrite += response.cacheWrite;
-	row.output += response.output;
-	if (response.outputMissing) row.outputMissing++;
-	pushRef(row.refs, response.ref, state.refs);
-	acc.models.set(response.model, row);
-	const list = byModel.get(response.model) ?? [];
-	list.push(response);
-	byModel.set(response.model, list);
-}
-/** Returns the events strictly between two responses; `next` continues the same ordered scan. */
-function cacheBetween(events: CacheEvent[], start: number, priorOrder: number, presentOrder: number) {
-	let index = start;
-	while (index < events.length && events[index].order <= priorOrder) index++;
-	const between: CacheEvent[] = [];
-	while (index < events.length && events[index].order < presentOrder) between.push(events[index++]);
-	return { between, next: index };
-}
-function cachePatchTypes(events: CacheEvent[]) {
-	const types = new Set<string>();
-	for (const event of events) {
-		for (const name of event.sections ?? []) types.add(`section:${name}`);
-		if (event.toolsAdded) types.add("toolsAdded");
-		if (event.toolsRemoved) types.add("toolsRemoved");
-	}
-	return types;
-}
-function addPatchOutcomes(acc: CacheAcc, types: Set<string>, hit: boolean, broke: boolean) {
-	for (const patch of types) {
-		const row = acc.patches.get(patch) ?? { eligible: 0, breaks: 0, hits: 0, other: 0 };
-		row.eligible++;
-		if (hit) row.hits++;
-		else if (broke) row.breaks++;
-		else row.other++;
-		acc.patches.set(patch, row);
-	}
-}
-function sectionsCause(events: CacheEvent[]) {
-	const sections = new Set<string>();
-	for (const event of events) for (const name of event.sections ?? []) sections.add(name);
-	if (sections.size > 6) return "sections:many";
-	return sections.size > 0 ? `sections:${[...sections].sort().join("+")}` : undefined;
-}
-/** The observed events between two eligible responses, or the idle bucket when none is observed. */
-function breakCause(events: CacheEvent[], prior: CacheResponse, present: CacheResponse) {
-	const parts = [
-		events.some((event) => event.compaction) ? "compaction" : undefined,
-		events.some((event) => event.model) ? "model" : undefined,
-		events.some((event) => event.thinking) ? "thinking" : undefined,
-		sectionsCause(events),
-		events.some((event) => event.toolsAdded) ? "toolsAdded" : undefined,
-		events.some((event) => event.toolsRemoved) ? "toolsRemoved" : undefined,
-	].filter((part): part is string => part !== undefined);
-	if (parts.length > 0) return parts.join("+");
-	const idle = present.time - (prior.time + (prior.durationMs ?? 0));
-	return idle < 300000 ? "idle:<5m" : idle <= 3600000 ? "idle:5-60m" : "idle:>60m";
-}
-function addCacheBreak(
-	acc: CacheAcc,
-	between: CacheEvent[],
-	prior: CacheResponse,
-	present: CacheResponse,
-	state: State,
-) {
-	const cause = breakCause(between, prior, present),
-		costKnown = present.costInput !== null && present.costCacheWrite !== null,
-		rebilled = present.input + present.cacheWrite,
-		row = acc.causes.get(cause) ?? { breaks: 0, tokens: 0, cost: 0, costMissing: 0, refs: [] };
-	row.breaks++;
-	row.tokens += rebilled;
-	if (costKnown) row.cost += (present.costInput ?? 0) + (present.costCacheWrite ?? 0);
-	else row.costMissing++;
-	pushRef(row.refs, present.ref, state.refs);
-	acc.causes.set(cause, row);
-	const model = acc.models.get(present.model);
-	if (!model) return;
-	model.breaks++;
-	model.rebilled += rebilled;
-	if (costKnown) model.breakCost += (present.costInput ?? 0) + (present.costCacheWrite ?? 0);
-	else model.breakCostMissing++;
-}
-function cacheModelOutput(models: Map<string, CacheModelReport>, n: number, state: State) {
-	const total = emptyCacheModel();
-	for (const row of models.values()) addCacheModel(total, row);
-	const topRows = top([...models.entries()], n, (row) => row.breakCost * 1e6 + row.responses),
-		other = emptyCacheModel();
-	for (const [, row] of topRows.rest) addCacheModel(other, row);
-	const rows = topRows.shown.map(([model, row]) => {
-		const prompt = row.input + row.cacheRead + row.cacheWrite;
-		return {
-			model,
-			responses: row.responses,
-			input: row.input,
-			cacheRead: row.cacheRead,
-			cacheWrite: row.cacheWrite,
-			output: row.output,
-			outputMissing: row.outputMissing,
-			prompt,
-			cacheHitRatio: prompt > 0 ? row.cacheRead / prompt : null,
-			breaks: row.breaks,
-			rebilled: row.rebilled,
-			breakCost: Math.round(row.breakCost * 1e9) / 1e9,
-			breakCostMissing: row.breakCostMissing,
-			refs: resolveRefs(state, row.refs),
-		};
-	});
-	return {
-		total,
-		rows,
-		other: topRows.rest.length
-			? {
-					models: topRows.rest.length,
-					responses: other.responses,
-					input: other.input,
-					cacheRead: other.cacheRead,
-					cacheWrite: other.cacheWrite,
-					output: other.output,
-					breaks: other.breaks,
-					rebilled: other.rebilled,
-					breakCost: Math.round(other.breakCost * 1e9) / 1e9,
-				}
-			: null,
-	};
-}
-function cacheCauseOutput(causes: Map<string, CacheCause>, n: number, state: State) {
-	const topRows = top([...causes.entries()], n, (row) => row.cost * 1e6 + row.breaks);
-	const rows = topRows.shown.map(([cause, row]) => ({
-		cause,
-		breaks: row.breaks,
-		rebilled: row.tokens,
-		cost: Math.round(row.cost * 1e9) / 1e9,
-		costMissing: row.costMissing,
-		refs: resolveRefs(state, row.refs),
-	}));
-	return {
-		rows,
-		other: topRows.rest.length
-			? {
-					causes: topRows.rest.length,
-					breaks: topRows.rest.reduce((sum, [, row]) => sum + row.breaks, 0),
-					rebilled: topRows.rest.reduce((sum, [, row]) => sum + row.tokens, 0),
-					cost: Math.round(topRows.rest.reduce((sum, [, row]) => sum + row.cost, 0) * 1e9) / 1e9,
-					costMissing: topRows.rest.reduce((sum, [, row]) => sum + row.costMissing, 0),
-				}
-			: null,
-	};
-}
-function cachePatchOutput(patches: Map<string, CachePatch>, n: number) {
-	const topRows = top([...patches.entries()], n, (row) => row.eligible * 1e6 + row.breaks);
-	return {
-		rows: topRows.shown.map(([patch, row]) => ({ patch, ...row })),
-		other: topRows.rest.length
-			? {
-					patches: topRows.rest.length,
-					eligible: topRows.rest.reduce((sum, [, row]) => sum + row.eligible, 0),
-					breaks: topRows.rest.reduce((sum, [, row]) => sum + row.breaks, 0),
-					hits: topRows.rest.reduce((sum, [, row]) => sum + row.hits, 0),
-					other: topRows.rest.reduce((sum, [, row]) => sum + row.other, 0),
-				}
-			: null,
-	};
-}
-function pairCacheModel(acc: CacheAcc, list: CacheResponse[], events: CacheEvent[], state: State) {
-	list.sort((a, b) => a.order - b.order);
-	acc.firstResponses++;
-	let eventIndex = 0;
-	for (let index = 1; index < list.length; index++) {
-		const prior = list[index - 1],
-			present = list[index],
-			prompt = prior.input + prior.cacheRead + prior.cacheWrite;
-		if (!(prompt > 20000)) continue;
-		acc.eligible++;
-		const range = cacheBetween(events, eventIndex, prior.order, present.order);
-		eventIndex = range.next;
-		const hit = present.cacheRead * 2 >= prompt,
-			rebilled = present.input + present.cacheWrite,
-			broke = !hit && rebilled > 10000;
-		if (hit) acc.hits++;
-		else if (broke) acc.breaks++;
-		else acc.other++;
-		addPatchOutcomes(acc, cachePatchTypes(range.between), hit, broke);
-		if (broke) addCacheBreak(acc, range.between, prior, present, state);
-	}
-}
-function pairCacheSession(acc: CacheAcc, session: CacheSession, state: State) {
-	if (session.responses.length > 0) acc.sessions++;
-	const byModel = new Map<string, CacheResponse[]>();
-	for (const response of session.responses) addCacheResponse(acc, byModel, response, state);
-	const events = [...session.events].sort((a, b) => a.order - b.order);
-	for (const list of byModel.values()) pairCacheModel(acc, list, events, state);
 }
 function cacheReport(state: State, n: number) {
-	const acc = emptyCacheAcc();
-	for (const session of state.cache.sessions.values()) pairCacheSession(acc, session, state);
-	const models = cacheModelOutput(acc.models, n, state),
-		prompt = models.total.input + models.total.cacheRead + models.total.cacheWrite;
+	const cache = state.cache;
+	const models = top([...state.models], n, (row) => row.cache.cost * 1e6 + row.responses);
+	const causes = top([...cache.causes], n, (row) => row.cost * 1e6 + row.breaks);
+	const patches = top([...cache.patches], n, (row) => row.following * 1e6 + row.breaks);
+	const restCauses = sumRows(
+		causes.rest.map(([, row]) => row),
+		breakKeys,
+	);
 	return {
 		scope:
-			"Consecutive responses of one provider/model in one conversation (one JSONL file or one Durable conversation). A following response is eligible when the earlier response of that model has a prompt (input plus cacheRead plus cacheWrite) above 20,000 tokens. A hit reads at least half that prompt from cache. A break reads less than half and rebills more than 10,000 input plus cacheWrite tokens. Cause labels name the observed events between the two responses in storage order; when none is observed, the label is the idle bucket from the earlier response end (timestamp plus durationMs). Costs are recorded metadata, not billing. A split or capped collection cannot pair a response whose earlier response or intervening events were not read.",
-		sessions: acc.sessions,
-		responses: models.total.responses,
-		usageMissing: state.cache.missing,
-		excludedResponses: state.cache.excluded,
-		firstResponses: acc.firstResponses,
-		input: models.total.input,
-		cacheRead: models.total.cacheRead,
-		cacheWrite: models.total.cacheWrite,
-		output: models.total.output,
-		outputMissing: models.total.outputMissing,
-		prompt,
-		cacheHitRatio: prompt > 0 ? models.total.cacheRead / prompt : null,
-		eligibleFollowingResponses: acc.eligible,
-		hits: acc.hits,
-		breaks: acc.breaks,
-		other: acc.other,
-		rebilled: models.total.rebilled,
-		breakCost: Math.round(models.total.breakCost * 1e9) / 1e9,
-		breakCostMissing: models.total.breakCostMissing,
-		models: { rows: models.rows, other: models.other },
-		causes: cacheCauseOutput(acc.causes, n, state),
-		patches: cachePatchOutput(acc.patches, n),
+			"Consecutive responses on one observed conversation path and model. A break reads less than half a previous prompt above 20,000 tokens and records over 10,000 input plus cacheWrite tokens. Causes are intervening events or measured idle time, not proof of causation. Cost is model metadata, not billing.",
+		...cacheModelSums([...state.models.values()]),
+		models: {
+			rows: models.shown.map(([model, row]) => ({
+				model,
+				...cacheModelSums([row]),
+				refs: resolveRefs(state, row.refs),
+			})),
+			other: models.rest.length
+				? { models: models.rest.length, ...cacheModelSums(models.rest.map(([, row]) => row)) }
+				: null,
+		},
+		causes: {
+			rows: causes.shown.map(([, row]) => ({ ...row, cost: roundCost(row.cost), refs: resolveRefs(state, row.refs) })),
+			other: causes.rest.length
+				? { causes: causes.rest.length, ...restCauses, cost: roundCost(restCauses.cost) }
+				: null,
+		},
+		patches: {
+			rows: patches.shown.map(([, row]) => ({ ...row, refs: resolveRefs(state, row.refs) })),
+			other: patches.rest.length
+				? {
+						patches: patches.rest.length,
+						...sumRows(
+							patches.rest.map(([, row]) => row),
+							patchKeys,
+						),
+					}
+				: null,
+		},
 	};
 }
 function contextReport(state: State, n: number) {
-	const rows = new Map<string, { count: number; chars: number; images: number; weight: number }>(),
-		refs = new Map<string, Ref[]>();
-	for (const session of state.context.sessions.values()) {
-		const events: Array<{ order: number; input?: ContextInput; response?: boolean; boundary?: boolean }> = [
-			...session.inputs.map((input) => ({ order: input.order, input })),
-			...session.responses.map((order) => ({ order, response: true })),
-			...session.boundaries.map((order) => ({ order, boundary: true })),
-		];
-		events.sort((a, b) => a.order - b.order);
-		let responses = 0;
-		const episode = new Map<string, { count: number; chars: number; images: number; charsBefore: number }>();
-		const flush = () => {
-			for (const [kind, value] of episode) {
-				const row = rows.get(kind) ?? { count: 0, chars: 0, images: 0, weight: 0 };
-				row.count += value.count;
-				row.chars += value.chars;
-				row.images += value.images;
-				row.weight += value.chars * responses - value.charsBefore;
-				rows.set(kind, row);
-			}
-			episode.clear();
-		};
-		for (const event of events) {
-			if (event.boundary) {
-				flush();
-				responses = 0;
-			} else if (event.response) responses++;
-			else if (event.input) {
-				const input = event.input,
-					value = episode.get(input.kind) ?? { count: 0, chars: 0, images: 0, charsBefore: 0 };
-				value.count++;
-				value.chars += input.chars;
-				value.images += input.images;
-				value.charsBefore += input.chars * responses;
-				episode.set(input.kind, value);
-				const list = refs.get(input.kind) ?? [];
-				pushRef(list, input.ref, state.refs);
-				refs.set(input.kind, list);
-			}
-		}
-		flush();
-	}
-	const totalWeight = [...rows.values()].reduce((sum, row) => sum + row.weight, 0),
-		sorted = [...rows.entries()].sort((a, b) => b[1].weight - a[1].weight || (a[0] < b[0] ? -1 : 1)),
-		shown = sorted.slice(0, n),
-		rest = sorted.slice(n);
+	const { shown, rest } = top([...state.context], n, (row) => row.weight);
+	const totalWeight = [...state.context.values()].reduce((total, row) => total + row.weight, 0);
+	const share = (weight: number) => (totalWeight ? weight / totalWeight : null);
+	const other = sumRows(
+		rest.map(([, row]) => row),
+		contextKeys,
+	);
 	return {
 		scope:
-			"Model-visible inputs in one context episode (one JSONL file or one Durable conversation) up to a compaction or reset, or the end of the retained records. weight is text characters times later assistant responses in that episode. Images contribute to count and images but not to characters. Input text is measured and discarded, never reported. Rows merge sources; refs identify the store. A filter that excludes a tool result also removes it from the weight denominator. A split or capped collection understates weight when later responses were not read.",
+			"Recorded text characters times later selected assistant responses in the same observed episode. Window, gaps and branch boundaries limit the estimate. No image size estimate or private message content.",
 		totalWeight,
-		rows: shown.map(([kind, row]) => ({
-			kind,
-			...row,
-			share: totalWeight > 0 ? row.weight / totalWeight : null,
-			refs: resolveRefs(state, refs.get(kind) ?? []),
-		})),
-		other: rest.length
-			? {
-					kinds: rest.length,
-					count: rest.reduce((sum, [, row]) => sum + row.count, 0),
-					chars: rest.reduce((sum, [, row]) => sum + row.chars, 0),
-					images: rest.reduce((sum, [, row]) => sum + row.images, 0),
-					weight: rest.reduce((sum, [, row]) => sum + row.weight, 0),
-				}
-			: null,
+		rows: shown.map(([kind, row]) => ({ kind, ...row, share: share(row.weight), refs: resolveRefs(state, row.refs) })),
+		other: rest.length ? { kinds: rest.length, ...other, share: share(other.weight) } : null,
 	};
 }
+
 function sessionsReport(state: State, n: number) {
 	const keys = ["responses", "toolCalls", "errorResults", "nestedCalls"] as const;
 	const { shown, rest } = top([...state.sessions.entries()], n, (row) => row.responseUsage.cost * 1e6 + row.responses);
