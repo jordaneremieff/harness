@@ -22,6 +22,7 @@ import {
 	noteIndexes,
 	ordinarySession,
 } from "../extensions/agent/ordinary-continuity-fixture.mts";
+import { assertPreferenceEdits } from "../extensions/agent/settings-fixture.mts";
 import { registerOrdinary as editor } from "../extensions/editor/ordinary.ts";
 import { markdownMessages } from "../extensions/markdown/application-messages.ts";
 import memory from "../extensions/memory/index.ts";
@@ -111,6 +112,12 @@ it("keeps the ordinary provider prefix across idle inputs, tool discovery, and a
 		"another loaded extension retained a notice",
 	);
 	const retained = retainedNotices().length;
+	await assertPreferenceEdits(
+		f.harnessFile,
+		found,
+		async (input) => (await f.prompt(input)).map((r) => r.messages),
+		assertPrefix,
+	);
 
 	f.state.summary = "PACKAGE_SUMMARY";
 	await f.session.compact();

@@ -18,6 +18,7 @@ import { AgentCatalog, hostMetadata } from "../extensions/agent/catalog.ts";
 import { DurableHost } from "../extensions/agent/durable-host.ts";
 import { answerMessage, completed, toolCallMessage } from "../extensions/agent/durable-host-fixture.mts";
 import { createDurableRuntime } from "../extensions/agent/durable-runtime.ts";
+import { assertPreferenceEdits } from "../extensions/agent/settings-fixture.mts";
 import { createTestRuntime, testModel } from "../extensions/agent/test-runtime.mts";
 
 const extensions = ["agent", "memory", "pillars", "policy", "registry", "slop", "stash"].map((name) =>
@@ -143,6 +144,7 @@ async function nativeFixture(t: TestContext, mode: "on" | "only") {
 
 	return {
 		runtime: started,
+		harnessFile: env.PI_HARNESS_FILE,
 		async ask(input: string, ...steps: AssistantMessage[]): Promise<Message[][]> {
 			responses.push(...steps);
 			const from = requests.length;
@@ -206,6 +208,8 @@ for (const mode of ["on", "only"] as const) {
 			getCurrentSystemMessage(search)?.sections?.codemode,
 			"discovery does not change the effective script listing",
 		);
+
+		await assertPreferenceEdits(fixture.harnessFile, idle, fixture.ask, assertPrefix);
 
 		const compacted = (await fixture.runtime.request("compact", { wait: true }, "compact", t.signal)) as {
 			status: string;

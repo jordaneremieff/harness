@@ -513,7 +513,7 @@ export function renderPreferenceStatus(snapshot: PreferenceSnapshot): string[] {
 export function renderAgentPreferences(snapshot: PreferenceSnapshot, { includeStaffingNotes = true } = {}): string {
 	const lines = [
 		"Operator machine configuration for agent delegation. Creation checks the selected model against the local catalog and reports the result in its receipt.",
-		`Source: ${JSON.stringify(snapshot.source.path)}; ${snapshot.source.status}; digest ${snapshot.source.digest ?? "none"}.`,
+		`Source: ${JSON.stringify(snapshot.source.path)}; ${snapshot.source.status}.`,
 	];
 	if (snapshot.source.status === "unavailable" || snapshot.source.status === "invalid")
 		lines.push(

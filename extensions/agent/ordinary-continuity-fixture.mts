@@ -319,6 +319,7 @@ export async function ordinarySession(t: TestContext, options: OrdinarySessionOp
 		state,
 		target,
 		sessionsRoot,
+		harnessFile,
 		/** Run one prompt to its end and return the provider requests it caused. */
 		async prompt(text: string): Promise<TranscriptContext[]> {
 			const from = requests.length;
