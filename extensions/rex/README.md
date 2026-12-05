@@ -968,9 +968,11 @@ resume command (Program Resume Protocol, OSC 7577) and a trust rule names that
 command; otherwise the pane comes back as a shell. Checked on an isolated
 0.1.0-preview.25 server:
 
-- Rex puts `OSC7577_TOKEN` in each terminal's environment. Pi 1.7.0 and later
-  takes the token, reports `pi --session <id>` with the flags of its command
-  line, follows session changes and removes the record on quit. The Agent's
+- Rex puts `OSC7577_TOKEN` in each terminal's environment. Pi takes the token,
+  reports a resume command with the flags of its command line, follows session
+  changes and removes the record on quit. For a session file in its session
+  directory, Pi reports `pi --session <id>`. For a file outside that directory,
+  Pi 1.8.0 reports `--session <path>`; a UUID-only trust rule does not match it. The Agent's
   `/restart` passes the token to the replacement process; see "Primary restart
   and continuity" in the [Agent README](../agent/README.md).
 - The built-in rules cover other programs. Pi needs a rule in the Rex

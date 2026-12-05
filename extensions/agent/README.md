@@ -1849,13 +1849,16 @@ follow a change within that interval.
 The primary and dashboard share one catalog observer; it closes after the last
 primary and dashboard listener leave. This observation starts no host and adds no
 polling timer; the projection timer starts only on a notice. The dashboard reuses its scanned roster page for these figures
-without another catalog scan or native profile read. Cost includes only creation
-lineage. Sent-work-only targets and their delegates contribute no cost because
-Durable lifetime usage is not attributable to this session's request. Repeated
-reads never add the same usage twice. These figures cover this session's readable
-agent data. The
-`~` marks a recorded-pricing estimate, like the main session cost, not a billing
-statement. Cost uses two decimals; the entire cost segment is hidden below half
+without another catalog scan or native profile read.
+
+The `agents` cost is the estimated cost of the agents this session created and
+their creation descendants, from their retained Durable usage. Agents that only
+received work from this session add no cost: their lifetime usage does not say
+which request incurred it. Repeated reads do not add the same usage twice.
+Pi's own footer and `/session` count the ordinary session's requests, recorded
+usage entries, and usage on its summaries and tool results (for example, a
+Pillars draft reading). The Agent does not add its separate estimate to those
+totals. The `~` marks a recorded-pricing estimate, not a billing statement. Cost uses two decimals; the entire cost segment is hidden below half
 a cent, leaving, for example, `○ agents: 0/1`. The dashboard shows unreadable
 agents and partial costs.
 
@@ -3973,8 +3976,10 @@ The override keeps the user server's transport, environment, headers, and
 provider authentication. A `toolExposure` map replaces the user map; it does
 not merge individual entries. An empty override keeps the user configuration.
 A project entry with a transport replaces the user entry instead. Project
-entries never introduce provider authentication. Invalid overrides are reported
-and leave the user entry unchanged; untrusted projects contribute no overrides.
+entries never introduce provider authentication. A user server with `auth.provider`
+requires HTTPS, except for HTTP on `localhost`, `127.0.0.1` or `[::1]`.
+Invalid overrides leave the user entry unchanged; untrusted projects contribute
+no overrides.
 
 A primary `/reload` does not reconfigure retained agent hosts. Use the idle
 agent host's native reload after an MCP configuration change. OAuth sign-in,

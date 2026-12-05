@@ -1,6 +1,6 @@
 # Pi durable-harness track
 
-Pi 1.7.0 supplies the ordinary coding-agent host and the separate Pi Durable
+Pi 1.8.0 supplies the ordinary coding-agent host and the separate Pi Durable
 runtime. Ordinary sessions retain their ordinary host. A native operator
 conversation does not require an ordinary primary. Durable owns native agent
 conversations, generation, tool tasks, committed state, and recovery. The Agent
@@ -8,13 +8,12 @@ extension supplies cwd-bound resources, process ownership, controls, and deliver
 The [session host roles](conventions/session-host-roles.md) and
 [Agent host contract](agent-host-contract.md) define that composition.
 
-Source review date: 2026-11-28. The current review compares 1.6.1 with 1.7.0
-for the declared Pi packages, Chord and transitive telemetry. It covers package
-manifests, installed JavaScript and declarations in `dist/`, the cumulative
-release notes and the harness consumers of changed contracts. It excludes
-source maps, bundles and assets. The registry's `latest` tags and the upstream
-`v1.7.0` ref were checked separately from the running installation and checkout
-dependency graph.
+Source review date: 2026-12-06. The comparison from 1.7.0 to 1.8.0 covers
+package manifests, installed JavaScript and declarations in `dist/`, release
+notes and the harness consumers of changed contracts. It includes Chord,
+transitive telemetry and the new image processor dependency. It excludes
+source maps, bundles and assets. A checkout graph identifies installed files,
+not a registry tag, upstream Git ref or retained process.
 Release-note coverage is not package-wide runtime parity.
 Dependency installation does not replace modules in retained processes.
 Source inspection does not establish live provider behavior, conversion
@@ -63,16 +62,17 @@ A manifest does not identify another process's loaded modules.
 
 | Source | Current contract |
 |---|---|
-| Coding-agent 1.7.0 manifest | Runtime exports are the ordinary root and `./rpc-entry`. It depends on agent-core, AI, Codemode, MCP, TUI, and TypeBox. Its undici dependency is 8.12.4. |
-| Agent-core 1.7.0 manifest | The root and package metadata remain public; no AgentHarness lane runtime is published there. It depends on AI and pi-schema. |
-| AI 1.7.0 manifest | The root and subpaths for compatibility, models, providers, APIs, OAuth, session resources and utilities are public. AI depends on pi-schema and telemetry, not TypeBox. The extension loader still aliases the AI root and `./compat` to its TypeBox-compatible view. |
-| Durable 1.7.0 manifest | The root, environments, tools, codemode, tool-search, image processing (including `./images/fit`), storage adapters (including IndexedDB and `./storage/store`) and testing are public. It depends on Chord, AI, Codemode, pi-schema and telemetry, not TypeBox. |
-| Chord 1.7.0 manifest | The root exports Chord v2. Context, JSON, watches, delta, SQLite, telemetry ingest and storage, HTTP, workers, plugins, app, sync and client surfaces have explicit subpaths. It depends on pi-schema and telemetry. esbuild, React and ws are optional peers with caret ranges. The v1 root, `./old`, `./node` and `./next` are absent. |
-| pi-schema 1.7.0 manifest | The root and `./formats` are public. No runtime dependencies. |
-| Codemode 1.7.0 manifest | The root and Cloudflare, declarations, portable, source and worker subpaths are public. It depends on quickjs-wasi. |
-| MCP 1.7.0 manifest | The root, `./oauth` and `./testing` are public. It depends on cross-spawn. |
-| Telemetry 1.7.0 manifest | The root, `./render` and `./testing` are public. No runtime dependencies. |
-| TUI 1.7.0 manifest | The manifest uses `main` and `types` for the root, with no `exports` map. It depends on get-east-asian-width, marked and marked-cjk-friendly. |
+| Coding-agent | The ordinary root and `./rpc-entry` remain public. It depends on agent-core, AI, Codemode, MCP, pi-schema, TUI and TypeBox. |
+| Agent-core | The root and package metadata remain public; no AgentHarness lane runtime is published there. It depends on AI and pi-schema. |
+| AI | The root and subpaths for compatibility, models, providers, APIs, OAuth, session resources and utilities are public. AI depends on pi-schema and telemetry, not TypeBox. The extension loader aliases the AI root and `./compat` to its view with TypeBox types. |
+| Durable | The root, environments, tools, codemode, tool-search, image processing, storage adapters and testing are public. Beside `./images/fit` and Photon it now exports `./images/pi-images`, with Node and Cloudflare entry points. It depends on Chord, AI, Codemode, pi-images, pi-schema and telemetry. |
+| Chord | The root exports Chord v2. Context, JSON, watches, delta, SQLite, telemetry ingest and storage, HTTP, workers, plugins, app, sync and client surfaces have explicit subpaths. It depends on pi-schema and telemetry. esbuild, React and ws are optional peers. The Chord API generation and the wire protocol number are distinct. |
+| pi-schema | The root and `./formats` are public. No runtime dependencies. |
+| Codemode | The root and Cloudflare, declarations, portable, source and worker subpaths are public. It depends on quickjs-wasi. |
+| MCP | The root, `./oauth`, `./testing` and `./config-schema` are public. It depends on cross-spawn and pi-schema. |
+| Telemetry | The root, `./render` and `./testing` are public. No runtime dependencies. |
+| TUI | The manifest uses `main` and `types` for the root, with no `exports` map. It depends on get-east-asian-width, marked and marked-cjk-friendly. |
+| pi-images | Durable depends on this separately versioned WebAssembly image processor. The harness does not import it or select an image backend. The Agent's native read adapter calls the selected coding-agent installation's public read tool. |
 | Coding-agent dependencies | Chord is not its dependency. Durable still depends on Chord; this does not remove the harness's direct Chord requirement. |
 | Removed packages | Pi Client, Pi Protocol, and Pi Server served the removed experimental runtime and are no longer released. Their old transport is not a current integration surface. |
 | Loaded processes | Unknown unless that process reports its descriptor or its resolution is directly observed. |
@@ -87,11 +87,11 @@ after a lockfile update; worktree source synchronization does not install it.
 The current-source review separates these layers:
 
 - Published files and installed defining declarations establish available APIs.
-- The export maps did not change. Agent-core, Codemode, MCP, pi-schema and
-  telemetry had no changes in the compared `dist/` files. The ordinary host,
-  AI, TUI and Chord did change, and Durable changed only its usage totals.
-  Unchanged exports do not establish unchanged JavaScript behaviour or call
-  signatures.
+- Durable adds image processor exports; MCP adds its configuration schema.
+  Agent-core, pi-schema and telemetry have unchanged `dist/` JavaScript and
+  declarations. The ordinary host, AI, TUI, Codemode, MCP, Durable and Chord
+  have changed implementations. An unchanged export map does not establish
+  unchanged behaviour or call signatures.
 - Changed-source inspection establishes the changed contracts described below.
   It does not establish complete OAuth flow or Codemode replay behavior.
 - Controlled owning-layer tests establish only their exercised setup.
@@ -195,7 +195,7 @@ adopts them as one host transition with no compatibility path for 1.4.0:
 
 ### Native schema package
 
-The 1.7.0 manifest and byte comparison with 1.6.1 confirm the public entry
+The 1.8.0 manifest and byte comparison with 1.7.0 confirm the public entry
 points and unchanged dist sources of `@earendil-works/pi-schema`. It supplies
 plain JSON Schema builders (`str`,
 `num`, `int`, `bool`, `nul`, `unknown`, `lit`, `oneOf`, `obj`, `opt`, `arr`,
@@ -253,25 +253,26 @@ its grapheme-based limit with an extension-local counter. pi-schema treats
   frames each message with its length. Chord owns the codec, calls, cancellation,
   and state. The adapter owns stream framing, encoded-message and queued-byte
   bounds, and initial identity admission; it does not interpret encoded calls
-  to expose per-call refusal evidence. Chord 1.7.0 removes remote contract
-  variants: a contract declares its state, methods and events directly, a
-  member marked `grantable(...)` and a flag exist for a caller only when its
-  admission granted them, and the link's `bound` entry carries the granted
-  set. The transport's two contracts declare plain members, so their
-  factories return the members without a wrapper. The handshake protocol
-  number is 2. A protocol 1 peer and a protocol 2 peer refuse each other at
-  the first message, with both numbers in the reason; the 1.6.1 and 1.7.0
-  transports did so in a few milliseconds in both directions on 2026-11-28.
-  An equal number does not verify mixed release compatibility. The transport
-  tests exercise peers on the same release and one hello of another protocol
-  number. Sources: `chord/dist/{host,link,contracts}`, `chord/CHANGELOG.md` and
+  to identify why an individual call was refused. Chord 1.8.0 replaces grantable members
+  and flags with named ticks. A granted tick gives access to its declared
+  members and ticks. The normal form includes ticks even when empty, so every
+  remote contract fingerprint changes. The wire protocol is 4: the link
+  exchanges numbered follow sets and encodes grants against the contract's
+  ticks and members. A different protocol is refused at `hello`. Equal
+  protocol numbers alone do not establish release compatibility.
+  The harness request and feed contracts declare plain members, with no ticks,
+  followed lists or stored Chord documents. The feed derives its value from a
+  writable; it does not implement a `FollowAttachment`. The transport uses a
+  direct link, not a worker route that needs a `refused()` callback. Renamed
+  `defineDocument` and the changes to list queries, cached tables, preferences,
+  facets, reload, worker rollout, app surfaces and sync need no adapter here.
+  Sources: `chord/dist/{host,link,contracts}`, `chord/CHANGELOG.md` and
   `transport/{endpoint,unix-link}.ts`.
   The owning contract is [Chord wire contract](agent-host-contract.md#chord-wire-contract).
 - Chord 1.5.0 checks contract and state schemas with pi-schema. TypeBox-built
   schemas still validate but type as `unknown`; `format` is an annotation and
   is not checked. An `invalid` error's message and `details` use pi-schema
-  paths and messages. Fingerprints and identities are unchanged for schemas
-  with the same JSON. `WatchHandle`, `Watch`, and the tagged `WatchCall` and
+  paths and messages. `WatchHandle`, `Watch`, and the tagged `WatchCall` and
   `WatchEnd` shapes live in Chord; custom `SqliteDatabase` and `SqliteExecutor`
   implementations add `runCounted`. Source: `chord/CHANGELOG.md` 1.5.0 and
   `chord/dist`.
@@ -386,6 +387,58 @@ Defining sources: `dist/core/{agent-session,session-manager,model-runtime}.d.ts`
 `dist/core/{agent-session,agent-session-services,sdk}.js`,
 `dist/core/extensions/{types.d.ts,runner.js}`, `pi-ai/dist/types.d.ts`,
 `pi-agent-core/dist/{agent.d.ts,agent-loop.js}`, and `docs/virtual-models.md`.
+
+### Ordinary host in Pi 1.8.0
+
+- `SessionManager.open(path)` keeps the opened file. Future `/new`, `/fork`
+  and `/clone` files go to the active working directory's default session
+  directory unless a custom directory was supplied. An explicit path equal to
+  that default is normalised to default storage. A different directory remains
+  custom even if it was another working directory's default. Open no longer
+  creates a session directory before a write. Agent restart and Pivot use
+  `getCustomSessionDir()` so a relaunch does not turn an effective default
+  path into a custom one. Sources: `dist/core/session-manager.js`,
+  `extensions/agent/restart.ts` and `extensions/pivot/index.ts`.
+- `pi.appendUsage({ kind, provider, model, usage, note? })` records usage
+  outside the model transcript. The ordinary footer and `/session` count it
+  alongside the session's own requests and usage on summaries and tool results.
+  Statusline counts every kind of usage entry. The Pillars draft tool returns
+  its usage. The Agent does not import delegated costs here. The ordinary
+  owner has no record with a separate provider and model for each charge:
+  Durable groups model usage under a combined key and tool usage by tool name.
+  Delivery follows `replyTo`, not creation lineage. An exact import would need
+  a new accounting stream between stores. See [the Agent's cost scope](../extensions/agent/README.md#roster-and-coverage).
+  Sources: `dist/core/{agent-session,usage-totals}.js`, `pi-durable/dist/harness/{generation,compaction,tool}.js`.
+- Tree navigation to a user or custom message moves the leaf to its parent
+  and puts the text back in the editor. Branch summary preparation uses the
+  new leaf, so the selected message is among abandoned entries. The Markdown
+  handler cancels pending work on this event; the Agent command fixture supplies
+  summary instructions. Neither reads `entriesToSummarize` or `commonAncestorId`.
+  Sources: `dist/core/{agent-session,compaction/branch-summarization}.js`.
+- `getShellConfig()` now selects an environment variable for commands sent to
+  Git Bash on Windows, not WSL launchers. Pi's shell tool and config evaluator
+  implement this; no harness caller constructs a shell command with that API.
+  Pi detects WSL even without its usual environment variables. Pi also owns
+  cleanup and crash records after terminal loss, HTML export escaping,
+  credential lookup, skill retention and queuing prompts that arrive together.
+  None requires a harness parser or launcher change.
+- Ordinary Codemode passes the current session ID to classifier and image
+  requests. Native Codemode has its own model tools; the ordinary change does
+  not change their options. Model selection uses the configured model registry.
+  It gains decision models, classifiers that accept images, llama.cpp autoload
+  catalogue entries and an updated default for OpenCode. `openrouter-images`
+  now selects `POST /images`; image models served by chat completions use
+  `openrouter-chat-images`. Pi updates its old saved catalogues; a custom model
+  definition must name the intended API. The harness hardcodes neither API.
+  Sources: `dist/{extensions/{codemode/execute,llama/provider},core/remote-catalog-provider}.js`,
+  `pi-ai/dist/{api,providers}` and `pi-durable/dist/codemode/models.js`.
+- Provider fixes for reasoning and signature replay, tool schemas, prompt cache
+  reuse, OAuth callbacks, retry and overflow classification are upstream.
+  The Agent uses public provider services and `isRetryableAssistantError` and
+  `isContextOverflow`; it does not duplicate the new error patterns. No live
+  provider trial is implied. The lock graph also updates cross-spawn and
+  minimatch. MCP arguments belong in `args`, not embedded in the executable
+  name; model or file globs above the expansion limit now fail.
 
 ### Pi 1.7.0 ordinary-host contracts
 
@@ -703,6 +756,11 @@ Discovery helpers are async. Scripts await `searchTools()`, `describeTool()`,
 and `describeNamespace()`. Multiple text items have explicit item markers;
 console lines follow other output in one block. Put `// @options:` on the
 first line; a later directive is rejected before ordinary script execution.
+The Codemode sandbox installs `tools` and `console` as globals rather than
+function parameters, so a script can shadow those names. Durable reports a
+`nested_output_truncated` warning if a tool without an output schema returns truncated text;
+the script still receives the truncated value. Sources: `pi-codemode/dist/runtime/{prelude-source,vm}.js`
+and `pi-durable/dist/codemode/codemode.js`.
 Current native codemode supplies output truncation, spill files, saved images,
 and elapsed-time details through its own wrapper. The
 [composition guide](codemode.md) preserves each source's errors and coverage.
@@ -749,6 +807,19 @@ host capability. Current ordinary defining sources are
   transport handles fragmented SSE replies. Sources: `pi-mcp/dist/{result-schema,model-content,client}.js`,
   ordinary `dist/extensions/mcp/{tools,resources}.js`, and
   `extensions/agent/durable-execution.ts`.
+- `protocol: "2026-07-28"` selects stateless discovery directly. Automatic
+  negotiation first tries `initialize`, then `server/discover` after rejection.
+  With no configured protocol, a stdio server that refuses or exits on that
+  discovery gets one fresh process for stateless discovery. A timeout, an
+  explicit `auto` and an HTTP transport do not trigger that restart. The native
+  host subscribes to `toolsListChanged` on a stateless server that advertises
+  changes, refreshes the catalogue on notification and after resubscription,
+  and closes the stream with the client. pi-mcp owns HTTP request metadata,
+  multi-round requests and subscription acknowledgements. `./config-schema`
+  defines the shared fields; the ordinary host publishes its `mcp.json` schema
+  and the native loader accepts a top-level `$schema` without treating it as a
+  server. Sources: `pi-mcp/dist/{config-schema,client}.js`, ordinary
+  `dist/extensions/mcp/runtime.js` and `extensions/agent/durable-execution.ts`.
 - Connection no longer lists every resource. `/mcp` and `pi mcp list --json`
   report resource capability as `resources: true`, not inventory counts. Resource
   tools enumerate on demand. Structured MCP content is `unknown` when no output
@@ -764,6 +835,8 @@ host capability. Current ordinary defining sources are
 - Trusted same-name project selections override only enabled/exposure fields
   of a global server. Full project definitions remain replacements; untrusted
   files stay unread. Native startup uses the same project-trust boundary.
+  Both hosts refuse `auth.provider` on non-loopback HTTP, before the provider
+  credential is read for a request.
 - The native auth owner uses public `McpOAuthProvider` and `authorizeMcp` APIs
   for protocol behaviour; ordinary Pi owns interactive sign-in. Issuer mismatch
   fails, including a supplied issuer without discoverable metadata. Sign-in
@@ -951,7 +1024,7 @@ placement and delivery semantics.
 
 ### Task parks, signals and generation boundaries
 
-In Durable 1.7.0, `Harness.resume()` enables the scheduler;
+`Harness.resume()` enables the scheduler;
 it does not replay a provider stream or resume one selected generation.
 `Conversation.submit()` with a `continue` draft starts a new run only while
 idle. Atomic submission alongside other writes uses `Conversation.admit(tx, draft)`;
@@ -1043,6 +1116,12 @@ not prove every acknowledged tail survives power loss. SQLite uses WAL and
 `synchronous = NORMAL`; process recovery and power failure are different claims.
 Sources: `pi-durable/dist/storage/jsonl/storage.js` and
 `chord/dist/sqlite/node.js`.
+With JSONL `fsync: true`, Durable now flushes directory entries before a marker
+acknowledges newly named sidecars, including a first append after reclamation.
+Writable open flushes the main file's directory and the parents of newly
+created directories. `FileSystem` and Chord's `SyncFileSystem` require
+`flushDir`. The Agent uses the upstream Node environment and SQLite; it supplies
+neither a replacement filesystem nor a JSONL or sync writer.
 Existing Agent subprocess regressions exercise their checkpoints, not universal
 exactly-once effects, orphan cleanup, or power-loss durability.
 
@@ -1109,7 +1188,10 @@ a dependency update: `version-contract.ts` compares per-operation identities,
 so a process loaded before the change is refused for each operation whose
 identity changed until it restarts. A store migration is never
 implied by activation; it is a separate operator decision taken from concrete
-data.
+data. In particular, a 1.8.0 SQLite writer converts a schema-2 store on open,
+and a 1.7.0 host cannot reopen that converted store. Before a switch, let the
+old writer release its lease. Keep a consistent pre-conversion copy for any
+planned rollback. Restoring that copy does not preserve later writes.
 See the
 [host contract](agent-host-contract.md#no-start-observation-versus-acquiring-controls)
 and Agent README for the actual lifecycle controls.
@@ -1166,24 +1248,27 @@ experimental coding-agent client is assumed.
 
 ### Store format and retained task versions
 
-Checked on 2026-11-28 against Durable and Chord 1.7.0. The SQLite schema is
-2. Durable's `dist/` differs from 1.6.1 only in its usage totals, and Chord's
-`dist/sqlite/` is byte-identical to 1.6.1, so the Durable migration list and
-Chord's SQLite migration runner did not change. JSONL format 1 and the native
-task and document versions below did not change. This establishes no new
-migration for a current 1.6.1 store, not the schema of any particular live
-store.
-`Storage.commit()` and Chord's `commitSeries()` now report `kind: "stored"` or
-`kind: "refused"`; both carry the stored count. This return contract is not
-a change to the on-disk format.
-`SqliteStorage.open()`
-automatically applies pending migrations before reading metadata. Migration 2
-rebuilds the tasks table to admit the `sleeping` status, copies its records,
-and recreates its indexes. Opening an existing schema-1 database therefore
-changes storage even when no task resumes. A drained store does not avoid this
-migration. The migration runner rejects a schema newer than it supports;
-Pi 1.3.0 and earlier cannot reopen the migrated database. Sources:
-`pi-durable/dist/storage/sqlite/{storage,migrations}.js` and
+Checked on 2026-12-06 against Durable and Chord 1.8.0. SQLite schema 3
+stores task kinds, submission request IDs, document kinds and document keys as
+plain text rather than JSON string literals. Migration 3 validates the indexed
+strings and converts them in one transaction. A stored NUL or lone surrogate
+escape refuses migration rather than changing the identity. Direct Session
+reads refuse malformed indexed strings with `StorageRequestError` without
+failing the Session. New document keys normalise lone surrogates to U+FFFD;
+empty keys and NUL are refused. Request IDs cannot be empty or contain NUL or
+lone surrogates. See `pi-durable/dist/{ids,documents,tasks,session/transaction}.js`.
+
+The Agent's delivery-page classifier queries plain kinds on schema 3; it
+skips older schemas without a migration. Cold observation opens only a copied
+database. The producer of a writable SQLite store uses `SqliteStorage.open()`,
+which applies pending migrations even if no task resumes. The Node SQLite
+scans bind their limits with Chord's `BOUND_LIMIT`. Durable's alternate
+`StoreStorage` migrates its task and submission tables and rewrites document
+addresses on each copy; it is not the Agent backend. JSONL stays at format 1.
+Changes to these backends do not change native task or document versions.
+Schema-1 databases also pass through migration 2, which rebuilds the tasks
+table to admit `sleeping` tasks. An older SQLite reader rejects a schema
+newer than it supports. Sources: `pi-durable/dist/storage/{sqlite,store}` and
 `chord/dist/sqlite/migrations.js`.
 
 JSONL needs no SQLite migration, but Pi 1.3.0 and earlier do not resume stored
@@ -1199,29 +1284,22 @@ retained task changes, not a harness migration or compatibility path.
 Task and document versions are separate from the SQLite schema. Sources:
 `pi-durable/dist/harness/{tool,generation,live}.js` and `pi-durable/CHANGELOG.md`.
 
-An isolated 1.6.0-to-1.6.1 trial drained a native tool and its delivery, let
-the old writer exit and release its claim, and opened that synthetic store
-under a fresh host. The SQLite schema and existing rows stayed unchanged.
-The new host returned the exact retained answer and completed a new request.
-The trial did not run both writers together or open an operator store. No
-1.6.1-to-1.7.0 store trial ran: the storage sources did not change.
-
-The earlier `extensions/agent/host-upgrade.test.mts` trial exercised a schema
-migration from 1.3.0 to 1.4.0. It drained tools and deliveries,
-closed the old writer, and released its claim before the new open. The trial
-checked schema 1 to 2, the rebuilt task constraint, unchanged other schema
-objects and retained rows, exact retained results, and successful follow-up work.
-Its synthetic tool executed once without an abort. The fixture requires
-explicitly supplied isolated old and new runtimes and skips when those inputs
-are absent. This result concerns that drained synthetic store, not arbitrary
-operator stores, unsafe-effect replay, or compatibility with live consumers.
+`extensions/agent/host-upgrade.test.mts` exercises a drained synthetic
+1.7.0 store with separate old and new processes and installations. Each client
+refused the other host's link protocol. After the old writer released its
+lease, the new host converted schema 2 to 3. The fixture checked the indexed
+values, retained rows, exact answer and a successful follow-up. The old SQLite
+opener then refused schema 3. On separate schema-2 copies, an indexed NUL or
+lone surrogate refused the conversion without changing the inspected rows or
+schema. The test skips when its old runtime is unavailable. It does not
+establish safe replay of unfinished work or acceptance by any live store.
 
 Operator migration authority must cover a current-host open of an existing
 operator store when that open changes its schema or retained task versions.
-A schema-1 SQLite store migrates to schema 2 on open, even when drained.
-Migration of unfinished tasks to `pi.tool` version 4 or `pi.generation`
-version 3 changes retained task definitions even when the SQLite schema stays
-at 2. Older hosts cannot resume those new task versions. An explicit grant
+A schema-1 or schema-2 SQLite store migrates to schema 3 on open, even when
+drained. A separate task upgrade changes retained definitions on resume; an
+older host cannot resume a newer task version. The 1.7.0 to 1.8.0 transition
+does not change `pi.tool`, `pi.generation` or `pi.live` versions. An explicit grant
 supplies that authority without repeated approval; the safe consumer transition
 still binds.
 A read-only inspection request does not authorize a writer or live migration.
@@ -1237,7 +1315,14 @@ not a constrained layout root. The Agent dashboard bounds its own viewport. Non-
 transcoder. Sources: `pi-tui/dist/{index.d.ts,tui.js,tui-alt-screen.js,terminal-image.js}`
 (`tui.js` resolves overlay width before calling `component.render(width)`),
 `pi-tui/dist/components/image.js`, and coding-agent interactive/image-convert sources.
-These are source boundaries, not a new terminal interaction trial.
+Pi 1.8.0's `decodePrintableKey` decodes Kitty CSI-u and xterm
+`modifyOtherKeys` text. Panel shortcuts and Jobs use this decoder for printable
+keys; Ctrl and Alt still go through keybinding handling. Pi's `Input` owns
+text entry, including Shift-modified characters and delete keys. `setValue()`
+places the cursor after a prefilled value. A replacement is one undo step;
+later typing, kills and yank-pop do not continue edits from before it. Markdown quote colours, GNU screen colour detection and
+leading-dash autocomplete queries are fixed in pi-tui. These are source and
+input-handler checks, not a physical terminal trial.
 
 In 1.6.0 `Component.render()` returns `readonly string[]`. A `Container` reuses
 its combined array while the width, child identities and order, and rendered
@@ -1271,9 +1356,10 @@ documentation, the Program Resume Protocol text, and an isolated Rex server
 - Interactive Pi reports the command that reopens its session (OSC 7577) only
   when the terminal put `OSC7577_TOKEN` in its environment. `main()` takes the
   token out of `process.env` in every mode before a child process starts, so no
-  harness child process inherits it. Pi reports `pi --session <id>`, with
-  `--agent-dir` and `--session-dir` when those directories are not the
-  defaults and with the restriction and resource flags of its command line. It
+  harness child process inherits it. Pi reports `pi --session <id>` for a file
+  in its session directory. In 1.8.0 it reports the file path instead when the
+  file is elsewhere. It includes `--agent-dir` and `--session-dir` for custom
+  directories and the restriction and resource flags of its command line. It
   reports again on a session change and after the first message of a new
   session, clears the record on an interactive quit, and keeps it when a
   signal ends Pi. Sources: `dist/main.js`,
@@ -1423,9 +1509,12 @@ After each Pi upgrade and before a host-dependent decision:
   and release bundles. Re-read changed defining files and affected consumers.
   Carry a source claim forward only when unchanged bytes or inspected hunks
   support it; a file comparison does not repeat runtime trials.
-- Review separate Durable and Chord release notes alongside coding-agent intake.
-  Check output, callers, task ownership, storage failure, process transport,
-  observation, and lifecycle boundaries at their owning layers.
+- Review separate Durable, Chord and MCP release notes alongside coding-agent
+  intake. Check output, callers, task ownership, storage failure, process
+  transport, observation and lifecycle boundaries at their owning layers.
+  Compare a new writer on isolated retained data and test the old reader if
+  the stored format changes. For a new wire protocol test both peer directions.
+  Neither trial grants permission to convert a live store or replace its host.
 - Reconcile shipped manifest resources, actual active routes, and stable slices.
   Other owners' unpublished work is not released adoption.
 - Keep release records and raw comparison evidence outside tracked repository
