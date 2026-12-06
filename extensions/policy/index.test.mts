@@ -756,7 +756,7 @@ describe("unified tools and command gates", () => {
 		);
 		assert.match(text, /state=active \| effect=steer \| override reason=operator calibration/);
 		assert.match(text, /definition: revision=[0-9a-f]{12} state=active effect=block/);
-		assert.match(text, /override audit: agent-tool .*session=session-1 model=openai-codex\/gpt-5\.6-sol/);
+		assert.match(text, /override audit: control-tool .*session=session-1 model=openai-codex\/gpt-5\.6-sol/);
 		assert.match(text, /override against revision: [0-9a-f]{12}/);
 		assert.match(
 			text,
