@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { constants, type Dirent } from "node:fs";
-import { chmod, type FileHandle, lstat, mkdir, open, readdir, stat } from "node:fs/promises";
+import { chmod, type FileHandle, lstat, mkdir, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Environment, readSettings } from "./settings.ts";
 
@@ -54,10 +54,6 @@ function characterPrefix(content: string, max: number): string {
 	return result;
 }
 
-export function makePreview(content: string, max: number = PREVIEW_CHARS): string {
-	return characterPrefix(content, max).replace(/\n/g, "↵");
-}
-
 export function makeEntry(
 	content: string,
 	label?: string,
@@ -71,7 +67,7 @@ export function makeEntry(
 		label,
 		lines: stats.lines,
 		chars: stats.chars,
-		preview: makePreview(content),
+		preview: characterPrefix(content, PREVIEW_CHARS).replace(/\n/g, "↵"),
 		content,
 	};
 }
@@ -344,14 +340,4 @@ export async function readEntries(dir: string, options: ReadOptions = {}): Promi
 		if ((await readArchiveEntries(dir, file, state)) === "done") return state.entries;
 	}
 	return state.entries;
-}
-
-/** File permission bits of one daily archive, for tests and diagnostics. */
-export async function fileMode(dir: string, date: string): Promise<number | null> {
-	try {
-		const info = await stat(join(dir, `${date}.jsonl`));
-		return info.mode & 0o777;
-	} catch {
-		return null;
-	}
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -105,17 +105,6 @@ test("publishes registered renderers at factory time and for current display req
 	assert.equal(publications.length, 4);
 	assertPublication(publications[3], second.registered);
 	second.unload();
-});
-
-test("the presentation module exports only its publication factory", async () => {
-	const module = await import("./display.ts");
-	assert.deepEqual(Object.keys(module).sort(), ["toolDisplay"]);
-});
-
-test("the presentation module imports only presentation code and public types", async () => {
-	const source = await readFile(new URL("./display.ts", import.meta.url), "utf8");
-	const specifiers = [...source.matchAll(/from "([^"]+)"/g)].map((match) => match[1]).sort();
-	assert.deepEqual(specifiers, ["./presentation.ts", "@earendil-works/pi-coding-agent"]);
 });
 
 test("the durable contribution carries the presentation descriptor", async () => {

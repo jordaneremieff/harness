@@ -21,27 +21,27 @@ interface BrowserOptions<T> {
 	/** Detail content for the selected item; a placeholder while its read runs. Paint performs no read. */
 	detail(item: T | undefined): string;
 	/** Identity of the detail content; the reading position stays while it is unchanged. */
-	detailKey?(item: T): string;
+	detailKey(item: T): string;
 	/** Actions for the selected item, re-read at every render and every invocation. */
 	actions(item: T | undefined): readonly Action[];
-	readonly scopes?: readonly Scope[];
+	readonly scopes: readonly Scope[];
 	/** The active scope, read at every render. */
-	scope?(): string | undefined;
-	onScope?(id: string): void;
+	scope(): string;
+	onScope(id: string): void;
 	readonly search: {
-		readonly placeholder?: string | (() => string);
-		readonly value?: string;
+		placeholder(): string;
+		readonly value: string;
 		change(query: string): void;
 		/** Enter in the field, for searches that run only on request. Enter then returns to the list. */
-		submit?(query: string): void;
+		submit(query: string): void;
 		/** What Enter in the field does now, for the footer, for example "search". Default "done". */
-		submitLabel?(): string | undefined;
+		submitLabel(): string;
 	};
 	/** Loading, coverage, stale or error state, shown under the search row. */
 	status(): string;
 	/** Shown when the list is empty, distinct from loading and failure. */
 	empty(): string;
-	onSelect?(item: T | undefined): void;
+	onSelect(item: T | undefined): void;
 }
 
 type Region = "search" | "scopes" | "list" | "detail";
@@ -118,7 +118,7 @@ export class Browser<T> implements View {
 		this.list = new ListView<T>({
 			key: options.key,
 			line: options.line,
-			onSelect: (item) => options.onSelect?.(item),
+			onSelect: options.onSelect,
 			onOpen: (item) => this.open(item),
 		});
 		if (options.search.value) this.search.handleInput(`\u001b[200~${options.search.value}\u001b[201~`);
@@ -151,7 +151,7 @@ export class Browser<T> implements View {
 	}
 
 	detailKeyOf(item: T): string {
-		return this.options.detailKey?.(item) ?? this.options.key(item);
+		return this.options.detailKey(item);
 	}
 
 	actionsOf(item: T | undefined): readonly Action[] {
@@ -177,11 +177,7 @@ export class Browser<T> implements View {
 	}
 
 	private regions(): Region[] {
-		const order: Region[] = ["search"];
-		if (this.options.scopes?.length) order.push("scopes");
-		order.push("list");
-		if (this.split) order.push("detail");
-		return order;
+		return this.split ? ["search", "scopes", "list", "detail"] : ["search", "scopes", "list"];
 	}
 
 	focusNext(backward: boolean): boolean {
@@ -213,7 +209,7 @@ export class Browser<T> implements View {
 		if (this.region === "search") {
 			return [
 				SELECT,
-				{ keys: ["enter"], label: this.options.search.submitLabel?.() ?? "done" },
+				{ keys: ["enter"], label: this.options.search.submitLabel() },
 				FOCUS,
 				{ keys: ["escape"], label: this.query ? "clear" : "list" },
 			];
@@ -235,19 +231,16 @@ export class Browser<T> implements View {
 		// When the row is short, Tab leaves first, then the detail and paging keys; search stays with the actions.
 		const hints: KeyHint[] = [SELECT, { keys: ["pageUp", "pageDown"], label: this.split ? "read" : "page" }];
 		hints.push({ keys: ["/"], label: "search", priority: 1 });
-		if (this.list.selected !== undefined) {
-			const enterTaken = this.actions().some((action) => action.key === "enter");
-			hints.push({ keys: [enterTaken ? "right" : "enter"], label: this.split ? "detail" : "open" });
-		}
+		if (this.list.selected !== undefined) hints.push({ keys: ["right"], label: this.split ? "detail" : "open" });
 		hints.push(FOCUS);
 		return hints;
 	}
 
 	private switchScope(delta: number): void {
-		const scopes = this.options.scopes ?? [];
-		const index = scopes.findIndex((scope) => scope.id === this.options.scope?.());
+		const scopes = this.options.scopes;
+		const index = scopes.findIndex((scope) => scope.id === this.options.scope());
 		const next = scopes[Math.max(0, Math.min(scopes.length - 1, index + delta))];
-		if (next && next.id !== this.options.scope?.()) this.options.onScope?.(next.id);
+		if (next && next.id !== this.options.scope()) this.options.onScope(next.id);
 	}
 
 	handleInput(data: string): boolean {
@@ -279,7 +272,7 @@ export class Browser<T> implements View {
 			return true;
 		}
 		if (matchesKey(data, "enter")) {
-			this.options.search.submit?.(this.query);
+			this.options.search.submit(this.query);
 			this.region = "list";
 			return true;
 		}
@@ -318,9 +311,9 @@ export class Browser<T> implements View {
 	}
 
 	private header(width: number) {
-		const labels = (this.options.scopes ?? []).map((scope) => ({ id: scope.id, label: ` ${plainLine(scope.label)} ` }));
+		const labels = this.options.scopes.map((scope) => ({ id: scope.id, label: ` ${plainLine(scope.label)} ` }));
 		const size = labels.reduce((sum, item) => sum + visibleWidth(item.label) + 1, 0);
-		const room = labels.length ? Math.max(10, width - size - 1) : width;
+		const room = Math.max(10, width - size - 1);
 		let x = room + 1;
 		return {
 			room,
@@ -337,7 +330,7 @@ export class Browser<T> implements View {
 		const { room, scopes } = this.header(event.width);
 		const scope = scopes.find((span) => event.x >= span.x && event.x < span.x + span.width);
 		if (scope) {
-			this.options.onScope?.(scope.id);
+			this.options.onScope(scope.id);
 			return { handled: true };
 		}
 		if (event.x >= room) return undefined;
@@ -352,7 +345,7 @@ export class Browser<T> implements View {
 	private renderHeader(width: number, theme: Theme): string {
 		const { room, scopes } = this.header(width);
 		const labels = scopes.map((scope) => {
-			const active = scope.id === this.options.scope?.();
+			const active = scope.id === this.options.scope();
 			const styled = active ? theme.bold(theme.fg("accent", scope.label)) : theme.fg("muted", scope.label);
 			return this.focused && this.region === "scopes" && active ? theme.bg("selectedBg", styled) : styled;
 		});
@@ -362,11 +355,10 @@ export class Browser<T> implements View {
 	private searchRow(width: number, theme: Theme): string {
 		this.search.focused = this.focused && this.region === "search";
 		const label = fitLine(theme.fg(this.search.focused ? "accent" : "muted", "Search"), 8);
-		const hint = this.options.search.placeholder;
 		const text =
 			this.search.focused || this.query
 				? (this.search.render(Math.max(1, width - 8))[0] ?? "")
-				: theme.fg("dim", `/ ${typeof hint === "function" ? hint() : hint}`);
+				: theme.fg("dim", `/ ${this.options.search.placeholder()}`);
 		return label + fitLine(text, width - 8);
 	}
 

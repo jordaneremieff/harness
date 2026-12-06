@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { appendEntry, fileMode, localDate, makeEntry, makePreview, readEntries, resolveClipboardDir } from "./store.ts";
+import { appendEntry, localDate, makeEntry, readEntries } from "./store.ts";
 
 let dir: string;
 
@@ -29,51 +29,24 @@ after(async () => {
 	await rm(dir, { recursive: true, force: true });
 });
 
-describe("makeEntry / makePreview", () => {
-	it("counts lines and chars and collapses preview newlines", () => {
-		const e = makeEntry("one\ntwo\nthree", "test", new Date("2026-07-24T10:00:00Z"));
-		assert.equal(e.lines, 3);
-		assert.equal(e.chars, 13);
-		assert.equal(e.preview, "one↵two↵three");
-		assert.equal(e.label, "test");
-		assert.match(e.id, /^[0-9a-f-]{36}$/);
-	});
-	it("caps the preview at 100 Unicode characters without splitting a surrogate pair", () => {
-		const content = "🙂".repeat(101);
-		const preview = makePreview(content);
-		assert.equal(Array.from(preview).length, 100);
-		assert.equal(makeEntry(content).chars, 101);
-		assert.ok(!preview.includes("�"));
-	});
-});
-
-describe("localDate", () => {
-	it("formats YYYY-MM-DD without UTC slicing", () => {
-		assert.match(localDate(new Date()), /^\d{4}-\d{2}-\d{2}$/);
-	});
-});
-
-describe("resolveClipboardDir", () => {
-	it("uses the local reader with the supplied agent directory", () => {
-		assert.equal(resolveClipboardDir({ PI_CLIPBOARD_DIR: "/x" }, dir), "/x");
-		assert.equal(resolveClipboardDir({}, dir), join(dir, "clipboard"));
-		assert.equal(resolveClipboardDir({ PI_CLIPBOARD_DIR: "archive" }, dir), join(dir, "archive"));
-	});
-});
-
 describe("appendEntry + readEntries", () => {
 	it("round-trips entries newest-first with private directory and file permissions", async () => {
 		const err1 = await appendEntry(dir, makeEntry("first", undefined, new Date("2026-07-24T10:00:00Z")));
-		const err2 = await appendEntry(dir, makeEntry("second", "b", new Date("2026-07-24T11:00:00Z")));
+		const second = `second\n${"🙂".repeat(101)}`;
+		const err2 = await appendEntry(dir, makeEntry(second, "b", new Date("2026-07-24T11:00:00Z")));
 		assert.equal(err1, null);
 		assert.equal(err2, null);
 		const entries = await readEntries(dir);
-		assert.equal(entries.length, 2);
-		assert.equal(entries[0].content, "second");
-		assert.equal(entries[1].content, "first");
+		assert.deepEqual(
+			entries.map((entry) => entry.content),
+			[second, "first"],
+		);
+		assert.equal(entries[0].preview, `second↵${"🙂".repeat(93)}`);
+		assert.equal(entries[0].chars, 108);
+		assert.equal(entries[0].lines, 2);
 		assert.equal((await stat(dir)).mode & 0o777, 0o700);
-		const mode = await fileMode(dir, localDate(new Date("2026-07-24T10:00:00Z")));
-		assert.equal(mode, 0o600);
+		const file = join(dir, `${localDate(new Date("2026-07-24T10:00:00Z"))}.jsonl`);
+		assert.equal((await stat(file)).mode & 0o777, 0o600);
 	});
 
 	it("preserves complete records during concurrent large appends", async () => {

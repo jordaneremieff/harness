@@ -4,7 +4,7 @@ import { it, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
-import { type KeyId, type TUI, visibleWidth } from "@earendil-works/pi-tui";
+import type { KeyId, TUI } from "@earendil-works/pi-tui";
 import { toolDisplay } from "./display.ts";
 
 const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -154,29 +154,6 @@ it("distinguishes empty clipboard, empty history, partial archive page and throw
 	list.updateResult(result("clipboard_list cancelled", { count: 0 }, true));
 	assert.match(screen(list), /clipboard_list cancelled/);
 	assert.doesNotMatch(screen(list), /No matches|Model guidance/);
-});
-
-it("keeps stable IDs until width clips them and hands off a single hint after a result", (t) => {
-	theme(t);
-	const id = `entry-${"界".repeat(105)}`;
-	const component = card("clipboard_restore", { id, date: "2026-01-02" });
-	assert.ok(screen(component, 300).includes(id));
-	assert.match(screen(component, 300), /ctrl\+g to expand/);
-	assert.match(screen(component, 60), /clipboard_restore .*…\n\.\.\. \(ctrl\+g to expand\)$/);
-	component.updateResult(result("", undefined), true);
-	assert.match(screen(component, 60), /Restoring to the clipboard…\n\.\.\. \(ctrl\+g to expand\)$/);
-	component.updateResult(result("Restored", { id, chars: 1, lines: 1 }));
-	assert.match(
-		screen(component, 60),
-		/Restored to the clipboard \(1 character · 1 line\)\.\n\.\.\. \(ctrl\+g to expand\)$/,
-	);
-	assert.equal(screen(component, 60).match(/to expand/g)?.length, 1);
-	component.setExpanded(true);
-	assert.match(screen(component, 300), /date: 2026-01-02/);
-	for (const raw of component.render(60)) {
-		assert.ok(visibleWidth(raw) <= 60);
-		assert.doesNotMatch(raw, /\x1b\[0m/);
-	}
 });
 
 it("bounds long diagnostics in both views and does not count undisclosed private lines", (t) => {

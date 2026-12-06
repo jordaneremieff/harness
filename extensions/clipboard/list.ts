@@ -7,9 +7,9 @@ interface ListOptions<T> {
 	/** One display line for an item, without selection styling. */
 	line(item: T, width: number, theme: Theme): string;
 	/** The selection changed. Selection is harmless: owners may start a passive read, never an effect. */
-	onSelect?(item: T | undefined): void;
+	onSelect(item: T | undefined): void;
 	/** Enter on the focused list, or a double click: open or focus the item's detail. */
-	onOpen?(item: T): void;
+	onOpen(item: T): void;
 }
 
 /**
@@ -45,7 +45,7 @@ export class ListView<T> {
 		return this.items.find((item) => this.options.key(item) === this.selectedKey);
 	}
 
-	get selectedIndex(): number {
+	private get selectedIndex(): number {
 		return this.items.findIndex((item) => this.options.key(item) === this.selectedKey);
 	}
 
@@ -61,15 +61,15 @@ export class ListView<T> {
 			const fallback = items[Math.max(0, Math.min(items.length - 1, previousIndex < 0 ? 0 : previousIndex))];
 			this.selectedKey = fallback === undefined ? undefined : this.options.key(fallback);
 		}
-		if (this.selectedKey !== previous) this.options.onSelect?.(this.selected);
+		if (this.selectedKey !== previous) this.options.onSelect(this.selected);
 	}
 
-	select(key: string | undefined): void {
-		if (key === this.selectedKey) return;
-		if (key !== undefined && !this.items.some((item) => this.options.key(item) === key)) return;
+	private select(item: T): void {
+		const key = this.options.key(item);
+		if (key === this.selectedKey || !this.items.some((candidate) => this.options.key(candidate) === key)) return;
 		this.selectedKey = key;
 		this.manual = false;
-		this.options.onSelect?.(this.selected);
+		this.options.onSelect(this.selected);
 	}
 
 	move(delta: number): void {
@@ -77,12 +77,12 @@ export class ListView<T> {
 		const index = this.selectedIndex;
 		const next = Math.max(0, Math.min(this.items.length - 1, (index < 0 ? 0 : index) + delta));
 		const item = this.items[next];
-		if (item !== undefined) this.select(this.options.key(item));
+		if (item !== undefined) this.select(item);
 		this.manual = false;
 	}
 
 	/** Move the window without touching the selection. */
-	scroll(delta: number): void {
+	private scroll(delta: number): void {
 		this.manual = true;
 		this.top = Math.max(0, Math.min(Math.max(0, this.items.length - this.height), this.top + delta));
 	}
@@ -131,8 +131,8 @@ export class ListView<T> {
 			this.list?.handleMouse(event);
 			const item = this.clicked;
 			if (item !== undefined) {
-				this.select(this.options.key(item));
-				if ((event.clickCount ?? 1) >= 2) this.options.onOpen?.(item);
+				this.select(item);
+				if ((event.clickCount ?? 1) >= 2) this.options.onOpen(item);
 			}
 		}
 		return { handled: true };
@@ -158,7 +158,7 @@ export class ListView<T> {
 		}
 		if (matchesKey(data, "enter")) {
 			const item = this.selected;
-			if (item !== undefined) this.options.onOpen?.(item);
+			if (item !== undefined) this.options.onOpen(item);
 			return true;
 		}
 		return false;

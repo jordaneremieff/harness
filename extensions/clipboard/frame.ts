@@ -15,15 +15,15 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 
-export type NoticeKind = "info" | "success" | "warning" | "error" | "pending";
+type NoticeKind = "info" | "success" | "warning" | "error" | "pending";
 
-export interface Notice {
+interface Notice {
 	readonly text: string;
 	readonly kind: NoticeKind;
 }
 
 /** The session or conversation a view acts on, as the operator recognises it. */
-export interface ViewTarget {
+interface ViewTarget {
 	readonly id: string;
 	readonly label: string;
 }
@@ -41,7 +41,6 @@ export interface Action {
 	readonly short?: string;
 	/** On the key row while it fits; an action without a key, or one that does not fit, is in More. */
 	readonly primary?: boolean;
-	readonly tone?: "accent" | "danger";
 	run(): void;
 }
 
@@ -174,7 +173,6 @@ interface Control {
 	readonly label: string;
 	readonly description?: string;
 	readonly disabled?: string;
-	readonly tone?: "accent" | "danger";
 	readonly priority: number;
 	run(key: string): void;
 }
@@ -207,7 +205,7 @@ interface Layer {
 	readonly controller: AbortController;
 }
 
-export interface FrameOptions {
+interface FrameOptions {
 	readonly theme: Theme;
 	readonly target: ViewTarget;
 	/** Rows the frame takes, read at every render. */
@@ -223,7 +221,7 @@ export interface FrameOptions {
 /**
  * One view under its title, with nested views above it. The last row is the key row: the view's
  * keys, its keyed actions, Expand, More and the way out. Escape closes More, then lets the view
- * leave an edit, then runs the view's Cancel, then leaves a nested view, then the frame.
+ * leave an edit, then leaves a nested view or the frame.
  */
 export class Frame {
 	focused = true;
@@ -240,7 +238,7 @@ export class Frame {
 	private row = { y: 0, targets: [] as Array<{ x: number; width: number; run(): void }> };
 	/** What More lists, from the last drawn key row. */
 	private hidden: Control[] = [];
-	private menu?: { readonly list: SelectList; readonly entries: readonly Control[]; top: number };
+	private menu?: { readonly list: SelectList; top: number };
 
 	constructor(options: FrameOptions) {
 		this.options = options;
@@ -419,8 +417,7 @@ export class Frame {
 			priority: 3,
 			run: send,
 		});
-		const cancel = actions.find((action) => action.key === "escape");
-		const exit = escapeHint?.label ?? (cancel ? actionLabel(cancel) : this.layers.length > 1 ? "back" : "close");
+		const exit = escapeHint?.label ?? (this.layers.length > 1 ? "back" : "close");
 		row.push({ keys: ["escape"], label: exit, priority: 0, run: send });
 		return { row, menu };
 	}
@@ -434,7 +431,6 @@ export class Frame {
 		const menu: Control[] = [];
 		const claimed = (key: string | undefined) => key !== undefined && hints.some((hint) => hint.keys.includes(key));
 		for (const action of actions) {
-			if (action.key === "escape") continue;
 			const control = { ...action, run: () => this.invoke(action.id) };
 			if (action.key && action.primary && !claimed(action.key))
 				row.push({ ...control, keys: [action.key], label: actionLabel(action), priority: 1 });
@@ -479,7 +475,7 @@ export class Frame {
 			parts.push(
 				control.disabled
 					? theme.fg("dim", `${keys} ${label}`)
-					: `${theme.fg("accent", keys)} ${theme.fg(control.tone === "danger" ? "error" : "muted", label)}`,
+					: `${theme.fg("accent", keys)} ${theme.fg("muted", label)}`,
 			);
 			x += visibleWidth(text) + SEPARATOR.length;
 		}
@@ -514,7 +510,7 @@ export class Frame {
 		const keyColumn = Math.min(14, Math.max(0, ...entries.map((entry) => visibleWidth(keysText(entry.keys)))));
 		const items = entries.map((entry, index) => ({
 			value: String(index),
-			label: `${fitLine(theme.fg(entry.disabled ? "dim" : "accent", keysText(entry.keys)), keyColumn)}  ${theme.fg(entry.disabled ? "dim" : entry.tone === "danger" ? "error" : "text", plainLine(entry.label))}`,
+			label: `${fitLine(theme.fg(entry.disabled ? "dim" : "accent", keysText(entry.keys)), keyColumn)}  ${theme.fg(entry.disabled ? "dim" : "text", plainLine(entry.label))}`,
 			...((entry.disabled ?? entry.description)
 				? {
 						description: entry.disabled
@@ -537,7 +533,7 @@ export class Frame {
 			{ minPrimaryColumnWidth: 16, maxPrimaryColumnWidth: 44 },
 		);
 		list.onSelect = (item) => this.choose(entries[Number(item.value)]);
-		this.menu = { list, entries, top: 0 };
+		this.menu = { list, top: 0 };
 	}
 
 	private choose(entry: Control | undefined): void {
@@ -646,9 +642,7 @@ export class Frame {
 	}
 
 	private actionKey(data: string): boolean {
-		const action = this.actions().find(
-			(candidate) => candidate.key !== undefined && candidate.key !== "escape" && keyMatches(data, candidate.key),
-		);
+		const action = this.actions().find((candidate) => candidate.key !== undefined && keyMatches(data, candidate.key));
 		if (!action) return false;
 		this.invoke(action.id);
 		return true;
@@ -681,9 +675,7 @@ export class Frame {
 			this.fail(error);
 			return;
 		}
-		const cancel = this.actions().find((action) => action.key === "escape");
-		if (cancel) this.invoke(cancel.id);
-		else if (this.layers.length > 1) this.leave(layer.controller);
+		if (this.layers.length > 1) this.leave(layer.controller);
 		else this.close();
 	}
 

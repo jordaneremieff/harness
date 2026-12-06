@@ -1,23 +1,3 @@
-/**
- * Native Pi Durable form of the clipboard tools.
- *
- * The ordinary factory emits this contribution on the `durable:contribution`
- * channel. A Durable session host builds the extension from it, so Durable
- * agents keep the clipboard capability without ordinary session APIs. The
- * archive stays the external store the ordinary tools use; this contribution
- * adds no Durable documents.
- *
- * Replay classification: paste, list, and get only read the clipboard or the
- * archive, so a rerun after process loss repeats no external effect. Copy and
- * restore write the clipboard, so a rerun would overwrite newer clipboard
- * content; an archived copy also appends an archive record.
- *
- * The ordinary tools expose presentation details but no structured content, so
- * the native tools map content to output and keep the details object.
- * Without a structured schema, Pi Durable supplies bounded output text to
- * nested callers through structuredOutput.
- */
-
 import type * as Durable from "@earendil-works/pi-durable";
 import {
 	loadRecentEntries,
@@ -104,8 +84,7 @@ async function nativeResult(
 	return { output: content, details };
 }
 
-export const CLIPBOARD_COMMAND_DESCRIPTION =
-	"Browse clipboard history: recent entries as text, or the browser's structured reads and restore";
+const CLIPBOARD_COMMAND_DESCRIPTION = "List recent copies or serve the clipboard history view";
 
 /** Chord carries JSON; drop undefined members before an answer crosses the wire. */
 const json = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;

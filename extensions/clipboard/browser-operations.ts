@@ -3,14 +3,12 @@
 import { pbCopy } from "./pb.ts";
 import { searchEntries, type SearchPage } from "./search.ts";
 import { type ClipboardEntry, readEntries } from "./store.ts";
-import { restoreOutcome } from "./presentation.ts";
 
 export type RestoreOutcome = { ok: true } | { ok: false; error: string };
 
 /** Browser previews carry this content prefix; restore always reads the full archived record. */
 export const PREVIEW_CONTENT_CHARS = 32 * 1024;
-export const PANEL_ROWS = 200;
-export const SEARCH_PAGE_LIMIT = 25;
+const PANEL_ROWS = 200;
 
 /** Recent list: metadata and preview only, with no content prefix read for any row. */
 export async function loadRecentEntries(
@@ -54,10 +52,5 @@ export function searchArchive(
 	cursor: string | undefined,
 	signal?: AbortSignal,
 ): Promise<SearchPage> {
-	return searchEntries(dir, { query, cursor, limit: SEARCH_PAGE_LIMIT, signal });
-}
-
-/** One line for the operator after a successful restore. */
-export function restoredNotice(restored: Pick<ClipboardEntry, "lines" | "chars">): { text: string } {
-	return { text: restoreOutcome(restored) };
+	return searchEntries(dir, { query, cursor, limit: 25, signal });
 }

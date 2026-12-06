@@ -8,7 +8,8 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Action, age, type View, plainLine, type ViewHost } from "./frame.ts";
 import { Browser } from "./browser.ts";
-import { restoredNotice, type RestoreOutcome } from "./browser-operations.ts";
+import type { RestoreOutcome } from "./browser-operations.ts";
+import { restoreOutcome } from "./presentation.ts";
 import type { SearchPage } from "./search.ts";
 import type { ClipboardEntry } from "./store.ts";
 import { safeLine, sanitizeTerminalText } from "./text.ts";
@@ -18,7 +19,7 @@ export interface ClipboardOperations {
 	search(query: string, cursor: string | undefined, signal: AbortSignal): Promise<SearchPage>;
 	/** The exact record with a bounded content prefix. */
 	preview(entry: Pick<ClipboardEntry, "id" | "archiveDate">, signal: AbortSignal): Promise<ClipboardEntry>;
-	/** Rereads the exact record in full, writes the clipboard, then appends the archive record. */
+	/** Rereads the complete record and writes only the clipboard. */
 	restore(entry: Pick<ClipboardEntry, "id" | "archiveDate">, signal: AbortSignal): Promise<RestoreOutcome>;
 }
 
@@ -109,7 +110,7 @@ class ClipboardView {
 			search: {
 				value: state.query,
 				placeholder: () => (this.state.scope === "archive" ? "text to find in the archive" : "filter recent entries"),
-				submitLabel: () => (this.state.scope === "archive" ? "search" : undefined),
+				submitLabel: () => (this.state.scope === "archive" ? "search" : "done"),
 				change: (query) => this.queryChanged(query),
 				submit: (query) => {
 					if (this.state.scope === "archive" && query.trim()) void this.search(false);
@@ -368,8 +369,7 @@ class ClipboardView {
 			this.host.notify(`Clipboard restore failed: ${safeLine(outcome.error)}`, "error");
 			return;
 		}
-		const notice = restoredNotice(entry);
-		this.host.notify(notice.text, "success");
+		this.host.notify(restoreOutcome(entry), "success");
 	}
 
 	private status(): string {
