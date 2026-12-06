@@ -13,7 +13,7 @@ import { publishSettings } from "./settings.ts";
 import { sheetsTools } from "./sheets.ts";
 import { slidesTools } from "./slides.ts";
 import { tasksTools } from "./tasks.ts";
-import { GUIDELINES, invoke } from "./tools.ts";
+import { invoke, toolDescription } from "./tools.ts";
 
 export const googleTools = [
 	...gmailTools,
@@ -56,9 +56,8 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool<typeof tool.parameters, Record<string, unknown>>({
 			name: tool.name,
 			label: tool.label,
-			description: tool.description,
+			description: toolDescription(tool),
 			parameters: tool.parameters,
-			promptGuidelines: [...GUIDELINES],
 			exposure: "deferred",
 			...renderers.get(tool.name),
 			async execute(_toolCallId, params: Static<typeof tool.parameters>, signal) {

@@ -9,7 +9,7 @@ import { publishSettings, type SettingsBus } from "./settings.ts";
 import { sheetsTools } from "./sheets.ts";
 import { slidesTools } from "./slides.ts";
 import { tasksTools } from "./tasks.ts";
-import { guidance, invoke } from "./tools.ts";
+import { invoke, toolDescription } from "./tools.ts";
 
 export interface DurableContributionHost {
 	readonly durable: typeof Durable;
@@ -41,7 +41,7 @@ export function googleContribution(source: string, bus: SettingsBus, stopFactory
 				tools: tools.map((tool) =>
 					durable.defineTool({
 						name: tool.name,
-						description: tool.description,
+						description: toolDescription(tool),
 						parameters: tool.parameters,
 						replay: tool.replay,
 						deferred: true,
@@ -54,13 +54,6 @@ export function googleContribution(source: string, bus: SettingsBus, stopFactory
 						},
 					}),
 				),
-				sections: [
-					durable.section("google-guidance", (input) => {
-						const offered = new Set(input.agent.tools.map((offeredTool) => offeredTool.name));
-						const selected = tools.filter((tool) => offered.has(tool.name));
-						return selected.length === 0 ? undefined : guidance(selected);
-					}),
-				],
 			});
 		},
 	};

@@ -13,7 +13,9 @@ recommended rule.
 
 ## Tools
 
-All tools are deferred: `tool_search` or codemode reaches them.
+All tools are deferred: `tool_search` or codemode reaches them. Each tool's
+description ends with the shared guidance that applies to it, so loading a tool
+adds its declaration and changes no prompt section.
 
 | Area | Read tools | Write tools |
 |---|---|---|
@@ -384,8 +386,7 @@ The factory emits a `durable:contribution` named `google` with the same tools,
 each declared `deferred` and `replay: "unsafe"`: an interrupted call is never
 rerun by the host. Each tool declares `outputLimits` of the envelope's 64 KiB
 byte cap, 2000 lines and head retention, so the host's output bound and the
-envelope cap agree. The `google-guidance` section renders guidance for the
-offered tools only.
+envelope cap agree.
 
 ## Configuration
 
