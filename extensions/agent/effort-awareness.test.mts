@@ -892,7 +892,7 @@ it("keeps native sections between runs and sends changed rows as frozen notes", 
 	assert.match(removed ?? "", new RegExp(`Active thread removed: \\{"id":"${threadId}"\\}`, "u"));
 });
 
-it("keeps native awareness for the rest of a run and sends the change at the next run", async (t) => {
+it("keeps native peer awareness for the rest of a run and reports peer changes at the next run", async (t) => {
 	ambientPreferences(t);
 	const { root: sessionsRoot } = fixture(t);
 	const peer = randomUUID();
@@ -910,7 +910,7 @@ it("keeps native awareness for the rest of a run and sends the change at the nex
 	assert.match(JSON.stringify(result.content), /MID-RUN-PURPOSE/u, "explicit reads use fresh peer evidence");
 	const laterRound = getCurrentSystemPrompt(requests[1]);
 	assert.ok(laterRound.includes("BEFORE-PURPOSE"), laterRound);
-	assert.deepEqual(effortNotes(requests[1]), [], "a running prompt keeps its run's awareness");
+	assert.deepEqual(effortNotes(requests[1]), [], "peer changes wait for the next run");
 	assert.equal(effortPatches(requests[1]), effortPatches(requests[0]), "no awareness patch lands mid-run");
 	await say();
 	const nextRun = requests.at(-1) ?? [];

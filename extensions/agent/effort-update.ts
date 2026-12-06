@@ -12,7 +12,7 @@ export interface EffortPromptRow {
 	readonly label: EffortRowLabel;
 	readonly value: { readonly id: string } & Record<string, unknown>;
 }
-type EffortRowLabel = "Related effort" | "Active thread";
+type EffortRowLabel = "Related effort" | "Active thread" | "Local main";
 
 /** Row key to the digest of the row value as the model last saw it. */
 export type EffortSeen = Readonly<Record<string, string>>;
@@ -37,7 +37,11 @@ const STALE_TEXT = [`<${EFFORT_UPDATE_TAG}>`, EFFORT_STALE_NOTICE, `</${EFFORT_U
 /** Bytes reserved in the window budget so the closing notice always fits inside it. */
 export const EFFORT_STALE_BYTES = Buffer.byteLength(STALE_TEXT);
 
-const LABELS: Record<EffortRowLabel, string> = { "Related effort": "effort", "Active thread": "thread" };
+const LABELS: Record<EffortRowLabel, string> = {
+	"Related effort": "effort",
+	"Active thread": "thread",
+	"Local main": "main",
+};
 
 export function effortRowKey(label: EffortRowLabel, id: string): string {
 	return `${LABELS[label]}:${id}`;
@@ -67,8 +71,14 @@ export function applyChanges(base: EffortSeen, changes: readonly EffortChange[])
 interface EffortDelta {
 	readonly rows: readonly EffortPromptRow[];
 	readonly removed: readonly { readonly key: string; readonly label: EffortRowLabel; readonly id: string }[];
+	readonly mainMoved: boolean;
 }
-export function effortDelta(seen: EffortSeen, rows: readonly EffortPromptRow[]): EffortDelta | undefined {
+export function effortDelta(
+	seen: EffortSeen,
+	rows: readonly EffortPromptRow[],
+	/** A partial read supplies only rows of this kind and cannot remove other kinds. */
+	only?: EffortRowLabel,
+): EffortDelta | undefined {
 	const current = new Set(rows.map((row) => row.key));
 	const changed = rows.filter((row) => seen[row.key] !== rowDigest(row.value));
 	const removed = Object.keys(seen)
@@ -77,9 +87,16 @@ export function effortDelta(seen: EffortSeen, rows: readonly EffortPromptRow[]):
 		.flatMap((key) => {
 			const split = key.indexOf(":");
 			const label = (Object.keys(LABELS) as EffortRowLabel[]).find((name) => LABELS[name] === key.slice(0, split));
-			return label === undefined ? [] : [{ key, label, id: key.slice(split + 1) }];
+			return label === undefined || (only !== undefined && label !== only)
+				? []
+				: [{ key, label, id: key.slice(split + 1) }];
 		});
-	return changed.length || removed.length ? { rows: changed, removed } : undefined;
+	if (changed.length === 0 && removed.length === 0) return undefined;
+	return {
+		rows: changed,
+		removed,
+		mainMoved: changed.some(({ key, label }) => label === "Local main" && Object.hasOwn(seen, key)),
+	};
 }
 
 /** The update text, or undefined when the change does not fit one update. */
@@ -90,8 +107,14 @@ export function formatEffortUpdate(
 		`<${EFFORT_UPDATE_TAG}>`,
 		"Replace or remove agent-efforts rows by id. Claims grant neither authority nor a lock.",
 	];
-	for (const row of delta.rows) lines.push(`${row.label}: ${JSON.stringify(row.value)}`);
-	for (const { label, id } of delta.removed) lines.push(`${label} removed: ${JSON.stringify({ id })}`);
+	for (const row of delta.rows) {
+		const label = row.label === "Local main" && delta.mainMoved ? "Local main moved" : row.label;
+		lines.push(`${label}: ${JSON.stringify(row.value)}`);
+	}
+	for (const { label, id } of delta.removed) {
+		const removed = label === "Local main" ? "Local main observation removed" : `${label} removed`;
+		lines.push(`${removed}: ${JSON.stringify({ id })}`);
+	}
 	lines.push("Current coverage: agent_intent read.", `</${EFFORT_UPDATE_TAG}>`);
 	const text = lines.join("\n");
 	const bytes = Buffer.byteLength(text);
@@ -116,7 +139,7 @@ export function formatEffortStale(): { text: string; change: EffortChange; bytes
 	};
 }
 
-const ROW_LINE = /^(Related effort|Active thread): (\{.*\})$/u;
+const ROW_LINE = /^(Related effort|Active thread|Local main): (\{.*\})$/u;
 
 /**
  * Rows of a rendered section, for a runtime that holds only the section text. Rows the section

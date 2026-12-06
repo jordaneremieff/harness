@@ -8,6 +8,7 @@ import { readEffortRecords, type EffortRecord } from "./effort-catalog.ts";
 import type { CatalogIndexEntry } from "./catalog-index.ts";
 import { threadStorageId } from "./identity.ts";
 import type { EffortReadResources } from "./effort-presence.ts";
+import { readLocalMain, type LocalMain } from "./effort-location.ts";
 import {
 	collectRelatedEfforts,
 	finishRelatedEfforts,
@@ -42,6 +43,8 @@ export interface EffortAwareness {
 	self: EffortSelf & { omitted?: boolean };
 	presence: EffortPresencePage;
 	threads: RecentCollaborationPage;
+	/** A fact from the caller's worktree, read only for model context. */
+	localMain?: LocalMain;
 }
 export const EFFORT_AWARENESS_SELF_BYTES = 16 * 1024;
 export const EFFORT_AWARENESS_PROMPT_BYTES = 12 * 1024;
@@ -134,6 +137,7 @@ export async function readEffortAwareness(
 	self: EffortSelf,
 	cwdMode: "canonical" | "reported" = "canonical",
 	mode: "observation" | "prompt" = "observation",
+	signal?: AbortSignal,
 ): Promise<EffortAwareness> {
 	let location: Pick<EffortPresenceSelf, "cwd" | "repository" | "repositoryState"> = {
 		cwd: self.cwd,
@@ -184,6 +188,9 @@ export async function readEffortAwareness(
 		},
 	};
 	const projection = selfProjection(self, location, cwdMode);
+	// The caller's Git query has no dependency on peer coverage or claims.
+	const mainRead =
+		mode === "prompt" && location.repositoryState !== "outside-git" ? readLocalMain(self.cwd, signal) : undefined;
 	// One record index read serves presence and thread hints.
 	let records: Awaited<ReturnType<typeof readEffortRecords>> | undefined;
 	try {
@@ -224,7 +231,13 @@ export async function readEffortAwareness(
 		liveness,
 		...(records === undefined ? {} : { records }),
 	});
-	return { self: projection, presence: finishRelatedEfforts(collected, scope), threads };
+	const localMain = await mainRead;
+	return {
+		self: projection,
+		presence: finishRelatedEfforts(collected, scope),
+		threads,
+		...(localMain === undefined ? {} : { localMain }),
+	};
 }
 
 function appendRow(lines: string[], label: string, value: unknown, maximum: number): boolean {
@@ -274,6 +287,17 @@ function promptEffortRow(effort: RelatedEffort) {
 	};
 }
 
+function localMainRows(main: LocalMain | undefined): EffortPromptRow[] {
+	return main === undefined
+		? []
+		: [{ key: effortRowKey("Local main", main.id), label: "Local main", value: { ...main } }];
+}
+
+/** Refresh the repository row at a tool boundary without reading the effort catalogue. */
+export async function readLocalMainRows(cwd: string, signal?: AbortSignal): Promise<readonly EffortPromptRow[]> {
+	return localMainRows(await readLocalMain(cwd, signal));
+}
+
 /** Prompt rows in identity order: live project efforts, live linked efforts elsewhere, and active thread hints. */
 function effortPromptRows(view: EffortAwareness): EffortPromptRow[] {
 	const efforts = view.presence.efforts
@@ -310,24 +334,10 @@ export interface EffortPrompt {
 	readonly rows: readonly EffortPromptRow[];
 }
 
-/** The input is the project-scoped read. Scan evidence and active membership stay in explicit observations. */
-export function effortPrompt(view: EffortAwareness): EffortPrompt {
-	const pointer = "Use agent_intent read for current coverage, omissions and out-of-scope counts.";
-	const rows = effortPromptRows(view);
-	if (rows.length === 0)
-		return {
-			text: `No related effort or thread shown. ${EFFORT_UPDATE_TAG} reports changes. ${pointer}`,
-			rows,
-		};
-	const lines = [
-		"Live peers share this project, work items (sharedWork), or words (sharedTopics, weaker). A thread names its owning or claiming effort; effortLiveness unknown means unconfirmed. request excerpts the first operator request, not current intent.",
-		`Claims grant neither authority nor a lock. Before carrying shared work, read the claim and the thread frame (agent_collaborate read). ${EFFORT_UPDATE_TAG} replaces or removes rows by id.`,
-	];
-	if (view.self.intentClaim)
-		appendRow(lines, "Your effort", { id: view.self.id, intentClaim: promptClaim(view.self.intentClaim) }, 4 * 1024);
+function appendPeerRows(lines: string[], peers: readonly EffortPromptRow[]): void {
 	let efforts = true;
 	let threads = true;
-	for (const { label, value } of rows) {
+	for (const { label, value } of peers) {
 		if (label === "Related effort") {
 			if (!efforts) continue;
 			const { id, sharedWork, sharedTopics } = value as { id: string; sharedWork?: unknown; sharedTopics?: unknown };
@@ -337,5 +347,26 @@ export function effortPrompt(view: EffortAwareness): EffortPrompt {
 				appendRow(lines, label, { id, intentOmitted: true }, 7 * 1024);
 		} else if (threads) threads = appendRow(lines, label, value, EFFORT_AWARENESS_PROMPT_BYTES - 256);
 	}
+}
+
+/** The input is the project-scoped read. Scan evidence and active membership stay in explicit observations. */
+export function effortPrompt(view: EffortAwareness): EffortPrompt {
+	const pointer = "Use agent_intent read for current coverage, omissions and out-of-scope counts.";
+	const main = localMainRows(view.localMain);
+	const peers = effortPromptRows(view);
+	const rows = [...main, ...peers];
+	if (peers.length === 0) {
+		const lines = [`No related effort or thread shown. ${EFFORT_UPDATE_TAG} reports changes.`];
+		for (const { label, value } of main) appendRow(lines, label, value, 4 * 1024);
+		return { text: [...lines, pointer].join(main.length ? "\n" : " "), rows };
+	}
+	const lines = [
+		"Live peers share this project, work items (sharedWork), or words (sharedTopics, weaker). A thread names its owning or claiming effort; effortLiveness unknown means unconfirmed. request excerpts the first operator request, not current intent.",
+		`Claims grant neither authority nor a lock. Before carrying shared work, read the claim and the thread frame (agent_collaborate read). ${EFFORT_UPDATE_TAG} replaces or removes rows by id.`,
+	];
+	for (const { label, value } of main) appendRow(lines, label, value, 4 * 1024);
+	if (view.self.intentClaim)
+		appendRow(lines, "Your effort", { id: view.self.id, intentClaim: promptClaim(view.self.intentClaim) }, 4 * 1024);
+	appendPeerRows(lines, peers);
 	return { text: [...lines, pointer].join("\n"), rows };
 }

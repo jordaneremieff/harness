@@ -37,7 +37,7 @@ import {
 	statSync,
 } from "node:fs";
 import type { BigIntStats, Stats } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { PrimaryRepositoryState } from "./primary-channel.ts";
 
@@ -142,6 +142,51 @@ export async function discoverPrimaryLocation(cwd: string): Promise<PrimaryLocat
 		return { cwd: canonical, repository: await realpath(resolve(canonical, result.common)), repositoryState: "git" };
 	} catch {
 		return { cwd: canonical, repositoryState: "unknown" };
+	}
+}
+
+const MAIN_REF = "refs/heads/main";
+
+export interface LocalMain {
+	/** Stable across linked worktrees; the common directory path need not enter model context. */
+	readonly id: string;
+	readonly commit: string;
+}
+
+/** The exact local main tip, only from a checked-out branch other than main. */
+export async function readLocalMain(cwd: string, signal?: AbortSignal): Promise<LocalMain | undefined> {
+	const env = gitEnvironment();
+	const read = (args: readonly string[]) =>
+		new Promise<string | undefined>((done) => {
+			execFile(
+				"git",
+				["--no-lazy-fetch", "--no-replace-objects", ...args],
+				{ cwd, env, signal, timeout: 1000, maxBuffer: MARKER_BYTES, encoding: "utf8" },
+				(error, out) => done(error ? undefined : out.replace(/\n$/u, "")),
+			);
+		});
+	try {
+		const head = await read([
+			"rev-parse",
+			"--is-inside-work-tree",
+			"--path-format=absolute",
+			"--git-common-dir",
+			"--symbolic-full-name",
+			"HEAD",
+		]);
+		if (!head?.startsWith("true\n")) return undefined;
+		const split = head.lastIndexOf("\n");
+		const branch = head.slice(split + 1);
+		if (split < 5 || !branch.startsWith("refs/heads/") || branch === MAIN_REF) return undefined;
+		// Match Git's reported full ref as well as its object type. Short names and descendant refs do not qualify.
+		const tip = await read(["for-each-ref", "--count=1", "--format=%(refname) %(objecttype) %(objectname)", MAIN_REF]);
+		const commit = /^refs\/heads\/main commit ([a-f0-9]{40}(?:[a-f0-9]{24})?)$/u.exec(tip ?? "")?.[1];
+		if (commit === undefined) return undefined;
+		const repository = await stat(head.slice(5, split), { bigint: true });
+		if (!repository.isDirectory()) return undefined;
+		return { id: createHash("sha256").update(identityOf(repository)).digest("base64url"), commit };
+	} catch {
+		return undefined;
 	}
 }
 

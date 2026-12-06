@@ -81,7 +81,12 @@ import {
 } from "./durable-reset-timers.ts";
 import { actionErrorCause, agentDisplayName, configureOutcome, type ActionOutcome } from "./action-outcome.ts";
 import { effortPrompt } from "./effort-awareness.ts";
-import { branchAwareness, EFFORT_BASELINE_ENTRY, ordinaryEffortRun } from "./effort-baseline.ts";
+import {
+	branchAwareness,
+	EFFORT_BASELINE_ENTRY,
+	ordinaryEffortRun,
+	ordinaryLocalMainUpdate,
+} from "./effort-baseline.ts";
 import { EFFORT_PURPOSE_ENTRY, purposeExcerpt, retainedPurpose } from "./effort-purpose.ts";
 import {
 	addWorkReference,
@@ -2024,7 +2029,14 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			placed(ctx, entry.details, typeof entry.content === "string" ? entry.content : "");
 		if (inbox) return { entries: [...event.entries, ...inbox.entries], continue: event.continue || inbox.continue };
 	};
-	pi.on("turn_end", inboxBoundary);
+	pi.on("turn_end", async (event, ctx) => {
+		const inbox = inboxBoundary(event, ctx);
+		if (unregistered || event.outcome !== "completed" || !(event.context.canContinue || inbox?.continue)) return inbox;
+		const update = await ordinaryLocalMainUpdate(ctx.sessionManager, ctx.cwd, ctx.signal);
+		return update
+			? { ...inbox, entries: [...(inbox?.entries ?? event.entries), { type: "custom_message", ...update }] }
+			: inbox;
+	});
 	pi.on("agent_before_settle", inboxBoundary);
 	// Pi stops for a tool batch only when every result requests termination. The finalised results
 	// expose that flag at tool_execution_end, but the persisted tool messages do not carry it.

@@ -135,7 +135,7 @@ import { AgentCatalog } from "./catalog.ts";
 import { createPrimaryLocationResolver } from "./effort-location.ts";
 import { intentReceipt, type EffortReadResources, type PrimaryIntentClaim } from "./effort-presence.ts";
 import { readFleetStatus, validateFleetSelection, type FleetSelection } from "./fleet-status.ts";
-import { readEffortAwareness, nativeIntentSelf, effortPrompt } from "./effort-awareness.ts";
+import { readEffortAwareness, nativeIntentSelf, effortPrompt, readLocalMainRows } from "./effort-awareness.ts";
 import type { EffortPrompt } from "./effort-awareness.ts";
 import { NativeEffortNotes, publishEffortNotes } from "./effort-notes-native.ts";
 import { offersCodemode, offersToolSearch } from "./durable-tool-exposure.ts";
@@ -3204,8 +3204,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	// A fresh context head writes a new system baseline, even when compaction kept an older section.
 	const promptWindow = new NativePromptWindow(() => host.harness, host.onClose);
 
-	// Keep the section stable inside a window. The first request of a run reads awareness once;
-	// a change reaches the model as a frozen note after the message that started the run.
+	// Keep the section stable inside a window. Later requests refresh only the local main row.
 	const effortNotes = new NativeEffortNotes();
 	const currentAwareness = async (
 		resources: EffortReadResources,
@@ -3219,7 +3218,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				input.agent.cwd ?? host.cwd,
 				meta === undefined ? null : meta.intent,
 			);
-			return effortPrompt(await readEffortAwareness(resources, self, "reported", "prompt"));
+			return effortPrompt(await readEffortAwareness(resources, self, "reported", "prompt", context.abortSignal));
 		} catch (error) {
 			if (context.abortSignal?.aborted) throw error;
 			return undefined;
@@ -3241,6 +3240,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			},
 			() => currentAwareness(resources, input, context),
 			"Current effort and active thread awareness is unavailable. Use agent_intent read for a new bounded observation. Earlier notices describe changes, not current state.",
+			() => readLocalMainRows(input.agent.cwd ?? host.cwd, context.abortSignal),
 		);
 	});
 	// The host's own request hook inserts the notes after every contribution's hooks have run.

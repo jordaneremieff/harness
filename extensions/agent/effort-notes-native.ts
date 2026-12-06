@@ -19,9 +19,9 @@ import {
 /**
  * Durable form of stable effort awareness. Durable renders sections before every request and stores
  * a changed section as a positional system entry, so the `agent-efforts` section keeps its bytes
- * between window points. At the first request of each run the section function reads awareness;
- * the change since the model's view becomes one frozen update note, which a request hook inserts
- * after the message that started the run, on that request and on every later one. Notes live in
+ * between window points. The first request of each run reads awareness; later requests read only
+ * local main. A change becomes one frozen update note after that request's last message, and the
+ * request hook keeps the note at that position on each later request. Notes live in
  * host memory: a host restart or eviction keeps the section, which Durable restores from the
  * transcript, and drops the notes, so the next change is computed against the section alone.
  *
@@ -54,8 +54,8 @@ interface Conversation {
 	notes: Note[];
 	/** The run whose first request already decided this conversation's section. */
 	decided?: string;
-	/** Rows read at that first request, for the next request hook to turn into a note. */
-	pending?: readonly EffortPromptRow[];
+	/** Rows for the next request hook. A partial read only changes the local main row. */
+	pending?: { rows: readonly EffortPromptRow[]; only?: "Local main" };
 	/** The window's notices are closed; the section keeps its text and points at agent_intent read. */
 	stale?: boolean;
 	/** The request hook has run for this conversation. */
@@ -144,10 +144,10 @@ export class NativeEffortNotes {
 	}
 
 	/**
-	 * The section text of one request. `run` names the current run; within a decided run the text is
-	 * returned without a read. `fresh` marks a context head, where the window opens again. `read`
-	 * resolves undefined when awareness is unavailable. An established window with no section keeps
-	 * no section; a cold reopen adopts the section the transcript shows.
+	 * The section text of one request. `run` names the current run; within a decided run only
+	 * `readMain` runs. `fresh` marks a context head, where the window opens again. `read` resolves
+	 * undefined when awareness is unavailable. An established window with no section keeps no
+	 * section; a cold reopen adopts the section the transcript shows.
 	 */
 	async section(
 		input: {
@@ -158,6 +158,7 @@ export class NativeEffortNotes {
 		},
 		read: () => Promise<EffortPrompt | undefined>,
 		unavailable: string,
+		readMain?: () => Promise<readonly EffortPromptRow[]>,
 	): Promise<string | undefined> {
 		const id = input.conversationId;
 		const previous = this.conversations.get(id);
@@ -177,9 +178,17 @@ export class NativeEffortNotes {
 			state.decided = input.run;
 			// A host without the note hook keeps the section and its pointer to agent_intent read.
 			if (state.pending !== undefined && !state.hooked) state.stale = true;
-			state.pending = state.stale ? undefined : (await read())?.rows;
+			const rows = state.stale ? undefined : (await read())?.rows;
+			state.pending = rows === undefined ? undefined : { rows };
+		} else if (input.run !== undefined) {
+			await this.refreshMain(state, readMain);
 		}
 		return this.keep(id, state).baseline;
+	}
+
+	private async refreshMain(state: Conversation, readMain?: () => Promise<readonly EffortPromptRow[]>): Promise<void> {
+		if (readMain && state.hooked && !state.stale && state.pending === undefined)
+			state.pending = { rows: await readMain(), only: "Local main" };
 	}
 
 	/** Drop notes whose anchor left the context; the notice that closed a window reopens it when lost. */
@@ -192,14 +201,14 @@ export class NativeEffortNotes {
 		return indexes.filter((index) => index >= 0);
 	}
 
-	/** Turn the run's pending rows into one note after the request's last message. */
+	/** Turn pending rows into one note after the request's last message. */
 	private place(state: Conversation, messages: readonly Message[], indexes: number[]): void {
 		const pending = state.pending;
 		if (pending === undefined) return;
 		const last = messages.findLastIndex((message) => message.role !== "system");
 		if (last < 0) return;
 		state.pending = undefined;
-		const delta = effortDelta(this.seen(state), pending);
+		const delta = effortDelta(this.seen(state), pending.rows, pending.only);
 		if (delta === undefined) return;
 		const change = formatEffortUpdate(delta);
 		const bytes = state.notes.reduce((sum, note) => sum + note.bytes, 0);

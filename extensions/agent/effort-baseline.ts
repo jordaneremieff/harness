@@ -1,11 +1,12 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import type { EffortPrompt } from "./effort-awareness.ts";
+import { readLocalMainRows, type EffortPrompt } from "./effort-awareness.ts";
 import {
 	applyChanges,
 	EFFORT_STALE_BYTES,
 	EFFORT_UPDATE_BUDGET,
 	type EffortChange,
 	type EffortSeen,
+	type EffortPromptRow,
 	effortDelta,
 	formatEffortStale,
 	formatEffortUpdate,
@@ -168,28 +169,37 @@ export function ordinaryEffortRun(
 		return { section: prompt.text, baseline };
 	};
 	if (current === undefined || current.compacted) return rebaseline();
-	if (current.stale) return { section: current.text };
-	const delta = effortDelta(current.seen, prompt.rows);
-	if (delta === undefined) return { section: current.text };
-	const update = formatEffortUpdate(delta);
-	if (update !== undefined && current.bytes + update.bytes + EFFORT_STALE_BYTES <= EFFORT_UPDATE_BUDGET)
-		return {
-			section: current.text,
-			update: {
-				customType: EFFORT_UPDATE_MESSAGE,
-				content: update.text,
-				display: false,
-				details: { version: 1, ...update.change, bytes: update.bytes },
-			},
-		};
-	const stale = formatEffortStale();
+	const update = awarenessUpdate(current, prompt.rows);
+	return update === undefined ? { section: current.text } : { section: current.text, update };
+}
+
+function awarenessUpdate(
+	current: BranchAwareness,
+	rows: readonly EffortPromptRow[],
+	only?: "Local main",
+): OrdinaryEffortRun["update"] {
+	if (current.stale) return undefined;
+	const delta = effortDelta(current.seen, rows, only);
+	if (delta === undefined) return undefined;
+	let update = formatEffortUpdate(delta);
+	if (update === undefined || current.bytes + update.bytes + EFFORT_STALE_BYTES > EFFORT_UPDATE_BUDGET)
+		update = formatEffortStale();
 	return {
-		section: current.text,
-		update: {
-			customType: EFFORT_UPDATE_MESSAGE,
-			content: stale.text,
-			display: false,
-			details: { version: 1, ...stale.change, bytes: stale.bytes },
-		},
+		customType: EFFORT_UPDATE_MESSAGE,
+		content: update.text,
+		display: false,
+		details: { version: 1, ...update.change, bytes: update.bytes },
 	};
+}
+
+/** A tool boundary may add an update to an open window, without refreshing the section or peers. */
+export async function ordinaryLocalMainUpdate(
+	session: Session,
+	cwd: string,
+	signal?: AbortSignal,
+): Promise<OrdinaryEffortRun["update"]> {
+	const current = branchAwareness(session);
+	if (current === undefined || current.stale || signal?.aborted) return undefined;
+	const rows = await readLocalMainRows(cwd, signal);
+	return signal?.aborted ? undefined : awarenessUpdate(current, rows, "Local main");
 }
