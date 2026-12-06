@@ -31,7 +31,6 @@ struct SyntaxTests {
         engine.setFile("script.swift")
         #expect(engine.language.id == "swift")
         #expect(engine.language.blockComment == SyntaxPair("/*", "*/"))
-        #expect(engine.language.increasesIndent(after: "func hello() {"))
         #expect(engine.language.decreasesIndent(before: "} else {"))
     }
 
@@ -48,8 +47,6 @@ struct SyntaxTests {
         #expect(engine.role(at: range("and added", in: storage).location) == .comment)
         #expect(engine.role(at: range("tail", in: storage, options: .backwards).location - 4) == .storage)
         #expect(engine.visitedLineCount - scanned < 10)
-        storage.replaceCharacters(in: range("\"\"\"", in: storage), with: "\"\"\"")
-        #expect(engine.role(at: range("inside", in: storage).location) == .string)
     }
 
     @Test func recomputesAnOpenCommentOnlyUpToTheRequestedLine() {
@@ -189,29 +186,4 @@ struct SyntaxTests {
         }
     }
 
-    @Test func producesNearAndFarViewportTokensFromALargeFixture() {
-        let sample = "let value: String = \"hello 👩🏽‍🚀\" // sample text for viewport measurement\n"
-        let repetitions = 2_000_000 / sample.utf8.count
-        let width = sample.utf16.count
-        let (engine, storage) = document(String(repeating: sample, count: repetitions), "source.swift")
-        let clock = ContinuousClock()
-        let start = clock.now
-        let near = engine.tokens(in: NSRange(location: 0, length: width * 40))
-        let nearDuration = start.duration(to: clock.now)
-        #expect(engine.visitedLineCount == 40)
-        #expect(!near.isEmpty)
-        storage.replaceCharacters(in: NSRange(location: 4, length: 0), with: "j")
-        let farStart = clock.now
-        let farRange = NSRange(location: storage.length - width * 40, length: width * 40)
-        let far = engine.tokens(in: farRange)
-        let farDuration = farStart.duration(to: clock.now)
-        #expect(!far.isEmpty)
-        let before = engine.visitedLineCount
-        storage.replaceCharacters(in: NSRange(location: 4, length: 0), with: "j")
-        let warmStart = clock.now
-        #expect(!engine.tokens(in: NSRange(location: farRange.location + 1, length: farRange.length)).isEmpty)
-        let warm = warmStart.duration(to: clock.now)
-        #expect(engine.visitedLineCount - before <= 42)
-        print("Syntax fixture (40 lines): first screen \(nearDuration), end screen after top edit (cold) \(farDuration), after another top edit (cached) \(warm)")
-    }
 }

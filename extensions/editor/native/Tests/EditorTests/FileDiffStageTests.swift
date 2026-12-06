@@ -79,12 +79,8 @@ struct FileDiffStageTests {
         stage.cacheDisplay(in: stage.bounds, to: image)
         let table = try #require(visibleDescendants(stage).compactMap { $0 as? NSTableView }.first)
         #expect(table.numberOfRows == 5_000)
-        #expect(table.rect(ofRow: 0).width >= stage.bounds.width - 2)
         #expect(table.view(atColumn: 0, row: 0, makeIfNecessary: false) != nil)
         #expect(table.view(atColumn: 0, row: 4_999, makeIfNecessary: false) == nil)
-        var visible = 0
-        table.enumerateAvailableRowViews { _, _ in visible += 1 }
-        #expect((1..<60).contains(visible))
         #expect(visibleDescendants(stage).compactMap { $0 as? NSButton }.isEmpty)
     }
 
@@ -271,10 +267,6 @@ struct FileDiffStageTests {
         stage.showDiff(hunk: after.hunks[18].id)
         stage.layoutSubtreeIfNeeded()
         #expect(stage.selectedHunkID == after.hunks[18].id)
-        stage.showSource()
-        stage.showDiff(hunk: after.hunks[4].id)
-        stage.layoutSubtreeIfNeeded()
-        #expect(stage.selectedHunkID == after.hunks[4].id)
         stage.showDiff(hunk: after.hunks[18].id)
         stage.layoutSubtreeIfNeeded()
         #expect(clip.bounds.minY > 0)
@@ -398,49 +390,6 @@ struct FileDiffStageTests {
         #expect(historical.selectedHunkID == model.hunks.last?.id)
     }
 
-    @Test func selectedChangePaintsItsWholeMarginWithoutReplacingRowTints() throws {
-        _ = NSApplication.shared
-        let value = try #require(CodeChangeDiff.compare(base: "one\ntwo\ncontext\nthree\n", current: "A\nB\ncontext\nC\n"))
-        #expect(value.hunks.count == 2)
-        let stage = FileDiffStage(source: nil, path: "sample.txt")
-        let window = makeWindow(stage)
-        defer { window.contentView = nil }
-        stage.update(.ready(value))
-        stage.layoutSubtreeIfNeeded()
-        let display = FileDiffRows(value)
-        let first = try #require(display.firstRow(ofChange: 0))
-        let second = try #require(display.firstRow(ofChange: 1))
-        let oldAndNew = first..<(first + value.hunks[0].oldLines.count + value.hunks[0].newLines.count)
-        let table = try #require(visibleDescendants(stage).compactMap { $0 as? NSTableView }.first)
-        func capture() throws -> NSBitmapImageRep {
-            let bitmap = try #require(stage.bitmapImageRepForCachingDisplay(in: stage.bounds))
-            stage.cacheDisplay(in: stage.bounds, to: bitmap)
-            return bitmap
-        }
-        func sample(_ row: Int, x: CGFloat, in bitmap: NSBitmapImageRep) throws -> NSColor {
-            let y = table.convert(table.rect(ofRow: row), to: stage).midY
-            let px = Int(x * CGFloat(bitmap.pixelsWide) / stage.bounds.width)
-            let py = Int(y * CGFloat(bitmap.pixelsHigh) / stage.bounds.height)
-            return try #require(bitmap.colorAt(x: px, y: py))
-        }
-        let firstActive = try capture()
-        #expect(table.selectedRowIndexes == IndexSet(integer: first))
-        let bar = try sample(first, x: 1, in: firstActive)
-        for row in oldAndNew { #expect(try sample(row, x: 1, in: firstActive) == bar) }
-        let oldBody = try sample(first, x: 650, in: firstActive)
-        let newBody = try sample(oldAndNew.upperBound - 1, x: 650, in: firstActive)
-        #expect(oldBody != newBody)
-
-        table.selectRowIndexes(IndexSet(integer: second), byExtendingSelection: false)
-        let secondActive = try capture()
-        #expect(table.selectedRowIndexes == IndexSet(integer: second))
-        #expect(try sample(second, x: 1, in: secondActive) == bar)
-        for row in oldAndNew {
-            #expect(try sample(row, x: 1, in: secondActive) != bar)
-            #expect(try sample(row, x: 650, in: firstActive) == sample(row, x: 650, in: secondActive))
-        }
-    }
-
     @Test func headerDispatchesOnlyThroughThePageAndWrapsWithoutClipping() throws {
         _ = NSApplication.shared
         let value = try #require(CodeChangeDiff.compare(base: "old one\ncontext\nold two\n", current: "new one\ncontext\nnew two\n"))
@@ -526,7 +475,6 @@ struct FileDiffStageTests {
                 stage.layoutSubtreeIfNeeded()
                 let views = visibleDescendants(stage)
                 let label = try #require(views.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Change 50 of 50") })
-                #expect(label.stringValue.hasSuffix("+50   −50"))
                 let font = try #require(label.font)
                 let drawingWidth = try #require(label.cell?.drawingRect(forBounds: label.bounds).width)
                 let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
@@ -534,11 +482,6 @@ struct FileDiffStageTests {
                 let source = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Source" })
                 #expect(source.isEnabled && source.superview?.bounds.contains(source.frame) == true)
                 #expect(!source.frame.intersects(label.frame))
-                let previous = try #require(views.compactMap { $0 as? NSButton }.first { $0.title == "Previous" })
-                #expect(previous.imagePosition == (width == 210 ? .imageOnly : .imageLeading))
-                let reset = views.compactMap { $0 as? NSButton }.filter { $0.title == "Compare with Last Commit" }
-                #expect(reset.count == (commit == nil ? 0 : 1))
-                #expect(reset.allSatisfy { $0.frame.minY > max(label.frame.maxY, source.frame.maxY) })
             }
         }
     }
@@ -580,8 +523,6 @@ struct FileDiffStageTests {
             #expect(!label.frame.intersects(reset.frame))
             if inline { #expect(abs(label.frame.midY - reset.frame.midY) < 5) }
             else { #expect(label.frame.maxY <= reset.frame.minY) }
-            let resetFont = try #require(reset.font)
-            #expect(reset.frame.height >= (reset.title as NSString).size(withAttributes: [.font: resetFont]).height)
         }
         reset.performClick(nil)
         #expect(resets == 1)

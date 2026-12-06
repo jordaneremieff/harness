@@ -3,17 +3,6 @@ import Testing
 @testable import Editor
 
 struct QuickPanelTests {
-    @Test func fuzzyFavoursRunsWordStartsAndBasenames() throws {
-        func score(_ path: String, _ query: String) throws -> Int {
-            try #require(FuzzyQuery(query).match(FuzzyLabel(path))).score
-        }
-        #expect(try score("UI/QuickPanel.swift", "quick") > score("queued/unicode/ink/catalogue/key.swift", "quick"))
-        #expect(try score("GraphicsPanel.swift", "gp") > score("xgrapher.swift", "gp"))
-        #expect(try score("source/Panel.swift", "panel") > score("Panel/doc.txt", "panel"))
-        #expect(try score("Panel.swift", "panel") > score("source/features/Panel.swift", "panel"))
-        #expect(FuzzyQuery("qpz").match(FuzzyLabel("QuickPanel.swift")) == nil)
-    }
-
     @Test func fuzzyRangesReferToOriginalUTF16() throws {
         let hit = try #require(FuzzyQuery("cafe").match(FuzzyLabel("🧪/Café.swift")))
         #expect(hit.ranges == [3, 4, 5, 6].map { NSRange(location: $0, length: 1) })

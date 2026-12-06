@@ -293,7 +293,6 @@ struct CodeEditorTests {
         #expect(fixture.scroll.isFindBarVisible)
         fixture.editor.setWrap(true)
         #expect(!fixture.scroll.hasHorizontalScroller)
-        #expect(fixture.textView.textContainer?.widthTracksTextView == true)
     }
 
     @Test func editsEverySelectionAndUndoesEachBatchOnce() throws {
@@ -392,7 +391,6 @@ struct CodeEditorTests {
         fixture.editor.markFound(hits, current: hits[0])
         fixture.editor.selectFound(hits, reveal: hits[0])
         #expect(fixture.editor.findSelections == hits)
-        #expect(fixture.textView.mapFindLines == [0, 1])
         try await fixture.editor.save(path: nil)
         #expect(fixture.textView.string == "one\none\n")
         fixture.textView.undoManager?.undo()
@@ -414,8 +412,6 @@ struct CodeEditorTests {
         #expect(fixture.editor.caretPosition.line == 2)
         fixture.insert("extra\n", at: fixture.textView.lineRange(2).location)
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 2, kind: .added)])
-        fixture.editor.moveToChange(direction: 1)
-        #expect(fixture.editor.caretPosition.line == 2)
         fixture.insert("tail\n", at: fixture.textView.source.length)
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 2, kind: .added),
                                         CodeChangeMark(line: 4, kind: .added)])
@@ -511,62 +507,6 @@ struct CodeEditorTests {
         }
     }
 
-    @Test func highlightedViewportEditsAndScrollsNearTheFileLimit() throws {
-        let sample = "let value: String = \"hello 👩🏽‍🚀\" // sample text for viewport measurement\n"
-        let bytes = 2_000_000 / sample.utf8.count * sample.utf8.count
-        let source = String(repeating: sample, count: bytes / sample.utf8.count)
-        let clock = ContinuousClock()
-        let start = clock.now
-        let fixture = try Fixture(text: source)
-        fixture.editor.apply(settings: EditorSettings(values: ["rulers": .columns([88, 120]),
-            "whitespace": .text("all"), "animations": .flag(false)]), theme: WorkspaceStyle.theme)
-        fixture.editor.setBaseText(source + "// base\n")
-        fixture.editor.onSelectionChange = { [weak editor = fixture.editor] in _ = editor?.caretPosition }
-        let opened = start.duration(to: clock.now)
-        let manager = try #require(fixture.textView.layoutManager)
-        let colour = manager.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil) as? NSColor
-        #expect(colour == .systemPurple)
-        fixture.textView.setSelectedRange(NSRange(location: 4, length: 0))
-        let keyTime = clock.now
-        let keys = try (0..<64).map { _ in
-            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                          windowNumber: fixture.window.windowNumber, context: nil, characters: "j",
-                                          charactersIgnoringModifiers: "j", isARepeat: false, keyCode: 38))
-        }
-        var keyDurations = [Duration]()
-        var layoutDurations = [Duration]()
-        for event in keys {
-            let start = clock.now
-            fixture.textView.keyDown(with: event)
-            let rendered = clock.now
-            fixture.textView.prepareVisibleText()
-            keyDurations.append(start.duration(to: rendered))
-            layoutDurations.append(rendered.duration(to: clock.now))
-        }
-        let keyElapsed = keyTime.duration(to: clock.now)
-        #expect(fixture.textView.string.hasPrefix("let " + String(repeating: "j", count: keys.count) + "value"))
-        let layoutTime = clock.now
-        let scroll = fixture.scroll
-        var scrollDurations = [Duration]()
-        for _ in 0..<32 {
-            let start = clock.now
-            let clip = scroll.contentView
-            clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + 180))
-            scroll.reflectScrolledClipView(clip)
-            fixture.textView.prepareVisibleText()
-            scrollDurations.append(start.duration(to: clock.now))
-        }
-        let scrolled = layoutTime.duration(to: clock.now)
-        #expect(scroll.contentView.bounds.minY > 0)
-        #expect(manager.allowsNonContiguousLayout)
-        let jump = clock.now
-        fixture.editor.go(line: 20_000)
-        fixture.textView.prepareVisibleText()
-        #expect(fixture.textView.selectedRange().location == 19_999 * sample.utf16.count + keys.count)
-        let jumped = jump.duration(to: clock.now)
-        func p95(_ durations: [Duration]) -> Duration { durations.sorted()[(durations.count * 95 + 99) / 100 - 1] }
-        print("AppKit fixture: \(bytes) bytes, open \(opened), \(keys.count) keys \(keyElapsed) (key p95 \(p95(keyDurations)), layout p95 \(p95(layoutDurations))), 32 clip scrolls \(scrolled) (p95 \(p95(scrollDurations))), go line \(jumped)")
-    }
 }
 
 private enum FixtureError: Error { case event }

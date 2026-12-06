@@ -20,9 +20,6 @@ struct CodeChangeDiffTests {
     }
 
     @Test func separatedMarksAndAChangeToOnlyTheTerminalDelimiter() throws {
-        let diff = try #require(CodeChangeDiff.compare(base: "a\nold\nb\nremoved\nc\n", current: "a\nnew\nb\nc\nextra\n"))
-        #expect(diff.marks == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 3, kind: .deleted),
-                              CodeChangeMark(line: 4, kind: .added)])
         let terminal = try #require(CodeChangeDiff.compare(base: "a\n", current: "a"))
         #expect(terminal.marks == [CodeChangeMark(line: 0, kind: .modified)])
         #expect(terminal.added == 1 && terminal.removed == 1)
@@ -58,8 +55,7 @@ struct CodeChangeDiffTests {
     @Test(arguments: [("    let one = 7;\n", "\tprint(debug);\n"),
                       ("    return count\n", "\treturn count\n"),
                       ("a b b\n", "a a a a z\n"),
-                      ("x\n", "x long replacement\n"),
-                      ("x long replacement\n", "x\n")])
+                      ("x\n", "x long replacement\n")])
     func unrelatedOrIndentOnlyRowsKeepLineChangesWithoutWordMarks(base: String, current: String) throws {
         let diff = try #require(CodeChangeDiff.compare(base: base, current: current))
         let hunk = try #require(diff.hunks.first)

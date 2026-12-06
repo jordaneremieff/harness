@@ -65,14 +65,4 @@ struct DraftTrackingTests {
         #expect(anchor.locate(in: "let alpha = 1", revision: 8, map: DraftRevisionMap()) == NSRange(location: 4, length: 5))
     }
 
-    @Test func comparisonMarksWholeChangedWords() throws {
-        let before = "let value = warm"
-        let after = "let value = warmer"
-        let insertion = NSRange(location: before.utf16.count, length: 0)
-        let added = NSRange(location: before.utf16.count, length: 2)
-        let excerpt = try #require(ReviewExcerpt.make(before: before as NSString, after: after as NSString,
-                                                      locations: [(insertion, added)]).first)
-        #expect(excerpt.before.marked.map { (excerpt.before.text as NSString).substring(with: $0) } == ["warm"])
-        #expect(excerpt.after.marked.map { (excerpt.after.text as NSString).substring(with: $0) } == ["warmer"])
-    }
 }

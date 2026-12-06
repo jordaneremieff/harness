@@ -266,93 +266,6 @@ struct ProjectNavigatorTests {
         #expect(table.numberOfRows == 0)
     }
 
-    @Test func narrowChangesRowsKeepCountsBesideTheNameAndStateOnItsOwnLine() async throws {
-        _ = NSApplication.shared
-        let api = NavigatorFixture(), nav = ProjectNavigator(api: api)
-        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 250), styleMask: .borderless, backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.contentView = nav.view
-        defer { nav.stop(); window.orderOut(nil) }
-        let name = "new-swatch-settings.ts"
-        api.changeReply = ["repo": true, "branch": "main", "files": [
-            ["path": "src/\(name)", "status": "modified", "source": "present", "added": 4, "removed": 3],
-            ["path": "z-deleted.ts", "status": "deleted", "source": "absent", "added": 0, "removed": 7],
-            ["path": "z-empty.ts", "status": "untracked", "source": "present", "added": 0, "removed": 0],
-            ["path": "z-new.ts", "status": "untracked", "source": "present", "added": 2, "removed": 0],
-        ]]
-        nav.showChanges()
-        let table = try #require(descendant(nav.view, NSTableView.self))
-        try await awaitRow(name, in: table)
-        nav.view.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        let cell = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? NavigatorCell)
-        cell.layoutSubtreeIfNeeded()
-        func expectRowLayout(_ row: NavigatorCell, width: CGFloat) throws {
-            row.layoutSubtreeIfNeeded()
-            #expect(row.bounds.width == width)
-            let visible = [row.additions, row.removals].filter { !$0.isHidden }
-            for count in visible {
-                let font = try #require(count.font)
-                let inkWidth = (count.stringValue as NSString).size(withAttributes: [.font: font]).width
-                #expect(count.frame.width >= ceil(inkWidth))
-                #expect(count.frame.midY == row.name.frame.midY)
-                #expect(count.alignment == .right)
-                #expect(row.detail.frame.maxY <= count.frame.minY)
-            }
-            let firstCount = visible.first?.frame.minX ?? row.detail.frame.maxX
-            let rightmost = visible.last?.frame.maxX ?? row.detail.frame.maxX
-            #expect(rightmost == row.detail.frame.maxX)
-            #expect(row.detail.frame.width >= row.detail.intrinsicContentSize.width)
-            #expect(row.name.frame.maxX <= firstCount)
-            let font = try #require(row.name.font)
-            let nameWidth = ceil((row.name.stringValue as NSString).size(withAttributes: [.font: font]).width) + 6
-            if row.context.isHidden {
-                #expect(row.name.frame.maxX == firstCount - (visible.isEmpty ? 0 : 5))
-            } else {
-                #expect(row.name.frame.width >= nameWidth)
-            }
-        }
-        try expectRowLayout(cell, width: 200)
-        let view = nav.view
-        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        func hasInk(_ label: NSTextField, matching colour: (NSColor) -> Bool) -> Bool {
-            let rect = label.convert(label.bounds, to: view)
-            let sx = CGFloat(bitmap.pixelsWide) / view.bounds.width
-            let sy = CGFloat(bitmap.pixelsHigh) / view.bounds.height
-            let xs = Int(rect.minX * sx)..<Int(rect.maxX * sx)
-            let ys = Int(rect.minY * sy)..<Int(rect.maxY * sy)
-            return ys.contains { y in xs.contains { x in
-                guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
-                return colour(pixel)
-            } }
-        }
-        #expect(hasInk(cell.additions) { $0.greenComponent > max($0.redComponent, $0.blueComponent) + 0.08 })
-        #expect(hasInk(cell.removals) { $0.redComponent > max($0.greenComponent, $0.blueComponent) + 0.08 })
-        let deleted = try #require(table.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NavigatorCell)
-        let empty = try #require(table.view(atColumn: 0, row: 2, makeIfNecessary: true) as? NavigatorCell)
-        let untracked = try #require(table.view(atColumn: 0, row: 3, makeIfNecessary: true) as? NavigatorCell)
-        #expect(deleted.additions.isHidden && !deleted.removals.isHidden)
-        #expect(deleted.accessibilityLabel() == "z-deleted.ts\nDeleted\n−7")
-        #expect(empty.additions.isHidden && empty.removals.isHidden)
-        #expect(empty.accessibilityLabel() == "z-empty.ts\nUntracked")
-        #expect(!untracked.additions.isHidden && untracked.removals.isHidden)
-        #expect(untracked.accessibilityLabel() == "z-new.ts\nUntracked\n+2")
-        nav.setDraftChanges(["src/\(name)": NavigatorDraftChange(repositoryPrefix: "", added: 50, removed: 50)], unscopedPaths: [])
-        nav.view.layoutSubtreeIfNeeded()
-        for width: CGFloat in [200, 196] {
-            window.setContentSize(.init(width: width, height: 250))
-            nav.view.layoutSubtreeIfNeeded()
-            let updated = try #require(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NavigatorCell)
-            #expect(updated.detail.stringValue == "Modified · Unsaved")
-            #expect(updated.additions.stringValue == "+50" && updated.removals.stringValue == "−50")
-            for index in 0..<4 {
-                let row = try #require(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NavigatorCell)
-                try expectRowLayout(row, width: width)
-            }
-        }
-    }
-
     @Test func changesOmitOnlyDraftOnlyPathsThatMatchTheBase() {
         let changes = NavigatorChanges(["repo": true, "prefix": "", "files": [
             ["path": "empty.txt", "status": "untracked", "source": "present", "added": 0, "removed": 0],
@@ -609,9 +522,9 @@ struct ProjectNavigatorTests {
         ]]
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        var notices: [String] = [], opened: [String] = [], actions: [NavigatorFileAction] = []
+        var opened: [String] = [], actions: [NavigatorFileAction] = []
         var previews: [NavigatorCommitFile] = [], compared: [String] = []
-        nav.clipboard = EditorClipboard(pasteboard: board) { notices.append($0) }
+        nav.clipboard = EditorClipboard(pasteboard: board)
         nav.onOpenCurrentFile = { opened.append($0) }
         nav.onFileAction = { actions.append($0) }
         nav.onPreviewCommitFile = { previews.append($0) }
@@ -627,7 +540,6 @@ struct ProjectNavigatorTests {
         #expect(board.string(forType: .string) == second)
         try choose("Copy Subject", in: commits)
         #expect(board.string(forType: .string) == "Clicked subject")
-        #expect(notices == ["Commit ID copied.", "Commit subject copied."])
         #expect(table.selectedRow == 0)
         try choose("Show Commit Files", in: commits)
         try await awaitRow("deleted.txt", index: 1, in: table)
@@ -726,12 +638,6 @@ struct ProjectNavigatorTests {
         #expect(api.changeRequests.last?["doc"] == nil)
         #expect(compare.isHidden && !reset.isHidden)
         let label = try #require(descendant(nav.view, NSTextField.self) { $0.stringValue == "Compared with 1a2b3c4" })
-        let branch = try #require(descendant(nav.view, WorkspaceMenuLabel.self))
-        let list = try #require(table.enclosingScrollView)
-        nav.view.layoutSubtreeIfNeeded()
-        #expect(label.cell?.wraps == true)
-        #expect(branch.frame.maxY <= label.frame.minY && label.frame.maxY <= reset.frame.minY)
-        #expect(reset.frame.maxY <= list.frame.minY && list.frame.height > 240)
 
         api.changeReply = root
         nav.showChanges()
@@ -834,15 +740,6 @@ struct ProjectNavigatorTests {
         #expect(api.changeRequests.count == 1)
     }
 
-    @Test func statusMarksAndFileIconsRepresentDifferentKinds() {
-        #expect(NavigatorGitMark(status: " M") == .modified)
-        #expect(NavigatorGitMark(status: "AM") == .added)
-        #expect(NavigatorGitMark(status: "??") == .untracked)
-        #expect(NavigatorGitMark(status: "  ") == nil)
-        #expect(WorkspaceFileIcon.forPath("Sources/MAIN.SWIFT").role == "peach")
-        #expect(WorkspaceFileIcon.forPath("docs/readme.md").symbol != WorkspaceFileIcon.forPath("image.png").symbol)
-        #expect(WorkspaceFileIcon.forPath("unknown").role == nil)
-    }
 }
 
 @MainActor

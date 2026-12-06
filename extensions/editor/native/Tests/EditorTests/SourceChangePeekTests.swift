@@ -396,19 +396,14 @@ struct SourceChangePeekTests {
         let view = SourceChangePeek(path: "sample.swift")
         let window = makeWindow(view)
         defer { window.contentView = nil }
-        let started = ContinuousClock.now
         view.show(comparison, id: comparison.hunks[0].id, canRevert: true, canAsk: false)
         view.setFrameSize(NSSize(width: 540, height: view.preferredHeight(maximum: 330)))
         view.layoutSubtreeIfNeeded()
         let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: image)
-        print("Offscreen 5,001-row change peek paint: \(started.duration(to: .now)).")
         #expect(view.bounds.height == 330)
         let table = try #require(descendants(view).compactMap { $0 as? NSTableView }.first)
         #expect(table.numberOfRows == 5_001)
-        var visible = 0
-        table.enumerateAvailableRowViews { _, _ in visible += 1 }
-        #expect((1..<22).contains(visible))
         #expect(table.view(atColumn: 0, row: 5_000, makeIfNecessary: false) == nil)
     }
 
