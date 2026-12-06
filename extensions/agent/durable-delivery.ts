@@ -236,7 +236,7 @@ type ReceiptRow = {
 	readonly receipt: DeliveryReceipt;
 	readonly receipts: DeliveryReceipt[];
 	receiptGroup?: ReceiptReferencePage & { members: ReceiptPageMember[] };
-	groupDecision?: { wake: boolean; onlyNotes: boolean; result?: ResultReference };
+	groupDecision?: ReceiptDecision;
 	displayReason?: string;
 	readonly deliveredTo: Set<string>;
 };
@@ -467,50 +467,92 @@ function isStateNote(receipt: DeliveryReceipt, work: RequestWork | undefined): b
 	return receipt.status === "done" && work !== undefined;
 }
 
-function stateNoteIds(states: readonly ReceiptState[]): Set<number> {
-	return new Set(
-		states.filter(({ receipt, work }) => isStateNote(receipt, work)).map(({ receipt }) => receipt.submissionId),
-	);
+type ReceiptAttention = { note: boolean; model: boolean; quiet: boolean };
+type ReceiptDecision = {
+	wake: boolean;
+	onlyNotes: boolean;
+	passiveResult?: true;
+	resultEvidenceIncomplete?: true;
+	result?: ResultReference;
+};
+
+function receiptAttention(receipt: DeliveryReceipt, work: RequestWork | undefined): ReceiptAttention {
+	const note = isStateNote(receipt, work);
+	const model = receiptOrigin(receipt) === "model";
+	return {
+		note,
+		model,
+		quiet:
+			!note && model && receipt.passiveResult === true && receipt.answerEntryId !== null && !receiptUnusable(receipt),
+	};
 }
 
-function onlyStateNotes(row: ReceiptRow, states: readonly ReceiptState[]): boolean {
-	if (row.groupDecision) return row.groupDecision.onlyNotes;
-	const notes = stateNoteIds(states);
-	return row.receipts.length > 0 && row.receipts.every((receipt) => notes.has(receipt.submissionId));
+/** A quiet result group contains at least one direct result, and every direct result qualifies. */
+function includeReceipt(decision: ReceiptDecision, { note, model, quiet }: ReceiptAttention): void {
+	if (note) return;
+	if (!quiet) delete decision.passiveResult;
+	else if (decision.onlyNotes) decision.passiveResult = true;
+	decision.onlyNotes = false;
+	// Ordinary delivery preserves its operator-origin rule even when the native hint is withheld.
+	decision.wake ||= model && !quiet;
 }
 
-/**
- * A receipt wakes its model owner unless it carries only state notes: the answer of a request whose declared work
- * continues is context, and its final report arrives as a separate report that wakes. `states` names the declared
- * work of the receipts it covers; a receipt without a state there counts as a result.
- */
-export function rowWakes(row: DeliveryRow, recipient: string, states: readonly ReceiptState[] = []): boolean {
-	if (row.kind === "report")
-		return row.report.passive !== true && (row.report.checkIn === undefined || row.report.checkIn.origin === "model");
-	if (row.groupDecision && recipient === row.receipt.ownerId) return row.groupDecision.wake;
+function receiptDecision(row: ReceiptRow, recipient: string, states: readonly ReceiptState[]): ReceiptDecision {
+	if (row.groupDecision && recipient === row.receipt.ownerId) return row.groupDecision;
 	const own = row.receipts.filter((receipt) => receipt.ownerId === recipient);
-	if (own.length === 0) return true;
-	const stateNotes = stateNoteIds(states);
-	return own.some((receipt) => receiptOrigin(receipt) === "model" && !stateNotes.has(receipt.submissionId));
+	const decision: ReceiptDecision = { wake: own.length === 0, onlyNotes: own.length > 0 };
+	const work = new Map(states.map((state) => [state.receipt.submissionId, state.work]));
+	for (const receipt of own) {
+		includeReceipt(decision, receiptAttention(receipt, work.get(receipt.submissionId)));
+		if (decision.wake) break;
+	}
+	return decision;
 }
 
-/** A delivery page shares one receiver key with all receipts of the same answer and recipient. */
+/** The stored opt-in is valid only for a successful final report with its arrived mark. */
+function quietFinalReport(report: DeliveryReport, finalReport: FinalReportDeliveryFacts | undefined): boolean {
+	return report.passiveResult === true && finalReport?.status === "done";
+}
+
+export function rowWakes(
+	row: DeliveryRow,
+	recipient: string,
+	states: readonly ReceiptState[] = [],
+	finalReport?: FinalReportDeliveryFacts,
+): boolean {
+	if (row.kind === "report")
+		return (
+			row.report.passive !== true &&
+			(row.report.checkIn === undefined || row.report.checkIn.origin === "model") &&
+			!quietFinalReport(row.report, finalReport)
+		);
+	return receiptDecision(row, recipient, states).wake;
+}
+
+/** A quiet decision covers the captured answer and recipient, even when this delivery carries only some marks. */
 export async function groupWakeDecision(
 	first: ReceiptReferencePage,
 	next: (cursor: string) => Promise<ReceiptReferencePage>,
-	classify: (id: number) => Promise<{ note: boolean; model: boolean }>,
-) {
+	classify: (id: number) => Promise<ReceiptAttention>,
+	carriesMark: (id: number) => boolean,
+): Promise<ReceiptDecision> {
 	let page = first;
-	let result: ResultReference | undefined;
+	const decision: ReceiptDecision = { wake: false, onlyNotes: true };
+	let incomplete = false;
 	for (;;) {
 		for (const ref of page.results) {
-			const { note, model } = await classify(ref.submissionId);
-			if (!note) {
-				result ??= ref;
-				if (model) return { wake: true, onlyNotes: false, result };
+			const attention = await classify(ref.submissionId);
+			if (!attention.note) {
+				decision.result ??= ref;
+				incomplete ||= !carriesMark(ref.submissionId);
 			}
+			includeReceipt(decision, attention);
+			if (decision.wake) return decision;
 		}
-		if (page.next === null) return { wake: false, onlyNotes: !result, ...(result ? { result } : {}) };
+		if (page.next === null) {
+			if (decision.passiveResult && incomplete) decision.resultEvidenceIncomplete = true;
+			return decision;
+		}
 		page = await next(page.next);
 	}
 }
@@ -736,7 +778,7 @@ function arrivedReferences(marks: readonly DependencyMark[]): { deliveredResults
 	return deliveredResults.length === 0 ? {} : { deliveredResults };
 }
 function receiptUnusable(receipt: DeliveryReceipt): boolean {
-	return receipt.status !== "done" || (receipt.answer ?? "").trim() === "";
+	return receipt.status !== "done" || (inlineAnswer(receipt) ?? "").trim() === "";
 }
 
 /** Requests of one answer group that the delivery text names one by one. */
@@ -1545,6 +1587,7 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		const continuity = await host.childContinuityLines(row.receipt.conversationId, receiptUnusable(row.receipt));
 		const facts = await deliveryFacts(row);
 		const { states } = facts;
+		const decision = receiptDecision(row, owner, states);
 		return {
 			sessionId: owner,
 			message: receiptFollowText(metadata, row, continuity, states),
@@ -1552,8 +1595,29 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 			provenance: { classification: "automatic" },
 			...communicationParams,
 			...nativeEvidence(facts),
-			...(onlyStateNotes(row, states) ? { stateNotesOnly: true } : {}),
+			...(decision.onlyNotes ? { stateNotesOnly: true } : {}),
+			...(decision.passiveResult ? { passiveResult: true } : {}),
+			...(decision.resultEvidenceIncomplete ? { resultEvidenceIncomplete: true } : {}),
 			whenBusy: "followUp",
+		};
+	};
+
+	const reportSubmission = async (row: Extract<DeliveryRow, { kind: "report" }>) => {
+		const { report } = row;
+		const facts = await deliveryFacts(row);
+		return {
+			method: report.passive ? "passive-submit" : "submit",
+			params: {
+				sessionId: report.ownerId,
+				message: reportFollowText(report, facts.finalReport),
+				requestId: reportRequestId(metadata, report),
+				...deliveryCommunicationParams(row, host),
+				...nativeEvidence(facts),
+				provenance: reportProvenance(report),
+				...(quietFinalReport(report, facts.finalReport) ? { passiveResult: true } : {}),
+				...(report.providerRetry === undefined ? {} : { providerRetry: report.providerRetry }),
+				whenBusy: report.steer ? "steer" : "followUp",
+			},
 		};
 	};
 
@@ -1565,24 +1629,8 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 			return;
 		}
 		if (!(await reportCurrent(row))) return;
-		const requestId = reportRequestId(metadata, row.report);
-		const communicationParams = deliveryCommunicationParams(row, host);
-		const facts = await deliveryFacts(row);
-		await hostAttempt(
-			() =>
-				host.request(row.report.passive ? "passive-submit" : "submit", {
-					sessionId: row.report.ownerId,
-					message: reportFollowText(row.report, facts.finalReport),
-					requestId,
-					...communicationParams,
-					...nativeEvidence(facts),
-					provenance: reportProvenance(row.report),
-					...(row.report.providerRetry === undefined ? {} : { providerRetry: row.report.providerRetry }),
-					whenBusy: row.report.steer ? "steer" : "followUp",
-				}),
-			undefined,
-			signal,
-		);
+		const { method, params } = await reportSubmission(row);
+		await hostAttempt(() => host.request(method, params), undefined, signal);
 	};
 
 	const acknowledgeRow = async (row: DeliveryRow, owners: readonly string[]): Promise<void> => {
@@ -1666,7 +1714,7 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		owner: string,
 		status: SourceStatus | undefined,
 		body: { text: string; truncated: boolean },
-		states: readonly ReceiptState[],
+		facts: NoticeFacts,
 	): Record<string, unknown> => {
 		const actual = actualMetadata(status);
 		const sourceId = rowSourceId(metadata, row);
@@ -1684,7 +1732,7 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 			deliveryRecipient: owner,
 			liveOwner: true,
 			saved,
-			wake: rowWakes(row, owner, states),
+			wake: rowWakes(row, owner, facts.states, facts.finalReport),
 			...(body.truncated ? { textTruncated: true } : {}),
 			...actual.fields,
 			...(actual.unknown ? { metadataUnknown: true } : {}),
@@ -1727,11 +1775,12 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		identity: string,
 		owner: string,
 		status: SourceStatus | undefined,
-		{ states, marks, finalReport }: NoticeFacts,
+		facts: NoticeFacts,
 	): JsonValue => {
+		const { states, marks, finalReport } = facts;
 		const body =
 			row.kind === "receipt" ? boundedPeerText(inlineAnswer(row.receipt) ?? "") : reportBody(row.report, finalReport);
-		const shared = sharedRowDetails(row, identity, owner, status, body, states);
+		const shared = sharedRowDetails(row, identity, owner, status, body, facts);
 		const arrivals = arrivedReferences(marks);
 		if (row.kind === "receipt") {
 			const { receipt } = row;
@@ -1819,23 +1868,8 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 			await connection.request("submit", params, { requestId: params.requestId, signal });
 		} else {
 			if (!(await reportCurrent(row))) return;
-			const requestId = reportRequestId(metadata, row.report);
-			const communicationParams = deliveryCommunicationParams(row, host);
-			const facts = await deliveryFacts(row);
-			await connection.request(
-				row.report.passive ? "passive-submit" : "submit",
-				{
-					sessionId: row.report.ownerId,
-					message: reportFollowText(row.report, facts.finalReport),
-					requestId,
-					...communicationParams,
-					...nativeEvidence(facts),
-					provenance: reportProvenance(row.report),
-					...(row.report.providerRetry === undefined ? {} : { providerRetry: row.report.providerRetry }),
-					whenBusy: row.report.steer ? "steer" : "followUp",
-				},
-				{ requestId, signal },
-			);
+			const { method, params } = await reportSubmission(row);
+			await connection.request(method, params, { requestId: params.requestId, signal });
 		}
 	};
 
@@ -2095,10 +2129,9 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 		// The reason is part of the envelope that the reference page is fitted against.
 		await prepareDisplayReason(row);
 		row.receiptGroup = await firstReceiptGroup(row);
-		if (
-			!row.receiptGroup.complete ||
-			row.receiptGroup.results.some((ref) => !row.receipts.some((member) => member.submissionId === ref.submissionId))
-		) {
+		// Native evidence contains one mark for each receipt in this pending batch, not the whole answer group.
+		const marked = new Set<number>(row.receipts.map((receipt) => receipt.submissionId));
+		if (!row.receiptGroup.complete || row.receiptGroup.results.some((ref) => !marked.has(ref.submissionId))) {
 			row.groupDecision = await groupWakeDecision(
 				row.receiptGroup,
 				(cursor) =>
@@ -2113,8 +2146,9 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 						receipt.status === "done"
 							? await requestWork(workReader, metadata.storageId, receipt.conversationId, receipt)
 							: undefined;
-					return { note: isStateNote(receipt, work), model: receiptOrigin(receipt) === "model" };
+					return receiptAttention(receipt, work);
 				},
+				(id) => marked.has(id),
 			);
 		}
 	};

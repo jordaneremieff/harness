@@ -58,7 +58,8 @@ it("pages one recipient across empty filtered pages and a captured append-only t
 		await groupWakeDecision(
 			first,
 			(cursor) => harness.commit((tx) => receiptReferencePage(tx, storageId, selected, cursor), context),
-			async (id) => ({ note: id !== 81, model: true }),
+			async (id) => ({ note: id !== 81, model: true, quiet: false }),
+			() => true,
 		),
 		{ wake: true, onlyNotes: false, result: { sessionId: storageId, submissionId: 81, requestId: "input-81" } },
 	);
