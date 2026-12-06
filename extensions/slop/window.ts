@@ -10,22 +10,25 @@ function body(shown: string | null | undefined): string | undefined {
 	return shown?.slice("<slop>\n".length, -"\n</slop>".length);
 }
 
+/** The snapshot at a boundary applies only after the window's first request. */
+function baseline(shown: string | null | undefined, ran: boolean, catalog: Catalog): string | undefined {
+	return ran ? body(shown) : catalog();
+}
+
 /** On reopen, a compaction's system snapshot belongs to the old window until the new one runs. */
 function ordinarySection(session: Session, catalog: Catalog): string | undefined {
 	let ran = false;
 	for (let id = session.getLeafId(); id !== null; ) {
 		const entry = session.getEntry(id);
 		if (entry === undefined) break;
-		if (entry.type === "compaction") return ran ? body(entry.systemMessage?.sections?.slop) : catalog();
-		if (entry.type === "message") {
-			const { message } = entry;
-			if (message.role === "system" && Object.hasOwn(message.sections ?? {}, "slop"))
-				return body(message.sections?.slop);
-			if (message.role === "system" || message.role === "assistant") ran = true;
-		}
 		id = entry.parentId;
+		if (entry.type === "compaction") return baseline(entry.systemMessage?.sections?.slop, ran, catalog);
+		if (entry.type !== "message") continue;
+		const { message } = entry;
+		if (message.role === "system" && Object.hasOwn(message.sections ?? {}, "slop")) return body(message.sections?.slop);
+		ran ||= message.role === "system" || message.role === "assistant";
 	}
-	return ran ? undefined : catalog();
+	return baseline(undefined, ran, catalog);
 }
 
 export class SystemWindow {
@@ -55,7 +58,10 @@ export class DurableSystemWindow {
 	private remember(id: ConversationId, established: boolean): boolean {
 		this.baselines.delete(id);
 		this.baselines.set(id, established);
-		if (this.baselines.size > 256) this.baselines.delete(this.baselines.keys().next().value!);
+		if (this.baselines.size > 256) {
+			const oldest = this.baselines.keys().next();
+			if (!oldest.done) this.baselines.delete(oldest.value);
+		}
 		return established;
 	}
 
