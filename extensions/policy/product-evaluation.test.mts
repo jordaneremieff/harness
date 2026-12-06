@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import {
 	createEventBus,
 	type ExtensionAPI,
-	type ExtensionCommandContext,
 	type ExtensionContext,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
@@ -22,7 +21,6 @@ import suite, { type ProductCaseFixture, type ProductStep } from "./product.eval
 
 type Event = Record<string, unknown>;
 type Handler = (event: Event, context: ExtensionContext) => Promise<unknown> | unknown;
-type Command = { handler(args: string, ctx: ExtensionCommandContext): Promise<void> };
 type Result = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 type Tool = {
 	name: string;
@@ -67,7 +65,6 @@ const adaptiveGuidancePattern = (entryId: string): RegExp =>
 function harness(mode: PolicyMode) {
 	const hooks = new Map<string, Handler[]>();
 	const tools = new Map<string, Tool>();
-	const commands = new Map<string, Command>();
 	const notices: string[] = [];
 	let active: string[] = [];
 	const entries: Array<{ id: string; type: "custom"; customType: string; data?: unknown }> = [];
@@ -107,9 +104,7 @@ function harness(mode: PolicyMode) {
 		},
 		registerFlag() {},
 		registerShortcut() {},
-		registerCommand(name: string, command: Command) {
-			commands.set(name, command);
-		},
+		registerCommand() {},
 		getFlag: () => mode,
 		getAllTools: () => {
 			if (catalog === "unavailable") throw new Error("Synthetic catalog unavailable");
@@ -132,10 +127,17 @@ function harness(mode: PolicyMode) {
 		assert.ok(found, name);
 		return found;
 	};
-	const command = (): Command => {
-		const found = commands.get("policy");
-		assert.ok(found, "policy command registered");
-		return found;
+	const control = (params: Record<string, unknown>) =>
+		tool("policy_control").execute("control", params, new AbortController().signal, undefined, ctx);
+	const authorized = async (operation: string, id: string) => {
+		const target = await control({ operation: operation === "reset" ? "reset-preview" : "inspect", id });
+		return control({
+			operation,
+			id,
+			revision: target.details.revision,
+			reason: "Synthetic policy scenario.",
+			authorization: `The operator requested ${operation} for this rule.`,
+		});
 	};
 	const emit = async (name: string, event: Event = {}): Promise<Event> => {
 		let current = { ...event };
@@ -183,14 +185,8 @@ function harness(mode: PolicyMode) {
 		start: () => emit("session_start", { reason: "startup" }),
 		close: () => emit("session_shutdown", { reason: "quit" }),
 		tree: () => emit("session_tree"),
-		async reset(id: string) {
-			await command().handler(`reset ${id} Synthetic reset`, ctx as ExtensionCommandContext);
-		},
-		async command(args: string) {
-			const start = notices.length;
-			await command().handler(args, ctx as ExtensionCommandContext);
-			return notices.slice(start).join("\n");
-		},
+		control,
+		authorized,
 		async period(id: string): Promise<Period> {
 			const state = JSON.parse((await inspect({ view: "state" })).text) as { observationPeriods: Period[] };
 			const period = state.observationPeriods.find((entry) => entry.id === id);
@@ -405,7 +401,12 @@ test("stored rule choices survive reload and starter changes until an exact impo
 		const noBundle = await new RuleRegistry(dir, { catalog: [] }).snapshot();
 		assert.deepEqual([...noBundle.records], [...reloaded.records]);
 		const plan = await registry.planImport(id);
-		await run.command(`import ${id} exact ${plan.revision}`);
+		await run.control({
+			operation: "import",
+			selection: id,
+			revision: plan.revision,
+			authorization: "The operator approved this exact import.",
+		});
 		const imported = await new RuleRegistry(dir).snapshot();
 		assert.equal(imported.health.status, "ok");
 		const importedRecord = imported.records.get(id);
@@ -496,7 +497,7 @@ for (const mode of ["enforce", "observe"] as const) {
 			assert.equal((await run.project()).length, mode === "enforce" ? 1 : 0);
 			assert.equal((await run.period("resources.output-volume")).windowTotal, DEFAULT_LIMITS.outputBytes);
 			assert.deepEqual(await run.project(), []);
-			await run.reset("resources.output-volume");
+			await run.authorized("reset", "resources.output-volume");
 			assert.equal((await run.period("resources.output-volume")).windowTotal, 0);
 			await run.call(volume(Math.floor(DEFAULT_LIMITS.outputBytes / 2)));
 			await run.call(volume(Math.ceil(DEFAULT_LIMITS.outputBytes / 2)));
@@ -667,13 +668,13 @@ test("disable and retire remove pillars guidance while enable restores it", asyn
 	const run = harness("enforce");
 	try {
 		await run.start();
-		await run.command("disable recovery.pillars-application Review");
+		await run.authorized("disable", "recovery.pillars-application");
 		await run.call(pillarsBody);
 		assert.deepEqual(await run.project(), []);
-		await run.command("enable recovery.pillars-application Review");
+		await run.authorized("enable", "recovery.pillars-application");
 		await run.call(pillarsBody);
 		assert.equal((await run.project()).length, 1);
-		await run.command("retire recovery.pillars-application Review");
+		await run.authorized("retire", "recovery.pillars-application");
 		await run.call(pillarsBody);
 		assert.deepEqual(await run.project(), []);
 	} finally {

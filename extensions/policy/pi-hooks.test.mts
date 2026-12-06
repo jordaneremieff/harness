@@ -11,7 +11,6 @@ import type { AgentEvent, AgentMessage, AgentTurnContext } from "@earendil-works
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, SessionBoundaryDraft, TurnEndEvent } from "@earendil-works/pi-coding-agent";
 
-import { CombinedAutocompleteProvider } from "@earendil-works/pi-tui";
 import { PACKAGE_CATALOG } from "./catalog.ts";
 import { proposalRevision, RuleRegistry } from "./local-rules.ts";
 import type { FactsProgram } from "./program.ts";
@@ -430,7 +429,7 @@ const contextProgram: FactsProgram = {
 };
 
 describe(`ordinary Pi ${version} policy hooks`, () => {
-	it("executes contextual rejection and complete native command selections against isolated state", async () => {
+	it("executes contextual controls against isolated state", async () => {
 		const f = await setup([]);
 		try {
 			f.setTools(host.wrapRegisteredTools(f.runner.getAllRegisteredTools(), f.runner));
@@ -467,26 +466,6 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 					},
 				},
 			]);
-			assert.equal((await f.registry.snapshot()).pending.length, 0);
-			const p = await submit("local.complete");
-			const command = f.runner.getRegisteredCommands().find((command: { name: string }) => command.name === "policy");
-			assert.ok(command);
-			const provider = new CombinedAutocompleteProvider([command], f.base);
-			const line = "/policy approve local.complete";
-			const suggestions = await provider.getSuggestions([line], 0, line.length, {
-				signal: new AbortController().signal,
-			});
-			assert.ok(suggestions);
-			const item = suggestions.items.find((item) => item.label === "local.complete · exact");
-			assert.ok(item);
-			assert.match(item.value, new RegExp(proposalRevision(p)));
-			const applied = provider.applyCompletion([line], 0, line.length, item, suggestions.prefix);
-			assert.equal(applied.lines[0].trim(), `/policy approve ${p.id} exact ${proposalRevision(p)}`);
-			await command.handler(applied.lines[0].trim().slice("/policy ".length), f.runner.createCommandContext());
-			assert.equal((await f.registry.snapshot()).pending.length, 0);
-			assert.ok((await f.registry.snapshot()).records.has(p.ruleId));
-			await submit("local.named");
-			await command.handler("reject local.named", f.runner.createCommandContext());
 			assert.equal((await f.registry.snapshot()).pending.length, 0);
 			const reset = await f.invoke("policy_control", { operation: "reset-preview", id: "--all" });
 			await f.run([

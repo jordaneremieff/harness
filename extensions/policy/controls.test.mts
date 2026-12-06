@@ -21,12 +21,9 @@ import {
 	validateRuleEvent,
 } from "./local-rules.ts";
 import { ruleDetailLines } from "./panel.ts";
-import { type PolicyOperations, policyView } from "./operator-view.ts";
-import { viewStack } from "./view-fixture.mts";
 import { type FactsProgram, PROGRAM_LIMITS, RULE_CAPACITY } from "./program.ts";
 import {
 	type AgentRuleAudit,
-	contentRevision,
 	effectiveEffect,
 	effectiveState,
 	type OperatorRuleAudit,
@@ -37,8 +34,6 @@ import {
 	formatRulesTool,
 	PolicyProposeParams,
 	PolicyRulesParams,
-	policyDataCommand,
-	policyImportCommand,
 	registerRuleTools,
 	validateInspectionParams,
 } from "./tools.ts";
@@ -83,19 +78,6 @@ const binding = (): NamedData => {
 	};
 	return { ...raw, revision: namedDataRevision(raw) };
 };
-function parseTableReview(message: string): {
-	data: NamedData;
-	expectedRevision: string | null;
-	approveRevision: string;
-} {
-	const [header, count, rows] = message.split(/\nrows \((\d+)\):\n/u);
-	assert.notEqual(rows, undefined);
-	const parsed = JSON.parse(header);
-	const values = rows.split("\n").map((row) => JSON.parse(row));
-	assert.equal(values.length, Number(count));
-	return { ...parsed, data: { ...parsed.data, rows: values } };
-}
-
 async function registry(t: TestContext, catalog: readonly PackageDefinitionRow[] = []): Promise<RuleRegistry> {
 	const dir = await mkdtemp(join(tmpdir(), "policy-controls-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
@@ -526,7 +508,7 @@ describe("shared rule capacity", () => {
 	});
 });
 
-describe("bundled catalog inspection and import approval", () => {
+describe("bundled catalog inspection", () => {
 	const bundled = (): PackageDefinitionRow => {
 		const value = {
 			id: "operator.catalog",
@@ -574,63 +556,6 @@ describe("bundled catalog inspection and import approval", () => {
 		assert.match(result.content[0].text, /routing.cat-read/);
 		assert.deepEqual(await reg.snapshot(), before);
 	});
-	it("shows current overrides and resulting effects before confirmation and rejects target changes during confirmation", async (t) => {
-		const reg = await registry(t, [bundled()]);
-		await reg.setEffect(bundled().id, "steer", "Preserve this choice.", operator);
-		await reg.disable(bundled().id, "Keep this pause.", operator);
-		let saw = false;
-		await assert.rejects(
-			policyImportCommand(reg, bundled().id, operator, async (_title, message) => {
-				saw = true;
-				assert.match(message, /Keep this pause/);
-				assert.match(message, /"resulting":\[\{"id":"operator.catalog","state":"disabled","effect":"steer"\}\]/);
-				await reg.enable(bundled().id, "Target changed.", operator);
-				return true;
-			}),
-			/revision changed/,
-		);
-		assert.equal(saw, true);
-		assert.equal((await reg.snapshot()).records.get(bundled().id)?.source.kind, "package");
-	});
-	it("returns the full no-UI artifact and an exact revision command without an implicit write", async (t) => {
-		const reg = await registry(t, [bundled()]);
-		await reg.retire(bundled().id, "Retire this rule.", operator);
-		const before = await readFile(reg.path, "utf8");
-		const preview = await policyImportCommand(reg, bundled().id, operator, async () => false);
-		assert.match(preview, /"current":/);
-		assert.match(preview, /"rows":/);
-		assert.match(preview, /"targets":/);
-		assert.equal(await readFile(reg.path, "utf8"), before);
-		const revisionMatch = / exact ([a-f0-9]{12})/.exec(preview);
-		assert.ok(revisionMatch);
-		const revision = revisionMatch[1];
-		await policyImportCommand(reg, `${bundled().id} exact ${revision}`, operator, async () =>
-			assert.fail("Exact approval does not reopen confirmation"),
-		);
-		assert.equal(effectiveState(await recordOf(reg, bundled().id)), "active");
-		await assert.rejects(
-			policyImportCommand(reg, `${bundled().id} exact ${revision}`, operator, async () => true),
-			/revision changed/,
-		);
-	});
-	it("confirms all selected rows once and commits one event", async (t) => {
-		const a = bundled();
-		const value = { ...a, id: "operator.second" };
-		const { revision: _revision, ...definition } = value;
-		const b = { ...definition, revision: packageRowRevision(definition) };
-		const reg = await registry(t, [a, b]);
-		await reg.snapshot();
-		const before = (await readFile(reg.path, "utf8")).trim().split("\n").length;
-		let confirmations = 0;
-		await policyImportCommand(reg, "--all", operator, async (_title, message) => {
-			confirmations++;
-			assert.match(message, /operator.catalog/);
-			assert.match(message, /operator.second/);
-			return true;
-		});
-		assert.equal(confirmations, 1);
-		assert.equal((await readFile(reg.path, "utf8")).trim().split("\n").length, before + 1);
-	});
 });
 
 describe("named data controls", () => {
@@ -668,105 +593,6 @@ describe("named data controls", () => {
 		assert.throws(() => validateRuleEvent({ ...set, data: { ...data, rawResult: "do not retain" } }), /data:/);
 	});
 
-	it("requires full command confirmation and repeats the revision check after confirmation", async (t) => {
-		const reg = await registry(t);
-		const data = binding();
-		let shown = "";
-		const request = JSON.stringify({ data, expectedRevision: null });
-		assert.match(
-			await policyDataCommand(reg, `set ${request}`, operator, async (_title, body) => {
-				shown = body;
-				return false;
-			}),
-			/canceled/,
-		);
-		assert.equal((await reg.snapshot()).data.size, 0);
-		assert.deepEqual(parseTableReview(shown), {
-			data,
-			expectedRevision: null,
-			approveRevision: contentRevision({ data, expectedRevision: null }),
-		});
-		await assert.rejects(
-			policyDataCommand(reg, `set ${request}`, operator, async () => {
-				await reg.setData(data, null, operator);
-				return true;
-			}),
-			/revision changed/,
-		);
-		assert.match(await policyDataCommand(reg, `show ${data.name}`, operator, async () => false), /operator-table/);
-		await assert.rejects(
-			policyDataCommand(reg, "list extra", operator, async () => true),
-			/cursor is malformed/,
-		);
-		await assert.rejects(
-			policyDataCommand(reg, "list extra more", operator, async () => true),
-			/only an optional cursor/,
-		);
-		await assert.rejects(
-			policyDataCommand(reg, `set ${request}`, agent as never, async () => true),
-			/operator surface/,
-		);
-		await policyDataCommand(reg, `remove ${data.name} ${data.revision}`, operator, async () => true);
-		assert.equal((await reg.snapshot()).data.size, 0);
-	});
-
-	it("fills operator metadata before confirmation and leaves static tables revision-controlled", async (t) => {
-		const reg = await registry(t);
-		const request = {
-			data: { name: "static-identities", kind: "table", rows: [{ key: "alias", value: "canonical" }] },
-			expectedRevision: null,
-		};
-		let shown: { data: NamedData } | undefined;
-		await policyDataCommand(reg, `set ${JSON.stringify(request)}`, operator, async (_title, message) => {
-			shown = parseTableReview(message);
-			return true;
-		});
-		assert.equal(shown?.data.source, "operator");
-		assert.equal(shown?.data.capturedAt, Date.parse(operator.at));
-		assert.equal(shown?.data.maxAgeMs, undefined);
-		const shownData = shown?.data;
-		assert.ok(shownData);
-		assert.equal(shownData.revision, namedDataRevision(shownData));
-		assert.equal(snapshotData([shownData], Date.parse(operator.at) + 100000000000)[request.data.name].status, "ready");
-		assert.deepEqual((await reg.snapshot()).data.get(request.data.name), shownData);
-	});
-
-	it("supports no-UI exact data approval without a model mutation tool", async (t) => {
-		const reg = await registry(t);
-		const request = {
-			data: { name: "static", kind: "table", rows: [{ key: "alias", value: "canonical" }] },
-			expectedRevision: null,
-		};
-		const unconfirmed = await policyDataCommand(reg, `set ${JSON.stringify(request)}`, operator, async () => false);
-		assert.equal((await reg.snapshot()).data.size, 0);
-		const marker = "/policy data set ";
-		const raw = unconfirmed.slice(unconfirmed.indexOf(marker) + marker.length);
-		const artifact = JSON.parse(raw);
-		await assert.rejects(
-			policyDataCommand(
-				reg,
-				`set ${JSON.stringify({ ...artifact, approveRevision: "000000000000" })}`,
-				operator,
-				async () => true,
-			),
-			/exact complete artifact/,
-		);
-		await policyDataCommand(reg, `set ${raw}`, operator, async () => {
-			throw new Error("Exact approval does not need a UI");
-		});
-		const saved = (await reg.snapshot()).data.get("static");
-		assert.ok(saved);
-		assert.equal(saved.source, "operator");
-		await assert.rejects(
-			policyDataCommand(reg, `set ${raw}`, operator, async () => true),
-			/revision changed/,
-		);
-		await policyDataCommand(reg, `remove static ${saved.revision} exact`, operator, async () => {
-			throw new Error("Exact removal does not need a UI");
-		});
-		assert.equal((await reg.snapshot()).data.size, 0);
-	});
-
 	it("keeps data copies separate and reports fresh versus stale identities", async (t) => {
 		const reg = await registry(t);
 		await reg.setData(binding(), null, operator);
@@ -780,7 +606,7 @@ describe("named data controls", () => {
 	});
 });
 
-describe("bounded tools and operator panel", () => {
+describe("bounded tools and inspection", () => {
 	it("exposes flat proposal fields for both languages and no tool mutation gate", async (t) => {
 		const schema = compile(PolicyProposeParams);
 		const add = {
@@ -961,46 +787,5 @@ describe("bounded tools and operator panel", () => {
 		assert.deepEqual(inspected, ["preview"]);
 		const noCallback = tools(reg);
 		await assert.rejects(call(toolOf(noCallback, "policy_rules"), { view: "state" }), /runtime callback absent/);
-	});
-
-	it("reviews the complete exact proposal and sends its revision without an effect choice", async (t) => {
-		const reg = await registry(t);
-		const proposal = await reg.proposeAdd(facts(), "Exact rename.", agent);
-		const snapshot = await reg.snapshot();
-		let result: [string, string | undefined, string | undefined] | undefined;
-		const ops: PolicyOperations = {
-			load: async () => ({
-				snapshot,
-				fireSummary: summary,
-				activity: { records: [], partial: false, byteLimited: false, recordLimited: false, bytesRead: 0 },
-				scope: { cwd: "/work" },
-			}),
-			refresh: async () => snapshot,
-			inspect: async () => assert.fail("no inspection"),
-			approve: async (id, effect, revision) => {
-				result = [id, effect, revision];
-				return { snapshot, outcome: "Approved exact action." };
-			},
-			reject: async () => assert.fail("no rejection"),
-			lifecycle: async () => assert.fail("no lifecycle change"),
-			effect: async () => assert.fail("no effect change"),
-			resetRevision: async () => assert.fail("no reset"),
-			reset: async () => assert.fail("no reset"),
-			data: async () => assert.fail("no data change"),
-		};
-		const frame = viewStack();
-		frame.mount((host) => policyView(host, ops, { scope: "proposals", filter: "", selected: {} }));
-		await new Promise<void>((resolve) => setImmediate(resolve));
-		frame.screen();
-		frame.action("Approve…").run();
-		assert.equal(frame.depth(), 2, "an exact proposal opens its review directly, with no effect choice");
-		const review = frame.screen(120, 60);
-		assert.match(review, /rename-key/);
-		for (const line of JSON.stringify(snapshot.pending[0], null, 2).split("\n"))
-			assert.ok(review.includes(line), `artifact line missing: ${line}`);
-		frame.readAll();
-		frame.action("Approve add").run();
-		await new Promise<void>((resolve) => setImmediate(resolve));
-		assert.deepEqual(result, [proposal.id, undefined, proposalRevision(proposal)]);
 	});
 });

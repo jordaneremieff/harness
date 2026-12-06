@@ -12,7 +12,6 @@ import {
 	COMMAND_PAGE_BYTES,
 	type PolicyCapabilities,
 	PolicyRulesParams,
-	policyDataCommand,
 	registerRuleTools,
 	validateInspectionParams,
 } from "./tools.ts";
@@ -282,15 +281,15 @@ describe("policy_rules paged views", () => {
 		assert.equal(JSON.parse(text).rows[0].value, value);
 	});
 
-	it("pages /policy data within the command notice cap and continues with a cursor", async (t) => {
+	it("pages data inspection within the command notice cap and continues with a cursor", async (t) => {
 		const reg = await registry(t);
 		const large = table("sample-lookup", 1500, (index) => `canonical value ${index} ${"x".repeat(60)}`);
 		await reg.setData(large, null, operator);
-		const confirm = async () => true;
+		const { policyDataInspection } = await import("./tools.ts");
 		const rows: unknown[] = [];
 		let args = "show sample-lookup";
 		for (let pages = 0; pages < 64; pages++) {
-			const text = await policyDataCommand(reg, args, operator, confirm);
+			const text = await policyDataInspection(reg, args);
 			assert.ok(Buffer.byteLength(text, "utf8") <= COMMAND_TEXT_CAP);
 			const page = JSON.parse(text);
 			rows.push(...page.rows);
@@ -299,10 +298,10 @@ describe("policy_rules paged views", () => {
 		}
 		assert.deepEqual(rows, large.rows);
 		assert.ok(COMMAND_PAGE_BYTES < COMMAND_TEXT_CAP);
-		const list = JSON.parse(await policyDataCommand(reg, "list", operator, confirm));
+		const list = JSON.parse(await policyDataInspection(reg, "list"));
 		assert.equal(list.bindings[0].rows, 1500);
-		await assert.rejects(policyDataCommand(reg, "list one two", operator, confirm), /only an optional cursor/);
-		await assert.rejects(policyDataCommand(reg, "show", operator, confirm), /one name and an optional cursor/);
+		await assert.rejects(policyDataInspection(reg, "list one two"), /only an optional cursor/);
+		await assert.rejects(policyDataInspection(reg, "show"), /one name and an optional cursor/);
 	});
 
 	it("accepts cursor only for paged views and only with their own selection", () => {

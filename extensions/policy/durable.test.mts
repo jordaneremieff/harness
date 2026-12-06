@@ -34,11 +34,9 @@ import {
 } from "./durable.ts";
 import type { PolicyRecord } from "./record.ts";
 import type { AppendTelemetry } from "./telemetry-files.ts";
-import { makeRuleAudit, proposalRevision, RuleRegistry, targetIdentity } from "./local-rules.ts";
+import { makeRuleAudit, namedDataRevision, proposalRevision, RuleRegistry } from "./local-rules.ts";
 import { normalizeDataArtifact } from "./data-import.ts";
 import { deserializeSnapshot, readPanelAnswer } from "./panel-protocol.ts";
-import type { View, PanelHost } from "./frame.ts";
-import { operatorPanel } from "./operator-panel.ts";
 import type { FactsProgram } from "./program.ts";
 import { localDate, TelemetryLockBusyError } from "./telemetry-files.ts";
 import { PolicyProposeParams, PolicyRulesParams, validateProposal } from "./tools.ts";
@@ -51,12 +49,6 @@ import { compileRule } from "./compiler.ts";
 import { ObservationState, type StoredObservationPeriod } from "./state.ts";
 
 const context = BACKGROUND_CONTEXT;
-const plainTheme = {
-	fg: (_c: string, text: string) => text,
-	bg: (_c: string, text: string) => text,
-	bold: (text: string) => text,
-} as unknown as PanelHost["theme"];
-const MODEL = { provider: "faux", modelId: "faux-1" } as const;
 
 test("host diagnostics distinguish rejected calls from uncertain execution and tool errors", () => {
 	for (const [code, outcome, executed] of [
@@ -2196,7 +2188,6 @@ test("native restoration reconciles future evidence and preserves once allowance
 	}
 });
 
-
 test("native shell and guidance notes preserve the complete request prefix", async () => {
 	const fixture = await openFixture({
 		mode: "annotate",
@@ -2416,7 +2407,6 @@ test("native context edits without a new head retire replaced sources and keep t
 		await fixture.close();
 	}
 });
-
 
 test("durable inspection and control surfaces answer model-issued calls", async () => {
 	const counter = { executed: 0 };
@@ -2666,7 +2656,7 @@ test("a malformed state document is contained without failing the read", async (
 	}
 });
 
-test("the policy command serves the attached panel: reads, an effect-labelled approval, lifecycle controls, and a text summary", async () => {
+test("the policy command serves the attached inspection panel and a text summary", async () => {
 	const fixture = await openFixture();
 	try {
 		const host = hostFor(fixture.directory, fixture.harness);
@@ -2684,10 +2674,6 @@ test("the policy command serves the attached panel: reads, an effect-labelled ap
 		const answer = async <T,>(data: unknown) => ((await call(data)) as { text: string; data: unknown }).data as T;
 		assert.match(String(await call()), /Policy mode \w+ · \d+ rules · 0 pending proposals/);
 		for (const origin of ["model", null] as const) {
-			await assert.rejects(
-				call({ op: "approve", proposalId: "a7e1336b-c7ab-4e1c-aba2-85813115dcce" }, origin),
-				/operator origin/i,
-			);
 			const read = await call({ op: "refresh" }, origin);
 			assert.notEqual(typeof read, "string");
 			assert.equal(readPanelAnswer({ op: "refresh" }, typeof read === "string" ? undefined : read.data).op, "refresh");
@@ -2719,246 +2705,51 @@ test("the policy command serves the attached panel: reads, an effect-labelled ap
 				loaded.snapshot.pending.some((entry) => entry.id === proposal.id) &&
 				typeof loaded.scope.cwd === "string",
 		);
-		await assert.rejects(
-			call({ op: "approve", proposalId: proposal.id, effect: "steer", revision: "000000000000" }),
-			/revision|changed/i,
-			"a stale revision refuses",
-		);
-		const approved = readPanelAnswer(
-			{ op: "approve", proposalId: proposal.id },
-			await answer({ op: "approve", proposalId: proposal.id, effect: "steer", revision: proposalRevision(proposal) }),
-		);
-		assert.ok(approved.op === "approve" && /Approved proposal/.test(approved.outcome));
-		const snapshot = deserializeSnapshot(approved.snapshot);
-		const record = snapshot.records.get("panel-rule");
-		assert.ok(
-			record && record.source.kind === "local" && record.source.approvedAudit.surface === "panel",
-			"the panel audit surface is recorded",
-		);
-		const disabled = readPanelAnswer(
-			{ op: "lifecycle", verb: "disable", id: "panel-rule", reason: "panel test" },
-			await answer({
-				op: "lifecycle",
-				verb: "disable",
-				id: "panel-rule",
-				reason: "panel test",
-				expectedIdentity: targetIdentity(record),
-			}),
-		);
-		assert.ok(disabled.op === "lifecycle" && /Disabled panel-rule/.test(disabled.outcome));
-		await assert.rejects(
-			call({
-				op: "lifecycle",
-				verb: "enable",
-				id: "panel-rule",
-				reason: "stale",
-				expectedIdentity: targetIdentity(record),
-			}),
-			/identity|changed/i,
-			"a stale target identity refuses",
-		);
 		const state = readPanelAnswer({ op: "inspect", view: "state" }, await answer({ op: "inspect", view: "state" }));
 		assert.ok(state.op === "inspect" && /observationPeriods/.test(state.text));
-		const revision = readPanelAnswer(
-			{ op: "reset-revision", id: "--all" },
-			await answer({ op: "reset-revision", id: "--all" }),
-		);
-		assert.ok(revision.op === "reset-revision" && /^[a-f0-9]{12}$/.test(revision.revision));
-		const reset = readPanelAnswer(
-			{ op: "reset", id: "--all", reason: "panel", revision: revision.revision },
-			await answer({ op: "reset", id: "--all", reason: "panel", revision: revision.revision }),
-		);
-		assert.ok(reset.op === "reset" && /new policy observation period/.test(reset.outcome));
 		await assert.rejects(call({ op: "steal" }), /not supported/);
 	} finally {
 		await fixture.close();
 	}
 });
 
-test("the attached view's Data actions set, set-file and remove through the owner route with reviews and stale refusals", async () => {
+test("the attached panel reads data lists and binding details through the owner route", async () => {
 	const fixture = await openFixture();
 	try {
 		const host = hostFor(fixture.directory, fixture.harness);
 		await createPolicyDurableExtension(host);
-		let beforeApply: (() => Promise<void>) | undefined;
-		const request = async (data: unknown) => {
-			const args = String((data as { args?: string }).args);
-			if ((data as { op?: string }).op === "data" && / exact$|approveRevision/.test(args) && beforeApply) {
-				const run = beforeApply;
-				beforeApply = undefined;
-				await run();
-			}
-			return (await policyPanelCommand.run({
+		const data = {
+			name: "panel-table",
+			kind: "table" as const,
+			source: "test",
+			capturedAt: 1,
+			rows: [{ key: "alias", value: "canonical" }],
+		};
+		await fixture.policy.setData(
+			{ ...data, revision: namedDataRevision(data) },
+			null,
+			makeRuleAudit({ sessionManager: { getSessionId: () => "panel-data" }, model: null }, "command"),
+		);
+		for (const [args, evidence] of [
+			["list", /panel-table/],
+			["show panel-table", /canonical/],
+		] as const) {
+			const request = { op: "data", args } as const;
+			const result = await policyPanelCommand.run({
 				args: "",
-				data: data as never,
+				data: request,
 				origin: "operator",
 				conversation: fixture.root,
 				context,
 				host,
 				invocationId: "panel-data",
-			})) as { text: string; data?: never };
-		};
-		const layers: Array<{ view: View; controller: AbortController }> = [];
-		const notices: string[] = [];
-		let decisionComplete: (() => void) | undefined;
-		const panelHost = (controller: AbortController): PanelHost => ({
-			theme: plainTheme,
-			target: { id: String(fixture.root.id), label: "root" },
-			signal: controller.signal,
-			requestRender: () => {},
-			notify: (text, level) => {
-				notices.push(text);
-				if (level === "success" || level === "error") decisionComplete?.();
-			},
-			push: (open) => {
-				const child = new AbortController();
-				layers.push({ view: open(panelHost(child)), controller: child });
-			},
-			back: () => {
-				const index = layers.findIndex((layer) => layer.controller === controller);
-				for (const layer of layers.splice(Math.max(1, index))) layer.controller.abort();
-			},
-			close: () => {},
-			request,
-		});
-		layers.push({ view: operatorPanel().open(panelHost(new AbortController())), controller: new AbortController() });
-		const top = () => layers.at(-1)?.view;
-		const rendered = () => (top()?.render(110, 24) ?? []).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
-		const shows = (pattern: RegExp) => () =>
-			rendered().some((line) => pattern.test(line)) || notices.some((notice) => pattern.test(notice));
-		/** The frame shows a view's title in its breadcrumb; here the title is read from the view. */
-		const titled = (title: string) => () => top()?.title === title;
-		/** Owner reads touch the store, so waits poll the rendered view against a deadline instead of counting turns. */
-		const until = async (ready: () => boolean | Promise<boolean>, what: string) => {
-			for (let step = 0; step < 500; step++) {
-				if (await ready()) return;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-			assert.fail(`${what} within 5 s:\n${rendered().join("\n")}\n${notices.join("\n")}`);
-		};
-		const act = (label: string) => {
-			const action = top()
-				?.actions?.()
-				.find((candidate) => candidate.label === label);
-			assert.ok(
-				action,
-				`no ${label}: ${top()
-					?.actions?.()
-					.map((candidate) => candidate.label)
-					.join(", ")}`,
-			);
-			action.run();
-		};
-		const typeText = (text: string) => {
-			for (const key of text) top()?.handleInput(key);
-		};
-		const approveReview = async (label: string) => {
-			for (let page = 0; page < 200 && !shows(/All \d+ lines read/)(); page++) top()?.handleInput("\u001b[6~");
-			const completed = deferred();
-			decisionComplete = completed.resolve;
-			try {
-				act(label);
-				await completed.promise;
-			} finally {
-				decisionComplete = undefined;
-			}
-		};
-		await until(shows(/\d+ rules/), "the registry loads");
-		top()?.focusNext?.(true);
-		for (let step = 0; step < 3; step++) top()?.handleInput("\u001b[C");
-		top()?.handleInput("\r");
-		await until(shows(/No named policy data/), "the Data scope lists the bindings");
-		act("Set data…");
-		typeText(
-			JSON.stringify({ data: { name: "panel-table", kind: "table", rows: [{ key: "alias", value: "canonical" }] } }),
-		);
-		act("Review change");
-		await until(titled("Approve policy data"), "the complete review shows before any change");
-		assert.equal((await fixture.policy.snapshot()).data.size, 0, "nothing changed before approval");
-		await approveReview("Set policy data");
-		await until(
-			async () => Boolean((await fixture.policy.snapshot()).data.get("panel-table")),
-			"the approved change applies",
-		);
-		const bound = (await fixture.policy.snapshot()).data.get("panel-table");
-		assert.ok(bound, "approval applied the reviewed artifact");
-		assert.equal(bound.source, "operator");
-		assert.equal(layers.length, 1, "the review and the form leave after the change applies");
-
-		act("Set data…");
-		typeText(
-			JSON.stringify({ data: { name: "panel-table", kind: "table", rows: [{ key: "alias", value: "changed" }] } }),
-		);
-		beforeApply = async () => {
-			const current = (await fixture.policy.snapshot()).data.get("panel-table");
-			assert.ok(current);
-			const raced = { ...current, rows: [{ key: "alias", value: "raced" }] };
-			const { namedDataRevision } = await import("./local-rules.ts");
-			raced.revision = namedDataRevision(raced as never);
-			await fixture.policy.setData(
-				raced as never,
-				current.revision,
-				makeRuleAudit({ sessionManager: { getSessionId: () => "other" }, model: null }, "command"),
-			);
-		};
-		act("Review change");
-		await until(titled("Approve policy data"), "the second review shows");
-		await approveReview("Set policy data");
-		await until(shows(/revision changed|refused/i), "a binding changed after the review refuses");
-		assert.equal(
-			(await fixture.policy.snapshot()).data.get("panel-table")?.rows[0]?.value,
-			"raced",
-			"the stale approval changed nothing",
-		);
-		// Cancel on the review leaves the form too, back to the data list.
-		act("Cancel");
-		assert.equal(layers.length, 1);
-
-		const file = join(fixture.directory, "panel-data.json");
-		await writeFile(
-			file,
-			JSON.stringify({
-				data: { name: "panel-file", kind: "table", source: "file", capturedAt: 1, rows: [{ key: "k", value: "v" }] },
-				expectedRevision: null,
-			}),
-		);
-		act("Set from file…");
-		typeText(JSON.stringify({ path: "panel-data.json" }));
-		act("Review change");
-		await until(titled("Approve policy data"), "the file review shows");
-		await approveReview("Set policy data");
-		await until(
-			async () => Boolean((await fixture.policy.snapshot()).data.get("panel-file")),
-			"set-file resolves the path against the bound conversation's cwd and applies",
-		);
-
-		await until(shows(/panel-file/), "the list shows the file binding");
-		for (
-			let step = 0;
-			step < 5 && !rendered().some((line) => line.startsWith("›panel-file") || line.includes("› panel-file"));
-			step++
-		)
-			top()?.handleInput("\u001b[B");
-		const selected = (top() as unknown as { selected?: { name?: string } }).selected;
-		assert.equal(selected?.name, "panel-file", rendered().join("\n"));
-		act("Remove…");
-		await until(titled("Remove policy data"), "the removal review shows");
-		await approveReview("Remove policy data");
-		await until(
-			async () => (await fixture.policy.snapshot()).data.get("panel-file") === undefined,
-			"remove applies the reviewed binding revision",
-		);
-		await until(shows(/panel-table/), "the list shows the remaining binding");
-		const events = (await readFile(join(fixture.directory, "policy", "rules.jsonl"), "utf8"))
-			.split("\n")
-			.filter(Boolean)
-			.map((line) => JSON.parse(line) as { kind?: string; audit?: { surface?: string } });
-		const surfaces = events.filter((event) => event.kind === "data").map((event) => event.audit?.surface);
-		assert.deepEqual(
-			surfaces,
-			["panel", "command", "panel", "panel"],
-			"the view's set, set-file and remove carry the panel audit; the raced write keeps its own",
-		);
+			});
+			assert.notEqual(typeof result, "string");
+			const answer = readPanelAnswer(request, typeof result === "string" ? undefined : result.data);
+			assert.equal(answer.op, "data");
+			assert.match(answer.outcome, evidence);
+			assert.deepEqual(deserializeSnapshot(answer.snapshot).data.get(data.name)?.rows, data.rows);
+		}
 	} finally {
 		await fixture.close();
 	}

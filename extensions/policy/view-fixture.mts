@@ -1,6 +1,5 @@
 /** Rule, proposal, activity and registry fixtures shared by the policy content and view tests. */
 
-import assert from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { View, ViewHost } from "./frame.ts";
@@ -150,21 +149,18 @@ export const viewTheme = {
 	strikethrough: (text: string) => text,
 } as Theme;
 
-const PAGE_DOWN = "\u001b[6~";
 const text = (lines: readonly string[]) => lines.map((line) => stripVTControlCharacters(line)).join("\n");
 const theme = viewTheme;
 
 /** A minimal frame: a stack of views with their own signals, as Frame provides them. */
 export function viewStack() {
 	const layers: Array<{ view: View; controller: AbortController }> = [];
-	const notices: string[] = [];
-	let closed = false;
 	const host = (controller: AbortController): ViewHost => ({
 		theme,
 		target: { id: "session", label: "This session · work" },
 		signal: controller.signal,
 		requestRender: () => {},
-		notify: (message, kind) => notices.push(`${kind ?? "info"}:${message}`),
+		notify: () => {},
 		push: (open) => {
 			const child = new AbortController();
 			layers.push({ view: open(host(child)), controller: child });
@@ -173,42 +169,15 @@ export function viewStack() {
 			const index = layers.findIndex((layer) => layer.controller === controller);
 			for (const layer of layers.splice(Math.max(1, index))) layer.controller.abort();
 		},
-		close: () => {
-			closed = true;
-		},
+		close: () => {},
 	});
 	const root = new AbortController();
 	const top = () => layers.at(-1)?.view;
 	return {
-		notices,
-		closed: () => closed,
 		mount(open: (host: ViewHost) => View) {
 			layers.push({ view: open(host(root)), controller: root });
 		},
 		top,
-		depth: () => layers.length,
 		screen: (width = 120, height = 30) => text(top()?.render(width, height) ?? []),
-		action(label: string) {
-			const action = top()
-				?.actions?.()
-				.find((candidate) => candidate.label === label);
-			assert.ok(
-				action,
-				`no action ${label}; have ${top()
-					?.actions?.()
-					.map((candidate) => candidate.label)
-					.join(", ")}`,
-			);
-			return action;
-		},
-		/** Page through the view until it reports every line read, as an operator reading to the end. */
-		readAll(width = 100, height = 8) {
-			for (let page = 0; page < 200; page++) {
-				const shown = text(top()?.render(width, height) ?? []);
-				if (/All \d+ lines read/.test(shown)) return;
-				top()?.handleInput(PAGE_DOWN);
-			}
-			assert.fail("the review never reported a complete read");
-		},
 	};
 }

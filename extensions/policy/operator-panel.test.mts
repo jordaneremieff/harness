@@ -1,4 +1,4 @@
-/** The attached-terminal policy view: the shared view and artifact review over a host request route. */
+/** The attached-terminal policy view: the shared view over a host request route. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
@@ -58,7 +58,6 @@ function snapshot(): RuleSnapshot {
 function hostFixture(answers: Partial<Record<string, (request: Record<string, unknown>) => unknown>> = {}) {
 	const requests: Record<string, unknown>[] = [];
 	const layers: Array<{ view: View; controller: AbortController }> = [];
-	const notices: string[] = [];
 	const answer = async (data: JsonValue) => {
 		const request = data as Record<string, unknown>;
 		requests.push(request);
@@ -75,15 +74,6 @@ function hostFixture(answers: Partial<Record<string, (request: Record<string, un
 					scope: { cwd: "/work" },
 				} as unknown as JsonValue,
 			};
-		if (request.op === "lifecycle")
-			return {
-				text: "ok",
-				data: {
-					op: "lifecycle",
-					outcome: `Disabled ${String(request.id)}.`,
-					snapshot: serializeSnapshot(snapshot()),
-				} as unknown as JsonValue,
-			};
 		if (request.op === "refresh")
 			return { text: "ok", data: { op: "refresh", snapshot: serializeSnapshot(snapshot()) } as unknown as JsonValue };
 		throw new Error(`unexpected ${String(request.op)}`);
@@ -93,7 +83,7 @@ function hostFixture(answers: Partial<Record<string, (request: Record<string, un
 		target: { id: "conversation-1", label: "Reviewer · work" },
 		signal: controller.signal,
 		requestRender: () => {},
-		notify: (text) => notices.push(text),
+		notify: () => {},
 		push: (open) => {
 			const child = new AbortController();
 			layers.push({ view: open(host(child)), controller: child });
@@ -110,67 +100,19 @@ function hostFixture(answers: Partial<Record<string, (request: Record<string, un
 	const top = () => layers.at(-1)?.view;
 	return {
 		requests,
-		notices,
-		top,
-		depth: () => layers.length,
 		screen: () => (top()?.render(120, 24) ?? []).map((line) => stripVTControlCharacters(line)).join("\n"),
-		action(label: string) {
-			const action = top()
-				?.actions?.()
-				.find((candidate) => candidate.label === label);
-			assert.ok(action, `no action ${label}`);
-			return action;
-		},
-		type(text: string) {
-			for (const key of text) top()?.handleInput(key);
-		},
 	};
 }
 
-test("the view loads the registry through the host and runs a lifecycle control with a reason and the shown target identity", async () => {
+test("the view loads the registry through the host", async () => {
 	const f = hostFixture();
 	assert.match(f.screen(), /Reading the policy registry/);
 	await flush();
 	assert.match(f.screen(), /local\.scan/);
 	assert.deepEqual(f.requests[0], { op: "load" });
-	f.action("Disable…").run();
-	f.type("panel reason");
-	f.action("Disable rule").run();
-	await flush();
-	const lifecycle = f.requests.find((request) => request.op === "lifecycle");
-	assert.ok(lifecycle, JSON.stringify(f.requests));
-	assert.equal(lifecycle.verb, "disable");
-	assert.equal(lifecycle.id, "local.scan");
-	assert.equal(lifecycle.reason, "panel reason");
-	assert.equal(typeof lifecycle.expectedIdentity, "string");
-	assert.ok(f.notices.includes("Disabled local.scan."));
-	assert.equal(f.depth(), 1);
 });
 
-test("a cancelled form sends no control, and a host refusal keeps the form and refreshes the registry", async () => {
-	const f = hostFixture({
-		lifecycle: () => {
-			throw new Error("target identity changed");
-		},
-	});
-	await flush();
-	f.action("Disable…").run();
-	f.action("Cancel").run();
-	assert.equal(f.requests.filter((request) => request.op === "lifecycle").length, 0, "a cancelled form sends nothing");
-	f.action("Disable…").run();
-	f.type("retry reason");
-	f.action("Disable rule").run();
-	await flush();
-	assert.equal(f.requests.filter((request) => request.op === "lifecycle").length, 1);
-	assert.match(f.screen(), /target identity changed/);
-	assert.equal(f.depth(), 2, "the staged form stays after a refusal");
-	assert.ok(
-		f.requests.some((request) => request.op === "refresh"),
-		"a refusal refreshes the registry",
-	);
-});
-
-test("an unreadable registry is reported in the view, and the request union refuses an exact effect", async () => {
+test("an unreadable registry is reported and inspection validates call ids", async () => {
 	const f = hostFixture({
 		load: () => {
 			throw new Error("store locked");
@@ -178,7 +120,6 @@ test("an unreadable registry is reported in the view, and the request union refu
 	});
 	await flush();
 	assert.match(f.screen(), /store locked/);
-	assert.throws(() => readPanelRequest({ op: "approve", proposalId: "x", effect: "exact" }), /steer or block/);
 	for (const id of ["call:parent/nested", "call:item|provider", `call:${"x".repeat(256)}`])
 		assert.deepEqual(readPanelRequest({ op: "inspect", view: "explain", id }), { op: "inspect", view: "explain", id });
 	for (const id of ["call:", "call:a\u0000b", "call:a\u0085b", `call:${"x".repeat(257)}`])

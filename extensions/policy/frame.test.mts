@@ -3,9 +3,7 @@ import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { Form } from "./form.ts";
-import { Frame, type ViewHost } from "./frame.ts";
-import { ArtifactReview } from "./operator-view.ts";
+import { Frame } from "./frame.ts";
 import { viewTheme } from "./view-fixture.mts";
 
 initTheme("dark");
@@ -89,73 +87,4 @@ test("the More shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt
 		frame.handleInput(data);
 		assert.match(screen(frame).at(-1) ?? "", /esc close menu/u, JSON.stringify(data));
 	}
-});
-
-test("filtered choices stage a value and Escape closes More before it cancels", () => {
-	const submits: string[] = [];
-	const frame = makeFrame(
-		(host) =>
-			new Form({
-				title: "Policy",
-				heading: "Select an effect",
-				fields: [
-					{
-						kind: "choice",
-						id: "effect",
-						label: "Effect",
-						filter: true,
-						choices: [
-							{ value: "steer", label: "Steer" },
-							{ value: "block", label: "Block" },
-							{ value: "exact", label: "Exact" },
-						],
-					},
-				],
-				action: { label: "Read artifact" },
-				host,
-				submit: async (values) => {
-					submits.push(values.effect ?? "");
-					return undefined;
-				},
-			}),
-	);
-	assert.match(screen(frame).at(-1) ?? "", /ctrl\+n more/);
-	frame.handleInput("x");
-	assert.equal(frame.editing, true, "x goes into the filter");
-	assert.match(screen(frame).join("\n"), /Effect\s+Exact/);
-	assert.deepEqual(submits, [], "selection does not submit");
-	frame.handleInput("\u000e");
-	assert.match(screen(frame).at(-1) ?? "", /esc close menu/);
-	frame.handleInput("\u001b");
-	assert.equal(frame.editing, true);
-	assert.deepEqual(submits, []);
-	frame.handleInput("\u001b");
-	assert.equal(frame.viewTitle, undefined);
-	assert.deepEqual(submits, []);
-});
-
-test("rows painted beneath More do not count as read", () => {
-	let parent: ViewHost | undefined;
-	const frame = makeFrame((host) => {
-		parent = host;
-		return { title: "Policy", render: () => [], handleInput: () => false };
-	});
-	parent?.push(
-		(host) =>
-			new ArtifactReview({
-				host,
-				title: "Review",
-				artifact: Array.from({ length: 18 }, (_, row) => `Row ${row + 1}`).join("\n"),
-				label: "Approve proposal",
-				decide: () => assert.fail("unread review cannot approve"),
-			}),
-	);
-	// The narrow key row puts the final action in More.
-	assert.match(screen(frame, 42).at(-1) ?? "", /x more/);
-	frame.handleInput("\u001b[6~");
-	frame.handleInput("x");
-	assert.match(screen(frame, 42).join("\n"), /More/);
-	assert.match(frame.viewActions[0]?.disabled ?? "", /Read every line/);
-	frame.handleInput("\u001b");
-	assert.match(screen(frame, 42).join("\n"), /All 18 lines read/);
 });

@@ -3,19 +3,16 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, mock, test } from "node:test";
-import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { PACKAGE_CATALOG } from "./catalog.ts";
 import registerPolicy from "./index.ts";
-import { RULES_FILE, type RuleEvent, RuleRegistry, validateRuleEvent } from "./local-rules.ts";
+import { namedDataRevision, RULES_FILE, type RuleEvent, RuleRegistry, validateRuleEvent } from "./local-rules.ts";
 import { fileURLToPath } from "node:url";
 import type { Frame } from "./frame.ts";
 import { PolicyProposeParams } from "./tools.ts";
 
 /** The policy entrypoint; the command and shortcut open its ordinary view. */
 const POLICY_ENTRY = fileURLToPath(new URL("./index.ts", import.meta.url));
-const PAGE_DOWN = "\u001b[6~";
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** A small synchronous event bus, as Pi's extension bus delivers publications and frame requests. */
@@ -223,6 +220,24 @@ async function callTool(tool: RegisteredTool, params: unknown, ctx: unknown): Pr
 }
 
 /** Open the policy frame once through `open`, run the script against it, then close it with its Close control. */
+async function steerCatRule(pi: Awaited<ReturnType<typeof setup>>["pi"], ctx: unknown, reason: string) {
+	const id = "routing.cat-read";
+	const control = pi.tool("policy_control");
+	const current = await callTool(control, { operation: "inspect", id }, ctx);
+	await callTool(
+		control,
+		{
+			operation: "effect",
+			id,
+			revision: (current.details as { revision: string }).revision,
+			effect: "steer",
+			reason,
+			authorization: "The operator chose the steer effect for this rule.",
+		},
+		ctx,
+	);
+}
+
 async function driveFrame(
 	ctx: { ui: Record<string, unknown> },
 	open: () => unknown,
@@ -264,25 +279,6 @@ async function until(frame: Frame, pattern: RegExp): Promise<string> {
 }
 
 /** Run one labelled action of the view the operator reads, as its control would. */
-function act(frame: Frame, label: string): void {
-	const action = frame.viewActions.find((candidate) => candidate.label === label);
-	assert.ok(action, `no action ${label}: ${frame.viewActions.map((candidate) => candidate.label).join(", ")}`);
-	assert.equal(action.disabled, undefined, `${label} is unavailable: ${action.disabled}`);
-	action.run();
-}
-
-function typeText(frame: Frame, text: string): void {
-	for (const character of text) frame.handleInput(character);
-}
-
-/** Focus the filter field with `/`, type to filter the list, then return to the list. */
-function filterTo(frame: Frame, text: string): void {
-	frame.handleInput("/");
-	typeText(frame, text);
-	frame.handleInput("\r");
-}
-
-/** Move from the list to the scope row, step right, and return to the list. */
 function scopeRight(frame: Frame, steps: number): void {
 	frame.handleInput("\u001b[Z");
 	for (let step = 0; step < steps; step++) frame.handleInput("\u001b[C");
@@ -290,62 +286,6 @@ function scopeRight(frame: Frame, steps: number): void {
 }
 
 /** Page through a complete artifact review until it reports every line read. */
-async function readArtifact(frame: Frame): Promise<void> {
-	for (let page = 0; page < 400; page++) {
-		if (/All \d+ lines read/.test(frameText(frame))) return;
-		frame.handleInput(PAGE_DOWN);
-		await turn();
-	}
-	throw new Error("the review never reported a complete read");
-}
-
-function acceptReview(
-	factory: (tui: unknown, theme: unknown, keys: unknown, done: () => void) => Frame,
-): Promise<void> {
-	return new Promise((resolve, reject) => {
-		const frame = factory(
-			{ terminal: { rows: 40, columns: 120 }, requestRender() {} },
-			theme,
-			{ getKeys: () => [] },
-			resolve,
-		);
-		readArtifact(frame).then(() => frame.handleInput("\r"), reject);
-	});
-}
-
-/** The footer row as drawn, without colour codes. */
-function footer(frame: Frame, width = 200): string {
-	const lines = frame.render(width);
-	return stripVTControlCharacters(lines.at(-1) ?? "");
-}
-
-/** Click the footer control drawn as `label`, at the position the last render gave it. */
-function clickFooter(frame: Frame, label: string, width = 200): void {
-	const lines = frame.render(width);
-	const row = stripVTControlCharacters(lines.at(-1) ?? "");
-	const at = row.indexOf(label);
-	assert.ok(at >= 0, `no footer control ${label} in: ${row}`);
-	const event: TuiMouseEvent = {
-		type: "click",
-		button: "left",
-		x: at,
-		y: lines.length - 1,
-		screenX: at,
-		screenY: lines.length - 1,
-		width,
-		height: lines.length,
-		shift: false,
-		alt: false,
-		ctrl: false,
-	};
-	assert.ok(frame.handleMouse(event)?.handled, `${label} is clickable`);
-}
-
-/** The final action of an open artifact review. */
-function decideAction(frame: Frame) {
-	return frame.viewActions.find((action) => action.id === "decide");
-}
-
 describe("registration and lazy catalog use", () => {
 	for (const [state, bytes, expected] of [
 		["healthy", undefined, /No rule or pending proposal/],
@@ -762,80 +702,30 @@ describe("unified tools and command gates", () => {
 		assert.deepEqual(await storedEvents(dir), before, "Preview validation never changes authority");
 	});
 
-	it("completes data actions, stored names, exact revisions, and whole-state reset", async () => {
-		const { pi, ctx, notifications } = await setup();
-		const command = pi.command();
+	it("completes names for read-only data inspection", async () => {
+		const { dir, pi } = await setup();
 		const completions = async (prefix: string) =>
 			((await pi.completions()(prefix)) as Array<{ value: string }>).map((item) => item.value);
-		assert.deepEqual(await completions("data "), [
-			"data list",
-			"data show",
-			"data set",
-			"data set-file",
-			"data remove",
-		]);
 		assert.deepEqual(await completions("data show "), []);
-		assert.deepEqual(await completions("reset --"), ["reset --all"]);
-		const artifact = {
-			expectedRevision: null,
-			data: { name: "rooms", kind: "table", source: "test", capturedAt: 1, rows: [{ key: "lobby", value: "1" }] },
+		const data = {
+			name: "rooms",
+			kind: "table" as const,
+			source: "test",
+			capturedAt: 1,
+			rows: [{ key: "lobby", value: "1" }],
 		};
-		await command.handler(`data set ${JSON.stringify(artifact)}`, { ...ctx, mode: "rpc" } as never);
-		const approval = (notifications.at(-1)?.message ?? "").match(/\/policy data set (.+)/)?.[1];
-		assert.ok(approval);
-		await command.handler(`data set ${approval}`, ctx as never);
-		assert.equal(notifications.at(-1)?.type, "info");
+		await new RuleRegistry(dir).setData({ ...data, revision: namedDataRevision(data) }, null, {
+			surface: "command",
+			at: "2026-09-14T00:00:00.000Z",
+			session: "test",
+			model: null,
+		});
 		assert.deepEqual(await completions("data show ro"), ["data show rooms"]);
-		assert.deepEqual(await completions("data remove "), ["data remove rooms"]);
-		const [remove] = await completions("data remove rooms ");
-		assert.match(remove, /^data remove rooms [a-f0-9]{12}$/);
-		assert.deepEqual(await completions(`${remove} `), [`${remove} exact`]);
-		assert.deepEqual(await completions("data remove rooms 000000000000 "), []);
-		await command.handler(`${remove} exact`, ctx as never);
-		assert.deepEqual(await completions("data show "), []);
-		assert.deepEqual(await completions("data remove rooms "), []);
 	});
-	it("resolves set-file paths against the command context and commits only after exact approval", async () => {
-		const { dir, pi, notifications } = await setup();
-		const cwd = await mkdtemp(join(tmpdir(), "policy-data-cwd-"));
-		await writeFile(
-			join(cwd, "table.json"),
-			JSON.stringify({
-				expectedRevision: null,
-				data: {
-					name: "rooms",
-					kind: "table",
-					collation: "ascii-case-insensitive",
-					source: "operator-file",
-					capturedAt: 1,
-					rows: [{ key: "Lobby", value: "room-7" }],
-				},
-			}),
-		);
-		const ctx = context(notifications, { cwd, mode: "rpc", hasUI: true });
-		const command = pi.command();
-		await command.handler('data set-file {"path":"table.json"}', ctx as never);
-		assert.equal(
-			(await storedEvents(dir)).some((event) => event.kind === "data" && event.operation === "set"),
-			false,
-		);
-		const message = notifications.at(-1)?.message ?? "";
-		const revision = message.match(/"approveRevision":"([a-f0-9]{12})"/)?.[1];
-		assert.ok(revision, message);
-		await command.handler(
-			`data set-file ${JSON.stringify({ path: "table.json", approveRevision: revision })}`,
-			ctx as never,
-		);
-		const events = (await storedEvents(dir)).filter((event) => event.kind === "data" && event.operation === "set");
-		assert.equal(events.length, 1);
-		if (events[0].kind === "data" && events[0].operation === "set") {
-			assert.equal(events[0].data.source, "operator-file");
-			assert.equal(events[0].data.capturedAt, 1);
-		}
-	});
+
 	it("policy_rules reports record definitions, overrides, proposals, context, and health", async () => {
 		const { pi, ctx } = await setup();
-		await pi.command().handler("effect routing.cat-read steer operator calibration", ctx as never);
+		await steerCatRule(pi, ctx, "Operator calibration.");
 		const proposed = await callTool(
 			pi.tool("policy_propose"),
 			{
@@ -871,7 +761,7 @@ describe("unified tools and command gates", () => {
 	});
 
 	it("agent add remains inert until exact operator approval, then declarative matching joins package dispatch", async () => {
-		const { pi, ctx, notifications } = await setup("enforce");
+		const { pi, ctx } = await setup("enforce");
 		const propose = pi.tool("policy_propose");
 		const result = await callTool(
 			propose,
@@ -888,7 +778,7 @@ describe("unified tools and command gates", () => {
 			},
 			ctx,
 		);
-		const proposalId = (result.details as { proposalId: string }).proposalId;
+		const approval = result.details as { proposalId: string; proposalRevision: string };
 		assert.match((result.content as Array<{ text: string }>)[0].text, /inert until operator approval/);
 		assert.equal(
 			await pi.emit(
@@ -899,10 +789,16 @@ describe("unified tools and command gates", () => {
 			undefined,
 		);
 
-		await pi.command().handler(`approve ${proposalId}`, ctx as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Policy approval canceled/);
-		await pi.command().handler(`approve ${proposalId} block`, ctx as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Approved add proposal/);
+		await callTool(
+			pi.tool("policy_approve"),
+			{
+				proposalId: approval.proposalId,
+				proposalRevision: approval.proposalRevision,
+				effect: "block",
+				authorization: "The operator approved this exact proposal as a block.",
+			},
+			ctx,
+		);
 		const blocked = (await pi.emit(
 			"tool_call",
 			{ toolName: "bash", toolCallId: "after", input: { command: "scan --all target" } },
@@ -927,9 +823,32 @@ describe("unified tools and command gates", () => {
 			},
 			ctx,
 		);
-		const proposalId = (proposed.details as { proposalId: string }).proposalId;
-		const command = pi.command();
-		await command.handler(`approve ${proposalId} block`, ctx as never);
+		const { proposalId, proposalRevision } = proposed.details as { proposalId: string; proposalRevision: string };
+		await callTool(
+			pi.tool("policy_approve"),
+			{
+				proposalId,
+				proposalRevision,
+				effect: "block",
+				authorization: "The operator approved this exact proposal.",
+			},
+			ctx,
+		);
+		const reset = async (id: string, reason: string) => {
+			const preview = await callTool(pi.tool("policy_control"), { operation: "reset-preview", id }, ctx);
+			const { revision } = preview.details as { revision: string };
+			await callTool(
+				pi.tool("policy_control"),
+				{
+					operation: "reset",
+					id,
+					revision,
+					reason,
+					authorization: "The operator requested this reset.",
+				},
+				ctx,
+			);
+		};
 		const periods = async () => {
 			const result = await callTool(pi.tool("policy_rules"), { view: "state" }, ctx);
 			return (
@@ -939,7 +858,7 @@ describe("unified tools and command gates", () => {
 			).observationPeriods;
 		};
 		const before = await periods();
-		await command.handler("reset all selected rule", ctx as never);
+		await reset("all", "Selected rule.");
 		const selected = await periods();
 		assert.notEqual(
 			selected.find((entry) => entry.id === "all")?.generation,
@@ -948,70 +867,8 @@ describe("unified tools and command gates", () => {
 		const other = before.find((entry) => entry.id !== "all");
 		assert.ok(other);
 		assert.equal(selected.find((entry) => entry.id === other.id)?.generation, other.generation);
-		await command.handler("reset --all whole runtime", ctx as never);
+		await reset("--all", "Whole runtime.");
 		assert.notEqual((await periods()).find((entry) => entry.id === other.id)?.generation, other.generation);
-	});
-
-	it("approves command replacements only with both effect and exact revision", async () => {
-		const { pi, ctx, notifications } = await setup("enforce");
-		const proposalTool = pi.tool("policy_propose");
-		const added = await callTool(
-			proposalTool,
-			{
-				operation: "add",
-				id: "local.replace",
-				purpose: "Keep search output bounded.",
-				authority: "steer-or-block",
-				reason: "Initial rule",
-				note: "Bound the command.",
-				match: { command: "scan" },
-			},
-			ctx,
-		);
-		const addId = (added.details as { proposalId: string }).proposalId;
-		const command = pi.command();
-		await command.handler(`approve ${addId} block`, ctx as never);
-		const inspected = await callTool(pi.tool("policy_rules"), {}, ctx);
-		const rulesText = (inspected.content as Array<{ text: string }>)[0].text;
-		const revision = /local\.replace[^\n]*\n\s+definition: revision=([0-9a-f]{12})/.exec(rulesText)?.[1];
-		assert.ok(revision);
-		const replaced = await callTool(
-			proposalTool,
-			{
-				operation: "replace",
-				id: "local.replace",
-				purpose: "Keep search output bounded.",
-				authority: "steer-or-block",
-				expectedRevision: revision,
-				reason: "New command",
-				note: "Bound the new command.",
-				match: { command: "walk" },
-			},
-			ctx,
-		);
-		const details = replaced.details as { proposalId: string; proposalRevision: string };
-		await command.handler(`approve ${details.proposalId} exact ${details.proposalRevision}`, ctx as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Selectable replacement approval requires/);
-		const completions = (await pi.completions()(`approve ${details.proposalId} `)) as Array<{ value: string }>;
-		assert.deepEqual(
-			completions.map((row) => row.value),
-			[
-				`approve ${details.proposalId} steer ${details.proposalRevision}`,
-				`approve ${details.proposalId} block ${details.proposalRevision}`,
-			],
-		);
-		await command.handler(`approve ${details.proposalId} block ${details.proposalRevision}`, ctx as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Approved replace proposal/);
-		assert.equal(
-			(
-				(await pi.emit(
-					"tool_call",
-					{ toolName: "bash", toolCallId: "replacement", input: { command: "walk" } },
-					ctx,
-				)) as { block: boolean }
-			).block,
-			true,
-		);
 	});
 
 	it("the agent can only leave a disable proposal pending", async () => {
@@ -1026,222 +883,8 @@ describe("unified tools and command gates", () => {
 		assert.match((rules.content as Array<{ text: string }>)[0].text, new RegExp(proposalId));
 	});
 
-	it("requires reasons for every direct change and composes package overrides", async () => {
-		const { dir, pi, ctx, notifications } = await setup();
-		const command = pi.command();
-		for (const verb of ["disable routing.cat-read", "enable routing.cat-read", "retire routing.cat-read"] as const) {
-			await command.handler(verb, ctx as never);
-			assert.match(notifications.at(-1)?.message ?? "", /Policy control canceled/);
-		}
-		await command.handler("effect routing.cat-read steer", ctx as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Policy control canceled/);
-		assert.equal((await storedEvents(dir)).length, 1, "reasonless changes must append no authority event");
-
-		await command.handler("effect routing.cat-read steer calibrated failure cost", ctx as never);
-		await command.handler("disable routing.cat-read temporary context", ctx as never);
-		let result = await callTool(pi.tool("policy_rules"), {}, ctx);
-		let text = (result.content as Array<{ text: string }>)[0].text;
-		assert.match(text, /routing\.cat-read.*state=disabled.*effect=steer.*override reason=temporary context/);
-		await command.handler("enable routing.cat-read context restored", ctx as never);
-		result = await callTool(pi.tool("policy_rules"), {}, ctx);
-		text = (result.content as Array<{ text: string }>)[0].text;
-		assert.match(text, /routing\.cat-read.*state=active.*effect=steer.*override reason=context restored/);
-	});
-
-	it("guides incomplete TUI controls with safe labels and refuses changes during a prompt", async () => {
-		const { pi, ctx, dir, notifications } = await setup();
-		const registry = new RuleRegistry(dir);
-		const command = pi.command();
-		const prompts: Array<{ title: string; kind: string }> = [];
-		const guided = {
-			...ctx,
-			ui: {
-				...(ctx as { ui: object }).ui,
-				select: async (title: string, choices: string[], options?: Parameters<ExtensionContext["ui"]["select"]>[2]) => {
-					prompts.push({ title, kind: options?.blockedKind ?? "question" });
-					for (const choice of choices) assert.doesNotMatch(choice, /[\u0000-\u001f\u007f-\u009f]/);
-					return choices.find((choice) => choice.startsWith("local.guided")) ?? choices[0];
-				},
-				input: async () => "Selected reason.",
-				custom: acceptReview,
-			},
-		};
-		await callTool(
-			pi.tool("policy_propose"),
-			{
-				operation: "add",
-				id: "local.guided",
-				purpose: "Bound\u001b[31m scans.\nSafely.",
-				authority: "steer-or-block",
-				reason: "Selected rule.",
-				note: "Bound scans.",
-				match: { command: "scan" },
-			},
-			ctx,
-		);
-		await command.handler("approve", guided as never);
-		assert.equal((await registry.snapshot()).pending.length, 0);
-		assert.deepEqual(prompts.slice(0, 2), [
-			{ title: "Approve which policy proposal?", kind: "question" },
-			{ title: "Effect for local.guided", kind: "question" },
-		]);
-		for (const args of ["disable local.guided", "enable local.guided", "effect local.guided", "reset local.guided"]) {
-			await command.handler(args, guided as never);
-			assert.equal(notifications.at(-1)?.type, "info", notifications.at(-1)?.message);
-			assert.doesNotMatch(notifications.at(-1)?.message ?? "", /Usage:|failed|canceled/);
-		}
-		const stale = {
-			...guided,
-			ui: {
-				...guided.ui,
-				input: async () => {
-					await registry.setEffect("local.guided", "block", "Concurrent effect.", {
-						surface: "command",
-						at: new Date().toISOString(),
-						session: "concurrent",
-						model: null,
-					});
-					return "Pause this rule.";
-				},
-			},
-		};
-		await command.handler("disable local.guided", stale as never);
-		assert.match(notifications.at(-1)?.message ?? "", /target revision changed/);
-		assert.notEqual((await registry.snapshot()).records.get("local.guided")?.override?.state, "disabled");
-		await callTool(
-			pi.tool("policy_propose"),
-			{ operation: "disable", id: "local.guided", reason: "Pending pause." },
-			ctx,
-		);
-		await command.handler("reject", guided as never);
-		assert.deepEqual(prompts.at(-1), { title: "Reject which policy proposal?", kind: "permission" });
-		assert.equal((await registry.snapshot()).pending.length, 0);
-		const data = { name: "guided", kind: "table", rows: [{ key: "a", value: "b" }] };
-		const dataUi = { ...guided, ui: { ...guided.ui, editor: async () => JSON.stringify({ data }) } };
-		await command.handler("data set", dataUi as never);
-		assert.equal((await registry.snapshot()).data.get("guided")?.rows[0].value, "b");
-		data.rows[0].value = "c";
-		await command.handler("data set", dataUi as never);
-		assert.equal((await registry.snapshot()).data.get("guided")?.rows[0].value, "c");
-		await command.handler("data set", {
-			...dataUi,
-			ui: { ...dataUi.ui, editor: async () => JSON.stringify({ data, expectedRevision: "000000000000" }) },
-		} as never);
-		assert.match(notifications.at(-1)?.message ?? "", /revision changed/);
-		await command.handler("data remove guided", guided as never);
-		assert.equal((await registry.snapshot()).data.size, 0);
-		let asked = false;
-		await command.handler("disable local.absent", {
-			...guided,
-			ui: {
-				...guided.ui,
-				input: async () => {
-					asked = true;
-					return "Pause.";
-				},
-			},
-		} as never);
-		assert.equal(asked, false);
-		assert.match(notifications.at(-1)?.message ?? "", /existed at command admission/);
-		await command.handler("reset local.guided", {
-			...guided,
-			ui: {
-				...guided.ui,
-				input: async () => {
-					await command.handler("reset local.guided Concurrent reset", ctx as never);
-					return "Reset after another command.";
-				},
-			},
-		} as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Observation period revision changed/);
-		await command.handler("reset", {
-			...guided,
-			ui: {
-				...guided.ui,
-				select: async (_title: string, choices: string[]) => {
-					await command.handler("reset local.guided Concurrent picker reset", ctx as never);
-					return choices.find((choice) => choice.startsWith("local.guided"));
-				},
-			},
-		} as never);
-		assert.match(notifications.at(-1)?.message ?? "", /Observation period revision changed/);
-		await command.handler("disable local.guided Hide from reset", ctx as never);
-		const resetChoices = await pi.completions()("reset local.guided");
-		assert.deepEqual(resetChoices, []);
-		assert.deepEqual(await pi.completions()("import invalid.catalog "), []);
-		assert.ok(((await pi.completions()("import routing.cat-read ")) as unknown[])?.length);
-	});
-
-	it("reviews exact and replacement effects without asking for omitted revisions", async () => {
-		const { pi, ctx, dir, notifications } = await setup();
-		let reviews = 0;
-		const guided = {
-			...ctx,
-			ui: {
-				...(ctx as { ui: object }).ui,
-				custom: (factory: Parameters<typeof acceptReview>[0]) => {
-					reviews++;
-					return acceptReview(factory);
-				},
-			},
-		};
-		const base = {
-			operation: "add",
-			id: "local.exact",
-			purpose: "Protect scans.",
-			authority: "exact",
-			reason: "Selected rule.",
-			note: "Bound scans.",
-			match: { command: "scan" },
-		};
-		await callTool(pi.tool("policy_propose"), base, ctx);
-		await pi.command().handler("approve local.exact exact", guided as never);
-		assert.equal(reviews, 1);
-		assert.match(notifications.at(-1)?.message ?? "", /Approved add/);
-		const registry = new RuleRegistry(dir);
-		const record = (await registry.snapshot()).records.get("local.exact");
-		assert.ok(record);
-		await callTool(
-			pi.tool("policy_propose"),
-			{ ...base, operation: "replace", authority: "steer-or-block", expectedRevision: record.definition.revision },
-			ctx,
-		);
-		await pi.command().handler("approve local.exact block", guided as never);
-		assert.equal(reviews, 2);
-		assert.match(notifications.at(-1)?.message ?? "", /Approved replace/);
-		assert.equal((await registry.snapshot()).records.get("local.exact")?.definition.effect, "block");
-	});
-
-	it("keeps complete commands and the inspection route visible for oversized headless proposals", async () => {
-		const { pi, ctx, notifications } = await setup();
-		const at = Object.fromEntries(
-			Array.from({ length: 4 }, (_, index) => [String(index), Array.from({ length: 64 }, () => "x".repeat(200))]),
-		);
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{
-				operation: "add",
-				id: "local.large",
-				purpose: "Protect scans.",
-				authority: "exact",
-				reason: "Selected rule.",
-				note: "Bound scans.",
-				match: { command: "scan", operands: { at } },
-			},
-			ctx,
-		);
-		const p = proposed.details as { proposalId: string; proposalRevision: string };
-		await pi.command().handler("approve local.large", { ...ctx, mode: "rpc" } as never);
-		const output = notifications.at(-1)?.message ?? "";
-		assert.match(output, /not a complete review/);
-		assert.match(output, /policy_rules/);
-		assert.ok(output.includes(`/policy approve ${p.proposalId} exact ${p.proposalRevision}`));
-		assert.ok(Buffer.byteLength(output) < 32768);
-	});
-
-	it("completes references and effects at each command token position", async () => {
+	it("completes rule, pending proposal and catalog references for inspection", async () => {
 		const { pi, ctx } = await setup();
-		const command = pi.command();
 		const complete = pi.completions();
 		const completions = async (prefix: string): Promise<string[]> =>
 			((await complete(prefix)) as Array<{ value: string }>).map((item) => item.value);
@@ -1259,10 +902,7 @@ describe("unified tools and command gates", () => {
 			},
 			ctx,
 		);
-		const { proposalId, proposalRevision: revision } = proposed.details as {
-			proposalId: string;
-			proposalRevision: string;
-		};
+		const { proposalId } = proposed.details as { proposalId: string };
 
 		assert.ok((await completions("sh")).includes("show"));
 		assert.ok((await completions("show rou")).includes("show routing.cat-read"));
@@ -1271,77 +911,7 @@ describe("unified tools and command gates", () => {
 		assert.deepEqual(shown, [
 			{ value: `show ${proposalId}`, label: "local.scan · pending add", description: "Keep search output bounded." },
 		]);
-		assert.deepEqual(await completions("approve "), [
-			`approve ${proposalId} steer ${revision}`,
-			`approve ${proposalId} block ${revision}`,
-		]);
-		assert.deepEqual(await completions("reject "), [`reject ${proposalId} ${revision}`]);
-		assert.deepEqual(await completions(`approve ${proposalId} `), [
-			`approve ${proposalId} steer ${revision}`,
-			`approve ${proposalId} block ${revision}`,
-		]);
-		assert.deepEqual(await completions("effect routing.cat-read "), [
-			"effect routing.cat-read steer",
-			"effect routing.cat-read block",
-		]);
-		assert.ok((await completions("disable routing.")).includes("disable routing.cat-read"));
-		assert.deepEqual(await completions("enable routing.cat-read"), []);
-		assert.ok((await completions("retire ")).includes("retire routing.cat-read"));
-
-		await command.handler(`approve ${proposalId} steer`, ctx as never);
-		assert.ok((await completions("retire ")).includes("retire local.scan"));
 		assert.ok((await completions("catalog ")).includes("catalog routing.cat-read"));
-		assert.ok((await completions("import ")).includes("import --all"));
-		assert.ok((await completions("effect local.")).includes("effect local.scan"));
-		await command.handler("disable routing.cat-read completion setup", ctx as never);
-		assert.ok((await completions("enable routing.")).includes("enable routing.cat-read"));
-	});
-
-	it("approves disable through the view with panel audit and preserves an effect override", async () => {
-		const { dir, pi, ctx } = await setup();
-		await pi.command().handler("effect routing.cat-read steer panel composition setup", ctx as never);
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{ operation: "disable", id: "routing.cat-read", reason: "Panel-approved pause" },
-			ctx,
-		);
-		const proposalId = (proposed.details as { proposalId: string }).proposalId;
-		ctx.ui.confirm = async () => assert.fail("Native confirmation must not approve complete artifacts");
-		await driveFrame(
-			ctx,
-			() => pi.shortcut().handler(ctx as unknown as ExtensionContext),
-			async (frame) => {
-				await until(frame, /\d+ rules/);
-				scopeRight(frame, 1);
-				await until(frame, /Panel-approved pause/);
-				act(frame, "Approve…");
-				await readArtifact(frame);
-				act(frame, "Approve disable");
-				await until(frame, /Approved proposal/);
-			},
-		);
-		const events = await storedEvents(dir);
-		const panelDecision = events.find((event) => event.kind === "decision" && event.proposalId === proposalId);
-		assert.equal(panelDecision?.kind, "decision");
-		if (panelDecision?.kind === "decision") assert.equal(panelDecision.audit.surface, "panel");
-		const rules = await callTool(pi.tool("policy_rules"), {}, ctx);
-		assert.match(
-			(rules.content as Array<{ text: string }>)[0].text,
-			/routing\.cat-read.*state=disabled.*effect=steer.*override reason=Panel-approved pause/,
-		);
-	});
-
-	it("does not construct the custom panel outside TUI mode", async () => {
-		const { pi, ctx, notifications } = await setup();
-		await pi.command().handler("", {
-			...ctx,
-			mode: "rpc",
-			ui: {
-				...(ctx as { ui: Record<string, unknown> }).ui,
-				custom: () => assert.fail("custom panel must not be constructed outside TUI mode"),
-			},
-		} as never);
-		assert.match(notifications.at(-1)?.message ?? "", /requires TUI mode.*\/policy list/);
 	});
 
 	it("emits successful and failed command text as JSON custom entries without a UI", async () => {
@@ -1404,12 +974,8 @@ describe("unified tools and command gates", () => {
 				const top = frame.render(72);
 				assert.ok(top.length <= 40);
 				assert.match(top[0], /Policy report: \/policy help/);
-				assert.match(top.join("\n"), /\/policy disable <id> <reason\.\.\.>/);
-				assert.match(top.join("\n"), /\/policy enable <id> <reason\.\.\.>/);
-				assert.match(top.join("\n"), /\/policy retire <id> <reason\.\.\.>/);
+				assert.match(top.join("\n"), /\/policy list/);
 				assert.ok(frame.viewActions.some((action) => action.label === "Copy report"));
-				frame.handleInput(PAGE_DOWN);
-				assert.match(frame.render(72).slice(1).join("\n"), /Show this usage/);
 			},
 		);
 		assert.deepEqual(notifications, []);
@@ -1419,61 +985,15 @@ describe("unified tools and command gates", () => {
 	});
 });
 
-describe("catalog command controls", () => {
-	it("uses the complete artifact review instead of native confirmation for TUI imports", async () => {
-		const { dir, pi, ctx } = await setup();
-		let pages = 0;
-		ctx.ui.confirm = async () => assert.fail("Native confirmation hides long artifacts");
-		ctx.ui.custom = async <T,>(
-			factory: (tui: unknown, theme: unknown, keys: unknown, done: (value: T) => void) => unknown,
-			options?: Parameters<ExtensionContext["ui"]["custom"]>[1],
-		): Promise<T> =>
-			new Promise<T>((resolve) => {
-				assert.deepEqual(options?.blocked, { kind: "permission", message: "Import bundled policy definitions" });
-				const frame = factory(
-					{ terminal: { rows: 24, columns: 80 }, requestRender() {} },
-					theme,
-					{ getKeys: () => [] },
-					resolve,
-				) as Frame;
-				for (; pages < 1000; pages++) {
-					assert.ok(frame.render(80).length <= 24);
-					const final = frame.viewActions.find((action) => action.label === "Import");
-					assert.ok(final, "the final action names the import");
-					if (final.disabled === undefined) {
-						final.run();
-						return;
-					}
-					frame.handleInput(PAGE_DOWN);
-				}
-			});
-		await pi.command().handler("import --all", ctx as never);
-		assert.ok(pages > 1, "the artifact needed more than one page");
-		const imports = (await storedEvents(dir)).filter((event) => event.kind === "import");
-		assert.equal(imports.length, 1);
-		assert.equal(imports[0].rows.length, PACKAGE_CATALOG.length);
-	});
-
-	it("inspects bundled rows and imports with revision-bound no-UI authority", async () => {
-		const { dir, pi, notifications } = await setup();
+describe("catalog command inspection", () => {
+	it("inspects bundled rows without a UI", async () => {
+		const { pi, notifications } = await setup();
 		const ctx = context(notifications, { mode: "json", hasUI: false });
 		const command = pi.command();
 		await command.handler("catalog routing.cat-read", ctx as never);
 		assert.match(JSON.stringify(pi.entries.at(-1)?.data), /bundled starter catalog/);
 		const inspected = await callTool(pi.tool("policy_rules"), { view: "catalog", id: "routing.cat-read" }, ctx);
 		assert.match(JSON.stringify(inspected), /routing.cat-read/);
-		await command.handler("retire routing.cat-read Remove this rule.", ctx as never);
-		await command.handler("import routing.cat-read", ctx as never);
-		const preview = JSON.stringify(pi.entries.at(-1)?.data);
-		assert.match(preview, /No rules changed/);
-		const exactMatch = /\/policy import routing\.cat-read exact ([a-f0-9]{12})/.exec(preview);
-		assert.ok(exactMatch);
-		const exact = exactMatch[1];
-		await command.handler(`import routing.cat-read exact ${exact}`, ctx as never);
-		assert.match(JSON.stringify(pi.entries.at(-1)?.data), /Imported 1/);
-		assert.equal((await storedEvents(dir)).at(-1)?.kind, "import");
-		await command.handler(`import routing.cat-read exact ${exact}`, ctx as never);
-		assert.match(JSON.stringify(pi.entries.at(-1)?.data), /revision changed/);
 	});
 });
 
@@ -1510,7 +1030,19 @@ describe("dispatch and telemetry", () => {
 
 	it("prevents a disabled package rule from affecting enforcement", async () => {
 		const { pi, ctx } = await setup("enforce");
-		await pi.command().handler("disable form.find-discovery intentional exception", ctx as never);
+		const control = pi.tool("policy_control");
+		const inspected = await callTool(control, { operation: "inspect", id: "form.find-discovery" }, ctx);
+		await callTool(
+			control,
+			{
+				operation: "disable",
+				id: "form.find-discovery",
+				revision: (inspected.details as { revision: string }).revision,
+				reason: "Intentional exception.",
+				authorization: "The operator asked to disable this rule.",
+			},
+			ctx,
+		);
 		assert.equal(
 			await pi.emit(
 				"tool_call",
@@ -1576,7 +1108,7 @@ describe("dispatch and telemetry", () => {
 
 	it("annotates steer rules once per session and never annotates an errored result", async () => {
 		const { pi, ctx } = await setup("enforce");
-		await pi.command().handler("effect routing.cat-read steer lower cost", ctx as never);
+		await steerCatRule(pi, ctx, "Lower cost.");
 		await pi.emit("tool_call", { toolName: "bash", toolCallId: "c1", input: { command: "cat notes.md" } }, ctx);
 		const first = (await pi.emit(
 			"tool_result",
@@ -1613,165 +1145,21 @@ describe("view controls reach the owner operations", () => {
 	const open = (pi: Awaited<ReturnType<typeof setup>>["pi"], ctx: Awaited<ReturnType<typeof setup>>["ctx"]) => () =>
 		pi.shortcut().handler(ctx as unknown as ExtensionContext);
 
-	it("disables the selected rule with the entered reason, panel audit, and the displayed identity", async () => {
-		const { dir, pi, ctx } = await setup();
-		await driveFrame(ctx, open(pi, ctx), async (frame) => {
-			await until(frame, /\d+ rules/);
-			filterTo(frame, "routing.cat-read");
-			act(frame, "Disable…");
-			await until(frame, /Disable rule routing\.cat-read/);
-			typeText(frame, "panel reason");
-			act(frame, "Disable rule");
-			await until(frame, /Disabled routing\.cat-read\./);
-		});
-		const events = await storedEvents(dir);
-		const override = events.find((event) => event.kind === "override" && event.ruleId === "routing.cat-read");
-		assert.ok(override && override.kind === "override" && override.operation === "set");
-		if (override.kind === "override" && override.operation === "set") {
-			assert.equal(override.override.state, "disabled");
-			assert.equal(override.override.reason, "panel reason");
-			assert.equal(override.override.audit.surface, "panel");
-		}
-	});
-
-	it("writes nothing when the form is cancelled or its reason is empty", async () => {
-		const { dir, pi, ctx } = await setup();
-		await driveFrame(ctx, open(pi, ctx), async (frame) => {
-			await until(frame, /\d+ rules/);
-			filterTo(frame, "routing.cat-read");
-			act(frame, "Disable…");
-			act(frame, "Disable rule");
-			await until(frame, /Write the reason first\./);
-			act(frame, "Cancel");
-			await until(frame, /\d+ rules/);
-		});
-		const events = await storedEvents(dir);
-		assert.equal(
-			events.some((event) => event.kind === "override"),
-			false,
-		);
-	});
-
-	it("refuses an effect change after the target changed and reads the registry again", async () => {
-		const { dir, pi, ctx } = await setup();
-		await driveFrame(ctx, open(pi, ctx), async (frame) => {
-			await until(frame, /\d+ rules/);
-			filterTo(frame, "routing.cat-read");
-			act(frame, "Effect…");
-			await until(frame, /Choose the effect of routing\.cat-read/);
-			await pi.command().handler("disable routing.cat-read external pause", ctx as never);
-			frame.handleInput("\t");
-			frame.handleInput("\u001b[B");
-			typeText(frame, "late reason");
-			act(frame, "Set effect");
-			await until(frame, /target revision changed/);
-			act(frame, "Cancel");
-			await until(frame, /override reason: external pause/);
-		});
-		const events = await storedEvents(dir);
-		assert.equal(
-			events.some((event) => event.kind === "override" && JSON.stringify(event).includes("late reason")),
-			false,
-		);
-	});
-
-	it("starts a pinned observation period for reset and reads State and Data through owner operations", async () => {
+	it("reads State and Data through owner operations", async () => {
 		const { pi, ctx, notifications } = await setup("enforce");
 		await driveFrame(ctx, open(pi, ctx), async (frame) => {
 			await until(frame, /\d+ rules/);
-			filterTo(frame, "routing.cat-read");
-			act(frame, "Reset observation…");
-			await until(frame, /Start a new observation period for routing\.cat-read/);
-			typeText(frame, "panel reset");
-			act(frame, "Start new period");
-			await until(frame, /Started a new policy observation period\./);
 			scopeRight(frame, 4);
 			await until(frame, /observationPeriods/);
 			frame.handleInput("\u001b[Z");
 			frame.handleInput("\u001b[D");
 			frame.handleInput("\r");
 			await until(frame, /\d+ named data/);
-			const data = footer(frame);
-			for (const control of ["s set data", "r refresh", "esc close"])
-				assert.ok(data.includes(control), `${control} in: ${data}`);
 		});
 		assert.deepEqual(
 			notifications.filter((entry) => entry.type === "error"),
 			[],
 		);
-	});
-
-	it("labels a rejection's final action Reject and never Approve", async () => {
-		const { pi, ctx } = await setup();
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{ operation: "disable", id: "routing.cat-read", reason: "Reader label" },
-			ctx,
-		);
-		assert.ok((proposed.details as { proposalId?: string }).proposalId);
-		await driveFrame(ctx, open(pi, ctx), async (frame) => {
-			await until(frame, /\d+ rules/);
-			scopeRight(frame, 1);
-			await until(frame, /Reader label/);
-			act(frame, "Reject…");
-			await until(frame, /Reject disable proposal/);
-			const labels = frame.viewActions.map((action) => action.label);
-			assert.deepEqual(labels, ["Reject", "Cancel"]);
-			act(frame, "Cancel");
-			await until(frame, /Cancelled\. No rule changed\./);
-		});
-	});
-
-	it("shows the keyed rule and proposal controls, and approve opens the review by key or click", async () => {
-		const { pi, ctx } = await setup();
-		const proposed = await callTool(
-			pi.tool("policy_propose"),
-			{ operation: "disable", id: "routing.cat-read", reason: "Footer approve" },
-			ctx,
-		);
-		assert.ok((proposed.details as { proposalId?: string }).proposalId);
-		await driveFrame(ctx, open(pi, ctx), async (frame) => {
-			await until(frame, /\d+ rules/);
-			const rules = footer(frame);
-			for (const control of ["f effect", "e explain", "r refresh", "x more", "esc close"])
-				assert.ok(rules.includes(control), `${control} in: ${rules}`);
-			assert.ok(rules.includes("d disable") || rules.includes("d enable"), rules);
-			scopeRight(frame, 1);
-			await until(frame, /Footer approve/);
-			const proposals = footer(frame);
-			for (const control of ["a approve", "r refresh", "esc close"])
-				assert.ok(proposals.includes(control), `${control} in: ${proposals}`);
-			frame.handleInput("a");
-			await until(frame, /Read the artifact|Read \d+ of \d+ lines/);
-			if (frame.viewActions.some((action) => action.label === "Read the artifact")) frame.handleInput("\r");
-			await until(frame, /Read \d+ of \d+ lines/);
-			assert.equal(
-				decideAction(frame)?.disabled,
-				"Read every line of the artifact first",
-				"Enter cannot decide before every line was read",
-			);
-			const review = footer(frame);
-			assert.ok(review.includes("enter approve disable"), review);
-			assert.ok(review.includes("esc cancel"), review);
-			frame.handleInput("\r");
-			await until(frame, /Read every line of the artifact first/);
-			frame.handleInput("\u001b");
-			await until(frame, /Cancelled\. No rule changed\./);
-		});
-		await driveFrame(ctx, open(pi, ctx), async (frame) => {
-			await until(frame, /\d+ rules/);
-			scopeRight(frame, 1);
-			await until(frame, /Footer approve/);
-			clickFooter(frame, "a approve");
-			await until(frame, /Read the artifact|Read \d+ of \d+ lines/);
-			if (frame.viewActions.some((action) => action.label === "Read the artifact")) frame.handleInput("\r");
-			await until(frame, /Read \d+ of \d+ lines/);
-			assert.equal(decideAction(frame)?.disabled, "Read every line of the artifact first");
-			await readArtifact(frame);
-			assert.equal(decideAction(frame)?.disabled, undefined, "every line was read");
-			frame.handleInput("\r");
-			await until(frame, /Approved/);
-		});
 	});
 });
 
