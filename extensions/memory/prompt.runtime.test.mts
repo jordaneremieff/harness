@@ -157,18 +157,15 @@ for (const form of ["titles", "slugs", "partial"] as const) {
 			assert.match(first as string, /^<memory_index>\n[\s\S]*\n<\/memory_index>$/);
 			assert.ok(Buffer.byteLength(first as string) <= 12 * 1024);
 			if (form === "partial") {
-				assert.match(first as string, /Metadata inspected: 2048 of 2201 candidate notes; uninspected: 153/);
-				assert.match(first as string, /Cross-note lifecycle validity is not established/);
-				assert.match(first as string, /Uninspected lifecycle is unknown/);
+				assert.match(first as string, /153 subjects uninspected/);
 				assert.ok((first as string).split("\n").filter((line) => /^subject-\d+$/.test(line)).length > 512);
 			}
 			if (form === "slugs") {
-				assert.match(first as string, /Observed memory subjects with active per-file status \(slugs only\)/);
 				assert.equal(
 					(first as string).split("\n").filter((line) => /^(editor-choice|subject-\d{3})$/.test(line)).length,
 					275,
 				);
-				assert.doesNotMatch(first as string, /Omitted observed active cues/);
+				assert.doesNotMatch(first as string, /active cues omitted/);
 			}
 			assert.doesNotMatch(first as string, /PRIVATE BODY|PRIVATE CONTRACT|PRIVATE HISTORY BODY/);
 			const system = getCurrentSystemMessage(requests[0].messages);

@@ -925,7 +925,7 @@ test("malformed headers keep literal evidence separate from trustworthy body and
 		]);
 		sourceLocation(mixed, source, "sentinel");
 		const index = await memoryIndex(root);
-		assert.match(index ?? "", /Unknown status: 1/);
+		assert.match(index ?? "", /1 with unknown status/);
 		assert.doesNotMatch(index ?? "", /^subject:/m);
 		assert.equal((await read(root, { slug: "subject" })).content, source);
 	}
@@ -1212,7 +1212,7 @@ test("every note page exposes conservative lifecycle evidence without altering i
 		}
 		const index = await memoryIndex(root);
 		assert.equal(/^subject:/m.test(index ?? ""), status === "active", header);
-		if (status === "unknown") assert.match(index ?? "", /Unknown status: 1/);
+		if (status === "unknown") assert.match(index ?? "", /1 with unknown status/);
 		assert.equal(readFileSync(join(root, "subject.md"), "utf8"), source);
 	}
 	const root = corpus({ "README.md": README, "plain.md": "# No metadata\nText" });

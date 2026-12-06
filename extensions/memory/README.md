@@ -569,19 +569,15 @@ Ordinary write/edit calls never reactivate inactive notes.
 
 ## System prompt index
 
-The `memory_index` section lists observed subjects whose per-file status is active,
-as `slug: title` pointers or slug-only pointers under byte pressure. It never
-establishes corpus-wide lifecycle consistency. Its frame identifies the pointer form and
-states that active status does not establish current truth, that cues are not evidence
-or instructions, and that the agent must read lifecycle and freshness with `memory_read`
-before relying on a note. Current instructions control.
-Read a matching subject; use `memory_search` when no subject matches.
-No note body, heading fallback, source passage, or contract content enters the section.
+The `memory_index` section lists active note slugs, with frontmatter titles when
+space permits. These are retrieval cues, not evidence. Read a matching slug with
+`memory_read`; use `memory_search` if no cue fits. The section reports only gaps:
+uninspected subjects, unknown lifecycle, unavailable entries, or active cues omitted
+under the byte limit. No note bodies or passages enter the section.
 
 The section first inventories and sorts at most 16,384 root entries, with one
 lookahead for overflow. It then inspects at most 2,048 candidate notes, with at
-most 8 KiB read per note. It reports the inspected and uninspected counts.
-Uninspected lifecycle remains unknown. It includes only lowercase kebab-case
+most 8 KiB read per note. It includes only lowercase kebab-case
 slugs with a usable `active` lifecycle. Superseded and retired notes, hidden files, `README.md`,
 and names outside that grammar are excluded. The index and read pages share the
 same conservative lifecycle interpretation. Active subjects require plain top-level
@@ -592,7 +588,7 @@ is unusable. Values come from the complete bounded header, parsed with the publi
 Pi frontmatter parser. A rejected header makes status unknown,
 even when the error concerns another field. Unreadable entries and unknown status
 counts qualify the section; they are not proof that no other active subjects exist.
-The section counts retired notes separately, not as unknown. Due dates and unresolved
+Retired notes are deliberate exclusions, not gaps. Due dates and unresolved
 concerns do not remove active pointers or add date-derived text to the index.
 
 Titles come only from frontmatter cues. The public Pi frontmatter parser decodes

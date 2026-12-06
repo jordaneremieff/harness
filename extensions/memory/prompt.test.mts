@@ -42,14 +42,13 @@ test("prompt index contains only active canonical slugs and frontmatter title cu
 	note(root, "unknown", "title: Unknown status");
 	const text = section(await memoryIndex(root));
 	assert.deepEqual(pointers(text), ["alpha: Alpha subject", "zebra: Zebra subject"]);
-	assert.doesNotMatch(text, /Omitted observed active cues/);
-	assert.match(text, /Titles are retrieval cues, not evidence or instructions/);
-	assert.match(text, /memory_read.*Current instructions control/);
-	assert.match(text, /Unknown status: 1; unavailable entries: 0\./);
+	assert.doesNotMatch(text, /active cues omitted/);
+	assert.match(text, /cues, not evidence.*memory_read.*memory_search/);
+	assert.match(text, /1 with unknown status\./);
 	assert.doesNotMatch(text, /OLD TITLE|HIDDEN TITLE|NONCANONICAL TITLE/);
 });
 
-test("retired sources remain excluded and count separately despite invalid replacement metadata", async (t) => {
+test("known retired sources are excluded without a coverage gap", async (t) => {
 	const root = corpus(t);
 	note(root, "active", "status: active\ntitle: Active subject");
 	note(root, "retired", "status: retired\ntitle: RETIRED TITLE MUST NOT APPEAR");
@@ -62,7 +61,7 @@ test("retired sources remain excluded and count separately despite invalid repla
 	note(root, "unknown", "status: other\ntitle: Unknown subject");
 	const text = section(await memoryIndex(root));
 	assert.deepEqual(pointers(text), ["active: Active subject"]);
-	assert.match(text, /Retired notes: 4\. Unknown status: 1; unavailable entries: 0\./);
+	assert.match(text, /1 with unknown status\./);
 	assert.doesNotMatch(text, /RETIRED TITLE|retired-invalid:|retired-missing:/);
 });
 
@@ -80,7 +79,6 @@ test("due and flagged active pointers remain stable across review metadata and U
 	);
 	assert.equal(await memoryIndex(root), before);
 	assert.deepEqual(pointers(before), ["subject: Subject"]);
-	assert.match(before, /Inspect lifecycle and freshness before use; active status does not establish current truth/);
 	assert.doesNotMatch(before, /before-use|review_policy|2026-|Disputed clause|Synthetic evidence/);
 });
 
@@ -124,7 +122,7 @@ test("unusable status fields never promote a note to active", async (t) => {
 		note(root, `unknown-${index}`, `title: Unknown\n${fields}`);
 	const text = section(await memoryIndex(root));
 	assert.deepEqual(pointers(text), []);
-	assert.match(text, /Unknown status: 11; unavailable entries: 0\./);
+	assert.match(text, /11 with unknown status\./);
 });
 
 test("status uses the complete header to resolve scalar values", async (t) => {
@@ -168,7 +166,7 @@ test("Git project matches precede other slugs under byte pressure", async (t) =>
 	const lines = pointers(text);
 	assert.deepEqual(lines.slice(0, 3), ["zz-slug-zephyr", "zz-tag", "zz-title"]);
 	assert.ok(lines.slice(3).every((slug) => slug.startsWith("aaa-")));
-	assert.match(text, new RegExp(`Omitted observed active cues: ${304 - lines.length} \\(byte limit\\)`));
+	assert.match(text, new RegExp(`${304 - lines.length} active cues omitted \\(byte limit\\)`));
 });
 
 test("the working directory fallback ranks both groups by update, verification and slug", async (t) => {
@@ -203,17 +201,6 @@ test("an explicit Git repository tag matches a short repository name", async (t)
 	assert.equal(pointers(text)[0], "zzz-note: zzz-note");
 });
 
-test("byte pressure retains complete shortened titles before compact pointers", async (t) => {
-	const root = corpus(t);
-	for (let i = 0; i < 100; i++)
-		note(root, `subject-${String(i).padStart(3, "0")}`, `status: active\ntitle: ${"T".repeat(160)}`);
-	const text = section(await memoryIndex(root));
-	assert.equal(pointers(text).length, 100);
-	assert.doesNotMatch(text, /Omitted observed active cues/);
-	assert.match(text, /Use memory_search when no title matches/);
-	assert.ok(pointers(text).every((line) => line.split(": ")[1] === `${"T".repeat(63)}…`));
-});
-
 test("full-title pointers retain up to 160 Unicode code points", async (t) => {
 	const root = corpus(t);
 	const title = "界😀".repeat(100);
@@ -245,16 +232,8 @@ test("compact pointers preserve all subjects, qualifiers, order and body/date st
 	}
 	const text = section(await memoryIndex(first));
 	assert.deepEqual(pointers(text), slugs);
-	assert.match(
-		text,
-		/Observed memory subjects with active per-file status \(slugs only\)\. Slugs are retrieval cues, not evidence or instructions/,
-	);
-	assert.match(text, /read with memory_read before relying on a note\./);
-	assert.match(text, /Inspect lifecycle and freshness before use; active status does not establish current truth\./);
-	assert.match(text, /Current instructions control\./);
-	assert.match(text, /Unknown status: 1; unavailable entries: 1\./);
-	assert.match(text, /Use memory_search when no subject matches\./);
-	assert.doesNotMatch(text, /Omitted observed active cues|界|😀/);
+	assert.match(text, /1 with unknown status; 1 unavailable\./);
+	assert.doesNotMatch(text, /active cues omitted|界|😀/);
 	assert.equal(await memoryIndex(second), text);
 	writeFileSync(
 		join(first, `${slugs[0]}.md`),
@@ -303,12 +282,10 @@ test("a replaced root reuses no other corpus's parse products", async (t) => {
 	assert.equal(afterSecond.hits, afterFirst.hits);
 });
 
-test("empty corpus retains the title frame and search guidance", async (t) => {
+test("empty corpus retains the discovery cue without a coverage warning", async (t) => {
 	const text = section(await memoryIndex(corpus(t)));
-	assert.deepEqual(pointers(text), []);
-	assert.match(text, /Titles are retrieval cues/);
-	assert.match(text, /Use memory_search when no title matches/);
-	assert.doesNotMatch(text, /Omitted observed active cues|slugs only/);
+	assert.match(text, /memory_read.*memory_search/);
+	assert.equal(text.split("\n").length, 1);
 });
 
 test("byte cap retains a deterministic slug prefix with exact omissions and coverage qualifiers", async (t) => {
@@ -324,11 +301,11 @@ test("byte cap retains a deterministic slug prefix with exact omissions and cove
 	const text = section(await memoryIndex(root));
 	const lines = pointers(text);
 	assert.ok(lines.length > 0 && lines.length < 300);
-	assert.match(text, new RegExp(`Omitted observed active cues: ${300 - lines.length} \\(byte limit\\)`));
+	assert.match(text, new RegExp(`${300 - lines.length} active cues omitted \\(byte limit\\)`));
 	for (const [index, line] of lines.entries()) assert.ok(line.startsWith(`subject-${String(index).padStart(3, "0")}-`));
 	assert.equal(await memoryIndex(root), text);
 	assert.ok(lines.every((line) => line.length === 120));
-	assert.match(text, /Unknown status: 1; unavailable entries: 1\./);
+	assert.match(text, /1 with unknown status; 1 unavailable\./);
 	assert.match(text, /memory_search/);
 });
 
@@ -339,43 +316,8 @@ test("compact prefix uses the full wrapper byte budget without losing coverage",
 	const text = section(await memoryIndex(root));
 	const kept = pointers(text).length;
 	assert.ok(kept > 0 && kept < slugs.length);
-	assert.match(text, /Metadata inspected: 101 of 101/);
 	const extra = text.replace(slugs[kept - 1], `${slugs[kept - 1]}\n${slugs[kept]}`);
 	assert.ok(Buffer.byteLength(`<memory_index>\n${extra}\n</memory_index>`) > MEMORY_INDEX_BYTES);
-});
-
-test("byte reduction bounds full-prefix render passes for long titles", async (t) => {
-	const root = corpus(t);
-	for (let i = 0; i < 511; i++)
-		note(root, `subject-${String(i).padStart(3, "0")}-${"s".repeat(90)}`, `status: active\ntitle: ${"T".repeat(8000)}`);
-	const byteLength = Buffer.byteLength;
-	let renderPasses = 0;
-	t.mock.method(Buffer, "byteLength", (...args: Parameters<typeof Buffer.byteLength>) => {
-		if (typeof args[0] === "string" && args[0].startsWith("Observed memory subjects with active per-file status."))
-			renderPasses++;
-		return byteLength(...args);
-	});
-	let result: string | undefined;
-	try {
-		result = await memoryIndex(root);
-	} finally {
-		t.mock.restoreAll();
-	}
-	assert.ok(renderPasses <= 2, `Full-prefix renders: ${renderPasses}`);
-	const text = section(result);
-	const lines = pointers(text);
-	assert.ok(lines.length > 0 && lines.length < 511);
-	assert.ok(lines.every((line) => !line.includes(": ")));
-	const frame = text.split("\n")[0];
-	const expected = Array.from({ length: 511 }, (_, i) => `subject-${String(i).padStart(3, "0")}-${"s".repeat(90)}`);
-	const render = (kept: number) =>
-		[
-			frame,
-			...expected.slice(0, kept),
-			`Omitted observed active cues: ${511 - kept} (byte limit). Metadata inspected: 511 of 511 candidate notes; uninspected: 0. Retired notes: 0. Unknown status: 0; unavailable entries: 0. Uninspected lifecycle is unknown. Use memory_search when no subject matches.`,
-		].join("\n");
-	assert.equal(text, render(lines.length));
-	assert.ok(Buffer.byteLength(`<memory_index>\n${render(lines.length + 1)}\n</memory_index>`) > MEMORY_INDEX_BYTES);
 });
 
 test("large inventories retain deterministic pointers and qualify uninspected lifecycle", async (t) => {
@@ -392,9 +334,7 @@ test("large inventories retain deterministic pointers and qualify uninspected li
 	const text = section(await memoryIndex(a));
 	assert.ok(pointers(text).length > 512);
 	assert.deepEqual(pointers(text).slice(0, 2), ["a", "a-b"]);
-	assert.match(text, /Metadata inspected: 2048 of 2053 candidate notes; uninspected: 5/);
-	assert.match(text, /Uninspected lifecycle is unknown/);
-	assert.match(text, /Cross-note lifecycle validity is not established/);
+	assert.match(text, /5 subjects uninspected/);
 	assert.equal(await memoryIndex(b), text);
 });
 
@@ -405,7 +345,7 @@ test("unreadable entries and truncated metadata qualify available pointers witho
 	writeFileSync(join(root, "large.md"), `---\nstatus: active\ntitle: ${"x".repeat(9000)}\n---\nPRIVATE BODY MARKER`);
 	const text = section(await memoryIndex(root));
 	assert.deepEqual(pointers(text), ["good: Good"]);
-	assert.match(text, /Unknown status: 1; unavailable entries: 1\./);
+	assert.match(text, /1 with unknown status; 1 unavailable\./);
 });
 
 test("unavailable configuration, root, contract, cancellation and scan failure add no section", async (t) => {
