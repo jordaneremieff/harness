@@ -299,7 +299,10 @@ test("float creates one floating layer in the anchor's tab and runs the program 
 		assert.match(script, /method="size"/u);
 		assert.match(script, /command=a\.argv, cwd=a\.cwd, interactive=true/u);
 		assert.doesNotMatch(script, /shell="none"/u);
-		assert.match(script, /placement\(after, receipt\.blockId\) ~= window/u);
+		assert.match(
+			script,
+			/placement\(after, a\.blockId\) ~= window or placement\(after, receipt\.blockId\) ~= window then\s+return \{outcome="uncertain", receipt=receipt/u,
+		);
 		assert.equal(
 			Object.keys(options.env).some((key) => key.startsWith("REX_")),
 			false,

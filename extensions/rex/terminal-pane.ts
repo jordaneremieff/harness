@@ -262,7 +262,9 @@ if not created or type(created.layer_id) ~= "string" or type(created.block_ids) 
 end
 local receipt = {server=a.server, hostId=a.hostId, instanceId=a.instanceId, anchorId=a.blockId, blockId=created.block_ids[1], layerId=created.layer_id}
 local after = rex.call("session.view", {session_id=session})
-if placement(after, receipt.blockId) ~= window then return {outcome="uncertain", receipt=receipt, detail="Rex created a floating pane but its tab is unconfirmed. Do not retry automatically."} end
+if placement(after, a.blockId) ~= window or placement(after, receipt.blockId) ~= window then
+  return {outcome="uncertain", receipt=receipt, detail="Rex created a floating pane but same-tab placement is unconfirmed. Do not retry automatically."}
+end
 return {outcome="created", receipt=receipt, detail="Rex created a floating pane over the invoking terminal's tab. Visibility and program acceptance are not verified."}
 `;
 const runChild: Runner = (executable, args, options) =>
