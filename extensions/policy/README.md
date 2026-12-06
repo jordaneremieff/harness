@@ -293,28 +293,12 @@ so an interrupted execution produces an interrupted result instead of repeating
 an external write. A `policy.state` document that cannot be normalized is
 discarded field by field; the rule store is never repaired from the document.
 
-The contribution registers the `policy` command and advertises `./operator-panel.ts`
-as its `panel` descriptor bound to it. Without structured data the command answers
-a bounded registry summary (mode, rule and pending counts, store health) for
-`agent_command` and `/agent command`. With `data` it validates one request of the
-finite union in `panel-protocol.ts` and answers `{ text, data }`. Requests that
-change state require operator origin, including `reset-revision`, which persists
-synced observation periods. Read-only requests do not require operator origin:
-
-| Request | Effect |
-|---|---|
-| `load`, `refresh` | The registry snapshot (and fire summary, recent activity, and the bound conversation's scope for `load`); Map-backed values travel as entry arrays. |
-| `inspect` (`state`, `explain`) | The same bounded inspection text as the native `policy_rules` views, against the bound conversation's observation state. |
-| `approve`, `reject` | `registry.decide` with the proposal revision the operator read and a `panel` audit for the bound conversation; a changed revision refuses. |
-| `lifecycle` (`disable`, `enable`, `retire`), `effect` | The same registry controls as the ordinary view, bound to the target identity the operator saw; a changed definition refuses. |
-| `reset-revision`, `reset` | Persist the synced observation periods, return their revision, then start a new period only under that revision. |
-| `data` (`args`: `list`, `show <name>`, `set <JSON>`, `set-file <JSON>`, `remove <name> <revision>`) | The owner's data command, prepared against the bound conversation's cwd (set-file paths resolve there). Reads answer with their text. A change answers first with its complete review and the exact approval arguments, and changes nothing; the view sends those arguments only after every line of the review was on screen and the operator chooses the effect-labelled final action (`Set policy data`, `Remove policy data`). Applying rechecks the binding revision, rereads the file, and requires the same artifact revision; a change in between refuses and changes nothing. Every change carries a `panel` audit. |
-
-In the [attached terminal](../../docs/conventions/operator-panels.md#attached-panels),
-the Policy view is the one ordinary Pi shows: Data lists the bindings and offers the same show, set, set-file and remove as
-`/policy data`, through staged forms, and a set without `expectedRevision`
-binds to the revision shown. Approval remains distinct from session enforcement
-on both routes.
+The attached terminal opens the same read-only Policy view through the
+[operator panel](../../docs/conventions/operator-panels.md#attached-panels). The
+`policy` contribution command returns a bounded registry summary for text callers.
+Its structured route accepts `load`, `refresh`, `inspect` (state or explain),
+and `data` (list or show) for the selected conversation. Use the policy tools in
+chat for mutations.
 
 Semantic differences from the ordinary runtime:
 
@@ -457,16 +441,10 @@ argument. Use actual configured tool names and their schemas in live rules.
    Pass this to `policy_rules`. The default view lists rules, pending proposals,
    registry health, and current provider/model/cwd scope values.
 
-2. Add an operator-owned lookup table through the operator command:
-
-   ```text
-   /policy data set {"expectedRevision":null,"data":{"name":"rooms","kind":"table","rows":[{"key":"lobby","value":"room-17"}]}}
-   ```
-
-   The command supplies omitted source and capture-time metadata, then presents
-   the complete normalized artifact for approval. A table without `maxAgeMs` is
-   revision-controlled and does not require periodic renewal. Context-authorized
-   chat uses `policy_control` for the same binding changes.
+2. Use `policy_control` with `data-preview` to inspect a complete artifact:
+   `{"expectedRevision":null,"data":{"name":"rooms","kind":"table","source":"operator-table","capturedAt":1789387200000,"rows":[{"key":"lobby","value":"room-17"}]}}`.
+   After operator approval, call `data-set` with the artifact and the inspected
+   revision. A table without `maxAgeMs` does not require periodic renewal.
 
 3. Submit an inert rule through `policy_propose`:
 
@@ -497,11 +475,7 @@ argument. Use actual configured tool names and their schemas in live rules.
 
 4. Review the complete proposal and approve it in ordinary chat. The agent
    resolves the pending proposal and exact revision, then calls `policy_approve`
-   with `effect:"exact"`. The command remains available:
-
-   ```text
-   /policy approve <proposal-id> exact <proposal-revision>
-   ```
+   with `effect:"exact"`.
 
    Approval does not override the session mode. The correction applies only in
    `enforce`; the other modes expose the candidate without applying it.
@@ -986,25 +960,16 @@ remain exact. All matching rows contribute to the result, including when one
 key has the query's exact case. Conflicting destinations therefore remain
 ambiguous; no exact-case row takes priority.
 
-`/policy data set` fills omitted source with `operator` and capture time with its
-operator audit timestamp. Explicit values are never replaced. Revisions describe
-the complete normalized data contract. Replacement/removal checks the prior
-revision.
-
-A declined or unavailable dialog returns the complete exact-approval command.
-The operator can repeat its normalized `{data,expectedRevision,approveRevision}`
-artifact without a UI. The token binds all fields and the expected prior
-revision. A changed artifact needs a new token. The complete approval command
-must fit its output bound; it is never silently truncated. Terminal-control
-characters are encoded as JSON Unicode escapes before measurement and display.
-Reusing the displayed command preserves the original data and approval revision.
+Use `policy_control` to change named data. The inspected artifact revision
+binds the complete normalised data and prior binding revision.
 
 ### Complete data files
 
-Use `/policy data set-file {"path":"table.json"}` for a complete local table. Relative paths resolve against the command's working directory. The file
-contains only `data` and `expectedRevision`, with explicit `data.source` and
-`data.capturedAt` metadata. `data.revision` is optional: policy computes a
-content revision and rejects a supplied revision that differs.
+Pass the path to `policy_control` with `operation:"data-preview"`, then use
+`data-set-file` with the inspected revision and operator authorization. Relative
+paths resolve against the calling session's working directory. The file contains
+only `data` and `expectedRevision`, with explicit `data.source` and
+`data.capturedAt`. A supplied `data.revision` must match its content.
 
 ```json
 {
@@ -1025,22 +990,11 @@ It rejects URLs, invalid UTF-8, malformed JSON, and changing or oversized files.
 It never executes source content, watches a file, or uses the file as live table
 storage. The complete normalized data enters one approved log event.
 
-The TUI shows every normalized field and each table row in a complete paged
-review. Approval requires the final page. Without that reviewer, the response
-identifies the source artifact and its exact approval command, not a claim of
-complete review. Review the complete source file, then repeat the command with
-`approveRevision`. The repeated command rereads and validates the file; a changed
-normalized artifact requires a new approval. The approval binds the full data
-and expected prior revision. No pending artifact store exists.
-
-Source files are bounded to 512 KiB, serialized normalized data to 256 KiB, and
-complete review text to 1 MiB. Tables retain the independent row and structural
-bounds in [data.ts](data.ts). Data events permit 512 KiB including audit fields
-and newline; ordinary rule events retain their smaller bound. The whole registry
-remains bounded to 4 MiB. Capacity is checked before review and again inside the
-append transaction. There are no chunks, external blobs, compression, or
-automatic compaction. Calls already admitted retain their captured data revision;
-the next call receives the replacement.
+The tool rereads the file at apply time and checks the full artifact revision
+and expected previous binding. A metadata-only preview requires inspection of
+the complete source before approval. Source files and data events are bounded
+to 512 KiB, normalised data to 256 KiB, and the rule log to 4 MiB. Admitted
+calls keep their captured binding revision.
 
 Direct-tool schemas come from `pi.getAllTools().parameters`. Policy copies and
 compiles one schema at a tool boundary, then checks each owned candidate with
@@ -1318,15 +1272,7 @@ applying the rules. Headless commands keep their existing text and JSON output.
 /policy
 /policy list
 /policy catalog [rule-id]
-/policy import <rule-id|--all> [exact <import-revision>]
 /policy show <rule-or-proposal-id>
-/policy approve [rule-name|proposal-id]
-/policy approve <target> <steer|block|exact> <proposal-revision>
-/policy reject [rule-name|proposal-id] [proposal-revision]
-/policy disable <id> <reason...>
-/policy enable <id> <reason...>
-/policy effect <selectable-rule-id> <steer|block> <reason...>
-/policy retire <rule-id> <reason...>
 /policy mode
 /policy telemetry <from YYYY-MM-DD> <to YYYY-MM-DD> [cursor]
 /policy capabilities [cursor]
@@ -1334,12 +1280,8 @@ applying the rules. Headless commands keep their existing text and JSON output.
 /policy health
 /policy explain <rule-id|call:call-id>
 /policy preview <JSON>
-/policy reset <rule-id|--all> <reason...>
 /policy data list [cursor]
 /policy data show <name> [cursor]
-/policy data set <JSON>
-/policy data set-file <JSON>
-/policy data remove <name> <current-revision> [exact]
 /policy help
 ```
 
@@ -1347,38 +1289,9 @@ applying the rules. Headless commands keep their existing text and JSON output.
 paged views as `policy_rules`, sized for a command notice. Pass the printed
 `nextCursor` as the last argument for the next page.
 
-In the TUI, `/policy approve` and `/policy reject` select a proposal by readable
-rule name. `/policy approve local.example` asks for a selectable effect and shows
-the complete artifact before approval. `/policy reject local.example` rejects
-that exact pending proposal. The selection never means "the latest proposal".
-Commands without UI list the available names or return complete exact commands;
-they never guess an effect or select a target.
-
-Autocomplete labels show rule names and bounded purpose text. Selecting an
-approval effect inserts the complete proposal ID, effect, and revision.
-Completion refreshes the registry before selection; execution rechecks the revision.
-A changed proposal therefore refuses rather than silently targeting its replacement.
-Exact syntax remains available for scripts and diagnosis.
-
-Incomplete TUI commands use native selection and input dialogs for lifecycle,
-effect, reset, import, and data controls. For example, `/policy disable` selects
-a rule and asks for its reason; `/policy effect local.example` asks for effect
-and reason. `/policy import` selects bundled definitions and opens the complete
-review. `/policy data remove sample` supplies the current revision internally and
-opens the data review. Data set and set-file accept JSON through the native editor
-when omitted. The guided set editor supplies omitted `expectedRevision` from the
-selected binding snapshot (null for a new name). It preserves an explicit revision;
-the complete review and write still check the captured target. Exact command and
-file artifacts remain strict. Cancellation changes no rule or binding. Complete explicit commands
-retain their direct behavior; no redundant confirmation is added.
-
-Set JSON contains `data`, `expectedRevision` (null for a new binding), and an
-optional exact `approveRevision`. Reset immediately invalidates the selected
-observation pins without stopping tools or changing rules, approvals, data, or
-historical records. `--all` is distinct from every valid rule id. Command completion
-includes `reset --all`, data actions, stored data names, and the current revision
-for removal. Completion supplies syntax, not approval; the command still validates
-authority and the current revision.
+The command and its panel inspect policy. Ask the agent in chat to change rules,
+proposals, observation periods or named data. Use `policy_approve` for proposal
+approval and `policy_control` for other changes.
 
 ### Date-bounded telemetry
 
@@ -1469,14 +1382,10 @@ uses textual output. The report does not request a model response.
 
 ### Explicit catalog import
 
-`/policy catalog` inspects the bundled definitions without applying them.
-`/policy import` presents the complete selected definitions, current targets,
-and resulting state/effect for operator confirmation. TUI approvals use an
-immutable paged review instead of a clipped native confirmation dialog. Approval
-requires an explicit action on the final visible page; tiny viewports refuse it.
-Without that reviewer, the command returns an exact revision-bound command. The revision binds the complete source rows and
-current target identities, including lifecycle, origin, and override state.
-A changed source or target requires a new approval.
+`/policy catalog` inspects bundled definitions. An agent uses `policy_control`
+`import-preview` to inspect selected rows and current targets, then `import` with
+the inspected revision and operator authorization. A changed source or target
+requires fresh inspection and authority.
 
 Import commits one bounded event. It replaces only selected definitions and
 preserves operator overrides; an exact action still ignores effect overrides.
@@ -1487,59 +1396,14 @@ partial import. There is no automatic reimport, external catalog-file loader,
 or update daemon. Large imports require smaller explicit selections rather than
 truncated approval artifacts.
 
-Bare `/policy` and `ctrl+alt+p` open the dedicated Policy view below the native
-transcript, without submitting or replacing the editor draft. The view follows
-the [operator panel convention](../../docs/conventions/operator-panels.md).
-Another open leaves the current view in place. The view keeps its scope,
-filter, and selection across closes. Opening the view makes no approval or rule
-edit; the normal first-use catalog initialization still applies when no
-registry exists. The browser and artifact review load on demand. An invalid
-policy mode refuses at once, without loading either.
+### Policy panel
 
-The view shares rule and proposal details and operator gates with the command.
-Its scopes are Rules, Proposals, Activity, Data, and State. Titles come first:
-a rule shows its purpose, a proposal its candidate purpose. `/` focuses the
-filter field; selecting a row reads it and never acts. Right moves to the
-detail; at narrow widths it opens the detail as its own view.
-
-The footer at the bottom lists each control as its key and its short label. A
-click on a control runs the same action as its key. The keys of this view are
-`d` to enable or disable, `f` for the effect, `e` to explain, `a` to approve,
-`s` to set data, and `r` to refresh. `x` opens the list of every other action,
-such as reject, retire, reset, set from file, and remove. Use `ctrl+n` to open
-More in a text field. Escape closes More, leaves an edit, cancels a form, or
-goes back from a nested view before it closes the browser.
-
-Every change is an action with a staged form, shown in the footer with its key.
-A rule offers **Disable…** or **Enable…**, **Effect…**, **Explain**,
-**Reset observation…**, and **Retire…**; a proposal offers **Approve…** and
-**Reject…**; Data offers **Set data…**, **Set from file…**, and **Remove…**;
-Activity offers **Explain call** for a recorded call. The forms ask for the
-reason (and the effect), bind the revision or target identity of the record
-shown, and pin the reset observation period before the reason is entered. They
-call the same owner functions as the command verbs. A changed definition,
-proposal, or observation period is refused with the reason and the view rereads
-the store; nothing is applied to the new content. An exact-only rule offers no
-effect choice. A result that arrives after the operator left its view does not
-replace that view.
-
-Proposal approval and rejection, data changes, and catalog imports end in the
-complete artifact review. It shows the exact artifact text and scrolls by key
-or wheel. The final action shows its effect label and the `enter` key, such as
-**Approve as block**, **Approve disable**, **Reject**, **Remove**, or
-**Import**, and stays unavailable until every line of the artifact has been on
-screen. Cancel and Escape write nothing. A decision from the review still
-passes the normal revision and authority checks before any mutation. A
-command route that needs a review, such as `/policy approve <id>`, opens the
-same review in the frame.
-
-The same view serves the attached Agent terminal through `operator-panel.ts`, a
-presentation-only module that routes every read and change through the host's
-`policy` contribution command (see the Durable section). TUI and RPC command
-responses use notifications. JSON commands append non-context custom entries.
-Print commands use the host-managed output path. The interactive view itself
-remains TUI-only.
-
+Bare `/policy` and `ctrl+alt+p` open the read-only Policy view below the Pi
+transcript without changing the editor draft. The attached terminal uses the
+same view. Rules, Proposals, Activity, Data and State retain their scope, filter
+and selection across closes. Select a row to inspect it, use `e` to explain a
+rule or recorded call, and `r` to refresh. Opening the view only initialises
+the catalogue if no registry exists.
 
 ## Command-shape rules
 

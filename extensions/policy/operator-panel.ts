@@ -1,19 +1,6 @@
-/**
- * The policy view for the attached Agent terminal. The client imports this module locally and
- * gives it a request route to the `policy` contribution command of the selected agent; the view,
- * the complete artifact review and the effect-labelled final action are the ones ordinary Pi
- * shows. Every read and change runs in the host against the bound conversation's scope with a
- * panel audit. Evaluating this module registers nothing and opens no store.
- */
-
+/** Attached-terminal route to the selected agent’s read-only Policy panel. */
 import type { JsonValue, OperatorPanelModule, PanelHost } from "./frame.ts";
-import {
-	createPolicyViewState,
-	type PolicyOperations,
-	type PolicyResult,
-	type PolicyViewState,
-	policyView,
-} from "./operator-view.ts";
+import { createPolicyViewState, type PolicyOperations, type PolicyViewState, policyView } from "./operator-view.ts";
 import {
 	deserializeFireSummary,
 	deserializeSnapshot,
@@ -27,11 +14,6 @@ const unexpected = () => new Error("The host answered a different policy request
 function routedOperations(host: PanelHost): PolicyOperations {
 	const ask = async (request: PolicyPanelRequest, signal?: AbortSignal): Promise<PolicyPanelAnswer> =>
 		readPanelAnswer(request, (await host.request(request as JsonValue, signal)).data);
-	const settled = async (request: PolicyPanelRequest): Promise<PolicyResult> => {
-		const answer = await ask(request);
-		if (!("outcome" in answer)) throw unexpected();
-		return { outcome: answer.outcome, snapshot: deserializeSnapshot(answer.snapshot) };
-	};
 	return {
 		load: async (signal) => {
 			const answer = await ask({ op: "load" }, signal);
@@ -53,23 +35,9 @@ function routedOperations(host: PanelHost): PolicyOperations {
 			if (answer.op !== "inspect") throw unexpected();
 			return { text: answer.text, snapshot: deserializeSnapshot(answer.snapshot) };
 		},
-		approve: (proposalId, effect, revision) =>
-			settled({ op: "approve", proposalId, ...(effect === undefined ? {} : { effect }), revision }),
-		reject: (proposalId, revision) => settled({ op: "reject", proposalId, revision }),
-		lifecycle: (verb, id, reason, expectedIdentity) =>
-			settled({ op: "lifecycle", verb, id, reason, ...(expectedIdentity === undefined ? {} : { expectedIdentity }) }),
-		effect: (id, effect, reason, expectedIdentity) =>
-			settled({ op: "effect", id, effect, reason, ...(expectedIdentity === undefined ? {} : { expectedIdentity }) }),
-		resetRevision: async (id) => {
-			const answer = await ask({ op: "reset-revision", id });
-			if (answer.op !== "reset-revision") throw unexpected();
-			return answer.revision;
-		},
-		reset: (id, reason, revision) => settled({ op: "reset", id, reason, revision }),
 		data: async (args) => {
 			const answer = await ask({ op: "data", args });
 			if (answer.op !== "data") throw unexpected();
-			if ("review" in answer) return { review: answer.review, snapshot: deserializeSnapshot(answer.snapshot) };
 			return { outcome: answer.outcome, snapshot: deserializeSnapshot(answer.snapshot) };
 		},
 	};

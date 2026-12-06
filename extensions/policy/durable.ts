@@ -163,7 +163,7 @@ import {
 	PolicyApproveParams,
 	PolicyProposeParams,
 	PolicyRulesParams,
-	prepareDataCommand,
+	policyDataInspection,
 	rulesDetails,
 	rulesPage,
 	rulesTarget,
@@ -243,38 +243,24 @@ export interface PolicyDurableCommandCall {
 /** Runtimes created by `createPolicyDurableExtension`, keyed by host, for the panel command. */
 const runtimes = new WeakMap<PolicyDurableHost, DurablePolicyRuntime>();
 
-export const POLICY_COMMAND_DESCRIPTION =
-	"Policy registry summary as text; the attached panel sends structured reads, approvals, and controls";
-
 /** The panel command: text callers get a bounded summary, the attached panel its structured route. */
 export const policyPanelCommand: PolicyDurableCommand = {
 	name: "policy",
-	description: POLICY_COMMAND_DESCRIPTION,
+	description: "Read a policy registry summary or request a structured inspection for the attached panel",
 	async run(call) {
 		const runtime = runtimes.get(call.host);
 		if (!runtime) throw new Error("The policy Durable extension is not installed for this host.");
 		if (call.data === undefined) return runtime.summaryText();
 		const request = readPanelRequest(call.data);
-		if (call.origin !== "operator" && !readOnlyPanelRequest(request))
-			throw new Error("Policy panel changes require operator origin.");
 		const answer = await runtime.panelRequest(request, call.conversation, call.context);
 		return { text: panelAnswerText(request, answer), data: JSON.parse(JSON.stringify(answer)) as JsonValue };
 	},
 };
 
-function readOnlyPanelRequest(request: PolicyPanelRequest): boolean {
-	if (request.op === "load" || request.op === "refresh" || request.op === "inspect") return true;
-	if (request.op !== "data") return false;
-	const verb = request.args.trim().split(/\s/, 1)[0];
-	return verb === "" || verb === "list" || verb === "show";
-}
-
 /** The bounded text a panel answer gives a caller that reads only text. */
 function panelAnswerText(request: PolicyPanelRequest, answer: PolicyPanelAnswer): string {
 	if ("outcome" in answer) return answer.outcome;
-	if ("review" in answer) return `${answer.review.title}: review the complete artifact; nothing changed`;
 	if (answer.op === "inspect") return `inspected ${"view" in request ? request.view : ""}`;
-	if (answer.op === "reset-revision") return `reset revision ${answer.revision}`;
 	return `${answer.snapshot.records.length} rules, ${answer.snapshot.pending.length} pending proposals`;
 }
 
@@ -2257,24 +2243,12 @@ class DurablePolicyRuntime {
 		return `Policy mode ${this.getMode()} \u00b7 ${snapshot.records.size} rules \u00b7 ${snapshot.pending.length} pending proposals \u00b7 store ${snapshot.health.status}. Use policy_rules for exact records.`;
 	}
 
-	/**
-	 * The attached panel's reads, approvals, and controls against this host's registry and the bound
-	 * conversation's scope. Every mutation carries a panel audit; the registry enforces the revisions and
-	 * target identities the operator saw exactly as on the ordinary route.
-	 */
 	async panelRequest(
 		request: PolicyPanelRequest,
 		conversation: Durable.Conversation,
 		context: Context,
 	): Promise<PolicyPanelAnswer> {
 		const surface = this.conversationSurface(conversation);
-		const agent = await surface.agent(context);
-		const audit = makeRuleAudit(this.auditContext(conversation.id, agent), "panel");
-		const signal = context.abortSignal;
-		const settled = async (
-			outcome: string,
-			op: "approve" | "reject" | "lifecycle" | "effect" | "reset",
-		): Promise<PolicyPanelAnswer> => ({ op, outcome, snapshot: serializeSnapshot(await this.snapshot()) });
 		switch (request.op) {
 			case "load": {
 				const snapshot = await this.snapshot();
@@ -2284,7 +2258,7 @@ class DurablePolicyRuntime {
 					snapshot: serializeSnapshot(snapshot),
 					fireSummary: serializeFireSummary(fireSummary),
 					activity,
-					scope: this.selectedRules(snapshot, agent).scope,
+					scope: this.selectedRules(snapshot, await surface.agent(context)).scope,
 				};
 			}
 			case "refresh":
@@ -2295,75 +2269,11 @@ class DurablePolicyRuntime {
 				);
 				return { op: "inspect", text, snapshot: serializeSnapshot(await this.snapshot()) };
 			}
-			case "approve":
-				await this.registry.decide(request.proposalId, "approved", request.effect, audit, request.revision, signal);
-				return settled(`Approved proposal ${request.proposalId}.`, "approve");
-			case "reject":
-				await this.registry.decide(request.proposalId, "rejected", undefined, audit, request.revision, signal);
-				return settled(`Rejected proposal ${request.proposalId}.`, "reject");
-			case "lifecycle": {
-				if (request.verb === "disable")
-					await this.registry.disable(request.id, request.reason, audit, request.expectedIdentity, signal);
-				else if (request.verb === "enable")
-					await this.registry.enable(request.id, request.reason, audit, request.expectedIdentity, signal);
-				else await this.registry.retire(request.id, request.reason, audit, request.expectedIdentity, signal);
-				return settled(
-					`${request.verb === "retire" ? "Retired" : request.verb === "disable" ? "Disabled" : "Enabled"} ${request.id}.`,
-					"lifecycle",
-				);
+			case "data": {
+				const outcome = await policyDataInspection(this.registry, request.args);
+				return { op: "data", outcome, snapshot: serializeSnapshot(await this.snapshot()) };
 			}
-			case "effect":
-				await this.registry.setEffect(
-					request.id,
-					request.effect,
-					request.reason,
-					audit,
-					request.expectedIdentity,
-					signal,
-				);
-				return settled(`Set ${request.id} effect to ${request.effect}.`, "effect");
-			case "reset-revision": {
-				// Persist the synced periods first, so the revision shown binds the reset that follows it.
-				const now = Date.now();
-				const { rules } = await this.activeRules(surface, context);
-				await this.withState(surface, context, (state) => {
-					const observation = this.observationOf(state);
-					observation.sync(rules, now);
-					writeObservation(state, observation);
-				});
-				return { op: "reset-revision", revision: await this.resetRevision(request.id, surface, context) };
-			}
-			case "reset":
-				await this.resetObservation(request.id, request.reason, request.revision, surface, context);
-				return settled("Started a new policy observation period.", "reset");
-			case "data":
-				return this.panelData(request.args, audit, agent.cwd ?? this.cwd);
 		}
-	}
-
-	/**
-	 * One owner data command for the attached panel, resolved against the bound conversation's cwd.
-	 * A change answers with its complete review unless the arguments already carry its exact approval;
-	 * applying then rechecks the binding revision, the reread file, and the artifact revision.
-	 */
-	private async panelData(
-		args: string,
-		audit: ReturnType<typeof makeRuleAudit<"panel">>,
-		cwd: string,
-	): Promise<PolicyPanelAnswer> {
-		const prepared = await prepareDataCommand(this.registry, args, audit, cwd);
-		if ("text" in prepared)
-			return { op: "data", outcome: prepared.text, snapshot: serializeSnapshot(await this.snapshot()) };
-		if (prepared.approved) {
-			const outcome = await prepared.apply();
-			return { op: "data", outcome, snapshot: serializeSnapshot(await this.snapshot()) };
-		}
-		const action = prepared.title === "Remove policy data" ? "Remove policy data" : "Set policy data";
-		return {
-			op: "data",
-			review: { title: prepared.title, text: prepared.review, approval: prepared.approval, action },
-			snapshot: serializeSnapshot(await this.snapshot()),
-		};
 	}
 
 	private deps(surface: PolicySurface, context: Context): ToolDeps {

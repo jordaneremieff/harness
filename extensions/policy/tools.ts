@@ -1,7 +1,6 @@
 /** Policy proposals, authorized activation, and read-only rule inspection. */
 
 import { arr, bool, compile, int, obj, opt, str, type Schema, type Static, union } from "@earendil-works/pi-schema";
-import { resolve } from "node:path";
 import type { ActionControl } from "./action-approval.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -9,7 +8,7 @@ import { authoringGuide, checkDraft, DraftCasesSchema, type ParsedDraft, validat
 import { ruleScopeVisibility } from "./classify.ts";
 import { registerControlTool } from "./control.ts";
 import { type DataSnapshot, snapshotData } from "./data.ts";
-import { dataFileApprovalText, dataReview, normalizeDataArtifact, readDataArtifact, safeJson } from "./data-import.ts";
+import { safeJson } from "./data-import.ts";
 import {
 	MAX_COMMAND_LENGTH,
 	MAX_CWD_PREFIX_LENGTH,
@@ -46,7 +45,6 @@ import { inspectionFacts } from "./presentation.ts";
 import type { TelemetryRequest, TelemetrySummary } from "./telemetry.ts";
 import { PROPOSAL_CONDITION_GRAMMAR, ProposalConditionSchema, ProposalProgramSchema } from "./program.ts";
 import {
-	contentRevision,
 	declaredAction,
 	effectiveEffect,
 	effectiveState,
@@ -794,183 +792,17 @@ export function dataPage(
 	};
 }
 
-/**
- * One data change as the operator reviews it: the complete review, the exact arguments that apply
- * this reviewed artifact and nothing else, and the apply step. `approved` is true when the supplied
- * arguments already carried that exact approval.
- */
-export interface PreparedDataChange {
-	readonly title: "Approve policy data" | "Remove policy data";
-	readonly review: string;
-	readonly approval: string;
-	readonly approved: boolean;
-	/** The text a declined review returns; it carries the exact approval command. */
-	readonly declined: string;
-	apply(): Promise<string>;
-}
-
-/**
- * Parse and check one data command without changing anything: reads answer with text, changes with
- * their review. Every refusal (stale binding revision, changed file, bounds) happens here or in apply.
- */
-export async function prepareDataCommand(
-	registry: RuleRegistry,
-	args: string,
-	auditValue: OperatorRuleAudit,
-	cwd: string = process.cwd(),
-): Promise<{ readonly text: string } | PreparedDataChange> {
-	if (auditValue.surface !== "command" && auditValue.surface !== "panel")
-		throw new Error("data controls require an operator surface");
-	if (Buffer.byteLength(args, "utf8") > MAX_RULE_EVENT_BYTES) throw new Error("data command exceeds byte bound");
-	const command = args.trim().match(/^(\S+)(?:\s+([\s\S]*))?$/);
-	const verb = command?.[1] ?? "list";
-	const tail = command?.[2]?.trim() ?? "";
-	if (verb === "list" || verb === "show") return { text: await dataListShow(registry, verb, tail) };
-	if (verb === "set-file") return dataSetFile(registry, tail, auditValue, cwd);
-	if (verb === "set") return dataSet(registry, tail, auditValue);
-	if (verb === "remove") return dataRemove(registry, tail, auditValue);
-	throw new Error(
-		"Use /policy data list [cursor]|show <name> [cursor]|set <JSON>|set-file <JSON>|remove <name> <revision>.",
-	);
-}
-
-/** Commands supply operator authority; model tools never call this mutation surface. */
-export async function policyDataCommand(
-	registry: RuleRegistry,
-	args: string,
-	auditValue: OperatorRuleAudit,
-	confirm: (title: string, message: string) => Promise<boolean>,
-	cwd: string = process.cwd(),
-): Promise<string> {
-	const prepared = await prepareDataCommand(registry, args, auditValue, cwd);
-	if ("text" in prepared) return prepared.text;
-	if (!prepared.approved && !(await confirm(prepared.title, prepared.review))) return prepared.declined;
-	return prepared.apply();
-}
-
-async function dataListShow(registry: RuleRegistry, verb: string, tail: string): Promise<string> {
-	const parts = tail ? tail.split(/\s+/) : [];
+export async function policyDataInspection(registry: RuleRegistry, args: string): Promise<string> {
+	if (Buffer.byteLength(args, "utf8") > MAX_RULE_EVENT_BYTES) throw new Error("data inspection exceeds byte bound");
+	const [verb = "list", ...parts] = args.trim() ? args.trim().split(/\s+/) : [];
 	if (verb === "list" && parts.length > 1) throw new Error("data list accepts only an optional cursor");
 	if (verb === "show" && (parts.length < 1 || parts.length > 2))
 		throw new Error("data show requires one name and an optional cursor");
+	if (verb !== "list" && verb !== "show") throw new Error("Use /policy data list [cursor] or show <name> [cursor].");
 	const snapshot = await registry.snapshot();
 	return verb === "show"
 		? dataPage(snapshot, parts[0], parts[1], COMMAND_PAGE_BYTES).text
 		: dataPage(snapshot, undefined, parts[0], COMMAND_PAGE_BYTES).text;
-}
-
-async function dataSetFile(
-	registry: RuleRegistry,
-	tail: string,
-	auditValue: OperatorRuleAudit,
-	cwd: string,
-): Promise<PreparedDataChange> {
-	const value: unknown = JSON.parse(tail);
-	validateBoundedJson(value);
-	if (!isJsonObject(value)) throw new Error("set-file requires an object");
-	if (
-		Object.keys(value).some((key) => key !== "path" && key !== "approveRevision") ||
-		typeof value.path !== "string" ||
-		!value.path ||
-		value.path.length > 4096
-	)
-		throw new Error("set-file requires path and optional approveRevision only");
-	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value.path)) throw new Error("data source requires a local file path");
-	const path = resolve(cwd, value.path);
-	const artifact = await readDataArtifact(path);
-	const approveRevision = contentRevision(artifact);
-	if (value.approveRevision !== undefined && value.approveRevision !== approveRevision)
-		throw new Error("data approval requires the exact complete artifact revision");
-	const review = dataReview(artifact, approveRevision);
-	const declined = dataFileApprovalText(path, approveRevision);
-	await registry.preflightData(artifact.data, artifact.expectedRevision, auditValue);
-	return {
-		title: "Approve policy data",
-		review,
-		approval: `set-file ${JSON.stringify({ path, approveRevision })}`,
-		approved: value.approveRevision === approveRevision,
-		declined,
-		apply: async () => {
-			await registry.setData(artifact.data, artifact.expectedRevision, auditValue);
-			return `Policy data ${artifact.data.name} uses revision ${artifact.data.revision}.`;
-		},
-	};
-}
-
-async function dataSet(
-	registry: RuleRegistry,
-	tail: string,
-	auditValue: OperatorRuleAudit,
-): Promise<PreparedDataChange> {
-	const value: unknown = JSON.parse(tail);
-	validateBoundedJson(value);
-	if (!isJsonObject(value)) throw new Error("data set requires an object");
-	if (
-		Object.keys(value).some((key) => key !== "data" && key !== "expectedRevision" && key !== "approveRevision") ||
-		!("expectedRevision" in value) ||
-		!value.data ||
-		typeof value.data !== "object" ||
-		Array.isArray(value.data)
-	)
-		throw new Error("data set requires data, expectedRevision, and optional approveRevision only");
-	if (
-		value.expectedRevision !== null &&
-		(typeof value.expectedRevision !== "string" || !/^[a-f0-9]{12}$/.test(value.expectedRevision))
-	)
-		throw new Error("expectedRevision must be null for a new binding or its current revision");
-	const artifact = normalizeDataArtifact(
-		{ data: value.data, expectedRevision: value.expectedRevision },
-		{ source: "operator", capturedAt: Date.parse(auditValue.at) },
-	);
-	const { data } = artifact;
-	const revision = data.revision;
-	const approveRevision = contentRevision(artifact);
-	// JSON leaves DEL/C1 controls literal; terminal display escapes are not valid JSON.
-	const approvalJson = JSON.stringify({ ...artifact, approveRevision }).replace(
-		/[\u007f-\u009f]/g,
-		(character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
-	);
-	const approvalCommand = `/policy data set ${approvalJson}`;
-	if (Buffer.byteLength(approvalCommand, "utf8") > 24 * 1024)
-		throw new Error("data approval artifact exceeds the command presentation bound");
-	if (value.approveRevision !== undefined && value.approveRevision !== approveRevision)
-		throw new Error("data approval requires the exact complete artifact revision");
-	await registry.preflightData(data, artifact.expectedRevision, auditValue);
-	return {
-		title: "Approve policy data",
-		review: dataReview(artifact, approveRevision),
-		approval: `set ${approvalJson}`,
-		approved: value.approveRevision === approveRevision,
-		declined: `Policy data change canceled. No data changed.\nExact approval command:\n${approvalCommand}`,
-		apply: async () => {
-			await registry.setData(data, value.expectedRevision as string | null, auditValue);
-			return `Policy data ${data.name} uses revision ${revision}.`;
-		},
-	};
-}
-
-async function dataRemove(
-	registry: RuleRegistry,
-	tail: string,
-	auditValue: OperatorRuleAudit,
-): Promise<PreparedDataChange> {
-	const parts = tail.split(/\s+/);
-	if ((parts.length !== 2 && (parts.length !== 3 || parts[2] !== "exact")) || !/^[a-f0-9]{12}$/.test(parts[1]))
-		throw new Error("data remove requires name, current revision, and optional exact");
-	const snapshot = await registry.snapshot();
-	const data = snapshot.data.get(parts[0]);
-	if (!data || data.revision !== parts[1]) throw new Error("data binding absent or revision changed");
-	return {
-		title: "Remove policy data",
-		review: JSON.stringify(data, null, 2),
-		approval: `remove ${parts[0]} ${parts[1]} exact`,
-		approved: parts[2] === "exact",
-		declined: `Policy data change canceled. No data changed.\nExact approval command: /policy data remove ${parts[0]} ${parts[1]} exact`,
-		apply: async () => {
-			await registry.removeData(parts[0], parts[1], auditValue);
-			return `Policy data ${parts[0]} was removed.`;
-		},
-	};
 }
 
 export function formatCatalog(registry: RuleRegistry, id?: string): string {
@@ -987,32 +819,6 @@ export function formatCatalog(registry: RuleRegistry, id?: string): string {
 						row.matcher.kind === "code" ? row.matcher : { kind: row.matcher.kind, language: row.matcher.language },
 				})),
 			});
-}
-
-export async function policyImportCommand(
-	registry: RuleRegistry,
-	args: string,
-	auditValue: OperatorRuleAudit,
-	confirm: (title: string, message: string) => Promise<boolean>,
-): Promise<string> {
-	const parts = args.trim().split(/\s+/);
-	if (parts.length !== 1 && (parts.length !== 3 || parts[1] !== "exact"))
-		throw new Error("Use /policy import <id|--all> [exact REV].");
-	const plan = await registry.planImport(parts[0]);
-	const approval = `/policy import ${parts[0]} exact ${plan.revision}`;
-	const artifact = `Replace selected definitions only. Preserve all override slots. Restore selected retired definitions. Leave all other rules and named data unchanged.\n${JSON.stringify(plan)}`;
-	if (parts.length === 3 && parts[2] !== plan.revision)
-		throw new Error("import revision changed; inspect a fresh import plan");
-	if (parts.length !== 3 && !(await confirm("Import bundled policy definitions", artifact))) {
-		const preview = `${artifact}\nNo rules changed. Exact approval command: ${approval}`;
-		if (Buffer.byteLength(terminalSafe(preview), "utf8") > 30 * 1024)
-			throw new Error(
-				"Complete import preview exceeds the display bound. Inspect and import one catalog id at a time.",
-			);
-		return terminalSafe(preview);
-	}
-	await registry.importCatalog(parts[0], plan.revision, auditValue);
-	return `Imported ${plan.rows.length} bundled policy definitions. Existing overrides remain unchanged.`;
 }
 
 type PolicyProposeInput = Static<typeof PolicyProposalSchema>;

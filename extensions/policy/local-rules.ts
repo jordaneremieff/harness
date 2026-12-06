@@ -2168,28 +2168,6 @@ export class RuleRegistry {
 		return this.mutate(() => ({ event, result: event }), signal);
 	}
 
-	/** Check the exact event size and current capacity before complete operator review. */
-	async preflightData(data: NamedData, expectedRevision: string | null, audit: SessionRuleAudit): Promise<void> {
-		const event = validateRuleEvent({
-			kind: "data",
-			id: randomUUID(),
-			operation: "set",
-			data,
-			expectedRevision,
-			audit,
-		}) as DataSetEvent;
-		assertWritableAuthority(event);
-		const bytes = serializeEvent(event);
-		const snapshot = await this.snapshot();
-		if (snapshot.health.status === "degraded" || snapshot.health.incompleteFinalLine)
-			throw new Error(snapshot.health.message);
-		assertTransition(event, snapshot);
-		const info = await lstat(this.path);
-		privateFile(info, this.path);
-		if (info.size + bytes.length > MAX_REGISTRY_BYTES)
-			throw new Error(`policy rule store would exceed ${MAX_REGISTRY_BYTES} bytes`);
-	}
-
 	async setData(
 		data: NamedData,
 		expectedRevision: string | null,

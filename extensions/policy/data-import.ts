@@ -1,12 +1,10 @@
-/** Bounded source capture and complete, terminal-safe named-data review. */
+/** Bounded named-data source capture. */
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { cloneJson, type NamedData, validateNamedData } from "./data.ts";
 import { namedDataRevision } from "./local-rules.ts";
 
 export const MAX_DATA_SOURCE_BYTES = 512 * 1024;
-export const MAX_DATA_REVIEW_BYTES = 1024 * 1024;
-export const MAX_DATA_APPROVAL_OUTPUT_BYTES = 30 * 1024;
 export interface DataArtifact {
 	data: NamedData;
 	expectedRevision: string | null;
@@ -17,14 +15,6 @@ export function safeJson(value: unknown, indent?: number): string {
 		/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,
 		(character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
-}
-
-export function dataFileApprovalText(path: string, approveRevision: string): string {
-	const command = `/policy data set-file ${safeJson({ path, approveRevision })}`;
-	const output = `No data changed. Review the complete source file named in the command.\nNormalized artifact revision: ${approveRevision}\nExact approval command:\n${command}`;
-	if (Buffer.byteLength(output, "utf8") > MAX_DATA_APPROVAL_OUTPUT_BYTES)
-		throw new Error("data approval command exceeds output byte bound");
-	return output;
 }
 
 export function normalizeDataArtifact(value: unknown, defaults?: { source: string; capturedAt: number }): DataArtifact {
@@ -90,13 +80,4 @@ export async function readDataArtifact(path: string): Promise<DataArtifact> {
 	} finally {
 		await handle.close();
 	}
-}
-
-export function dataReview(artifact: DataArtifact, approvalRevision: string): string {
-	const { data, expectedRevision } = artifact;
-	const { rows, ...metadata } = data;
-	const body = `${safeJson({ expectedRevision, approveRevision: approvalRevision, data: metadata }, 2)}\nrows (${rows.length}):\n${rows.map((row) => safeJson(row)).join("\n")}`;
-	if (Buffer.byteLength(body, "utf8") > MAX_DATA_REVIEW_BYTES)
-		throw new Error("complete data review exceeds byte bound");
-	return body;
 }
