@@ -369,7 +369,7 @@ class ClipboardView {
 			this.host.notify(`Clipboard restore failed: ${safeLine(outcome.error)}`, "error");
 			return;
 		}
-		this.host.notify(restoreOutcome(entry), "success");
+		this.host.notify(restoreOutcome({ lines: entry.lines, chars: entry.chars }), "success");
 	}
 
 	private status(): string {

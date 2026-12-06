@@ -249,10 +249,8 @@ text({ copied, pasted, recent, searched, got, restored, failures, continuedPaste
 			const { messages } = await conversation.context(BACKGROUND_CONTEXT);
 			const sections = messages.flatMap((message) => (message.role === "system" ? [message.sections ?? {}] : []));
 			assert.ok(
-				sections.some(
-					(section) => typeof section.clipboard === "string" && section.clipboard.includes("clipboard_list"),
-				),
-				"the contribution renders its usage guidance as a prompt section",
+				sections.some((section) => typeof section.clipboard === "string" && /archive to false/.test(section.clipboard)),
+				"the Durable prompt explains how to keep a copy out of history",
 			);
 		} finally {
 			await harness.close(BACKGROUND_CONTEXT);
