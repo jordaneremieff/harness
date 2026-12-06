@@ -317,19 +317,42 @@ function modelLines(
 	const adjustment = thinkingAdjustmentLine(adjusted);
 	const model = modelIdentity(profile, status, creation, selection);
 	const thinking = effectiveThinking(profile, status, creation, selection, adjusted);
-	const role = nonEmpty(profile?.role);
+	const role = nonEmpty(profile?.role) ?? nonEmpty(creation?.role);
 	const base =
 		model === undefined
 			? adjustment.length === 0 && thinking !== undefined
 				? [`Thinking level: ${thinking}.`]
 				: []
 			: [`Model: ${model}${adjustment.length === 0 && thinking !== undefined ? `; thinking ${thinking}` : ""}.`];
-	return [...base, ...(role === undefined ? [] : [`Role: ${role}.`]), ...adjustment, ...selectionLines(selection)];
+	return [
+		...base,
+		...(role === undefined ? [] : [`Role: ${role}.`]),
+		...expertiseLine(profile),
+		...adjustment,
+		...selectionLines(selection),
+	];
+}
+
+/** The receipt omits the profile body, so this line is the caller's only sign that saved expertise exists. */
+function expertiseLine(profile: Record<string, unknown> | undefined): string[] {
+	return nonEmpty(profile?.expertise) === undefined
+		? []
+		: ["Its profile holds saved expertise; read it with agent_profile on this agent before relying on past findings."];
 }
 
 function receiptLabel(handle: string | undefined, label: string): string | undefined {
 	if (handle !== undefined) return handle;
 	return label === "agent" ? undefined : label;
+}
+
+/**
+ * A handle also finds an agent that an earlier call created. Without a handle, only a repeat of the creating
+ * call finds its agent again.
+ */
+function reuseIntro(named: string | undefined, identity: string | undefined, sameCall: boolean): string {
+	if (sameCall)
+		return `Reused the agent created by this call${named === undefined ? "" : `: ${named}`}${identity === undefined ? "" : ` (${identity})`}.`;
+	return `Reused retained agent${named === undefined ? "" : ` ${named}`}${identity === undefined ? "" : ` as ${identity}`}.`;
 }
 
 function dispatchIntro(
@@ -344,7 +367,7 @@ function dispatchIntro(
 	const named = receiptLabel(handle, label);
 	const namedText = named === undefined ? "" : ` ${named}`;
 	const asText = identity === undefined ? "" : ` as ${identity}`;
-	if (created === false) return `Reused retained agent${namedText}${asText}.`;
+	if (created === false) return reuseIntro(named, identity, handle === undefined);
 	if (created === undefined) return `Agent${namedText}${identity === undefined ? "" : ` is ${identity}`}.`;
 	if (typeof receipt.conversationId === "number") return `Spawned ${label}${asText} in your storage.`;
 	const host =
@@ -383,7 +406,8 @@ export type DispatchReceiptKind = "spawn" | "dispatch";
 
 /**
  * A spawn, brief or dispatch receipt keeps identity, reuse and availability, work state, placement,
- * selection evidence and faults. Full selection origins and the status snapshot stay in structured details.
+ * selection evidence, a pointer to saved expertise and faults. Full selection origins, the profile and the
+ * status snapshot stay in structured details.
  */
 function receiptFacts(
 	receipt: Record<string, unknown>,
