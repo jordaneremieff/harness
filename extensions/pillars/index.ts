@@ -7,6 +7,7 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir, VERSION } from "
 import { int, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
 import {
 	ACCESS_DESCRIPTION,
+	type AccessPage,
 	access,
 	CONSULT_GUIDANCE,
 	GOVERNANCE_GUIDANCE,
@@ -15,6 +16,12 @@ import {
 } from "./access.ts";
 import type { Frame } from "./frame.ts";
 import { browserEntries } from "./inventory.ts";
+import {
+	inventoryAlreadyInOrdinaryContext,
+	isDefaultInventoryRequest,
+	repeatInventoryDetails,
+	repeatInventoryReceipt,
+} from "./inventory-repeat.ts";
 import type { PillarsViewState } from "./operator-view.ts";
 import { InputError } from "./input.ts";
 import { type Catalog, loadCatalog, readBody, type Resource, resourceById, resourceByPath } from "./catalog.ts";
@@ -341,6 +348,18 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		if (!signal?.aborted) sendAssessment(toolCallId, draft, reading);
 		return reading;
 	}
+	/**
+	 * The ordinary host's current leaf ancestry. A nested call does not enter that transcript, so it
+	 * keeps the full page its script reads. Any missing or uncertain evidence keeps the full page
+	 * rather than guessing that the body is present.
+	 */
+	function inventoryAlreadyInContext(ctx: ExtensionContext, result: AccessPage): boolean {
+		try {
+			return inventoryAlreadyInOrdinaryContext(ctx.sessionManager, result);
+		} catch {
+			return false;
+		}
+	}
 	pi.on("tool_call", async (event, ctx) => {
 		await observe(event, ctx, "tool_request");
 	});
@@ -359,8 +378,9 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			try {
 				const { source, draft } = splitDraft(input);
 				if (draft !== undefined) return { draft };
-				const { referenceBodyDigest, ...args } = parseAccess(source, catalog);
-				return { ...args, ...(referenceBodyDigest === undefined ? {} : { referenceBodyDigest }) };
+				parseAccess(source, catalog);
+				// Keep the caller's explicit fields: only an omitted source is a default inventory read.
+				return source as Record<string, unknown>;
 			} catch (error) {
 				if (!(error instanceof InputError) && !(error instanceof DraftInputError)) throw error;
 				throw new Error(
@@ -379,14 +399,25 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 				);
 			}
 			const result = await access(catalog, input.source, signal);
-			const content = [{ type: "text" as const, text: JSON.stringify(result) }];
-			if (result.schema === "pillars-source-error") return { content, details: result, isError: true };
-			if (delivered.size < 4096 && Buffer.byteLength(id) <= 256) {
+			if (result.schema === "pillars-source-error")
+				return {
+					content: [{ type: "text" as const, text: JSON.stringify(result) }],
+					details: result,
+					isError: true,
+				};
+			const repeat =
+				!nestedCall(id) && isDefaultInventoryRequest(input.source) && inventoryAlreadyInContext(ctx, result);
+			const content = [
+				{ type: "text" as const, text: repeat ? repeatInventoryReceipt(result) : JSON.stringify(result) },
+			];
+			if (!repeat && delivered.size < 4096 && Buffer.byteLength(id) <= 256) {
 				const { resource, offset, endOffset, bodyBytes, referenceBodyDigest } = result;
 				delivered.set(id, { resource, offset, endOffset, bodyBytes, referenceBodyDigest });
 			}
+			// A draft's fresh reading always sees the full inventory, even when this result does not repeat it.
 			const reading = await assessDraft(ctx, id, input.draft, result.text, signal);
-			return { content, ...readingAccounting(result, reading) };
+			const details = repeat ? repeatInventoryDetails(result) : result;
+			return { content, ...readingAccounting(details, reading) };
 		},
 	});
 	pi.registerTool({

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { accessEvidence, Deduplicator, extract, readEvidence } from "./observation.ts";
-import { digest } from "./access.ts";
+import { digest, type AccessPage } from "./access.ts";
+import { repeatInventoryReceipt } from "./inventory-repeat.ts";
 import { Collector } from "./collector.ts";
 import { type Batch, type Cell, zero } from "./capacity.ts";
 
@@ -65,6 +66,12 @@ test("owned delivery extent separates full, partial, mismatch and unknown frames
 	assert.equal(accessEvidence(content(JSON.stringify(partial)), resource.resourceId, false, partial).extent, "partial");
 	assert.equal(accessEvidence(content(JSON.stringify(page)), resource.resourceId, false).extent, "unknown");
 	assert.equal(accessEvidence(content(JSON.stringify(partial)), resource.resourceId, false, page).extent, "unknown");
+	const receipt = repeatInventoryReceipt(page as AccessPage);
+	assert.equal(
+		accessEvidence(content(receipt), resource.resourceId, false, page).extent,
+		"unknown",
+		"a repeat receipt is not a returned reference body, even beside the original delivery extent",
+	);
 	assert.ok(!JSON.stringify(mismatch).includes("ABCDEF"));
 	assert.ok(!JSON.stringify(mismatch).includes(resource.path));
 });

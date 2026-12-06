@@ -5,7 +5,13 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { AssistantMessage, SimpleStreamOptions, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
+import type {
+	AssistantMessage,
+	FauxResponseStep,
+	SimpleStreamOptions,
+	ToolResultMessage,
+	Usage,
+} from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -617,6 +623,131 @@ test("host-written settlements bypass corpus observation and draft assessment", 
 		assert.deepEqual(opened.reports, []);
 	} finally {
 		await opened.harness.close(BACKGROUND_CONTEXT);
+	}
+});
+
+test("Durable suppresses only a repeat full inventory in the active conversation context", {
+	timeout: 30000,
+}, async (t) => {
+	const fixture = await makeFixture(t);
+	const firstBody = `# Inventory\n\n${"Inventory note. ".repeat(80)}\n[Example](principle-one.md)\n`;
+	await writeFile(join(fixture.corpus, "README.md"), firstBody);
+	useFixtureEnvironment(t, fixture);
+	const opened = await openContribution(fixture);
+	t.after(() => opened.controller.abort());
+	const { faux, harness, root } = opened;
+	const pageFrom = (message: ToolResultMessage) => JSON.parse(textOf(message).split("<harness>")[0]);
+	const call = async (
+		conversation: Durable.Conversation,
+		id: string,
+		args: Durable.JsonObject,
+		steps: FauxResponseStep[] = [fauxAssistantMessage("Read.")],
+	): Promise<ToolResultMessage> => {
+		faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("pillars", args, { id }), { stopReason: "toolUse" }),
+			...steps,
+		]);
+		const submission = await conversation.submit({ type: "input", content: "Read the inventory." }, BACKGROUND_CONTEXT);
+		assert.equal((await submission.wait(BACKGROUND_CONTEXT)).status, "done");
+		const result = toolResults((await conversation.context(BACKGROUND_CONTEXT)).messages).find(
+			(message) => message.toolCallId === id,
+		);
+		assert.ok(result);
+		return result;
+	};
+	try {
+		const firstMessage = await call(root, "durable-first", {});
+		const first = pageFrom(firstMessage);
+		assert.equal(first.schema, "pillars-source");
+		assert.equal(first.resource, "inventory");
+		assert.equal(first.text, firstBody);
+		assert.equal(first.offset, 0);
+		assert.equal(first.endOffset, first.bodyBytes);
+		assert.equal(first.nextOffset, undefined);
+		const secondMessage = await call(root, "durable-second", {});
+		const secondText = textOf(secondMessage).split("<harness>")[0];
+		assert.match(secondText, new RegExp(first.referenceBodyDigest), "the receipt names the digest");
+		assert.ok(secondText.includes('{"resource":"inventory"}'), "the receipt names the explicit full read");
+		assert.ok(!secondText.includes("principle-one.md"), "the receipt omits the resource list");
+		assert.ok(!secondText.includes('"schema":"pillars-source"'), "the receipt is not a source page");
+		assert.ok(secondText.length < Buffer.byteLength(textOf(firstMessage)), "the repeat is shorter");
+		const firstCaller = (await root.context(BACKGROUND_CONTEXT)).entries.find((entry) =>
+			entry.model?.some(
+				(message) =>
+					message.role === "assistant" &&
+					message.content.some((block) => block.type === "toolCall" && block.id === "durable-first"),
+			),
+		);
+		assert.ok(firstCaller);
+		await root.commit(
+			(tx) =>
+				tx.appendEntry(root.id, {
+					kind: "repeat-test-edit",
+					edits: [{ target: firstCaller.id, action: "omit" }],
+				}),
+			BACKGROUND_CONTEXT,
+		);
+		const orphaned = pageFrom(await call(root, "durable-orphaned", {}));
+		assert.equal(orphaned.text, firstBody, "an omitted requesting assistant leaves the intact result orphaned");
+		const explicit = pageFrom(await call(root, "durable-explicit", { resource: "inventory" }));
+		assert.equal(explicit.text, firstBody, "an explicit inventory read returns the full page again");
+		const continuation = pageFrom(
+			await call(root, "durable-continuation", {
+				resource: "inventory",
+				offset: 0,
+				referenceBodyDigest: first.referenceBodyDigest,
+			}),
+		);
+		assert.equal(continuation.text, firstBody, "an explicit digest read is never suppressed");
+		const changedBody = `${firstBody}\nChanged source line.\n`;
+		await writeFile(join(fixture.corpus, "README.md"), changedBody);
+		const changed = pageFrom(await call(root, "durable-changed", {}));
+		assert.equal(changed.text, changedBody);
+		assert.notEqual(changed.referenceBodyDigest, first.referenceBodyDigest);
+		const changedCaller = (await root.context(BACKGROUND_CONTEXT)).entries.find((entry) =>
+			entry.model?.some(
+				(message) =>
+					message.role === "assistant" &&
+					message.content.some((block) => block.type === "toolCall" && block.id === "durable-changed"),
+			),
+		);
+		assert.ok(changedCaller);
+		await root.commit(
+			(tx) => tx.appendEntry(root.id, { kind: "repeat-test-head", head: changedCaller.id }),
+			BACKGROUND_CONTEXT,
+		);
+		const postHead = pageFrom(await call(root, "durable-post-head", {}));
+		assert.equal(postHead.text, changedBody, "a head marker before the retained pair returns full first");
+		const postHeadRepeat = textOf(await call(root, "durable-post-head-repeat", {}));
+		assert.match(postHeadRepeat, /unchanged/u, "a pair newer than the head repeats");
+		const other = await harness.createConversation(
+			{ ownership: { kind: "ownerless" }, agent: { model: { provider: faux.provider.id, modelId: "faux-1" } } },
+			BACKGROUND_CONTEXT,
+		);
+		const branch = pageFrom(await call(other, "durable-branch", {}));
+		assert.equal(branch.text, changedBody, "a conversation without the full result returns the full page");
+		await root.reset("Reset handoff.", BACKGROUND_CONTEXT);
+		const afterReset = pageFrom(await call(root, "durable-after-reset", {}));
+		assert.equal(afterReset.text, changedBody, "a reset head drops older retained evidence");
+		const draft = "Check this proposal before delivery.";
+		const draftMessage = await call(root, "durable-draft", { draft }, [
+			(context) => {
+				const body = JSON.stringify(context.messages);
+				const expected = JSON.stringify(`Pillars inventory:\n\n${changedBody}`).slice(1, -1);
+				assert.ok(body.includes(expected), "the fresh reading sees the full body");
+				return fauxAssistantMessage("One lead.");
+			},
+			fauxAssistantMessage("Draft assessed."),
+		]);
+		const draftText = textOf(draftMessage).split("<harness>")[0];
+		assert.ok(!draftText.includes('"schema":"pillars-source"'), "the draft repeat is also a plain receipt");
+		assert.match(draftText, /unchanged/u);
+		assert.match(draftText, new RegExp(afterReset.referenceBodyDigest));
+		assert.match(textOf(draftMessage), /Pillars extension assessment task/u);
+		assert.equal(opened.reports.length, 0);
+	} finally {
+		await opened.closeAll();
+		await harness.close(BACKGROUND_CONTEXT);
 	}
 });
 

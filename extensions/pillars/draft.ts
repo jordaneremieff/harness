@@ -16,7 +16,7 @@ export const DraftSchema = str({
 	minLength: 1,
 	description: `Concrete agent-authored proposal to check before delivery. Send it alone, without resource, offset or referenceBodyDigest: the call reads the inventory, a fresh reading names the entries that match, and an assessment task follows the result. At most ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}), enforced by the extension. The handler rejects blank text and malformed Unicode with specific errors. Retained in native history, not private scratch.`,
 });
-export const DRAFT_GUIDANCE = `Before you deliver a consequential proposal, decision, or answer, check it with the draft alone, {"draft": "..."}; do not wait for an operator cue. The call returns the inventory, the session's model reads the request, the draft and the inventory in a fresh context and names the entries that match, and an assessment task follows the tool results for you to apply in the ordinary continuation. Preserve routine execution and exact-output tasks without added ceremony. A draft takes no other field and accepts at most ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}); check a longer document in sections. The draft stays in native history, not private scratch.`;
+export const DRAFT_GUIDANCE = `Before you deliver a consequential proposal, decision, or answer, check it with the draft alone, {"draft": "..."}; do not wait for an operator cue. The session's model reads the request, the draft and the inventory page in a fresh context and names the entries that match, and an assessment task follows the tool results for you to apply in the ordinary continuation. Preserve routine execution and exact-output tasks without added ceremony. A draft takes no other field and accepts at most ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}); check a longer document in sections. The draft stays in native history, not private scratch.`;
 
 const VALID_DRAFT = `Use a nonblank, well-formed Unicode string of at most ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}), or omit draft for source access only.`;
 const SHORTER_DRAFT = `Neither the source read nor the assessment ran. Repeat the call with at most ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}): check a longer document in sections, one call per section, or submit the passages that carry the decision or claims.`;
@@ -370,7 +370,7 @@ export function draftAssessment(draft: string, reading: Reading, call: DraftCall
 	const inventory =
 		call === "nested"
 			? "the inventory, which this call returned to the calling script (read it with {} when it is not in your context),"
-			: "the inventory that this call returned";
+			: "the inventory in your context";
 	const task = [
 		subject,
 		leads,

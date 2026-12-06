@@ -120,6 +120,26 @@ The tool returns at most 32 KiB. If it returns `nextOffset`, continue with that
 UTF-8 byte offset and `referenceBodyDigest`. A changed reference fails rather
 than silently combining revisions. A source body is limited to 1 MiB.
 
+### Repeat inventory
+
+Only a default read (`{}` or `{draft}`) can repeat. Any explicit `resource`,
+`offset` or `referenceBodyDigest` returns the page it asks for, including
+`{"resource":"inventory"}` and a full continuation request. When the active
+model context already holds the same complete inventory, the default read returns
+a short plain receipt naming the unchanged digest and byte count and the explicit
+call `{"resource":"inventory"}` for a full read. It is not a source page: it
+carries no body, offsets or resource list, and claims no source extent. The
+extension adds no persistent state to detect repeats.
+
+Both hosts check the selected branch for a complete, successful `pillars` result
+and its requesting assistant. The most recent full page must match the current
+body and resource list. The check stops at a compaction, reset or intervening
+context edit; a page kept from an earlier window does not count. Missing,
+ambiguous or overly distant evidence costs a full return. The search bounds are
+512 ordinary entries and 128 Durable entries. A draft's fresh reading uses the
+same inventory text whether the caller receives the page or a receipt. Nested
+calls keep the page for the calling script.
+
 Source errors retain `schema:"pillars-source-error"` and `code`.
 `invalid_input` and `source_changed` also carry a bounded `message` (at most
 1,024 characters) that names the field, describes the received value, explains

@@ -313,7 +313,7 @@ test("native draft assessment follows source results without a context transform
 				assert.ok(!schema.required?.includes("draft"));
 				const prepare = definition.prepareArguments;
 				assert.ok(prepare);
-				assert.deepEqual(prepare({}), { resource: "inventory", offset: 0 });
+				assert.deepEqual(prepare({}), {}, "an omitted source stays a default read");
 				const valid = { draft: "😀".repeat(MAX_DRAFT_CHARACTERS) };
 				assert.deepEqual(prepare(valid), valid);
 				assert.throws(
@@ -435,7 +435,11 @@ test("native draft assessment follows source results without a context transform
 				(context) => {
 					const result = context.messages.at(-2);
 					assert.ok(result?.role === "toolResult" && !result.isError);
-					assert.equal(text(result), inventoryJSON);
+					const first = JSON.parse(inventoryJSON);
+					const receipt = text(result);
+					assert.match(receipt, new RegExp(first.referenceBodyDigest));
+					assert.ok(receipt.includes('{"resource":"inventory"}'));
+					assert.ok(!receipt.includes('"schema":"pillars-source"'), "the repeat is a plain receipt");
 					const task = text(context.messages.at(-1) as { content: unknown });
 					assert.equal(task, draftAssessment(draft, read, "model"));
 					assert.ok(task.length < 3000, "the task names the call instead of repeating the draft");

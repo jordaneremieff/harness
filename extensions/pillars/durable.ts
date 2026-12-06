@@ -48,6 +48,14 @@ import {
 } from "./draft.ts";
 import { InputError } from "./input.ts";
 import { browserEntries } from "./inventory.ts";
+import {
+	fullInventoryFromContent,
+	inventoryAlreadyInDurableEntries,
+	isDefaultInventoryRequest,
+	MAX_INSPECTED_DURABLE_ENTRIES,
+	repeatInventoryDetails,
+	repeatInventoryReceipt,
+} from "./inventory-repeat.ts";
 import { accessEvidence, type DeliveryExtent, extract, type ResultEvidence, readEvidence } from "./observation.ts";
 import { type PillarsPanelAnswer, readPanelRequest } from "./panel-protocol.ts";
 import { createReader, errorResponse, parseRequest, TOOL_DESCRIPTION } from "./readback.ts";
@@ -128,6 +136,35 @@ const HOST_RESULT_CODES = new Set([
 
 /** Pi Durable details are JSON values; the corpus page and usage response are plain JSON objects. */
 const asDetails = (value: unknown): JsonValue => value as JsonValue;
+
+function retainedDetails(details: JsonValue | undefined): Record<string, JsonValue> {
+	return typeof details === "object" && details !== null && !Array.isArray(details)
+		? (details as Record<string, JsonValue>)
+		: {};
+}
+
+function isRepeatCandidate(call: Durable.ToolHookCall, result: Durable.ToolExecutionResult): boolean {
+	return (
+		call.name === "pillars" &&
+		call.parent === undefined &&
+		result.isError !== true &&
+		isDefaultInventoryRequest(call.arguments)
+	);
+}
+
+function repeatInventoryResult(
+	page: AccessPage,
+	details: JsonValue | undefined,
+): Pick<Durable.ToolExecutionResult, "output" | "details"> {
+	const retained = retainedDetails(details);
+	return {
+		output: [{ type: "text", text: repeatInventoryReceipt(page) }],
+		details: asDetails({
+			...repeatInventoryDetails(page),
+			...(retained.reading === undefined ? {} : { reading: retained.reading }),
+		}),
+	};
+}
 
 function parsedInput(args: unknown): ReturnType<typeof splitDraft> {
 	try {
@@ -315,6 +352,25 @@ export function pillarsDurableContribution(
 				);
 			}
 
+			/**
+			 * The conversation's recent, fork-aware committed entries. A nested call's result does not
+			 * enter that history, so nested calls keep the full page. Missing or uncertain evidence
+			 * keeps the full page too.
+			 */
+			async function inventoryAlreadyInContext(
+				page: AccessPage,
+				api: Durable.HookApi,
+				context: Context,
+			): Promise<boolean> {
+				try {
+					const recent = await api.entries({ order: "descending" }, MAX_INSPECTED_DURABLE_ENTRIES, undefined, context);
+					return inventoryAlreadyInDurableEntries(recent.items, page);
+				} catch (error) {
+					if (context.abortSignal?.aborted) throw error;
+					return false;
+				}
+			}
+
 			async function conversationModel(api: Durable.ToolExecutionApi, context: Context): Promise<ReadingRoute> {
 				const reference = (await api.agent(context)).model;
 				if (reference === undefined) return { reason: "the conversation has no selected model" };
@@ -413,6 +469,26 @@ export function pillarsDurableContribution(
 					warnedObservation = true;
 					process.stderr.write("Pillars observation was unavailable. Unpersisted loss remains unknown.\n");
 				}
+			}
+
+			/**
+			 * A model-issued default inventory read keeps its source identity but not the body when the
+			 * conversation's recent entries already hold the same complete inventory. A nested result
+			 * never enters that history, so it keeps the full page its script reads. Explicit reads
+			 * always return the requested page.
+			 */
+			async function suppressRepeatInventory(
+				call: Durable.ToolHookCall,
+				result: Durable.ToolExecutionResult,
+				api: Durable.HookApi,
+				context: Context,
+			): Promise<Durable.ToolExecutionResult> {
+				if (!isRepeatCandidate(call, result)) return result;
+				const page = fullInventoryFromContent(result.output);
+				if (page === undefined) return result;
+				return (await inventoryAlreadyInContext(page, api, context))
+					? { ...result, ...repeatInventoryResult(page, result.details) }
+					: result;
 			}
 
 			async function observeRequest(call: ToolCall, api: Durable.HookApi, context: Context): Promise<void> {
@@ -548,8 +624,9 @@ export function pillarsDurableContribution(
 								try {
 									const { source, draft } = splitDraft(input);
 									if (draft !== undefined) return { draft };
-									const { referenceBodyDigest, ...args } = parseAccess(source, catalog);
-									return { ...args, ...(referenceBodyDigest === undefined ? {} : { referenceBodyDigest }) };
+									parseAccess(source, catalog);
+									// Keep the caller's explicit fields: only an omitted source is a default inventory read.
+									return source as Record<string, unknown>;
 								} catch (error) {
 									if (!(error instanceof InputError) && !(error instanceof DraftInputError)) throw error;
 									throw new Error(
@@ -644,9 +721,10 @@ export function pillarsDurableContribution(
 								)
 							)
 								return retainReading(call, result, api, context);
-							await observeSafely(context, () => observeResult(call, result, api, context));
-							await assessNested(call, result, api, context);
-							return undefined;
+							const delivered = await suppressRepeatInventory(call, result, api, context);
+							await observeSafely(context, () => observeResult(call, delivered, api, context));
+							await assessNested(call, delivered, api, context);
+							return delivered === result ? undefined : delivered;
 						},
 					}),
 					hook(GenerationTask, {
