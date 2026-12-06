@@ -403,6 +403,10 @@ surface. A model answer or an idle root does not prove publication succeeded.
   reported spend on the tool result's `usage`; the host accounts for it at
   settlement, including for a nested call.
 - Model-facing usage guidance belongs in a prompt section of the contribution.
+  Guidance for a deferred tool belongs in that tool's description instead, and no
+  section depends on which tools are offered: a section that changes when a tool
+  loads is sent again in full, and a section that first appears between existing
+  sections makes the host remove and send every section again.
   Native codemode returns successful nested values without their info diagnostics.
   If a nested result requires a model assessment, use a public model-visible
   conversation write keyed by the native task identity. A tool diagnostic alone
