@@ -5,7 +5,7 @@ import { effectiveState, type RuleMatchContext, type RuleRecord, ruleGuidance } 
 
 export const SHELL_CARD_BYTES = 4096;
 const HEADER =
-	"[policy] Shell contract snapshot for bash. Use each note only for its matching commands. Current rules and instructions govern; this snapshot grants no permission.";
+	"[policy] Shell contract snapshot for bash. Match notes to the command. Current rules still apply; this grants no permission.";
 const FOOTER_RESERVE = 400;
 
 function groupNotes(candidates: RuleRecord[], context: Record<string, unknown>) {
@@ -60,5 +60,5 @@ export function shellContractCard(
 		text += line;
 		included += count;
 	}
-	return `${text}\nCommand rules: ${included}/${candidates.length} summarized; omitted by size: ${omitted}; inapplicable: ${inapplicable}; unavailable: ${unavailable}. Identical notes grouped. Facts programs excluded. Full rules: policy_rules.`;
+	return `${text}\nCommand rules: ${included}/${candidates.length} summarized; omitted by size: ${omitted}; inapplicable: ${inapplicable}; unavailable: ${unavailable}. Grouped notes exclude facts programs. Full rules: policy_rules.`;
 }

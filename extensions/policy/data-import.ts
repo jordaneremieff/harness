@@ -10,14 +10,14 @@ export interface DataArtifact {
 	expectedRevision: string | null;
 }
 
-export function safeJson(value: unknown, indent?: number): string {
-	return JSON.stringify(value, null, indent).replace(
+export function safeJson(value: unknown): string {
+	return JSON.stringify(value).replace(
 		/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,
 		(character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
 }
 
-export function normalizeDataArtifact(value: unknown, defaults?: { source: string; capturedAt: number }): DataArtifact {
+export function normalizeDataArtifact(value: unknown): DataArtifact {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("data source requires an object");
 	const request = value as Record<string, unknown>;
 	if (
@@ -33,8 +33,7 @@ export function normalizeDataArtifact(value: unknown, defaults?: { source: strin
 		(typeof request.expectedRevision !== "string" || !/^[a-f0-9]{12}$/.test(request.expectedRevision))
 	)
 		throw new Error("expectedRevision must be null for a new binding or its current revision");
-	const supplied = cloneJson(request.data) as Record<string, unknown>;
-	const raw: Record<string, unknown> = { ...defaults, ...supplied };
+	const raw = cloneJson(request.data) as Record<string, unknown>;
 	if (!Object.hasOwn(raw, "source") || !Object.hasOwn(raw, "capturedAt"))
 		throw new Error("data file requires explicit source and capturedAt");
 	const candidate = { ...raw, revision: "000000000000" };

@@ -68,13 +68,7 @@ import {
 	validateControl,
 } from "./control.ts";
 import { isOwnedInput, ownInput, prepareSchema, snapshotData, UNKNOWN } from "./data.ts";
-import {
-	makeRuleAudit,
-	PolicyMutationCancelledError,
-	proposalRevision,
-	RuleRegistry,
-	type RuleSnapshot,
-} from "./local-rules.ts";
+import { makeRuleAudit, PolicyMutationCancelledError, RuleRegistry, type RuleSnapshot } from "./local-rules.ts";
 import type { PolicyMode } from "./mode.ts";
 import { type PreparedPolicy, preparedPolicyFor } from "./prepared.ts";
 import { inspectionFacts } from "./presentation.ts";
@@ -164,6 +158,7 @@ import {
 	PolicyProposeParams,
 	PolicyRulesParams,
 	policyDataInspection,
+	proposalReceipt,
 	rulesDetails,
 	rulesPage,
 	rulesTarget,
@@ -590,7 +585,7 @@ export async function createPolicyDurableExtension(
 			section(
 				"policy",
 				() =>
-					"Policy tools govern operator-approved rules for this conversation. Inspect with policy_rules before authoring, and use view=authoring then view=check before proposing. policy_propose records an inert proposal; it is never approval. policy_approve activates one proposal only under a clear operator decision carried in the conversation, and your own inference, a recommendation, or a quoted third party is not approval. policy_control carries contextual operator decisions to revision-checked controls; resolve the exact target and revision from inspection first, and report the returned state and mode instead of presumed enforcement. Approved input rules can deny or correct tool calls, result rules can mark or annotate results, and context rules can add guidance to a request.",
+					"Find policy_rules to inspect rules, guidance and mode. Carry operator decisions through the policy tools.",
 			),
 			section("policy_shell", (input, context) => runtime.shellCard(input, context)),
 		],
@@ -2131,24 +2126,8 @@ class DurablePolicyRuntime {
 		const auditValue: AgentRuleAudit = makeRuleAudit(this.auditContext(surface.conversationId, agent), "agent-tool");
 		const event = await submitProposal(this.registry, params, auditValue, context.abortSignal);
 		await this.snapshot();
-		const revision = proposalRevision(event);
-		const detail = {
-			proposalId: event.id,
-			proposalRevision: revision,
-			state: "pending" as const,
-			operation: event.operation,
-			ruleId: event.ruleId,
-		};
-		return {
-			output: [
-				{
-					type: "text",
-					text: `Pending proposal ${event.id}: ${event.operation} ${event.ruleId}. Revision: ${revision}. It is inert until operator approval. After clear contextual approval, use policy_approve with this proposal ID, revision, and authorized effect. The operator need not type identifiers or a command.`,
-				},
-			],
-			structuredOutput: detail,
-			details: detail,
-		};
+		const { text, details } = proposalReceipt(event);
+		return { output: [{ type: "text", text }], structuredOutput: details, details };
 	}
 
 	async executeApprove(

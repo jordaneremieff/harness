@@ -13,10 +13,10 @@ export const DEFAULT_LIMITS = {
 } as const;
 
 const OUTPUT_GUIDANCE =
-	"Recent executed tool results contain substantial text. Volume does not establish unnecessary breadth. Preserve required complete reads. Limit optional reads to relevant fields, paths or excerpts. Skip rereads that add no evidence.";
+	"Recent executed tool results contain substantial text. Volume alone does not imply excess. Keep required complete reads; narrow optional reads and skip rereads that add no evidence.";
 
 const RECOVERY_GUIDANCE =
-	"Two consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before retry. Verify the recovery. If it is repeatable, consider a narrow rule with policy_propose. Activation needs explicit operator approval.";
+	"Two consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before retrying. If you verify a repeatable recovery, consider a narrow policy_propose draft.";
 
 function row(definition: Omit<PackageDefinitionRow, "revision">): PackageDefinitionRow {
 	return { ...definition, revision: packageRowRevision(definition) };
@@ -109,7 +109,7 @@ export const PACKAGE_CATALOG: PackageDefinitionRow[] = [
 	policy(
 		"recovery.pillars-application",
 		"Apply loaded Pillars entries to a concrete proposal before delivery.",
-		"After a successful entry read without a draft, assess any consequential proposal against the relevant Pillars before delivery. Skip extra ceremony for source-only or routine work.",
+		"After a draftless entry read, assess consequential work against the relevant Pillars before delivery.",
 		{
 			phase: "context",
 			selector: { tools: ["pillars"] },
@@ -139,7 +139,7 @@ export const PACKAGE_CATALOG: PackageDefinitionRow[] = [
 			},
 			action: {
 				kind: "guide",
-				text: "Pillars entry text was read without a draft. If those entries govern a consequential decision, action or answer, check the proposal with pillars({draft}) alone before delivery. Apply the assessment, fix affected work and continue the authorized task. Skip the extra check for routine or source-only work, or when no proposal follows. Neither a read nor a submission proves application or grants permission.",
+				text: "Pillars entry text was read without a draft. If those entries govern consequential work, send pillars({draft}) alone before delivery and apply the assessment. Skip routine or source-only work. Neither call grants permission or proves application.",
 			},
 			onUnavailable: "skip",
 		},
