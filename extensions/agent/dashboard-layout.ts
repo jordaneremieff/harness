@@ -61,39 +61,21 @@ export function highlightRow(line: string, width: number, prefix: number, theme:
 	return `${sliceByColumn(line, 0, prefix)}${background}\x1b[0m`;
 }
 
-/** One list item in the Agents, Threads and Efforts lists. */
-export interface ListItem {
+interface ListItem {
 	readonly title: string;
 	readonly glyph: string;
 	readonly glyphColor: ThemeColor;
-	readonly titleColor?: ThemeColor;
-	/** The muted second fact line, already plain text. */
 	readonly detail: string;
-	readonly detailColor?: ThemeColor;
-	/** A time at the right of the title row, or of the detail row when `timeOnDetail` is set for a long date. */
+	/** A time at the right of the title row, or of the detail row for a long date. */
 	readonly time?: string;
 	readonly timeOnDetail?: boolean;
 	readonly selected: boolean;
-	/** A blank row after the item; lists that separate items by contrast alone leave it out. */
-	readonly gap?: boolean;
 }
 
-/** Rows of one list item, with the row that holds the time. */
-export interface ListBlock {
-	readonly lines: string[];
-	readonly timeLine: number;
-	readonly timeX: number;
-	readonly timeWidth: number;
-}
-
-/** Rows per list item in the Threads and Efforts lists: title, detail, then a blank gap row. */
+/** Title, detail and gap rows in the effort list. */
 export const LIST_BLOCK_ROWS = 3;
 
-/**
- * One list item: the title on one row, shortened with … when it does not fit, then the detail, then a
- * blank gap row unless `gap` is false. The selection rail and background cover the content rows only.
- */
-export function listBlock(item: ListItem, width: number, theme: Paint): ListBlock {
+export function listBlock(item: ListItem, width: number, theme: Paint): string[] {
 	const rail = item.selected ? theme.fg("accent", "▌ ") : "  ";
 	const time = item.time ?? "";
 	const timeWidth = time ? Math.min(visibleWidth(time), Math.max(0, width - 6)) : 0;
@@ -105,17 +87,13 @@ export function listBlock(item: ListItem, width: number, theme: Paint): ListBloc
 		Math.max(1, width - 4 - (onTitle ? timeWidth + 1 : 0)),
 		"…",
 	);
-	const paint = (text: string) => theme.bold(theme.fg(item.titleColor ?? "text", text));
-	const titleRow = `${rail}${theme.fg(item.glyphColor, `${item.glyph} `)}${paint(title)}`;
-	const lines = [onTitle ? `${fitLine(titleRow, width - timeWidth)}${stamp}` : titleRow];
-	const detail = `${rail}  ${theme.fg(item.detailColor ?? "muted", truncateToWidth(item.detail, Math.max(1, width - 4 - (onDetail ? timeWidth + 1 : 0)), "…"))}`;
-	const timeLine = onDetail ? lines.length : 0;
-	lines.push(onDetail ? `${fitLine(detail, width - timeWidth)}${stamp}` : detail);
-	if (item.gap !== false) lines.push("");
-	const painted = lines.map((line) =>
-		item.selected && line ? highlightRow(line, width, 4, theme) : fitLine(line, width),
-	);
-	return { lines: painted, timeLine, timeX: width - timeWidth, timeWidth };
+	const titleRow = `${rail}${theme.fg(item.glyphColor, `${item.glyph} `)}${theme.bold(theme.fg("text", title))}`;
+	const detail = `${rail}  ${theme.fg("muted", truncateToWidth(item.detail, Math.max(1, width - 4 - (onDetail ? timeWidth + 1 : 0)), "…"))}`;
+	return [
+		onTitle ? `${fitLine(titleRow, width - timeWidth)}${stamp}` : titleRow,
+		onDetail ? `${fitLine(detail, width - timeWidth)}${stamp}` : detail,
+		"",
+	].map((line) => (item.selected && line ? highlightRow(line, width, 4, theme) : fitLine(line, width)));
 }
 
 export function dashboardPaneGeometry(paneHeight: number, headerRows: number, editorRows: number) {

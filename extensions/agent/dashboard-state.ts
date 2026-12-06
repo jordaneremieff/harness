@@ -32,7 +32,6 @@ export interface DashboardLayout {
 }
 export interface DashboardState {
 	layout: DashboardLayout;
-	hideThinkingBlock?: boolean;
 	selected?: string;
 	exactTime: boolean;
 	filter: string;

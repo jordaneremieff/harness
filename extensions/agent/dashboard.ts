@@ -794,12 +794,7 @@ export class AgentDashboard implements Component, Focusable {
 
 	private reconcile(): void {
 		this.observeSelectedRow();
-		const filtered = dashboardRecords(
-			this.page
-				? { observedAt: Date.parse(this.page.observedAt), sessions: this.page.rows, coverage: this.page.coverage }
-				: undefined,
-			this.filterText,
-		);
+		const filtered = dashboardRecords(this.page?.rows, this.filterText);
 		this.activity = this.activityFacts();
 		this.reconcileOrder(this.activityOnly ? filtered.filter((row) => row.activity?.length) : this.scopeRows(filtered));
 		this.rows = groupRows(this.rows);

@@ -1,18 +1,11 @@
-import { basename } from "node:path";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import type { AgentConversationSummary, AgentDashboardCoverage } from "./dashboard-types.ts";
+import type { AgentConversationSummary } from "./dashboard-types.ts";
 import { cleanDashboardText } from "./dashboard-conversation.ts";
 import { formatCost } from "./agent-footer.ts";
 import { fitLine, highlightRow } from "./dashboard-layout.ts";
 import { dashboardTime } from "./dashboard-time.ts";
 
-export interface AgentDashboardSnapshot {
-	observedAt: number;
-	sessions: readonly AgentConversationSummary[];
-	coverage?: AgentDashboardCoverage;
-	error?: string;
-}
 type StateAppearance = { label: string; glyph: string; color: ThemeColor };
 export const sessionAppearance: Record<AgentConversationSummary["state"], StateAppearance> = {
 	starting: { label: "Starting", glyph: "◌", color: "accent" },
@@ -73,9 +66,6 @@ export function elapsed(ms: number): string {
 				? `${Math.floor(seconds / 3600)}h${Math.floor((seconds % 3600) / 60)}m`
 				: `${Math.floor(seconds / 86400)}d`;
 }
-function costOf(row: AgentConversationSummary): string {
-	return formatCost(row.cost, row.partial);
-}
 function retryActivity(row: AgentConversationSummary): string | undefined {
 	const retry = row.health?.autoRetry;
 	if (!retry) return undefined;
@@ -133,11 +123,11 @@ export function attentionReason(row: AgentConversationSummary): string | undefin
 	return undefined;
 }
 export function dashboardRecords(
-	snapshot: AgentDashboardSnapshot | undefined,
+	rows: readonly AgentConversationSummary[] | undefined,
 	filter: string,
 ): AgentConversationSummary[] {
 	const terms = oneLine(filter).toLocaleLowerCase().split(" ").filter(Boolean);
-	return (snapshot?.sessions ?? [])
+	return (rows ?? [])
 		.filter((row) => {
 			const text =
 				`${titleOf(row)} ${row.profile?.handle ?? ""} ${row.profile?.role ?? ""} ${row.firstMessage ?? ""} ${row.cwd} ${row.id} ${stateLabel(row)} ${row.model?.provider ?? ""} ${row.model?.modelId ?? ""} ${row.model?.thinkingLevel ?? ""}`.toLocaleLowerCase();
@@ -145,65 +135,6 @@ export function dashboardRecords(
 		})
 		.sort(compareRosterRows);
 }
-function inventoryText(inventory: NonNullable<AgentDashboardCoverage["inventory"]>): string[] {
-	const parts = [`${inventory.inspected}/${inventory.candidates} catalog records inspected`];
-	if (inventory.unknownClaims)
-		parts.push(`${inventory.unknownClaims} writer claims unknown; live priority not established`);
-	if (inventory.remaining)
-		parts.push(`${inventory.remaining} records (${inventory.remainingRows} rows) outside this page`);
-	if (inventory.priorityRemaining)
-		parts.push(
-			`${inventory.priorityRemaining} live or caller-owned records (${inventory.priorityRemainingRows} rows) outside this page`,
-		);
-	return parts;
-}
-/** Coverage of the returned page; an empty or bounded page is not proof of absence. */
-export function coverageText(coverage: AgentDashboardCoverage | undefined): string {
-	if (!coverage) return "";
-	const parts: string[] = [];
-	parts.push(...inventoryText(coverage.inventory));
-	if (coverage.skipped)
-		parts.push(`${coverage.skipped} store${coverage.skipped === 1 ? "" : "s"} skipped (unknown, not absent)`);
-	if (coverage.omitted) parts.push(`${coverage.omitted} row${coverage.omitted === 1 ? "" : "s"} not loaded`);
-	if (coverage.nextCursor) parts.push("more records to load");
-	if (!coverage.complete && !coverage.nextCursor) parts.push("coverage incomplete");
-	return parts.join(" · ");
-}
-export function rosterTotals(snapshot: AgentDashboardSnapshot | undefined): string {
-	const rows = snapshot?.sessions ?? [];
-	const errors = rows.filter((row) => attentionReason(row) !== undefined).length;
-	const working = rows.filter((row) => row.state === "working" || row.state === "starting").length;
-	const coverage = snapshot?.coverage;
-	const incomplete =
-		rows.some((row) => row.partial || !Number.isFinite(row.cost)) ||
-		Boolean(coverage && (!coverage.complete || coverage.nextCursor || coverage.skipped || coverage.omitted));
-	const cost = rows.reduce((sum, row) => sum + (Number.isFinite(row.cost) ? row.cost : 0), 0);
-	return `${working} working${errors ? ` · ${errors} with errors` : ""} · ${formatCost(cost, incomplete)} retained`;
-}
-/** Plain-text roster summary for non-TUI reads and status tests. */
-export function dashboardText(snapshot: AgentDashboardSnapshot): string {
-	const coverage = coverageText(snapshot.coverage);
-	return [
-		"Agent dashboard",
-		rosterTotals(snapshot),
-		...(coverage ? [`Coverage: ${coverage}`] : []),
-		...(snapshot.error ? [`Store unavailable: ${snapshot.error}`] : []),
-		...dashboardRecords(snapshot, "").flatMap((row) => {
-			const reason = attentionReason(row) ?? (row.state === "working" ? retryActivity(row) : undefined);
-			return [
-				oneLine(
-					`${sessionAppearance[row.state].glyph} ${stateLabel(row)} · ${titleOf(row)} · ${basename(row.cwd)} · ${row.model?.modelId ?? "unknown model"} · ${costOf(row)}`,
-				),
-				`  ${oneLine(row.id)} · ${oneLine(row.cwd)}`,
-				...(row.profile?.role ? [`  Role: ${oneLine(row.profile.role)}`] : []),
-				...(reason ? [`  ${reason}`] : []),
-				...(row.latestReply ? [`  ${oneLine(row.latestReply).slice(0, 300)}`] : []),
-			];
-		}),
-		"Use /agent help for actions.",
-	].join("\n");
-}
-
 /** Duplicate labels carry their complete addresses; width is applied by the renderer. */
 function uniqueName(row: AgentConversationSummary, rows: readonly AgentConversationSummary[]): string {
 	const name = titleOf(row);

@@ -936,22 +936,18 @@ export class EffortView {
 			const facts = this.effortFacts(row);
 			const key = [width, chosen, this.composing, Math.floor(Date.now() / 60_000), title, facts].join("#");
 			lines.push(
-				...this.rowLines(
-					"effort",
-					row.id,
-					key,
-					() =>
-						listBlock(
-							{
-								title,
-								glyph: this.livenessGlyph(row),
-								glyphColor: this.glyphColor(row),
-								detail: facts,
-								selected: chosen,
-							},
-							width,
-							theme,
-						).lines,
+				...this.rowLines("effort", row.id, key, () =>
+					listBlock(
+						{
+							title,
+							glyph: this.livenessGlyph(row),
+							glyphColor: this.glyphColor(row),
+							detail: facts,
+							selected: chosen,
+						},
+						width,
+						theme,
+					),
 				),
 			);
 		}
@@ -1007,24 +1003,20 @@ export class EffortView {
 				thread.updatedAt,
 			].join("#");
 			lines.push(
-				...this.rowLines(
-					"thread",
-					thread.id,
-					key,
-					() =>
-						listBlock(
-							{
-								title,
-								glyph: "●",
-								glyphColor: "success",
-								detail: purpose,
-								time,
-								timeOnDetail: this.exactTime,
-								selected: chosen,
-							},
-							width,
-							theme,
-						).lines,
+				...this.rowLines("thread", thread.id, key, () =>
+					listBlock(
+						{
+							title,
+							glyph: "●",
+							glyphColor: "success",
+							detail: purpose,
+							time,
+							timeOnDetail: this.exactTime,
+							selected: chosen,
+						},
+						width,
+						theme,
+					),
 				),
 			);
 		}

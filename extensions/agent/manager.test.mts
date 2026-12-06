@@ -30,7 +30,6 @@ import { AgentCatalog, hostMetadata, type CatalogRecord } from "./catalog.ts";
 import { CALLER_ANSWER_WAIT_MS, stopColdStorage } from "./cold-stop.ts";
 import { recipientHintPath, RecipientHintWriter } from "./recipient-hints.ts";
 import { publishCatalogChange, subscribeCatalogChanges } from "./catalog-events.ts";
-import { dashboardText } from "./dashboard-roster.ts";
 import {
 	acquireHost,
 	connectHost,
@@ -2976,7 +2975,6 @@ it("stops repeated live host losses in Attention and permits an explicit attach 
 		/error output is not retained; use agent_attach to retry/u,
 		"the notice names only an action that exists",
 	);
-	assert.match(dashboardText({ observedAt: Date.now(), sessions: stopped.rows }), /1 with errors/u);
 	assert.doesNotMatch(
 		await manager.sessionFigures("owner-1", stopped),
 		/attention/u,

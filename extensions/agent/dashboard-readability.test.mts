@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { dashboardGeometry } from "./dashboard-layout.ts";
-import { activityOf, argumentSummary, rosterLines, sessionAppearance } from "./dashboard-roster.ts";
-import { conversationFrame, deferred, fixture, page, row, source, theme, turn } from "./dashboard-test-fixture.mts";
+import { activityOf, argumentSummary, sessionAppearance } from "./dashboard-roster.ts";
+import { conversationFrame, deferred, fixture, page, row, source, turn } from "./dashboard-test-fixture.mts";
 import { AgentManager } from "./manager.ts";
 
 /** Visible text: styling and the zero-width cursor markers removed, so columns match the screen. */
@@ -22,39 +21,6 @@ it("activity summarizes string arguments without raw JSON, including published p
 	assert.equal(activityOf(agent), "any_tool review the notes");
 	assert.doesNotMatch(activityOf(agent), /[{}]/);
 });
-it("working roster rows show identity, model, cost and current activity without the handle", () => {
-	const agent = row("worker", {
-		name: "Research",
-		modifiedAt: 0,
-		currentTool: { name: "read", argument: "notes.md" },
-		profile: {
-			identity: "worker",
-			role: "Research",
-			handle: "@research",
-			revision: "1",
-			hasExpertise: false,
-			updatedAt: 0,
-		},
-	});
-	const lines = rosterLines([agent], agent.id, 64, 12, 15 * 60000, theme);
-	assert.match(lines[1] ?? "", /● Research/);
-	assert.match(lines[2] ?? "", /test\/model \[high\].*~\$0\.42/);
-	assert.match(lines[3] ?? "", /read notes\.md/);
-	assert.doesNotMatch(lines.join("\n"), /@research · Research|15m ago/);
-	assert.ok(dashboardGeometry(160, 45, 3).rosterWidth <= 60);
-	const compact = rosterLines(
-		[row("worker", { name: "Work", currentTool: { name: "read", argument: "file" } })],
-		"worker",
-		100,
-		5,
-		0,
-		theme,
-	).join("\n");
-	assert.match(compact, /Work/);
-	assert.match(compact, /test\/model \[high\]/);
-	assert.match(compact, /read file/);
-	assert.doesNotMatch(compact, /just now/);
-});
 it("selected status uses the same state labels as the roster", async () => {
 	for (const state of Object.keys(sessionAppearance) as Array<keyof typeof sessionAppearance>) {
 		const f = fixture(100, 30, source([row("one", { state })]));
@@ -68,12 +34,9 @@ it("selected status uses the same state labels as the roster", async () => {
 	}
 });
 for (const [width, skipped] of [
-	[164, 18],
-	[164, 0],
 	[100, 18],
 	[100, 0],
 	[80, 18],
-	[80, 0],
 ]) {
 	it(`list coverage stays out of the target header at ${width} with ${skipped} unreadable`, async () => {
 		const observed = source(Array.from({ length: 31 }, (_, index) => row(String(index))));

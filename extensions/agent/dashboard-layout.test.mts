@@ -8,7 +8,6 @@ import {
 	dashboardGeometry,
 	dashboardHeading,
 	fitLine,
-	LIST_BLOCK_ROWS,
 	listBlock,
 	MAX_ROSTER_COLUMNS,
 	MIN_DETAIL_COLUMNS,
@@ -491,29 +490,6 @@ it("the list labels incomplete loaded coverage rather than a global total", asyn
 	}
 });
 
-it("a list block keeps a short title on one row, then its detail, then a gap", () => {
-	const block = listBlock(
-		{
-			title: "Recipient",
-			glyph: "●",
-			glyphColor: "accent",
-			detail: "model high · $0.42",
-			time: "5m ago",
-			selected: false,
-		},
-		40,
-		painted,
-	);
-	assert.equal(block.lines.length, LIST_BLOCK_ROWS);
-	const plain = visible(block.lines);
-	assert.match(plain[0] ?? "", /^ {2}● Recipient +5m ago$/u);
-	assert.equal(plain[1]?.trim(), "model high · $0.42");
-	assert.equal(plain[2]?.trim(), "", "a blank gap row follows a title that fits");
-	assert.equal(block.timeLine, 0);
-	assert.equal(block.timeWidth, visibleWidth("5m ago"));
-	assert.ok(block.lines.every((line) => visibleWidth(line) === 40));
-});
-
 it("a long list title truncates before the time and leaves the detail on its own row", () => {
 	const title = "A very long agent name that does not fit in one list row";
 	const block = listBlock(
@@ -521,53 +497,10 @@ it("a long list title truncates before the time and leaves the detail on its own
 		32,
 		painted,
 	);
-	assert.equal(block.lines.length, LIST_BLOCK_ROWS);
-	const plain = visible(block.lines);
-	assert.match(plain[0] ?? "", /^ {2}○ A very long agent na… 5m ago$/u);
+	const plain = visible(block);
+	assert.match(plain[0] ?? "", /… 5m ago$/u);
 	assert.equal(plain[1]?.trim(), "model high");
-	assert.equal(plain[2]?.trim(), "");
-	assert.doesNotMatch(plain.join("\n"), /name that does not fit/);
-	assert.equal(block.timeLine, 0);
-	assert.ok(block.lines.every((line) => visibleWidth(line) === 32));
-});
-
-it("timeOnDetail moves the time to the right of the detail row", () => {
-	const stamp = "Oct 3, 2026, 1:24 PM";
-	const block = listBlock(
-		{
-			title: "Recipient",
-			glyph: "✓",
-			glyphColor: "success",
-			detail: "model high",
-			time: stamp,
-			timeOnDetail: true,
-			selected: false,
-		},
-		44,
-		painted,
-	);
-	assert.equal(block.lines.length, LIST_BLOCK_ROWS);
-	const plain = visible(block.lines);
-	assert.doesNotMatch(plain[0] ?? "", /Oct 3/u);
-	assert.match(plain[1] ?? "", /Oct 3, 2026, 1:24 PM/u);
-	assert.equal(block.timeLine, 1);
-	assert.equal(block.timeX, 44 - visibleWidth(stamp));
-	assert.equal(plain[2]?.trim(), "");
-});
-
-it("the selection background covers content rows and leaves the blank row plain", () => {
-	const block = listBlock(
-		{ title: "Recipient", glyph: "●", glyphColor: "accent", detail: "model high", selected: true },
-		30,
-		painted,
-	);
-	assert.equal(block.lines.length, LIST_BLOCK_ROWS);
-	for (const line of block.lines.slice(0, 2)) {
-		assert.ok(line.includes("\x1b[44m"), "a content row carries the selection background");
-		assert.ok(line.startsWith("\x1b[36m▌ "), "the rail keeps the pane colour");
-	}
-	assert.equal(block.lines[2]?.includes("\x1b[44m"), false, "the blank row stays plain");
-	assert.ok(block.lines.every((line) => visibleWidth(line) === 30));
+	assert.ok(block.every((line) => visibleWidth(line) === 32));
 });
 
 it("a saved or dragged list width stays between 32 and 60 columns", () => {

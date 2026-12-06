@@ -236,7 +236,6 @@ export function createAgentCommand(
 		observeEffort?(id: string, ctx?: ExtensionContext): Promise<string>;
 	},
 	preferences?: DashboardPreferences,
-	readHideThinkingBlock?: () => boolean,
 	toolDisplay?: ToolDisplayLookup,
 	taskTargets?: (ctx: ExtensionContext) => readonly string[],
 	readLineage?: (id: string, ctx: ExtensionContext) => Promise<unknown>,
@@ -375,7 +374,6 @@ export function createAgentCommand(
 		try {
 			const { showAgentDashboard, dashboardSessionState, readAgentBranch } = await loadDashboardRuntime();
 			const state = dashboardSessionState(ctx.sessionManager.getSessionId(), preferences?.load);
-			state.hideThinkingBlock = readHideThinkingBlock?.() ?? false;
 			const operations: DashboardOperations = {
 				toolDisplay,
 				saveLayout: preferences ? (layout) => preferences.save(layout) : undefined,

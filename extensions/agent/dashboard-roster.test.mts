@@ -4,9 +4,7 @@ import { it } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
 	attentionReason,
-	coverageText,
 	dashboardRecords,
-	dashboardText,
 	groupRows,
 	modelLabel,
 	ROSTER_ROWS,
@@ -15,9 +13,8 @@ import {
 	rosterGroup,
 	rosterLines,
 	rosterRowCount,
-	rosterTotals,
 } from "./dashboard-roster.ts";
-import { coverage as rosterCoverage, row, theme } from "./dashboard-test-fixture.mts";
+import { row, theme } from "./dashboard-test-fixture.mts";
 import { mergeAgentCoverage } from "./dashboard-types.ts";
 
 const dimTheme = Object.assign(Object.create(theme), {
@@ -116,39 +113,14 @@ it("merges one current inventory scan and one latest projection per retained sto
 	assert.equal(refreshed.inventory.unknownClaims, 2, "presentation never rewrites raw claim coverage");
 });
 
-it("describes continuation as excluded output after the complete priority inventory scan", () => {
-	const coverage = rosterCoverage([], { complete: false, storagesVisited: 4, nextCursor: "more" });
-	const inventory = {
-		candidates: 4,
-		inspected: 4,
-		unreadable: 0,
-		unknownClaims: 0,
-		returned: 2,
-		remaining: 2,
-		priorityRemaining: 1,
-		remainingRows: 2,
-		priorityRemainingRows: 1,
-		recordByteLimit: 32768,
-		claimByteLimit: 16384,
-		outputLimit: 2,
-	};
-	const text = coverageText({ ...coverage, inventory });
-	assert.match(text, /4\/4 catalog records inspected/);
-	assert.match(text, /more records to load/);
-	assert.doesNotMatch(text, /more inventory to inspect/);
-});
-
 it("starting agents appear under the Working heading", () => {
 	const starting = row("starting", { state: "starting", owner: "unknown" });
-	const snapshot = { observedAt: 0, sessions: [row("done", { state: "done" }), { ...starting, modifiedAt: 1 }] };
-	assert.equal(dashboardRecords(snapshot, "")[0]?.id, starting.id);
+	const rows = [row("done", { state: "done" }), { ...starting, modifiedAt: 1 }];
+	assert.equal(dashboardRecords(rows, "")[0]?.id, starting.id);
 	const lines = rosterLines([starting], starting.id, 80, 10, 0, theme);
 	assert.equal(lines[0]?.trim(), "Working 1 · ~$0.42");
 	assert.match(lines[1] ?? "", /◌ starting/);
 	assert.match(lines[3] ?? "", /Starting/);
-	assert.equal(rosterTotals(snapshot), "1 working · $0.84 retained");
-	assert.match(dashboardText(snapshot), /◌ Starting/);
-	assert.doesNotMatch(dashboardText(snapshot), /Starting · stored/);
 });
 it("unknown row costs stay unknown and totals retain the known lower bound", () => {
 	for (const unknown of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
@@ -157,29 +129,12 @@ it("unknown row costs stay unknown and totals retain the known lower bound", () 
 			row("partial", { cost: 0.5, partial: true }),
 			row("unknown", { cost: unknown }),
 		];
-		const snapshot = { observedAt: 0, sessions: rows };
 		const lines = rosterLines(rows, "unknown", 80, 5, 0, theme);
 		assert.equal(lines[0]?.trim(), "Working 3 · ~$1.50+");
 		assert.match(lines[1] ?? "", /unknown/);
 		assert.match(lines[2] ?? "", /test\/model \[high\]/);
 		assert.doesNotMatch(lines.slice(1).join("\n"), /\$|NaN|Infinity/);
-		assert.equal(rosterTotals(snapshot), "3 working · $1.50+ retained");
-		assert.doesNotMatch(dashboardText(snapshot), /NaN|Infinity/);
-		assert.equal(
-			rosterTotals({ observedAt: 0, sessions: [row("unknown", { cost: unknown })] }),
-			"1 working · $0.00+ retained",
-		);
 	}
-});
-it("incomplete roster coverage qualifies a known subtotal", () => {
-	assert.equal(
-		rosterTotals({
-			observedAt: 0,
-			sessions: [row()],
-			coverage: rosterCoverage([row()], { complete: false, nextCursor: "more" }),
-		}),
-		"1 working · $0.42+ retained",
-	);
 });
 it("roster order follows recent activity across states and breaks ties by identity", () => {
 	const rows = [
@@ -189,11 +144,10 @@ it("roster order follows recent activity across states and breaks ties by identi
 		row("stopped", { state: "stopped", modifiedAt: 2 }),
 	];
 	assert.deepEqual(
-		dashboardRecords({ observedAt: 0, sessions: rows }, "").map((item) => item.id),
+		dashboardRecords(rows, "").map((item) => item.id),
 		["done", "stopped", "working", "failed"],
 	);
-	assert.deepEqual(dashboardRecords({ observedAt: 0, sessions: rows }, "test model").length, 4);
-	assert.match(dashboardText({ observedAt: 0, sessions: rows }), /\$0.42/);
+	assert.equal(dashboardRecords(rows, "test model").length, 4);
 });
 it("a narrow strip truncates the name above its model and states hidden rows", () => {
 	const rows = Array.from({ length: 100 }, (_, index) => row(String(index), { name: "界".repeat(100) }));
@@ -276,10 +230,6 @@ it("duplicate titles keep complete addresses until the viewport clips them", () 
 		rosterLines([row("unnamed-storage:4", { name: undefined })], undefined, 38, 12, 0, theme).join("\n"),
 		/unnamed-storage:4/u,
 	);
-	assert.match(
-		coverageText(rosterCoverage(rows, { complete: false, skipped: 1, omitted: 2, nextCursor: "more" })),
-		/skipped.*not loaded.*more records/,
-	);
 });
 it("roster titles use the name, then the handle, ahead of the historical first input", () => {
 	const profile = {
@@ -306,9 +256,9 @@ it("roster titles use the name, then the handle, ahead of the historical first i
 	}
 	assert.match(rosterLines([handleOnly], handleOnly.id, 80, 10, 0, theme).join("\n"), /@history/);
 	for (const query of ["@history", "operator decisions", "History", "old task"])
-		assert.equal(dashboardRecords({ observedAt: 0, sessions: [expert] }, query).length, 1);
+		assert.equal(dashboardRecords([expert], query).length, 1);
 	const historical = row("plain", { name: undefined, firstMessage: "Original request" });
-	assert.match(dashboardText({ observedAt: 0, sessions: [historical] }), /“Original request”/);
+	assert.match(rosterLines([historical], historical.id, 80, 10, 0, theme).join("\n"), /“Original request”/);
 });
 
 it("roster names carry no provenance tag and keep bold emphasis", () => {
@@ -498,18 +448,9 @@ it("a scheduled provider retry remains working activity rather than a reconnect 
 	const retrying = row("retry", {
 		health: { autoRetry: { attempt: 2, maxAttempts: 3, delayMs: 4000, errorMessage: "Rate limit" } },
 	});
-	const snapshot = { observedAt: 0, sessions: [retrying] };
 	assert.equal(attentionReason(retrying), undefined);
 	assert.equal(recoveryHint(retrying), undefined);
-	assert.match(rosterTotals(snapshot), /^1 working · \$/u);
 	assert.match(rosterLines([retrying], "retry", 80, 10, 0, theme).join("\n"), /Provider retry scheduled.*Rate limit/u);
-});
-
-it("a complete roster footer has no totals, costs or retired error controls", () => {
-	const rows = groupRows([row("ok"), row("bad", { state: "failed", error: "quota limit" })], 0);
-	const lines = rosterLines(rows, "ok", 80, 14, 0, theme);
-	assert.equal(lines.at(-1)?.trim(), "");
-	assert.doesNotMatch(lines.join("\n"), /with errors|errors only|loaded|retained/);
 });
 
 it("the footer names hidden rows above or below the window", () => {

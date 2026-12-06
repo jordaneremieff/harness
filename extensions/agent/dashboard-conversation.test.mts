@@ -491,15 +491,6 @@ const taskInputs: Array<{ name: string; content: UserMessage["content"]; text: s
 	},
 ];
 for (const input of taskInputs) {
-	it(`shows the first ${input.name} message once without a pinned task`, () => {
-		const entries: AgentConversationEntry[] = [
-			{ id: "task", kind: "pi.user", model: [{ role: "user", content: input.content, timestamp: 1 }] },
-		];
-		const shown = screen(new AgentConversation(entries, "/work", tui, false, true));
-		assert.equal(shown.match(/What changed since yesterday\?/gu)?.length, 1);
-		assert.doesNotMatch(shown, /First task/u);
-		if (input.image) assert.match(shown, /\[Image\]/u);
-	});
 	it(`native ${input.name} admission displays the task without host routes or a duplicate historical input`, {
 		timeout: 10000,
 	}, async (t) => {
