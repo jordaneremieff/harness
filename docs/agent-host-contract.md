@@ -2,7 +2,7 @@
 
 This document defines the current local boundary between the Agent host and its clients. The Agent extension owns execution, storage, admission, and publication. It may change this contract. Consumers compare supported operation identities with each connected host and refuse mismatched operations; they do not require the extension to preserve older behavior.
 
-Communication shapes and operation identities are defined by `extensions/agent/communication.ts`, `observation-schema.ts`, and `version-contract.ts`. Collaboration thread shapes are defined by `extensions/agent/collaboration.ts`. Historical line-number references use repository revision `4a423cf2a0a822638c09228c5a10a4df1d324e82`, except receipts, configure, task-submit, status and provider-block references, which use `0468691ac2c7bdf8a85d3aa8560f2e5d87dfce26`. These references do not establish the version loaded by a running host.
+Communication shapes and operation identities are defined by `extensions/agent/communication.ts`, `observation-schema.ts`, and `version-contract.ts`. Collaboration thread shapes are defined by `extensions/agent/collaboration.ts`.
 
 Paths are relative to the repository root. References describe implementation, not runtime acceptance or the loaded version of an arbitrary running host. The companion [Durable harness track](pi-durable-harness.md) describes lifecycle context.
 
@@ -16,18 +16,16 @@ Use these terms consistently:
 - `<store>` is `PI_AGENT_SESSIONS_DIR`, resolved as an absolute path, or `<agentDir>/agent-sessions`.
 - `storageId` identifies one Durable SQLite storage and host.
 - The external conversation identity is `storageId` for root conversation 1, otherwise `storageId:conversationId`.
-- `conversationId`, submission IDs, and entry IDs resolve to positive safe integers. Live request parsers also accept decimal-digit strings in the corresponding ID fields; responses use numbers except display snapshot entry IDs, which are strings. Source: `extensions/agent/durable-observation.ts:473-500`.
+- `conversationId`, submission IDs, and entry IDs resolve to positive safe integers. Live request parsers also accept decimal-digit strings in the corresponding ID fields; responses use numbers except display snapshot entry IDs, which are strings.
 - `serverId` is the public server UUID. The expected transport identity name is `pi.agent:<serverId>`. Neither is a conversation identity.
 
-Source: `extensions/agent/index.ts:231-235`; `extensions/agent/identity.ts:15-19`; `extensions/agent/durable-observation.ts:508-522`; `extensions/agent/dashboard-types.ts:107-127`.
+A targeted live request accepts either `sessionId` (external identity) or `conversationId`, never both. Omission selects root conversation 1. A `sessionId` belonging to another storage is rejected. Prefer explicit `sessionId` for every conversation operation. `dashboard` is an exception: its filter is `conversationId`, not `sessionId`.
 
-A targeted live request accepts either `sessionId` (external identity) or `conversationId`, never both. Omission selects root conversation 1. A `sessionId` belonging to another storage is rejected. Prefer explicit `sessionId` for every conversation operation. `dashboard` is an exception: its filter is `conversationId`, not `sessionId`. Source: `extensions/agent/durable-observation.ts:508-522`; `extensions/agent/durable-host.ts:454-457`.
-
-Ordinary primaries are not Durable targets. Their separate presence/message channel does not expose these controls or a live terminal attachment. Source: `extensions/agent/manager.ts:526-555`.
+Ordinary primaries are not Durable targets. Their separate presence/message channel does not expose these controls or a live terminal attachment.
 
 ## Native communication provenance
 
-A `submit` request that delivers a result accepts optional `deliveredResults`: every `{sessionId,submissionId,requestId}` reference that the delivered body settles, not the bounded sample of the communication value. The host validates the list before it admits the body and refuses an invalid list without an admission. After admission it marks each matching outgoing request of the target conversation as delivered, also when the body is a deduplicated replay. Source: `extensions/agent/durable-host.ts`, `durable-delivery.ts`, `continuity-native.ts`.
+A `submit` request that delivers a result accepts optional `deliveredResults`: every `{sessionId,submissionId,requestId}` reference that the delivered body settles, not the bounded sample of the communication value. The host validates the list before it admits the body and refuses an invalid list without an admission. After admission it marks each matching outgoing request of the target conversation as delivered, also when the body is a deduplicated replay.
 
 A `submit` request also accepts optional
 `dependencyMarks:[{sessionId,submissionId,requestId,state:"state-note"|"arrived"}]`,
@@ -42,11 +40,7 @@ not establish that a receipt succeeded. Without the field, a current receiver
 does not suppress a wake on dependency marks alone. An older receiver ignores
 the field and uses the marks, so it can still mistake an unanswered input for
 a state note. Passive reports carry no dependency marks. These marks
-record admitted dependency evidence, not task acceptance. Sources:
-`extensions/agent/open-work.ts` (`DependencyMarksSchema`, `recordDependencyMarks`,
-`receiptDependencyMark`, `reportDependencyMarks`),
-`extensions/agent/durable-host.ts` (`submitRequest`), and
-`extensions/agent/durable-delivery.ts` (`startDurableDelivery`).
+record admitted dependency evidence, not task acceptance.
 
 The existing `submit` and `passive-submit` request objects accept optional `communication: Communication`. This application value never changes native input parameters, model content, admission order, cancellation, reply routing or settlement. Inputs without an envelope keep the original path. Metadata rejection does not reject or resubmit an otherwise valid input.
 
@@ -89,8 +83,6 @@ Display snapshots and conversation frames omit the owner-added passive communica
 
 Readable surfaces suppress standalone `agent.communication` bookkeeping while native scan cursors and hidden-entry accounting continue. New metadata changes the opaque snapshot revision and invalidates conversation observation. Native terminal rendering consumes the joined source identity and body directly. Raw exact, branch, search and result inspection retain their original paths and semantics; exact inspection of the companion exposes its separate immutable data.
 
-Source: `extensions/agent/communication.ts`; `communication-retention.ts`; `communication-observation.ts`; `durable-host.ts`; `durable-observation.ts`; `live-observation.ts`; `dashboard-conversation.ts`; `collaboration.ts`.
-
 ### Task input sender hints
 
 Snapshot pages and conversation observation frames optionally include
@@ -114,10 +106,6 @@ Omitted hints never remove native entries. Snapshot revisions include these hint
 conversation frames pass them through. Display and compact inspection hide the
 companion; exact and branch inspection retain it. Compact inspection does not add
 a task variant to `communication`.
-
-Sources: `extensions/agent/task-senders.ts`; `communication-retention.ts`;
-`communication-observation.ts`; `durable-agents.ts`; `durable-host.ts`;
-`durable-observation.ts`; `live-observation.ts`.
 
 ## Ordinary peer communication mapping
 
@@ -173,13 +161,13 @@ Ordinary origin is `{kind: "ordinary-custom", customType: "agent.peer", renderEn
 
 Original content remains the source for Raw content and Copy with its actual existing coverage. A normalized card does not replace that content with a reconstructed body, duplicate the transport paragraph at rest, expose secrets through raw details, or change native admission. Preserve a validated communication value through repeated projection rather than treating it as another producer record.
 
-Sources: `extensions/agent/index.ts` ordinary primary registration; `extensions/agent/durable-delivery.ts` `boundedPeerText`, `sharedRowDetails`, `rowDetails`, `reportOptionalDetails`, and `receiptContinuationDetails`; `extensions/agent/durable-controls.ts` `DeliveryReceipt` and `DeliveryReport`; `extensions/agent/identity.ts` `canonicalIdentity`. These references define source fields and mapping, not a claim that an arbitrary running client already consumes them.
+This mapping does not establish that a running client implements it.
 
 ## Retained discovery and endpoint derivation
 
 ### Catalog records
 
-The retained catalog is `<store>/durable/<storageId>.json`; the associated database path is `<store>/durable/<storageId>.sqlite`. A bounded regular-file read uses `O_NOFOLLOW | O_NONBLOCK`, reads at most 32,768 bytes, and checks the identity and expected database path. Source: `extensions/agent/catalog.ts:28-29,199-246`.
+The retained catalog is `<store>/durable/<storageId>.json`; the associated database path is `<store>/durable/<storageId>.sqlite`. A bounded regular-file read uses `O_NOFOLLOW | O_NONBLOCK`, reads at most 32,768 bytes, and checks the identity and expected database path.
 
 The record has this shape. `?` means optional; this notation is descriptive, not JSON:
 
@@ -197,7 +185,7 @@ The record has this shape. `?` means optional; this notation is descriptive, not
 }
 ```
 
-The metadata parser limits paths to 4,096 characters, identity/model strings to 512, and names/thinking strings to 256; it rejects control characters and unsupported metadata fields. Catalog projections are removed before that strict metadata parse. `packageDir` is retained metadata, not permission for a consumer to execute a file. The manager supplies its current Pi package directory on acquisition. Source: `extensions/agent/host-protocol.ts:36-143`; `extensions/agent/catalog.ts:77-89,223-245`; `extensions/agent/manager.ts:247`.
+The metadata parser limits paths to 4,096 characters, identity/model strings to 512, and names/thinking strings to 256; it rejects control characters and unsupported metadata fields. Catalog projections are removed before that strict metadata parse. `packageDir` is retained metadata, not permission for a consumer to execute a file. The manager supplies its current Pi package directory on acquisition.
 
 Catalog records have no separate top-level schema version or runtime descriptor. A consumer validates the current documented structure; an offline publication is not proof of operation compatibility. Connecting to a host still requires negotiation. Unknown or malformed records must not become control targets.
 
@@ -228,29 +216,25 @@ join(hostDirectory, ".claims", claimKey + ".lock")
 join(dirname(storagePath), ".leases", basename(storagePath) + ".writer")
 ```
 
-Source: `extensions/agent/host-protocol.ts` (`hostPaths`, `writerLeasePaths`);
-`extensions/agent/claims.ts` (`claimPath`).
-
 Import `connectTransport` from the public `transport/index.ts` entrypoint and
 call `connectTransport({serverId, path: socketPath})`, then negotiate with
 `client.request({method: "runtime-contract"})`. The configured `serverId`
 binds the adapter's identity prelude to the expected host before Chord bytes
 reach an accepted host. A matching filename alone is insufficient. Attach-only
 access first requires a live claim, then a successful connection and usable
-descriptor. An attach failure never authorizes listener replacement. Sources:
-`transport/{index,endpoint,unix-link}.ts` and `extensions/agent/host-client.ts`.
+descriptor. An attach failure never authorizes listener replacement.
 
-Public Unix server discovery enumerates reachable sockets only. It is not retained catalog discovery and cannot find cold storage. No global server is necessary to read catalog publications. Source: `extensions/agent/catalog.ts:343-386`; `extensions/agent/manager.ts:652-701`.
+Public Unix server discovery enumerates reachable sockets only. It is not retained catalog discovery and cannot find cold storage. No global server is necessary to read catalog publications.
 
 ### Native writer evidence
 
-Every native writer takes both stable-inode Darwin descriptor leases, in the listed order, before it opens storage. Each lease uses a nonblocking `O_EXLOCK|O_NOFOLLOW` open and validates a private regular file owned by the current user with one link. A busy lease excludes a second writer. Release closes only the descriptors; the pathnames and inodes remain. Path identity checks detect replacement but do not fence an uncooperative writer. The supported substrate is a private local macOS filesystem with cooperating writers. Sources: `extensions/agent/{native-lease,host-process,cold-stop,cold-delivery}.ts`.
+Every native writer takes both stable-inode Darwin descriptor leases, in the listed order, before it opens storage. Each lease uses a nonblocking `O_EXLOCK|O_NOFOLLOW` open and validates a private regular file owned by the current user with one link. A busy lease excludes a second writer. Release closes only the descriptors; the pathnames and inodes remain. Path identity checks detect replacement but do not fence an uncooperative writer. The supported substrate is a private local macOS filesystem with cooperating writers.
 
-The diagnostic record contains `{sessionId,cwd,host,createdAt,pid}` and a token. Its bounded parser validates identity, resolved cwd, timestamp and PID without following symlinks. Native metadata-only observation returns `absent` for a missing file and for an empty one: a serving host writes its record as soon as it takes the lease, while cold stop and cold delivery take the leases without writing a record. Guarded cleanup of an unopened record still requires that no claim file exists, because a starting host's file is empty between its truncation and its record. A canonical `endedAt` at or after `createdAt`, with a valid bounded writer token and matching identity on this host, ends only that recorded generation. Without an end marker, `ESRCH` or `EPERM` on this host proves the recorded generation ended: the writer runs as the owner of its private lease file, which is also the reader, so a process the reader may not signal is another user's. When a process holds the PID, the async reader compares that process's start (`ps -o lstart`) with `createdAt`; a start more than two seconds later proves the PID reused and ends the generation. Otherwise the observation remains `unknown` and names the running writer process. A foreign host, malformed marker or other probe failure also remains `unknown`. None of this evidence establishes current lease possession, global absence or writer release. Malformed metadata retains its specific unknown reason. Places checks its separate process lock by PID. Source: `extensions/agent/claims.ts`; `extensions/agent/places.ts`.
+The diagnostic record contains `{sessionId,cwd,host,createdAt,pid}` and a token. Its bounded parser validates identity, resolved cwd, timestamp and PID without following symlinks. Native metadata-only observation returns `absent` for a missing file and for an empty one: a serving host writes its record as soon as it takes the lease, while cold stop and cold delivery take the leases without writing a record. Guarded cleanup of an unopened record still requires that no claim file exists, because a starting host's file is empty between its truncation and its record. A canonical `endedAt` at or after `createdAt`, with a valid bounded writer token and matching identity on this host, ends only that recorded generation. Without an end marker, `ESRCH` or `EPERM` on this host proves the recorded generation ended: the writer runs as the owner of its private lease file, which is also the reader, so a process the reader may not signal is another user's. When a process holds the PID, the async reader compares that process's start (`ps -o lstart`) with `createdAt`; a start more than two seconds later proves the PID reused and ends the generation. Otherwise the observation remains `unknown` and names the running writer process. A foreign host, malformed marker or other probe failure also remains `unknown`. None of this evidence establishes current lease possession, global absence or writer release. Malformed metadata retains its specific unknown reason. Places checks its separate process lock by PID.
 
 Control and connected observation verify the exact derived endpoint and current operation contract. A failed endpoint remains unavailable, not proven dead. Catalogue and effort reads make no per-record socket probe. A consumer never removes the native lease inode, takes a writer lease for a metadata refresh, or treats end evidence as permission for takeover, automatic recovery, catalogue deletion or release-wait completion. `discardUnopened` retains every present claim, including a previous generation's ended record while a new holder has not rewritten it. Only an absent claim reaches its existing guarded cleanup.
 
-After runtime closure and owned socket removal, the holder validates the named inode and writes its complete record with `endedAt` through the held descriptor at byte offset zero. It releases the descriptor only after that write succeeds. Runtime-close or end-write failure retains exclusion until actual process exit. A new holder overwrites the record without `endedAt`. Source: `extensions/agent/host-process.ts`.
+After runtime closure and owned socket removal, the holder validates the named inode and writes its complete record with `endedAt` through the held descriptor at byte offset zero. It releases the descriptor only after that write succeeds. Runtime-close or end-write failure retains exclusion until actual process exit. A new holder overwrites the record without `endedAt`.
 
 ### Explicit stored-host acquisition
 
@@ -270,11 +254,11 @@ model: {provider, modelId}, thinkingLevel,
 name?, trust?, ownerId?, independent?: {inputDigest, projectTrusted}
 ```
 
-Preserve `trust`, `ownerId`, and the complete `independent` object exactly. Explicit trust participates in the owner's normal trust resolver. If independent metadata exists, `independent.projectTrusted` supplies the prioritized resolver instead. An unresolved normal decision follows the retained owner chain, not the observing primary. Without trust-requiring project resources, normal resolution uses the saved decision, including false, or defaults to true when absent. Explicit trust retains priority. Do not replace absent trust with false, force true, fabricate an owner, or omit independent metadata. Source: `extensions/agent/durable-runtime.ts:55–79`; `durable-services.ts:553–564`; `trust-support.ts:73–109`; installed coding-agent `dist/core/resource-loader.js:352–366`.
+Preserve `trust`, `ownerId`, and the complete `independent` object exactly. Explicit trust participates in the owner's normal trust resolver. If independent metadata exists, `independent.projectTrusted` supplies the prioritized resolver instead. An unresolved normal decision follows the retained owner chain, not the observing primary. Without trust-requiring project resources, normal resolution uses the saved decision, including false, or defaults to true when absent. Explicit trust retains priority. Do not replace absent trust with false, force true, fabricate an owner, or omit independent metadata.
 
-Before dynamically loading host modules, the runner binds coding-agent, agent-core, AI, and TUI imports originating under the Agent source root to the selected installation. Durable, Codemode, MCP, Chord, and pi-schema remain dependencies of the configured owner checkout; the binding does not redirect every Pi package. Validate the catalog identity, exact database path under the configured durable catalog root, and existing canonical regular-file/directory paths before spawn. Source: `extensions/agent/{durable-runner,installation-binding,host-protocol}.ts`.
+Before dynamically loading host modules, the runner binds coding-agent, agent-core, AI, and TUI imports originating under the Agent source root to the selected installation. Durable, Codemode, MCP, Chord, and pi-schema remain dependencies of the configured owner checkout; the binding does not redirect every Pi package. Validate the catalog identity, exact database path under the configured durable catalog root, and existing canonical regular-file/directory paths before spawn.
 
-A serving-host acquisition first attempts one bounded attachment to the derived endpoint and negotiates its current contract. If no endpoint is available, it starts one detached runner with ignored stdin and drained stdout/stderr. Only that runner attempts the lease. A busy runner opens no storage and emits `PI_AGENT_HOST_BUSY` with `{storageId,socketPath}`; this names the expected attachment target, not a verified owner. The caller attempts that attachment once and otherwise reports unavailable. Concurrent starts reuse one owned attempt. The caller never signals a competing host or removes its inode. Source: `extensions/agent/{native-lease,host-process,host-client}.ts`.
+A serving-host acquisition first attempts one bounded attachment to the derived endpoint and negotiates its current contract. If no endpoint is available, it starts one detached runner with ignored stdin and drained stdout/stderr. Only that runner attempts the lease. A busy runner opens no storage and emits `PI_AGENT_HOST_BUSY` with `{storageId,socketPath}`; this names the expected attachment target, not a verified owner. The caller attempts that attachment once and otherwise reports unavailable. Concurrent starts reuse one owned attempt. The caller never signals a competing host or removes its inode.
 
 An acquiring abort is the exception. If no endpoint answers, it attempts only the cold writer described under [abort](#abort). That writer uses the same lease, never listens and never emits READY. On lease contention the caller attempts an attachment without starting a server.
 
@@ -284,27 +268,27 @@ After the serving listener starts, the owner prints one line with this prefix an
 PI_AGENT_HOST_READY {"pid":positiveInteger,"socketPath":absolutePath,"writerId":perRunIdentity,"contract":RuntimeContract}
 ```
 
-Read bounded output within one monotonic deadline covering readiness, connection and negotiation. A matching malformed line ends the startup observation, not the runtime. Validate the diagnostic PID's positive-integer shape, the derived socket path, the bounded writer identity, and the current operation descriptor before the owned launch enters its ready state. The PID is not ownership authority. `serverId` is not a readiness field; derive it from metadata and verify it through the public Unix transport handshake. Then use the existing negotiated preparation and observation paths for the exact conversation. Task input requires a negotiated `task-submit` capability. Readiness alone proves neither a compatible connection nor a valid conversation. Source: `extensions/agent/host-protocol.ts:parseHostReadyLine`; `extensions/agent/host-process.ts:runHost`; `extensions/agent/host-client.ts:launchRunner`.
+Read bounded output within one monotonic deadline covering readiness, connection and negotiation. A matching malformed line ends the startup observation, not the runtime. Validate the diagnostic PID's positive-integer shape, the derived socket path, the bounded writer identity, and the current operation descriptor before the owned launch enters its ready state. The PID is not ownership authority. `serverId` is not a readiness field; derive it from metadata and verify it through the public Unix transport handshake. Then use the existing negotiated preparation and observation paths for the exact conversation. Task input requires a negotiated `task-submit` capability. Readiness alone proves neither a compatible connection nor a valid conversation.
 
-The host owns its lifetime independently of its clients. Construction of a serving host resumes unfinished conversations, tool work, and retained deliveries before the socket starts and before READY is emitted. The cold writer has neither step and does not resume work. A readiness, negotiation, or startup timeout does not prove that native work was never admitted. Source: `extensions/agent/durable-runtime.ts`; `extensions/agent/durable-host.ts`; `extensions/agent/host-process.ts`; installed Durable `dist/harness/{harness,scheduler}.js` resume paths. Retain an uncertain attempt while its child remains alive; offer an explicit connection check rather than automatic relaunch or task submission. Malformed readiness, socket mismatch, connection failure, client disconnection, and client shutdown never justify killing admitted or pre-existing work. Client shutdown cancels only its own readiness wait and closes its observations/transports. A confirmed exited child permits a new explicit attempt. An attach-only connection keeps that policy during recovery. Retry-safe work alone never grants acquisition. An automatic replacement requires an exact owned failed-child exit; a clean exit or positive owner close does not relaunch. A foreign link without an exit source reports unavailable unless a validated clean-end marker matches that exact negotiated writer; clean retirement is expected, not a recovery fault. Endpoint unavailability plus an ended previous generation never proves that no replacement holds the lease. An attach-only release therefore retains its unavailable result. An acquiring release tries a cold stop writer under the same exclusive lease; it never starts a serving host. A launch without READY or exit remains unconfirmed: `agent_attach` attempts the endpoint explicitly, but it does not bypass an unresolved launch. If no endpoint answers and no actual exit or successful owner close is observed, reacquisition remains unavailable; there is no automatic duplicate launch or PID-kill remedy. Client close is final across awaited acquisition and rebind, and late transports or subscriptions receive local cleanup only. A persistent inode cannot complete writer-release observation; that observation joins an actual child exit or successful owner close. Source: `extensions/agent/{durable-runner,host-process,host-client,durable-runtime}.ts`.
+The host owns its lifetime independently of its clients. Construction of a serving host resumes unfinished conversations, tool work, and retained deliveries before the socket starts and before READY is emitted. The cold writer has neither step and does not resume work. A readiness, negotiation, or startup timeout does not prove that native work was never admitted. Retain an uncertain attempt while its child remains alive; offer an explicit connection check rather than automatic relaunch or task submission. Malformed readiness, socket mismatch, connection failure, client disconnection, and client shutdown never justify killing admitted or pre-existing work. Client shutdown cancels only its own readiness wait and closes its observations/transports. A confirmed exited child permits a new explicit attempt. An attach-only connection keeps that policy during recovery. Retry-safe work alone never grants acquisition. An automatic replacement requires an exact owned failed-child exit; a clean exit or positive owner close does not relaunch. A foreign link without an exit source reports unavailable unless a validated clean-end marker matches that exact negotiated writer; clean retirement is expected, not a recovery fault. Endpoint unavailability plus an ended previous generation never proves that no replacement holds the lease. An attach-only release therefore retains its unavailable result. An acquiring release tries a cold stop writer under the same exclusive lease; it never starts a serving host. A launch without READY or exit remains unconfirmed: `agent_attach` attempts the endpoint explicitly, but it does not bypass an unresolved launch. If no endpoint answers and no actual exit or successful owner close is observed, reacquisition remains unavailable; there is no automatic duplicate launch or PID-kill remedy. Client close is final across awaited acquisition and rebind, and late transports or subscriptions receive local cleanup only. A persistent inode cannot complete writer-release observation; that observation joins an actual child exit or successful owner close.
 
-The existing `runtime-contract` member returns the required current hello `{format:"pi.agent.host-hello/1",writerId,contract:RuntimeContract}`. The server publishes its own per-run random identity from memory, not from diagnostic metadata. The static operation contract does not carry that changing identity. Missing or malformed hello evidence refuses negotiation; a bare operation descriptor is not a hello. The connected hello must match the exact owned launch's validated READY identity before the connection receives its owned-child exit source. A compatible foreign writer remains attachable without that authority. Sources: `extensions/agent/{host-protocol,host-process,host-client}.ts`.
+The existing `runtime-contract` member returns the required current hello `{format:"pi.agent.host-hello/1",writerId,contract:RuntimeContract}`. The server publishes its own per-run random identity from memory, not from diagnostic metadata. The static operation contract does not carry that changing identity. Missing or malformed hello evidence refuses negotiation; a bare operation descriptor is not a hello. The connected hello must match the exact owned launch's validated READY identity before the connection receives its owned-child exit source. A compatible foreign writer remains attachable without that authority.
 
-A manager records each known link-loss epoch before hint recovery runs. An execution hint does not override a foreign, clean, positively released, or pending-exit refusal. Only the matching failed-child outcome releases that loss hold; a newer successful attachment supersedes older callbacks. Automatic acquisition needs a registered party's execution hint from the source: the registering primary's at its registration, and any registered party's at a catalogue notice, a launch-wait replay, an ended host or the paced read. Under the launch reservation, the launcher checks for an existing endpoint and verifies an outstanding request for the registered recipient. The runner verifies the same owner, conversation and request under the writer lease before opening the execution host. Delivery-only demand acquires an existing endpoint only and otherwise runs the cold delivery writer. `agent_attach` retains explicit acquisition. Source: `extensions/agent/manager.ts`.
+A manager records each known link-loss epoch before hint recovery runs. An execution hint does not override a foreign, clean, positively released, or pending-exit refusal. Only the matching failed-child outcome releases that loss hold; a newer successful attachment supersedes older callbacks. Automatic acquisition needs a registered party's execution hint from the source: the registering primary's at its registration, and any registered party's at a catalogue notice, a launch-wait replay, an ended host or the paced read. Under the launch reservation, the launcher checks for an existing endpoint and verifies an outstanding request for the registered recipient. The runner verifies the same owner, conversation and request under the writer lease before opening the execution host. Delivery-only demand acquires an existing endpoint only and otherwise runs the cold delivery writer. `agent_attach` retains explicit acquisition.
 
-Before it spawns a runner, a launcher takes the storage's nonblocking launch reservation (`launchReservationPath`) and holds it until that runner reports readiness or exits. A launcher that finds the reservation held starts no runner: it attaches to the endpoint of the runner that the holder starts, or, if no runner started, rechecks its own demand under the reservation. The reservation is separate from the start gate and the writer leases, which still exclude a second writer. Source: `extensions/agent/{host-protocol,host-client}.ts`.
+Before it spawns a runner, a launcher takes the storage's nonblocking launch reservation (`launchReservationPath`) and holds it until that runner reports readiness or exits. A launcher that finds the reservation held starts no runner: it attaches to the endpoint of the runner that the holder starts, or, if no runner started, rechecks its own demand under the reservation. The reservation is separate from the start gate and the writer leases, which still exclude a second writer.
 
-The cold writer also delivers. Its `deliver` mode takes the writer lease, opens the storage only when no task is `running` or `completing` and no live task carries an abort mark, and never resumes the scheduler. Its delivery driver routes only the named recipient storages' rows, signals no task and submits nothing to the source; it ends after its first complete traversal and publishes the source's recipient hints. A storage with such a task reports `interrupted` and is left unopened, because a writer open recovers that task. Source: `extensions/agent/{cold-delivery,cold-stop,durable-runner,durable-runtime}.ts`.
+The cold writer also delivers. Its `deliver` mode takes the writer lease, opens the storage only when no task is `running` or `completing` and no live task carries an abort mark, and never resumes the scheduler. Its delivery driver routes only the named recipient storages' rows, signals no task and submits nothing to the source; it ends after its first complete traversal and publishes the source's recipient hints. A storage with such a task reports `interrupted` and is left unopened, because a writer open recovers that task.
 
 ### Durable MCP connection lifetime
 
-MCP discovery belongs to each Durable execution adapter, not its clients or an ordinary Pi session. A complete literal request may select one server; discovery without a proven scope uses the relevant catalogue. The host bounds concurrent discovery across its conversations and reports an incomplete catalogue as an error. A stdio transport used only for discovery may close while its descriptors remain available. The same adapter reopens it under its existing configuration and checks the current descriptor before dispatch. It never retries an uncertain tool call. Discovery eviction does not close an in-flight operation, an HTTP or direct connection, or a stdio session used for calls or cursor-based resource access. Sources: `extensions/agent/{durable-execution,mcp-discovery}.ts`.
+MCP discovery belongs to each Durable execution adapter, not its clients or an ordinary Pi session. A complete literal request may select one server; discovery without a proven scope uses the relevant catalogue. The host bounds concurrent discovery across its conversations and reports an incomplete catalogue as an error. A stdio transport used only for discovery may close while its descriptors remain available. The same adapter reopens it under its existing configuration and checks the current descriptor before dispatch. It never retries an uncertain tool call. Discovery eviction does not close an in-flight operation, an HTTP or direct connection, or a stdio session used for calls or cursor-based resource access.
 
 ### Storage status continuation
 
 Unselected status returns `conversations` and page-local `coverage: {complete, returned, scanned, next}`. A missing status still counts as scanned. A non-null `next` is `{tool:"agent_status",view:"storage-page",storageId,cursor,limit}`. Call that tool with the other fields unchanged; the backend owns the JSON-record cursor and the unfiltered conversation scan. No total or frozen membership snapshot is implied.
 
-Both ordinary and native registrations accept this closed branch with an exact bare native `storageId` and an integer `limit` from 1 to 50, default 50. Mixed fleet/session selectors, conversation-qualified IDs and non-record cursors are invalid. Connected and cold observations keep the same scan semantics. Selected status and manager overview are distinct. Global `agent_list` retains its own string cursor. The status operation uses request identity `status/1.1.0` and the exact response-schema identity; incompatible peers refuse rather than return an older shape. Sources: `extensions/agent/{storage-status,durable-host,durable-observation,observation-schema,version-contract}.ts`.
+Both ordinary and native registrations accept this closed branch with an exact bare native `storageId` and an integer `limit` from 1 to 50, default 50. Mixed fleet/session selectors, conversation-qualified IDs and non-record cursors are invalid. Connected and cold observations keep the same scan semantics. Selected status and manager overview are distinct. Global `agent_list` retains its own string cursor. The status operation uses request identity `status/1.1.0` and the exact response-schema identity; incompatible peers refuse rather than return an older shape.
 
 ## Chord wire contract
 
@@ -398,11 +382,7 @@ contracts, adapter internals and tests stay in their owning modules. The client
 exposes `request`, `subscribe`, `onClose`, `connected`, and `dispose`;
 `subscribe` returns a hydrated `value` and `dispose`.
 
-Sources: `transport/{index,endpoint,unix-link}.ts`; Chord 1.8.0
-`dist/contracts/{declare,host-kind,params}.d.ts`,
-`dist/host/{host,facet,reference,attempt}.d.ts`,
-`dist/link/{link,message,part}.d.ts`, and the handshake check in
-`dist/link/channel.js`.
+The package transport lives in `transport/`; the wire primitives belong to Chord.
 
 The contract for a retained manager is `manager/11.0.0`; ordinary primary
 channels use `primary-delivery/6.0.0`. Both identities include the Chord link
@@ -460,7 +440,7 @@ Call `Endpoint.request` with `{method:"runtime-contract"}` through a Chord root.
 }
 ```
 
-The parser rejects malformed descriptors, invalid operation names, more than 128 operation entries, invalid operation records, and unmet advertised API floors. Floors and release labels are not a promise of compatibility with future releases. Source: `extensions/agent/version-contract.ts`; `extensions/agent/host-client.ts:338-347`.
+The parser rejects malformed descriptors, invalid operation names, more than 128 operation entries, invalid operation records, and unmet advertised API floors. Floors and release labels are not a promise of compatibility with future releases.
 
 An operation call uses:
 
@@ -473,9 +453,9 @@ host.root(ctx => endpoint.request({
 }, ctx), {signal})
 ```
 
-The host recognizes `runtime-contract` before operation dispatch. Otherwise it compares the supplied operation's request, response, and optional Durable identities against its own identities **before parsing or admitting the operation payload**. A mismatch produces a Chord `unavailable` error with reason `version` and no operation is admitted. The client also checks before dispatch. Source: `extensions/agent/host-client.ts:499-516`; `extensions/agent/host-process.ts:523-544`; `extensions/agent/version-contract.ts`.
+The host recognizes `runtime-contract` before operation dispatch. Otherwise it compares the supplied operation's request, response, and optional Durable identities against its own identities **before parsing or admitting the operation payload**. A mismatch produces a Chord `unavailable` error with reason `version` and no operation is admitted. The client also checks before dispatch.
 
-A consumer must possess an expected contract for the payload it implements. It must not simply echo unknown identities from the remote descriptor: that defeats the check. Require equality of request, response, and optional `durable`. Missing or malformed negotiation disables the host; mismatch of one operation disables that operation. Check the complete dependency set for a composite action. Re-negotiate after reconnect with a fresh transport client. Do not infer compatibility from source release ordering, endpoint liveness, or a successful unrelated call. Source: `extensions/agent/version-contract.ts`; `extensions/agent/host-protocol.ts:218-223`; `extensions/agent/host-client.ts:325-347,499-506,640-646`.
+A consumer must possess an expected contract for the payload it implements. It must not simply echo unknown identities from the remote descriptor: that defeats the check. Require equality of request, response, and optional `durable`. Missing or malformed negotiation disables the host; mismatch of one operation disables that operation. Check the complete dependency set for a composite action. Re-negotiate after reconnect with a fresh transport client. Do not infer compatibility from source release ordering, endpoint liveness, or a successful unrelated call.
 
 ### Current operation identities
 
@@ -488,10 +468,7 @@ Chord dependency speaks link protocol 4. The endpoint still uses plain method
 contracts. The `harness.chord/2` identity prelude is an independent adapter
 contract. These floors identify required upstream APIs; they do not pin
 packages, set an upper version limit or replace exact operation checks. Read
-floors from the loaded descriptor, not the source release label. Sources:
-`extensions/agent/version-contract.ts`, coding-agent
-`dist/core/session-manager.d.ts`, Durable `dist/storage/sqlite/migrations.js`,
-and Chord `dist/link/channel.js`.
+floors from the loaded descriptor, not the source release label.
 
 The host observes stored commits with `observeCommits()`, reads the task graph
 with `observeTaskGraph()` and `watchTaskGraph()`, and reads conversation windows
@@ -509,7 +486,7 @@ close attach acknowledge abort release reset
  collaboration-list
 ```
 
-`changes` uses `changes/2.0.0` for request and response. Its initial and later frames are `{revision,writerId,view?}`. `writerId` comes from the server's immutable current hello identity. `view` is the runtime's latest successful bounded catalogue publication, retained after `updateView` succeeds and before notification. A revision without a view proves no publication. The client consumes the initial subscription value and later frames only for the current link and binding. Loss, rebind, local close and successful owner close clear that evidence; obsolete callbacks cannot restore it. A changes-operation mismatch refuses without a fallback and remains visible as unavailable publication evidence. Sources: `extensions/agent/{host-changes,host-client,host-process,durable-runtime,version-contract}.ts`.
+`changes` uses `changes/2.0.0` for request and response. Its initial and later frames are `{revision,writerId,view?}`. `writerId` comes from the server's immutable current hello identity. `view` is the runtime's latest successful bounded catalogue publication, retained after `updateView` succeeds and before notification. A revision without a view proves no publication. The client consumes the initial subscription value and later frames only for the current link and binding. Loss, rebind, local close and successful owner close clear that evidence; obsolete callbacks cannot restore it. A changes-operation mismatch refuses without a fallback and remains visible as unavailable publication evidence.
 
 `release` aborts the target, places eligible queued writes, and requests host retirement with blockers reported. Without a running endpoint, an acquiring release tries a cold stop under the writer lease. An attach-only release reports the missing endpoint. Neither infers global absence from metadata.
 
@@ -588,7 +565,7 @@ H-profile-update 8eb14a948f9d42366d9d4eb211d498563693d48806495032fe28f22ca66d942
 H-profile-list  c0ed7d36ad6652094183a7728db9874eccc72a86842868a356ca26640d8d9a49
 ```
 
-Schema owners in table order are `InspectOutputSchema`, `StatusOutputSchema`, `ListRowSchema`, `AgentConversationSummarySchema`, `AgentProfileSchema`, `ProfileUpdateSchema`, and `ProfiledListOutputSchema`. `dashboard` returns an array despite its response identity hashing the row schema. Maintain these identities with the defining schemas; do not infer a complete result shape from the schema name alone. Source: `extensions/agent/version-contract.ts`; `extensions/agent/durable-host.ts:454-457`.
+Schema owners in table order are `InspectOutputSchema`, `StatusOutputSchema`, `ListRowSchema`, `AgentConversationSummarySchema`, `AgentProfileSchema`, `ProfileUpdateSchema`, and `ProfiledListOutputSchema`. `dashboard` returns an array despite its response identity hashing the row schema. Maintain these identities with the defining schemas; do not infer a complete result shape from the schema name alone.
 
 `StatusOutputSchema` owns the host response identity. Caller-side catalog rank, inventory coverage, and priority omission counts belong to the existing `ToolStatusSchema` overview extension, not to that wire schema. The caller's catalog scan produces those facts; a host status response does not. An actual host schema change changes its generated operation identity.
 
@@ -625,8 +602,7 @@ receipt exists, `delivery` and `receiptGroup`. `metadataOnly:true` omits the
 answer body; it does not wait for a different state. Without `result`,
 `{ownerId}` returns `{receipts,reports,pending}` for the current unacknowledged
 rows. There is no held-read mode. Neither form acknowledges or withdraws a
-normal delivery. Source: `extensions/agent/durable-host.ts` (`resultOutcome`,
-`selectedReceipt`, `receiptsRequest`).
+normal delivery.
 
 A `done` result returns its answer in pages. `offset` is a nonnegative count of UTF-16 code units, default 0; an offset beyond the retained answer is refused. A page holds at most 32,768 UTF-16 code units, within the 64 KiB response limit, and does not split a surrogate pair. The page fields are `answer`, `offset`, `nextOffset:number|null`, `truncated`, and, when text remains, `answerContinuation:{tool:"agent_inspect",view:"result",sessionId,submissionId,requestId?,offset}`.
 
@@ -636,7 +612,7 @@ When the request of the selected input declared work, the page carries `work:{st
 
 `receiptCursor` is an opaque string of 1 to 2,048 base64url characters that selects only the result view. It binds the storage, the recipient, the selected submission, the answer entry, the current page position, and the page and offset that ended the list at the first read. Rows appended later never enter that cursor. The host refuses a malformed cursor, a cursor for another selection or recipient, a changed or invalid terminal boundary, and a position outside the captured range. A cursor for an unsettled input, or for a result without a retained receipt, is refused; `finalReport` has no such condition. One reference page reads the current list page and, when it is a different page, the page that holds the captured end: at most two page documents and 128 stored references. It examines at most 64 membership references and returns at most 16. A page that holds no reference for the recipient still returns `next`.
 
-The answer and reference continuations are separate calls; `receiptCursor` with `offset` is refused. The complete serialised result, including identity, escaped text, references and continuation fields, fits 65,536 UTF-8 bytes. The reader shortens reference pages and text prefixes to fit. The next reference cursor keeps the captured tail and resumes at the first omitted member. Result inspection acknowledges no delivery. `view:"exact"` remains the raw redacted entry read. Source: `extensions/agent/durable-observation.ts` (`readResult`, `RESULT_PAGE_UNITS`, `RESULT_PAGE_BYTES`); `extensions/agent/delivery-store.ts` (`receiptReferencePage`); `extensions/agent/observation-schema.ts` (`AnswerContinuationSchema`, `ReceiptGroupSchema`).
+The answer and reference continuations are separate calls; `receiptCursor` with `offset` is refused. The complete serialised result, including identity, escaped text, references and continuation fields, fits 65,536 UTF-8 bytes. The reader shortens reference pages and text prefixes to fit. The next reference cursor keeps the captured tail and resumes at the first omitted member. Result inspection acknowledges no delivery. `view:"exact"` remains the raw redacted entry read.
 
 ## Declared work and final reports
 
@@ -710,19 +686,11 @@ call site.
 
 A reset closes declared work once, after its exact write reaches the transcript. Replaying its request does not close newer work.
 
-Source: `extensions/agent/open-work.ts` (`OpenWorkDoc`, `AgentWorkParams`,
-`declareOpenWork`, `completeOpenWork`, `finalReportRequestId`, `withoutVoidItems`),
-`extensions/agent/durable-agents.ts` (`workTool`),
-`extensions/agent/durable-observation.ts` (`readConversationStatus`),
-`extensions/agent/durable-delivery.ts` (`receiptFollowText`),
-`extensions/agent/durable-checkins.ts` (`CheckInTask`), and
-`extensions/agent/durable-host.ts` (`abortRequest`, `resetRequest`).
-
 ## Roster publications and dashboard
 
 ### Native dashboard operation
 
-Params: `{conversationId?: positiveInteger, cwd?: string}`. Result: `AgentConversationSummary[]`, not `{rows,coverage}`. The cwd supplies presentation context. This reads one host's native summaries; it does not enumerate the machine's catalog. Source: `extensions/agent/durable-host.ts:454-457,481-490`; `extensions/agent/durable-observation.ts:705-708`; `extensions/agent/dashboard-types.ts:60-104`.
+Params: `{conversationId?: positiveInteger, cwd?: string}`. Result: `AgentConversationSummary[]`, not `{rows,coverage}`. The cwd supplies presentation context. This reads one host's native summaries; it does not enumerate the machine's catalog.
 
 A summary has required fields:
 
@@ -730,7 +698,7 @@ A summary has required fields:
 {id, storageId, cwd, modifiedAt:number, owner, state, cost:number, partial:boolean}
 ```
 
-Optional fields are `creatingOwnerId`, `name`, `firstMessage`, `model:{provider,modelId,thinkingLevel}`, `ownerLabel`, `latestReply`, `error`, `toolCalls`, `currentTool:{name,argument}`, `durationMs`, `health`, `unplaced`, `oldest`, `openWorkCount`, and `openWorkOldest`. Manager-enriched rows can also include `profile`; it is not part of the base native row contract. `owner` is `here | unavailable | unknown`. `state` is `starting | working | idle | done | failed | stopped | interrupted | new | unavailable`. `health` carries optional `lastError`, `compactionFailure:{trigger,at?,errorMessage?}`, and `autoRetry:{attempt,maxAttempts,delayMs,errorMessage}`. `unplaced` counts admitted inputs still queued; `oldest` is the age of the oldest in milliseconds and is absent when none is unplaced. Source: `extensions/agent/dashboard-types.ts:13-104`; `extensions/agent/version-contract.ts`; `extensions/agent/manager.ts:677-700`.
+Optional fields are `creatingOwnerId`, `name`, `firstMessage`, `model:{provider,modelId,thinkingLevel}`, `ownerLabel`, `latestReply`, `error`, `toolCalls`, `currentTool:{name,argument}`, `durationMs`, `health`, `unplaced`, `oldest`, `openWorkCount`, and `openWorkOldest`. Manager-enriched rows can also include `profile`; it is not part of the base native row contract. `owner` is `here | unavailable | unknown`. `state` is `starting | working | idle | done | failed | stopped | interrupted | new | unavailable`. `health` carries optional `lastError`, `compactionFailure:{trigger,at?,errorMessage?}`, and `autoRetry:{attempt,maxAttempts,delayMs,errorMessage}`. `unplaced` counts admitted inputs still queued; `oldest` is the age of the oldest in milliseconds and is absent when none is unplaced.
 
 Dashboard summary `durationMs` remains the wall-clock span of the latest user turn, ending at the live clock while busy or the final retained message when settled. It is not the recorded tool-task span. Activity `runningTools.elapsedMs` remains elapsed time from the tool-call entry, qualified by `elapsedFrom:"tool-call-entry"`. Native task timestamps do not replace either quantity. These are the separate `turnDuration` and `activityMetadata` projections in
 `extensions/agent/durable-observation.ts`.
@@ -752,7 +720,7 @@ Dashboard summary `durationMs` remains the wall-clock span of the latest user tu
 }
 ```
 
-The serialized view is at most 24 KiB. Producer text fields are bounded at 2,000 UTF-16 code units, including any truncation marker. Truncation never splits a surrogate pair. The root row is first when it fits. `coverage.complete:false` includes omitted rows **or trimmed text**. Missing hints/evidence are unknown, never zero. Invalid view shape or mismatched storage identity makes the view unavailable; it does not make the database empty. Source: `extensions/agent/catalog-view.ts:20-65,91-148,151-192`; `extensions/agent/catalog.ts:264-275`.
+The serialized view is at most 24 KiB. Producer text fields are bounded at 2,000 UTF-16 code units, including any truncation marker. Truncation never splits a surrogate pair. The root row is first when it fits. `coverage.complete:false` includes omitted rows **or trimmed text**. Missing hints/evidence are unknown, never zero. Invalid view shape or mismatched storage identity makes the view unavailable; it does not make the database empty.
 
 `profiles` has this closed hint shape:
 
@@ -771,8 +739,6 @@ is its update time in milliseconds, or null when absent. `role` is a bounded rol
 hint, and `hasExpertise` reports whether the profile retains expertise without
 publishing that text. Profile hints use only the remaining publication budget and
 never evict operational rows. Their coverage is separate from row coverage.
-Sources: `extensions/agent/profile-schema.ts` `ProfileHintSchema` and
-`ProfileHintsSchema`; `extensions/agent/catalog-view.ts` `withProfileHints`.
 
 `attention` has this shape:
 
@@ -800,8 +766,6 @@ compaction diagnostics do not establish a need for intervention. Absence remains
 this section does not detect unanswered human questions. Hints use only space
 left after native rows and profile hints. Coverage counts omitted hints and rows,
 not an inferred number of intervention needs. The base row state enum is unchanged.
-Sources: `extensions/agent/catalog-attention.ts` `projectCatalogAttention`;
-`extensions/agent/catalog-view.ts` `withAttentionHints`.
 
 A manager roster composes retained views with current claim observations:
 
@@ -812,7 +776,7 @@ A manager roster composes retained views with current claim observations:
 - rows without verified current-host publication lose their stale `currentTool`;
 - missing/unavailable view produces an unavailable row, not a fabricated native state.
 
-`ownerLabel` records publication time, claim observation time and any claim error. Published state, cost, and health remain observations at `updatedAt`, not fresh native assertions. A cached claim does not establish current liveness. The raw catalogue coverage remains unchanged, including `unknownClaims`. Presentation completeness resolves selected claims with verified publications and still reports unresolved claims, unseen records, unreadable records and projection omissions. The footer counts the displayed verified `working` rows and adds `+` only while presentation coverage is incomplete. Source: `extensions/agent/manager.ts` `catalogRows`.
+`ownerLabel` records publication time, claim observation time and any claim error. Published state, cost, and health remain observations at `updatedAt`, not fresh native assertions. A cached claim does not establish current liveness. The raw catalogue coverage remains unchanged, including `unknownClaims`. Presentation completeness resolves selected claims with verified publications and still reports unresolved claims, unseen records, unreadable records and projection omissions. The footer counts the displayed verified `working` rows and adds `+` only while presentation coverage is incomplete.
 
 Manager `dashboardPage()` composes caller-local roster rows and coverage; it is not a host operation. One manager-owned `CatalogObservation` holds source identities, record facts, claim qualifications and observation times for footer, roster and no-target status roster consumers. Initial discovery inspects every candidate in its directory snapshot with bounded record and claim reads. Each caller projects its own priority ordering and cursors from those raw facts, its ownership set and manager-local launch/recovery facts. The priority projection retains its live-claim branch, but native diagnostic metadata never establishes that priority. Caller-owned records and local active stores retain their priority; file modification time and identity order each group. A connected publication changes presentation, not catalogue rank. Coverage includes the scan, output bounds, unknown claims, excluded records and rows, and per-storage view exclusions. Reprojecting cached facts does not advance the inventory observation time.
 
@@ -824,13 +788,13 @@ Every explicit inventory read captures the current directory snapshot and checks
 
 A writer names its storage when it publishes a catalogue record or a wake marker for delivery. Publishers accumulate identities while a namespace notice is in flight. A connection to a host supplies the identity for its notices. After its first inventory, the footer checks only the named records and claims. It neither lists the directory nor copies the inventory. It replaces each changed storage's rows and adjusts the totals for affected primaries. If ownership changes, the footer also updates the scopes that depend on that owner. A notice without identities, including one that signals overflow, invalidates the namespace. The next explicit read after two seconds refreshes all claims to detect silent writer death without reopening unchanged record payloads. Explicit reads return independent snapshots and discover silent additions, replacements and removals. Notices that arrive during a pass remain pending for the next batch. Failed discovery leaves the inventory dirty for another read.
 
-Roster continuations bind the caller's ownership set and local active stores, and rank the current shared observation, so changed publication time or claims can move records across the cursor; refresh to rediscover them. `AgentCatalog.page()` retains bounded filename-based reads for fleet status and thread discovery. `agent_list` orders its two passes from the shared observation by storage identity and keeps its own cursor; `extensions/agent/README.md` owns that contract. Exact-target reads and controls remain independent of this observation. Recovery conservatively considers all source records within its existing bound, then checks recipient availability freshly: a notice for recipient B also reaches parked work in source A. Sources: `extensions/agent/catalog.ts`; `extensions/agent/catalog-events.ts`; `extensions/agent/manager.ts`; `extensions/agent/dashboard-types.ts`.
+Roster continuations bind the caller's ownership set and local active stores, and rank the current shared observation, so changed publication time or claims can move records across the cursor; refresh to rediscover them. `AgentCatalog.page()` retains bounded filename-based reads for fleet status and thread discovery. `agent_list` orders its two passes from the shared observation by storage identity and keeps its own cursor; `extensions/agent/README.md` owns that contract. Exact-target reads and controls remain independent of this observation. Recovery conservatively considers all source records within its existing bound, then checks recipient availability freshly: a notice for recipient B also reaches parked work in source A.
 
 ## Transcript pages and inspection
 
 ### Snapshot
 
-Params: `{sessionId, before?:positiveInteger, limit?:integer, maxBytes?:integer}`. `limit` is bounded to at most 200 entries. The default byte target is 65,536; the maximum requested byte target is 1,048,576. `before` selects entries strictly older than that native entry ID. Source: `extensions/agent/durable-host.ts:821-824`; `extensions/agent/durable-observation.ts:705-708,1102-1130`.
+Params: `{sessionId, before?:positiveInteger, limit?:integer, maxBytes?:integer}`. `limit` is bounded to at most 200 entries. The default byte target is 65,536; the maximum requested byte target is 1,048,576. `before` selects entries strictly older than that native entry ID.
 
 Result:
 
@@ -844,19 +808,15 @@ Result:
 Entry = {id:string,kind:string,communication:CommunicationView,model?:PiMessage[],data?:JSON,head?:string}
 ```
 
-Entries are oldest first, from the conversation's fork-aware history (`Conversation.entries()`): every page, with or without `before`, includes head markers such as compaction summaries where they were written instead of cutting the entries before them. System and communication bookkeeping entries are hidden. `revision` is an opaque display revision, not a durable replay cursor. Preserve `partial`, coverage, and `nextBefore`; an empty bounded scan with null continuation does not override `complete:false`. Each read scans at most eight source pages of 64 entries and reports `complete:false` when the source holds more. Source: `extensions/agent/dashboard-types.ts:107-135`; `extensions/agent/durable-observation.ts:1037-1057,1102-1200`.
+Entries are oldest first, from the conversation's fork-aware history (`Conversation.entries()`): every page, with or without `before`, includes head markers such as compaction summaries where they were written instead of cutting the entries before them. System and communication bookkeeping entries are hidden. `revision` is an opaque display revision, not a durable replay cursor. Preserve `partial`, coverage, and `nextBefore`; an empty bounded scan with null continuation does not override `complete:false`. Each read scans at most eight source pages of 64 entries and reports `complete:false` when the source holds more.
 
+Native assistant and tool-result messages retain optional recorded `durationMs` through snapshot projection and existing terminal component handoff. Assistant duration times the final response stream. A tool result records the Harness-clock span from the tool task's first run through its result, including hooks, parks, restarts, and recovery, even if the tool body does not execute. Records written before first-run timing retain their recorded value. The assistant schema permits the native field without a new timing view. Recorded duration does not guarantee terminal rendering for every process or task.
 
-Native assistant and tool-result messages retain optional recorded `durationMs` through snapshot projection and existing terminal component handoff. Assistant duration times the final response stream. A tool result records the Harness-clock span from the tool task's first run through its result, including hooks, parks, restarts, and recovery, even if the tool body does not execute. Records written before first-run timing retain their recorded value. The assistant schema permits the native field without a new timing view. Sources: `extensions/agent/{durable-observation,observation-schema,dashboard-conversation}.ts`,
-`pi-durable/dist/harness/tool.js`, `pi-ai/dist/utils/event-stream.js`, and
-coding-agent `dist/modes/interactive/components/tool-execution.js`. These source
-contracts do not establish terminal rendering under every process or task.
-
-**Byte-bound exception:** selection admits the first visible entry even if that entry alone exceeds `maxBytes`. `coverage.bytes` measures source-entry selection, not a hard serialized response bound. Model messages, entry data, and live frames require separate consumer output/memory bounds. Source: `extensions/agent/durable-observation.ts:1063-1097`.
+**Byte-bound exception:** selection admits the first visible entry even if that entry alone exceeds `maxBytes`. `coverage.bytes` measures source-entry selection, not a hard serialized response bound. Model messages, entry data, and live frames require separate consumer output/memory bounds.
 
 ### Inspect
 
-Params: `{sessionId, view?, limit?, cursor?, entryId?, fromId?, offset?, query?, source?, requestId?, submissionId?, operationId?, receiptCursor?, finalReport?}`. `requestId`, `receiptCursor` and `finalReport` select only `view:"result"`. Supported views are `activity`, `history`, `branch`, `search`, `exact`, and `result`; the raw host default is `history` (`extensions/agent/durable-observation.ts:1858-1873`). Sources are `user`, `assistant`, `toolResult`, `summary`, and `custom`. `cursor` is an opaque JSON object: pass the returned cursor unchanged to the same query/target, never fabricate it from entry IDs. Source: `extensions/agent/durable-observation.ts:77-90,524-541`; `extensions/agent/durable-host.ts:612-618`; `extensions/agent/observation-schema.ts:47,306-427`.
+Params: `{sessionId, view?, limit?, cursor?, entryId?, fromId?, offset?, query?, source?, requestId?, submissionId?, operationId?, receiptCursor?, finalReport?}`. `requestId`, `receiptCursor` and `finalReport` select only `view:"result"`. Supported views are `activity`, `history`, `branch`, `search`, `exact`, and `result`; the raw host default is `history`. Sources are `user`, `assistant`, `toolResult`, `summary`, and `custom`. `cursor` is an opaque JSON object: pass the returned cursor unchanged to the same query/target, never fabricate it from entry IDs.
 
 Output is discriminated by `view`:
 
@@ -869,13 +829,13 @@ Output is discriminated by `view`:
 | search | `{view:"search",sessionId,conversationId,matches,nextCursor,coverage:{scannedEntries,scannedBytes,complete},detail}` |
 | result | Retained result: `{view:"result",sessionId,conversationId,submissionId,status,requestId?,operationId?,entryId?,answerEntryId?,reason?,answer?,offset?,nextOffset?,truncated?,answerContinuation?,receiptGroup?,usage,providerBlock?,recoveryOf?}`; status is queued, placed, done, or unanswered. See Native result inspection for the page fields. Unavailable result: `{view:"result",sessionId,conversationId,status:"unavailable",reason,usage,requestId?,submissionId?,operationId?}`; only supplied selectors are retained, with no fabricated submission or entry. |
 
-`providerBlock` is an optional retained fact in result inspection and conversation status. Its closed shape is `{blockId,conversationId,providerSessionId,epoch,model:{provider,modelId},error,errorRedacted,errorTruncated,source:"provider"|"host-block",timestamp,originalResults,omittedOriginalResults}`. `originalResults` contains at most 16 closed references `{sessionId,submissionId,requestId?}`; error text is bounded to 4,096 characters. `recoveryOf` is an optional string in a result. These fields do not add a result status or authorize automatic replay. Source: `extensions/agent/observation-schema.ts:143-144,413-431`; `extensions/agent/provider-block.ts:18-26`; `extensions/agent/result-reference.ts:6-10`.
+`providerBlock` is an optional retained fact in result inspection and conversation status. Its closed shape is `{blockId,conversationId,providerSessionId,epoch,model:{provider,modelId},error,errorRedacted,errorTruncated,source:"provider"|"host-block",timestamp,originalResults,omittedOriginalResults}`. `originalResults` contains at most 16 closed references `{sessionId,submissionId,requestId?}`; error text is bounded to 4,096 characters. `recoveryOf` is an optional string in a result. These fields do not add a result status or authorize automatic replay.
 
-`CompactEntry` has `{id:number,kind,source,role?,text,truncated,communication:CommunicationView,format:"compact",nextOffset:null,omissions?,toolCalls?,toolResults?,omittedParts?}`. Tool call summaries carry `{callId?,name,arguments,truncated}`; tool result summaries carry `{callId?,name,text,isError,truncated,durationMs?}`. This optional duration is the native recorded tool-task span; zero stays present and missing duration stays absent. It is not derived from entry timestamps or running-tool elapsed time. Raw rows omit the compact discriminator and may carry `preview:{text,truncated}` plus `nextOffset`. Omission counters are `{providerSignatures,imagePayloads,redactedThinking}`. Search matches carry `{entryId,kind,source,matchOffset,excerpt,excerptText,truncated}` and their cursor is `{cursor:object|null,skip,scannedBytes}`. Source: `extensions/agent/observation-schema.ts:306-377`.
+`CompactEntry` has `{id:number,kind,source,role?,text,truncated,communication:CommunicationView,format:"compact",nextOffset:null,omissions?,toolCalls?,toolResults?,omittedParts?}`. Tool call summaries carry `{callId?,name,arguments,truncated}`; tool result summaries carry `{callId?,name,text,isError,truncated,durationMs?}`. This optional duration is the native recorded tool-task span; zero stays present and missing duration stays absent. It is not derived from entry timestamps or running-tool elapsed time. Raw rows omit the compact discriminator and may carry `preview:{text,truncated}` plus `nextOffset`. Omission counters are `{providerSignatures,imagePayloads,redactedThinking}`. Search matches carry `{entryId,kind,source,matchOffset,excerpt,excerptText,truncated}` and their cursor is `{cursor:object|null,skip,scannedBytes}`.
 
 Activity metadata contains `{owner,live,operation:number|null,runningTools,pending:number|null,streamedText?,lastError?,compactionFailure?,autoRetry?}`. Running tools carry `{toolCallId,name,taskId?,parentToolCallId?,parentTaskId?,issuedAt?,elapsedMs?,elapsedFrom?}`.
 Nested rows retain native task and parent-call identity rather than a fabricated
-model-issued result. Missing timing and parent fields remain absent. Activity coverage includes scanned entries/bytes, complete, entry/scan-byte/output-byte limit flags, output bytes, omittedEntries, and metadataTruncated. Usage is `{models:{[key]:Usage},tools:{[key]:Usage}}`, with Pi usage values; consumers need not display financial fields to read an answer. Source: `extensions/agent/observation-schema.ts:49-60,379-425`.
+model-issued result. Missing timing and parent fields remain absent. Activity coverage includes scanned entries/bytes, complete, entry/scan-byte/output-byte limit flags, output bytes, omittedEntries, and metadataTruncated. Usage is `{models:{[key]:Usage},tools:{[key]:Usage}}`, with Pi usage values; consumers need not display financial fields to read an answer.
 
 These are retained/read projections, not proof of operation completion outside the requested result reference. Exact continuation uses `nextOffset`; history/activity/search use `nextCursor`. Do not silently exchange them.
 
@@ -911,12 +871,11 @@ purpose. Its cursor binds the query and the publication identity for an
 unfinished storage. Changed hints require a fresh query. It does not freeze
 all catalog records across pages. A full storage-scoped retained list uses the
 native index instead of this hint selection and therefore reaches threads
-omitted from hints. Sources: `extensions/agent/collaboration.ts`
-(`projectCollaboration`), `collaboration-discovery.ts`, and `catalog.ts`.
+omitted from hints.
 
 ### collaboration-list
 
-Params: `{cursor?:string, limit?:integer 1..20, query?:string}`. `limit` defaults to 10. `query` is nonblank, at most 256 characters, and matches case-insensitively as a substring of a thread's `title`, `purpose`, or `id`. `cursor` is a canonical decimal offset into this storage's thread index, between zero and its current length. It is not bound to the query, index revision, or publication time. Repeat the same query to continue the intended search. The page scan reads at most 64 indexed thread frames per call, so a page can hold fewer items than `limit` (or none) and still carry a non-null `nextCursor`. The reader validates all present index keys before the page scan, including their selected-storage prefix when the caller supplies that controlled target. Continue until `nextCursor` is `null`. The order is the creation order of the index, oldest thread first. Each retained invocation captures its own snapshot; appended threads or changed query matches affect later pages. Source: `extensions/agent/collaboration.ts` (`listCollaboration`); `extensions/agent/durable-host.ts`.
+Params: `{cursor?:string, limit?:integer 1..20, query?:string}`. `limit` defaults to 10. `query` is nonblank, at most 256 characters, and matches case-insensitively as a substring of a thread's `title`, `purpose`, or `id`. `cursor` is a canonical decimal offset into this storage's thread index, between zero and its current length. It is not bound to the query, index revision, or publication time. Repeat the same query to continue the intended search. The page scan reads at most 64 indexed thread frames per call, so a page can hold fewer items than `limit` (or none) and still carry a non-null `nextCursor`. The reader validates all present index keys before the page scan, including their selected-storage prefix when the caller supplies that controlled target. Continue until `nextCursor` is `null`. The order is the creation order of the index, oldest thread first. Each retained invocation captures its own snapshot; appended threads or changed query matches affect later pages.
 
 Result:
 
@@ -929,7 +888,7 @@ Result:
 CollaborationSummary = {id:string, title:string, purpose:string, updatedAt:number, closed:boolean, members:number}
 ```
 
-`purpose` is the first 160 UTF-16 code units of the thread's purpose. `updatedAt` is epoch milliseconds of the latest event. `members` is the member count in the selected state, not live participant presence. `coverage.visited` counts indexed frames tested for this page, not index-key validation, and `coverage.complete` means the page scan reached the end of that index in this request. Native local lists report `omitted:0` and no `unavailable`; this does not establish complete global discovery or a frozen cross-request snapshot. An absent index in an otherwise valid storage yields an empty indexed list. A malformed present index or an index that names a missing frame is a source error, not an empty result. Source: `extensions/agent/collaboration.ts` (`listCollaboration`).
+`purpose` is the first 160 UTF-16 code units of the thread's purpose. `updatedAt` is epoch milliseconds of the latest event. `members` is the member count in the selected state, not live participant presence. `coverage.visited` counts indexed frames tested for this page, not index-key validation, and `coverage.complete` means the page scan reached the end of that index in this request. Native local lists report `omitted:0` and no `unavailable`; this does not establish complete global discovery or a frozen cross-request snapshot. An absent index in an otherwise valid storage yields an empty indexed list. A malformed present index or an index that names a missing frame is a source error, not an empty result.
 
 ### collaboration-read
 
@@ -940,7 +899,7 @@ Params are one of two closed selector forms:
 {threadId:string, limit?:integer 1..20, after:nonnegativeInteger, knownFrameRevision?:positiveInteger}
 ```
 
-`threadId` is required and must be an identity returned by `collaboration-list` or by thread creation. `limit` defaults to 10. The reader refuses a member outside these forms, except the caller-routing members that `validateCollaborationAction` permits for every action (`action`, `sessionId`, `senderIdentity`, `origin`, `requestId`, `ownerId`, `cwd`). Source: `extensions/agent/collaboration.ts` (`readCollaboration`, `validateReadCursors`); `collaboration-contract.ts` (`validateCollaborationAction`); `durable-host.ts` (`collaboration-read`).
+`threadId` is required and must be an identity returned by `collaboration-list` or by thread creation. `limit` defaults to 10. The reader refuses a member outside these forms, except the caller-routing members that `validateCollaborationAction` permits for every action (`action`, `sessionId`, `senderIdentity`, `origin`, `requestId`, `ownerId`, `cwd`).
 
 Without `after`, the read is backward. `before` is an exclusive upper event sequence: the page holds the newest events with `sequence < before`. Omission selects the newest events. A `before` above the thread's `sequence + 1` fails. There is no cursor member; older pages use the previous page's `nextBefore` as `before`.
 
@@ -1004,7 +963,7 @@ CollaborationEventView = CollaborationEvent & {
 
 `atUtc` is the ISO 8601 UTC form of `at`, derived at read time, and `null` when `at` is outside the date conversion range. The epoch `at` stays authoritative.
 
-Event `kind` is one of `create`, `join`, `leave`, `contribution`, `carried-authority`, `revise`, `close`. A stored `create` or `revise` event holds the JSON text of the frame at that revision (`{title,purpose,authority,source,restrictions,acceptance,integrator}`), which is not prose. A read returns a `revise` event with that text. It returns a `create` event with `message:""` and `frameOmitted:"current-frame-returned-separately"`; the stored event is unchanged. For `join`, `message` is the member's participation declaration, or a default sentence when the declaration is empty. For `leave`, it is the sender's text, or a default sentence when the sender wrote none. For every other kind `message` is the sender's text. `source` is the sender's evidence citation; it is required for `carried-authority` and can be an empty string for other kinds. `replyTo` names an earlier event sequence in the same thread. `origin:"operator"` marks input that came from the operator rather than from a model. Message text is untrusted agent content: it does not establish authority for the reader. A closed thread stays readable. Source: `extensions/agent/collaboration.ts` (`appendEvent`, `applyThreadAction`, `joinThread`, `eventView`, `readBackward`, `readForward`); `collaboration-contract.ts` (`CollaborationEventView`, `CollaborationForwardPage`); `thread-notice-projection.ts` (`utcTime`).
+Event `kind` is one of `create`, `join`, `leave`, `contribution`, `carried-authority`, `revise`, `close`. A stored `create` or `revise` event holds the JSON text of the frame at that revision (`{title,purpose,authority,source,restrictions,acceptance,integrator}`), which is not prose. A read returns a `revise` event with that text. It returns a `create` event with `message:""` and `frameOmitted:"current-frame-returned-separately"`; the stored event is unchanged. For `join`, `message` is the member's participation declaration, or a default sentence when the declaration is empty. For `leave`, it is the sender's text, or a default sentence when the sender wrote none. For every other kind `message` is the sender's text. `source` is the sender's evidence citation; it is required for `carried-authority` and can be an empty string for other kinds. `replyTo` names an earlier event sequence in the same thread. `origin:"operator"` marks input that came from the operator rather than from a model. Message text is untrusted agent content: it does not establish authority for the reader. A closed thread stays readable.
 
 ### Collaboration errors
 
@@ -1043,13 +1002,13 @@ An absent index returns an empty indexed list. It does not trigger an orphan
 scan. A malformed present index, missing indexed frame, or unavailable/malformed
 event returns `source_unreadable`, never complete empty history.
 
-Source: `extensions/agent/collaboration.ts` (`CollaborationReadError`, `readIndex`, `readThread`, `readEvent`, `listCollaboration`, `readCollaboration`). The cold observation path used when a storage has no live host serves the same two members with the same functions (`extensions/agent/durable-observation.ts:2186-2189`); the manager's `agent_collaborate` tool reaches the same data through its discovery and storage routing.
+The cold observation path used when a storage has no live host serves the same two members with the same functions; the manager's `agent_collaborate` tool reaches the same data through its discovery and storage routing.
 
 ## Live observation and change subscriptions
 
 ### Open, subscribe, and close
 
-Open params are `{token,scope:"conversation",sessionId}` or `{token,scope:"tasks"}`. A token contains 1–128 letters, digits, dots, underscores, colons, or dashes; use a fresh random token for a fresh connection. Reusing a token returns its current frame only for the same scope and conversation. A different scope or conversation is refused. `observe-open` returns `{token,frame}`. `observe-frame` with `{token}` returns the current frame. `observe-close` with `{token}` returns `{closed:boolean}`. Source: `extensions/agent/durable-host.ts:101-117,841-859`.
+Open params are `{token,scope:"conversation",sessionId}` or `{token,scope:"tasks"}`. A token contains 1–128 letters, digits, dots, underscores, colons, or dashes; use a fresh random token for a fresh connection. Reusing a token returns its current frame only for the same scope and conversation. A different scope or conversation is refused. `observe-open` returns `{token,frame}`. `observe-frame` with `{token}` returns the current frame. `observe-close` with `{token}` returns `{closed:boolean}`.
 
 After open, acquire a Feed on the **same accepted connection**:
 
@@ -1074,7 +1033,6 @@ Disconnect releases all connection-owned tokens, including admission races.
 The disconnected attachment retains its token ownership until all pending native
 closes settle; another connection cannot use those tokens during cleanup.
 Reconnect uses fresh tokens and a new baseline, not old live state.
-Source: `extensions/agent/host-process.ts:323-334,385-395,495-505`.
 Mark observations unavailable immediately on link loss. Hydration supplies a
 current snapshot, not replay of missed events.
 
@@ -1088,7 +1046,7 @@ A conversation frame is:
 }
 ```
 
-`entries` are committed visible entries from the native conversation watch: a window over the conversation's fork-aware history in entry ID order, with head markers such as compaction summaries where they were written. The window holds at most the frame entry bound plus its own margin; when it does not start the transcript, `coverage.complete` is `false` and `nextBefore` continues older through `snapshot` with `before`. A frame never describes its window as complete history. `live` is in-progress assistant/tool output from that watch. The host shows streamed partials and running tool output as soon as Durable adopts them; Durable stores them later (deferred progress), so a crash can lose up to about a second of streamed content. Live IDs include `live:generation` and `live:tool:<callId>`. They must not become committed history. The frame is coalesced current state, not an append-only event stream. Revision ordering applies within the current observation lifetime; a new connection/token starts a new baseline. Source: `extensions/agent/live-frames.ts:15-30,74-140`; `extensions/agent/host-client.ts:697-741`.
+`entries` are committed visible entries from the native conversation watch: a window over the conversation's fork-aware history in entry ID order, with head markers such as compaction summaries where they were written. The window holds at most the frame entry bound plus its own margin; when it does not start the transcript, `coverage.complete` is `false` and `nextBefore` continues older through `snapshot` with `before`. A frame never describes its window as complete history. `live` is in-progress assistant/tool output from that watch. The host shows streamed partials and running tool output as soon as Durable adopts them; Durable stores them later (deferred progress), so a crash can lose up to about a second of streamed content. Live IDs include `live:generation` and `live:tool:<callId>`. They must not become committed history. The frame is coalesced current state, not an append-only event stream. Revision ordering applies within the current observation lifetime; a new connection/token starts a new baseline.
 
 `ConversationStatus` includes `{conversationId,identity,busy,lastText,live,inbox,agent,tasks,submissions}` and optional `name`, `owner`, `firstMessage`, `forkSource`, `ownerTaskId`, `unplaced`, `oldest`, `openWork`, `openWorkCount`, `openWorkOldest`, `cwd`, `lastTextRole`, `usage`, `timers`, `providerBlock`. `agent` carries `{model?:{provider,modelId},thinkingLevel,extensions:string[],tools:string[],cwd?,instructions?}`. Tasks carry `{id,kind,status,background,owner?,abortRequested}`; submissions carry `{id,type:"input"|"write"|"continue",status,requestId?,entryId?,answerEntryId?,reason?}`; a `continue` submission has no entry. Native `live`, `inbox`, usage, and task statuses belong to the exact declared
 Durable representation. Tool calls in status and live frames preserve optional
@@ -1103,11 +1061,11 @@ contains its task ID, `trigger`, and error, not a fabricated timestamp.
 `live.runFailure` records why the newest run ended without an answer, including
 `restart_limit` and `interrupted`; a later run removes it. `live.run.turns` counts
 the run's tool rounds. The
-presentation health projection therefore keeps `at` optional. Source: `extensions/agent/durable-observation.ts:99-156`; `providerBlock`: `extensions/agent/observation-schema.ts:143-144`.
+presentation health projection therefore keeps `at` optional.
 
-A tasks frame is `{scope:"tasks",storageId,revision,observedAt,tasks,labels,coverage:{complete,live}}`. Task rows contain `{id,kind,conversationId,owner?,background,abortRequested,status,phase,until?,blocked?,waitsOn,policy?,outcome?,conversations}`; labels contain `{conversationId,identity,name?,firstMessage?}`. Graph statuses are `pending`, `running`, `waiting`, `sleeping`, and `completing`. A sleeping row supplies `until` only if the native task has a deadline. A signal-only sleep has no deadline. Optional `blocked` is the native reason `missing_task`, `task_too_old`, or `migration_failed`; it is separate from the graph status. Work cut off at the restart limit ends and leaves the graph, so it never appears as a blocked row. The host reads the graph through `watchTaskGraph()`. Sleeping is expected state, not a failed turn. Sources: `extensions/agent/live-frames.ts` and the installed Durable `dist/harness/task-graph.d.ts`.
+A tasks frame is `{scope:"tasks",storageId,revision,observedAt,tasks,labels,coverage:{complete,live}}`. Task rows contain `{id,kind,conversationId,owner?,background,abortRequested,status,phase,until?,blocked?,waitsOn,policy?,outcome?,conversations}`; labels contain `{conversationId,identity,name?,firstMessage?}`. Graph statuses are `pending`, `running`, `waiting`, `sleeping`, and `completing`. A sleeping row supplies `until` only if the native task has a deadline. A signal-only sleep has no deadline. Optional `blocked` is the native reason `missing_task`, `task_too_old`, or `migration_failed`; it is separate from the graph status. Work cut off at the restart limit ends and leaves the graph, so it never appears as a blocked row. The host reads the graph through `watchTaskGraph()`. Sleeping is expected state, not a failed turn.
 
-Dispose the subscription and close its token when no longer observed. Disconnect cleans connection-owned observations; explicit token cleanup is still the normal path. Observations keep a host alive and block native reload. Disconnect/observation close do not abort admitted work. The host `close` operation is runtime/process shutdown and is not client cleanup. Source: `extensions/agent/host-process.ts:443-456,535-539`; `extensions/agent/host-client.ts:746-767,891-919`; `extensions/agent/durable-runtime.ts:375-411`.
+Dispose the subscription and close its token when no longer observed. Disconnect cleans connection-owned observations; explicit token cleanup is still the normal path. Observations keep a host alive and block native reload. Disconnect/observation close do not abort admitted work. The host `close` operation is runtime/process shutdown and is not client cleanup.
 
 ### Changes
 
@@ -1137,9 +1095,9 @@ Text input params:
 }
 ```
 
-The broader native input also accepts content-part arrays; a text-only consumer need not implement them. Origin and requester are required. `replyTo` defaults to requester, so a consumer seeking a self-owned result must explicitly set `replyTo` to the target conversation. The server supplies senderIdentity from that conversation; do not impersonate a native sender to create work. Source: `extensions/agent/durable-host.ts:420-430`; `extensions/agent/durable-controls.ts:221-238`.
+The broader native input also accepts content-part arrays; a text-only consumer need not implement them. Origin and requester are required. `replyTo` defaults to requester, so a consumer seeking a self-owned result must explicitly set `replyTo` to the target conversation. The server supplies senderIdentity from that conversation; do not impersonate a native sender to create work.
 
-The result is `{submissionId:number,conversationId:number,deduped:boolean,placement:"placed"|"unplaced"|"withdrawn",identity:string,result:{sessionId:string,submissionId:number,requestId?:string}}`. The request above produces a result reference with its requestId. `placement` is the committed state at admission: `unplaced` while the input waits in the recipient's inbox for the end of its current tool round, `placed` when its native entry is in the transcript, and `withdrawn` when it is in neither the inbox nor the transcript, including an absent submission; a deduplicated replay states the current placement of the original input. The result confirms admitted/already-admitted work, not execution, final answer, or operator acceptance. Steer waits for a native boundary; it does not interrupt a running tool. Explicit `followUp` is placed at the same boundary and does not wait for the current run to end. Source: `extensions/agent/durable-host.ts:420-430`; `extensions/agent/durable-controls.ts:235-245,401-447`; `extensions/agent/result-reference.ts:53-61`.
+The result is `{submissionId:number,conversationId:number,deduped:boolean,placement:"placed"|"unplaced"|"withdrawn",identity:string,result:{sessionId:string,submissionId:number,requestId?:string}}`. The request above produces a result reference with its requestId. `placement` is the committed state at admission: `unplaced` while the input waits in the recipient's inbox for the end of its current tool round, `placed` when its native entry is in the transcript, and `withdrawn` when it is in neither the inbox nor the transcript, including an absent submission; a deduplicated replay states the current placement of the original input. The result confirms admitted/already-admitted work, not execution, final answer, or operator acceptance. Steer waits for a native boundary; it does not interrupt a running tool. Explicit `followUp` is placed at the same boundary and does not wait for the current run to end.
 
 The host submits each active native input with the `steer` busy mode, whatever
 `whenBusy` value the request carries, except `reject`, which keeps its meaning.
@@ -1209,14 +1167,9 @@ evidence; read `agent_profile` before an
 explicit report. Interim reports use `agent_send` with mode `report` and that
 input's replyTo. Creating-owner provenance never selects the recipient.
 Durability preserves admitted work and its routes; it does not prescribe answer
-timing or separate answers. Sources:
-`extensions/agent/durable-controls.ts` (`placementMode`, `admitConversation`),
-`request-context.ts` (`recordRequestContext`, `requestContextHooks`, `requestContextSection`),
-`request-route-state.ts` (`RequestRouteState`),
-`manager.ts` (`controlClient`), `durable-delivery.ts` (`startDurableDelivery`), and
-`durable-agents.ts` (`Reporter`).
+timing or separate answers.
 
-The ordinary manager's `control("submit")` maps to `task-submit`; raw host `submit` is a different base operation. Match the documented wire member, not a manager method name. The standalone terminal uses operator origin and self-owned replyTo. Source: `extensions/agent/manager.ts:469-514`; `extensions/agent/terminal-client.ts:123-131`.
+The ordinary manager's `control("submit")` maps to `task-submit`; raw host `submit` is a different base operation. Match the documented wire member, not a manager method name. The standalone terminal uses operator origin and self-owned replyTo.
 
 ### timer-schedule
 
@@ -1228,7 +1181,7 @@ A missing index entry triggers a storage-wide timer-kind task scan, including te
 
 ### timer-cancel
 
-Params: `{sessionId?,timerId}`. The timer must belong to the selected conversation; a timer of another conversation or a timer that this storage does not retain is refused. The result is `{timerId,outcome:"marked"|"terminal",status:"cancelled"|"fired"|"faulted"|"orphaned",identity}`. `outcome` is `marked` when this call committed the abort and `terminal` when the task had already settled. `identity` is the canonical external identity of the conversation that the host resolved from `sessionId`, in the same form as the `timer-schedule` result. Timer IDs are local to one storage, so a caller that tracks a scheduled input closes it only for that identity and only on `cancelled`; a result without `identity` closes nothing. Source: `extensions/agent/durable-timers.ts` (`cancelTimer`); `extensions/agent/durable-host.ts`; `extensions/agent/continuity-admission.ts` (`recordTimerCancelled`).
+Params: `{sessionId?,timerId}`. The timer must belong to the selected conversation; a timer of another conversation or a timer that this storage does not retain is refused. The result is `{timerId,outcome:"marked"|"terminal",status:"cancelled"|"fired"|"faulted"|"orphaned",identity}`. `outcome` is `marked` when this call committed the abort and `terminal` when the task had already settled. `identity` is the canonical external identity of the conversation that the host resolved from `sessionId`, in the same form as the `timer-schedule` result. Timer IDs are local to one storage, so a caller that tracks a scheduled input closes it only for that identity and only on `cancelled`; a result without `identity` closes nothing.
 
 ### place
 
@@ -1238,8 +1191,6 @@ The manager resolves the canonical area owner, creating it when absent. An absen
 
 Native `agent_place` captures its initiating inputs and pending dispatch before external admission. It validates the returned canonical target and exact request reference before confirmation. Confirmation retains the canonical area alongside the response. At tool entry, a confirmed replay validates its task and request identity and returns the retained response before filesystem checks or other admission prerequisites, even if the directory disappears or its owner binding changes. The version-1 capture permits absent area metadata: replay presents `placeArea` when present and otherwise omits the area from text and details without changing the capture; the retained place response carries no area of its own. Present area metadata must be an absolute path. Replay never reconstructs the area from current arguments, cwd, registry state or the filesystem. Unconfirmed admission contributes incomplete run-control coverage. Place ownership never makes the shared owner an exclusively owned child; selected-run Stop uses only its captured exact input references and protects unrelated work.
 
-Sources: `extensions/agent/durable-timers.ts`, `durable-agents.ts`, `run-control-state.ts`, `result-reference.ts`, and `manager.ts`.
-
 ### rewind
 
 `rewind/2.0.0` takes the target session, required `entryId` and `correction`,
@@ -1248,7 +1199,6 @@ request contract has no `wait` member. It returns the correction's admission:
 `{conversationId,identity,predecessorEntryId,submissionId,deduped}`. It carries
 no `outcome` and never waits for the correction's answer. Read that input by
 its exact submission through result inspection or normal receipt delivery.
-Source: `extensions/agent/durable-host.ts` (`rewindRequest`).
 
 ### compact
 
@@ -1299,15 +1249,15 @@ Sources for these controls: `extensions/agent/run-control.ts`, `run-control-stat
 
 ### abort
 
-Params: `{sessionId,background?:boolean}`; background defaults false. A live host records the selected live tasks, marks every conversation of the abort scope stopped, withdraws its eligible queued inputs and closes settled declared work in one commit. Pi marks the reachable live tasks in the following native commit and withdraws any newly eligible inputs. Process loss between commits does not confirm the stop to the caller. On the next serving or cold writer, a task-scoped `agent.captured-stop-task` document selects each still-live task whose request mark must survive. Before task execution, the writer installs the configured definitions, restores missing request marks with `Harness.abortTask` and preserves existing request marks. The documents retire with their tasks. A conversation mark alone does not identify any task for recovery. Earlier writers do not honour the task documents, and stops written without them cannot be reconstructed from a quiet conversation. A live host waits at most 15 seconds for settlement; this is not a deadline for target resolution, acquisition, scope reads, or closure. In either case it closes only the requests whose declared work was open at the stop boundary. Result: `{conversationId,identity,background,settled:true}`, or `{conversationId,identity,background,settled:false,pendingTasks}` with at most 64 IDs of marked tasks that had not ended; their marks stay committed, each ends when its current call returns, and the wait continues in the host. `settled` and `pendingTasks` are additive: the operation identity stays `abort/1.0.0`, so a caller can stop a host that runs earlier code, and a caller reads an absent `settled` as unknown. Aborting the foreground does not imply stopping background ownership trees. Do not resend an uncertain abort automatically: it could stop later work. Source: `extensions/agent/durable-host.ts` (`abortRequest`); `extensions/agent/conversation-stop.ts`.
+Params: `{sessionId,background?:boolean}`; background defaults false. A live host records the selected live tasks, marks every conversation of the abort scope stopped, withdraws its eligible queued inputs and closes settled declared work in one commit. Pi marks the reachable live tasks in the following native commit and withdraws any newly eligible inputs. Process loss between commits does not confirm the stop to the caller. On the next serving or cold writer, a task-scoped `agent.captured-stop-task` document selects each still-live task whose request mark must survive. Before task execution, the writer installs the configured definitions, restores missing request marks with `Harness.abortTask` and preserves existing request marks. The documents retire with their tasks. A conversation mark alone does not identify any task for recovery. Earlier writers do not honour the task documents, and stops written without them cannot be reconstructed from a quiet conversation. A live host waits at most 15 seconds for settlement; this is not a deadline for target resolution, acquisition, scope reads, or closure. In either case it closes only the requests whose declared work was open at the stop boundary. Result: `{conversationId,identity,background,settled:true}`, or `{conversationId,identity,background,settled:false,pendingTasks}` with at most 64 IDs of marked tasks that had not ended; their marks stay committed, each ends when its current call returns, and the wait continues in the host. `settled` and `pendingTasks` are additive: the operation identity stays `abort/1.0.0`, so a caller can stop a host that runs earlier code, and a caller reads an absent `settled` as unknown. Aborting the foreground does not imply stopping background ownership trees. Do not resend an uncertain abort automatically: it could stop later work.
 
 For an absent endpoint, an acquiring abort tries a temporary writer under the same lease as the serving host. The configured contributions install against a read-only Harness, so even setup code cannot enable scheduling on the target. A contribution that requires a write during setup refuses this cold path. Only the stop implementation holds a writable, paused Harness. It uses the same task definitions without starting tools, task phases or a delivery driver. It commits the scope's stop marks, withdraws eligible queued inputs and marks live tasks before closing and reporting `cold: true`. Pending abort handlers and delivery resume on the next normal start. The writer does not expose an endpoint or send a second abort. Its separate two-minute process limit bounds its own lifetime, not the caller's wait. Failure after queue withdrawal or between native task marks leaves the result unconfirmed. The writer retains the recovery marker for pending work or deliveries and publishes the recipient hints of the rows it leaves. Lease contention permits only an attachment to the actual owner. A cold release uses the same stop writer and leaves no serving host. An attach-only stop never starts a writer. A foreign stop bounds its caller's local wait to 60 seconds; disconnection or expiry is an unconfirmed outcome, never permission to repeat the stop.
 
-A stopped conversation stays quiet until an explicit input arrives. An input that expects no answer and whose class is `result`, `report`, `check-in`, `thread-notice` or `timer` is admitted as a write of kind `agent.quiet-input` with data `{reason:"stopped",class,requestId,sender?}`: it joins the next run's context and starts none. An operator input, steer, follow-up, task submission or fired timer permits waking unless the abort withdraws or aborts that input. A result `submit` with `stateNotesOnly:true` and no answer route is kept the same way on any conversation, with reason `state-note`. The `submit` response then carries the additive field `quiet: true`; its identity stays `submit/1.4.0`. Each conversation owns its stop mark; stops in unrelated conversations never evict it. Scope capture and native abort enter the same session line consecutively. At capture, queued automatic wakes without an answer route keep their body in a passive write, independently of the withdrawn wake. The host of a thread storage withdraws agent work that an earlier host admitted before its scheduler resumes: each queued input and each scheduled input that has not fired becomes an `agent.quiet-input` entry with reason `thread-storage`, appended to its conversation in the withdrawal commit. Source: `extensions/agent/conversation-stop.ts`; `extensions/agent/thread-storage-work.ts`; `extensions/agent/durable-controls.ts` (`admitConversation`).
+A stopped conversation stays quiet until an explicit input arrives. An input that expects no answer and whose class is `result`, `report`, `check-in`, `thread-notice` or `timer` is admitted as a write of kind `agent.quiet-input` with data `{reason:"stopped",class,requestId,sender?}`: it joins the next run's context and starts none. An operator input, steer, follow-up, task submission or fired timer permits waking unless the abort withdraws or aborts that input. A result `submit` with `stateNotesOnly:true` and no answer route is kept the same way on any conversation, with reason `state-note`. The `submit` response then carries the additive field `quiet: true`; its identity stays `submit/1.4.0`. Each conversation owns its stop mark; stops in unrelated conversations never evict it. Scope capture and native abort enter the same session line consecutively. At capture, queued automatic wakes without an answer route keep their body in a passive write, independently of the withdrawn wake. The host of a thread storage withdraws agent work that an earlier host admitted before its scheduler resumes: each queued input and each scheduled input that has not fired becomes an `agent.quiet-input` entry with reason `thread-storage`, appended to its conversation in the withdrawal commit.
 
 ### configure
 
-Use `{sessionId,requestId,name?,model?,thinkingLevel?,preset?}`. A model is `{provider,modelId}`; the runtime also resolves a canonical model string and execution preset before native configuration. Prefer the object form. Thinking values are `off|minimal|low|medium|high|xhigh|max`. Name can clear via an empty string; the inner native layer accepts null values, but the runtime's preset/model resolver runs first, so null is not a generic outer reset contract. Supply concrete supported values or omit fields. Configuration requires an idle conversation. Source: `extensions/agent/configuration.ts:3-28,65-80`; `extensions/agent/durable-host.ts:732-747`; `extensions/agent/durable-runtime.ts:356-373,457-460`; `extensions/agent/durable-controls.ts:849-865`.
+Use `{sessionId,requestId,name?,model?,thinkingLevel?,preset?}`. A model is `{provider,modelId}`; the runtime also resolves a canonical model string and execution preset before native configuration. Prefer the object form. Thinking values are `off|minimal|low|medium|high|xhigh|max`. Name can clear via an empty string; the inner native layer accepts null values, but the runtime's preset/model resolver runs first, so null is not a generic outer reset contract. Supply concrete supported values or omit fields. Configuration requires an idle conversation.
 
 Result:
 
@@ -1324,7 +1274,7 @@ Result:
 }
 ```
 
-`selection` carries `{inputDigest,source,preset?,presetNames,values,origins,unapplied,diagnostics,thinking?}`. `source` has `{path,digest:string|null,observedAt,status}`; values contain optional model/thinking/role/check-in fields; origins name explicit/preset/defaultPreset/retained/default; diagnostics contain field/message. A request key retains the resolved selection, not permission to replay the whole mutation after arbitrary later work. Do not automatically retry configure after an uncertain outcome. Source: `extensions/agent/configuration.ts:15-43`; `extensions/agent/agent-preferences.ts:24-48`; `extensions/agent/durable-runtime.ts:356-373,457-460`; `extensions/agent/host-protocol.ts:196-202`.
+`selection` carries `{inputDigest,source,preset?,presetNames,values,origins,unapplied,diagnostics,thinking?}`. `source` has `{path,digest:string|null,observedAt,status}`; values contain optional model/thinking/role/check-in fields; origins name explicit/preset/defaultPreset/retained/default; diagnostics contain field/message. A request key retains the resolved selection, not permission to replay the whole mutation after arbitrary later work. Do not automatically retry configure after an uncertain outcome.
 
 ### status
 
@@ -1338,11 +1288,11 @@ HostInventory = {
 }
 ```
 
-`contributions[].name` is the contribution that supplies its commands, and `source` is where it was loaded from. A contribution may carry `display`, `{ version: 1, entry, export: "toolDisplay" }`, which names a presentation-only module that an attached terminal imports locally; the host advertises it only after `entry` resolves to a file inside the directory of the admitted `source`, and the field is absent otherwise. See `docs/conventions/tool-display.md`. A contribution may also carry `panel`, `{ version: 1, entry, export: "operatorPanel", command }`, which names an interactive browser module for the attached terminal and the contribution's own command that serves its requests; the host advertises it only after `entry` resolves inside the owner directory and `command` names one of that contribution's commands. See `docs/conventions/operator-panels.md`. `ordinaryOnly` names extensions that load but add no host command. The response identity is the schema hash `H-status`, so a consumer checks the operation identity above and the shape it uses, and refuses a reply whose `inventory` has a field outside this shape. The inventory belongs to the loaded runtime: a host reload replaces it, so a cached copy is valid only for the connection it was read on. Adding `display`, and later `panel`, changed `H-status`, so a host and a client from different releases refuse each other's `status` through the existing operation-identity check; no reader accepts the previous shape. Source: `extensions/agent/observation-schema.ts:243-249,317-320`; `extensions/agent/durable-runtime.ts:508`.
+`contributions[].name` is the contribution that supplies its commands, and `source` is where it was loaded from. A contribution may carry `display`, `{ version: 1, entry, export: "toolDisplay" }`, which names a presentation-only module that an attached terminal imports locally; the host advertises it only after `entry` resolves to a file inside the directory of the admitted `source`, and the field is absent otherwise. See `docs/conventions/tool-display.md`. A contribution may also carry `panel`, `{ version: 1, entry, export: "operatorPanel", command }`, which names an interactive browser module for the attached terminal and the contribution's own command that serves its requests; the host advertises it only after `entry` resolves inside the owner directory and `command` names one of that contribution's commands. See `docs/conventions/operator-panels.md`. `ordinaryOnly` names extensions that load but add no host command. The response identity is the schema hash `H-status`, so a consumer checks the operation identity above and the shape it uses, and refuses a reply whose `inventory` has a field outside this shape. The inventory belongs to the loaded runtime: a host reload replaces it, so a cached copy is valid only for the connection it was read on. Adding `display`, and later `panel`, changed `H-status`, so a host and a client from different releases refuse each other's `status` through the existing operation-identity check; no reader accepts the previous shape.
 
 ### Model choices
 
-`models` takes the usual `sessionId` and returns `{ models, source, error?, observedAt }`. `models` lists `provider`, `modelId`, an optional `name`, `reasoning` and an optional `contextWindow` for each model the host's configured model runtime currently reports as available. `source` is `"available-snapshot"`: the host reads the runtime's last-known list, so the read starts no credential check and no network request. `error` carries the runtime's last availability error when it has one. The operation is read-only and safe to retry. A client uses the list to offer choices and to describe the selected conversation's model. It does not infer that a model absent from the list is unusable, only that this host did not list it. Source: `extensions/agent/durable-runtime.ts` (`modelChoices`); `observation-schema.ts` (`ModelChoicesSchema`).
+`models` takes the usual `sessionId` and returns `{ models, source, error?, observedAt }`. `models` lists `provider`, `modelId`, an optional `name`, `reasoning` and an optional `contextWindow` for each model the host's configured model runtime currently reports as available. `source` is `"available-snapshot"`: the host reads the runtime's last-known list, so the read starts no credential check and no network request. `error` carries the runtime's last availability error when it has one. The operation is read-only and safe to retry. A client uses the list to offer choices and to describe the selected conversation's model. It does not infer that a model absent from the list is unusable, only that this host did not list it.
 
 ### command
 
@@ -1352,7 +1302,7 @@ Result: `{name:string, conversationId:number, identity:string, text:string, data
 
 Two names are reserved for the host's own use and are never contribution commands: `tree` (a fork at a native entry) and `reload` (a runtime reload that needs an idle storage and closed observers). Shutdown stops reload at its next boundary and waits for it to settle before releasing the writer claim. A consumer that lists or runs commands leaves them out. A name the host has not registered fails with `durable command <name> is not registered`; a command that throws fails with the thrown message. Both are definite answers from the host.
 
-`command` is not retry-safe. A command can change state, and a lost connection says nothing about whether it ran. Do not resend after a lost connection, a malformed reply or a timeout; report the outcome as unknown and let the operator decide. A command that answers with an error may have changed state before it failed, and the answer text is the only evidence. Source: `extensions/agent/durable-host.ts:832-848`; `extensions/agent/durable-runtime.ts:398-440,507`.
+`command` is not retry-safe. A command can change state, and a lost connection says nothing about whether it ran. Do not resend after a lost connection, a malformed reply or a timeout; report the outcome as unknown and let the operator decide. A command that answers with an error may have changed state before it failed, and the answer text is the only evidence.
 
 ## Request keys, retry, and completion
 
@@ -1362,7 +1312,7 @@ There are three distinct IDs:
 2. `wireRequestId`, the Endpoint request's `requestId`, retained by a caller across safe link recovery.
 3. Native `params.requestId`, the admission/mutation key. The runtime fills a missing native key from the wire key for task-submit, profile-update, submit, rewind, and report.
 
-Keep both application keys stable for the same logical request, including its target and original input. Never reuse a key for edited text. Request admission deduplicates; this is not an exactly-once guarantee for external tools or provider calls. Source: `extensions/agent/host-client.ts:499-516`; `extensions/agent/host-process.ts:517-528`; `extensions/agent/durable-runtime.ts:477-480`; `extensions/agent/durable-controls.ts:235-240,389-423`.
+Keep both application keys stable for the same logical request, including its target and original input. Never reuse a key for edited text. Request admission deduplicates; this is not an exactly-once guarantee for external tools or provider calls.
 
 The current retry-safe method set is exactly:
 
@@ -1377,15 +1327,15 @@ observe-open observe-frame observe-close timer-list models
 Unknown methods, abort, configure, fork, rewind, compact, spawn, place, reset, close, and timer mutations are not made retry-safe merely by having a request ID. A consumer may use a narrower retry policy. Observation reconnection creates fresh tokens and a new baseline. The shared transport supports caller-local cancellation of a Chord wait.
 Receipt reads do not wait for another input or result; cancellation or
 disconnect must not cancel admitted work. The separate ordinary-primary `trustPrompt` also supports caller
-cancellation. Observation cleanup releases handles and tokens, not native work. Source: `extensions/agent/host-protocol.ts:196-235`; `extensions/agent/host-client.ts:546-553,697-740`.
+cancellation. Observation cleanup releases handles and tokens, not native work.
 
-Admission and answer delivery are separate. Native result inspection or retained delivery receipts establish result state. Acknowledgment marks receipt delivery, not operator acceptance of the answer. Self-owned result delivery acknowledges in place without another model input. Ordinary RPC prompt IDs have no equivalent native retry guarantee. Source: `extensions/agent/durable-controls.ts:905-936,995-1043,1103-1140`; `extensions/agent/README.md:1453-1460,1535-1547`.
+Admission and answer delivery are separate. Native result inspection or retained delivery receipts establish result state. Acknowledgment marks receipt delivery, not operator acceptance of the answer. Self-owned result delivery acknowledges in place without another model input. Ordinary RPC prompt IDs have no equivalent native retry guarantee.
 
 ## No-start observation versus acquiring controls
 
-Catalog/presence reads, attach-only `connectHost`, and manager observational reads do not launch a host. Without a live host, the manager uses a bounded cold database/WAL capture for observation. This is not a wire operation and is not zero-cost filesystem work. A surviving live claim still subjects manager reads to live connection negotiation; the independent reader below does not use that route. Source: `extensions/agent/manager.ts` (`observationConnection`, `observe`); `extensions/agent/cold-observation.ts` (`openColdObservationSnapshot`); `extensions/agent/snapshot-capture.ts` (`captureSnapshot`).
+Catalog/presence reads, attach-only `connectHost`, and manager observational reads do not launch a host. Without a live host, the manager uses a bounded cold database/WAL capture for observation. This is not a wire operation and is not zero-cost filesystem work. A surviving live claim still subjects manager reads to live connection negotiation; the independent reader below does not use that route.
 
-Acquiring controls resolve the retained record and acquire/start its owner. An explicit attach can resume unfinished work even with no new prompt. Low-level `snapshotHost()` acquires despite its name; do not use it as an attach-only helper. Native wire spawn requires a sender conversation in an already running host; there is no hostless spawn member available from a bare transport client. Fleet/effort composition and ordinary-primary intent publication are manager functions, not host members. Source: `extensions/agent/manager.ts:469-523,762-783,830-851`; `extensions/agent/host-client.ts:910-932`; `extensions/agent/durable-runtime.ts:411-438`.
+Acquiring controls resolve the retained record and acquire/start its owner. An explicit attach can resume unfinished work even with no new prompt. Low-level `snapshotHost()` acquires despite its name; do not use it as an attach-only helper. Native wire spawn requires a sender conversation in an already running host; there is no hostless spawn member available from a bare transport client. Fleet/effort composition and ordinary-primary intent publication are manager functions, not host members.
 
 An upgraded writer follows the [store migration and retained-consumer
 boundary](pi-durable-harness.md#store-format-and-retained-task-versions).
@@ -1433,5 +1383,3 @@ These examples contain fabricated identities and data. They are valid-shape exam
 ```json
 {"ready":true,"value":{"revision":1}}
 ```
-
-Fixture shape sources: `extensions/agent/durable-host.ts:420-430`; `extensions/agent/durable-observation.ts:1133-1143`; `extensions/agent/catalog-view.ts:48-65`; `extensions/agent/host-process.ts:387-399`.
