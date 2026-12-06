@@ -2,10 +2,12 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { EffortPrompt } from "./effort-awareness.ts";
 import {
 	applyChanges,
+	EFFORT_STALE_BYTES,
 	EFFORT_UPDATE_BUDGET,
 	type EffortChange,
 	type EffortSeen,
 	effortDelta,
+	formatEffortStale,
 	formatEffortUpdate,
 	seenOf,
 	validEffortChange,
@@ -13,10 +15,12 @@ import {
 } from "./effort-update.ts";
 
 /**
- * Ordinary sessions keep the `agent-efforts` section byte-identical between baseline points. A
- * baseline entry on the branch holds the section text and the rows it stands for; each later
- * change arrives as a hidden persistent update message whose details hold the change. What the
- * model has seen is the branch's newest baseline plus the updates that its context still holds.
+ * Ordinary sessions keep the `agent-efforts` section byte-identical for a window. A baseline entry on
+ * the branch holds the section text and the rows it stands for; each later change arrives as a hidden
+ * persistent update message whose details hold the change. A change that cannot fit, or updates past
+ * the byte budget, close the window with one stale notice; a compaction newer than the baseline opens
+ * the next window. What the model has seen is the branch's newest baseline plus the updates that its
+ * context still holds.
  */
 export const EFFORT_BASELINE_ENTRY = "agent.effort-baseline";
 export const EFFORT_UPDATE_MESSAGE = "agent.effort-update";
@@ -49,24 +53,48 @@ function updateDetails(entry: Entry): UpdateDetails | undefined {
 		: undefined;
 }
 
+/** A regular update always changes a row, so an empty change is the one closed-note notice. */
+function closedNote(change: EffortChange): boolean {
+	return change.removed.length === 0 && Object.keys(change.set).length === 0;
+}
+
 /** What the model on the current branch has: the section text and the rows behind it. */
 export interface BranchAwareness {
 	readonly text: string;
 	readonly seen: EffortSeen;
 	/** Update bytes in the current context since the baseline. */
 	readonly bytes: number;
+	/** A retained closed notice stops the window's updates; the section must not change until a new window. */
+	readonly stale: boolean;
+	/** A compaction newer than the baseline starts a new window when the next read succeeds. */
+	readonly compacted: boolean;
+}
+
+interface Walk {
+	compacted: boolean;
+	sawCompaction: boolean;
+	firstKept: string | undefined;
+	inContext: boolean;
+}
+
+/** The newest compaction decides what left the context; older ones only mark the window. */
+function noteCompaction(walk: Walk, entry: Entry): void {
+	if (entry.type !== "compaction") return;
+	walk.compacted = true;
+	if (walk.sawCompaction) return;
+	walk.sawCompaction = true;
+	walk.firstKept = entry.firstKeptEntryId;
 }
 
 /**
  * Walk from the leaf to the newest baseline. A compaction keeps the system section and the entries
  * from its first kept entry; updates before that entry left the context, so their changes are
- * not seen and the next update reports them again.
+ * not seen and the next update reports them again. A compaction newer than the baseline marks the
+ * section for a fresh window; it never changes the text by itself.
  */
 export function branchAwareness(session: Session): BranchAwareness | undefined {
 	const kept: UpdateDetails[] = [];
-	let firstKept: string | undefined;
-	let compacted = false;
-	let inContext = true;
+	const walk: Walk = { compacted: false, sawCompaction: false, firstKept: undefined, inContext: true };
 	for (let id = session.getLeafId(); id !== null; ) {
 		const entry = session.getEntry(id);
 		if (!entry) return undefined;
@@ -77,15 +105,14 @@ export function branchAwareness(session: Session): BranchAwareness | undefined {
 				text: baseline.text,
 				seen: applyChanges(baseline.seen, changes),
 				bytes: changes.reduce((total, change) => total + change.bytes, 0),
+				stale: changes.some(closedNote),
+				compacted: walk.compacted,
 			};
 		}
-		if (entry.type === "compaction" && !compacted) {
-			compacted = true;
-			firstKept = entry.firstKeptEntryId;
-		}
-		const update = inContext ? updateDetails(entry) : undefined;
+		noteCompaction(walk, entry);
+		const update = walk.inContext ? updateDetails(entry) : undefined;
 		if (update) kept.push(update);
-		if (compacted && entry.id === firstKept) inContext = false;
+		if (walk.sawCompaction && entry.id === walk.firstKept) walk.inContext = false;
 		id = entry.parentId;
 	}
 	return undefined;
@@ -105,36 +132,64 @@ export interface OrdinaryEffortRun {
 	};
 }
 
-/** Section text of a run whose awareness read failed on a branch without a baseline; it is never a baseline. */
+/** Section text of a run whose first awareness read failed; the failed text is the window's baseline. */
 export const EFFORT_AWARENESS_UNAVAILABLE =
 	"Current effort and active thread awareness is unavailable. Use agent_intent read for a new bounded observation.";
 
 /**
- * One run start. A branch without a baseline, a change too large for one update, or updates past
- * the budget replace the section; otherwise the section keeps its bytes and the rows that changed
- * become one update. A failed read (`prompt` undefined) keeps the current section and records nothing.
+ * Establish the failed read's text as the window's section. A later working read reports its rows
+ * as an update, or closes the window with one notice, so the section keeps its bytes.
+ */
+function unavailableRun(): OrdinaryEffortRun {
+	const baseline: BaselineData = { version: 1, text: EFFORT_AWARENESS_UNAVAILABLE, seen: {} };
+	return { section: baseline.text, baseline };
+}
+
+/**
+ * One run start. The section never changes inside a window: a branch without a baseline, a first
+ * run, and a compaction newer than the baseline open the next window. A compaction whose read fails
+ * records the current section as the new window's baseline, so a later working read reports an
+ * update instead of replacing the section. Otherwise the section keeps its bytes and the rows that
+ * changed become one update, or one closed notice when the change cannot fit. A failed read after
+ * the window is recorded keeps the current section and records nothing.
  */
 export function ordinaryEffortRun(
 	current: BranchAwareness | undefined,
 	prompt: EffortPrompt | undefined,
 ): OrdinaryEffortRun {
-	if (prompt === undefined) return { section: current?.text ?? EFFORT_AWARENESS_UNAVAILABLE };
+	if (prompt === undefined) {
+		if (current === undefined) return unavailableRun();
+		if (current.compacted)
+			return { section: current.text, baseline: { version: 1, text: current.text, seen: current.seen } };
+		return { section: current.text };
+	}
 	const rebaseline = (): OrdinaryEffortRun => {
 		const baseline: BaselineData = { version: 1, text: prompt.text, seen: seenOf(prompt.rows) };
 		return { section: prompt.text, baseline };
 	};
-	if (current === undefined) return rebaseline();
+	if (current === undefined || current.compacted) return rebaseline();
+	if (current.stale) return { section: current.text };
 	const delta = effortDelta(current.seen, prompt.rows);
 	if (delta === undefined) return { section: current.text };
 	const update = formatEffortUpdate(delta);
-	if (update === undefined || current.bytes + update.bytes > EFFORT_UPDATE_BUDGET) return rebaseline();
+	if (update !== undefined && current.bytes + update.bytes + EFFORT_STALE_BYTES <= EFFORT_UPDATE_BUDGET)
+		return {
+			section: current.text,
+			update: {
+				customType: EFFORT_UPDATE_MESSAGE,
+				content: update.text,
+				display: false,
+				details: { version: 1, ...update.change, bytes: update.bytes },
+			},
+		};
+	const stale = formatEffortStale();
 	return {
 		section: current.text,
 		update: {
 			customType: EFFORT_UPDATE_MESSAGE,
-			content: update.text,
+			content: stale.text,
 			display: false,
-			details: { version: 1, ...update.change, bytes: update.bytes },
+			details: { version: 1, ...stale.change, bytes: stale.bytes },
 		},
 	};
 }

@@ -10,6 +10,7 @@
 import { matchesSchema } from "./schema-check.ts";
 import { ProviderBlockFactSchema, type ProviderBlockFact } from "./provider-block-facts.ts";
 
+export const PROVIDER_BLOCK_SECTION = "agent-provider-blocks";
 export const PROVIDER_BLOCK_NOTE_LIMIT = 8;
 export const PROVIDER_BLOCK_NOTE_TEXT_LIMIT = 300;
 export const PROVIDER_BLOCK_NOTE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -165,11 +166,47 @@ export function renderProviderBlockSection(notes: ProviderBlockNotes, now: numbe
 	].join("\n");
 }
 
+/** The provider-block text that the active transcript already shows, without the section's fixed tags. */
+export function shownProviderBlockText(
+	sections: Readonly<Record<string, string | null>> | undefined,
+): string | undefined {
+	const value = sections?.[PROVIDER_BLOCK_SECTION];
+	if (typeof value !== "string") return undefined;
+	return value.slice(`<${PROVIDER_BLOCK_SECTION}>\n`.length, -`\n</${PROVIDER_BLOCK_SECTION}>`.length);
+}
+
+/**
+ * The section text for one request. A fresh window reads the current notes. A window that
+ * wrote its baseline keeps what it shows, so a note that arrives, changes or ages out does
+ * not edit the prompt within that window, and a window that started without a note keeps the
+ * section absent.
+ */
+export function providerBlockSectionForWindow(
+	notes: ProviderBlockNotes,
+	shown: Readonly<Record<string, string | null>> | undefined,
+	established: boolean,
+	now: number,
+): string | undefined {
+	if (!established) return renderProviderBlockSection(notes, now);
+	return shownProviderBlockText(shown);
+}
+
 /** One receipt sentence for a model choice on a provider with a current note. */
-export function providerBlockReceiptText(notes: ProviderBlockNotes, provider: string, now: number): string | undefined {
-	const note = notes.forProvider(provider, now);
+export function providerBlockReceiptText(
+	notes: ProviderBlockNotes,
+	provider: string | undefined,
+	now: number,
+): string | undefined {
+	const note = provider === undefined ? undefined : notes.forProvider(provider, now);
 	if (note === undefined) return undefined;
 	return `Earlier provider refusal for the selected provider, past evidence and not current state: ${line(note, now)}`;
+}
+
+/** The provider named by a `provider/modelId` reference. */
+function modelReferenceProvider(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const separator = value.indexOf("/");
+	return separator > 0 && separator < value.length - 1 ? value.slice(0, separator) : undefined;
 }
 
 /** The provider of the agent model in a spawn or configure outcome's compact status. */
@@ -187,6 +224,24 @@ export const MODEL_CHOICE_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"agent_configure",
 ]);
 
+/**
+ * The selected provider in a native model-choice result's details: a creation selection's
+ * `provider/modelId`, a configuration's effective model, or a compact status.
+ */
+export function nativeOutcomeProvider(details: unknown): string | undefined {
+	const outcome = details as
+		| {
+				selection?: { values?: { model?: unknown } };
+				after?: { model?: unknown };
+		  }
+		| null
+		| undefined;
+	const selected = modelReferenceProvider(outcome?.selection?.values?.model);
+	if (selected !== undefined) return selected;
+	const configured = modelReferenceProvider(outcome?.after?.model);
+	return configured ?? outcomeProvider(details);
+}
+
 /** Adds the receipt sentence to a model-choice tool result when its selected provider has a current note. */
 export function appendProviderBlockReceipt(
 	tool: string,
@@ -196,7 +251,9 @@ export function appendProviderBlockReceipt(
 	now: number,
 ): void {
 	if (!MODEL_CHOICE_TOOL_NAMES.has(tool)) return;
-	const provider = outcomeProvider(value);
-	const text = provider === undefined ? undefined : providerBlockReceiptText(notes, provider, now);
-	if (text !== undefined) content.push({ type: "text", text } as { type: "text"; text: string });
+	const text = providerBlockReceiptText(notes, outcomeProvider(value), now);
+	if (text !== undefined) {
+		const note = { type: "text", text };
+		content.push(note);
+	}
 }

@@ -15,7 +15,10 @@ export class NativePromptWindow {
 	private remember(id: ConversationId, established: boolean): boolean {
 		this.baselines.delete(id);
 		this.baselines.set(id, established);
-		if (this.baselines.size > 256) this.baselines.delete(this.baselines.keys().next().value!);
+		if (this.baselines.size > 256) {
+			const oldest = this.baselines.keys().next();
+			if (!oldest.done) this.baselines.delete(oldest.value);
+		}
 		return established;
 	}
 

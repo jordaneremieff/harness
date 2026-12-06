@@ -159,6 +159,10 @@ it("observes a provider's live tool call through native status, frames, and comp
 			source: fileURLToPath(new URL("./index.ts", import.meta.url)),
 			dispatch,
 		}).create({
+			get harness(): Durable.Harness {
+				if (host === undefined) throw new Error("No Harness opens in this registration test");
+				return host.harness;
+			},
 			onClose() {},
 			durable: Durable,
 			storageId: fixtureStorageId,

@@ -511,6 +511,19 @@ const testServices: AgentContributionHost["services"] = {
 	},
 };
 
+let fixtureHarness: Durable.Harness | undefined;
+
+/** A host built before its Harness opens reads it lazily, as the real contribution host does. */
+function fixtureHost(host: Omit<AgentContributionHost, "harness">): AgentContributionHost {
+	return {
+		...host,
+		get harness(): Durable.Harness {
+			if (fixtureHarness === undefined) throw new Error("the fixture harness is not open");
+			return fixtureHarness;
+		},
+	};
+}
+
 /** A test tool that shares the batch with agent_compact. */
 const siblingExtension = Durable.defineExtension({
 	name: "test-sibling",
@@ -541,15 +554,17 @@ function buildRegistry(
 		source: "/abs/extensions/agent/index.ts",
 		...(dispatch === undefined ? {} : { dispatch }),
 	});
-	const extension: Durable.Extension = contribution.create({
-		onClose() {},
-		durable: Durable,
-		storageId: sourceStorageId,
-		catalogRoot,
-		cwd: testCwd,
-		agentDir: testAgentDir,
-		services: testServices,
-	});
+	const extension: Durable.Extension = contribution.create(
+		fixtureHost({
+			onClose() {},
+			durable: Durable,
+			storageId: sourceStorageId,
+			catalogRoot,
+			cwd: testCwd,
+			agentDir: testAgentDir,
+			services: testServices,
+		}),
+	);
 	registry.install(extension);
 	registry.install(siblingExtension);
 	return { registry, extension };
@@ -566,6 +581,7 @@ async function openHarness(
 		{ models, registry, ...(settings === undefined ? {} : { settings }) },
 		context,
 	);
+	fixtureHarness = harness;
 	harness.resume();
 	const deferred = registry
 		.snapshot()
@@ -1381,7 +1397,7 @@ it("retains native preset selection through replay after a machine file edit", a
 	const extension = createAgentContribution({
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
-	}).create({ onClose() {}, durable: Durable, storageId, cwd: testCwd, agentDir, services: testServices });
+	}).create(fixtureHost({ onClose() {}, durable: Durable, storageId, cwd: testCwd, agentDir, services: testServices }));
 	let original: ExecutionSelection | undefined;
 	registry.install({
 		...extension,
@@ -1436,7 +1452,7 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 					: {}),
 			};
 		},
-	}).create({ onClose() {}, durable: Durable, storageId, cwd: testCwd, agentDir, services: testServices });
+	}).create(fixtureHost({ onClose() {}, durable: Durable, storageId, cwd: testCwd, agentDir, services: testServices }));
 	const registry = Durable.createRegistry();
 	registry.install(extension);
 	const route = createRoute();
@@ -1569,21 +1585,23 @@ it("returns retained native creation facts without revalidating a later catalog"
 	const extension = createAgentContribution({
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
-	}).create({
-		onClose() {},
-		durable: Durable,
-		storageId,
-		cwd: testCwd,
-		agentDir: testAgentDir,
-		services: {
-			modelRuntime: {
-				getModel: (_provider, id) => {
-					catalogReads++;
-					return available ? fauxProvider().getModel(id) : undefined;
+	}).create(
+		fixtureHost({
+			onClose() {},
+			durable: Durable,
+			storageId,
+			cwd: testCwd,
+			agentDir: testAgentDir,
+			services: {
+				modelRuntime: {
+					getModel: (_provider, id) => {
+						catalogReads++;
+						return available ? fauxProvider().getModel(id) : undefined;
+					},
 				},
 			},
-		},
-	});
+		}),
+	);
 	registry.install({
 		...extension,
 		tools: extension.tools?.map((tool) =>
@@ -1630,14 +1648,16 @@ it("replays the original foreign spawn receipt through the native tool", { timeo
 			dispatches.push(method);
 			return source.request(method, JSON.parse(JSON.stringify(args)), { requestId: String(args.requestId) });
 		},
-	}).create({
-		onClose() {},
-		durable: Durable,
-		storageId: fixture.metadata.storageId,
-		cwd: fixture.cwd,
-		agentDir: fixture.agentDir,
-		services: testServices,
-	});
+	}).create(
+		fixtureHost({
+			onClose() {},
+			durable: Durable,
+			storageId: fixture.metadata.storageId,
+			cwd: fixture.cwd,
+			agentDir: fixture.agentDir,
+			services: testServices,
+		}),
+	);
 	registry.install({
 		...extension,
 		tools: extension.tools?.map((tool) =>
@@ -3706,14 +3726,16 @@ it("keeps the request identity of a blank-prompt spawn over the arguments as giv
 			seen.push({ method, params });
 			return { sessionId: "foreign-storage" };
 		},
-	}).create({
-		onClose() {},
-		durable: Durable,
-		storageId,
-		cwd: testCwd,
-		agentDir: testAgentDir,
-		services: testServices,
-	});
+	}).create(
+		fixtureHost({
+			onClose() {},
+			durable: Durable,
+			storageId,
+			cwd: testCwd,
+			agentDir: testAgentDir,
+			services: testServices,
+		}),
+	);
 	// A receipt document holds the digest of the spawn arguments that the call received, and its retained outcome.
 	const Receipt = Durable.defineDocFamily<{ digest?: string; outcome?: string }, null>({
 		kind: "agent.foreign-spawn-receipt",

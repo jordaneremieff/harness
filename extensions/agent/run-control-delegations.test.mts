@@ -62,6 +62,9 @@ async function family(t: { after(fn: () => Promise<void> | void): void }, holdSp
 		configureSettings: () => {},
 		source: new URL("./index.ts", import.meta.url).pathname,
 	}).create({
+		get harness(): native.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		durable: native,
 		storageId: fixtureStorageId,
 		cwd: root,
@@ -389,6 +392,9 @@ async function placedFamily(
 			};
 		},
 	}).create({
+		get harness(): native.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		durable: native,
 		storageId: fixtureStorageId,
 		cwd: root,

@@ -45,10 +45,13 @@ import { OPERATOR_SNAPSHOT_GUIDANCE } from "./operator-provenance.ts";
 import { agentChildrenDoc, type AgentChild } from "./children.ts";
 import { captureProviderRecovery, linkProviderRecovery } from "./provider-block.ts";
 import {
+	providerBlockReceiptText,
 	MODEL_CHOICE_TOOL_NAMES,
+	nativeOutcomeProvider,
 	processProviderBlockNotes,
-	renderProviderBlockSection,
+	providerBlockSectionForWindow,
 } from "./provider-block-notes.ts";
+import { NativePromptWindow } from "./prompt-window.ts";
 import {
 	PresetParameter,
 	RosterOverrideParameter,
@@ -274,6 +277,8 @@ export interface AgentContributionHost {
 	readonly cwd: string;
 	readonly agentDir: string;
 	readonly onClose: (dispose: () => void) => void;
+	/** The host's open Harness. A contribution that needs committed transcript state reads it here. */
+	readonly harness: Durable.Harness;
 	/** Pi's model runtime, read-only; used to clamp a requested thinking level. */
 	readonly services: {
 		readonly modelRuntime: {
@@ -472,6 +477,25 @@ function structuredControl<P extends Schema, D extends JsonValue>(
 			const text = result.output?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ?? "";
 			const native = nativeStructuredObservation(schema, result.details, text);
 			return { ...result, output: native.output, structuredOutput: native.structuredOutput };
+		},
+	};
+}
+
+/** Adds the current provider note to a model-choice success. The note states past evidence and changes no enforcement. */
+function modelChoiceReceipt<P extends Schema, D extends JsonValue>(
+	tool: Durable.ToolRegistration<P, D>,
+): Durable.ToolRegistration<P, D> {
+	return {
+		...tool,
+		execute: async (args, api, context) => {
+			const result = await tool.execute(args, api, context);
+			if (result.kind !== undefined || result.isError || result.output === undefined) return result;
+			const text = providerBlockReceiptText(
+				processProviderBlockNotes(),
+				nativeOutcomeProvider(result.details),
+				api.now(),
+			);
+			return text === undefined ? result : { ...result, output: [...result.output, { type: "text", text }] };
 		},
 	};
 }
@@ -3143,7 +3167,11 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		return renderAgentPreferences(readPreferenceViews(host.agentDir).prompt, { includeStaffingNotes });
 	});
 
-	// Keep the section stable between baselines. The first request of a run reads awareness once;
+	// One context-window decision is shared by the effort section and the provider-block section.
+	// A fresh context head writes a new system baseline, even when compaction kept an older section.
+	const promptWindow = new NativePromptWindow(() => host.harness, host.onClose);
+
+	// Keep the section stable inside a window. The first request of a run reads awareness once;
 	// a change reaches the model as a frozen note after the message that started the run.
 	const effortNotes = new NativeEffortNotes();
 	const currentAwareness = async (
@@ -3170,8 +3198,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		// Each tool round runs in a new generation task; the run's first entry names the run.
 		const live = await input.read.snapshot(durable.LiveDoc, input.conversationId, context);
 		const run = live?.run?.first ?? live?.run?.inputs[0];
+		const established = await promptWindow.established(input, context);
 		return effortNotes.section(
-			{ conversationId: input.conversationId, shown: input.shown, run: run === undefined ? undefined : String(run) },
+			{
+				conversationId: input.conversationId,
+				shown: input.shown,
+				run: run === undefined ? undefined : String(run),
+				fresh: !established,
+			},
 			() => currentAwareness(resources, input, context),
 			"Current effort and active thread awareness is unavailable. Use agent_intent read for a new bounded observation. Earlier notices describe changes, not current state.",
 		);
@@ -3180,13 +3214,11 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	if (effortResources !== undefined) host.onClose(publishEffortNotes(host.storageId, effortNotes));
 
 	// Model choices happen in conversations that can spawn, place or configure agents; others carry no section.
-	const providerBlocks = durable.section("agent-provider-blocks", (input) => {
+	// The window keeps the text it wrote before its baseline, so a later note reaches the model as a receipt only.
+	const providerBlocks = durable.section("agent-provider-blocks", async (input, context) => {
 		if (!input.agent.tools.some(isModelChoice)) return undefined;
-		try {
-			return renderProviderBlockSection(processProviderBlockNotes(), Date.now());
-		} catch {
-			return undefined;
-		}
+		const established = await promptWindow.established(input, context);
+		return providerBlockSectionForWindow(processProviderBlockNotes(), input.shown, established, Date.now());
 	});
 
 	return durable.defineExtension({
@@ -3194,8 +3226,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		tasks: [Anchor, Reporter, TimerTask],
 		sections: [guidance, efforts, preferences, providerBlocks],
 		tools: [
-			structuredControl(spawnTool, DispatchOutputSchema),
-			structuredControl(briefTool, BriefOutputSchema),
+			modelChoiceReceipt(structuredControl(spawnTool, DispatchOutputSchema)),
+			modelChoiceReceipt(structuredControl(briefTool, BriefOutputSchema)),
 			structuredControl(workTool, AgentWorkOutputSchema),
 			profileTool,
 			// Scripts receive the same result object as in an ordinary session, not its JSON text.
@@ -3205,14 +3237,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			abortTool,
 			forkTool,
 			rewindTool,
-			configureTool,
+			modelChoiceReceipt(configureTool),
 			compactTool,
 			commandTool,
 			statusTool,
 			listTool,
 			inspectTool,
 			attachTool,
-			placeTool,
+			modelChoiceReceipt(placeTool),
 			resetTool,
 			structuredControl(collaborateTool, ControlObjectOutputSchema),
 		].map(exposedControl),

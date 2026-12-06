@@ -3,15 +3,19 @@ import { it } from "node:test";
 import type { ProviderBlockFact } from "./provider-block-facts.ts";
 import {
 	appendProviderBlockReceipt,
+	nativeOutcomeProvider,
 	outcomeProvider,
 	PROVIDER_BLOCK_NOTE_AGE_MS,
 	PROVIDER_BLOCK_NOTE_LIMIT,
 	PROVIDER_BLOCK_NOTES_KEY,
+	PROVIDER_BLOCK_SECTION,
 	PROVIDER_BLOCK_SECTION_BYTES,
 	ProviderBlockNotes,
 	processProviderBlockNotes,
 	providerBlockReceiptText,
+	providerBlockSectionForWindow,
 	renderProviderBlockSection,
+	shownProviderBlockText,
 } from "./provider-block-notes.ts";
 
 const NOW = Date.parse("2026-11-14T03:00:00.000Z");
@@ -145,13 +149,17 @@ it("adds the receipt sentence only to model-choice tools whose outcome names a n
 	assert.equal(other.length, 1, "another provider gets no sentence");
 });
 
-it("keeps the section bytes unchanged across turns until a note arrives or ages out", () => {
+it("renders identical bytes for one set of notes and changes only with the notes", () => {
 	const notes = new ProviderBlockNotes();
 	notes.observe({ providerBlock: block("alpha", "a-1", NOW - 60_000) });
 	const first = renderProviderBlockSection(notes, NOW);
 	const later = NOW + 6 * 60 * 60_000;
 	assert.ok(first);
-	assert.equal(renderProviderBlockSection(notes, later), first, "a later turn renders identical bytes");
+	assert.equal(
+		renderProviderBlockSection(notes, later),
+		first,
+		"a later read of the same notes renders identical bytes",
+	);
 	assert.notEqual(providerBlockReceiptText(notes, "alpha", later), providerBlockReceiptText(notes, "alpha", NOW));
 	notes.observe({ providerBlock: block("alpha", "a-1", NOW - 60_000) });
 	assert.equal(renderProviderBlockSection(notes, NOW + 60_000), first, "a repeated block changes nothing");
@@ -230,4 +238,77 @@ it("shares one process-wide store between callers and ignores entries of another
 		if (previous === undefined) delete globals[PROVIDER_BLOCK_NOTES_KEY];
 		else globals[PROVIDER_BLOCK_NOTES_KEY] = previous;
 	}
+});
+
+it("reads a tagged shown section and keeps an absent one absent", () => {
+	const text = "- alpha/a-1 at 2026-11-14T02:59:00.000Z, agent agent-alpha: 429: limit";
+	assert.equal(
+		shownProviderBlockText({
+			[PROVIDER_BLOCK_SECTION]: `<${PROVIDER_BLOCK_SECTION}>\n${text}\n</${PROVIDER_BLOCK_SECTION}>`,
+		}),
+		text,
+	);
+	assert.equal(shownProviderBlockText({}), undefined);
+	assert.equal(shownProviderBlockText({ [PROVIDER_BLOCK_SECTION]: null }), undefined);
+	assert.equal(shownProviderBlockText(undefined), undefined);
+});
+
+it("holds the section a window shows and reads notes only for a fresh window", () => {
+	const notes = new ProviderBlockNotes();
+	notes.observe({ providerBlock: block("alpha", "a-1", NOW - 60_000, "weekly limit") });
+	const first = providerBlockSectionForWindow(notes, {}, false, NOW);
+	assert.ok(first);
+	assert.match(first, /alpha\/a-1/u, "the first request of a window reads the current notes");
+	const shown = { [PROVIDER_BLOCK_SECTION]: `<${PROVIDER_BLOCK_SECTION}>\n${first}\n</${PROVIDER_BLOCK_SECTION}>` };
+	notes.observe({ providerBlock: block("beta", "b-1", NOW + 1000, "monthly limit") });
+	assert.equal(
+		providerBlockSectionForWindow(notes, shown, true, NOW + 2000),
+		first,
+		"a new note does not edit a window that already shows the section",
+	);
+	notes.clear();
+	assert.equal(
+		providerBlockSectionForWindow(notes, shown, true, NOW + 3000),
+		first,
+		"an expired note does not remove a section the window shows",
+	);
+	notes.observe({ providerBlock: block("gamma", "g-1", NOW + 3000, "daily limit") });
+	assert.equal(
+		providerBlockSectionForWindow(notes, {}, true, NOW + 4000),
+		undefined,
+		"a window that started without the section keeps it absent even when a note exists",
+	);
+	const replacedStale = providerBlockSectionForWindow(notes, shown, false, NOW + 5000);
+	assert.ok(replacedStale);
+	assert.match(replacedStale, /gamma\/g-1/u, "a fresh window replaces a retained shown block");
+	assert.doesNotMatch(replacedStale, /alpha\/a-1/u, "a fresh window drops the stale block");
+	const fresh = providerBlockSectionForWindow(notes, {}, false, NOW + 5 * 24 * 60 * 60_000);
+	assert.ok(fresh);
+	assert.match(fresh, /gamma\/g-1/u, "a fresh window reads the notes that are still current");
+	assert.doesNotMatch(fresh, /alpha\/a-1/u, "a fresh window drops a note that aged out");
+	notes.observe({ providerBlock: block("beta", "b-1", NOW + 1000, "monthly limit") });
+	const replaced = providerBlockSectionForWindow(notes, {}, false, NOW + 6 * 24 * 60 * 60_000);
+	assert.ok(replaced);
+	assert.match(replaced, /gamma\/g-1/u);
+	assert.match(replaced, /beta\/b-1/u, "a fresh window includes every currently eligible note");
+	const expired = providerBlockSectionForWindow(notes, {}, false, NOW + PROVIDER_BLOCK_NOTE_AGE_MS + 120_000);
+	assert.equal(expired, undefined, "a fresh window after expiry has no section");
+});
+
+it("reads the selected provider from native model-choice details", () => {
+	assert.equal(nativeOutcomeProvider({ selection: { values: { model: "alpha/a-1" } } }), "alpha");
+	assert.equal(nativeOutcomeProvider({ after: { model: "beta/b-2" } }), "beta");
+	assert.equal(nativeOutcomeProvider({ status: { agent: { model: { provider: "gamma" } } } }), "gamma");
+	assert.equal(nativeOutcomeProvider({ selection: { values: { model: "alpha/" } } }), undefined);
+	assert.equal(nativeOutcomeProvider({ selection: { values: {} }, after: { model: null } }), undefined);
+	assert.equal(nativeOutcomeProvider("not details"), undefined);
+	assert.equal(nativeOutcomeProvider(undefined), undefined);
+	assert.equal(nativeOutcomeProvider({ after: { model: "provider/model/extra" } }), "provider");
+	assert.equal(nativeOutcomeProvider({ after: { model: "/model" } }), undefined);
+});
+
+it("does not report a refusal when the result names no selected provider", () => {
+	const notes = new ProviderBlockNotes();
+	notes.observe({ providerBlock: block("alpha", "a-1", NOW - 60_000) });
+	assert.equal(providerBlockReceiptText(notes, undefined, NOW), undefined);
 });

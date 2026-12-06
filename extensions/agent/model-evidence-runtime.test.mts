@@ -143,6 +143,9 @@ it("publishes real host evidence and reads fleet status locally from ordinary an
 			throw new Error("Fleet observation must not dispatch a host operation");
 		},
 	}).create({
+		get harness(): Durable.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		onClose() {},
 		durable: Durable,
 		storageId: "fixture-agent",

@@ -34,6 +34,9 @@ function contribution(root: string, storageId: string, dispatch?: AgentControlDi
 		source: new URL("./index.ts", import.meta.url).pathname,
 		...(dispatch ? { dispatch } : {}),
 	}).create({
+		get harness(): native.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		durable: native,
 		storageId,
 		cwd: root,

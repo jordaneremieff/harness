@@ -299,6 +299,9 @@ it("captures the same-storage requester for a native local send", async (t) => {
 				throw new Error("Unexpected foreign dispatch");
 			},
 		}).create({
+			get harness(): Durable.Harness {
+				return host.harness;
+			},
 			durable: Durable,
 			storageId,
 			cwd: root,

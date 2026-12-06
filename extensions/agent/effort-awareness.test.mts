@@ -975,6 +975,8 @@ async function nativeHost(
 		}),
 	);
 	const registry = Durable.createRegistry();
+	const context = BACKGROUND_CONTEXT;
+	const harness = await Durable.Harness.open(storage, { models, registry }, context);
 	const extension = createAgentContribution({
 		configureSettings: () => {},
 		source: "/extensions/agent/index.ts",
@@ -985,6 +987,7 @@ async function nativeHost(
 		catalogRoot: join(sessionsRoot, "durable"),
 		cwd: sessionsRoot,
 		agentDir: sessionsRoot,
+		harness,
 		services: { modelRuntime: { getModel: (provider, modelId) => models.getModel(provider, modelId) } },
 	});
 	registry.install(extension);
@@ -995,8 +998,6 @@ async function nativeHost(
 		hooks: [Durable.hook(Durable.GenerationTask, effortNoteRequestHooks(storageId))],
 	});
 	registry.install(notesExtension);
-	const context = BACKGROUND_CONTEXT;
-	const harness = await Durable.Harness.open(storage, { models, registry }, context);
 	let closed = false;
 	const close = async () => {
 		if (closed) return;
@@ -1217,7 +1218,7 @@ it("extends each request's prefix when another hook inserts frozen notices after
 		);
 });
 
-it("replaces the section when a conversation's requests never reach the note hook", async (t) => {
+it("keeps the section when a conversation's requests never reach the note hook", async (t) => {
 	ambientPreferences(t);
 	const { root: sessionsRoot } = fixture(t);
 	const peer = randomUUID();
@@ -1233,7 +1234,9 @@ it("replaces the section when a conversation's requests never reach the note hoo
 	publish(sessionsRoot, peer, claim("THIRD-PURPOSE"));
 	await host.say(lone);
 	const prompt = getCurrentSystemPrompt(host.requests.at(-1) ?? []);
-	assert.match(prompt, /THIRD-PURPOSE/u, "without notes the section carries the change");
+	assert.match(prompt, /FIRST-PURPOSE/u, "without notes the section keeps its text");
+	assert.doesNotMatch(prompt, /THIRD-PURPOSE/u);
+	assert.match(prompt, /agent_intent read/u);
 	assert.deepEqual(effortNotes(host.requests.at(-1)), []);
 });
 
@@ -1312,6 +1315,8 @@ it("omits awareness from compact native status and preserves selected detail", a
 		}),
 	);
 	const registry = Durable.createRegistry();
+	const context = BACKGROUND_CONTEXT;
+	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
 	registry.install(
 		createAgentContribution({
 			configureSettings: () => {},
@@ -1328,11 +1333,10 @@ it("omits awareness from compact native status and preserves selected detail", a
 			catalogRoot: join(sessionsRoot, "durable"),
 			cwd: sessionsRoot,
 			agentDir: sessionsRoot,
+			harness,
 			services: { modelRuntime: { getModel: (provider, modelId) => models.getModel(provider, modelId) } },
 		}),
 	);
-	const context = BACKGROUND_CONTEXT;
-	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
 	t.after(async () => {
 		await harness.close(context);
 	});

@@ -30,6 +30,13 @@ export const EFFORT_UPDATE_BUDGET = 16 * 1024;
 /** Opening line that names a message as an awareness update. */
 export const EFFORT_UPDATE_TAG = "agent-efforts-update";
 
+/** Closing notice of a window whose change no longer fits an update. */
+export const EFFORT_STALE_NOTICE =
+	"The agent-efforts section is out of date and no longer reports changes. Do not treat its rows as current coordination. Use agent_intent read for current awareness.";
+const STALE_TEXT = [`<${EFFORT_UPDATE_TAG}>`, EFFORT_STALE_NOTICE, `</${EFFORT_UPDATE_TAG}>`].join("\n");
+/** Bytes reserved in the window budget so the closing notice always fits inside it. */
+export const EFFORT_STALE_BYTES = Buffer.byteLength(STALE_TEXT);
+
 const LABELS: Record<EffortRowLabel, string> = { "Related effort": "effort", "Active thread": "thread" };
 
 export function effortRowKey(label: EffortRowLabel, id: string): string {
@@ -93,6 +100,19 @@ export function formatEffortUpdate(
 		text,
 		bytes,
 		change: { set: seenOf(delta.rows), removed: delta.removed.map(({ key }) => key) },
+	};
+}
+
+/**
+ * The one notice that closes a window's updates. It names no rows, so a later host cannot mistake
+ * unsent rows for rows the model saw. A regular update always has a nonempty set or removed list,
+ * so its empty change identifies the closed note without another stored field.
+ */
+export function formatEffortStale(): { text: string; change: EffortChange; bytes: number } {
+	return {
+		text: STALE_TEXT,
+		bytes: EFFORT_STALE_BYTES,
+		change: { set: {}, removed: [] },
 	};
 }
 

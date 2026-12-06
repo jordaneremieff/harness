@@ -356,7 +356,8 @@ export interface EffortPrompt {
 
 /** The input is the project-scoped read. Scan evidence and active membership stay in explicit observations. */
 export function effortPrompt(view: EffortAwareness): EffortPrompt {
-	const pointer = "Use agent_intent read for current coverage, out-of-scope counts, and omitted sources.";
+	const pointer =
+		"Use agent_intent read for current coverage, out-of-scope counts, and omitted sources. Rows here are a snapshot and can be out of date.";
 	const rows = effortPromptRows(view);
 	if (rows.length === 0)
 		return {

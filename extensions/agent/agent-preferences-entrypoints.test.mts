@@ -353,6 +353,9 @@ it("ordinary and native callers share machine preferences and receive advisory s
 	const registry = Durable.createRegistry();
 	registry.install(
 		createAgentContribution({ configureSettings: () => {}, source: "/abs/extensions/agent/index.ts" }).create({
+			get harness(): Durable.Harness {
+				return harness;
+			},
 			onClose() {},
 			durable: Durable,
 			storageId: "shared-machine",
@@ -465,6 +468,9 @@ it("native local creation uses the common default, override, and refusal precede
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
 	}).create({
+		get harness(): Durable.Harness {
+			return harness;
+		},
 		onClose() {},
 		durable: Durable,
 		storageId: "native-default",

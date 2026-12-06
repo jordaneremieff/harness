@@ -21,6 +21,9 @@ import { storageStatusPageInput, type StorageStatusPageInput } from "./storage-s
 
 function tools(dispatch: AgentControlDispatch, storageId = "producer") {
 	const extension = createAgentContribution({ source: import.meta.filename, configureSettings() {}, dispatch }).create({
+		get harness(): Durable.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		durable: Durable,
 		storageId,
 		cwd: "/work",

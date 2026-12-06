@@ -12,7 +12,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { EFFORT_BASELINE_ENTRY, EFFORT_UPDATE_MESSAGE } from "./effort-baseline.ts";
+import { EFFORT_AWARENESS_UNAVAILABLE, EFFORT_BASELINE_ENTRY, EFFORT_UPDATE_MESSAGE } from "./effort-baseline.ts";
 import register from "./index.ts";
 import { AgentManager } from "./manager.ts";
 import { PRIMARY_ENDPOINT_VERSION, primaryEndpointPath } from "./primary-channel.ts";
@@ -161,6 +161,14 @@ const sectionPatches = (messages: Messages) =>
 			message.role === "system" &&
 			(message as { sections?: Record<string, unknown> }).sections?.["agent-efforts"] !== undefined,
 	).length;
+const sectionText = (messages: Messages) => {
+	for (const message of messages) {
+		if (message.role !== "system") continue;
+		const sections = (message as { sections?: Record<string, string> }).sections;
+		if (sections?.["agent-efforts"] !== undefined) return sections["agent-efforts"];
+	}
+	return undefined;
+};
 const updateTexts = (messages: Messages) =>
 	messages.flatMap((message) =>
 		message.role === "user" && Array.isArray(message.content)
@@ -169,6 +177,39 @@ const updateTexts = (messages: Messages) =>
 				)
 			: [],
 	);
+
+it("keeps a failed first read's section and sends the recovered rows as an update", { timeout: 30000 }, async (t) => {
+	const paths = isolated(t);
+	const requests: Context[] = [];
+	const sessionManager = SessionManager.create(paths.cwd, paths.sessionsRoot);
+	const peer = randomUUID();
+	const awareness = t.mock.method(AgentManager.prototype, "awareness");
+	awareness.mock.mockImplementationOnce(async () => {
+		throw new Error("awareness unavailable");
+	});
+	const session = await openSession(t, paths, sessionManager, requests);
+	const prompt = async (text: string) => {
+		await session.prompt(text);
+		await session.waitForIdle();
+	};
+	await prompt("First task");
+	const baselines = () =>
+		sessionManager
+			.getEntries()
+			.filter((entry) => entry.type === "custom" && entry.customType === EFFORT_BASELINE_ENTRY);
+	assert.equal(baselines().length, 1, "the failed text is the window's baseline");
+	assert.equal((baselines()[0] as { data?: { text?: string } }).data?.text, EFFORT_AWARENESS_UNAVAILABLE);
+	const first = sectionText(requests[0].messages);
+	assert.match(first ?? "", /awareness is unavailable/u);
+
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Peer started while unaware");
+	await prompt("Second task");
+	assert.equal(sectionText(requests[1].messages), first, "the working read keeps the failed text");
+	assert.equal(sectionPatches(requests[1].messages), 1, "the section is not patched");
+	const [update] = updateTexts(requests[1].messages);
+	assert.match(update ?? "", new RegExp(`Related effort: \\{"id":"${peer}"`, "u"));
+	assert.equal(baselines().length, 1, "no replacement baseline is appended");
+});
 
 it("keeps the agent-efforts section between runs and sends a changed peer as one hidden update", {
 	timeout: 30000,

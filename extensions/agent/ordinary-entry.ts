@@ -33,7 +33,8 @@ import {
 	type PreferenceSnapshot,
 } from "./agent-preferences.ts";
 import { ordinaryReportedUsage } from "./agent-usage.ts";
-import { appendProviderBlockReceipt, ProviderBlockNotes, renderProviderBlockSection } from "./provider-block-notes.ts";
+import { appendProviderBlockReceipt, PROVIDER_BLOCK_SECTION, ProviderBlockNotes } from "./provider-block-notes.ts";
+import { OrdinaryProviderBlockWindow } from "./provider-window-ordinary.ts";
 import { checkInMinutes } from "./check-in-options.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
 import { createAgentCommand, type AgentCommandAction } from "./command.ts";
@@ -557,6 +558,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	});
 	const selfCompaction = new SelfCompaction((handler) => pi.on("turn_end", handler));
 	const providerBlocks = new ProviderBlockNotes();
+	const providerWindow = new OrdinaryProviderBlockWindow();
 	let observedManager: AgentManager | undefined;
 	// One record per tool owns its registration, its renderer fallback and its display publication. An ordinary
 	// session registers `agent_yield`, whose record is the state note card.
@@ -1734,6 +1736,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.registerMessageRenderer(SELF_COMPACTION_NOTICE, renderAgentCompactionMessage);
 	pi.registerMessageRenderer(PLANNING_BUDGET_NOTICE, renderAgentPlanningBudgetMessage);
 	pi.on("session_start", async (event, ctx) => {
+		providerWindow.invalidate();
 		resetThreadNotices();
 		selfCompaction.clear();
 		refreshPreferences(ctx);
@@ -1935,7 +1938,9 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		threadNoticeSnapshots = projection.snapshots;
 		return { messages: projection.messages };
 	});
+	pi.on("session_compact", () => providerWindow.invalidate());
 	pi.on("session_tree", (_event, ctx) => {
+		providerWindow.invalidate();
 		resetThreadNotices();
 		// The new branch's own retained copy replaces the work items of the branch the session left.
 		const id = ctx.sessionManager.getSessionId();
@@ -1944,24 +1949,30 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		workReferences.set(id, refs);
 		eventManager()?.setPrimaryWorkRefs(id, refs);
 	});
-	pi.on("before_agent_start", async (event, ctx) => {
-		refreshPreferences(ctx);
-		event.systemPromptOptions.sections["agent-preferences"] = renderAgentPreferences(promptPreferences);
-		let update: ReturnType<typeof ordinaryEffortRun>["update"];
-		if (!unregistered) {
-			let prompt: ReturnType<typeof effortPrompt> | undefined;
+	const effortRun = async (ctx: ExtensionContext) => {
+		const current = branchAwareness(ctx.sessionManager);
+		let prompt: ReturnType<typeof effortPrompt> | undefined;
+		if (!current?.stale || current.compacted) {
 			try {
 				prompt = effortPrompt(await getManager().awareness(ctx.sessionManager.getSessionId(), ctx.cwd, "prompt"));
 			} catch {
 				prompt = undefined;
 			}
-			const efforts = ordinaryEffortRun(branchAwareness(ctx.sessionManager), prompt);
+		}
+		return ordinaryEffortRun(current, prompt);
+	};
+	pi.on("before_agent_start", async (event, ctx) => {
+		refreshPreferences(ctx);
+		event.systemPromptOptions.sections["agent-preferences"] = renderAgentPreferences(promptPreferences);
+		let update: ReturnType<typeof ordinaryEffortRun>["update"];
+		if (!unregistered) {
+			const efforts = await effortRun(ctx);
 			event.systemPromptOptions.sections["agent-efforts"] = efforts.section;
 			if (efforts.baseline) pi.appendEntry(EFFORT_BASELINE_ENTRY, efforts.baseline);
 			update = efforts.update;
 		}
-		const blocks = renderProviderBlockSection(providerBlocks, Date.now());
-		if (blocks !== undefined) event.systemPromptOptions.sections["agent-provider-blocks"] = blocks;
+		const blocks = providerWindow.read(ctx.sessionManager, providerBlocks, Date.now());
+		if (blocks !== undefined) event.systemPromptOptions.sections[PROVIDER_BLOCK_SECTION] = blocks;
 		return update ? { message: update } : undefined;
 	});
 	pi.on("input", (event, ctx) => {

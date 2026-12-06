@@ -70,6 +70,9 @@ it("native fleet calls select local published models and reject filters outside 
 			throw new Error("fleet must not dispatch to a host");
 		},
 	}).create({
+		get harness(): Durable.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		durable: Durable,
 		storageId: "native-fleet",
 		cwd: root,
@@ -143,6 +146,9 @@ it("returns schema control values through native nested calls with tagged tasks 
 				throw new Error("controlled unavailable observation");
 			},
 		}).create({
+			get harness(): Durable.Harness {
+				return harness;
+			},
 			durable: Durable,
 			storageId: "native-controls",
 			cwd: agentDir,

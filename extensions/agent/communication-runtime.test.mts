@@ -268,6 +268,10 @@ it("forwards the native request selector and returns terminal inspection text th
 				return host.request(method, params);
 			},
 		}).create({
+			get harness(): Durable.Harness {
+				if (host === undefined) throw new Error("No Harness opens in this registration test");
+				return host.harness;
+			},
 			durable: Durable,
 			storageId,
 			cwd: root,
@@ -429,6 +433,10 @@ it("executes independent answer and recipient continuations through native tools
 			configureSettings: () => {},
 			dispatch: (method, params) => active.request(method, params),
 		}).create({
+			get harness(): Durable.Harness {
+				if (host === undefined) throw new Error("No Harness opens in this registration test");
+				return host.harness;
+			},
 			durable: Durable,
 			storageId,
 			cwd: root,

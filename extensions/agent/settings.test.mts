@@ -322,15 +322,18 @@ it("replaces the factory publisher with the native host directory and keeps clea
 	};
 	collector.refresh();
 	assert.equal(collector.snapshots()[0].source.path, join(ordinaryDir, "harness.json"));
-	let dispose: (() => void) | undefined;
+	const disposers: Array<() => void> = [];
 	assert.ok(contribution);
 	await contribution.create({
+		get harness(): Durable.Harness {
+			throw new Error("No Harness opens in this registration test");
+		},
 		durable: Durable,
 		storageId: "fixture",
 		cwd: nativeDir,
 		agentDir: nativeDir,
 		onClose(fn) {
-			dispose = fn;
+			disposers.push(fn);
 		},
 		services: { modelRuntime: { getModel: () => undefined } },
 	});
@@ -346,9 +349,8 @@ it("replaces the factory publisher with the native host directory and keeps clea
 	collector.refresh();
 	assert.equal(collector.snapshots()[0].source.path, join(nativeDir, "harness.json"));
 	assert.equal(collector.snapshots()[0].records.find((record) => record.key === "checkInMinutes")?.value, 4);
-	assert.ok(dispose);
-	dispose();
-	dispose();
+	assert.ok(disposers.length > 0);
+	for (const dispose of disposers) dispose();
 	collector.refresh();
 	assert.deepEqual(collector.snapshots(), []);
 });

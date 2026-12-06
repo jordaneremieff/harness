@@ -4,8 +4,10 @@ import type { ConversationId, GenerationHooks } from "@earendil-works/pi-durable
 import type { EffortPrompt } from "./effort-awareness.ts";
 import {
 	applyChanges,
+	EFFORT_STALE_BYTES,
 	EFFORT_UPDATE_BUDGET,
 	effortDelta,
+	formatEffortStale,
 	formatEffortUpdate,
 	seenInSection,
 	seenOf,
@@ -17,11 +19,19 @@ import {
 /**
  * Durable form of stable effort awareness. Durable renders sections before every request and stores
  * a changed section as a positional system entry, so the `agent-efforts` section keeps its bytes
- * between baseline points. At the first request of each run the section function reads awareness;
+ * between window points. At the first request of each run the section function reads awareness;
  * the change since the model's view becomes one frozen update note, which a request hook inserts
  * after the message that started the run, on that request and on every later one. Notes live in
  * host memory: a host restart or eviction keeps the section, which Durable restores from the
  * transcript, and drops the notes, so the next change is computed against the section alone.
+ *
+ * A window opens when the section is first written for a conversation and again at a context head,
+ * such as a compaction or reset. Inside a window the text never changes: a change too large for one
+ * note, or notes that would pass the byte budget, close the window's notices with one stale notice
+ * that points at agent_intent read. A host without the request hook cannot place a note, so the
+ * window stays closed and the section keeps its text and its pointer. A context head comes from
+ * the host's committed transcript, not from the section's presence in `shown`, because a compaction
+ * can retain the older system section.
  */
 
 /** A note follows one message of the request, found by role, timestamp and content digest. */
@@ -35,6 +45,8 @@ interface Note {
 	readonly text: string;
 	readonly change: EffortChange;
 	readonly bytes: number;
+	/** This note closed the window's notices. */
+	readonly stale?: true;
 }
 interface Conversation {
 	baseline: string;
@@ -44,15 +56,10 @@ interface Conversation {
 	decided?: string;
 	/** Rows read at that first request, for the next request hook to turn into a note. */
 	pending?: readonly EffortPromptRow[];
-	/** The change did not fit: the next run replaces the section. */
-	rebaseline?: boolean;
+	/** The window's notices are closed; the section keeps its text and points at agent_intent read. */
+	stale?: boolean;
 	/** The request hook has run for this conversation. */
 	hooked?: boolean;
-	/**
-	 * Rows were left unplaced without the hook ever running: the conversation selects the agent
-	 * contribution without the host's note hook, so each change replaces the section instead.
-	 */
-	unhooked?: boolean;
 }
 
 export const NATIVE_EFFORT_CONVERSATIONS = 256;
@@ -98,14 +105,13 @@ function anchorIndexes(messages: readonly Message[], notes: readonly Note[]): nu
 }
 
 /**
- * A new host or an evicted conversation keeps the section the transcript already holds, unless it
- * is the text of a failed read, which the first working read replaces.
+ * A new host or an evicted conversation keeps the section the transcript already holds. The text of
+ * a failed read is a window's section too, so a later working read reports its rows instead of
+ * replacing it.
  */
-function adoptShown(shown: Readonly<Record<string, string>>, unavailable: string): Conversation | undefined {
+function adoptShown(shown: Readonly<Record<string, string>>): Conversation | undefined {
 	const text = shownText(shown);
-	return text === undefined || text === unavailable
-		? undefined
-		: { baseline: text, baseSeen: seenInSection(text), notes: [] };
+	return text === undefined ? undefined : { baseline: text, baseSeen: seenInSection(text), notes: [] };
 }
 
 function noteMessage(note: Note): Message {
@@ -139,83 +145,84 @@ export class NativeEffortNotes {
 
 	/**
 	 * The section text of one request. `run` names the current run; within a decided run the text is
-	 * returned without a read. `read` resolves undefined when awareness is unavailable.
+	 * returned without a read. `fresh` marks a context head, where the window opens again. `read`
+	 * resolves undefined when awareness is unavailable. An established window with no section keeps
+	 * no section; a cold reopen adopts the section the transcript shows.
 	 */
 	async section(
-		input: { conversationId: ConversationId; shown: Readonly<Record<string, string>>; run: string | undefined },
+		input: {
+			conversationId: ConversationId;
+			shown: Readonly<Record<string, string>>;
+			run: string | undefined;
+			fresh: boolean;
+		},
 		read: () => Promise<EffortPrompt | undefined>,
 		unavailable: string,
-	): Promise<string> {
+	): Promise<string | undefined> {
 		const id = input.conversationId;
-		let state = this.conversations.get(id);
-		if (state !== undefined && (input.run === undefined || state.decided === input.run)) {
-			this.keep(id, state);
-			return state.baseline;
-		}
-		state ??= adoptShown(input.shown, unavailable);
-		const prompt = await read();
-		if (prompt === undefined) {
-			if (state === undefined) return unavailable;
-			state.decided = input.run;
-			this.keep(id, state);
-			return state.baseline;
-		}
-		const unhooked = state?.unhooked === true || (state?.pending !== undefined && state.hooked !== true);
-		const replace = (): string => {
-			this.keep(id, {
-				baseline: prompt.text,
-				baseSeen: seenOf(prompt.rows),
+		const previous = this.conversations.get(id);
+		if (input.fresh) {
+			const prompt = await read();
+			return this.keep(id, {
+				baseline: prompt?.text ?? unavailable,
+				baseSeen: seenOf(prompt?.rows ?? []),
 				notes: [],
 				decided: input.run,
-				...(unhooked ? { unhooked } : {}),
-			});
-			return prompt.text;
-		};
-		if (state === undefined || state.rebaseline) return replace();
-		state.decided = input.run;
-		state.pending = undefined;
-		const delta = effortDelta(this.seen(state), prompt.rows);
-		if (delta !== undefined) {
-			const update = formatEffortUpdate(delta);
-			const bytes = state.notes.reduce((total, note) => total + note.bytes, 0);
-			if (unhooked || update === undefined || bytes + update.bytes > EFFORT_UPDATE_BUDGET) return replace();
-			state.pending = prompt.rows;
+				hooked: previous?.hooked,
+			}).baseline;
 		}
-		this.keep(id, state);
-		return state.baseline;
+		const state = previous ?? adoptShown(input.shown);
+		if (state === undefined) return undefined;
+		if (input.run !== undefined && input.run !== state.decided) {
+			state.decided = input.run;
+			// A host without the note hook keeps the section and its pointer to agent_intent read.
+			if (state.pending !== undefined && !state.hooked) state.stale = true;
+			state.pending = state.stale ? undefined : (await read())?.rows;
+		}
+		return this.keep(id, state).baseline;
 	}
 
-	/**
-	 * The request with every retained note after its anchor. A note whose anchor left the context
-	 * (compaction, rewind, reset) is no longer seen. Sections render before the hooks of each request,
-	 * so the request after a section read turns its rows into a note after the request's last message.
-	 */
-	request(conversationId: ConversationId, messages: readonly Message[]): readonly Message[] | undefined {
-		const state = this.conversations.get(conversationId);
-		if (state === undefined) return undefined;
-		state.hooked = true;
-		let indexes = anchorIndexes(messages, state.notes);
-		if (indexes.includes(-1)) {
-			state.notes = state.notes.filter((_, index) => indexes[index] >= 0);
-			indexes = indexes.filter((index) => index >= 0);
-		}
+	/** Drop notes whose anchor left the context; the notice that closed a window reopens it when lost. */
+	private retained(state: Conversation, messages: readonly Message[]): number[] {
+		const indexes = anchorIndexes(messages, state.notes);
+		if (!indexes.includes(-1)) return indexes;
+		const lostStale = state.notes.some((note, index) => indexes[index] < 0 && note.stale === true);
+		state.notes = state.notes.filter((_, index) => indexes[index] >= 0);
+		if (lostStale) state.stale = false;
+		return indexes.filter((index) => index >= 0);
+	}
+
+	/** Turn the run's pending rows into one note after the request's last message. */
+	private place(state: Conversation, messages: readonly Message[], indexes: number[]): void {
 		const pending = state.pending;
-		if (pending !== undefined) {
-			state.pending = undefined;
-			const delta = effortDelta(this.seen(state), pending);
-			const update = delta === undefined ? undefined : formatEffortUpdate(delta);
-			const last = messages.findLastIndex((message) => message.role !== "system");
-			if (update !== undefined && last >= 0) {
-				const anchor = messages[last];
-				state.notes.push({
-					anchor: { role: anchor.role, timestamp: anchor.timestamp, digest: messageDigest(anchor) },
-					text: update.text,
-					change: update.change,
-					bytes: update.bytes,
-				});
-				indexes.push(last);
-			} else if (delta !== undefined) state.rebaseline = true;
-		}
+		if (pending === undefined) return;
+		const last = messages.findLastIndex((message) => message.role !== "system");
+		if (last < 0) return;
+		state.pending = undefined;
+		const delta = effortDelta(this.seen(state), pending);
+		if (delta === undefined) return;
+		const change = formatEffortUpdate(delta);
+		const bytes = state.notes.reduce((sum, note) => sum + note.bytes, 0);
+		const stale = change === undefined || bytes + change.bytes + EFFORT_STALE_BYTES > EFFORT_UPDATE_BUDGET;
+		const update = stale ? formatEffortStale() : change;
+		const anchor = messages[last];
+		state.notes.push({
+			anchor: { role: anchor.role, timestamp: anchor.timestamp, digest: messageDigest(anchor) },
+			text: update.text,
+			change: update.change,
+			bytes: update.bytes,
+			...(stale ? { stale: true } : {}),
+		});
+		indexes.push(last);
+		if (stale) state.stale = true;
+	}
+
+	/** The request with every retained note after its anchor. */
+	private apply(
+		state: Conversation,
+		messages: readonly Message[],
+		indexes: readonly number[],
+	): readonly Message[] | undefined {
 		if (state.notes.length === 0) return undefined;
 		const after = new Map<number, Message[]>();
 		state.notes.forEach((note, index) => {
@@ -229,6 +236,20 @@ export class NativeEffortNotes {
 			for (const note of after.get(index) ?? []) result.push(note);
 		});
 		return result;
+	}
+
+	/**
+	 * The request with every retained note after its anchor. A note whose anchor left the context
+	 * (compaction, rewind, reset) is no longer seen. Sections render before the hooks of each request,
+	 * so the request after a section read turns its rows into a note after the request's last message.
+	 */
+	request(conversationId: ConversationId, messages: readonly Message[]): readonly Message[] | undefined {
+		const state = this.conversations.get(conversationId);
+		if (state === undefined) return undefined;
+		state.hooked = true;
+		const indexes = this.retained(state, messages);
+		this.place(state, messages, indexes);
+		return this.apply(state, messages, indexes);
 	}
 }
 

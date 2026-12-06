@@ -2577,47 +2577,30 @@ states that limit instead of constructing a target. A subsequent send creates a
 new result reference; the original failed request remains inspectable with its
 original identity.
 
-An ordinary primary also keeps the provider blocks that its delivered results
-carry, so a later model choice can see them before another task fails the same
-way. The notes live in that Pi process only: the newest block per provider, at
-most eight providers, none older than seven days. A restart, a reload or
-another session starts without them, and blocks from results that this process
-never received are absent. While a note exists, the system prompt carries an
-`agent-provider-blocks` section with one line per provider, newest first: the
-provider and model, the receive time in ISO UTC, the blocked agent, and up to
-300 characters of the provider's own text with its redaction and truncation
-markers. The section carries no clock or age, so its bytes change only when a
-note arrives, is replaced or ages out, and Pi's section patch keeps the cached
-prompt prefix on other turns. It stays within 4,096 UTF-8 bytes and names how
-many older notes the bound omits. It calls the lines past evidence, not current
-provider state, and states that one provider's limit can cover all of its
-models. Without a note, the section is absent. The seven-day window covers a
-weekly usage limit; a monthly limit can outlast it. An `agent_spawn`, `agent_place` or
-`agent_configure` result whose compact status names a provider with a note adds
-the same line, with its age, as one more text block. Each turn reads only the
-in-process notes; nothing reads the catalog, a host or a store for them. Neither surface parses
-the provider text, refuses the choice, selects a model or clears a note; a
-newer block for the same provider replaces it. Source:
-`provider-block-notes.ts` and `ordinary-entry.ts`.
+An ordinary primary remembers provider refusals from results delivered to that
+process. A native host remembers refusals from its own conversations after the
+commit that retains the refusal. Reusing a retained block adds no new evidence.
+Both keep only the newest note per provider, for at most eight providers and
+seven days. One provider limit can cover several models. A note records past
+evidence, not current provider state. The live notes do not survive a process
+restart and do not cross into independent hosts.
 
-A native host keeps the same notes for the blocks that its own conversations
-retain. The provider routing records a block after the commit that retains it;
-a refusal that reuses a retained block adds nothing. Agents that a native
-coordinator spawns without a handle in its working directory share its storage
-and therefore its host, so the coordinator's next turn shows the refusal of a
-squad member. The same `agent-provider-blocks` section, with the same bounds and
-byte stability, appears in each conversation of that host whose tools include
-`agent_spawn`, `agent_place` or `agent_configure`; other conversations carry no
-section. The routing and the contribution share the notes through one
-process-global value, `Symbol.for("pi.agent.provider-block-notes")`, holding
-`{ version: 1, notes }`; each read checks every entry, and any other value,
-`null` included, stays in place and is not used. Recording a note never changes
-the provider result, and a section that cannot render is omitted. A host
-restart starts without notes. An
-agent in another storage, such as one with a handle or another working
-directory, runs in its own host, and its refusal does not reach the
-coordinator's notes. Native results carry no receipt line. Source:
-`provider-models.ts` (`terminal`) and `durable-agents.ts`.
+The first request in a context window samples these notes for the
+`agent-provider-blocks` section. In a native conversation the model-choice
+tools must be available. The section lists notes newest first, with provider,
+model, receive time in UTC, blocked agent, and up to 300 characters of the
+redacted provider text. It stays within 4,096 UTF-8 bytes and reports how many
+older notes did not fit. An empty snapshot adds no section. Later refusals,
+replacements and expiry do not change that snapshot. Reopening the transcript
+keeps it; a new conversation, compaction or reset samples the current notes.
+
+A successful model-choice result that identifies the selected provider also
+reports its current note, if one exists, with the receive time and age. This
+uses the live notes even when the system section is absent or out of date. An
+advisory does not refuse a request, select another model, clear a block or
+change the structured result. The provider's actual refusal still takes
+its usual path. See `provider-block-notes.ts`, `ordinary-entry.ts` and
+`durable-agents.ts`.
 
 Unknown provider-limit wording does not depend on the exhaustion classifier.
 For each observed native generation retry burst, the host retains attempt evidence
@@ -3530,55 +3513,31 @@ renders sections before every model request, so a native conversation reads
 awareness at the first request of a run and keeps it for that run's later tool
 rounds; peers that start or stop mid-run appear at the next run.
 
-Pi stores prompt sections as system entries in the transcript and sends a
-changed section again as a system patch. A model that accepts system messages
-mid-conversation keeps its cached prefix but receives the whole section again;
-any other model gets a new leading system prompt, which is a full prompt-cache
-miss. So the `agent-efforts` section keeps its bytes between baseline points,
-and a run whose rows changed since then receives the change as one
-`<agent-efforts-update>` message instead: rows added or replaced by id, and ids
-removed, at most 4 KiB. An ordinary session appends the section's text and rows
-as an `agent.effort-baseline` entry at each baseline point and returns each
-update from `before_agent_start` as a hidden persistent `agent.effort-update`
-message whose details hold the change, so the update sits after the run's
-starting message and later requests extend the same prefix. Updates never start
-a run and are not shown in the transcript; the Related efforts view stays the
-live view. What the model has seen comes from the current branch: the newest
-baseline entry plus the update messages that the context still holds, so tree
-navigation, fork, resume and reload keep the section and its cache, and a change
-that a compaction summarized away is reported again. A branch without a
-baseline, a change larger than one update, or more than 16 KiB of updates since
-the baseline makes a new baseline: the section is replaced once. The session's
-own claim row changes only at a baseline; the session already holds its own
-publication. A failed awareness read keeps the current section and records
-nothing, so the next working read makes the baseline. Old code ignores both
-entry kinds and keeps writing the whole section each run.
+The `agent-efforts` section is a snapshot for one context window. Each new
+conversation, compaction or reset starts a window. For a later run, one
+`<agent-efforts-update>` note reports changed rows and removals. The section
+itself does not change. If a change exceeds 4 KiB or the notes reach their
+16 KiB budget, one short notice directs the model to `agent_intent read` for
+current facts. No more changes are pushed while that notice is retained in
+the window. The Related efforts view also stays live.
 
-A native conversation follows the same contract with Durable's own surfaces.
-The section function reads awareness once per run, at the run's first request
-(a run is named by its first entry, since each tool round runs in a new
-generation task), and otherwise returns the kept text without a read. The
-change since the model's view becomes one frozen note. The note is
-request-scoped agent context, not task input, so the host inserts it in its own
-`agent.effort-notes` extension, installed after every contribution and before
-the route and continuity notes: no contribution's `beforeRequest` hook (memory
-recall, for example) receives it. The contribution keeps the notes and shares
-them with that hook through the process-global
-`Symbol.for("pi.agent.effort-notes")`, holding `{ version: 1, hosts }` keyed by
-storage, because the two can load as separate module instances. The hook
-inserts the note after the request's last message as the other hooks left it,
-and on every later request it inserts the same note after the same message,
-found by role, timestamp and content digest, so each request extends the prefix
-of the one before. A conversation that selects the agent contribution without
-that extension gets each change as a replaced section instead. A note whose message left the context (compaction, rewind, reset) is no
-longer seen, and the next run reports its change again. Notes are host memory
-for at most 256 conversations; the section itself is in the transcript. A new
-host, a restart or an evicted conversation keeps the section Durable shows,
-reads its rows from that text, and computes the next change against it, so the
-section and its cached prefix survive; the notes of earlier runs are gone. The
-same budget rules replace the section at the next run. A failed read keeps the
-current section; a section that holds a failed read's text is not adopted, so the
-next working read replaces it, also on a new host.
+An ordinary session records the snapshot in an `agent.effort-baseline` entry.
+A hidden `agent.effort-update` message follows the run's starting message.
+These messages never start a run. The session derives what the model saw from
+the selected branch and the updates that its context retains. A failed first
+read still establishes a baseline. A later working read reports changes
+without replacing the section.
+
+Durable reads awareness at the start of each run; later tool rounds reuse that
+decision. Its host request hook places each frozen note after its original
+message, using the role, timestamp and content digest to find it. Other
+contributions' hooks do not receive these notes as task input. The notes live
+in host memory for at most 256 conversations. After eviction or a host restart,
+the next run derives its snapshot from the system section already in the
+transcript. A lost anchor drops the notice anchored there, not the section.
+A host without the note hook still retains the snapshot and its pointer to
+`agent_intent read`.
+
 The `agent-efforts` section names live efforts in the same Git repository
 (including linked worktrees), or the same working directory outside Git, and
 the active threads of those efforts and of the caller. It also names live sessions elsewhere on this machine

@@ -300,6 +300,9 @@ for (const route of ["connected", "cold"] as const)
 			},
 		});
 		const extension = contribution.create({
+			get harness(): Durable.Harness {
+				throw new Error("No Harness opens in this registration test");
+			},
 			durable: Durable,
 			storageId: "11111111-2222-3333-4444-555555555555",
 			cwd: root,
