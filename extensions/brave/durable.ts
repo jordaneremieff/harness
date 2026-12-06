@@ -15,11 +15,9 @@ import {
 	BRAVE_WEB_READ_DESCRIPTION,
 	BRAVE_WEB_READ_GUIDELINES,
 	BRAVE_WEB_READ_PARAMETERS,
-	BRAVE_WEB_READ_SNIPPET,
 	BRAVE_WEB_SEARCH_DESCRIPTION,
 	BRAVE_WEB_SEARCH_GUIDELINES,
 	BRAVE_WEB_SEARCH_PARAMETERS,
-	BRAVE_WEB_SEARCH_SNIPPET,
 	runWebSearch,
 } from "./capability.ts";
 
@@ -85,12 +83,7 @@ function guidanceSection(tools: Durable.PromptInput["agent"]["tools"]): string |
 	const search = tools.some(({ name }) => name === "web_search");
 	if (!read && !search) return undefined;
 	const guidelines = [...(read ? BRAVE_WEB_READ_GUIDELINES : []), ...(search ? BRAVE_WEB_SEARCH_GUIDELINES : [])];
-	return [
-		...(read ? [`web_read: ${BRAVE_WEB_READ_SNIPPET}`] : []),
-		...(search ? [`web_search: ${BRAVE_WEB_SEARCH_SNIPPET}`] : []),
-		"Guidelines:",
-		...guidelines.map((guideline) => `- ${guideline}`),
-	].join("\n");
+	return guidelines.map((guideline) => `- ${guideline}`).join("\n");
 }
 
 /**

@@ -25,12 +25,6 @@ export const CHECK_DESCRIPTION =
 export const RECORD_DESCRIPTION =
 	"Change this machine's slop catalog: save a new entry or update one, remove, disable or enable an entry, or import entries from the bundled starter set. The operator asks for these changes in chat.";
 
-export const SNIPPETS = {
-	slop: "Read or compare the machine's catalog of prose, code and interface habits",
-	check: "Check text, a file or a Git diff against the slop catalog",
-	record: "Record habits the operator flags as slop and maintain the catalog",
-} as const;
-
 export const RECORD_GUIDELINES = [
 	"When the operator calls a reply, passage or piece of code slop, or objects to a writing or code habit in other words, record the habit with slop_record before you fix it.",
 	"If a catalog entry already covers the flagged habit, update that entry with slop_record: add the flagged passage and your repair as examples and set prompt to true, so later sessions see its repair. Otherwise save a new entry.",

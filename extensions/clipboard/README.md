@@ -316,7 +316,7 @@ no Durable documents.
 
 An interrupted unsafe call returns an interrupted result instead of rerunning.
 Model-facing guidance renders as the prompt section `clipboard`, composed from
-the same snippets and guidelines the ordinary registration exposes. The native
+the same guidelines the ordinary registration exposes. The native
 tools map ordinary `content` to native `output` and retain the same details
 object. They declare no structured output schema. Pi Durable supplies bounded
 text as `NestedToolExecutionResult.structuredOutput`, so native codemode calls

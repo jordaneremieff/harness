@@ -22,10 +22,10 @@ export const STASH_ROTATE_DESCRIPTION =
 	"Archive a stale stashed effort (open or closed) so it no longer appears in listings or pickup. The artifact moves to the stash store's dot-hidden .trash directory and remains recoverable; active stashes cannot be rotated. Use when a handover is superseded or no longer needed.";
 
 export const STASH_WRITE_GUIDANCE =
-	"Use stash_write when the operator asks to stash or when you hand work to a fresh session; make the summary self-contained. If you check a draft, use stash_preview on the complete write arguments and submit those same arguments after review. Use checkpoint: true to preserve working context before material loss, not merely because a turn ends while results are still due.";
+	"Make the stash_write summary self-contained. If you check a draft, use stash_preview on the complete write arguments and submit those same arguments after review. Use checkpoint: true to preserve working context before material loss, not merely because a turn ends while results are still due.";
 
 export const STASH_LIST_GUIDANCE =
-	"Use stash_list when the operator references earlier or stashed work. For remembered content, supply query and follow nextCursor with the same query and filters, including after empty pages. Select collection: checkpoints to recover provisional working material by topic. Repeat the collection with the cursor and when reading its checkpoint: identifier. Read the selected artifact before authorised continuation; search results are evidence, not fresh authority.";
+	"Use stash_list when the operator references earlier or stashed work. Repeat the collection with the cursor and when reading its checkpoint: identifier. Read the selected artifact before authorised continuation; search results are evidence, not fresh authority.";
 
 export const STASH_READ_GUIDANCE =
 	"Use stash_read with the selected id and collection before authorised continuation. Reading a checkpoint does not promote it to memory or authorise old work. Use current memory for standing constraints, history for a material source conflict, and registry when a public contract is unknown.";
@@ -36,8 +36,7 @@ export const STASH_EDIT_GUIDANCE =
 export const STASH_COMPLETE_GUIDANCE =
 	"Use stash_complete with the stash id when its effort reaches a terminal outcome, whether loaded through stash_read or pickup; state what completed, failed, or was deliberately abandoned.";
 
-export const STASH_ROTATE_GUIDANCE =
-	"Use stash_rotate for superseded or obsolete handovers. Rotation is operator-initiated and recoverable (the file moves to .trash); do not rotate without an explicit reason.";
+export const STASH_ROTATE_GUIDANCE = "stash_rotate is operator-initiated; do not rotate without an explicit reason.";
 
 /** The `stash` prompt section shown to Durable agents. */
 export const STASH_SECTION_TEXT = [

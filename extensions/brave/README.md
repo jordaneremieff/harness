@@ -387,7 +387,7 @@ the `web_search` execution. Search resolves settings with the native host agent
 directory. It adds no Durable documents, hooks, tasks, or commands,
 and `create()` uses no ordinary session API. The native form registers
 `web_read`, then `web_search`, and one prompt section, `web-guidance`. For each
-request the section includes the ordinary prompt snippet and guidelines only
+request the section includes the ordinary prompt guidelines only
 for tools offered on that request. With neither web tool offered, the section
 is absent.
 

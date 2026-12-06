@@ -7,6 +7,7 @@ import { type ExtensionContext, SessionManager, type SessionShutdownEvent } from
 import { CAPACITY_STATE, capacityReset, readCapacityState } from "./capacity.ts";
 import { buildDistillPrompt } from "./distill.ts";
 import { parseFrontmatter, updateFrontmatter } from "./format.ts";
+import { STASH_WRITE_DESCRIPTION } from "./guidance.ts";
 import type { OperatorSource } from "./handover.ts";
 import registerStash from "./index.ts";
 import { type IndependentCommandInput, type IndependentCommandLaunch, readDistillInput } from "./launch.ts";
@@ -443,7 +444,7 @@ describe("stash entrypoint", () => {
 	it("distinguishes a handover or material context checkpoint from an ordinary turn ending", () => {
 		const { guidelines } = registry();
 		const guidance = guidelines.get("stash_write")?.join("\n") ?? "";
-		assert.match(guidance, /operator asks to stash or when you hand work to a fresh session/u);
+		assert.match(STASH_WRITE_DESCRIPTION, /handing work to a future session.*when the operator asks to stash/u);
 		assert.match(guidance, /checkpoint: true to preserve working context before material loss/u);
 		assert.match(guidance, /not merely because a turn ends while results are still due/u);
 	});

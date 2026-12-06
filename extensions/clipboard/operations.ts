@@ -12,7 +12,6 @@ const PAGE_LINES = 1900;
 
 export const COPY_DESCRIPTION =
 	"Copy content to the macOS clipboard. Each write is appended to the private daily archive at <agentDir>/clipboard/YYYY-MM-DD.jsonl unless archive is false.";
-export const COPY_SNIPPET = "Copy content to the macOS clipboard for pasting into external destinations";
 export const COPY_GUIDELINES: string[] = [
 	"Use clipboard_copy when the operator asks for content to copy-paste. Do not use the clipboard archive as storage for a handover or durable reference.",
 	"Set archive to false on clipboard_copy when the operator asks that the copy stay out of clipboard history. Otherwise keep the default.",
@@ -20,34 +19,18 @@ export const COPY_GUIDELINES: string[] = [
 ];
 export const PASTE_DESCRIPTION =
 	"Read the current macOS clipboard. Continue with the returned offset and sourceId; changed content requires a fresh read. Nonzero offsets require sourceId. Do not call speculatively.";
-export const PASTE_SNIPPET = "Read the current macOS clipboard contents";
 export const LIST_DESCRIPTION =
 	"List clipboard history, newest first, or find a literal query in full content and labels beyond recent previews. Query pages bound directory visits, files, records, bytes, and output. Repeat query/date with nextCursor even after an empty page; archive changes require restart. Returns stable ids for clipboard_get/clipboard_restore.";
-export const LIST_SNIPPET = "List or search archived clipboard entries with stable ids";
 export const LIST_GUIDELINES: string[] = [
-	"Use clipboard_list to find previously copied content. If only a phrase is known, pass query and follow nextCursor. Use the returned id/date with clipboard_get or clipboard_restore; confirm with get when archive content might have changed.",
+	"Confirm a clipboard_list id with clipboard_get when archive content might have changed.",
 ];
 export const GET_DESCRIPTION =
 	"Read one archived clipboard entry by stable id from clipboard_list. Continue with the returned offset and sourceId to reject changed content. An initial search-offset jump needs no sourceId.";
-export const GET_SNIPPET = "Read one archived clipboard entry by stable id";
 export const RESTORE_DESCRIPTION =
 	"Copy one archived entry back to the macOS clipboard by stable id from clipboard_list. This writes the clipboard only; it adds no archive entry.";
-export const RESTORE_SNIPPET = "Restore an archived entry to the macOS clipboard";
 
-/**
- * Model-facing guidance for the native Durable form, composed from the same
- * snippets and guidelines the ordinary Pi registration exposes.
- */
-export const CLIPBOARD_GUIDANCE = [
-	`clipboard_copy: ${COPY_SNIPPET}.`,
-	`clipboard_paste: ${PASTE_SNIPPET}.`,
-	`clipboard_list: ${LIST_SNIPPET}.`,
-	`clipboard_get: ${GET_SNIPPET}.`,
-	`clipboard_restore: ${RESTORE_SNIPPET}.`,
-	"",
-	...COPY_GUIDELINES,
-	...LIST_GUIDELINES,
-].join("\n");
+/** Model-facing guidance for the native Durable form: the guidelines the ordinary Pi registration exposes. */
+export const CLIPBOARD_GUIDANCE = [...COPY_GUIDELINES, ...LIST_GUIDELINES].join("\n");
 
 export const CopyParams = obj(
 	{

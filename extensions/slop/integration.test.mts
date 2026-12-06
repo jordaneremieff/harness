@@ -143,8 +143,8 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	);
 	const record = registered.find((tool) => tool.name === "slop_record");
 	assert.ok(
-		registered.every((tool) => tool.promptSnippet),
-		"each tool has a line in the tool list",
+		registered.every((tool) => tool.promptSnippet === undefined && tool.description.length > 0),
+		"each description states its tool's purpose once",
 	);
 	assert.ok(record?.promptGuidelines?.length, "the record tool carries prompt rules");
 	for (const rule of record?.promptGuidelines ?? []) assert.match(rule, /\bslop_record\b/, "each rule names its tool");

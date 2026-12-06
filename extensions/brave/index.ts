@@ -8,11 +8,9 @@ import {
 	BRAVE_WEB_READ_DESCRIPTION,
 	BRAVE_WEB_READ_GUIDELINES,
 	BRAVE_WEB_READ_PARAMETERS,
-	BRAVE_WEB_READ_SNIPPET,
 	BRAVE_WEB_SEARCH_DESCRIPTION,
 	BRAVE_WEB_SEARCH_GUIDELINES,
 	BRAVE_WEB_SEARCH_PARAMETERS,
-	BRAVE_WEB_SEARCH_SNIPPET,
 	type BraveWebSearchDetails,
 	runWebSearch,
 } from "./capability.ts";
@@ -39,7 +37,6 @@ export default function registerBraveSearch(pi: ExtensionAPI) {
 		name: "web_read",
 		label: "Read public web page",
 		description: BRAVE_WEB_READ_DESCRIPTION,
-		promptSnippet: BRAVE_WEB_READ_SNIPPET,
 		promptGuidelines: [...BRAVE_WEB_READ_GUIDELINES],
 		parameters: BRAVE_WEB_READ_PARAMETERS,
 		async execute(_toolCallId, params: Static<typeof BRAVE_WEB_READ_PARAMETERS>, signal): Promise<WebReadResult> {
@@ -54,7 +51,6 @@ export default function registerBraveSearch(pi: ExtensionAPI) {
 		name: "web_search",
 		label: "Brave web search",
 		description: BRAVE_WEB_SEARCH_DESCRIPTION,
-		promptSnippet: BRAVE_WEB_SEARCH_SNIPPET,
 		promptGuidelines: [...BRAVE_WEB_SEARCH_GUIDELINES],
 		parameters: BRAVE_WEB_SEARCH_PARAMETERS,
 		async execute(_toolCallId, params: Static<typeof BRAVE_WEB_SEARCH_PARAMETERS>, signal) {

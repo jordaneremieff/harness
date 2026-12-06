@@ -10,7 +10,6 @@ import {
 	runShow,
 	SHOW_DESCRIPTION,
 	SHOW_GUIDELINES,
-	SHOW_SNIPPET,
 	type ShowInput,
 	ShowParameters,
 } from "./show.ts";
@@ -64,7 +63,6 @@ export default function apps(pi: ExtensionAPI): void {
 		name: "apps_show",
 		label: "App pane",
 		description: SHOW_DESCRIPTION,
-		promptSnippet: SHOW_SNIPPET,
 		promptGuidelines: SHOW_GUIDELINES,
 		parameters: ShowParameters,
 		async execute(_id, input, signal, _update, ctx) {

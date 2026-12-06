@@ -12,7 +12,6 @@ import {
 	RECORD_DESCRIPTION,
 	RECORD_GUIDELINES,
 	record,
-	SNIPPETS,
 	VIEW_DESCRIPTION,
 } from "./operations.ts";
 import { singleLine } from "./presentation-text.ts";
@@ -57,7 +56,6 @@ export default function slopExtension(pi: ExtensionAPI) {
 		name: "slop",
 		label: "Slop catalog",
 		description: VIEW_DESCRIPTION,
-		promptSnippet: SNIPPETS.slop,
 		parameters: ViewParams,
 		execute: async (_id, args: ViewArgs, signal) => retryCatalogLock(() => inspectCatalog(options, args), signal),
 	});
@@ -66,7 +64,6 @@ export default function slopExtension(pi: ExtensionAPI) {
 		name: "slop_check",
 		label: "Slop check",
 		description: CHECK_DESCRIPTION,
-		promptSnippet: SNIPPETS.check,
 		parameters: CheckParams,
 		execute: async (_id, args: CheckArgs, signal, _update, ctx) => check(options, ctx.cwd, args, signal),
 	});
@@ -75,7 +72,6 @@ export default function slopExtension(pi: ExtensionAPI) {
 		name: "slop_record",
 		label: "Slop record",
 		description: RECORD_DESCRIPTION,
-		promptSnippet: SNIPPETS.record,
 		promptGuidelines: RECORD_GUIDELINES,
 		parameters: RecordParams,
 		execute: async (_id, args: RecordArgs, signal, _update, ctx) =>
