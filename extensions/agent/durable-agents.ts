@@ -2294,7 +2294,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		description: `Send work or a report. ${ACTIVE_DELIVERY_BOUNDARY} Reports start no reply or check-in. ${PROGRESS_REPORT_GUIDANCE}`,
 		parameters: SendParams,
 		replay: "safe",
-		execute: (args: SendInput, api, context) => {
+		execute: async (args: SendInput, api, context) => {
 			const refusal = passiveResultRefusal(args);
 			if (refusal !== undefined) return errorResult(refusal);
 			return args.expectReply === true ? askPrimary(api, context, args) : sendMessage(args, api, context);
