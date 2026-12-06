@@ -213,7 +213,7 @@ function renderNotice(source: string, recall: Selected | undefined, storage: boo
 	}
 	if (storage)
 		lines.push(
-			"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only, quoted or already stored material.",
+			"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only material, quotes from others and facts already stored.",
 		);
 	if (!complete) lines.push("Automatic recall coverage is partial; omitted sources remain unknown.");
 	return lines.join("\n");

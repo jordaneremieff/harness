@@ -232,7 +232,7 @@ test("storage cues give concrete conditional actions, including task-local phras
 		assert.equal(notice.slug, null);
 		assert.equal(
 			notice.text.split("\n").at(-1),
-			"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only, quoted or already stored material.",
+			"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only material, quotes from others and facts already stored.",
 		);
 	}
 	for (const text of [
