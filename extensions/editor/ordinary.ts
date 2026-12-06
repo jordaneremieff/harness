@@ -34,8 +34,26 @@ type Binding = {
 	room: Promise<EditorRoom>;
 	pending: Map<string, Pending>;
 	writes: Map<string, { path: string; existed: boolean }>;
-	answerInputs: number;
 };
+type Message = TurnEndEvent["message"];
+
+function inputsAfter(manager: ExtensionContext["sessionManager"], leaf: string | null): Message[] {
+	const added = new Set<string>();
+	for (
+		let entry = manager.getLeafEntry();
+		entry && entry.id !== leaf;
+		entry = entry.parentId ? manager.getEntry(entry.parentId) : undefined
+	) {
+		if (entry.type === "custom_message" || (entry.type === "message" && entry.message.role === "user")) {
+			added.add(entry.id);
+		}
+	}
+	if (!added.size) return [];
+	return manager
+		.buildSessionProjection()
+		.entries.filter(({ sourceEntry }) => added.has(sourceEntry.id))
+		.flatMap(({ messages }) => messages);
+}
 
 function toolPath(path: unknown, cwd: string): string | undefined {
 	if (typeof path !== "string" || !path || path.includes("\0")) return;
@@ -57,6 +75,8 @@ function activeInvite(binding: Binding, input: { doc?: unknown; id?: unknown }):
 export function registerOrdinary(pi: ExtensionAPI): void {
 	let current: Binding | undefined;
 	let shuttingDown = false;
+	let answerInputs = 0;
+	let boundaryLeaf: string | null | undefined;
 
 	async function closeRoom(ctx: ExtensionContext): Promise<void> {
 		const old = current;
@@ -112,7 +132,7 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 				acceptInvite(invite, ctx, id, room, pending),
 			);
 		});
-		current = { id, cwd: ctx.cwd, room, pending, writes: new Map(), answerInputs: 0 };
+		current = { id, cwd: ctx.cwd, room, pending, writes: new Map() };
 		void room.catch(() => {
 			if (current?.room === room) current = undefined;
 		});
@@ -146,7 +166,38 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		await room.requestState(item.invite, "working");
 	}
 
+	async function postAnswers(binding: Binding, message: Message, others: number) {
+		const body = answerText(message, others);
+		const room = await binding.room;
+		for (const [id, item] of binding.pending) {
+			if (item.placement !== "working") continue;
+			binding.pending.delete(id);
+			await room.requestState(item.invite, body ? "answered" : "failed", body);
+		}
+	}
+
+	function rememberLeaf(ctx: ExtensionContext) {
+		if (boundaryLeaf === undefined) boundaryLeaf = ctx.sessionManager.getLeafId();
+	}
+
+	async function takeInput(message: Message, ctx: ExtensionContext, stopped: boolean) {
+		if (!expectsEditorRunAnswer(message)) return;
+		const binding = sessionBinding(ctx);
+		const id = editorInvitationId(message);
+		const item = id ? binding?.pending.get(id) : undefined;
+		if (message.role === "custom" && item && message.content !== item.draft.content) return;
+		if (stopped) {
+			rememberLeaf(ctx);
+			// Pi can place an input on the stopped turn without answering it.
+			if (item?.placement === "queued") item.placement = "restored";
+			return;
+		}
+		answerInputs++;
+		if (binding && item) await markWorking(binding, item);
+	}
+
 	function recover(event: TurnEndEvent | AgentBeforeSettleEvent, ctx: ExtensionContext) {
+		rememberLeaf(ctx);
 		const pending = sessionBinding(ctx)?.pending;
 		if (!pending?.size || event.context.pendingMessages.length !== 0) return;
 		const entries: InviteDraft[] = [];
@@ -204,21 +255,19 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 		const item = id && sessionBinding(ctx)?.pending.get(id);
 		if (item) item.placement = "starting";
 	});
-	pi.on("message_start", async (event, ctx) => {
-		const binding = sessionBinding(ctx);
-		if (!binding || ctx.signal?.aborted) return;
-		if (expectsEditorRunAnswer(event.message)) binding.answerInputs++;
-		const id = editorInvitationId(event.message);
-		const item = id ? binding.pending.get(id) : undefined;
-		if (item) await markWorking(binding, item);
-	});
+	pi.on("message_start", (event, ctx) => takeInput(event.message, ctx, ctx.signal?.aborted === true));
 	pi.on("turn_start", async (_event, ctx) => {
+		if (ctx.signal?.aborted || boundaryLeaf === undefined) return;
+		// Pi commits boundary drafts without message_start, after all handlers run.
+		const inputs = inputsAfter(ctx.sessionManager, boundaryLeaf);
+		boundaryLeaf = undefined;
+		for (const message of inputs) await takeInput(message, ctx, false);
 		const binding = sessionBinding(ctx);
 		if (!binding || ctx.signal?.aborted) return;
-		for (const item of binding.pending.values()) {
+		for (const [id, item] of binding.pending) {
 			if (item.placement !== "restored") continue;
-			binding.answerInputs++;
-			await markWorking(binding, item);
+			binding.pending.delete(id);
+			await (await binding.room).requestState(item.invite, "failed");
 		}
 	});
 	pi.on("tool_call", async (event, ctx) => {
@@ -247,7 +296,6 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 	pi.on("turn_end", async (event, ctx) => {
 		const binding = sessionBinding(ctx);
 		if (
-			binding &&
 			event.outcome === "completed" &&
 			event.message.role === "assistant" &&
 			!ctx.signal?.aborted &&
@@ -255,22 +303,17 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 			!event.message.content.some(({ type }) => type === "toolCall") &&
 			["stop", "length"].includes(event.message.stopReason)
 		) {
-			const body = answerText(event.message, Math.max(0, binding.answerInputs - 1));
-			binding.answerInputs = 0;
-			const room = await binding.room;
-			for (const [id, item] of binding.pending) {
-				if (item.placement !== "working") continue;
-				binding.pending.delete(id);
-				await room.requestState(item.invite, body ? "answered" : "failed", body);
-			}
+			const others = Math.max(0, answerInputs - 1);
+			answerInputs = 0;
+			if (binding?.pending.size) await postAnswers(binding, event.message, others);
 		}
 		return recover(event, ctx);
 	});
 	pi.on("agent_before_settle", recover);
 	pi.on("agent_settled", async (_event, ctx) => {
+		answerInputs = 0;
 		const binding = sessionBinding(ctx);
 		if (!binding) return;
-		binding.answerInputs = 0;
 		binding.writes.clear();
 		const room = await binding.room;
 		for (const [id, { invite, draft, placement }] of binding.pending) {
@@ -280,7 +323,11 @@ export function registerOrdinary(pi: ExtensionAPI): void {
 			if (placement === "starting") reportNoRun(ctx, draft);
 		}
 	});
-	pi.on("session_tree", async (_event, ctx) => await closeRoom(ctx));
+	pi.on("session_tree", async (_event, ctx) => {
+		answerInputs = 0;
+		boundaryLeaf = undefined;
+		await closeRoom(ctx);
+	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		if (ctx.mode === "tui") ctx.ui.setStatus("editor", undefined);
 		requestDisplay();
