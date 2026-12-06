@@ -160,8 +160,14 @@ Ordinary-to-ordinary delivery also labels peer origin, sender and class for the
 model while the card displays the authored body. Reports ask for no answer;
 explicit questions and their replies keep their own text. Ordinary sessions
 receive immediate delivery, not native timers. `deliverAt` schedules Durable
-input; cancel it by its timer ID. A passive native report or thread notice
-joins context at a normal boundary without starting a model turn.
+input; cancel it by its timer ID.
+
+For progress, use `agent_send` with `mode: "report", passive: true`. Ordinary
+and native recipients retain the report without starting a model turn. An idle
+recipient sees it on its next input. A report with `passive: false` or no flag
+keeps the usual wake. Send an active report when someone else must decide or
+act. A state note alone does not call attention to a blocker inside its text.
+Questions, replies and scheduled sends do not accept the report-only flag.
 
 ### Read peer results
 
@@ -177,7 +183,15 @@ read call when cut. `agent_inspect({ view: "result", ...reference })` reads the
 current committed result immediately; it does not wait or acknowledge delivery.
 If supplied, selectors must agree. Do not select by display name, latest answer,
 or the host's task ID. Read the [native result contract](../../docs/agent-host-contract.md#native-result-inspection)
-for bounds and retained request grouping.
+for bounds and retained request grouping. A successful receipt for declared work
+is a passive state note. A group with a direct model-requested result still
+wakes its recipient, as does a failure or a separate final report. An operator's
+admission and a stopped recipient keep their own delivery rules.
+
+For an ordinary session, `agent_status` with `detail: true` shows bounded recent
+peer entries, including their recorded wake flag when available. Use
+`agent_inspect` activity or history and the returned text cursor to read the
+redacted text. Neither a recorded wake nor placement proves the model acted.
 
 #### Result pages
 
@@ -271,6 +285,12 @@ liveness and scan omissions are not absence. Use `agent_intent` with `action:
 "read"` for current awareness and coverage; fleet or selected status does not
 make that requester-relative read.
 
+An agent on a checked-out branch other than `main` sees the local `main` commit
+in its effort context. The first observation sets the baseline. A later change
+in the same repository adds the new commit at a normal request boundary, even
+within a run. It starts no run and requests no rebase. This reads the agent's
+working directory, not a branch named in an intent claim, and never fetches.
+
 Publish only your own claim: purpose, next shared acts, quoted authority and the
 exact path and branch scope. `scope.fullGate` declares a need for a quiet machine,
 not a reservation. A publish receipt carries your published claim and compact
@@ -358,8 +378,11 @@ contract](../../docs/conventions/continuity-tools.md) defines the bounded contro
 available at a capacity stop.
 
 `contextBudgetTokens` is a planning preference, not a cap. A measured crossing
-from below can retain a self-notice in the current context episode; native hosts
-can also report to eligible reply recipients. Unknown usage is not a crossing.
+from below can retain a self-notice in the current context episode. A native
+run's first budget report to its model-origin reply recipients is passive.
+A later response at or above 110% of the budget requests their attention only
+after the self-notice enters that context. At 90% of the model window, the
+window alert takes precedence. Unknown usage is not a crossing.
 Preserve purpose, authority, evidence and unfinished work before another large
 read. A native worker without a reachable staffing control gets only its own configured planning budget, or no preference
 section if it has none. Presets, exclusions, substitution order and reporting

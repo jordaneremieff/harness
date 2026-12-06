@@ -70,6 +70,8 @@ only changed conditions. Put an agreement that others need in a
 [peer thread](../extensions/agent/README.md#peer-threads). Deliveries prove
 admission, not agreement. For a question that expects an answer from an ordinary
 session, use [the question route](../extensions/agent/README.md#questions-between-sessions).
+Mark progress reports `passive: true`. If the recipient must act on a finding,
+send an active report rather than burying it in a state note.
 
 A full suite needs no claim or prior status read. If a session needs a quiet
 machine, it declares `scope.fullGate` in its own intent and clears it afterwards.
