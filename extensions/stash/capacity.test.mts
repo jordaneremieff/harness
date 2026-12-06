@@ -302,7 +302,7 @@ describe("capacity boundary", () => {
 			assert.equal(requests(result).length, expected);
 			assert.equal(result?.continue, expected ? true : undefined);
 			if (percent === 85) assert.match(requestContent(result), /checkpoint: true/);
-			if (percent === 90) assert.match(requestContent(result), /choose and execute/);
+			if (percent === 90) assert.match(requestContent(result), /compact.*stash_write.*fresh session/);
 			f.commit(result);
 		}
 		assert.equal(readCapacityState(f.ctx).decisionRequested, true);
