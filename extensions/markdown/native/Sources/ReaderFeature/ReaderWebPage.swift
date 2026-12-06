@@ -31,6 +31,12 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        // macOS 26.2 WebKit can stall on a single sign-on eligibility query for a registered
+        // local scheme. The bundled page needs no sign-on. Use the private preference only
+        // where its setter exists.
+        if configuration.preferences.responds(to: NSSelectorFromString("_setExtensibleSSOEnabled:")) {
+            configuration.preferences.setValue(false, forKey: "extensibleSSOEnabled")
+        }
         configuration.setURLSchemeHandler(ReaderAppSchemeHandler(resources: ReaderAppResources(root: root)), forURLScheme: "reader-app")
         configuration.setURLSchemeHandler(AssetSchemeHandler(table: assets), forURLScheme: MarkdownRenderer.assetScheme)
         webView = FirstMouseWebView(frame: .zero, configuration: configuration)
