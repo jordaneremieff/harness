@@ -335,14 +335,7 @@ it("collects contributions, matches sources, and installs the built-in registry"
 		const sections = new Map(snapshot.sections().map(({ section }) => [section.key, section]));
 		const ordinaryOnly = await sections.get("ordinary_only")?.render({} as never, BACKGROUND_CONTEXT);
 		assert.ok(ordinaryOnly?.includes(f.silentPath));
-		const preamble = await sections.get("preamble")?.render({} as never, BACKGROUND_CONTEXT);
-		assert.ok(preamble?.includes("expert coding assistant"));
-		assert.match(
-			preamble ?? "",
-			/Creating ownership is provenance, not a substitute when request routing is unavailable/u,
-		);
-		assert.doesNotMatch(preamble ?? "", /owning session is the default requester/u);
-		assert.ok(preamble?.includes(localDate()));
+		assert.ok(sections.has("preamble"));
 		assert.equal(sections.has("cwd"), true);
 	} finally {
 		await installed.close();
@@ -835,7 +828,11 @@ it("runs the built-in read tool through a real Harness and returns images", { ti
 			...Object.values(system.sections ?? {}).filter((text): text is string => text !== null),
 		].join("\n");
 		assert.ok(prompt.includes(f.silentPath), "the ordinary-only path reaches the model prompt");
-		assert.ok(prompt.includes(localDate()), "the preamble date reaches the model prompt");
+		const preamble = system.sections?.preamble ?? "";
+		assert.ok(preamble.includes(`Local date at the start of this context window: ${localDate()}`));
+		assert.match(preamble, /expert coding assistant/u);
+		assert.match(preamble, /Creating ownership is provenance, not a substitute when request routing is unavailable/u);
+		assert.doesNotMatch(preamble, /owning session is the default requester/u);
 	} finally {
 		await services.close();
 		await harness.close(BACKGROUND_CONTEXT);

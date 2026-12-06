@@ -3870,7 +3870,9 @@ The host supplies:
   Project values apply only when Pi trusts the project.
 - A native `read` around Pi's public stateless reader, including image blocks.
 - Prompt sections for the coding task, context files, skills, appended system
-  prompts, cwd, date, and capability limits.
+  prompts, cwd, and capability limits. The preamble names the local date when
+  the context window opened. Midnight and host restart do not change it. A
+  new conversation, compaction or reset takes a fresh date.
 - Agent controls as a native contribution. Background ownership and reports use
   native tasks, documents, and submission request IDs.
 - Codemode and tool search through Durable's public `createCodemodeExtension()`

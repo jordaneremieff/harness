@@ -57,6 +57,7 @@ import {
 import { createProjectTrustResolver, type ProjectTrustDecision } from "./trust-support.ts";
 import { CheckInTask, CheckInDeadlineTask } from "./durable-checkins.ts";
 import { skillFileReader } from "./durable-tool-exposure.ts";
+import { NativePromptWindow } from "./prompt-window.ts";
 import { UnplacedWatchTask } from "./unplaced-inputs.ts";
 import { AGENT_ENTRY_CHANNEL, type AgentEntryRequest } from "./entry-binding.ts";
 import type { IndependentCommandLaunch, IndependentExecution } from "./independent-launch.ts";
@@ -624,6 +625,7 @@ function buildBuiltin(
 	services: AgentSessionServices,
 	inventory: DurableInventory,
 	packageSources: readonly PackageSource[],
+	window: NativePromptWindow,
 	signal: AbortSignal,
 ): Durable.Extension {
 	return Durable.defineExtension({
@@ -638,13 +640,15 @@ function buildBuiltin(
 		sections: [
 			Durable.section(
 				"preamble",
-				() =>
-					[
+				async (input, context) => {
+					if (await window.established(input, context)) return input.shown.preamble;
+					return [
 						"You are an expert coding assistant operating inside the Pi agent harness.",
 						"Read files before you change them, keep changes focused on the task, and state what you changed.",
-						`Today's date is ${localDate()}.`,
+						`Local date at the start of this context window: ${localDate()}.`,
 						"The host's request context names each task's requester and reply recipient. Use that route for reports; terminal answers route automatically. Creating ownership is provenance, not a substitute when request routing is unavailable.",
-					].join("\n"),
+					].join("\n");
+				},
 				{ tag: false },
 			),
 			Durable.section("addendum", () => {
@@ -1328,7 +1332,8 @@ export async function createDurableServices(options: CreateDurableServicesOption
 		requireSelectedAgent(selectedAgent, matched, selectionError);
 		const inventory = buildInventory(matched, loadedPaths, loaded.errors);
 		const commands = buildCommands(matched);
-		const builtin = buildBuiltin(pi, services, inventory, packageSources, controller.signal);
+		const window = new NativePromptWindow(() => host.harness, onClose);
+		const builtin = buildBuiltin(pi, services, inventory, packageSources, window, controller.signal);
 		const toolLimitMs = readSettings({ agentDir }).values.toolCallMaxMinutes * 60_000;
 		const registry = Durable.createRegistry();
 		registry.install(limitExtensionToolTime(builtin, toolLimitMs));
