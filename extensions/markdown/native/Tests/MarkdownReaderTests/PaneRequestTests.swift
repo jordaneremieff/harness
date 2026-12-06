@@ -145,6 +145,8 @@ struct PaneLaunchInput {
         try await confirmedView(server, document: run.document, revision: 1, follows: false)
         #expect(process.read(until: "\(run.document) · revision 1; revision 2 is available", seconds: 15), "placeholder: \(process.text)")
         #expect(!FileManager.default.fileExists(atPath: configuration.path))
+        // The pane refuses :open until it has processed the acknowledgement of its first view.
+        #expect(process.read(until: "Connected to ", seconds: 15), "placeholder: \(process.text)")
         type(":open \(target)\r", into: process)
         #expect(process.read(until: "\(target) · revision \(selected) of \(selected)", seconds: 15), "placeholder: \(process.text)")
         try await confirmedView(server, document: target, revision: selected, follows: true)
