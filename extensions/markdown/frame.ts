@@ -17,7 +17,7 @@ import {
 
 export type NoticeKind = "info" | "success" | "warning" | "error" | "pending";
 
-export interface Notice {
+interface Notice {
 	readonly text: string;
 	readonly kind: NoticeKind;
 }
@@ -41,7 +41,6 @@ export interface Action {
 	readonly short?: string;
 	/** On the key row while it fits; an action without a key, or one that does not fit, is in More. */
 	readonly primary?: boolean;
-	readonly tone?: "accent" | "danger";
 	run(): void;
 }
 
@@ -63,10 +62,6 @@ export interface ViewHost {
 	notify(text: string, kind?: NoticeKind): void;
 	/** Open a nested view above this one, with its own host and signal. */
 	push(open: (host: ViewHost) => View): void;
-	/** Leave this view; the first view leaves the frame. */
-	back(): void;
-	/** Return to the conversation, then run `then`. */
-	close(then?: () => unknown): void;
 }
 
 /** A view renders exactly the rows it is given and consumes only the keys and pointer events it owns. */
@@ -86,14 +81,14 @@ export interface View {
 	/** Move focus to the next or previous region; false at the edge. */
 	focusNext?(backward: boolean): boolean;
 	focusEdge?(backward: boolean): void;
-	invalidate?(): void;
-	dispose?(): void;
 }
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 /** The Agent terminal's host of an owner view: the view host plus one request through the owner's command. */
 export interface PanelHost extends ViewHost {
+	back(): void;
+	close(then?: () => unknown): void;
 	request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
 }
 
@@ -174,7 +169,6 @@ interface Control {
 	readonly label: string;
 	readonly description?: string;
 	readonly disabled?: string;
-	readonly tone?: "accent" | "danger";
 	readonly priority: number;
 	run(key: string): void;
 }
@@ -207,14 +201,13 @@ interface Layer {
 	readonly controller: AbortController;
 }
 
-export interface FrameOptions {
+interface FrameOptions {
 	readonly theme: Theme;
 	readonly target: ViewTarget;
 	/** Rows the frame takes, read at every render. */
 	rows(expanded: boolean): number;
 	requestRender(): void;
-	/** Leave the frame; the host restores the conversation, then runs `then`. */
-	close(then?: () => unknown): void;
+	close(): void;
 	/** Pi's expand key, which gives the frame most of the window. */
 	readonly expandKey: string;
 	open(host: ViewHost): View;
@@ -278,10 +271,6 @@ export class Frame {
 			},
 			push: (open) => {
 				if (live() && this.top()?.controller === controller) this.mount(open);
-			},
-			back: () => this.leave(controller),
-			close: (then) => {
-				if (live()) this.close(then);
 			},
 		};
 	}
@@ -354,10 +343,10 @@ export class Frame {
 		}
 	}
 
-	close(then?: () => unknown): void {
+	close(): void {
 		if (this.closed) return;
 		this.dispose();
-		this.options.close(then);
+		this.options.close();
 	}
 
 	dispose(): void {
@@ -480,7 +469,7 @@ export class Frame {
 			parts.push(
 				control.disabled
 					? theme.fg("dim", `${keys} ${label}`)
-					: `${theme.fg("accent", keys)} ${theme.fg(control.tone === "danger" ? "error" : "muted", label)}`,
+					: `${theme.fg("accent", keys)} ${theme.fg("muted", label)}`,
 			);
 			x += visibleWidth(text) + SEPARATOR.length;
 		}
@@ -525,7 +514,7 @@ export class Frame {
 		const keyColumn = Math.min(14, Math.max(0, ...entries.map((entry) => visibleWidth(keysText(entry.keys)))));
 		const items = entries.map((entry, index) => ({
 			value: String(index),
-			label: `${fitLine(theme.fg(entry.disabled ? "dim" : "accent", keysText(entry.keys)), keyColumn)}  ${theme.fg(entry.disabled ? "dim" : entry.tone === "danger" ? "error" : "text", plainLine(entry.label))}`,
+			label: `${fitLine(theme.fg(entry.disabled ? "dim" : "accent", keysText(entry.keys)), keyColumn)}  ${theme.fg(entry.disabled ? "dim" : "text", plainLine(entry.label))}`,
 			...((entry.disabled ?? entry.description)
 				? {
 						description: entry.disabled
@@ -752,18 +741,11 @@ export class Frame {
 		return { handled: true };
 	}
 
-	invalidate(): void {
-		for (const layer of this.layers) layer.view.invalidate?.();
-	}
+	invalidate(): void {}
 }
 
 function dispose(layer: Layer): void {
 	layer.controller.abort();
-	try {
-		layer.view.dispose?.();
-	} catch {
-		// A failing disposal must not strand the frame.
-	}
 }
 
 /** Rows the frame takes: most of the window, with transcript rows kept above it. */
@@ -781,17 +763,13 @@ function ordinaryTarget(ctx: ExtensionContext): ViewTarget {
 	};
 }
 
-/**
- * Show a view in the editor slot below the transcript until it closes. The editor and its draft
- * return when it closes; the close continuation runs after that, so it sees the real editor.
- */
+/** Show a view in the editor slot until Pi restores the editor and its draft. */
 export async function openFrame(
 	ctx: ExtensionContext,
 	open: (host: ViewHost) => View,
 	track?: (frame: Frame | undefined) => void,
 ): Promise<void> {
 	let frame: Frame | undefined;
-	let after: (() => unknown) | undefined;
 	try {
 		await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
 			frame = new Frame({
@@ -799,10 +777,7 @@ export async function openFrame(
 				target: ordinaryTarget(ctx),
 				rows: (expanded) => frameRows(tui.terminal.rows, expanded),
 				requestRender: () => tui.requestRender(),
-				close: (then) => {
-					after = then;
-					done(undefined);
-				},
+				close: () => done(undefined),
 				expandKey: keybindings.getKeys("app.tools.expand")[0] ?? "ctrl+o",
 				open,
 			});
@@ -813,7 +788,6 @@ export async function openFrame(
 		frame?.dispose();
 		track?.(undefined);
 	}
-	await after?.();
 }
 
 /** Coarse relative age for a past instant: "now", "15m", "3h", "2d". */

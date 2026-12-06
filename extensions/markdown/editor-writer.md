@@ -1,10 +1,7 @@
 # Native editor publication boundary
 
-`editor-helper.ts` is a one-shot, Markdown-owned writer for the native editor.
-It uses `MarkdownStore`, including its cross-process lock, immutable revisions,
-expected-revision checks and replay index. It does not require a model or Agent
-host. Private draft recovery and local-file saves belong to the native editor,
-not this helper.
+`editor-helper.ts` writes through `MarkdownStore` without a model or Agent host.
+Private draft recovery and local file saves belong to the native editor.
 
 The installed bundle names the supported writer in
 `Contents/Resources/build.json`:
@@ -69,11 +66,9 @@ Every receipt has `version: 1` and `ok`. A saved receipt includes
 `references` inventory. A replay returns the original revision even when a
 later publication is current. It does not mark later buffer generations clean.
 
-An unsuccessful reconciliation returns `status: "unconfirmed"` and `recorded`,
-which says whether a replay plan exists. Neither absence of a plan nor absence
-of a visible revision excludes a concurrent commit. Preserve the pending
-request and reconcile or retry that same invocation. Do not invent a new save
-identity to recover an unknown result.
+An unsuccessful reconciliation returns `status: "unconfirmed"`; `recorded`
+says whether a replay plan exists. Neither a missing plan nor a missing revision
+rules out a concurrent commit. Preserve the pending request and its identity.
 
 Errors include a bounded `error.code` and `error.message`, with the current
 revision and digest on an expected-revision conflict. They carry `outcome:

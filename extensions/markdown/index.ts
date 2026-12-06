@@ -24,8 +24,6 @@ import { writingOptions } from "./writing-config.ts";
 
 type Connection = () => Promise<LiveConfig | undefined>;
 
-export { markdownCompletions } from "./commands.ts";
-
 const OWNER = fileURLToPath(import.meta.url);
 const localSettings = () => readSettings({ agentDir: getAgentDir() }).values;
 const clean = (error: unknown) =>

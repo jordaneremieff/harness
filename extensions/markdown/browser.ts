@@ -22,10 +22,10 @@ interface BrowserOptions<T> {
 	detail(item: T | undefined): string;
 	/** Actions for the selected item, re-read at every render and every invocation. */
 	actions(item: T | undefined): readonly Action[];
-	readonly scopes?: readonly Scope[];
+	readonly scopes: readonly Scope[];
 	/** The active scope, read at every render. */
-	scope?(): string | undefined;
-	onScope?(id: string): void;
+	scope(): string;
+	onScope(id: string): void;
 	readonly search: {
 		readonly placeholder: string;
 		readonly value?: string;
@@ -35,7 +35,7 @@ interface BrowserOptions<T> {
 	status(): string;
 	/** Shown when the list is empty, distinct from loading and failure. */
 	empty(): string;
-	onSelect?(item: T | undefined): void;
+	onSelect(item: T | undefined): void;
 }
 
 type Region = "search" | "scopes" | "list" | "detail";
@@ -112,7 +112,7 @@ export class Browser<T> implements View {
 		this.list = new ListView<T>({
 			key: options.key,
 			line: options.line,
-			onSelect: (item) => options.onSelect?.(item),
+			onSelect: options.onSelect,
 			onOpen: (item) => this.open(item),
 		});
 		if (options.search.value) this.search.handleInput(`\u001b[200~${options.search.value}\u001b[201~`);
@@ -172,7 +172,7 @@ export class Browser<T> implements View {
 
 	private regions(): Region[] {
 		const order: Region[] = ["search"];
-		if (this.options.scopes?.length) order.push("scopes");
+		if (this.options.scopes.length) order.push("scopes");
 		order.push("list");
 		if (this.split) order.push("detail");
 		return order;
@@ -238,10 +238,10 @@ export class Browser<T> implements View {
 	}
 
 	private switchScope(delta: number): void {
-		const scopes = this.options.scopes ?? [];
-		const index = scopes.findIndex((scope) => scope.id === this.options.scope?.());
+		const scopes = this.options.scopes;
+		const index = scopes.findIndex((scope) => scope.id === this.options.scope());
 		const next = scopes[Math.max(0, Math.min(scopes.length - 1, index + delta))];
-		if (next && next.id !== this.options.scope?.()) this.options.onScope?.(next.id);
+		if (next && next.id !== this.options.scope()) this.options.onScope(next.id);
 	}
 
 	handleInput(data: string): boolean {
@@ -311,7 +311,7 @@ export class Browser<T> implements View {
 	}
 
 	private header(width: number) {
-		const labels = (this.options.scopes ?? []).map((scope) => ({ id: scope.id, label: ` ${plainLine(scope.label)} ` }));
+		const labels = this.options.scopes.map((scope) => ({ id: scope.id, label: ` ${plainLine(scope.label)} ` }));
 		const size = labels.reduce((sum, item) => sum + visibleWidth(item.label) + 1, 0);
 		const room = labels.length ? Math.max(10, width - size - 1) : width;
 		let x = room + 1;
@@ -330,7 +330,7 @@ export class Browser<T> implements View {
 		const { room, scopes } = this.header(event.width);
 		const scope = scopes.find((span) => event.x >= span.x && event.x < span.x + span.width);
 		if (scope) {
-			this.options.onScope?.(scope.id);
+			this.options.onScope(scope.id);
 			return { handled: true };
 		}
 		if (event.x >= room) return undefined;
@@ -344,7 +344,7 @@ export class Browser<T> implements View {
 	private renderHeader(width: number, theme: Theme): string {
 		const { room, scopes } = this.header(width);
 		const labels = scopes.map((scope) => {
-			const active = scope.id === this.options.scope?.();
+			const active = scope.id === this.options.scope();
 			const styled = active ? theme.bold(theme.fg("accent", scope.label)) : theme.fg("muted", scope.label);
 			return this.focused && this.region === "scopes" && active ? theme.bg("selectedBg", styled) : styled;
 		});

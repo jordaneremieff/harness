@@ -7,9 +7,9 @@ interface ListOptions<T> {
 	/** One display line for an item, without selection styling. */
 	line(item: T, width: number, theme: Theme): string;
 	/** The selection changed. Selection is harmless: owners may start a passive read, never an effect. */
-	onSelect?(item: T | undefined): void;
+	onSelect(item: T | undefined): void;
 	/** Enter on the focused list, or a double click: open or focus the item's detail. */
-	onOpen?(item: T): void;
+	onOpen(item: T): void;
 }
 
 /**
@@ -61,7 +61,7 @@ export class ListView<T> {
 			const fallback = items[Math.max(0, Math.min(items.length - 1, previousIndex < 0 ? 0 : previousIndex))];
 			this.selectedKey = fallback === undefined ? undefined : this.options.key(fallback);
 		}
-		if (this.selectedKey !== previous) this.options.onSelect?.(this.selected);
+		if (this.selectedKey !== previous) this.options.onSelect(this.selected);
 	}
 
 	select(key: string | undefined): void {
@@ -69,7 +69,7 @@ export class ListView<T> {
 		if (key !== undefined && !this.items.some((item) => this.options.key(item) === key)) return;
 		this.selectedKey = key;
 		this.manual = false;
-		this.options.onSelect?.(this.selected);
+		this.options.onSelect(this.selected);
 	}
 
 	move(delta: number): void {
@@ -132,7 +132,7 @@ export class ListView<T> {
 			const item = this.clicked;
 			if (item !== undefined) {
 				this.select(this.options.key(item));
-				if ((event.clickCount ?? 1) >= 2) this.options.onOpen?.(item);
+				if ((event.clickCount ?? 1) >= 2) this.options.onOpen(item);
 			}
 		}
 		return { handled: true };
@@ -158,7 +158,7 @@ export class ListView<T> {
 		}
 		if (matchesKey(data, "enter")) {
 			const item = this.selected;
-			if (item !== undefined) this.options.onOpen?.(item);
+			if (item !== undefined) this.options.onOpen(item);
 			return true;
 		}
 		return false;

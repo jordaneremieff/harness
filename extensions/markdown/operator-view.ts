@@ -24,7 +24,7 @@ export interface MarkdownViewState {
 	query: string;
 	selected?: string;
 }
-export const createMarkdownViewState = (): MarkdownViewState => ({ scope: "recent", query: "" });
+const createMarkdownViewState = (): MarkdownViewState => ({ scope: "recent", query: "" });
 const identity = (row: BrowserRow) => {
 	if (row.kind === "pane") return `pane:${row.pane.handle}:${row.pane.launchId}`;
 	return row.kind === "response" ? `response:${row.response.entryId}` : `document:${row.document.id}`;

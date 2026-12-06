@@ -10,7 +10,6 @@ import {
 	openStored,
 	type RevealRuntime,
 	readLaunchOrigin,
-	revealSaved as reveal,
 	revealNotice,
 	saveResponse,
 	selectStored,
@@ -18,8 +17,12 @@ import {
 } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
 
-const revealSaved = (saved: Parameters<typeof reveal>[0], signal: AbortSignal, runtime: RevealRuntime) =>
-	reveal(saved, signal, runtime, "window");
+const revealSaved = (
+	saved: Awaited<ReturnType<Parameters<typeof materializeAndReveal>[0]>>,
+	signal: AbortSignal,
+	runtime: RevealRuntime,
+	presentation: "pane" | "window" = "window",
+) => materializeAndReveal(async () => saved, signal, { gui: true, runtime, presentation });
 
 async function fixture(build: unknown = { contract: 1 }) {
 	const root = await mkdtemp(join(tmpdir(), "markdown-reveal-"));
@@ -159,7 +162,7 @@ test("default reveal dispatches one literal pinned request through the terminal-
 				return { stdout: JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: paneReceipt }) };
 			},
 		};
-		const outcome = await reveal(f.saved, new AbortController().signal, runtime);
+		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime, "pane");
 		assert.equal(outcome.state, "accepted");
 		if (outcome.state === "accepted") assert.deepEqual(outcome.pane?.receipt, paneReceipt);
 		assert.equal(calls.length, 2);
@@ -195,7 +198,7 @@ for (const mode of ["missing-origin", "stale", "uncertain", "timeout", "malforme
 					return { stdout: JSON.stringify(output) };
 				},
 			};
-			const outcome = await reveal(f.saved, controller.signal, runtime);
+			const outcome = await revealSaved(f.saved, controller.signal, runtime, "pane");
 			assert.equal(outcome.state, ["missing-origin", "stale"].includes(mode) ? "pane-unavailable" : "pane-uncertain");
 			assert.equal(dispatches, 1);
 			if (outcome.state === "pane-uncertain" && mode === "uncertain")
@@ -210,7 +213,7 @@ for (const mode of ["missing-origin", "stale", "uncertain", "timeout", "malforme
 test("pane creation without native request consumption remains unconfirmed", async () => {
 	const f = await fixture({ contract: 1, pane: 1, paneOpenRequest: 1 });
 	try {
-		const outcome = await reveal(f.saved, new AbortController().signal, {
+		const runtime: RevealRuntime = {
 			...f.runtime,
 			run: async (_exe, args) => ({
 				stdout: JSON.stringify(
@@ -219,7 +222,8 @@ test("pane creation without native request consumption remains unconfirmed", asy
 						: { version: 1, outcome: "created", detail: "Created.", receipt: paneReceipt },
 				),
 			}),
-		});
+		};
+		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime, "pane");
 		assert.equal(outcome.state, "not-confirmed");
 		assert.match(revealNotice(outcome), /pane creation, but the reader did not confirm acceptance/u);
 	} finally {
@@ -230,7 +234,7 @@ test("pane creation without native request consumption remains unconfirmed", asy
 test("missing pinned native capability refuses pane launch without an unpinned substitute", async () => {
 	const f = await fixture({ contract: 1, pane: 1, paneOpen: 1 });
 	try {
-		const outcome = await reveal(f.saved, new AbortController().signal, f.runtime);
+		const outcome = await revealSaved(f.saved, new AbortController().signal, f.runtime, "pane");
 		assert.equal(outcome.state, "reveal-failed");
 		if (outcome.state === "reveal-failed") assert.equal(outcome.reason, "app-incompatible");
 		assert.equal(f.calls.length, 1);

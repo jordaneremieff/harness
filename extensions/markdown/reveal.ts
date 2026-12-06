@@ -13,7 +13,7 @@ import { editorCommand, paneRequestCommand, type EditorOpenIntent } from "./pane
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BUILD_REMEDY = "Run node extensions/markdown/native/build.mts with this client's Markdown app setting.";
 /** `newlySaved` is true only when this action wrote the revision; otherwise the document already existed. */
-export interface SavedDocument {
+interface SavedDocument {
 	root: string;
 	storeId: string;
 	documentId: string;
@@ -23,11 +23,11 @@ export interface SavedDocument {
 	newlySaved: boolean;
 }
 /** The revision and digest of a listed row; the adapter opens that revision or nothing. */
-export interface PinnedRevision {
+interface PinnedRevision {
 	revision: number;
 	digest: string;
 }
-export type LaunchOrigin = {
+type LaunchOrigin = {
 	version: 1;
 	terminal: "Rex";
 	application: { bundleId: "com.superlogical.rex" };
@@ -35,13 +35,13 @@ export type LaunchOrigin = {
 };
 export type Presentation = "pane" | "window";
 /** The placement receipt is opaque here; the terminal-pane contract owns its fields. */
-export type PaneDispatch = {
+type PaneDispatch = {
 	version: 1;
 	outcome: "created" | "stale" | "unavailable" | "uncertain";
 	detail: string;
 	receipt?: unknown;
 };
-export type RevealOutcome = SavedDocument &
+type RevealOutcome = SavedDocument &
 	(
 		| { state: "saved" }
 		| { state: "accepted" | "not-confirmed"; request: string; pane?: PaneDispatch }
@@ -231,15 +231,6 @@ async function appStatus(
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ENOENT" ? "app-missing" : "app-incompatible";
 	}
-}
-export async function revealSaved(
-	saved: SavedDocument,
-	signal: AbortSignal,
-	processRuntime: RevealRuntime = runtime,
-	presentation: Presentation = "pane",
-): Promise<RevealOutcome> {
-	signal.throwIfAborted();
-	return revealWithOrigin(saved, signal, processRuntime, await captureOrigin(signal, processRuntime), presentation);
 }
 async function dispatchPane(
 	app: string,

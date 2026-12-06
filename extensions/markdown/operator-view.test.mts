@@ -40,8 +40,6 @@ function fixture(
 		requestRender: () => {},
 		notify: (message) => notices.push(message),
 		push: () => {},
-		back: () => {},
-		close: () => controller.abort(),
 	};
 	return {
 		view: markdownView(host, { newScratchpad: async () => "new", edit: async () => "edit", ...ops }),
@@ -352,6 +350,10 @@ test("a search click places the cursor after a wide character in a scrolled quer
 		line: (value) => value,
 		detail: () => "",
 		actions: () => [],
+		scopes: [],
+		scope: () => "",
+		onScope: () => {},
+		onSelect: () => {},
 		search: { placeholder: "Filter", value: "01234567890123456界bcdef", change: (query) => changes.push(query) },
 		status: () => "",
 		empty: () => "",
