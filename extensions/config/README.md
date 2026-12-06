@@ -68,7 +68,7 @@ Tool cards follow the [emission grammar](../../docs/conventions/emissions.md). S
 
 Tool results never include complete files or secret values.
 
-Ordinary sessions and Durable agents register the same tools over the same backend. Durable hosts expose no current-session tool controls, so `config_tools` only reads there. Concurrent requests with the same `requestId` and changes share one result in the same backend. Reusing that ID for different changes while the request is in progress or its receipt remains cached is refused. Edits are not replayed after process loss: an interrupted edit may have been committed, so read the entry before you retry.
+Ordinary sessions and Durable agents share the same settings backend. Only ordinary sessions register `config_tools`. Concurrent requests with the same `requestId` and changes share one result in the same backend. Reusing that ID for different changes while the request is in progress or its receipt remains cached is refused. Edits are not replayed after process loss: an interrupted edit may have been committed, so read the entry before you retry.
 
 ## Native app
 

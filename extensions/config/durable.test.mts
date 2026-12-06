@@ -53,7 +53,6 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 				["config_find", "safe"],
 				["config_get", "safe"],
 				["config_edit", "unsafe"],
-				["config_tools", "safe"],
 			],
 		);
 		registry.install(extension);
@@ -72,7 +71,6 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 				}),
 				{ stopReason: "toolUse" },
 			),
-			fauxAssistantMessage(fauxToolCall("config_tools", { activate: ["grep"] }), { stopReason: "toolUse" }),
 			fauxAssistantMessage(
 				fauxToolCall("config_get", { ids: ["harness:/unmanaged/note", "harness:/unmanaged/note"] }),
 				{
@@ -95,7 +93,7 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 				assert.equal(part.type, "text");
 				return { error: block.isError, value: JSON.parse(part.text), details: block.details, content: block.content };
 			});
-		const [find, get, edit, tools, oversized] = results;
+		const [find, get, edit, oversized] = results;
 		assert.equal(find.value.rows[0].id, "pi:/hideThinkingBlock");
 		assert.equal(get.value.entries[0].resolved.source, "default");
 		assert.equal(edit.error, false);
@@ -118,9 +116,6 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 			version: 1,
 			unmanaged: { note: largeValue },
 		});
-		assert.equal(tools.value.session, false);
-		assert.equal(tools.value.change.applied, false);
-		assert.equal(tools.error, false);
 		assert.equal(oversized.error, true);
 		assert.deepEqual(oversized.content, [
 			{ type: "text", text: '{"error":"The result exceeds 98304 bytes; request fewer ids or a smaller page."}' },

@@ -17,8 +17,6 @@ import {
 	runEdit,
 	runFind,
 	runGet,
-	runTools,
-	ToolsParameters,
 } from "./tools.ts";
 
 interface ConfigDurableHost {
@@ -81,9 +79,6 @@ export function configContribution(source: string, bus: Bus, stopFactoryPublishe
 						"unsafe",
 						(input: EditInput) => runEdit(backend, input),
 						editDisplay,
-					),
-					tool("config_tools", DESCRIPTIONS.tools, ToolsParameters, "safe", (input) =>
-						runTools(backend, input as never),
 					),
 				],
 				sections: [host.durable.section("config", () => GUIDANCE)],
