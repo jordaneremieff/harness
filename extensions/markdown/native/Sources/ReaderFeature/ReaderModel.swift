@@ -1289,12 +1289,9 @@ public final class ReaderModel {
         launchOrigin.map { _ in "Return to \(LaunchOrigin.rexTerminal)" }
     }
 
-    public private(set) var lastReturn: TerminalReturnResult?
-
     public func returnToTerminal() async {
         guard let origin = launchOrigin else { return }
         let result = await platform.returnToTerminal(origin)
-        lastReturn = result
         readerLog.notice("return \(self.reference.key, privacy: .public) pane=\(String(describing: result.pane), privacy: .public) application=\(String(describing: result.application), privacy: .public)")
         let (text, kind) = Self.describe(result)
         post(text, kind: kind)

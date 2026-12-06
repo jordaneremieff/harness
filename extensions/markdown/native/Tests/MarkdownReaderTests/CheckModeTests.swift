@@ -34,13 +34,12 @@ import ReaderFeature
 
     @Test(arguments: [-1, 0, 3, 4, 9, 99])
     func textSizeOptionsKeepTheirIndexAtTheNativeBoundary(_ index: Int) throws {
-        guard case .present(_, _, _, _, _, _, _, _, let presented, _, _, _) = LaunchMode.parse(["--present", "--text-size", String(index), "document.md"]),
-              case .exportImage(_, _, _, _, _, let exported, _, _, _, _) = LaunchMode.parse(["--export-image", "--out", "document.png", "--text-size", String(index), "document.md"]) else {
+        guard case .exportImage(_, _, _, _, _, let exported, _, _, _, _) = LaunchMode.parse(["--export-image", "--out", "document.png", "--text-size", String(index), "document.md"]) else {
             Issue.record("The text-size option did not reach the check mode")
             return
         }
-        #expect(presented == index && exported == index)
-        let settings = PageSettings(textSize: try #require(presented), wrapCode: false)
+        #expect(exported == index)
+        let settings = PageSettings(textSize: try #require(exported), wrapCode: false)
         let clamped = min(max(index, 0), PageSettings.textSizes.count - 1)
         #expect(settings.textSize == clamped)
         #expect(settings.textSizeMultiplier == Double(PageSettings.textSizes[clamped]) / 16)

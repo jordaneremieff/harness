@@ -330,8 +330,6 @@ Check modes use private pasteboard and in-memory reading state:
 MarkdownReader --verify [--out report.json]
 MarkdownReader --export-image --out page.png [--width 900] [--max-height 6000] [--appearance light|dark]
                [--dark-theme frappe|macchiato|mocha] [--text-size n] [--click <selector>] [--answer <answer.md>] <input>
-MarkdownReader --measure [--sizes 51200,512000,2097152] [--out report.json] [<corpus.md>...]
-MarkdownReader --return-check <open request>
 MarkdownReader --ask-check --store <store directory> --text <question> [--seconds 90] [--out report.json]
                --live <configuration> <document ID>
 ```
@@ -344,9 +342,7 @@ typing, and typing elsewhere never reaches a check. Missing bundled page assets 
 not a substituted interface. `--export-image` snapshots the same page. `--click` clicks one
 control, named by CSS selector, before the capture, to show a menu or panel such as `#b-view`
 (Text and appearance) or `#b-title` (the document menu). `--answer` asks about the document and
-shows the given Markdown file as the agent's answer in the Ask card. `--measure` reports
-read, render, display, find and process observations with their evidence limits.
-`--return-check` performs the explicit terminal-return operation with the request's origin.
+shows the given Markdown file as the agent's answer in the Ask card.
 `--ask-check` takes the arguments of a pane launch that `markdown_live show` offered, with
 `--ask-check` in place of `--pane`. It consumes the launch's live configuration, reports startup
 and connects to that Pi conversation as the pane would, then opens the document offscreen inside
@@ -355,7 +351,6 @@ presses Command-Return and reports what the Ask card shows until the conversatio
 seconds pass. The offscreen panel is never the system's key window, so the menu bar cannot
 validate Command-Option-M against it; the check then sends the menu item's own command and says
 so in its report.
-`--present` is a separate visible presentation mode, not an offscreen check.
 
 Swift tests cover the bridge and bounds, exact mirror changes, copy-on-first-change,
 lock persistence, live apply retention and claims, page scheme security and menu state.
