@@ -24,7 +24,6 @@ import {
 	access,
 	CONSULT_GUIDANCE,
 	GOVERNANCE_GUIDANCE,
-	PROMPT_SNIPPET,
 	parseAccess,
 } from "./access.ts";
 import type { Stage } from "./capacity.ts";
@@ -617,7 +616,7 @@ export function pillarsDurableContribution(
 					{
 						...defineTool({
 							name: "pillars",
-							description: `${ACCESS_DESCRIPTION} ${DRAFT_GUIDANCE}`,
+							description: ACCESS_DESCRIPTION,
 							parameters,
 							replay: "safe",
 							prepareArguments(input) {
@@ -703,11 +702,7 @@ export function pillarsDurableContribution(
 						}),
 					},
 				],
-				sections: [
-					section("pillars", () =>
-						[`${PROMPT_SNIPPET}.`, CONSULT_GUIDANCE, GOVERNANCE_GUIDANCE, DRAFT_GUIDANCE].join("\n"),
-					),
-				],
+				sections: [section("pillars", () => [CONSULT_GUIDANCE, GOVERNANCE_GUIDANCE, DRAFT_GUIDANCE].join("\n"))],
 				hooks: [
 					hook(ToolTask, {
 						beforeTool: async (call, api, context) => {

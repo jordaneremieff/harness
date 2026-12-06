@@ -12,7 +12,6 @@ import {
 	CONSULT_GUIDANCE,
 	GOVERNANCE_GUIDANCE,
 	parseAccess,
-	PROMPT_SNIPPET,
 } from "./access.ts";
 import type { Frame } from "./frame.ts";
 import { browserEntries } from "./inventory.ts";
@@ -369,8 +368,7 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 	pi.registerTool({
 		name: "pillars",
 		label: "Pillars",
-		description: `${ACCESS_DESCRIPTION} ${DRAFT_GUIDANCE}`,
-		promptSnippet: PROMPT_SNIPPET,
+		description: ACCESS_DESCRIPTION,
 		promptGuidelines: [CONSULT_GUIDANCE, GOVERNANCE_GUIDANCE, DRAFT_GUIDANCE],
 		parameters: PillarsParameters,
 		...displayRecords.get("pillars"),

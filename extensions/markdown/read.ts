@@ -592,7 +592,6 @@ export function createReadTool(options: {
 		name: "markdown_read",
 		label: "Markdown Read",
 		description: DESCRIPTION,
-		promptSnippet: "Find stored Markdown documents and read an exact revision in pages, for example before an update.",
 		parameters: ReadParameters,
 		outputSchema: ReadOutcomeSchema,
 		async execute(_id, params, _signal, _update, context) {

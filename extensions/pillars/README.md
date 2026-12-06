@@ -258,9 +258,9 @@ diagnostic that names the known fields it received and the corrected call; it
 describes any other field without echoing its name. Neither the source read
 nor the assessment runs.
 
-The tool's description and prompt guidance ask the agent to submit a concrete
-proposal before a consequential decision, action, or answer without waiting for
-an operator cue. Routine execution and exact-output tasks need no added ceremony.
+The prompt guidance asks the agent to submit a concrete proposal before a
+consequential decision, action, or answer without waiting for an operator cue;
+the `draft` parameter states how the check runs. Routine execution and exact-output tasks need no added ceremony.
 Omitting `draft` keeps source-only behavior. A draft must be a nonblank,
 well-formed Unicode string of at most 32768 combined characters, enough for a
 whole report or answer before delivery. Each unit starts

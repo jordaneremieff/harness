@@ -626,20 +626,14 @@ test("ordinary tool supplies the same structured outcome and never opens a windo
 		);
 		assert.ok(tool.outputSchema);
 		const guideline = tool.promptGuidelines?.join("\n") ?? "";
-		for (const guidance of [guideline, tool.description]) {
-			assert.match(guidance, /a split on the left of your pane/u);
-			assert.match(guidance, /use markdown_read with the reported document ID/u);
-			assert.match(guidance, /Reuse your reader pane across reports/u);
-			assert.match(guidance, /without an interactive conversation/u);
-		}
-		assert.match(publishDescription("float"), /a floating pane that stays in place/u);
+		assert.match(guideline, /a split on the left of your pane/u);
+		assert.match(guideline, /use markdown_read with the reported document ID/u);
+		assert.match(guideline, /Reuse your reader pane across reports/u);
+		assert.match(guideline, /without an interactive conversation/u);
 		const floating = createPublishTool({ store, cwd: root, pane: "float" });
-		const interactive = [
-			guideline,
-			tool.description,
-			floating.description,
-			floating.promptGuidelines?.join("\n") ?? "",
-		];
+		const floatingGuideline = floating.promptGuidelines?.join("\n") ?? "";
+		assert.match(floatingGuideline, /a floating pane that stays in place/u);
+		const interactive = [guideline, floatingGuideline];
 		for (const guidance of interactive) {
 			assert.match(
 				guidance,
@@ -658,10 +652,6 @@ test("ordinary tool supplies the same structured outcome and never opens a windo
 			assert.match(guidance, /unless the operator explicitly asks you to show/u);
 			assert.match(guidance, /complete report/u);
 			assert.match(guidance, /include its ID and title/u);
-			assert.match(guidance, /Answer it by editing that document with markdown_live apply/u);
-			assert.match(guidance, /the Ask card shows that message/u);
-			assert.match(guidance, /call markdown_publish with show: true; it saves and shows in one call/u);
-			assert.match(guidance, /Do not take focus unless the operator asked to see it now/u);
 			assert.doesNotMatch(
 				guidance,
 				/operator's (?:focus|tab)|default|setting|agentPane/u,
@@ -674,6 +664,11 @@ test("ordinary tool supplies the same structured outcome and never opens a windo
 			/without waiting to be asked|floating/u,
 			"a native agent reports to its coordinator and shows nothing unprompted",
 		);
+		for (const description of [tool.description, floating.description]) {
+			assert.match(description, /call markdown_publish with show: true; it saves and shows in one call/u);
+			assert.match(description, /Do not take focus unless the operator asked to see it now/u);
+			assert.doesNotMatch(description, /without waiting to be asked/u, "standing guidance is a guideline");
+		}
 		const first = success(result.details);
 		assert.deepEqual(first.show, { op: "show", document: first.documentId });
 		assert.deepEqual(first.paneState, { status: "unknown" });
@@ -1094,10 +1089,10 @@ test("only a conversation that receives pane closure notices is told to expect t
 	const ordinary = createPublishTool({ store, paneNotices: true });
 	assert.match(ordinary.description, /a notice identifies the departed pane/u);
 	const native = createNativePublishTool({ durable: Durable, cwd: tmpdir() }, { store });
-	assert.match(native.description ?? "", /split on the left of the inherited pane/u);
+	assert.match(NATIVE_PUBLISH_GUIDANCE, /split on the left of the inherited pane/u);
 	assert.doesNotMatch(native.description ?? "", /without waiting to be asked/u);
 	for (const description of [
-		publishDescription("float"),
+		publishDescription(),
 		createPublishTool({ store }).description,
 		native.description ?? "",
 	]) {
