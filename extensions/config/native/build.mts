@@ -1,15 +1,21 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+	closeSync,
+	constants,
 	copyFileSync,
 	existsSync,
+	fstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
+import { access, readFile, stat } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -21,6 +27,17 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const shared = "../../../native-pane";
 const exec = promisify(execFile);
 export const INSTALL_BUSY = 75;
+export const INSTALL_UNCHANGED = 76;
+export const INSTALL_NOT_RETRIED = 77;
+const buildPaths = ["build.mts", "Package.swift", "Sources", "web", `${shared}/Package.swift`, `${shared}/Sources`];
+const digestPattern = /^sha256:[a-f0-9]{64}$/u;
+const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+type GitSource = { commit: string; modified: boolean };
+export type ConfigBuild = { contract: 1; config: 1; sourceDigest: string; source: string; git?: GitSource };
+type Log = (text: string) => void;
+const stderr: Log = (text) => {
+	process.stderr.write(text);
+};
 
 function files(root: string, directory: string): string[] {
 	return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
@@ -50,14 +67,88 @@ export function sourceDigest(root = directory): string {
 	return `sha256:${hash.digest("hex")}`;
 }
 
-async function run(command: string, args: string[], cwd = directory, timeout = 180_000): Promise<string> {
+async function git(args: string[]): Promise<string | undefined> {
+	const result = await exec("git", ["--no-optional-locks", ...args], {
+		cwd: directory,
+		timeout: 5_000,
+		killSignal: "SIGKILL",
+		maxBuffer: 128 * 1024,
+	}).catch(() => undefined);
+	return result?.stdout.trim();
+}
+
+async function gitSource(): Promise<GitSource | undefined> {
+	const commit = await git(["rev-parse", "--verify", "HEAD"]);
+	if (!commit || !commitPattern.test(commit)) return;
+	const status = await git([
+		"status",
+		"--porcelain",
+		"--untracked-files=all",
+		"--ignored=matching",
+		"--",
+		...buildPaths,
+	]);
+	if (status !== undefined) return { commit, modified: status !== "" };
+}
+
+function parseGit(value: unknown): GitSource | undefined {
+	if (
+		value &&
+		typeof value === "object" &&
+		"commit" in value &&
+		"modified" in value &&
+		typeof value.commit === "string" &&
+		commitPattern.test(value.commit) &&
+		typeof value.modified === "boolean"
+	)
+		return { commit: value.commit, modified: value.modified };
+}
+
+export async function readConfigBuild(app: string): Promise<ConfigBuild | undefined> {
+	try {
+		const binary = join(app, executable);
+		if (!(await stat(binary)).isFile()) return undefined;
+		await access(binary, constants.X_OK);
+		const manifest = join(app, "Contents/Resources/build.json");
+		const info = await stat(manifest);
+		if (!info.isFile() || info.size > 8192) return undefined;
+		const record = JSON.parse(await readFile(manifest, "utf8")) as Partial<ConfigBuild> | null;
+		if (
+			record?.contract !== 1 ||
+			record.config !== 1 ||
+			typeof record.source !== "string" ||
+			!isAbsolute(record.source) ||
+			typeof record.sourceDigest !== "string" ||
+			!digestPattern.test(record.sourceDigest)
+		)
+			return undefined;
+		const git = parseGit(record.git);
+		return {
+			contract: 1,
+			config: 1,
+			source: record.source,
+			sourceDigest: record.sourceDigest,
+			...(git ? { git } : {}),
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+async function keepInstalled(installed: ConfigBuild | undefined, current: GitSource | undefined): Promise<boolean> {
+	const newer = installed?.git;
+	if (!current || !newer || current.modified || newer.modified || current.commit === newer.commit) return false;
+	return (await git(["merge-base", "--is-ancestor", current.commit, newer.commit])) !== undefined;
+}
+
+async function run(command: string, args: string[], cwd = directory, timeout = 180_000, log = stderr): Promise<string> {
 	try {
 		const result = await exec(command, args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
-		if (result.stderr) process.stderr.write(result.stderr);
+		if (result.stderr) log(result.stderr);
 		return result.stdout.trim();
 	} catch (error) {
-		if (error && typeof error === "object" && "stdout" in error) process.stderr.write(String(error.stdout));
-		if (error && typeof error === "object" && "stderr" in error) process.stderr.write(String(error.stderr));
+		if (error && typeof error === "object" && "stdout" in error) log(String(error.stdout));
+		if (error && typeof error === "object" && "stderr" in error) log(String(error.stderr));
 		throw error;
 	}
 }
@@ -115,34 +206,33 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 `;
 const plistTool = "/usr/libexec/PlistBuddy";
-async function stage(app: string, scratch: string): Promise<void> {
-	const digest = sourceDigest();
+async function stage(app: string, scratch: string, build: ConfigBuild, log?: Log): Promise<void> {
 	const flags = ["build", "-c", "release", "--product", "Config", "--scratch-path", scratch];
-	console.log(await run("swift", flags));
-	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000), "Config");
+	const output = await run("swift", flags, directory, 180_000, log);
+	if (log) log(`${output}\n`);
+	else console.log(output);
+	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000, log), "Config");
 	const resources = join(app, "Contents/Resources");
 	mkdirSync(dirname(join(app, executable)), { recursive: true });
 	copyFileSync(binary, join(app, executable));
 	stageWeb(resources);
-	if (digest !== sourceDigest()) throw new Error("Config sources changed during the build.");
-	writeFileSync(
-		join(resources, "build.json"),
-		`${JSON.stringify({ contract: 1, config: 1, sourceDigest: digest, source: checkout })}\n`,
-	);
+	if (build.sourceDigest !== sourceDigest()) throw new Error("Config sources changed during the build.");
+	writeFileSync(join(resources, "build.json"), `${JSON.stringify(build)}\n`);
 	writeFileSync(join(app, "Contents/Info.plist"), plist);
-	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000);
+	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000, log);
 }
-async function verifyDestination(app: string): Promise<void> {
+async function verifyDestination(app: string, log?: Log): Promise<void> {
 	if (!existsSync(app)) return;
 	const identity = await run(
 		plistTool,
 		["-c", "Print CFBundleIdentifier", join(app, "Contents/Info.plist")],
 		directory,
 		5_000,
+		log,
 	);
 	if (identity !== bundleId) throw new Error(`Refusing to replace another app: ${app}`);
 }
-function swap(staged: string, app: string): void {
+function swap(staged: string, app: string, log: Log): void {
 	const previous = `${staged}.previous`;
 	const replacing = existsSync(app);
 	if (replacing) renameSync(app, previous);
@@ -152,40 +242,173 @@ function swap(staged: string, app: string): void {
 		if (replacing) renameSync(previous, app);
 		throw error;
 	}
-	if (replacing) rmSync(previous, { recursive: true });
+	if (replacing) {
+		try {
+			rmSync(previous, { recursive: true });
+		} catch (error) {
+			log(`Config was replaced, but the previous bundle could not be removed: ${String(error)}\n`);
+		}
+	}
 }
-async function install(app: string): Promise<number> {
-	if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("Use an absolute path ending in .app.");
+function readFailure(path: string): string | null | undefined {
+	try {
+		const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+		try {
+			const info = fstatSync(fd);
+			if (!info.isFile() || info.size !== 72) return null;
+			const text = readFileSync(fd, "utf8");
+			const digest = text.slice(0, -1);
+			return text.endsWith("\n") && digestPattern.test(digest) ? digest : null;
+		} finally {
+			closeSync(fd);
+		}
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
+	}
+}
+
+function recordFailure(path: string, digest: string): void {
+	const temporary = `${path}.${randomUUID()}`;
+	writeFileSync(temporary, `${digest}\n`, { flag: "wx", mode: 0o600 });
+	try {
+		renameSync(temporary, path);
+	} finally {
+		rmSync(temporary, { force: true });
+	}
+}
+
+function openLog(app: string): number {
+	const fd = openSync(
+		`${app}.update.log`,
+		constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+		0o600,
+	);
+	try {
+		if (!fstatSync(fd).isFile()) throw new Error("The Config build log must be a regular file.");
+		return fd;
+	} catch (error) {
+		closeSync(fd);
+		throw error;
+	}
+}
+
+function report(message: { kind: "started" } | { kind: "failure"; reason: string }): void {
+	if (process.connected) process.send?.(message, () => {});
+}
+
+function bestEffort(action: () => void, message: string, log: Log): void {
+	try {
+		action();
+	} catch (error) {
+		log(`${message}: ${String(error)}\n`);
+	}
+}
+
+async function buildUnderLock(
+	app: string,
+	build: ConfigBuild,
+	background: boolean,
+	failure: string | null | undefined,
+) {
 	const parent = dirname(app);
-	mkdirSync(parent, { recursive: true, mode: 0o700 });
-	let release: (() => Promise<void>) | undefined;
+	const staged = join(parent, `.config-stage-${randomUUID()}.app`);
+	const failurePath = `${app}.update.failed`;
+	const fd = background ? openLog(app) : undefined;
+	const log: Log = (text) => {
+		if (fd === undefined) stderr(text);
+		else {
+			try {
+				writeSync(fd, text);
+			} catch (error) {
+				stderr(`${String(error)}\n`);
+			}
+		}
+	};
+	try {
+		if (background) {
+			report({ kind: "started" });
+			log(`Config build for ${build.sourceDigest}\n`);
+		}
+		await verifyDestination(app, log);
+		await stage(staged, join(parent, `.${app.slice(parent.length + 1)}-swift`), build, background ? log : undefined);
+		swap(staged, app, log);
+		if (typeof failure === "string")
+			bestEffort(() => rmSync(failurePath, { force: true }), "Could not clear the Config failure record", log);
+		if (background) log(`Built ${app}\n`);
+		else console.log(`Built ${app}`);
+	} catch (error) {
+		if (background) {
+			log(`${String(error)}\n`);
+			// Leave unrecognised records untouched.
+			if (failure !== null)
+				bestEffort(
+					() => recordFailure(failurePath, build.sourceDigest),
+					"Could not save the Config failure record",
+					log,
+				);
+		}
+		throw error;
+	} finally {
+		bestEffort(() => rmSync(staged, { recursive: true, force: true }), "Could not remove the staged Config app", log);
+		if (fd !== undefined) bestEffort(() => closeSync(fd), "Could not close the Config build log", stderr);
+	}
+}
+
+async function install(app: string, mode?: "auto" | "explicit"): Promise<number> {
+	if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("Use an absolute path ending in .app.");
+	mkdirSync(dirname(app), { recursive: true, mode: 0o700 });
+	let release: () => Promise<void>;
 	try {
 		release = await lockfile.lock(app, { realpath: false, stale: 30_000 });
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ELOCKED") return INSTALL_BUSY;
 		throw error;
 	}
-	const staged = join(parent, `.config-stage-${randomUUID()}.app`);
 	try {
-		await verifyDestination(app);
-		await stage(staged, join(parent, `.${app.slice(parent.length + 1)}-swift`));
-		swap(staged, app);
-		console.log(`Built ${app}`);
+		const digest = sourceDigest();
+		const installed = mode === "auto" ? await readConfigBuild(app) : undefined;
+		if (installed?.sourceDigest === digest) return INSTALL_UNCHANGED;
+		const git = await gitSource();
+		if (mode === "auto" && (await keepInstalled(installed, git))) return INSTALL_UNCHANGED;
+		const failure = readFailure(`${app}.update.failed`);
+		if (mode === "auto" && failure === digest) return INSTALL_NOT_RETRIED;
+		const build: ConfigBuild = {
+			contract: 1,
+			config: 1,
+			sourceDigest: digest,
+			source: checkout,
+			...(git ? { git } : {}),
+		};
+		await buildUnderLock(app, build, mode !== undefined, failure);
 		return 0;
 	} finally {
-		try {
-			rmSync(staged, { recursive: true, force: true });
-		} finally {
-			await release();
-		}
+		await release().catch((error) => stderr(`Could not release the Config install lock: ${String(error)}\n`));
 	}
+}
+
+async function backgroundInstall(args: string[]): Promise<number> {
+	const [app, mode] = args;
+	try {
+		if (!app || args.length !== 2 || (mode !== "auto" && mode !== "explicit"))
+			throw new Error("Invalid Config update request.");
+		return await install(app, mode);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		report({ kind: "failure", reason: reason.replace(/\s+/gu, " ").slice(0, 512) });
+		return 1;
+	}
+}
+
+function defaultAgentDir(): string {
+	return process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
 }
 
 async function main(args: string[]): Promise<number> {
 	if (process.platform !== "darwin") throw new Error("Config builds only on macOS.");
 	const output = resolve(process.env.CONFIG_BUILD_DIR || join(directory, ".build"));
 	const app = join(output, "Config.app");
-	const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+	if (args[0] === "update") return backgroundInstall(args.slice(1));
+	const agentDir = defaultAgentDir();
 	if (args[0] === "test" && args.length === 1) {
 		await test();
 		return 0;
