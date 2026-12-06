@@ -19,6 +19,8 @@ import {
 	descriptor,
 	finish,
 	fits,
+	historyReadText,
+	historySearchText,
 	input,
 	integer,
 	object,
@@ -118,14 +120,16 @@ export function durableContribution(source: string): DurableContribution {
 						description: SEARCH_DESCRIPTION,
 						parameters: SEARCH_PARAMETERS,
 						replay: "safe",
-						execute: async (args, api, context) => nativeResult(await search(api, sessionId, args, context)),
+						execute: async (args, api, context) =>
+							nativeResult(await search(api, sessionId, args, context), historySearchText),
 					}),
 					defineTool({
 						name: "history_read",
 						description: READ_DESCRIPTION,
 						parameters: READ_PARAMETERS,
 						replay: "safe",
-						execute: async (args, api, context) => nativeResult(await read(api, sessionId, args, context)),
+						execute: async (args, api, context) =>
+							nativeResult(await read(api, sessionId, args, context), historyReadText),
 					}),
 				],
 			});
@@ -133,8 +137,8 @@ export function durableContribution(source: string): DurableContribution {
 	};
 }
 
-function nativeResult(value: unknown): Durable.ToolExecutionResult {
-	const { content, details } = toolResult(value);
+function nativeResult(value: RecordValue, text: (value: RecordValue) => string): Durable.ToolExecutionResult {
+	const { content, details } = toolResult(value, text);
 	return { output: content, details };
 }
 

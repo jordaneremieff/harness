@@ -99,12 +99,12 @@ This lists raw `compaction` and `branch_summary` entries with their navigation
 IDs. Add a query to search their summaries. It does not select custom messages
 that quote summaries or expand the summaries into their underlying transcript.
 
-Filtered responses echo `filter` and report `excluded`, the number of visited
-entries rejected by that filter in this call. Rejected entries consume visits
+Filtered responses echo `filter` and report `excluded` when the filter rejects
+any visited entries in this call. Rejected entries consume visits
 but no text-slot, scan-byte, or match budget. Selection does not read rejected
 entries' content or unrelated metadata. Identity and parent validation still
 apply. A filtered empty page with `visit_limit` is not absence; follow `next`.
-The `coverage` exclusions below remain unchanged for selected entries.
+The selected mode's field exclusions still apply to selected entries.
 
 Every filtered continuation includes the same filter, even at entry boundaries.
 Copy `next` intact and repeat the query and limits. There is no stored query or
@@ -163,11 +163,11 @@ Traversal bounds are explicit:
 - A value whose pointer would exceed the reader's `LIMITS.pointerUnits` limit is
   not read.
 
-The response reports `nodesVisited` in place of `slotsVisited` and a `skipped`
-object with `depth` and `pointerLength` counts for the values that the last two
-rules left unexamined in this call. A nonzero count makes the page partial even
-when the walk reaches `ancestry_exhausted`; `coverage` states the mode's scope.
-Skipped values have no continuation.
+A `node_limit` result reports `nodesVisited`. The response reports nonzero
+`skipped.depth` and `skipped.pointerLength` counts for the values that the last
+two rules left unexamined in this call. These skips make `coverage` incomplete
+even when the walk reaches `ancestry_exhausted`; skipped values have no
+continuation.
 
 A continuation carries `mode` and a `position`: the content block index and the
 child indexes below `arguments`, with object children in stored key order.
@@ -221,8 +221,11 @@ It is not a whole-session absence claim. Text search covers summaries,
 string content, text and non-redacted thinking blocks, bash command and output,
 full-output save errors from user Bash, message errors, entry names, and labels. It does not search structured details,
 custom data, tool arguments, images, signatures, or arbitrary fields;
-[argument search](#argument-search) covers tool-call argument strings. The
-response states each mode's exclusions even when it has no matches.
+[argument search](#argument-search) covers tool-call argument strings. The tool
+description states each mode's scope. Search results report `coverage` as
+`"complete"` for the selected scope or `"incomplete: …"` with the reason and
+whether a continuation is available. The result keeps the entry visit count;
+other scan counters appear only when their limit stops the walk.
 
 `unknown_entry`, `missing_parent`, and `cycle` describe separate boundaries.
 They return `next: null` and `gap` metadata with the affected ID and action,
@@ -279,9 +282,11 @@ is not part of the retained tool-result message. History does not recover data
 that Pi never stored, follow an output-file path, or interpret a tool's private
 result format.
 
-Controls use reversible JSON escapes, including terminal control characters.
-Parsing the JSON restores the exact source substring. Responses contain no
-rendered image blocks and no duplicate source payload in tool `details`.
+Both tools return compact JSON with retained evidence, entry identities,
+exact continuations and gaps. Control characters use reversible JSON escapes;
+parsing restores the exact source substring. The text omits repeated usage
+notices and the byte count of a read page. Responses contain no rendered image
+blocks and leave tool `details` empty.
 
 ## Bounds and lifecycle
 
@@ -348,9 +353,10 @@ Semantic differences from the ordinary tools, all named in the tool results:
   returned `position` (`message` and `block`) with `fromId` and `offset`.
   `block: -1` selects the message content field, array indexes select content
   blocks, and the content-array length selects the message error field (zero
-  for string or absent content). Each call counts examined message content
-  fields, all content blocks including skipped non-text/redacted blocks, and
-  error fields in `candidatesVisited`. The physical-candidate cap is independent
+  for string or absent content). The candidate count includes examined message
+  content fields, all content blocks including skipped non-text/redacted blocks,
+  and error fields. `candidate_limit` results report `candidatesVisited`. The
+  physical-candidate cap is independent
   of the text-slot, entry, byte, match and output caps; `candidate_limit` returns
   the next physical position. Cancellation is checked at each candidate. Resume
   starts directly at that position without enumerating earlier messages or

@@ -102,9 +102,62 @@ function escapeJson(value: unknown): string {
 		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
 	);
 }
-export function toolResult(value: unknown) {
-	return { content: [{ type: "text" as const, text: escapeJson(value) }], details: {} };
+export function toolResult<T>(value: T, text: (value: T) => string = escapeJson) {
+	return { content: [{ type: "text" as const, text: text(value) }], details: {} };
 }
+
+const SEARCH_STOPS: Record<string, string> = {
+	visit_limit: "entry visit limit",
+	slot_limit: "text slot limit",
+	candidate_limit: "physical candidate limit",
+	node_limit: "argument node limit",
+	scan_limit: "scan byte limit",
+	match_limit: "match limit",
+	output_limit: "output limit",
+	unknown_entry: "start entry unavailable",
+	missing_parent: "parent entry missing",
+	cycle: "parent chain repeats",
+};
+
+export function historySearchText(value: RecordValue): string {
+	const {
+		notice: _notice,
+		coverage: _coverage,
+		excluded,
+		nodesVisited,
+		candidatesVisited,
+		slotsVisited,
+		scannedBytes,
+		skipped,
+		matches,
+		...page
+	} = value;
+	const status = String(page.status);
+	const limits: string[] = [];
+	if (status !== "ancestry_exhausted")
+		limits.push(`${SEARCH_STOPS[status] ?? status}; ${page.next ? "follow next" : "no continuation"}`);
+	const skips = Object.fromEntries(Object.entries(object(skipped) ? skipped : {}).filter(([, count]) => count !== 0));
+	const hasSkips = Object.keys(skips).length > 0;
+	if (hasSkips) limits.push("argument values skipped; no continuation for those values");
+	return escapeJson({
+		coverage: limits.length ? `incomplete: ${limits.join("; ")}` : "complete",
+		...page,
+		...(status === "slot_limit" ? { slotsVisited } : {}),
+		...(status === "candidate_limit" ? { candidatesVisited } : {}),
+		...(status === "node_limit" ? { nodesVisited } : {}),
+		...(status === "scan_limit" ? { scannedBytes } : {}),
+		...(excluded ? { excluded } : {}),
+		...(hasSkips ? { skipped: skips } : {}),
+		matches: (matches as RecordValue[]).map(({ action: _action, ...match }) => match),
+	});
+}
+
+export function historyReadText(value: RecordValue): string {
+	const { notice: _notice, offsetUnit: _offsetUnit, bytes: _bytes, ...page } = value;
+	return escapeJson(page);
+}
+
+/** Use the full envelope so presentation does not change page boundaries. */
 export function fits(value: unknown, cap: number): boolean {
 	return Buffer.byteLength(JSON.stringify(toolResult(value)), "utf8") <= cap;
 }

@@ -127,7 +127,7 @@ test("ordinary Pi session loads history and executes source-filtered retrieval a
 				[tool],
 			);
 			assert.equal(filtered.status, "ancestry_exhausted");
-			assert.equal(filtered.scannedBytes, Buffer.byteLength("release approved"));
+			assert.equal(filtered.coverage, "complete");
 			assert.deepEqual(
 				filtered.matches.map((hit: { entry: { id: string } }) => hit.entry.id),
 				[target],
@@ -155,7 +155,7 @@ test("ordinary Pi session loads history and executes source-filtered retrieval a
 						status: filtered.status,
 						visited: filtered.visited,
 						excluded: filtered.excluded,
-						scannedBytes: filtered.scannedBytes,
+						coverage: filtered.coverage,
 						matchedRole: filtered.matches[0].entry.role,
 						excerpt: filtered.matches[0].excerpt,
 					},

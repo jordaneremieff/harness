@@ -24,9 +24,9 @@ interface SearchMatch {
 interface SearchResult {
 	status: string;
 	visited: number;
-	slotsVisited: number;
-	candidatesVisited: number;
-	scannedBytes: number;
+	slotsVisited?: number;
+	candidatesVisited?: number;
+	scannedBytes?: number;
 	currentLeafId: number | null;
 	startId: number | null;
 	matches: SearchMatch[];
@@ -143,14 +143,14 @@ test("native text traversal counts bounded work and resumes without a prefix sca
 	const first = await search({ query: "absent" });
 	assert.equal(first.status, "slot_limit");
 	assert.equal(first.slotsVisited, 512);
-	assert.equal(first.candidatesVisited, 513);
-	assert.equal(first.scannedBytes, 512);
+	assert.equal(first.candidatesVisited, undefined);
+	assert.equal(first.scannedBytes, undefined);
 	assert.equal(typeVisits, 512);
 	assert.equal(first.next?.position.block, 512);
 	assert.equal(first.next?.position.message, 0);
 	const second = await search({ query: "absent", ...first.next });
 	assert.equal(second.status, "slot_limit");
-	assert.equal(second.candidatesVisited, 512);
+	assert.equal(second.candidatesVisited, undefined);
 	assert.equal(typeVisits, 1024);
 	assert.equal(second.next?.position.block, 1024);
 });
@@ -183,7 +183,6 @@ test("native non-text blocks and empty messages consume physical work without re
 		const before = typeVisits;
 		const result = await search({ query: "target", ...cursor });
 		assert.ok(typeVisits - before <= 1024);
-		assert.ok(result.candidatesVisited <= 1024);
 		pointers.push(...result.matches.map((match) => match.pointer));
 		if (result.next === null) {
 			assert.equal(result.status, "ancestry_exhausted");
@@ -191,8 +190,8 @@ test("native non-text blocks and empty messages consume physical work without re
 		}
 		assert.equal(result.status, "candidate_limit");
 		assert.equal(result.candidatesVisited, 1024);
-		assert.equal(result.slotsVisited, 0);
-		assert.equal(result.scannedBytes, 0);
+		assert.equal(result.slotsVisited, undefined);
+		assert.equal(result.scannedBytes, undefined);
 		minimumBlock = result.next.position.block;
 		cursor = result.next;
 	}
@@ -202,7 +201,7 @@ test("native non-text blocks and empty messages consume physical work without re
 	const empty = await emptyMessages({ query: "absent" });
 	assert.equal(empty.status, "candidate_limit");
 	assert.equal(empty.candidatesVisited, 1024);
-	assert.equal(empty.slotsVisited, 0);
+	assert.equal(empty.slotsVisited, undefined);
 	assert.equal(empty.next?.position.message, 512);
 });
 
@@ -258,9 +257,9 @@ test("native physical cursors preserve pointers, filters, overlap, Unicode and o
 			maxOutputBytes: 4096,
 			...cursor,
 		});
-		assert.ok(result.candidatesVisited <= 1024);
-		assert.ok(result.slotsVisited <= 512);
-		assert.ok(result.scannedBytes <= 2048);
+		assert.ok((result.candidatesVisited ?? 0) <= 1024);
+		assert.ok((result.slotsVisited ?? 0) <= 512);
+		assert.ok((result.scannedBytes ?? 0) <= 2048);
 		if (calls === 0) assert.equal(result.excluded, 1);
 		for (const match of result.matches) {
 			assert.equal(text.slice(match.offset, match.endOffset), query);
@@ -297,7 +296,7 @@ test("native search refuses retired text-slot cursors and incomplete physical co
 		/physical candidate/,
 	);
 	const listed = await search({ maxMatches: 1 });
-	assert.equal(listed.candidatesVisited, 0);
+	assert.equal(listed.candidatesVisited, undefined);
 });
 
 test("history contribution serves model-issued search and read calls over the real Harness", async (t) => {
