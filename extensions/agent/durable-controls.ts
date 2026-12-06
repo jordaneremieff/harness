@@ -67,7 +67,7 @@ import {
 	type RequestContext,
 } from "./request-context.ts";
 import { recoverFailedDelegations } from "./delegated-recovery.ts";
-import { requestHasOpenWork } from "./open-work.ts";
+import { recordDependencyMarks, requestHasOpenWork, type PassiveResult } from "./open-work.ts";
 import { ProfileDoc, refreshManagedInstructions } from "./profile.ts";
 import { existsSync } from "node:fs";
 import type { PrimaryIntentClaim } from "./effort-presence.ts";
@@ -239,6 +239,7 @@ export type DeliveryIntent = {
 	readonly operationId: string | null;
 	readonly submissionId: SubmissionId | null;
 	readonly origin: DeliveryOrigin;
+	readonly passiveResult?: true;
 };
 
 /** One settled result waiting for its owner to acknowledge it. */
@@ -252,6 +253,7 @@ export type DeliveryReceipt = {
 	readonly operationId: string | null;
 	/** Admission origin copied from the intent; the reader rejects a missing or malformed value. */
 	readonly origin?: DeliveryOrigin;
+	readonly passiveResult?: true;
 	readonly status: "done" | "unanswered";
 	readonly entryId: EntryId | null;
 	readonly answerEntryId: EntryId | null;
@@ -283,8 +285,9 @@ export type DeliveryReport = {
 	readonly direct?: boolean;
 	/** Explicit peer attention interrupts at the next native boundary, not the next answer. */
 	readonly steer?: boolean;
-	/** Opted-in thread subscribers receive a passive native entry, not a model turn. */
+	/** Passive reports carry no result. A quiet final report still delivers its request's result. */
 	readonly passive?: boolean;
+	readonly passiveResult?: true;
 	/** Thread-keyed pending projection updated in the acknowledgment transaction. */
 	readonly threadId?: string;
 	/** Title and display body from the defining thread event, not parsed notice text. */
@@ -364,6 +367,10 @@ export interface DurableSubmitParams {
 	readonly requestId: string;
 	/** When absent, the submission runs but retains no external receipt. */
 	readonly ownerId?: string;
+	/** The requester opted out of a wake for a successful answer. */
+	readonly passiveResult?: boolean;
+	/** On the return route only: evidence for a result whose requester opted out. */
+	readonly quietResult?: PassiveResult;
 	readonly whenBusy?: "steer" | "followUp" | "reject";
 	readonly operationId?: string;
 	readonly origin?: DeliveryOrigin;
@@ -399,6 +406,7 @@ interface RichSubmitParams {
 	readonly requestId: string;
 	readonly requester: string;
 	readonly replyTo?: string;
+	readonly passiveResult?: boolean;
 	readonly origin: DeliveryOrigin;
 	readonly whenBusy?: "steer" | "followUp" | "reject";
 	readonly operationId?: string;
@@ -450,6 +458,7 @@ async function inputPlacement(tx: Tx, submissionId: SubmissionId): Promise<Place
 interface DeliveryAdmission {
 	readonly requestId: string;
 	readonly ownerId: string;
+	readonly passiveResult?: boolean;
 	readonly message: UserInput;
 	readonly whenBusy?: "steer" | "followUp" | "reject";
 	readonly operationId?: string;
@@ -525,6 +534,7 @@ export async function recordDeliveryIntent(
 			operationId: admission.operationId ?? null,
 			submissionId,
 			origin: admission.origin,
+			...(admission.passiveResult === true && admission.origin === "model" ? { passiveResult: true } : {}),
 		},
 		true,
 	);
@@ -843,6 +853,7 @@ async function ownedAdmissionIntent(
 			message,
 			...(whenBusy === undefined ? {} : { whenBusy }),
 			...(operationId === undefined ? {} : { operationId }),
+			...(params.passiveResult === true ? { passiveResult: true } : {}),
 			origin,
 			...(params.checkInMinutes === undefined ? {} : { checkInMinutes: params.checkInMinutes }),
 			...(params.senderIdentity === undefined ? {} : { senderIdentity: params.senderIdentity }),
@@ -935,6 +946,7 @@ async function admitConversation(
 		inputClass: label.class,
 		expectsAnswer: ownerId !== undefined || params.requestContext !== undefined,
 		stateNotesOnly: params.stateNotesOnly === true,
+		quietResult: params.quietResult,
 	};
 	const preserveOnStop = quietWhileStopped(label.class, quietness.expectsAnswer);
 	const results = preserveOnStop ? (params.arrivedResults ?? []) : [];
@@ -948,6 +960,9 @@ async function admitConversation(
 	const admitQuiet = async (tx: Tx, reason: QuietReason): Promise<SubmissionId> => {
 		const at = now();
 		const entry = quietInputEntry(message, { ...label, requestId }, reason, at);
+		// A declaration after this write sees the arrival even before the transport acknowledges the body.
+		if (reason === "passive-result" && params.quietResult)
+			await recordDependencyMarks(tx, conversation.id, params.quietResult.marks);
 		const admitted = await admitPassiveWrite(tx, conversation, requestId, entry);
 		if (reason === "stopped" && params.senderIdentity !== undefined && (label.class === "result" || results.length > 0))
 			await observeStoppedResult(tx, conversation.id, params.senderIdentity, results, at);
@@ -1682,12 +1697,15 @@ export async function undeliveredForOwner(
  * acknowledgement, so a retry never reopens a delivered report.
  */
 type RecordReportParams = {
+	/** Drop this result notice if the request no longer has open work. */
+	readonly recoveryWork?: DeliveryReport["recoveryWork"];
 	readonly ownerId: string;
 	readonly senderIdentity: string;
 	readonly message: string;
 	readonly requestId: string;
 	readonly replyTo?: string;
 	readonly passive?: boolean;
+	readonly passiveResult?: true;
 	/** The report reaches only its owner; while the owner has no live endpoint it waits without a fallback copy. */
 	readonly direct?: boolean;
 	readonly intervention?: ReportIntervention;
@@ -1702,8 +1720,12 @@ export async function recordReport(
 	return harness.commit((tx) => recordReportInTransaction(tx, params), context);
 }
 
-function directField(params: RecordReportParams): { direct?: true } {
-	return params.direct === true ? { direct: true } : {};
+function reportDeliveryOptions(params: RecordReportParams) {
+	return {
+		...(params.direct === true ? { direct: true as const } : {}),
+		...(params.passiveResult === true ? { passiveResult: true as const } : {}),
+		...(params.recoveryWork === undefined ? {} : { recoveryWork: params.recoveryWork }),
+	};
 }
 
 /** Capacity capture and source validation share one commit with their retained report. */
@@ -1734,7 +1756,7 @@ export async function recordReportInTransaction(tx: Tx, params: RecordReportPara
 		message,
 		replyTo: replyTo ?? null,
 		...(passive === undefined ? {} : { passive }),
-		...directField(params),
+		...reportDeliveryOptions(params),
 		...(intervention === undefined ? {} : { intervention }),
 		acknowledged: false,
 		createdAt: Date.now(),
@@ -1799,6 +1821,7 @@ function receiptRow(intent: DeliveryIntent, record: SettledInputRecord, answer: 
 		conversationId: intent.conversationId,
 		operationId: intent.operationId,
 		origin: intent.origin,
+		...(intent.passiveResult === true ? { passiveResult: true } : {}),
 		status: record.status,
 		entryId: record.entry ?? null,
 		answerEntryId: record.status === "done" ? record.answer : null,

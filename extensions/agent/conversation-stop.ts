@@ -9,7 +9,7 @@ import { taskPathCrossesBackground } from "./abort-scope.ts";
 import { discardDispatches, stoppedDispatchLinks } from "./delegated-recovery.ts";
 import { retainedReport, storeDeliveryRow } from "./delivery-store.ts";
 import { canonicalIdentity } from "./native-identity.ts";
-import { openWorkItems } from "./open-work.ts";
+import { openWorkItems, workNeedsResult, type PassiveResult } from "./open-work.ts";
 import type { ResultReference } from "./result-schema.ts";
 import { UnplacedInputsDoc } from "./unplaced-inputs.ts";
 import { copyJson } from "@earendil-works/chord/json";
@@ -196,7 +196,7 @@ export function quietWhileStopped(inputClass: InputClass, expectsAnswer: boolean
 }
 
 /** Why an input was kept in the transcript without a run. */
-export type QuietReason = "stopped" | "state-note" | "thread-storage";
+export type QuietReason = "stopped" | "state-note" | "passive-result" | "thread-storage";
 
 /**
  * The quiet decision of one new admission, read in its commit so that an abort cannot fall between the decision and
@@ -205,14 +205,26 @@ export type QuietReason = "stopped" | "state-note" | "thread-storage";
 export async function admissionQuietness(
 	tx: Tx,
 	conversationId: ConversationId,
-	input: { readonly inputClass: InputClass; readonly expectsAnswer: boolean; readonly stateNotesOnly: boolean },
+	input: {
+		readonly inputClass: InputClass;
+		readonly expectsAnswer: boolean;
+		readonly stateNotesOnly: boolean;
+		readonly quietResult?: PassiveResult;
+	},
 ): Promise<QuietReason | undefined> {
-	if (input.stateNotesOnly && input.inputClass === "result" && !input.expectsAnswer) return "state-note";
 	if (!quietWhileStopped(input.inputClass, input.expectsAnswer)) return undefined;
-	return (await isStopped(tx, conversationId)) ? "stopped" : undefined;
+	if (input.stateNotesOnly && input.inputClass === "result") return "state-note";
+	if (await isStopped(tx, conversationId)) return "stopped";
+	if (
+		input.quietResult &&
+		(input.inputClass === "result" || input.inputClass === "report") &&
+		!(await workNeedsResult(tx, conversationId, input.quietResult))
+	)
+		return "passive-result";
+	return undefined;
 }
 
-const QUIET_NOTICES: Readonly<Record<QuietReason, (inputClass: InputClass) => string>> = {
+const QUIET_NOTICES: Readonly<Record<Exclude<QuietReason, "passive-result">, (inputClass: InputClass) => string>> = {
 	stopped: (inputClass) =>
 		`This ${inputClass} arrived while this conversation was stopped. It started no run; read it with the next input.`,
 	"state-note": () =>
@@ -228,9 +240,13 @@ export function quietInputEntry(
 	reason: QuietReason,
 	timestamp: number,
 ) {
-	const notice = QUIET_NOTICES[reason](label.class);
+	const notice = reason === "passive-result" ? undefined : QUIET_NOTICES[reason](label.class);
 	const content: UserInput =
-		typeof message === "string" ? `${notice}\n\n${message}` : [{ type: "text", text: notice }, ...message];
+		notice === undefined
+			? message
+			: typeof message === "string"
+				? `${notice}\n\n${message}`
+				: [{ type: "text", text: notice }, ...message];
 	return {
 		kind: QUIET_INPUT_ENTRY_KIND,
 		model: [{ role: "user" as const, content, timestamp }],

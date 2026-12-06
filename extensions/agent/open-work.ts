@@ -27,7 +27,13 @@ import {
 	type ToolExecutionResult,
 	type Tx,
 } from "@earendil-works/pi-durable";
-import { DeliveryRowDoc, reportKey, retainedReportRequest, storeDeliveryRow } from "./delivery-store.ts";
+import {
+	DeliveryRowDoc,
+	reportKey,
+	retainedIntent,
+	retainedReportRequest,
+	storeDeliveryRow,
+} from "./delivery-store.ts";
 import { recordReportInTransaction, type DeliveryReceipt, type DeliveryReport } from "./durable-controls.ts";
 import { discardDispatches } from "./delegated-recovery.ts";
 import { canonicalIdentity } from "./native-identity.ts";
@@ -491,6 +497,52 @@ export async function openWorkItems(reader: OpenWorkReader, conversationId: Conv
 	return (await currentItems(reader, conversationId)).filter(isOpen);
 }
 
+/** A successful return can arrive as context unless the recipient needs it to resume open work. */
+export type PassiveResult = { readonly marks: readonly DependencyMark[]; readonly incomplete: boolean };
+
+export async function workNeedsResult(tx: Tx, id: ConversationId, result: PassiveResult): Promise<boolean> {
+	const items = await openWorkItems(tx, id);
+	if (!items.length) return false;
+	const prior = (await tx.doc(OpenWorkDoc, id)).arrivals ?? [];
+	return items.some((item) =>
+		item.results.some((expected) => {
+			const state = markedState(result.marks, expected);
+			if (state !== undefined) return state === "arrived";
+			// A bounded batch can omit an awaited member of the same producer's answer group.
+			return (
+				result.incomplete &&
+				result.marks.some((m) => m.sessionId === expected.sessionId) &&
+				markedState(prior, expected) !== "arrived"
+			);
+		}),
+	);
+}
+
+/** A later batch can deliver a new dependency of work declared after the group's quiet body arrived. */
+export async function notifyLateDependencies(
+	tx: Tx,
+	id: ConversationId,
+	self: string,
+	arrived: readonly DependencyMark[],
+): Promise<void> {
+	const prior = (await tx.doc(OpenWorkDoc, id)).arrivals ?? [];
+	const fresh = arrived.filter((mark) => markedState(prior, mark) !== "arrived");
+	if (!fresh.length) return;
+	for (const item of await openWorkItems(tx, id)) {
+		if (item.recovered) continue; // Recovered work has its own result notice.
+		const mark = fresh.find((candidate) => item.results.some((expected) => markMatches(expected, candidate)));
+		if (!mark) continue;
+		const { state: _state, ...reference } = mark;
+		await recordReportInTransaction(tx, {
+			ownerId: self,
+			senderIdentity: self,
+			requestId: `result-ready:${item.submissionId}:${mark.sessionId}:${mark.submissionId}`,
+			message: `A result for open request ${item.requestId} arrived. Read: agent_inspect(${JSON.stringify({ view: "result", ...reference })})`,
+			recoveryWork: { conversationId: id, requestId: item.requestId },
+		});
+	}
+}
+
 /** True while a request's declared work is open; a check-in of that request continues until then. */
 export async function requestHasOpenWork(
 	reader: OpenWorkReader,
@@ -859,12 +911,19 @@ async function finalReport(
 ): Promise<DeliveryReport> {
 	const close = item.close;
 	if (close === undefined) throw new Error("A final report requires a closed item");
+	const intent =
+		close.status === "done" && item.origin === "model" && message.trim() !== ""
+			? await retainedIntent(tx, conversationId, item.requestId)
+			: undefined;
 	const report = await recordReportInTransaction(tx, {
 		storageId,
 		ownerId: item.replyTo,
 		senderIdentity: canonicalIdentity(storageId, conversationId),
 		requestId: close.reportRequestId,
 		message: `${finalReportLabel(close.status, item.requestId)}\n\n${message}`,
+		...(intent?.passiveResult === true && intent.ownerId === item.replyTo && intent.submissionId === item.submissionId
+			? { passiveResult: true }
+			: {}),
 	});
 	// The row of a report to the declaring conversation is never pending: no delivery admits it as an input.
 	if (report.acknowledged || !finalReportToItself(storageId, report)) return report;

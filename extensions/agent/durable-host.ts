@@ -64,6 +64,7 @@ import {
 import { abortScopeConversations } from "./abort-scope.ts";
 import {
 	captureStoppedWork,
+	isStopped,
 	PENDING_TASKS_LIMIT,
 	recoverStoppedTasks,
 	stoppedResultStatus,
@@ -156,7 +157,14 @@ import {
 import { LiveObservationService, type ObservationScope } from "./live-observation.ts";
 import type { DurableCommand, DurableContributionHost } from "./durable-services.ts";
 import { reconcileResetClosures, resetConversation } from "./durable-reset.ts";
-import { OpenWorkDoc, closeOpenWork, openWorkItems, parseDependencyMarks, recordDependencyMarks } from "./open-work.ts";
+import {
+	OpenWorkDoc,
+	closeOpenWork,
+	notifyLateDependencies,
+	openWorkItems,
+	parseDependencyMarks,
+	recordDependencyMarks,
+} from "./open-work.ts";
 import { repairQueuedInputs, UnplacedWatchEnd } from "./unplaced-inputs.ts";
 import { TIMER_TASK_NAME, cancelTimer, listTimers, scheduleTimer, type TimerMode } from "./durable-timers.ts";
 import { parseDeliverAt } from "./timer-input.ts";
@@ -291,6 +299,19 @@ function modelRefFrom(value: unknown): ModelRef | null | undefined {
 		throw new TypeError("model requires non-empty provider and modelId strings");
 	}
 	return { provider: candidate.provider, modelId: candidate.modelId };
+}
+
+function returnEvidence(params: RequestParams | undefined) {
+	const delivered = params?.deliveredResults;
+	if (delivered !== undefined) validateContinuityDelivered(delivered);
+	const marks = params?.dependencyMarks === undefined ? [] : parseDependencyMarks(params.dependencyMarks);
+	const arrived = marks.filter((mark) => mark.state === "arrived");
+	const incomplete = requestBoolean(params, "resultEvidenceIncomplete") === true;
+	const quietResult =
+		requestBoolean(params, "passiveResult") === true && marks.length > 0 && (incomplete || arrived.length > 0)
+			? { marks, incomplete }
+			: undefined;
+	return { marks, arrived, delivered, quietResult };
 }
 
 function messageFrom(value: unknown): DurableSubmitParams["message"] {
@@ -1040,6 +1061,7 @@ export class DurableHost {
 					...(taskSender === undefined ? {} : { taskSender }),
 				},
 				origin,
+				...optionalParam("passiveResult", requestBoolean(params, "passiveResult")),
 				...optionalParam("replyTo", requestString(params, "replyTo")),
 				...optionalParam("whenBusy", this.busyMode(params)),
 				...optionalParam("operationId", requestString(params, "operationId")),
@@ -1072,6 +1094,25 @@ export class DurableHost {
 				: message;
 		return { annotated, recoveryRequests };
 	}
+	private async recordReturn(
+		tx: Tx,
+		id: ConversationId,
+		evidence: ReturnType<typeof returnEvidence>,
+		hints: readonly string[],
+		quietReplay: boolean,
+	) {
+		const { arrived, marks, quietResult } = evidence;
+		if (quietReplay && quietResult && arrived.length && !(await isStopped(tx, id)))
+			await notifyLateDependencies(tx, id, this.identity(id), arrived);
+		await recordDependencyMarks(tx, id, marks);
+		const ids = await receivedDelegations(tx, id, marks, this.now());
+		if (!arrived.length || !ids.length) return;
+		for (const item of (await tx.doc(OpenWorkDoc, id)).items) {
+			if (ids.includes(item.requestId) && !hints.includes(item.requestId) && recoveryRecipients([item], arrived).length)
+				await noticeEarlyResult(tx, id, this.identity(id), item, this.now());
+		}
+	}
+
 	private async submitRequest(params: RequestParams | undefined, context: Context): Promise<unknown> {
 		const communication =
 			params?.communication === undefined ? undefined : (parseCommunication(params.communication) ?? null);
@@ -1089,32 +1130,20 @@ export class DurableHost {
 			throw new TypeError("Invalid provider retry notice evidence");
 		const message = messageFrom(params?.message);
 		const requestId = requestRequiredString(params, "requestId");
-		const delivered = params?.deliveredResults;
-		if (delivered !== undefined) validateContinuityDelivered(delivered);
-		const marks = params?.dependencyMarks === undefined ? [] : parseDependencyMarks(params.dependencyMarks);
-		// The producer states that every delivered result is a state note: its declared work continues there.
+		const evidence = returnEvidence(params);
+		const { arrived, delivered, marks, quietResult } = evidence;
 		const stateNotesOnly = requestBoolean(params, "stateNotesOnly") === true;
-		const arrived = marks.filter((mark) => mark.state === "arrived");
 		const { annotated, recoveryRequests } = await this.recoveryMessage(conversation.id, message, arrived, context);
 		// A replayed body admission is deduplicated, and a provider retry notice that the current inputs already
 		// showed is suppressed; in both cases the result reached this conversation, so its delivered facts complete.
-		const complete = async (addedHints: readonly string[]): Promise<void> => {
+		const complete = async (addedHints: readonly string[], quietReplay = false): Promise<void> => {
 			if (delivered !== undefined)
 				await this.harness.commit((tx) => recordContinuityDelivered(tx, conversation.id, delivered), context);
 			if (marks.length > 0)
-				await this.harness.commit(async (tx) => {
-					await recordDependencyMarks(tx, conversation.id, marks);
-					const ids = await receivedDelegations(tx, conversation.id, marks, this.now());
-					if (!arrived.length || !ids.length) return;
-					for (const item of (await tx.doc(OpenWorkDoc, conversation.id)).items) {
-						if (
-							ids.includes(item.requestId) &&
-							!addedHints.includes(item.requestId) &&
-							recoveryRecipients([item], arrived).length
-						)
-							await noticeEarlyResult(tx, conversation.id, this.identity(conversation.id), item, this.now());
-					}
-				}, context);
+				await this.harness.commit(
+					(tx) => this.recordReturn(tx, conversation.id, evidence, addedHints, quietReplay),
+					context,
+				);
 		};
 		// A reply or notice closes its question in the commit that admits it, so no crash separates the two.
 		const closing = closingInput({
@@ -1142,6 +1171,7 @@ export class DurableHost {
 				...optionalParam("inputClass", this.inputClassParam(params)),
 				...optionalParam("inputSender", requestString(params, "inputSender")),
 				...(stateNotesOnly ? { stateNotesOnly: true } : {}),
+				...optionalParam("quietResult", quietResult),
 				arrivedResults: arrived.map(({ state: _state, ...reference }) => reference),
 			},
 			context,
@@ -1150,7 +1180,7 @@ export class DurableHost {
 			if (error instanceof AwaitInputSuppressed) await complete([]);
 			throw error;
 		});
-		await complete(submitted.deduped ? [] : recoveryRequests);
+		await complete(submitted.deduped ? [] : recoveryRequests, submitted.deduped && submitted.quiet === true);
 		return { ...submitted, identity: this.identity(conversation.id) };
 	}
 
