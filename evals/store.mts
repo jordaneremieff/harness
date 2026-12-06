@@ -23,7 +23,7 @@ import type {
 
 const RUN_ID_PATTERN = /^\d{8}T\d{6}Z-[a-f0-9]{8}$/;
 
-export function createRunId(now = new Date()): string {
+function createRunId(now = new Date()): string {
 	return `${now
 		.toISOString()
 		.replace(/[-:]/g, "")

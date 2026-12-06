@@ -1,13 +1,10 @@
 # Evaluations
 
-The `evals/` application plans and records maintained evaluations without coupling suite definitions to a model runtime. Suites declare a neutral adapter identifier, subject kind and configuration, JSON cases, checks, limits, requested effects, and adjudication policy. Adapter-specific resource configuration stays in its adapter.
-
-`vitest-evals.mts` is the repository facade for maintained suites. The facade loads Vitest only inside an approved child run. The child uses one explicitly included suite file and the repository's Pi SDK adapter. The CLI never discovers `*.eval.mts` files.
-
-Extension-owned suites and deterministic tests use the explicit
-[package evaluation import contract](../docs/conventions/evaluation-suites.md).
-The registry suite keeps its task cases and synthetic fixtures within its own
-slice; the shared application retains execution and review ownership.
+This application plans, runs, and records maintained evaluations. Each suite
+names its adapter, subject, cases, checks, limits, requested effects and review
+policy. The CLI uses the explicitly named suite and loads Vitest only in the
+approved child process. See the [evaluation suite convention](../docs/conventions/evaluation-suites.md)
+for the import contract.
 
 ## Commands
 
@@ -18,26 +15,17 @@ provider, model ID, and thinking level before planning or execution.
 ```bash
 npm run evals -- validate extensions/pillars/reader-comprehension.eval.mts
 
-npm run evals -- plan extensions/pillars/reader-comprehension.eval.mts \
-  --participant anthropic/claude-model:high \
-  --repetitions 1 \
-  --allow-home-credentials \
-  --grant-effect paid-model-inference \
-  --grant-effect credential-command-execution \
-  --grant-effect credential-refresh \
-  --grant-effect read-approved-model-credentials \
-  --grant-effect credential-resolution
-
-npm run evals -- run extensions/pillars/reader-comprehension.eval.mts \
-  --participant anthropic/claude-model:high \
-  --repetitions 1 \
-  --allow-home-credentials \
-  --grant-effect paid-model-inference \
-  --grant-effect credential-command-execution \
-  --grant-effect credential-refresh \
-  --grant-effect read-approved-model-credentials \
-  --grant-effect credential-resolution \
-  --approve sha256:<exact-plan-digest>
+args=(extensions/pillars/reader-comprehension.eval.mts
+  --participant anthropic/claude-model:high --repetitions 1
+  --allow-home-credentials
+  --grant-effect paid-model-inference
+  --grant-effect credential-command-execution
+  --grant-effect credential-refresh
+  --grant-effect read-approved-model-credentials
+  --grant-effect credential-resolution)
+npm run evals -- plan "${args[@]}"
+# After you approve the plan, set digest to its exact sha256 value.
+npm run evals -- run "${args[@]}" --approve "$digest"
 
 npm run evals -- inspect <run-id>
 npm run evals -- inspect <run-id> --summary
@@ -49,7 +37,9 @@ npm run evals -- adjudicate <partial-run-id> --verdict pass --scope usable-execu
 npm run evals -- delete <run-id> --approve <run-id>
 ```
 
-Repeat `--participant`, `--case`, `--variant`, `--credential-env`, and `--grant-effect` where needed. Suite paths and run IDs are positional arguments; there are no `--suite` or `--run` aliases. Plan and run arguments must match. The run command recomputes the plan and requires its exact digest.
+Repeat `--participant`, `--case`, `--variant`, `--credential-env`, and
+`--grant-effect` where needed. Paths and run IDs are positional. `run`
+recomputes the plan and requires its exact digest.
 
 `validate` resolves declared resources and runs the subject adapter's case and check parsing without creating a model runtime or performing inference. Plan creation repeats adapter validation across the complete suite before producing an approval digest, including cases omitted by a selection.
 
@@ -73,17 +63,21 @@ Deterministic checks are structural or lexical floors. Passing them does not est
 
 ### Navigate evidence
 
-Start with `inspect <run-id> --summary`. The compact JSON view separates the operational status from the recorded quality status. It reports whole-run planned, usable, excluded, and missing execution totals, followed by each planned case's totals and execution inventory. Each inventory entry identifies the variant by its existing display label, the requested participant by provider/model/thinking, the repetition, the evidence status, exclusion error types, and whether the review entry exists. No checks become scores, and no participants are ranked.
+Start with `inspect <run-id> --summary` for operational and quality status,
+coverage, and case inventories without payloads. Missing executions count
+within exclusions. Usable means no execution error, regardless of scored
+checks. Missing review evidence is separate from missing execution evidence.
 
-`missingExecutions` is a subset of `excludedExecutions`, not an additional category. An absent planned execution has `evidenceStatus: "missing"` and `MissingExecutionEvidence`. A present execution with errors has `evidenceStatus: "excluded"`; an error-free execution is `usable`, regardless of check results or human quality. `reviewStatus` reports an absent review artifact, while `reviewEntry` reports absent case detail independently of execution availability. Prepared, running, and interrupted runs therefore retain their planned denominator even before review exists.
+Use repeatable `--case <case-id>` for planned cases in plan order. Selection
+retains totals for the full run and adds coverage for the selected cases.
+With `--summary` it returns case inventories; without it, full selected review
+entries, including excluded evidence. Plain inspection returns the entire
+saved state and review. Use `--reveal` only with full or selected detail;
+no view promises anonymity.
 
-Coverage in these navigation views comes from the saved plan and current execution artifacts, as the `coverage.source` field states. It does not rewrite saved coverage, operational state, review, or adjudication. During an active run, artifacts can change between reads; the view is not an atomic snapshot. Invalid JSON, malformed manifests, and unreadable referenced execution files remain errors rather than silently omitted evidence.
-
-Use repeatable `--case <case-id>` to select cases from that run's plan. Unknown, unplanned, and duplicate selections fail without output. Results retain plan order, not selector order. `view.scope` identifies a selected view, `coverage.wholeRun` retains the run denominator, and `coverage.selectedCases` reports the selected denominator. Unselected suite cases in `review.json` are not planned executions and do not appear as missing work in navigation views.
-
-Without `--summary`, `--case` includes the full selected review cases, including fixture input, outputs, transcript events, and excluded evidence. Saved state and review metadata, including their coverage and quality fields, still describe the whole run. With `--summary`, only the selected inventories appear. Plain `inspect` retains its original complete state and review output, including unplanned suite cases.
-
-Compact output omits raw execution and variant identifiers, variant configuration, fixture input, outputs, transcripts, usage, check results, and free-form error payloads. It reads the variant map internally to obtain display labels. `--summary --reveal` is rejected; use full or selected detail with `--reveal` instead. Compact output is a navigation view, not an anonymity guarantee: case titles, requested participant identities, and error type names remain visible. Full detail makes no anonymity promise.
+Navigation reads the saved plan and current artifacts without rewriting them.
+A run in progress can change between reads. Malformed or unreadable evidence
+is an error, not a missing execution or a silent omission.
 
 ## Pi adapter
 

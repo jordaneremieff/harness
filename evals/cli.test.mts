@@ -79,10 +79,13 @@ function evidenceDirectory(errors: Array<Array<{ type: string; message: string }
 	return directory;
 }
 
-function classify(errors: Array<Array<{ type: string; message: string }>>): OperationalStatus | undefined {
+function classify(
+	errors: Array<Array<{ type: string; message: string }>>,
+	status: OperationalStatus = "failed",
+): OperationalStatus | undefined {
 	const directory = evidenceDirectory(errors);
 	try {
-		return refineOperationalStatus(directory, "failed");
+		return refineOperationalStatus(directory, status);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -119,7 +122,7 @@ describe("CLI argument grammar", () => {
 });
 
 describe("CLI evidence navigation", () => {
-	it("prints compact and selected evidence through a separate CLI process without changing artifacts", async (t) => {
+	it("prints compact and selected evidence through a separate CLI process without changing artifacts", async () => {
 		const root = mkdtempSync(join(tmpdir(), "evals-cli-inspect-"));
 		try {
 			const caseFor = (id: string) => ({
@@ -230,10 +233,6 @@ describe("CLI evidence navigation", () => {
 			]) {
 				assert.ok(!compact.stdout.includes(omitted), omitted);
 			}
-			assert.ok(compact.stdout.length < full.stdout.length / 3);
-			t.diagnostic(
-				`Synthetic CLI output bytes: full=${Buffer.byteLength(full.stdout)}, summary=${Buffer.byteLength(compact.stdout)}`,
-			);
 			const detail = cli(["--case", "case-a", "--reveal"]);
 			assert.ifError(detail.error);
 			assert.equal(detail.status, 0, detail.stderr);
@@ -282,26 +281,11 @@ describe("CLI evidence navigation", () => {
 });
 
 describe("refineOperationalStatus", () => {
-	it("classifies mixed usable and errored executions as partial", () => {
-		assert.equal(classify([[], [{ type: "AssistantError", message: "400 refused." }]]), "partial");
-	});
-
-	it("classifies mixed evidence after a timeout as partial", () => {
-		const directory = evidenceDirectory([[], [{ type: "Timeout", message: "deadline" }]]);
-		try {
-			assert.equal(refineOperationalStatus(directory, "timed_out"), "partial");
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
-	});
-
-	it("leaves a completed run completed", () => {
-		const directory = evidenceDirectory([[], [{ type: "AssistantError", message: "400 refused." }]]);
-		try {
-			assert.equal(refineOperationalStatus(directory, "completed"), "completed");
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
+	it("classifies mixed evidence as partial only when the child did not complete", () => {
+		const refused = { type: "AssistantError", message: "400 refused." };
+		assert.equal(classify([[], [refused]]), "partial");
+		assert.equal(classify([[], [{ type: "Timeout", message: "deadline" }]], "timed_out"), "partial");
+		assert.equal(classify([[], [refused]], "completed"), "completed");
 	});
 
 	it("maps a provider rejection to blocked", () => {

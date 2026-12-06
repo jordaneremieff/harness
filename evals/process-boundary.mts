@@ -3,7 +3,7 @@ import type { Readable } from "node:stream";
 
 import { createBoundedFileSink, type BoundedFileResult, type BoundedFileSink } from "./bounded-file.mts";
 
-export type CancellationReason = "watchdog" | "parent_signal" | "io_error";
+type CancellationReason = "watchdog" | "parent_signal" | "io_error";
 
 export interface ManagedChildOutcome {
 	pid?: number;

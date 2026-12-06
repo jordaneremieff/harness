@@ -80,10 +80,7 @@ export default defineConfig({
 	return { configPath, reportPath };
 }
 
-export function buildChildEnvironment(
-	plan: EvaluationPlan,
-	parent: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
+function buildChildEnvironment(plan: EvaluationPlan, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 	const environment: NodeJS.ProcessEnv = {};
 	for (const name of ["PATH", "TMPDIR", "LANG", "LC_ALL", "TERM", "NO_COLOR", "FORCE_COLOR"]) {
 		if (parent[name] !== undefined) environment[name] = parent[name];
