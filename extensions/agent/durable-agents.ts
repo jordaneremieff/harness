@@ -3213,11 +3213,10 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	// The host's own request hook inserts the notes after every contribution's hooks have run.
 	if (effortResources !== undefined) host.onClose(publishEffortNotes(host.storageId, effortNotes));
 
-	// Model choices happen in conversations that can spawn, place or configure agents; others carry no section.
-	// The window keeps the text it wrote before its baseline, so a later note reaches the model as a receipt only.
+	// Sample eligibility only at the boundary. A later tool selection does not replace or remove the snapshot.
 	const providerBlocks = durable.section("agent-provider-blocks", async (input, context) => {
-		if (!input.agent.tools.some(isModelChoice)) return undefined;
 		const established = await promptWindow.established(input, context);
+		if (!established && !input.agent.tools.some(isModelChoice)) return undefined;
 		return providerBlockSectionForWindow(processProviderBlockNotes(), input.shown, established, Date.now());
 	});
 

@@ -2586,8 +2586,9 @@ evidence, not current provider state. The live notes do not survive a process
 restart and do not cross into independent hosts.
 
 The first request in a context window samples these notes for the
-`agent-provider-blocks` section. In a native conversation the model-choice
-tools must be available. The section lists notes newest first, with provider,
+`agent-provider-blocks` section. In a native conversation a model-choice tool
+must be available on that first request. Later tool selection does not alter
+the snapshot. The section lists notes newest first, with provider,
 model, receive time in UTC, blocked agent, and up to 300 characters of the
 redacted provider text. It stays within 4,096 UTF-8 bytes and reports how many
 older notes did not fit. An empty snapshot adds no section. Later refusals,
