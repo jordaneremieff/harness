@@ -1272,6 +1272,7 @@ export async function createDurableRuntime(
 			settings: services.settings,
 			env: services.env,
 			providerIdleMs: readSettings({ agentDir: metadata.agentDir }).values.providerProgressIdleMs,
+			blockProviderImages: () => services.services.settingsManager.getBlockImages(),
 			deferredRequestMs:
 				services.services.settingsManager.getProviderRetrySettings().timeoutMs ??
 				services.services.settingsManager.getHttpIdleTimeoutMs(),

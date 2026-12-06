@@ -229,6 +229,7 @@ export interface DurableHostOptions {
 	readonly retryMaxAttempts?: number;
 	readonly providerIdleMs?: number;
 	readonly deferredRequestMs?: number;
+	readonly blockProviderImages?: () => boolean;
 	/** Planning budget in context tokens for one exact model, when the operator configured one. A preference, never a limit. */
 	readonly planningBudget?: PlanningBudgetLookup;
 	readonly onReport?: HarnessOptions["onReport"];
@@ -582,6 +583,7 @@ export class DurableHost {
 			now,
 			options.providerIdleMs,
 			options.deferredRequestMs,
+			options.blockProviderImages,
 		);
 		try {
 			harness = await Harness.open(

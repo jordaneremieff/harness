@@ -205,6 +205,7 @@ export class ProviderModels {
 	private readonly now: () => number;
 	private readonly idleMs: number;
 	private readonly deferredMs: number;
+	private readonly blockImages: () => boolean;
 	constructor(
 		delegate: Models,
 		harness: () => Harness,
@@ -212,9 +213,11 @@ export class ProviderModels {
 		now: () => number = Date.now,
 		idleMs = 0,
 		deferredMs = 300_000,
+		blockImages: () => boolean = () => false,
 	) {
 		this.idleMs = idleMs;
 		this.deferredMs = deferredMs;
+		this.blockImages = blockImages;
 		this.delegate = delegate;
 		this.harness = harness;
 		this.storageId = storageId;
@@ -266,6 +269,29 @@ export class ProviderModels {
 	close(): void {
 		this.unsubscribe?.();
 	}
+	/** Remove image bytes only from the provider's request, not the retained transcript. */
+	private providerContext(context: ModelContext): ModelContext {
+		if (!this.blockImages()) return context;
+		const placeholder = "Image reading is disabled.";
+		return {
+			...context,
+			messages: context.messages.map((message) => {
+				if (
+					(message.role !== "user" && message.role !== "toolResult") ||
+					!Array.isArray(message.content) ||
+					!message.content.some((part) => part.type === "image")
+				)
+					return message;
+				const content = message.content
+					.map((part) => (part.type === "image" ? { type: "text" as const, text: placeholder } : part))
+					.filter((part, index, parts) => {
+						const previous = parts[index - 1];
+						return part.text !== placeholder || previous?.text !== placeholder;
+					});
+				return { ...message, content };
+			}),
+		};
+	}
 	streamSimple(
 		model: Model<Api>,
 		context: ModelContext,
@@ -274,7 +300,7 @@ export class ProviderModels {
 		return this.request(
 			model,
 			() => this.capture(model, options?.sessionId),
-			(signal) => this.delegate.streamSimple(model, context, { ...options, signal }),
+			(signal) => this.delegate.streamSimple(model, this.providerContext(context), { ...options, signal }),
 			requestBounds(options),
 		);
 	}
@@ -286,7 +312,7 @@ export class ProviderModels {
 		return this.request(
 			model,
 			() => this.capture(model, options?.sessionId),
-			(signal) => this.delegate.stream(model, context, { ...options, signal }),
+			(signal) => this.delegate.stream(model, this.providerContext(context), { ...options, signal }),
 			requestBounds(options),
 		);
 	}
