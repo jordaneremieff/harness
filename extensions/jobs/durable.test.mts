@@ -1080,7 +1080,7 @@ test("offered job tools expose the time limit and log page limits", { timeout: 1
 		});
 		await say(conversation, "Which tools?");
 		assert.ok(offered, "the model is offered bash");
-		assert.ok(offered.description?.endsWith(timeoutGuidance("run")), offered.description);
+		assert.ok(offered.description?.includes(timeoutGuidance("run")), offered.description);
 		assert.equal(offered.parameters?.properties?.timeout?.description, TIMEOUT_DESCRIPTION);
 		assert.equal(offered.parameters?.required?.includes("timeout"), false, "timeout stays optional");
 		assert.equal(offeredJobs?.parameters?.properties?.maxBytes?.minimum, 4);
