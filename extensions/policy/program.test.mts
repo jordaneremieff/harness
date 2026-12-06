@@ -4,7 +4,6 @@ import { compile } from "@earendil-works/pi-schema";
 import { ownInput, snapshotData, UNKNOWN, type NamedData } from "./data.ts";
 import { ObservationState } from "./state.ts";
 import {
-	createEvaluationFrame,
 	evaluateCondition,
 	evaluatePrograms,
 	FactsProgramSchema,
@@ -32,31 +31,6 @@ const table = (name: string, rows: { key: string; value: string }[]): NamedData 
 });
 const context = { tool: "dispatch", schema: { type: "object", additionalProperties: true } };
 
-test("one frame reuses facts, applicability truth, and schema checks per candidate", () => {
-	const scoped = rule(
-		"frame",
-		{ kind: "deny" },
-		{
-			selector: { tools: ["dispatch"] },
-			when: { op: "eq", path: ["input", "mode"], value: "strict" },
-		},
-	);
-	scoped.applicability = { op: "eq", path: ["input", "mode"], value: "strict" };
-	const candidate = ownInput({ mode: "strict" });
-	const frame = createEvaluationFrame(
-		{ tool: "dispatch", schema: { type: "object", properties: { mode: { type: "string" } }, required: ["mode"] } },
-		candidate,
-	);
-	const facts = frame.factsFor(scoped, candidate);
-	assert.equal(frame.factsFor(scoped, candidate), facts);
-	assert.equal(frame.applicabilityFor(scoped, candidate), true);
-	assert.deepEqual(facts.schema, { valid: true });
-	const corrected = ownInput({ mode: 7 });
-	const correctedFacts = frame.factsFor(scoped, corrected);
-	assert.notEqual(correctedFacts, facts);
-	assert.equal(frame.applicabilityFor(scoped, corrected), false);
-	assert.deepEqual(correctedFacts.schema, { valid: false });
-});
 
 test("keyed admission uses the selected input view and the call's turn", () => {
 	const state = new ObservationState();

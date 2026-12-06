@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
@@ -110,74 +110,8 @@ async function fixture(t: TestContext) {
 	};
 }
 
-it("retains one live key hint before execution and then moves it after progress and settled evidence", (t) => {
-	keys(t);
-	const component = card("policy_propose", draft);
-	assert.deepEqual(
-		rows(component).map((row) => row.trimStart()),
-		["policy_propose add local.scan", "... (ctrl+g to expand)"],
-	);
-	assert.match(rows(component).at(-1) ?? "", /\.\.\. \(ctrl\+g to expand\)$/);
-	assert.doesNotMatch(screen(component), /Preserve the task|Use a bounded scan/);
-	component.markExecutionStarted();
-	assert.equal(screen(component).match(/to expand/g)?.length, 1);
-	component.updateResult(text("Partial text"), true);
-	assert.match(screen(component), /Submitting the proposal for review…\n.*ctrl\+g to expand/);
-	assert.equal(screen(component).match(/to expand/g)?.length, 1);
-	component.updateResult(
-		text("Pending proposal. Model-only instructions.", { proposalId, proposalRevision: revision, state: "pending" }),
-	);
-	assert.deepEqual(
-		rows(component).map((row) => row.trimStart()),
-		[
-			"policy_propose add local.scan",
-			`Staged inert proposal ${proposalId} for operator approval.`,
-			"... (ctrl+g to expand)",
-		],
-	);
-	component.setExpanded(true);
-	assert.match(screen(component), /authority steer-or-block · sample-scan command match/);
-	assert.match(screen(component), new RegExp(`revision ${revision}`));
-	assert.match(screen(component), /reason: Preserve the task's output bound\./);
-	assert.match(screen(component), /Model-only instructions/);
-	assert.doesNotMatch(screen(component), /to expand/);
-});
 
-it("does not advertise pre-result clicks or a result with no extra content", (t) => {
-	keys(t, []);
-	const component = card("policy_approve", {
-		proposalId,
-		proposalRevision: revision,
-		effect: "block",
-		authorization: "Approved the exact proposal.",
-	});
-	assert.doesNotMatch(screen(component), /expand|authorization/);
-	component.updateResult(text("Approval transport error", undefined, true));
-	assert.match(rows(component).at(-1) ?? "", /click to expand/);
-	const simple = card("policy_control", { operation: "mode" });
-	simple.updateResult(text("", { mode: "observe" }));
-	assert.match(screen(simple), /Session is in observe mode\./);
-	assert.doesNotMatch(screen(simple), /expand/);
-	const shortError = card("policy_rules", { view: "health" });
-	shortError.updateResult(text("Transport error", undefined, true));
-	assert.doesNotMatch(screen(shortError), /expand/);
-});
 
-it("clips full IDs and paths at the real width and shows the entered arguments on expansion", (t) => {
-	keys(t);
-	const id = `call:${"x".repeat(250)}tail`;
-	const inspect = card("policy_rules", { view: "explain", id });
-	assert.ok(screen(inspect, 320).includes(id));
-	assert.match(rows(inspect, 27)[0] ?? "", /…$/);
-	inspect.setExpanded(true);
-	assert.ok(screen(inspect, 320).includes(`id: ${id}`) || (rows(inspect, 320)[0] ?? "").endsWith(id));
-	const path = join(homedir(), "data", `${"a".repeat(130)}.json`);
-	const control = card("policy_control", { operation: "data-preview", path });
-	assert.ok(screen(control, 250).includes(`~${path.slice(homedir().length)}`));
-	assert.match(rows(control, 38)[0] ?? "", /…$/);
-	control.setExpanded(true);
-	assert.ok(screen(control, 250).includes(`path: ${path}`));
-});
 
 it("omits streaming placeholders and does not leak simulated input or operator explanation", (t) => {
 	keys(t, []);

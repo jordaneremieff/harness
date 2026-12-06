@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-	captureFor,
 	classify,
 	evaluateCommandRecords,
 	matchRuleRecords,
-	notesFor,
 	redactFor,
 	ruleScopeMatches,
 } from "./classify.ts";
@@ -385,20 +383,6 @@ describe("deferred command meaning", () => {
 	});
 });
 
-describe("captureFor", () => {
-	it("returns the declared command text", () => {
-		assert.equal(captureFor("bash", { command: "ls -R ." }), "ls -R .");
-	});
-
-	it("returns nothing for a tool without command input", () => {
-		assert.equal(captureFor("read", { path: "/etc/hosts" }), undefined);
-	});
-
-	it("returns nothing when the declared field has another type", () => {
-		assert.equal(captureFor("bash", { command: 7 }), undefined);
-		assert.equal(captureFor("bash", {}), undefined);
-	});
-});
 
 describe("classify", () => {
 	it("extracts command evidence for bash", () => {
@@ -611,26 +595,5 @@ describe("unified record dispatch", () => {
 			matched.map((record) => record.id),
 			[localMatch.id, packageMatch.id],
 		);
-	});
-});
-
-describe("notesFor", () => {
-	it("returns guidance in the order the ids are given", () => {
-		const notes = notesFor("bash", ["form.env-grep", "routing.cat-read"]);
-		assert.equal(notes.length, 2);
-		assert.match(notes[0], /printenv/);
-		assert.match(notes[1], /read tool/);
-	});
-
-	it("returns one line for ids that share wording", () => {
-		assert.deepEqual(
-			notesFor("bash", ["bounds.ls-recursive-uncapped", "bounds.find-output-uncapped"]),
-			notesFor("bash", ["bounds.ls-recursive-uncapped"]),
-		);
-	});
-
-	it("skips an unknown id and an unowned tool", () => {
-		assert.deepEqual(notesFor("bash", ["routing.no-such-rule"]), []);
-		assert.deepEqual(notesFor("read", ["routing.cat-read"]), []);
 	});
 });

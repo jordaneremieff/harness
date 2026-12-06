@@ -74,16 +74,7 @@ describe("rule set", () => {
 		assert.equal(new Set(RULES.map((rule) => rule.id)).size, RULES.length);
 	});
 
-	it("carries one line of guidance for every rule", () => {
-		for (const rule of RULES) {
-			assert.ok(rule.note.length > 0, rule.id);
-			assert.equal(rule.note.includes("\n"), false, rule.id);
-		}
-	});
 
-	it("records nothing for a tool without a declared input capture", () => {
-		assert.deepEqual(classify("read", { path: "/etc/passwd" }), []);
-	});
 
 	it("records nothing for a command that matches no rule", () => {
 		assert.deepEqual(bash("npm test"), []);

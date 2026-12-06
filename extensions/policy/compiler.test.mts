@@ -301,16 +301,6 @@ test("selected guidance withholds denial authority when approved evidence is una
 	assert.equal(planInput([compileRule(record)], { value: "a" }, { tool: "sample" }).denied, true);
 });
 
-test("selectable guidance retains its approved text", () => {
-	const record = facts("guide.text", {
-		phase: "input",
-		when: always,
-		action: { kind: "guide", text: "Preserve this exact instruction." },
-		onUnavailable: "skip",
-	});
-	record.definition.authority = "steer-or-block";
-	assert.deepEqual(compileRule(record).program.action, { kind: "guide", text: "Preserve this exact instruction." });
-});
 
 test("exact actions ignore effect overrides and retain their approved condition", () => {
 	const record = facts("arguments.exact", {

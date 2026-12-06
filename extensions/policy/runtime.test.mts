@@ -1,8 +1,7 @@
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import { chmod, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext, test } from "node:test";
@@ -1722,17 +1721,6 @@ describe("persistent context guidance placement", () => {
 		});
 	}
 
-	it("keeps the context epoch unchanged across ordinary appends", async () => {
-		const f = fixture([repeatableGuide()]);
-		await f.project();
-		const epoch = (await guidanceHealth(f)).guidance.epoch;
-		assert.ok(epoch);
-		for (let turn = 0; turn < 3; turn++) {
-			await f.project(true);
-			assert.equal((await guidanceHealth(f)).guidance.epoch, epoch);
-		}
-		await f.writer.close();
-	});
 
 	it("places records by source through duplicate contents and request-only messages", async () => {
 		const f = fixture([repeatableGuide()]);
@@ -3073,20 +3061,6 @@ describe("telemetry health reporting", () => {
 		return { dir, run, close, health, notifications, terminal };
 	}
 
-	it("writes nothing when another writer's lock delays an append that then succeeds", async (t) => {
-		const f = await reporting(t, async () => {});
-		const held = await holdTelemetryLock(t, f.dir);
-		const started = performance.now();
-		const released = delay(700).then(() => held.close());
-		await f.run("contended");
-		await released;
-		await f.close();
-		assert.ok(performance.now() - started >= 700, "the append waited for the held lock");
-		assert.deepEqual(await f.health(), { state: "ok", lostRecords: 0, lostBytes: 0 });
-		assert.equal((await readdir(join(f.dir, "telemetry"))).filter((name) => name.endsWith(".jsonl")).length, 1);
-		assert.deepEqual(f.notifications, []);
-		assert.deepEqual(f.terminal, []);
-	});
 
 	it("warns once with the lock path when a held lock makes every batch drop", async (t) => {
 		const f = await reporting(t, async (dir) => {

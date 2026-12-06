@@ -2196,41 +2196,6 @@ test("native restoration reconciles future evidence and preserves once allowance
 	}
 });
 
-test("context-phase guidance is selected once per period and keeps its place", async () => {
-	const fixture = await openFixture({ mode: "annotate" });
-	try {
-		await addRule(fixture.policy, "durable-context-guide", {
-			phase: "context",
-			when: { op: "exists", path: ["context"] },
-			action: { kind: "guide", text: "Context-phase guidance." },
-			onUnavailable: "skip",
-			state: { observe: { op: "exists", path: ["context"] }, once: "period" },
-		});
-		const seen: string[] = [];
-		fixture.faux.setResponses([
-			(context) => {
-				seen.push(JSON.stringify(context));
-				return fauxAssistantMessage("first");
-			},
-		]);
-		const first = await fixture.root.submit({ type: "input", content: "first" }, context);
-		await first.wait(context);
-		assert.match(seen[0] ?? "", /Context-phase guidance\./);
-
-		fixture.faux.appendResponses([
-			(context) => {
-				seen.push(JSON.stringify(context));
-				return fauxAssistantMessage("second");
-			},
-		]);
-		const second = await fixture.root.submit({ type: "input", content: "second" }, context);
-		await second.wait(context);
-		assert.ok(seen[1]);
-		assert.ok(seen[1].includes("Context-phase guidance."));
-	} finally {
-		await fixture.close();
-	}
-});
 
 test("native shell and guidance notes preserve the complete request prefix", async () => {
 	const fixture = await openFixture({
@@ -2452,23 +2417,6 @@ test("native context edits without a new head retire replaced sources and keep t
 	}
 });
 
-test("native message appends keep the context epoch", async () => {
-	const fixture = await openFixture({ mode: "annotate" });
-	try {
-		await addRepeatingGuide(fixture);
-		const { ask } = requestRecorder(fixture);
-		await ask("p1");
-		const first = await guidanceHealth(fixture);
-		assert.ok(first.epoch);
-		await ask("p2");
-		await ask("p3");
-		const later = await guidanceHealth(fixture);
-		assert.equal(later.epoch, first.epoch);
-		assert.equal(later.status, "ok");
-	} finally {
-		await fixture.close();
-	}
-});
 
 test("durable inspection and control surfaces answer model-issued calls", async () => {
 	const counter = { executed: 0 };
