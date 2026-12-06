@@ -42,8 +42,8 @@ function removeUnusedSlots(apps: string, current: string, running: RunningComman
 		if (name === current || !slotName.test(name) || present.has(`${name}.lock`)) continue;
 		const slot = join(apps, name);
 		const app = join(slot, "Editor.app");
-		if (appInUse(app, commands)) continue;
 		try {
+			if (appInUse(app, commands)) continue;
 			removeSlot(slot, app, name, running);
 		} catch {
 			// Cleanup never prevents use of the current build.
@@ -52,7 +52,8 @@ function removeUnusedSlots(apps: string, current: string, running: RunningComman
 }
 
 function appInUse(app: string, commands: readonly string[]): boolean {
-	return commands.some((command) => command.includes(`${app}/`));
+	const canonical = realpathSync(app);
+	return commands.some((command) => command.includes(`${app}/`) || command.includes(`${canonical}/`));
 }
 
 function removeSlot(slot: string, app: string, digest: string, running: RunningCommands): void {
@@ -105,6 +106,56 @@ function matches(app: string, digest: string): boolean {
 	}
 }
 
+class RepairBlocked extends Error {}
+
+type Repair = (staged: string, backup: string) => void;
+
+function repairBundle(app: string, digest: string, running: RunningCommands): Repair {
+	const slot = dirname(app);
+	const apps = dirname(slot);
+	const verify = () => {
+		const cache = lstat(apps),
+			directory = lstat(slot),
+			bundle = ownedBundle(app, digest);
+		if (!bundle || !cache?.isDirectory() || !owned(cache) || !directory?.isDirectory() || !owned(directory)) {
+			throw new RepairBlocked(`Editor did not repair ${app}: bundle ownership is unverified.`);
+		}
+		let inUse: boolean;
+		try {
+			inUse = appInUse(app, running());
+		} catch {
+			throw new RepairBlocked(`Editor did not repair ${app}: process use is unverified.`);
+		}
+		if (inUse) throw new RepairBlocked(`Editor did not repair ${app}: the app is in use.`);
+		return { cache, directory, bundle };
+	};
+	const original = verify();
+	return (staged, backup) => {
+		const current = verify();
+		if (
+			!sameEntry(original.cache, current.cache) ||
+			!sameEntry(original.directory, current.directory) ||
+			!sameEntry(original.bundle, current.bundle) ||
+			matches(app, digest)
+		) {
+			throw new RepairBlocked(`Editor did not repair ${app}: the bundle changed.`);
+		}
+		renameSync(app, backup);
+		try {
+			if (lstat(app)) throw Error("The replacement path is occupied.");
+			renameSync(staged, app);
+		} catch (error) {
+			try {
+				if (lstat(app)) throw Error("The replacement path is occupied.");
+				renameSync(backup, app);
+			} catch {
+				throw new RepairBlocked(`Editor did not replace ${app}. The original bundle stays at ${backup}.`);
+			}
+			throw error;
+		}
+	};
+}
+
 async function buildInSlot(
 	app: string,
 	sources: string,
@@ -112,27 +163,33 @@ async function buildInSlot(
 	build: typeof buildEditorApp,
 	hasLock: () => boolean,
 	paneAppearance: string,
+	repair?: Repair,
 ) {
 	const slot = dirname(app);
 	const stage = mkdtempSync(join(slot, ".stage-"));
 	const stagedApp = join(stage, "Editor.app");
 	const log = join(stage, "build.log");
 	const lastLog = join(slot, "build.log");
+	const backup = join(stage, "previous.app");
+	let published = false;
 	try {
 		writeFileSync(log, "", { mode: 0o600 });
 		await build({ sources, app: stagedApp, scratch: join(stage, "swift"), log, digest, paneAppearance });
 		if (!hasLock()) throw new Error("The cache lock was lost during the build.");
 		if (!matches(stagedApp, digest)) throw new Error("The build did not produce an executable Editor app.");
 		renameSync(log, lastLog);
-		renameSync(stagedApp, app);
+		if (repair) repair(stagedApp, backup);
+		else renameSync(stagedApp, app);
+		published = true;
 	} catch (error) {
 		if (lstat(log)) {
 			appendFileSync(log, `${error instanceof Error ? error.message : String(error)}\n`);
 			renameSync(log, lastLog);
 		}
+		if (error instanceof RepairBlocked) throw error;
 		throw new Error(`Editor did not build. See ${lastLog} and run /editor again.`, { cause: error });
 	} finally {
-		rmSync(stage, { recursive: true, force: true });
+		if (published || !lstat(backup)) rmSync(stage, { recursive: true, force: true });
 	}
 }
 
@@ -165,8 +222,16 @@ export function editorAppInstaller(
 			});
 		try {
 			if (matches(app, digest)) return executable;
-			if (lstat(app)) throw new Error(`Editor found a damaged bundle at ${app}. Remove it and run /editor again.`);
-			await buildInSlot(app, sources, digest, build, () => !compromised, resolve(agentDir, "pane-appearance.json"));
+			const repair = lstat(app) ? repairBundle(app, digest, running) : undefined;
+			await buildInSlot(
+				app,
+				sources,
+				digest,
+				build,
+				() => !compromised,
+				resolve(agentDir, "pane-appearance.json"),
+				repair,
+			);
 			removeUnusedSlots(apps, digest, running);
 			return executable;
 		} finally {

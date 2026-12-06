@@ -7,6 +7,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -99,7 +100,13 @@ test("a failed or non-executable build leaves a log and never publishes an app",
 	const executable = await fixed(agentDir);
 	assert.equal(existsSync(executable), true);
 	chmodSync(executable, 0o644);
-	await assert.rejects(fixed(agentDir), /damaged bundle/);
+	const damaged = statSync(executable);
+	await assert.rejects(installer(agentDir), /did not build/);
+	assert.equal(statSync(executable).ino, damaged.ino);
+	assert.equal(statSync(executable).mode, damaged.mode);
+	assert.equal(await fixed(agentDir), executable);
+	assert.equal(readFileSync(executable, "utf8"), "built app");
+	assert.equal(statSync(executable).mode & 0o111, 0o111);
 });
 
 test("a new build removes the builds of other sources that nothing uses", async (t) => {
