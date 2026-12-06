@@ -544,6 +544,23 @@ export function listReceiptText(value: unknown): string {
 	return lines.join("\n");
 }
 
+export function configurationReceipt(value: unknown) {
+	const row = record(value);
+	if (row?.outcome !== "applied" || record(row.after) === undefined) return undefined;
+	return {
+		sessionId: row.sessionId,
+		outcome: row.outcome,
+		after: row.after,
+		afterSource: row.afterSource,
+		reasoning: row.reasoning,
+		hookErrors: row.hookErrors,
+		persistence: row.persistence,
+		truncated: row.truncated,
+		selection: row.selection,
+		snapshotError: row.snapshotError,
+	};
+}
+
 /** Render a host control result for the model without losing structure. */
 export function controlText(value: unknown): string {
 	if (value === undefined) return "Host control completed without a result.";

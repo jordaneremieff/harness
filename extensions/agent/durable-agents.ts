@@ -120,6 +120,7 @@ import {
 import { ProfiledListOutputSchema } from "./profile-discovery.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
 import {
+	configurationReceipt,
 	controlText,
 	dispatchReceiptText,
 	listReceiptText,
@@ -2687,7 +2688,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			const structured = parsed as Record<string, JsonValue>;
 			const failed = (structured as { outcome?: unknown }).outcome === "failed";
 			return {
-				output: [{ type: "text", text: controlText(structured) }],
+				output: [{ type: "text", text: controlText(configurationReceipt(structured) ?? structured) }],
 				details: structured,
 				...(failed ? { isError: true } : {}),
 			};

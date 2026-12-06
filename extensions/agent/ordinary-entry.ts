@@ -56,6 +56,7 @@ import {
 } from "./control-guidance.ts";
 import { dashboardPreferences } from "./dashboard-preferences.ts";
 import {
+	configurationReceipt,
 	controlText,
 	dispatchReceiptText,
 	listReceiptText,
@@ -382,8 +383,13 @@ function controlToolResult(
 	schema: Schema | undefined,
 ): AgentToolResult<unknown> {
 	const projected = name === "agent_send" && input.mode === "report" ? projectReportReceipt(value) : value;
-	const profile = name === "agent_profile" && input.action === "update" ? profileUpdateReceipt(projected) : undefined;
-	if (profile !== undefined) return { ...result(profile, schema, controlText(profile)), details: projected };
+	const receipt =
+		name === "agent_configure"
+			? configurationReceipt(projected)
+			: name === "agent_profile" && input.action === "update"
+				? profileUpdateReceipt(projected)
+				: undefined;
+	if (receipt !== undefined) return { ...result(receipt, schema, controlText(receipt)), details: projected };
 	return result(projected, schema, modelVisibleText(name, input, projected));
 }
 function releaseCommandOutcome(value: unknown, label: string, sessionId: string): ActionOutcome {

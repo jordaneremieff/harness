@@ -29,7 +29,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { dashboardClock } from "./dashboard-time.ts";
 import type { Communication } from "./communication.ts";
-import { receiptContinuationLine, resultContinuationLines } from "./control-result.ts";
+import { configurationReceipt, receiptContinuationLine, resultContinuationLines } from "./control-result.ts";
 import { AnswerContinuationSchema } from "./observation-schema.ts";
 import { profileUpdateReceipt } from "./profile-schema.ts";
 import { FinalReportReadSchema } from "./open-work-schema.ts";
@@ -1783,10 +1783,12 @@ function controlPresentation(
 
 function renderAgentResult(name: ControlTool): AgentToolCard["renderResult"] {
 	return (result, options, theme, context) => {
-		const details = resultDetails(result);
+		const display =
+			name === "agent_configure" ? mutationCardResult(result, configurationReceipt(result.details)) : result;
+		const details = resultDetails(display);
 		const diagnostic = diagnosticPresentation(details);
 		const presentation = controlPresentation(name, details, diagnostic, theme, context);
-		return controlResultCard(result, options, theme, context, {
+		return controlResultCard(display, options, theme, context, {
 			...presentation,
 			outcome: presentation.outcome ?? diagnostic.outcome,
 			partial: "Partial result",
