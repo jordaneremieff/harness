@@ -76,6 +76,7 @@ import {
 	AgentMetaDoc,
 	placementMode,
 	publishConversationIntent,
+	type NativeIntentMetadata,
 	recordAdmissionMeta,
 	recordDeliveryIntent,
 	admitManualCompaction,
@@ -124,7 +125,7 @@ import { projectSelectedStatus, projectStorageStatus, validateStatusDetail } fro
 import { dirname, isAbsolute, resolve } from "node:path";
 import { AgentCatalog } from "./catalog.ts";
 import { createPrimaryLocationResolver } from "./effort-location.ts";
-import type { EffortReadResources } from "./effort-presence.ts";
+import { intentReceipt, type EffortReadResources, type PrimaryIntentClaim } from "./effort-presence.ts";
 import { readFleetStatus, validateFleetSelection, type FleetSelection } from "./fleet-status.ts";
 import { readEffortAwareness, nativeIntentSelf, effortPrompt } from "./effort-awareness.ts";
 import type { EffortPrompt } from "./effort-awareness.ts";
@@ -3037,6 +3038,25 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			),
 	});
 
+	const intentMutationResult = async (
+		resources: EffortReadResources,
+		id: string,
+		cwd: string,
+		taskId: number,
+		metadata: NativeIntentMetadata,
+	) => {
+		const published = nativeIntentSelf(id, cwd, metadata);
+		if (published.omitted)
+			return errorResult(
+				"The retained intent is unavailable for this conversation and directory. Use agent_intent read.",
+			);
+		if (metadata.taskId !== taskId)
+			return errorResult(
+				`${metadata.claim === null ? "A newer task cleared the claim." : "A newer task wrote the current claim."} This call did not change it. Use agent_intent read.`,
+			);
+		const value = await intentReceipt(resources, published);
+		return textResult(JSON.stringify(value), JSON.parse(JSON.stringify(value)));
+	};
 	const intentTool = durable.defineTool({
 		name: "agent_intent",
 		description:
@@ -3059,10 +3079,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			const location = await locations.resolve(cwd);
 			const stamp = await api.memo("agent-intent-time", new Date(api.now()).toISOString(), context);
 			const { action, ...fields } = args;
-			const claim =
-				action === "clear"
-					? null
-					: ({ ...fields, updatedAt: stamp } as import("./effort-presence.ts").PrimaryIntentClaim);
+			const claim = action === "clear" ? null : ({ ...fields, updatedAt: stamp } as PrimaryIntentClaim);
 			const metadata = await api.commit(
 				(tx) =>
 					publishConversationIntent(tx, api.conversationId, {
@@ -3076,9 +3093,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					}),
 				context,
 			);
-			const published = nativeIntentSelf(identity(api.conversationId), cwd, metadata);
-			const value = { published, awareness: await readEffortAwareness(effortResources, published, "reported") };
-			return textResult(JSON.stringify(value), JSON.parse(JSON.stringify(value)));
+			return intentMutationResult(effortResources, identity(api.conversationId), cwd, api.taskId, metadata);
 		},
 	});
 

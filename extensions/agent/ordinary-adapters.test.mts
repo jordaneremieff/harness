@@ -161,7 +161,7 @@ const conversation = {
 	submissions: [],
 };
 
-it("reads current effort awareness without publishing an ordinary intent", async (t) => {
+it("separates full intent reads, compact mutation receipts and ordinary card facts", async (t) => {
 	const f = fixture(t);
 	const publish = t.mock.method(AgentManager.prototype, "publishIntent", () => {
 		throw new Error("read must not publish");
@@ -171,6 +171,20 @@ it("reads current effort awareness without publishing an ordinary intent", async
 	assert.equal(awareness.self.id, "00000000-0000-4000-8000-000000000002");
 	assert.ok(awareness.presence.coverage);
 	assert.equal(publish.mock.callCount(), 0);
+	publish.mock.restore();
+
+	const session = SessionManager.create(f.root, f.root);
+	session.appendSessionInfo("Parser review");
+	session.appendMessage({ role: "user", content: "Review the parser", timestamp: Date.now() });
+	const primary = f.session(session);
+	await primary.start();
+	const { content, structuredContent, details: card } = await primary.execute("agent_intent", { action: "clear" });
+	const receipt = { published: { id: session.getSessionId() }, cleared: true };
+	assert.deepEqual(content, [{ type: "text", text: JSON.stringify(receipt) }]);
+	assert.deepEqual(structuredContent, receipt);
+	assert.deepEqual(card, {
+		published: { ...receipt.published, name: "Parser review", model: undefined, thinkingLevel: "off" },
+	});
 });
 
 it("applies compact selected status and preserves explicit full detail", async (t) => {

@@ -141,12 +141,25 @@ test("native intent has catalogue peer discovery without a liveness claim, exact
 	assert.equal(saved.cwd, f.cwd);
 	assert.equal(a.catalog.read(a.record.storageId).view?.rows[0]?.cwd, f.cwd);
 	const originalClaim = JSON.stringify(saved.claim);
+	assert.deepEqual(lastToolResult(f.testDir), {
+		published: { id: a.record.storageId, intentClaim: saved.claim },
+		overlaps: [],
+	});
 	assert.deepEqual((await awareness(aClient, f.testDir, "read-root")).self.intentClaim, saved.claim);
 	const child = (await aClient.request("fork", { sessionId: a.record.storageId, name: "native intent child" })) as {
 		identity: string;
 	};
 	assert.ok(child.identity.startsWith(`${a.record.storageId}:`));
 	await run(aClient, child.identity, claim("Child gate plan"), "publish-child");
+	const childReceipt = lastToolResult(f.testDir) as { overlaps: unknown[] };
+	assert.deepEqual(childReceipt.overlaps, [
+		{
+			id: a.record.storageId,
+			liveness: "unknown",
+			overlap: { basis: "intentClaim", paths: ["extensions/agent"], branches: ["feature/native-intent"] },
+			fullGate: true,
+		},
+	]);
 	await published(
 		aClient,
 		() =>
@@ -211,6 +224,7 @@ test("native intent has catalogue peer discovery without a liveness claim, exact
 		originalClaim,
 	);
 	await run(aClient, a.record.storageId, { action: "clear" }, "clear-root");
+	assert.deepEqual(lastToolResult(f.testDir), { published: { id: a.record.storageId }, cleared: true });
 	await published(
 		aClient,
 		() => a.catalog.read(a.record.storageId).view?.intentClaims?.rows[a.record.storageId] === null,

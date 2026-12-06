@@ -49,8 +49,9 @@ export type EffortPresenceSelf = Pick<
 	PrimaryInfo,
 	"id" | "cwd" | "name" | "repository" | "repositoryState" | "intentClaim" | "observedPurpose" | "workRefs"
 >;
+type PresenceReader = EffortPresenceSelf & { readonly overlapsOnly?: true };
 /** The reader's own facts with its topic terms, computed once per read. */
-type PresenceSelf = EffortPresenceSelf & { readonly topics: ReadonlySet<string> };
+type PresenceSelf = PresenceReader & { readonly topics: ReadonlySet<string> };
 export interface RelatedEffort {
 	readonly id: string;
 	readonly cwd: string;
@@ -94,6 +95,9 @@ export interface EffortPresencePage {
 	readonly coverage: EffortPresenceCoverage;
 	readonly limits: { readonly visits: number; readonly results: number; readonly bytes: number };
 }
+type CollectedEffort = RelatedEffort & { readonly fullGate?: true };
+type CollectedPresence = Omit<EffortPresencePage, "efforts"> & { readonly efforts: CollectedEffort[] };
+
 export const EFFORT_PRESENCE_LIMITS = { visits: 256, results: 20, bytes: 16 * 1024 } as const;
 
 export interface EffortProjectScope {
@@ -331,6 +335,16 @@ function promptRelation(
 	return topics.length > 0 || sharedWorkReferences(self.workRefs, info.workRefs).length > 0 ? "machine" : null;
 }
 
+function overlappingEffort(
+	row: RelatedEffort,
+	selfClaim: PrimaryIntentClaim | undefined,
+	peerClaim: PrimaryIntentClaim | undefined,
+): CollectedEffort | undefined {
+	if (selfClaim?.scope.fullGate && peerClaim?.scope.fullGate && row.sharedSubstrates?.includes("machine-gates"))
+		return { ...row, fullGate: true };
+	return row.overlap ? row : undefined;
+}
+
 async function collectEffort(
 	page: EffortPresencePage,
 	self: PresenceSelf,
@@ -351,8 +365,9 @@ async function collectEffort(
 		page.coverage.unrelated++;
 		return;
 	}
-	// Rows are selected and limited once after the traversal; prompt bytes are bounded by the formatter.
-	page.efforts.push(effortRow(info, self, liveness, relationship, topics, scope?.prompt ?? false));
+	const row = effortRow(info, self, liveness, relationship, topics, scope?.prompt ?? false);
+	const selected = self.overlapsOnly ? overlappingEffort(row, self.intentClaim, info.intentClaim) : row;
+	if (selected) page.efforts.push(selected);
 }
 
 type EndpointRead = Promise<Awaited<ReturnType<typeof readVerifiedPrimaryEndpointDescriptor>>>;
@@ -580,6 +595,23 @@ async function visitNativeRoot(
 	}
 }
 
+export async function intentReceipt(resources: EffortReadResources, reader: EffortPresenceSelf) {
+	const { id, intentClaim } = reader;
+	if (intentClaim === undefined) return { published: { id }, cleared: true as const };
+	const page = await collectRelatedEfforts(resources, { ...reader, overlapsOnly: true });
+	limitObservation(page);
+	return {
+		published: { id, intentClaim },
+		overlaps: page.efforts.map(({ id, liveness, overlap, fullGate }) => ({
+			id,
+			liveness,
+			...(overlap === undefined ? {} : { overlap }),
+			...(fullGate === undefined ? {} : { fullGate }),
+		})),
+		...(page.coverage.complete ? {} : { partial: true as const }),
+	};
+}
+
 /** Read-only presence page; ordinary records and native projections share all visit, result and byte caps. */
 export async function readRelatedEfforts(
 	resources: EffortReadResources,
@@ -606,13 +638,13 @@ export function finishRelatedEfforts(page: EffortPresencePage, scope?: EffortPro
  */
 export async function collectRelatedEfforts(
 	resources: EffortReadResources,
-	reader: EffortPresenceSelf,
+	reader: PresenceReader,
 	scope?: EffortProjectScope,
 	records?: readonly CatalogIndexEntry<EffortRecord>[],
-): Promise<EffortPresencePage> {
+): Promise<CollectedPresence> {
 	const self: PresenceSelf = { ...reader, topics: effortTopics(reader) };
 	const sessionsRoot = dirname(resources.catalog.root);
-	const page: EffortPresencePage = {
+	const page: CollectedPresence = {
 		efforts: [],
 		coverage: {
 			visited: 0,

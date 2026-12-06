@@ -1045,15 +1045,19 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			validateIntentInput(input);
 			const { action, ...fields } = input;
 			const ownerId = ctx.sessionManager.getSessionId();
-			if (action !== "read") requireRegistration();
-			const value =
-				action === "read"
-					? { awareness: await getManager().awareness(ownerId, ctx.cwd) }
-					: await getManager().publishIntent(
-							ownerId,
-							action === "clear" ? undefined : (fields as Omit<PrimaryIntentClaim, "updatedAt">),
-						);
-			return controlToolResult("agent_intent", input, value, undefined);
+			if (action === "read") {
+				const value = { awareness: await getManager().awareness(ownerId, ctx.cwd) };
+				return controlToolResult("agent_intent", input, value, undefined);
+			}
+			requireRegistration();
+			const { receipt, card } = await getManager().publishIntent(
+				ownerId,
+				action === "clear" ? undefined : (fields as Omit<PrimaryIntentClaim, "updatedAt">),
+			);
+			return {
+				...controlToolResult("agent_intent", input, receipt, undefined),
+				details: { published: { ...receipt.published, ...card } },
+			};
 		},
 		renderCall: cards.agent_intent.renderCall,
 		renderResult: cards.agent_intent.renderResult,

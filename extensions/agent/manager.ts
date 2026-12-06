@@ -89,7 +89,12 @@ import {
 } from "./primary-channel.ts";
 import { retainedDeliveryRefusal } from "./primary-retention.ts";
 import { readPrimaryObservation, type OrdinaryPrimaryObservation } from "./primary-observation.ts";
-import { readRelatedEfforts, type EffortPresencePage, type EffortReadResources } from "./effort-presence.ts";
+import {
+	intentReceipt,
+	readRelatedEfforts,
+	type EffortPresencePage,
+	type EffortReadResources,
+} from "./effort-presence.ts";
 import { createPrimaryLocationResolver, type PrimaryLocationResolver } from "./effort-location.ts";
 import { LaunchFailures, LaunchReplay } from "./launch-failures.ts";
 import { RecoveryOrder } from "./recovery-order.ts";
@@ -2888,15 +2893,17 @@ export class AgentManager {
 	}
 
 	/** Publish a session's claim without changing host facts or another primary. */
-	async publishIntent(
-		ownerId: string,
-		input: Omit<PrimaryIntentClaim, "updatedAt"> | undefined,
-	): Promise<{ published: PrimaryInfo; awareness: EffortAwareness }> {
+	async publishIntent(ownerId: string, input: Omit<PrimaryIntentClaim, "updatedAt"> | undefined) {
 		const channel = this.primaryChannels.get(ownerId);
 		if (!channel) throw new Error("Intent publication requires this live ordinary primary session");
 		channel.publishIntent(input === undefined ? undefined : { ...input, updatedAt: new Date().toISOString() });
 		this.rosterChanged();
-		return { published: channel.info(), awareness: await this.awareness(ownerId) };
+		const published = channel.info();
+		const { name, model, thinkingLevel } = published;
+		return {
+			receipt: await intentReceipt(this.effortResources(), published),
+			card: { name, model, thinkingLevel },
+		};
 	}
 
 	/** The operator's first request states the work better than a generated session name, which stays in `name`. */

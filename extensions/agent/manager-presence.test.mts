@@ -61,8 +61,8 @@ it("samples activity writes and keeps observed purpose separate from declared in
 		scope: { paths: ["src"], branches: ["work"], fullGate: true },
 	};
 	const result = await manager.publishIntent(id, intent);
-	assert.equal(result.published.intentClaim?.purpose, intent.purpose);
-	assert.equal(result.awareness.self.intentClaim?.scope.fullGate, true);
+	assert.deepEqual(result.receipt, { published: { id, intentClaim: channel.info().intentClaim }, overlaps: [] });
+	assert.equal((await manager.awareness(id)).self.intentClaim?.scope.fullGate, true);
 	manager.updatePrimary(id, { name: "Parser effort" });
 	assert.equal(channel.info().name, "Parser effort");
 	assert.deepEqual(
@@ -73,7 +73,7 @@ it("samples activity writes and keeps observed purpose separate from declared in
 	assert.equal(channel.info().intentClaim?.purpose, intent.purpose);
 	manager.updatePrimary(id, { name: undefined });
 	assert.equal(channel.info().observedPurpose?.text, "Review the parser");
-	await manager.publishIntent(id, undefined);
+	assert.deepEqual((await manager.publishIntent(id, undefined)).receipt, { published: { id }, cleared: true });
 	assert.equal(channel.info().intentClaim, undefined);
 	assert.equal(channel.info().observedPurpose?.text, "Review the parser");
 	assert.equal(manager.recordPrimaryInput(id, "Second operator prompt", "interactive"), false);
