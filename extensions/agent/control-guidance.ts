@@ -89,7 +89,7 @@ export const ACTIVE_DELIVERY_BOUNDARY =
 
 /** A report places at a tool boundary of a running recipient and starts no task. */
 export const REPORT_DELIVERY_BOUNDARY =
-	"A report to a running agent is placed at the recipient's next tool boundary, not at the end of its run. It does not interrupt a running tool, and it starts no answer-bearing task. A report is an event for the recipient: it reads the report and continues. Use steer when the recipient must change its current work.";
+	"An active report reaches a busy Durable agent after its current tool round. It interrupts no tool and starts no answer-bearing task. Use steer to correct current work.";
 
 export const INSPECT_DESCRIPTION =
 	"Read retained history, activity or results. Ordinary targets expose latest-retained ancestry only (activity/history); page clipped text with textCursor. For exact native entries use entryId and offset:0, then nextOffset. Branch is raw. Pass nextCursor as cursor; repeat view and query for search. Result selectors (submissionId, scoped requestId, operationId) must agree. Follow answerContinuation for answer text, receiptGroup.next for recipients and work.finalReport.read for the final report of declared work. The answer of declared work is only a state note. Images, signatures and redacted thinking are omitted.";

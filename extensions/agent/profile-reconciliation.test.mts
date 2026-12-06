@@ -194,7 +194,7 @@ it("reconciles retained children before resume and preserves retained routes wit
 		const instructions = (await child.agent(context)).instructions ?? "";
 		assert.doesNotMatch(instructions, /OLD (ROOT|CHILD) INSTRUCTIONS/u);
 		assert.ok(instructions.includes(`Retained ${id}`));
-		assert.match(instructions, /mode: report/u);
+		assert.match(instructions, /creating owner or the latest queued caller/u);
 		assert.equal(
 			(await host.harness.snapshot(ProfileDoc, id, context))?.handle,
 			null,
@@ -235,6 +235,7 @@ it("reconciles retained children before resume and preserves retained routes wit
 		assert.ok(input);
 		const prompt = getCurrentSystemPrompt(input.messages);
 		assert.doesNotMatch(prompt, /STALE ADMISSION INSTRUCTIONS/u);
+		assert.match(prompt, /agent-request-context[\s\S]*agent_send mode: report/u);
 		const notes = input.messages.flatMap((message) =>
 			message.role === "user" &&
 			typeof message.content === "string" &&

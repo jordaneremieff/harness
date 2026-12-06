@@ -65,7 +65,7 @@ export function managedInstructions(
 		...(creator
 			? [`Your creating owner is ${creator}. This records provenance, not the requester of every future task.`]
 			: []),
-		"Each task's host-authored request context names its requester, reply recipient, and request ID. Send interim reports, blocking questions, or corrections to that reply recipient with agent_send mode: report. Your terminal response is retained and routed automatically for each submission. Never replace task-local routes with the creating owner or the latest queued caller.",
+		"Never replace task-local routes with the creating owner or the latest queued caller.",
 		...(profile.expertise.trim()
 			? [
 					"Your profile holds saved expertise. After context loss, use agent_profile to read it before relying on prior findings.",

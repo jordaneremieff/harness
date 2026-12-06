@@ -2833,36 +2833,33 @@ it("spawns a native child through the existing temporary-directory alias", async
 	);
 });
 
-it("includes the busy-run boundary in native report receipts", async (t) => {
+it("states the report boundary once for retained and admitted native receipts", async (t) => {
 	const route = createRoute();
-	const calls: DispatchCalls = [];
-	const { registry } = buildRegistry(async (method, params) => {
-		calls.push({ method, params: { ...params } });
-		return { sourceId: "report-source", acknowledged: false };
+	const receipts = [
+		{ sourceId: "report-source", acknowledged: false },
+		{ submissionId: 7, placement: "placed", boundary: REPORT_DELIVERY_BOUNDARY },
+	];
+	const { registry } = buildRegistry(async (method) => {
+		assert.equal(method, "report");
+		return receipts.shift();
 	});
 	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
 	t.after(async () => {
 		await harness.close(context);
 	});
-	route.script.push({ tool: "agent_send", args: { sessionId: "other-storage", message: "Progress", mode: "report" } });
-	await say(root, "REPORT");
-	assert.equal(calls[0]?.method, "report");
-	const outcome = (await toolOutcomes(harness, root.id)).find((result) => result.name === "agent_send");
-	assert.ok(outcome && !outcome.isError);
-	assert.ok(
-		outcome.text.endsWith(`\n${REPORT_DELIVERY_BOUNDARY}`),
-		"the receipt ends with the report delivery boundary",
-	);
-	assert.match(outcome.text, /placed at the recipient's next tool boundary, not at the end of its run/u);
-	assert.match(outcome.text, /does not interrupt a running tool/u);
-	assert.match(outcome.text, /Use steer when the recipient must change its current work/u);
-	assert.doesNotMatch(outcome.text, /waits for the current run to end|releases the wait/u);
-	const details = outcome.details as { placement?: string; delivery?: string };
-	assert.deepEqual(
-		{ placement: details.placement, delivery: details.delivery },
-		{ placement: "unplaced", delivery: "pending" },
-		"a report row that its recipient has not admitted is unplaced",
-	);
+	for (const expected of [
+		{ sourceId: "report-source", acknowledged: false, placement: "unplaced", delivery: "pending" },
+		{ submissionId: 7, placement: "placed" },
+	]) {
+		route.script.push({ tool: "agent_send", args: { sessionId: "other-storage", message: "Progress", mode: "report" } });
+		await say(root, "REPORT");
+		const outcome = (await toolOutcomes(harness, root.id)).filter((result) => result.name === "agent_send").at(-1);
+		assert.ok(outcome && !outcome.isError);
+		assert.equal(outcome.text.split(REPORT_DELIVERY_BOUNDARY).length - 1, 1);
+		const { boundary, ...state } = outcome.details as Record<string, unknown>;
+		assert.deepEqual(state, expected);
+		assert.equal(boundary === REPORT_DELIVERY_BOUNDARY, "submissionId" in expected);
+	}
 });
 
 for (const adjusted of [false, true])
