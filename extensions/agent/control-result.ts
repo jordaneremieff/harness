@@ -297,7 +297,9 @@ function selectionLines(selection: Record<string, unknown> | undefined): string[
 	const unapplied = Array.isArray(selection?.unapplied)
 		? selection.unapplied.filter((item): item is string => typeof item === "string" && item.trim() !== "")
 		: [];
+	const checkIn = record(selection?.values)?.checkInMinutes;
 	return [
+		...(typeof checkIn === "number" && checkIn > 0 ? [`Selected check-in interval: ${checkIn} minutes.`] : []),
 		...(unapplied.length === 0 ? [] : [`Unapplied: ${unapplied.join(", ")}.`]),
 		...selectionDiagnosticLines(selection),
 	];
@@ -363,13 +365,15 @@ function dispatchWorkLines(
 }
 
 function dispatchStatusLines(status: Record<string, unknown> | undefined): string[] {
-	const limit = record(status?.limits);
-	const ordinaryOnly = Array.isArray(limit?.ordinaryOnly)
-		? limit.ordinaryOnly.filter((item): item is string => typeof item === "string")
-		: [];
+	const paths = record(status?.limits)?.ordinaryOnly;
+	const missing = Array.isArray(paths) ? paths.length : 0;
 	const fault = nonEmpty(status?.error);
 	return [
-		...(ordinaryOnly.length === 0 ? [] : [`Ordinary-only extensions absent here: ${ordinaryOnly.join(", ")}.`]),
+		...(missing === 0
+			? []
+			: [
+					`Ordinary-only extensions unavailable here: ${missing}. For their paths, use agent_status on this agent with detail:true.`,
+				]),
 		...(fault === undefined ? [] : [`State: ${fault}.`]),
 	];
 }
@@ -417,7 +421,7 @@ function receiptFacts(
 export function dispatchReceiptText(value: unknown, kind: DispatchReceiptKind = "spawn"): string {
 	if (typeof value === "string") return value;
 	const receipt = record(value);
-	if (!receipt) return controlText(value);
+	if (!receipt || receipt.outcome === "failed") return controlText(value);
 	const status = record(receipt.status);
 	const profile = record(receipt.profile);
 	const creation = record(receipt.creation);
@@ -433,8 +437,12 @@ export function dispatchReceiptText(value: unknown, kind: DispatchReceiptKind = 
 		dispatchIntro(receipt, identity, name, handle, created, kind),
 		...(availability === undefined ? [] : [`Availability: ${availability}.`]),
 		...(spawn && cwd !== undefined ? [`Working directory: ${cwd}.`] : []),
-		...dispatchWorkLines(admission, result, created, kind),
+		...((receipt.placement ?? admission?.placement) === "withdrawn"
+			? []
+			: dispatchWorkLines(admission, result, created, kind)),
 		...modelLines(receipt, status, profile, creation, selection),
+		...(typeof receipt.sourceId === "string" ? [`Source: ${receipt.sourceId}`] : []),
+		...(typeof receipt.boundary === "string" ? [receipt.boundary] : []),
 		...(result === undefined ? [] : [result]),
 		...(placement === undefined ? [] : [placement]),
 		...(snapshotError === undefined ? [] : [`Status snapshot unavailable: ${snapshotError}. Use agent_status.`]),
@@ -497,7 +505,7 @@ function listNextLine(
 export function listReceiptText(value: unknown): string {
 	if (typeof value === "string") return value;
 	const page = record(value);
-	if (!page) return controlText(value);
+	if (!page || !Array.isArray(page.rows)) return controlText(value);
 	const rows = recordsIn(page.rows);
 	const coverage = record(page.coverage);
 	const unavailable = recordsIn(coverage?.unavailable);

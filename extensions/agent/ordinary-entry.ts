@@ -334,17 +334,18 @@ function resultIndent(value: unknown): 2 | undefined {
 	const row = value as { view?: string; format?: string; conversations?: unknown } | null;
 	return row?.view === "fleet" || (row?.format === "compact" && Array.isArray(row.conversations)) ? undefined : 2;
 }
-const result = (value: unknown, schema?: Schema): AgentToolResult<unknown> => ({
+const result = (value: unknown, schema?: Schema, text?: string): AgentToolResult<unknown> => ({
 	...((value as { outcome?: string } | null)?.outcome === "failed" ? { isError: true } : {}),
 	content: [
 		{
 			type: "text",
 			text:
-				(value as { view?: string } | null)?.view === "result"
+				text ??
+				((value as { view?: string } | null)?.view === "result"
 					? readableControlText(value)
 					: typeof value === "string"
 						? value
-						: JSON.stringify(value, null, resultIndent(value)),
+						: JSON.stringify(value, null, resultIndent(value))),
 		},
 	],
 	details: value,
@@ -354,18 +355,15 @@ function modelVisibleText(
 	name: AgentControlToolName,
 	input: Record<string, unknown>,
 	value: unknown,
-	projected: unknown,
 ): string | undefined {
 	if (name === "agent_brief" && input.preview === true) return briefPreviewText(value as BriefPreview);
 	const compact = (value as { text?: unknown } | null)?.text;
 	if (name === "agent_compact" && typeof compact === "string") return compact;
-	if (name === "agent_spawn") return dispatchReceiptText(projected);
-	if (name === "agent_brief")
-		return dispatchReceiptText(projected, input.sessionId === undefined ? "spawn" : "dispatch");
-	if (name === "agent_list") return listReceiptText(projected);
-	if (name === "agent_intent" || name === "agent_status") return controlText(projected);
-	if (name === "agent_inspect" && (projected as { view?: unknown } | null)?.view !== "result")
-		return controlText(projected);
+	if (name === "agent_spawn") return dispatchReceiptText(value);
+	if (name === "agent_brief") return dispatchReceiptText(value, input.sessionId === undefined ? "spawn" : "dispatch");
+	if (name === "agent_list") return listReceiptText(value);
+	if (name === "agent_status" || name === "agent_intent") return controlText(value);
+	if (name === "agent_inspect" && (value as { view?: unknown } | null)?.view !== "result") return controlText(value);
 	return undefined;
 }
 
@@ -376,9 +374,7 @@ function controlToolResult(
 	schema: Schema | undefined,
 ): AgentToolResult<unknown> {
 	const projected = name === "agent_send" && input.mode === "report" ? projectReportReceipt(value) : value;
-	const output = result(projected, schema);
-	const text = modelVisibleText(name, input, value, projected);
-	return text === undefined ? output : { ...output, content: [{ type: "text", text }] };
+	return result(projected, schema, modelVisibleText(name, input, projected));
 }
 function releaseCommandOutcome(value: unknown, label: string, sessionId: string): ActionOutcome {
 	const state = value as {
@@ -1043,18 +1039,15 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			validateIntentInput(input);
 			const { action, ...fields } = input;
 			const ownerId = ctx.sessionManager.getSessionId();
+			if (action !== "read") requireRegistration();
 			const value =
 				action === "read"
 					? { awareness: await getManager().awareness(ownerId, ctx.cwd) }
-					: await (async () => {
-							requireRegistration();
-							return getManager().publishIntent(
-								ownerId,
-								action === "clear" ? undefined : (fields as Omit<PrimaryIntentClaim, "updatedAt">),
-							);
-						})();
-			const output = result(value);
-			return { ...output, content: [{ type: "text", text: controlText(value) }] };
+					: await getManager().publishIntent(
+							ownerId,
+							action === "clear" ? undefined : (fields as Omit<PrimaryIntentClaim, "updatedAt">),
+						);
+			return controlToolResult("agent_intent", input, value, undefined);
 		},
 		renderCall: cards.agent_intent.renderCall,
 		renderResult: cards.agent_intent.renderResult,
