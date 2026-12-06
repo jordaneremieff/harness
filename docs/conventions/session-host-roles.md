@@ -109,8 +109,8 @@ conversations. It does not create a Durable conversation for the ordinary primar
 
 A launcher that needs an ordinary Pi session for observation but not Agent
 presence or peer delivery passes `--unregistered` before Pi's `--` separator.
-The Agent extension owns the flag and retains the opt-out in each session the
-flagged process opens. Such a session can observe others through Agent read
-controls, but Agent
-publishes no primary endpoint for it. The flag does not change ordinary Pi
-transcripts, names, or audit hooks.
+When a session first opts out, Agent appends an `agent.unregistered` custom
+entry to its transcript. That entry preserves the opt-out when the session
+resumes. The session can observe others through Agent read controls, but Agent
+publishes no primary endpoint for it. The flag does not change the session name
+or audit hooks.

@@ -23,6 +23,9 @@ shared module.
    Loader failures are a separate `inventory.failed` list, not ordinary-only
    extensions.
 
+Native reload replaces the contribution runtime in the same host process.
+It calls `create()` again for each contribution it installs.
+
 ## Shape
 
 This block is the shared subset that every contribution may rely on. The agent
@@ -42,7 +45,7 @@ interface DurableContribution {
    * `fileURLToPath(import.meta.url)` in `index.ts`.
    */
   readonly source: string;
-  /** Build the native extension for one session host; called once per host. */
+  /** Build the native extension once per installed contribution runtime. */
   create(host: DurableContributionHost): Durable.Extension | Promise<Durable.Extension>;
   /** Commands that agent controls invoke by name, such as `agent_command`. */
   readonly commands?: readonly DurableCommand[];

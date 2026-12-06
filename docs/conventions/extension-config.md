@@ -194,9 +194,10 @@ describes the shape of the value it accepts. Other types carry no `schema`.
 The schema tells editors which inputs to offer, and tells the registry and
 agents what a valid value looks like. The owner still judges every value with
 its own reader code, which can add checks that the schema does not express,
-such as relations between fields. The declared `default` satisfies the schema.
-Where the slice validates with the same schema object, the two cannot
-diverge; where it validates with other code, its tests pin the agreement.
+such as relations between fields. Every `json` field declares a static `default`
+that satisfies the schema. Where the slice validates with the same schema
+object, the two cannot diverge; where it validates with other code, its tests
+pin the agreement.
 
 A schema node uses only these keywords:
 
@@ -351,11 +352,11 @@ the rows.
 
 ## Verification
 
-- `npm run check` fails a slice import that escapes the slice (only the
-  documented evaluation interfaces in colocated suites and tests remain), a
-  configuration `PI_*` read in slice runtime code that its `settings.ts` does
-  not declare, a configuration read without a declaration, an invalid
-  declaration export, and a README table that differs from the declaration.
+- `npm run check` fails a slice import that escapes the slice, except Agent's
+  import of `transport/index.ts` and the [evaluation imports](evaluation-suites.md#import-contract).
+  It also fails an undeclared configuration `PI_*` read in slice runtime code,
+  a configuration read without a declaration, an invalid declaration export,
+  or a README table that differs from the declaration.
   It checks literal specifiers through a TypeScript syntax-tree walk, including
   imports, exports, import-equals, require calls, dynamic imports, and import
   type nodes with strings or templates without substitutions. Call arguments
@@ -391,7 +392,7 @@ the rows.
 - The [settings conformance test](../../scripts/settings-contract.test.mts),
   part of `npm test`, exercises `readSettings` and `publishSettings` for every
   `extensions/*/settings.ts` with temporary agent directories and a synchronous
-  test bus.
+  test bus. It checks each JSON field's [required default](#value-schemas).
 - Slice-local tests cover slice-specific semantics: session flags, semantic
   checks, derived defaults with an overridden dependency, cross-field
   publication checks, and structured validators. No slice test imports another
