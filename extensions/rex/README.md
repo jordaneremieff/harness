@@ -405,7 +405,7 @@ A pane restarts its program only when it reported a command through OSC 7577 and
 Rex trust rule matches it; otherwise it returns as a shell. Pi reports only with
 `OSC7577_TOKEN` and keeps it out of child environments. The Agent's `/restart`
 passes the token to its replacement when available; see
-[restart and continuity](../agent/README.md#primary-restart-and-continuity).
+[restart and continuity](../agent/README.md#recovery-and-delivery).
 
 For plain Pi sessions in the session directory, the Rex rule is
 `rex.set("resume.trust.pi", { command = { "pi", "--session", rex.match.uuid } })`.

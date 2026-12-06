@@ -431,7 +431,7 @@ flags are not resume flags. The terminal applies its own trust rules.
 
 The Agent's `/restart` passes the original token to the replacement if the
 macOS initial environment still supplies it. Without the token, the session
-opens but terminal resume does not register. See [restart and continuity](../extensions/agent/README.md#primary-restart-and-continuity)
+opens but terminal resume does not register. See [restart and continuity](../extensions/agent/README.md#recovery-and-delivery)
 and [Rex program resume](../extensions/rex/README.md#program-resume). The isolated
 2026-11-28 trial used Pi 1.7.0 and Rex 0.1.0-preview.25, not a live operator
 server. Current command form checked in 1.8.0 `docs/terminal-setup.md` and
