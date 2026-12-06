@@ -19,6 +19,39 @@ The result contains `job.id`. A `running` result means the manager accepted the
 command, not that the shell spawned successfully or a server is ready. Check
 status and application output before dependent work.
 
+### Wait for an event
+
+Use one finite background command if the source already provides a wait, for
+example `gh run watch <id> --exit-status` when that client is available. Jobs
+does not supply the client or rerun the command. To act on an earlier output
+line, set `match` when you start the job:
+
+```json
+{"command":"npm run dev","background":true,"match":"Listening on"}
+```
+
+The first occurrence sends one `jobs.match` notice to the owning conversation.
+The command keeps running; its normal completion is separate. No timer,
+additional command or model request checks the condition. An unmatched job
+only sends its usual completion. A notice proves that the command printed the
+text, not that a service is ready or that anybody authorised an action.
+
+`match` is a case-sensitive, nonblank literal of at most 256 UTF-8 bytes, not
+a regular expression. Match against stdout and stderr in arrival order,
+including across output chunks. The notice gives the byte offset and a
+bounded, untrusted excerpt from the bytes available at the match (up to
+128 bytes on either side). The display strips terminal controls. Nothing
+waits for more output to fill the excerpt.
+Use `jobs` list or status to see the declared literal. `jobs` cancel stops
+the job and its observer together. It does not retract an admitted notice.
+
+The observer has the same owner and lifetime as the local command. There is
+no process reattachment after shutdown. A Durable host retains an admitted
+notice and does not replay the command or infer a match from old logs.
+An interruption before notice admission can lose a live match. An older
+snapshot ignores the optional literal on a pending job: before switching to
+that snapshot, finish or cancel jobs for which you need a match notice.
+
 ### Time limits
 
 `timeout` sets a time limit in seconds for foreground and background commands

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { commandPreview } from "./completion.ts";
+import { OutputMatch, type MatchExcerpt } from "./match.ts";
 import { OutputTail } from "./output-tail.ts";
 
 export const JOB_LIMITS = Object.freeze({
@@ -18,6 +19,7 @@ export interface JobSnapshot {
 	id: string;
 	/** Display identity is absent when the owning record does not supply it. */
 	commandPreview?: string;
+	match?: string;
 	cwd?: string;
 	owner?: string;
 	/** Time this snapshot was read, not a live clock for retained cards. */
@@ -121,10 +123,12 @@ function validEnvironment(env: NodeJS.ProcessEnv): boolean {
 }
 
 /** Accumulate bounded tail output for a running job; terminal jobs ignore late chunks. */
-function appendOutput(job: Job, data: Buffer): void {
+function appendOutput(job: Job, data: Buffer, observer?: OutputMatch): MatchExcerpt | undefined {
 	if (job.snapshot.status !== "running") return;
+	const offset = job.end;
 	job.end += data.length;
 	job.tail.append(data);
+	return job.stopReason ? undefined : observer?.observe(data, offset);
 }
 
 function failureMessage(error: unknown): string {
@@ -256,9 +260,11 @@ export class JobManager {
 		timeoutSeconds?: number,
 		owner?: string,
 		preview?: string,
+		match?: { literal: string; notify(id: string, hit: MatchExcerpt): void },
 	): JobSnapshot {
 		if (this.closed) throw new Error("Job manager is closed");
 		validateStartArgs(command, cwd, operations, timeoutSeconds, env);
+		const observer = match && new OutputMatch(match.literal);
 		if (this.list().filter((job) => job.status === "running").length >= JOB_LIMITS.active)
 			throw new Error("Active job limit reached");
 		if (this.jobs.size >= JOB_LIMITS.retained) {
@@ -272,6 +278,7 @@ export class JobManager {
 			snapshot: {
 				id: randomUUID(),
 				commandPreview: preview ?? commandPreview(command),
+				...(match ? { match: match.literal } : {}),
 				cwd,
 				...(owner === undefined ? {} : { owner }),
 				status: "running",
@@ -287,7 +294,7 @@ export class JobManager {
 		const environment = env === undefined ? undefined : { ...env };
 		this.jobs.set(job.snapshot.id, job);
 		job.done = Promise.resolve().then(() =>
-			this.#executeJob(job, command, cwd, operations, environment, timeoutSeconds),
+			this.#executeJob(job, command, cwd, operations, environment, timeoutSeconds, observer, match?.notify),
 		);
 		return this.snapshot(job);
 	}
@@ -304,6 +311,8 @@ export class JobManager {
 		operations: BashOperations,
 		environment: NodeJS.ProcessEnv | undefined,
 		timeoutSeconds: number | undefined,
+		observer?: OutputMatch,
+		notify?: (id: string, hit: MatchExcerpt) => void,
 	): Promise<void> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
@@ -312,7 +321,10 @@ export class JobManager {
 			const result = await operations.exec(command, cwd, {
 				signal: job.controller.signal,
 				env: environment,
-				onData: (data) => appendOutput(job, data),
+				onData: (data) => {
+					const hit = appendOutput(job, data, observer);
+					if (hit) notify?.(job.snapshot.id, hit);
+				},
 			});
 			if (!result || (result.exitCode !== null && !Number.isInteger(result.exitCode)))
 				throw new Error("Invalid bash exit result");

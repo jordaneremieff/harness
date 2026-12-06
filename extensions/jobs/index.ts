@@ -28,6 +28,15 @@ import { createJobsContribution } from "./durable.ts";
 import { toolDisplay } from "./display.ts";
 import { JOB_LIMITS, JobManager, type JobSnapshot, type PageLogsOptions } from "./manager.ts";
 import {
+	JOB_MATCH_MESSAGE,
+	MATCH_BYTES,
+	MATCH_DESCRIPTION,
+	type MatchExcerpt,
+	matchContent,
+	validateMatch,
+	WAIT_GUIDANCE,
+} from "./match.ts";
+import {
 	admittedNextStep,
 	CHECK_LIMIT,
 	CheckStreak,
@@ -49,6 +58,7 @@ const BashParameters = obj(
 		command: str({ description: "Shell command to execute", minLength: 1, maxLength: 32_768 }),
 		timeout: opt(num({ description: TIMEOUT_DESCRIPTION, exclusiveMinimum: 0, maximum: 2_147_483.647 })),
 		background: opt(bool({ description: "Return a managed job ID without waiting for command completion" })),
+		match: opt(str({ minLength: 1, maxLength: MATCH_BYTES, description: MATCH_DESCRIPTION })),
 	},
 	{ open: true },
 );
@@ -84,6 +94,7 @@ const JobsParameters = obj(
 const jobProperties = {
 	id: str(),
 	commandPreview: opt(str()),
+	match: opt(str()),
 	cwd: opt(str()),
 	owner: opt(str()),
 	observedAt: opt(num()),
@@ -100,6 +111,7 @@ const JobListItemSchema = obj(
 	{
 		id: jobProperties.id,
 		commandPreview: jobProperties.commandPreview,
+		match: jobProperties.match,
 		cwd: jobProperties.cwd,
 		owner: jobProperties.owner,
 		observedAt: jobProperties.observedAt,
@@ -259,6 +271,23 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 		return delivery;
 	}
 
+	function matchNotice(literal: string, ctx: ExtensionContext) {
+		return {
+			literal,
+			notify(id: string, hit: MatchExcerpt) {
+				if (closed) return;
+				try {
+					pi.sendMessage(
+						{ customType: JOB_MATCH_MESSAGE, content: matchContent(id, hit), display: true, details: { id, ...hit } },
+						{ deliverAs: completionDeliveryMode(ctx), triggerTurn: !lastRunAborted },
+					);
+				} catch (error) {
+					notifySendFailure(id, error, ctx, "match notice");
+				}
+			},
+		};
+	}
+
 	/** Delivers the completion and settles the job's activity even when delivery fails. */
 	function settleJob(settled: JobSnapshot, preview: string, ctx: ExtensionContext): void {
 		outstanding.delete(settled.id);
@@ -284,13 +313,18 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 		}
 	}
 
-	/** A rejection would end the Pi process; the operator learns of the lost completion instead. */
-	function notifySendFailure(jobId: string, error: unknown, ctx: ExtensionContext): void {
+	/** Keep a notification error separate from the command's outcome. */
+	function notifySendFailure(
+		jobId: string,
+		error: unknown,
+		ctx: ExtensionContext,
+		notice = "completion message",
+	): void {
 		if (!ctx.hasUI) return;
 		const cause = displayText(error instanceof Error ? error.message : String(error))
 			.replace(/\s+/gu, " ")
 			.trim();
-		ctx.ui.notify(`The completion message for job ${jobId} failed to send${cause ? `: ${cause}` : "."}`, "error");
+		ctx.ui.notify(`The ${notice} for job ${jobId} failed to send${cause ? `: ${cause}` : "."}`, "error");
 	}
 
 	/** Job ids of the completion messages on the current branch of the session. */
@@ -367,6 +401,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 			"Use bash with background:true for long builds, tests, or dev servers while you do independent work. The completion message continues your work when a finite job settles; use jobs for logs or cancellation, not to poll for completion. Do not use shell detachment for managed jobs.",
 			"A background bash job survives a turn abort, not session shutdown. Start dev servers in the foreground of their shell; no stdin or interactive terminal is available.",
 			timeoutGuidance("turn"),
+			WAIT_GUIDANCE,
 		],
 		parameters: BashParameters,
 		outputSchema: { anyOf: [native.outputSchema, JobResultSchema] } satisfies Schema,
@@ -374,6 +409,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 		renderResult: bashDisplay?.renderResult,
 		async execute(id, params: Static<typeof BashParameters>, signal, onUpdate, ctx) {
 			signal?.throwIfAborted();
+			validateMatch(params.match, params.background);
 			const options = shellOptions(ctx);
 			if (!params.background) {
 				return createBashToolDefinition(ctx.cwd, options).execute(id, params, signal, onUpdate, ctx);
@@ -393,6 +429,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 							execution.timeout,
 							ctx.sessionManager.getSessionId(),
 							preview,
+							params.match === undefined ? undefined : matchNotice(params.match, ctx),
 						);
 						return { exitCode: 0 };
 					},

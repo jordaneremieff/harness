@@ -29,6 +29,16 @@ import {
 } from "./completion.ts";
 import { JOB_LIMITS, pageLogs, type JobLogs, type PageLogsOptions } from "./manager.ts";
 import {
+	JOB_MATCH_MESSAGE,
+	MATCH_BYTES,
+	MATCH_DESCRIPTION,
+	OutputMatch,
+	matchContent,
+	validateMatch,
+	WAIT_GUIDANCE,
+	type MatchExcerpt,
+} from "./match.ts";
+import {
 	admittedNextStep,
 	CHECK_LIMIT,
 	CheckStreak,
@@ -110,6 +120,7 @@ export type JobInput = {
 	conversationId: number;
 	command: string;
 	preview: string;
+	match?: string;
 	cwd?: string;
 	owner?: string;
 	timeoutSeconds?: number;
@@ -138,6 +149,7 @@ const STATUSES = ["running", "succeeded", "failed", "cancelled", "timed_out", "l
 const jobProperties = {
 	id: str(),
 	commandPreview: opt(str()),
+	match: opt(str()),
 	cwd: opt(str()),
 	owner: opt(str()),
 	observedAt: opt(num()),
@@ -211,7 +223,7 @@ const JobsOutputSchema = union([
 	),
 ]);
 type JobsOutput = Static<typeof JobsOutputSchema>;
-type BashArgs = { command: string; timeout?: number; background?: boolean };
+type BashArgs = { command: string; timeout?: number; background?: boolean; match?: string };
 type BashRegistration = Durable.ToolRegistration<Schema<BashArgs>>;
 const MAX_TIMEOUT_SECONDS = 2_147_483_647 / 1000;
 const EMPTY_LOGS = (id: string): JobLogs => ({
@@ -235,11 +247,13 @@ class LiveJob {
 	constructor(conversationId: number) {
 		this.conversationId = conversationId;
 	}
-	append(text: string): void {
+	append(text: string, observer?: OutputMatch): MatchExcerpt | undefined {
 		if (!this.running) return;
 		const bytes = Buffer.from(text, "utf8");
+		const offset = this.end;
 		this.end += bytes.length;
 		this.tail.append(bytes);
+		return observer?.observe(bytes, offset);
 	}
 	settle(endedAt: number): void {
 		this.running = false;
@@ -344,7 +358,7 @@ function presentText(value: unknown): string | undefined {
 }
 
 /** Display identity comes from the task input, never from formatted tool output. */
-function identityOf(input: JobInput): Pick<CompletionJob, "commandPreview" | "cwd" | "owner"> {
+function identityOf(input: JobInput): Pick<CompletionJob, "commandPreview" | "cwd" | "owner" | "match"> {
 	const command = presentText(input.command);
 	const cwd = presentText(input.cwd);
 	const owner =
@@ -352,6 +366,7 @@ function identityOf(input: JobInput): Pick<CompletionJob, "commandPreview" | "cw
 		(typeof input.conversationId === "number" ? `conversation:${input.conversationId}` : undefined);
 	return {
 		...(command === undefined ? {} : { commandPreview: commandPreview(command) }),
+		...(input.match === undefined ? {} : { match: input.match }),
 		...(cwd === undefined ? {} : { cwd }),
 		...(owner === undefined ? {} : { owner }),
 	};
@@ -733,6 +748,25 @@ export function createJobsContribution(options: { source: string }): DurableCont
 				return runtime.signal.aborted ? undefined : env;
 			}
 
+			async function admitMatch(runtime: JobRuntime, id: string, hit: MatchExcerpt, context: Context): Promise<void> {
+				try {
+					const conversation = await runtime.conversation(runtime.conversationId, context);
+					if (!conversation || runtime.signal.aborted) return;
+					await conversation.submit(
+						{
+							type: "input",
+							content: matchContent(id, hit),
+							whenBusy: "steer",
+							requestId: `${JOB_MATCH_MESSAGE}:${id}`,
+							entry: { kind: JOB_MATCH_MESSAGE, data: { id, ...hit } },
+						},
+						context,
+					);
+				} catch (error) {
+					if (!runtime.signal.aborted) runtime.report(error);
+				}
+			}
+
 			async function runJob(
 				task: Durable.RunningTask<JobInput, JobState, JobResult>,
 				runtime: JobRuntime,
@@ -749,6 +783,8 @@ export function createJobsContribution(options: { source: string }): DurableCont
 					const env = await jobEnvironment(runtime, context);
 					if (env === undefined) return;
 					const opened = live.open(id, input.conversationId);
+					const observer = input.match === undefined ? undefined : new OutputMatch(input.match);
+					let matchDelivery: Promise<void> | undefined;
 					const exec = await env.exec(
 						commandPrefix ? `${commandPrefix}\n${input.command}` : input.command,
 						{
@@ -756,12 +792,16 @@ export function createJobsContribution(options: { source: string }): DurableCont
 							env: {},
 							inheritEnv: true,
 							...(input.timeoutSeconds === undefined ? {} : { timeout: input.timeoutSeconds }),
-							onOutput: (text) => opened.append(text),
+							onOutput: (text) => {
+								const hit = opened.append(text, runtime.signal.aborted ? undefined : observer);
+								if (hit) matchDelivery = admitMatch(runtime, String(id), hit, context);
+							},
 						},
 						withAbortSignal(runtime.signal, context),
 					);
 					const endedAt = runtime.now();
 					live.settle(id, endedAt);
+					if (matchDelivery) await matchDelivery;
 					// An abort mark ends this invocation; the abort handler commits the terminal state.
 					if (runtime.signal.aborted) return;
 					const result = resultOf(exec, startedAt, endedAt, opened.end);
@@ -932,6 +972,7 @@ export function createJobsContribution(options: { source: string }): DurableCont
 					conversationId: api.conversationId,
 					command: args.command,
 					preview: commandPreview(args.command),
+					...(args.match === undefined ? {} : { match: args.match }),
 					...(api.env === undefined ? {} : { cwd: api.env.cwd }),
 					owner: `${host.storageId}:${api.conversationId}`,
 					createdAt,
@@ -981,7 +1022,7 @@ export function createJobsContribution(options: { source: string }): DurableCont
 				const timeout = parameters.properties?.timeout;
 				const wrapped: BashRegistration = {
 					...native,
-					description: `${native.description} Set background:true for a managed noninteractive job: return its ID immediately and continue independent work. When the job succeeds, fails, or times out, its exit status and last output lines arrive in this conversation as a jobs.completion message, so do not poll for completion. Use jobs meanwhile for status, bounded logs, or cancellation. A running result means accepted, not service readiness. ${timeoutGuidance("run")}`,
+					description: `${native.description} Set background:true for a managed noninteractive job: return its ID immediately and continue independent work. When the job succeeds, fails, or times out, its exit status and last output lines arrive in this conversation as a jobs.completion message, so do not poll for completion. Use jobs meanwhile for status, bounded logs, or cancellation. A running result means accepted, not service readiness. ${timeoutGuidance("run")} ${WAIT_GUIDANCE}`,
 					parameters: {
 						...parameters,
 						properties: {
@@ -990,11 +1031,14 @@ export function createJobsContribution(options: { source: string }): DurableCont
 								? { timeout: { ...timeout, description: TIMEOUT_DESCRIPTION } }
 								: {}),
 							background: bool({ description: "Return a managed job ID without waiting for command completion" }),
+							match: str({ minLength: 1, maxLength: MATCH_BYTES, description: MATCH_DESCRIPTION }),
 						},
 					} as unknown as Schema<BashArgs>,
 					structuredOutputSchema: { anyOf: [native.structuredOutputSchema, JobResultSchema] },
-					execute: (args, api, context) =>
-						args.background ? admitJob(args, api, context) : native.execute(args, api, context),
+					execute: (args, api, context) => {
+						validateMatch(args.match, args.background);
+						return args.background ? admitJob(args, api, context) : native.execute(args, api, context);
+					},
 				};
 				return wrapped as unknown as Durable.ToolRegistration;
 			}
