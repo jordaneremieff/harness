@@ -106,7 +106,7 @@ test("a native agent reads an exact revision and recovers from a stale update th
 		const [find, stale, read, update] = await results();
 		assert.match(
 			find?.parts[0] ?? "",
-			new RegExp(`^1 published document match "plan" among 1 scanned entries\\.\\n${document} · revision 2 · `, "u"),
+			new RegExp(`^Published document matches "plan"\\.\\n${document} · revision 2 · `, "u"),
 		);
 		assert.equal(stale?.isError, true);
 		assert.match(
@@ -273,10 +273,7 @@ test("the real contribution publishes and serves text/data reads without a submi
 		if (result?.role !== "toolResult") throw new Error("Missing tool result");
 		assert.equal(result.isError, false);
 		const receipt = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-		assert.match(
-			receipt,
-			/^Saved new document md-[a-f0-9]{20} revision 1 \(\d+ bytes, sha256:[a-f0-9]{64}\)\. No window opened\.\n/u,
-		);
+		assert.match(receipt, /^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\n/u);
 		assert.equal((await new MarkdownStore(process.env.PI_MARKDOWN_DIR).list()).documents.length, 1);
 		const count = faux.state.callCount;
 		const text = await command.run(call);

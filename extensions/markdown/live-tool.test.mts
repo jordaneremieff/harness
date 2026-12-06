@@ -171,7 +171,6 @@ test("the native tool retains a full escaped page beyond the host's default outp
 		assert.equal(page.status, "complete");
 		assert.ok(page.source === source, "the host receives every byte of the escaped source page");
 		assert.equal(page.nextOffset, null);
-		assert.equal(page.totalBytes, 65536);
 
 		for (const expected of ["error", "stale"]) {
 			const receipt = receipts.find(
@@ -252,7 +251,20 @@ test("both tool registrations declare disjoint structured read outcomes", async 
 		const value = JSON.parse((result.content[0] as { text: string }).text);
 		assert.ok(check(result.structuredContent));
 		assert.equal(Object.hasOwn(result, "isError") && result.isError, value.status === "error");
-		assert.deepEqual(result.structuredContent, value);
+		const {
+			totalBytes: _totalBytes,
+			totalChars,
+			assets,
+			...expected
+		} = result.structuredContent as Record<string, unknown>;
+		assert.deepEqual(
+			{
+				...expected,
+				...(expected.status === "page" ? { totalChars } : {}),
+				...(Array.isArray(assets) && assets.length ? { assets } : {}),
+			},
+			value,
+		);
 		return value;
 	};
 	const whole = await read();

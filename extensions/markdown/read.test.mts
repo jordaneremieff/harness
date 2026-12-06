@@ -181,10 +181,7 @@ test("a source search finds text in current revisions within stated bounds", () 
 			0,
 			"only the current revision is searched",
 		);
-		assert.match(
-			readText(hits).header,
-			/^2 published documents contain "MIGRATION" among 3 searched of 3 candidates in 3 scanned entries\.\n/u,
-		);
+		assert.match(readText(hits).header, /^Published documents contain "MIGRATION"\.\n/u);
 		assert.match(
 			readText(hits).header,
 			/\nmd-[a-f0-9]{20} · revision 2 · .* · Gamma report\n {2}line 3: Now the migration is done\.\n/u,
@@ -461,7 +458,9 @@ test("reading returns exact pages of a named revision and the steps to correct i
 			assert.equal(next.show, undefined);
 			assert.equal(next.digest, page.digest);
 			assert.equal(readText(next).source, next.fragment);
-			assert.match(readText(next).header, /join all its fragments in order/u);
+			assert.ok(
+				readText(next).header.includes(`Source fragment at UTF-16 offset ${next.offset} of ${next.chars} code units.`),
+			);
 			if (next.nextOffset === null) assert.match(readText(next).header, /final fragment/u);
 			text += next.fragment;
 			offset = next.nextOffset;
@@ -497,7 +496,7 @@ test("reading returns exact pages of a named revision and the steps to correct i
 		assert.equal(current.digest, update.digest);
 		assert.match(
 			readText(current).header,
-			/^md-[a-f0-9]{20} revision 2 of 2 · published · "Long document" · 8 bytes · sha256:[a-f0-9]{64}\. To correct it, publish with document md-[a-f0-9]{20} and expectedRevision 2\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nTo show it, call markdown_live .*\nComplete stored source follows\.$/u,
+			/^md-[a-f0-9]{20} revision 2 of 2 · published · "Long document" · sha256:[a-f0-9]{64}\. To correct it, publish with document md-[a-f0-9]{20} and expectedRevision 2\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nTo show it, call markdown_live .*\nComplete stored source follows\.$/u,
 		);
 		const old = read(await readStored(store, { document: first.documentId, revision: 1, offset: 0 }));
 		assert.equal(old.currentRevision, 2);

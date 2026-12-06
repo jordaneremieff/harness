@@ -765,14 +765,12 @@ export function publicationText(outcome: PublishOutcome): string {
 	].join("\n");
 }
 function savedText(outcome: Extract<PublishOutcome, { ok: true }>): string {
-	const identity = `${outcome.documentId} revision ${outcome.revision} (${outcome.bytes} bytes, ${outcome.digest})`;
+	const identity = `${outcome.documentId} revision ${outcome.revision} (${outcome.digest})`;
 	if (outcome.kind === "response")
-		return outcome.replayed
-			? `This response is already saved as ${identity}. No window opened.`
-			: `Saved the response as ${identity}. No window opened.`;
+		return outcome.replayed ? `This response is already saved as ${identity}.` : `Saved the response as ${identity}.`;
 	if (outcome.replayed)
-		return `Returned the earlier publication ${identity}: this request was already saved, so later changes to its text, file or images are not in it. No window opened.`;
-	return `Saved ${outcome.created ? "new document " : ""}${identity}. No window opened.`;
+		return `Returned the earlier publication ${identity}: this request was already saved, so later changes to its text, file or images are not in it.`;
+	return `Saved ${outcome.created ? "new document " : ""}${identity}.`;
 }
 function paneText(state: PaneState): string {
 	if (state.status === "unknown") return "Reader pane state is unknown for this conversation.";

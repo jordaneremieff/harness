@@ -475,7 +475,7 @@ export async function readStored(store: MarkdownStore, params: ReadInput): Promi
 const line = (value: string) => [...value.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")].slice(0, 200).join("");
 type Found = Extract<ReadOutcome, { op: "find" }>;
 function findText(outcome: Found): string {
-	const head = `${findSubject(outcome)} ${findScope(outcome)}${findLimits(outcome)}.`;
+	const head = `${findSubject(outcome)}${findScope(outcome)}${findLimits(outcome)}.`;
 	const unreadable = outcome.unreadable
 		? [
 				`${outcome.unreadable} document director${outcome.unreadable === 1 ? "y is" : "ies are"} unreadable and not listed.`,
@@ -507,7 +507,6 @@ function findText(outcome: Found): string {
 				]
 			: []),
 		...rows,
-		...(outcome.rows.length ? ['Read one with markdown_read {"document":"<id>"}.'] : []),
 		...(outcome.nextCursor ? [`Continue with markdown_read ${JSON.stringify(more)}.`] : []),
 	].join("\n");
 }
@@ -515,20 +514,32 @@ function findSubject(outcome: Found): string {
 	const one = outcome.matched === 1;
 	const contains = outcome.search ? ` ${one ? "contains" : "contain"} ${JSON.stringify(outcome.search.contains)}` : "";
 	const query =
-		outcome.query === undefined ? "" : `${outcome.search ? " and" : ""} match ${JSON.stringify(outcome.query)}`;
-	return `${outcome.matched} ${outcome.kind} document${one ? "" : "s"}${contains}${query}`;
+		outcome.query === undefined
+			? ""
+			: `${outcome.search ? " and" : ""} ${one ? "matches" : "match"} ${JSON.stringify(outcome.query)}`;
+	const rows = `${outcome.kind} document${one ? "" : "s"}`;
+	const subject =
+		outcome.matched === 0 || outcome.matched !== outcome.rows.length
+			? `${outcome.matched} ${rows}`
+			: rows.charAt(0).toUpperCase() + rows.slice(1);
+	return `${subject}${contains}${query}`;
 }
 function findScope(outcome: Found): string {
+	if (
+		!outcome.bounded &&
+		!outcome.unreadable &&
+		(!outcome.search || (outcome.search.complete && !outcome.search.unreadable))
+	)
+		return "";
 	const scanned = outcome.bounded
 		? `the first ${outcome.scanned} scanned entries`
 		: `${outcome.scanned} scanned entries`;
 	return outcome.search
-		? `among ${outcome.search.searched - outcome.search.unreadable} searched of ${outcome.search.candidates} candidates in ${scanned}`
-		: `among ${scanned}`;
+		? ` among ${outcome.search.searched - outcome.search.unreadable} searched of ${outcome.search.candidates} candidates in ${scanned}`
+		: ` among ${scanned}`;
 }
 function findLimits(outcome: Found): string {
 	const parts = [
-		outcome.matched > outcome.rows.length ? `; this page lists ${outcome.rows.length}` : "",
 		outcome.bounded
 			? ". Documents beyond the collection scan limit remain outside this search, including its later pages"
 			: "",
@@ -544,8 +555,7 @@ function readHeader(outcome: ReadPage): string {
 		outcome.status === "complete"
 			? "Complete stored source follows."
 			: [
-					`Source fragment at UTF-16 offset ${outcome.offset}, length ${outcome.fragment.length} of ${outcome.chars} code units.`,
-					"Use this fragment for its passage. To copy or republish the whole revision, join all its fragments in order from offset zero.",
+					`Source fragment at UTF-16 offset ${outcome.offset} of ${outcome.chars} code units.`,
 					outcome.nextOffset === null
 						? "This is the final fragment."
 						: `Continue with ${JSON.stringify({ document: outcome.documentId, revision: outcome.revision, offset: outcome.nextOffset })}.`,
@@ -565,7 +575,7 @@ function readHeader(outcome: ReadPage): string {
 					: ` To correct it, publish with document ${outcome.documentId} and expectedRevision ${outcome.revision}.`
 				: ` Before a correction, read the current revision with markdown_read ${JSON.stringify({ document: outcome.documentId, revision: outcome.currentRevision })}. This historical text is not the update base.`;
 	return [
-		`${outcome.documentId} revision ${outcome.revision} of ${outcome.currentRevision} · ${outcome.kind} · ${JSON.stringify(line(outcome.revisionTitle))} · ${outcome.bytes} bytes · ${outcome.digest}.${newer}${partial}${update}`,
+		`${outcome.documentId} revision ${outcome.revision} of ${outcome.currentRevision} · ${outcome.kind} · ${JSON.stringify(line(outcome.revisionTitle))} · ${outcome.digest}.${newer}${partial}${update}`,
 		...(coverage ? [coverage] : []),
 		...(outcome.show ? [`To show it, call markdown_live ${JSON.stringify(outcome.show)}.`] : []),
 		position,

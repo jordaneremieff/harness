@@ -518,8 +518,43 @@ async function executeOnBridge(
 	return input.op === "read" ? liveSourcePage(resultWithNextStep(result), input) : resultWithNextStep(result);
 }
 
-function output(value: unknown): { type: "text"; text: string }[] {
-	return [{ type: "text", text: JSON.stringify(value) }];
+type ReportedPane = ReturnType<typeof paneInventory>["panes"][number];
+function paneViewProjection(view: ReportedPane["view"]) {
+	return { ...view, dirty: view.dirty || undefined, conflict: view.conflict || undefined };
+}
+function paneProjection({ live: _live, pid: _pid, view, ...pane }: ReportedPane) {
+	return { ...pane, view: paneViewProjection(view) };
+}
+function liveText(value: LiveOutcome): string {
+	if (value.status === "ok") {
+		const { status: _status, panes, pending, departed, ...inventory } = value;
+		return JSON.stringify({
+			...inventory,
+			panes: panes.map(paneProjection),
+			pending: pending.length ? pending : undefined,
+			departed: departed?.map(({ lastPane, ...departure }) => ({
+				...departure,
+				lastPane: lastPane && paneProjection(lastPane),
+			})),
+		});
+	}
+	if (value.status === "complete" || value.status === "page") {
+		const { totalBytes: _totalBytes, assets, pane, ...read } = value;
+		return JSON.stringify({
+			...read,
+			totalChars: value.status === "page" ? value.totalChars : undefined,
+			assets: assets.length ? assets : undefined,
+			pane: pane && paneProjection(pane),
+		});
+	}
+	if (value.status === "comments" && value.offset === 0 && value.total === value.comments.length)
+		return JSON.stringify({ ...value, total: undefined });
+	if (value.status === "navigated") return JSON.stringify({ ...value, view: paneViewProjection(value.view) });
+	if ("pane" in value && value.pane) return JSON.stringify({ ...value, pane: paneProjection(value.pane) });
+	return JSON.stringify(value);
+}
+function output(value: LiveOutcome): { type: "text"; text: string }[] {
+	return [{ type: "text", text: liveText(value) }];
 }
 /**
  * The stored document that a successful operation showed, read or edited, from the outcome only. A

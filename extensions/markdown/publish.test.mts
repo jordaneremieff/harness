@@ -622,7 +622,7 @@ test("ordinary tool supplies the same structured outcome and never opens a windo
 		assert.deepEqual(result.structuredContent, result.details);
 		assert.match(
 			result.content[0]?.type === "text" ? result.content[0].text : "",
-			/^Saved new document md-[a-f0-9]{20} revision 1 \(7 bytes, sha256:[a-f0-9]{64}\)\. No window opened\.\n/u,
+			/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\n/u,
 		);
 		assert.ok(tool.outputSchema);
 		const guideline = tool.promptGuidelines?.join("\n") ?? "";
@@ -928,7 +928,7 @@ test("native model and codemode calls share outcomes, prefixes and explicit reus
 			assert.ok(firstOutcome?.ok);
 			assert.match(
 				results[0]?.text ?? "",
-				/^Saved new document md-[a-f0-9]{20} revision 1 \(\d+ bytes, sha256:[a-f0-9]{64}\)\. No window opened\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nReader pane state is unknown for this conversation\.\nNot shown\. To show this saved revision, call markdown_live with/u,
+				/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\nReferences not inspected: the reader app is not installed; build it with node extensions\/markdown\/native\/build\.mts\.\nReader pane state is unknown for this conversation\.\nNot shown\. To show this saved revision, call markdown_live with/u,
 			);
 			faux.setResponses([
 				fauxAssistantMessage(

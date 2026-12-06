@@ -170,8 +170,7 @@ function requestLines({ requests, latestRequestWithheld, skipped }: WritingBrief
 
 export function formatBrief(brief: WritingBrief): string {
 	const lines = [
-		brief.title ? `Writing brief for ${JSON.stringify(clean(brief.title))}` : "Writing brief",
-		"",
+		...(brief.title ? [`Writing brief for ${JSON.stringify(clean(brief.title))}`, ""] : []),
 		brief.reader,
 		"",
 		...requestLines(brief),
