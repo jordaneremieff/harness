@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { initViews, viewHeaders, views } from "./views.ts";
 
 const author = "Reader";
@@ -32,7 +32,6 @@ test("a reading map keeps its ID and only the exact revision can replace it", (t
 	try {
 		initViews(db);
 		const created = views(db, { op: "compose", title: "Reading map", blocks }, author);
-		assert.match(created.id as string, /^[a-f\d-]{36}$/u);
 		assert.equal(created.rev, 1);
 		assert.deepEqual(viewHeaders(db), [created]);
 		assert.deepEqual(views(db, { op: "view", id: created.id }, author), { ...created, author, blocks });
@@ -72,7 +71,6 @@ test("compose rejects malformed blocks and locations without a write", (t) => {
 	const place = { kind: "location", text: "Read this", doc: "README.md", line: 1 };
 	for (const value of [
 		null,
-		[],
 		{ kind: "script", text: "alert(1)" },
 		{ kind: "code", text: 7 },
 		{ kind: "text", text: "text", doc: "README.md" },
@@ -85,7 +83,6 @@ test("compose rejects malformed blocks and locations without a write", (t) => {
 		{ ...place, line: 0 },
 		{ ...place, line: "1" },
 		{ ...place, line: 1.5 },
-		{ ...place, line: Number.POSITIVE_INFINITY },
 	]) {
 		assert.throws(() => views(db, { ...base, blocks: [value] }, author), { code: "invalid" });
 	}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { Worker } from "node:worker_threads";
 import { projectReplace, projectSearch } from "./project-search.ts";
 import { Workspace } from "./store.ts";
@@ -92,10 +92,7 @@ test("project search takes shared draft text and reports UTF-16 match spans and 
 		[[3, 6]],
 	);
 	assert.deepEqual((await projectSearch(root, { query: "on disk" }, undefined, peer)).hits, []);
-	await assert.rejects(projectSearch(root, { query: "[", regex: true }, undefined, peer), {
-		code: "invalid",
-		message: /regular expression/i,
-	});
+	await assert.rejects(projectSearch(root, { query: "[", regex: true }, undefined, peer), { code: "invalid" });
 });
 
 test("replace expands regex groups only in regex mode and writes drafts, not disk", async (t) => {

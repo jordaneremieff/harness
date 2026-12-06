@@ -6,14 +6,13 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { browse } from "./browse.ts";
 import type { FileEvent, RequestState, ShowEvent } from "./pane-events.ts";
+import { type PreparePane, preparePane } from "./pane-launch.ts";
 import { attachPane, notifyPanes, type PaneControl, readPane } from "./pane-registry.ts";
-import { join, members, type Invitation, type Participant } from "./participants.ts";
-import { preparePane, type PreparePane } from "./pane-launch.ts";
+import { type Invitation, join, members, type Participant } from "./participants.ts";
 import { projectReplace } from "./project-search.ts";
-import { statePage, browsePage } from "./results.ts";
+import { browsePage, statePage } from "./results.ts";
 import { Workspace } from "./store.ts";
 import { fileName, locate, signature } from "./store-files.ts";
-export { editorParameters, editorToolDescription } from "./schema.ts";
 
 type Data = Record<string, unknown>;
 type RequestRef = Pick<Invitation, "id" | "thread" | "root">;

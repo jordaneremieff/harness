@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, opendir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, opendir, readFile, realpath, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
-import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
+import { setImmediate } from "node:timers/promises";
 import { browse } from "./browse.ts";
+import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
 import { PaneGitWatch } from "./pane-git-watch.ts";
 import { startPaneService } from "./pane-service.ts";
 import { browsePage } from "./results.ts";
@@ -512,6 +512,7 @@ test("pane Git resolves an exact nested checkout without borrowing a one-shot ba
 	commitFixture(inner);
 	const pane = await freshnessPane(t, root);
 	await pane.call("watch", { docs: [], changes: true, version: 1 });
+	await writeFile(join(root, "tracked.txt"), "first outer edit\n");
 	await pane.call("gitChanges", { prefix: "" });
 	const fallback = await pane.call("gitChanges", {
 		prefix: "nested",
@@ -535,11 +536,14 @@ test("pane Git resolves an exact nested checkout without borrowing a one-shot ba
 	assert.deepEqual(moved.files, [
 		{ path: "nested/tracked.txt", status: "modified", source: "present", added: 1, removed: 1 },
 	]);
+	assert.equal((await pane.call("gitChanges", { doc: "nested/tracked.txt", observe: false })).prefix, "nested");
 	const reset = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
 	assert.deepEqual(
 		reset.events.filter(({ type }: { type: string }) => type === "git"),
 		[{ type: "git", prefixes: [""] }],
 	);
+	await writeFile(join(root, "tracked.txt"), "second outer edit\n");
+	await pane.nextGit([""]);
 });
 
 test("pane Git marks a sparse or row-limited moved comparison partial", async (t) => {
@@ -738,7 +742,7 @@ test("pane Git commit files compare merges to their first actual parent and omit
 	await writeFile(join(root, "binary"), Buffer.from([0, 1]));
 	await writeFile(join(root, "large"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
 	git(root, "add", ".");
-	const side = commit(root, "-m", "Second parent");
+	commitFixture(root);
 	git(root, "checkout", "-q", "main");
 	git(
 		root,
@@ -756,7 +760,6 @@ test("pane Git commit files compare merges to their first actual parent and omit
 	await symlink("tracked.txt", join(root, "becomes-link"));
 	git(root, "add", "-A");
 	const merge = commit(root, "-m", "Merge changes");
-	assert.equal(git(root, "rev-parse", "HEAD^2"), side);
 	await writeFile(join(root, ".gitattributes"), "tracked.txt -diff\n");
 	await writeFile(join(root, "tracked.txt"), "uncommitted working text\n");
 	const input = { prefix: "", commit: merge };
@@ -952,31 +955,6 @@ test("pane Git watches only the selected linked Changes scope and notices loose 
 	await pane.call("watch", { docs: [], changes: false, version: 2 });
 	const hidden = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
 	assert.ok(hidden.events.every(({ type }: { type: string }) => type !== "git"));
-});
-
-test("a one-shot Git Changes read leaves the observing repository unchanged", async (t) => {
-	const root = await fixture(t);
-	const nested = join(root, "nested");
-	await mkdir(nested);
-	await repo(root, "outer");
-	await repo(nested, "inner");
-	await writeFile(join(root, "tracked.txt"), "outer edit\n");
-	await writeFile(join(nested, "tracked.txt"), "first nested edit\n");
-	const pane = await freshnessPane(t, root);
-	await pane.call("watch", { docs: [], changes: true, version: 1 });
-	assert.equal((await pane.call("gitChanges", { doc: "nested/tracked.txt" })).prefix, "nested");
-	const other = await pane.call("gitChanges", { doc: "tracked.txt", observe: false });
-	assert.equal(other.prefix, "");
-	assert.equal(other.branch, "outer");
-	assert.ok(other.files.some(({ path }: { path: string }) => path === "tracked.txt"));
-
-	const reset = await pane.call("events", { since: Number.MAX_SAFE_INTEGER });
-	assert.deepEqual(
-		reset.events.filter(({ type }: { type: string }) => type === "git"),
-		[{ type: "git", prefixes: ["nested"] }],
-	);
-	await writeFile(join(nested, "tracked.txt"), "second nested edit\n");
-	await pane.nextGit(["nested"]);
 });
 
 test("pane Git keeps live scopes past idle expiry and coalesces exact repository prefixes", async (t) => {

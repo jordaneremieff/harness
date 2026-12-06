@@ -75,7 +75,7 @@ type RequestRow = {
 	files: string;
 };
 type ThreadSize = { message_count: number; bytes: number };
-export type WorkspaceContext = { participant: Participant; request?: { thread: string; id: string } };
+type WorkspaceContext = { participant: Participant; request?: { thread: string; id: string } };
 
 type Document = {
 	doc: string;

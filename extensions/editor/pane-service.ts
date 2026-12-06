@@ -1,16 +1,16 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
 import { browse } from "./browse.ts";
+import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
 import { authorised, json, jsonBody, listen, type Payload } from "./local.ts";
 import { type FileReport, type PaneEvent, PaneEvents, type RequestState } from "./pane-events.ts";
 import { PaneGitWatch } from "./pane-git-watch.ts";
-import { notifyPanes, paneIdPattern, registerPane, type PaneControl, type PaneRecord } from "./pane-registry.ts";
+import { notifyPanes, type PaneControl, type PaneRecord, paneIdPattern, registerPane } from "./pane-registry.ts";
 import {
+	type Invitation,
 	invite,
 	isParticipant,
 	members,
-	type Invitation,
 	type Participant,
 	UnconfirmedInvitation,
 } from "./participants.ts";
@@ -18,7 +18,7 @@ import { projectReplace } from "./project-search.ts";
 import { Workspace } from "./store.ts";
 import { fileName, locate, signature } from "./store-files.ts";
 
-export type PaneConfig = {
+type PaneConfig = {
 	root: string;
 	agentDir: string;
 	paneId: string;

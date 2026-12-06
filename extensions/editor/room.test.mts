@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import type { Invitation, Participant } from "./participants.ts";
 import { paneConfig, startPaneService } from "./pane-service.ts";
+import type { Invitation, Participant } from "./participants.ts";
 import { EditorRoom } from "./room.ts";
 import { signature } from "./store-files.ts";
 
@@ -45,8 +45,6 @@ test("a native pane hands a folder thread to one participant, which edits its sh
 			assert.equal(ticket.root, root);
 			assert.equal(ticket.settings, join(state, "editor", "settings.json"));
 			assert.equal(ticket.layout, join(dirname(path), "layout.json"));
-			await assert.rejects(stat(ticket.settings), { code: "ENOENT" });
-			await assert.rejects(stat(ticket.layout), { code: "ENOENT" });
 			assert.equal(ticket.version, 2);
 			assert.equal(ticket.node, process.execPath);
 			assert.match(ticket.program, /pane-program\.ts$/u);

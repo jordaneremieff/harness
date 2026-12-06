@@ -1,5 +1,5 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 export type Payload = Record<string, unknown>;
 
@@ -34,7 +34,7 @@ export function authorised(request: IncomingMessage, key: string): boolean {
 }
 
 export async function listen(
-	handler: (req: IncomingMessage, res: ServerResponse, origin: string) => Promise<void>,
+	handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
 	idleTimeout = 20000,
 ) {
 	let origin = "";
@@ -43,7 +43,7 @@ export async function listen(
 			json(res, 403, { error: "Not a request from this editor." });
 			return;
 		}
-		void handler(req, res, origin).catch((err: unknown) => {
+		void handler(req, res).catch((err: unknown) => {
 			if (res.headersSent || res.destroyed) return res.end();
 			const code = err instanceof Error && "code" in err ? String(err.code) : "invalid";
 			json(res, code === "conflict" ? 409 : 400, {
@@ -67,7 +67,6 @@ export async function listen(
 	origin = `http://127.0.0.1:${address.port}`;
 	server.unref();
 	return {
-		origin,
 		port: address.port,
 		close: () =>
 			new Promise<void>((resolve) => {

@@ -20,7 +20,7 @@ import { buildEditorApp, editorSourceDigest, executableInApp, recordInApp } from
 const native = fileURLToPath(new URL("./native/", import.meta.url));
 
 /** Full command lines of the running processes. */
-export type RunningCommands = () => readonly string[];
+type RunningCommands = () => readonly string[];
 
 function runningCommands(): readonly string[] {
 	return execFileSync("ps", ["-axww", "-o", "command="], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }).split("\n");

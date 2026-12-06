@@ -104,26 +104,28 @@ async function paneRecord(dir: string, id: string, checkService = true): Promise
 			)
 				return;
 			const value: PaneRecord = JSON.parse(await handle.readFile("utf8"));
+			if (
+				value?.id !== id ||
+				!Number.isSafeInteger(value.port) ||
+				value.port <= 0 ||
+				value.port >= 65536 ||
+				typeof value.token !== "string" ||
+				!/^[\da-f]{64}$/.test(value.token) ||
+				typeof value.loaded !== "boolean" ||
+				typeof value.visible !== "boolean" ||
+				!Number.isSafeInteger(value.startedAt) ||
+				(value.lastVisibleAt !== null && !Number.isSafeInteger(value.lastVisibleAt)) ||
+				(value.currentSession !== null && !isParticipant(value.currentSession)) ||
+				!Number.isSafeInteger(value.servicePid) ||
+				value.servicePid < 1
+			)
+				return;
 			// A pane whose app has exited cannot return; its record and service log go with it.
-			if (value?.id === id && gone(value.appPid)) {
+			if (gone(value.appPid)) {
 				await Promise.all([rm(path, { force: true }), rm(join(dir, `${id}.stderr.log`), { force: true })]);
 				return;
 			}
-			if (
-				value?.id === id &&
-				Number.isSafeInteger(value.port) &&
-				value.port > 0 &&
-				value.port < 65536 &&
-				/^[\da-f]{64}$/.test(value.token) &&
-				typeof value.loaded === "boolean" &&
-				typeof value.visible === "boolean" &&
-				Number.isSafeInteger(value.startedAt) &&
-				(value.lastVisibleAt === null || Number.isSafeInteger(value.lastVisibleAt)) &&
-				(value.currentSession === null || isParticipant(value.currentSession)) &&
-				alive(value.appPid) &&
-				(!checkService || alive(value.servicePid))
-			)
-				return value;
+			if (alive(value.appPid) && (!checkService || alive(value.servicePid))) return value;
 		} finally {
 			await handle.close();
 		}

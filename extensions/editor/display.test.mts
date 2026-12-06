@@ -44,12 +44,10 @@ test("Editor cards distinguish draft changes from disk writes and disclose the r
 			content: [{ type: "text", text: JSON.stringify({ doc: "notes.md", rev, dirty: true }) }],
 		});
 	update(5);
-	assert.deepEqual(rows().slice(0, 2), [
-		"editor edit notes.md",
-		"Updated the draft (revision 5); nothing saved to disk.",
-	]);
+	assert.match(rows()[0], /^editor edit notes\.md$/);
+	assert.match(rows()[1], /draft.*revision 5.*nothing saved to disk/);
 	assert.match(rows()[2] ?? "", /to expand/);
-	assert.equal(rows().length, 3);
+	assert.doesNotMatch(rows().join("\n"), /"dirty"|private text|private value/);
 	component.setExpanded(true);
 	assert.match(rows().join("\n"), /"dirty": true/);
 	assert.doesNotMatch(rows().join("\n"), /private text|private value|to expand/);

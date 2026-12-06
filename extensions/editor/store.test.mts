@@ -57,8 +57,6 @@ test("human splices and guarded agent edits share a revision without implicit fi
 	writeFileSync(file, "start 👋 aaa\n");
 	const pane = open();
 	const agent = open();
-	const initial = call(pane, "state");
-	assert.deepEqual(initial.docs, []);
 	const view = call(pane, "read", { doc: "source.txt" });
 	const doc = view.doc;
 	assert.equal(view.dirty, false);

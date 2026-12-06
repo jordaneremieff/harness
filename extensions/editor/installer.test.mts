@@ -124,34 +124,22 @@ test("a new build removes the builds of other sources that nothing uses", async 
 	for (const removed of [oldest, older]) assert.equal(existsSync(removed), false, removed);
 });
 
-test("without a process list a build removes no other build", async (t) => {
+test("a missing process list and a cache hit leave other builds in place", async (t) => {
 	const { sources, agentDir } = fixture(t);
-	const slots = [1, 2, 3, 4].map((n) => otherSlot(agentDir, n, n * 10));
+	const slots = [1, 2, 3].map((n) => otherSlot(agentDir, n, n * 10));
+	let unavailable = true;
 	const installer = editorAppInstaller(
 		sources,
 		async (build) => writeBundle(build),
 		() => {
-			throw new Error("ps failed");
+			if (unavailable) throw new Error("ps failed");
+			return [];
 		},
 	);
-	assert.equal(existsSync(await installer(agentDir)), true);
+	const executable = await installer(agentDir);
+	assert.equal(existsSync(executable), true);
 	for (const slot of slots) assert.equal(existsSync(slot), true, slot);
-});
-
-test("an app that already matches its sources removes no other build", async (t) => {
-	const { sources, agentDir } = fixture(t);
-	let builds = 0;
-	const installer = editorAppInstaller(
-		sources,
-		async (build) => {
-			builds++;
-			writeBundle(build);
-		},
-		() => [],
-	);
-	await installer(agentDir);
-	const slots = [1, 2, 3, 4].map((n) => otherSlot(agentDir, n, n * 10));
-	await installer(agentDir);
-	assert.equal(builds, 1);
+	unavailable = false;
+	assert.equal(await installer(agentDir), executable);
 	for (const slot of slots) assert.equal(existsSync(slot), true, slot);
 });
