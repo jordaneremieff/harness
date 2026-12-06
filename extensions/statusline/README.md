@@ -28,26 +28,17 @@ footer-owned tick, or background work.
 
 ## Footer clicks
 
-In fullscreen, these parts of the footer take a plain left click: the
-`provider/model` segment or its `[level]` bracket opens the Model view, the
-`+N` cell opens the Statuses view, and a shown status cell runs the extension
-command whose name equals its status key, with no arguments. The [status key registry](../../docs/conventions/status-keys.md)
-makes that command open its owner's view, so a click on the agents entry opens
-`/agent` and one on the jobs entry opens `/jobs`. A status whose key names no
-extension command is not a control. Every other click stays with Pi, so drag
-selection keeps working. A click reported for another width acts on nothing.
-In regular mode the mouse belongs to the terminal and the footer claims no
-click.
+Footer controls accept a plain left click only in fullscreen. The
+[status key registry](../../docs/conventions/status-keys.md) maps status cells to
+commands, which run without arguments. A cell without a command stays plain
+text. Other clicks stay with Pi, including drag selection. Stale-width clicks
+act on nothing. In regular mode the terminal owns the mouse.
 
 ## Views
 
-Each view shows its own title and a key row. A click on a control does the same
-thing as its key. Tab moves between regions. PageUp and PageDown read.
-Statuses shows detail beside the list at 90 columns
-or wider, and in a nested view on narrower terminals. `x` opens More outside
-text fields. `ctrl+n` opens or closes More from any focus. Escape closes More, leaves the current
-edit, runs Cancel if offered, leaves a nested view, or closes the frame, in
-that order. Pi then restores the editor and its draft.
+Both views follow the [operator panel convention](../../docs/conventions/operator-panels.md).
+Statuses shows detail beside the list at 90 columns or wider, and in a nested
+view on narrower terminals. When a view closes, Pi restores the editor draft.
 
 ### Model
 

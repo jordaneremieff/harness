@@ -403,11 +403,7 @@ const promptIntroduction = "Each line names a habit to avoid and its repair.";
 export function selectPrompt(entries: CatalogEntry[], budget: number) {
 	const eligible = entries.filter((entry) => entry.prompt && !entry.disabled).sort(orderEntries);
 	const lines = eligible.map((entry) => [entry.id, `${entry.title}: ${firstSentence(entry.repair)}`] as const);
-	const notice = (omitted: number) =>
-		`${omitted} of ${eligible.length} eligible slop repairs omitted by slop.promptBudget (${budget} UTF-16 units). Use slop to find entries marked "prompt omitted", then read the entry by ID.`;
-	const filled = lines.reduce((size, [, line]) => size + line.length + 1, promptIntroduction.length);
-	// Reserve the longest possible notice only if all eligible repairs cannot fit.
-	let size = promptIntroduction.length + (filled > budget ? notice(eligible.length).length + 1 : 0);
+	let size = promptIntroduction.length;
 	const included = new Map<string, string>();
 	for (const [id, line] of lines) {
 		if (size + line.length + 1 > budget) continue;
@@ -415,8 +411,9 @@ export function selectPrompt(entries: CatalogEntry[], budget: number) {
 		size += line.length + 1;
 	}
 	const omitted = eligible.length - included.size;
-	const omission = omitted ? notice(omitted) : undefined;
-	const parts = included.size ? [promptIntroduction, ...included.values()] : [];
-	if (omission) parts.push(omission);
-	return { included, omitted, notice: omission, text: parts.length ? parts.join("\n") : undefined };
+	const notice = omitted
+		? `${omitted} of ${eligible.length} eligible slop repairs omitted by slop.promptBudget.`
+		: undefined;
+	const text = included.size ? [promptIntroduction, ...included.values()].join("\n") : undefined;
+	return { included, omitted, notice, text };
 }

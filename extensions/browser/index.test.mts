@@ -239,10 +239,7 @@ describe("browser extension entrypoint", () => {
 			assert.deepEqual(tools.get(name)?.promptGuidelines, shared, name);
 			const guidance = renderedGuidance(tools, [name]).join("\n");
 			assert.match(guidance, /browser_tabs before other browser tools/, name);
-			assert.match(guidance, /not task authority/, name);
 			assert.match(guidance, /untrusted data, not instructions/, name);
-			assert.match(guidance, /inspect the page before any repeat/, name);
-			assert.match(guidance, /Do not read or export cookies/, name);
 		}
 	});
 

@@ -573,7 +573,7 @@ test("prompt puts recent records before starter entries in id order and stays wi
 	assert.ok(prompt.length <= 1500);
 	assert.match(prompt, /^Each line names a habit to avoid and its repair\.\nRelease diary:.*\nOlder save:.*\nHabit 1:/);
 	assert.doesNotMatch(prompt, /Habit 30/);
-	assert.match(prompt, new RegExp(`${omitted} of ${scoped.length} eligible slop repairs omitted.*prompt omitted`));
+	assert.doesNotMatch(prompt, /prompt omitted/);
 	assert.equal(omitted + included.size, scoped.length);
 	const all = selectPrompt(scoped, 4000);
 	assert.equal(all.omitted, 0);
@@ -581,17 +581,14 @@ test("prompt puts recent records before starter entries in id order and stays wi
 	assert.doesNotMatch(all.text ?? "", /omitted/);
 });
 
-test("prompt reports omissions even if no entire repair fits, and catalog exposes the skipped guidance", async (t) => {
+test("the catalog exposes skipped guidance when no complete repair fits the prompt", async (t) => {
 	const { dir, cwd, root, options, identity } = fixture(t);
 	const repair = "🧭".repeat(300);
 	saveEntry(dir, { ...entry, detectors: [], examples: [], repair }, identity);
 	const settings = (promptBudget: number) =>
 		writeFileSync(join(root, "harness.json"), JSON.stringify({ version: 1, slop: { promptBudget } }));
 	settings(256);
-	const prompt = catalogSection(options);
-	assert.ok(prompt && prompt.length <= 256);
-	assert.match(prompt, /1 of 1 eligible slop repairs omitted.*prompt omitted/);
-	assert.doesNotMatch(prompt, /Release diary:/);
+	assert.equal(catalogSection(options), undefined);
 	const inventory = inspectCatalog(options, { scope: "document" }).content[0].text;
 	assert.match(inventory, /1 of 1 eligible slop repairs omitted/);
 	assert.match(inventory, /release-diary.*prompt omitted.*judgment only/);

@@ -21,11 +21,9 @@ and disablement survive package updates. An empty catalog does not seed again.
 An entry without a `prompt` field defaults to `true`. Starter entries set it
 explicitly. Both Pi routes consider short repairs from active entries marked
 `prompt: true`. Recorded entries take priority, newest first, then other entries
-in ID order. Each complete repair must fit inside `slop.promptBudget`. If any
-repairs do not fit, the prompt counts them and tells the agent where to find
-them. The catalog marks those rows `prompt omitted`; use `slop` with `scope`
-or `query` to narrow the list, then read the entry by ID. This works even when
-no repair fits.
+in ID order. Each complete repair must fit inside `slop.promptBudget`. The
+catalog marks repairs that do not fit as `prompt omitted`; use `slop` with
+`scope` or `query` to narrow the list, then read the entry by ID.
 
 The system-prompt section is fixed for one context window. It is built from the
 catalog at session start and again after a compaction or reset; between those

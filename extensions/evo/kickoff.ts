@@ -414,7 +414,6 @@ export function buildEvoKickoff(options: EvoKickoffOptions): string {
 	const operator = options.origin === "operator";
 	return [
 		"Evolve what the operator can accomplish with agents through one bounded autonomous effort.",
-		"Develop a useful outcome, not merely a technically sound change. A healthy harness is a starting point, not a reason to stop.",
 		"",
 		`Harness package root for evidence and worktree discovery: ${jsonString(options.harnessRoot)}`,
 		`Invocation workspace, for context only: ${jsonString(options.invocationCwd)}`,
@@ -431,8 +430,8 @@ export function buildEvoKickoff(options: EvoKickoffOptions): string {
 		...authorityBlock(options.origin),
 		"",
 		"Required delivery workflow:",
-		"- Before selection, read the repository AGENTS.md and docs/agent-delivery.md under the harness package root, unless this session already holds a current read of them. That document owns orientation, outcome development, collaboration, acceptance, continuity, and delivery; follow it rather than inventing a second process.",
-		"- Load the harness skill before selecting or changing a harness surface, and the Audit skill when the work needs evidence about past activity. Read a linked reference only when its branch applies, such as session history, result waits, delivery recovery, host refresh, or release review. Reuse current reads instead of repeating them.",
+		"- Before selection, follow the harness repository's AGENTS.md and docs/agent-delivery.md. Reuse current reads and follow only relevant references.",
+		"- Load the harness skill before selecting or changing a harness surface, and the Audit skill when the work needs evidence about past activity.",
 		`- Finish with one concise integrated chat result after acceptance and verified authorized delivery: the result is on main, is live where the outcome needs running code, and its publication state is reported separately. ${operator ? "A plan or an unmerged branch is not completion." : "A plan or an unmerged branch is not completion where authority covers its delivery; name each act that waits for an operator decision."} A scoped no-change, inconclusive, or blocked result ends the run as docs/agent-delivery.md defines it; stop only affected acts at an exact boundary and complete independent authorized work.`,
 	].join("\n");
 }

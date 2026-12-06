@@ -236,16 +236,6 @@ test("runtime validation enforces each operation shape", () => {
 	}
 });
 
-test("a misplaced field names the operation that accepts it in one plain sentence", () => {
-	const forget = validateRequest("rex_owned", { op: "owned", forget: true });
-	assert.equal(forget.ok, false);
-	if (!forget.ok) assert.equal(forget.error, "Invalid rex_owned request: forget applies only to op cleanup");
-	const snapshots = validateRequest("rex_wait", { op: "wait", condition: "child_exit", maxSnapshots: 4 });
-	assert.equal(snapshots.ok, false);
-	if (!snapshots.ok)
-		assert.equal(snapshots.error, "Invalid rex_wait request: maxSnapshots applies only to condition text, status");
-});
-
 test("a rex_terminal request that names kind without op is prepared as a create without changing its input", () => {
 	const split = {
 		kind: "split",
@@ -260,7 +250,6 @@ test("a rex_terminal request that names kind without op is prepared as a create 
 	assert.deepEqual(prepared, { op: "create", ...split });
 	assert.notEqual(prepared, split);
 	assert.deepEqual(split, before, "the stored arguments stay unchanged for a host that prepares them again");
-	assert.deepEqual(prepareRequest("rex_terminal", prepared), prepared);
 	assert.equal(prepareRequest("rex_terminal", prepared), prepared, "a prepared create is returned unchanged");
 	assert.deepEqual(prepareRequest("rex_terminal", { op: undefined, kind: "float", label: "x" }), {
 		op: "create",
@@ -314,14 +303,6 @@ test("descriptions name the owning operation of fields that the flat declaration
 	assert.match(field("rex_terminal", "maxBytes"), /^Op inspect only: /);
 	assert.match(field("rex_terminal", "view"), /^Op inspect only: /);
 	assert.match(field("rex_terminal", "observe"), /^Op input only: /);
-	assert.match(
-		String(spec("rex_native")?.description),
-		/Lua reads its arguments from rex\.args; rex\.call\(method, params\) returns the result, or nil and an error string\./,
-	);
-	assert.match(
-		String(spec("rex_wait")?.description),
-		/Text waits match the most recent output at each snapshot, so output that scrolls further between snapshots is missed; on busy terminals wait for a final line, a status or child exit\./,
-	);
 });
 
 test("result validation keeps the envelope closed and nested result objects open", () => {

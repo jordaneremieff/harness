@@ -19,11 +19,11 @@ import { type CheckArgs, catalogPreviewRows, type RecordArgs, type ViewArgs } fr
 import { domains } from "./vocabulary.ts";
 
 export const VIEW_DESCRIPTION =
-	"Read this machine's slop catalog: habits in prose, code and interfaces that read as generated, each with its repair. List or filter entries, read one, or compare the bundled starter set with the catalog.";
+	"List or read slop habits and repairs, including entries marked prompt omitted. Compare the machine catalog with the starter set.";
 export const CHECK_DESCRIPTION =
-	"Run deterministic detectors on exactly one of text, a file or a Git diff. Run it on the staged diff before each commit, and on documents and messages written for someone else. Do not run it on ordinary chat replies. No findings means no detector exceeded its allowance on the checked input. Use slop to read and apply relevant judgment-only entries yourself.";
+	"Check text, one file, or a Git diff. Check staged changes before commit and documents or messages written for others, not ordinary chat. Apply relevant judgment-only catalog entries yourself.";
 export const RECORD_DESCRIPTION =
-	"Change this machine's slop catalog: save a new entry or update one, remove, disable or enable an entry, or import entries from the bundled starter set. The operator asks for these changes in chat.";
+	"Change the machine slop catalog at the operator's request: save, remove, disable, enable, or import entries.";
 
 export const RECORD_GUIDELINES = [
 	"When the operator calls a reply, passage or piece of code slop, or objects to a writing or code habit in other words, record the habit with slop_record before you fix it.",

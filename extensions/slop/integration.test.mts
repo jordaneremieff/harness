@@ -427,7 +427,7 @@ test("ordinary and Durable pin the slop section for one window and refresh it at
 	const first = [await ordinary(), await native()];
 	assert.equal(first[0], first[1]);
 	assert.match(first[0] ?? "", /Field note: State the result first/);
-	assert.match(first[0] ?? "", /1 of 2 eligible slop repairs omitted/);
+	assert.doesNotMatch(first[0] ?? "", /Long note:/);
 	budget(1500);
 	assert.deepEqual([await ordinary(), await native()], first);
 
@@ -446,7 +446,6 @@ test("ordinary and Durable pin the slop section for one window and refresh it at
 	const larger = [await ordinary(), await native()];
 	assert.equal(larger[0], larger[1]);
 	assert.match(larger[0] ?? "", /Long note: Check/);
-	assert.doesNotMatch(larger[0] ?? "", /omitted/);
 	record(
 		{ agentDir: root },
 		{ action: "disable", id: "long-note", reason: "Hidden." },

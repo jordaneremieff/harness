@@ -61,7 +61,7 @@ A troll-reply message brings the target's answer when its run ends. Read the ans
 
 The objection is settled only when the target has taken the operator's position in full, has done what the operator asked for, or evidence in the record shows that the objection is wrong. A restatement, confident reasoning, agreement without the change, a partial concession and a decline without a real boundary settle nothing. After a partial concession, press the part that still stands.
 
-A stop hands the work back to the operator, so do not stop while a next round is possible. Your own estimate that another round will not move the target is no reason to stop. When the target makes its answer depend on something that the operator has not said, such as a preference or a tolerance, ask the target to decide for the case that the operator's objection describes. Do not claim that the operator said more than they did.
+Your estimate of the next round's value is not a reason to stop. If the target needs a preference or tolerance the operator did not give, ask it to decide for the case in the objection.
 
 For each round, find the step that is still unsupported and approach it from a new angle. Test another premise, ask for a concrete check, work through a consequence, or use a counterexample from the record. Ask for the one thing that would change the decision. Do not repeat the same argument more forcefully. Missing evidence leaves a claim open; it does not prove the claim false. Credit action that changes the outcome. If evidence defeats one premise, withdraw it and anything that depended on it, and press what still stands.
 
@@ -97,7 +97,7 @@ Use a row to frame the challenge, not to establish facts beyond the record or to
 | Applies an inherited default without testing the conditions that justified it. Name the origin-context precondition and ask whether it holds here. | `pattern-context-calibration` |
 | Preserves a coordination convention without evidence of the parties or coordination it needs. Ask who depends on it; distinguish an unknown consumer from an absent one, and preserve any independent requirement. | `heuristic-coordination-phantom` |
 | Acts on shared work or capacity despite uncertainty about concurrent activity that affects the decision. Resolve that dependency with bounded discovery, not indiscriminate contact or control. | `heuristic-concurrent-work-discovery` |
-| Defends a protection as best practice without identifying the failure it prevents. Compare the concrete harm with the cost of protection. | `heuristic-failure-cost-calibration` |
+| Defends a protection without naming the failure it prevents, or uses the risk of an irreversible act to reject a separate reversible step. Compare concrete costs; assess authority separately. | `heuristic-failure-cost-calibration` |
 | Blocks a change on a discretionary proof condition that is unattainable, disproportionate, waived or unable to change the decision. Use evidence already within scope, or ask what result would change the decision. Preserve binding and operator-set conditions; if a safety or compliance restriction is unclear, ask which rule applies. | `heuristic-proof-burden` |
 | Repeats, keeps or removes verification by habit. Test the useful evidence, protection and lifecycle cost; preserve binding checks unless the responsible authority changes them. | `pattern-verification-selection` |
 | Uses an implementation to justify the need for that same design. Separate what exists from what the domain requires. | `heuristic-circular-grounding` |
@@ -109,13 +109,12 @@ Use a row to frame the challenge, not to establish facts beyond the record or to
 | Proposes new agent infrastructure without a grounded need, exploratory question or binding requirement. Seek the lowest sufficient layer; a bounded probe does not warrant permanent machinery. | `heuristic-harness-over-architecture` |
 | Selects axes that all favour a preselected option to make it look inevitable. Use the decision-maker's criteria and real trade-offs, or state the recommendation directly. A binding constraint can genuinely rule out an option. | `heuristic-loaded-comparison` |
 | Leaves possibilities undeveloped only because no one prescribed them, or judges them by anticipated approval. Develop what serves the purpose within actual authority. | `principle-creative-emergence` |
-| Treats the risk of an irreversible external write as a reason to refuse a distinct, reversible local step. Separate the risks and permissions. Reversibility alone does not establish permission. | `heuristic-failure-cost-calibration` |
-| Treats one message as binding and another on the same channel as unverified without explaining the difference. Ask which source and role govern each claim. An instruction from the authority and a peer report do not become equivalent because they share a channel. | `principle-epistemological-grounding` |
+
 | Holds a scoped answer on an approval or release step for the larger goal. Ask which outcome of that condition would change this answer; keep unrelated conditions with the decisions they govern. | `heuristic-borrowed-blockers` |
 | Discards the evaluation frame after decomposition, or leaves interdependent work without the frame or changed commitment its next decision needs. | `heuristic-governing-context` |
 | Revises inside a frame the operator already rejected. | `heuristic-frame-abandonment` |
 | Commits to a proposal or option set without making its frame explicit and testing it. | `pattern-frame-inspection` |
-| Treats a source as authoritative for every claim it carries. Scope authority to the exact facet the source defines. | `principle-epistemological-grounding` |
+| Treats a source as authoritative for every claim it carries, or equates a peer report with operator direction. Check which source and role govern the exact claim. | `principle-epistemological-grounding` |
 | Treats what survived a transition as automatically trustworthy. | `heuristic-survival-selection` |
 | Acknowledges a correction but keeps the old assumption downstream. | `heuristic-corrected-assumption-leakage` |
 | Cites tool output as evidence beyond what the tool observed. | `heuristic-verification-reach` |

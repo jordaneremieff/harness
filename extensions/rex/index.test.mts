@@ -397,8 +397,12 @@ test("ordinary registration publishes only identical display references and clea
 	const handlers = new Map<string, () => unknown>();
 	const events = createEventBus();
 	const publications: Publication[] = [];
+	const contributions: Array<{ name: string; display?: unknown }> = [];
 	events.on("harness:tool-display:publish", (value) => {
 		publications.push(value as Publication);
+	});
+	events.on("durable:contribution", (value) => {
+		contributions.push(value as (typeof contributions)[number]);
 	});
 	const pi = {
 		events,
@@ -431,18 +435,23 @@ test("ordinary registration publishes only identical display references and clea
 		const initial = publications[0];
 		assert.ok(initial);
 		assert.equal(initial.version, 1);
-		assert.equal(initial.tools.length, tools.size);
+		const records = toolDisplay().tools;
+		assert.deepEqual(initial.tools, records);
+		assert.deepEqual(
+			initial.tools.map((display) => display.name),
+			[...tools.keys()],
+		);
 		for (const display of initial.tools) {
 			assert.deepEqual(Object.keys(display).sort(), ["name", "renderCall", "renderResult", "renderShell"]);
 			const registered = tools.get(display.name);
 			assert.ok(registered);
-			assert.equal(typeof display.renderCall, "function");
-			assert.equal(typeof display.renderResult, "function");
 			assert.equal(display.renderCall, registered.renderCall);
 			assert.equal(display.renderResult, registered.renderResult);
 			assert.equal(display.renderShell, registered.renderShell);
-			assert.equal(display.renderShell, "default");
 		}
+		const contribution = contributions.at(-1);
+		assert.equal(contribution?.name, "rex");
+		assert.deepEqual(contribution?.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
 		for (const request of [undefined, null, [], {}, { version: 2 }, { version: "1" }])
 			events.emit("harness:tool-display:request", request);
 		assert.equal(publications.length, 1);

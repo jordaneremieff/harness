@@ -297,11 +297,7 @@ export function registerTroll(pi: ExtensionAPI, timing: Timing): void {
 			name: SUBMIT_TOOL,
 			label: "Troll submit",
 			description:
-				"Submit a message in another interactive Pi session on this machine as the operator's own message. The target takes it only while idle. Its answer arrives here as a troll-reply message when its run ends.",
-			promptSnippet: "Submit the troll's message in the target session as the operator's message",
-			promptGuidelines: [
-				"Use troll_submit to deliver each round to the target session unless the operator's instruction asks for another process. A submitted result means the target started its run; its answer arrives later as a troll-reply message.",
-			],
+				"Submit the operator's message to an idle interactive Pi session. Its answer arrives as a troll-reply when its run ends.",
 			parameters: SubmitParams,
 			renderCall: renderSubmitCall,
 			renderResult(result, _options, theme, context) {
