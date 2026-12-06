@@ -143,10 +143,12 @@ import { THINKING_LEVELS, missingModelMessage } from "./configuration.ts";
 import {
 	ABORT_BACKGROUND_DESCRIPTION,
 	ABORT_DESCRIPTION,
+	ACTIVE_DELIVERY_BOUNDARY,
 	AGENT_CONTROL_EXPOSURE,
 	AGENT_CONTROL_TOOL_NAMES,
+	COLLABORATE_DESCRIPTION,
 	EXECUTION_PRESET_GUIDANCE,
-	NATIVE_COMPACTION_SEED,
+	INSPECT_DESCRIPTION,
 	MODEL_SELECTION_GUIDANCE,
 	PLACE_PRESET_GUIDANCE,
 	REPORT_DELIVERY_BOUNDARY,
@@ -579,23 +581,20 @@ const SendParams = obj(
 		deliverAt: opt(
 			str({
 				minLength: 1,
-				description: "Absolute ISO 8601 date-time; schedule the input instead of admitting it now.",
+				description: "ISO 8601 deadline. The target storage host must run at that time.",
 			}),
 		),
 		mode: opt(
 			StringEnum(["followUp", "steer", "report"], {
-				description:
-					"Class of the message, not a placement time. Default followUp: new work. steer corrects the recipient's current work. report is an event for the recipient.",
+				description: "Default followUp: new work.",
 			}),
 		),
-		passive: opt(
-			bool({ description: "Report mode only. Enter context at the next normal boundary without attention." }),
-		),
+		passive: opt(bool({ description: "Report mode only." })),
 		checkInMinutes: CheckInParams,
 		expectReply: opt(
 			bool({
 				description:
-					"Ordinary primary target only: ask a question. Its reply, or one notice when the session's run ends without one, arrives as a report that names the question ID.",
+					"Ask an ordinary primary a question. Its reply or unanswered-run notice arrives as a report with the question ID.",
 			}),
 		),
 	},
@@ -796,7 +795,7 @@ type ResetInput = Static<typeof ResetParams>;
 // ─── Extension ──────────────────────────────────────────────────────────────
 
 const SECTION_PREAMBLE = [
-	"Every conversation has an external identity: the bare storage id for the root, storageId:conversationId otherwise. Use the identity from agent_status or agent_list as sessionId for agent_send, agent_steer, agent_abort, agent_configure, agent_compact, agent_rewind, and agent_command.",
+	"Use the canonical sessionId from agent_status or agent_list: storage ID for a root, storageId:conversationId otherwise.",
 ];
 
 /** A failed stop answer after its local wait ended reports an unconfirmed outcome instead of inviting a repeat. */
@@ -1880,7 +1879,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		...durable.defineTool<typeof SpawnParams, ControlDetails>({
 			name: "agent_spawn",
 			description:
-				"Create an agent conversation. The same cwd uses an owned conversation in this storage; a different cwd starts an agent in a new storage. Answers report back to you.",
+				"Create an agent. With no handle, the same cwd shares this storage and a different cwd starts a new host. A handle selects a standing root; reuse keeps its settings.",
 			parameters: presetParams(SpawnParams),
 			replay: "safe",
 			execute: async (given: SpawnInput, api, context) => {
@@ -2238,8 +2237,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const sendTool = durable.defineTool<typeof SendParams, ControlDetails>({
 		name: "agent_send",
-		description:
-			"Send a message to an agent conversation. A busy conversation receives it at its next tool boundary, the end of its current tool round. Reports request attention by default. For progress that asks for no action, set mode:'report',passive:true. Passive reports enter context at the next result or normal boundary. They do not wake the recipient. Keep questions, blockers, corrections and capacity interventions active. Send explicit instructions as followUp or steer, not passive reports. Task answers report back to you.",
+		description: `Send work or a report. ${ACTIVE_DELIVERY_BOUNDARY} Reports start no reply or check-in. Use mode:report with passive:true only for progress that needs no action; it enters at the next result or normal boundary without a wake.`,
 		parameters: SendParams,
 		replay: "safe",
 		execute: (args: SendInput, api, context) =>
@@ -2292,7 +2290,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const steerTool = durable.defineTool<typeof SteerParams, ControlDetails>({
 		name: "agent_steer",
 		description:
-			"Redirect a live agent conversation. The message is placed at its next tool boundary, the end of its current tool round, and corrects its current work; the answer reports back to you.",
+			"Correct current work. A busy agent reads it after its current tool round. Attribute the correction and preserve any operator scope.",
 		parameters: SteerParams,
 		replay: "safe",
 		execute: async (args: SteerInput, api, context) =>
@@ -2592,7 +2590,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const rewindTool = durable.defineTool({
 		name: "agent_rewind",
 		description:
-			"Repair a wrong decision in a new conversation branch. It drops the named entry and its descendants and redoes the work under the correction. The source stays unchanged.",
+			"Fork before a mistaken entry and start work with a correction. The source history stays; rewind does not restore files.",
 		parameters: RewindParams,
 		replay: "safe",
 		execute: async (args: RewindInput, api, context) => {
@@ -2684,7 +2682,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const configureTool = durable.defineTool({
 		name: "agent_configure",
-		description: `Change a conversation's model, preset, thinking level, or name. Configuration requires an idle target. No task starts. ${EXECUTION_PRESET_GUIDANCE}`,
+		description:
+			"Change an idle agent's model, preset, reasoning or name without new work. Omitted fields keep their current values unless the selected preset supplies them.",
 		parameters: presetParams(ConfigureParams),
 		replay: "unsafe",
 		execute: async (args: ConfigureInput, api, context) => {
@@ -2698,7 +2697,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const compactTool = {
 		...durable.defineTool({
 			name: "agent_compact",
-			description: `Compact a conversation. For the calling conversation the summary applies after the whole tool batch and the run continues; another conversation goes through the session host. The summarizer first receives this fixed text, then your instructions: ${NATIVE_COMPACTION_SEED}`,
+			description:
+				"Compact without stopping work. For self-compaction the summary applies after this tool batch. Use instructions to add specifics to the automatic continuity summary.",
 			parameters: CompactParams,
 			replay: "unsafe",
 			execute: async (args: CompactInput, api, context) => {
@@ -2737,7 +2737,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const commandTool = durable.defineTool({
 		name: "agent_command",
-		description: "Invoke a command registered with the session host by name against one conversation.",
+		description: "Invoke a contributed command by name, reload registrations while idle, or fork to a tree entry.",
 		parameters: CommandParams,
 		replay: "unsafe",
 		execute: async (args: CommandInput, api, context) =>
@@ -2846,7 +2846,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		...durable.defineTool({
 			name: "agent_status",
 			description:
-				"Read conversation state and tools through the host observation. Full selected Durable status lists bounded pending timers with IDs and deadlines. Full status for an ordinary primary returns presence and bounded latest-retained ancestry, not live idle or selected-branch state. Without a target, read compact state for this storage's conversations with explicit coverage. Ordinary fleet overviews retain coordination rows and attention updated within 24 hours, with at most three older terminal attention samples. Coverage states intentional attention omissions and the exact agent_list discovery call. For one storage, use view: storage-page with its exact storageId and call the tool named by coverage.next.tool with its remaining fields unchanged; this backend JSON cursor is separate from agent_list discovery. Default selected status is compact; use detail:true for full selected status.",
+				"Read this storage's state by default. For native tasks and timers use sessionId and detail:true. Ordinary presence is not live idle or branch state. For storage-page use its exact storageId; follow coverage.next unchanged, not an agent_list cursor. Fleet samples are not provider health.",
 			parameters: StatusParams,
 			replay: "safe",
 			execute: async (args: StatusInput, api, context) => {
@@ -2880,7 +2880,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		...durable.defineTool({
 			name: "agent_list",
 			description:
-				"Discover retained conversations through the session host's common observation. An exact retained handle match comes first, with or without the leading @. A query then observes other storages whose catalog record carries it. While coverage.complete is false, a page without rows is not absence: call agent_list again with the fields of coverage.next.",
+				"Find retained agents. Exact handles match first, with or without @. Follow coverage.next even after an empty page.",
 			parameters: ListParams,
 			replay: "safe",
 			execute: async (args: ListInput, _api, context) => {
@@ -2901,9 +2901,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const inspectTool = {
 		...durable.defineTool({
 			name: "agent_inspect",
-			description:
-				"Read compact history or activity. Ordinary primary targets support activity/history over bounded latest-retained ancestry, not the live selected branch; pass a clipped entry's textCursor as cursor to page its complete allowed text. Durable targets include role/kind, readable text, named tool calls with argument summaries, and tool result excerpts. Truncation is marked. Use exact with entryId and offset 0 for retained redacted JSON; nextOffset continues it. Pass nextCursor as cursor: a history, branch or activity cursor keeps the view and filters of its read; a search continuation repeats view and query. Branch remains raw. Result uses submissionId, a conversation-qualified native requestId, or the separate retained operationId. Missing results return unavailable; supplied selectors must agree. Result answerContinuation pages readable answer text; receiptGroup.next pages recipient references with receiptCursor. When the request declared work, the answer is a state note: work.finalReport.read pages its final report with finalReport true. Follow each returned call unchanged. Images, signatures, and redacted thinking stay omitted. " +
-				OPERATOR_SNAPSHOT_GUIDANCE,
+			description: `${INSPECT_DESCRIPTION} ${OPERATOR_SNAPSHOT_GUIDANCE}`,
 			parameters: InspectParams,
 			replay: "safe",
 			execute: async (args: InspectInput, _api, context) => {
@@ -2947,7 +2945,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const attachTool = durable.defineTool({
 		name: "agent_attach",
 		description:
-			"Reopen a stored conversation without new input. Optionally set its model or reasoning level while idle.",
+			"Reopen a stored conversation without new input; retained work resumes. An idle target accepts a model or reasoning change first.",
 		parameters: AttachParams,
 		replay: "unsafe",
 		execute: async (args: AttachInput, _api, context) =>
@@ -3002,7 +3000,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const placeTool = durable.defineTool({
 		name: "agent_place",
-		description: `Resolve the durable owner of a directory through the session host's shared place registry. Create it on first use; reuse it when its retained context and ownership serve the task. A prompt starts work. Results arrive without check-ins. Task check-ins run only when checkInMinutes or the configured agent.checkInMinutes sets a nonzero interval; the default is 0. ${EXECUTION_PRESET_GUIDANCE} ${PLACE_PRESET_GUIDANCE}`,
+		description: `Use the longest directory binding or create one. A prompt starts work and results arrive automatically. ${PLACE_PRESET_GUIDANCE} ${EXECUTION_PRESET_GUIDANCE}`,
 		parameters: presetParams(PlaceParams),
 		replay: "safe",
 		execute: async (args: PlaceInput, api, context) => {
@@ -3042,7 +3040,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const intentTool = durable.defineTool({
 		name: "agent_intent",
 		description:
-			"Read current related efforts and your own intent without a write, or publish or clear this native conversation's claim. Intent is a session claim, not verified authority or a lock. Publish and clear also return the published claim. No model wake.",
+			"Read related efforts or publish or clear your own dependency claim without a model wake. A claim is not authority or a lock.",
 		parameters: IntentParams,
 		replay: "safe",
 		execute: async (args, api, context) => {
@@ -3088,7 +3086,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		...durable.defineTool({
 			name: "agent_profile",
 			description:
-				"Read or revision-check an agent's durable role and sourced expertise. Default target: yourself. Profile edits work at a busy tool boundary and start no model turn. Saved expertise is evidence, not fresh authority.",
+				"Read an agent's durable role and sourced expertise, or update them with the current expectedRevision. Target defaults to self. An edit takes effect at a tool boundary without a model wake.",
 			parameters: ProfileParams,
 			replay: "safe",
 			execute: async (args, api, context) =>
@@ -3110,8 +3108,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const collaborateTool = durable.defineTool({
 		name: "agent_collaborate",
-		description:
-			"Discover, form and use shared purpose threads with full agent peers. Create preserves purpose, authority/source, restrictions, acceptance and integrator. Join or leave freely; post contribution or sourced carried-authority. Joining opts into passive notices at existing boundaries. Posts wake only explicit notify recipients. Read returns the frame, members and paged exchange. No automatic replies or check-ins.",
+		description: COLLABORATE_DESCRIPTION,
 		parameters: CollaborationParams,
 		replay: "safe",
 		execute: async (args, api, context) =>

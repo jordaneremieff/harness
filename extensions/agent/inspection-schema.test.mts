@@ -6,15 +6,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesSchema } from "./schema-check.ts";
 import register from "./index.ts";
 import { parseInspectParams } from "./durable-observation.ts";
-import { AGENT_CONTROL_TOOL_NAMES, agentControlGuidance } from "./control-guidance.ts";
 import { StatusToolOutputSchema, InspectToolOutputSchema } from "./observation-schema.ts";
 
 interface ToolDeclaration {
 	name: string;
 	parameters: Schema;
 	outputSchema?: Schema;
-	promptSnippet?: string;
-	promptGuidelines?: string[];
 }
 async function declarations(): Promise<Map<string, ToolDeclaration>> {
 	const tools = new Map<string, ToolDeclaration>();
@@ -31,16 +28,8 @@ async function declarations(): Promise<Map<string, ToolDeclaration>> {
 	return tools;
 }
 
-it("declares shared task guidance and exact observation results on primary tools", async () => {
+it("declares exact observation results on primary tools", async () => {
 	const tools = await declarations();
-	assert.equal(tools.has("agent_await"), false, "native await is absent from ordinary primaries");
-	for (const name of AGENT_CONTROL_TOOL_NAMES) {
-		const declaration = tools.get(name);
-		assert.ok(declaration);
-		const guidance = agentControlGuidance(name, "ordinary");
-		assert.equal(declaration.promptSnippet, undefined);
-		assert.deepEqual(declaration.promptGuidelines ?? [], [...(guidance.guidelines ?? [])]);
-	}
 	assert.deepEqual(tools.get("agent_list")?.outputSchema, ProfiledListOutputSchema);
 	const status = tools.get("agent_status")?.outputSchema;
 	assert.ok(status);

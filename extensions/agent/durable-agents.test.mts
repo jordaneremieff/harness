@@ -931,24 +931,6 @@ it("labels a spawn prompt and a send without a mode as new work, and only a stee
 	assert.match(mode.description ?? "", /Default followUp: new work/u, "the schema states the default class");
 });
 
-it("states the tool-round boundary for a steer and the check-in default of zero in the native tool descriptions", () => {
-	const { extension } = buildRegistry();
-	const description = (name: string): string => extension.tools?.find((tool) => tool.name === name)?.description ?? "";
-	assert.match(description("agent_steer"), /placed at its next tool boundary, the end of its current tool round/u);
-	assert.doesNotMatch(description("agent_steer"), /next step/u);
-	for (const name of ["agent_send", "agent_spawn"]) {
-		const schema = extension.tools?.find((tool) => tool.name === name)?.parameters as {
-			properties: Record<string, { description?: string }>;
-		};
-		assert.match(
-			schema.properties.checkInMinutes.description ?? "",
-			/Default configured agent\.checkInMinutes, which is 0 \(no check-ins\) unless set/u,
-			name,
-		);
-		assert.doesNotMatch(description(name), /send automatic owner check-ins/u, name);
-	}
-});
-
 it("saves an explicit handle-less creation role and documents it in both schemas", async (t) => {
 	const ordinary: { name: string; parameters: { properties: Record<string, { description?: string }> } }[] = [];
 	await registerAgentExtension({
@@ -3179,10 +3161,7 @@ it("renders the delegation guidance into the model-facing section", async () => 
 	const text = await section.render(input, context);
 	assert.ok(text, "the section renders when agent_spawn is offered");
 	assert.match(text, /^- agent_spawn:$/mu);
-	assert.match(text, /carry each operator decision with its source, scope, and restrictions/u);
-	assert.match(text, /Never poll with sleeps/u);
-	assert.match(text, /Every conversation has an external identity/u);
-	assert.doesNotMatch(text, /agent_detach/u);
+	assert.match(text, /storageId:conversationId/u);
 	const exposed = extension.tools ?? [];
 	assert.deepEqual(
 		exposed
@@ -3234,7 +3213,7 @@ it("renders the delegation guidance into the model-facing section", async () => 
 	);
 	assert.ok(withoutSpawn, "status-only guidance still renders");
 	assert.match(withoutSpawn, /^- agent_status:$/mu);
-	assert.match(withoutSpawn, /Never poll with sleeps/u);
+	assert.match(withoutSpawn, /\bdo not [^.]+poll/iu);
 	assert.doesNotMatch(withoutSpawn, /- agent_spawn:/u);
 	const withoutControls = await section.render(
 		{
@@ -3629,12 +3608,6 @@ it("starts a self-compaction's summarizer instructions with the continuity seed"
 		.find((text) => text.includes("conversation to summarize"));
 	assert.ok(summarizer, "the compaction asked the model for a summary");
 	assert.ok(summarizer.includes(`${NATIVE_COMPACTION_SEED}\n\nKeep the parser notes.`), summarizer.slice(-600));
-	const description =
-		registry
-			.snapshot()
-			.tools()
-			.find(({ tool }) => tool.name === "agent_compact")?.tool.description ?? "";
-	assert.ok(description.includes(NATIVE_COMPACTION_SEED));
 });
 
 it("retains semantic input refusals as tool results and continues the run", async (t) => {

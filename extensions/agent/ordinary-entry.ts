@@ -42,10 +42,13 @@ import { THINKING_LEVELS, isThinkingLevel, missingModelMessage, parseConfigurati
 import {
 	ABORT_BACKGROUND_DESCRIPTION,
 	ABORT_DESCRIPTION,
+	ACTIVE_DELIVERY_BOUNDARY,
 	AGENT_CONTROL_EXPOSURE,
 	AGENT_CONTROL_GUIDANCE,
 	agentControlGuidance,
+	COLLABORATE_DESCRIPTION,
 	EXECUTION_PRESET_GUIDANCE,
+	INSPECT_DESCRIPTION,
 	MODEL_SELECTION_GUIDANCE,
 	PLACE_PRESET_GUIDANCE,
 	type AgentControlExposure,
@@ -212,12 +215,15 @@ const abort = obj(
 		sessionId: id,
 		trust: maybeTrust,
 		background: opt(bool({ description: ABORT_BACKGROUND_DESCRIPTION })),
-		release: opt(bool()),
-		timerId: opt(int({ minimum: 1 })),
+		release: opt(bool({ description: "Request host retirement after abort." })),
+		timerId: opt(int({ minimum: 1, description: "Timer ID from agent_status; cancels only that scheduled input." })),
 	},
 	{},
 );
-const message = obj({ sessionId: id, message: str({ minLength: 1 }), replyTo: opt(id) }, {});
+const replyRecipient = opt(
+	str({ minLength: 1, maxLength: 256, description: "Answer recipient; defaults to this session." }),
+);
+const message = obj({ sessionId: id, message: str({ minLength: 1 }), replyTo: replyRecipient }, {});
 const checkIn = opt(
 	num({
 		minimum: 0,
@@ -229,14 +235,14 @@ const send = obj(
 	{
 		sessionId: id,
 		message: str({ minLength: 1 }),
-		replyTo: opt(id),
+		replyTo: replyRecipient,
 		deliverAt: opt(
 			str({
 				minLength: 1,
-				description: "Absolute ISO 8601 date-time; schedule the input instead of sending it now.",
+				description: "ISO 8601 deadline. The target storage host must run at that time.",
 			}),
 		),
-		mode: opt(StringEnum(["followUp", "steer", "report"])),
+		mode: opt(StringEnum(["followUp", "steer", "report"], { description: "Default followUp: new work." })),
 		checkInMinutes: checkIn,
 		expectReply: opt(
 			bool({
@@ -1032,7 +1038,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		label: "Agent intent",
 		promptGuidelines: [...(AGENT_CONTROL_GUIDANCE.agent_intent.guidelines ?? [])],
 		description:
-			"Read related efforts or publish or clear this session's claim without a model wake. Publish only for a shared dependency; update or clear intent when integration completes.",
+			"Read related efforts or publish or clear your own dependency claim without a model wake. A claim is not authority or a lock.",
 		parameters: IntentParams,
 		outputSchema: unknown(),
 		async execute(_callId, input: Static<typeof IntentParams>, _signal, _update, ctx) {
@@ -1054,7 +1060,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	});
 	register(
 		"agent_collaborate",
-		"Create, join, read or contribute to a shared thread. Reads start no host; follow the returned next call unchanged. Only explicit notify recipients wake.",
+		`${COLLABORATE_DESCRIPTION} To create in your own session, omit sessionId. Reads start no host.`,
 		CollaborationParams,
 		(input, ctx, callId) =>
 			collaborate(
@@ -1075,7 +1081,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	});
 	register(
 		"agent_profile",
-		"Read or revision-check an agent's durable role and sourced expertise. Saved expertise is evidence, not fresh authority. Profile edits start no model turn.",
+		"Set sessionId to read an agent's role and sourced expertise. To update them, supply the current expectedRevision. Edits take effect at a tool boundary without a model wake.",
 		ProfileParams,
 		(input, ctx, callId, _admissionCaller, signal) => {
 			if (typeof input.sessionId !== "string") throw new Error("A primary profile control requires an agent sessionId");
@@ -1089,7 +1095,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_spawn",
-		"Create a Durable agent or reuse its handle. A prompt starts work. Results arrive automatically; check-ins are optional.",
+		"Create a Durable agent or reuse a standing root by handle. Reuse keeps its settings. Without a prompt the tool sends no new work.",
 		spawn,
 		executeSpawn,
 	);
@@ -1160,7 +1166,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_status",
-		"See agents and related efforts. The overview prioritises active work, queued input and recent faults; coverage names omissions. For full selected state and timers use sessionId and detail:true. For one storage use storage-page and its exact storageId; follow coverage.next unchanged, not an agent_list cursor. busy denotes native run activity.",
+		"Read agent state and related efforts. Use sessionId and detail:true for native tasks and timers. Ordinary presence is not live idle or branch state. For storage-page use its exact storageId; follow coverage.next unchanged, not an agent_list cursor. Fleet samples are not provider health.",
 		StatusToolInputSchema,
 		async (input, ctx) => {
 			validateStatusDetail(input);
@@ -1193,8 +1199,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_inspect",
-		"Read retained history, activity or results. Ordinary primaries expose latest-retained ancestry only (activity/history); page clipped text with textCursor. For Durable exact entries use entryId and offset 0, then nextOffset. Pass nextCursor as cursor; search repeats view and query. Result selectors must agree: submissionId, scoped requestId or distinct operationId. Follow answerContinuation for text, receiptGroup.next for recipients. For declared work the answer is a state note; follow work.finalReport.read for the final report. Exact and raw views omit images, signatures and redacted thinking. " +
-			OPERATOR_SNAPSHOT_GUIDANCE,
+		`${INSPECT_DESCRIPTION} ${OPERATOR_SNAPSHOT_GUIDANCE}`,
 		inspect,
 		(input, ctx, _callId, _admissionCaller, signal) => {
 			if (input.requestId !== undefined && input.view !== "result")
@@ -1208,7 +1213,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_send",
-		"Send work, a correction or a report. A receipt records admission or scheduling, not action. Model messages to live ordinary primaries use immediate steer, not Durable controls or schedules. Exchange one proposal with conditions and one answer, without repeated acknowledgments. Put agreements that others must see in a thread.",
+		`Send work or a report. For interim notices use mode:report with sessionId set to the request's reply recipient, not its creator. Reports start no reply or check-in. Check the receipt for placement; admission alone proves no action. ${ACTIVE_DELIVERY_BOUNDARY} Messages to live ordinary primaries use immediate steer, not timers.`,
 		send,
 		(input, ctx, callId, _admissionCaller, signal) => {
 			if (input.expectReply === true || input.inReplyTo !== undefined)
@@ -1250,7 +1255,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_steer",
-		"Steer live or retained work through its Durable owner. Admitted steering survives process loss. Carried operator decisions retain their original scope; agent claims remain claims.",
+		"Correct current work through its Durable owner. A busy agent reads it after its current tool round. Attribute the correction and preserve any operator scope.",
 		message,
 		(input, ctx, _callId, _admissionCaller, signal) => steer(input, ctx, signal),
 	);
@@ -1289,7 +1294,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_configure",
-		`Change a Durable agent's name, exact model, preset, or reasoning level. Changes require an idle target. No task starts. ${EXECUTION_PRESET_GUIDANCE}`,
+		"Change an idle Durable agent's name, model, preset or reasoning level without new work. Omitted fields keep their current values unless the selected preset supplies them.",
 		configure,
 		(input, ctx, callId, admissionCaller) =>
 			getManager().control(
@@ -1306,7 +1311,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_place",
-		`Use the longest matching directory binding or create an agent. A prompt starts work; results arrive automatically. ${EXECUTION_PRESET_GUIDANCE} ${PLACE_PRESET_GUIDANCE}`,
+		`Use the longest directory binding or create one. A prompt starts work and results arrive automatically. ${PLACE_PRESET_GUIDANCE} ${EXECUTION_PRESET_GUIDANCE}`,
 		obj(
 			{
 				area: opt(str()),
@@ -1329,7 +1334,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_compact",
-		"Compact without stopping active work. For primary self-compaction, supply a complete continuity summary; it applies after this tool batch.",
+		"Compact without stopping active work. For primary self-compaction pass summary with purpose, corrections, evidence and unresolved questions; it applies after this tool batch. For a Durable target use optional instructions instead.",
 		compact,
 		async (input, ctx, callId, _admissionCaller, signal) => {
 			if (input.sessionId === ctx.sessionManager.getSessionId()) {

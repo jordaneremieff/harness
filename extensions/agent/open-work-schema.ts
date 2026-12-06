@@ -24,7 +24,7 @@ const submissionNumber = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const timestamp = int({ minimum: 0 });
 
 export const AGENT_WORK_DESCRIPTION =
-	"Declare background work for a request, or complete it. Returns at once; it never waits. continue records the request, its reply route and the exact results the work depends on; then end the run with a short state note, which is not the final result. A repeated continue replaces the dependencies and the note. Empty results declare open work with no producer dependency: no event wakes it, so it stays open until you complete it. complete is the only act that finishes declared work: it closes the item and sends one final report (done or failed) to the request's reply recipient. Arrived results and settled inputs complete nothing. Read open items and dependency states with agent_status.";
+	"Declare work with continue, then end the run with a short state note, not the result. continue replaces any existing note and dependencies. An empty results list has no dependency wake. Neither a result arrival nor settlement closes the item. Call complete once to send the final report to the retained reply recipient. Use agent_status to see open work and dependencies.";
 
 /** One object root for every provider; the action-specific shapes apply at execution. */
 export const AgentWorkParams = obj({

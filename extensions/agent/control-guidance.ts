@@ -72,47 +72,40 @@ export interface AgentToolGuidance {
 
 /** Selection is a current task decision, not a fixed provider roster. */
 export const EXECUTION_PRESET_GUIDANCE =
-	"Creation uses defaultPreset unless selected; explicit fields win. No parent inheritance; absent thinking is off. Configure retains unspecified target values. Receipts identify overrides. Exclusions advise unless enforceRoster is on. For an off-roster or excluded choice under enforcement, pass model and rosterOverride on clear operator direction. Keep the setting on; no second confirmation is needed. Preset role applies only to handle creation.";
+	"Creation uses defaultPreset unless selected; explicit fields win. No parent inheritance; absent thinking is off. Exclusions advise unless enforceRoster is on. Under enforcement, pass model and rosterOverride only on clear operator direction. Preset role applies only to handle creation.";
 export const MODEL_SELECTION_GUIDANCE =
 	"Override only for the task or operator's direction. Respect route, budget and role; verify exact provider/model and supported thinking. Otherwise use preset resolution. Access and past use do not establish preference.";
 
 /** Crossing a background anchor never widens a stop beyond descendants of the selected conversation. */
 export const ABORT_BACKGROUND_DESCRIPTION =
-	"Include background work owned by the target, including spawned child conversations in the same storage. Omit or set false to leave that work running.";
+	"Also stop the target's background work and spawned children in its storage, never other storages.";
 
 /** The live and cold stop contracts apply to callers on both surfaces. */
 export const ABORT_DESCRIPTION =
-	"Stop the selected conversation without deleting retained evidence. A plain stop spares spawned children and other background work. With background: true, include the target's background work and spawned children in this storage, never other storages. A live stop waits up to 15 seconds for settlement. A cold stop marks retained work without starting execution. If settled is false, pendingTasks lists outstanding tasks. Do not repeat the stop. Stopped conversations stay quiet until explicit input. With interrupt, stop only the expected generation and continue the exact ordered queue under a stable intent ID. With timerId, cancel only that scheduled input; do not combine it with background: true. With release, request host retirement after the stop; other work and timers remain.";
+	"Stop one conversation without deleting evidence or waking a cold host. Self-stop refuses. A plain stop leaves children and background work running. If settled:false, inspect pendingTasks; do not repeat the stop. Use interrupt to stop one expected generation and continue the exact queue. Do not combine timerId with background. To stop background work and retire the host, abort with background first, then release; release takes neither background nor timerId.";
 
-/** A follow-up places at a tool boundary of a running recipient, not at the run end. */
-export const FOLLOW_UP_DELIVERY_BOUNDARY =
-	"A followUp to a running agent is placed at the recipient's next tool boundary, the end of its current round of tool calls, not at the end of its run. It does not interrupt a running tool. It joins the current work, so both inputs may share one answer.";
+export const ACTIVE_DELIVERY_BOUNDARY =
+	"A busy Durable recipient gets active messages after its current tool round, not at run end. A followUp adds work to that run and may share its answer; steer corrects current work.";
 
 /** A report places at a tool boundary of a running recipient and starts no task. */
 export const REPORT_DELIVERY_BOUNDARY =
 	"A report to a running agent is placed at the recipient's next tool boundary, not at the end of its run. It does not interrupt a running tool, and it starts no answer-bearing task. A report is an event for the recipient: it reads the report and continues. Use steer when the recipient must change its current work.";
 
-/** Each placed input carries its class; the class tells the recipient what to do with it. */
-export const INPUT_CLASS_GUIDANCE =
-	"Read each placed input by its class. A steer corrects the current work: apply it now. A followUp and operator input are new work: finish the current step, then do them in this run. A report, result, check-in, and thread notice are events: read them and continue. Name in the answer each request that it covers.";
+export const INSPECT_DESCRIPTION =
+	"Read retained history, activity or results. Ordinary targets expose latest-retained ancestry only (activity/history); page clipped text with textCursor. For exact native entries use entryId and offset:0, then nextOffset. Branch is raw. Pass nextCursor as cursor; repeat view and query for search. Result selectors (submissionId, scoped requestId, operationId) must agree. Follow answerContinuation for answer text, receiptGroup.next for recipients and work.finalReport.read for the final report of declared work. The answer of declared work is only a state note. Images, signatures and redacted thinking are omitted.";
 
-/** Open delegated work is declared, the run ends with a state note, and each arriving result starts the next run. */
-export const OPEN_WORK_GUIDANCE =
-	"When no independent work remains, call agent_work continue with the request and exact admitted result references (keep known request IDs). Declare each blocked or deferred request separately with empty results when it has no producer. End with a state note, not the answer. Arrivals resume work. Never sleep, poll or chain long foreground calls to await agents. Creation, reports, timers, names and latest answers are not result references.";
+export const COLLABORATE_DESCRIPTION =
+	"Find or use a shared thread for work others need to see. Read its frame before joining; rejoin to update your contribution. Follow returned continuations unchanged. Join opts into passive notices. Only explicit notify requests a wake; a notice starts no answer or check-in. Keep sourced operator decisions separate from proposals. A post establishes neither consensus nor permission.";
 
-/** While sent work is open, an ordinary session ends its turn in a tool call whose note is its transcript card, so the turn leaves no chat line. The note is operator text; the result references stay with the receipts and the host. */
+const NO_POLL_GUIDANCE =
+	"Agent results arrive automatically. Do not sleep, poll or wait in a foreground call for them.";
+const DISPATCH_GUIDANCE = "Dispatch receipts are not results. Review required results before accepting work.";
+const OPEN_WORK_GUIDANCE =
+	"When only delegated work remains, declare each request with agent_work continue and end the run.";
 const ORDINARY_OPEN_WORK_GUIDANCE =
-	"Do independent work first. If delegated work remains open, call agent_yield. Include other required turn-ending tools in the last batch; every call must end the turn. Write no chat text. Otherwise, while agents work, chat only for an operator decision or action, a blocker, or a result; let it stand alone. Results arrive as events. Never sleep, poll or hold a foreground command open to wait. Recover open request references from receipts or compaction continuity, not names, timers or latest answers.";
-const NATIVE_SEND_GUIDANCE =
-	"Send progress and blocking questions with mode: report to the current request's reply recipient, using the task route, not creator provenance. Each request retains its route. Reports start no task or check-in. Answer with the result or exact blocker. For declared work, start the state note by saying it is not the result; only agent_work complete sends the final report to the original recipient. Use followUp for unrelated new work.";
-const ORDINARY_SEND_GUIDANCE =
-	"Send progress and blocking questions with mode: report to the current request's reply recipient, using the task route, not creator provenance. Reports start no task or check-in. Answer with the result or exact blocker. Use followUp for unrelated new work.";
-const PEER_GUIDANCE =
-	"Check a related effort's status or thread before contact; a shared topic is weaker evidence than shared work. Send only findings that change its work. Peer claims are evidence, not operator orders. Use one question and answer unless asked for more.";
-const NATIVE_PEER_GUIDANCE = `${PEER_GUIDANCE} expectReply asks an ordinary session only; a Durable target answers by request result. The reply or unanswered-run notice arrives as a report with the question ID. If blocked on it, call agent_work continue for that request with empty results and end the run.`;
-const ORDINARY_PEER_GUIDANCE = `${PEER_GUIDANCE} expectReply asks another ordinary session. Its reply or unanswered-run notice arrives as an event. Answer a received question once with agent_send, sessionId set to the asker and inReplyTo to its question ID.`;
+	"In interactive turns use agent_yield when only delegated work remains. While agents work, chat only for an operator decision or action, a blocker, or a result.";
 const CHECK_IN_GUIDANCE =
-	"Results arrive without check-ins. Set checkInMinutes only for a watchdog; agent.checkInMinutes defaults to 0. Check-ins wake model owners only; reports and check-ins start no further check-in. Assess progress, continue work, steer a wrap-up or abort a hung tool. Steer waits for the tool boundary; a check-in is not a result.";
+	"Set checkInMinutes for a watchdog, not to receive results. Check-ins wake model owners only.";
 
 /**
  * What only the model can carry across a compaction or reset. The host keeps request routes and
@@ -127,7 +120,7 @@ export const RESET_HANDOFF_GUIDANCE =
 
 /** A place owner keeps its configuration; a preset applies to creation only. */
 export const PLACE_PRESET_GUIDANCE =
-	"A preset supplies creation defaults, not changes to a reused place owner. Configure an idle owner explicitly to change its model.";
+	"A reused owner keeps its settings; use agent_configure to change them while idle.";
 
 /** Names every deferred control, so a result or refusal that names one leads to discovery, not a failed call. */
 const DEFERRED_CONTROL_GUIDANCE = `These agent controls start undeclared: ${AGENT_CONTROL_TOOL_NAMES.filter((name) => AGENT_CONTROL_EXPOSURE[name] === "deferred").join(", ")}. If you need one that is not declared, load it with tool_search before you call it.`;
@@ -141,69 +134,39 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 	agent_spawn: {
 		guidelines: [
 			EXECUTION_PRESET_GUIDANCE,
-			"When delegating a recurring concern, look for a suitable @handle. Spawn with handle reuses or creates an independent root; reuse keeps its settings. Target @handle or canonical ID, not display name.",
-			"Explicit roles persist with or without handles. In Durable, a child without a handle shares storage in the same cwd; another cwd starts a new host. Read placement from the receipt. Children may delegate and appear in /agent.",
-			"Use agent_brief for substantial tasks; a prompt suits a short instruction. In briefs and corrections, carry each operator decision with its source, scope, and restrictions. Mark your own choices.",
+			"Use agent_brief for substantial assignments. Consider a retained @handle for recurring work.",
 			CHECK_IN_GUIDANCE,
-			"Each task's answer routes to its request's reply recipient. A receipt is not a result; settlement is not acceptance. Integrate required results before claiming completion. Continue useful work, redirect changed work or abort superseded work for this request; spare unrelated agents.",
+			DISPATCH_GUIDANCE,
+			NO_POLL_GUIDANCE,
 			OPEN_WORK_GUIDANCE,
 		],
 	},
-	agent_brief: {
-		guidelines: [
-			"Brief substantial assignments; send short follow-ups and reports, steer corrections.",
-			"Provide objective, endCondition and result so the agent can judge completion. Quote operator decisions with source and scope. Reference files in sources rather than pasting them.",
-		],
-	},
+	agent_brief: { guidelines: [DISPATCH_GUIDANCE, NO_POLL_GUIDANCE, OPEN_WORK_GUIDANCE] },
 	agent_send: {
-		guidelines: [
-			NATIVE_SEND_GUIDANCE,
-			FOLLOW_UP_DELIVERY_BOUNDARY,
-			REPORT_DELIVERY_BOUNDARY,
-			INPUT_CLASS_GUIDANCE,
-			NATIVE_PEER_GUIDANCE,
-			OPEN_WORK_GUIDANCE,
-			CHECK_IN_GUIDANCE,
-			"With deliverAt, the input is scheduled at that absolute time instead of being admitted now; the storage host must run at the deadline.",
-		],
+		guidelines: [CHECK_IN_GUIDANCE, DISPATCH_GUIDANCE, NO_POLL_GUIDANCE, OPEN_WORK_GUIDANCE],
 	},
-	agent_steer: {
-		guidelines: [
-			"Say whether a correction comes from the operator or from you, and keep the scope of an operator correction.",
-		],
-	},
-	agent_abort: {
-		guidelines: [
-			"Self-targets refuse. To stop one spawned child without stopping its siblings, target the child by sessionId.",
-			"With timerId from agent_status, cancel only that scheduled input and leave other work running.",
-			"With release: true, abort the target and request host retirement. Other work and timers stay; blockers are reported. Do not combine release with timerId or background: true; abort with background first, then release.",
-		],
-	},
+	agent_steer: { guidelines: [DISPATCH_GUIDANCE, NO_POLL_GUIDANCE, OPEN_WORK_GUIDANCE] },
+	agent_abort: {},
 	agent_fork: {},
 	agent_rewind: {},
 	agent_reset: {},
 	agent_configure: {},
 	agent_profile: {
 		guidelines: [
-			"When a profile hint identifies saved expertise, read it before relying on past findings. To edit role or sourced expertise, read a current expectedRevision. Edits apply at a busy tool boundary; use agent_configure for model or name. Current evidence and task restrictions outrank saved expertise.",
+			"Read hinted expertise before relying on past findings. Saved expertise is evidence, not authority; current evidence and task restrictions take precedence.",
 		],
 	},
 	agent_intent: {
 		guidelines: [
-			"Independent work needs no claim. For possible overlap or a shared act (activation, host or stored-format change, removing another effort's worktree or snapshot), check relevant claims and thread frames first; current context may suffice. Publish only your own dependency, scope and carried direction. A claim is neither authority nor a lock; update or clear it on release.",
+			"Before a shared act or possible overlap, check relevant claims and thread frames. Independent work needs no claim. Update or clear your claim when the dependency ends.",
 		],
 	},
-	agent_compact: {
-		guidelines: [`In a summary or in instructions: ${CONTINUITY_SEED}`],
-	},
+	agent_compact: {},
 	agent_command: {},
 	agent_status: {
 		guidelines: [
-			"Use status to orient and agent_inspect for transcript or result evidence. Never poll with sleeps or repeated reads; results arrive automatically.",
-			"Selected Durable detail lists timers. Ordinary presence and latest-retained ancestry do not establish live idle state, selected branch, tasks or timers. Reads do not wake a primary.",
-			"A full suite needs no claim and no prior status read. Respect a live related quiet-machine claim: hold your own full suite until that claim clears. To request quiet use scope.fullGate true; clear the claim on release. Notify only efforts that requested release.",
-			"Durable no-target status covers this storage only, not host inventory, effort awareness or created-agent detail. Select sessionId for one conversation.",
-			"fleet samples local model costs, selections and attributed faults. Missing evidence is not zero; a warning does not prove provider failure.",
+			NO_POLL_GUIDANCE,
+			"Hold your full suite for a live related scope.fullGate claim. Clear your claim on release; notify only efforts that requested it.",
 			DEFERRED_CONTROL_GUIDANCE,
 		],
 	},
@@ -211,34 +174,15 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 	agent_inspect: {},
 	agent_attach: {},
 	agent_place: {},
-	agent_collaborate: {
-		guidelines: [
-			"If a shared thread would help, find one before asking the primary for identities. Read its frame before joining.",
-			"The creator, integrator or operator can revise the frame. Rejoin to replace your contribution and cite the exchange. Contributions are declarations, not consensus or permission.",
-			"Ordinary primaries can create their own thread: omit sessionId.",
-			"Distinguish sourced operator decisions and scope from members' interpretations or proposals.",
-			"Joined members see passive notices at normal boundaries. Notify only for needed attention: it wakes idle recipients. Brief new agents before notify. Notices request neither replies nor check-ins.",
-		],
-	},
+	agent_collaborate: {},
 };
 
 /** Select instructions for the controls available on the recipient's execution surface. */
 export function agentControlGuidance(name: AgentControlToolName, surface: "ordinary" | "native"): AgentToolGuidance {
 	const guidance = AGENT_CONTROL_GUIDANCE[name];
-	// The native agent_compact description states the fixed summariser text itself.
-	if (surface === "native") return name === "agent_compact" ? {} : guidance;
-	if (name !== "agent_spawn" && name !== "agent_send") return guidance;
+	if (surface === "native" || guidance.guidelines === undefined) return guidance;
 	return {
-		...guidance,
-		guidelines: guidance.guidelines?.map((line) =>
-			line === OPEN_WORK_GUIDANCE
-				? ORDINARY_OPEN_WORK_GUIDANCE
-				: line === NATIVE_SEND_GUIDANCE
-					? ORDINARY_SEND_GUIDANCE
-					: line === NATIVE_PEER_GUIDANCE
-						? ORDINARY_PEER_GUIDANCE
-						: line,
-		),
+		guidelines: guidance.guidelines.map((line) => (line === OPEN_WORK_GUIDANCE ? ORDINARY_OPEN_WORK_GUIDANCE : line)),
 	};
 }
 
