@@ -7,7 +7,6 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	realpathSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -17,7 +16,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { type TestContext, test } from "node:test";
 import type { Participant } from "./participants.ts";
 import { Workspace } from "./store.ts";
@@ -540,39 +538,6 @@ test("text anchors retain their original line range and bounded context across r
 	assert.doesNotMatch(context, /[\ud800-\udfff]/u);
 	assert.ok(context.length <= 12288);
 	assert.match(context, /🌲\nstart\nend\n🌲/u);
-});
-
-test("collaboration tables extend an existing workspace without rewriting its drafts or threads", (t) => {
-	const { root, agentDir, open } = fixture(t);
-	const dir = Workspace.directory(realpathSync.native(root), realpathSync.native(agentDir));
-	assert.equal(existsSync(join(agentDir, "editor")), false);
-	const store = open();
-	assert.equal(store.dir, dir);
-	const clean = "disk.txt";
-	writeFileSync(join(root, clean), "disk text");
-	call(store, "read", { doc: clean });
-	const { doc, rev } = call(store, "new", {}, "Agent");
-	const draft = call(store, "patch", { doc, rev, start: 0, end: 0, text: "draft text" }, "Agent");
-	const note = call(store, "note", { doc, rev: draft.rev, start: 0, end: 5, text: "Original note" });
-	const seq = store.sequence();
-	store.close();
-	const db = new DatabaseSync(join(dir, "workspace.db"));
-	try {
-		db.exec("DROP TABLE draft_authors; DROP TABLE thread_requests; DROP TABLE thread_anchors;");
-		assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 1);
-	} finally {
-		db.close();
-	}
-	const reopened = open();
-	assert.equal(reopened.sequence(), seq);
-	assert.equal(call(reopened, "read", { doc: clean }).author, "Disk");
-	const unsaved = call(reopened, "read", { doc });
-	assert.equal(unsaved.author, "You");
-	assert.equal(unsaved.text, "draft text");
-	const thread = call(reopened, "thread", note);
-	assert.equal(thread.quote, "draft");
-	assert.equal(thread.lineStart, undefined);
-	assert.deepEqual(messages(reopened, note.id as string), ["Original note"]);
 });
 
 test("simultaneous database opens and writes have one winner", { timeout: 15000 }, async (t) => {

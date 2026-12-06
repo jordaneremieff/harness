@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import type { Participant } from "./participants.ts";
 import {
 	assertFileSize,
@@ -288,6 +289,40 @@ function createDatabase(dir: string, path: string): void {
 	}
 }
 
+function schemaSignature(db: DatabaseSync): string {
+	return JSON.stringify(db.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all());
+}
+
+let expectedSchema: string | undefined;
+function currentSchema(): string {
+	if (expectedSchema !== undefined) return expectedSchema;
+	const db = new DatabaseSync(":memory:");
+	try {
+		db.exec(SCHEMA);
+		db.exec(COLLABORATION);
+		initViews(db);
+		expectedSchema = schemaSignature(db);
+		return expectedSchema;
+	} finally {
+		db.close();
+	}
+}
+
+function checkDatabase(path: string): void {
+	// The schema is written before the file is published and never changes. Inspect only
+	// that schema: even a normal read-only WAL connection can create or alter sidecars.
+	const url = pathToFileURL(path);
+	url.searchParams.set("immutable", "1");
+	const check = new DatabaseSync(url, { readOnly: true });
+	try {
+		if (check.prepare("PRAGMA user_version").get()?.user_version !== 1 || schemaSignature(check) !== currentSchema()) {
+			throw new EditorError("Unsupported editor workspace database format.", "invalid");
+		}
+	} finally {
+		check.close();
+	}
+}
+
 function openDatabase(dir: string): DatabaseSync {
 	const path = join(dir, "workspace.db");
 	if (!statIfPresent(path)) createDatabase(dir, path);
@@ -297,13 +332,10 @@ function openDatabase(dir: string): DatabaseSync {
 			throw new EditorError("The workspace database requires owned private regular files.", "invalid");
 		}
 	}
+	checkDatabase(path);
 	const db = new DatabaseSync(path, { timeout: 5000 });
 	try {
 		db.exec("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
-		if (db.prepare("PRAGMA user_version").get()?.user_version !== 1) {
-			throw new EditorError("Unsupported editor workspace database format.", "invalid");
-		}
-		db.exec(COLLABORATION);
 		return db;
 	} catch (error) {
 		db.close();
@@ -456,7 +488,7 @@ export class Workspace {
 				seq,
 				docs: docs.slice(0, DOCS_LIMIT).map((row) => ({
 					...describe(row),
-					author: row.author ?? (row.dirty ? YOU : DISK),
+					author: row.author,
 				})),
 				...(docs.length > DOCS_LIMIT ? { docsLimited: true } : {}),
 				threads: threads.slice(0, THREADS_LIMIT).map((row) => ({
@@ -483,7 +515,9 @@ export class Workspace {
 			LEFT JOIN draft_authors a ON a.doc = d.doc AND a.rev = d.rev WHERE d.doc = ?`).get(doc) as
 			| (Omit<Document, "author"> & { author: string | null })
 			| undefined;
-		return row && { ...row, author: row.author ?? (row.dirty ? YOU : DISK) };
+		if (!row) return;
+		if (row.author === null) throw new EditorError("The draft has no author for its current revision.", "invalid");
+		return { ...row, author: row.author };
 	}
 
 	#setAuthor(doc: string, rev: number, author: string): void {

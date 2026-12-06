@@ -79,28 +79,6 @@ function shorten(text: string, max: number): string {
 	return text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\ud800-\udbff]$/u, "")}…`;
 }
 
-function lineStart(text: string, index: number): number {
-	return index === 0 ? 0 : text.lastIndexOf("\n", index - 1) + 1;
-}
-
-function selection(text: string, start: number, end: number): Pick<Invitation, "lines" | "context"> {
-	const first = 1 + (text.slice(0, start).match(/\n/g)?.length ?? 0);
-	const last = first + (text.slice(start, Math.max(start, end - 1)).match(/\n/g)?.length ?? 0);
-	let before = lineStart(text, start);
-	let after = end;
-	for (let i = 0; i < 3; i++) {
-		if (i > 0 && before > 0) before = lineStart(text, before - 1);
-		if (after < text.length) {
-			const next = text.indexOf("\n", after);
-			after = next < 0 ? text.length : next + 1;
-		}
-	}
-	return {
-		lines: { start: first, end: last },
-		context: shorten(text.slice(before, after), 12288),
-	};
-}
-
 function draftContext(store: Workspace, thread: Payload, item: Invitation): void {
 	const targetFile = item.target?.kind === "file" ? item.target.key : undefined;
 	const doc = item.doc || targetFile;
@@ -121,17 +99,6 @@ function draftContext(store: Workspace, thread: Payload, item: Invitation): void
 		return;
 	}
 	item.dirty = draft.dirty === true;
-	if (item.lines) return;
-	const text = draft.text;
-	if (typeof text !== "string") return;
-	if (!item.target && typeof thread.start === "number" && typeof thread.end === "number" && thread.rev === draft.rev) {
-		Object.assign(item, selection(text, thread.start, thread.end));
-	} else if (!item.target && item.quote) {
-		const modern = text.indexOf(item.quote);
-		if (modern >= 0 && text.lastIndexOf(item.quote) === modern) {
-			Object.assign(item, selection(text, modern, modern + item.quote.length));
-		}
-	}
 }
 
 export async function startPaneService(config: PaneConfig) {
