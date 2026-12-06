@@ -32,7 +32,7 @@ export const EFFORT_UPDATE_TAG = "agent-efforts-update";
 
 /** Closing notice of a window whose change no longer fits an update. */
 export const EFFORT_STALE_NOTICE =
-	"The agent-efforts section is out of date and no longer reports changes. Do not treat its rows as current coordination. Use agent_intent read for current awareness.";
+	"agent-efforts is out of date. Updates stopped. Use agent_intent read for current awareness.";
 const STALE_TEXT = [`<${EFFORT_UPDATE_TAG}>`, EFFORT_STALE_NOTICE, `</${EFFORT_UPDATE_TAG}>`].join("\n");
 /** Bytes reserved in the window budget so the closing notice always fits inside it. */
 export const EFFORT_STALE_BYTES = Buffer.byteLength(STALE_TEXT);
@@ -88,11 +88,11 @@ export function formatEffortUpdate(
 ): { text: string; change: EffortChange; bytes: number } | undefined {
 	const lines = [
 		`<${EFFORT_UPDATE_TAG}>`,
-		"Changes to the agent-efforts section since it and earlier updates. A row replaces the earlier row with the same id; a removed row is no longer shown. Declared intent is a claim, not a lock or a grant of authority.",
+		"Replace or remove agent-efforts rows by id. Claims grant neither authority nor a lock.",
 	];
 	for (const row of delta.rows) lines.push(`${row.label}: ${JSON.stringify(row.value)}`);
 	for (const { label, id } of delta.removed) lines.push(`${label} removed: ${JSON.stringify({ id })}`);
-	lines.push("Use agent_intent read for current coverage and omitted detail.", `</${EFFORT_UPDATE_TAG}>`);
+	lines.push("Current coverage: agent_intent read.", `</${EFFORT_UPDATE_TAG}>`);
 	const text = lines.join("\n");
 	const bytes = Buffer.byteLength(text);
 	if (bytes > EFFORT_UPDATE_BYTES) return undefined;

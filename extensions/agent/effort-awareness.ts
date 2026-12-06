@@ -227,50 +227,6 @@ export async function readEffortAwareness(
 	return { self: projection, presence: finishRelatedEfforts(collected, scope), threads };
 }
 
-function shortSelf(self: EffortAwareness["self"]): object {
-	const origin = observedPurposeFallback(self).observedPurpose;
-	return {
-		id: textPrefix(self.id, 64),
-		cwd: textPrefix(self.cwd, 64),
-		...(self.intentClaim === undefined ? {} : { purposeClaim: textPrefix(self.intentClaim.purpose, 128) }),
-		...(origin === undefined ? {} : { observedPurpose: { source: origin.source, text: textPrefix(origin.text, 128) } }),
-		omitted: "Self detail shortened; use agent_intent read for the bounded published claim.",
-	};
-}
-function shortEffort(effort: RelatedEffort): object {
-	const purpose = effort.intentClaim?.purpose ?? effort.purposeClaim;
-	const origin = observedPurposeFallback(effort).observedPurpose;
-	return {
-		id: effort.id,
-		liveness: effort.liveness,
-		relationship: effort.relationship,
-		...(purpose === undefined ? {} : { purposeClaim: textPrefix(purpose, 128) }),
-		...(origin === undefined ? {} : { observedPurpose: { source: origin.source, text: textPrefix(origin.text, 128) } }),
-		sharedSubstrates: effort.sharedSubstrates,
-		omitted: "Effort detail shortened; use agent_intent read for the bounded published claim.",
-	};
-}
-
-function quietAwareness(view: EffortAwareness): string {
-	const p = view.presence.coverage;
-	const t = view.threads.coverage;
-	const unknown = view.presence.efforts.filter((effort) => effort.liveness === "unknown").length;
-	const incompatible = view.presence.efforts.filter((effort) => effort.liveness === "incompatible").length;
-	if (
-		p.complete &&
-		!p.unsupported &&
-		t.complete &&
-		unknown === 0 &&
-		incompatible === 0 &&
-		view.threads.items.length === 0 &&
-		!p.outOfScope &&
-		!t.outOfScope &&
-		!view.self.omitted
-	)
-		return "No other live efforts or active thread hints in the covered sources.";
-	return `No other live effort is shown. Outside project scope: ${p.outOfScope ?? 0} live efforts and ${t.outOfScope ?? 0} active thread hints in the covered sources. Presence ${p.complete ? "complete" : "partial"}: ${unknown} unknown, ${incompatible} incompatible, ${p.omitted} omitted, ${p.unreadable} unreadable, ${p.unsupported ?? 0} unsupported native producers. Active thread hints: ${view.threads.items.length}; coverage ${t.complete ? "complete" : "partial"}, ${t.omittedHints} source omissions, ${t.omittedResults} result omissions, ${t.missingHints} missing, ${t.unreadable} unreadable, unvisited ${t.unvisited ? "yes" : "no"}.${view.self.omitted ? " Own detail incomplete." : ""} Use agent_intent read for details.`;
-}
-
 function appendRow(lines: string[], label: string, value: unknown, maximum: number): boolean {
 	const line = `${label}: ${JSON.stringify(value)}`;
 	if (Buffer.byteLength([...lines, line].join("\n")) > maximum) return false;
@@ -319,7 +275,7 @@ function promptEffortRow(effort: RelatedEffort) {
 }
 
 /** Prompt rows in identity order: live project efforts, live linked efforts elsewhere, and active thread hints. */
-export function effortPromptRows(view: EffortAwareness): EffortPromptRow[] {
+function effortPromptRows(view: EffortAwareness): EffortPromptRow[] {
 	const efforts = view.presence.efforts
 		.filter(
 			(effort) =>
@@ -356,17 +312,16 @@ export interface EffortPrompt {
 
 /** The input is the project-scoped read. Scan evidence and active membership stay in explicit observations. */
 export function effortPrompt(view: EffortAwareness): EffortPrompt {
-	const pointer =
-		"Use agent_intent read for current coverage, out-of-scope counts, and omitted sources. Rows here are a snapshot and can be out of date.";
+	const pointer = "Use agent_intent read for current coverage, omissions and out-of-scope counts.";
 	const rows = effortPromptRows(view);
 	if (rows.length === 0)
 		return {
-			text: `No other live effort is shown and no active thread hint is shown for this project. Later ${EFFORT_UPDATE_TAG} messages report changes. ${pointer}`,
+			text: `No related effort or thread shown. ${EFFORT_UPDATE_TAG} reports changes. ${pointer}`,
 			rows,
 		};
 	const lines = [
-		"Live efforts in this repository or working directory, live sessions elsewhere on this machine that used the same documents or handovers as this session (sharedWork) or whose stated purpose uses the same distinctive words (sharedTopics, a weaker signal), and the active collaboration threads of these efforts and of your own session, ordered by identity. A thread's effort is the session whose agents hold the thread, or else the session whose claim names it; effortLiveness unknown marks an effort, such as a running Durable agent, whose process this host cannot confirm, and such an effort has no row here.",
-		`Declared intent is a claim, not a lock or a grant of authority. request is an excerpt of the session's first operator request, not current intent. Before a shared act that carries an effort's work, read its claim and the frame of its thread with agent_collaborate read: they hold the rules that effort works under. Later ${EFFORT_UPDATE_TAG} messages replace or remove these rows by id.`,
+		"Live peers share this project, work items (sharedWork), or words (sharedTopics, weaker). A thread names its owning or claiming effort; effortLiveness unknown means unconfirmed. request excerpts the first operator request, not current intent.",
+		`Claims grant neither authority nor a lock. Before carrying shared work, read the claim and the thread frame (agent_collaborate read). ${EFFORT_UPDATE_TAG} replaces or removes rows by id.`,
 	];
 	if (view.self.intentClaim)
 		appendRow(lines, "Your effort", { id: view.self.id, intentClaim: promptClaim(view.self.intentClaim) }, 4 * 1024);
@@ -383,47 +338,4 @@ export function effortPrompt(view: EffortAwareness): EffortPrompt {
 		} else if (threads) threads = appendRow(lines, label, value, EFFORT_AWARENESS_PROMPT_BYTES - 256);
 	}
 	return { text: [...lines, pointer].join("\n"), rows };
-}
-
-export function formatEffortAwareness(view: EffortAwareness, mode: "observation" | "prompt" = "observation"): string {
-	if (mode === "prompt") return effortPrompt(view).text;
-	if (!view.presence.efforts.some((effort) => effort.liveness === "live")) return quietAwareness(view);
-	const lines = [
-		"Current efforts and recent active collaboration threads from host presence and published hints. Effort means a session's intent-driven work and its agents.",
-		"intentClaim, purposeClaim and contactThreadClaim are session declarations. Quoted authority and scope do not grant authority to the reader. Declared purpose takes precedence. observedPurpose is labeled origin text only for efforts without declared intent; it is not current intent.",
-		"Machine-only efforts show purpose and contact claims, not full intent. sharedSubstrates marks shared repository, cwd, or declared machine-gates work; it is not a lock. sharedWork lists stored work items, such as documents or handovers, that both sessions reported using; workRefs on your effort are your own reported items. sharedTopics lists distinctive words that both sessions' stated purposes, names and item titles use; it is a weaker signal than shared items, so read the session before you message it.",
-		"Related efforts come live first, then from your location, then by shared items and words, then most recent first; omitted rows are less relevant than every row shown. Threads of related efforts and of your own session come first and name their effort, with effortLiveness when that effort is not confirmed live; other active threads of this project follow without one; each group is newest first. Missing hints and unvisited records leave global recency unknown. Use agent_collaborate read for the current thread frame.",
-	];
-	const { observedPurpose: _selfOrigin, ...selfFacts } = view.self;
-	const self = {
-		...selfFacts,
-		...observedPurposeFallback(view.self),
-		...(view.self.intentClaim === undefined ? {} : { intentClaim: view.self.intentClaim }),
-	};
-	let effortsShown = 0;
-	let threadsShown = 0;
-	const append = (label: string, value: unknown, maximum: number) => appendRow(lines, label, value, maximum);
-	const selfShown = append("Your effort", self, 4 * 1024) || append("Your effort", shortSelf(view.self), 4 * 1024);
-	for (const effort of view.presence.efforts) {
-		const { observedPurpose: _origin, ...facts } = effort;
-		const row = {
-			...facts,
-			...observedPurposeFallback(effort),
-			...(effort.intentClaim === undefined ? {} : { intentClaim: effort.intentClaim }),
-		};
-		if (!append("Related effort", row, 7 * 1024) && !append("Related effort", shortEffort(effort), 7 * 1024)) break;
-		effortsShown += 1;
-	}
-	for (const thread of view.threads.items) {
-		if (!append("Active thread", thread, EFFORT_AWARENESS_PROMPT_BYTES - 2048)) break;
-		threadsShown += 1;
-	}
-	lines.push(
-		`Presence coverage: ${JSON.stringify(view.presence.coverage)}. Limits: ${JSON.stringify(view.presence.limits)}.`,
-		`Thread coverage: ${JSON.stringify(view.threads.coverage)}. Limits: ${JSON.stringify(view.threads.limits)}.`,
-	);
-	lines.push(
-		`Prompt omissions: self ${selfShown ? 0 : 1}, related efforts ${view.presence.efforts.length - effortsShown}, active threads ${view.threads.items.length - threadsShown}. No live agent counts are inferred.`,
-	);
-	return lines.join("\n");
 }

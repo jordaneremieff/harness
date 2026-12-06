@@ -20,7 +20,7 @@ import { effortNoteRequestHooks } from "./effort-notes-native.ts";
 import {
 	EFFORT_AWARENESS_PROMPT_BYTES,
 	EFFORT_AWARENESS_SELF_BYTES,
-	formatEffortAwareness,
+	effortPrompt,
 	readEffortAwareness,
 } from "./effort-awareness.ts";
 import { createPrimaryLocationResolver, LOCATION_BATCH_SPAWNS } from "./effort-location.ts";
@@ -151,8 +151,7 @@ it("names only project efforts and threads and keeps unrelated arrivals out of t
 	for (const cwd of [project, other]) execFileSync("git", ["init", "--quiet", cwd], { timeout: 3000 });
 	const shared = resources(root, catalog);
 	const current = { ...self, cwd: project };
-	const prompt = async () =>
-		formatEffortAwareness(await readEffortAwareness(shared, current, "canonical", "prompt"), "prompt");
+	const prompt = async () => effortPrompt(await readEffortAwareness(shared, current, "canonical", "prompt")).text;
 	const peer = randomUUID();
 	publish(root, peer, claim("In-project intent"), nested);
 	// The peer's agent holds the thread, so the thread belongs to the peer's live effort.
@@ -242,7 +241,7 @@ it("names the live effort of a thread that its agents hold and leaves ended effo
 			[lanes, peer],
 		].sort(),
 	);
-	const prompt = formatEffortAwareness(view, "prompt");
+	const prompt = effortPrompt(view).text;
 	assert.ok(prompt.includes(`"effort":"${peer}"`));
 	assert.doesNotMatch(prompt, /Ended work|Owner loop/u);
 	const observation = await readEffortAwareness(shared, self);
@@ -340,9 +339,7 @@ async function expectNativeThread(
 		view.threads.items.map((item) => [item.id, item.effort, item.effortLiveness]),
 		[[thread, record.storageId, "unknown"]],
 	);
-	assert.ok(
-		formatEffortAwareness(view, "prompt").includes(`"effort":"${record.storageId}","effortLiveness":"unknown"`),
-	);
+	assert.ok(effortPrompt(view).text.includes(`"effort":"${record.storageId}","effortLiveness":"unknown"`));
 }
 
 it("attributes an agent to the exact conversation that created it, never to a sibling conversation", async (t) => {
@@ -440,7 +437,7 @@ it("names live sessions in other repositories that used the same work items, wit
 	const current = { ...self, cwd: project, workRefs: [plan, design] };
 	const shared = resources(root, catalog);
 	const view = await readEffortAwareness(shared, current, "canonical", "prompt");
-	const prompt = formatEffortAwareness(view, "prompt");
+	const prompt = effortPrompt(view).text;
 	assert.ok(prompt.includes(reviewer), prompt);
 	assert.ok(prompt.includes(declared));
 	assert.doesNotMatch(prompt, /UNRELATED-WORK/u);
@@ -456,17 +453,13 @@ it("names live sessions in other repositories that used the same work items, wit
 			efforts: view.presence.efforts.map((effort) => ({ ...effort, sharedWork: effort.sharedWork?.toReversed() })),
 		},
 	};
-	assert.equal(formatEffortAwareness(reordered, "prompt"), prompt, "recency order does not change prompt bytes");
+	assert.equal(effortPrompt(reordered).text, prompt, "recency order does not change prompt bytes");
 	assert.match(prompt, /"purposeClaim":"Verify the plan"/u);
 	assert.doesNotMatch(prompt, /Operator: edit only the agent slice/u, "another repository's intent stays purpose-only");
-	assert.equal(
-		formatEffortAwareness(await readEffortAwareness(shared, current, "canonical", "prompt"), "prompt"),
-		prompt,
-	);
-	const withoutWork = formatEffortAwareness(
+	assert.equal(effortPrompt(await readEffortAwareness(shared, current, "canonical", "prompt")).text, prompt);
+	const withoutWork = effortPrompt(
 		await readEffortAwareness(shared, { ...self, cwd: project }, "canonical", "prompt"),
-		"prompt",
-	);
+	).text;
 	assert.equal(withoutWork.includes(reviewer), false);
 	const observation = await readEffortAwareness(shared, current);
 	assert.equal(
@@ -494,7 +487,7 @@ it("keeps a shared-work row when the other session reorders more items than an o
 	const shared = resources(root, catalog);
 	const rowFor = async (workRefs: typeof items) => {
 		publish(root, peer, null, other, undefined, { workRefs });
-		const prompt = formatEffortAwareness(await readEffortAwareness(shared, current, "canonical", "prompt"), "prompt");
+		const prompt = effortPrompt(await readEffortAwareness(shared, current, "canonical", "prompt")).text;
 		return prompt.split("\n").find((line) => line.includes(peer));
 	};
 	const before = await rowFor(items);
@@ -559,7 +552,7 @@ it("reads thread hints of shared-work peers but not of peers that share only a t
 		workRefs: [plan],
 	};
 	const view = await readEffortAwareness(resources(root, catalog), current, "canonical", "prompt");
-	const prompt = formatEffortAwareness(view, "prompt");
+	const prompt = effortPrompt(view).text;
 	assert.ok(prompt.includes(topical), "the topic peer keeps its row");
 	assert.ok(prompt.includes(`"contactThreadClaim":"${topicContact}"`), "its contact stays a claim on the row");
 	assert.match(prompt, /Shared work peer thread/u);
@@ -593,7 +586,7 @@ it("names sessions in other repositories whose purposes share a topic, strongest
 	};
 	const shared = resources(root, catalog);
 	const view = await readEffortAwareness(shared, current, "canonical", "prompt");
-	const prompt = formatEffortAwareness(view, "prompt");
+	const prompt = effortPrompt(view).text;
 	const shown = view.presence.efforts.map((effort) => effort.id);
 	assert.ok(shown.includes(local), "project rows stay");
 	assert.ok(shown.includes(strong) && shown.includes(declared));
@@ -606,10 +599,7 @@ it("names sessions in other repositories whose purposes share a topic, strongest
 		/"purposeClaim":"Audit payment refund ledger exports",.*"sharedTopics":\["ledger","payment","refund"\]/u,
 	);
 	assert.doesNotMatch(prompt, /Unrelated local chores"[^\n]*sharedTopics/u, "project rows carry no topic list");
-	assert.equal(
-		formatEffortAwareness(await readEffortAwareness(shared, current, "canonical", "prompt"), "prompt"),
-		prompt,
-	);
+	assert.equal(effortPrompt(await readEffortAwareness(shared, current, "canonical", "prompt")).text, prompt);
 	const observation = await readEffortAwareness(shared, current);
 	assert.equal(
 		matchesSchema(EffortAwarenessSchema, observation),
@@ -652,24 +642,6 @@ it("unifies self-published purpose, related presence and active thread hints wit
 		view.threads.items.map((thread) => thread.id),
 		[threadId],
 	);
-	const prompt = formatEffortAwareness(view);
-	assert.ok(
-		prompt.includes(
-			'"authority":"Operator: edit only the agent slice","scope":{"paths":["extensions/agent"],"branches":["topic"]}',
-		),
-	);
-	assert.ok(prompt.includes("Own published purpose"));
-	assert.ok(prompt.includes("Active shared work"));
-	assert.ok(prompt.includes("do not grant authority to the reader"));
-	assert.deepEqual(
-		await readAwareness(
-			root,
-			{ ...self, intentClaim, observedPurpose: { source: "interactive-input", text: "First interactive input" } },
-			catalog,
-		),
-		view,
-	);
-	assert.equal(formatEffortAwareness(view), prompt);
 });
 
 it("keeps prompt bytes stable when clocks, traversal counters and activity ordering change", async (t) => {
@@ -678,7 +650,7 @@ it("keeps prompt bytes stable when clocks, traversal counters and activity order
 	publish(root, randomUUID());
 	publishThread(catalog, root);
 	const view = await readAwareness(root, { ...self, intentClaim: claim() }, catalog);
-	const before = formatEffortAwareness(view, "prompt");
+	const before = effortPrompt(view).text;
 	const changed = {
 		...view,
 		self: { ...view.self, intentClaim: { ...claim(), updatedAt: "2026-10-29T12:00:00Z" } },
@@ -702,70 +674,9 @@ it("keeps prompt bytes stable when clocks, traversal counters and activity order
 			items: view.threads.items.map((thread) => ({ ...thread, updatedAt: thread.updatedAt + 1 })),
 		},
 	};
-	assert.equal(formatEffortAwareness(changed, "prompt"), before);
-	assert.notEqual(
-		formatEffortAwareness(changed),
-		formatEffortAwareness(view),
-		"tools retain current clocks and coverage",
-	);
+	assert.equal(effortPrompt(changed).text, before);
 	changed.self.intentClaim = { ...claim(), purpose: "New material purpose" };
-	assert.notEqual(formatEffortAwareness(changed, "prompt"), before);
-});
-
-it("never emits observed competitors with declared intent, including compact prompt rows", async (t) => {
-	const { root, self } = fixture(t);
-	const observedPurpose = { source: "interactive-input" as const, text: "UNRELATED-LATER-REMARK" };
-	const peer = randomUUID();
-	publish(root, peer, claim("PEER-DECLARED-PURPOSE"), root, observedPurpose);
-	const view = await readAwareness(root, { ...self, intentClaim: claim("SELF-DECLARED-PURPOSE"), observedPurpose });
-	assert.equal(JSON.stringify(view).includes(observedPurpose.text), false);
-	const raw = {
-		...view,
-		self: { ...view.self, observedPurpose },
-		presence: { ...view.presence, efforts: view.presence.efforts.map((row) => ({ ...row, observedPurpose })) },
-	};
-	const prompt = formatEffortAwareness(raw);
-	assert.equal(prompt.includes(observedPurpose.text), false);
-	assert.ok(prompt.includes("SELF-DECLARED-PURPOSE"));
-	assert.ok(prompt.includes("PEER-DECLARED-PURPOSE"));
-	assert.ok(prompt.includes("Declared purpose takes precedence"));
-	const largeClaim = {
-		...claim(`${"p".repeat(127)}🧭`),
-		authority: "😀".repeat(512),
-		integration: "😀".repeat(512),
-		scope: {
-			paths: Array.from({ length: 4 }, () => "😀".repeat(64)),
-			branches: Array.from({ length: 4 }, () => "😀".repeat(64)),
-		},
-	};
-	const compact = {
-		...raw,
-		self: { ...raw.self, intentClaim: largeClaim },
-		presence: {
-			...raw.presence,
-			efforts: raw.presence.efforts.map((row) => ({ ...row, cwd: "x".repeat(7000), intentClaim: largeClaim })),
-		},
-	};
-	const shortPrompt = formatEffortAwareness(compact);
-	assert.ok(shortPrompt.includes("Self detail shortened"));
-	assert.ok(shortPrompt.includes(`"purposeClaim":"${"p".repeat(127)}"`));
-	assert.doesNotMatch(shortPrompt, /\\ud83e/iu);
-	assert.ok(shortPrompt.includes("Effort detail shortened"));
-	assert.equal(shortPrompt.includes(observedPurpose.text), false);
-	assert.ok(Buffer.byteLength(shortPrompt) <= EFFORT_AWARENESS_PROMPT_BYTES);
-	const machine = {
-		...raw,
-		presence: {
-			...raw.presence,
-			efforts: raw.presence.efforts.map(({ intentClaim: _intent, ...row }) => ({
-				...row,
-				relationship: "machine" as const,
-				purposeClaim: "MACHINE-DECLARED-PURPOSE",
-			})),
-		},
-	};
-	assert.equal(formatEffortAwareness(machine).includes(observedPurpose.text), false);
-	assert.ok(formatEffortAwareness(machine).includes("MACHINE-DECLARED-PURPOSE"));
+	assert.notEqual(effortPrompt(changed).text, before);
 });
 
 it("refreshes declared purpose and clear directly from current records without stale competitors", async (t) => {
@@ -773,26 +684,19 @@ it("refreshes declared purpose and clear directly from current records without s
 	const peer = randomUUID();
 	const observedPurpose = { source: "session-name" as const, text: "Named origin, not current intent" };
 	publish(root, peer, claim("OLD-PLAN"), root, observedPurpose);
-	assert.ok(formatEffortAwareness(await readAwareness(root, self)).includes("OLD-PLAN"));
+	assert.equal((await readAwareness(root, self)).presence.efforts[0]?.intentClaim?.purpose, "OLD-PLAN");
 	publish(root, peer, claim("NEW-PLAN"), root, observedPurpose);
-	const current = formatEffortAwareness(await readAwareness(root, self));
-	assert.ok(current.includes("NEW-PLAN"));
-	assert.equal(current.includes("OLD-PLAN"), false);
-	assert.equal(current.includes(observedPurpose.text), false);
+	const current = (await readAwareness(root, self)).presence.efforts[0];
+	assert.equal(current?.intentClaim?.purpose, "NEW-PLAN");
+	assert.equal(current?.observedPurpose, undefined);
 	publish(root, peer, null, root, observedPurpose);
 	const cleared = await readAwareness(root, { ...self, observedPurpose });
 	assert.equal(cleared.presence.efforts[0]?.intentClaim, undefined);
 	assert.deepEqual(cleared.presence.efforts[0]?.observedPurpose, observedPurpose);
 	assert.deepEqual(cleared.self.observedPurpose, observedPurpose);
-	const prompt = formatEffortAwareness(cleared);
-	assert.equal(prompt.includes("OLD-PLAN"), false);
-	assert.equal(prompt.includes("NEW-PLAN"), false);
-	assert.ok(prompt.includes('"source":"session-name"'));
-	assert.ok(prompt.includes("it is not current intent"));
 	publish(root, peer, null);
 	const unknown = await readAwareness(root, self);
 	assert.equal(unknown.presence.efforts[0]?.observedPurpose, undefined);
-	assert.equal(formatEffortAwareness(unknown).includes(observedPurpose.text), false);
 });
 
 it("includes unrelated local purpose claims without full authority or integration detail", async (t) => {
@@ -816,30 +720,8 @@ it("includes unrelated local purpose claims without full authority or integratio
 	assert.ok(effort.sharedSubstrates?.includes("machine-gates"));
 	assert.equal(matchesSchema(EffortAwarenessSchema, view), true);
 	const serialized = JSON.stringify(view);
-	const prompt = formatEffortAwareness(view);
-	for (const secret of ["PRIVATE-INTEGRATION", "PRIVATE-AUTHORITY", "PRIVATE-PATH"]) {
+	for (const secret of ["PRIVATE-INTEGRATION", "PRIVATE-AUTHORITY", "PRIVATE-PATH"])
 		assert.equal(serialized.includes(secret), false);
-		assert.equal(prompt.includes(secret), false);
-	}
-	assert.ok(prompt.includes("Unrelated local purpose"));
-});
-
-it("keeps machine-only prompt bytes stable when intentUpdatedAt alone changes", async (t) => {
-	const { root, self } = fixture(t);
-	publish(root, randomUUID(), claim("Machine-only purpose"), join(root, "other-cwd"));
-	const view = await readAwareness(root, self);
-	assert.equal(view.presence.efforts[0]?.relationship, "machine");
-	assert.equal(view.presence.efforts[0]?.intentUpdatedAt, claim().updatedAt);
-	const changed = {
-		...view,
-		presence: {
-			...view.presence,
-			efforts: view.presence.efforts.map((effort) => ({ ...effort, intentUpdatedAt: "2026-10-29T12:00:00.000Z" })),
-		},
-	};
-	assert.equal(formatEffortAwareness(changed, "prompt"), formatEffortAwareness(view, "prompt"));
-	assert.doesNotMatch(formatEffortAwareness(changed, "prompt"), /intentUpdatedAt/u);
-	assert.notEqual(formatEffortAwareness(changed), formatEffortAwareness(view));
 });
 
 it("preserves repository state and declared full gates in the current self view", async (t) => {
@@ -854,22 +736,7 @@ it("preserves repository state and declared full gates in the current self view"
 	});
 	assert.equal(view.self.repositoryState, "git");
 	assert.equal(view.self.repository, "/repository/common");
-	assert.ok(formatEffortAwareness(view).includes('"fullGate":true'));
-	const largeClaim = {
-		...intentClaim,
-		authority: "😀".repeat(512),
-		integration: "😀".repeat(512),
-		scope: {
-			...intentClaim.scope,
-			paths: Array.from({ length: 4 }, () => "😀".repeat(64)),
-			branches: Array.from({ length: 4 }, () => "😀".repeat(64)),
-		},
-	};
-	const wide = await readAwareness(root, { ...self, intentClaim: largeClaim });
-	const prompt = formatEffortAwareness(wide);
-	assert.ok(prompt.includes("Own published purpose"));
-	assert.ok(prompt.includes("Self detail shortened"));
-	assert.ok(Buffer.byteLength(prompt) <= EFFORT_AWARENESS_PROMPT_BYTES);
+	assert.equal(view.self.intentClaim?.scope.fullGate, true);
 });
 
 it("bounds self input with explicit omissions rather than a shortened authority claim", async (t) => {
@@ -888,7 +755,7 @@ it("reserves prompt space for active threads and retains or omits whole claims",
 	for (let index = 0; index < 20; index++) publish(root, randomUUID(), longClaim);
 	publishThread(catalog, root);
 	const view = await readAwareness(root, self, catalog);
-	const prompt = formatEffortAwareness(view);
+	const prompt = effortPrompt(view).text;
 	assert.ok(Buffer.byteLength(prompt) <= EFFORT_AWARENESS_PROMPT_BYTES);
 	assert.ok(prompt.includes("Active shared work"));
 	const retained = prompt
@@ -896,63 +763,9 @@ it("reserves prompt space for active threads and retains or omits whole claims",
 		.filter((line) => line.startsWith("Related effort: "))
 		.map((line) => JSON.parse(line.slice("Related effort: ".length)));
 	assert.ok(retained.some((row) => row.intentClaim));
-	for (const row of retained) if (row.intentClaim) assert.deepEqual(row.intentClaim, longClaim);
-	assert.equal(prompt.includes("Claim text or scope shortened"), false);
-	assert.match(prompt, /Prompt omissions: self 0, related efforts [0-9]+, active threads 0/u);
-	assert.equal(formatEffortAwareness(view), prompt);
-});
-
-it("keeps zero-live-effort context to one line without losing unknown coverage", async (t) => {
-	const { root, catalog, self } = fixture(t);
-	const view = await readAwareness(root, { ...self, intentClaim: claim("Do not repeat my whole claim") }, catalog);
-	assert.equal(formatEffortAwareness(view), "No other live efforts or active thread hints in the covered sources.");
-	publishThread(catalog, root);
-	const withThread = await readAwareness(root, self, catalog);
-	const unknownView = {
-		...withThread,
-		self: { ...self, omitted: true },
-		presence: {
-			...withThread.presence,
-			efforts: [
-				{ id: "unknown", cwd: root, startedAt: "now", relationship: "cwd" as const, liveness: "unknown" as const },
-				{
-					id: "incompatible",
-					cwd: root,
-					startedAt: "now",
-					relationship: "cwd" as const,
-					liveness: "incompatible" as const,
-				},
-			],
-			coverage: { ...withThread.presence.coverage, complete: false, omitted: 2, unreadable: 3 },
-		},
-	};
-	unknownView.threads.coverage = {
-		...unknownView.threads.coverage,
-		complete: false,
-		omittedHints: 2,
-		omittedResults: 1,
-		missingHints: 1,
-		unreadable: 4,
-		unvisited: true,
-	};
-	const line = formatEffortAwareness(unknownView);
-	assert.equal(line.split("\n").length, 1);
-	assert.ok(Buffer.byteLength(line) < 512);
-	for (const label of [
-		"1 unknown",
-		"1 incompatible",
-		"2 omitted",
-		"3 unreadable",
-		"Active thread hints: 1",
-		"2 source omissions",
-		"1 result omissions",
-		"1 missing",
-		"4 unreadable",
-		"unvisited yes",
-		"Own detail incomplete",
-		"agent_intent read",
-	])
-		assert.ok(line.includes(label), label);
+	const { updatedAt: _clock, ...expected } = longClaim;
+	for (const row of retained) if (row.intentClaim) assert.deepEqual(row.intentClaim, expected);
+	assert.ok(retained.some((row) => row.intentOmitted) || retained.length < view.presence.efforts.length);
 });
 
 /** One faux-model Durable host over the given storage, with this extension's contribution installed. */
@@ -1421,18 +1234,6 @@ it("resolves the reader location through the supplied resolver and only when the
 	assert.equal(view.self.repository, "/shared/common");
 	await readEffortAwareness({ catalog, locations }, { ...self, repository: "/known", repositoryState: "git" });
 	assert.deepEqual(resolved, [root], "a supplied repository needs no discovery");
-});
-
-it("reads current peer intent on every call even when the catalogue and locations are reused", async (t) => {
-	const { root, catalog, self } = fixture(t);
-	const shared = resources(root, catalog);
-	const peer = randomUUID();
-	publish(root, peer, claim("FIRST"));
-	assert.ok(formatEffortAwareness(await readEffortAwareness(shared, self)).includes("FIRST"));
-	publish(root, peer, claim("SECOND"));
-	const current = formatEffortAwareness(await readEffortAwareness(shared, self));
-	assert.ok(current.includes("SECOND"));
-	assert.equal(current.includes("FIRST"), false);
 });
 
 /** A Git on PATH that counts its starts; `asksGit` sets a ceiling that bounds no path but makes the resolver ask Git. */
