@@ -34,7 +34,7 @@ const fieldKeys = [
 	"schema",
 ];
 
-export type SettingConstraints = {
+type SettingConstraints = {
 	absolute?: boolean;
 	min?: number;
 	max?: number;

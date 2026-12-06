@@ -1,13 +1,3 @@
-/**
- * Model-facing tool contract shared by the ordinary Pi entrypoint and the Pi
- * Durable contribution.
- *
- * The schema, description, and usage guidance are one definition so both
- * entrypoints expose the same parameters and the same words to the model. The
- * durable contribution renders the guidance as a prompt section because the
- * Durable tool registry carries no per-tool prompt guidelines.
- */
-
 import { bool, int, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
 import {
 	CONTAINS_MAX,
@@ -98,13 +88,9 @@ export const RegistryParams = registryParams as typeof registryParams & {
 	readonly properties: Readonly<Record<string, Schema>>;
 };
 
-/** What the tool does, then when and how to use it. The tool is deferred, so its declaration carries all of its guidance. */
 export const REGISTRY_DESCRIPTION = [
-	"Look up session tools, commands, skills, prompt templates, chat model catalog, prior observed context-file paths, and harness settings. Use search for purpose discovery across names, descriptions, tool usage guidelines, and tool namespace names and aliases, kind model with canonical provider/id name for model selection facts, health true with kind model for an offline catalog review, and detail true with kind tool and an exact name for its parameters and guidelines. With no arguments it returns current model, thinking level, live context-usage estimate, host facts, and observation boundaries. Context usage is not a safe remaining budget; unknown remains unknown after compaction. name is case-sensitive; a skill also answers to its skill:<name> invocation form and results keep both names. contains runs one literal, case-insensitive content search over a single uniquely resolved file-backed skill or prompt and returns matching lines with context. Lists are compact; exact name queries return full model metadata or resource provenance, and detail true adds tool schemas/guidelines. Structured records retain every sourceInfo field. Results state observation time and evidence type; tool records separate configured presence from active status. Complete results are bounded to 50 KiB and 2000 lines; scans read at most 256 KiB. Use kind setting for fresh configured values, origins, validity, and diagnostics from responding loaded publishers. These snapshots do not prove a running runtime applied edits; secrets show set/unset only. Read-only: it accepts no file path, crawls no directory, and mutates nothing.",
-	"Use an already-visible tool directly when its purpose and arguments fit the task. Use registry when the needed resource, model capability, tool arguments, or instruction source is uncertain. Use search with a short task phrase when the name is unknown.",
-	"Use exact name + kind for full metadata/provenance, and detail true with kind tool for parameters and guidelines; registry presence does not activate a tool. Model availability is a cached local snapshot, not credential validity or remote health.",
-	"Use registry with no arguments for current context usage and model facts. Read the observation time; unknown or unavailable context usage is not zero or a safe remaining budget.",
-	"Use registry kind setting for configured values, origins, validity, and diagnostics. Only responding loaded publishers are covered; inactive or nonresponding extensions remain unknown. Snapshots do not prove runtime application. Secrets show set/unset only.",
-	"Use registry with contains to quote a line from one named skill or prompt file rather than reading the file by path.",
-	"Treat a registry partial, unavailable, or not_yet_observed result as incomplete evidence, not absence. Search requires every term literally: no match does not prove no relevant capability exists. Drop or change a term, or inspect a bounded kind list.",
+	"Read-only lookup of session tools, commands, skills, prompts, chat models, observed context-file paths, and harness settings. Use visible tools directly when they fit.",
+	"Use search with a short task phrase when the name is unknown. If no record matches, change a term or list a kind. Use exact name and kind for full model metadata or resource provenance, and detail for tool parameters without activation. Use contains to quote matching lines from a resolved skill or prompt.",
+	"Use kind model and name provider/id for model selection facts. Cached availability does not establish credential validity or remote health. Use kind setting for configured values, origins, validity and diagnostics; these do not prove that edits took effect. Secrets show set/unset only.",
+	"With no arguments, read the current model, thinking level, context usage, and host facts. The context estimate is not a remaining budget. Partial, unavailable, or not_yet_observed results do not establish absence.",
 ].join(" ");

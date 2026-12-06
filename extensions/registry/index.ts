@@ -1,13 +1,3 @@
-/**
- * registry: one read-only lookup over session resources and configured harness settings.
- *
- * The extension registers `registry` and a bounded observer over the
- * system-prompt inputs Pi passes to before_agent_start. It builds no second
- * registry and no filesystem index: every record is a projection of a Pi
- * registration entry. Resource reads open only files identified by resolved
- * records. Settings arrive through the public package publication contract.
- */
-
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { Static } from "@earendil-works/pi-schema";
 import { publishSettings, readSettings } from "./settings.ts";

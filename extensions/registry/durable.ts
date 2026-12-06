@@ -1,17 +1,3 @@
-/**
- * registry: the native Pi Durable form of the lookup.
- *
- * The contribution reads Pi Durable's own facts instead of a Pi session: the
- * tool task's registry snapshot and resolved agent, the host's cwd-bound
- * resource loader, the host's model runtime, and the host's contribution
- * inventory. The query, projection, and output logic is the ordinary lookup.
- *
- * The tool is read-only and `replay: "safe"`: a rerun after process loss reads
- * the same host state again and repeats no external effect. Cursors are keyed
- * to one host incarnation and one conversation, so a restart or a different
- * conversation cannot resume an old page.
- */
-
 import { randomUUID } from "node:crypto";
 import { publishSettings, readSettings } from "./settings.ts";
 import { RegistryNotes, type NoteResource } from "./notes.ts";
@@ -32,8 +18,7 @@ import type { HostSnapshot, ObservationSnapshot, SurfaceAvailability } from "./r
 
 const MAX_NOTE_CONVERSATIONS = 64;
 
-/** One configured skill, as the host resource loader reports it. */
-export interface DurableSkillFact {
+interface DurableSkillFact {
 	readonly name: string;
 	readonly description: string;
 	readonly filePath: string;
@@ -42,15 +27,13 @@ export interface DurableSkillFact {
 	readonly disableModelInvocation: boolean;
 }
 
-/** One configured prompt template, as the host resource loader reports it. */
-export interface DurablePromptFact {
+interface DurablePromptFact {
 	readonly name: string;
 	readonly description: string;
 	readonly sourceInfo: SourceInfo;
 }
 
-/** One configured Pi extension, as the host resource loader reports it. */
-export interface DurableLoadedExtensionFact {
+interface DurableLoadedExtensionFact {
 	readonly path: string;
 	readonly resolvedPath: string;
 	readonly sourceInfo: SourceInfo;
@@ -70,15 +53,14 @@ export interface RegistryDurableServices {
 	readonly settingsManager: { isProjectTrusted(): boolean };
 }
 
-/** One contribution the host installed, with its command metadata. */
-export interface DurableInventoryContribution {
+interface DurableInventoryContribution {
 	readonly name: string;
 	readonly source: string;
 	readonly commands: readonly { readonly name: string; readonly description: string }[];
 }
 
 /** Everything the host installs, complete before the first `create()` call. */
-export interface RegistryDurableInventory {
+interface RegistryDurableInventory {
 	readonly contributions: readonly DurableInventoryContribution[];
 	readonly ordinaryOnly: readonly string[];
 }
@@ -95,7 +77,7 @@ export interface RegistryDurableHost {
 	onClose(dispose: () => void | Promise<void>): void;
 }
 
-export interface RegistryDurableContribution {
+interface RegistryDurableContribution {
 	readonly name: "registry";
 	/** Absolute path of the emitting extension entrypoint. */
 	readonly source: string;

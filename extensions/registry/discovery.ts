@@ -16,7 +16,7 @@ import { catalogHealth, HEALTH_BOUNDARIES, healthCoverage, type HealthFinding } 
 import { encodeCursor, matchesSearch, paginate, type Page, type Query } from "./query.ts";
 import type { ObservationSnapshot } from "./records.ts";
 
-export interface DiscoveryRequest {
+interface DiscoveryRequest {
 	query: Query;
 	models?: ModelSnapshot;
 	observation: ObservationSnapshot | null;

@@ -224,14 +224,11 @@ test("Durable source and Pi settings reads use loaded host provenance without or
 	const sample = await fixture();
 	try {
 		const source = text(await sample.run("source", "read", sample.conversation, sample.source));
-		assert.match(source, /example is loaded in this session from/);
+		assert.match(source, /example loaded from/);
 		assert.match(source, /It publishes no harness settings\./);
 		assert.doesNotMatch(source, /"kind":"tool"/);
 		const settings = text(await sample.run("pi-settings", "read", sample.conversation, sample.piSettings));
-		assert.match(
-			settings,
-			/Loaded extensions in available host provenance: 1\. Pi settings list configured sources, not load results/,
-		);
+		assert.match(settings, /Loaded extensions in host evidence: 1/);
 		assert.match(settings, /No harness setting is set by environment\./);
 	} finally {
 		await sample.close();

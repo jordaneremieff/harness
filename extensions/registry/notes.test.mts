@@ -356,7 +356,7 @@ test("extension notes retain entry provenance, prioritise environment rows and e
 		{ ...token, name: "example.unset", key: "unset", env: "PI_EXAMPLE_UNSET", secretState: "unset", status: "invalid" },
 	];
 	const note = state(data).notes.result(read("/loaded/extensions/example/runtime.ts"), "source")[0];
-	assert.match(note, /^\[registry\] example is loaded in this session from \/loaded\/extensions\/example\/index.ts\./);
+	assert.match(note, /example loaded from \/loaded\/extensions\/example\/index\.ts/);
 	assert.ok(note.indexOf("example.limit =") < note.indexOf("example.default ="));
 	assert.match(note, /example.token = set \(origin env, env PI_EXAMPLE_TOKEN\)/);
 	assert.match(note, /example.unset = unset \(origin env, env PI_EXAMPLE_UNSET, validity invalid\)/);
@@ -417,10 +417,8 @@ test("Pi settings notes distinguish loaded provenance from configured sources an
 	data.settings.publications[0].records.push(token);
 	const { notes } = state(data);
 	const note = notes.result(read("~/.pi/agent/settings.json"), "pi-settings")[0];
-	assert.match(
-		note,
-		/^\[registry\] Loaded extensions in available host provenance: 1\. Pi settings list configured sources, not load results\./,
-	);
+	assert.match(note, /Loaded extensions in host evidence: 1\./);
+	assert.match(note, /Pi settings show configuration, not what loaded/);
 	assert.match(note, /Harness settings set by environment \(file values do not apply while set\):/);
 	assert.match(note, /example.limit = 7 \(origin env, env PI_EXAMPLE_LIMIT\)/);
 	assert.match(note, /example.token = set \(origin env, env PI_EXAMPLE_TOKEN\)/);
@@ -498,8 +496,8 @@ test("settings notes show safe values, origins, validity and calls", () => {
 	data.settings.publications[0].records.push({ ...row("example.default", "PI_EXAMPLE_DEFAULT"), origin: "default" });
 	const { notes } = state(data);
 	const text = notes.result(read(data.settings.publications[0].source.path), "first").join("");
-	assert.match(text, /^\[registry\] Configured values published by loaded extensions at /);
-	assert.match(text, /running processes may not have applied file edits/);
+	assert.match(text, /Configured values from responding publishers at /);
+	assert.match(text, /file edits may not be applied/);
 	assert.match(text, /example.token = set \(origin env, env PI_EXAMPLE_TOKEN, validity invalid\)/);
 	assert.match(text, /file values for these keys do not apply while the env var is set/);
 	assert.match(text, /example: default \(defaults apply\)/);

@@ -346,14 +346,8 @@ export function observationLines(observation: ObservationSnapshot | null): strin
 	return lines;
 }
 
-/**
- * Tool facts the text states per record. Every registered tool is configured, so the text
- * names `configured` only when it is false. Model declaration is unreadable for every tool, so
- * the page boundary states that once instead of each record.
- */
 function toolRecordLines(record: ResourceRecord): string[] {
 	return [
-		...(record.configured === false ? ["  configured: false"] : []),
 		`  active: ${record.active === undefined ? "unavailable (the active-tool surface did not answer)" : record.active}`,
 		`  callable: ${record.callable === undefined ? "unavailable (no callable-tool snapshot)" : record.callable}`,
 		`  exposure: ${record.exposure ?? "unavailable"}`,

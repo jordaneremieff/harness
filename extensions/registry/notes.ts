@@ -544,7 +544,7 @@ function fitDocument(header: string, overrides: string[], others: string[]): str
 	}
 }
 function settingsBoundary(): string {
-	return `Configured values from responding loaded publishers at ${new Date().toISOString()}; running processes may not have applied file edits.`;
+	return `Configured values from responding publishers at ${new Date().toISOString()}; file edits may not be applied.`;
 }
 function extensionNote(path: string, knowledge: NoteKnowledge): string | undefined {
 	if (!complete(knowledge.settings) || knowledge.resources === null) return;
@@ -562,7 +562,7 @@ function extensionNote(path: string, knowledge: NoteKnowledge): string | undefin
 	const hint = rows.some((row) => row.origin === "env") ? "file values do not apply while the env var is set" : "";
 	const boundary = publication ? settingsBoundary() : "";
 	return bounded(
-		`[registry] ${clip(resource.name, 256)} is loaded in this session from ${clip(resource.entryPath, 4096)}.`,
+		`[registry] ${clip(resource.name, 256)} loaded from ${clip(resource.entryPath, 4096)}.`,
 		facts,
 		calls.join("; "),
 		6,
@@ -581,7 +581,7 @@ function piSettingsNote(knowledge: NoteKnowledge): string | undefined {
 		? ["Harness settings set by environment (file values do not apply while set):", ...rows.map((row) => rowText(row))]
 		: ["No harness setting is set by environment."];
 	return bounded(
-		`[registry] Loaded extensions in available host provenance: ${extensions.size}. Pi settings list configured sources, not load results.`,
+		`[registry] Loaded extensions in host evidence: ${extensions.size}. Pi settings show configuration, not what loaded.`,
 		facts,
 		'registry {"kind":"setting"}; registry {"kind":"setting","search":"<extension>."}',
 		7,
@@ -633,9 +633,7 @@ function compose(target: Target, knowledge: NoteKnowledge, sameSettings: boolean
 	const rows = selected
 		.flatMap((pub) => pub.records)
 		.filter((row) => target.kind !== "setting" || row.name === target.value);
-	const header = sameSettings
-		? "[registry] Same settings snapshot:"
-		: `[registry] Configured values published by loaded extensions at ${new Date().toISOString()}; running processes may not have applied file edits.`;
+	const header = sameSettings ? "[registry] Same settings snapshot:" : `[registry] ${settingsBoundary()}`;
 	if (target.kind === "document") return documentNote(header, selected);
 	return bounded(
 		header,
