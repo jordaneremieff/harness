@@ -206,7 +206,7 @@ const breakTotals = () => ({ breaks: 0, rebilled: 0, cost: 0, costMissing: 0 });
 type BreakTotals = ReturnType<typeof breakTotals>;
 type Cause = BreakTotals & { model: string; cause: string; refs: Ref[] };
 const comparisons = () => ({ following: 0, eligible: 0, hits: 0, breaks: 0, other: 0 });
-const modelCache = () => ({ ...breakTotals(), ...comparisons(), usageMissing: 0 });
+const modelCache = () => ({ ...breakTotals(), ...comparisons(), hitRebilled: 0, usageMissing: 0 });
 type Patch = ReturnType<typeof comparisons> & { model: string; patch: string; refs: Ref[] };
 type PromptUsage = { read: number; rebilled: number; cost: number | null };
 type Outcome = "hits" | "breaks" | "other";
@@ -222,10 +222,11 @@ type Following = {
 	toolsAdded?: true;
 	toolsRemoved?: true;
 };
-type Frontier = { later: number; next?: Following };
+type ContextHead = { chars: number; later: number; ref: Ref };
+type Frontier = { later: number; next?: Following; head?: ContextHead };
 type ContextWeight = { count: number; chars: number; images: number; weight: number; refs: Ref[] };
 type State = {
-	version: 2;
+	version: 3;
 	from: number;
 	to: number;
 	filters: Filters;
@@ -427,6 +428,7 @@ function notePair(x: Ctx, next: Following, usage: PromptUsage, prompt: number, m
 	const outcome = usage.read >= prompt / 2 ? "hits" : usage.rebilled > 10000 ? "breaks" : "other";
 	model.eligible++;
 	model[outcome]++;
+	if (outcome === "hits") model.hitRebilled += usage.rebilled;
 	if (outcome === "breaks") {
 		const cause = eventFacts(next).join("+") || idleCause(m.timestamp, m.durationMs, next.time);
 		const key = JSON.stringify([next.model, cause]);
@@ -466,6 +468,7 @@ function observeResponse(m: ObjectValue, r: At, x: Ctx, model: string, included:
 				: undefined;
 		notePatches(x.state, next, outcome);
 	}
+	delete state.head;
 	if (!included) return;
 	state.later++;
 	if (!measured) modelRow(x, model).cache.usageMissing++;
@@ -485,6 +488,25 @@ function observeSystem(m: ObjectValue, r: At, x: Ctx) {
 		next.sections = names.size > 6 ? null : [...names];
 	}
 }
+function observeHead(m: ObjectValue, r: At, x: Ctx) {
+	let chars = 0;
+	for (const section of Object.values(object(m.sections))) if (typeof section === "string") chars += section.length;
+	for (const tool of Array.isArray(m.toolsAdded) ? m.toolsAdded : []) {
+		if (text(object(tool).name)) chars += JSON.stringify(tool).length;
+	}
+	const state = frontier(x, r.session);
+	state.head = { chars, later: state.later, ref: r.ref };
+}
+function discardHead(r: At, x: Ctx) {
+	const state = x.source.frontiers?.get(r.session);
+	if (state) delete state.head;
+}
+function finishHead(state: State, row: Frontier | undefined) {
+	const head = row?.head;
+	if (!head) return;
+	delete row.head;
+	addContext(state, "head", head.chars, 0, head.later, head.ref);
+}
 function observeInput(kind: string, content: unknown, r: At, x: Ctx) {
 	let chars = typeof content === "string" ? content.length : 0,
 		images = 0;
@@ -493,16 +515,20 @@ function observeInput(kind: string, content: unknown, r: At, x: Ctx) {
 		if (item.type === "text" && typeof item.text === "string") chars += item.text.length;
 		if (item.type === "image") images++;
 	}
-	const row = x.state.context.get(kind) ?? { count: 0, chars: 0, images: 0, weight: 0, refs: [] };
+	addContext(x.state, kind, chars, images, frontier(x, r.session).later, r.ref);
+}
+function addContext(state: State, kind: string, chars: number, images: number, later: number, ref: Ref) {
+	const row = state.context.get(kind) ?? { count: 0, chars: 0, images: 0, weight: 0, refs: [] };
 	row.count++;
 	row.chars += chars;
 	row.images += images;
-	row.weight += chars * frontier(x, r.session).later;
-	pushRef(row.refs, r.ref, x.state.refs);
-	x.state.context.set(kind, row);
+	row.weight += chars * later;
+	pushRef(row.refs, ref, state.refs);
+	state.context.set(kind, row);
 }
 function observeCompaction(r: At, x: Ctx) {
 	const state = frontier(x, r.session);
+	finishHead(x.state, state);
 	state.later = 0;
 	if (state.next) state.next.compaction = true;
 }
@@ -661,16 +687,35 @@ const jsonlActivity = new Set([
 	"thinking_level_change",
 ]);
 function countActivity(row: ObjectValue, at: At, x: Ctx) {
-	if (row.type === "message") countMessage(row.message, at, x);
-	else if (row.type === "custom_message")
-		observeInput(`custom:${text(row.customType) ?? "unknown"}`, row.content, at, x);
-	else if (row.type === "model_change" || row.type === "thinking_level_change") {
-		const next = frontier(x, at.session).next;
-		if (next) next[row.type === "model_change" ? "modelChange" : "thinking"] = true;
-	} else if (row.type === "compaction") {
-		observeCompaction(at, x);
-		countCarrier(row, at, x);
-	} else countCarrier(row, at, x);
+	switch (row.type) {
+		case "message": {
+			const m = object(row.message);
+			if (m.role === "system") observeHead(m, at, x);
+			else if (m.role !== "bashExecution" || !m.excludeFromContext) discardHead(at, x);
+			countMessage(m, at, x);
+			break;
+		}
+		case "custom_message":
+			discardHead(at, x);
+			observeInput(`custom:${text(row.customType) ?? "unknown"}`, row.content, at, x);
+			break;
+		case "model_change":
+		case "thinking_level_change": {
+			const next = frontier(x, at.session).next;
+			if (next) next[row.type === "model_change" ? "modelChange" : "thinking"] = true;
+			break;
+		}
+		case "compaction": {
+			discardHead(at, x);
+			const system = object(row.systemMessage);
+			if (system.role === "system") observeHead(system, at, x);
+			observeCompaction(at, x);
+			countCarrier(row, at, x);
+			break;
+		}
+		default:
+			countCarrier(row, at, x);
+	}
 }
 /** A parent that does not match the preceding physical entry marks a branch switch or an unread link. */
 function followParent(row: ObjectValue, cursor: JsonlCursor, x: Ctx) {
@@ -693,6 +738,8 @@ function countLine(line: Buffer, byte: number, cursor: JsonlCursor, x: Ctx): boo
 		return false;
 	}
 	const row = parseRecord(line.toString("utf8"), c);
+	if (row.type === "session" && cursor.expectedParent === null)
+		finishHead(x.state, x.source.frontiers?.get(x.source.path));
 	followParent(row, cursor, x);
 	const time = stamp(row.timestamp);
 	if (Number.isFinite(time)) {
@@ -846,8 +893,11 @@ function countTask(record: ObjectValue, x: Ctx) {
 function countEntryMessage(kind: unknown, m: ObjectValue, at: At, x: Ctx) {
 	if (kind === "pi.compaction") observeCompaction(at, x);
 	else if (kind === "pi.assistant" || kind === "pi.tool-result") countMessage(m, at, x);
-	else if (m.role === "system") observeSystem(m, at, x);
-	else if (m.role === "user") {
+	else if (m.role === "system") {
+		observeSystem(m, at, x);
+		if (kind === "pi.system") observeHead(m, at, x);
+		else discardHead(at, x);
+	} else if (m.role === "user") {
 		const inputKind = kind === "pi.user" ? "user" : kind === "pi.reset" ? "reset" : `custom:${text(kind) ?? "unknown"}`;
 		observeInput(inputKind, m.content, at, x);
 	}
@@ -865,11 +915,20 @@ function countEntry(record: ObjectValue, conversation: number, entry: number, x:
 		const at: At = { session, time, durable: true, ref: [x.storeIndex, x.sourceIndex, conversation, entry, time] };
 		countEntryMessage(record.kind, m, at, x);
 	}
-	if (
-		record.kind !== "pi.compaction" &&
-		(record.kind === "pi.reset" || record.head !== undefined || (Array.isArray(record.edits) && record.edits.length))
-	)
+	const edits = Array.isArray(record.edits) ? record.edits : [];
+	if (record.kind !== "pi.compaction" && (record.kind === "pi.reset" || record.head !== undefined || edits.length)) {
+		const state = x.source.frontiers?.get(session);
+		// Durable re-declares the full baseline after a head marker and omits the old system entries it supersedes.
+		if (
+			record.kind === "pi.reset" ||
+			record.head !== undefined ||
+			(record.kind === "pi.system" &&
+				state?.head?.ref[3] === entry &&
+				edits.every((edit) => object(edit).action === "omit"))
+		)
+			finishHead(x.state, state);
 		breakPath(x, session);
+	}
 }
 const storageId = (path: string) => basename(path).replace(/\.sqlite$/u, "");
 type Scan = { table: "tasks" | "entries"; sql: string };
@@ -907,7 +966,7 @@ function scanRow(row: Row, content: StatementSync, scan: Scan, cursor: SqliteCur
 	}
 	if (selection.where !== "in" || Number(row.bytes) > x.limits.recordBytes) {
 		// In particular, a reset without a model message is a gap, not a dated input.
-		if (scan.table === "entries") breakPath(x, `${storageId(x.source.path)}:${row.conversation}`);
+		if (scan.table === "entries") skipEntry(row, selection.where, x);
 		if (selection.where === "missing") c.missingTimestamps++;
 		else if (selection.where === "newer" || selection.where === "older") c.outsideWindow++;
 		else {
@@ -920,14 +979,23 @@ function scanRow(row: Row, content: StatementSync, scan: Scan, cursor: SqliteCur
 	if (scan.table === "tasks") countTask(record, x);
 	else countEntry(record, Number(row.conversation), Number(row.id), x);
 }
+function skipEntry(row: Row, where: ReturnType<typeof rowWindow>["where"], x: Ctx) {
+	const session = `${storageId(x.source.path)}:${row.conversation}`;
+	if (row.starts_context && (where === "older" || where === "missing"))
+		finishHead(x.state, x.source.frontiers?.get(session));
+	breakPath(x, session);
+}
 /** Visits one table newest identifier first, selecting the window before records consume the record budget. */
 function scanTable(db: DatabaseSync, scan: Scan, cursor: SqliteCursor, x: Ctx): boolean {
 	const max = scan.table === "tasks" ? cursor.maxTasks : cursor.maxEntries;
 	const time = scan.table === "tasks" ? "$.startedAt" : "$.model[0].timestamp";
 	const multiple = scan.table === "entries" ? "json_type(record, '$.model[1]') IS NOT NULL" : "0";
+	const startsContext =
+		scan.table === "entries" ? "head IS NOT NULL OR json_extract(record, '$.kind') = 'pi.reset'" : "0";
 	const rows = db
 		.prepare(`SELECT id, ${scan.table === "entries" ? "conversation_id" : "0"} AS conversation, json_extract(record, '${time}') AS t, ${multiple} AS multiple,
-		length(CAST(record AS BLOB)) AS bytes FROM ${scan.table} WHERE id <= ? AND id < ? AND (${scan.sql}) ORDER BY id DESC`)
+		${startsContext} AS starts_context, length(CAST(record AS BLOB)) AS bytes
+		FROM ${scan.table} WHERE id <= ? AND id < ? AND (${scan.sql}) ORDER BY id DESC`)
 		.iterate(max, cursor.below ?? max + 1);
 	const content = db.prepare(`SELECT record FROM ${scan.table} WHERE id = ?`);
 	for (const row of rows) {
@@ -1155,7 +1223,10 @@ async function sqliteStamp(path: string) {
 	return `${await fileStamp(path)}+${await fileStamp(`${path}-wal`)}`;
 }
 function finishFrontiers(state: State, source: Source) {
-	for (const row of source.frontiers?.values() ?? []) if (row.next) notePatches(state, row.next);
+	for (const row of source.frontiers?.values() ?? []) {
+		if (row.next) notePatches(state, row.next);
+		if (source.status === "done" && source.path.endsWith(".sqlite")) finishHead(state, row);
+	}
 	delete source.frontiers;
 }
 /** Folds one finished source's calls into repeated-call groups; each session lies within one source. */
@@ -1279,7 +1350,7 @@ function newState(o: Options): State {
 		? storeKinds.filter((kind) => filters.sources.some((path) => sourceKind(path, o) === kind))
 		: filters.stores;
 	return {
-		version: 2,
+		version: 3,
 		from: o.from,
 		to: o.to,
 		filters,
@@ -1348,12 +1419,12 @@ const reviver = (_key: string, value: unknown) => {
 		: value;
 };
 export function encode(state: State) {
-	return `v2.${deflateRawSync(JSON.stringify(state, replacer)).toString("base64url")}`;
+	return `v3.${deflateRawSync(JSON.stringify(state, replacer)).toString("base64url")}`;
 }
 export function decode(token: string): State {
-	if (!token.startsWith("v2.")) throw new Error("Unsupported continuation");
+	if (!token.startsWith("v3.")) throw new Error("Unsupported continuation");
 	const state = JSON.parse(inflateRawSync(Buffer.from(token.slice(3), "base64url")).toString("utf8"), reviver) as State;
-	if (state.version !== 2) throw new Error("Unsupported continuation");
+	if (state.version !== 3) throw new Error("Unsupported continuation");
 	return state;
 }
 async function resumeState(path: string): Promise<State> {
@@ -1544,7 +1615,7 @@ function cacheModelSums(rows: ModelRow[]) {
 	const complete = !usage.missing && !missing.input && !missing.cacheRead && !missing.cacheWrite;
 	const totals = sumRows(
 		rows.map((row) => row.cache),
-		[...patchKeys, "usageMissing", "rebilled", "cost", "costMissing"],
+		[...patchKeys, "usageMissing", "hitRebilled", "rebilled", "cost", "costMissing"],
 	);
 	return {
 		responses: rows.reduce((n, row) => n + row.responses, 0),
@@ -1561,6 +1632,7 @@ function cacheModelSums(rows: ModelRow[]) {
 		breaks: totals.breaks,
 		other: totals.other,
 		usageMissing: totals.usageMissing,
+		hitRebilled: totals.hitRebilled,
 		rebilled: totals.rebilled,
 		breakCost: roundCost(totals.cost),
 		breakCostMissing: totals.costMissing,
@@ -1577,7 +1649,7 @@ function cacheReport(state: State, n: number) {
 	);
 	return {
 		scope:
-			"Consecutive responses on one observed conversation path and model. A break reads less than half a previous prompt above 20,000 tokens and records over 10,000 input plus cacheWrite tokens. Causes are intervening events or measured idle time, not proof of causation. Cost is model metadata, not billing.",
+			"Consecutive responses on one observed conversation path and model. With a previous prompt above 20,000 tokens, a hit reads at least half and a break reads less than half and records over 10,000 input plus cacheWrite tokens. hitRebilled sums input plus cacheWrite on hits. Causes are intervening events or measured idle time, not proof of causation. Cost is model metadata, not billing.",
 		...cacheModelSums([...state.models.values()]),
 		models: {
 			rows: models.shown.map(([model, row]) => ({
@@ -1619,7 +1691,7 @@ function contextReport(state: State, n: number) {
 	);
 	return {
 		scope:
-			"Recorded text characters times later selected assistant responses in the same observed episode. Window, gaps and branch boundaries limit the estimate. No image size estimate or private message content.",
+			"Recorded text characters, including the observed system sections and tool declarations at the head, times later selected assistant responses in the same episode. Window, gaps and branch boundaries limit the estimate. No image size estimate or private message content.",
 		totalWeight,
 		rows: shown.map(([kind, row]) => ({ kind, ...row, share: share(row.weight), refs: resolveRefs(state, row.refs) })),
 		other: rest.length ? { kinds: rest.length, ...other, share: share(other.weight) } : null,

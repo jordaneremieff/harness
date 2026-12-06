@@ -90,8 +90,10 @@ identity and position. Window and filter flags are refused with `--resume`.
 Each resumed output is cumulative, so the final output equals one complete pass
 over the same unchanged sources. Repeat until `continuation` is `null`. The token
 holds the pending following response, intervening patch facts, the count of
-later selected responses, and accumulated group totals. A completed source does
-not retain one item per response. Reference samples stay bounded.
+later selected responses, the size and reference of a pending context head, and
+accumulated group totals. A completed source does not retain one item per
+response. Reference samples stay bounded. Start a new collection if the
+collector refuses a token from an earlier version.
 
 A resumed collection does not count a source twice. `changes` lists sources whose
 state moved after the collection first used them:
@@ -258,7 +260,11 @@ hit when present `cacheRead` is at least half that prompt. It is a break when
 remaining eligible pairs are `other`.
 
 `cache.models` reports, per provider/model, `responses`, the sums, `following`,
-`eligible`, `hits`, `breaks`, `other`, break tokens, and break cost.
+`eligible`, `hits`, `breaks`, and `other`. `hitRebilled` sums the later response's
+`input + cacheWrite` across hits. It includes new input as well as any re-bill
+of an earlier prompt; the retained usage does not separate them. `rebilled`
+still sums only breaks, and `breakCost` still covers only breaks. The report
+totals and the aggregate for undisplayed models use the same fields.
 `cache.causes` groups breaks by model and cause. Observed events between the two
 responses, in storage order, produce these cause labels:
 
@@ -305,14 +311,29 @@ Rows are `tool:<name>` for tool results, `user` for user messages,
 arbitrary public Durable entry whose model is a user message, and
 `bashExecution` for retained shell command and output text. A
 `bashExecution` row counts only entries that are not excluded from model
-context. Raw Durable task inputs are never measured. System prompt text is not
-a context row; the cache section records its patch alongside the result. A
-compaction or branch summary is not counted as an input. A Durable reset with
-handoff text has a `reset` row for its user message in the new episode. Each
-input adds one to `count`. Its image blocks add to `images`, not to characters
-or weight.
-Input text, tool output, command text, and command output are measured and
-discarded; only counts, sizes, kinds, and references appear in the report.
+context. Raw Durable task inputs are never measured. A compaction or branch
+summary is not counted as an input. A Durable reset with handoff text has a
+`reset` row for its user message in the new episode. Each input adds one to
+`count`. Its image blocks add to `images`, not to characters or weight.
+
+The `head` row measures the fixed part of an observed episode. It uses the
+leading system message of a JSONL session, or the `systemMessage` snapshot on
+a JSONL `compaction` entry. In Durable it uses the first `pi.system` message
+before any assistant response at the start of the conversation or after a head
+marker, such as a compaction or reset. A Durable baseline that explicitly omits the earlier system entries it
+supersedes also identifies a head. Later positional patches remain cache
+observations, not additions to the fixed head.
+
+Each identified head adds one to `count`. Its `chars` sum the string values in
+`sections` and the compact JSON length of each named declaration in `toolsAdded`.
+The size excludes section keys, unsectioned system content, and tool removals. The row has no images. Each later selected assistant
+response in the observed episode adds that size once to `weight`. If the date
+window or an unreadable link hides the head, the collector does not infer it
+from a later patch.
+
+Input text, head text, tool declarations, tool output, command text, and command
+output are measured and discarded; only counts, sizes, kinds, and references
+appear in the report.
 
 The collector cannot detect which retained inputs a request hook removed or
 replaced. It does not measure transient hook output, replacement summaries,
