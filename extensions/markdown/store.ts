@@ -275,6 +275,26 @@ async function readJson<T>(path: string, limit = LIMITS.recordBytes): Promise<T>
 		new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readBytes(path, limit)),
 	) as T;
 }
+async function readSourceIndex(path: string): Promise<string | undefined> {
+	const record = await readJson<unknown>(path).catch((error: unknown) => {
+		if (!absent(error)) throw error;
+		return undefined;
+	});
+	if (record === undefined) return undefined;
+	if (
+		!record ||
+		typeof record !== "object" ||
+		Array.isArray(record) ||
+		Object.keys(record).length !== 2 ||
+		!("version" in record) ||
+		record.version !== 1 ||
+		!("documentId" in record) ||
+		typeof record.documentId !== "string" ||
+		!validId(record.documentId)
+	)
+		throw new StoreError("store-failure", "Unrecognised source index record.");
+	return record.documentId;
+}
 export type StoreIdentity = { version: 1; storeId: string };
 function validIdentity(value: StoreIdentity): boolean {
 	return value?.version === 1 && typeof value.storeId === "string" && /^[0-9a-f]{32}$/.test(value.storeId);
@@ -715,13 +735,8 @@ export class MarkdownStore {
 		validateInput(input);
 		return this.locked(async () => {
 			const index = join(this.root, "sources", `${hash(sourceKey)}.json`);
-			let existing: { documentId: string } | undefined;
-			try {
-				existing = await readJson(index);
-			} catch (error) {
-				if (!absent(error)) throw error;
-			}
-			const current = existing ? await this.sourceDocument(existing.documentId) : undefined;
+			const documentId = await readSourceIndex(index);
+			const current = documentId ? await this.sourceDocument(documentId) : undefined;
 			if (current && current.document.kind === kind) {
 				if (
 					captureKey(current.revision.digest, current.revision.references) ===
@@ -730,25 +745,15 @@ export class MarkdownStore {
 					return { ...current, created: false, replayed: true };
 				return this.write(input, { id: current.document.id, expectedRevision: current.document.revision });
 			}
-			const plan = await this.snapshotPlan(index, input, existing, current);
+			const plan = planPublication(input);
+			if (documentId && !current) plan.documentId = documentId;
+			if (!documentId) await jsonNew(index, { version: 1, documentId: plan.documentId });
+			else if (documentId !== plan.documentId) await json(index, { version: 1, documentId: plan.documentId });
 			await this.checkpoint?.("source-index");
 			return this.write(input, { kind, plan });
 		});
 	}
-	private async snapshotPlan(
-		index: string,
-		input: WriteInput,
-		existing?: { documentId: string },
-		current?: StoredDocument,
-	): Promise<PublicationPlan> {
-		const plan = planPublication(input);
-		if (existing && !current && validId(existing.documentId)) plan.documentId = existing.documentId;
-		if (!existing) await jsonNew(index, { version: 1, documentId: plan.documentId });
-		else if (existing.documentId !== plan.documentId) await json(index, { version: 1, documentId: plan.documentId });
-		return plan;
-	}
 	private async sourceDocument(id: string): Promise<StoredDocument | undefined> {
-		if (!validId(id)) return undefined;
 		try {
 			return await this.get(id);
 		} catch (error) {
