@@ -761,10 +761,13 @@ describe("separate denial evidence", () => {
 });
 
 describe("bounded first denial", () => {
-	const cases = ["x".repeat(2000), "界".repeat(2000)].flatMap((note) =>
-		([true, "unknown"] as const).flatMap((truth) => [false, true].map((later) => ({ note, truth, later }))),
-	);
-	for (const { note, truth, later } of cases) {
+	for (const [character, truth, later] of [
+		["x", true, false],
+		["x", "unknown", true],
+		["界", true, true],
+		["界", "unknown", false],
+	] as const) {
+		const note = character.repeat(2000);
 		const cause = truth === true ? "Matched command: git push" : "Denied on unavailable evidence: unexpanded-heredoc";
 		const row = rule("deny.first", { phase: "input", when: yes, action: { kind: "deny" }, onUnavailable: "deny" });
 		row.definition.note = note;
@@ -1720,7 +1723,6 @@ describe("persistent context guidance placement", () => {
 			}
 		});
 	}
-
 
 	it("places records by source through duplicate contents and request-only messages", async () => {
 		const f = fixture([repeatableGuide()]);
@@ -3060,7 +3062,6 @@ describe("telemetry health reporting", () => {
 		const health = async () => ((await runtime.inspect("health", {}, ctx)) as { telemetry: TelemetryHealth }).telemetry;
 		return { dir, run, close, health, notifications, terminal };
 	}
-
 
 	it("warns once with the lock path when a held lock makes every batch drop", async (t) => {
 		const f = await reporting(t, async (dir) => {

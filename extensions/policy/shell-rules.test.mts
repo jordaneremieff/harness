@@ -74,8 +74,6 @@ describe("rule set", () => {
 		assert.equal(new Set(RULES.map((rule) => rule.id)).size, RULES.length);
 	});
 
-
-
 	it("records nothing for a command that matches no rule", () => {
 		assert.deepEqual(bash("npm test"), []);
 		assert.deepEqual(bash("rg -n pattern src/"), []);

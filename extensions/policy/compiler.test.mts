@@ -301,7 +301,6 @@ test("selected guidance withholds denial authority when approved evidence is una
 	assert.equal(planInput([compileRule(record)], { value: "a" }, { tool: "sample" }).denied, true);
 });
 
-
 test("exact actions ignore effect overrides and retain their approved condition", () => {
 	const record = facts("arguments.exact", {
 		phase: "input",

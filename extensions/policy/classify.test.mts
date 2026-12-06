@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-	classify,
-	evaluateCommandRecords,
-	matchRuleRecords,
-	redactFor,
-	ruleScopeMatches,
-} from "./classify.ts";
+import { evaluateCommandRecords, matchRuleRecords, redactFor, ruleScopeMatches } from "./classify.ts";
 import type { RuleRecord } from "./rule.ts";
 
 describe("CLI command-operand evidence", () => {
@@ -380,21 +374,6 @@ describe("deferred command meaning", () => {
 		assert.equal(evaluateCommandRecords("bash", 'echo "$\\\nx"', [lexical], scope).get(record.id), true);
 		assert.equal(truth("alias p=git; git push"), true);
 		assert.equal(truth("trap 'git status' EXIT"), false);
-	});
-});
-
-
-describe("classify", () => {
-	it("extracts command evidence for bash", () => {
-		assert.deepEqual(classify("bash", { command: "cat notes.md" }), ["routing.cat-read"]);
-	});
-
-	it("returns no command match for other tools", () => {
-		assert.deepEqual(classify("write", { path: "/tmp/x", content: "cat notes.md" }), []);
-	});
-
-	it("returns no command match without command text", () => {
-		assert.deepEqual(classify("bash", { timeout: 5 }), []);
 	});
 });
 

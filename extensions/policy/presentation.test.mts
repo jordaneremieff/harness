@@ -110,9 +110,6 @@ async function fixture(t: TestContext) {
 	};
 }
 
-
-
-
 it("omits streaming placeholders and does not leak simulated input or operator explanation", (t) => {
 	keys(t, []);
 	for (const args of [

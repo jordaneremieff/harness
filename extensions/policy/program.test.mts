@@ -31,7 +31,6 @@ const table = (name: string, rows: { key: string; value: string }[]): NamedData 
 });
 const context = { tool: "dispatch", schema: { type: "object", additionalProperties: true } };
 
-
 test("keyed admission uses the selected input view and the call's turn", () => {
 	const state = new ObservationState();
 	const gate = rule(
