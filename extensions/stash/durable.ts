@@ -62,7 +62,15 @@ import {
 	type WriterExecution,
 } from "./launch.ts";
 import { emptyListText, ListOutputSchema, recentListResult } from "./list-result.ts";
-import { CompleteParams, EditParams, ListParams, ReadParams, RotateParams, WriteParams } from "./params.ts";
+import {
+	CompleteParams,
+	EditParams,
+	ListParams,
+	PreviewParams,
+	ReadParams,
+	RotateParams,
+	WriteParams,
+} from "./params.ts";
 import { buildPickupMessage } from "./pickup.ts";
 import { PreviewOutputSchema, previewResult } from "./preview.ts";
 import { readStashResult } from "./read-result.ts";
@@ -1227,7 +1235,7 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 	const previewTool = host.durable.defineTool<typeof WriteParams, Durable.JsonObject>({
 		name: "stash_preview",
 		description: STASH_PREVIEW_DESCRIPTION,
-		parameters: WriteParams,
+		parameters: PreviewParams,
 		structuredOutputSchema: PreviewOutputSchema,
 		replay: "safe",
 		execute: async (params, api, context) => {

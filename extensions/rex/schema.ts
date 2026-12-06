@@ -465,7 +465,7 @@ export const toolSpecs = [
 		label: "Rex terminal",
 		parameters: declaration(requestVariants.rex_terminal),
 		description:
-			"Create retained caller-owned terminal work (op create with kind and label; kind split beside your own conversation keeps it visible; kind float opens a floating pane over the anchor block's window, and one that covers your own conversation moves beside it when your run ends with an answer or a dialog waits for the operator, unless it has focus, was moved or resized, or was created with keepFloating true for material the operator reads in place; keepOpen false closes the pane when its program exits successfully; focus true shows a new window, split or floating pane to the operator); inspect structure, the most recent bounded output (view capture), child process or reported status (op inspect with view); deliver text and keys (op input). Creates and input mutate Rex. Delivery is not application success.",
+			"Create retained caller-owned terminal work (op create with kind and label; kind split beside your own conversation keeps it visible; kind float opens a floating pane over the anchor block's window, and one that covers your own conversation moves beside it when your run ends with an answer or a dialog waits for the operator, unless it has focus, was moved or resized, or was created with keepFloating true); inspect structure, the most recent bounded output (view capture), child process or reported status (op inspect with view); deliver text and keys (op input). Creates and input mutate Rex. Delivery is not application success.",
 	},
 	{
 		name: "rex_wait",

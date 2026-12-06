@@ -10,37 +10,38 @@ const StringEnum = <T extends readonly string[]>(values: T, options?: { descript
 	...(options?.description ? { description: options.description } : {}),
 });
 
-const shortText = (description: string) => str({ description, maxLength: 200 });
-const itemList = (description: string) => opt(arr(str({ maxLength: 20_000 }), { description, maxItems: 200 }));
-
-const writeFields = {
-	checkpoint: opt(
-		bool({
-			description:
-				"Save provisional working material in the configured checkpoint directory, discoverable with collection checkpoints. No handover pickup.",
+/** The handover fields. `described` is false for a tool whose description refers to the stash_write arguments. */
+const writeFields = (described: boolean) => {
+	const text = (description: string) => (described ? { description } : {});
+	const itemList = (description: string) =>
+		opt(arr(str({ maxLength: 20_000 }), { ...text(description), maxItems: 200 }));
+	return {
+		checkpoint: opt(
+			bool(
+				text(
+					"Save provisional working material in the configured checkpoint directory, discoverable with collection checkpoints. No handover pickup.",
+				),
+			),
+		),
+		title: str({ ...text("Short human title for the handover"), maxLength: 200 }),
+		summary: str({
+			...text("Distilled state of the effort: what is true now, what was done, what matters. Prose, self-contained."),
+			maxLength: 100_000,
 		}),
-	),
-	title: shortText("Short human title for the handover"),
-	summary: str({
-		description: "Distilled state of the effort: what is true now, what was done, what matters. Prose, self-contained.",
-		maxLength: 100_000,
-	}),
-	decisions: itemList("Committed decisions, each with its why"),
-	openLoops: itemList("Unresolved questions, blockers, unknowns"),
-	nextActions: itemList("Ordered next steps for whoever resumes"),
-	files: itemList("Relevant file paths"),
-	tags: opt(
-		arr(str({ maxLength: 80 }), {
-			description: "Subject tags (tag by subject, not by consumer)",
-			maxItems: 50,
-		}),
-	),
+		decisions: itemList("Committed decisions, each with its why"),
+		openLoops: itemList("Unresolved questions, blockers, unknowns"),
+		nextActions: itemList("Ordered next steps for whoever resumes"),
+		files: itemList("Relevant file paths"),
+		tags: opt(arr(str({ maxLength: 80 }), { ...text("Subject tags (tag by subject, not by consumer)"), maxItems: 50 })),
+	};
 };
 
-export const WriteParams = obj(writeFields, { open: true });
+export const WriteParams = obj(writeFields(true), { open: true });
+/** stash_preview takes the stash_write arguments; that schema states what each field means. */
+export const PreviewParams = obj(writeFields(false), { open: true });
 export const OrdinaryWriteParams = obj(
 	{
-		...writeFields,
+		...writeFields(true),
 		threadId: opt(
 			str({
 				description: "Explicit thread address to carry on a verified handover pickup. Do not infer a thread.",

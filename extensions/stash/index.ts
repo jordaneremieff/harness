@@ -69,9 +69,9 @@ import {
 	EditParams,
 	ListParams,
 	OrdinaryWriteParams,
+	PreviewParams,
 	ReadParams,
 	RotateParams,
-	WriteParams,
 } from "./params.ts";
 import { buildPickupMessage } from "./pickup.ts";
 import {
@@ -723,15 +723,15 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 		},
 	});
 
-	registerTool<typeof WriteParams, Record<string, unknown>>({
+	registerTool<typeof PreviewParams, Record<string, unknown>>({
 		name: "stash_preview",
 		label: "Stash Preview",
 		description: STASH_PREVIEW_DESCRIPTION,
-		parameters: WriteParams,
+		parameters: PreviewParams,
 		outputSchema: PreviewOutputSchema,
 		renderCall: renderPreviewCall,
 		renderResult: renderPreviewResult,
-		async execute(_id, params: Static<typeof WriteParams>, signal, _onUpdate, ctx) {
+		async execute(_id, params: Static<typeof PreviewParams>, signal, _onUpdate, ctx) {
 			signal?.throwIfAborted();
 			const branch = await currentBranch(pi, ctx.cwd, signal);
 			signal?.throwIfAborted();
