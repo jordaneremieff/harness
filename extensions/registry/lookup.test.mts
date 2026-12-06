@@ -176,9 +176,7 @@ describe("registration pages", () => {
 		for (let page = 0; page < 100; page += 1) {
 			const returned = result.details.records as { name: string }[];
 			assert.equal(result.details.returnedRecords, returned.length);
-			assert.ok(
-				result.text.includes(`records: ${returned.length} shown of 100 matched | offset ${names.length} | limit 100`),
-			);
+			assert.ok(result.text.includes(`records: 100 matched | offset ${names.length}`));
 			names.push(...returned.map((r) => r.name));
 			assert.equal(result.details.pageTruncated, names.length < 100);
 			assert.equal(result.details.continuationStatus, names.length < 100 ? "available" : "complete");
@@ -204,7 +202,7 @@ describe("incomplete inventories", () => {
 		availability: { tools: true, activeTools: true, commands: false },
 		at: 1000,
 	});
-	it("reports shown of known matches and incomplete inventory without a cursor", async () => {
+	it("reports known matches and incomplete inventory without a cursor", async () => {
 		const result = await lookup(request({ params: { search: "documents", limit: 2 }, snapshot: threeDocs() }));
 		assert.equal(result.outcome, "unavailable");
 		assert.equal(result.details.total, 3);
@@ -221,13 +219,13 @@ describe("incomplete inventories", () => {
 			(result.details.records as { name: string }[]).map((r) => r.name),
 			["alpha", "beta"],
 		);
-		assert.ok(result.text.includes("records: 2 shown of 3 known matches | limit 2 (inventory incomplete)"));
+		assert.ok(result.text.includes("records: 3 known matches | offset 0"));
 		assert.match(result.text, /no continuation/);
 		assert.match(result.text, /query an available resource kind/);
 		assert.equal(result.details.cursor, undefined);
 		assert.doesNotMatch(result.text, /pass cursor=/);
 	});
-	it("keeps the shown count aligned with returned records when bounds drop blocks", async () => {
+	it("keeps the known-match total when bounds drop blocks", async () => {
 		const result = await lookup(request({ params: { search: "documents", limit: 100 }, snapshot: threeDocs(20000) }));
 		assert.equal(result.outcome, "unavailable");
 		assert.equal(result.details.resultBounded, true);
@@ -236,7 +234,7 @@ describe("incomplete inventories", () => {
 		const returned = result.details.returnedRecords as number;
 		assert.ok(returned > 0 && returned < 3, `expected a reduced page, got ${returned}`);
 		assert.equal((result.details.records as unknown[]).length, returned);
-		assert.ok(result.text.includes(`records: ${returned} shown of 3 known matches | limit 100 (inventory incomplete)`));
+		assert.ok(result.text.includes("records: 3 known matches | offset 0"));
 		assert.equal(result.details.cursor, undefined);
 		assert.doesNotMatch(result.text, /pass cursor=/);
 	});
@@ -355,9 +353,7 @@ describe("file-backed lookup", () => {
 		for (let page = 0; page < 100; page += 1) {
 			const returned = result.details.records as { line: number }[];
 			assert.equal(result.details.returnedRecords, returned.length);
-			assert.ok(
-				result.text.includes(`matches: ${returned.length} shown of 100 found | offset ${lines.length} | limit 100`),
-			);
+			assert.ok(result.text.includes(`matches: 100 found | offset ${lines.length}`));
 			lines.push(...returned.map((match) => match.line));
 			if (result.details.cursor === undefined) break;
 			assert.equal(decodeCursor(cursor(result)).offset, lines.length);

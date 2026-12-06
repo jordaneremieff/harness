@@ -5,7 +5,7 @@ import {
 	type SettingsBus,
 	type SettingsPublication,
 } from "./configuration-protocol.ts";
-import { boundResult, escapeJsonControls, isoTime, oneLine, queryLine, type Outcome } from "./format.ts";
+import { boundResult, escapeJsonControls, isoTime, oneLine, outcomeLine, queryLine, type Outcome } from "./format.ts";
 import { encodeCursor, matchesSearch, paginate, type Query } from "./query.ts";
 
 export interface SettingsSnapshot {
@@ -160,7 +160,7 @@ function settingBlock(record: ReturnType<typeof projection>[number]) {
 			`  description: ${oneLine(record.description, 2048)}`,
 			`  env: ${record.env}`,
 			`  default: ${fallback}`,
-			`  constraints: ${constraints.join("; ") || "none"}`,
+			...(constraints.length ? [`  constraints: ${constraints.join("; ")}`] : []),
 			...(record.schema === undefined ? [] : [schemaLine(record.schema)]),
 			`  applies: ${record.apply === "use" ? "next use" : record.apply}`,
 			`  document: ${oneLine(record.documentPath, 4096)}`,
@@ -168,6 +168,19 @@ function settingBlock(record: ReturnType<typeof projection>[number]) {
 		],
 	};
 }
+/** Collection state for the text; a complete collection with no rejected publication states nothing. */
+function collectionLines(snapshot: SettingsSnapshot): string[] {
+	const { collection } = snapshot;
+	if (collection.status === "available" && collection.malformed === 0 && collection.omitted === 0) return [];
+	return [
+		[
+			`Collection: ${collection.status}`,
+			...(collection.malformed ? [`malformed publications: ${collection.malformed}`] : []),
+			...(collection.omitted ? [`omitted publications: ${collection.omitted}`] : []),
+		].join(" | "),
+	];
+}
+
 function settingOutcome(stale: boolean, snapshot: SettingsSnapshot, partial: boolean, total: number): Outcome {
 	if (stale) return "stale_cursor";
 	if (!snapshot.available) return "unavailable";
@@ -201,13 +214,11 @@ export function settingsPage(request: {
 	const outcome = settingOutcome(stale, snapshot, partial, selected.length);
 	const result = boundResult({
 		header: [
-			`registry outcome=${outcome}`,
+			...outcomeLine(outcome),
 			`observed at: ${isoTime(request.at)}`,
 			`query: ${queryLine(query)}`,
-			"Source: responding loaded settings publishers on the public host event bus.",
-			"Values are fresh configuration snapshots, not proof a running runtime applied edits.",
 			"Coverage excludes nonresponding, inactive, and unloaded extensions; their settings remain unknown.",
-			`Collection: ${snapshot.collection.status} | malformed publications: ${snapshot.collection.malformed} | omitted publications: ${snapshot.collection.omitted}`,
+			...collectionLines(snapshot),
 			...(partial ? ["Publication or diagnostic coverage is partial; no absence is established."] : []),
 			...(stale ? ["The configured settings or publication coverage changed; start a new query."] : []),
 			...(!snapshot.available ? ["The settings collection is unavailable; no absence is established."] : []),
@@ -238,7 +249,7 @@ export function settingsPage(request: {
 		],
 		details: { outcome, query, total: selected.length, offset: page.offset, settingsCoverage: coverage(snapshot) },
 		pageSummary: (kept) =>
-			`settings: ${kept} shown of ${selected.length} matched | offset ${page.offset} | limit ${query.limit}`,
+			kept < selected.length ? `settings: ${selected.length} matched | offset ${page.offset}` : undefined,
 		continuation: (kept) =>
 			!stale && !partial && snapshot.available && request.offset + kept < selected.length
 				? encodeCursor({ query, offset: request.offset + kept, fingerprint: stamp, epoch: request.epoch })

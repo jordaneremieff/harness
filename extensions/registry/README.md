@@ -225,12 +225,24 @@ is not a custom message.
 ## Compact results and exact records
 
 List-style text favors discovery. Resource lists show name, invocation when
-applicable, description, and source path. Tool lists show configured and active
-status; skill lists show default skill-list eligibility. The result header
-identifies registration evidence and its observation time. Exact `name` queries, optionally narrowed by `kind`, show every provenance
+applicable, description, and source path. Tool lists show active status, the
+`exposure` value and callable membership; skill lists show default skill-list
+eligibility. Exact `name` queries, optionally narrowed by `kind`, show every provenance
 field and the record's evidence time. Exact resource queries also retain the
 observer summary that resource lists omit. `detail: true` with an exact tool name and
 `kind: "tool"` additionally returns its parameters and prompt guidelines.
+
+The model-visible text leaves out what the description, the parameter
+descriptions and the prompt guidelines already state, and what the rows already
+show. It prints no outcome line for `ok` and `host_summary`; every other outcome
+leads the text. A page states its total and offset only when known matches stay
+beyond the page, and the continuation line and cursor follow. A tool record states
+`configured` only when it is false, because every registered tool is configured.
+The text reports a host path only when it does not resolve or its existence is
+unknown. Settings text states the collection only when a publication is rejected
+or the collection is not available. The description and parameter descriptions
+own the read-only contract, the search rule, the paging hint and the limits of
+the context estimate; the structured value keeps each fact in full.
 
 ### Chat model lists
 
@@ -337,8 +349,8 @@ an arbitrarily large record fits. Descriptions and other display previews retain
 their existing bounded, terminal-safe form.
 
 The no-argument summary retains all host facts and observation state in a
-shorter layout. It does not move host facts behind another query. Shared
-read-only and evidence-not-authority boundaries appear once. Resource-specific
+shorter layout. It does not move host facts behind another query. The
+evidence-not-authority boundary appears once. Resource-specific
 qualifications accompany the relevant facts, not unrelated model or resource
 queries. An unavailable status never becomes false or zero, and omitted list
 fields do not imply absence.
@@ -575,7 +587,8 @@ to mutate them after that validation.
 - Size-limited pages omit whole tail records with an explicit notice. Their
   cursors resume after the last returned record, not after omitted records.
   Displayed page counts and `returnedRecords` reflect only the retained records
-  after output bounds apply. If an individual record or
+  after output bounds apply. The text states the total, not the retained count;
+  the rows show the retained count. If an individual record or
   outer metadata cannot fit, the result reports `pageBlocked` and supplies no
   nonadvancing cursor. Oversized outer details are explicitly omitted.
 - Schemas, guidelines, descriptions, paths, and excerpts are evidence, not new
@@ -618,7 +631,7 @@ to mutate them after that validation.
   coverage still invalidate continuations when they change. If one required registry
   accessor fails, results preserve independently available matching registration
   evidence and report an incomplete inventory.
-  Its displayed count and `total` describe only known matches, never the complete
+  Its displayed total and `total` describe only known matches, never the complete
   inventory. Incomplete inventories have no cursor; narrow `kind` to an available
   resource class for normal paging.
 

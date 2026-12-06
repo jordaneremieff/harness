@@ -108,16 +108,13 @@ export function readContext(ctx: ExtensionContext, at: number): ContextSnapshot 
 	return snapshot;
 }
 
-export const CONTEXT_BOUNDARY =
-	"Pi estimates context from assistant usage and trailing messages; unknown usage can follow compaction. This is not a safe remaining budget, a final provider payload count, or a compaction threshold.";
-
-export function contextLines(context: ContextSnapshot, boundary: string = CONTEXT_BOUNDARY): string[] {
+/** Context facts for the summary text; the description and guidelines state how to read the estimate. */
+export function contextLines(context: ContextSnapshot): string[] {
 	return [
 		"CURRENT SESSION",
 		`- model: ${context.model === null ? "unavailable" : JSON.stringify(context.model)} | thinking level: ${context.thinkingLevel === null ? "unavailable" : JSON.stringify(context.thinkingLevel)}`,
 		`- context usage: ${context.state} (host_estimate at ${new Date(context.at).toISOString()})`,
 		`- context tokens: ${context.tokens ?? "unknown"} | context window: ${context.contextWindow ?? "unavailable"} | context percent: ${context.percent ?? "unknown"}`,
-		boundary,
 	];
 }
 
@@ -170,10 +167,11 @@ export function hostFacts(session: SessionFacts, accessors: HostAccessors = inst
 			value: typeof session.projectTrusted === "boolean" ? String(session.projectTrusted) : null,
 		},
 		{ key: "sessionId", value: session.sessionId ?? null },
+		// The note explains the "(ephemeral)" value; a reported file needs no qualification.
 		{
 			key: "sessionFile",
 			value: session.sessionFile === null ? "(ephemeral)" : (session.sessionFile ?? null),
-			note: "ephemeral only if the accessor answered without a file",
+			...(session.sessionFile === null ? { note: "ephemeral only if the accessor answered without a file" } : {}),
 		},
 		...identityFacts(session),
 		fact("installedVersion", accessors.version),

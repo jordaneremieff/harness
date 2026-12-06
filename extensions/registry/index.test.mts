@@ -129,7 +129,7 @@ describe("Pi adapter", () => {
 		const result = await tool.execute("lookup", {}, undefined, undefined, { ...context, hasUI: false });
 		assert.equal(result.details?.outcome, "host_summary");
 		assert.equal(result.content[0].type, "text");
-		if (result.content[0].type === "text") assert.match(result.content[0].text, /^registry outcome=host_summary\n/);
+		if (result.content[0].type === "text") assert.match(result.content[0].text, /^observed at: /);
 		assert.equal((RegistryParams as unknown as Record<string, unknown>).additionalProperties, false);
 	});
 	it("reads fresh context only for a valid host summary, never for resource pages", async () => {
@@ -148,7 +148,6 @@ describe("Pi adapter", () => {
 		const first = await tool.execute("host", {}, undefined, undefined, ctx);
 		assert.ok(first.details);
 		assert.equal((first.details.context as { tokens: number }).tokens, 7500);
-		assert.match(JSON.stringify(first.content), /not a safe remaining budget/);
 		tokens = null;
 		const second = await tool.execute("host", {}, undefined, undefined, ctx);
 		assert.ok(second.details);

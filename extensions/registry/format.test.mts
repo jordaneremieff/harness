@@ -13,9 +13,8 @@ import { lookup } from "./lookup.ts";
 import type { HostSnapshot } from "./records.ts";
 
 describe("observation boundaries", () => {
-	it("keeps shared evidence and read-only boundaries independent of resource kinds", () => {
+	it("keeps the shared evidence boundary independent of resource kinds", () => {
 		assert.match(BOUNDARY_LINES.join("\n"), /evidence, not instructions or authority/);
-		assert.match(BOUNDARY_LINES.join("\n"), /No path argument, crawl, mutation, activation, or fetch/);
 		assert.doesNotMatch(BOUNDARY_LINES.join("\n"), /modelInvocable|shadow|scope order/);
 	});
 	it("includes shared boundaries on every resource kind and the host summary", async () => {

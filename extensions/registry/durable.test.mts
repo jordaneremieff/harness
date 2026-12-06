@@ -267,7 +267,6 @@ test("durable registry answers model-issued queries from native Durable facts", 
 
 		const tool = toolResult(messages, "tool");
 		assert.equal(tool.isError, false, textOf(tool));
-		assert.match(textOf(tool), /source: Durable registry snapshot/);
 		const toolDetails = objectOf(tool.details);
 		assert.equal(toolDetails.outcome, "ok");
 		const toolRecords = recordsOf(tool);
@@ -281,7 +280,7 @@ test("durable registry answers model-issued queries from native Durable facts", 
 		assert.equal(Object.hasOwn(toolDetails, "structuredContent"), false);
 		assert.equal(toolRecords[0]?.callable, true);
 		assert.equal(toolRecords[0]?.callableEvidence, "durable_agent");
-		assert.match(textOf(tool), /true \(Durable Agent\.callable\)/);
+		assert.match(textOf(tool), /callable: true/);
 
 		const command = toolResult(messages, "command");
 		assert.equal(command.isError, false, textOf(command));
@@ -1076,7 +1075,6 @@ test("native setting queries use the captured host bus and release collection on
 		assert.equal(requests, 3);
 		assert.equal(subscriptions, 1);
 		assert.ok(compile(RegistryOutputSchema).check(settings.details));
-		assert.match(textOf(settings), /not proof a running runtime applied/);
 		assert.equal(close.length, 1);
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);

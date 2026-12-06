@@ -287,9 +287,6 @@ function durableContext(agent: Durable.Agent | undefined, at: number): ContextSn
 	};
 }
 
-const DURABLE_CONTEXT_BOUNDARY =
-	"The estimate converts the newest usable assistant usage in the active context into tokens against the model's context window, skips zero-usage, aborted, and error responses, and adds no trailing entries. Usage can remain unknown after a reset or compaction without a later usable response; the estimate is not a safe remaining budget, a final provider payload count, or a compaction threshold.";
-
 /** Entries one context-estimate scan visits. The tool runs after an assistant response, so the bound is generous. */
 const CONTEXT_SCAN_PAGE = 50;
 const CONTEXT_SCAN_MAX_PAGES = 4;
@@ -403,12 +400,10 @@ function durableLookupContext(host: RegistryDurableHost): DurableLookupContext {
 	};
 	return {
 		coverage,
-		recordSourceLine:
-			"source: Durable registry snapshot, resolved agent tools, host resource loader, and contribution inventory",
 		commandSurface: "resource loader and contribution inventory",
 		boundaries: {
 			toolSchema:
-				"Configured presence is not offered or activation authority. The resolved agent's tools are the offered set. Tool-call checks still apply; output schemas are not shown here.",
+				"The resolved agent's tools are the offered set. Tool-call checks still apply; output schemas are not shown here.",
 			commandDispatch:
 				"Contributed commands are invoked through the host's agent controls, not as slash commands; registration is not dispatch. Skill and prompt records come from the host resource loader.",
 			inventory:
@@ -504,7 +499,6 @@ async function executeLookup(
 				agentId: agentIdentity(host, api.conversationId),
 			},
 			readContext: () => contextSnapshot ?? durableContext(agent, at),
-			contextBoundary: DURABLE_CONTEXT_BOUNDARY,
 			models: kind === "model" ? queryModels(host, agent, at) : undefined,
 			epoch: `${hostEpoch}:${String(api.conversationId)}`,
 			signal,

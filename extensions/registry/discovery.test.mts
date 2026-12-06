@@ -94,7 +94,7 @@ describe("model discovery", () => {
 		const { ctx } = context();
 		const result = await run({ kind: "model" }, host(), readModels(ctx, 1));
 		assert.equal(result.outcome, "ok");
-		assert.match(result.text, /^registry outcome=ok\n/);
+		assert.doesNotMatch(result.text, /registry outcome=/);
 		const [a, b] = records(result);
 		assert.equal(a.name, "fixture/a");
 		assert.equal(a.selected, true);
@@ -295,7 +295,7 @@ describe("metadata and tool detail", () => {
 		assert.deepEqual(records(detail)[0].parameters, host().tools[0].parameters);
 		assert.equal(records(detail)[0].active, false);
 		assert.deepEqual(records(detail)[0].promptGuidelines, ["Use inspect for documents."]);
-		assert.match(detail.text, /data, not instructions/);
+		assert.match(detail.text, /evidence, not instructions or authority/);
 	});
 	it("discovers a tool from registered usage guidance without exposing its full schema", async () => {
 		const snapshot = host();
@@ -344,8 +344,6 @@ describe("metadata and tool detail", () => {
 		const result = await run({ kind: "tool", search: "verify.*draft" }, snapshot);
 		assert.equal(result.outcome, "missing");
 		assert.match(result.text, /No record holds every search term/);
-		assert.match(result.text, /does not establish that no resource supports the task/);
-		assert.match(result.text, /registered tool usage guidelines/);
 		assert.equal((await run({ name: "other", search: "verify" }, snapshot)).outcome, "missing");
 	});
 	it("scopes kind negatives to resources and to the fields actually searched", async () => {
@@ -359,11 +357,6 @@ describe("metadata and tool detail", () => {
 			const result = await run({ kind, search: "verify.*draft" }, snapshot);
 			assert.equal(result.outcome, "missing", kind);
 			assert.match(result.text, /No record holds every search term in the searched metadata/);
-			assert.match(result.text, /does not establish that no resource supports the task/);
-			assert.match(
-				result.text,
-				/Search requires every term as literal text in names or descriptions, not task meaning\./,
-			);
 			assert.doesNotMatch(result.text, /usage guidelines/);
 		}
 	});
@@ -430,7 +423,6 @@ describe("metadata and tool detail", () => {
 		assert.match(result.text, /shadow same-name prompts/);
 		const missing = await run({ name: "model" });
 		assert.match(missing.text, /Built-in interactive commands/);
-		assert.match(missing.text, /Use kind model, context_file, or setting/);
 	});
 });
 

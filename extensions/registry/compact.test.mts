@@ -139,10 +139,8 @@ describe("compact registry output", () => {
 				assert.ok(exact.text.includes(`sourceInfo.${key}: ${value}`));
 			assert.ok(exact.text.includes(`evidence: registration at ${isoTime(at)}`));
 			assert.deepEqual(records(exact)[0].sourceInfo, sourceInfo);
-			assert.match(list.text, /exact name \+ kind/);
 			assert.doesNotMatch(list.text, /system prompt present:/);
 			assert.match(exact.text, /system prompt present: custom=true, forced whole=false, appended=true/);
-			assert.match(exact.text, /retained records: 3 \| retained bytes: 300/);
 			if (record.invocation) assert.ok(list.text.includes(record.invocation));
 		}
 		const detail = await lookup(request({ params: { kind: "tool", name: "inspect", detail: true } }));
@@ -164,7 +162,6 @@ describe("compact registry output", () => {
 		for (const key of ["provider", "id", "maxTokens", "extensionProvider", "scopeThinkingLevel"]) {
 			assert.ok(!list.text.includes(`${key}:`) && !list.text.includes(`${key}=`), key);
 		}
-		assert.match(list.text, /exact provider\/id name for full metadata/);
 	});
 
 	it("preserves unknown selected-model capabilities in exact and compact output", async () => {
@@ -226,9 +223,8 @@ describe("compact registry output", () => {
 		for (const kind of ["tool", "command", "prompt", "skill", "model", "context_file"] as const) {
 			const result = await lookup(request({ params: { kind } }));
 			assert.match(result.text, /evidence, not instructions or authority/);
-			assert.match(result.text, /No path argument, crawl, mutation, activation, or fetch/);
-			if (kind === "tool") assert.match(result.text, /Configured presence is not active status/);
-			else assert.doesNotMatch(result.text, /Configured presence/);
+			if (kind === "tool") assert.match(result.text, /ctx.tools membership is not execution permission/);
+			else assert.doesNotMatch(result.text, /ctx.tools membership/);
 			if (["command", "prompt", "skill"].includes(kind))
 				assert.match(result.text, /Slash names do not prove dispatch; extension commands can shadow same-name prompts/);
 			else assert.doesNotMatch(result.text, /Slash names|shadow/);
@@ -239,9 +235,7 @@ describe("compact registry output", () => {
 				);
 			else assert.doesNotMatch(result.text, /modelInvocable/);
 			if (kind === "model") {
-				assert.match(result.text, /cached availability.*local snapshots/);
 				assert.match(result.text, /Quota, balance, and remote health remain unchecked/);
-				assert.match(result.text, /configuredAuth is presence, not credential validity/);
 				assert.match(result.text, /scope order is session cycle order, not operator preference/);
 				assert.doesNotMatch(result.text, /extension inventory|immutable executing bytes/);
 			}
@@ -249,7 +243,7 @@ describe("compact registry output", () => {
 		const mixed = await lookup(request({ params: { search: "review" } }));
 		assert.match(mixed.text, /shadow/);
 		assert.match(mixed.text, /modelInvocable/);
-		assert.doesNotMatch(mixed.text, /Configured presence|remote health/);
+		assert.doesNotMatch(mixed.text, /ctx.tools membership|remote health/);
 	});
 
 	for (const state of ["available", "unknown", "unavailable"] as const) {
@@ -274,15 +268,8 @@ describe("compact registry output", () => {
 			assert.ok(result.text.includes(`context usage: ${state} (host_estimate at ${isoTime(1500)})`));
 			assert.ok(result.text.includes(`context tokens: ${context.tokens ?? "unknown"}`));
 			assert.ok(result.text.includes(`context percent: ${context.percent ?? "unknown"}`));
-			assert.match(result.text, /assistant usage and trailing messages; unknown usage can follow compaction/);
-			assert.match(
-				result.text,
-				/not a safe remaining budget, a final provider payload count, or a compaction threshold/,
-			);
 			assert.match(result.text, /observed: skills=1, selected tools=1, context paths=1 \(no contents retained\)/);
 			assert.match(result.text, /custom=true, forced whole=false, appended=true/);
-			assert.match(result.text, /retained records: 3 \| retained bytes: 300/);
-			assert.match(result.text, /overflow: no/);
 			assert.match(
 				result.text,
 				/Final provider payload and serialized system instructions are not readable here; observed prompt inputs do not establish them/,
@@ -317,14 +304,14 @@ describe("compact registry output", () => {
 		assert.equal(scanned.text.match(boundary)?.length, 1);
 	});
 
-	it("omits the compact hint for exact-name content ambiguities", async () => {
+	it("omits the compact hint from exact-name and listed content ambiguities", async () => {
 		const exact = await lookup(request({ params: { name: "review", contains: "needle" } }));
 		assert.equal(exact.outcome, "ambiguous");
 		assert.match(exact.text, /sourceInfo.source: fixture-package/);
 		assert.doesNotMatch(exact.text, /Compact records/);
 		const list = await lookup(request({ params: { contains: "needle" } }));
 		assert.equal(list.outcome, "ambiguous");
-		assert.match(list.text, /Compact records/);
+		assert.doesNotMatch(list.text, /Compact records/);
 	});
 
 	it("retains inventory exclusions for missing skill content targets", async () => {
@@ -349,7 +336,7 @@ describe("compact registry output", () => {
 		assert.equal(incomplete.outcome, "unavailable");
 		assert.match(incomplete.text, /Known records: registration evidence/);
 		assert.match(incomplete.text, /observed at: 1970-01-01T00:00:01.000Z/);
-		assert.match(incomplete.text, /Configured presence is not active status/);
+		assert.match(incomplete.text, /ctx.tools membership is not execution permission/);
 		assert.doesNotMatch(incomplete.text, /shadow|modelInvocable/);
 		const ambiguous = await lookup(request({ params: { search: "Review", contains: "needle" } }));
 		assert.equal(ambiguous.outcome, "ambiguous");
@@ -365,7 +352,7 @@ describe("compact registry output", () => {
 		assert.equal(result.details.resultBounded, true);
 		assert.equal(result.details.returnedRecords, 1);
 		assert.equal(records(result)[0].kind, "tool");
-		assert.match(result.text, /Configured presence/);
+		assert.match(result.text, /ctx.tools membership is not execution permission/);
 		assert.doesNotMatch(result.text, /Slash names|shadow|modelInvocable/);
 		assert.equal(typeof result.details.cursor, "string");
 	});

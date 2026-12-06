@@ -115,7 +115,6 @@ test("setting queries inspect fresh public snapshots, origins and diagnostics wi
 		assert.equal(rows[0].apply, "use");
 		assert.deepEqual(rows[0].constraints, { min: 1, max: 20 });
 		assert.match(first.text, /default: 2\n {2}constraints: min 1; max 20\n {2}applies: next use/);
-		assert.match(first.text, /not proof a running runtime applied/);
 		assert.match(first.text, /example.unknown: file unknown/);
 		assert.equal(typeof first.details.cursor, "string");
 		const continuation = await inspect({ cursor: first.details.cursor });
@@ -123,7 +122,7 @@ test("setting queries inspect fresh public snapshots, origins and diagnostics wi
 		assert.equal(verify(continuation)[0].secretState, "set");
 		assert.equal(Object.hasOwn(verify(continuation)[0], "value"), false);
 		assert.equal(Object.hasOwn(verify(continuation)[0], "default"), false);
-		assert.match(continuation.text, /default: env-only\n {2}constraints: none\n {2}applies: reload/);
+		assert.match(continuation.text, /default: env-only\n {2}applies: reload/);
 		const originalCursor = first.details.cursor;
 		current.source.observedAt = "2026-01-02T00:00:00.000Z";
 		current.source.digest = "a".repeat(64);

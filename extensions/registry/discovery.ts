@@ -9,6 +9,7 @@ import {
 	oneLine,
 	type Block,
 	type Outcome,
+	outcomeLine,
 } from "./format.ts";
 import type { ModelRecord, ModelSnapshot } from "./models.ts";
 import { catalogHealth, HEALTH_BOUNDARIES, healthCoverage, type HealthFinding } from "./health.ts";
@@ -208,7 +209,7 @@ function discoveryHeader(
 	unavailable: boolean,
 	partial: boolean,
 ): string[] {
-	const lines = [`registry outcome=${outcome}`, `observed at: ${isoTime(request.at)}`];
+	const lines = [...outcomeLine(outcome), `observed at: ${isoTime(request.at)}`];
 	if (stale) lines.push("The source snapshot changed. Reissue the original query.");
 	if (unavailable) lines.push("The required source is unavailable. This is not absence.");
 	if (partial) lines.push("The source is incomplete. This is not absence.");
@@ -217,13 +218,10 @@ function discoveryHeader(
 			MODEL_CATALOG_BOUNDARY,
 			"Order: available with provider configuration evidence first, then other available, then remaining configured-auth records, then the rest; alphabetical provider/id within each group.",
 			"Provider configuration evidence: providerScoped=true from resolved scope in ordinary sessions; providerSettings=true from literal settings prefixes in Durable. Neither filters the catalog nor establishes operator preference.",
-			"Model metadata and cached availability are synchronous local snapshots. configuredAuth is presence, not credential validity. authSource=stored with configuredAuth=false means the stored credential did not resolve. No refresh or probe. Quota, balance, and remote health remain unchecked.",
+			"authSource=stored with configuredAuth=false means the stored credential did not resolve. No refresh or probe. Quota, balance, and remote health remain unchecked.",
 			MODEL_SCOPE_BOUNDARY,
 			"price: catalog USD/Mtok, input/output/cacheRead/cacheWrite; not billed spend. subscription means Pi-recognized, not inferred from OAuth; false does not imply metered billing. tiers marks price tiers; exact model lookup returns them.",
 			...settingsScopeLines(request.models),
-			...(compactModelQuery(request.query)
-				? ["Compact models; use kind:model + exact provider/id name for full metadata."]
-				: []),
 		);
 		if (request.query.health) {
 			lines.push(...HEALTH_BOUNDARIES);
@@ -323,8 +321,8 @@ export function discoveryPage(request: DiscoveryRequest) {
 		},
 		...(query.health
 			? {
-					pageSummary: (kept: number) =>
-						`flagged records: ${kept} shown of ${selected.length} | matched records: ${matched.length} | unflagged records: ${matched.length - selected.length}`,
+					pageSummary: () =>
+						`flagged records: ${selected.length} | matched records: ${matched.length} | unflagged records: ${matched.length - selected.length}`,
 				}
 			: {}),
 		continuation: (kept) =>
