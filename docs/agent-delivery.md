@@ -1,459 +1,175 @@
 # Autonomous delivery through full Pi sessions
 
-This package-level workflow connects an invocation such as `/evo` to registered
-full Pi sessions. It owns outcome development and coordination, not a runtime
-adapter. The invoking session is responsible for the accepted result it returns
-to the operator. That responsibility does not prescribe who investigates,
-implements, verifies, or combines the work. Participating extensions remain
-independently loadable; use their public controls, never sibling imports,
-private stores, or parsers for sibling-formatted output.
-
-Read the invocation's direction and grant before orientation. The
-[evo invocation contract](../extensions/evo/README.md#invocation) defines directed
-focus; its [authority contract](../extensions/evo/README.md#authority) defines the
-elevated grant and reserved acts. An operator decision keeps its authority when
-an agent carries it with its source and scope; an agent's own inference never
-becomes one. Historical records inform judgment, not fresh authority.
+The invoking session owns the accepted result it returns to the operator. It may
+investigate, implement, or verify the work itself, or do it with peers. Use public
+controls across extensions, not private stores, imports, or output parsers.
+[Agent](../extensions/agent/README.md) owns those controls and their behaviour.
+[Evo invocation](../extensions/evo/README.md#invocation) and
+[authority](../extensions/evo/README.md#authority) own `/evo` focus and grant.
+An operator decision keeps its authority when carried with its source and scope.
+Historical evidence and agent inference grant no new authority.
 
 ## Orient to the operator's work
 
-Reconstruct what the operator accomplishes with agents, the current purposes and
-corrections, and the capabilities actually available for that work. Start from
-the governing conversation and bounded public resource and evidence reads. Use
-retained sessions, operator preferences, current workflows, and public host
-capabilities where they answer a selection question. Distinguish shipped,
-active, provisional, and merely proposed capabilities; a source file or resource
-listing does not establish usable behavior.
+Start with what the operator is trying to do, the current directions and
+corrections, and the capabilities that are available now. Read only the public
+evidence needed for the next decision. Distinguish shipped, active, provisional,
+and proposed capabilities. Preserve source scope, freshness and gaps; a session
+sample does not establish the operator's full priorities. Reuse a current read.
+When history bears on the choice, use a bounded direct read or the
+[session-history expert](session-history.md). History is not a required phase.
 
-When earlier sessions can answer an orientation question, choose a bounded
-direct read or specialist help under the task's and the session's
-instructions. If the work calls for a specialist, use the standing
-[session-history expert](session-history.md). Follow that reference to resolve,
-check and task it. Supply the current question, source window, and restrictions
-instead of another corpus brief. History is a source for the current purpose,
-not a mandatory phase of every run. The coordinator retains judgment and
-integration ownership.
-
-Read only enough to form a useful purpose and identify the uncertainty that
-decides the next act. Broaden a read for a named gap, not an exhaustive inventory.
-Reuse what this session already read while its source revision and applicability
-remain current; reopen a source for a named gap or a change, and do not replace a
-needed read with unsupported memory.
-Preserve each source's scope, freshness, coverage, and unavailable boundaries.
-Batch independent reads through available public composition tools when useful,
-without losing those qualifications. Do not read another extension's private
-records or infer complete history from a bounded search.
-
-Bare `/evo` infers a useful purpose and acts without asking for a topic. Current
-capabilities and plausible uses suffice to start; populated stores, incident
-history, and proof of a defect are not prerequisites. Directed runs keep the
-supplied focus. Stronger leads outside it are recommendations, not substitute
-work. Keep an inferred purpose provisional; it never expands authority or
-replaces an operator's request.
-
-The command reads the Pi version facts for every run.
-[Release intake](../extensions/evo/README.md#release-intake) owns when dependency
-alignment and release review are pending, when they precede other work, and how
-review coverage advances. A bare run takes pending alignment or intake as its
-purpose. A directed run keeps its focus, aligns first only where that work
-depends on a changed Pi contract, and reports other pending alignment or review
-as a separate lead. Select a development checkout through the
-[development workflow](conventions/worktrees.md); the kickoff's package evidence
-root is not a writable release checkout.
-
-Use history to learn from delivered outcomes and corrections, not to create a
-fixed roadmap or work quota. Maintenance-heavy recent sessions are activity
-samples, not complete operator priorities. Recent harness development volume is
-not evidence of operator value. Distinguish capabilities for ordinary agent-assisted work
-from improvements to harness development itself; the latter can serve an
-explicit maintenance purpose but do not stand in for the former.
+Bare `/evo` infers a useful purpose without asking for a topic. Keep it revisable.
+Sparse history and no known defect are not reasons to stop exploration. A directed
+run stays within its focus; report out-of-scope leads separately. Each run checks
+Pi version facts. [Release intake](../extensions/evo/README.md#release-intake)
+owns how pending alignment affects bare and directed runs.
 
 ## Develop a useful outcome
 
-Imagine what the harness could make possible, easier, clearer, or more effective.
-Addition, enhancement, refinement, repair, and removal are legitimate
-contributions. Combine or extend what works and explore new uses. Passing tests
-and healthy contracts describe the current system, not the limit of useful work.
-A plausible possibility supplies a reason to explore, not proof of value.
+Consider additions, combinations, repairs, refinements and removals. Show the
+strongest possibility as a concrete use path: what the operator supplies, what
+agents do, what usable result improves and what work remains. A sketch, example,
+draft or bounded experiment can clarify the outcome without becoming a required
+artifact. Revise the approach when evidence or collaborators change the answer.
+Separate observed needs from inferred needs and expected benefits.
 
-Develop a promising possibility into a concrete before/after use path: what the
-operator supplies, what agents do, what usable result improves, and what work the
-operator must still do. Choose an ordinary task that exposes the intended
-difference, then consider variations that reveal its useful reach. This is a way
-to reason about the outcome, not a required form, separate artifact, or invented
-user story. Keep known facts, inferred needs, and conjectured benefits distinct.
-
-When the run carries an improvement grant, take audit findings straight into
-selection and implementation through the harness skill; do not ask the operator
-to relay findings or repeat the grant. Evidence gathered under the Audit skill
-stays read-only until this workflow selects a change.
-
-Give the possibility enough form to learn from it through a use case, sketch,
-example, draft, or bounded experiment within authority. Investigate the
-uncertainty that changes selection. Let results, surprises, disagreement, and
-other participants' contributions refine, combine, redirect, or end the approach.
-Do not freeze an implementation recipe before this development. Exploration
-produces selection evidence; it does not wait for a proven failure to begin.
-
-Compare the developed outcome with the current approach and plausible
-alternatives. The current approach is a session on the current harness given
-the plain request the operator makes for such work. Preserve that plain request
-from the governing conversation or retained sessions before the candidate takes
-shape. When comparative benefit decides acceptance, use applicable observations
-or select a meaningful comparison under the acceptance policy below; this does
-not require a new paid before arm for every edit. Weigh expected operator value,
-reach across a coherent class of tasks, repeated user effort,
-implementation and operating cost, risk, and remaining uncertainty. Include
-context cost, setup, maintenance, and manual handoffs where they matter. Specialization is not automatically low value;
-generic infrastructure is not automatically ambitious. Combining patches counts
-only when their composition improves the selected use path, not merely when
-all patches are individually valid. Do not prefer a trivial repair because its
-evidence is easier to obtain, or inflate scope to look substantive.
-
-A skill or prompt candidate also needs its one-component name before
-implementation; the harness skill's design reference
-(`skills/harness/references/skill-design.md`) owns the skill naming rule and
-its scope test. A candidate that fails the test returns to scope development.
-
-Select the strongest worthwhile authorized contribution and carry its use path
-into acceptance: what observable difference will show that this operator task
-is better served? State scope, decisive evidence, and an end condition. Stop
-exploration when it supports that decision, then deliver. No fixed candidate
-count, novelty quota, or one-context or one-worktree cap applies. Already-delivered
-work is material to build on or a reason not to repeat a candidate, not a reason
-to stop evolution. An idea list, assessment, or plan is not completion while
-worthwhile authorized work remains.
+Compare with the current harness on the operator's plain request. Preserve that
+request from the governing conversation or eligible history before shaping a
+candidate. Weigh reach across tasks, operator effort, context cost, setup,
+maintenance, risk and uncertainty. A combination earns its place by improving
+the use path, not by adding valid patches. Choose the strongest worthwhile
+contribution within authority, not the one easiest to test. Keep its use path,
+observable acceptance condition and scope through delivery. No fixed candidate
+quota or worktree count applies. An idea list does not finish authorised work.
 
 ## Apply capability and authority rules
 
-The harness skill owns classification, warrant, and new-surface approval. Apply
-those rules to the actual capability and mechanism, not to imagination itself.
-Existing-surface improvements are not automatically infrastructure, but a new
-persistent or recurring mechanism retains its required warrant even there.
-Fixed repairs, ordinary maintenance, removals, and operator-selected outcomes or
-architectures retain the skill's exemptions. A correctly classified
-agent-proposed skill needs a usefulness rationale, not an incident or omission.
-Do not reclassify a capability to obtain an exemption.
-
-Before landing a new enumerated surface, apply the operator grant and the skill's
-approval rule. The elevated `/evo` grant covers necessary new surfaces within
-declared intent; state the required warrant in the result rather than ask again.
-A promising idea, reversibility, or sufficient warrant does not itself grant
-authority to land. The skill's private-prototype rule lets an unapproved surface
-take runnable form in a place that nothing loads, so its proposal can be tried
-and not only read. Complete independent authorized work while holding
-only the act that requires a missing decision.
+Use the [harness skill](../skills/harness/SKILL.md) for classification, warrants,
+new-surface approval and private prototypes. A recurring mechanism still needs
+its warrant inside an existing surface; fixed repairs and other exemptions follow
+the owning rule. Use the required one-component name for a skill or prompt before
+implementation; see [skill design](../skills/harness/references/skill-design.md).
+Warrant is not permission. Apply the [Evo grant](../extensions/evo/README.md#authority)
+where it already authorises the act and state the warrant in the result. Hold
+only the act that needs a missing decision. Evidence gathered through an audit
+stays read-only until an authorised improvement run selects a change.
 
 ## Coordinate with related efforts
 
 Independent work needs no claim, status read, or contact. Before a
-[shared act](conventions/worktrees.md#shared-acts) of the development workflow,
-or when work can overlap another effort, use bounded discovery of the related
-efforts; the current context sometimes already supplies it. Publish a claim or
-contact an effort only where an actual dependency needs coordination. A claim
-carries your invoking session's purpose,
-integration intent, declared scope, carried operator direction, and contact
-thread through `agent_intent`. An ordinary primary publishes its own claim; a
-native root or child publishes only its own conversation claim without a primary
-or terminal. The tool accepts no target identity. Use `agent_intent({ action: "read" })`
-for related efforts without changing your claim. Update or clear intent when integration completes; a completed
-plan must not remain the declared next action. Host facts and session intent
-claims are different evidence; unknown liveness and incomplete coverage do not
-prove absence. Per-run context names live efforts in the same repository, or
-the same working directory outside Git, live sessions elsewhere on the machine
-that used the same documents or handovers or whose stated purposes share
-distinctive words, and the active threads of those efforts, each with the
-effort it belongs to. Read
-the `awareness` result of `agent_intent` for the bounded observation and its counts outside that scope.
-Before a shared act that carries another effort's work, such as a switch whose
-range holds that effort's commits, read that effort's claim and the frame of
-its thread: they hold the rules it works under. An effort that holds activation
-or publication of work it landed, under an operator direction, declares the
-hold in its claim, so other sessions see it before their shared acts.
-Awareness appears in per-run context, explicit tool reads, and `/agent`'s
-Related efforts view only. Registration and intent changes do not
-create unsolicited transcript messages. Endpoint records and local roster
-refresh still expose the current view. This excludes automatic effort notices,
-not direct messages, check-ins, or peer-thread notices.
+[shared act](conventions/worktrees.md#shared-acts), discover relevant overlap using
+the current context or [effort awareness](../extensions/agent/README.md#efforts-presence-and-intent).
+Read another effort's claim and thread frame before carrying its work. Intent is a
+claim, not a lock, permission, or proof that other efforts are absent. Update or
+clear your own claim when its next action changes.
 
-When a missing or partial related-effort view affects a shared act, read the
-Agent [effort and intent contract](../extensions/agent/README.md#efforts-presence-and-intent)
-for claim visibility, discovery roots, and scan coverage.
+Contact a peer only when an actual dependency warrants it. State the shared act,
+order, and release condition once; reply with agreement or correction, then report
+only changed conditions. Put an agreement that others need in a
+[peer thread](../extensions/agent/README.md#peer-threads). Deliveries prove
+admission, not agreement. For a question that expects an answer from an ordinary
+session, use [the question route](../extensions/agent/README.md#questions-between-sessions).
 
-Use `agent_send` for direct contact with a live effort primary. The operator
-also sends direct messages from `/agent`'s Related efforts view. A delivery receipt
-proves admission, not action or agreement. Model-origin direct contact can start
-a full model turn. Coordinate with one concise proposal that states the order
-and its conditions, and one answer that accepts or corrects it. Avoid repeated
-acknowledgments; send another message only for a changed condition or a handoff
-the agreement requires.
-
-To ask another ordinary session for an answer, send the question with
-`expectReply: true`. A recipient that pauses with `agent_yield` can reply when
-its work resumes. An unanswered completion or abort sends one notice. The
-asker does not wait or poll.
-
-Use direct contact for a question or an exchange that needs no shared record.
-If others need to see an agreement about shared edits, record the purpose and
-order of the edits where they can all read it. A thread gives them one retained
-place. An ordinary primary can create one without a separate agent.
-
-The [peer thread contract](../extensions/agent/README.md#peer-threads) defines
-which fields a thread needs and who can revise its frame. Membership and posts
-do not grant authority.
-
-A contact-thread claim links the effort to the exchange. State your own hold,
-release, or continuing condition in `participation`. Rejoin to replace that
-declaration and cite the exchange. Threads and Related efforts display these
-declarations; a release is not consensus, permission, or proof of machine
-availability.
-
-A full suite needs no claim and no prior status read. A session that needs a
-quiet machine, such as for a timing measurement, declares it in its own
-integration intent with `scope.fullGate` set to `true` and clears that claim
-afterwards. A session that sees such a claim holds its own full suite until the
-claim clears and continues its other work. The view omits claims of efforts that
-have ended. A native coordinator declares
-its own claim rather than another session's claim. Notify only efforts that
-requested the release; do not broadcast routine
-starts or releases to every related primary. Each direct model-origin notice
-can start a primary turn. Intent and contributor statements are declarations,
-not locks.
-
-Ordinary primaries and native agents receive delegated answers through normal
-delivery while they stay responsive. Exact result and receipt reads return the
-currently committed facts; they do not hold a tool call open for a peer.
-Use the results in the work that depends on them. Do not build a primary-side
-result buffer.
-
-Each session controls only its own workers, checkouts, and branches. Never
-control another session's resources or land its unmerged commits.
-Share advice, evidence, and
-review requests without treating discovery as permission. Agree on the order
-with the sessions that share the resource; escalate only conflicting operator
-directions.
+A full suite needs no claim or prior status read. If a session needs a quiet
+machine, it declares `scope.fullGate` in its own intent and clears it afterwards.
+Respect a related claim by holding your own full suite while continuing other
+work. Notify only efforts that requested the release.
 
 ## Collaborate from the shared purpose
 
-Discover the current registered full-session controls and read their schemas and
-descriptions before use. Establish creation, observation of real transcript
-content and operation outcomes, correction delivery, and native context/session
-control. Check active availability, not just configured presence; use no frozen
-tool list or private lifecycle vocabulary.
+Check that the current full-session controls are active before assigning work.
+Read their schemas for admission, transcript and result inspection, steering, and
+context control. Follow task staffing directions first, then session directions.
+Otherwise choose an arrangement suited to the work; no fixed roster is required.
+Other agents that implement use full Pi sessions in the selected workspace with
+its tools, instructions, extensions, trust and model configuration. Report a
+missing capability instead of silently substituting a reduced worker loop.
 
-Follow the task's instructions for dividing work first, then the session's
-instructions. With neither, choose the arrangement by the task.
-The invoking session can investigate, implement, and verify substantive work
-itself, collaborate, delegate, or use a dedicated coordinator.
-
-When other agents implement, use full Pi sessions with the selected workspace's
-resources, instructions, tools, extensions, trust decisions, and model
-configuration. A headless host is not a TUI-parity claim. A missing capability,
-failed bootstrap, or rejected trust decision is explicit. Do not silently
-substitute a reduced worker loop or separate implementation backend for a full
-session and call it full-session delivery.
-
-If you ask a collaborator to help choose an approach, share the open question
-before the choice is settled. Share discoveries that change another task while
-they still affect the work. Auxiliary helpers remain distinct from full-session
-implementation.
-
-Keep concurrent edits disjoint. The edit boundary follows the work, such as
-one behaviour with its implementation, tests, and documentation, not a file
-count. Agree who performs each shared change, such as a merge, activation, or
-push, before acting on the same resource. Merge branches through plain Git
-under the [development workflow](conventions/worktrees.md); no sibling source
-synchronization or promotion command exists.
+If a peer helps choose, share the open question before you settle it. Share
+findings while they still change the other person's task. Keep concurrent edits
+disjoint around behaviour, including its tests and docs. Resolve who performs
+each shared change before it happens. Control only your own workers and resources;
+use the [development workflow](conventions/worktrees.md) for integration.
 
 ## Accept the outcome, not just the changes
 
-Keep the exact result reference that each answer-bearing dispatch returns. The
-reference identifies admitted work, not its completion or acceptance. Creation
-receipts, names, reports, timer IDs, thread posts, and ordinary-primary messages
-do not identify native results. Without declared work, a final answer settles
-the original request once; put the substantive result or exact blocker there.
+Keep the [exact admitted result reference](../extensions/agent/README.md#read-peer-results).
+A native final answer settles the original request unless the recipient has
+[declared background work](../extensions/agent/README.md#declared-background-work).
+Then a state note is not the result. Only completion sends the final report. An
+ordinary coordinator with only delegated work outstanding uses
+[ordinary yield](../extensions/agent/README.md#state-note-of-an-ordinary-session).
+Read committed results immediately or resume on delivery; do not wait in a tool,
+poll, or build another result buffer. Admission, placement, settlement and
+acceptance are different facts.
 
-A native agent uses [declared background work](../extensions/agent/README.md#declared-background-work)
-when its routed task remains incomplete after the current run. Its state note is
-not the result; only completion of the declared work sends the final report.
-An ordinary session has no `agent_work`. It uses
-[ordinary yield](../extensions/agent/README.md#state-note-of-an-ordinary-session)
-when only work it sent to agents remains open. Results arrive as events; do not
-poll.
+Inspect real changes and their defining sources. For independent review, the
+[brief preview](../extensions/agent/README.md#briefs) shows the assignment, not
+all context. Use the registry's [observed context paths](../extensions/registry/README.md#evidence-and-observation)
+when source exposure matters. Hand off the exact evidence-only result, or the
+[document and revision](../extensions/markdown/README.md#read-tool) when the
+recipient has access. A reference does not grant access.
 
-Read the Agent [result contract](../extensions/agent/README.md#read-peer-results)
-for immediate result reads, answer continuations and receipt-reference pages.
-A result notice carries the answer inline up to the bound that the contract
-states, and names the exact call that reads the rest of a longer answer. A
-recipient that needs the rest spends one more request on it, so put the
-conclusion first in a long answer.
-Result inspection neither withdraws nor acknowledges normal delivery. A report,
-a result and a new request retain their own meaning and routes when they join
-the same run.
+Test the promised change on the selected use path when it decides acceptance.
+A sketch explores an idea, a dispatch check tests delivered input, and an
+observed use tests what happened under its conditions. Use applicable evidence
+first. When comparative benefit decides, match the baseline and candidate on the
+plain request, facts, authority and relevant conditions. Do not put candidate-only
+methods or artifacts in the baseline. If both reach the outcome, keep only an
+advantage supported on the same task, such as lower effort, context, time or cost.
+Repeat samples when material variation warrants it; one pair is not a reliability
+claim. Do not change the acceptance target after seeing the result.
 
-For an independent review, the [brief preview](../extensions/agent/README.md#briefs)
-shows what the coordinator assigned. If the source of a project instruction
-matters, the reviewer can use `registry` with `kind: "context_file"` to check
-[observed paths](../extensions/registry/README.md#evidence-and-observation)
-without reading their contents. Those paths do not list everything the reviewer saw.
-
-When a reviewer needs evidence before a lead's judgment, pass the producer's
-[exact evidence-only result](../extensions/agent/README.md#read-peer-results).
-If the evidence is already a stored document, send its full ID and the
-[revision that contains the evidence](../extensions/markdown/README.md#read-tool)
-to a recipient with access to the same store. Keep the judgment out of the
-selected text and visible titles. A reference selects a record; it does not
-grant access or prevent the reader from consulting other available records.
-
-Prompt admission, idle state, provider completion, and task acceptance are
-different facts. After an execution unit settles, inspect its real changes and
-the defining sources for consequential claims. Reconcile checks and release
-state with the task contract. Read public transcript/result content when a
-summary omits evidence; a stash lifecycle or task label does not prove completion.
-
-Return to the selected operator task. Check whether the result actually makes
-that task easier or more capable and what burden remains. When that difference
-decides acceptance, exercise a realistic use path at the layer that owns the
-claim. For example, a capability meant to reduce manual handoffs needs evidence
-of the resulting task flow, not only valid generated instructions. A hypothetical
-example develops an idea; a controlled dispatch test establishes delivered input;
-an observed use establishes what happened under its stated conditions. None
-alone proves general model quality or operator value.
-
-When comparative benefit decides acceptance, use a meaningful comparison against
-the plain request recorded in the use path. A repair, removal or maintenance
-change is accepted on evidence of its required contract and the repository's final
-checks; it does not automatically require a paired paid trial. Use applicable
-existing evidence before selecting new runs. Compare candidate and baseline under
-matched facts, authority and relevant execution conditions. Include an artifact
-form in the before arm only when the operator's own request names it; leave
-candidate-only methods and checklists out. A distorted baseline cannot establish
-benefit.
-
-If the baseline reaches the selected outcome, retain the candidate's benefit claim
-only when evidence supports its stated cost or reliability advantage. Choose
-repeated matched samples when consequential variation makes that distinction
-material; neither a single pair nor a fixed quota establishes general reliability.
-Count context, output, time and operating cost on the same task. An unrequested
-artifact is cost, not benefit. Do not rewrite acceptance around a benefit noticed
-only after comparison; treat that observation as a different proposal. An operator
-selection or proof waiver governs its named scope; keep unsupported benefits
-explicit without restoring the waived veto.
-
-Required checks still bind under the repository's single completion policy and
-final-verification owner. Reuse evidence that remains applicable to the composed
-candidate and execution conditions; check invalidated evidence and uncovered
-interactions. A new worker, review, commit or release milestone alone does not
-justify another complete run. Run the checks the change can break once, then
-commit. Tests, counts, source existence,
-generated text and worker summaries do not replace required outcome evidence.
-Use proportionate evidence that reaches the actual claim, not a new framework,
-recurring journal or operator ceremony. An unavailable necessary layer blocks its
-dependent conclusion or act; it does not establish success.
-
-Return applicable findings to the same execution owner and verify the repaired
-contract. Select permanent regression protection for meaningful future value
-against lifecycle cost. Give every finding its repository-required disposition:
-fixed with the repaired contract verified, shown false with source evidence, or
-blocked with the exact unavailable layer. Challenge contracts and evidence;
-repeating the author's commands alone does not establish independent review.
-Bound review to the selected outcome and required safety and completion checks;
-reject unrelated expansion rather than grow recursive audits.
+Repairs, removals and maintenance do not automatically need a paid pair. Verify
+the affected contracts and follow the repository's completion policy. Reuse
+applicable checks; rerun invalidated checks and cover new interactions, not each
+milestone. Test counts, generated text and summaries do not prove operator value.
+Return findings to the execution owner. Give each finding the repository-required
+disposition and verify repairs at the owning layer. Name any unavailable layer
+that blocks the claim or act, and keep an operator waiver scoped to what it covers.
 
 ## Preserve continuity and ownership
 
-Use native compaction and session controls, not another scheduler, worker store,
-model loop, telemetry stream, or permanent task journal. Before capacity limits,
-preserve purpose, selected use path, authority, source qualifications, acceptance,
-open findings, owned sessions, and the next action through an existing continuity
-surface when session context alone does not suffice.
-
-Inspect the registered continuity contract. The self-compaction path accepts a
-bounded agent-authored summary, applies it at the completed tool boundary, and
-continues the same native run. Preserve the governing frame; compaction neither
-reconstructs omitted decisions nor certifies completion. Do not type a slash
-command into the operator's editor. Follow the public control's target guards;
-do not retry a refused self-control through another name.
-Compaction through another session's controller uses native summarization at
-the next native boundary; active work and queued input continue.
-
-Before coordinator exit, resolve every live worker: integrate useful results,
-retain a declared continuation for unfinished work, redirect changed work, or
-stop superseded work with its public control. A saved handover
-does not transfer process ownership. Use durable execution only when its public
-contract covers the needed lifetime and the operator's authority permits it.
-
-Keep delivery acknowledgment separate from task acceptance. Inspect the
-requested outcome before accepting the task. When a result's route, a dead or
-parked recipient, or a repeated notice affects the next act, read
-[Agent recovery and delivery](../extensions/agent/README.md#recovery-and-delivery)
-for route distinctions, retention, wake behaviour, and the at-least-once
-delivery contract.
+Use existing [context controls](../extensions/agent/README.md#context-continuity).
+Before context loss, preserve purpose, authority, qualified evidence, acceptance,
+open findings, owned workers and the next action. A summary does not restore
+omitted authority. Do not type commands into the operator's editor to control
+another session. Before exit, integrate useful results, declare unfinished work,
+redirect changed work or stop superseded workers. A handover never transfers
+process ownership. Use [recovery and delivery](../extensions/agent/README.md#recovery-and-delivery)
+when a missing result, parked recipient or version refusal affects the next act.
 
 ## Deliver and report
 
-The kickoff states the invocation's grant and reservations;
-[Evo authority](../extensions/evo/README.md#authority) describes them.
+Follow the [development workflow](conventions/worktrees.md) and invocation grant.
+Land accepted work on `main`; activate when the outcome needs running code;
+publish within authority. Publication does not hold landing or activation. Check
+actual branch, commit, activation and remote state. Before push inspect the entire
+outgoing diff against current remote `main`, exclude unrelated work, and do not
+replay a commit already there. An unmerged plan is not delivery. Finish the
+independent authorised steps if one step is blocked.
 
-Delivery follows the [development workflow](conventions/worktrees.md): land the
-accepted result on `main`, activate it when the outcome needs running code, and
-publish when no operator restriction holds publication. Publication does not
-hold landing or activation. Establish confidence through applicable
-evidence, substantive review and the repository's verification rules, and run
-the checks the change can break before landing. Before a push, verify the
-established remote main from current Git evidence and inspect the complete
-outgoing diff. Exclude unrelated commits and resources. If a candidate commit
-already appears on remote main, report that state without replaying it. Preserve
-unrelated configured activation and settings.
-
-A plan or an unmerged branch is not completion for an accepted high-confidence
-improvement. End when the accepted result is on `main`, is live where the
-outcome needs running code, and every further authorized act is done or reported
-with the exact boundary that holds it. Report publication as its own state.
-Verify actual branch, commit, activation, and publication state for each granted
-step. Stop only the affected step at a missing fact, check, or authority, and
-finish independent authorized work.
-
-Return one integrated chat result under the [chat reporting rule](../AGENTS.md).
-Compare the actual result with the promised operator benefit on the same selected
-use path; name benefits that remain unsupported rather than infer them from
-delivered code. State material limits and blocked decisions that affect
-acceptance, use, or the next action. No operator-curated report or intermediate
-artifact is required. Retain what the run taught in its owning layer, as the
-harness skill's closure describes.
+Give one integrated result under the [chat reporting rule](../AGENTS.md).
+Compare the delivered use path with the promised benefit. Name unsupported
+benefits, material limits and the exact boundary of each blocked act. No separate
+operator-curated report is required.
 
 ### No-change, inconclusive, and blocked work
 
-Before no-change, assess value-creation opportunities as well as defects. Return
-scoped no-change only when bounded creative development yields no worthwhile
-contribution and no concrete lead merits further development in that scope.
-Name possibilities considered, how they were developed or checked, and why they
-do not justify change. If no plausible possibility emerged, explain the explored
-scope and reasoning without inventing one. Passing checks, sparse history,
-rejected repairs, and task size alone do not justify no-change. Do not claim the
-whole harness has no useful work.
-
-An investigation whose bounded evidence cannot decide between live alternatives
-ends inconclusive: name the alternatives, the evidence that would decide them,
-and its cost. Do not manufacture a change to end a run; a change count is not an
-evolution target. Conversely, one cosmetic edit does not complete a run while the
-requested operational improvements remain achievable within its authority.
-
-A worthwhile contribution that needs an unavailable fact, capability, or
-authority is blocked, not worthless. Name the boundary and affected act. A
-boundary that prevents exploration permits a blocked result without fabricated
-candidates; a candidate-specific boundary does not end independent authorized
-work.
+Return scoped no-change when reasonable exploration of value and defects finds
+no worthwhile contribution or live lead. Say what you considered and why it does
+not warrant change. Do not invent a candidate or infer from passing checks that
+there is no useful work. If evidence cannot decide between live alternatives,
+report inconclusive and name the evidence that would distinguish them. If a
+worthwhile act needs unavailable authority, evidence or capability, report it as
+blocked and finish independent work. A blocker that prevents exploration does not
+require fabricated candidates.
 
 ## Host lifetime
 
-Evo's [modes and lifetime](../extensions/evo/README.md#modes-and-lifetime) define
-how the command reaches a session and why command return does not establish
-completion. Before live verification of a changed extension, and before an
-activation that reaches running processes, follow
-[storage host retirement](pi-durable-harness.md#storage-host-retirement) for
-reload, retained owners, fresh host processes, and safe source selection.
-
-See [Evo](../extensions/evo/README.md), [worktrees](conventions/worktrees.md), and
-[Pi host contracts](pi-durable-harness.md) for invocation, delivery, and runtime
-boundaries.
+Command return is not task completion. See
+[Evo modes and lifetime](../extensions/evo/README.md#modes-and-lifetime). Before
+live verification or activation that reaches running hosts, use the
+[storage host retirement contract](pi-durable-harness.md#storage-host-retirement)
+for retained owners, fresh processes and source selection.
