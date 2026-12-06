@@ -138,10 +138,8 @@ test("loaded tools preserve a note through correction, review, retirement, react
 						}
 						assert.deepEqual(searchOutput.errors(event.structuredContent), []);
 						assert.deepEqual(event.structuredContent, event.details);
-						assert.deepEqual(
-							event.structuredContent,
-							JSON.parse(event.content[0].type === "text" ? event.content[0].text : ""),
-						);
+						const text = JSON.parse(event.content[0].type === "text" ? event.content[0].text : "");
+						assert.equal(text.nextCursor, (event.structuredContent as JsonObject).nextCursor);
 					});
 					pi.registerProvider("memory-lifecycle-fixture", {
 						baseUrl: "https://memory.invalid",

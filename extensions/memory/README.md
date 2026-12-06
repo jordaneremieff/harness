@@ -235,7 +235,10 @@ serialization of progressively shorter full pages.
 
 `memory_search` declares an explicit output schema and returns that same public
 page as `structuredContent`. Native codemode scripts receive an object, not a JSON
-string. Model-facing text and native-card `details` retain the existing page.
+string. Tool cards keep the full page in `details`. JSON for the model keeps the rows,
+source evidence, and cursor, with a short `coverage` string and any issue details.
+Complete scans report `"coverage":"complete"`; gaps say what was missed and what
+remains unknown. The model text omits scanner bookkeeping and redundant counts.
 No scanner buffers, ranking scores, store handles, or additional source fields
 enter the structured result. Its serialized page keeps the same 48 KiB bound.
 Browse notes omit `digest` and `rank`; query hits include them. Retained raw cues
@@ -313,13 +316,15 @@ frontmatter links as prose references. The advisory scan visits up to 4,096
 directory entries. Mentions and intermediate replacement links share the limit
 of 128 header prefixes (8 KiB each) and the 100 ms time budget. The same
 16-hop, reciprocal-link check applies as in [search](#memory_search). Self-references, `README`, prior
-revisions and continuation pages produce no such list. The same JSON page reaches
-the model and tool details.
+revisions and continuation pages produce no such list. JSON for the model keeps the
+source fragment, read identity, continuation, lifecycle, and warnings. Tool `details`
+retain the full page, including counts of bytes and Unicode code points.
 
-At most 25 stale subjects are returned. `staleReferenceCoverage` appears when a
+At most 25 stale subjects are returned. In `details`, `staleReferenceCoverage` appears when a
 bound or an unavailable source leaves gaps, or the list omits matches. `count`
-is the observed match count; `complete: false` means others remain unknown. A
-note digest binds the note bytes, not the current status of other notes.
+is the observed match count; `complete: false` means others remain unknown. The
+model text summarises these gaps in `coverage`. A note digest binds the note bytes,
+not the current status of other notes.
 
 Every note page also returns `freshness`: the UTC `evaluatedOn` date, declared
 `verified` and `verifiedDate`, `policy`, `reviewAfter`, `deadline`, `concern`,
@@ -328,11 +333,12 @@ Deadline states are `due`, `not-due`, `unscheduled`, and `unknown`; no state lab
 a note simply fresh. Malformed fields remain readable with a problem instead of
 normalization. Historical pages interpret those old declarations, not the current note.
 
-On the first page of a current active note, `reviewGuidance` appears for `before-use`,
-a due review date, or an unresolved concern. It directs you to check the defining
-source and identifies when a durable correction or review is appropriate. The read
-never changes the note. Routine source checks need no write, and unavailable sources
-do not confirm a claim. Other reads omit the guidance.
+On the first page of a current active note, `details.reviewGuidance` appears for
+`before-use`, a due review date, or an unresolved concern. This guidance directs
+you to check the defining source and identifies when to correct or review a note.
+The model text omits the `before-use` guidance already in the memory guidelines.
+Other reads omit the guidance. The read never changes the note. Routine source
+checks need no write, and unavailable sources do not confirm a claim.
 
 - `on-change` applies to standing preferences, decisions, and explicitly version-scoped
   facts. Contrary evidence or changed scope requires review.
@@ -356,6 +362,8 @@ slug with `nextCursor` until null, including empty pages with unavailable entrie
 The subject inventory has the same 16,384-entry hard capacity and overflow lookahead.
 New or removed entries invalidate the cursor. Listing reads names and file metadata,
 not historical bodies; digest validation occurs during `memory_read`.
+JSON for the model keeps the revision rows, any plan, the exact cursor, and a short
+`coverage` string. Tool `details` retain the full coverage record.
 
 Pass an exact `revision` from this list to `memory_read`. The read returns those
 prior bytes, never the current note as a substitute. The revision ID remains visible
@@ -864,8 +872,10 @@ host exceeds the limit, it discards the least recently used snapshot. The next
 request for that conversation builds a fresh snapshot, as does the first render
 after a host restart or a committed compaction marker. Otherwise, renders reuse
 the snapshot across tool rounds and runs. Native results use `output` for
-model-visible text and `details`
-for the ordinary tool details. `memory_search` declares `structuredOutputSchema`
+the same compact text as the ordinary tools and `details` for the full result.
+Successful mutations keep the `Memory updated` notice and a compact JSON receipt.
+The full receipt stays in `details`. Errors and refusal reasons are unchanged.
+`memory_search` declares `structuredOutputSchema`
 and returns its bounded page as `structuredOutput` for nested callers. Other
 memory tools have no structured schema; nested callers receive their bounded text.
 The ordinary form retains `content`, `outputSchema`, and `structuredContent`.

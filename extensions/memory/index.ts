@@ -24,7 +24,10 @@ import {
 	MEMORY_SEARCH_GUIDELINES,
 	MEMORY_TOOL_DESCRIPTIONS,
 	MEMORY_WRITE_GUIDELINES,
+	memoryHistoryText,
 	memoryMutationResult,
+	memoryReadText,
+	memorySearchText,
 	memoryToolArguments,
 } from "./tool-contract.ts";
 
@@ -32,7 +35,7 @@ async function mutation(root: string, signal: AbortSignal | undefined, operation
 	const abortedBeforeExecution = signal?.aborted;
 	try {
 		const details = await withFileMutationQueue(join(root, ".memory-write.lock"), async () => operation());
-		return memoryMutationResult(root, details);
+		return memoryMutationResult(details);
 	} catch (error) {
 		if (abortedBeforeExecution || !(error instanceof MemoryWriteError)) throw error;
 		return { isError: true, content: [{ type: "text" as const, text: error.message }], details: error.receipt };
@@ -83,7 +86,7 @@ export default function memory(pi: ExtensionAPI): void {
 		async execute(_id, args: Static<typeof memoryToolArguments.search.parameters>, signal) {
 			const details = await searchMemory(memoryRoot(configuredDir()), args, signal);
 			return {
-				content: [{ type: "text", text: JSON.stringify(details) }],
+				content: [{ type: "text", text: memorySearchText(details) }],
 				details,
 				structuredContent: details as JsonObject,
 			};
@@ -96,7 +99,7 @@ export default function memory(pi: ExtensionAPI): void {
 		...memoryToolArguments.read,
 		async execute(_id, args: Static<typeof memoryToolArguments.read.parameters>, signal) {
 			const details = await readMemory(memoryRoot(configuredDir()), args, signal);
-			return { content: [{ type: "text", text: JSON.stringify(details) }], details };
+			return { content: [{ type: "text", text: memoryReadText(details) }], details };
 		},
 	});
 	registerTool({
@@ -106,7 +109,7 @@ export default function memory(pi: ExtensionAPI): void {
 		...memoryToolArguments.history,
 		async execute(_id, args: Static<typeof memoryToolArguments.history.parameters>, signal) {
 			const details = await historyMemory(memoryRoot(configuredDir()), args, signal);
-			return { content: [{ type: "text", text: JSON.stringify(details) }], details };
+			return { content: [{ type: "text", text: memoryHistoryText(details) }], details };
 		},
 	});
 	registerTool({

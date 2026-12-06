@@ -1,6 +1,8 @@
 import { arr, bool, int, num, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
 import { REVISION_PATTERN } from "./history.ts";
+import type { Lifecycle } from "./note-identity.ts";
 import { preflightRetrievalArguments } from "./retrieval.ts";
+import type { memorySearchOutputSchema } from "./search-output.ts";
 import { DIGEST, preflightMutationArguments, SLUG, WRITE_REVIEW_POLICY_HELP, type WriteReceipt } from "./store.ts";
 
 /**
@@ -223,19 +225,183 @@ export const MEMORY_GUIDELINES: readonly string[] = [
 	...MEMORY_REVIEW_GUIDELINES,
 ];
 
+type SearchPage = Static<typeof memorySearchOutputSchema>;
+
+function searchCoverageText(page: SearchPage): string {
+	const { coverage, scan, returned, pageSize, pageOffset, totalMatches } = page;
+	const gaps: string[] = [];
+	if (!scan.complete)
+		gaps.push(`window covers candidates ${scan.windowStart + 1}–${scan.windowEnd} of ${coverage.totalCandidates}`);
+	if (scan.windowStart > 0) gaps.push("earlier windows were not reread");
+	if (scan.windowStart > 0 && !coverage.traversalComplete)
+		gaps.push(`${coverage.traversedCandidates} of ${coverage.totalCandidates} candidates traversed`);
+	if (scan.unavailableNotes) gaps.push(`unavailable notes: ${scan.unavailableNotes}`);
+	if (scan.issueCount) {
+		const omitted = scan.issueCount - (scan.issues?.length ?? 0);
+		gaps.push(`scan issues: ${scan.issueCount}${omitted > 0 ? `, details omitted: ${omitted}` : ""}`);
+	}
+	if (returned < pageSize && pageOffset + returned < totalMatches)
+		gaps.push(`result size bound limited this page to ${returned} of ${pageSize} requested rows`);
+	return gaps.length ? `incomplete: ${gaps.join("; ")}; empty pages do not establish absence` : "complete";
+}
+
+function lifecycleProjection(lifecycle: Lifecycle) {
+	const { supersededBy, ...fields } = lifecycle;
+	return lifecycle.status === "active" && supersededBy === null ? fields : lifecycle;
+}
+
+function freshnessProjection(freshness: object) {
+	return Object.fromEntries(
+		Object.entries(freshness).filter(([key, value]) => {
+			if (["reviewAfter", "concern", "lastReview", "retirement"].includes(key)) return value !== null;
+			if (key === "problems" && Array.isArray(value)) return value.length > 0;
+			return true;
+		}),
+	);
+}
+
+export function memorySearchText(details: Record<string, unknown>): string {
+	const page = details as SearchPage;
+	const {
+		ok,
+		kind,
+		root,
+		detail,
+		pageSize,
+		returned,
+		scan,
+		search,
+		notes,
+		corpusEmpty,
+		excludedRetired,
+		totalNotes,
+		totalMatches,
+		...fields
+	} = page;
+	const {
+		complete,
+		notesSearched,
+		unavailableNotes,
+		maxSourceBytes,
+		excludedRetired: repeatedExcludedRetired,
+		...diagnostics
+	} = search ?? {};
+	return JSON.stringify({
+		...fields,
+		coverage: searchCoverageText(page),
+		...(totalNotes === notes.length ? {} : { totalNotes }),
+		...(totalMatches === notes.length ? {} : { totalMatches }),
+		...(corpusEmpty === false ? {} : { corpusEmpty }),
+		...(excludedRetired ? { excludedRetired } : {}),
+		...(scan.issues?.length ? { scan: { issues: scan.issues } } : {}),
+		notes: notes.map(({ freshness, lifecycle, omittedReplacedMatches, missing, ...note }) => ({
+			...note,
+			lifecycle: lifecycleProjection(lifecycle),
+			...(freshness == null ? {} : { freshness: freshnessProjection(freshness) }),
+			...(omittedReplacedMatches ? { omittedReplacedMatches } : {}),
+			...(missing?.length ? { missing } : {}),
+		})),
+		...(search === undefined ? {} : { search: diagnostics }),
+	});
+}
+
+type ReferenceCoverage = { complete: boolean; entriesVisited: number; notesChecked: number };
+
+function referenceCoverageText(coverage: ReferenceCoverage, count: number, displayed: number): string {
+	const gaps: string[] = [];
+	if (!coverage.complete)
+		gaps.push(
+			`reference check incomplete after ${coverage.entriesVisited} entries and ${coverage.notesChecked} notes; other references remain unknown`,
+		);
+	if (count > displayed) gaps.push(`${count - displayed} observed references omitted`);
+	return gaps.length ? `incomplete: ${gaps.join("; ")}` : "complete";
+}
+
+export function memoryReadText(details: Record<string, unknown>): string {
+	const {
+		ok,
+		kind,
+		root,
+		file,
+		sourceBytes,
+		maxSourceBytes,
+		totalCodePoints,
+		contentCodePoints,
+		freshness,
+		lifecycle,
+		reviewGuidance,
+		staleReferenceCoverage,
+		...fields
+	} = details;
+	const facts = freshness as { policy: string } | null;
+	const state = lifecycle as Lifecycle | null;
+	const references = staleReferenceCoverage as (ReferenceCoverage & { count: number }) | undefined;
+	const referenceCount = (fields.staleReferences as unknown[] | undefined)?.length ?? 0;
+	return JSON.stringify({
+		...fields,
+		...(state === null ? {} : { lifecycle: lifecycleProjection(state) }),
+		...(facts === null ? {} : { freshness: freshnessProjection(facts) }),
+		...(facts?.policy === "before-use" ? {} : { reviewGuidance }),
+		...(references ? { coverage: referenceCoverageText(references, references.count, referenceCount) } : {}),
+	});
+}
+
+type HistoryCoverage = {
+	totalRevisions: number;
+	excludedEntries: number;
+	unavailable: number;
+	issues: unknown[];
+};
+
+export function memoryHistoryText(details: Record<string, unknown>): string {
+	const { ok, kind, returned, coverage, plan, revisions, ...fields } = details;
+	const { totalRevisions, excludedEntries, unavailable, issues } = coverage as HistoryCoverage;
+	const { unavailable: repeatedUnavailable, digestsVerified, ...planFields } = (plan ?? {}) as Record<string, unknown>;
+	const gaps: string[] = [];
+	if (excludedEntries) gaps.push(`${excludedEntries} entries are not recognised revisions`);
+	if (unavailable) gaps.push(`${unavailable} unavailable revisions`);
+	if (unavailable > issues.length) gaps.push(`${unavailable - issues.length} issue details omitted`);
+	const status = gaps.length ? `incomplete: ${gaps.join("; ")}; unavailable captures remain unknown` : "complete";
+	return JSON.stringify({
+		...fields,
+		revisions,
+		coverage: `${status}; note bodies and digests not checked`,
+		...(totalRevisions !== (revisions as unknown[]).length ? { totalRevisions } : {}),
+		...(issues.length ? { issues } : {}),
+		...(plan === undefined ? {} : { plan: planFields }),
+	});
+}
+
 /** Model-visible text shared by the ordinary mutation result and the durable tool content. */
-export function memoryMutationText(root: string, details: WriteReceipt): string {
-	const notice = details.written
-		.filter((file) => file !== "README.md")
-		.map((file) => `Memory updated: ${file}`)
-		.join("\n");
-	return `${details.initialized ? `Memory initialized: ${root}\n` : ""}${notice}\n${JSON.stringify(details)}`;
+export function memoryMutationText(details: WriteReceipt): string {
+	const { ok, initialized, captured, notWritten, historyOmitted, affectedReferences, ...receipt } = details;
+	const { coverage, count, notes, ...referenceFields } = affectedReferences ?? {};
+	const references = coverage &&
+		count !== undefined &&
+		notes && {
+			...referenceFields,
+			...(notes.length ? { notes } : {}),
+			...(count > notes.length ? { count } : {}),
+			coverage: referenceCoverageText(coverage, count, notes.length),
+		};
+	const projection = {
+		...receipt,
+		...(initialized ? { initialized } : {}),
+		...(captured.length ? { captured: captured.map(({ bytes, ...identity }) => identity) } : {}),
+		...(historyOmitted.length ? { historyOmitted } : {}),
+		...(notWritten.length ? { notWritten } : {}),
+		...(references === undefined ? {} : { affectedReferences: references }),
+	};
+	return [
+		...details.written.filter((file) => file !== "README.md").map((file) => `Memory updated: ${file}`),
+		JSON.stringify(projection),
+	].join("\n");
 }
 
 /** Ordinary Pi result envelope for one corpus mutation. */
-export function memoryMutationResult(root: string, details: WriteReceipt) {
+export function memoryMutationResult(details: WriteReceipt) {
 	return {
-		content: [{ type: "text" as const, text: memoryMutationText(root, details) }],
+		content: [{ type: "text" as const, text: memoryMutationText(details) }],
 		details,
 	};
 }

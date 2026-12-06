@@ -185,7 +185,7 @@ test("registered jobs round-trip source evidence and serialize concurrent update
 		const page = await call(all.get("memory_search") as Registered, args);
 		assert.deepEqual(searchOutput.errors(page.structuredContent), []);
 		assert.equal(page.structuredContent, page.details);
-		assert.deepEqual(page.structuredContent, JSON.parse(page.content[0].text));
+		assert.equal(JSON.parse(page.content[0].text).nextCursor, page.structuredContent?.nextCursor);
 		assert.ok(Buffer.byteLength(JSON.stringify(page.structuredContent)) + 1 <= 48 * 1024);
 		assert.deepEqual(Object.keys(page).sort(), ["content", "details", "structuredContent"]);
 		assert.equal(page.details.detail, args.detail ?? false);
@@ -383,10 +383,10 @@ test("review and retirement adapters share receipts, preserve signals, and seria
 	assert.equal(retired.details.initialized, false);
 	assert.deepEqual((retired.details.affectedReferences as { notes: string[] }).notes, ["editor-notes"]);
 	assert.match(retired.content[0].text, /Review affected statements in this pass/);
-	assert.deepEqual(JSON.parse(retired.content[0].text.split("\n").at(-1) as string), retired.details);
+	assert.deepEqual(JSON.parse(retired.content[0].text.split("\n").at(-1) as string).written, retired.details.written);
 	const read = await call(all.get("memory_read") as Registered, { slug: "editor-notes" });
 	assert.deepEqual(read.details.staleReferences, [{ slug: "editor-choice", status: "retired", supersededBy: null }]);
-	assert.deepEqual(JSON.parse(read.content[0].text), read.details);
+	assert.deepEqual(JSON.parse(read.content[0].text).staleReferences, read.details.staleReferences);
 	const reactivation = {
 		slug: input.slug,
 		expectedDigest: retired.details.digest as string,

@@ -20,7 +20,10 @@ import {
 import {
 	MEMORY_GUIDELINES,
 	MEMORY_TOOL_DESCRIPTIONS,
+	memoryHistoryText,
 	memoryMutationText,
+	memoryReadText,
+	memorySearchText,
 	memoryToolArguments,
 } from "./tool-contract.ts";
 
@@ -138,14 +141,14 @@ export function createMemoryContribution(
 			const searchResult = (details: Record<string, unknown>) => {
 				const structured = details as Durable.JsonObject;
 				return {
-					output: [{ type: "text" as const, text: JSON.stringify(details) }],
+					output: [{ type: "text" as const, text: memorySearchText(details) }],
 					structuredOutput: structured,
 					details: structured,
 				};
 			};
 			// The other ordinary reads return the page as details only.
-			const plainResult = (details: Record<string, unknown>) => ({
-				output: [{ type: "text" as const, text: JSON.stringify(details) }],
+			const plainResult = (text: string, details: Record<string, unknown>) => ({
+				output: [{ type: "text" as const, text }],
 				details: details as Durable.JsonObject,
 			});
 			const mutation = async (
@@ -157,7 +160,7 @@ export function createMemoryContribution(
 				try {
 					const details = await withFileMutationQueue(join(root, ".memory-write.lock"), async () => operation());
 					return {
-						output: [{ type: "text" as const, text: memoryMutationText(root, details) }],
+						output: [{ type: "text" as const, text: memoryMutationText(details) }],
 						details: { ...details },
 					};
 				} catch (error) {
@@ -204,7 +207,7 @@ export function createMemoryContribution(
 						replay: "safe",
 						execute: async (args, _api, context) => {
 							const details = await readMemory(memoryRoot(configuredDir()), args, context.abortSignal);
-							return plainResult(details);
+							return plainResult(memoryReadText(details), details);
 						},
 					}),
 					defineTool({
@@ -214,7 +217,7 @@ export function createMemoryContribution(
 						replay: "safe",
 						execute: async (args, _api, context) => {
 							const details = await historyMemory(memoryRoot(configuredDir()), args, context.abortSignal);
-							return plainResult(details);
+							return plainResult(memoryHistoryText(details), details);
 						},
 					}),
 					defineTool({

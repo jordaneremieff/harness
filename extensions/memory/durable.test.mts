@@ -308,36 +308,36 @@ test("drives one model-issued call per memory tool in a real Harness over Memory
 		const mutations = ["memory_write", "memory_edit", "memory_review", "memory_retire"].map(resultFor);
 
 		const searchPage = JSON.parse(messageText(search)) as Record<string, unknown>;
-		assert.equal(searchPage.kind, "index");
-		assert.equal(searchPage.detail, false);
+		assert.equal(searchPage.coverage, "complete");
+		assert.equal(nativeDetails(search).detail, false);
 		for (const note of searchPage.notes as Array<Record<string, unknown>>) {
 			assert.equal(note.formulations, undefined);
 			assert.equal((note.freshness as Record<string, unknown> | undefined)?.evaluatedOn, undefined);
 		}
-		assert.deepEqual(nativeDetails(search), searchPage);
+		assert.equal(searchPage.nextCursor, nativeDetails(search).nextCursor);
 		assert.equal(Object.hasOwn(nativeDetails(search), "structuredContent"), false);
 
 		const readPage = JSON.parse(messageText(read)) as Record<string, unknown>;
-		assert.equal(readPage.kind, "note");
+		assert.equal(readPage.source, "note");
 		assert.equal(readPage.hasMore, false);
 		assert.equal(readPage.nextOffset, null);
 		assert.deepEqual(readPage.staleReferences, [
 			{ slug: "past-editor", status: "superseded", supersededBy: "editor-choice" },
 		]);
 		assert.match(readPage.staleReferenceGuidance as string, /read its replacement/);
-		assert.deepEqual(nativeDetails(read), readPage);
+		assert.equal(readPage.content, nativeDetails(read).content);
 		assert.equal(Object.hasOwn(nativeDetails(read), "structuredContent"), false);
 
 		const historyPage = JSON.parse(messageText(history)) as Record<string, unknown>;
-		assert.equal(historyPage.kind, "history");
-		assert.deepEqual(nativeDetails(history), historyPage);
+		assert.equal(historyPage.slug, nativeDetails(history).slug);
+		assert.deepEqual(historyPage.revisions, nativeDetails(history).revisions);
 		assert.equal(Object.hasOwn(nativeDetails(history), "structuredContent"), false);
 
 		for (const message of mutations) {
 			const details = nativeDetails(message);
 			assert.equal(details.ok, true);
 			assert.equal(Object.hasOwn(details, "structuredContent"), false);
-			assert.ok(messageText(message).endsWith(JSON.stringify(details)));
+			assert.equal(JSON.parse(messageText(message).split("\n").at(-1) as string).digest, details.digest);
 		}
 		assert.match(messageText(write), /^Memory updated: durable-note\.md\n/);
 		const retireMessage = resultFor("memory_retire");
@@ -363,8 +363,8 @@ test("drives one model-issued call per memory tool in a real Harness over Memory
 		assert.ok(detailedResult);
 		assert.equal(detailedResult.isError, false);
 		const detailedPage = JSON.parse(messageText(detailedResult)) as Record<string, unknown>;
-		assert.equal(detailedPage.detail, true);
-		assert.deepEqual(nativeDetails(detailedResult), detailedPage);
+		assert.equal(nativeDetails(detailedResult).detail, true);
+		assert.equal(detailedPage.nextCursor, nativeDetails(detailedResult).nextCursor);
 		const detailedNote = (detailedPage.notes as Array<Record<string, unknown>>)[0];
 		assert.equal(
 			(detailedNote.freshness as Record<string, unknown>).evaluatedOn,
@@ -578,7 +578,7 @@ test("native codemode receives memory pages and errors through nested tool tasks
 						afterTool: async (call, result) => {
 							if (call.name !== "memory_search" || !call.parent) return undefined;
 							assert.ok(result.output?.[0]?.type === "text");
-							assert.deepEqual(result.structuredOutput, JSON.parse(result.output[0].text));
+							assert.equal(JSON.parse(result.output[0].text).coverage, "complete");
 							assert.deepEqual(result.details, result.structuredOutput);
 							return searchError ? { ...result, isError: true } : undefined;
 						},
@@ -607,7 +607,7 @@ test("native codemode receives memory pages and errors through nested tool tasks
 			assert.equal(settled.status, "done");
 		};
 		await drive(
-			'const page = await tools.memory_search({}); const read = await tools.memory_read({ slug: "editor-choice" }); text({ kind: page.kind, slug: page.notes[0].slug, readKind: JSON.parse(read).kind });',
+			'const page = await tools.memory_search({}); const read = await tools.memory_read({ slug: "editor-choice" }); text({ kind: page.kind, slug: page.notes[0].slug, readSource: JSON.parse(read).source });',
 		);
 		searchError = true;
 		await drive("const page = await tools.memory_search({}); text({ kind: page.kind, slug: page.notes[0].slug });");
@@ -625,7 +625,7 @@ test("native codemode receives memory pages and errors through nested tool tasks
 		for (const result of results) assert.equal(result.message.isError, false);
 		assert.match(messageText(results[0].message), /"kind":\s*"index"/);
 		assert.match(messageText(results[0].message), /"slug":\s*"editor-choice"/);
-		assert.match(messageText(results[0].message), /"readKind":\s*"note"/);
+		assert.match(messageText(results[0].message), /"readSource":\s*"note"/);
 		assert.match(messageText(results[1].message), /"kind":\s*"index"/);
 		assert.match(messageText(results[2].message), /missing-note/);
 		assert.doesNotMatch(messageText(results[2].message), /Read unexpectedly succeeded/);
