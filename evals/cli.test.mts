@@ -93,9 +93,13 @@ function classify(
 
 describe("CLI argument grammar", () => {
 	it("keeps suite paths and run IDs positional", async () => {
-		const suite = await captureCli(["validate", "extensions/pillars/reader-comprehension.eval.mts"]);
-		assert.equal(suite.code, 0);
-		assert.equal(suite.stderr, "");
+		const suite = spawnSync(
+			process.execPath,
+			["evals/cli.mts", "validate", "extensions/pillars/reader-comprehension.eval.mts"],
+			{ encoding: "utf8", timeout: 30_000 },
+		);
+		assert.ifError(suite.error);
+		assert.equal(suite.status, 0, suite.stderr);
 		assert.equal((JSON.parse(suite.stdout) as { valid?: boolean }).valid, true);
 		const run = await captureCli(["inspect", "missing"]);
 		assert.equal(run.code, 1);

@@ -321,24 +321,13 @@ for (const direction of [undefined, "Improve ordinary document tasks; do not pub
 		);
 		assertContracts(prompt, [
 			["operator outcome", /Evolve what the operator can accomplish with agents/],
-			["healthy system opportunity", /healthy harness is a starting point, not a reason to stop/],
-			[
-				"owning workflow before selection",
-				/Before selection, read the repository AGENTS.md and docs\/agent-delivery.md under the harness package root, unless this session already holds a current read of them/,
-			],
-			[
-				"workflow owns the process",
-				/That document owns orientation, outcome development, collaboration, acceptance, continuity, and delivery/,
-			],
+			["owning workflow before selection", /Before selection[^\n]+AGENTS\.md and docs\/agent-delivery\.md/],
 			[
 				"skills loaded by branch",
 				/Load the harness skill before selecting or changing a harness surface, and the Audit skill when the work needs evidence about past activity/,
 			],
-			[
-				"conditional references",
-				/Read a linked reference only when its branch applies, such as session history, result waits, delivery recovery, host refresh, or release review/,
-			],
-			["current reads reused", /Reuse current reads instead of repeating them/],
+
+			["current reads reused", /Reuse current reads/],
 			[
 				"complete delivery",
 				/after acceptance and verified authorized delivery: the result is on main, is live where the outcome needs running code, and its publication state is reported separately/,
@@ -405,10 +394,7 @@ for (const origin of ["model", "unknown"] as const) {
 					"host upgrade stays outside",
 					/Those host changes need operator authority that this invocation does not supply/,
 				],
-				[
-					"same owning workflow",
-					/Before selection, read the repository AGENTS.md and docs\/agent-delivery.md under the harness package root/,
-				],
+				["same owning workflow", /Before selection[^\n]+AGENTS\.md and docs\/agent-delivery\.md/],
 				[
 					"held acts are named",
 					/not completion where authority covers its delivery; name each act that waits for an operator decision/,

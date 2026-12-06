@@ -430,7 +430,7 @@ export function buildEvoKickoff(options: EvoKickoffOptions): string {
 		...authorityBlock(options.origin),
 		"",
 		"Required delivery workflow:",
-		"- Before selection, follow the harness repository's AGENTS.md and docs/agent-delivery.md. Reuse current reads and follow only relevant references.",
+		"- Before selection, read and follow the harness repository's AGENTS.md and docs/agent-delivery.md. Reuse current reads and follow only relevant references.",
 		"- Load the harness skill before selecting or changing a harness surface, and the Audit skill when the work needs evidence about past activity.",
 		`- Finish with one concise integrated chat result after acceptance and verified authorized delivery: the result is on main, is live where the outcome needs running code, and its publication state is reported separately. ${operator ? "A plan or an unmerged branch is not completion." : "A plan or an unmerged branch is not completion where authority covers its delivery; name each act that waits for an operator decision."} A scoped no-change, inconclusive, or blocked result ends the run as docs/agent-delivery.md defines it; stop only affected acts at an exact boundary and complete independent authorized work.`,
 	].join("\n");

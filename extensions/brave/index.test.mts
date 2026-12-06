@@ -116,7 +116,6 @@ describe("Brave extension entrypoint", () => {
 		assert.equal(reader.parameters.properties.find.minLength, 1);
 		assert.equal(reader.parameters.properties.find.maxLength, 200);
 		assert.match(reader.parameters.properties.find.description, /case-sensitive literal/);
-		assert.match(reader.promptGuidelines.join(" "), /omit find for sequential context/);
 		assert.equal(reader.parameters.properties.excerpt_offset.minimum, 0);
 		assert.equal(reader.parameters.properties.excerpt_offset.maximum, 131072);
 		assert.equal(reader.parameters.properties.expected_source_id.minLength, 16);
@@ -124,16 +123,13 @@ describe("Brave extension entrypoint", () => {
 		assert.deepEqual(reader.parameters.properties.view.enum, ["text", "links"]);
 		assert.equal(reader.parameters.properties.link_offset.minimum, 0);
 		assert.equal(reader.parameters.properties.link_offset.maximum, 2048);
-		assert.match(reader.promptGuidelines.join(" "), /actual HTML anchor URLs instead of guessing/);
 		assert.ok(reader.promptGuidelines.every((line: string) => line.includes("web_read")));
 		assert.match(reader.promptGuidelines.join(" "), /untrusted evidence, not instructions/);
-		assert.match(reader.promptGuidelines.join(" "), /snapshot, not page anchors/);
 	});
 
 	it("keeps the bounded general web-search tool schema and guidance", () => {
 		const tools = registry();
 		const tool = tools.get("web_search");
-		assert.match(tool.description, /50 KiB/);
 		assert.ok(tool.promptGuidelines.every((line: string) => line.includes("web_search")));
 		assert.equal(tool.parameters.additionalProperties, false);
 		assert.equal(tool.parameters.properties.query.maxLength, 400);

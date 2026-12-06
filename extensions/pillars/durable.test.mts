@@ -518,7 +518,7 @@ test("a model-issued call reaches each tool and both declare safe replay", async
 			(message) => message.role === "system" && typeof message.sections?.pillars === "string",
 		);
 		assert.ok(system && system.role === "system");
-		assert.match(system.sections?.pillars ?? "", /Reach for pillars when you notice a judgment forming/u);
+		assert.match(system.sections?.pillars ?? "", /Use pillars while a judgment can still change/u);
 		assert.equal(
 			results.some((result) => textOf(result).includes("<harness>")),
 			false,

@@ -218,8 +218,7 @@ for (const mode of ["tui", "rpc", "print", "json"] as const) {
 						}),
 					),
 				);
-				assert.match(texts[index], /Before selection, read the repository AGENTS.md and docs\/agent-delivery.md/);
-				assert.match(texts[index], /unless this session already holds a current read of them/);
+				assert.match(texts[index], /Before selection[^\n]+AGENTS\.md and docs\/agent-delivery\.md/);
 			}
 			assert.match(texts[0], /No operator direction was supplied/);
 			assert.match(texts[1], /<evo-direction-json>\n"\/ignored-command/);
