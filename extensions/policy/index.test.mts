@@ -731,7 +731,7 @@ describe("unified tools and command gates", () => {
 
 	it("policy_rules reports record definitions, overrides, proposals, context, and health", async () => {
 		const { pi, ctx } = await setup();
-		await steerCatRule(pi, ctx, "Operator calibration.");
+		await steerCatRule(pi, ctx, "operator calibration");
 		const proposed = await callTool(
 			pi.tool("policy_propose"),
 			{
