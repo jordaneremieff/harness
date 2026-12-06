@@ -449,13 +449,6 @@ public final class ReadingStateStore {
         scheduleSave()
     }
 
-    public func forgetRecent(_ reference: DocumentReference) {
-        state.recents.removeAll { $0.reference == reference }
-        mark(.forgotten(reference.key))
-        versions.removeValue(forKey: .recent(reference.key))
-        scheduleSave()
-    }
-
     private func scheduleSave(after delay: Duration = .milliseconds(400)) {
         guard hasPendingChanges, !isSaving, scheduledSave == nil else { return }
         scheduledSave = Task { @MainActor [weak self] in

@@ -40,12 +40,6 @@ public final class LibraryModel {
     public private(set) var availableRoots: [String] = []
     public private(set) var selectionFailure: String?
     public var selectedRoot: String? { state.selectedStoreRoot ?? extraRoots.first ?? state.knownRoots.first }
-    public var persistenceNote: String? {
-        if state.isSaving { return "Reading state: save in progress." }
-        if state.hasPendingChanges { return "Reading state: changes are not saved yet." }
-        if state.lastRecovery != nil { return "Reading state: the reader kept an unreadable state file during recovery." }
-        return nil
-    }
     public var filter = ""
     public var kind = "all"
     public var sourceFilter = ""

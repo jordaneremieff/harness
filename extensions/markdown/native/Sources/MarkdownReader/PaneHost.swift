@@ -27,7 +27,6 @@ final class PaneHost {
     var onWorkspaceChange: ((NSWindow, EditorWorkspace) -> Void)?
     private var retaining = false
     private var lostTerminal = false
-    private var editorFocusPending = false
     let state: ReadingStateStore
     private let terminal: PaneTerminal
     /// Runs after the pane shows another document, so that menu actions reach its model.
@@ -50,7 +49,6 @@ final class PaneHost {
         self.state = state
         self.terminal = terminal
         self.workspace = workspace
-        editorFocusPending = workspace?.active != nil
     }
 
     func start(revision: Int? = nil, digest: String? = nil, origin: LaunchOrigin? = nil,
@@ -107,11 +105,6 @@ final class PaneHost {
     private func connect(_ workspace: EditorWorkspace) {
         workspace.onClose = { [weak self] in self?.end(status: 0) }
         workspace.onRelease = { [weak self] in self?.releaseFocus() }
-        workspace.onEditorFocus = { [weak self] in
-            guard let self else { return }
-            self.editorFocusPending = true
-            self.focusPendingEditor()
-        }
     }
 
     func newScratchpad(showDrafts: Bool = false, showLibrary: Bool = false) {
@@ -120,14 +113,6 @@ final class PaneHost {
             surface?.sendCommand("showLibrary", args: ["collection": showDrafts ? "drafts" : "published"])
         } else { workspace.newScratchpad() }
         observePhase(); draw()
-    }
-
-    /// Loading a document never claims keyboard focus from its terminal.
-    func focusPendingEditor() { editorFocusPending = false }
-
-    @discardableResult static func focusEditor(_ workspace: EditorWorkspace, in window: NSWindow) -> Bool {
-        guard let surface = (window.contentView as? ReaderSurface) ?? window.contentView?.subviews.compactMap({ $0 as? ReaderSurface }).first else { return false }
-        return window.makeFirstResponder(surface.model.page.webView)
     }
 
     private func releaseFocus() { overlay.releaseFocus() }

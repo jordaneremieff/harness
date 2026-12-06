@@ -210,12 +210,6 @@ public final class EditSession {
         changed()
     }
 
-    public func finishRevert(source: String, destination: EditDestination) {
-        record.assetRoot = nil; record.stagedAssets = nil; record.pendingImageReferences = nil
-        finishSave(source: source, destination: destination)
-        if case .copy = destination { record.savedSource = nil; changed() }
-    }
-
     public func failSave(_ message: String) { saving = false; setDestinationSaveError(message); changed() }
 
     public func setPendingPublication(_ data: Data?) {

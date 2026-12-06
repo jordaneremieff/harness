@@ -26,14 +26,13 @@ import ReaderFeature
         }
     }
 
-    private func staged(_ document: WorkingDocument) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-        while document.stagingImages, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(!document.stagingImages)
-        try #require(document.session.record.stagedAssets?.count == 1)
+    private func retainImage(in workspace: EditorWorkspace, document: WorkingDocument) throws {
+        let root = try workspace.imageRoot(for: document.session.record)
+        let image = try EditorAssetStore(root: root).stage(data: png, extension: "png")
+        document.session.retainImages(root: root.path, images: [image])
     }
 
-    @Test func changedBufferRetainsPastedImageThroughRecoveryAndFileExport() async throws {
+    @Test func retainedImageSurvivesRecoveryAndFileExport() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let drafts = root.appendingPathComponent("drafts")
@@ -41,9 +40,9 @@ import ReaderFeature
         workspace.newScratchpad()
         let document = try #require(workspace.active)
         _ = document.text.apply(range: NSRange(location: 0, length: 0), replacement: "Draft ", selection: NSRange(location: 6, length: 0), actionName: "")
-        workspace.stageImages(document, data: png, extension: "png")
+        try retainImage(in: workspace, document: document)
         _ = document.text.apply(range: document.text.selectedRange, replacement: "later", selection: NSRange(location: 11, length: 0), actionName: "")
-        try await staged(document)
+        try #require(await document.session.persist())
         #expect(document.text.source == "Draft later")
         let reference = try #require(document.session.record.pendingImageReferences?.first)
         let record = try await workspace.drafts.load(id: document.session.record.id, branch: document.session.record.branch)
@@ -76,16 +75,15 @@ import ReaderFeature
         await restored.closeViews()
     }
 
-    @Test func compositionKeepsAnAsyncImagePending() async throws {
+    @Test func compositionKeepsARetainedImagePending() async throws {
         let root = try directory()
         defer { try? FileManager.default.removeItem(at: root) }
         let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil)
         workspace.newScratchpad()
         let document = try #require(workspace.active)
         connectPage(workspace)
-        workspace.stageImages(document, data: png, extension: "png")
+        try retainImage(in: workspace, document: document)
         document.text.hasMarkedText = true
-        try await staged(document)
         let source = document.text.source
         #expect(document.text.hasMarkedText)
         await workspace.insertImages(document)

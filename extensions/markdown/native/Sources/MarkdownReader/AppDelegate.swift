@@ -112,10 +112,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) {
-        paneHost?.focusPendingEditor()
-    }
-
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -388,10 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func copyMarkdown(_ sender: Any?) { pageCommand("copyMarkdown") }
     @objc func copyPassage(_ sender: Any?) { pageCommand("copyPassage") }
     @objc func formatEditor(_ sender: NSMenuItem) {
-        guard let command = sender.representedObject as? MarkdownCommand else { return }
-        let name: String
-        switch command { case .bold: name = "bold"; case .italic: name = "italic"; case .link: name = "link"; case .indent: name = "indent"; case .outdent: name = "outdent"; default: return }
-        pageCommand("format", args: ["command": name])
+        guard let command = sender.representedObject as? FormatAction else { return }
+        pageCommand("format", args: ["command": command.rawValue])
     }
 
     @objc func showFind(_ sender: Any?) { pageCommand("find") }
@@ -586,7 +580,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return main
     }
 
-    private func formatItem(_ title: String, _ command: MarkdownCommand, _ key: String) -> NSMenuItem {
+    private enum FormatAction: String { case bold, italic, link, indent, outdent }
+
+    private func formatItem(_ title: String, _ command: FormatAction, _ key: String) -> NSMenuItem {
         let result = item(title, #selector(formatEditor(_:)), key)
         result.representedObject = command
         return result

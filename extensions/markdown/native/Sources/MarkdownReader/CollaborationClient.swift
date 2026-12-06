@@ -154,7 +154,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     private var preparing: [UUID: String] = [:]
     private var posting: Set<String> = []
     private var retiring: Set<UUID> = []
-    private var requestedActivity = false
     @ObservationIgnored var onPromptState: ((String, String, String, String?) -> Void)?
     @ObservationIgnored var onDocumentPromptState: ((UUID, String, String, String, String?) -> Void)?
     private struct PromptOrigin { let logical: UUID; let binding: UUID }
@@ -420,11 +419,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         var pending: PendingPrompt?
     }
     private var commentDrafts: [UUID: CommentDraft] = [:]
-    var selectionQuote = ""
-    var selectionTooLarge = false
     var annotationQuote: String?
     var annotationPresented = false
-    var activityRelevant: Bool { requestedActivity && (sending || hasPendingPrompt || !answer.isEmpty || status != "Agent connected") }
     var hasPendingPrompt: Bool { pendingPrompt != nil }
     var canRetryPrompt: Bool { pendingPrompt?.retryable != false }
     var commentFieldEnabled: Bool { !hasPendingPrompt || sending }
@@ -434,11 +430,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     var sending = false
     var status = "Connecting…"
     var answer = ""
-
-    func selectQuote(_ text: String?) {
-        selectionTooLarge = text == nil || (text?.utf8.count ?? 0) > 8192
-        selectionQuote = selectionTooLarge ? "" : (text ?? "")
-    }
 
     /// Each explicit request moves keyboard focus to the comment field, even when the box is open.
     private(set) var annotationRequest = 0
@@ -455,13 +446,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
     func finishAnnotation() {
         annotationPresented = false
-        if prompt.isEmpty, pendingPrompt == nil, !sending { requestedActivity = false; answer = "" }
-    }
-
-    func discardComment() {
-        guard pendingPrompt == nil, !sending else { return }
-        prompt = ""; annotationQuote = nil; annotationPresented = false
-        requestedActivity = false; answer = ""
+        if prompt.isEmpty, pendingPrompt == nil, !sending { answer = "" }
     }
 
     struct Annotation {
@@ -614,8 +599,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         self.document = document; logicalDocument = key; admissionGeneration += 1
         let draft = commentDrafts.removeValue(forKey: key)
         prompt = draft?.text ?? ""; annotationQuote = draft?.quote; pendingPrompt = draft?.pending
-        selectionQuote = ""; selectionTooLarge = false; annotationPresented = false; promptIssue = nil
-        answer = ""; requestedActivity = pendingPrompt != nil || currentAdmittedThreadId(for: document) != nil; sending = false
+        annotationPresented = false; promptIssue = nil
+        answer = ""; sending = false
         activePromptID = pendingPrompt?.operation
         status = pendingPrompt?.status ?? "Connecting…"
         connectedDocument = nil
@@ -831,7 +816,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         posting.insert(pending.operation)
         activePromptID = pending.operation
         promptIssue = nil
-        sending = true; requestedActivity = true
+        sending = true
         emitPromptState("sending")
         return logical
     }

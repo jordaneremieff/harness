@@ -47,7 +47,6 @@ public final class RevisionReview {
         generation += 1
         shown = nil; preparing = nil; failure = nil; entry = nil; page = nil; html = ""; assets = [:]
     }
-    public func dismissFailure() { failure = nil }
 }
 
 extension ReaderModel {

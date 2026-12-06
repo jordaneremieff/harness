@@ -121,7 +121,6 @@ public final class ReaderModel {
         didSet { if findQuery != oldValue { findStatus = .idle } }
     }
     public var pendingExternalURL: URL?
-    public var detailsVisible = false
     public var imageEvidence: [ImageEvidence] = []
     /// The comparison of two revisions that this window shows over its document.
     public let review = RevisionReview()
@@ -218,11 +217,6 @@ public final class ReaderModel {
     }
 
     public func resolveReference(_ token: String) -> DocumentReference? { referenceTokens[token] }
-
-    public func setInitialLock(_ lock: ReaderBridgeLock) {
-        initialLock = lock
-        self.lock = capturedSource ? .reading : lock
-    }
 
     public var capturedSource: Bool { metadata["capturedSource"] as? Bool ?? snapshot.map(isCaptured) ?? false }
 
@@ -1250,20 +1244,6 @@ public final class ReaderModel {
     public func showFind() {
         findVisible = true
         Task { await sendCommand("find", args: findQuery.isEmpty ? [:] : ["query": findQuery]) }
-    }
-
-    public func hideFind() {
-        findVisible = false
-        findStatus = .idle
-        Task { await sendCommand("escape") }
-    }
-
-    public func changeTextSize(by step: Int) {
-        settings = PageSettings(textSize: settings.textSize + step, wrapCode: settings.wrapCode)
-    }
-
-    public func resetTextSize() {
-        settings = PageSettings(textSize: PageSettings.defaultTextSize, wrapCode: settings.wrapCode)
     }
 
     public func toggleWrap() {

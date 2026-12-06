@@ -19,29 +19,13 @@ final class WorkingDocument: Identifiable {
     @ObservationIgnored private var checkRequested = false
     @ObservationIgnored private(set) var closed = false
     var readingDraft = false
-    var annotationsEnabled = false
     @ObservationIgnored var onPersistenceNeeded: (() -> Void)?
-    @ObservationIgnored var onAnnotationSelection: ((String?) -> Void)?
-    @ObservationIgnored var onCommentSelection: ((String) -> Void)?
     @ObservationIgnored var onExternalChange: (() async -> Void)?
     @ObservationIgnored var onResolverChange: (() -> Void)?
     @ObservationIgnored var persistenceTask: Task<Void, Never>?
     @ObservationIgnored var persistenceRequested = false
     var visible = false
     var stagingImages = false { didSet { if !stagingImages { onPersistenceNeeded?() } } }
-    var findVisible = false
-    var findText = ""
-    var replacementText = ""
-    var findCaseSensitive = false
-    var findWholeWord = false
-    var findInSelection = false
-    var findScope: NSRange?
-    var findScopeGeneration: UInt64?
-    var findSummary = ""
-    var searchBusy = false
-    @ObservationIgnored var findRequested = false
-    var goToLineText = ""
-    @ObservationIgnored var findTask: Task<Void, Never>?
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var baseResolver: any AssetResolving = NoAssetResolver()
     @ObservationIgnored var resolverTask: Task<Void, Never>?
@@ -69,7 +53,6 @@ final class WorkingDocument: Identifiable {
             if changed {
                 self.onPersistenceNeeded?()
                 if !self.previewIsHost { self.preview.invalidateDraftPreview(); self.schedulePreview() }
-                if self.findVisible { self.refreshFind() }
             }
         }
         observeBase()
@@ -151,7 +134,7 @@ final class WorkingDocument: Identifiable {
     }
 
     func close() async {
-        closed = true; checkTask?.cancel(); externalUpdateTask?.cancel(); findTask?.cancel(); persistenceTask?.cancel(); updates.stop()
+        closed = true; checkTask?.cancel(); externalUpdateTask?.cancel(); persistenceTask?.cancel(); updates.stop()
         previewTask?.cancel(); resolverTask?.cancel()
         if !previewIsHost { await preview.close() }
     }
@@ -199,9 +182,7 @@ final class EditorWorkspace {
     @ObservationIgnored var issuedPageOperations: [String: UUID] = [:]
     @ObservationIgnored var preparedPickedImages: [String: PreparedPickedImage] = [:]
     @ObservationIgnored var pickingImages = false
-    var collaboration: CollaborationClient? {
-        didSet { for document in documents { document.annotationsEnabled = collaboration != nil } }
-    }
+    var collaboration: CollaborationClient?
     let drafts: DraftStore
     let reviewComments: ReaderReviewComments
     let assetDirectory: URL
@@ -227,7 +208,6 @@ final class EditorWorkspace {
     }
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored var onRelease: (() -> Void)?
-    @ObservationIgnored var onEditorFocus: (() -> Void)?
     let automaticallySaves: Bool
     var active: WorkingDocument? {
         guard reading == nil, !libraryVisible, publishedLibrary == nil else { return nil }
@@ -291,15 +271,6 @@ final class EditorWorkspace {
     func add(_ record: DraftRecord, liveIdentity: UUID? = nil, pagePromotion: Bool = false, resolver: (any AssetResolving)? = nil) {
         guard pagePromotion ? allowAction("opening another document") : allowNavigation("opening another document") else { return }
         let document = WorkingDocument(record: record, drafts: drafts, id: liveIdentity ?? UUID(), hostModel: webHostModel, resolver: resolver)
-        document.annotationsEnabled = collaboration != nil
-        document.onAnnotationSelection = { [weak self, weak document] quote in
-            guard let self, let document, self.annotationReader === document.preview else { return }
-            self.collaboration?.selectQuote(quote)
-        }
-        document.onCommentSelection = { [weak self, weak document] quote in
-            guard let self, let document, self.annotationReader === document.preview else { return }
-            self.collaboration?.beginAnnotation(quote: quote)
-        }
         document.onPersistenceNeeded = { [weak self, weak document] in
             guard let self, let document else { return }
             self.schedulePersistence(document)
@@ -329,53 +300,17 @@ final class EditorWorkspace {
             if case .published(let base) = record.destination { loadResolver(base, document: document) }
             if case .copy(let base) = record.destination { loadResolver(base, document: document) }
         }
-        if !pagePromotion { focusWhenActive(document) }
     }
 
     func readActive() {
         guard allowAction("reading this document"), let document = active else { return }
         document.readingDraft = true
-        collaboration?.selectQuote("")
-        document.findVisible = false
-        document.findTask?.cancel()
         document.schedulePreview(force: true)
     }
 
     func editActive() {
         guard allowAction("editing this document"), let document = active else { return }
         document.readingDraft = false
-        collaboration?.selectQuote("")
-        onEditorFocus?()
-    }
-
-    var annotationReader: ReaderModel? {
-        guard !closing, !libraryVisible, publishedLibrary == nil else { return nil }
-        if let reading { return reading }
-        guard let active, active.readingDraft else { return nil }
-        return active.preview
-    }
-
-    func nativeAnnotationSelection() -> String? {
-        guard !closing, let document = active, !document.text.hasMarkedText else { return "" }
-        let source = document.text.source as NSString, range = document.text.selectedRange
-        guard range.length > 0 else { return "" }
-        let quote = source.substring(with: range)
-        return quote.utf8.count <= 8192 ? quote : nil
-    }
-
-    func restoreEditorFocus() { onEditorFocus?() }
-
-    func annotateSelection() async {
-        guard let client = collaboration, !closing, !libraryVisible, publishedLibrary == nil else { return }
-        let identity = liveDocumentID
-        let quote: String?
-        if let reader = annotationReader {
-            quote = await reader.annotationSelection()
-            guard liveDocumentID == identity, annotationReader === reader else { return }
-        } else { quote = nativeAnnotationSelection() }
-        client.selectQuote(quote)
-        guard let quote, !quote.isEmpty else { return }
-        client.beginAnnotation(quote: quote)
     }
 
     func loadResolver(_ base: StoredEditBase, document: WorkingDocument) {
@@ -393,13 +328,6 @@ final class EditorWorkspace {
                       document.session.record.destination == .published(base) || document.session.record.destination == .copy(base) else { return }
                 notice = "The base images are unavailable: \(error). The draft text remains intact."
             }
-        }
-    }
-
-    private func focusWhenActive(_ document: WorkingDocument) {
-        Task { @MainActor [weak self, weak document] in
-            guard let self, let document, self.active === document, !document.readingDraft, !self.libraryVisible, self.reading == nil, self.publishedLibrary == nil else { return }
-            self.onEditorFocus?()
         }
     }
 
@@ -445,7 +373,6 @@ final class EditorWorkspace {
         collaboration?.bind(document: liveDocumentID, closing: nil)
         document.setVisible(true)
         if webReady { document.checkForUpdates() }
-        focusWhenActive(document)
     }
 
     func library(more: Bool = false) async {
@@ -468,15 +395,6 @@ final class EditorWorkspace {
         let previous = reading
         reading = nil; publishedLibrary = nil
         if let previous, previous !== webHostModel { Task { await previous.close() } }
-    }
-
-    func showPublishedLibrary() async {
-        guard allowNavigation("opening the library") else { return }
-        if let reading { readingHandles[reading.reference] = liveDocumentID }
-        active?.setVisible(false); leaveReading(); libraryVisible = false
-        let model = LibraryModel(state: readingState, extraRoots: selectedStore.map { [$0] } ?? [])
-        publishedLibrary = model
-        if let selectedStore { await model.selectStore(selectedStore) } else { await model.reload() }
     }
 
     func chooseStore() {

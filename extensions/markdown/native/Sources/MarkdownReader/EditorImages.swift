@@ -136,39 +136,6 @@ extension EditorWorkspace {
         return root
     }
 
-    func chooseImage() {
-        guard allowAction("inserting an image"), let document = active else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = ["png", "jpg", "jpeg", "gif", "webp", "svg"].compactMap { UTType(filenameExtension: $0) }
-        panel.allowsMultipleSelection = true
-        panel.begin { [weak self, weak document] response in
-            guard response == .OK, let self, let document else { return }
-            self.stageImages(document, files: panel.urls)
-        }
-    }
-
-    func stageImages(_ document: WorkingDocument, files: [URL] = [], data: Data? = nil, extension ext: String? = nil) {
-        guard allowAction("inserting an image", document: document) else { return }
-        guard !document.session.updatingExternal else { notice = "Wait for the external update before inserting an image."; return }
-        guard files.count <= 64 else { document.session.setError("Insert no more than 64 images at once."); return }
-        guard let root = try? imageRoot(for: document.session.record) else { document.session.setError("The draft image directory is outside private storage."); return }
-        let snapshot = document.text.snapshot
-        document.stagingImages = true
-        Task { [weak self, weak document] in
-            guard let self, let document else { return }
-            defer { document.stagingImages = false; document.checkForUpdates() }
-            do {
-                let images = try await Task.detached {
-                    let store = EditorAssetStore(root: root)
-                    if let data, let ext { return [try store.stage(data: data, extension: ext)] }
-                    return try files.map { try store.stage(file: $0) }
-                }.value
-                document.session.retainImages(root: root.path, images: images)
-                await self.insertImages(document, expected: snapshot)
-            } catch { document.session.setError("Image not inserted: \(error)") }
-        }
-    }
-
     func insertImages(_ document: WorkingDocument, expected: MirrorSnapshot? = nil) async {
         let snapshot = expected ?? document.text.snapshot
         guard let references = document.session.record.pendingImageReferences, !references.isEmpty else { return }
