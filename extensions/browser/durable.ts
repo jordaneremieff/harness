@@ -105,14 +105,8 @@ function native(result: BrowserResult) {
 	return { output: result.content, details: jsonDetails(result.details), isError: result.isError };
 }
 
-/** Model-facing tool guidance for the browser tools offered in one request. */
-function guidanceSection(names: readonly ToolName[]): string {
-	return [
-		...names.map((name) => `${name}: ${TOOL_TEXT[name].snippet}`),
-		"Guidelines:",
-		...GUIDELINES.map((guideline) => `- ${guideline}`),
-	].join("\n");
-}
+/** The shared guidance. It names no offered tool, so it stays the same text however many browser tools are loaded. */
+const GUIDANCE_SECTION = GUIDELINES.map((guideline) => `- ${guideline}`).join("\n");
 
 /**
  * The browser contribution. `create()` reads no ordinary session API and keeps no
@@ -212,8 +206,9 @@ export function browserDurableContribution(
 						: [
 								section("browser-guidance", (input) => {
 									const offered = new Set(input.agent.tools.map((tool) => tool.name));
-									const names = (Object.keys(TOOL_TEXT) as ToolName[]).filter((name) => offered.has(name));
-									return names.length === 0 ? undefined : guidanceSection(names);
+									return (Object.keys(TOOL_TEXT) as ToolName[]).some((name) => offered.has(name))
+										? GUIDANCE_SECTION
+										: undefined;
 								}),
 							],
 			});

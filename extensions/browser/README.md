@@ -55,8 +55,8 @@ shows the `browser.access` setting.
 ordinary form every offered tool carries the shared model guidance, so loading
 any one of them brings the full set; an identical guideline appears once
 however many browser tools a request has active, and no browser guidance
-appears while no browser tool is active. In the Durable form the `browser-guidance` prompt section names
-the tools the request offers. Results are text: a headline, then a JSON report
+appears while no browser tool is active. In the Durable form the `browser-guidance` prompt section holds
+the same guidance while the request offers a browser tool. Results are text: a headline, then a JSON report
 on one line. Text and HTML views put the page content after the report, marked
 as untrusted.
 The capture result adds the image.
@@ -565,8 +565,8 @@ require approval for `browser_evaluate`. Page content is untrusted data.
 The factory emits a `durable:contribution` named `browser` with the same six
 tools, whose shared guidance comes from the `browser-guidance` prompt section
 rather than from each tool. The tools are deferred, so the
-section renders only the names the request offers; it is absent until
-`tool_search` loads a browser tool. `browser_tabs`,
+section is absent until `tool_search` loads a browser tool, and its text does
+not depend on which browser tools are loaded. `browser_tabs`,
 `browser_inspect`, and `browser_capture` declare `replay: "safe"` (a rerun
 repeats a read; a `savePath` file is never overwritten). `browser_act`,
 `browser_evaluate`, and `browser_save` declare `replay: "unsafe"`: an

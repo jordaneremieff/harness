@@ -318,37 +318,31 @@ export const TOOL_TEXT = {
 		label: "Browser tabs",
 		description:
 			"List supported browsers (Google Chrome, Brave Browser, Chrome for Testing on macOS) with installation, running processes, configured access, and Automation permission; with browser, list the windows and tabs of one running process. Never starts, activates, or quits a browser.",
-		snippet: "List browsers and the windows and tabs of an already-open browser session",
 	},
 	browser_inspect: {
 		label: "Inspect browser tab",
 		description:
 			"Read one explicitly selected tab of an already-open browser through bounded extraction: summary, rendered text, interactive elements with element refs for browser_act, markup, or navigation and resource statuses. Password, hidden, and similar field values are redacted. Uses the page's existing signed-in session; reads no cookies or credentials.",
-		snippet: "Read rendered content and page state from a selected tab of an open browser",
 	},
 	browser_act: {
 		label: "Act in browser tab",
 		description:
 			"Perform one action in a selected tab (click, fill, select, check, uncheck, press, submit, focus, scroll, navigate) after confirming its origin, on the element that an inspection ref names, then wait for an optional postcondition. Refuses a ref whose element the page navigated away from, removed, replaced, repurposed, or reused in a changed row. Reports transport, dispatch, observed application responses (HTTP statuses from Resource Timing; 0 or null means the browser did not expose one), and postcondition separately. A failed read after dispatch keeps the known dispatch and marks the outcome unknown. Never repeats an action. The page navigates itself when it can, so the browser stays in the background; when the browser takes the keyboard anyway, the tool gives it back to the operator's application and reports focus.",
-		snippet: "Perform one verified action in a selected browser tab",
 	},
 	browser_evaluate: {
 		label: "Evaluate in browser tab",
 		description:
 			"Evaluate one JavaScript expression in a selected tab after confirming its origin and await a promise result. Runs in an isolated world that shares the DOM, storage, cookies, and network identity with the page, not its JavaScript variables. Returns fulfilled JSON values, undefined, rejections, synchronous exceptions, unserializable values, timeouts, and document replacement as distinct outcomes. Unrestricted code that can change state and read page data. When page code makes the browser take the keyboard, the tool gives it back and reports focus.",
-		snippet: "Evaluate JavaScript in a selected browser tab and await its result",
 	},
 	browser_save: {
 		label: "Save browser download",
 		description:
 			"Answer the Save dialog that a download opened in the window of a selected tab: save the file under a name in the folder the dialog shows, or cancel the dialog. Works through macOS Accessibility without keystrokes and without making the browser active, so the operator's typing never reaches the dialog. Refuses a name that already exists in that folder. Waits for the download to finish and reports the saved path and size. Without Accessibility permission it refuses; then stop and ask the operator to save the file.",
-		snippet: "Save or cancel a browser download's Save dialog without the keyboard",
 	},
 	browser_capture: {
 		label: "Capture browser window",
 		description:
 			"Capture the live on-screen window that shows a selected tab, through macOS window capture, and return the image. Refuses when the tab is not active in its window, the window is minimized, hidden, or on another Space, or Screen Recording permission is missing. Compares the tab identity and window visibility before and after the pixels and discards the image if they changed. Never raises or activates the window.",
-		snippet: "Capture the live window of a selected browser tab",
 	},
 } as const;
 

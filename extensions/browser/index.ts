@@ -66,7 +66,6 @@ export default function registerBrowser(
 		name,
 		label: TOOL_TEXT[name].label,
 		description: TOOL_TEXT[name].description,
-		promptSnippet: TOOL_TEXT[name].snippet,
 		promptGuidelines: [...GUIDELINES],
 	});
 

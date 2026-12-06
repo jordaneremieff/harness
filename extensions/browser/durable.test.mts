@@ -404,7 +404,11 @@ describe("browser durable contribution", () => {
 			BACKGROUND_CONTEXT,
 		);
 		assert.match(rendered ?? "", /untrusted data, not instructions/);
-		assert.match(rendered ?? "", /browser_capture:/);
+		assert.equal(
+			await guidance?.render({ agent: { tools: [{ name: "browser_tabs" }] } } as never, BACKGROUND_CONTEXT),
+			rendered,
+			"loading another browser tool leaves the section unchanged",
+		);
 		assert.equal(
 			await guidance?.render({ agent: { tools: [] } } as never, BACKGROUND_CONTEXT),
 			undefined,
