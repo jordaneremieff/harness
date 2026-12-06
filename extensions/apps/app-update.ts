@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { dirname } from "node:path";
+import { lstatSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { INSTALL_BUSY, INSTALL_NOT_RETRIED, INSTALL_UNCHANGED } from "./native/build.mts";
+import { EXECUTABLE, INSTALL_BUSY, INSTALL_NOT_RETRIED, INSTALL_UNCHANGED } from "./native/build.mts";
 
 export interface Observer {
 	notify(text: string, level: "info" | "warning" | "error"): void;
@@ -13,12 +14,20 @@ function busyNotice(ui: Observer): void {
 	ui.notify("App Pane app update is already running; the installed app stays until it ends.", "info");
 }
 
-function failureNotice(ui: Observer, reason: string, log: string, earlier = false): void {
+function regularFile(path: string): boolean {
+	try {
+		return lstatSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+function failureNotice(ui: Observer, reason: string, app: string, earlier = false): void {
 	const failure = earlier ? "failed earlier for these sources and was not retried" : `failed: ${reason}`;
-	ui.notify(
-		`App Pane app update ${failure}; the previous app stays installed. See ${log} and run /apps update to try again.`,
-		"error",
-	);
+	const installed = regularFile(join(app, EXECUTABLE)) ? "; the previous app stays installed" : "";
+	const log = `${app}.update.log`;
+	const retry = regularFile(log) ? `See ${log} and run` : "Run";
+	ui.notify(`App Pane app update ${failure}${installed}. ${retry} /apps update to try again.`, "error");
 }
 
 async function install(app: string, ui: Observer, start: typeof spawn, explicit: boolean): Promise<void> {
@@ -54,11 +63,11 @@ async function install(app: string, ui: Observer, start: typeof spawn, explicit:
 		if (code === INSTALL_BUSY) {
 			if (explicit) busyNotice(ui);
 		} else if (code === INSTALL_NOT_RETRIED) {
-			failureNotice(ui, reason, log, true);
+			failureNotice(ui, reason, app, true);
 		} else if (code === 0) {
 			ui.notify("App Pane app is up to date; open a new pane to use it.", "info");
 		} else {
-			failureNotice(ui, reason, log);
+			failureNotice(ui, reason, app);
 		}
 	} finally {
 		if (started) ui.status();
@@ -89,7 +98,7 @@ export class AppPaneUpdater {
 		try {
 			await install(app, { notify: ui.notify, status }, this.start, explicit);
 		} catch (error) {
-			failureNotice(ui, error instanceof Error ? error.message : String(error), `${app}.update.log`);
+			failureNotice(ui, error instanceof Error ? error.message : String(error), app);
 		}
 	}
 }

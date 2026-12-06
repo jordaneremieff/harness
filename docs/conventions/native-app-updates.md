@@ -41,6 +41,8 @@ Notices identify the app and the result:
 - Earlier failure on automatic check: say the failure was for these sources, no retry ran, and the
   installed app stays. Give the log path and update command.
 
+In either App Pane failure notice, mention the previous app and log only if each exists.
+
 ## Ownership
 
 Each extension reads its own manifest, computes its own source digest and keeps its failure
