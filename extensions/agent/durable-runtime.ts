@@ -69,6 +69,7 @@ import { isThinkingLevel, missingModelMessage } from "./configuration.ts";
 import type { ModelChoicesSchema } from "./observation-schema.ts";
 import type { Static } from "@earendil-works/pi-schema";
 import { AgentManager } from "./manager.ts";
+import { PASSIVE_RESULT_TARGET_REFUSAL } from "./passive-result.ts";
 import {
 	PEER_TEXT_LIMIT,
 	startDurableDelivery,
@@ -469,6 +470,7 @@ function assertPrimaryMessage(method: string, params: Record<string, unknown>): 
 		throw new Error(
 			"Threads of an ordinary primary live in that primary's own thread storage; repeat agent_collaborate create without sessionId to create the thread in your own storage",
 		);
+	if (params.passiveResult === true) throw new Error(PASSIVE_RESULT_TARGET_REFUSAL);
 	if (method !== "submit") throw new Error("A registered primary accepts messages, not Durable session controls");
 	const refusal =
 		params.expectReply === true ? questionLengthRefusal(String(params.message ?? ""), PEER_TEXT_LIMIT) : undefined;
@@ -1601,6 +1603,7 @@ export async function createDurableRuntime(
 				params.thinkingLevel,
 				params.role,
 				params.checkInMinutes,
+				...(params.passiveResult === true ? [true] : []),
 			],
 			params.rosterOverride,
 		);

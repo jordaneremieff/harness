@@ -140,6 +140,7 @@ import {
 	validateCollaborationAction,
 } from "./collaboration-contract.ts";
 import { blankPrompt } from "./creation-prompt.ts";
+import { PASSIVE_RESULT_TARGET_REFUSAL, passiveResultFields } from "./passive-result.ts";
 import { discoverCollaboration } from "./collaboration-discovery.ts";
 
 import {
@@ -202,6 +203,7 @@ interface AgentSpawnInput {
 	requestId?: string;
 	origin?: DeliveryOrigin;
 	checkInMinutes?: number;
+	passiveResult?: boolean;
 }
 export interface AgentManagerOptions {
 	root: string;
@@ -1276,6 +1278,7 @@ export class AgentManager {
 				requestId,
 				requester: caller.id,
 				origin,
+				...passiveResultFields(origin === "model" && input.passiveResult),
 				...(whenBusy === undefined ? {} : { whenBusy }),
 				checkInMinutes: checkInMinutes(input.checkInMinutes, origin, this.options.agentDir),
 			}),
@@ -1720,6 +1723,7 @@ export class AgentManager {
 			throw new Error(
 				"Threads of an ordinary primary live in that primary's own thread storage; repeat agent_collaborate create without sessionId to create the thread in your own thread storage",
 			);
+		if (input.passiveResult === true) throw new Error(PASSIVE_RESULT_TARGET_REFUSAL);
 		return this.primaryMessage(method, input, sessionId, caller, signal);
 	}
 

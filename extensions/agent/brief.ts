@@ -4,6 +4,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { arr, bool, obj, opt, str, type Properties, type Schema } from "@earendil-works/pi-schema";
 import type { AgentCatalog } from "./catalog.ts";
 import { assertHandleCwd, canonicalAgentCwd } from "./identity.ts";
+import { PassiveResultParameter } from "./passive-result.ts";
 
 export const briefEnum = <const T extends readonly string[]>(values: T, description?: string): Schema<T[number]> => ({
 	type: "string",
@@ -100,6 +101,7 @@ export function briefParameters<const P extends Properties, C extends Properties
 		),
 		...creation,
 		checkInMinutes,
+		passiveResult: PassiveResultParameter,
 		preview: opt(bool()),
 	});
 }

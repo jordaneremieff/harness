@@ -35,7 +35,7 @@ import {
 	questionText,
 	SELF_MESSAGE_REFUSAL,
 } from "./peer-questions.ts";
-import { verifyPrimaryOwners } from "./primary-channel.ts";
+import { readPrimaryEndpointDescriptor, verifyPrimaryOwners } from "./primary-channel.ts";
 import { realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { IntentParams, validateIntentInput } from "./effort-schema.ts";
@@ -117,6 +117,12 @@ import {
 	checkBriefSources,
 	renderBrief,
 } from "./brief.ts";
+import {
+	PASSIVE_RESULT_TARGET_REFUSAL,
+	PassiveResultParameter,
+	passiveResultFields,
+	passiveResultRefusal,
+} from "./passive-result.ts";
 import { ProfiledListOutputSchema } from "./profile-discovery.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
 import {
@@ -600,6 +606,7 @@ const SendParams = obj(
 			}),
 		),
 		passive: opt(bool({ description: "Report mode only." })),
+		passiveResult: PassiveResultParameter,
 		checkInMinutes: CheckInParams,
 		expectReply: opt(
 			bool({
@@ -786,7 +793,7 @@ const ResetParams = obj(
 	{},
 );
 
-type SpawnInput = Static<typeof SpawnParams>;
+type SpawnInput = Static<typeof SpawnParams> & { passiveResult?: boolean };
 type SendInput = Static<typeof SendParams>;
 type SteerInput = Static<typeof SteerParams>;
 type AbortInput = Static<typeof AbortParams>;
@@ -1253,6 +1260,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		message: string;
 		whenBusy: "steer" | "followUp";
 		checkInMinutes?: number;
+		passiveResult?: true;
 		/** Conversation that receives the answer; absent: the reporter's conversation. */
 		reportTo?: Durable.ConversationId;
 	};
@@ -1265,12 +1273,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		whenBusy: "steer" | "followUp",
 		reportTo?: Durable.ConversationId,
 		minutes = 0,
+		passiveResult?: boolean,
 	): ReporterInput => ({
 		name,
 		conversationId,
 		message,
 		whenBusy,
 		checkInMinutes: minutes,
+		...passiveResultFields(passiveResult),
 		...(reportTo === undefined ? {} : { reportTo }),
 	});
 
@@ -1371,6 +1381,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 						origin: request.origin,
 						senderIdentity: request.requester,
 						requestContext: request,
+						...passiveResultFields(input.passiveResult),
 						checkInMinutes: 0,
 					},
 					now,
@@ -1605,6 +1616,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					"followUp",
 					undefined,
 					checkInMinutes(child.selection?.values.checkInMinutes ?? args.checkInMinutes, "model", host.agentDir),
+					args.passiveResult,
 				),
 				{ ownership: { kind: "conversation" }, conversationId: api.conversationId, background: true },
 			);
@@ -1649,6 +1661,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				args.model,
 				args.thinkingLevel,
 				args.checkInMinutes,
+				...(args.passiveResult === true ? [true] : []),
 			],
 			args.rosterOverride,
 		);
@@ -1846,6 +1859,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 							"followUp",
 							undefined,
 							checkInMinutes(child.selection?.values.checkInMinutes ?? args.checkInMinutes, "model", host.agentDir),
+							args.passiveResult,
 						),
 						(error) => api.diagnostic({ severity: "error", message: String(error) }),
 						Date.now(),
@@ -1895,34 +1909,33 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		return { ...result, output: [{ type: "text", text: dispatchReceiptText(result.details) }] };
 	};
 
-	const spawnTool = {
-		...durable.defineTool<typeof SpawnParams, ControlDetails>({
-			name: "agent_spawn",
-			description:
-				"Create an agent. With no handle, the same cwd shares this storage and a different cwd starts a new host. A handle selects a standing root; reuse keeps its settings.",
-			parameters: presetParams(SpawnParams),
-			replay: "safe",
-			execute: async (given: SpawnInput, api, context) => {
-				// Receipts and host creation keys cover the arguments as given, as earlier hosts stored them; a blank
-				// prompt only changes the work, which starts none.
-				const args = withoutBlankPrompt(given);
-				const receipt = await api.snapshot(ForeignSpawnReceipt, api.conversationId, String(api.taskId), context);
-				if (receipt?.outcome !== undefined) {
-					if (receipt.digest !== foreignSpawnDigest(api, given))
-						return errorResult("Spawn request ID belongs to different inputs");
-					const retained = JSON.parse(receipt.outcome) as { outcome: ForeignCreationOutcome; cwd: string };
-					return foreignSpawnResult(retained.outcome, retained.cwd);
-				}
-				await rememberRunInputs(api, context);
-				if (args.handle !== undefined) return spawnHandleControl(given, api, context);
-				const hostCwd = resolve(host.cwd);
-				const requestedCwd = args.cwd === undefined ? undefined : resolve(host.cwd, args.cwd);
-				return requestedCwd !== undefined && !sharesSpawnDirectory(requestedCwd, hostCwd)
-					? foreignSpawnResult(await spawnForeign(api, context, given, requestedCwd), requestedCwd)
-					: localSpawnResult(api, context, args, requestedCwd);
-			},
-		}),
+	const executeSpawn = async (given: SpawnInput, api: Durable.ToolExecutionApi<ControlDetails>, context: Context) => {
+		// Receipts and host creation keys cover the arguments as given. A blank prompt starts no work.
+		const args = withoutBlankPrompt(given);
+		const receipt = await api.snapshot(ForeignSpawnReceipt, api.conversationId, String(api.taskId), context);
+		if (receipt?.outcome !== undefined) {
+			if (receipt.digest !== foreignSpawnDigest(api, given))
+				return errorResult("Spawn request ID belongs to different inputs");
+			const retained = JSON.parse(receipt.outcome) as { outcome: ForeignCreationOutcome; cwd: string };
+			return foreignSpawnResult(retained.outcome, retained.cwd);
+		}
+		await rememberRunInputs(api, context);
+		if (args.handle !== undefined) return spawnHandleControl(given, api, context);
+		const hostCwd = resolve(host.cwd);
+		const requestedCwd = args.cwd === undefined ? undefined : resolve(host.cwd, args.cwd);
+		return requestedCwd !== undefined && !sharesSpawnDirectory(requestedCwd, hostCwd)
+			? foreignSpawnResult(await spawnForeign(api, context, given, requestedCwd), requestedCwd)
+			: localSpawnResult(api, context, args, requestedCwd);
 	};
+
+	const spawnTool = durable.defineTool<typeof SpawnParams, ControlDetails>({
+		name: "agent_spawn",
+		description:
+			"Create an agent. With no handle, the same cwd shares this storage and a different cwd starts a new host. A handle selects a standing root; reuse keeps its settings.",
+		parameters: presetParams(SpawnParams),
+		replay: "safe",
+		execute: executeSpawn,
+	});
 
 	const sendReporter = async (
 		api: Durable.ToolExecutionApi<ControlDetails>,
@@ -1933,6 +1946,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		whenBusy: "steer" | "followUp",
 		reportTo?: Durable.ConversationId,
 		minutes = 0,
+		passiveResult?: boolean,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		const result = await api.commit(async (tx) => {
 			const registry = await tx.doc(Children, api.conversationId);
@@ -1945,7 +1959,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					: undefined;
 			const reporter = await tx.createTask(
 				Reporter,
-				reporterInput(name, conversationId, message, whenBusy, reportTo, minutes),
+				reporterInput(name, conversationId, message, whenBusy, reportTo, minutes, passiveResult),
 				{
 					ownership: { kind: "conversation" },
 					conversationId: api.conversationId,
@@ -1967,7 +1981,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			api,
 			context,
 			result.reporterTaskId as Durable.TaskId,
-			reporterInput(name, conversationId, message, whenBusy, reportTo, minutes),
+			reporterInput(name, conversationId, message, whenBusy, reportTo, minutes, passiveResult),
 			(error) => api.diagnostic({ severity: "error", message: String(error) }),
 			Date.now(),
 		);
@@ -1990,16 +2004,18 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		whenBusy: "steer" | "followUp",
 		replyTo?: string,
 		minutes = 0,
+		passiveResult?: boolean,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		const senderIdentity = identity(api.conversationId);
 		return dispatchControl(
-			"submit",
+			passiveResult === true ? "task-submit" : "submit",
 			{
 				sessionId,
 				message,
 				requestId: `agent-deliver:${host.storageId}:${api.taskId}`,
-				ownerId: senderIdentity,
-				senderIdentity,
+				...(passiveResult === true
+					? { requester: senderIdentity, passiveResult }
+					: { ownerId: senderIdentity, senderIdentity }),
 				origin: "model",
 				checkInMinutes: minutes,
 				...(replyTo === undefined ? {} : { replyTo }),
@@ -2147,6 +2163,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		whenBusy: "steer" | "followUp",
 		replyTo?: string,
 		minutes = 0,
+		passiveResult?: boolean,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		let reportTo: Durable.ConversationId | undefined;
 		if (replyTo !== undefined) {
@@ -2163,6 +2180,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 						replyTo,
 						whenBusy,
 						origin: "model",
+						...passiveResultFields(passiveResult),
 						checkInMinutes: minutes,
 						requestId: `agent-deliver:${host.storageId}:${api.taskId}`,
 					},
@@ -2172,7 +2190,20 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				);
 		}
 		const name = sessionId === host.storageId ? "root" : `conversation ${conversationId}`;
-		return sendReporter(api, context, conversationId, name, message, whenBusy, reportTo, minutes);
+		return sendReporter(api, context, conversationId, name, message, whenBusy, reportTo, minutes, passiveResult);
+	};
+
+	// Refuse a known primary before retaining an outgoing request. The runtime checks again at dispatch.
+	const isOrdinaryTarget = (sessionId: string): boolean => {
+		if (effortCatalog === undefined || !readPrimaryEndpointDescriptor(dirname(effortCatalog.root), sessionId).info)
+			return false;
+		try {
+			effortCatalog.read(sessionId);
+			return false;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			return true;
+		}
 	};
 
 	const sendTarget = async (
@@ -2183,15 +2214,18 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		whenBusy: "steer" | "followUp",
 		replyTo?: string,
 		minutes = 0,
+		passiveResult?: boolean,
 	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
 		const targetInput = parseControlInput(() => localConversation(sessionId, api.conversationId));
 		if (!targetInput.ok) return targetInput.result;
 		const local = targetInput.value;
 		if (local === api.conversationId) return errorResult(SELF_MESSAGE_REFUSAL);
+		if (passiveResult === true && local === undefined && isOrdinaryTarget(sessionId))
+			return errorResult(PASSIVE_RESULT_TARGET_REFUSAL);
 		await rememberRunInputs(api, context);
 		return local === undefined
-			? sendForeign(api, context, sessionId, message, whenBusy, replyTo, minutes)
-			: sendLocal(api, context, sessionId, local, message, whenBusy, replyTo, minutes);
+			? sendForeign(api, context, sessionId, message, whenBusy, replyTo, minutes, passiveResult)
+			: sendLocal(api, context, sessionId, local, message, whenBusy, replyTo, minutes, passiveResult);
 	};
 
 	/**
@@ -2260,8 +2294,11 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		description: `Send work or a report. ${ACTIVE_DELIVERY_BOUNDARY} Reports start no reply or check-in. ${PROGRESS_REPORT_GUIDANCE}`,
 		parameters: SendParams,
 		replay: "safe",
-		execute: (args: SendInput, api, context) =>
-			args.expectReply === true ? askPrimary(api, context, args) : sendMessage(args, api, context),
+		execute: (args: SendInput, api, context) => {
+			const refusal = passiveResultRefusal(args);
+			if (refusal !== undefined) return errorResult(refusal);
+			return args.expectReply === true ? askPrimary(api, context, args) : sendMessage(args, api, context);
+		},
 	});
 
 	function sendReport(
@@ -2303,6 +2340,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					args.mode ?? "followUp",
 					args.replyTo,
 					checkInMinutes(args.checkInMinutes, "model", host.agentDir),
+					args.passiveResult,
 				)
 			: scheduleSend(api, context, args);
 	}
@@ -2324,18 +2362,20 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		context: Context,
 	) => {
 		if (args.sessionId === undefined) {
-			return spawnTool.execute(
+			return executeSpawn(
 				{
 					...briefCreationInput(args, spawnCreationKeys),
 					prompt: message,
+					...passiveResultFields(args.passiveResult),
 					...(args.checkInMinutes === undefined ? {} : { checkInMinutes: args.checkInMinutes }),
 				},
 				api,
 				context,
 			);
 		}
-		const target = { sessionId: args.sessionId, message };
-		if (args.mode === "steer" && args.checkInMinutes === undefined) return steerTool.execute(target, api, context);
+		const target = { sessionId: args.sessionId, message, ...passiveResultFields(args.passiveResult) };
+		if (args.mode === "steer" && args.checkInMinutes === undefined)
+			return sendTarget(api, context, args.sessionId, message, "steer", undefined, 0, args.passiveResult);
 		// An omitted mode or interval stays absent: tool records and the host transport hold strict JSON only.
 		return sendTool.execute(
 			{

@@ -152,6 +152,7 @@ import {
 	renderBrief,
 	type BriefPreview,
 } from "./brief.ts";
+import { PassiveResultParameter, passiveResultFields, passiveResultRefusal } from "./passive-result.ts";
 import { MAX_CONTINUITY_SUMMARY, SELF_COMPACTION_NOTICE, SelfCompaction } from "./self-compaction.ts";
 import { retainedSentWork, SENT_WORK_ENTRY, sentWorkIdentity } from "./session-work.ts";
 import { publishSettings } from "./settings.ts";
@@ -249,6 +250,7 @@ const send = obj(
 		),
 		mode: opt(StringEnum(["followUp", "steer", "report"], { description: "Defaults to followUp." })),
 		passive: opt(bool({ description: "Report mode only." })),
+		passiveResult: PassiveResultParameter,
 		checkInMinutes: checkIn,
 		expectReply: opt(
 			bool({
@@ -1124,7 +1126,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		ctx: ExtensionContext,
 		signal: AbortSignal | undefined,
 	) => {
-		const target = { sessionId: input.sessionId, message };
+		const target = { sessionId: input.sessionId, message, ...passiveResultFields(input.passiveResult) };
 		if (input.mode === "steer" && input.checkInMinutes === undefined) return steer(target, ctx, signal);
 		const fields = {
 			...target,
@@ -1161,6 +1163,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			const dispatch = {
 				...briefCreationInput(input, creationKeys),
 				prompt: rendered.text,
+				...passiveResultFields(input.passiveResult),
 				...(input.checkInMinutes === undefined ? {} : { checkInMinutes: input.checkInMinutes }),
 			};
 			const { admitted, admissionCaller } = prepareInput("agent_brief", dispatch, ctx, callId);
@@ -1234,6 +1237,10 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		`Send work or a report. For interim notices use mode:report with sessionId set to the request's reply recipient, not its creator. Reports start no reply or check-in. ${PROGRESS_REPORT_GUIDANCE} Check the receipt for placement; admission alone proves no action. ${ACTIVE_DELIVERY_BOUNDARY} Messages to live ordinary primaries use immediate steer, not timers.`,
 		send,
 		(input, ctx, callId, _admissionCaller, signal) => {
+			const refusal = passiveResultRefusal(input);
+			if (refusal !== undefined) throw new Error(refusal);
+			const { passiveResult, ...other } = input;
+			input = { ...other, ...passiveResultFields(passiveResult) };
 			if (input.expectReply === true || input.inReplyTo !== undefined)
 				return sendQuestionOrReply(input, ctx, callId, signal);
 			if (input.passive !== undefined && input.mode !== "report")

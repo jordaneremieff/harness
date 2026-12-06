@@ -53,11 +53,12 @@ function acceptsSteer(input: unknown): boolean {
 
 function acceptsReport(input: unknown): boolean {
 	return (
-		closed(input, ["sessionId", "message", "mode", "passive"]) &&
+		closed(input, ["sessionId", "message", "mode", "passive", "passiveResult"]) &&
 		input.mode === "report" &&
 		target(input.sessionId) &&
 		message(input.message) &&
-		optional(input, "passive", (value) => typeof value === "boolean")
+		optional(input, "passive", (value) => typeof value === "boolean") &&
+		optional(input, "passiveResult", (value) => value === false)
 	);
 }
 
