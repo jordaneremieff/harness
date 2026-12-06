@@ -24,8 +24,81 @@ struct SessionLayout: Codable, Equatable {
         try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
     }
 
-    func write(_ file: URL) throws {
-        try replaceFileAtomically(file, with: JSONEncoder().encode(self))
+    var canRestore: Bool {
+        groups.count == arrangement.count && Set(groups.map(\.id)).count == groups.count &&
+            groups.allSatisfy { (0...1_000_000).contains($0.id) }
+    }
+
+    /// An existing layout is writable only after this workspace restored one.
+    func write(_ file: URL, replacingRestoredLayout: Bool) throws -> Bool {
+        if !replacingRestoredLayout, FileManager.default.fileExists(atPath: file.path) { return false }
+        let encoded = try JSONEncoder().encode(self)
+        if replacingRestoredLayout {
+            let prior: Data?
+            do { prior = try Data(contentsOf: file) }
+            catch CocoaError.fileReadNoSuchFile { prior = nil }
+            if let prior {
+                guard try JSONDecoder().decode(Self.self, from: prior).canRestore else { return false }
+                try replaceFileAtomically(file, with: Self.preservingMembers(of: prior, in: encoded))
+                return true
+            }
+        }
+        do { try replaceFileAtomically(file, with: encoded, onlyIfMissing: true) }
+        catch CocoaError.fileWriteFileExists { return false }
+        return true
+    }
+
+    private static func record(_ data: Data) throws -> NSDictionary {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? NSDictionary else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return object
+    }
+
+    /// Keep fields on surviving groups and views. The known arrays and maps still control which records exist.
+    private static func preservingMembers(of prior: Data, in encoded: Data) throws -> Data {
+        let old = try record(prior)
+        let fresh = try record(encoded)
+        let result = overlay(old, with: fresh, clearing: ["sidebar", "sidebarWidth"])
+        let groups = fresh["groups"] as? [NSDictionary] ?? []
+        let oldGroups = old["groups"] as? [NSDictionary] ?? []
+        var byID: [Int: NSDictionary] = [:]
+        for group in oldGroups {
+            guard let id = group["id"] as? Int, byID.updateValue(group, forKey: id) == nil else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        result["groups"] = groups.map { group in
+            overlay((group["id"] as? Int).flatMap { byID[$0] }, with: group, clearing: ["selected"])
+        }
+        let oldPositions = old["positions"] as? NSDictionary
+        let positions = NSMutableDictionary()
+        for (key, value) in fresh["positions"] as? NSDictionary ?? [:] {
+            guard let key = key as? String, let position = value as? NSDictionary else { continue }
+            let prior = oldPositions?[key] as? NSDictionary
+            let merged = overlay(prior, with: position, clearing: ["viewport"])
+            if let anchor = position["viewport"] as? NSDictionary {
+                merged["viewport"] = overlay(prior?["viewport"] as? NSDictionary, with: anchor)
+            }
+            let selections = position["selections"] as? [NSDictionary] ?? []
+            let oldSelections = prior?["selections"] as? [NSDictionary] ?? []
+            merged["selections"] = selections.enumerated().map { index, selection in
+                overlay(oldSelections.indices.contains(index) ? oldSelections[index] : nil, with: selection)
+            }
+            positions[key] = merged
+        }
+        result["positions"] = positions
+        guard JSONSerialization.isValidJSONObject(result) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+    }
+
+    private static func overlay(_ prior: NSDictionary?, with fresh: NSDictionary, clearing optionalKeys: [String] = []) -> NSMutableDictionary {
+        let result = prior?.mutableCopy() as? NSMutableDictionary ?? NSMutableDictionary()
+        for key in optionalKeys { result.removeObject(forKey: key) }
+        for (key, value) in fresh {
+            if let key = key as? String { result[key] = value }
+        }
+        return result
     }
 }
 

@@ -855,9 +855,7 @@ final class WorkspaceScreen {
 
     private func restoreLayout() async -> Bool {
         guard preferences.base.restoreSession, let path = files.layout,
-              let saved = try? SessionLayout.read(path), saved.groups.count == saved.arrangement.count,
-              Set(saved.groups.map(\.id)).count == saved.groups.count,
-              saved.groups.allSatisfy({ (0...1_000_000).contains($0.id) }) else { return false }
+              let saved = try? SessionLayout.read(path), saved.canRestore else { return false }
         let viewIDs = Set(viewHeaders.compactMap { $0["id"] as? String })
         var seen: Set<String> = []
         var restored: [Group] = []
@@ -964,8 +962,9 @@ final class WorkspaceScreen {
                                   expandedFolders: navigator.expandedFolders,
                                   splitWeights: chrome.splitWeights, positions: positions, previewKeys: keys.filter(previewKeys.contains), hiddenViews: hiddenViews)
         guard state != savedLayout else { return }
-        do { try state.write(path); savedLayout = state }
-        catch { chrome.notify("Editor could not store this workspace layout.") }
+        do {
+            if try state.write(path, replacingRestoredLayout: savedLayout != nil) { savedLayout = state }
+        } catch { chrome.notify("Editor could not store this workspace layout.") }
     }
 
     // MARK: Status

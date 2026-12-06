@@ -51,7 +51,7 @@ final class FileWatch {
 
 /// Writes a whole file through a temporary file in the same folder and a rename, so a reader never
 /// sees part of a write.
-func replaceFileAtomically(_ url: URL, with data: Data) throws {
+func replaceFileAtomically(_ url: URL, with data: Data, onlyIfMissing: Bool = false) throws {
     let folder = url.deletingLastPathComponent()
     let temporary = folder.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
     let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
@@ -61,7 +61,11 @@ func replaceFileAtomically(_ url: URL, with data: Data) throws {
         try handle.write(contentsOf: data)
         try handle.synchronize()
         try handle.close()
-        guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
+        let result = onlyIfMissing ? renamex_np(temporary.path, url.path, UInt32(RENAME_EXCL)) : rename(temporary.path, url.path)
+        guard result == 0 else {
+            let code: CocoaError.Code = onlyIfMissing && errno == EEXIST ? .fileWriteFileExists : .fileWriteUnknown
+            throw CocoaError(code, userInfo: [NSFilePathErrorKey: url.path])
+        }
     } catch {
         unlink(temporary.path)
         throw error
