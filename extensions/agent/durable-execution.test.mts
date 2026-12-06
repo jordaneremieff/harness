@@ -893,6 +893,7 @@ it("activates tool_search for a deferred server and loads matching tools for the
 	const result = await f.submit("find the docs tools");
 	assert.match(toolResultText(result.toolResults[0]), /mcp__dev_docs__list_topics/u);
 	assert.ok(declaredTools(f.requests[0]).includes("tool_search"), "the deferred server activates tool_search");
+	assert.ok(declaredTools(f.requests[0]).every((name) => !["read", "bash", "edit", "write"].includes(name)));
 	assert.ok(
 		!declaredTools(f.requests[0]).includes("codemode"),
 		"codemode stays inactive without codemode exposure or settings",
@@ -964,7 +965,7 @@ for (const [mode, remove, reader, activate] of [
 		const f = await executionFixture(t, {
 			skill: true,
 			stream: () => answerMessage(),
-			settings: { defaultTools: activate ? ["+codemode"] : [], codemode: { mode } },
+			settings: { defaultTools: [activate ? "+codemode" : "-codemode"], codemode: { mode } },
 		});
 		const agent = await f.conversation.agent(BACKGROUND_CONTEXT);
 		const readers = agent.tools.filter((tool) => remove.some((name) => name === tool.name));

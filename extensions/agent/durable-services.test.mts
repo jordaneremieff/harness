@@ -314,7 +314,7 @@ it("collects contributions, matches sources, and installs the built-in registry"
 		const builtinTools = snapshot.tools().filter(({ extension }) => extension.name === "pi.host");
 		assert.deepEqual(
 			builtinTools.map(({ tool }) => tool.name),
-			["read", "write", "edit", "bash"],
+			["read", "bash", "edit", "write"],
 		);
 		const reader = builtinTools.find(({ tool }) => tool.name === "read")?.tool;
 		const readDefinition = createReadToolDefinition(f.cwd);
@@ -847,13 +847,18 @@ it("runs foreground Bash with the shell and prefix selected by project trust", {
 	writeFileSync(shell, '#!/bin/sh\nexport PI_FIXTURE_SHELL=custom\nexec /bin/sh "$@"\n', { mode: 0o700 });
 	writeFileSync(
 		join(f.cwd, ".pi", "settings.json"),
-		JSON.stringify({ shellPath: shell, shellCommandPrefix: "export PI_FIXTURE_PREFIX=project" }),
+		JSON.stringify({
+			shellPath: shell,
+			shellCommandPrefix: "export PI_FIXTURE_PREFIX=project",
+			defaultTools: ["bash", "grep", "find", "ls", "ls", "+read", "-read"],
+		}),
 	);
 	writeFileSync(
 		join(f.agentDir, "settings.json"),
 		JSON.stringify({
 			shellPath: "/bin/sh",
 			shellCommandPrefix: "unset PI_FIXTURE_SHELL; export PI_FIXTURE_PREFIX=global",
+			defaultTools: ["bash"],
 		}),
 	);
 	for (const trusted of [false, true]) {
@@ -878,6 +883,16 @@ it("runs foreground Bash with the shell and prefix selected by project trust", {
 			const conversation = await harness.root(BACKGROUND_CONTEXT, {
 				agent: { model: { provider: testModel.provider, modelId: testModel.id } },
 			});
+			const agent = await conversation.agent(BACKGROUND_CONTEXT);
+			const expectedTools = trusted ? ["bash", "grep", "find", "ls"] : ["bash"];
+			assert.deepEqual(
+				agent.tools.map((tool) => tool.name),
+				expectedTools,
+			);
+			assert.deepEqual(
+				agent.callable.map((tool) => tool.name),
+				expectedTools,
+			);
 			const input = await conversation.submit({ type: "input", content: "check shell" }, BACKGROUND_CONTEXT);
 			assert.equal((await input.wait(BACKGROUND_CONTEXT)).status, "done");
 			const result = (await conversation.context(BACKGROUND_CONTEXT)).messages.find(

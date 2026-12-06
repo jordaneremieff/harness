@@ -43,6 +43,9 @@ import {
 	resolveModelScopeWithDiagnostics,
 	SessionManager,
 	createEventBus,
+	createFindTool,
+	createGrepTool,
+	createLsTool,
 	createReadTool,
 	formatSkillsForPrompt,
 	getAgentDir,
@@ -295,6 +298,9 @@ interface PiRuntime {
 	resolveModelScopeWithDiagnostics: typeof resolveModelScopeWithDiagnostics;
 	SessionManager: typeof SessionManager;
 	createEventBus: typeof createEventBus;
+	createFindTool: typeof createFindTool;
+	createGrepTool: typeof createGrepTool;
+	createLsTool: typeof createLsTool;
 	createReadTool: typeof createReadTool;
 	createReadToolDefinition: typeof createReadToolDefinition;
 	formatSkillsForPrompt: typeof formatSkillsForPrompt;
@@ -312,6 +318,9 @@ const localRuntime: PiRuntime = {
 	resolveModelScopeWithDiagnostics,
 	SessionManager,
 	createEventBus,
+	createFindTool,
+	createGrepTool,
+	createLsTool,
 	createReadTool,
 	formatSkillsForPrompt,
 	getAgentDir,
@@ -361,6 +370,9 @@ async function loadPiRuntime(packageDir: string | undefined): Promise<PiRuntime>
 		"resolveModelScopeWithDiagnostics",
 		"SessionManager",
 		"createEventBus",
+		"createFindTool",
+		"createGrepTool",
+		"createLsTool",
 		"createReadTool",
 		"createReadToolDefinition",
 		"formatSkillsForPrompt",
@@ -590,24 +602,39 @@ function localDate(now = new Date()): string {
 	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
-/** Build the durable read tool from the selected installation's public read tool, which returns images. */
-function durableReadTool(pi: PiRuntime, cwd: string, hostSignal: AbortSignal) {
-	const piRead = pi.createReadTool(cwd);
-	const definition = pi.createReadToolDefinition(cwd);
-	const tool = Durable.defineTool({
-		name: piRead.name,
-		description: [piRead.description, ...(definition.promptGuidelines ?? [])].join("\n"),
-		parameters: piRead.parameters,
-		structuredOutputSchema: piRead.outputSchema,
+/** Adapt a selected installation's read-only coding tool to the native task pipeline. */
+function durableReadOnlyTool<Args>(
+	tool: {
+		name: string;
+		description: string;
+		parameters: Durable.ToolRegistration["parameters"];
+		outputSchema?: Durable.ToolRegistration["structuredOutputSchema"];
+		execute(
+			callId: string,
+			args: Args,
+			signal: AbortSignal,
+		): Promise<{
+			content: Durable.ToolExecutionResult["output"];
+			structuredContent?: unknown;
+			details?: unknown;
+			isError?: boolean;
+		}>;
+	},
+	hostSignal: AbortSignal,
+	guidelines: readonly string[] = [],
+) {
+	return Durable.defineTool({
+		name: tool.name,
+		description: [tool.description, ...guidelines].join("\n"),
+		parameters: tool.parameters,
+		structuredOutputSchema: tool.outputSchema,
 		replay: "safe",
 		async execute(args, api, context) {
 			const signal =
 				context.abortSignal === undefined ? hostSignal : AbortSignal.any([hostSignal, context.abortSignal]);
-			const result = await piRead.execute(api.callId, args, signal);
+			const result = await tool.execute(api.callId, args as Args, signal);
 			const truncation = (result.details as { truncation?: object } | undefined)?.truncation;
-			const details: Record<string, JsonValue> = {
-				...truncation,
-			};
+			const details: Record<string, JsonValue> = { ...truncation };
 			return {
 				output: result.content,
 				...(result.structuredContent === undefined ? {} : { structuredOutput: result.structuredContent as JsonValue }),
@@ -616,7 +643,6 @@ function durableReadTool(pi: PiRuntime, cwd: string, hostSignal: AbortSignal) {
 			};
 		},
 	});
-	return tool;
 }
 
 /** The host built-in extension: coding tools and resource-derived prompt sections. */
@@ -628,15 +654,30 @@ function buildBuiltin(
 	window: NativePromptWindow,
 	signal: AbortSignal,
 ): Durable.Extension {
+	const { cwd, settingsManager } = services;
+	const builtins = new Map<string, () => Durable.ToolRegistration>([
+		[
+			"read",
+			() => durableReadOnlyTool(pi.createReadTool(cwd), signal, pi.createReadToolDefinition(cwd).promptGuidelines),
+		],
+		[
+			"bash",
+			() => ({ ...createBashTool({ commandPrefix: settingsManager.getShellCommandPrefix() }), replay: "unsafe" }),
+		],
+		["edit", () => ({ ...createEditTool(), replay: "unsafe" })],
+		["write", () => ({ ...createWriteTool(), replay: "unsafe" })],
+		["grep", () => durableReadOnlyTool(pi.createGrepTool(cwd), signal)],
+		["find", () => durableReadOnlyTool(pi.createFindTool(cwd), signal)],
+		["ls", () => durableReadOnlyTool(pi.createLsTool(cwd), signal)],
+	]);
+	const selected = [...new Set(settingsManager.getDefaultTools() ?? ["read", "bash", "edit", "write"])];
 	return Durable.defineExtension({
 		name: "pi.host",
 		tasks: [CheckInTask, CheckInDeadlineTask, UnplacedWatchTask],
-		tools: [
-			durableReadTool(pi, services.cwd, signal),
-			{ ...createWriteTool(), replay: "unsafe" },
-			{ ...createEditTool(), replay: "unsafe" },
-			{ ...createBashTool({ commandPrefix: services.settingsManager.getShellCommandPrefix() }), replay: "unsafe" },
-		],
+		tools: selected.flatMap((name) => {
+			const create = builtins.get(name);
+			return create === undefined ? [] : [create()];
+		}),
 		sections: [
 			Durable.section(
 				"preamble",

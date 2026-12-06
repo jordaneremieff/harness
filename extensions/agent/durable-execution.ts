@@ -922,6 +922,7 @@ interface Activation {
 function computeActivation(host: DurableExecutionHost): Activation {
 	const settings = host.services.settingsManager.getSettings();
 	const defaultTools = host.services.settingsManager.getDefaultTools();
+	const selectors = Array.isArray(settings.defaultTools) ? settings.defaultTools : [];
 	const disabled = new Set(
 		(settings.extensions ?? []).filter((entry) => entry.startsWith("-builtin:")).map((entry) => entry.slice(9)),
 	);
@@ -935,12 +936,13 @@ function computeActivation(host: DurableExecutionHost): Activation {
 	for (const error of config.errors) host.services.diagnostics.push({ type: "warning", message: error });
 	const servers = config.servers.filter((server) => server.config.enabled !== false);
 	const uses = (exposure: McpExposure) => servers.some((server) => configuredExposures(server.config).has(exposure));
-	const configured = (name: string) => defaultTools?.includes(name) ?? false;
+	const enabled = (name: string, auto: boolean) =>
+		!disabled.has(name) &&
+		(defaultTools?.includes(name) === true ||
+			(auto && selectors.findLast((entry) => entry === `-${name}` || entry === `+${name}`) !== `-${name}`));
 	return {
-		codemode:
-			!disabled.has("codemode") &&
-			(configured(CODEMODE_TOOL_NAME) || (config.autoEnableCodemode !== false && uses("codemode"))),
-		toolSearch: !disabled.has("tool_search") && (configured(TOOL_SEARCH_TOOL_NAME) || uses("deferred")),
+		codemode: enabled(CODEMODE_TOOL_NAME, config.autoEnableCodemode !== false && uses("codemode")),
+		toolSearch: enabled(TOOL_SEARCH_TOOL_NAME, uses("deferred")),
 		servers,
 		indirect: servers.some((server) => hasIndirectTools(server.config)),
 	};
