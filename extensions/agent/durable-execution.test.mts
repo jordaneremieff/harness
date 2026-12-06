@@ -293,9 +293,6 @@ it("describes asynchronous discovery and awaits native tool descriptions", { tim
 	assert.equal(output.found.name, "structured");
 	assert.equal(output.found.description, output.described);
 	assert.equal(output.missing, true);
-	const description = declaredTool(f.requests[0], "codemode")?.description ?? "";
-	for (const helper of ["searchTools", "describeTool", "describeNamespace"])
-		assert.ok(description.includes(`await ${helper}(`));
 });
 
 it("separates script text and the returned value from grouped console lines", { timeout: 30000 }, async (t) => {

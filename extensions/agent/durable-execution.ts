@@ -74,7 +74,7 @@ import {
 } from "./durable-tool-exposure.ts";
 import { guardStdio, McpGuardian } from "./mcp-guardian.ts";
 import { NativeMcpAuth } from "./mcp-auth.ts";
-import { McpDiscoveryPool, scriptDiscoveryServers } from "./mcp-discovery.ts";
+import { scriptDiscoveryServers } from "./mcp-discovery.ts";
 
 // ─── Public contract ────────────────────────────────────────────────────────
 
@@ -134,13 +134,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isExposure(value: unknown): value is McpExposure {
-	return (
-		value === "codemode" ||
-		value === "deferred" ||
-		value === "direct" ||
-		value === "hidden" ||
-		value === "codemode-deferred"
-	);
+	return value === "codemode" || value === "deferred" || value === "direct" || value === "hidden";
 }
 
 /** Validate one `mcpServers` entry, returning a copy or an error message. */
@@ -288,8 +282,7 @@ export function loadMcpConfig(options: { agentDir: string; cwd: string; projectT
 export function getToolExposure(config: McpServerConfig, toolName: string): McpExposure {
 	const overrides = config.toolExposure;
 	if (overrides !== undefined) {
-		const exact = overrides[toolName];
-		if (exact !== undefined) return exact;
+		if (Object.hasOwn(overrides, toolName)) return overrides[toolName];
 		for (const [pattern, exposure] of Object.entries(overrides)) {
 			if (pattern.includes("*") && wildcardMatch(pattern, toolName)) return exposure;
 		}
@@ -481,12 +474,7 @@ function descriptorKey(tool: McpTool): string {
 	);
 }
 
-interface DiscoveryAttempt {
-	readonly owner: AbortController;
-	readonly promise: Promise<void>;
-	waiters: number;
-}
-
+const MCP_DISCOVERY_IDLE_MS = 10_000;
 const MCP_STDIO_RESTART_TIMEOUT_MS = 10_000;
 const MCP_LISTEN_RETRY_DELAYS_MS = [1_000, 5_000, 30_000] as const;
 
@@ -494,7 +482,7 @@ const MCP_LISTEN_RETRY_DELAYS_MS = [1_000, 5_000, 30_000] as const;
 class McpServerConnection {
 	readonly entry: McpServerEntry;
 	readonly timeoutMs: number;
-	private discovery: DiscoveryAttempt | undefined;
+	private idleTimer: ReturnType<typeof setTimeout> | undefined;
 	private catalogKnown = false;
 	private catalogRevision = 0;
 	tools: McpTool[] = [];
@@ -513,7 +501,6 @@ class McpServerConnection {
 	readonly onTools: () => void;
 	readonly authProvider: AuthProvider | undefined;
 	private readonly guardian: McpGuardian;
-	private readonly pool: McpDiscoveryPool;
 
 	constructor(
 		entry: McpServerEntry,
@@ -521,10 +508,8 @@ class McpServerConnection {
 		onTools: () => void,
 		authProvider: AuthProvider | undefined,
 		guardian: McpGuardian,
-		pool: McpDiscoveryPool,
 	) {
 		this.guardian = guardian;
-		this.pool = pool;
 		this.pinned = "url" in entry.config || configuredExposures(entry.config).has("direct");
 		this.entry = entry;
 		this.cwd = cwd;
@@ -537,34 +522,10 @@ class McpServerConnection {
 	async discover(signal?: AbortSignal): Promise<void> {
 		signal?.throwIfAborted();
 		if (this.catalogKnown) return;
-		const attempt = this.discovery?.owner.signal.aborted === false ? this.discovery : this.startDiscovery();
-		attempt.waiters++;
-		try {
-			await awaitWithContext(
-				attempt.promise,
-				signal ? withAbortSignal(signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT,
-			);
-		} finally {
-			if (--attempt.waiters === 0) attempt.owner.abort();
-		}
-	}
-
-	private startDiscovery(): DiscoveryAttempt {
-		const owner = new AbortController();
-		const promise = this.pool
-			.run(
-				() =>
-					this.use(async () => {
-						await this.getClient();
-					}),
-				owner.signal,
-			)
-			.finally(() => {
-				if (this.discovery?.owner === owner) this.discovery = undefined;
-			});
-		const attempt = { owner, promise, waiters: 0 };
-		this.discovery = attempt;
-		return attempt;
+		await awaitWithContext(
+			this.use(() => this.getClient()),
+			signal ? withAbortSignal(signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT,
+		);
 	}
 
 	private getClient(): Promise<McpClient> {
@@ -608,12 +569,8 @@ class McpServerConnection {
 
 	/** Every resource, following `nextCursor` through all pages. */
 	allResources(options: { signal?: AbortSignal } = {}): Promise<Resource[]> {
-		return this.pool.run(
-			() =>
-				this.withClient(
-					(client) => client.listResources({ signal: options.signal, timeoutMs: this.timeoutMs }),
-					options.signal,
-				),
+		return this.withClient(
+			(client) => client.listResources({ signal: options.signal, timeoutMs: this.timeoutMs }),
 			options.signal,
 		);
 	}
@@ -627,12 +584,8 @@ class McpServerConnection {
 
 	/** Every resource template, following `nextCursor` through all pages. */
 	allResourceTemplates(options: { signal?: AbortSignal } = {}): Promise<ResourceTemplate[]> {
-		return this.pool.run(
-			() =>
-				this.withClient(
-					(client) => client.listResourceTemplates({ signal: options.signal, timeoutMs: this.timeoutMs }),
-					options.signal,
-				),
+		return this.withClient(
+			(client) => client.listResourceTemplates({ signal: options.signal, timeoutMs: this.timeoutMs }),
 			options.signal,
 		);
 	}
@@ -683,14 +636,24 @@ class McpServerConnection {
 	}
 
 	private async use<T>(run: () => Promise<T>): Promise<T> {
-		this.pool.unpark(this);
+		this.clearIdleTimer();
 		this.users++;
 		try {
 			return await run();
 		} finally {
-			if (--this.users === 0 && !this.pinned && this.client && !this.closed)
-				this.pool.park(this, () => this.disconnect());
+			if (--this.users === 0 && !this.pinned && this.client && !this.closed) {
+				this.idleTimer = setTimeout(() => {
+					this.idleTimer = undefined;
+					void this.disconnect();
+				}, MCP_DISCOVERY_IDLE_MS);
+				this.idleTimer.unref();
+			}
 		}
+	}
+
+	private clearIdleTimer(): void {
+		clearTimeout(this.idleTimer);
+		this.idleTimer = undefined;
 	}
 
 	private disconnect(): Promise<void> {
@@ -708,8 +671,7 @@ class McpServerConnection {
 
 	async close(): Promise<void> {
 		this.closed = true;
-		this.pool.unpark(this);
-		this.discovery?.owner.abort();
+		this.clearIdleTimer();
 		const active = this.client ?? this.connecting;
 		this.client = undefined;
 		this.connecting = undefined;
@@ -827,7 +789,7 @@ class McpServerConnection {
 	private handleClose(client: McpClient): void {
 		if (this.client !== client || this.closed) return;
 		this.client = undefined;
-		this.pool.unpark(this);
+		this.clearIdleTimer();
 		this.catalogKnown = false;
 	}
 
@@ -1007,7 +969,6 @@ class DurableExecutionRuntime implements DurableExecution {
 	readonly ready: Promise<void>;
 	private readonly host: DurableExecutionHost;
 	private readonly servers: McpServerConnection[] = [];
-	private readonly discovery = new McpDiscoveryPool();
 	private readonly guardian: McpGuardian;
 	private readonly auth: NativeMcpAuth;
 	private readonly sandbox = new CodemodeSandbox({
@@ -1069,7 +1030,6 @@ class DurableExecutionRuntime implements DurableExecution {
 					? tool
 					: {
 							...tool,
-							description: `${tool.description}\nFor a directly declared tool, \`await describeTool(name)\` gives its script signature and return type, or \`undefined\` if scripts cannot call it.`,
 							prepareArguments: prepareNativeCodemodeArguments,
 							execute: (args: { code: string }, api: Durable.ToolExecutionApi, context: Context) =>
 								this.executeCodemode(args, api, context, Admission),
@@ -1252,7 +1212,6 @@ class DurableExecutionRuntime implements DurableExecution {
 		if (this.closePromise) return this.closePromise;
 		this.closed = true;
 		this.host.signal.removeEventListener("abort", this.closeOnHostAbort);
-		this.discovery.close();
 		const pending = new Set(this.servers.map((server) => server.entry.name));
 		const closing = Promise.all([
 			this.sandbox.close(),
@@ -1298,7 +1257,6 @@ class DurableExecutionRuntime implements DurableExecution {
 			},
 			createServerAuthProvider(entry, this.auth, this.host.services.modelRuntime),
 			this.guardian,
-			this.discovery,
 		);
 		this.servers.push(server);
 		const description = (entry.config.description ?? "").split(/\r\n?|\n/u, 1)[0].trim();
@@ -1321,14 +1279,20 @@ class DurableExecutionRuntime implements DurableExecution {
 		const registrations: NestedTool[] = [];
 		const tools = [...new Map(server.tools.map((tool) => [tool.name, tool])).values()];
 		const owners = new Set<string>();
-		const plain = tools.map((tool) => createMcpToolName(server.entry.name, tool.name));
+		const plain = new Set<string>();
+		const collisions = new Set<string>();
+		for (const tool of tools) {
+			const name = createMcpToolName(server.entry.name, tool.name);
+			if (plain.has(name)) collisions.add(name);
+			else plain.add(name);
+		}
 		for (const tool of tools) {
 			const exposure = getToolExposure(server.entry.config, tool.name);
 			if (exposure === "hidden") continue;
 			const name = createMcpToolName(
 				server.entry.name,
 				tool.name,
-				(candidate) => owners.has(candidate) || plain.indexOf(candidate) !== plain.lastIndexOf(candidate),
+				(candidate) => owners.has(candidate) || collisions.has(candidate),
 			);
 			owners.add(name);
 			registrations.push(this.defineMcpTool(server, tool, name, exposure));
@@ -1422,7 +1386,7 @@ class DurableExecutionRuntime implements DurableExecution {
 		signal?.throwIfAborted();
 		if (timeoutMs !== undefined && timeoutMs <= 0)
 			throw new CodemodeDiscoveryTimeoutError("The codemode script timed out while waiting for MCP servers.");
-		// A cancelled wait withdraws queued demand; it does not close an opening or shared connection.
+		// Cancelling discovery stops only this wait, not a shared connection.
 		const waiter = timeoutMs === undefined ? undefined : withCancel(context);
 		const timer =
 			waiter === undefined

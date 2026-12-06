@@ -28,16 +28,12 @@ export function limitToolTime<T extends Tool>(tool: T, limitMs: number): T {
 	return {
 		...tool,
 		async execute(args: Parameters<T["execute"]>[0], api: Parameters<T["execute"]>[1], context: Context) {
+			context.abortSignal?.throwIfAborted();
 			const bounded = withCancel(context);
 			const timer = setTimeout(() => bounded.cancel(new ToolTimeLimitError(tool.name, limitMs)), limitMs);
-			timer.unref?.();
+			timer.unref();
 			try {
 				return await awaitWithContext(execute(args, api, bounded.context), bounded.context);
-			} catch (error) {
-				// The caller's own cancellation keeps its reason; only the limit becomes the limit error.
-				if (context.abortSignal?.aborted !== true && bounded.context.abortSignal?.aborted === true)
-					throw new ToolTimeLimitError(tool.name, limitMs);
-				throw error;
 			} finally {
 				clearTimeout(timer);
 			}

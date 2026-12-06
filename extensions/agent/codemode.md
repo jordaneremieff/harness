@@ -12,15 +12,6 @@ the deferred controls resolve to their JSON text; read them with `JSON.parse`.
 `store` and `load` keep small JSON values across codemode calls; the recipes
 use them for result references and thread positions.
 
-## Contents
-
-- How Agent tools behave in a script
-- Thread for delegated work
-- Parallel dispatch
-- Fleet sweep
-- Thread digest
-- Save a result digest to a file
-
 ## How Agent tools behave in a script
 
 - **Turn and compaction controls stay outside scripts.** `agent_yield` and
@@ -77,10 +68,6 @@ store("refs", [...(load("refs") ?? []), sent.result]);
 return { agent: sessionId, threadId, ref: sent.result };
 ```
 
-Notes:
-
-- A spawn without a prompt creates an idle agent and returns its `sessionId`.
-  The send returns the result reference of the task.
 - Other sessions find the thread with `agent_collaborate` `list`, or through
   the Active thread hints of related sessions.
 - The agent joins the thread itself as the first act of its task.
@@ -127,9 +114,7 @@ return sent;
 ```
 
 Point to source material in `sources` rather than copying it into each brief.
-A refused brief, for example one that names a missing source path, does not
-discard the references of the briefs that the hosts admitted. Repair and send
-only the refused task. A receipt does not settle the task.
+Repair and resend only the refused task.
 
 ## Fleet sweep
 

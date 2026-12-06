@@ -12,7 +12,7 @@ import { ProviderBlockFactSchema, type ProviderBlockFact } from "./provider-bloc
 
 export const PROVIDER_BLOCK_SECTION = "agent-provider-blocks";
 export const PROVIDER_BLOCK_NOTE_LIMIT = 8;
-export const PROVIDER_BLOCK_NOTE_TEXT_LIMIT = 300;
+const PROVIDER_BLOCK_NOTE_TEXT_LIMIT = 300;
 export const PROVIDER_BLOCK_NOTE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const PROVIDER_BLOCK_SECTION_BYTES = 4096;
 /** The largest time that a JavaScript Date represents. */
@@ -100,7 +100,10 @@ export class ProviderBlockNotes {
 	}
 
 	forProvider(provider: string, now: number): ProviderBlockNote | undefined {
-		return this.current(now).find((note) => note.provider === provider);
+		const note = this.notes.get(provider);
+		return isNote(note) && note.provider === provider && now - note.timestamp <= PROVIDER_BLOCK_NOTE_AGE_MS
+			? note
+			: undefined;
 	}
 
 	clear(): void {

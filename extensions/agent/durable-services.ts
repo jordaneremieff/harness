@@ -822,8 +822,8 @@ async function installBuiltinHook(
 		installBuiltins(registry, built, installed, toolLimitMs);
 		return;
 	}
-	installBuiltins(registry, built.extensions, installed, toolLimitMs);
 	if (built.close !== undefined) host.onClose(built.close.bind(built));
+	installBuiltins(registry, built.extensions, installed, toolLimitMs);
 	await built.ready;
 }
 

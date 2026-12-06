@@ -24,11 +24,7 @@ function senderName(value: unknown): value is string {
 	return (
 		typeof value === "string" &&
 		Buffer.byteLength(value, "utf8") <= 160 &&
-		!/[\u0000-\u001f\u007f-\u009f]/u.test(value) &&
-		![...value].some((point) => {
-			const code = point.codePointAt(0) as number;
-			return code >= 0xd800 && code <= 0xdfff;
-		})
+		!/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value)
 	);
 }
 export function parseTaskInputSender(value: unknown): TaskInputSender | undefined {
@@ -76,10 +72,10 @@ export function boundTaskSenders(values: readonly (readonly [string, TaskInputSe
 			Buffer.byteLength(JSON.stringify(entryId)) +
 			1 +
 			Buffer.byteLength(JSON.stringify(sender)) +
-			(Object.keys(result).length === 0 ? 0 : 1);
+			(bytes === 2 ? 0 : 1);
 		if (bytes + size > TASK_SENDER_PAGE_BYTES) break;
 		bytes += size;
 		result[entryId] = sender;
 	}
-	return Object.keys(result).length === 0 ? undefined : result;
+	return bytes === 2 ? undefined : result;
 }

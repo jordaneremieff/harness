@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import lockfile from "proper-lockfile";
 import type { McpServerConfig } from "@earendil-works/pi-coding-agent";
-import type { AuthProvider, McpFetch } from "@earendil-works/pi-mcp";
+import { mcpNamespace, type AuthProvider, type McpFetch } from "@earendil-works/pi-mcp";
 import {
 	authorizeMcp,
 	McpOAuthAuthorizationRequiredError,
@@ -234,9 +234,8 @@ function boundedFetch(fetch: McpFetch): McpFetch {
 	};
 }
 
-export interface NativeMcpAuthProvider extends AuthProvider {
+interface NativeMcpAuthProvider extends AuthProvider {
 	onUnauthorized: NonNullable<AuthProvider["onUnauthorized"]>;
-	settled(): Promise<void>;
 }
 
 /** One execution's refresh lifetime; the lock owner is shared across executions. */
@@ -277,7 +276,7 @@ export class NativeMcpAuth {
 		resolveSecret: (value: string) => string | undefined,
 	): NativeMcpAuthProvider {
 		const url = new URL(config.url).href;
-		const key = `mcp__${name.replace(/[^A-Za-z0-9_]/g, "_")}|${url}`;
+		const key = `${mcpNamespace(name)}|${url}`;
 		let refreshing: Promise<void> | undefined;
 		const refresh = (
 			rejected: string | undefined,
@@ -322,9 +321,6 @@ export class NativeMcpAuth {
 				const challenge = parseWwwAuthenticate(context.response.headers.get("www-authenticate"));
 				if (challenge.error === "insufficient_scope") throw new McpOAuthAuthorizationRequiredError();
 				await refresh(context.token, context.fetch, challenge);
-			},
-			settled: async () => {
-				await refreshing?.catch(() => undefined);
 			},
 		};
 	}

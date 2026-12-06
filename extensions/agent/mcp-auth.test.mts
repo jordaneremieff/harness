@@ -325,7 +325,6 @@ it("drains a completed remote rotation before close resolves", async (t) => {
 	release.resolve();
 	await close;
 	await token;
-	await auth.settled();
 	assert.deepEqual(f.read()[key].tokens, rotated);
 });
 

@@ -4,11 +4,6 @@ import { CODEMODE_OPTIONS_PREFIX, CodemodeSourceError, parseCodemodeSource } fro
 /** Execution budget of a native script that names no `timeout_ms` in its options line. */
 export const DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS = 300_000;
 
-/** Arguments the native codemode registration accepts after preparation. */
-export interface PreparedNativeCodemode {
-	readonly code: string;
-}
-
 /** Largest `timeout_ms` the public source parser accepts. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -18,33 +13,24 @@ function validTimeout(timeoutMs: number): void {
 	}
 }
 
-/**
- * The first line of an options source, retaining its indentation and line ending.
- * `undefined` when the source has no options line.
- */
-function optionsLineBounds(source: string): { readonly end: number; readonly ending: string } | undefined {
-	const newline = source.indexOf("\n");
-	const firstLine = newline === -1 ? source : source.slice(0, newline);
-	if (!firstLine.trimStart().startsWith(CODEMODE_OPTIONS_PREFIX)) return undefined;
-	return { end: newline, ending: firstLine.endsWith("\r") ? "\r" : "" };
-}
-
-/**
- * Set the script's `timeout_ms` while preserving its other options and its source text.
- * The returned source is accepted by the public source parser.
- */
-export function replaceCodemodeTimeout(source: string, timeoutMs: number): string {
-	const parsed = parseCodemodeSource(source);
-	validTimeout(timeoutMs);
+function withTimeout(source: string, parsed: ReturnType<typeof parseCodemodeSource>, timeoutMs: number): string {
 	const options = {
 		...(parsed.options.maxOutputTokens === undefined ? {} : { max_output_tokens: parsed.options.maxOutputTokens }),
 		timeout_ms: timeoutMs,
 	};
 	const line = `${CODEMODE_OPTIONS_PREFIX} ${JSON.stringify(options)}`;
-	const bounds = optionsLineBounds(source);
-	if (bounds === undefined) return `${line}\n${source}`;
-	const leading = source.slice(0, source.length - source.trimStart().length);
-	return `${leading}${line}${bounds.ending}${source.slice(bounds.end)}`;
+	// With an options line, Pi returns the script from the first newline onwards.
+	if (parsed.code === source) return `${line}\n${source}`;
+	const indentation = source.slice(0, source.length - source.trimStart().length);
+	const carriageReturn = source.at(source.length - parsed.code.length - 1) === "\r" ? "\r" : "";
+	return `${indentation}${line}${carriageReturn}${parsed.code}`;
+}
+
+/** Set the script's `timeout_ms` without changing its other options or its source text. */
+export function replaceCodemodeTimeout(source: string, timeoutMs: number): string {
+	const parsed = parseCodemodeSource(source);
+	validTimeout(timeoutMs);
+	return withTimeout(source, parsed, timeoutMs);
 }
 
 /**
@@ -52,7 +38,7 @@ export function replaceCodemodeTimeout(source: string, timeoutMs: number): strin
  * execution budget; an explicitly supplied valid timeout stays as written.
  * Other argument fields pass through to normal schema validation.
  */
-export function prepareNativeCodemodeArguments(args: unknown): PreparedNativeCodemode {
+export function prepareNativeCodemodeArguments(args: unknown): { readonly code: string } {
 	if (typeof args !== "object" || args === null || Array.isArray(args)) {
 		throw new Error("The codemode arguments must be an object with a `code` string.");
 	}
@@ -61,7 +47,6 @@ export function prepareNativeCodemodeArguments(args: unknown): PreparedNativeCod
 	const parsed = parseCodemodeSource(code);
 	return {
 		...args,
-		code:
-			parsed.options.timeoutMs === undefined ? replaceCodemodeTimeout(code, DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS) : code,
+		code: parsed.options.timeoutMs === undefined ? withTimeout(code, parsed, DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS) : code,
 	};
 }

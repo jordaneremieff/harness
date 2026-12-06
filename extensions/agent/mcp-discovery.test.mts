@@ -17,7 +17,7 @@ import {
 	toolResultText,
 } from "./durable-execution-fixture.mts";
 import { eventLog } from "./host-fixture.mts";
-import { McpDiscoveryPool, scriptDiscoveryServers } from "./mcp-discovery.ts";
+import { scriptDiscoveryServers } from "./mcp-discovery.ts";
 
 it("narrows only complete literal MCP requests", () => {
 	const servers = ["one", "one_more", "dev-docs", "other", "1numbered"];
@@ -40,43 +40,6 @@ it("narrows only complete literal MCP requests", () => {
 	);
 	const overlapping = ["one", "one__other"];
 	assert.equal(scriptDiscoveryServers('return describeTool("mcp__one__other__x");', overlapping, String), overlapping);
-});
-
-it("starts no discovery after its caller or the host stopped it, and runs the others at once", async (t) => {
-	const pool = new McpDiscoveryPool();
-	t.after(() => pool.close());
-	let finish = () => {};
-	const hold = new Promise<void>((resolve) => {
-		finish = resolve;
-	});
-	t.after(finish);
-	const started = eventLog<number>();
-	const running = Array.from({ length: 12 }, (_, index) =>
-		pool.run(async () => {
-			started.push(index);
-			await hold;
-		}),
-	);
-	await started.waitForCount(12);
-	const abort = new AbortController();
-	abort.abort(new Error("model stopped"));
-	let cancelledStarted = false;
-	await assert.rejects(
-		pool.run(async () => {
-			cancelledStarted = true;
-		}, abort.signal),
-		/model stopped/u,
-	);
-	finish();
-	await Promise.all(running);
-	pool.close();
-	await assert.rejects(
-		pool.run(async () => {
-			cancelledStarted = true;
-		}),
-		/shut down/u,
-	);
-	assert.equal(cancelledStarted, false);
 });
 
 async function processEvents(t: TestContext) {

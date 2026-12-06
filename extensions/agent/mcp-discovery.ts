@@ -1,54 +1,6 @@
 import { toCodemodeIdentifier } from "@earendil-works/pi-codemode";
 import { mcpNamespace } from "@earendil-works/pi-mcp";
 
-export const MCP_DISCOVERY_IDLE_MS = 10_000;
-
-interface IdleConnection {
-	readonly timer: ReturnType<typeof setTimeout>;
-	readonly disconnect: () => Promise<void>;
-}
-
-/**
- * Per-host discovery: every discovery starts at once, so a global read waits for its slowest server, not for a
- * queue. Idle discovery-only stdio transports wait here and close after the idle interval.
- */
-export class McpDiscoveryPool {
-	private readonly stopping = new AbortController();
-	private readonly idle = new Map<object, IdleConnection>();
-
-	async run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-		this.stopping.signal.throwIfAborted();
-		signal?.throwIfAborted();
-		return work();
-	}
-
-	park(owner: object, disconnect: () => Promise<void>): void {
-		if (this.stopping.signal.aborted || this.idle.has(owner)) return;
-		const timer = setTimeout(() => this.disconnect(owner), MCP_DISCOVERY_IDLE_MS);
-		timer.unref();
-		this.idle.set(owner, { timer, disconnect });
-	}
-
-	unpark(owner: object): void {
-		const entry = this.idle.get(owner);
-		if (entry === undefined) return;
-		this.idle.delete(owner);
-		clearTimeout(entry.timer);
-	}
-
-	private disconnect(owner: object): void {
-		const entry = this.idle.get(owner);
-		if (entry === undefined) return;
-		this.unpark(owner);
-		void entry.disconnect().catch(() => undefined);
-	}
-
-	close(): void {
-		this.stopping.abort(new Error("MCP discovery is shut down"));
-		for (const owner of this.idle.keys()) this.unpark(owner);
-	}
-}
-
 type ScriptDiscovery =
 	| { readonly kind: "all" | "none" }
 	| { readonly kind: "namespace" | "server" | "tool"; readonly name: string };

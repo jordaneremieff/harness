@@ -26,7 +26,7 @@ export class McpGuardian {
 	}
 
 	private start(): void {
-		if (this.started || this.closed || process.platform === "win32") return;
+		if (this.started || this.closed) return;
 		this.started = true;
 		try {
 			this.child = spawn("/bin/sh", ["-c", PROGRAM], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
