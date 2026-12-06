@@ -22,7 +22,9 @@ import {
 	noteIndexes,
 	ordinarySession,
 } from "../extensions/agent/ordinary-continuity-fixture.mts";
+import { ProviderBlockNotes } from "../extensions/agent/provider-block-notes.ts";
 import { assertPreferenceEdits } from "../extensions/agent/settings-fixture.mts";
+import { checkPromptWindow, windowClock } from "./prompt-window-fixture.mts";
 import { registerOrdinary as editor } from "../extensions/editor/ordinary.ts";
 import { markdownMessages } from "../extensions/markdown/application-messages.ts";
 import memory from "../extensions/memory/index.ts";
@@ -149,6 +151,44 @@ it("keeps the ordinary provider prefix across idle inputs, tool discovery, and a
 	assertPrefix(third[1], fourth, "request 2 to 3 after the compaction");
 	assert.deepEqual(noteIndexes(fourth), noteIndexes(third[0]));
 	assert.ok(retainedNotices().length >= retained);
+});
+
+it("keeps ordinary prompt sections within their context window", { timeout: 60000 }, async (t) => {
+	const start = windowClock(t);
+	const store = realpathSync(mkdtempSync(join(tmpdir(), "ocw-")));
+	t.after(() => rmSync(store, { recursive: true, force: true }));
+	const slopDir = join(store, "slop");
+	const notes = new ProviderBlockNotes();
+	const readNotes = notes.current.bind(notes);
+	t.mock.method(ProviderBlockNotes.prototype, "current", readNotes);
+	const f = await ordinarySession(t, {
+		defaultTools: ["+editor", "+pillars"],
+		after: [slop, editor, pillars],
+		env: {
+			PI_SLOP_DIR: slopDir,
+			PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
+			PI_PILLARS_DIR: join(store, "pillars"),
+		},
+	});
+	await checkPromptWindow(
+		t,
+		{
+			native: false,
+			slopDir,
+			async ask(input, call) {
+				if (call) f.script.push({ tool: call });
+				const request = (await f.prompt(input)).at(-1);
+				assert.ok(request);
+				return request.messages;
+			},
+			refuse: (block) => assert.ok(notes.observeBlock(block)),
+			reopen: f.restart,
+			async compact() {
+				await f.session.compact();
+			},
+		},
+		start,
+	);
 });
 
 const markdown: ExtensionFactory = (pi) => {

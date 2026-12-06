@@ -20,6 +20,8 @@ import { answerMessage, completed, toolCallMessage } from "../extensions/agent/d
 import { createDurableRuntime } from "../extensions/agent/durable-runtime.ts";
 import { assertPreferenceEdits } from "../extensions/agent/settings-fixture.mts";
 import { createTestRuntime, testModel } from "../extensions/agent/test-runtime.mts";
+import { processProviderBlockNotes } from "../extensions/agent/provider-block-notes.ts";
+import { checkPromptWindow, windowClock } from "./prompt-window-fixture.mts";
 
 const extensions = ["agent", "memory", "pillars", "policy", "registry", "slop", "stash"].map((name) =>
 	realpathSync(fileURLToPath(new URL(`../extensions/${name}/index.ts`, import.meta.url))),
@@ -57,7 +59,7 @@ function assertPrefix(earlier: readonly Message[], later: readonly Message[], la
 	);
 }
 
-async function nativeFixture(t: TestContext, mode: "on" | "only") {
+async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = false) {
 	const parent = realpathSync(tmpdir());
 	// A short root keeps every host socket path below the platform pathname limit.
 	const root = mkdtempSync(join(Buffer.byteLength(parent) <= 28 ? parent : realpathSync("/tmp"), "ncp-"));
@@ -68,8 +70,10 @@ async function nativeFixture(t: TestContext, mode: "on" | "only") {
 	writeFileSync(
 		join(agentDir, "settings.json"),
 		JSON.stringify({
-			extensions,
-			defaultTools: ["+codemode", "+tool_search"],
+			extensions: withEditor
+				? [...extensions, realpathSync(new URL("../extensions/editor/index.ts", import.meta.url))]
+				: extensions,
+			defaultTools: ["+codemode", "+tool_search", ...(withEditor ? ["+editor"] : [])],
 			codemode: { mode },
 			cacheWarming: "off",
 			retry: { enabled: false },
@@ -115,7 +119,7 @@ async function nativeFixture(t: TestContext, mode: "on" | "only") {
 		native = await open(...args);
 		return native;
 	});
-	let runtime: Awaited<ReturnType<typeof createDurableRuntime>> | undefined;
+	let runtime: Awaited<ReturnType<typeof createDurableRuntime>>;
 	t.after(async () => {
 		try {
 			await runtime?.close();
@@ -135,30 +139,73 @@ async function nativeFixture(t: TestContext, mode: "on" | "only") {
 		thinkingLevel: "off",
 		trust: true,
 	});
-	const started = await createDurableRuntime(hostMetadata(record), { modelRuntime: models });
-	runtime = started;
+	runtime = await createDurableRuntime(hostMetadata(record), { modelRuntime: models });
 	assert.ok(native);
-	const host = native;
 	const context = withAbortSignal(t.signal, BACKGROUND_CONTEXT);
 	let sequence = 0;
 
 	return {
-		runtime: started,
+		get runtime() {
+			return runtime;
+		},
 		harnessFile: env.PI_HARNESS_FILE,
+		slopDir: env.PI_SLOP_DIR,
+		async reopen() {
+			await runtime.close();
+			runtime = await createDurableRuntime(hostMetadata(record), { modelRuntime: models });
+		},
 		async ask(input: string, ...steps: AssistantMessage[]): Promise<Message[][]> {
 			responses.push(...steps);
 			const from = requests.length;
-			const id = `input-${++sequence}`;
-			const receipt = (await started.request("submit", { message: input, requestId: id }, id, t.signal)) as {
-				submissionId: number;
-			};
-			assert.equal((await host.wait(receipt.submissionId as SubmissionId, context)).status, "done");
+			assert.ok(native);
+			if (withEditor) {
+				// Direct submissions do not introduce host-specific route notes across a cold reopen.
+				const conversation = await native.harness.root(context);
+				const submission = await conversation.submit({ type: "input", content: input }, context);
+				assert.equal((await submission.wait(context)).status, "done");
+			} else {
+				const id = `input-${++sequence}`;
+				const receipt = (await runtime.request("submit", { message: input, requestId: id }, id, t.signal)) as {
+					submissionId: number;
+				};
+				assert.equal((await native.wait(receipt.submissionId as SubmissionId, context)).status, "done");
+			}
 			const generated = requests.slice(from);
 			assert.equal(generated.length, steps.length + 1, `unexpected provider request count for "${input}"`);
 			return generated;
 		},
 	};
 }
+
+it("keeps native prompt sections within their context window", { timeout: 60000 }, async (t) => {
+	const start = windowClock(t);
+	const f = await nativeFixture(t, "on", true);
+	const notes = processProviderBlockNotes();
+	t.after(() => notes.clear());
+	let callId = 0;
+	await checkPromptWindow(
+		t,
+		{
+			native: true,
+			slopDir: f.slopDir,
+			async ask(input, call) {
+				if (!call) return (await f.ask(input))[0];
+				const step = toolCallMessage(call[0]);
+				step.content = [{ type: "toolCall", id: `window-${++callId}`, name: call[0], arguments: call[1] }];
+				return (await f.ask(input, step))[1];
+			},
+			refuse: (block) => assert.ok(notes.observeBlock(block)),
+			reopen: f.reopen,
+			async compact() {
+				const compacted = (await f.runtime.request("compact", { wait: true }, "compact", t.signal)) as {
+					status: string;
+				};
+				assert.equal(compacted.status, "completed");
+			},
+		},
+		start,
+	);
+});
 
 for (const mode of ["on", "only"] as const) {
 	it(`keeps the native provider prefix across idle inputs, tool discovery, and compaction in ${mode} mode`, {
