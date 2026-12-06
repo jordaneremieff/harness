@@ -433,21 +433,19 @@ test("usage failures retain diagnostics through model, script and direct native 
 		);
 		const empty = await call("pillars_usage", {});
 		assert.equal(empty.isError, false);
-		assert.match(textOf(empty), /"kind":"page"/);
-		assert.match(textOf(empty), /"totalRows":0/);
-		assert.deepEqual(empty.details, JSON.parse(textOf(empty)));
+		assert.deepEqual(JSON.parse(textOf(empty)).byResource, []);
 		const cursor = await call("pillars_usage", { cursor: "abcd" });
 		assert.equal(cursor.isError, true);
 		assert.match(textOf(cursor), /"code":"cursor_invalid"/);
 		assert.match(textOf(cursor), /fresh|Send/);
-		assert.deepEqual(cursor.details, JSON.parse(textOf(cursor)));
+		assert.partialDeepStrictEqual(cursor.details, JSON.parse(textOf(cursor)));
 		await writeFile(fixture.store, "Unreadable synthetic aggregate root.");
 		try {
 			const unreadable = await call("pillars_usage", {});
 			const diagnostic = textOf(unreadable);
 			assert.equal(unreadable.isError, true);
 			assert.match(diagnostic, /"kind":"error".*"code":"store_unreadable"/);
-			assert.deepEqual(unreadable.details, JSON.parse(diagnostic));
+			assert.partialDeepStrictEqual(unreadable.details, JSON.parse(diagnostic));
 			const caught = await call("codemode", {
 				code: 'try { await tools.pillars_usage({}); throw new Error("expected rejection"); } catch (error) { if (JSON.parse(error.message).code !== "store_unreadable") throw error; text(error.message); }',
 			});
@@ -511,7 +509,7 @@ test("a model-issued call reaches each tool and both declare safe replay", async
 		assert.equal((source.details as { structuredContent?: unknown }).structuredContent, undefined);
 		const usage = results.find((result) => result.toolCallId === "usage-call");
 		assert.ok(usage);
-		assert.equal(JSON.parse(textOf(usage)).schema, "pillars-usage-response");
+		assert.equal(JSON.parse(textOf(usage)).view, "overview");
 		assert.equal(detailsSchema(usage), "pillars-usage-response");
 		const read = results.find((result) => result.toolCallId === "read-call");
 		assert.ok(read);
@@ -1148,8 +1146,8 @@ test("native codemode receives bounded JSON text and rejects source errors while
 		"const usageText = await tools.pillars_usage({});",
 		'if (typeof usageText !== "string") throw new Error("usage text contract");',
 		"const usage = JSON.parse(usageText);",
-		'if (usage.schema !== "pillars-usage-response") throw new Error("usage contract");',
-		"text({resource:page.resource,error:sourceError.code,usage:usage.schema});",
+		'if (usage.view !== "overview") throw new Error("usage contract");',
+		"text({resource:page.resource,error:sourceError.code,usage:usage.view});",
 	].join("\n");
 	let next: readonly import("@earendil-works/pi-ai").Message[] = [];
 	opened.faux.setResponses([
@@ -1190,7 +1188,7 @@ test("native codemode receives bounded JSON text and rejects source errors while
 			assert.ok(Array.isArray(call.output));
 			const output = call.output as Array<{ type: string; text: string }>;
 			assert.equal(call.structuredOutput, undefined, "the tool adds no program-output contract");
-			assert.equal(typeof JSON.parse(output[0].text).schema, "string");
+			assert.equal(typeof JSON.parse(output[0].text)[call.name === "pillars" ? "schema" : "view"], "string");
 		}
 		assert.equal(calls.filter((call) => call.isError).length, 3);
 		const cells = await storedCells(fixture.store);

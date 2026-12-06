@@ -52,7 +52,7 @@ export function isDefaultInventoryRequest(source: unknown): boolean {
 }
 
 export function repeatInventoryReceipt(page: AccessPage): string {
-	return `Pillars inventory unchanged (SHA-256 ${page.referenceBodyDigest}, ${page.bodyBytes} bytes); its body is already in this context. To read the full page explicitly, call pillars with {"resource":"inventory"}.`;
+	return `Pillars inventory unchanged (SHA-256 ${page.referenceBodyDigest}); its body is already in this context.`;
 }
 
 /** Identity for the result card and accounting, without a source extent or another copy of the body. */

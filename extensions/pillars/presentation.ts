@@ -92,7 +92,7 @@ const usageRefusals: Record<ErrorCode, string> = {
 	response_overflow: "The capture exceeded its row, byte or memory limit.",
 };
 
-function isUsageError(value: unknown): value is Extract<Response, { kind: "error" }> {
+function isUsageError(value: unknown): value is Pick<Extract<Response, { kind: "error" }>, "code" | "message"> {
 	const error = object(value);
 	return (
 		error.schema === "pillars-usage-response" &&
@@ -385,6 +385,45 @@ function expiryClock(value: string): string {
 		...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
 	});
 	return `${day} ${time}`;
+}
+
+export function usageResultText(response: Response): string {
+	if (response.kind === "error") {
+		// Keep the discriminator used by the terminal card when Pi retains only an argument refusal's text.
+		const { schema, schemaVersion, kind, code, retryable, message } = response;
+		return JSON.stringify({ schema, schemaVersion, kind, code, retryable, message });
+	}
+
+	// The tool description states that retained aggregates do not establish application or live coverage.
+	const { enabled, window, storageEvidence, totals, summary, view } = response;
+	const { fromDay, toDay, retentionDays } = window;
+	const { retainedDayShards, dataState, captureOmissions } = response.coverage;
+	const gaps = [
+		...(dataState === "no_persisted_aggregate" ? ["no persisted aggregate"] : []),
+		...(captureOmissions.length ? [`capture omissions: ${captureOmissions.join(", ")}`] : []),
+	];
+	const coverage =
+		gaps.length === 0
+			? "complete"
+			: `incomplete: ${gaps.join("; ")}${dataState === "no_persisted_aggregate" ? "" : ` (${retainedDayShards} retained shards)`}`;
+	const { totalRows, ...page } = response.pagination;
+	const rowCount = response.view === "overview" ? response.byResource.length : response.rows.length;
+	const { foldedResourceIdentities, revisionRows } = summary;
+	const summaryText = {
+		...(foldedResourceIdentities ? { foldedResourceIdentities } : {}),
+		...(view === "overview" ? { revisionRows } : {}),
+	};
+	return JSON.stringify({
+		enabled,
+		window: { fromDay, toDay, retentionDays },
+		coverage,
+		storageEvidence: Object.fromEntries(Object.entries(storageEvidence).filter(([, value]) => value !== 0)),
+		totals,
+		...(Object.keys(summaryText).length ? { summary: summaryText } : {}),
+		view,
+		pagination: { ...page, ...(totalRows !== rowCount ? { totalRows } : {}) },
+		...(response.view === "overview" ? { byResource: response.byResource } : { rows: response.rows }),
+	});
 }
 
 export function usageMarkdown(response: Response, target: "command" | "card" = "command"): string {

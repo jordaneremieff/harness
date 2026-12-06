@@ -126,8 +126,7 @@ Only a default read (`{}` or `{draft}`) can repeat. Any explicit `resource`,
 `offset` or `referenceBodyDigest` returns the page it asks for, including
 `{"resource":"inventory"}` and a full continuation request. When the active
 model context already holds the same complete inventory, the default read returns
-a short plain receipt naming the unchanged digest and byte count and the explicit
-call `{"resource":"inventory"}` for a full read. It is not a source page: it
+a short plain receipt naming the unchanged digest. It is not a source page: it
 carries no body, offsets or resource list, and claims no source extent. The
 extension adds no persistent state to detect repeats.
 
@@ -419,8 +418,8 @@ The model-callable `pillars_usage` tool is read-only:
 {"cursor":"<nextCursor>"}
 ```
 
-Invalid usage requests retain `schema:"pillars-usage-response"`, `schemaVersion:2`,
-`kind:"error"`, and the existing interpretation fields. The error `code` includes
+Invalid usage requests identify the diagnostic with `schema:"pillars-usage-response"`,
+`schemaVersion:2`, and `kind:"error"`. The error `code` includes
 `invalid_input`; the existing `message` field permits at most 1,024 characters.
 Invalid requests identify non-object input, unsupported fields, invalid `view`,
 invalid `windowDays`, malformed `cursor`, or `cursor` mixed with `view` or
@@ -456,8 +455,14 @@ activity for a concrete identity.
 ```
 
 `pillars_usage` marks every `kind:"error"` response as a tool error in ordinary
-and native sessions. An unsuccessful read returns the same JSON diagnostic in its
-text and details.
+and native sessions. The JSON error text keeps the code, message and retryability;
+only the full `details` include the interpretation fields. Successful pages use
+compact JSON text with rows, counts, and exact continuation fields. The tool
+description states the interpretation contract, so the text does not repeat it.
+The `coverage` string reads `complete` or names a missing aggregate and each
+recorded capture omission. The text omits envelope tags, duplicate counts and
+zero incident counts. The full response remains in `details`.
+
 Successful pages, including empty pages, are not errors. The tool has no declared
 structured output schema: ordinary and native Codemode scripts receive text on
 success and reject with the JSON error text on failure. Catch that failure when
@@ -521,8 +526,9 @@ non-use. Per-turn deduplication admits at most 4,096
 call/stage keys and refuses new keys after saturation. It does not claim an
 exact lost-event count for unknown duplicates.
 
-Every evidence page repeats the fixed interpretation contract. Live collectors,
-whole-window coverage, and unpersisted loss always remain unknown. Storage
+The tool description states the fixed interpretation contract for every evidence
+page. Live collectors, whole-window coverage, and unpersisted loss always remain
+unknown. Storage
 incidents describe detection days across **all retained shards**, independent
 of the selected event window. Receipt quota counts marked days, not refused
 owners or lost events. An empty store is normal empty evidence; corruption,
@@ -662,9 +668,9 @@ reading; an abort that stops the task before the memo can likewise leave usage
 unrecorded. Attribution writes use separate stable memo keys so a replay does
 not count another access. Native tools return bounded model text through
 `output` and declare no structured output
-schema. Code mode scripts receive the source page or usage response as a JSON
-string. Source errors and invalid arguments reject the script's call. The
-ordinary tools keep their `content` results and return no `structuredContent`.
+schema. Code mode scripts receive the source page or the compact usage text as
+a JSON string. Source errors and invalid arguments reject the script's call.
+The ordinary tools keep their `content` results and return no `structuredContent`.
 
 Attribution uses the native tool and generation hooks. `beforeTool` and
 `afterTool` on `ToolTask` admit request and result observations for `pillars`

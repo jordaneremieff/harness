@@ -55,7 +55,7 @@ import {
 	readEvidence,
 	type ResultEvidence,
 } from "./observation.ts";
-import { exportTitle, oneLine, usageMarkdown } from "./presentation.ts";
+import { exportTitle, oneLine, usageMarkdown, usageResultText } from "./presentation.ts";
 import { createReader, errorResponse, parseRequest, TOOL_DESCRIPTION, type Response } from "./readback.ts";
 import { PillarsStore } from "./store.ts";
 
@@ -429,13 +429,13 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 				return parseRequest(input);
 			} catch (error) {
 				if (!(error instanceof InputError)) throw error;
-				throw new Error(JSON.stringify(errorResponse("invalid_input", error.message)));
+				throw new Error(usageResultText(errorResponse("invalid_input", error.message)));
 			}
 		},
 		async execute(_id, args: Static<typeof PillarsUsageParameters>, signal) {
 			const result = await reader.read(args, signal);
 			return {
-				content: [{ type: "text", text: JSON.stringify(result) }],
+				content: [{ type: "text", text: usageResultText(result) }],
 				details: result,
 				isError: result.kind === "error",
 			};

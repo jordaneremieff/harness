@@ -418,7 +418,6 @@ test("a repeat is a short plain receipt with no source extent or resource list",
 	assert.equal(isDefaultInventoryRequest({ referenceBodyDigest: "a".repeat(64) }), false);
 	const receipt = repeatInventoryReceipt(current);
 	assert.match(receipt, new RegExp(current.referenceBodyDigest));
-	assert.ok(receipt.includes('{"resource":"inventory"}'), "the receipt names the explicit full read");
 	assert.ok(!receipt.includes("principle-example.md"), "the receipt omits the resource list");
 	assert.ok(!receipt.includes('"schema":"pillars-source"'), "the receipt is not a source page");
 	assert.ok(Buffer.byteLength(receipt) < 1024, "the receipt stays short");

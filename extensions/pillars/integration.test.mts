@@ -179,14 +179,12 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 		const assertUsageOutcomes = async () => {
 			const empty = await callUsageTool("pillars_usage", {});
 			assert.equal(empty.isError, false);
-			assert.deepEqual(empty.details, JSON.parse(usageText(empty)));
-			assert.match(usageText(empty), /"kind":"page"/);
-			assert.match(usageText(empty), /"totalRows":0/);
+			assert.deepEqual(JSON.parse(usageText(empty)).byResource, []);
 			const cursor = await callUsageTool("pillars_usage", { cursor: "abcd" });
 			assert.equal(cursor.isError, true);
 			assert.match(usageText(cursor), /"code":"cursor_invalid"/);
 			assert.match(usageText(cursor), /fresh|Send/);
-			assert.deepEqual(cursor.details, JSON.parse(usageText(cursor)));
+			assert.partialDeepStrictEqual(cursor.details, JSON.parse(usageText(cursor)));
 			const day = utcDay();
 			await new PillarsStore(join(root, "store")).commit(
 				{
@@ -216,7 +214,7 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 			assert.equal(expired.isError, true);
 			assert.match(usageText(expired), /"code":"cursor_expired"/);
 			assert.match(usageText(expired), /Send \{\} for a fresh overview/);
-			assert.deepEqual(expired.details, JSON.parse(usageText(expired)));
+			assert.partialDeepStrictEqual(expired.details, JSON.parse(usageText(expired)));
 			await rm(join(root, "store"), { recursive: true, force: true });
 			await writeFile(join(root, "store"), "Unreadable synthetic aggregate root.");
 			try {
@@ -224,7 +222,7 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 				const diagnostic = usageText(unreadable);
 				assert.equal(unreadable.isError, true);
 				assert.match(diagnostic, /"kind":"error".*"code":"store_unreadable"/);
-				assert.deepEqual(unreadable.details, JSON.parse(diagnostic));
+				assert.partialDeepStrictEqual(unreadable.details, JSON.parse(diagnostic));
 				const caught = await callUsageTool("codemode", {
 					code: 'try { await tools.pillars_usage({}); throw new Error("expected rejection"); } catch (error) { if (JSON.parse(error.message).code !== "store_unreadable") throw error; text(error.message); }',
 				});

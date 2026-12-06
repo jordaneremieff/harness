@@ -438,7 +438,6 @@ test("native draft assessment follows source results without a context transform
 					const first = JSON.parse(inventoryJSON);
 					const receipt = text(result);
 					assert.match(receipt, new RegExp(first.referenceBodyDigest));
-					assert.ok(receipt.includes('{"resource":"inventory"}'));
 					assert.ok(!receipt.includes('"schema":"pillars-source"'), "the repeat is a plain receipt");
 					const task = text(context.messages.at(-1) as { content: unknown });
 					assert.equal(task, draftAssessment(draft, read, "model"));

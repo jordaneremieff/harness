@@ -57,6 +57,7 @@ import {
 } from "./inventory-repeat.ts";
 import { accessEvidence, type DeliveryExtent, extract, type ResultEvidence, readEvidence } from "./observation.ts";
 import { type PillarsPanelAnswer, readPanelRequest } from "./panel-protocol.ts";
+import { usageResultText } from "./presentation.ts";
 import { createReader, errorResponse, parseRequest, TOOL_DESCRIPTION } from "./readback.ts";
 import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
 import { PillarsStore } from "./store.ts";
@@ -687,14 +688,14 @@ export function pillarsDurableContribution(
 									return parseRequest(input);
 								} catch (error) {
 									if (!(error instanceof InputError)) throw error;
-									throw new Error(JSON.stringify(errorResponse("invalid_input", error.message)));
+									throw new Error(usageResultText(errorResponse("invalid_input", error.message)));
 								}
 							},
 							async execute(args, api, context) {
 								const reader = usageReader(api.conversationId, args.cursor !== undefined);
 								const result = await reader.read(args, context.abortSignal);
 								return {
-									output: [{ type: "text", text: JSON.stringify(result) }],
+									output: [{ type: "text", text: usageResultText(result) }],
 									details: asDetails(result),
 									isError: result.kind === "error",
 								};
