@@ -289,7 +289,7 @@ points settings at another release of the runner's own package, the host loads
 the copy that started it as a whole. Status distinguishes configured from loaded
 sources. An extension without a native contribution or with a failed load is
 named, not run through a reduced substitute. See [Durable contributions](../../docs/conventions/durable-contributions.md)
-and [native host integration](../../docs/pi-durable-harness.md#native-host-integration-contracts).
+and [Pi resource discovery](../../docs/pi-durable-harness.md#runtime-adoption-and-distribution).
 
 The native built-ins follow the target cwd's effective Pi `defaultTools` after
 settings resolution. If unset, use `read`, `bash`, `edit`, and `write`; an empty
@@ -340,8 +340,7 @@ retry. `toolCallMaxMinutes` limits one native tool call. Content refusals and
 exhausted retryable provider limits settle the exact submission as unanswered,
 with retained details and recovery guidance where recognised. Correct input,
 resume, or change the idle conversation's model as appropriate; the host does
-not silently substitute one. See [Pi host
-options and reports](../../docs/pi-durable-harness.md#host-options-and-reports).
+not silently substitute one. See [provider session identity](../../docs/pi-durable-harness.md#provider-session-identity).
 
 ## Context continuity
 
