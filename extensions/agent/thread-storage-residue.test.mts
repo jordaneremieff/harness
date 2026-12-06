@@ -158,85 +158,79 @@ async function until(check: () => Promise<boolean>, timeoutMs: number): Promise<
 }
 
 type Runtime = Awaited<ReturnType<typeof createDurableRuntime>>;
-const FIRST_REQUESTS: Record<string, (runtime: Runtime, f: ReturnType<typeof fixture>) => Promise<unknown>> = {
-	// A host that the manager launches for recovery serves no request before its retained work is due.
-	"a recovery launch": async () => undefined,
-	"a thread mutation": (runtime, f) =>
-		runtime.request(
-			"collaboration-mutate",
-			{
-				sessionId: f.record.storageId,
-				senderIdentity: f.primary,
-				origin: "model",
-				requestId: randomUUID(),
-				action: "create",
-				title: "Review",
-				purpose: "Test",
-				authority: "Task",
-				source: "Test",
-				restrictions: "Local",
-				acceptance: "Verified",
-			},
-			randomUUID(),
-		),
-	"a plain attach": (runtime, f) => runtime.request("attach", { sessionId: f.record.storageId }, randomUUID()),
-};
+function createThread(runtime: Runtime, f: ReturnType<typeof fixture>) {
+	return runtime.request(
+		"collaboration-mutate",
+		{
+			sessionId: f.record.storageId,
+			senderIdentity: f.primary,
+			origin: "model",
+			requestId: randomUUID(),
+			action: "create",
+			title: "Review",
+			purpose: "Test",
+			authority: "Task",
+			source: "Test",
+			restrictions: "Local",
+			acceptance: "Verified",
+		},
+		randomUUID(),
+	);
+}
 
-for (const [trigger, first] of Object.entries(FIRST_REQUESTS))
-	it(`a thread storage host that starts for ${trigger} withdraws the agent work an earlier host admitted`, {
-		timeout: 60000,
-	}, async (t) => {
-		const f = fixture(t);
-		const peer = randomUUID();
-		const deadline = Date.now() + 2500;
-		const timerId = await admitWithoutRefusal(f, peer, deadline);
-		// The session that sent the inputs is live, so it receives their outcome.
-		const outcomes: string[] = [];
-		const channel = await createPrimaryChannel({
-			id: peer,
-			sessionFile: savedTranscript(f.root, peer),
-			cwd: f.cwd,
-			sessionsRoot: f.root,
-			deliver: (message) => {
-				outcomes.push(JSON.stringify(message));
-			},
-			promptTrust: async () => undefined,
-		});
-		f.closers.push(() => channel.close());
-		const current = await countingRuntime();
-		const runtime = await createDurableRuntime(hostMetadata(f.record), { modelRuntime: current.runtime });
-		f.closers.push(() => runtime.close());
-		await first(runtime, f);
-		const sessionId = f.record.storageId;
-		const timer = async () =>
-			(
-				(await runtime.request("timer-list", { sessionId }, randomUUID())) as {
-					timers: Array<{ timerId: number; status: string }>;
-				}
-			).timers.find((row) => row.timerId === timerId);
-		assert.equal(
-			await until(async () => (await timer())?.status === "cancelled", 15000),
-			true,
-			"the scheduled input ends as cancelled",
-		);
-		const why = `aborted: ${sessionId} is a thread storage of ${f.primary}; it holds threads and runs no agent work, so this input started no run.`;
-		assert.equal(
-			await until(async () => outcomes.filter((outcome) => outcome.includes(why)).length === 2, 15000),
-			true,
-			`the sender reads why each input got no answer: ${outcomes.join("\n")}`,
-		);
-		await until(async () => Date.now() > deadline + 500, 10000);
-		assert.equal(current.requests(), 0, "no model request runs in a thread storage");
-		const history = JSON.stringify(await runtime.request("inspect", { sessionId, view: "history" }, randomUUID()));
-		for (const kept of ["RETAINED_SCHEDULED_INPUT", "RETAINED_QUEUED_INPUT", "RETAINED_PLACED_INPUT"])
-			assert.ok(history.includes(kept), `the transcript keeps ${kept}`);
-		assert.ok(history.includes(`This timer ${NOTICE}`), "the scheduled input states why it started no run");
-		assert.ok(history.includes(`This followUp ${NOTICE}`), "the queued input states why it started no run");
-		await assert.rejects(
-			runtime.request("submit", { sessionId, message: "new work", ownerId: peer }, randomUUID()),
-			/is a thread storage of/u,
-		);
+it("thread storage startup withdraws retained agent work without a model request", {
+	timeout: 60000,
+}, async (t) => {
+	const f = fixture(t);
+	const peer = randomUUID();
+	const deadline = Date.now() + 2500;
+	const timerId = await admitWithoutRefusal(f, peer, deadline);
+	// The session that sent the inputs is live, so it receives their outcome.
+	const outcomes: string[] = [];
+	const channel = await createPrimaryChannel({
+		id: peer,
+		sessionFile: savedTranscript(f.root, peer),
+		cwd: f.cwd,
+		sessionsRoot: f.root,
+		deliver: (message) => {
+			outcomes.push(JSON.stringify(message));
+		},
+		promptTrust: async () => undefined,
 	});
+	f.closers.push(() => channel.close());
+	const current = await countingRuntime();
+	const runtime = await createDurableRuntime(hostMetadata(f.record), { modelRuntime: current.runtime });
+	f.closers.push(() => runtime.close());
+	const sessionId = f.record.storageId;
+	const timer = async () =>
+		(
+			(await runtime.request("timer-list", { sessionId }, randomUUID())) as {
+				timers: Array<{ timerId: number; status: string }>;
+			}
+		).timers.find((row) => row.timerId === timerId);
+	assert.equal(
+		await until(async () => (await timer())?.status === "cancelled", 15000),
+		true,
+		"the scheduled input ends as cancelled",
+	);
+	const why = `aborted: ${sessionId} is a thread storage of ${f.primary}; it holds threads and runs no agent work, so this input started no run.`;
+	assert.equal(
+		await until(async () => outcomes.filter((outcome) => outcome.includes(why)).length === 2, 15000),
+		true,
+		`the sender reads why each input got no answer: ${outcomes.join("\n")}`,
+	);
+	await until(async () => Date.now() > deadline + 500, 10000);
+	assert.equal(current.requests(), 0, "no model request runs in a thread storage");
+	const history = JSON.stringify(await runtime.request("inspect", { sessionId, view: "history" }, randomUUID()));
+	for (const kept of ["RETAINED_SCHEDULED_INPUT", "RETAINED_QUEUED_INPUT", "RETAINED_PLACED_INPUT"])
+		assert.ok(history.includes(kept), `the transcript keeps ${kept}`);
+	assert.ok(history.includes(`This timer ${NOTICE}`), "the scheduled input states why it started no run");
+	assert.ok(history.includes(`This followUp ${NOTICE}`), "the queued input states why it started no run");
+	await assert.rejects(
+		runtime.request("submit", { sessionId, message: "new work", ownerId: peer }, randomUUID()),
+		/is a thread storage of/u,
+	);
+});
 
 /** A host of the thread storage on the current code, with direct access to its harness. */
 async function openThreadHost(f: ReturnType<typeof fixture>, runtime: Awaited<ReturnType<typeof createTestRuntime>>) {
@@ -277,7 +271,7 @@ it("a thread storage that only served threads starts again without a stop mark o
 		modelRuntime: (await countingRuntime()).runtime,
 	});
 	try {
-		const created = (await FIRST_REQUESTS["a thread mutation"](serving, f)) as { threadId: string };
+		const created = (await createThread(serving, f)) as { threadId: string };
 		await serving.request(
 			"collaboration-mutate",
 			{

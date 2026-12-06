@@ -18,7 +18,7 @@ import { PRIMARY_DELIVERY_CONTRACT } from "./version-contract.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { it, beforeEach, afterEach } from "node:test";
+import { it } from "node:test";
 import { AgentCatalog, hostMetadata } from "./catalog.ts";
 import type { EntryId, SubmissionId } from "@earendil-works/pi-durable";
 import { observeClaim } from "./claims.ts";
@@ -27,15 +27,6 @@ import { hostPaths } from "./host-protocol.ts";
 import { acquireHost, connectHost, waitForHostRelease, type HostConnection } from "./host-client.ts";
 import { AgentManager } from "./manager.ts";
 import { createColdObservationCache } from "./cold-observation.ts";
-let cold: ReturnType<typeof createColdObservationCache>;
-beforeEach(() => {
-	cold = createColdObservationCache();
-});
-afterEach(async () => {
-	await cold.close();
-});
-const observeDurableStorage: ReturnType<typeof createColdObservationCache>["observe"] = (...args) =>
-	cold.observe(...args);
 import {
 	childCatalogRecord,
 	killHost,
@@ -141,10 +132,11 @@ it("reads a cold observation without bootstrapping contributions", { timeout: 18
 		await primary.close().catch(() => {});
 	}
 	await waitForHostRelease(f.metadata, { signal: AbortSignal.timeout(15000) });
+	const cold = createColdObservationCache();
 	const marker = join(f.testDir, "observation-create.txt");
 	process.env.DURABLE_TEST_CREATE_MARKER = marker;
 	try {
-		const observed = (await observeDurableStorage(f.metadata, "status", { sessionId: f.metadata.storageId })) as {
+		const observed = (await cold.observe(f.metadata, "status", { sessionId: f.metadata.storageId })) as {
 			live: boolean;
 			storageId: string;
 			conversation?: unknown;
@@ -154,6 +146,7 @@ it("reads a cold observation without bootstrapping contributions", { timeout: 18
 		assert.ok(observed.conversation, "the cold status carries the retained conversation");
 	} finally {
 		delete process.env.DURABLE_TEST_CREATE_MARKER;
+		await cold.close();
 	}
 	assert.equal(existsSync(marker), false, "the cold read ran no contribution create");
 });
@@ -238,18 +231,14 @@ it("holds a fixture publisher until the test releases its marker", async (t) => 
 	assert.equal(published, true);
 });
 
-for (const present of [false, true])
-	it(`reports file exists=${present} when a fixture marker never arrives`, async (t) => {
-		const f = runtimeFixture(t);
-		if (present) writeFileSync(join(f.testDir, "unpublished"), "not a signal");
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const rejected = assert.rejects(
-			f.marker("unpublished"),
-			new RegExp(`fixture marker unpublished; file exists=${present}`, "u"),
-		);
-		t.mock.timers.tick(30000);
-		await rejected;
-	});
+it("times out on a fixture marker file without a socket publication", async (t) => {
+	const f = runtimeFixture(t);
+	writeFileSync(join(f.testDir, "unpublished"), "not a signal");
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const rejected = assert.rejects(f.marker("unpublished"), /timed out waiting for fixture marker unpublished/u);
+	t.mock.timers.tick(30000);
+	await rejected;
+});
 
 it("resumes an outstanding model request after SIGKILL without a duplicate submission", {
 	timeout: 120000,
@@ -276,6 +265,12 @@ it("resumes an outstanding model request after SIGKILL without a duplicate submi
 		const receipt = await waitForReceipt(second, f.ownerId, submitted.submissionId);
 		assert.equal(receipt.status, "done");
 		assert.match(receipt.answer ?? "", /durable runtime answer/u);
+		const result = (await second.request("inspect", {
+			view: "result",
+			submissionId: submitted.submissionId,
+		})) as { answerEntryId: number };
+		assert.ok(receipt.answerEntryId);
+		assert.equal(receipt.answerEntryId, result.answerEntryId);
 		const repeat = (await second.request("submit", {
 			message: "complete the request",
 			requestId: "kill-request",
@@ -440,12 +435,8 @@ it("tells the requester that retry is off when a transient provider error ends i
 		requestId: "transient-failure",
 	});
 	await received.waitForCount(1);
-	assert.match(received[0].text, /native input failed without an answer; no result arrived\./u);
 	assert.match(received[0].text, /No answer: model_error: 429 \{"code":"temporary_overload"/u);
-	assert.match(
-		received[0].text,
-		/The host did not try this request again: automatic retry is off in Pi settings \(retry\.enabled is false/u,
-	);
+	assert.match(received[0].text, /did not try this request again: automatic retry is off.*retry\.enabled is false/u);
 	await host.close();
 });
 
@@ -659,24 +650,21 @@ for (const steerDuringRun of [false, true])
 		const recovered = new Promise<void>((resolve) => {
 			resolveRecovered = resolve;
 		});
-		const managerFor = (mode: "request" | "effect") => {
-			const value = new AgentManager({
-				root: f.root,
-				agentDir: f.agentDir,
-				packageDir: f.metadata.packageDir,
-				acquire: async (metadata, options) => {
-					assert.equal(options?.retryAttempts, 0, "the manager owns every automatic relaunch");
-					const client = await acquireHost(metadata, { ...options, env: f.env(pids.length === 0 ? mode : "answer") });
-					pids.push(client.pid);
-					if (pids.length === 2) resolveRecovered();
-					trackHost(t, client.pid);
-					return client;
-				},
-				connect: (metadata, options) => connectHost(metadata, { ...options, env: f.env("answer") }),
-			});
-			return value;
-		};
-		const manager = managerFor(steerDuringRun ? "effect" : "request");
+		const mode = steerDuringRun ? "effect" : "request";
+		const manager = new AgentManager({
+			root: f.root,
+			agentDir: f.agentDir,
+			packageDir: f.metadata.packageDir,
+			acquire: async (metadata, options) => {
+				assert.equal(options?.retryAttempts, 0, "the manager owns every automatic relaunch");
+				const client = await acquireHost(metadata, { ...options, env: f.env(pids.length === 0 ? mode : "answer") });
+				pids.push(client.pid);
+				if (pids.length === 2) resolveRecovered();
+				trackHost(t, client.pid);
+				return client;
+			},
+			connect: (metadata, options) => connectHost(metadata, { ...options, env: f.env("answer") }),
+		});
 		const receipts: Record<string, unknown>[] = [];
 		let resolveDelivered: () => void = () => {};
 		const delivered = new Promise<void>((resolve) => {
@@ -782,6 +770,12 @@ it("does not rerun an unsafe effect after SIGKILL and delivers the retained resu
 		const receipt = await waitForReceipt(second, f.ownerId, submitted.submissionId);
 		assert.equal(receipt.status, "done");
 		assert.match(receipt.answer ?? "", /durable runtime answer/u);
+		const result = (await second.request("inspect", {
+			view: "result",
+			submissionId: submitted.submissionId,
+		})) as { answerEntryId: number };
+		assert.ok(receipt.answerEntryId);
+		assert.equal(receipt.answerEntryId, result.answerEntryId);
 		const effects = () =>
 			readFileSync(join(f.testDir, "effect.txt"), "utf8")
 				.trim()
@@ -797,6 +791,8 @@ it("does not rerun an unsafe effect after SIGKILL and delivers the retained resu
 		assert.equal(repeat.submissionId, submitted.submissionId);
 		assert.equal(repeat.deduped, true, "the repeated submit is deduplicated");
 		assert.equal(effects(), 1, "the resumed and deduplicated request reran no effect");
+		const history = (await second.request("inspect", { view: "history", source: "user", limit: 10 })) as HistoryPage;
+		assert.equal(history.entries.length, 1, "recovery leaves one user entry");
 		const interrupted = (await second.request("inspect", { view: "search", query: "interrupted" })) as SearchPage;
 		assert.ok(interrupted.matches.length >= 1, "the interrupted tool result is retained");
 	} finally {
@@ -998,7 +994,7 @@ for (const pendingDelivery of [false, true])
 			await assert.rejects(first.request("command", { name: "reload" }), /forced reload open failure/u);
 			const state = JSON.parse(readFileSync(join(f.metadata.agentDir, "reload-state.json"), "utf8"));
 			assert.equal(state.idle, false, "a closed native host does not retire as idle");
-			assert.match(state.nextError, /closed/u, "later controls cannot use the torn-down runtime");
+			assert.match(state.nextError, /closed/u);
 			assert.equal(
 				state.shutdownRequired,
 				true,

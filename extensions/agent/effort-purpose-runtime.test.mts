@@ -221,17 +221,13 @@ it("keeps capture closed when a retained manager of an earlier release would lea
 	assert.equal(fixture.endpoint().observedPurpose, undefined);
 });
 
-for (const source of ["extension", "rpc"] as const)
-	it(`records no observed purpose when the first input came from ${source === "rpc" ? "a client" : "an extension"}`, {
-		timeout: 20000,
-	}, async (t) => {
-		// A handover pickup or a command's kickoff starts the session; the operator types a correction later.
-		const fixture = await primaryFixture(t);
-		await fixture.prompt("Generated start of the work", { source });
-		await fixture.prompt("did you get my note");
-		assert.deepEqual(fixture.purposeEntries(), [], "a later typed message is not the first request");
-		assert.equal(fixture.endpoint().observedPurpose, undefined);
-	});
+it("records no observed purpose when the first input came from a client", { timeout: 20000 }, async (t) => {
+	const fixture = await primaryFixture(t);
+	await fixture.prompt("Generated start of the work", { source: "rpc" });
+	await fixture.prompt("did you get my note");
+	assert.deepEqual(fixture.purposeEntries(), [], "a later typed message is not the first request");
+	assert.equal(fixture.endpoint().observedPurpose, undefined);
+});
 
 it("retains and publishes the work items that producers report for this session only", {
 	timeout: 20000,

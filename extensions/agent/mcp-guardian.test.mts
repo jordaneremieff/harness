@@ -8,7 +8,9 @@ import { it } from "node:test";
 import type { StdioTransport } from "@earendil-works/pi-mcp";
 import { guardStdio, McpGuardian } from "./mcp-guardian.ts";
 
-it("starts one guardian on the first registration", { skip: process.platform === "win32" }, async () => {
+it("registers before transport start settles and starts only one guardian", {
+	skip: process.platform === "win32",
+}, async () => {
 	const guardian = new McpGuardian((message) => {
 		throw new Error(message);
 	});
@@ -86,22 +88,6 @@ it("kills an owned macOS process group, including its descendant, after lifeline
 	assert.equal(gone, true, "the entire owned process group disappeared");
 	assert.throws(() => process.kill(ready.descendant, 0), { code: "ESRCH" });
 	assert.deepEqual(warnings, []);
-	t.diagnostic(JSON.stringify({ platform: process.platform, groupGone: gone, descendantGone: true }));
-});
-
-it("registers a process before transport start settles", async () => {
-	let resolve!: () => void;
-	const pending = new Promise<void>((done) => {
-		resolve = done;
-	});
-	const registered: number[] = [];
-	const transport = { pid: 42, start: () => pending, onClose: () => () => {} } as unknown as StdioTransport;
-	const guardian = { register: (pid: number) => registered.push(pid), unregister: () => {} } as unknown as McpGuardian;
-	guardStdio(transport, guardian);
-	const start = transport.start();
-	assert.deepEqual(registered, [42]);
-	resolve();
-	await start;
 });
 
 it("does not signal a group unregistered before lifeline closure", {

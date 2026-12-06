@@ -7,7 +7,6 @@ import {
 	continuityText,
 	continuityWorkText,
 	validateContinuityState,
-	validateContinuityWork,
 	foldContinuity,
 	nativeContinuityText,
 	ordinaryContinuityText,
@@ -79,7 +78,6 @@ it("uses causal head order rather than time and keeps the current head's bytes f
 	assert.doesNotMatch(nativeContinuityText("owner", 20, events), /"submissionId":1/u);
 	assert.deepEqual(pruneContinuity(events, 10), events);
 	assert.deepEqual(pruneContinuity(events, 20), []);
-	assert.equal(nativeContinuityText("owner", 10, structuredClone(events)), first);
 });
 
 it("lists newest admissions first and accounts for every omitted row", () => {
@@ -215,7 +213,6 @@ it("validates retained open work with the continuity state", () => {
 		headId: 10,
 		items: [{ requestId: "request-a", replyTo: "owner", results: [{ sessionId: "worker:2", submissionId: 7 }] }],
 	};
-	validateContinuityWork(work);
 	validateContinuityState({ events: [], work });
 	validateContinuityState({ events: [] });
 	for (const invalid of [

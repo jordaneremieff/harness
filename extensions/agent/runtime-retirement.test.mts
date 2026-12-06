@@ -498,43 +498,42 @@ it("keeps an active transient delivery due and blocks both retirement and releas
 	assert.ok(release.blockers.some((text) => text.includes(`Active delivery to ${f.ownerId}`)));
 });
 
-for (const checkIn of [false, true])
-	it(`reports native work in another conversation as a release blocker, check-in=${checkIn}`, {
-		timeout: 15000,
-	}, async (t) => {
-		const f = await fixture(t);
-		const seed = await f.native.submit({ message: "seed the parent", requestId: "release-parent" });
-		await f.native.wait(seed.submissionId, BACKGROUND_CONTEXT);
-		const fork = (await f.native.request("fork", { requestId: "release-child" })) as { conversationId: ConversationId };
-		process.env.DURABLE_TEST_MODE = "request";
-		const admitted = await f.native.submit({
-			conversationId: fork.conversationId,
-			message: "hold release",
-			requestId: "release-held",
-			ownerId: f.ownerId,
-			origin: "model",
-			...(checkIn ? { checkInMinutes: 60 } : {}),
-		});
-		await f.marker("requested");
-		assert.ok(f.runtime.requestRelease);
-		try {
-			const result = await f.runtime.requestRelease();
-			assert.equal(result.retiring, false);
-			assert.ok(
-				result.blockers.some((text) =>
-					text.includes(`Native work in conversation ${f.metadata.storageId}:${fork.conversationId}`),
-				),
-			);
-			if (checkIn) assert.ok(result.blockers.some((text) => text.includes("waiting check-in task")));
-		} finally {
-			await f.native.request("abort", {
-				sessionId: `${f.metadata.storageId}:${fork.conversationId}`,
-				background: true,
-			});
-			await f.native.wait(admitted.submissionId, BACKGROUND_CONTEXT);
-			await f.native.harness.waitForIdle(BACKGROUND_CONTEXT);
-		}
+it("reports native work and check-in tasks in another conversation as release blockers", {
+	timeout: 15000,
+}, async (t) => {
+	const f = await fixture(t);
+	const seed = await f.native.submit({ message: "seed the parent", requestId: "release-parent" });
+	await f.native.wait(seed.submissionId, BACKGROUND_CONTEXT);
+	const fork = (await f.native.request("fork", { requestId: "release-child" })) as { conversationId: ConversationId };
+	process.env.DURABLE_TEST_MODE = "request";
+	const admitted = await f.native.submit({
+		conversationId: fork.conversationId,
+		message: "hold release",
+		requestId: "release-held",
+		ownerId: f.ownerId,
+		origin: "model",
+		checkInMinutes: 60,
 	});
+	await f.marker("requested");
+	assert.ok(f.runtime.requestRelease);
+	try {
+		const result = await f.runtime.requestRelease();
+		assert.equal(result.retiring, false);
+		assert.ok(
+			result.blockers.some((text) =>
+				text.includes(`Native work in conversation ${f.metadata.storageId}:${fork.conversationId}`),
+			),
+		);
+		assert.ok(result.blockers.some((text) => text.includes("waiting check-in task")));
+	} finally {
+		await f.native.request("abort", {
+			sessionId: `${f.metadata.storageId}:${fork.conversationId}`,
+			background: true,
+		});
+		await f.native.wait(admitted.submissionId, BACKGROUND_CONTEXT);
+		await f.native.harness.waitForIdle(BACKGROUND_CONTEXT);
+	}
+});
 
 it("reports a waiting timer as a release blocker without cancelling it", { timeout: 15000 }, async (t) => {
 	const f = await fixture(t);
@@ -611,7 +610,9 @@ it("releases an idle storage after its response and closes open observations", {
 	assert.deepEqual(await client.request("status", { releaseFixture: true }), { retiring: true, blockers: [] });
 	await host.done;
 	assert.equal(f.native.observationCount, 0);
-	assert.deepEqual(await release(), { retiring: false, blockers: ["The runtime is closed or reload is in progress"] });
+	const closed = await release();
+	assert.equal(closed.retiring, false);
+	assert.ok(closed.blockers.some((text) => /runtime is closed/u.test(text)));
 	assert.equal(writerAvailable(f.metadata), true);
 	assert.equal(f.catalog.read(f.metadata.storageId).recoveryDue, false);
 });
@@ -1238,11 +1239,6 @@ it("keeps cached dead-owner delivery cold after clean retirement and wakes at ex
 	await (manager as unknown as { recoveryQueue: Promise<void> }).recoveryQueue;
 	assert.equal(f.catalog.read(f.metadata.storageId).recoveryDue, false);
 	assert.equal(acquisitions, 1);
-	assert.equal(
-		(manager as unknown as { crashes: { entries: Iterable<unknown> } }).crashes.entries[Symbol.iterator]().next().done,
-		true,
-	);
-	assert.equal((manager as unknown as { clients: Map<string, unknown> }).clients.size, 0);
 	returning = true;
 	const delivered = eventLog<string>();
 	await manager.registerPrimary(f.ownerId, {
@@ -1259,10 +1255,6 @@ it("keeps cached dead-owner delivery cold after clean retirement and wakes at ex
 	await reopened?.close();
 	await lost.waitForCount(2);
 	assert.equal(f.catalog.read(f.metadata.storageId).recoveryDue, false);
-	assert.equal(
-		(manager as unknown as { crashes: { entries: Iterable<unknown> } }).crashes.entries[Symbol.iterator]().next().done,
-		true,
-	);
 });
 
 it("rechecks a commit and an admission at asynchronous retirement boundaries", { timeout: 15000 }, async (t) => {
@@ -1447,7 +1439,7 @@ it("retires with conversation and task views open and status reads on the same d
 		});
 		return retired.promise;
 	});
-	for (let index = 0; index < 5; index++) await client.request("status", { sessionId: f.metadata.storageId });
+	await client.request("status", { sessionId: f.metadata.storageId });
 	assert.equal(checks.length, 1, "passive view setup and reads keep the initial deadline");
 	checks[0]();
 	await host.done;

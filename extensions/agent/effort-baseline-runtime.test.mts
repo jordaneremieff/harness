@@ -198,7 +198,11 @@ it("keeps a failed first read's section and sends the recovered rows as an updat
 			.getEntries()
 			.filter((entry) => entry.type === "custom" && entry.customType === EFFORT_BASELINE_ENTRY);
 	assert.equal(baselines().length, 1, "the failed text is the window's baseline");
-	assert.equal((baselines()[0] as { data?: { text?: string } }).data?.text, EFFORT_AWARENESS_UNAVAILABLE);
+	assert.deepEqual((baselines()[0] as { data?: unknown }).data, {
+		version: 1,
+		text: EFFORT_AWARENESS_UNAVAILABLE,
+		seen: {},
+	});
 	const first = sectionText(requests[0].messages);
 	assert.match(first ?? "", /awareness is unavailable/u);
 

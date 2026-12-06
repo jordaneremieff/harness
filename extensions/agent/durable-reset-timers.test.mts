@@ -5,14 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { stripVTControlCharacters } from "node:util";
-import {
-	initTheme,
-	ToolExecutionComponent,
-	type ExtensionAPI,
-	type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createResetTimerActions, registerResetTimerTools, scheduleAgentInput } from "./durable-reset-timers.ts";
 
 interface ControlCall {
@@ -130,10 +123,11 @@ it("registers the separate reset tool and leaves timers to agent_status and agen
 	const args = { sessionId: "@alpha", handoff: "new start" };
 	const result = await tool.execute("call-1", args, undefined, undefined, {} as never);
 	assert.deepEqual(calls.at(-1), { method: "reset", input: args });
-	const text = "Reset queued for “alpha”; it places at the next native boundary and starts no model turn.";
-	assert.deepEqual(result.content, [{ type: "text", text }]);
+	const [message] = result.content;
+	assert.ok(result.content.length === 1 && message?.type === "text");
+	assert.match(message.text, /Reset queued.*alpha.*next native boundary.*starts no model turn/u);
 	assert.deepEqual(result.details, {
-		text,
+		text: message.text,
 		status: "queued",
 		identity: "storage-a",
 		submissionId: 4,
@@ -141,22 +135,6 @@ it("registers the separate reset tool and leaves timers to agent_status and agen
 		reason: null,
 		deduped: false,
 	});
-	initTheme("dark", false);
-	const component = new ToolExecutionComponent(
-		tool.name,
-		"call-1",
-		args,
-		undefined,
-		tool,
-		{ requestRender() {} } as unknown as TUI,
-		".",
-	);
-	component.setArgsComplete();
-	component.markExecutionStarted();
-	component.updateResult({ ...result, isError: false });
-	const collapsed = component.render(28).map(stripVTControlCharacters).join("\n");
-	assert.match(collapsed, /Reset queued/iu);
-	assert.doesNotMatch(collapsed, /Reset placed|next native boundary/iu);
 });
 
 it("runs the operator reset, schedule, list, and cancel actions with operator origin", async () => {

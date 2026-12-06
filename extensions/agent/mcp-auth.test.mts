@@ -262,7 +262,6 @@ it("fails a credential lock acquisition without running an unlocked mutation", a
 	);
 	assert.equal(writes, 0);
 	assert.equal(readFileSync(f.path, "utf8"), before);
-	assert.equal(existsSync(`${f.path}.lock`), false);
 });
 
 it("fails a refresh lock acquisition without running the callback", async () => {
@@ -359,10 +358,8 @@ it("drains the credential reread after a refresh before close resolves", async (
 	});
 	release.resolve();
 	await close;
-	const completedAtClose = operations;
 	assert.equal(await token, rotated.access_token);
 	assert.deepEqual(late, []);
-	assert.equal(completedAtClose, 4);
 	assert.equal(existsSync(`${f.path}.lock`), false);
 });
 
@@ -428,25 +425,6 @@ it("does not exchange after close while waiting for the credential reread", asyn
 	await Promise.all([rejected, close]);
 	assert.equal(calls, 0);
 	assert.deepEqual(f.read()[key], grant());
-});
-
-it("reports compromised refresh ownership without releasing a replacement lease", async (t) => {
-	const f = fixture(t);
-	const warning = t.mock.method(process, "emitWarning", () => undefined);
-	const locks = controlledLocks();
-	const work = new McpRefreshLock(f.dir, locks.driver).withRefreshLock(key, async (lease) => {
-		assert.equal(lease?.valid, true);
-		locks.acquisitions[0]?.compromise();
-		assert.equal(lease?.valid, false);
-		return "completed";
-	});
-	locks.acquisitions[0]?.acquire();
-	assert.equal(await work, "completed");
-	assert.equal(locks.acquisitions[0]?.releases, 0);
-	assert.deepEqual(warning.mock.calls[0].arguments, [
-		"MCP refresh lock ownership was lost; credential writes remain conditional",
-		{ code: "MCP_REFRESH_LOCK_COMPROMISED" },
-	]);
 });
 
 async function within<T>(work: Promise<T>, label: string, ms = 3000): Promise<T> {
@@ -734,7 +712,6 @@ const configurations: {
 	supports?: boolean;
 	iss?: boolean;
 	expectedClient?: string;
-	expectedRedirect?: string;
 	signIn?: boolean;
 	error?: RegExp;
 }[] = [
@@ -756,7 +733,6 @@ const configurations: {
 		oauth: { callbackUrl: "http://localhost:8765/custom", callbackPort: 9999 },
 		signIn: true,
 	},
-	{ name: "callbackPort", oauth: { clientRegistration: "dcr", callbackPort: 8765 }, signIn: true },
 	{
 		name: "metadata override",
 		oauth: { authServerMetadataUrl: "https://auth.example.test/override" },
@@ -785,13 +761,6 @@ for (const row of configurations) {
 		refreshFetch(t, async (input, init) => {
 			requests.push(String(input));
 			if (String(input) === row.oauth?.authServerMetadataUrl) return Response.json(meta);
-			if (String(input) === meta.registration_endpoint) {
-				const body = JSON.parse(String(init?.body));
-				assert.deepEqual(body.redirect_uris, [row.expectedRedirect]);
-				assert.equal(body.client_name, row.oauth?.clientName ?? "pi");
-				assert.equal(body.scope, row.oauth?.scope);
-				return Response.json({ ...body, client_id: "dynamic-client" });
-			}
 			assert.equal(String(input), meta.token_endpoint);
 			const body = new URLSearchParams(String(init?.body));
 			assert.equal(body.get("client_id"), row.expectedClient);

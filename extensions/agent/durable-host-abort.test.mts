@@ -119,33 +119,14 @@ async function family(t: { after(fn: () => void | Promise<void>): void }): Promi
 }
 
 it("closes the open work of each conversation that an abort stops, and keeps a report to a stopped recipient out of delivery", async (t) => {
-	const ordinary = await family(t);
-	await ordinary.host.request("abort", {});
-	assert.deepEqual(
-		await ordinary.work(ordinary.host.root().id),
-		{ state: "closed", status: "stopped", delivery: "active" },
-		"the target's requester outside the scope gets the report",
-	);
-	assert.deepEqual(
-		await ordinary.work(ordinary.ordinary),
-		{ state: "closed", status: "stopped", delivery: "terminal" },
-		"a stopped child reports to the stopped target without an input",
-	);
-	assert.deepEqual(
-		await ordinary.work(ordinary.background),
-		{ state: "open" },
-		"a child below a background task is outside an ordinary abort",
-	);
-
-	const all = await family(t);
-	await all.host.request("abort", { background: true });
-	assert.deepEqual(await all.work(all.host.root().id), { state: "closed", status: "stopped", delivery: "active" });
-	assert.deepEqual(await all.work(all.ordinary), { state: "closed", status: "stopped", delivery: "terminal" });
-	assert.deepEqual(
-		await all.work(all.background),
-		{ state: "closed", status: "stopped", delivery: "terminal" },
-		"an abort with background also stops the child below a background task",
-	);
+	const stopped = { state: "closed", status: "stopped", delivery: "terminal" };
+	for (const background of [false, true]) {
+		const f = await family(t);
+		await f.host.request("abort", background ? { background: true } : {});
+		assert.deepEqual(await f.work(f.host.root().id), { ...stopped, delivery: "active" });
+		assert.deepEqual(await f.work(f.ordinary), stopped);
+		assert.deepEqual(await f.work(f.background), background ? stopped : { state: "open" });
+	}
 });
 
 it("keeps the queue withdrawal and settled work closure if native task marking does not complete", async (t) => {

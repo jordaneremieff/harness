@@ -190,17 +190,14 @@ it("routes later rich requests to their requester or explicit reply recipient wi
 		context,
 	);
 	await readOutcome(harness, first.submissionId, context);
-	const second = await richSubmitConversation(
-		conversation,
-		{
-			message: "Second task",
-			requestId: "second",
-			requester: "requester-b",
-			replyTo: "recipient-c",
-			origin: "operator",
-		},
-		context,
-	);
+	const later = {
+		message: "Second task",
+		requestId: "second",
+		requester: "requester-b",
+		replyTo: "recipient-c",
+		origin: "operator" as const,
+	};
+	const second = await richSubmitConversation(conversation, { ...later }, context);
 	await readOutcome(harness, second.submissionId, context);
 	await settleDeliveries(harness, context);
 	const state = await readRetainedDelivery(harness, context, true);
@@ -210,17 +207,7 @@ it("routes later rich requests to their requester or explicit reply recipient wi
 	assert.equal((await harness.snapshot(AgentMetaDoc, conversation.id, context))?.owner, "creator-a");
 	assert.equal((await harness.snapshot(AgentMetaDoc, conversation.id, context))?.firstMessage, "First task");
 	assert.deepEqual(await readRequestContexts(harness, conversation.id, context), []);
-	const retry = await richSubmitConversation(
-		conversation,
-		{
-			message: "Second task",
-			requestId: "second",
-			requester: "requester-b",
-			replyTo: "recipient-c",
-			origin: "operator",
-		},
-		context,
-	);
+	const retry = await richSubmitConversation(conversation, { ...later }, context);
 	assert.equal(retry.submissionId, second.submissionId);
 	assert.equal(retry.deduped, true);
 	assert.deepEqual(await readRequestContexts(harness, conversation.id, context), []);
@@ -312,19 +299,9 @@ it("replays a rich delivery intent after an admission gap with its original requ
 it("records explicit reports without an input, answer owner, or check-in task", async (t) => {
 	const { harness } = await fixture(t, true);
 	const before = await harness.inspect(context);
-	const report = await recordReport(
-		harness,
-		{ ownerId: "requester-b", senderIdentity: "worker", message: "Progress", requestId: "progress" },
-		context,
-	);
-	assert.deepEqual(
-		await recordReport(
-			harness,
-			{ ownerId: "requester-b", senderIdentity: "worker", message: "Progress", requestId: "progress" },
-			context,
-		),
-		report,
-	);
+	const input = { ownerId: "requester-b", senderIdentity: "worker", message: "Progress", requestId: "progress" };
+	const report = await recordReport(harness, { ...input }, context);
+	assert.deepEqual(await recordReport(harness, { ...input }, context), report);
 	const after = await harness.inspect(context);
 	assert.equal(after.submissions.length, before.submissions.length);
 	assert.equal(after.tasks.length, before.tasks.length);

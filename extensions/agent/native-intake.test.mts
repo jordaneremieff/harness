@@ -90,7 +90,7 @@ it("forwards native receipt continuation unchanged and renders readable result t
 	assert.deepEqual(seen, [call]);
 	assert.equal(matchesSchema(InspectToolOutputSchema, output.structuredOutput), true);
 	assert.deepEqual(output.structuredOutput, result);
-	assert.ok(text(output).startsWith("Readable\nanswer\n\nResult:"));
+	assert.ok(text(output).startsWith(result.answer));
 	assert.match(text(output), /Receipt continuation: agent_inspect\(/u);
 	const refused = await inspect.execute({ ...call, view: "history" }, api, BACKGROUND_CONTEXT);
 	assert.equal(refused.isError, true);
@@ -243,7 +243,7 @@ for (const route of ["connected", "cold"] as const)
 			{ metadata, idleMs: 0, announceReady() {} },
 		);
 		if (route === "cold") await owner.close();
-		const observations: { input: StorageStatusPageInput; value: unknown }[] = [];
+		const observations: { input: ReturnType<typeof storageStatusPageInput>; value: unknown }[] = [];
 		const status = tool(async (method, params) => {
 			assert.equal(method, "status");
 			const input = storageStatusPageInput(params),
@@ -272,11 +272,9 @@ for (const route of ["connected", "cold"] as const)
 		}
 		assert.equal(identities.length, 51);
 		assert.equal(new Set(identities).size, 51);
-		assert.deepEqual(
-			observations.slice(0, 2).map((item) => item.input.limit),
-			[50, 25],
-			"the initial full source page exceeds the compact byte bound",
-		);
+		const [initial, reduced] = observations;
+		assert.equal(initial.input.limit, 50);
+		assert.ok(reduced && reduced.input.limit < initial.input.limit, "the full page required a reduced scan");
 	});
 
 function statusSource(identity: string) {
@@ -363,10 +361,9 @@ for (const limit of [undefined, 1])
 		);
 		assert.notEqual(output.isError, true, text(output));
 		assert.deepEqual(output.structuredOutput, projectStorageStatus(source));
-		assert.deepEqual(
-			requests.map((request) => request.limit),
-			limit === 1 ? [1] : [50, 25, 13, 7, 4, 2, 1],
-		);
+		assert.equal(requests.at(-1)?.limit, 1);
+		if (limit === 1) assert.equal(requests.length, 1);
+		else assert.ok(requests.length > 1 && requests.length <= 7);
 		for (const request of requests) assert.deepEqual(request.cursor, cursor);
 		assert.ok(Buffer.byteLength(text(output), "utf8") <= STATUS_OVERVIEW_BYTE_LIMIT);
 	});

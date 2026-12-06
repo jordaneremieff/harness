@@ -187,7 +187,7 @@ it("launches nothing for registrations that hold no hint, though the storage is 
 	const manager = f.manager();
 	manager.catalog.markRecoveryDue(f.metadata.storageId, true);
 	await manager.registerPrimary(randomUUID(), primary(f, randomUUID()));
-	await manager.registerPrimary(randomUUID(), primary(f, randomUUID()));
+	await (manager as unknown as { recoveryQueue: Promise<void> }).recoveryQueue;
 	assert.equal(f.counts.acquisitions.length, 0, "no runner launch");
 	assert.equal(f.counts.coldDeliveries.length, 0, "no writer open");
 	assert.equal(existsSync(hostPaths(f.metadata).socket), false, "no scheduler start");

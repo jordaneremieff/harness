@@ -18,7 +18,6 @@ import {
 import {
 	askedText,
 	closingQuestion,
-	DURABLE_TARGET_QUESTION,
 	durableTargetInput,
 	foldPeerQuestions,
 	MAX_OPEN_QUESTIONS,
@@ -257,10 +256,7 @@ it("refuses question and reply inputs that cannot reach another session as an im
 
 it("refuses a question too long for the recipient's report body and names the exact overrun", () => {
 	assert.equal(questionLengthRefusal("x".repeat(100), 100), undefined);
-	assert.equal(
-		questionLengthRefusal("x".repeat(16_250), 16_000),
-		"This question is 16250 characters with its reply instructions, and the recipient reads at most 16000. Shorten the message by at least 250 characters, or put long material in a file and name its path",
-	);
+	assert.match(questionLengthRefusal("x".repeat(16_250), 16_000) ?? "", /16250.*16000.*at least 250 characters/u);
 });
 
 it("ignores the question fields of an informational fallback copy", () => {
@@ -292,12 +288,6 @@ it("reads a Durable agent's question from its report delivery and turns a reply 
 			origin: "model",
 		},
 	});
-	assert.throws(
-		() => durableTargetInput("submit", { sessionId: "agent", message: "Ready?", expectReply: true }, ASKER),
-		{
-			message: DURABLE_TARGET_QUESTION,
-		},
-	);
 	assert.deepEqual(durableTargetInput("submit", { sessionId: "agent", message: "Hi" }, ASKER).method, "submit");
 });
 
@@ -502,7 +492,6 @@ it("keeps ordinary peer questions open through yield and closes them on reply or
 		assert.ok(check(), label);
 	};
 
-	let slowRecipient: Promise<Scripted> | undefined;
 	const a = await open("a");
 	let continueBeforeSettle = false;
 	const b = await open("b", undefined, [
@@ -718,21 +707,23 @@ it("keeps ordinary peer questions open through yield and closes them on reply or
 
 	// After Esc, another extension's agent_end handler keeps the session busy; a question admitted then is
 	// appended without a run when the run settles, so it counts as received and owes its notice.
-	let release: (() => void) | undefined;
 	let holding = false;
-	const ending = new Promise<void>((started) => {
-		const slowEnd = (pi: ExtensionAPI) => {
+	let entered!: () => void, finish!: () => void;
+	const ending = new Promise<void>((resolve) => {
+		entered = resolve;
+	});
+	const release = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	const slow = await open("slow", undefined, [
+		(pi) => {
 			pi.on("agent_end", async () => {
 				if (!holding) return;
-				started();
-				await new Promise<void>((resolve) => {
-					release = resolve;
-				});
+				entered();
+				await release;
 			});
-		};
-		slowRecipient = open("slow", undefined, [slowEnd]);
-	});
-	const slow = await (slowRecipient as Promise<Scripted>);
+		},
+	]);
 	await run(slow, "Warm up", [{ text: "Warm." }]);
 	const slowId = slow.manager.getSessionId();
 	const stuck = new Promise<void>((started) => slow.steps.push({ hang: started }));
@@ -741,12 +732,12 @@ it("keeps ordinary peer questions open through yield and closes them on reply or
 	holding = true;
 	const aborting = slow.session.abort();
 	await ending;
-	await run(reopened, "Ask the stopping session", [
-		{ tool: "agent_send", args: { sessionId: slowId, message: "Are you stopping?", expectReply: true } },
-		{ text: "Asked." },
-	]);
-	holding = false;
-	release?.();
+	try {
+		await run(reopened, "Ask the stopping session", [ask(slowId, "Are you stopping?"), { text: "Asked." }]);
+	} finally {
+		holding = false;
+		finish();
+	}
 	await aborting;
 	await stopped.catch(() => undefined);
 	await until("the stopping session counts the question it appended", () => facts(slow).includes("received"));

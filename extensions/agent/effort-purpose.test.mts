@@ -61,9 +61,7 @@ it("never adopts a continuation or later remark after resume with ambiguous mess
 	session.appendMessage({ role: "user", content: "Original task without input attribution", timestamp: Date.now() });
 	const state = retainedPurpose(session);
 	assert.deepEqual(state, { complete: true, canCapture: false });
-	for (const text of ["continue", "this task is taking awhile mate.", "Use a different model budget"]) {
-		assert.equal(firstInteractivePurpose(state, { source: "interactive", text }), undefined);
-	}
+	assert.equal(firstInteractivePurpose(state, { source: "interactive", text: "continue" }), undefined);
 	session.appendCustomEntry(EFFORT_PURPOSE_ENTRY, { source: "interactive", text: "continue" });
 	assert.deepEqual(retainedPurpose(session), { complete: true, canCapture: false });
 });

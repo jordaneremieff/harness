@@ -225,27 +225,12 @@ it("keeps one head's note bytes across a host restart and gives a new head a new
 	assert.equal((await resetConversation(second.root(), { requestId: "reset-2" }, context)).status, "placed");
 	await ask(second, "input on the new head", "input-3");
 	const renewed = recorded.chain[2];
-	assert.deepEqual(noteIndexes(renewed), [leadingSystems(renewed)]);
-	assert.ok(noteHead(renewed[leadingSystems(renewed)]) > noteHead(before[s + 1]));
-	assert.match(text(renewed[leadingSystems(renewed)]), /"requestId":"after-head"/u);
-});
-
-it("places the note directly after the host's baseline system message when a reset has no handoff", {
-	timeout: 30000,
-}, async (t) => {
-	const recorded = await recorder();
-	const host = await openHost(t, join(fixtureRoot(t), "empty-reset.sqlite"), recorded);
-	assert.equal((await resetConversation(host.root(), { requestId: "reset" }, context)).status, "placed");
-	await ask(host, "only input", "input");
-	const request = recorded.chain[0];
-	assert.equal(
-		leadingSystems(request),
-		1,
-		"the host context leads with its baseline system message without any extension section",
-	);
-	assert.deepEqual(noteIndexes(request), [1]);
-	assert.equal(text(request[2]), "only input");
-	assert.equal(request.length, 3);
+	assert.equal(leadingSystems(renewed), 1);
+	assert.deepEqual(noteIndexes(renewed), [1]);
+	assert.ok(noteHead(renewed[1]) > noteHead(before[s + 1]));
+	assert.match(text(renewed[1]), /"requestId":"after-head"/u);
+	assert.equal(text(renewed[2]), "input on the new head");
+	assert.equal(renewed.length, 3);
 });
 
 for (const resume of [false, true]) {
@@ -274,7 +259,6 @@ for (const resume of [false, true]) {
 			/Invalid continuity head position/u,
 		);
 		assert.equal(recorded.provider.length, 0);
-		assert.equal(recorded.chain.length, 0);
 	});
 }
 
@@ -685,7 +669,6 @@ it("states the declared open work of a context head in its note, unchanged by la
 				updatedAt: 1,
 			});
 		}, context);
-	const work = /Declared open work of this session[^\n]*(?:\n\{[^\n]*\})*/u;
 	const noteOf = (messages: readonly Message[]): string => text(messages[noteIndexes(messages)[0] ?? -1]);
 
 	const one = await first.submit({ message: "first input", requestId: "input-1" });
@@ -704,16 +687,18 @@ it("states the declared open work of a context head in its note, unchanged by la
 	const before = recorded.chain.at(-1) ?? [];
 	const s = leadingSystems(before);
 	assert.deepEqual(noteIndexes(before), [s + 1], "the note keeps its place directly after the head message");
-	assert.equal(
-		work.exec(noteOf(before))?.[0],
+	assert.deepEqual(
+		noteOf(before)
+			.split("\n")
+			.filter((line) => line.startsWith('{"requestId":'))
+			.map((line) => JSON.parse(line)),
 		[
-			"Declared open work of this session at the first request after this context head: ",
-			JSON.stringify({
+			{
 				requestId: "input-1",
 				replyTo: owner,
 				dependsOn: [{ sessionId: "99999999-9999-4999-8999-999999999999", submissionId: 9, requestId: "peer-task" }],
-			}),
-		].join("\n"),
+			},
+		],
 	);
 	assert.doesNotMatch(noteOf(before), /waiting for the peer/u, "the item's own note stays in status");
 	assert.ok(
@@ -768,8 +753,6 @@ it("states the declared open work of a context head in its note, unchanged by la
 	await ask(second, "input on the new head", "input-5");
 	const renewed = recorded.chain.at(-1) ?? [];
 	assert.ok(noteHead(renewed[noteIndexes(renewed)[0]]) > noteHead(before[s + 1]));
-	assert.equal(
-		work.exec(noteOf(renewed))?.[0],
-		"Declared open work of this session at the first request after this context head: none",
-	);
+	assert.match(noteOf(renewed), /Declared open work[^\n]*: none/u);
+	assert.doesNotMatch(noteOf(renewed), /"requestId":/u);
 });

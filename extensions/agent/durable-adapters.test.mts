@@ -251,19 +251,13 @@ it("returns schema control values through native nested calls with tagged tasks 
 it("places a display-only write during a busy tool without changing model context", { timeout: 10000 }, async (t) => {
 	let markEntered!: () => void;
 	let releaseTool!: () => void;
-	const entered = {
-		promise: new Promise<void>((resolve) => {
-			markEntered = resolve;
-		}),
-		resolve: () => markEntered(),
-	};
-	const release = {
-		promise: new Promise<void>((resolve) => {
-			releaseTool = resolve;
-		}),
-		resolve: () => releaseTool(),
-	};
-	t.after(() => release.resolve());
+	const entered = new Promise<void>((resolve) => {
+		markEntered = resolve;
+	});
+	const release = new Promise<void>((resolve) => {
+		releaseTool = resolve;
+	});
+	t.after(() => releaseTool());
 	const registry = Durable.createRegistry();
 	registry.install(
 		Durable.defineExtension({
@@ -274,8 +268,8 @@ it("places a display-only write during a busy tool without changing model contex
 					description: "Hold one busy tool.",
 					parameters: obj({}, { open: true }),
 					execute: async () => {
-						entered.resolve();
-						await release.promise;
+						markEntered();
+						await release;
 						return { output: [{ type: "text", text: "released" }] };
 					},
 				}),
@@ -293,7 +287,7 @@ it("places a display-only write during a busy tool without changing model contex
 	});
 	harness.resume();
 	const busy = await root.submit({ type: "input", content: "Hold a tool" }, context);
-	await entered.promise;
+	await entered;
 	try {
 		const before = await root.context(context);
 		const display = await root.submit(
@@ -304,7 +298,7 @@ it("places a display-only write during a busy tool without changing model contex
 		assert.notEqual((await busy.status(context)).status, "done");
 		assert.deepEqual((await root.context(context)).messages, before.messages);
 	} finally {
-		release.resolve();
+		releaseTool();
 	}
 	assert.equal((await busy.wait(context)).status, "done");
 });

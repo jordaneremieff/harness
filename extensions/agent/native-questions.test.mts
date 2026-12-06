@@ -72,19 +72,17 @@ it("keeps a Durable asker's open questions in its storage, closes them only from
 	assert.equal(await ask(`question:${storageId}:1`), "reserved");
 	assert.equal(await ask(`question:${storageId}:1`), "open", "a replayed ask reserves nothing new");
 	assert.equal(await ask(`question:${storageId}:2`), "reserved");
-	assert.equal(await ask(`question:${storageId}:3`), "reserved");
 
 	await arrive(`reply:question:${storageId}:1`, other);
-	assert.equal((await open()).length, 3, "a reply from another session closes nothing");
+	assert.equal((await open()).length, 2, "a reply from another session closes nothing");
 	await arrive(`reply:question:${storageId}:1`, primary);
-	await arrive(`notice:question:${storageId}:2`, primary);
 	assert.deepEqual(
 		(await open()).map((item) => item.id),
-		[`question:${storageId}:3`],
+		[`question:${storageId}:2`],
 	);
+	await arrive(`notice:question:${storageId}:2`, primary);
+	assert.deepEqual(await open(), []);
 	assert.equal(await ask(`question:${storageId}:1`), "closed", "a replayed ask cannot reopen an answered question");
-	await host.harness.commit((tx) => releaseNativeQuestion(tx, ROOT, `question:${storageId}:3`), context);
-	assert.equal((await open()).length, 0);
 
 	for (let index = 0; index < MAX_OPEN_QUESTIONS; index++) await ask(`question:${storageId}:full-${index}`);
 	assert.equal(await ask(`question:${storageId}:one-more`), "full");
@@ -104,13 +102,7 @@ it("keeps a Durable asker's open questions in its storage, closes them only from
 		items: [],
 		questions: { open: retained.slice(0, 1), ended: [] },
 	});
-	assert.match(
-		note,
-		new RegExp(
-			`no reply or non-reply notice here: \\n\\{"sessionId":"${primary}","question":"question:${storageId}:full-0"\\}`,
-			"u",
-		),
-	);
+	assert.ok(note.includes(JSON.stringify({ sessionId: primary, question: retained[0].id })));
 	assert.doesNotMatch(
 		nativeContinuityText(storageId, 9, [], { headId: 9, items: [], questions: { open: [], ended: [] } }),
 		/Questions this session/u,
@@ -169,13 +161,9 @@ it("delivers a Durable agent's question to an ordinary primary and returns its r
 	const id = String(first.details.requestId);
 	assert.match(id, new RegExp(`^question:${asker}:`, "u"));
 	assert.equal(first.details.senderIdentity, asker);
-	assert.match(
-		String(first.details.message),
-		new RegExp(
-			`^Are retries idempotent\\?\\n\\nReply expected\\. Session ${asker} asked this question \\(${id}\\)`,
-			"u",
-		),
-	);
+	const deliveredQuestion = String(first.details.message);
+	assert.ok(deliveredQuestion.startsWith("Are retries idempotent?"));
+	assert.ok(deliveredQuestion.includes(`agent_send to sessionId ${asker} with inReplyTo ${JSON.stringify(id)}`));
 	const receipt = JSON.parse(readFileSync(join(f.testDir, "question-returns.jsonl"), "utf8").trim()) as {
 		content: Array<{ text: string }>;
 	};

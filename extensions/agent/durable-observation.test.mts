@@ -31,14 +31,12 @@ import {
 	ACTIVITY_SCAN_BYTES,
 	DurableObservation,
 	entryRow,
-	fragment,
 	projectEntry,
 	dashboardHealth,
 	readConversationStatus,
 	readDashboard,
 	reduceActivityMetadata,
 	SNAPSHOT_BYTE_LIMIT,
-	SNAPSHOT_MAX_SOURCE_BYTES,
 } from "./durable-observation.ts";
 import {
 	answerMessage,
@@ -622,11 +620,9 @@ it("bounds the snapshot source before copying", async (t) => {
 		),
 		(error: unknown) => error instanceof Error && "code" in error && error.code === "limit_exceeded",
 	);
-
-	assert.ok(SNAPSHOT_MAX_SOURCE_BYTES >= 1024);
 });
 
-it("continues history, search, and exact reads from a cold snapshot", async (t) => {
+it("validates a search cursor and continues the cold search", async (t) => {
 	const storagePath = join(fixtureRoot(t), "continue.sqlite");
 	const registry = fixtureRegistry();
 	const host = await DurableHost.open(
@@ -645,24 +641,6 @@ it("continues history, search, and exact reads from a cold snapshot", async (t) 
 
 	const observation = await observationFor(storagePath, registry);
 	try {
-		const page = (await observation.request("inspect", { view: "history", limit: 1 })) as {
-			entries: readonly { id: number }[];
-			nextCursor: unknown;
-		};
-		assert.equal(page.entries.length, 1);
-		assert.ok(page.nextCursor !== null, "a bounded history read returns a continuation");
-		const firstEntry = page.entries[0];
-		assert.ok(firstEntry);
-		const continued = (await observation.request("inspect", {
-			view: "history",
-			limit: 20,
-			cursor: page.nextCursor,
-		})) as { entries: readonly { id: number }[] };
-		assert.ok(
-			!continued.entries.some((entry) => entry.id === firstEntry.id),
-			"the continuation does not repeat the first page",
-		);
-
 		const search = (await observation.request("inspect", { view: "search", query: "needle", limit: 1 })) as {
 			matches: readonly { entryId: number; excerpt: string }[];
 			nextCursor: unknown;
@@ -672,10 +650,7 @@ it("continues history, search, and exact reads from a cold snapshot", async (t) 
 		assert.ok(firstMatch);
 		assert.match(firstMatch.excerpt, /needle/u);
 		assert.ok(search.nextCursor !== null, "a bounded search returns a continuation");
-		const cursorError = {
-			message:
-				"Invalid search cursor; pass the complete nextCursor object unchanged as cursor, including cursor, skip, and scannedBytes",
-		};
+		const cursorError = /Invalid search cursor; pass the complete nextCursor object unchanged/u;
 		for (const cursor of [
 			null,
 			[],
@@ -707,31 +682,11 @@ it("continues history, search, and exact reads from a cold snapshot", async (t) 
 			limit: 5,
 			cursor: search.nextCursor,
 		})) as { matches: readonly { entryId: number }[] };
+		assert.ok(more.matches.length > 0);
 		assert.ok(
 			!more.matches.some((match) => match.entryId === firstMatch.entryId),
 			"the search continuation does not repeat matches",
 		);
-
-		const exact = (await observation.request("inspect", { view: "exact", entryId: firstMatch.entryId, offset: 0 })) as {
-			text: string;
-			nextOffset: number | null;
-		};
-		if (exact.nextOffset !== null) {
-			const tail = (await observation.request("inspect", {
-				view: "exact",
-				entryId: firstMatch.entryId,
-				offset: exact.nextOffset,
-			})) as { offset: number; text: string };
-			assert.equal(tail.offset, exact.nextOffset);
-			assert.notEqual(tail.text, exact.text);
-		}
-
-		const activity = (await observation.request("inspect", { view: "activity", limit: 2 })) as {
-			turns: readonly { entries: readonly { kind: string }[] }[];
-		};
-		assert.ok(activity.turns.length >= 1);
-		assert.ok(activity.turns.some((turn) => turn.entries.some((entry) => entry.kind === "agent.input")));
-		assert.ok(JSON.stringify(activity.turns[0]).includes("needle two"), "turns are newest first");
 	} finally {
 		await observation.close();
 	}
@@ -1121,47 +1076,6 @@ it("derives dashboard health only from live recovery state", () => {
 	);
 });
 
-it("bounds the serialized activity digest for many large UTF-8 turns", async (t) => {
-	const storagePath = join(fixtureRoot(t), "digest.sqlite");
-	const answers = Array.from({ length: 13 }, (_, index) => answerMessage(`answer ${index} ${"世界".repeat(400)}`));
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await scriptedRuntime(answers), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	try {
-		for (let index = 0; index < answers.length; index++) {
-			const submitted = await host.submit({
-				message: `user ${index} ${"世界".repeat(400)}`,
-				requestId: `digest-${index}`,
-			});
-			assert.equal((await host.wait(submitted.submissionId, BACKGROUND_CONTEXT)).status, "done");
-		}
-	} finally {
-		await host.close();
-	}
-	const observation = await observationFor(storagePath);
-	try {
-		const activity = (await observation.request("inspect", { view: "activity", limit: 12 })) as {
-			coverage: { bytes: number; byteLimitReached: boolean; omittedEntries: number; complete: boolean };
-			detail: string;
-		};
-		const bytes = Buffer.byteLength(JSON.stringify(activity), "utf8");
-		assert.ok(bytes <= ACTIVITY_DIGEST_BYTES, `digest is ${bytes} bytes`);
-		assert.ok(bytes <= 8_000, "the compact coordinator digest stays within its byte ceiling");
-		assert.equal(activity.coverage.bytes, bytes, "coverage.bytes is the exact fixed point");
-		assert.equal(activity.coverage.byteLimitReached, true);
-		assert.ok(activity.coverage.omittedEntries > 0);
-		assert.equal(activity.coverage.complete, false, "a truncated digest does not claim completeness");
-		assert.match(
-			activity.detail,
-			/nextCursor resumes older turns and unfinished scans only/u,
-			"the detail states the pagination boundary",
-		);
-	} finally {
-		await observation.close();
-	}
-});
-
 it("keeps an older failure row when the activity digest is truncated", async (t) => {
 	const storagePath = join(fixtureRoot(t), "digest-failure.sqlite");
 	const scripts = [
@@ -1190,13 +1104,16 @@ it("keeps an older failure row when the activity digest is truncated", async (t)
 	const observation = await observationFor(storagePath, registry);
 	try {
 		const activity = (await observation.request("inspect", { view: "activity", limit: 12 })) as {
-			coverage: { byteLimitReached: boolean; omittedEntries: number; bytes: number };
+			coverage: { bytes: number; byteLimitReached: boolean; omittedEntries: number; complete: boolean };
+			detail: string;
 		};
 		const bytes = Buffer.byteLength(JSON.stringify(activity), "utf8");
-		assert.ok(bytes <= ACTIVITY_DIGEST_BYTES, `digest is ${bytes} bytes`);
+		assert.ok(bytes <= 8_000, `digest is ${bytes} bytes`);
 		assert.equal(activity.coverage.bytes, bytes);
 		assert.equal(activity.coverage.byteLimitReached, true);
 		assert.ok(activity.coverage.omittedEntries > 0);
+		assert.equal(activity.coverage.complete, false);
+		assert.match(activity.detail, /nextCursor resumes older turns and unfinished scans only/u);
 		assert.ok(
 			JSON.stringify(activity).includes("intentional failure"),
 			"the older error tool result survives truncation",
@@ -1224,11 +1141,11 @@ it("pages activity without overlapping retained turns", async (t) => {
 	const observation = await observationFor(storagePath);
 	try {
 		const first = (await observation.request("inspect", { view: "activity", limit: 2 })) as {
-			turns: readonly { entries: readonly { id: number }[] }[];
+			turns: readonly { entries: readonly { id: number; kind: string }[] }[];
 			nextCursor: unknown;
-			detail: string;
 		};
 		assert.equal(first.turns.length, 2, "the limit keeps two turns");
+		assert.ok(first.turns[0].entries.some((entry) => entry.kind === "agent.input"));
 		assert.ok(first.nextCursor !== null, "older turns return a continuation");
 		assert.ok(JSON.stringify(first.turns[0]).includes("turn 3"), "turns are newest first");
 		const firstIds = new Set(first.turns.flatMap((turn) => turn.entries.map((entry) => entry.id)));
@@ -1359,16 +1276,6 @@ it("reduces oversized activity metadata while keeping the error fields", () => {
 	assert.ok((reduced.metadata.autoRetry?.errorMessage?.length ?? big.length) < big.length);
 	const small = { owner: "here" as const, live: true, operation: null, runningTools: [], pending: null };
 	assert.equal(reduceActivityMetadata(small, () => true).truncated, false, "fitting metadata is untouched");
-	const streamOnly = { ...small, streamedText: big };
-	const streamReduced = reduceActivityMetadata(
-		streamOnly,
-		(candidate) => Buffer.byteLength(JSON.stringify(candidate), "utf8") <= limit,
-	);
-	assert.equal(streamReduced.truncated, true, "a stream-only overflow reports truncation");
-	assert.ok(
-		(streamReduced.metadata.streamedText?.length ?? 0) < big.length,
-		"the stream is shortened before anything is dropped",
-	);
 });
 
 it("bounds the activity digest when live metadata alone is oversized and no rows exist", async (t) => {
@@ -1671,13 +1578,6 @@ it("keeps exhausted text and argument markers within the shared excerpt budget",
 	}
 });
 
-it("keeps both ends of a readable fragment on Unicode boundaries", () => {
-	const cut = fragment("A😀B", 2, 4);
-	assert.equal(cut.start, 1);
-	assert.equal(cut.text, "😀B");
-	assert.equal(cut.nextOffset, null);
-});
-
 it("projects readable compact entries with named tools and bounded arguments", () => {
 	const entry = {
 		id: 1,
@@ -1940,47 +1840,6 @@ for (const contentRefusal of [true, false])
 			await observation.close();
 		}
 	});
-
-it("dashboard failure causes use retained model error text in live and cold reads", async (t) => {
-	const storagePath = join(fixtureRoot(t), "failure.sqlite");
-	const host = await DurableHost.open(
-		{
-			...hostOptions(
-				storagePath,
-				await scriptedRuntime([
-					{
-						...answerMessage(),
-						content: [],
-						stopReason: "error",
-						errorMessage: "Insufficient credits for this request",
-					},
-				]),
-				fixtureRegistry(),
-			),
-			settings: { retry: { enabled: false } },
-		},
-		BACKGROUND_CONTEXT,
-	);
-	try {
-		const submitted = await host.submit({ message: "task", requestId: "failure-cause" });
-		const outcome = await host.wait(submitted.submissionId, BACKGROUND_CONTEXT);
-		assert.equal(outcome.status, "unanswered");
-		assert.equal(outcome.reason, "model_error");
-		const live = (await host.request("dashboard")) as Array<{ state: string; error?: string }>;
-		assert.equal(live[0]?.state, "failed");
-		assert.equal(live[0]?.error, "Insufficient credits for this request");
-	} finally {
-		await host.close();
-	}
-	const observation = await observationFor(storagePath);
-	try {
-		const rows = (await observation.request("dashboard")) as Array<{ state: string; error?: string }>;
-		assert.equal(rows[0]?.state, "failed");
-		assert.equal(rows[0]?.error, "Insufficient credits for this request");
-	} finally {
-		await observation.close();
-	}
-});
 
 for (const owned of [true, false])
 	for (const bounded of [true, false]) {

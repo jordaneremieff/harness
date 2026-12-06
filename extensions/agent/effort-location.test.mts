@@ -69,11 +69,9 @@ it("answers repeated same-cwd reads inside a repository without another Git proc
 	const first = await resolver.resolve(work);
 	assert.equal(first.repositoryState, "git");
 	assert.equal(first.repository, realpathSync(join(work, ".git")));
-	const spawned = calls();
-	assert.ok(spawned >= 1);
+	assert.equal(calls(), 1);
 	assert.deepEqual(await resolver.resolve(work), first);
-	assert.deepEqual(await resolver.resolve(work), first);
-	assert.equal(calls(), spawned);
+	assert.equal(calls(), 1);
 });
 
 it("caches an outside-Git result and notices a new repository at the same path", async (t) => {
@@ -324,44 +322,23 @@ it("notices discovery validity changes inside an ordinary repository", async (t)
 	assert.equal((await changed("a restored refs directory")).repository, repository);
 });
 
-it("refreshes a cached repository when a valid HEAD becomes invalid", async (t) => {
+it("refreshes a cached repository when HEAD becomes invalid and valid again", async (t) => {
 	const { work, calls } = workspace(t);
 	git(work, "init", "-q");
 	const resolver = createPrimaryLocationResolver();
 	const repository = realpathSync(join(work, ".git"));
+	const head = join(work, ".git", "HEAD");
+	const saved = readFileSync(head, "utf8");
 	assert.equal((await resolver.resolve(work)).repository, repository);
 	const warm = calls();
-	writeFileSync(join(work, ".git", "HEAD"), "ref: garbage\n");
+	writeFileSync(head, "ref: garbage\n");
 	assert.equal((await resolver.resolve(work)).repositoryState, "outside-git");
 	assert.equal(calls(), warm + 1);
 	assert.equal((await resolver.resolve(work)).repositoryState, "outside-git");
 	assert.equal(calls(), warm + 1, "the unchanged invalid HEAD reuses the completed result");
-});
-
-it("refreshes a cached outside-Git result when an invalid HEAD becomes valid", async (t) => {
-	const { work, calls } = workspace(t);
-	git(work, "init", "-q");
-	const repository = realpathSync(join(work, ".git"));
-	const head = join(work, ".git", "HEAD");
-	const saved = readFileSync(head, "utf8");
-	writeFileSync(head, "ref: garbage\n");
-	const resolver = createPrimaryLocationResolver();
-	assert.equal((await resolver.resolve(work)).repositoryState, "outside-git");
-	const warm = calls();
 	writeFileSync(head, saved);
 	assert.equal((await resolver.resolve(work)).repository, repository);
-	assert.equal(calls(), warm + 1);
-});
-
-it("serves ten reads with one Git process while HEAD is unchanged", async (t) => {
-	const { work, calls } = workspace(t);
-	git(work, "init", "-q");
-	const resolver = createPrimaryLocationResolver();
-	const first = await resolver.resolve(work);
-	assert.equal(first.repositoryState, "git");
-	assert.equal(calls(), 1);
-	for (let read = 1; read < 10; read++) assert.deepEqual(await resolver.resolve(work), first);
-	assert.equal(calls(), 1);
+	assert.equal(calls(), warm + 2);
 });
 
 it("caches a bare repository until one of its own markers changes", async (t) => {

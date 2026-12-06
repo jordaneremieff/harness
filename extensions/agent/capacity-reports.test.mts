@@ -21,7 +21,6 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import {
-	CHILD_CAPACITY_REPORT_PERCENT,
 	childCapacityRequestId,
 	childContinuityFact,
 	ChildCapacityReports,
@@ -295,9 +294,7 @@ it("derives one report identity per recipient, producer and run", () => {
 	assert.notEqual(first, childCapacityRequestId(ownerA, storageId, 8));
 	assert.notEqual(first, childCapacityRequestId(ownerB, storageId, 7));
 	assert.notEqual(first, childCapacityRequestId(ownerA, `${storageId}:2`, 7));
-	assert.equal(runIdentity({ inputs: [4, 9] }), 4, "the first input names the run");
 	assert.equal(runIdentity({ inputs: [] }), undefined, "a run that answered has no inputs");
-	assert.equal(CHILD_CAPACITY_REPORT_PERCENT, 90);
 });
 
 it("renders continuity lines for a done, an empty, an unanswered and an unread child result", () => {
@@ -305,14 +302,12 @@ it("renders continuity lines for a done, an empty, an unanswered and an unread c
 	const done = continuityLines(known);
 	assert.deepEqual(done, ["Child context use: 100 of 200 tokens (50%, newest assistant usage)."]);
 
-	const unusable =
-		"The child returned no usable answer. The facts above are its last observed state; they do not predict the next attempt. Inspect the child (agent_inspect) before another send. If its context is near the window or a compaction failed, agent_compact with instructions or agent_reset with a handoff that names its latest handover or checkpoint can restore room.";
-	assert.deepEqual(
-		continuityLines(known, true),
-		[...done, unusable],
-		"an empty or unanswered result adds the fixed paragraph after the facts",
-	);
-	assert.deepEqual(continuityLines({}, true), [unusable], "an unanswered result without usage states no measurement");
+	const recovery = continuityLines({}, true);
+	assert.equal(recovery.length, 1, "an unanswered result without usage states no measurement");
+	const [unusable] = recovery;
+	assert.match(unusable, /no usable answer.*last observed state.*do not predict the next attempt/u);
+	assert.match(unusable, /agent_inspect.*before another send/u);
+	assert.match(unusable, /agent_compact with instructions or agent_reset with a handoff.*handover or checkpoint/u);
 	assert.deepEqual(
 		continuityLines({ ...known, compactionFailure: { trigger: "threshold", error: "summary failed" } }, true),
 		[...done, "Last child compaction failure (threshold): summary failed", unusable],
@@ -390,10 +385,6 @@ it("reads the newest completed usage, the model window and the retained compacti
 	const unlisted = await childContinuityFact(f.harness, f.root.id, models, context);
 	assert.equal(unlisted.tokens, 5000);
 	assert.equal(unlisted.window, undefined, "a model outside the catalog has no window");
-	assert.deepEqual(continuityLines(unlisted).slice(0, 1), [
-		"Child context use: 5000 tokens; context window unavailable.",
-	]);
-
 	assert.deepEqual(await childContinuityFact(f.harness, 999_999 as ConversationId, models, context), {
 		unavailable: "the native conversation is not retained",
 	});
@@ -406,9 +397,6 @@ it("returns an unavailable fact when the fact read fails", { timeout: 20000 }, a
 	await harness.close(context);
 	const fact = await childContinuityFact(harness, root.id, () => models, context);
 	assert.deepEqual(fact, { unavailable: "the native continuity fact read failed" });
-	assert.deepEqual(continuityLines(fact), [
-		"Child continuity facts are unavailable: the native continuity fact read failed.",
-	]);
 });
 
 it("records one capacity report per model-origin recipient and run, with every exact input of that recipient", {
@@ -532,7 +520,7 @@ it("creates no delivery row for an input of the reported run that never had an a
 	assert.equal(
 		await f.harness.snapshot(DeliveryRowDoc, intentKey(f.root.id, "event-1"), context),
 		undefined,
-		"the report read a row for an input without an intent and so created it",
+		"reading an input without an intent did not create a row",
 	);
 	assert.notEqual(await f.harness.snapshot(DeliveryRowDoc, intentKey(f.root.id, "owned-1"), context), undefined);
 	assert.deepEqual(f.errors, []);

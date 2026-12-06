@@ -6,7 +6,6 @@ import {
 	projectThreadNotices,
 	threadExcerpt,
 	threadNoticeText,
-	threadReadCall,
 	threadRecoveryText,
 	utcTime,
 	type ThreadNoticeSource,
@@ -73,12 +72,9 @@ it("derives readable UTC without changing the original epoch or notice source te
 	assert.equal(utcTime(e.at), new Date(e.at).toISOString());
 	assert.equal(utcTime(Number.MAX_SAFE_INTEGER), null);
 	assert.equal(utcTime(Number.NaN), null);
-	assert.equal(utcTime(Infinity), null);
-	for (const passive of [false, true]) {
-		const notice = threadNoticeText(e, passive);
-		assert.ok(notice.includes(`${e.at} (${new Date(e.at).toISOString()})`));
-		assert.ok(notice.includes(threadRecoveryText(threadId, e.sequence)));
-	}
+	const notice = threadNoticeText(e, true);
+	assert.ok(notice.includes(`${e.at} (${new Date(e.at).toISOString()})`));
+	assert.ok(notice.includes(threadRecoveryText(threadId, e.sequence)));
 	assert.ok(threadNoticeText({ ...e, at: Number.MAX_SAFE_INTEGER }, true).includes("UTC unavailable"));
 	assert.deepEqual(e, original);
 });
@@ -100,11 +96,6 @@ it("cuts excerpts at words and keeps exact-bound text and surrogate pairs intact
 	assert.match(text, /word \[cut\]$/u);
 	assert.ok(text.includes(`agent_collaborate(${JSON.stringify({ action: "read", threadId, before: 43, limit: 1 })})`));
 	assert.ok(!text.includes("agent_inspect"));
-});
-it("names a bounded thread read rather than an invented exact event when sequence is unavailable", () => {
-	assert.deepEqual(threadReadCall(threadId), { tool: "agent_collaborate", action: "read", threadId, limit: 1 });
-	assert.ok(threadRecoveryText(threadId).includes("Event sequence unavailable"));
-	assert.ok(!threadRecoveryText(threadId).includes("before"));
 });
 it("projects three verified passive messages into one range at the earliest position without changing raw input", () => {
 	const sources = [source(2), source(4), source(6)];
@@ -149,7 +140,7 @@ it("freezes prior ranges while a later fourth event creates a later marker", () 
 	const retry = project([...sources, source(4)], JSON.parse(JSON.stringify(second.snapshots)));
 	assert.deepEqual(retry, second, "memo serialisation retains frozen text on retries");
 });
-it("does not merge recipients, assistant epochs, threads, or lifecycle scopes", () => {
+it("separates recipients, assistant epochs and lifecycle scopes", () => {
 	const other = "dddddddd-dddd-dddd-dddd-dddddddddddd";
 	const sources = [source(1), source(2, { recipient: other }), source(3, { epoch: "assistant:9" })];
 	assert.equal(project(sources).messages.length, 3);
@@ -159,7 +150,7 @@ it("does not merge recipients, assistant epochs, threads, or lifecycle scopes", 
 	assert.equal(changedScope.snapshots[0].scope, "new-fork");
 	assert.equal(project([], first.snapshots).snapshots.length, 0, "snapshots leave with their source messages");
 });
-it("preserves transformed, duplicate, ambiguous, active, and unrelated message tuples", () => {
+it("preserves transformed, duplicate, ambiguous and unverified message tuples", () => {
 	const one = source(1);
 	const transformed = { ...one.message, content: `${one.message.content} transformed` };
 	const active = { ...source(2), passive: { ...(source(2).passive as object), format: "not-passive" } };

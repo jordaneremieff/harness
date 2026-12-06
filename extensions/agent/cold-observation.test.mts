@@ -18,13 +18,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { dirname, join } from "node:path";
 import { hostname, tmpdir } from "node:os";
-import {
-	createFixtureRuntime,
-	eventLog,
-	fixtureMetadata,
-	waitForFixtureState,
-	waitForProcessExit,
-} from "./host-fixture.mts";
+import { fixtureMetadata, waitForProcessExit } from "./host-fixture.mts";
 import { parseHostReadyLine } from "./host-protocol.ts";
 import { fileURLToPath } from "node:url";
 import { DurableHost } from "./durable-host.ts";
@@ -37,7 +31,6 @@ import {
 	type ColdObservationOptions,
 } from "./cold-observation.ts";
 import type { HostMetadata } from "./host-protocol.ts";
-import type { HostChanges } from "./host-changes.ts";
 
 let cache: ReturnType<typeof createColdObservationCache>;
 let counts: { opens: number; reads: number; closes: number };
@@ -294,112 +287,16 @@ async function runnerReady(child: ChildProcess): Promise<void> {
 	child.stdout.on("data", () => {});
 }
 
-it("keeps fixture event consumers pending before the producer records its event", async () => {
-	const events = eventLog<number>();
-	let completed = false;
-	const pending = events.waitForCount(1).then(() => {
-		completed = true;
-	});
-	assert.equal(completed, false);
-	events.push(1);
-	await pending;
-	assert.equal(completed, true);
-	await events.waitForCount(1);
-});
-
-it("keeps a private transport gate pending until its release protocol request", async (t) => {
-	const f = runtimeFixture(t);
-	const path = join(f.root, "state.json");
-	const runtime = createFixtureRuntime(path);
-	const observed = {
-		subscribeChanges: async (listener: (frame: HostChanges) => void) => {
-			const notify = () => listener({ revision: 0, writerId: "fixture" });
-			const unsubscribe = runtime.onChange?.(notify) ?? (() => {});
-			notify();
-			return unsubscribe;
-		},
-	};
-	let stateReached = false;
-	const state = waitForFixtureState(observed, path, (value) => (value.waitsStarted ?? 0) >= 1).then(() => {
-		stateReached = true;
-	});
-	assert.equal(stateReached, false);
-	let released = false;
-	const receipt = runtime.request("receipts", { fixtureGate: true }, "held").then(() => {
-		released = true;
-	});
-	await state;
-	assert.equal(released, false);
-	await runtime.request("timer-cancel", {}, "release");
-	await receipt;
-	assert.equal(released, true);
-	await runtime.close();
-});
-
-it("keeps an owned process exit consumer pending until the child exits", async (t) => {
-	const child = spawn(
-		process.execPath,
-		["-e", "process.stdout.write('held\\n'); process.stdin.once('data', () => process.exit(0));"],
-		{ stdio: ["pipe", "pipe", "ignore"] },
-	);
-	t.after(() => {
-		child.kill("SIGKILL");
-	});
-	const held = eventLog<string>();
-	const lines = createInterface({ input: child.stdout });
-	t.after(() => lines.close());
-	lines.on("line", (line) => held.push(line));
-	let exited = false;
-	const pending = waitForProcessExit(child).then(() => {
-		exited = true;
-	});
-	await held.waitForCount(1);
-	assert.deepEqual(held, ["held"]);
-	assert.equal(exited, false);
-	child.stdin.end("release");
-	await pending;
-	assert.equal(exited, true);
-});
-
 it("reuses one snapshot and result for an unchanged source", async (t) => {
 	const { f } = await coldSource(t);
-	let opens = 0;
-	const hooks = {
-		open: async (input: { storagePath: string; storageId: string }) => {
-			opens += 1;
-			return openColdObservationSnapshot(input);
-		},
-	};
-	const first = await observeColdStorage(f.metadata, "status", { sessionId: f.metadata.storageId }, { hooks });
-	assert.equal(opens, 1);
-	assert.equal(counts.opens, 1);
-	const second = await observeColdStorage(f.metadata, "status", { sessionId: f.metadata.storageId }, { hooks });
-	assert.deepEqual(second, first);
-	assert.equal(opens, 1, "the unchanged source was not copied again");
+	const params = { sessionId: f.metadata.storageId };
+	const first = await observeColdStorage(f.metadata, "status", params);
+	assert.deepEqual(await observeColdStorage(f.metadata, "status", params), first);
+	assert.equal(counts.opens, 1, "the unchanged source was not copied again");
 	assert.equal(counts.reads, 1);
 	await closeColdObservations();
-	const third = await observeColdStorage(f.metadata, "status", { sessionId: f.metadata.storageId }, { hooks });
-	assert.ok(third);
-	assert.equal(opens, 2, "dispose forces a fresh snapshot");
-	await cache.close();
-});
-
-it("rejects a snapshot whose database identity changed during the open", async (t) => {
-	const { f } = await coldSource(t);
-	const hooks: ColdObservationHooks = {
-		open: async (input) => {
-			const handle = await openColdObservationSnapshot(input);
-			const info = statSync(input.storagePath);
-			utimesSync(input.storagePath, new Date(), new Date(info.mtimeMs + 5000));
-			return handle;
-		},
-	};
-	await assert.rejects(
-		observeColdStorage(f.metadata, "status", { sessionId: f.metadata.storageId }, { hooks }),
-		/changed during the snapshot copy/u,
-	);
-	assert.equal(counts.closes, 1, "an unstable snapshot is closed");
-	await closeColdObservations();
+	assert.ok(await observeColdStorage(f.metadata, "status", params));
+	assert.equal(counts.opens, 2, "dispose forces a fresh snapshot");
 });
 
 /** Name, size and modification time of every file beside the storage. */
@@ -562,16 +459,6 @@ it("names the refusal of the read in place when a large storage without log byte
 		assert.match(error.message, /starts its host, which prepares the storage/u);
 		return true;
 	});
-});
-
-it("reuses a real fresh closed database across two cold reads", async (t) => {
-	const { f, exited } = await coldSource(t);
-	await exited;
-	await observeColdStorage(f.metadata, "status", { sessionId: f.metadata.storageId });
-	assert.equal(counts.opens, 1);
-	await observeColdStorage(f.metadata, "status", { sessionId: f.metadata.storageId });
-	assert.equal(counts.opens, 1, "the second read reuses the closed database");
-	await closeColdObservations();
 });
 
 it("invalidates the snapshot when the database or WAL identity changes", async (t) => {

@@ -120,19 +120,29 @@ it("bounds serialized bytes including JSON escapes and preserves coverage", asyn
 	assert.ok(page.coverage.reasons.includes("byte-limit"));
 });
 
-it("covers every record without the paged listing and reads only records that changed", async (t) => {
+it("covers every record without the paged listing and finds a priority outside the first 256", async (t) => {
 	const { catalog, input } = fixture(t);
-	for (let index = 0; index < 270; index++) publish(catalog, input, [index]);
+	const threads = Array.from({ length: 270 }, (_, index) => publish(catalog, input, [index])[0].id).sort();
+	const last = threads.at(-1) as string;
 	t.mock.method(catalog, "page", () => {
 		throw new Error("The record index lists names only");
 	});
+	const prompt = await readRecentCollaboration(catalog, [last.split("/")[0]], {
+		prompt: true,
+		matches: async () => true,
+	});
+	assert.deepEqual(
+		prompt.items.map((item) => item.id),
+		[last],
+	);
+	assert.equal(prompt.coverage.visited, 270);
+	assert.equal(prompt.coverage.unvisited, false);
+	const derive = t.mock.method(catalog, "derive");
 	const page = await readRecentCollaboration(catalog);
 	assert.equal(page.coverage.visited, 270);
 	assert.equal(page.coverage.unvisited, false);
 	assert.ok(!page.coverage.reasons.includes("visit-limit"));
-	const derive = t.mock.method(catalog, "derive");
-	const again = await readRecentCollaboration(catalog);
-	assert.deepEqual(again.items, page.items);
+	assert.deepEqual((await readRecentCollaboration(catalog)).items, page.items);
 	assert.equal(derive.mock.callCount(), 0, "an unchanged record is not read again");
 });
 it("spends no visits on names that are not catalog records and handles absent or unreadable roots", async (t) => {
@@ -157,39 +167,12 @@ it("spends no visits on names that are not catalog records and handles absent or
 	assert.deepEqual(unavailable.coverage.reasons, ["directory-unreadable"]);
 });
 
-it("ranks a priority storage's threads first however many records the catalog holds", async (t) => {
-	const { catalog, input } = fixture(t);
-	const threads = Array.from({ length: 270 }, (_, index) => publish(catalog, input, [index])[0].id).sort();
-	const last = threads.at(-1) as string;
-	const page = await readRecentCollaboration(catalog, [last.split("/")[0]], {
-		prompt: true,
-		matches: async () => true,
-	});
-	assert.equal(page.items[0]?.id, last);
-	assert.equal(page.coverage.visited, 270);
-	assert.equal(page.coverage.unvisited, false);
-});
 it("shows only priority threads in a prompt read and lists them first in an observation", async (t) => {
 	const { catalog, input } = fixture(t);
-	const threads = Array.from({ length: RECENT_COLLABORATION_LIMITS.results + 3 }, () => {
-		const record = catalog.create(input);
-		const id = `${record.storageId}/${"0".repeat(32)}`;
-		catalog.updateView(
-			record.storageId,
-			{
-				storageId: record.storageId,
-				updatedAt: "2026-10-04T10:00:00.000Z",
-				rows: [],
-				coverage: { complete: true, omitted: 0 },
-			},
-			{
-				items: [{ id, title: "Thread", purpose: "Coordination", updatedAt: 1, closed: false, members: 1 }],
-				omitted: 0,
-				updatedAt: "2026-10-04T10:00:00.000Z",
-			},
-		);
-		return id;
-	}).sort();
+	const threads = Array.from(
+		{ length: RECENT_COLLABORATION_LIMITS.results + 3 },
+		() => publish(catalog, input, [1])[0].id,
+	).sort();
 	// The priority thread has the largest identity, so identity order alone would drop it.
 	const priority = threads.at(-1) as string;
 	const storage = priority.split("/")[0];
@@ -227,7 +210,7 @@ it("reads a priority record once, without duplicate hints, and ignores an absent
 
 it("admits only the named contact thread from a storage that is not a priority", async (t) => {
 	const { catalog, input } = fixture(t);
-	const [named, other] = publish(catalog, input, [10, 20]);
+	const [named] = publish(catalog, input, [10, 20]);
 	const page = await readRecentCollaboration(
 		catalog,
 		[],
@@ -241,7 +224,6 @@ it("admits only the named contact thread from a storage that is not a priority",
 		[named.id],
 		"out-of-scope storage threads stay out; the contact thread alone is admitted",
 	);
-	assert.ok(other);
 });
 it("keeps old active threads ahead of newer closed hints with activity and stable ID ordering", async () => {
 	const storageId = randomUUID();
@@ -292,21 +274,6 @@ it("keeps old active threads ahead of newer closed hints with activity and stabl
 	assert.equal(first.coverage.visited, 1);
 });
 
-it("pages closed threads after active ones with a stable cursor", async (t) => {
-	const { catalog, input } = fixture(t);
-	publish(catalog, input, [1, 2, 3], 0, true);
-	const first = await discoverCollaboration(catalog, { limit: 1 });
-	assert.equal(first.items[0]?.closed, true);
-	assert.ok(first.nextCursor);
-	const next = await discoverCollaboration(catalog, { limit: 2, cursor: first.nextCursor });
-	assert.equal(next.items.length, 2);
-	assert.equal(next.nextCursor, null);
-	assert.equal(next.coverage.complete, true);
-	await assert.rejects(discoverCollaboration(catalog, { query: "other", cursor: first.nextCursor }), {
-		message: "Invalid thread discovery cursor; repeat the same query without cursor",
-	});
-});
-
 it("ranks matching threads across every storage, active and newest first", async (t) => {
 	const { catalog, input } = fixture(t);
 	const published: CollaborationSummary[] = [];
@@ -318,6 +285,10 @@ it("ranks matching threads across every storage, active and newest first", async
 	const first = await discoverCollaboration(catalog, { query: "Docs", limit: 5 });
 	assert.equal(first.coverage.visited, 40, "one call reads the hints of every record");
 	assert.deepEqual(first.items, matches.slice(0, 5));
+	assert.ok(first.nextCursor);
+	await assert.rejects(discoverCollaboration(catalog, { query: "other", cursor: first.nextCursor }), {
+		message: "Invalid thread discovery cursor; repeat the same query without cursor",
+	});
 	const rest = await discoverCollaboration(catalog, { query: "Docs", limit: 20, cursor: first.nextCursor });
 	assert.deepEqual(rest.items, matches.slice(5));
 	assert.equal(rest.nextCursor, null);

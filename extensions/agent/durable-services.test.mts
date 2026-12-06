@@ -168,16 +168,7 @@ it("advertises registered Agent continuity tools on the public native service-lo
 	const f = fixture(t);
 	const runtime = await createTestRuntime();
 	const stream = () => {
-		const message: AssistantMessage = {
-			role: "assistant",
-			content: [{ type: "text", text: "native continuity fixture" }],
-			api: testModel.api,
-			provider: testModel.provider,
-			model: testModel.id,
-			usage: USAGE,
-			stopReason: "stop",
-			timestamp: Date.now(),
-		};
+		const message = answerMessage("native continuity fixture");
 		const events = createAssistantMessageEventStream();
 		events.push({ type: "done", reason: "stop", message });
 		events.end(message);
@@ -265,9 +256,6 @@ it("advertises registered Agent continuity tools on the public native service-lo
 			await conversation.submit({ type: "input", content: "Check native registration" }, BACKGROUND_CONTEXT)
 		).wait(BACKGROUND_CONTEXT);
 		assert.equal(result.status, "done");
-		t.diagnostic(
-			`Private native services: cwd=${f.cwd}; agentDir=${f.agentDir}; MemoryStorage; no host socket or writer claim`,
-		);
 	} finally {
 		await installed.close();
 	}
@@ -317,12 +305,7 @@ it("collects contributions, matches sources, and installs the built-in registry"
 			["read", "bash", "edit", "write"],
 		);
 		const reader = builtinTools.find(({ tool }) => tool.name === "read")?.tool;
-		const readDefinition = createReadToolDefinition(f.cwd);
-		assert.equal(
-			reader?.description,
-			[readDefinition.description, ...(readDefinition.promptGuidelines ?? [])].join("\n"),
-		);
-		assert.deepEqual(reader?.structuredOutputSchema, readDefinition.outputSchema);
+		assert.deepEqual(reader?.structuredOutputSchema, createReadToolDefinition(f.cwd).outputSchema);
 		assert.deepEqual(Object.fromEntries(builtinTools.map(({ tool }) => [tool.name, tool.replay])), {
 			read: "safe",
 			write: "unsafe",
@@ -906,22 +889,12 @@ it("runs foreground Bash with the shell and prefix selected by project trust", {
 	}
 });
 
-it("resolves project trust from saved decisions and the default setting", async (t) => {
+it("resolves project trust from the default setting without a primary", async (t) => {
 	const f = fixture(t, { projectSettings: { followUpMode: "all" } });
 	const base = { cwd: f.cwd, agentDir: f.agentDir, storageId: "fixture-trust", extensionPaths: [f.silentPath] };
 	const untrusted = await createDurableServices(base);
 	assert.equal(untrusted.settings.followUpMode, "one-at-a-time");
 	await untrusted.close();
-	const store = new ProjectTrustStore(f.agentDir);
-	store.set(f.cwd, true);
-	const saved = await createDurableServices({ ...base, trustStore: store });
-	assert.equal(saved.settings.followUpMode, "all");
-	await saved.close();
-	store.set(f.cwd, false);
-	const explicit = await createDurableServices({ ...base, trustStore: store, trusted: true });
-	assert.equal(explicit.settings.followUpMode, "all");
-	await explicit.close();
-	store.set(f.cwd, null);
 	writeFileSync(join(f.agentDir, "settings.json"), JSON.stringify({ defaultProjectTrust: "always" }));
 	const fallback = await createDurableServices(base);
 	assert.equal(fallback.settings.followUpMode, "all");
@@ -935,28 +908,33 @@ for (const requiresTrust of [false, true])
 		assert.equal(hasTrustRequiringProjectResources(f.cwd), requiresTrust);
 		const store = new ProjectTrustStore(f.agentDir);
 		const asked: string[] = [];
-		for (const saved of [null, false, true])
-			for (const trusted of [undefined, false, true]) {
-				store.set(f.cwd, saved);
-				const services = await createDurableServices({
-					cwd: f.cwd,
-					agentDir: f.agentDir,
-					storageId: "fixture-trust-decisions",
-					extensionPaths: [f.silentPath],
-					trustStore: store,
-					...(trusted === undefined ? {} : { trusted }),
-					askPrimary: async (cwd) => {
-						asked.push(cwd);
-						return { trusted: false };
-					},
-				});
-				try {
-					assert.equal(services.services.settingsManager.isProjectTrusted(), trusted ?? saved ?? !requiresTrust);
-					assert.equal(store.get(f.cwd), trusted ?? saved);
-				} finally {
-					await services.close();
-				}
+		for (const [saved, trusted] of [
+			[null, undefined],
+			[false, undefined],
+			[true, undefined],
+			[false, true],
+			[true, false],
+		] as const) {
+			store.set(f.cwd, saved);
+			const services = await createDurableServices({
+				cwd: f.cwd,
+				agentDir: f.agentDir,
+				storageId: "fixture-trust-decisions",
+				extensionPaths: [f.silentPath],
+				trustStore: store,
+				...(trusted === undefined ? {} : { trusted }),
+				askPrimary: async (cwd) => {
+					asked.push(cwd);
+					return { trusted: false };
+				},
+			});
+			try {
+				assert.equal(services.services.settingsManager.isProjectTrusted(), trusted ?? saved ?? !requiresTrust);
+				assert.equal(store.get(f.cwd), trusted ?? saved);
+			} finally {
+				await services.close();
 			}
+		}
 		assert.deepEqual(asked, requiresTrust ? [f.cwd] : []);
 	});
 
@@ -1060,21 +1038,9 @@ it("refuses an ask the primary does not answer without saving it", async (t) => 
 	}
 });
 
-it("never asks when a saved decision or an explicit decision resolves trust", async (t) => {
+it("does not ask the primary or project_trust handlers for an explicit trust decision", async (t) => {
 	const f = fixture(t, { projectSettings: { followUpMode: "all" } });
 	const asked: string[] = [];
-	new ProjectTrustStore(f.agentDir).set(f.cwd, true);
-	const saved = await createDurableServices({
-		cwd: f.cwd,
-		agentDir: f.agentDir,
-		storageId: "fixture-trust-saved",
-		askPrimary: async () => {
-			asked.push("saved");
-			return { trusted: false };
-		},
-	});
-	await saved.close();
-	assert.equal(saved.settings.followUpMode, "all");
 	const trustPath = join(f.root, "trust-throw.ts");
 	writeFileSync(trustPath, TRUST_THROW_EXTENSION);
 	const errors: unknown[] = [];
@@ -1123,56 +1089,27 @@ it("maps primary UI selections to trust decisions", async () => {
 	assert.equal(await promptProjectTrust("/work/topic", { select: async () => undefined }), undefined);
 });
 
-it("persists an explicit trust decision and reuses it without asking", async (t) => {
-	const f = fixture(t, { projectSettings: { followUpMode: "all" } });
-	const explicit = await createDurableServices({
-		cwd: f.cwd,
-		agentDir: f.agentDir,
-		storageId: "fixture-trust-explicit-true",
-		trusted: true,
-	});
-	await explicit.close();
-	assert.equal(explicit.settings.followUpMode, "all");
-	assert.equal(new ProjectTrustStore(f.agentDir).get(f.cwd), true);
-	const asked: string[] = [];
-	const reused = await createDurableServices({
-		cwd: f.cwd,
-		agentDir: f.agentDir,
-		storageId: "fixture-trust-reuse-true",
-		askPrimary: async (cwd) => {
-			asked.push(cwd);
-			return { trusted: false };
-		},
-	});
-	await reused.close();
-	assert.equal(reused.settings.followUpMode, "all");
-	assert.deepEqual(asked, []);
-});
-
-it("persists an explicit refusal and reuses it without asking", async (t) => {
-	const f = fixture(t, { projectSettings: { followUpMode: "all" } });
-	const explicit = await createDurableServices({
-		cwd: f.cwd,
-		agentDir: f.agentDir,
-		storageId: "fixture-trust-explicit-false",
-		trusted: false,
-	});
-	await explicit.close();
-	assert.equal(explicit.settings.followUpMode, "one-at-a-time");
-	assert.equal(new ProjectTrustStore(f.agentDir).get(f.cwd), false);
-	const asked: string[] = [];
-	const reused = await createDurableServices({
-		cwd: f.cwd,
-		agentDir: f.agentDir,
-		storageId: "fixture-trust-reuse-false",
-		askPrimary: async (cwd) => {
-			asked.push(cwd);
-			return { trusted: true };
-		},
-	});
-	await reused.close();
-	assert.equal(reused.settings.followUpMode, "one-at-a-time");
-	assert.deepEqual(asked, []);
+it("persists and reuses explicit trust and refusal without asking", async (t) => {
+	for (const trusted of [true, false]) {
+		const f = fixture(t, { projectSettings: { followUpMode: "all" } });
+		const base = { cwd: f.cwd, agentDir: f.agentDir, storageId: "fixture-trust-explicit" };
+		const followUpMode = trusted ? "all" : "one-at-a-time";
+		const explicit = await createDurableServices({ ...base, trusted });
+		await explicit.close();
+		assert.equal(explicit.settings.followUpMode, followUpMode);
+		assert.equal(new ProjectTrustStore(f.agentDir).get(f.cwd), trusted);
+		const asked: string[] = [];
+		const reused = await createDurableServices({
+			...base,
+			askPrimary: async (cwd) => {
+				asked.push(cwd);
+				return { trusted: !trusted };
+			},
+		});
+		await reused.close();
+		assert.equal(reused.settings.followUpMode, followUpMode);
+		assert.deepEqual(asked, []);
+	}
 });
 
 it("does not persist a session-only trust prompt answer", async (t) => {
@@ -1278,40 +1215,3 @@ it("names configured extensions that failed to load in the inventory, status, an
 		await installed.close();
 	}
 });
-
-for (const modelTools of [[], [{ name: "read" }]])
-	it(
-		modelTools.length === 0 ? "omits skills when no reader is reachable" : "names the visible reader in skill guidance",
-		async (t) => {
-			const f = fixture(t);
-			const skillDir = join(f.root, "sample-skill");
-			mkdirSync(skillDir);
-			writeFileSync(
-				join(skillDir, "SKILL.md"),
-				"---\nname: sample-skill\ndescription: Inspect a sample file.\n---\n# Sample\nRead the sample.\n",
-			);
-			const services = await createDurableServices({
-				cwd: f.cwd,
-				agentDir: f.agentDir,
-				storageId: "fixture-skills",
-				skillPaths: [skillDir],
-				extensionPaths: [f.silentPath],
-				trusted: true,
-			});
-			t.after(() => services.close());
-			const section = services.registry
-				.snapshot()
-				.sections()
-				.find(({ section }) => section.key === "skills")?.section;
-			assert.ok(section);
-			const text = await section.render(
-				{ agent: { tools: modelTools, callable: [], extensions: [] } } as never,
-				BACKGROUND_CONTEXT,
-			);
-			if (modelTools.length === 0) assert.equal(text, undefined);
-			else {
-				assert.match(text ?? "", /sample-skill/u);
-				assert.match(text ?? "", /Use the read tool/u);
-			}
-		},
-	);

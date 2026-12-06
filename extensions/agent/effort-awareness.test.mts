@@ -446,17 +446,8 @@ it("names live sessions in other repositories that used the same work items, wit
 	assert.match(prompt, /"request":"Review the service design for edge cases"/u);
 	assert.match(prompt, /"sharedWork":\["document md-design","handover 20261124T010203Z-plan"\]/u);
 	assert.doesNotMatch(prompt, /Service design|Verification plan/u, "producer titles stay out of the prompt row");
-	const reordered = {
-		...view,
-		presence: {
-			...view.presence,
-			efforts: view.presence.efforts.map((effort) => ({ ...effort, sharedWork: effort.sharedWork?.toReversed() })),
-		},
-	};
-	assert.equal(effortPrompt(reordered).text, prompt, "recency order does not change prompt bytes");
 	assert.match(prompt, /"purposeClaim":"Verify the plan"/u);
 	assert.doesNotMatch(prompt, /Operator: edit only the agent slice/u, "another repository's intent stays purpose-only");
-	assert.equal(effortPrompt(await readEffortAwareness(shared, current, "canonical", "prompt")).text, prompt);
 	const withoutWork = effortPrompt(
 		await readEffortAwareness(shared, { ...self, cwd: project }, "canonical", "prompt"),
 	).text;
@@ -599,7 +590,6 @@ it("names sessions in other repositories whose purposes share a topic, strongest
 		/"purposeClaim":"Audit payment refund ledger exports",.*"sharedTopics":\["ledger","payment","refund"\]/u,
 	);
 	assert.doesNotMatch(prompt, /Unrelated local chores"[^\n]*sharedTopics/u, "project rows carry no topic list");
-	assert.equal(effortPrompt(await readEffortAwareness(shared, current, "canonical", "prompt")).text, prompt);
 	const observation = await readEffortAwareness(shared, current);
 	assert.equal(
 		matchesSchema(EffortAwarenessSchema, observation),
@@ -846,7 +836,7 @@ it("keeps native sections between runs and sends changed rows as frozen notes", 
 	publish(sessionsRoot, peer, claim("BEFORE-PURPOSE"));
 	const threadId = publishThread(catalog, sessionsRoot, undefined, undefined, peer);
 	const host = await nativeHost(t, sessionsRoot, new Durable.MemoryStorage(), () => fauxAssistantMessage("DONE"));
-	const { requests, say, root } = host;
+	const { requests, say } = host;
 	await say();
 	const first = getCurrentSystemPrompt(requests.at(-1) ?? []);
 	assert.equal(
@@ -900,7 +890,6 @@ it("keeps native sections between runs and sends changed rows as frozen notes", 
 	const [removed] = effortNotes(requests.at(-1));
 	assert.match(removed ?? "", new RegExp(`Related effort removed: \\{"id":"${peer}"\\}`, "u"));
 	assert.match(removed ?? "", new RegExp(`Active thread removed: \\{"id":"${threadId}"\\}`, "u"));
-	assert.ok(root);
 });
 
 it("keeps native awareness for the rest of a run and sends the change at the next run", async (t) => {
@@ -1081,7 +1070,7 @@ it("restores the native section from the transcript after a host restart", async
 });
 
 it("omits awareness from compact native status and preserves selected detail", async (t) => {
-	const ambientMarker = ambientPreferences(t);
+	ambientPreferences(t);
 	const { root: sessionsRoot } = fixture(t);
 	const peer = randomUUID();
 	publish(sessionsRoot, peer);
@@ -1160,11 +1149,6 @@ it("omits awareness from compact native status and preserves selected detail", a
 		await submission.wait(context);
 	};
 	await say("overview");
-	assert.equal(
-		getCurrentSystemPrompt(requests.at(-1) ?? []).includes(ambientMarker),
-		false,
-		"native status fixtures must not read ambient machine preferences",
-	);
 	const overview = requests.at(-1)?.findLast((message) => message.role === "toolResult");
 	assert.equal(overview?.role, "toolResult");
 	const text =

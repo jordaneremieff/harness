@@ -25,9 +25,8 @@ import { resetConversation } from "./durable-reset.ts";
 
 const OWNER = "owner-storage";
 const HEADER = /^Host-held continuity facts for context head entry (\d+)\./u;
-type Reply = AssistantMessage | ((request: string) => AssistantMessage);
 type Options = {
-	readonly replies?: Reply[];
+	readonly replies?: AssistantMessage[];
 	readonly settings?: HarnessOptions["settings"];
 	readonly tools?: ToolRegistration[];
 	readonly before?: Partial<GenerationHooks>;
@@ -51,10 +50,8 @@ async function fixture(t: TestContext, options: Options = {}) {
 			throw new Error("Unexpected stream");
 		},
 		streamSimple: (_model, input) => {
-			const request = JSON.stringify(input);
-			provider.push(request);
-			const reply = replies.shift() ?? answerMessage("final answer");
-			return completed(typeof reply === "function" ? reply(request) : reply);
+			provider.push(JSON.stringify(input));
+			return completed(replies.shift() ?? answerMessage("final answer"));
 		},
 	});
 	const registry = createRegistry();
@@ -107,8 +104,8 @@ async function fixture(t: TestContext, options: Options = {}) {
 	const conversation = await harness.root(context, {
 		agent: { model: { provider: testModel.provider, modelId: testModel.id } },
 	});
-	mirror = new ContinuityMirror(harness, OWNER);
-	const opened = mirror;
+	const opened = new ContinuityMirror(harness, OWNER);
+	mirror = opened;
 	t.after(() => opened.close());
 	await opened.initialize(context);
 	harness.resume();
@@ -128,7 +125,7 @@ async function fixture(t: TestContext, options: Options = {}) {
 				}),
 			context,
 		);
-	return { harness, conversation, mirror: opened, provider, chain, mismatches, ask, admit };
+	return { harness, conversation, provider, chain, mismatches, ask, admit };
 }
 
 async function latestHead(conversation: Conversation): Promise<EntryId> {

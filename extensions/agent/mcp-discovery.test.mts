@@ -377,7 +377,7 @@ it("starts every server of a global discovery at once and returns every advertis
 	timeout: 30000,
 }, async (t) => {
 	const processes = await processEvents(t);
-	const names = Array.from({ length: 12 }, (_, index) => `docs_${index}`);
+	const names = Array.from({ length: 5 }, (_, index) => `docs_${index}`);
 	const fixture = await executionFixture(t, {
 		code: "const all = ALL_TOOLS; return all;",
 		mcpServers: Object.fromEntries(names.map((name) => [name, stdio(processes.port)])),

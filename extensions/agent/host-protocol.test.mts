@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import {
-	HOST_SOCKET_PATH_LIMIT_BYTES,
-	HostError,
 	formatHostReady,
 	hostPaths,
 	isRetrySafeHostMethod,
@@ -54,7 +51,7 @@ it("refuses malformed metadata", () => {
 	for (const [label, value] of cases) assert.throws(() => parseHostMetadata(value), `${label} is refused`);
 });
 
-it("derives stable host paths and a short socket path for a deep agent directory", () => {
+it("derives stable host paths for distinct storage identities", () => {
 	const first = hostPaths(metadata);
 	const second = hostPaths(metadata);
 	assert.deepEqual(first, second);
@@ -62,9 +59,6 @@ it("derives stable host paths and a short socket path for a deep agent directory
 	const other = hostPaths({ ...metadata, storageId: "e6a1d6c4-2f7b-4a8e-9c1d-3f5a7b9c1d2e" });
 	assert.notEqual(other.directory, first.directory);
 	assert.notEqual(other.socket, first.socket);
-	const deep = hostPaths({ ...metadata, agentDir: join("/tmp", "d".repeat(180)) });
-	assert.ok(Buffer.byteLength(deep.socket, "utf8") <= HOST_SOCKET_PATH_LIMIT_BYTES);
-	assert.ok(deep.socket.startsWith(tmpdir()) || deep.socket.startsWith("/tmp"));
 	assert.match(first.serverId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
 	assert.notEqual(other.serverId, first.serverId);
 });
@@ -146,11 +140,4 @@ it("requires bounded writer identity in readiness and the current hello envelope
 	for (const value of [null, [], HOST_CONTRACT, { ...hello, format: "other" }])
 		assert.throws(() => parseHostHello(value), /host writer hello/u);
 	assert.throws(() => parseHostHello({ ...hello, contract: undefined }), /contract.*Restart/u);
-});
-
-it("carries a coded error class", () => {
-	const error = new HostError("busy", "unavailable");
-	assert.equal(error.message, "busy");
-	assert.equal(error.code, "unavailable");
-	assert.equal(error.name, "HostError");
 });

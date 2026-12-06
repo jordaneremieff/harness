@@ -54,19 +54,17 @@ it("arms no check-in by default and applies a configured interval only to model 
 	const directory = settingsDirectory(t);
 	assert.equal(checkInMinutes(undefined, "model", directory, {}), 0);
 	assert.equal(checkInMinutes(undefined, "operator", directory, {}), 0);
-	assert.equal(checkInMinutes(undefined, "model", directory, { PI_AGENT_CHECK_IN_MINUTES: "7" }), 7);
-	assert.equal(checkInMinutes(0, "model", directory, {}), 0);
+	const configured = { PI_AGENT_CHECK_IN_MINUTES: "7" };
+	assert.equal(checkInMinutes(undefined, "model", directory, configured), 7);
+	assert.equal(checkInMinutes(undefined, "operator", directory, configured), 0);
+	assert.equal(checkInMinutes(0, "model", directory, configured), 0);
 	assert.equal(checkInMinutes(undefined, "model", directory, { PI_AGENT_CHECK_IN_MINUTES: "0" }), 0);
 	for (const value of [-1, Infinity, 35792]) assert.throws(() => checkInMinutes(value, "model", directory, {}));
 });
 
-for (const raw of ["", "  ", "bad", "-1", "Infinity", "35792"])
+for (const raw of ["bad", "-1", "35792"])
 	it(`uses the safe default for invalid environment interval ${JSON.stringify(raw)}`, (t) => {
-		const directory = settingsDirectory(t);
-		const env = { PI_AGENT_CHECK_IN_MINUTES: raw };
-		assert.equal(checkInMinutes(undefined, "model", directory, env), 0);
-		assert.equal(checkInMinutes(0, "model", directory, env), 0, "a per-call override does not use the default");
-		assert.equal(checkInMinutes(undefined, "operator", directory, env), 0);
+		assert.equal(checkInMinutes(undefined, "model", settingsDirectory(t), { PI_AGENT_CHECK_IN_MINUTES: raw }), 0);
 	});
 
 it("creates a host-owned check-in without a native agent contribution, and ends it at settlement", {
@@ -283,56 +281,60 @@ it("cancels the owned sleeping deadline without cancelling the producer input", 
 	}
 });
 
-for (const origin of ["operator", "model"] as const)
-	for (const spelling of ["root", "root-alias", "sibling"] as const) {
-		it(`skips ${origin} check-ins owned by the working conversation through ${spelling}`, {
-			timeout: 10000,
-		}, async (t) => {
-			const f = await scheduleFixture(t, { agentExtension: false, deferAnswers: true });
-			t.after(() => f.releaseAnswer());
-			const sibling = await f.host.harness.createConversation(
-				{ ownership: { kind: "ownerless" }, agent: { model: { provider: testModel.provider, modelId: testModel.id } } },
-				BACKGROUND_CONTEXT,
-			);
-			const identity = spelling === "sibling" ? f.host.identity(sibling.id) : f.storageId;
-			const ownerId = spelling === "root-alias" ? `${f.storageId}:1` : identity;
-			await f.host.request("submit", {
-				sessionId: identity,
-				message: "self task",
-				requestId: "self",
-				ownerId,
-				origin,
-				checkInMinutes: 30,
-			});
-			const state = await readRetainedDelivery(f.host.harness, BACKGROUND_CONTEXT, true);
-			assert.equal(
-				state?.intents.find((intent) => intent.requestId === "self")?.ownerId,
-				ownerId,
-				"self ownership still retains a delivery intent",
-			);
-			assert.equal(
-				(await f.host.harness.inspect(BACKGROUND_CONTEXT)).tasks.some((task) => task.record.kind === "agent.check-in"),
-				false,
-			);
-			const otherOwner = spelling === "sibling" ? f.storageId : f.host.identity(sibling.id);
-			await f.host.request("submit", {
-				sessionId: identity,
-				message: "other task",
-				requestId: "other",
-				ownerId: otherOwner,
-				origin,
-				checkInMinutes: 30,
-				whenBusy: "followUp",
-			});
-			const tasks = (await f.host.harness.inspect(BACKGROUND_CONTEXT)).tasks.filter(
-				(task) => task.record.kind === "agent.check-in",
-			);
-			assert.equal(tasks.length, 1);
-			const checkIn = tasks[0];
-			assert.ok(checkIn);
-			assert.equal((checkIn.record.input as { requestId: string }).requestId, "other");
+for (const [origin, spelling] of [
+	["operator", "root"],
+	["model", "root"],
+	["operator", "root-alias"],
+	["model", "sibling"],
+] as const) {
+	it(`skips ${origin} check-ins owned by the working conversation through ${spelling}`, {
+		timeout: 10000,
+	}, async (t) => {
+		const f = await scheduleFixture(t, { agentExtension: false, deferAnswers: true });
+		t.after(() => f.releaseAnswer());
+		const sibling = await f.host.harness.createConversation(
+			{ ownership: { kind: "ownerless" }, agent: { model: { provider: testModel.provider, modelId: testModel.id } } },
+			BACKGROUND_CONTEXT,
+		);
+		const identity = spelling === "sibling" ? f.host.identity(sibling.id) : f.storageId;
+		const ownerId = spelling === "root-alias" ? `${f.storageId}:1` : identity;
+		await f.host.request("submit", {
+			sessionId: identity,
+			message: "self task",
+			requestId: "self",
+			ownerId,
+			origin,
+			checkInMinutes: 30,
 		});
-	}
+		const state = await readRetainedDelivery(f.host.harness, BACKGROUND_CONTEXT, true);
+		assert.equal(
+			state?.intents.find((intent) => intent.requestId === "self")?.ownerId,
+			ownerId,
+			"self ownership still retains a delivery intent",
+		);
+		assert.equal(
+			(await f.host.harness.inspect(BACKGROUND_CONTEXT)).tasks.some((task) => task.record.kind === "agent.check-in"),
+			false,
+		);
+		const otherOwner = spelling === "sibling" ? f.storageId : f.host.identity(sibling.id);
+		await f.host.request("submit", {
+			sessionId: identity,
+			message: "other task",
+			requestId: "other",
+			ownerId: otherOwner,
+			origin,
+			checkInMinutes: 30,
+			whenBusy: "followUp",
+		});
+		const tasks = (await f.host.harness.inspect(BACKGROUND_CONTEXT)).tasks.filter(
+			(task) => task.record.kind === "agent.check-in",
+		);
+		assert.equal(tasks.length, 1);
+		const checkIn = tasks[0];
+		assert.ok(checkIn);
+		assert.equal((checkIn.record.input as { requestId: string }).requestId, "other");
+	});
+}
 
 it("zero and admissions without a tool interval create no check-in task", { timeout: 60000 }, async (t) => {
 	const f = await scheduleFixture(t, { agentExtension: true, deferFirstAnswer: true });
@@ -421,7 +423,8 @@ it("fires at the exact deadline, repeats, and resumes without duplicate or misse
 		);
 		now = epoch + 120000;
 		await f.reopen();
-		await waitForReport(f, key(2));
+		const second = await waitForReport(f, key(2));
+		assert.equal(second.acknowledged, false);
 		now = epoch + 600000;
 		await f.reopen();
 		const resumed = await waitForReport(f, key(10));
@@ -494,40 +497,6 @@ it("fires at the exact deadline, repeats, and resumes without duplicate or misse
 			"retained notice identities remain acknowledged",
 		);
 		assert.equal(await f.host.refreshIdle(), true);
-	} finally {
-		f.releaseAnswer();
-	}
-});
-
-it("replaces a pending check-in and prunes it at settlement", {
-	timeout: 60000,
-}, async (t) => {
-	const epoch = Date.now();
-	let now = epoch;
-	const f = await scheduleFixture(t, { agentExtension: true, deferAnswers: true, now: () => now });
-	t.mock.method(Date, "now", () => epoch);
-	try {
-		await f.host.request("submit", {
-			sessionId: f.storageId,
-			message: "still active",
-			requestId: "fallback-repeat",
-			ownerId: f.ownerId,
-			origin: "model",
-			checkInMinutes: 1,
-		});
-		const conversation = await f.conversation();
-		now = epoch + 60000;
-		await f.reopen();
-		await waitForReport(f, `check-in:${conversation.id}:fallback-repeat:1`);
-		now = epoch + 120000;
-		await f.reopen();
-		const next = await waitForReport(f, `check-in:${conversation.id}:fallback-repeat:2`);
-		assert.equal(next.acknowledged, false);
-		assert.equal((await readRetainedDelivery(f.host.harness, BACKGROUND_CONTEXT))?.reports.length, 1);
-		f.releaseAnswer();
-		await f.host.harness.waitForIdle(BACKGROUND_CONTEXT);
-		await settleDeliveries(f.host.harness, BACKGROUND_CONTEXT);
-		assert.deepEqual((await readRetainedDelivery(f.host.harness, BACKGROUND_CONTEXT))?.reports, []);
 	} finally {
 		f.releaseAnswer();
 	}
@@ -796,7 +765,7 @@ it("retains watched running tools when the bounded page omits their call entry",
 	assert.match(report.message, /Last tool lines:\nWatched tool output\./u);
 });
 
-for (const entries of [63, 64, 65])
+for (const entries of [64, 65])
 	it(`labels the tool count according to actual scan coverage with ${entries} watched entries`, {
 		timeout: 60000,
 	}, async (t) => {

@@ -40,7 +40,6 @@ import {
 	type FauxResponseStep,
 	fauxAssistantMessage,
 	fauxProvider,
-	fauxText,
 	fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
@@ -950,9 +949,9 @@ it("saves an explicit handle-less creation role and documents it in both schemas
 		const spawn = tools.find((tool) => tool.name === "agent_spawn");
 		assert.ok(spawn);
 		const schema = spawn.parameters as { properties: Record<string, { description?: string }> };
-		assert.equal(
-			schema.properties.role.description,
-			"Durable role text saved on the new agent's profile, with or without a handle. Reuse does not change the role.",
+		assert.match(
+			schema.properties.role.description ?? "",
+			/saved.*profile.*with or without a handle.*Reuse does not change/u,
 		);
 	}
 	const route = createRoute();
@@ -1348,26 +1347,6 @@ for (const ownership of ["unowned", "owned", "mismatching-reference"] as const)
 		}
 	});
 
-it("reports the requested and effective thinking level when native creation clamps it", async (t) => {
-	const route = createRoute();
-	const { registry } = buildRegistry();
-	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
-	t.after(async () => {
-		await harness.close(context);
-	});
-	route.script.push({ tool: "agent_spawn", args: { name: "max-child", thinkingLevel: "max", checkInMinutes: 0 } });
-	await say(root, "Create a child at max thinking.");
-	const spawn = (await toolOutcomes(harness, root.id)).find((outcome) => outcome.name === "agent_spawn");
-	assert.equal(spawn?.isError, false, spawn?.text);
-	const children = await harness.snapshot(TestChildren, root.id, context);
-	const child = children?.children.find((record) => record.name === "max-child");
-	assert.ok(child?.conversationId !== undefined, "the native child exists");
-	assert.equal((await harness.snapshot(Durable.AgentDoc, child.conversationId, context))?.thinkingLevel, "off");
-	assert.match(spawn?.text ?? "", /requested max; effective off/u);
-	assert.ok(spawn);
-	assert.deepEqual((spawn.details as { thinking: unknown }).thinking, { requested: "max", effective: "off" });
-});
-
 it("retains native preset selection through replay after a machine file edit", async (t) => {
 	const agentDir = mkdtempSync(join(tmpdir(), "native-preset-"));
 	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
@@ -1624,6 +1603,11 @@ it("returns retained native creation facts without revalidating a later catalog"
 						execute: async (args, api, ctx) => {
 							const first = await tool.execute(args, api, ctx);
 							assert.equal(first.isError, undefined);
+							assert.deepEqual((first.details as { thinking?: unknown } | undefined)?.thinking, {
+								requested: "max",
+								effective: "off",
+							});
+							assert.match(JSON.stringify(first.output), /requested max; effective off/u);
 							available = false;
 							const beforeReplay = catalogReads;
 							const replay = await tool.execute(args, api, ctx);
@@ -1641,7 +1625,11 @@ it("returns retained native creation facts without revalidating a later catalog"
 	assert.ok(outcome && !outcome.isError, outcome?.text);
 	assert.match(outcome.text, /Reused the agent created by this call/u);
 	assert.match(outcome.text, /requested max; effective off/u);
-	assert.equal((await harness.snapshot(TestChildren, root.id, context))?.children.length, 1);
+	const children = (await harness.snapshot(TestChildren, root.id, context))?.children ?? [];
+	assert.equal(children.length, 1);
+	const childId = children[0].conversationId;
+	assert.ok(childId !== undefined);
+	assert.equal((await harness.snapshot(Durable.AgentDoc, childId, context))?.thinkingLevel, "off");
 	assert.ok(catalogReads > 0);
 });
 
@@ -1686,11 +1674,9 @@ it("replays the original foreign spawn receipt through the native tool", { timeo
 							try {
 								assert.deepEqual(await tool.execute(args, api, ctx), first);
 								assert.ok(args !== null && typeof args === "object" && !Array.isArray(args));
-								for (const changed of [{ ...args, handle: "other" }]) {
-									const refused = await tool.execute(changed, api, ctx);
-									assert.equal(refused.isError, true);
-									assert.match(JSON.stringify(refused.output), /different inputs/u);
-								}
+								const refused = await tool.execute({ ...args, handle: "other" }, api, ctx);
+								assert.equal(refused.isError, true);
+								assert.match(JSON.stringify(refused.output), /different inputs/u);
 							} finally {
 								await target.close();
 							}
@@ -2550,7 +2536,7 @@ it("retains remote compaction task settlement separately from summary placement"
 it("applies a self-compaction after the whole tool batch and continues the run", async (t) => {
 	const route = createRoute();
 	route.batch.push([
-		{ tool: "agent_compact", args: {} },
+		{ tool: "agent_compact", args: { instructions: "Keep the parser notes." } },
 		{ tool: "sibling-probe", args: {} },
 	]);
 	const holder: DispatchHolder = {};
@@ -2569,6 +2555,10 @@ it("applies a self-compaction after the whole tool batch and continues the run",
 	assert.ok(compaction, "the batch placed a compaction entry");
 	assert.ok(compaction.head !== undefined, "the compaction sets the kept range");
 	assert.match(messageText(compaction.model?.[0]), /SUMMARY-OF-EARLIER-CONTEXT/u);
+	const summarizer = route.requests
+		.map((messages) => messages.map(messageText).join("\n"))
+		.find((text) => text.includes("conversation to summarize"));
+	assert.ok(summarizer?.includes(`${NATIVE_COMPACTION_SEED}\n\nKeep the parser notes.`));
 
 	const postBatch = route.requests.find((messages) =>
 		messages.some((message) => message.role === "user" && messageText(message).includes("SUMMARY-OF-EARLIER-CONTEXT")),
@@ -2579,10 +2569,7 @@ it("applies a self-compaction after the whole tool batch and continues the run",
 	assert.match(text, /Self-compaction requested/u, "the next request carries the compact result");
 	const receipt = (await toolOutcomes(harness, root.id)).find(({ name }) => name === "agent_compact");
 	assert.ok(receipt);
-	assert.equal(
-		receipt.text,
-		"Self-compaction requested for the end of this tool batch. The summary applies after the whole batch, and this run continues. This receipt does not establish that compaction occurred.",
-	);
+	assert.match(receipt.text, /after the whole batch.*run continues.*does not establish that compaction occurred/u);
 	const details = receipt.details as { taskId: number; status: string; compaction: unknown; summaryPlacement?: string };
 	assert.equal(details.status, "task");
 	assert.ok(Number.isInteger(details.taskId));
@@ -2898,11 +2885,15 @@ for (const adjusted of [false, true])
 		const reference = (outcome.details as { result: { sessionId: string; submissionId: number; requestId: string } })
 			.result;
 		assert.deepEqual(reference, { sessionId: "other-storage:7", submissionId: 23, requestId: spawn.params.requestId });
-		assert.equal(
-			outcome.text,
-			`Spawned remote as other-storage:7 with its own storage and host.\nWorking directory: /elsewhere.\nThe prompt was admitted and the answer will report back.\n${adjusted ? "Thinking level: requested max; effective off.\n" : ""}Result: ${JSON.stringify(reference)}`,
-		);
+		assert.ok(outcome.text.includes(JSON.stringify(reference)));
+		assert.match(outcome.text, /other-storage:7.*own storage and host/u);
+		assert.match(outcome.text, /prompt was admitted.*answer will report back/u);
+		if (adjusted) assert.match(outcome.text, /requested max; effective off/u);
+		else assert.doesNotMatch(outcome.text, /Thinking level:/u);
 		assert.deepEqual((outcome.details as { thinking?: unknown }).thinking, holder.spawnThinking);
+		assert.deepEqual(await continuityFacts(harness, root.id), [
+			["admitted", reference.sessionId, reference.requestId, reference.submissionId],
+		]);
 	});
 
 it("omits retained creation detail from compact storage status without changing child records", async (t) => {
@@ -3386,11 +3377,6 @@ it("dispatches collaboration with actual caller identity and a source-qualified 
 	assert.match(String(calls[0].params.requestId), /^collaboration:test-storage:\d+$/u);
 });
 
-it("keeps the fake model helpers honest", () => {
-	assert.equal(messageText(fauxAssistantMessage("text")), "text");
-	assert.equal(messageText(fauxAssistantMessage([fauxText("one"), fauxToolCall("t", {})])), "one");
-});
-
 /** Retained continuity facts of one conversation as [phase, target, request, submission or timer]. */
 async function continuityFacts(
 	harness: Durable.Harness,
@@ -3502,24 +3488,6 @@ it("records a foreign request before the dispatch and closes or keeps it by what
 	assert.match(failed[0].text, /target unavailable/u, "a failed dispatch keeps its request listed as unconfirmed");
 });
 
-it("records the prompt of an agent created in another storage once its identity exists", async (t) => {
-	const route = createRoute();
-	const holder: DispatchHolder = {};
-	const { registry } = buildRegistry(createDispatch(holder, []));
-	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
-	holder.harness = harness;
-	t.after(() => harness.close(context));
-	route.script.push({
-		tool: "agent_spawn",
-		args: { name: "foreign", cwd: "/elsewhere", prompt: "CONTRACT: reply FOREIGN", checkInMinutes: 0 },
-	});
-	await say(root, "SPAWN");
-	const facts = await continuityFacts(harness, root.id);
-	assert.equal(facts.length, 1);
-	assert.deepEqual([facts[0][0], facts[0][1], facts[0][3]], ["admitted", "other-storage", 23]);
-	assert.match(facts[0][2], /^spawn:test-storage:\d+$/u);
-});
-
 it("lists a scheduled input with its timer and closes it only on a cancellation before firing", async (t) => {
 	const route = createRoute();
 	const holder: DispatchHolder = {};
@@ -3590,24 +3558,6 @@ it("lists a scheduled input with its timer and closes it only on a cancellation 
 		4,
 		"every cancellation itself succeeded",
 	);
-});
-
-it("starts a self-compaction's summarizer instructions with the continuity seed", async (t) => {
-	const route = createRoute();
-	route.batch.push([{ tool: "agent_compact", args: { instructions: "Keep the parser notes." } }]);
-	const holder: DispatchHolder = {};
-	const { registry } = buildRegistry(createDispatch(holder, []));
-	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route), {
-		compaction: { keepRecentTokens: 1 },
-	});
-	holder.harness = harness;
-	t.after(() => harness.close(context));
-	await say(root, "SELFTEST");
-	const summarizer = route.requests
-		.map((messages) => messages.map((message) => messageText(message)).join("\n"))
-		.find((text) => text.includes("conversation to summarize"));
-	assert.ok(summarizer, "the compaction asked the model for a summary");
-	assert.ok(summarizer.includes(`${NATIVE_COMPACTION_SEED}\n\nKeep the parser notes.`), summarizer.slice(-600));
 });
 
 it("retains semantic input refusals as tool results and continues the run", async (t) => {

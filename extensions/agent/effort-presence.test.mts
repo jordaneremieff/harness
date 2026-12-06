@@ -244,7 +244,7 @@ it("spends no visits on sockets and storage files beside the records", async (t)
 
 it("removes records of sessions that are proven dead and spends no visit on them", async (t) => {
 	const root = rootFor(t);
-	const dead = Array.from({ length: 300 }, () => record(root, { startedAt: "2000-01-01T00:00:00.000Z" }));
+	for (let index = 0; index < 300; index++) record(root, { startedAt: "2000-01-01T00:00:00.000Z" });
 	const live = record(root);
 	const page = await readPage(root, self());
 	assert.deepEqual(
@@ -259,7 +259,6 @@ it("removes records of sessions that are proven dead and spends no visit on them
 		[`${live}.json`],
 		"dead records are removed",
 	);
-	assert.ok(dead.length > 0);
 	const again = await readPage(root, self());
 	assert.equal(again.coverage.dead, 0);
 });

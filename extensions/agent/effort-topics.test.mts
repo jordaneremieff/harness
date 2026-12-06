@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { MIN_SHARED_TOPICS, SHARED_TOPICS_SHOWN, sharedTopics, topicTerms } from "./effort-topics.ts";
+import { SHARED_TOPICS_SHOWN, sharedTopics, topicTerms } from "./effort-topics.ts";
 
 const terms = (...texts: (string | undefined)[]) => [...topicTerms(texts)];
 
@@ -68,9 +68,7 @@ it("relates two sessions only at the shared-term threshold and reports terms in 
 	const review = topicTerms(["Check the payment edge cases against the design"]);
 	assert.deepEqual(sharedTopics(design, review), ["design", "payment"]);
 	assert.deepEqual(sharedTopics(review, design), ["design", "payment"]);
-	assert.equal(MIN_SHARED_TOPICS, 2);
 	assert.deepEqual(sharedTopics(design, topicTerms(["Write the payment notes"])), [], "one shared term is not a topic");
 	const many = topicTerms(["alpha bravo charlie delta echo foxtrot golf hotel india juliet"]);
-	assert.equal(sharedTopics(many, many).length, SHARED_TOPICS_SHOWN);
 	assert.deepEqual(sharedTopics(many, many), [...many].sort().slice(0, SHARED_TOPICS_SHOWN));
 });

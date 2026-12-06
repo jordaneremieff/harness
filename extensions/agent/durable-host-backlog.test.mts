@@ -47,8 +47,6 @@ interface Row {
 	readonly openWorkCount?: number;
 	readonly openWorkOldest?: number;
 	readonly ageObservedAt?: number;
-	readonly unplaced?: number;
-	readonly oldest?: number;
 }
 
 it("publishes the count and the oldest age of open work on the status rows without a target and on the roster rows", async (t) => {
@@ -66,7 +64,7 @@ it("publishes the count and the oldest age of open work on the status rows witho
 		rmSync(root, { recursive: true, force: true });
 	});
 	const id = host.root().id;
-	const rows = async (): Promise<{ status: Row; selected: Row; roster: Row }> => {
+	const rows = async (): Promise<Row[]> => {
 		const overview = (await host.request("status", {})) as { conversations: Row[] };
 		assert.deepEqual(rowErrors(overview), [], "the status schema accepts the open-work members of each row");
 		const selected = (await host.request("status", { sessionId: fixtureStorageId })) as { conversation: Row };
@@ -77,7 +75,7 @@ it("publishes the count and the oldest age of open work on the status rows witho
 			[],
 			"the roster row schema accepts the open-work members",
 		);
-		return { status: overview.conversations[0] ?? {}, selected: selected.conversation, roster: roster[0] ?? {} };
+		return [overview.conversations[0] ?? {}, selected.conversation, roster[0] ?? {}];
 	};
 	const facts = (row: Row) => ({
 		openWorkCount: row.openWorkCount,
@@ -85,8 +83,7 @@ it("publishes the count and the oldest age of open work on the status rows witho
 		ageObservedAt: row.ageObservedAt,
 	});
 
-	const none = await rows();
-	for (const row of [none.status, none.selected, none.roster])
+	for (const row of await rows())
 		assert.deepEqual(
 			facts(row),
 			{ openWorkCount: 0, openWorkOldest: undefined, ageObservedAt: undefined },
@@ -100,8 +97,7 @@ it("publishes the count and the oldest age of open work on the status rows witho
 	);
 	assert.ok(!("error" in declared), JSON.stringify(declared));
 	clock.now = EPOCH + 61_000;
-	const open = await rows();
-	for (const row of [open.status, open.selected, open.roster])
+	for (const row of await rows())
 		assert.deepEqual(
 			facts(row),
 			{ openWorkCount: 1, openWorkOldest: 60_000, ageObservedAt: EPOCH + 61_000 },
@@ -120,8 +116,7 @@ it("publishes the count and the oldest age of open work on the status rows witho
 		BACKGROUND_CONTEXT,
 	);
 	assert.ok(!("error" in completed), JSON.stringify(completed));
-	const closed = await rows();
-	for (const row of [closed.status, closed.selected, closed.roster])
+	for (const row of await rows())
 		assert.deepEqual(
 			facts(row),
 			{ openWorkCount: 0, openWorkOldest: undefined, ageObservedAt: undefined },

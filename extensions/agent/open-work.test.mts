@@ -915,79 +915,6 @@ it("never leaves a final report to the declaring conversation itself pending", a
 	assert.equal((await row("task-d", "recipient-c"))?.acknowledged, false);
 });
 
-it("names both causes when a repeated complete finds no retained item", async (t) => {
-	const { harness, conversation } = await fixture(t);
-	const host = (now: number) => ({ harness, storageId: STORAGE, conversationId: conversation.id, now });
-	for (let index = 0; index <= CLOSED_WORK_LIMIT; index++) {
-		const id = await harness.commit((tx) => placed(tx, conversation.id, route(`task-${index}`)), context);
-		await harness.commit(
-			(tx) => declareOpenWork(tx, STORAGE, conversation.id, { results: [], note: "own work remains" }, 10 + index),
-			context,
-		);
-		await harness.commit((tx) => answered(tx, conversation.id, id), context);
-		assert.equal(
-			(
-				await executeAgentWork(
-					{ action: "complete", request: `task-${index}`, status: "done", message: `result ${index}` },
-					host(100 + index),
-					context,
-				)
-			).isError,
-			undefined,
-		);
-	}
-	const text = (result: Awaited<ReturnType<typeof executeAgentWork>>) =>
-		result.output?.[0]?.type === "text" ? result.output[0].text : "";
-	const kept = await executeAgentWork(
-		{ action: "complete", request: "task-1", status: "done", message: "again" },
-		host(200),
-		context,
-	);
-	assert.equal(kept.details?.deduped, true);
-	const dropped = await executeAgentWork(
-		{ action: "complete", request: "task-0", status: "done", message: "again" },
-		host(201),
-		context,
-	);
-	assert.equal(dropped.isError, true);
-	assert.match(text(dropped), /no work was declared for this request/u);
-	assert.match(
-		text(dropped),
-		new RegExp(`closed earlier than the last ${CLOSED_WORK_LIMIT} closed items that the conversation keeps`, "u"),
-	);
-	assert.match(text(dropped), /changed nothing and sent no report/u);
-	assert.equal(
-		(
-			await harness.commit(
-				(tx) => retainedReportRequest(tx, "recipient-c", `work-final:${conversation.id}:task-0`),
-				context,
-			)
-		)?.message,
-		"Final work result (done) for request task-0\n\nresult 0",
-		"the first report stays the only one",
-	);
-	assert.match(
-		text(dropped),
-		new RegExp(
-			`A final report of an earlier close stays readable: agent_inspect\\(\\{"view":"result","sessionId":"${STORAGE}","submissionId":\\d+,"finalReport":true,"offset":0\\}\\)$`,
-			"u",
-		),
-	);
-	assert.equal(
-		text(
-			await executeAgentWork(
-				{ action: "complete", request: "never-declared", status: "done", message: "m" },
-				host(202),
-				context,
-			),
-		),
-		text(dropped)
-			.replace("task-0", "never-declared")
-			.replace(/\. A final report of an earlier close .*$/su, ""),
-		"a request without an input of this conversation names no read call",
-	);
-});
-
 it("reads the status through snapshots without a committed change", async (t) => {
 	const { harness, conversation, producer } = await fixture(t);
 	const id = await harness.commit((tx) => placed(tx, conversation.id, route()), context);
@@ -1298,6 +1225,34 @@ it("reads the exact final report in pages after acknowledgement and after the cl
 	await assert.rejects(
 		readInspection(harness, STORAGE, conversation, { view: "history", finalReport: true }, context),
 		/finalReport selects only the result view/u,
+	);
+
+	const pending = await deliveryPendingCount(harness, context);
+	const completeAgain = (request: string) =>
+		executeAgentWork({ action: "complete", request, status: "done", message: "again" }, host(200), context);
+	assert.equal((await completeAgain("later-1")).details?.deduped, true);
+	const dropped = await completeAgain("task-a");
+	const never = await completeAgain("never-declared");
+	const refusal = (result: typeof dropped) => (result.output?.[0]?.type === "text" ? result.output[0].text : "");
+	for (const result of [dropped, never]) {
+		assert.equal(result.isError, true);
+		const text = refusal(result);
+		assert.match(text, /no work was declared for this request/u);
+		assert.ok(text.includes(`closed earlier than the last ${CLOSED_WORK_LIMIT} closed items`));
+		assert.match(text, /changed nothing and sent no report/u);
+	}
+	const { tool, ...params } = read;
+	assert.ok(refusal(dropped).includes(`${tool}(${JSON.stringify(params)})`));
+	assert.doesNotMatch(refusal(never), /agent_inspect/u);
+	assert.equal(await deliveryPendingCount(harness, context), pending);
+	assert.equal(
+		(
+			await harness.commit(
+				(tx) => retainedReportRequest(tx, "recipient-c", `work-final:${conversation.id}:task-a`),
+				context,
+			)
+		)?.message,
+		exact,
 	);
 });
 

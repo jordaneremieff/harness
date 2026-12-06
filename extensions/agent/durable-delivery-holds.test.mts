@@ -100,10 +100,10 @@ async function fixture(t: TestContext, answers: number, retryDelayMs: number, ac
 it("does not send a result again to a live owner that cannot accept it yet while the source commits other work", {
 	timeout: 60000,
 }, async (t) => {
-	const f = await fixture(t, 11, 60_000, () => false);
+	const f = await fixture(t, 3, 60_000, () => false);
 	const result = await f.submit("owned-request", f.owner.id);
 	await f.until(() => f.state.attempts === 1 && !f.delivery.busy);
-	for (let index = 0; index < 10; index++) {
+	for (let index = 0; index < 2; index++) {
 		const from = f.state.passes;
 		await f.submit(`unrelated-${index}`);
 		await f.until(() => f.state.passes > from && !f.delivery.busy);

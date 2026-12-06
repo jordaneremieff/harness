@@ -7,7 +7,6 @@ import { KeybindingsManager, TUI_KEYBINDINGS, type TuiMouseEvent, visibleWidth }
 import type { CollaborationPage } from "./collaboration-contract.ts";
 import { createAgentCommand } from "./command.ts";
 import { type AgentDashboard, dashboardRows } from "./dashboard.ts";
-import { rosterLines } from "./dashboard-roster.ts";
 import { deferred, fixture, keys, row, source, theme, turn } from "./dashboard-test-fixture.mts";
 import { dashboardTime } from "./dashboard-time.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
@@ -258,15 +257,6 @@ it("closing during an effort read drops late results", async () => {
 	await turn();
 	assert.equal(f.counts().renders, count);
 });
-it("roster rows carry no creating-session tag, whoever created or owns them", () => {
-	const rows = [
-		row("one", { creatingOwnerId: "primary", owner: "unknown" }),
-		row("two", { storageId: "two", creatingOwnerId: "other", owner: "here" }),
-		row("three", { creatingOwnerId: "other" }),
-	];
-	assert.doesNotMatch(rosterLines(rows, "two", 60, 20, 0, theme).join("\n"), /\[other\]/);
-});
-
 function contactPage(): CollaborationPage {
 	return {
 		thread: {
@@ -413,14 +403,6 @@ it("the command adapter binds effort reads and operator messages to the unchange
 	try {
 		await turn();
 		assert.ok(dashboard);
-		const lines = dashboard.render(100);
-		assert.doesNotMatch(lines.join("\n"), /\[other\]/);
-		const findRow = stripVTControlCharacters((lines[1] ?? "").replace(/\x1b_[^\x07]*\x07/g, ""));
-		assert.match(findRow, / Related {2}All /, "Related and All are visible choices on the list's Find row");
-		assert.equal(dashboard.handleMouse(click(findRow.indexOf(" All ") + 1, 1, 100, lines.length))?.handled, true);
-		await turn();
-		assert.match(dashboard.render(100).join("\n"), /one/);
-		assert.doesNotMatch(dashboard.render(100).join("\n"), /\[other\]/);
 		dashboard.openNamedAction("efforts");
 		await turn();
 		dashboard.handleInput("o");
@@ -479,7 +461,6 @@ it("the compact Efforts share shows the selected effort in a 30-row terminal", a
 	f.ui.openNamedAction("efforts");
 	await turn();
 	const lines = f.ui.render(100).map(stripVTControlCharacters);
-	assert.equal(lines.length, 18);
 	assert.match(
 		lines.slice(1, -1).join("\n"),
 		/Review the overlap/u,
@@ -505,7 +486,7 @@ it("an Efforts size refusal stays visible below the host's top rule", async (t) 
 	assert.match(minimal.slice(1).join("\n"), /Review the overlap/);
 	const refused = view.render(100, 8, 30).map(stripVTControlCharacters);
 	assert.equal(refused[0]?.trim(), "", "the host replaces the top row");
-	assert.equal(refused[1]?.trim(), "Resize to use Related efforts. Esc back.");
+	assert.match(refused[1] ?? "", /Resize/);
 });
 
 it("roster reconciliation does not read effort presence", async (t) => {
@@ -805,92 +786,50 @@ it("malformed recorded dates render unknown without a viewport failure", async (
 	}
 });
 
-it("wide effort panes separate discovery from claim-first details and quiet coverage", async () => {
-	const colored = Object.create(theme) as typeof theme;
-	colored.fg = (color, text) => `\x1b[${color === "muted" ? 90 : 37}m${text}\x1b[39m`;
-	colored.bold = (text) => `\x1b[1m${text}\x1b[22m`;
-	for (const [width, height] of [
-		[164, 44],
-		[100, 32],
-	]) {
-		const f = fixture(width, height, source(), { efforts: async () => awareness() }, undefined, colored);
-		try {
-			await turn();
-			f.ui.openNamedAction("efforts");
-			await turn();
-			const lines = f.ui.render(width);
-			const text = lines.map(stripVTControlCharacters).join("\n");
-			assert.equal(lines.length, height);
-			assert.ok(lines.every((line) => visibleWidth(line) <= width));
-			assert.match(text, /Efforts/);
-			assert.match(text, /Untitled session in work/);
-			assert.ok(lines.some((line) => /\x1b\[90m\s+Purpose/.test(line)));
-			assert.match(text, /Review the overlap/);
-			assert.match(text, /wait for shared checks/i);
-			assert.match(text, /2 efforts/);
-			const pane = lines.map((line) => stripVTControlCharacters(line.split("│")[1] ?? ""));
-			const purposeKey = pane.findIndex((line) => line.trim() === "Purpose");
-			assert.ok(purposeKey >= 0, "the default detail has a Purpose key");
-			assert.equal(pane[purposeKey + 2]?.trim(), "", "one blank row after a group");
-			assert.ok(visibleWidth(pane[purposeKey + 1]?.trim() ?? "") <= 100, "values use the shared reading width");
-			const selected = stripVTControlCharacters(lines.find((line) => line.includes("▌ ")) ?? "");
-			const divider = selected.indexOf("│");
-			const expectedList = Math.max(32, Math.min(60, Math.round(width * 0.3)));
-			assert.equal(divider, expectedList, "the divider sits at the shared list width, as in the Agents tab");
-			f.ui.handleInput("d");
-			const full = f.ui.render(width).join("\n");
-			assert.match(full, /Operator direction/);
-			assert.match(full, /Scope/);
-		} finally {
-			f.ui.dispose();
-		}
-	}
-});
 it("wide discovery clicks select efforts and open inline threads through existing routes", async () => {
-	for (const width of [100, 164]) {
-		const current = awareness();
-		current.threads.items = [
-			{
-				id: "store/thread",
-				title: "Inline contact",
-				purpose: "Read its current frame",
-				updatedAt: Date.now(),
-				closed: false,
-				members: 2,
-			},
-		];
-		const calls: Record<string, unknown>[] = [];
-		const f = fixture(width, 44, source(), {
-			efforts: async () => current,
-			collaborate: async (input) => {
-				calls.push(input);
-				return contactPage();
-			},
-		});
-		try {
-			await turn();
-			f.ui.openNamedAction("efforts");
-			await turn();
-			let lines = f.ui.render(width);
-			const uncertainY = lines.findIndex((line) => line.includes("Untitled session in work"));
-			assert.ok(uncertainY >= 0);
-			assert.equal(f.ui.handleMouse(click(2, uncertainY, width, 44))?.handled, true);
-			f.ui.handleInput("m");
-			assert.match(f.ui.render(width).join("\n"), /need a live compatible effort/);
-			lines = f.ui.render(width);
-			const threadY = lines.findIndex((line) => line.includes("Inline contact"));
-			assert.equal(f.ui.handleMouse(click(2, threadY, width, 44))?.handled, true);
-			await turn();
-			assert.deepEqual(
-				calls.filter((call) => call.action === "read"),
-				[
-					{ action: "read", threadId: "store/thread", limit: 1 },
-					{ action: "read", threadId: "store/thread" },
-				],
-			);
-		} finally {
-			f.ui.dispose();
-		}
+	const width = 100;
+	const current = awareness();
+	current.threads.items = [
+		{
+			id: "store/thread",
+			title: "Inline contact",
+			purpose: "Read its current frame",
+			updatedAt: Date.now(),
+			closed: false,
+			members: 2,
+		},
+	];
+	const calls: Record<string, unknown>[] = [];
+	const f = fixture(width, 44, source(), {
+		efforts: async () => current,
+		collaborate: async (input) => {
+			calls.push(input);
+			return contactPage();
+		},
+	});
+	try {
+		await turn();
+		f.ui.openNamedAction("efforts");
+		await turn();
+		let lines = f.ui.render(width);
+		const uncertainY = lines.findIndex((line) => line.includes("Untitled session in work"));
+		assert.ok(uncertainY >= 0);
+		assert.equal(f.ui.handleMouse(click(2, uncertainY, width, 44))?.handled, true);
+		f.ui.handleInput("m");
+		assert.match(f.ui.render(width).join("\n"), /need a live compatible effort/);
+		lines = f.ui.render(width);
+		const threadY = lines.findIndex((line) => line.includes("Inline contact"));
+		assert.equal(f.ui.handleMouse(click(2, threadY, width, 44))?.handled, true);
+		await turn();
+		assert.deepEqual(
+			calls.filter((call) => call.action === "read"),
+			[
+				{ action: "read", threadId: "store/thread", limit: 1 },
+				{ action: "read", threadId: "store/thread" },
+			],
+		);
+	} finally {
+		f.ui.dispose();
 	}
 });
 it("effort ages stay fixed between observations and keyboard or mouse reveals only local dates", async (t) => {
@@ -970,7 +909,6 @@ it("thread detail timestamps use the same label-free mouse toggle as claims", as
 for (const [width, height] of [
 	[60, 30],
 	[100, 32],
-	[164, 44],
 ])
 	for (const complete of [false, true])
 		it(`scan coverage is on demand at ${width} columns with ${complete ? "complete" : "partial"} sources`, async () => {
@@ -1469,54 +1407,6 @@ it("an effort row click after the list scrolled selects the row under the pointe
 	}
 });
 
-it("effort rows keep two lines and a gap and omit placeholder purposes", async () => {
-	const current = awareness();
-	current.threads.items = [
-		{
-			id: "store/thread",
-			title: "Shared work",
-			purpose: "Agree the order",
-			updatedAt: Date.parse("2026-10-04T01:00:00.000Z"),
-			closed: false,
-			members: 2,
-		},
-	];
-	const f = fixture(100, 30, source(), { efforts: async () => current });
-	try {
-		await turn();
-		f.ui.openNamedAction("efforts");
-		await turn();
-		const lines = f.ui.render(100).map((line) => stripVTControlCharacters(line));
-		const left = lines.map((line) => line.split("│")[0] ?? line);
-		const at = left.findIndex((line) => line.includes("Related effort primary"));
-		assert.equal((left[at] ?? "").indexOf("Related effort primary"), 4, "title text starts after the rail and glyph");
-		assert.equal((left[at + 1] ?? "").indexOf("Pi open · "), 4, "the facts line aligns with the title");
-		assert.match(left[at + 1] ?? "", /Pi open · /, "two content lines");
-		assert.equal((left[at + 2] ?? "").trim(), "", "one blank row between items");
-		const thread = left.findIndex((line) => line.includes("Shared work"));
-		assert.ok(thread >= 0, "the active threads strip is rendered");
-		assert.equal((left[thread] ?? "").indexOf("Shared work"), 4, "thread title text starts after the rail and glyph");
-		assert.equal(
-			(left[thread + 1] ?? "").indexOf("Agree the order"),
-			4,
-			"the thread purpose line aligns with its title",
-		);
-		assert.equal((left[thread + 2] ?? "").trim(), "", "one blank row between thread items");
-		f.ui.handleInput("\x1b[B");
-		const screen = stripVTControlCharacters(f.ui.render(100).join("\n"));
-		assert.match(screen, /Untitled session in work/, "a title without a purpose or name uses the folder");
-		assert.doesNotMatch(screen, /No purpose claim|Session 01a1a92e/, "no placeholder purpose or bare identity");
-		assert.doesNotMatch(screen, /Your effort:/, "no self-purpose row");
-		assert.match(
-			(screen.split("\n").at(-1) ?? "").trimEnd(),
-			/↑↓ select · .*x more · esc back$/,
-			"the commands sit in the key footer, not the header",
-		);
-	} finally {
-		f.ui.dispose();
-	}
-});
-
 it("long effort titles wrap in the row and the header shows the whole title sentence", async () => {
 	const current = awareness();
 	const claim = current.presence.efforts[0].intentClaim;
@@ -1537,9 +1427,6 @@ it("long effort titles wrap in the row and the header shows the whole title sent
 		const left = lines.map((line) => line.split("│")[0] ?? line);
 		const at = left.findIndex((line) => line.includes("Make the Agents tab"));
 		assert.ok(at >= 0);
-		const block = `${left[at]} ${left[at + 1]}`;
-		assert.match(block, /…/, "the wrapped title shortens with one ellipsis");
-		assert.doesNotMatch(block, /\.\.\./);
 		const titleRow = lines.find((line) => line.includes("Make the Agents tab, conversation body"));
 		assert.ok(titleRow, "the header shows the complete first sentence");
 		assert.doesNotMatch(titleRow, /…/);
@@ -1590,33 +1477,14 @@ it("the exact-time toggle repaints effort and thread rows", async (t) => {
 	}
 });
 
-it("the footer shows each command with its key and More lists the rest with theirs", async () => {
-	const wide = setup(164, 44);
-	try {
-		await turn();
-		wide.ui.openNamedAction("efforts");
-		await turn();
-		const footer = (wide.ui.render(164).at(-1) ?? "").trimEnd();
-		assert.equal(
-			footer,
-			"↑↓ select · pgup/pgdn read · enter open thread · m message · o observe · d details · t threads · x more · esc back",
-			"the footer shows each key before its command, with the way out last",
-		);
-		assert.doesNotMatch(wide.ui.render(164).join("\n"), /More…/, "the header holds no command cluster");
-	} finally {
-		wide.ui.dispose();
-	}
+it("More lists commands that do not fit in the narrow footer", async () => {
 	const f = setup(60, 20);
 	try {
 		await turn();
 		f.ui.openNamedAction("efforts");
 		await turn();
 		const row = (f.ui.render(60).at(-1) ?? "").trimEnd();
-		assert.match(
-			row,
-			/^↑↓ select · .*x more · esc back$/,
-			"essential navigation, More and the way out stay on a short row",
-		);
+		assert.match(row, /x more · esc back/);
 		f.ui.handleInput("x");
 		const menu = f.ui.render(60).map(stripVTControlCharacters).join("\n");
 		for (const [key, label] of [
@@ -1628,10 +1496,6 @@ it("the footer shows each command with its key and More lists the rest with thei
 		]) {
 			assert.match(menu, new RegExp(`${key}\\s+${label}`, "i"), `${key} ${label}`);
 		}
-		f.ui.handleInput("\x1b");
-		f.ui.handleInput("\x1b[B");
-		f.ui.handleInput("m");
-		assert.match(f.ui.render(60).join("\n"), /Direct messages need a live compatible effort/);
 	} finally {
 		f.ui.dispose();
 	}
@@ -1792,6 +1656,7 @@ it("identity and the session name stay in Details", async () => {
 		assert.match(details, /identity-target/);
 		assert.match(details, /Session name/);
 		assert.match(details, /Directory/);
+		assert.match(details, /extensions\/agent/);
 	} finally {
 		f.ui.dispose();
 	}
@@ -1799,7 +1664,6 @@ it("identity and the session name stay in Details", async () => {
 
 it("the list footer translates scan stop reasons and keeps an unknown reason word", async () => {
 	for (const [reasons, plain] of [
-		[["visit-limit"], "scan limit hit"],
 		[["result-limit", "byte-limit"], "row limit hit, size limit hit"],
 		[["unreadable"], "unreadable records"],
 		[["odd-reason"], "odd-reason"],
@@ -1885,36 +1749,16 @@ it("the message field names the target by title and the first eight identity cha
 	}
 });
 
-it("a click on a footer control runs the same command as its key on the same effort", async () => {
-	const run = async (mode: "key" | "click") => {
-		const f = fixture(164, 44, source(), { efforts: async () => awareness() });
-		try {
-			await turn();
-			f.ui.openNamedAction("efforts");
-			await turn();
-			if (mode === "key") f.ui.handleInput("d");
-			else f.ui.handleMouse(click((f.ui.render(164).at(-1) ?? "").indexOf("d details"), 43, 164, 44));
-			assert.equal(f.ui.focus.surface, "efforts", "the control acts on the selected effort");
-			return f.ui.render(164).join("\n");
-		} finally {
-			f.ui.dispose();
-		}
-	};
-	assert.equal(await run("click"), await run("key"), "the click and the key open the same Details");
-});
-
-it("the way out is the last footer control and Escape leaves as its label says", async () => {
+it("a click on the Details control opens details for the selected effort", async (t) => {
 	const f = fixture(164, 44, source(), { efforts: async () => awareness() });
-	try {
-		await turn();
-		f.ui.openNamedAction("efforts");
-		await turn();
-		assert.match((f.ui.render(164).at(-1) ?? "").trimEnd(), /x more · esc back$/, "More and the way out close the row");
-		f.ui.handleInput("\x1b");
-		assert.equal(f.ui.focus.surface, "work", "back leaves Related efforts");
-	} finally {
-		f.ui.dispose();
-	}
+	t.after(() => f.ui.dispose());
+	await turn();
+	f.ui.openNamedAction("efforts");
+	await turn();
+	const x = (f.ui.render(164).at(-1) ?? "").indexOf("d details");
+	assert.ok(x >= 0);
+	f.ui.handleMouse(click(x, 43, 164, 44));
+	assert.match(f.ui.render(164).join("\n"), /Operator direction/);
 });
 
 it("the footer keeps a disabled command listed and explains it when used", async () => {

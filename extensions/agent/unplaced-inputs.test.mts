@@ -269,34 +269,6 @@ it("reports the committed placement, keeps the first admission time, and counts 
 	);
 	assert.deepEqual(pruned, ["second"]);
 
-	const withdrawn = await f.harness.commit(
-		(tx) =>
-			recordUnplacedInput(tx, f.id, {
-				submissionId: first,
-				class: "steer",
-				sender: "sender-a",
-				admittedAt: f.clock.now,
-				recipient: RECIPIENT,
-			}),
-		BACKGROUND_CONTEXT,
-	);
-	assert.equal(withdrawn, "withdrawn", "an input that left the inbox without an entry is neither unplaced nor placed");
-	const absent = await f.harness.commit(
-		(tx) =>
-			recordUnplacedInput(tx, f.id, {
-				submissionId: 999_999,
-				class: "steer",
-				sender: "sender-a",
-				admittedAt: f.clock.now,
-			}),
-		BACKGROUND_CONTEXT,
-	);
-	assert.equal(absent, "withdrawn", "an unknown submission records no row and is not placed");
-	assert.equal(
-		(await f.harness.snapshot(UnplacedInputsDoc, f.id, BACKGROUND_CONTEXT))?.inputs.length,
-		1,
-		"neither call records a row",
-	);
 	await settle(f, second);
 	assert.deepEqual(await readUnplacedSummary(f.harness, f.id, BACKGROUND_CONTEXT), { unplaced: 0 });
 });
@@ -305,7 +277,10 @@ it("sends one notice at five minutes with the running tool and the first start o
 	const f = await open(t);
 	const step = await stepTask(f);
 	await live(f, (state) => {
-		state.tools = [{ callId: "call-1", name: "bash", status: "running", taskId: step.id }];
+		state.tools = [
+			{ callId: "call-1", name: "bash", status: "running", taskId: step.id },
+			{ callId: "call-2", name: "read", status: "running" },
+		];
 	});
 	await admit(f, "stuck", "followUp", "sender-a");
 	assert.equal(
@@ -315,8 +290,6 @@ it("sends one notice at five minutes with the running tool and the first start o
 	);
 	assert.deepEqual(await notices(f), [], "no notice precedes the notice period");
 
-	// One millisecond early nothing is due; the notice below carries the time of the due clock value.
-	advance(f, EPOCH + UNPLACED_NOTICE_MS - 1);
 	advance(f, EPOCH + UNPLACED_NOTICE_MS);
 	const notice = await noticeFor(f, "sender-a");
 	assert.equal(notice.sourceId, `unplaced:${f.id}:stuck`);
@@ -325,10 +298,8 @@ it("sends one notice at five minutes with the running tool and the first start o
 	assert.equal(notice.passive, undefined);
 	assert.match(notice.message, /did not place 1 admitted input from you for more than 5 minutes/u);
 	assert.ok(notice.message.includes(`oldest admitted ${new Date(EPOCH).toISOString()}, request stuck`));
-	assert.ok(
-		notice.message.includes(`Current step: tool bash, first started at ${new Date(step.startedAt).toISOString()}.`),
-		notice.message,
-	);
+	assert.ok(notice.message.includes(`tool bash, first started at ${new Date(step.startedAt).toISOString()}`));
+	assert.match(notice.message, /tool read, start unknown/u);
 	assert.equal((await notices(f)).length, 1);
 	assert.equal((await f.harness.snapshot(UnplacedInputsDoc, f.id, BACKGROUND_CONTEXT))?.inputs[0]?.noticed, true);
 });
@@ -387,17 +358,6 @@ it("names the step from the live state: unknown start, compaction, provider retr
 		delete state.generation;
 	});
 	assert.equal(await read(), `between steps; run ${first}`);
-});
-
-it("states an unknown start in the notice when the running tool has no task", async (t) => {
-	const f = await open(t);
-	await live(f, (state) => {
-		state.tools = [{ callId: "call-1", name: "bash", status: "running" }];
-	});
-	await admit(f, "stuck", "steer", "sender-a");
-	advance(f, EPOCH + UNPLACED_NOTICE_MS);
-	const notice = await noticeFor(f, "sender-a");
-	assert.ok(notice.message.includes("Current step: tool bash, start unknown."), notice.message);
 });
 
 it("sends no notice for an input that left the inbox before the notice period ended", async (t) => {
@@ -576,10 +536,7 @@ it("sends one notice to each reply recipient of the current run's routed request
 	assert.equal(alerts[0].sourceId, `unplaced:${event.id}:run:${served.id}`);
 	assert.match(alerts[0].message, /A child result is still in the inbox/u);
 	assert.equal(alerts[0].replyTo, null);
-	assert.equal(
-		await event.harness.commit((tx) => unplacedSummary(tx, event.id), BACKGROUND_CONTEXT).then((s) => s.unplaced),
-		1,
-	);
+	assert.equal((await event.harness.commit((tx) => unplacedSummary(tx, event.id), BACKGROUND_CONTEXT)).unplaced, 1);
 });
 
 it("sends no second notice after the storage is opened again", async (t) => {

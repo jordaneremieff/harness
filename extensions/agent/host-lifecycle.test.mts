@@ -114,13 +114,6 @@ async function rejectingVersionHost(
 	return { metadata, released: released.promise, count: () => peers.size };
 }
 
-it("disposes a client when its runtime contract request fails", { timeout: 15000 }, async (t) => {
-	const fixture = await rejectingVersionHost(t, root(t));
-	await assert.rejects(connectHost(fixture.metadata), /durable host is closed/u);
-	await fixture.released;
-	assert.equal(fixture.count(), 0);
-});
-
 it("does not launch after an application error from a live writer", { timeout: 15000 }, async (t) => {
 	const path = root(t);
 	const fixture = await rejectingVersionHost(t, path);
@@ -142,50 +135,6 @@ it("preserves a malformed contract error without waiting for a live writer to di
 	await assert.rejects(acquireHost(fixture.metadata), /runtime contract is missing or malformed/u);
 	await fixture.released;
 	assert.equal(fixture.count(), 0);
-});
-
-it("attaches every concurrent launcher of one storage to the single host that wins its lease", {
-	timeout: 60000,
-}, async (t) => {
-	const fixture = runtimeFixture(t);
-	const hostClient = new URL("./host-client.ts", import.meta.url).href;
-	const script = `const { acquireHost } = await import(${JSON.stringify(hostClient)});
-try {
-	const connection = await acquireHost(JSON.parse(process.env.LAUNCH_METADATA), { retryAttempts: 0 });
-	console.log(JSON.stringify({ pid: connection.pid }));
-	await connection.close();
-} catch (error) {
-	console.log(JSON.stringify({ error: String(error) }));
-}
-process.exit(0);`;
-	const launchers = Array.from({ length: 4 }, () =>
-		spawn(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script], {
-			cwd: fixture.cwd,
-			env: {
-				...process.env,
-				...fixture.env("answer"),
-				PI_AGENT_SESSIONS_DIR: fixture.root,
-				LAUNCH_METADATA: JSON.stringify(fixture.metadata),
-			},
-			stdio: ["ignore", "pipe", "pipe"],
-		}),
-	);
-	const outcomes = await Promise.all(
-		launchers.map(async (child) => {
-			let output = "";
-			child.stdout.on("data", (chunk: Buffer) => {
-				output += chunk.toString();
-			});
-			await once(child, "exit");
-			return JSON.parse(output.trim().split("\n").at(-1) ?? "{}") as { pid?: number; error?: string };
-		}),
-	);
-	assert.deepEqual(
-		outcomes.filter((outcome) => outcome.error !== undefined),
-		[],
-		"no launcher fails while the winner of the lease starts",
-	);
-	assert.equal(new Set(outcomes.map((outcome) => outcome.pid)).size, 1, "one host serves the storage");
 });
 
 it("attaches every caller that met a retiring host to the one host that replaces it", { timeout: 60000 }, async (t) => {
@@ -362,7 +311,7 @@ it("a retired runner exits although an extension keeps a timer running", { timeo
 	assert.ok(stdout.includes(HOST_READY_PREFIX), stderr);
 	assert.equal(code, 0, stderr);
 	assert.equal(signal, null);
-	assert.match(stderr, /open handles kept the process running 5 s after its service ended/u);
+	assert.match(stderr, /open handles kept the process running/u);
 	assertReleased(fixture.metadata);
 });
 

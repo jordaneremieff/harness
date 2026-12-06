@@ -3,7 +3,6 @@ import { it } from "node:test";
 import {
 	type BranchAwareness,
 	branchAwareness,
-	EFFORT_AWARENESS_UNAVAILABLE,
 	EFFORT_BASELINE_ENTRY,
 	EFFORT_UPDATE_MESSAGE,
 	ordinaryEffortRun,
@@ -143,32 +142,6 @@ it("drops the changes of updates that a compaction summarized away and marks a n
 	assert.equal(after?.compacted, false);
 });
 
-it("makes the failed first read a section that later reads only update", () => {
-	const failed = ordinaryEffortRun(undefined, undefined);
-	assert.equal(failed.section, EFFORT_AWARENESS_UNAVAILABLE);
-	assert.deepEqual(failed.baseline, { version: 1, text: EFFORT_AWARENESS_UNAVAILABLE, seen: {} });
-	const current: BranchAwareness = {
-		text: EFFORT_AWARENESS_UNAVAILABLE,
-		seen: {},
-		bytes: 0,
-		stale: false,
-		compacted: false,
-	};
-	const rows = [effort("a")];
-	const recovered = ordinaryEffortRun(current, { text: section(rows), rows });
-	assert.equal(recovered.section, current.text, "a working read never replaces the failed text");
-	assert.equal(recovered.baseline, undefined);
-	assert.deepEqual(recovered.update?.details.set, seenOf(rows));
-	const working: BranchAwareness = {
-		text: section(rows),
-		seen: seenOf(rows),
-		bytes: 0,
-		stale: false,
-		compacted: false,
-	};
-	assert.deepEqual(ordinaryEffortRun(working, undefined), { section: working.text }, "a later failed read keeps it");
-});
-
 it("keeps the section inside a window and closes updates instead of replacing it", () => {
 	const rows = [effort("a")];
 	const prompt = { text: section(rows), rows };
@@ -178,6 +151,7 @@ it("keeps the section inside a window and closes updates instead of replacing it
 	assert.equal(first.update, undefined);
 	const current: BranchAwareness = { text: prompt.text, seen: seenOf(rows), bytes: 0, stale: false, compacted: false };
 	assert.deepEqual(ordinaryEffortRun(current, prompt), { section: prompt.text }, "nothing changed");
+	assert.deepEqual(ordinaryEffortRun(current, undefined), { section: prompt.text }, "a failed later read keeps it");
 	const next = [effort("a"), effort("b")];
 	const changed = ordinaryEffortRun(current, { text: section(next), rows: next });
 	assert.equal(changed.section, prompt.text, "the section keeps its bytes");
@@ -210,10 +184,10 @@ it("keeps the section inside a window and closes updates instead of replacing it
 		{ section: prompt.text },
 		"a closed window sends no more notices",
 	);
-	const oversized = ordinaryEffortRun(current, {
-		text: section(Array.from({ length: 40 }, (_, index) => effort(`e${index}`, { purposeClaim: "x".repeat(200) }))),
-		rows: Array.from({ length: 40 }, (_, index) => effort(`e${index}`, { purposeClaim: "x".repeat(200) })),
-	});
+	const oversizedRows = Array.from({ length: 40 }, (_, index) =>
+		effort(`e${index}`, { purposeClaim: "x".repeat(200) }),
+	);
+	const oversized = ordinaryEffortRun(current, { text: section(oversizedRows), rows: oversizedRows });
 	assert.equal(oversized.section, prompt.text, "a change larger than one update keeps the section");
 	assert.deepEqual(oversized.update?.details.set, {});
 });

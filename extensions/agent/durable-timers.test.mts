@@ -288,10 +288,12 @@ it("deduplicates a repeated schedule key into one pending timer", { timeout: 600
 	assert.equal(repeat.deduped, true);
 	const page = (await f.host.request("timer-list", { sessionId: f.storageId })) as TimerListPage;
 	assert.equal(page.timers.filter((timer) => timer.scheduleId === "timer-dedupe").length, 1);
+	assert.equal(await f.host.refreshIdle(), false, "refreshIdle counts the pending timer");
 	const cancelled = (await f.host.request("timer-cancel", { sessionId: f.storageId, timerId: first.timerId })) as {
 		status: string;
 	};
 	assert.equal(cancelled.status, "cancelled");
+	assert.equal(await f.host.refreshIdle(), true, "cancelled work leaves the host idle");
 });
 
 it("refuses background release and preserves a pending timer", { timeout: 10000 }, async (t) => {
@@ -312,23 +314,6 @@ it("refuses background release and preserves a pending timer", { timeout: 10000 
 	page = (await f.host.request("timer-list", { sessionId: f.storageId })) as TimerListPage;
 	assert.equal(page.timers.find((timer) => timer.timerId === scheduled.timerId)?.status, "pending");
 	await f.host.request("timer-cancel", { sessionId: f.storageId, timerId: scheduled.timerId });
-});
-
-it("keeps a pending timer as live work so the host cannot idle-retire", { timeout: 60000 }, async (t) => {
-	const f = await scheduleFixture(t, { agentExtension: true });
-	const deadline = Date.now() + 30000;
-	const scheduled = await schedule(f, {
-		message: "IDLE_TIMER",
-		deadline,
-		scheduleId: "timer-idle",
-		requestId: "timer-idle-delivery",
-	});
-	assert.equal(await f.host.refreshIdle(), false, "refreshIdle counts the pending timer");
-	const cancelled = (await f.host.request("timer-cancel", { sessionId: f.storageId, timerId: scheduled.timerId })) as {
-		status: string;
-	};
-	assert.equal(cancelled.status, "cancelled");
-	assert.equal(await f.host.refreshIdle(), true, "settled work leaves the host idle");
 });
 
 it("resumes an overdue timer on reopen with its original deadline", { timeout: 60000 }, async (t) => {

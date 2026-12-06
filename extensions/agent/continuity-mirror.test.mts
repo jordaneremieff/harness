@@ -3,11 +3,16 @@ import { it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/chord/context";
 import { Harness, MemoryStorage, type ConversationId } from "@earendil-works/pi-durable";
 import { fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
-import { ContinuityDoc, recordContinuityDelivered, recordContinuityFact } from "./continuity-native.ts";
+import {
+	ContinuityDoc,
+	freezeContinuityWork,
+	recordContinuityDelivered,
+	recordContinuityFact,
+} from "./continuity-native.ts";
 import { onStoredCommit } from "./commit-observation.ts";
 import { ContinuityMirror } from "./continuity-mirror.ts";
 import { OpenWorkDoc, type OpenWorkItem } from "./open-work.ts";
-import { NativeQuestionsDoc, reserveNativeQuestion } from "./native-questions.ts";
+import { NativeQuestionsDoc, reconcileNativeQuestions, reserveNativeQuestion } from "./native-questions.ts";
 
 async function fixture(t: TestContext) {
 	const harness = await Harness.open(
@@ -77,22 +82,6 @@ it("does not advance the mirror for a rolled-back head", async (t) => {
 		/rolled back/u,
 	);
 	assert.equal(mirror.current(conversation.id), undefined);
-});
-
-it("rejects malformed retained facts during startup instead of scheduling with invented facts", async (t) => {
-	const { harness, conversation } = await fixture(t);
-	await harness.commit(async (tx) => {
-		(await tx.doc(ContinuityDoc, conversation.id)).events.push({
-			phase: "requested",
-			sessionId: "worker",
-			requestId: "bad",
-			replyTo: "owner",
-			afterHead: -1,
-		});
-	}, context);
-	const mirror = new ContinuityMirror(harness, "owner");
-	t.after(() => mirror.close());
-	await assert.rejects(mirror.initialize(context), /Invalid continuity head/u);
 });
 
 it("honours parent cancellation of the one startup-load deadline", async (t) => {
@@ -294,19 +283,13 @@ it("retains the questions read for a head, so a host restart states them again a
 	assert.equal(restarted.current(conversation.id)?.text, frozen.text, "the restarted host states the same note");
 
 	// A read for a head that is no longer the newest closes nothing, so no ended question goes unreported.
-	const stale = new ContinuityMirror(harness, "owner", () => true);
-	t.after(() => stale.close());
-	await stale.initialize(context);
 	await harness.commit((tx) => tx.appendEntry(conversation.id, { kind: "pi.reset", head: "self" }), context);
-	await harness.commit(async (tx) => {
-		const state = await tx.doc(NativeQuestionsDoc, conversation.id);
-		assert.deepEqual(
-			state.open.map((item) => item.id),
-			["question:owner:1"],
-		);
-	}, context);
-	const { freezeContinuityWork } = await import("./continuity-native.ts");
-	const { reconcileNativeQuestions } = await import("./native-questions.ts");
+	const openQuestions = async () => (await harness.snapshot(NativeQuestionsDoc, conversation.id, context))?.open;
+	const before = await openQuestions();
+	assert.deepEqual(
+		before?.map((item) => item.id),
+		["question:owner:1"],
+	);
 	const read = await harness.commit(
 		(tx) =>
 			freezeContinuityWork(tx, conversation.id, frozen.head.id, () =>
@@ -315,5 +298,5 @@ it("retains the questions read for a head, so a host restart states them again a
 		context,
 	);
 	assert.equal(read, undefined);
-	assert.equal((await harness.snapshot(NativeQuestionsDoc, conversation.id, context))?.open.length, 1);
+	assert.deepEqual(await openQuestions(), before);
 });

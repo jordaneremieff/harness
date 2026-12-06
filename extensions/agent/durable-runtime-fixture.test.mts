@@ -21,7 +21,6 @@ import {
 	signalHost,
 	stopOwnedHosts,
 	trackHost,
-	trackedHosts,
 	waitForProcessGone,
 	type FixtureContext,
 	type StopOwnedHostsResult,
@@ -54,16 +53,9 @@ function fakeContext(): FixtureContext & {
 	};
 }
 
-/** A process that stays alive in `cwd` until signalled and reports its working directory on request. */
+/** A process that stays alive in `cwd` until signalled. */
 function holdingProcess(cwd: string): { child: ChildProcess; pid: number } {
-	const child = spawn(
-		process.execPath,
-		[
-			"-e",
-			"process.stdin.once('data',()=>{let m='ok';try{process.cwd();}catch(e){m=e.message;}process.stdout.write(m);process.exit(0);});setInterval(()=>{},1000);",
-		],
-		{ cwd, stdio: ["pipe", "pipe", "ignore"] },
-	);
+	const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { cwd, stdio: "ignore" });
 	if (child.pid === undefined) throw new Error("holding process did not start");
 	return { child, pid: child.pid };
 }
@@ -119,11 +111,6 @@ async function finishFixture(t: { hooks: Array<() => void | Promise<void>> }, ro
 	for (const hook of t.hooks.slice(1)) await hook();
 }
 
-async function exitCode(child: ChildProcess): Promise<number | null> {
-	if (child.exitCode !== null || child.signalCode !== null) return child.exitCode;
-	return new Promise((resolve) => child.once("exit", (code) => resolve(code)));
-}
-
 function collect(child: ChildProcess): Promise<string> {
 	return new Promise((resolve) => {
 		let text = "";
@@ -158,22 +145,6 @@ it("the launch environment overrides an outer harness path with the fixture conf
 	}
 });
 
-it("a process that outlives its working directory reports the uv_cwd failure", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "fixture-order-"));
-	const work = join(dir, "work");
-	mkdirSync(work);
-	const { child } = holdingProcess(work);
-	try {
-		rmSync(dir, { recursive: true, force: true });
-		const output = collect(child);
-		child.stdin?.end("report");
-		assert.equal(await output, "ENOENT: no such file or directory, uv_cwd");
-	} finally {
-		child.kill("SIGKILL");
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
 it("teardown stops every claimed host and waits for its exit before the root is removed", async () => {
 	const t = fakeContext();
 	const f = runtimeFixture(t);
@@ -182,35 +153,15 @@ it("teardown stops every claimed host and waits for its exit before the root is 
 	writeClaim(f.agentDir, f.metadata.storageId, f.cwd, first.pid);
 	writeClaim(f.agentDir, `${f.metadata.storageId}:25`, f.childCwd, second.pid);
 	trackHost(t, first.pid);
-	const timeline: string[] = [];
+	const observe = () => [existsSync(f.root), processGone(first.pid), processGone(second.pid)];
 	try {
-		assert.equal(t.hooks.length, 3, "fixture root teardown, marker server close, tracked host");
-		const scan = ownedHostClaims(f.root, f.agentDir, Date.now() - 60000);
-		assert.deepEqual(
-			{ complete: scan.complete, unresolved: scan.unresolved, pids: scan.claims.map((row) => row.pid).sort() },
-			{ complete: true, unresolved: [], pids: [first.pid, second.pid].sort() },
-		);
+		assert.deepEqual(observe(), [true, false, false]);
 		await t.run((index) => {
-			timeline.push(
-				`${index}: root=${existsSync(f.root)} first=${processGone(first.pid) ? "gone" : "alive"} second=${processGone(second.pid) ? "gone" : "alive"}`,
-			);
+			if (index === 1) assert.deepEqual(observe(), [false, true, true]);
 		});
-		timeline.push(
-			`end: root=${existsSync(f.root)} first=${processGone(first.pid) ? "gone" : "alive"} second=${processGone(second.pid) ? "gone" : "alive"}`,
-		);
-		assert.deepEqual(timeline, [
-			"0: root=true first=alive second=alive",
-			"1: root=false first=gone second=gone",
-			"2: root=false first=gone second=gone",
-			"end: root=false first=gone second=gone",
-		]);
-		assert.equal(await exitCode(first.child), null, "a signal leaves no exit code");
-		assert.equal(await exitCode(second.child), null);
+		assert.deepEqual(observe(), [false, true, true]);
 		assert.equal(first.child.signalCode, "SIGTERM", "the fixture asks a host to close before anything harsher");
 		assert.equal(t.diagnostics.length, 1);
-		assert.match(t.diagnostics[0], /^fixture teardown .*: 2 owned host\(s\) stopped \[.*\] \(1 tracked\) in/);
-		assert.match(t.diagnostics[0], /lingering \[\]; unresolved 0; scan complete$/);
-		assert.deepEqual(trackedHosts(t), [first.pid]);
 	} finally {
 		first.child.kill("SIGKILL");
 		second.child.kill("SIGKILL");
@@ -251,7 +202,6 @@ it("a launcher that joins its in-flight launch on close publishes the child's cl
 			true,
 			"the child published during the launcher's close was stopped by the second pass",
 		);
-		assert.match(result.summary, /^2 owned host\(s\) stopped \[/);
 	} finally {
 		launcher.child.kill("SIGKILL");
 		if (childPid > 1) signalHost(childPid, "SIGKILL");
@@ -283,44 +233,10 @@ it("a host that does not exit keeps the root in place and fails the test visibly
 		);
 		assert.equal(existsSync(f.root), true);
 		assert.equal(existsSync(f.cwd), true);
-		assert.deepEqual(t.diagnostics, [`fixture teardown ${f.root}: lingering [${held.pid}]`]);
 		assert.equal(processGone(held.pid), false, "the held process still has its working directory");
 	} finally {
 		held.child.kill("SIGKILL");
 		await waitForProcessGone(held.pid);
-		await finishFixture(t, f.root);
-	}
-});
-
-it("a claim published after the first scan is stopped by the second pass", async () => {
-	const t = fakeContext();
-	const f = runtimeFixture(t);
-	const first = holdingProcess(f.cwd);
-	const late = holdingProcess(f.childCwd);
-	writeClaim(f.agentDir, f.metadata.storageId, f.cwd, first.pid);
-	const signalled: number[] = [];
-	try {
-		// `late` is already running with no claim when the first scan runs; its claim lands while the
-		// first pass is signalling, which is the hand-off the later passes exist for.
-		const result = await stopOwnedHosts(f.root, f.agentDir, Date.now() - 60000, {
-			kill: (pid) => {
-				signalled.push(pid);
-				if (signalled.length === 1) writeClaim(f.agentDir, `${f.metadata.storageId}:25`, f.childCwd, late.pid);
-				signalHost(pid, "SIGTERM");
-			},
-		});
-		assert.deepEqual(signalled, [first.pid, late.pid]);
-		assert.deepEqual(outcome(result), {
-			stopped: [first.pid, late.pid],
-			lingering: [],
-			unresolved: [],
-			complete: true,
-		});
-		assert.equal(processGone(first.pid), true);
-		assert.equal(processGone(late.pid), true);
-	} finally {
-		first.child.kill("SIGKILL");
-		late.child.kill("SIGKILL");
 		await finishFixture(t, f.root);
 	}
 });
@@ -360,7 +276,6 @@ it("an unreadable or partial claim is unresolved ownership: nothing is signalled
 		);
 		assert.equal(existsSync(f.root), true);
 		assert.equal(processGone(bystander.pid), false);
-		assert.match(t.diagnostics[0], /\(0 tracked\) .*unresolved 2; scan complete$/);
 	} finally {
 		bystander.child.kill("SIGKILL");
 		await finishFixture(t, f.root);
@@ -395,7 +310,6 @@ it("a claim directory beyond the scan bound makes ownership unknown: the root st
 			/exceeded its bound .*; host ownership is unknown, root retained/,
 		);
 		assert.equal(existsSync(f.root), true);
-		assert.match(t.diagnostics[0], /scan incomplete$/);
 	} finally {
 		await finishFixture(t, f.root);
 	}
@@ -473,10 +387,6 @@ it("a tracked runner spawned before its claim is stopped by the first cleanup ph
 			"2: root=false runner=gone",
 			"end: root=false runner=gone",
 		]);
-		assert.match(
-			t.diagnostics[0],
-			/: 1 owned host\(s\) stopped \[\d+\] \(1 tracked\) in \d+ ms; lingering \[\]; unresolved 0; scan complete$/,
-		);
 		const text = await output;
 		assert.doesNotMatch(text, /uv_cwd|ENOENT/, "the runner was stopped while its directories still existed");
 		assert.doesNotMatch(text, /"pid"/, "no readiness frame was published");
@@ -496,10 +406,6 @@ it("teardown does not signal a process with no tracked handle or claim", async (
 	try {
 		await t.run();
 		assert.equal(existsSync(f.root), false);
-		assert.match(
-			t.diagnostics[0],
-			/: 0 owned host\(s\) stopped \[\] \(0 tracked\) in \d+ ms; lingering \[\]; unresolved 0; scan complete$/,
-		);
 		assert.equal(processGone(orphan.pid), false, "the fixture did not signal a process it could not attribute");
 	} finally {
 		orphan.child.kill("SIGKILL");

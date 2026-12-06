@@ -84,7 +84,6 @@ function fixture(t: TestContext, idleMinutes = "60") {
 		connections = eventLog<HostConnection>();
 	const paths = hostPaths(f.metadata);
 	assert.ok(paths.socket.startsWith(`${f.agentDir}/`), "fixture host socket must remain in its private root");
-	t.diagnostic(`Private host socket: ${paths.socket}; claim: ${paths.claim}`);
 	const env = {
 		...f.env("answer"),
 		PI_AGENT_IDLE_MINUTES: idleMinutes,

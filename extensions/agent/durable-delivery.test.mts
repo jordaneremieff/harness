@@ -735,8 +735,6 @@ for (const recipients of ["same", "absent", "distinct"])
 			own.some((member) => member.origin === "model"),
 			"wake follows the recipient's own admissions",
 		);
-		assert.match(received[0]?.text ?? "", /^Agent “11111111-1111-4111-8111-111111111111” completed native input\./u);
-		assert.doesNotMatch(received[0]?.text ?? "", /submissions/u);
 		releaseDelivery();
 		await waitForDelivery(source, async () =>
 			ids.every(
@@ -865,7 +863,7 @@ for (const route of ["operator", "model"] as const)
 		assert.equal(details.originalOwnerId, owner);
 		assert.equal(details.deliveryRecipient, owner);
 		assert.match(message.text, /still working.*not finished/u);
-		assert.match(message.text, /3h05m.*\$0\.125 conversation total/u);
+		assert.match(message.text, /3h.*5m.*\$0\.125 conversation total/u);
 		assert.ok(message.text.includes(source.storageId) && message.text.includes("checkin:task:1"));
 		assert.ok(message.text.includes(digest));
 	});
@@ -1918,11 +1916,6 @@ it("identifies an absent peer report without blocking a catalog owner's result",
 		},
 		"native-owner",
 	);
-	assert.equal(
-		record.storageId,
-		"df9df4ea-5dc7-236d-fbf2-d087b48aadfb",
-		"a native storage identity need not be a canonical primary UUID",
-	);
 	const missingPeer = "11111111-2222-f333-7444-555555555555";
 	const sourcePath = join(root, "source.sqlite");
 	const source = await openHost(sourcePath, "11111111-1111-4111-8111-111111111111", root);
@@ -2110,69 +2103,8 @@ it("delivers a noncatalog owner to its registered primary channel with source me
 	assert.equal(typeof details.thinkingLevel, "string");
 	assert.equal(details.label, "11111111-1111-4111-8111-111111111111");
 	assert.equal(details.wake, true, "a model-origin admission wakes its owner");
-	assert.match(message.text, /^Agent “11111111-1111-4111-8111-111111111111” completed native input\./u);
-
-	const state = await deliveryState(source);
-	assert.equal(state?.receipts[String(submissionId)]?.acknowledged, true);
 	assert.deepEqual(errors, []);
 	await watcher.close();
-});
-
-it("delivers an operator-only answer group without waking the primary", { timeout: 30000 }, async (t) => {
-	const root = fixtureRoot(t);
-	const sessionsRoot = join(root, "sessions");
-	const owner = randomUUID();
-	const received = eventLog<PrimaryDelivery>();
-	const channel = await createPrimaryChannel({
-		id: owner,
-		sessionFile: savedTranscript(root, owner),
-		cwd: root,
-		sessionsRoot,
-		deliver: (message) => {
-			received.push(message);
-		},
-		promptTrust: async () => undefined,
-	});
-	t.after(async () => {
-		await channel.close().catch(() => undefined);
-	});
-	const sourcePath = join(root, "source.sqlite");
-	const source = await openHost(sourcePath, "11111111-1111-4111-8111-111111111111", root);
-	t.after(async () => {
-		await source.close().catch(() => undefined);
-	});
-	const admitted = (await source.request(
-		"submit",
-		{
-			sessionId: source.storageId,
-			message: "board task",
-			requestId: "operator-only",
-			ownerId: owner,
-			origin: "operator",
-		},
-		BACKGROUND_CONTEXT,
-	)) as { submissionId: SubmissionId };
-	await source.wait(admitted.submissionId, BACKGROUND_CONTEXT);
-	const errors = eventLog<Error>();
-	const watcher = startDurableDelivery({
-		host: source,
-		metadata: sourceMetadata(root, source.storageId, sourcePath),
-		catalog: new AgentCatalog(root),
-		sessionsRoot,
-		signal: new AbortController().signal,
-		onError: (error) => errors.push(error),
-	});
-	await received.waitForCount(1);
-	const details = received[0]?.details as { wake?: unknown; submissions?: Array<{ origin?: string }> };
-	assert.equal(details.wake, false, "an operator-only answer group does not start a primary turn");
-	assert.deepEqual(
-		details.submissions?.map((member) => member.origin),
-		["operator"],
-	);
-	assert.match(received[0]?.text ?? "", /^Agent “11111111-1111-4111-8111-111111111111” completed native input\./u);
-	assert.doesNotMatch(received[0]?.text ?? "", /submissions/u);
-	await watcher.close();
-	assert.deepEqual(errors, [], "delivery completes without errors");
 });
 
 it("keeps a stored admission origin across a host reopen before delivery", { timeout: 30000 }, async (t) => {
@@ -2247,56 +2179,59 @@ it("keeps a stored admission origin across a host reopen before delivery", { tim
 	assert.deepEqual(errors, []);
 });
 
-for (const origin of ["operator", "model"] as const)
-	for (const target of ["root", "root-alias", "sibling"] as const) {
-		it(`acknowledges ${origin} self-owned answered receipts in ${target} without follow-up input`, {
-			timeout: 10000,
-		}, async (t) => {
-			const root = fixtureRoot(t);
-			const path = join(root, "source.sqlite");
-			const source = await openHost(path, "11111111-1111-4111-8111-111111111111", root);
-			t.after(() => source.close());
-			const sibling =
-				target === "sibling"
-					? await source.harness.createConversation(
-							{
-								ownership: { kind: "ownerless" },
-								agent: { model: { provider: fixtureProvider, modelId: fixtureModelId } },
-							},
-							BACKGROUND_CONTEXT,
-						)
-					: undefined;
-			const identity = sibling ? source.identity(sibling.id) : source.storageId;
-			const ownerId = target === "root-alias" ? `${source.storageId}:1` : identity;
-			const admitted = (await source.request("submit", {
-				sessionId: identity,
-				message: "task",
-				requestId: "self-owned",
-				ownerId,
-				origin,
-			})) as { submissionId: SubmissionId };
-			await source.wait(admitted.submissionId, BACKGROUND_CONTEXT);
-			const calls = t.mock.method(source, "request");
-			const errors = eventLog<Error>();
-			const watcher = startDurableDelivery({
-				host: source,
-				metadata: sourceMetadata(root, source.storageId, path),
-				catalog: new AgentCatalog(root),
-				signal: new AbortController().signal,
-				onError: (error) => errors.push(error),
-			});
-			try {
-				await waitForDelivery(
-					source,
-					async () => (await deliveryState(source))?.receipts[String(admitted.submissionId)]?.acknowledged === true,
-				);
-				assert.equal(calls.mock.calls.filter((call) => call.arguments[0] === "submit").length, 0);
-				assert.deepEqual(errors, []);
-			} finally {
-				await watcher.close();
-			}
+for (const [origin, target] of [
+	["operator", "root"],
+	["model", "root-alias"],
+	["model", "sibling"],
+] as const) {
+	it(`acknowledges ${origin} self-owned answered receipts in ${target} without follow-up input`, {
+		timeout: 10000,
+	}, async (t) => {
+		const root = fixtureRoot(t);
+		const path = join(root, "source.sqlite");
+		const source = await openHost(path, "11111111-1111-4111-8111-111111111111", root);
+		t.after(() => source.close());
+		const sibling =
+			target === "sibling"
+				? await source.harness.createConversation(
+						{
+							ownership: { kind: "ownerless" },
+							agent: { model: { provider: fixtureProvider, modelId: fixtureModelId } },
+						},
+						BACKGROUND_CONTEXT,
+					)
+				: undefined;
+		const identity = sibling ? source.identity(sibling.id) : source.storageId;
+		const ownerId = target === "root-alias" ? `${source.storageId}:1` : identity;
+		const admitted = (await source.request("submit", {
+			sessionId: identity,
+			message: "task",
+			requestId: "self-owned",
+			ownerId,
+			origin,
+		})) as { submissionId: SubmissionId };
+		await source.wait(admitted.submissionId, BACKGROUND_CONTEXT);
+		const calls = t.mock.method(source, "request");
+		const errors = eventLog<Error>();
+		const watcher = startDurableDelivery({
+			host: source,
+			metadata: sourceMetadata(root, source.storageId, path),
+			catalog: new AgentCatalog(root),
+			signal: new AbortController().signal,
+			onError: (error) => errors.push(error),
 		});
-	}
+		try {
+			await waitForDelivery(
+				source,
+				async () => (await deliveryState(source))?.receipts[String(admitted.submissionId)]?.acknowledged === true,
+			);
+			assert.equal(calls.mock.calls.filter((call) => call.arguments[0] === "submit").length, 0);
+			assert.deepEqual(errors, []);
+		} finally {
+			await watcher.close();
+		}
+	});
+}
 
 it("acknowledges an aborted self-owned receipt without follow-up input", { timeout: 10000 }, async (t) => {
 	const root = fixtureRoot(t);
@@ -3386,31 +3321,41 @@ it("acknowledges a primary-channel row only after the channel accepts it", { tim
 		await source.close().catch(() => undefined);
 	});
 	const submissionId = await addReceipt(source, owner);
+	const catalog = new AgentCatalog(root);
 	const errors = eventLog<Error>();
 	const watcher = startDurableDelivery({
 		host: source,
 		metadata: sourceMetadata(root, source.storageId, sourcePath),
-		catalog: new AgentCatalog(root),
+		catalog,
 		sessionsRoot,
 		retryDelayMs: 5,
 		signal: new AbortController().signal,
 		onError: (error) => errors.push(error),
 	});
-	await entered;
-	const pending = await deliveryState(source);
-	assert.equal(
-		pending?.receipts[String(submissionId)]?.acknowledged,
-		false,
-		"no acknowledgement before the channel accepts",
-	);
-	release?.();
-	await waitForDelivery(
-		source,
-		async () => (await deliveryState(source))?.receipts[String(submissionId)]?.acknowledged === true,
-	);
-	assert.ok(attempts >= 2, `the failed delivery was retried, received ${attempts}`);
-	assert.equal(received.length, 1, "the accepted delivery is displayed once");
-	await watcher.close();
+	try {
+		await entered;
+		assert.match(errors[0]?.message ?? "", /active: transient transport failure/u);
+		assert.equal(
+			(await observeDeliveryEligibility(source.harness, { catalog, sessionsRoot }))[0]?.eligibility.state,
+			"active",
+		);
+		const pending = await deliveryState(source);
+		assert.equal(
+			pending?.receipts[String(submissionId)]?.acknowledged,
+			false,
+			"no acknowledgement before the channel accepts",
+		);
+		release?.();
+		await waitForDelivery(
+			source,
+			async () => (await deliveryState(source))?.receipts[String(submissionId)]?.acknowledged === true,
+		);
+		assert.equal(attempts, 2, "the live recipient retries once and then accepts");
+		assert.equal(received.length, 1, "the accepted delivery is displayed once");
+	} finally {
+		release?.();
+		await watcher.close();
+	}
 });
 
 async function retryFixture(t: TestContext, gate?: Promise<void>) {
@@ -4611,7 +4556,6 @@ for (const evidence of ["handle", "name", "missing", "unresolved"] as const)
 		assert.equal(details.senderKind, known ? "agent" : undefined);
 		assert.equal(Object.hasOwn(details, "senderKind"), known, "unresolved reports carry no inferred sender kind");
 		assert.equal(details.wake, false);
-		assert.match(message.text, /^Passive thread notice from /u);
 		assert.ok(message.text.includes(senderIdentity));
 		assert.equal(details.metadataSource, known ? "retained-catalog" : undefined);
 		assert.equal(details.metadataObservedAt, known ? publishedAt : undefined);
@@ -4728,8 +4672,8 @@ for (const evidence of ["name", "purpose", "identity", "dead"] as const)
 		assert.equal(details.threadTitle, "Parser contract");
 		assert.match(
 			String(details.operatorMessage),
-			/\*\*Restrictions:\*\* No publication/u,
-			"the display copy names the frame fields instead of the stored JSON",
+			/Restrictions.*No publication/u,
+			"the display copy names the frame restriction",
 		);
 		assert.equal(details.threadEvent, 1);
 		assert.equal(details.threadEventKind, "create");

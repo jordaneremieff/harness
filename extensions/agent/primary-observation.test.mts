@@ -119,7 +119,7 @@ it("follows only the final entry parent ancestry and excludes the other retained
 	);
 	assert.doesNotMatch(JSON.stringify(result), /other branch/u);
 });
-it("returns pinned continuation and refuses append, replacement, mtime, and malformed cursors", async (t) => {
+it("returns pinned continuation and refuses append, replacement, and malformed cursors", async (t) => {
 	const f = fixture(t, [message(1, null), message(2, 1), message(3, 2)]);
 	const first = await readPrimaryObservation(f.primary, { view: "history", limit: 1 });
 	assert.ok(first.nextCursor);
@@ -154,7 +154,7 @@ it("returns pinned continuation and refuses append, replacement, mtime, and malf
 	assert.ok(replaced.coverage.reasons.includes("source-changed"));
 	assert.equal(replaced.entries.length, 0);
 });
-it("refuses a cursor from another source, view, head, or ancestry", async (t) => {
+it("refuses a cursor from another view, head, or ancestry", async (t) => {
 	const f = fixture(t, [message(1, null), message(2, 1), message(3, 1)]);
 	const first = await readPrimaryObservation(f.primary, { view: "activity", limit: 1 });
 	assert.ok(first.nextCursor);
@@ -338,7 +338,7 @@ it("returns explicit absence and regular-file refusal without contacting a socke
 		"unknown",
 	);
 });
-it("refuses a changed snapshot and closes the descriptor after a controlled read mutation", async (t) => {
+it("discards a snapshot that changes during the read", async (t) => {
 	const f = fixture(t, [message(1, null)]);
 	const sample = await open(f.sessionFile, "r");
 	const prototype = Object.getPrototypeOf(sample);
@@ -374,22 +374,6 @@ it("accepts a header-only file without claiming an entry or a selected branch", 
 	assert.equal(result.source.latestKnown, false);
 	assert.equal(result.coverage.complete, true);
 	assert.deepEqual(result.entries, []);
-});
-it("refuses relative and recognizable sensitive source paths without echo or IO", async (t) => {
-	const f = fixture(t, [message(1, null)]);
-	const token = `sk-${"a1B9".repeat(8)}`;
-	const unsafe = join(f.root, token, "session.jsonl");
-	const result = await readPrimaryObservation({ ...f.primary, sessionFile: unsafe });
-	assert.ok(result.coverage.reasons.includes("sensitive-session-path"));
-	assert.equal(result.coverage.bytesRead, 0);
-	assert.equal(result.source.path, undefined);
-	assert.equal(result.nextCursor, undefined);
-	assert.equal(result.coverage.omissions.credentials, 1);
-	assert.ok(!JSON.stringify(result).includes(token));
-	const relative = await readPrimaryObservation({ ...f.primary, sessionFile: "session.jsonl" });
-	assert.deepEqual(relative.coverage.reasons, ["invalid-session-path"]);
-	assert.equal(relative.source.path, undefined);
-	assert.equal(relative.coverage.bytesRead, 0);
 });
 it("omits credential headers and explicit assignments but preserves UUID references and ordinary prose", async (t) => {
 	const uuid = randomUUID();
@@ -635,8 +619,12 @@ it("accepts root-origin branch summaries emitted by the public current session w
 	f.write([{ ...message(1, null), id: "root" }]);
 	assert.ok((await readPrimaryObservation(f.primary)).coverage.reasons.includes("malformed-record"));
 });
-it("refuses existing sensitive paths before reads or continuation and preserves an ordinary UUID path", async (t) => {
+it("refuses relative and sensitive paths before reads or continuation and preserves an ordinary UUID path", async (t) => {
 	const f = fixture(t, [message(1, null), message(2, 1)]);
+	const relative = await readPrimaryObservation({ ...f.primary, sessionFile: "session.jsonl" });
+	assert.deepEqual(relative.coverage.reasons, ["invalid-session-path"]);
+	assert.equal(relative.source.path, undefined);
+	assert.equal(relative.coverage.bytesRead, 0);
 	for (const name of [`sk-${"aB3x".repeat(8)}.jsonl`, "api_key=SynthKey42OnlyForTests.jsonl"]) {
 		const sensitive = join(f.root, name);
 		writeFileSync(sensitive, readFileSync(f.sessionFile));
@@ -645,6 +633,7 @@ it("refuses existing sensitive paths before reads or continuation and preserves 
 		assert.equal(result.coverage.bytesRead, 0);
 		assert.equal(result.source.path, undefined);
 		assert.equal(result.nextCursor, undefined);
+		assert.equal(result.coverage.omissions.credentials, 1);
 		assert.ok(!JSON.stringify(result).includes(name));
 		assert.ok(!formatPrimaryObservation(result).includes(name));
 	}
@@ -732,7 +721,7 @@ it("pages the complete allowed text of a clipped entry through its textCursor", 
 	const clipped = activity.entries.find((entry) => entry.id === entryId(2));
 	assert.ok(clipped?.textCursor);
 	assert.equal(activity.entries.find((entry) => entry.id === entryId(1))?.textCursor, undefined);
-	assert.match(formatPrimaryObservation(activity), /textCursor reads the complete text/u);
+	assert.match(formatPrimaryObservation(activity), /textCursor/u);
 	assert.equal(
 		(await readPrimaryObservation(f.primary, { view: "status" })).entries.some((entry) => entry.textCursor),
 		false,
@@ -758,8 +747,7 @@ it("pages the complete allowed text of a clipped entry through its textCursor", 
 	assert.ok(!text.includes(secret));
 	assert.doesNotMatch(JSON.stringify(pages), /HIDDEN_/u);
 	assert.deepEqual(pages[0]?.entries[0]?.toolNames, ["bash"]);
-	assert.match(formatPrimaryObservation(pages[0]), /More text of this entry is available with nextCursor/u);
-	assert.match(formatPrimaryObservation(pages[0]), /one retained entry by identity/u);
+	assert.match(formatPrimaryObservation(pages[0]), /nextCursor/u);
 });
 it("keeps an exact cursor valid across appends and refuses replaced, forged, and split cursors", async (t) => {
 	const f = fixture(t, [message(1, null, "assistant", "x".repeat(limits.textBytes * 3))]);

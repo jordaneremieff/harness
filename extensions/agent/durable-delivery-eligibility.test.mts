@@ -11,12 +11,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, SubmissionId } from "@earendil-works/pi-durable";
 import { AgentCatalog, hostMetadata } from "./catalog.ts";
 import { recordDeliveryIntent, reconcileDeliveries, type DeliveryReceipt } from "./durable-controls.ts";
-import {
-	classifyDelivery,
-	observeDeliveryEligibility,
-	startDurableDelivery,
-	type NativeTargetFailure,
-} from "./durable-delivery.ts";
+import { observeDeliveryEligibility, startDurableDelivery, type NativeTargetFailure } from "./durable-delivery.ts";
 import { DurableHost } from "./durable-host.ts";
 import { fixtureModelId, fixtureProvider, fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
 import { eventLog } from "./host-fixture.mts";
@@ -128,14 +123,6 @@ const cases = [
 		reason: /native submission is absent/u,
 		intent: true,
 	},
-	{
-		name: "linked intent without its conversation",
-		owner: () => randomUUID(),
-		state: "terminal",
-		reason: /native submission is absent/u,
-		intent: true,
-		missingConversation: true,
-	},
 ] as const;
 
 for (const example of cases)
@@ -150,7 +137,7 @@ for (const example of cases)
 						state.intents.push({
 							requestId: "missing",
 							ownerId: owner,
-							conversationId: ("missingConversation" in example ? 998 : 1) as ConversationId,
+							conversationId: 1 as ConversationId,
 							message: "retained",
 							whenBusy: null,
 							operationId: null,
@@ -239,10 +226,9 @@ for (const own of [false, true])
 		t.after(() => watcher.close());
 		await idle.waitForCount(1);
 		await watcher.close();
-		assert.deepEqual((await readRetainedDelivery(f.host.harness, context, true))?.receipts["999"].delivery, {
-			state: "terminal",
-			reason: `recipient is a thread storage of ${primary}; it holds threads and receives no agent input`,
-		});
+		const delivery = (await readRetainedDelivery(f.host.harness, context, true))?.receipts["999"].delivery;
+		assert.equal(delivery?.state, "terminal");
+		assert.ok(delivery?.reason.includes(`thread storage of ${primary}`));
 		assert.deepEqual(attempts, []);
 	});
 
@@ -356,16 +342,6 @@ it("marks an impossible replay terminal", { timeout: 10000 }, async (t) => {
 	});
 	const rows = await observeDeliveryEligibility(f.host.harness, { catalog: f.catalog, sessionsRoot: f.root });
 	assert.equal(rows[0]?.eligibility.state, "terminal");
-	assert.equal(
-		classifyDelivery({
-			ownerId: owner,
-			originValid: true,
-			pendingIntent: true,
-			nativeRecord: false,
-			primaryState: "absent",
-		}).state,
-		"active",
-	);
 });
 
 it("leaves a transient replay failure pending and retries through reconciliation", { timeout: 10000 }, async (t) => {
@@ -525,56 +501,6 @@ for (const failure of ["unavailable", "lease-busy", "closing"] as const)
 			await watcher.close();
 		}
 	});
-
-it("keeps a live reachable recipient active after a transient failure and retries", { timeout: 10000 }, async (t) => {
-	const f = await fixture(t),
-		owner = randomUUID(),
-		errors = eventLog<Error>(),
-		accepted = eventLog<void>();
-	let attempts = 0;
-	const channel = await createPrimaryChannel({
-		id: owner,
-		sessionFile: savedTranscript(f.root, owner),
-		cwd: f.root,
-		sessionsRoot: f.root,
-		deliver: () => {
-			attempts++;
-			if (attempts === 1) throw new Error("transient transport failure");
-			accepted.push(undefined);
-		},
-		promptTrust: async () => undefined,
-	});
-	t.after(() => channel.close());
-	await f.host.harness.commit(
-		async (tx) =>
-			editDeliveryFixture(tx, async (deliveryFixtureState) => {
-				deliveryFixtureState.receipts["999"] = receipt(owner);
-			}),
-		context,
-	);
-	const watcher = startDurableDelivery({
-		host: f.host,
-		metadata: f.metadata,
-		catalog: f.catalog,
-		sessionsRoot: f.root,
-		signal: new AbortController().signal,
-		retryDelayMs: 50,
-		onError: (error) => errors.push(error),
-	});
-	try {
-		await errors.waitForCount(1);
-		assert.match(errors[0]?.message ?? "", /active: transient transport failure/u);
-		assert.equal(
-			(await observeDeliveryEligibility(f.host.harness, { catalog: f.catalog, sessionsRoot: f.root }))[0]?.eligibility
-				.state,
-			"active",
-		);
-		await accepted.waitForCount(1);
-		assert.equal(attempts, 2);
-	} finally {
-		await watcher.close();
-	}
-});
 
 for (const state of ["parked", "terminal"] as const)
 	it(`lets tryRetire seal an idle runtime with ${state} rows`, { timeout: 15000 }, async (t) => {

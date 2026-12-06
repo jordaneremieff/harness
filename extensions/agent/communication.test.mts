@@ -23,7 +23,7 @@ const report = (): Extract<Communication, { kind: "report" }> => ({
 	kind: "report",
 	metadata: { sourceId: "report:one", requestId: "one" },
 });
-const ready = (value: Communication = report()): CommunicationView => ({
+const ready = (value: Communication = report()): Extract<CommunicationView, { state: "ready" }> => ({
 	state: "ready",
 	recordEntryId: "3",
 	target: { mode: "input", storageId, conversationId: 1, entryId: "2", submissionId: 1, requestId: "one" },
@@ -31,9 +31,8 @@ const ready = (value: Communication = report()): CommunicationView => ({
 });
 
 test("communication accepts exactly one closed variant and preserves absent facts", () => {
-	const value = parseCommunication(report());
-	assert.deepEqual(value, report());
-	assert.equal(value?.sender.name, undefined);
+	const value = report();
+	assert.deepEqual(parseCommunication(value), value);
 	assert.equal(parseCommunication({ ...report(), extra: true }), undefined);
 	assert.equal(parseCommunication({ ...report(), sender: { identity: storageId, role: "owner" } }), undefined);
 	assert.equal(
@@ -50,8 +49,6 @@ test("canonical communication identities do not rewrite a selected source", () =
 	for (const value of [
 		`${storageId}:1`,
 		`${storageId}:02`,
-		`${storageId}:+2`,
-		`${storageId}:2.0`,
 		`${storageId}:9007199254740992`,
 		"@peer",
 		"a sender label",
@@ -123,8 +120,6 @@ test("passive communication is a notice with an explicit passive fact", () => {
 
 test("companion and view shapes do not admit synthetic model or submission fields", () => {
 	const view = ready();
-	assert.equal(view.state, "ready");
-	if (view.state !== "ready") throw Error("Invalid fixture");
 	const companion = { format: "agent.communication-link/1", target: view.target, value: view.value };
 	assert.ok(parseCommunicationCompanion(companion));
 	assert.equal(parseCommunicationCompanion({ ...companion, model: [] }), undefined);

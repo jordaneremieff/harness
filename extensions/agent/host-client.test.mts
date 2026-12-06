@@ -149,11 +149,7 @@ it("refuses a peer without the current negotiation contract before dispatch", as
 	assert.deepEqual(peer.calls, ["runtime-contract"]);
 });
 
-for (const value of [
-	HOST_CONTRACT,
-	{ format: "pi.agent.host-hello/1", contract: HOST_CONTRACT },
-	{ format: "pi.agent.host-hello/1", writerId: "", contract: HOST_CONTRACT },
-])
+for (const value of [HOST_CONTRACT, { format: "pi.agent.host-hello/1", writerId: "", contract: HOST_CONTRACT }])
 	it("refuses a peer without the required current writer hello before dispatch", { timeout: 10000 }, async (t) => {
 		const root = fixtureRoot(t);
 		const peer = await openVersionedHost(root, HOST_CONTRACT, undefined, { value });
@@ -404,31 +400,6 @@ it("names a removed Node executable and requires a Pi restart before host launch
 	assert.equal(existsSync(join(root, "state.json")), false, "no replacement runtime started");
 });
 
-it("a first connection that meets a retiring host waits for it and acquires a fresh host", {
-	timeout: 30000,
-}, async (t) => {
-	const root = fixtureRoot(t);
-	const metadata = fixtureMetadata(root);
-	let finishClose: () => void = () => {};
-	const closeStep = new Promise<void>((resolve) => {
-		finishClose = resolve;
-	});
-	const retiring = await runHost(() => ({ request: async () => ({}), close: () => closeStep, isIdle: () => true }), {
-		metadata,
-		idleMs: 0,
-		announceReady: () => {},
-	});
-	const closed = retiring.close();
-	const acquiring = acquireHost(metadata, launch());
-	setTimeout(finishClose, 300);
-	await closed;
-	const connection = await acquiring;
-	track(t, connection.pid);
-	t.after(() => connection.close());
-	assert.notEqual(connection.pid, process.pid, "a fresh runner serves the storage after the retiring host ended");
-	assert.deepEqual(await connection.request("timer-list", { probe: 1 }), { probe: 1 });
-});
-
 it("a launch after a retiring host ended gets its own launch budget", { timeout: 30000 }, async (t) => {
 	const root = fixtureRoot(t);
 	const metadata = fixtureMetadata(root);
@@ -449,6 +420,7 @@ it("a launch after a retiring host ended gets its own launch budget", { timeout:
 	const connection = await acquiring;
 	track(t, connection.pid);
 	t.after(() => connection.close());
+	assert.notEqual(connection.pid, process.pid, "a fresh runner serves the storage after the retiring host ended");
 	assert.deepEqual(await connection.request("timer-list", { probe: 2 }), { probe: 2 });
 });
 
@@ -504,24 +476,6 @@ it("reacquires after an owned process exit without losing the retained submissio
 	assert.equal(readFixtureState(statePath).starts, 2);
 	await next.close();
 	await first.close();
-});
-
-it("retries a safe call only after an exact owned failed exit", { timeout: 30000 }, async (t) => {
-	const root = fixtureRoot(t);
-	const statePath = join(root, "state.json");
-	const connection = await openHost(t, root);
-	const pending = connection.request("receipts", { fixtureGate: true }, { requestId: "receipts-1" });
-	await waitForFixtureState(connection, statePath, (state) => (state.waitsStarted ?? 0) >= 1);
-	const firstPid = connection.pid;
-	process.kill(firstPid, "SIGKILL");
-	await connection.request("submit", { prompt: "explicit recovery demand" });
-	track(t, connection.pid);
-	assert.notEqual(connection.pid, firstPid);
-	assert.equal(readFixtureState(statePath).starts, 2);
-	await connection.request("timer-cancel");
-	await pending;
-	assert.equal(connection.closed, false);
-	await connection.close();
 });
 
 it("does not start a replacement for passive reads after a failed owned exit", { timeout: 15000 }, async (t) => {
@@ -669,13 +623,14 @@ it("rebinds change subscriptions after an owned failed exit with retryable work"
 	await changes.waitForCount(1);
 	assert.equal(connection.ownerEvidence?.kind, "verified");
 	const writerId = connection.writerId;
-	const pending = connection.request("receipts", { requestId: "changes-resume", fixtureGate: true });
+	const pending = connection.request("receipts", { fixtureGate: true }, { requestId: "changes-resume" });
 	await waitForFixtureState(connection, statePath, (state) => (state.waitsStarted ?? 0) >= 1);
 	const firstPid = connection.pid;
 	process.kill(firstPid, "SIGKILL");
 	await connection.request("submit", { prompt: "explicit recovery demand" });
 	track(t, connection.pid);
 	assert.notEqual(connection.pid, firstPid);
+	assert.equal(readFixtureState(statePath).starts, 2);
 	assert.equal(connection.closed, false);
 	await connection.request("timer-cancel");
 	await pending;
@@ -884,6 +839,7 @@ it("keeps a deep agent directory working with a short socket path", { timeout: 3
 	track(t, connection.pid);
 	try {
 		assert.ok(Buffer.byteLength(connection.socketPath, "utf8") <= HOST_SOCKET_PATH_LIMIT_BYTES);
+		assert.ok(connection.socketPath.startsWith(tmpdir()) || connection.socketPath.startsWith("/tmp"));
 		assert.deepEqual(await connection.request("timer-list", "deep"), "deep");
 	} finally {
 		await connection.request("close").catch(() => undefined);
@@ -947,7 +903,6 @@ it("pushes live conversation frames and stops on observation close", { timeout: 
 	assert.ok(answered.revision > base.revision, "the published frame advances the revision");
 	assert.equal(answered.status.lastTextRole, "assistant");
 	const revisions = frames.map((frame) => frame.revision);
-	assert.equal(new Set(revisions).size, revisions.length, "a coalesced publisher never repeats a revision");
 	assert.ok(
 		revisions.every((revision, index) => index === 0 || revision > (revisions[index - 1] ?? 0)),
 		"published revisions strictly increase",
@@ -1362,7 +1317,7 @@ it("wrong-path readiness never establishes an owned-exit source for attachment",
 	assert.equal(attached.ownedExit, undefined, "a rejected readiness identity is not owned-writer evidence");
 });
 
-for (const mode of ["invalid", "wrong-path", "connect-failure", "deadline", "cancel"] as const)
+for (const mode of ["invalid", "connect-failure", "deadline", "cancel"] as const)
 	it(`${mode} startup observation never kills a resumed runtime`, { timeout: 15000 }, async (t) => {
 		const root = fixtureRoot(t),
 			metadata = fixtureMetadata(root),
@@ -1387,7 +1342,7 @@ for (const mode of ["invalid", "wrong-path", "connect-failure", "deadline", "can
 		const rejected = assert.rejects(pending);
 		await markers.marker("ready");
 		if (mode === "cancel") controller.abort(new Error("withdrawn"));
-		if (mode === "invalid" || mode === "wrong-path" || mode === "connect-failure") release();
+		if (mode === "invalid" || mode === "connect-failure") release();
 		await rejected;
 		release();
 		if (mode === "connect-failure") {

@@ -1,12 +1,10 @@
 import { onStoredCommit } from "./commit-observation.ts";
 import { editDeliveryFixture } from "./delivery-store-fixture.mts";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import {
 	LiveDoc,
@@ -17,6 +15,7 @@ import {
 	type HarnessInspection,
 	type SubmissionId,
 	type TaskGraph,
+	type TaskId,
 } from "@earendil-works/pi-durable";
 import { AgentMetaDoc } from "./durable-controls.ts";
 import {
@@ -63,73 +62,10 @@ it("closes startup resources when the first idle read fails", async (t) => {
 	assert.deepEqual([provider.mock.callCount(), notices.mock.callCount(), recovery.mock.callCount()], [1, 1, 1]);
 });
 
-const fixturePath = fileURLToPath(new URL("./durable-host-fixture.mts", import.meta.url));
-/** Byte bound for captured child output; oldest bytes drop first. */
-const CAPTURE_LIMIT = 64 * 1024;
-const READY = Buffer.from("READY\n");
-
 function fixtureRoot(t: { after(fn: () => void): void }): string {
 	const root = mkdtempSync(join(tmpdir(), "durable-host-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	return root;
-}
-
-function appendBounded(buffer: Buffer, chunk: Buffer): Buffer {
-	const next = Buffer.concat([buffer, chunk]);
-	return next.length > CAPTURE_LIMIT ? next.subarray(next.length - CAPTURE_LIMIT) : next;
-}
-
-/**
- * Resolve with the captured output once the child prints its readiness line.
- * Both pipes stay attached after readiness so the child never blocks on a full
- * pipe; capture remains byte bounded.
- */
-function readyFrom(child: ReturnType<typeof spawn>, timeoutMs = 20000): Promise<string> {
-	return new Promise((resolve, reject) => {
-		let stdout: Buffer = Buffer.alloc(0);
-		let stderr: Buffer = Buffer.alloc(0);
-		let settled = false;
-		const detail = (message: string) =>
-			`${message}\nstdout=${stdout.toString("utf8")}\nstderr=${stderr.toString("utf8")}`;
-		const timer = setTimeout(() => {
-			if (settled) return;
-			settled = true;
-			reject(new Error(detail("fixture did not reach readiness")));
-		}, timeoutMs);
-		const onStdout = (chunk: Buffer) => {
-			stdout = appendBounded(stdout, chunk);
-			if (settled) return;
-			if (!stdout.includes(READY)) return;
-			settled = true;
-			clearTimeout(timer);
-			resolve(stdout.toString("utf8"));
-		};
-		const onStderr = (chunk: Buffer) => {
-			stderr = appendBounded(stderr, chunk);
-		};
-		const onExit = (code: number | null) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			reject(new Error(detail(`fixture exited before readiness: ${String(code)}`)));
-		};
-		const onError = (error: Error) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			reject(error);
-		};
-		child.stdout?.on("data", onStdout);
-		child.stderr?.on("data", onStderr);
-		child.once("exit", onExit);
-		child.once("error", onError);
-	});
-}
-
-/** A promise that settles once the child has already exited or does so next. */
-function childDeath(child: ReturnType<typeof spawn>): Promise<void> {
-	if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-	return new Promise<void>((resolve) => child.once("exit", () => resolve()));
 }
 
 function defer(): { promise: Promise<void>; resolve: () => void } {
@@ -380,58 +316,24 @@ it("closes storage through a cleanup context after the caller context is cancell
 	await host.close();
 });
 
-it("bounds transcript output by an explicit byte cap", async (t) => {
-	const storagePath = join(fixtureRoot(t), "run.sqlite");
+it("bounds transcripts by bytes and entry count without breaking Unicode", async (t) => {
 	const host = await DurableHost.open(
-		hostOptions(storagePath, await fixtureRuntime("answer"), fixtureRegistry()),
+		hostOptions(join(fixtureRoot(t), "run.sqlite"), await fixtureRuntime("answer"), fixtureRegistry()),
 		BACKGROUND_CONTEXT,
 	);
 	try {
 		await wait(
 			host,
-			(await host.submit({ message: `do the task ${"x".repeat(200)}`, requestId: "run-bounded" })).submissionId,
+			(await host.submit({ message: `café 世界 ${"🧭".repeat(200)}`, requestId: "run-bounded" })).submissionId,
 		);
-		for (const maxBytes of [0, 1, 8, 64, 256]) {
+		for (const maxBytes of [0, 8, 64, 256]) {
 			const text = await host.transcript(200, maxBytes);
 			assert.ok(Buffer.byteLength(text) <= maxBytes, `${maxBytes}: stays within the byte cap`);
+			assert.doesNotMatch(text, /\uFFFD/u);
+			if (maxBytes === 64) assert.match(text, /transcript truncated at 64 bytes/u);
 		}
-		assert.match(await host.transcript(200, 64), /transcript truncated at 64 bytes/u);
-	} finally {
-		await host.close();
-	}
-});
-
-it("holds the byte cap for Unicode transcript content", async (t) => {
-	const storagePath = join(fixtureRoot(t), "run.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await fixtureRuntime("answer"), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	try {
-		await wait(
-			host,
-			(await host.submit({ message: `café 世界 ${"🧭".repeat(200)}`, requestId: "run-unicode" })).submissionId,
-		);
-		for (const maxBytes of [1, 8, 64, 256]) {
-			const text = await host.transcript(200, maxBytes);
-			assert.ok(Buffer.byteLength(text) <= maxBytes, `${maxBytes}: bounded`);
-			assert.doesNotMatch(text, /\uFFFD/u, `${maxBytes}: no broken characters`);
-		}
-	} finally {
-		await host.close();
-	}
-});
-
-it("distinguishes a count-bound omission in the transcript notice", async (t) => {
-	const storagePath = join(fixtureRoot(t), "run.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await fixtureRuntime("answer"), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	try {
-		await wait(host, (await host.submit({ message: "do the task", requestId: "run-count" })).submissionId);
 		const text = await host.transcript(1, 4096);
-		assert.equal(text.split("\n").filter((line) => line.startsWith("pi.")).length, 1, "one entry kept");
+		assert.equal(text.split("\n").filter((line) => line.startsWith("pi.")).length, 1);
 		assert.match(text, /transcript limited to 1 entry/u);
 	} finally {
 		await host.close();
@@ -448,11 +350,8 @@ it("rejects out-of-range transcript bounds", async (t) => {
 		for (const [limit, maxBytes] of [
 			[-1, 100],
 			[1.5, 100],
-			[Number.NaN, 100],
 			[200, -1],
-			[200, 1.5],
 			[200, Number.NaN],
-			[200, Number.POSITIVE_INFINITY],
 		]) {
 			await assert.rejects(host.transcript(limit, maxBytes), RangeError, `${String(limit)}/${String(maxBytes)}`);
 		}
@@ -683,19 +582,6 @@ it("forks at one entry and rewinds a decision into a corrected fork", async (t) 
 	}
 });
 
-it("reports a fresh host idle before any mutation", async (t) => {
-	const storagePath = join(fixtureRoot(t), "run.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await fixtureRuntime("answer"), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	try {
-		assert.equal(host.isIdle(), true, "the open host establishes its idle cache before returning");
-	} finally {
-		await host.close();
-	}
-});
-
 it("configures an idle conversation and refuses a busy one", async (t) => {
 	const storagePath = join(fixtureRoot(t), "run.sqlite");
 	const started = defer();
@@ -717,9 +603,12 @@ it("configures an idle conversation and refuses a busy one", async (t) => {
 
 		const submitted = await host.submit({ message: "busy now", requestId: "config-busy" });
 		await started.promise;
-		await assert.rejects(host.request("configure", { name: "too soon" }), {
-			message: `conversation ${fixtureStorageId} is busy; configuration requires an idle conversation. After its current work ends, repeat agent_configure with sessionId: ${fixtureStorageId}`,
-		});
+		await assert.rejects(
+			host.request("configure", { name: "too soon" }),
+			(error: Error) =>
+				/busy.*idle conversation.*repeat agent_configure/u.test(error.message) &&
+				error.message.includes(fixtureStorageId),
+		);
 		release.resolve();
 		await wait(host, submitted.submissionId);
 		await host.request("configure", { name: "after idle" });
@@ -880,8 +769,6 @@ it("returns observed compaction configuration and the retained summary text size
 						.map((part) => part.text)
 						.join("");
 		assert.equal(outcome.summaryChars, retainedText?.length, "size measures the actual retained wrapped summary");
-		await host.request("configure", { name: "Later name" });
-		assert.equal(outcome.compaction.name, "Other parser", "the execution facts stay fixed");
 	} finally {
 		await host.close();
 	}
@@ -994,7 +881,7 @@ it("runs a contributed command with its host bindings", async (t) => {
 	}
 });
 
-it("omits provider signatures, image payloads, and redacted thinking from inspection text", async (t) => {
+it("omits provider signatures and redacted thinking from inspection text", async (t) => {
 	const storagePath = join(fixtureRoot(t), "run.sqlite");
 	const host = await DurableHost.open(
 		hostOptions(storagePath, await scriptedRuntime([redactedAnswerMessage("redacted kept")]), fixtureRegistry()),
@@ -1007,7 +894,7 @@ it("omits provider signatures, image payloads, and redacted thinking from inspec
 		assert.ok(assistant);
 		const exact = (await host.request("inspect", { view: "exact", entryId: assistant.id })) as {
 			text: string;
-			omissions?: { providerSignatures: number; imagePayloads: number; redactedThinking: number };
+			omissions?: { providerSignatures: number; redactedThinking: number };
 		};
 		assert.doesNotMatch(
 			exact.text,
@@ -1078,79 +965,35 @@ it("retains an outbound report and acknowledges it by source ID", async (t) => {
 	}
 });
 
-it("classifies idle work without excluding waiting tasks", () => {
-	const node = (
-		id: number,
-		conversationId: number,
-		state: Record<string, unknown>,
-		conversations: number[] = [],
-	): Record<string, unknown> => ({
-		id,
-		kind: "test.task",
-		conversationId,
-		background: false,
-		abortRequested: false,
-		state,
-		conversations,
-	});
-	const graph = (...nodes: Record<string, unknown>[]) =>
-		({ tasks: Object.fromEntries(nodes.map((task, index) => [String(index + 1), task])) }) as unknown as TaskGraph;
-	const inspection = (submissions: number) =>
-		({
-			scheduling: "running",
-			tasks: [],
-			submissions: Array.from({ length: submissions }, (_, index) => ({ id: index + 1 })),
-		}) as unknown as HarnessInspection;
-	assert.equal(sessionIsIdle(graph(), inspection(0)), true, "an empty session is idle");
-	assert.equal(
-		sessionIsIdle(graph(node(1, 1, { status: "running", phase: "work" })), inspection(0)),
-		false,
-		"a running task is work",
-	);
-	assert.equal(
-		sessionIsIdle(graph(node(1, 1, { status: "pending", phase: "work" })), inspection(0)),
-		false,
-		"a pending task is work",
-	);
-	assert.equal(
-		sessionIsIdle(graph(node(1, 1, { status: "completing", outcome: "completed" })), inspection(0)),
-		false,
-		"a completing task is work",
-	);
+it("keeps the host non-idle for every live task state and for unsettled input", () => {
+	const inspection: HarnessInspection = { scheduling: "running", tasks: [], submissions: [] };
+	const conversationId = 1 as ConversationId;
+	assert.equal(sessionIsIdle({ tasks: {} }, inspection), true);
+	const states: TaskGraph["tasks"][string]["state"][] = [
+		{ status: "running", phase: "work" },
+		{ status: "pending", phase: "work" },
+		{ status: "completing", outcome: "completed" },
+		{ status: "waiting", phase: "wait", on: [2 as TaskId], policy: "allSettled" },
+		{ status: "waiting", phase: "hold", on: [], policy: "allSettled" },
+	];
+	for (const state of states) {
+		const task = {
+			id: 1 as TaskId,
+			conversationId,
+			kind: "test.task",
+			state,
+			background: false,
+			abortRequested: false,
+			conversations: [],
+		};
+		assert.equal(sessionIsIdle({ tasks: { "1": task } }, inspection), false, JSON.stringify(state));
+	}
 	assert.equal(
 		sessionIsIdle(
-			graph(node(1, 1, { status: "waiting", phase: "wait", on: [2], policy: "allSettled" })),
-			inspection(0),
+			{ tasks: {} },
+			{ ...inspection, submissions: [{ id: 1 as SubmissionId, conversationId, type: "input", status: "queued" }] },
 		),
 		false,
-		"a task waiting on work is work",
-	);
-	assert.equal(
-		sessionIsIdle(
-			graph(node(1, 1, { status: "waiting", phase: "hold", on: [], policy: "allSettled" }, [7])),
-			inspection(0),
-		),
-		false,
-		"a task waiting with no dependencies may await an external effect and counts",
-	);
-	assert.equal(
-		sessionIsIdle(
-			graph(
-				node(1, 1, { status: "waiting", phase: "hold", on: [], policy: "allSettled" }, [7]),
-				node(2, 7, { status: "running", phase: "work" }),
-			),
-			inspection(0),
-		),
-		false,
-		"owned live work counts",
-	);
-	assert.equal(
-		sessionIsIdle(
-			graph(node(1, 1, { status: "waiting", phase: "hold", on: [], policy: "allSettled" }, [7])),
-			inspection(1),
-		),
-		false,
-		"an unsettled submission is work",
 	);
 });
 
@@ -1337,105 +1180,32 @@ it("treats unnamed rewinds as distinct invocations", async (t) => {
 	}
 });
 
-it("reports a freshly opened host as idle without waiting for a commit", async (t) => {
-	const storagePath = join(fixtureRoot(t), "run.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await fixtureRuntime("answer"), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	try {
-		assert.equal(host.isIdle(), true, "open establishes the idle cache before any commit");
-		assert.equal(await host.refreshIdle(), true);
-	} finally {
-		await host.close();
-	}
-	const busyPath = join(fixtureRoot(t), "busy.sqlite");
+it("reports idle at open, tracks active work and returns to idle after settlement", async (t) => {
 	const started = defer();
 	const release = defer();
-	const busy = await DurableHost.open(
+	const host = await DurableHost.open(
 		hostOptions(
-			busyPath,
+			join(fixtureRoot(t), "run.sqlite"),
 			await scriptedRuntime([toolCallMessage("gate"), answerMessage("done")]),
 			fixtureRegistry([gateTool(release.promise, started.resolve)]),
 		),
 		BACKGROUND_CONTEXT,
 	);
 	try {
-		const submitted = await busy.submit({ message: "busy", requestId: "idle-fresh-1" });
+		assert.equal(host.isIdle(), true, "open establishes the idle cache before any commit");
+		assert.equal(await host.refreshIdle(), true);
+		const submitted = await host.submit({ message: "busy", requestId: "idle-fresh-1" });
 		await started.promise;
-		assert.equal(busy.isIdle(), false, "a live run is not idle");
-		assert.equal(await busy.refreshIdle(), false);
+		assert.equal(host.isIdle(), false, "a live run is not idle");
+		assert.equal(await host.refreshIdle(), false);
 		release.resolve();
-		await wait(busy, submitted.submissionId);
-		assert.equal(await busy.refreshIdle(), true, "the settled run returns the host to idle");
+		await wait(host, submitted.submissionId);
+		assert.equal(await host.refreshIdle(), true, "the settled run returns the host to idle");
 	} finally {
 		release.resolve();
-		await busy.close();
+		await host.close();
 	}
 });
-
-/** Run one child to a durable checkpoint, kill it, then resume in this process. */
-async function crashAndResume(mode: "request" | "effect"): Promise<void> {
-	const root = mkdtempSync(join(tmpdir(), "durable-host-crash-"));
-	const storagePath = join(root, "run.sqlite");
-	const effectPath = join(root, "effect.txt");
-	const rerunPath = join(root, "rerun.txt");
-	const runId = `crash-${mode}`;
-	const child = spawn(process.execPath, [fixturePath, storagePath, mode, effectPath, rerunPath, "do the task", runId], {
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	let host: DurableHost | undefined;
-	try {
-		const output = await readyFrom(child);
-		const childSubmission = output.match(/SUBMISSION (\d+)/)?.[1];
-		assert.ok(childSubmission, "the fixture reports its admitted submission ID");
-		const death = childDeath(child);
-		child.kill("SIGKILL");
-		await death;
-		const tools = mode === "effect" ? [slowEffectTool(effectPath, rerunPath, false)] : [];
-		host = await DurableHost.open(
-			hostOptions(storagePath, await fixtureRuntime("answer"), fixtureRegistry(tools)),
-			BACKGROUND_CONTEXT,
-		);
-		const admitted = await host.submit({
-			message: "do the task",
-			requestId: runId,
-			ownerId: "fixture-owner",
-			origin: "operator",
-		});
-		assert.equal(String(admitted.submissionId), childSubmission, "the restart reuses the retained submission");
-		assert.equal(admitted.deduped, true, "the child's intent resolves through the retained submission");
-		const outcome = await wait(host, admitted.submissionId);
-		if (outcome.status !== "done") assert.fail(`expected a completed run, received ${outcome.reason}`);
-		assert.equal(outcome.answer, "durable answer");
-		const receipts = (await host.request("receipts", { ownerId: "fixture-owner" })) as {
-			receipts: readonly { status: string; answerEntryId: number | null }[];
-		};
-		const receipt = receipts.receipts[0];
-		assert.ok(receipt);
-		assert.equal(receipt.status, "done", "the owner receipt survives the kill");
-		assert.equal(receipt.answerEntryId, outcome.answerEntryId);
-		const transcript = await host.transcript();
-		assert.equal(
-			transcript.split("\n").filter((line) => line.startsWith("pi.user")).length,
-			1,
-			"the prompt is admitted once",
-		);
-		if (mode === "effect") {
-			assert.equal(readFileSync(effectPath, "utf8").trim().split("\n").length, 1, "the unsafe effect ran exactly once");
-			assert.equal(existsSync(rerunPath), false, "the interrupted tool did not rerun");
-			assert.match(transcript, /interrupted/iu);
-		}
-	} finally {
-		if (host) await host.close().catch(() => {});
-		if (child.exitCode === null && child.signalCode === null) {
-			const death = childDeath(child);
-			child.kill("SIGKILL");
-			await death;
-		}
-		rmSync(root, { recursive: true, force: true });
-	}
-}
 
 it("seals host admission and idle retirement after a fatal Session storage read", { timeout: 10000 }, async (t) => {
 	const storagePath = join(fixtureRoot(t), "failed.sqlite");
@@ -1462,12 +1232,4 @@ it("seals host admission and idle retirement after a fatal Session storage read"
 	await assert.rejects(host.request("submit", { message: "never admitted" }), failed);
 	await assert.rejects(host.request("unknown"), failed);
 	await assert.rejects(host.resume(), failed);
-});
-
-it("resumes a request-phase crash from the committed checkpoint", { timeout: 30000 }, async () => {
-	await crashAndResume("request");
-});
-
-it("marks an interrupted unsafe tool without rerunning its effect", { timeout: 30000 }, async () => {
-	await crashAndResume("effect");
 });

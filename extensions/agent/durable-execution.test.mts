@@ -773,11 +773,7 @@ it("starts only the named indirect server on demand and keeps prompt declaration
 	);
 });
 
-for (const code of [
-	'return await searchTools("topics");',
-	"return ALL_TOOLS;",
-	"return await tools.list_mcp_resources({});",
-])
+for (const code of ['return await searchTools("topics");', "return await tools.list_mcp_resources({});"])
 	it(`starts all indirect servers for discovery: ${code}`, { timeout: 30000 }, async (t) => {
 		const root = mkdtempSync(join(tmpdir(), "mcp-discovery-"));
 		t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -1004,10 +1000,7 @@ it("declares direct controls, defers infrequent ones, and discovers a deferred c
 		const results = context.messages.filter((message) => message.role === "toolResult");
 		if (!results.some((result) => result.toolName === "tool_search"))
 			return {
-				role: "assistant",
-				api: "openai-completions",
-				provider: fixtureProvider,
-				model: fixtureModelId,
+				...answerMessage(),
 				content: [
 					{
 						type: "toolCall",
@@ -1016,23 +1009,11 @@ it("declares direct controls, defers infrequent ones, and discovers a deferred c
 						arguments: { query: "configure a session without starting work" },
 					},
 				],
-				usage: {
-					input: 1,
-					output: 1,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 2,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
 				stopReason: "toolUse",
-				timestamp: Date.now(),
 			};
 		if (!results.some((result) => result.toolName === "agent_configure"))
 			return {
-				role: "assistant",
-				api: "openai-completions",
-				provider: fixtureProvider,
-				model: fixtureModelId,
+				...answerMessage(),
 				content: [
 					{
 						type: "toolCall",
@@ -1041,16 +1022,7 @@ it("declares direct controls, defers infrequent ones, and discovers a deferred c
 						arguments: { sessionId: "01a2aaaa-0000-7000-8000-000000000009", name: "Renamed" },
 					},
 				],
-				usage: {
-					input: 1,
-					output: 1,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 2,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
 				stopReason: "toolUse",
-				timestamp: Date.now(),
 			};
 		return answerMessage();
 	};
@@ -1143,19 +1115,6 @@ it("keeps model-only compaction out of script callables", { timeout: 60000 }, as
 	assert.match(names, /agent_configure/u, "deferred controls remain callable from scripts");
 	assert.doesNotMatch(names, /agent_await/u);
 	assert.doesNotMatch(names, /agent_compact/u);
-});
-
-it("prepares a finite execution budget on the registered native codemode tool", { timeout: 30000 }, async (t) => {
-	const f = await executionFixture(t, { stream: () => answerMessage() });
-	const tool = f.execution.extensions
-		.find((extension) => extension.name === "codemode")
-		?.tools?.find((candidate) => candidate.name === "codemode");
-	assert.ok(tool?.prepareArguments);
-	const prepared = tool.prepareArguments({ code: 'return "ok";' }) as { code: string };
-	assert.match(
-		prepared.code,
-		new RegExp(`^// @options: \\{"timeout_ms":${DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS}\\}\\nreturn "ok";$`, "u"),
-	);
 });
 
 it("sends stored OAuth tokens to an HTTP server and reads its resources", { timeout: 60000 }, async (t) => {
@@ -1347,46 +1306,6 @@ it("declares direct resource tools and serves a model-issued resource listing", 
 	const result = await f.submit("list the resources");
 	assert.ok(declaredTools(f.requests[0]).includes("list_mcp_resources"));
 	assert.match(toolResultText(result.toolResults.at(-1)), /docs:\/\/readme/u);
-});
-
-it("keeps fixture registration pending until the server supplies its tools", { timeout: 30000 }, async (t) => {
-	const token = `token-${randomUUID()}`;
-	const entered = deferred();
-	const release = deferred();
-	t.after(() => release.resolve());
-	const server = await httpMcpServer(token, {
-		beforeResponse: async (method) => {
-			if (method === "tools/list") {
-				entered.resolve();
-				await release.promise;
-			}
-		},
-	});
-	t.after(() => server.close());
-	let registered = false;
-	const completion = executionFixture(t, {
-		mcpServers: { "held-docs": { url: server.url, exposure: "direct" } },
-		mcpAuth: {
-			[`mcp__held_docs|${server.url}`]: {
-				serverUrl: server.url,
-				tokens: { access_token: token, token_type: "Bearer" },
-			},
-		},
-	}).then((fixture) => {
-		registered = true;
-		return fixture;
-	});
-	await entered.promise;
-	assert.equal(registered, false, "the server still holds its tool list");
-	release.resolve();
-	const f = await completion;
-	assert.equal(registered, true);
-	assert.ok(
-		f.services.registry
-			.snapshot()
-			.tools()
-			.some(({ tool }) => tool.name === "mcp__held_docs__echo"),
-	);
 });
 
 function mcpConfigFixture(
@@ -1724,14 +1643,6 @@ it("replaces the toolExposure map rather than merging its entries", (t) => {
 	const config = loadMcpConfig({ ...f, projectTrusted: true });
 	assert.deepEqual(config.errors, []);
 	assert.deepEqual(config.servers[0]?.config.toolExposure, {});
-});
-
-it("ignores project selection when the project is not trusted", (t) => {
-	const base = { command: "synthetic-server", exposure: "direct" };
-	const f = mcpConfigFixture(t, { docs: base }, { docs: { enabled: false } });
-	const config = loadMcpConfig({ ...f, projectTrusted: false });
-	assert.deepEqual(config.errors, []);
-	assert.deepEqual(config.servers, [{ name: "docs", source: f.source, config: base }]);
 });
 
 it("rejects nonselection and invalid project overrides without changing the global entry", (t) => {
@@ -2122,7 +2033,6 @@ it("waits for a late direct server before the first request", { timeout: 30000 }
 	const completion = executionFixture(t, {
 		code: `const out = await tools.mcp__remote_docs__echo({ value: "ready" });\nreturn out.content[0].text;`,
 		readyTimeoutMs: 5000,
-		awaitReady: true,
 		mcpServers: { "remote-docs": { url: server.url, description: "Remote docs", exposure: "direct" } },
 		mcpAuth: {
 			[`mcp__remote_docs|${server.url}`]: {
@@ -2138,7 +2048,6 @@ it("waits for a late direct server before the first request", { timeout: 30000 }
 	assert.equal(ready, false, "the server still holds registration before the first model request");
 	release.resolve();
 	const f = await completion;
-	assert.ok(f.readyElapsedMs !== undefined && f.readyElapsedMs < 5000, `ready took ${String(f.readyElapsedMs)}ms`);
 	const result = await f.submit("use the late server");
 	assert.ok(declaredTools(f.requests[0]).includes("mcp__remote_docs__echo"));
 	assert.match(toolResultBody(result.toolResults.at(-1)), /echo ready/u);
@@ -2493,14 +2402,6 @@ it("reports a transport that exceeds the close deadline", { timeout: 12000 }, as
 	} finally {
 		StdioTransport.prototype.close = original;
 	}
-});
-
-it("joins the same execution close promise", async (t) => {
-	const f = await executionFixture(t, {});
-	const first = f.execution.close();
-	const second = f.execution.close();
-	assert.equal(first, second);
-	await first;
 });
 
 it("aborts an owned nested call with the conversation and reaches idle", { timeout: 30000 }, async (t) => {

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import register from "./index.ts";
 import { AgentManager } from "./manager.ts";
@@ -12,7 +12,77 @@ import {
 	createPrimaryChannel,
 	primaryEndpointPath,
 	readPrimaryEndpointDescriptor,
+	type PrimaryChannel,
 } from "./primary-channel.ts";
+
+function channelWithClose(id: string, cwd: string, close: () => Promise<void>): PrimaryChannel {
+	return {
+		id,
+		socketPath: "unused",
+		info: () => ({
+			id,
+			cwd,
+			hostname: "fixture",
+			pid: process.pid,
+			socketPath: "unused",
+			startedAt: new Date().toISOString(),
+		}),
+		update() {},
+		publishIntent() {},
+		touch() {},
+		setObservedPurpose() {},
+		setWorkRefs() {},
+		close,
+	};
+}
+
+async function ordinaryEvents(t: TestContext, root: string, createManager: () => AgentManager, release?: () => void) {
+	const settings = {
+		PI_AGENT_SESSIONS_DIR: root,
+		PI_CODING_AGENT_DIR: root,
+		PI_AGENT_DIR: root,
+		PI_HARNESS_FILE: join(root, "harness.json"),
+	};
+	const saved = Object.keys(settings).map((key) => [key, process.env[key]] as const);
+	Object.assign(process.env, settings);
+	writeFileSync(settings.PI_HARNESS_FILE, '{"version":1}');
+	const owners = (globalThis as unknown as Record<symbol, { managers: Map<string, AgentManager> }>)[
+		Symbol.for("pi.extension.agent.owners")
+	];
+	const manager = createManager();
+	owners.managers.set(root, manager);
+	t.after(async () => {
+		release?.();
+		try {
+			await manager.close();
+		} finally {
+			owners.managers.delete(root);
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+	const events = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<void>>();
+	await register({
+		events: { emit() {}, on: () => () => {} },
+		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void>) => {
+			events.set(name, handler);
+			return () => {};
+		},
+		registerFlag() {},
+		getFlag: () => undefined,
+		registerTool() {},
+		registerCommand() {},
+		registerShortcut() {},
+		registerMessageRenderer() {},
+		registerToolRenderer() {},
+		appendEntry() {},
+		getThinkingLevel: () => "off",
+	} as unknown as ExtensionAPI);
+	return { events, manager };
+}
 
 test("primary close awaits its endpoint removal and leaves a replacement registration intact", async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "primary-shutdown-")));
@@ -46,20 +116,6 @@ test("primary close awaits its endpoint removal and leaves a replacement registr
 
 test("ordinary shutdown awaits close even when the status callback throws", async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "primary-shutdown-handler-")));
-	const saved = new Map(
-		["PI_AGENT_SESSIONS_DIR", "PI_CODING_AGENT_DIR", "PI_AGENT_DIR", "PI_HARNESS_FILE"].map((key) => [
-			key,
-			process.env[key],
-		]),
-	);
-	process.env.PI_AGENT_SESSIONS_DIR = root;
-	process.env.PI_CODING_AGENT_DIR = root;
-	process.env.PI_AGENT_DIR = root;
-	process.env.PI_HARNESS_FILE = join(root, "harness.json");
-	writeFileSync(process.env.PI_HARNESS_FILE, '{"version":1}');
-	const owners = (globalThis as unknown as Record<symbol, { managers: Map<string, AgentManager> }>)[
-		Symbol.for("pi.extension.agent.owners")
-	];
 	let release!: () => void, started!: () => void;
 	const gate = new Promise<void>((resolve) => {
 		release = resolve;
@@ -68,60 +124,23 @@ test("ordinary shutdown awaits close even when the status callback throws", asyn
 		started = resolve;
 	});
 	let closes = 0;
-	const manager = new AgentManager({
+	const { events, manager } = await ordinaryEvents(
+		t,
 		root,
-		agentDir: root,
-		packageDir: root,
-		createPrimary: async (options) => ({
-			id: options.id,
-			socketPath: "unused",
-			info: () => ({
-				id: options.id,
-				cwd: root,
-				hostname: "fixture",
-				pid: process.pid,
-				socketPath: "unused",
-				startedAt: new Date().toISOString(),
+		() =>
+			new AgentManager({
+				root,
+				agentDir: root,
+				packageDir: root,
+				createPrimary: async ({ id }) =>
+					channelWithClose(id, root, async () => {
+						closes++;
+						started();
+						await gate;
+					}),
 			}),
-			update() {},
-			publishIntent() {},
-			touch() {},
-			setObservedPurpose() {},
-			setWorkRefs() {},
-			close: async () => {
-				closes++;
-				started();
-				await gate;
-			},
-		}),
-	});
-	owners.managers.set(root, manager);
-	t.after(async () => {
-		release();
-		await manager.close();
-		owners.managers.delete(root);
-		for (const [key, value] of saved) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-		rmSync(root, { recursive: true, force: true });
-	});
-	const events = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<void>>();
-	await register({
-		events: { emit() {}, on: () => () => {} },
-		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void>) => {
-			events.set(name, handler);
-			return () => {};
-		},
-		registerFlag() {},
-		getFlag: () => undefined,
-		registerTool() {},
-		registerCommand() {},
-		registerShortcut() {},
-		registerMessageRenderer() {},
-		registerToolRenderer() {},
-		getThinkingLevel: () => "off",
-	} as unknown as ExtensionAPI);
+		release,
+	);
 	let throwStatus = false;
 	const ctx = {
 		cwd: root,
@@ -166,26 +185,10 @@ test("primary close reports endpoint cleanup rejection", async (t) => {
 		root,
 		agentDir: root,
 		packageDir: root,
-		createPrimary: async (options) => ({
-			id: options.id,
-			socketPath: "unused",
-			info: () => ({
-				id: options.id,
-				cwd: root,
-				hostname: "fixture",
-				pid: process.pid,
-				socketPath: "unused",
-				startedAt: new Date().toISOString(),
-			}),
-			update() {},
-			publishIntent() {},
-			touch() {},
-			setObservedPurpose() {},
-			setWorkRefs() {},
-			close: async () => {
+		createPrimary: async ({ id }) =>
+			channelWithClose(id, root, async () => {
 				throw new Error("Endpoint cleanup failed");
-			},
-		}),
+			}),
 	});
 	t.after(async () => {
 		await manager.close();
@@ -218,30 +221,13 @@ test("primary shutdown waits for a channel that finishes creation after abort", 
 		root,
 		agentDir: root,
 		packageDir: root,
-		createPrimary: async (options) => {
+		createPrimary: async ({ id }) => {
 			creating();
 			await createGate;
-			return {
-				id: options.id,
-				socketPath: "unused",
-				info: () => ({
-					id: options.id,
-					cwd: root,
-					hostname: "fixture",
-					pid: process.pid,
-					socketPath: "unused",
-					startedAt: new Date().toISOString(),
-				}),
-				update() {},
-				publishIntent() {},
-				touch() {},
-				setObservedPurpose() {},
-				setWorkRefs() {},
-				close: async () => {
-					closing();
-					await closeGate;
-				},
-			};
+			return channelWithClose(id, root, async () => {
+				closing();
+				await closeGate;
+			});
 		},
 	});
 	t.after(async () => {
@@ -281,26 +267,9 @@ test("failed primary replacement removes the closed registration and rejects its
 		createPrimary: async (options) => {
 			if (++calls === 2) throw new Error("Replacement unavailable");
 			deliver = options.deliver;
-			return {
-				id: options.id,
-				socketPath: "unused",
-				info: () => ({
-					id: options.id,
-					cwd: root,
-					hostname: "fixture",
-					pid: process.pid,
-					socketPath: "unused",
-					startedAt: new Date().toISOString(),
-				}),
-				update() {},
-				publishIntent() {},
-				touch() {},
-				setObservedPurpose() {},
-				setWorkRefs() {},
-				close: async () => {
-					closed++;
-				},
-			};
+			return channelWithClose(options.id, root, async () => {
+				closed++;
+			});
 		},
 	});
 	t.after(async () => {
@@ -435,54 +404,17 @@ test("a reloading session refuses deliveries until its new registration replaces
 
 test("an ordinary registration that its extension shut down for a reload refuses deliveries", async (t) => {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "primary-reload-callback-")));
-	const saved = new Map(
-		["PI_AGENT_SESSIONS_DIR", "PI_CODING_AGENT_DIR", "PI_AGENT_DIR", "PI_HARNESS_FILE"].map((key) => [
-			key,
-			process.env[key],
-		]),
-	);
-	process.env.PI_AGENT_SESSIONS_DIR = root;
-	process.env.PI_CODING_AGENT_DIR = root;
-	process.env.PI_AGENT_DIR = root;
-	process.env.PI_HARNESS_FILE = join(root, "harness.json");
-	writeFileSync(process.env.PI_HARNESS_FILE, '{"version":1}');
-	const owners = (globalThis as unknown as Record<symbol, { managers: Map<string, AgentManager> }>)[
-		Symbol.for("pi.extension.agent.owners")
-	];
-	const manager = new AgentManager({ root, agentDir: root, packageDir: root });
 	const clients: Array<Parameters<AgentManager["registerPrimary"]>[1]> = [];
+	const { events, manager } = await ordinaryEvents(
+		t,
+		root,
+		() => new AgentManager({ root, agentDir: root, packageDir: root }),
+	);
 	const registerPrimary = manager.registerPrimary.bind(manager);
 	manager.registerPrimary = (id, client) => {
 		clients.push(client);
 		return registerPrimary(id, client);
 	};
-	owners.managers.set(root, manager);
-	t.after(async () => {
-		await manager.close();
-		owners.managers.delete(root);
-		for (const [key, value] of saved) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
-		rmSync(root, { recursive: true, force: true });
-	});
-	const events = new Map<string, (event: unknown, ctx: ExtensionContext) => Promise<void>>();
-	await register({
-		events: { emit() {}, on: () => () => {} },
-		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void>) => {
-			events.set(name, handler);
-			return () => {};
-		},
-		registerFlag() {},
-		getFlag: () => undefined,
-		registerTool() {},
-		registerCommand() {},
-		registerShortcut() {},
-		registerMessageRenderer() {},
-		registerToolRenderer() {},
-		appendEntry() {},
-		getThinkingLevel: () => "off",
-	} as unknown as ExtensionAPI);
 	const ctx = {
 		cwd: root,
 		hasUI: false,

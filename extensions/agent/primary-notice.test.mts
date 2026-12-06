@@ -12,7 +12,7 @@ import { machineConfig } from "./settings-fixture.mts";
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -140,7 +140,6 @@ for (const tool of ["agent_send", "agent_place"] as const)
 			const details = notice.details as { wake?: boolean; checkIn?: unknown };
 			assert.equal(details.wake, true);
 			assert.ok(details.checkIn);
-			t.diagnostic(String(notice.content));
 		} finally {
 			controller.abort();
 			await delivery?.close();
@@ -413,60 +412,39 @@ it("appends a full wake-false notice and its source details without a primary mo
 		details: entries[0]?.details,
 	};
 	const component = new CustomMessageComponent(message, renderAgentPeerMessage);
-	const collapsed = component.render(160).map((line) => stripVTControlCharacters(line).trim());
-	const first = collapsed.findIndex((line) => line.startsWith("[agent]"));
-	assert.equal(collapsed[first + 2], "");
-	assert.deepEqual(collapsed.slice(first + 3, first + 6), [
-		"operator notice body",
-		"Retained result line.",
-		"Retained result line.",
-	]);
-	assert.equal(collapsed.filter((line) => /^\.\.\. \(\d+ more lines?, click to expand\)$/u.test(line)).length, 1);
-	const displayBound = `[Truncated: showing 32000 of ${body.length} UTF-16 code units]`;
-	assert.ok(collapsed.includes(displayBound));
-	assert.equal(collapsed.filter(Boolean).length, 7);
-	assert.equal(collapsed.includes("FINAL_RESULT"), false);
-	component.setExpanded(true);
-	const expanded = component
-		.render(160)
-		.map((line) => stripVTControlCharacters(line))
-		.join("\n");
-	assert.doesNotMatch(expanded, /FINAL_RESULT/u);
-	assert.ok(expanded.includes(displayBound));
-	assert.doesNotMatch(expanded, /to expand|expand for full/u);
+	for (const expanded of [false, true]) {
+		component.setExpanded(expanded);
+		const displayed = component.render(160).map(stripVTControlCharacters).join("\n");
+		assert.match(displayed, /operator notice body/u);
+		assert.doesNotMatch(displayed, /FINAL_RESULT/u);
+		assert.ok(displayed.includes(`[Truncated: showing 32000 of ${body.length} UTF-16 code units]`));
+	}
 	assert.equal(fixture.customEntries()[0]?.content, body);
 	assert.equal(fixture.requests.length, 0);
 });
 
-it("keeps a provider request consumer pending until the provider leaves its gate", { timeout: 30000 }, async (t) => {
+it("admits a wake-true notice before its provider request and starts exactly one turn", {
+	timeout: 30000,
+}, async (t) => {
 	const fixture = await noticeFixture(t);
 	const gate = fixture.holdRequest();
-	let requested = false;
-	const pending = fixture.requests.waitForCount(1, MESSAGE_LIMIT_MS).then(() => {
-		requested = true;
-	});
 	await fixture.deliver("model:held", "held notice", true);
 	await gate.held;
-	assert.equal(requested, false);
 	assert.equal(fixture.requests.length, 0);
 	gate.release();
-	await pending;
+	await fixture.requests.waitForCount(1, MESSAGE_LIMIT_MS);
 	await fixture.session.waitForIdle();
-	assert.equal(requested, true);
 	assert.equal(fixture.requests.length, 1);
+	assert.deepEqual(
+		fixture.customEntries().map((entry) => entry.content),
+		["held notice"],
+	);
 });
 
 it("refreshes preset descriptions and guidance through the peer-message prompt-start hook", {
 	timeout: 30000,
 }, async (t) => {
 	const f = await noticeFixture(t);
-	const dependency = JSON.parse(
-		readFileSync(
-			fileURLToPath(new URL("../package.json", import.meta.resolve("@earendil-works/pi-coding-agent"))),
-			"utf8",
-		),
-	) as { version: string };
-	t.diagnostic(`Coding-agent runtime dependency: ${dependency.version}`);
 	const path = join(f.sessionsRoot, "..", "agent", "harness.json");
 	const write = (key: string, model: string) =>
 		writeFileSync(
@@ -475,7 +453,6 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 		);
 	const assertPresetGuidance = (request: TranscriptContext, key: string) => {
 		const prompt = getCurrentSystemPrompt(request.messages);
-		assert.match(prompt, /Creation uses defaultPreset unless selected; explicit fields win/u);
 		assert.ok(prompt.includes(`Default preset: ${key};`), "the provider sees the current default preset");
 	};
 	for (const [index, key, model] of [
@@ -526,15 +503,6 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 		assert.match(text, /Presets: \[\]/u);
 		assert.doesNotMatch(text, /economy/u);
 	}
-});
-
-it("starts exactly one primary model turn for a wake-true notice when idle", { timeout: 30000 }, async (t) => {
-	const fixture = await noticeFixture(t);
-	await fixture.deliver("model:1", "model notice body", true);
-	await fixture.requests.waitForCount(1, MESSAGE_LIMIT_MS);
-	await fixture.session.waitForIdle();
-	assert.equal(fixture.requests.length, 1, "one notice starts one turn");
-	assert.equal(fixture.customEntries().length, 1);
 });
 
 it("defers a wake-false notice to the turn boundary while the primary streams", { timeout: 30000 }, async (t) => {

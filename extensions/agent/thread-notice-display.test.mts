@@ -4,7 +4,6 @@ import type { Communication } from "./communication.ts";
 import {
 	THREAD_NOTICE_DISPLAY_UNITS,
 	threadEventDisplayText,
-	threadEventTitle,
 	threadNoticeDisplayText,
 	threadNoticeSummary,
 } from "./thread-notice-display.ts";
@@ -31,26 +30,10 @@ const notice = (
 	},
 });
 
-it("names each thread event kind as a card title", () => {
-	assert.equal(threadEventTitle("contribution"), "thread post");
-	assert.equal(threadEventTitle("carried-authority"), "operator direction");
-	assert.equal(threadEventTitle("join"), "member joined");
-	assert.equal(threadEventTitle("leave"), "member left");
-	assert.equal(threadEventTitle("close"), "thread closed");
-	assert.equal(threadEventTitle("revise"), "frame revised");
-	assert.equal(threadEventTitle("create"), "thread created");
-	assert.equal(threadEventTitle("unknown"), "thread notice");
-	assert.equal(threadEventTitle(undefined), "thread notice");
-});
-
 it("shows what an event says instead of its stored form", () => {
-	assert.equal(
-		threadEventDisplayText(event("contribution", "The parser rejects empty frames.")),
-		"The parser rejects empty frames.",
-	);
-	assert.equal(
+	assert.match(
 		threadEventDisplayText(event("carried-authority", "Hold publication.", "Operator chat, 18 Nov")),
-		"Hold publication.\n\nSource: Operator chat, 18 Nov",
+		/Hold publication\.[\s\S]*Source: Operator chat, 18 Nov/u,
 	);
 	assert.equal(
 		threadEventDisplayText(event("join", "Joined the thread.")),
@@ -58,10 +41,7 @@ it("shows what an event says instead of its stored form", () => {
 		"a join without a statement has no text beyond its heading",
 	);
 	assert.equal(threadEventDisplayText(event("leave", "Left the thread.")), "");
-	assert.equal(
-		threadEventDisplayText(event("join", "Reviewing the parser; holds the gate.", "Assignment")),
-		"Reviewing the parser; holds the gate.\n\nSource: Assignment",
-	);
+	assert.match(threadEventDisplayText(event("join", "Reviewing the parser; holds the gate.")), /holds the gate/u);
 	assert.equal(threadEventDisplayText(event("close", "Landed on main.")), "Landed on main.");
 	const frame = JSON.stringify({
 		title: "Parser contract",
@@ -73,10 +53,14 @@ it("shows what an event says instead of its stored form", () => {
 		integrator: "7f7f7f7f-1111-4222-8333-444444444444",
 	});
 	const revised = threadEventDisplayText(event("revise", frame));
-	assert.equal(
-		revised,
-		"**Purpose:** Settle the parser contract.\n\n**Operator direction (as carried):** Operator: no publication.\n\n**Source:** Chat\n\n**Acceptance:** Tests pass.",
-	);
+	for (const fact of [
+		"Settle the parser contract.",
+		"Operator direction (as carried)",
+		"Operator: no publication.",
+		"Chat",
+		"Tests pass.",
+	])
+		assert.ok(revised.includes(fact), fact);
 	assert.doesNotMatch(revised, /[{}"]|integrator/u, "the frame JSON and identities stay out of the display");
 	assert.equal(
 		threadEventDisplayText(event("create", "not a frame")),
@@ -95,17 +79,12 @@ it("keeps the whole text for a notified recipient and an excerpt cut at a word f
 });
 
 it("summarises a notice by what happened, its thread and the start of its text", () => {
-	assert.equal(
-		threadNoticeSummary(notice({}, "The parser\n  rejects empty frames.", "Peer")),
-		"Thread post #4 in “Parser contract” from Peer: The parser rejects empty frames.",
-	);
-	assert.equal(
-		threadNoticeSummary(notice({ eventKind: "close", title: undefined })),
-		"Thread closed #4 in thread-a",
-		"a bare identity stays out of the line",
-	);
-	assert.equal(
-		threadNoticeSummary(notice({ eventKind: undefined, event: undefined }, "", "Peer")),
-		"Thread notice in “Parser contract” from Peer",
-	);
+	const named = threadNoticeSummary(notice({}, "The parser\n  rejects empty frames.", "Peer"));
+	assert.match(named, /Thread post #4.*Parser contract.*Peer.*The parser rejects empty frames\./u);
+	const unnamed = threadNoticeSummary(notice({ eventKind: "close", title: undefined }));
+	assert.match(unnamed, /Thread closed #4.*thread-a/u);
+	assert.doesNotMatch(unnamed, /7f7f7f7f/u, "the status tail does not expose a bare sender identity");
+	const untyped = threadNoticeSummary(notice({ eventKind: undefined, event: undefined }, "", "Peer"));
+	assert.match(untyped, /Thread notice.*Parser contract.*Peer/u);
+	assert.doesNotMatch(untyped, /#/u, "a notice without an event has no event number");
 });

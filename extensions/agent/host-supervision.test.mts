@@ -192,33 +192,29 @@ it("reads this machine's process table with start times and the calling process"
 	assert.equal(await localProcesses.row(2 ** 30), undefined, "a PID that no process holds reads as none");
 });
 
-it("ends a host whose storage file, catalog record or code is gone, and keeps a young one", async (t) => {
+it("ends a host whose storage file or code is gone, and keeps a young one", async (t) => {
 	const h = home(t);
 	const storage = h.host({ agentDir: join(h.root, "other-agent") });
-	const record = h.host();
 	const code = h.host();
 	const young = h.host({ startedMs: Date.now() - 10_000 });
 	rmSync(storage.metadata.storagePath);
-	rmSync(join(dirname(record.metadata.storagePath), `${record.metadata.storageId}.json`));
 	rmSync(code.runner);
 	rmSync(young.metadata.storagePath);
-	const fake = table([storage.row, record.row, code.row, young.row]);
+	const fake = table([storage.row, code.row, young.row]);
 	const run = await superviseHosts(options(h.agentDir, fake));
 	assert.deepEqual(
 		run.acts.map((act) => [act.pid, act.act, act.reason]),
 		[
 			[storage.row.pid, "ended", "its storage file was removed"],
-			[record.row.pid, "ended", "its catalog record was removed"],
 			[code.row.pid, "ended", "its code directory was removed"],
 		],
 	);
 	assert.deepEqual(fake.signals, [
 		[storage.row.pid, "SIGTERM"],
-		[record.row.pid, "SIGTERM"],
 		[code.row.pid, "SIGTERM"],
 	]);
-	assert.deepEqual(new Set(run.ended), new Set([storage, record, code].map((item) => item.metadata.storageId)));
-	assert.equal(run.hosts, 4);
+	assert.deepEqual(new Set(run.ended), new Set([storage.metadata.storageId, code.metadata.storageId]));
+	assert.equal(run.hosts, 3);
 });
 
 it("keeps a host whose code is gone while a child process of its work runs", async (t) => {
@@ -515,6 +511,7 @@ it("ends a real host whose catalog record was removed", { timeout: 60_000 }, asy
 		run.acts.map((act) => [act.pid, act.act, act.reason]),
 		[[client.pid, "ended", "its catalog record was removed"]],
 	);
+	assert.deepEqual(run.ended, [f.metadata.storageId]);
 	assert.ok(await waitForProcessGone(client.pid, 1_000));
 });
 

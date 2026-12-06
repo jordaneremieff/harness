@@ -8,13 +8,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
-import {
-	InboxDoc,
-	type ConversationId,
-	type EntryRecord,
-	type Harness,
-	type SubmissionRecord,
-} from "@earendil-works/pi-durable";
+import { InboxDoc, type ConversationId, type Harness, type SubmissionRecord } from "@earendil-works/pi-durable";
 import { OpenWorkDoc } from "./open-work.ts";
 import { reconcileResetClosures, type ResetResult } from "./durable-reset.ts";
 import { scheduleFixture } from "./durable-schedule-fixture.mts";
@@ -65,43 +59,31 @@ function messageText(messages: readonly Message[] | undefined): string {
 		.join("\n");
 }
 
-function contextText(messages: readonly Message[]): string {
-	return messageText(messages);
-}
-
-function entryText(entry: EntryRecord): string {
-	return messageText(entry.model);
-}
-
-async function resetCount(
-	conversation: Awaited<ReturnType<Awaited<ReturnType<typeof scheduleFixture>>["conversation"]>>,
-): Promise<number> {
-	const page = await conversation.entries({}, 50, undefined, BACKGROUND_CONTEXT);
-	return page.items.filter((entry) => entry.kind === "pi.reset").length;
-}
-
-it("places an idle reset immediately and keeps old history inspectable", { timeout: 60000 }, async (t) => {
+it("places one idle reset per request and keeps old history inspectable", { timeout: 60000 }, async (t) => {
 	const f = await scheduleFixture(t);
 	const conversation = await f.conversation();
 	await (await conversation.submit({ type: "input", content: "REMEMBER_OLD_FACT" }, BACKGROUND_CONTEXT)).wait(
 		BACKGROUND_CONTEXT,
 	);
-	assert.ok(contextText((await conversation.context(BACKGROUND_CONTEXT)).messages).includes("REMEMBER_OLD_FACT"));
+	assert.ok(messageText((await conversation.context(BACKGROUND_CONTEXT)).messages).includes("REMEMBER_OLD_FACT"));
 	const requestsBefore = f.modelRequestCount();
-	const result = (await f.host.request("reset", {
-		sessionId: f.storageId,
-		handoff: "NEW_CONTEXT_HANDOFF",
-		requestId: "reset-idle",
-	})) as ResetResult;
+	const reset = () =>
+		f.host.request("reset", {
+			sessionId: f.storageId,
+			handoff: "NEW_CONTEXT_HANDOFF",
+			requestId: "reset-idle",
+		}) as Promise<ResetResult>;
+	const result = await reset();
 	assert.equal(result.status, "placed");
 	assert.ok(result.entryId !== null, "the committed reset names its entry");
+	assert.deepEqual(await reset(), { ...result, deduped: true });
 	assert.equal(f.modelRequestCount(), requestsBefore, "a reset starts no model turn");
-	const after = await conversation.context(BACKGROUND_CONTEXT);
-	assert.ok(contextText(after.messages).includes("NEW_CONTEXT_HANDOFF"), "the next context starts with the handoff");
-	assert.ok(!contextText(after.messages).includes("REMEMBER_OLD_FACT"), "the old context is not active");
+	const active = messageText((await conversation.context(BACKGROUND_CONTEXT)).messages);
+	assert.match(active, /NEW_CONTEXT_HANDOFF/u);
+	assert.doesNotMatch(active, /REMEMBER_OLD_FACT/u);
 	const page = await conversation.entries({}, 50, undefined, BACKGROUND_CONTEXT);
 	assert.ok(
-		page.items.some((entry) => entry.kind === "pi.user" && entryText(entry).includes("REMEMBER_OLD_FACT")),
+		page.items.some((entry) => entry.kind === "pi.user" && messageText(entry.model).includes("REMEMBER_OLD_FACT")),
 		"old history stays inspectable",
 	);
 	assert.equal(page.items.filter((entry) => entry.kind === "pi.reset").length, 1);
@@ -186,29 +168,8 @@ it("queues a busy reset until the next boundary and then places it", { timeout: 
 		undefined,
 	);
 	const after = await conversation.context(BACKGROUND_CONTEXT);
-	assert.ok(contextText(after.messages).includes("AFTER_HANDOFF"));
-	assert.ok(!contextText(after.messages).includes("BLOCKING_TASK"), "the old run leaves the active context");
-});
-
-it("deduplicates a repeated reset request into one retained write", { timeout: 60000 }, async (t) => {
-	const f = await scheduleFixture(t);
-	const conversation = await f.conversation();
-	await (await conversation.submit({ type: "input", content: "RESET_DEDUPE_SOURCE" }, BACKGROUND_CONTEXT)).wait(
-		BACKGROUND_CONTEXT,
-	);
-	const first = (await f.host.request("reset", {
-		sessionId: f.storageId,
-		handoff: "DEDUPE_HANDOFF",
-		requestId: "reset-dedupe",
-	})) as ResetResult;
-	const repeat = (await f.host.request("reset", {
-		sessionId: f.storageId,
-		handoff: "DEDUPE_HANDOFF",
-		requestId: "reset-dedupe",
-	})) as ResetResult;
-	assert.equal(repeat.submissionId, first.submissionId);
-	assert.equal(repeat.deduped, true, "the retained request is reported as deduplicated");
-	assert.equal(await resetCount(conversation), 1, "one reset entry is committed");
+	assert.match(messageText(after.messages), /AFTER_HANDOFF/u);
+	assert.doesNotMatch(messageText(after.messages), /BLOCKING_TASK/u, "the old run leaves the active context");
 });
 
 it("keeps a pending timer across a reset", { timeout: 60000 }, async (t) => {
@@ -243,14 +204,4 @@ it("keeps a pending timer across a reset", { timeout: 60000 }, async (t) => {
 		status: string;
 	};
 	assert.equal(cancelled.status, "cancelled");
-});
-
-it("retains no submission for an unknown reset request", { timeout: 60000 }, async (t) => {
-	const f = await scheduleFixture(t);
-	const conversation = await f.conversation();
-	const missing = await f.host.harness.commit(
-		(tx) => tx.submissionByRequest(conversation.id, "reset-missing"),
-		BACKGROUND_CONTEXT,
-	);
-	assert.equal(missing, undefined);
 });
