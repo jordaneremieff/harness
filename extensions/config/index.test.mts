@@ -87,7 +87,7 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 
 		const get = await call("config_get", { ids: ["pi:/theme"] });
 		assert.equal(get.value.context.projectTrusted, false);
-		assert.equal(get.value.entries[0].session.differs, false);
+		assert.equal(get.value.entries[0].applyState.state, "applied");
 		const revision = get.value.context.documents.find(
 			(item: { document: string }) => item.document === "pi-global",
 		).revision;
@@ -108,7 +108,7 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 		assert.deepEqual(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")), { theme: "light" });
 
 		const tool = await call("config_tools", { activate: ["grep"], deactivate: ["bash"] });
-		assert.deepEqual(tool.value.change.active, ["read", "grep"]);
+		assert.deepEqual(tool.value.active, ["read", "grep"]);
 		assert.deepEqual(active, ["read", "grep"]);
 		assert.equal(tool.value.tools.find((row: { name: string }) => row.name === "grep").active, true);
 

@@ -295,7 +295,7 @@ function editApplication(documents: unknown): string {
 		saved.flatMap((doc) =>
 			list(doc.changes)
 				.map(record)
-				.filter((change) => change.status === "ok")
+				.filter((change) => change.status === undefined || change.status === "ok")
 				.map((change) => record(change.apply).state ?? "unknown"),
 		),
 	);
@@ -320,7 +320,7 @@ function editApplication(documents: unknown): string {
 
 function editReadback(details: Record<string, unknown>, value: Record<string, unknown>): Readback | undefined {
 	const edit = record(details.edit);
-	const envelope = typeof value.summary === "string" && Array.isArray(value.documents) ? value : {};
+	const envelope = Array.isArray(value.documents) ? value : {};
 	const outcome = (strings(edit.lines) ? editOutcome(edit) : undefined) ?? editOutcome(envelope);
 	if (!outcome) return undefined;
 	const docs = list(envelope.documents).map((document) => editDocument(document, envelope.mode));
@@ -346,7 +346,7 @@ function findReadback(value: Record<string, unknown>, args: Record<string, unkno
 		const { id, label, source } = record(item);
 		return [string(id), string(label), string(source)].filter(Boolean).join(" · ");
 	});
-	const limitations = names(coverage);
+	const limitations = typeof coverage === "string" ? (coverage === "complete" ? [] : [coverage]) : names(coverage);
 	const { query, group, limit } = args;
 	return {
 		outcome: continued ? `${page} More matches are available.` : page,
@@ -412,10 +412,15 @@ function getQualifier(entries: Record<string, unknown>[], notRetained: boolean):
 	return different ? `${countOf(different, "loaded value")} ${different === 1 ? "differs" : "differ"}.` : "";
 }
 
+function missingIds(value: unknown): string[] | undefined {
+	if (value === undefined) return [];
+	return strings(value) ? value.map(oneLine) : undefined;
+}
+
 function getReadback(value: Record<string, unknown>): Readback | undefined {
-	if (!Array.isArray(value.entries) || !strings(value.missing)) return undefined;
+	const missing = missingIds(value.missing);
+	if (!Array.isArray(value.entries) || !missing) return undefined;
 	const entries = value.entries.map(record).filter((entry) => typeof entry.id === "string");
-	const missing = value.missing.map(oneLine);
 	const lines = entries.flatMap((entry) => {
 		const application = applicationText(record(entry.applyState));
 		return [settingState(entry), ...(application ? [`  ${application}`] : [])];
@@ -447,10 +452,11 @@ function getReadback(value: Record<string, unknown>): Readback | undefined {
 }
 
 function toolChangeOutcome(change: Record<string, unknown>, rejected: number): string | undefined {
-	if (typeof change.applied !== "boolean") return undefined;
+	if (!Object.keys(change).length || (change.applied !== undefined && typeof change.applied !== "boolean"))
+		return undefined;
 	const activated = names(change.activated).length;
 	const deactivated = names(change.deactivated).length;
-	if (!change.applied) return "Pi did not confirm the full session selection.";
+	if (change.applied === false) return "Pi did not confirm the full session selection.";
 	if (activated || deactivated) {
 		const applied = [
 			activated ? `activated ${countOf(activated, "tool")}` : "",
@@ -465,8 +471,14 @@ function toolChangeOutcome(change: Record<string, unknown>, rejected: number): s
 		: "The session tool selection already matched the request.";
 }
 
+function sessionSelection(value: unknown): boolean | undefined {
+	if (value === undefined) return true;
+	return typeof value === "boolean" ? value : undefined;
+}
+
 function toolsReadback(value: Record<string, unknown>): Readback | undefined {
-	if (typeof value.session !== "boolean" || !Array.isArray(value.tools) || !strings(value.active)) return undefined;
+	const session = sessionSelection(value.session);
+	if (session === undefined || !Array.isArray(value.tools) || !strings(value.active)) return undefined;
 	const defaults = names(record(value.defaults).resolved);
 	const change = record(value.change);
 	const rejected = list(change.rejected).map(record);
@@ -477,7 +489,7 @@ function toolsReadback(value: Record<string, unknown>): Readback | undefined {
 		...rejected.map(({ name, reason }) => `Pi rejected ${string(name)}. ${string(reason)}`.trimEnd()),
 		...(activated.length ? [`Pi activated ${activated.join(", ")}.`] : []),
 		...(deactivated.length ? [`Pi deactivated ${deactivated.join(", ")}.`] : []),
-		...(value.session ? [`This session selects ${active.length ? active.join(", ") : "no tools"}.`] : []),
+		...(session ? [`This session selects ${active.length ? active.join(", ") : "no tools"}.`] : []),
 		defaults.length ? `New sessions default to ${defaults.join(", ")}.` : "No tools are configured for new sessions.",
 	];
 	const extra = value.tools.map((row: unknown) => {
@@ -486,7 +498,7 @@ function toolsReadback(value: Record<string, unknown>): Readback | undefined {
 			.filter(Boolean)
 			.join(" · ");
 	});
-	const outcome = value.session
+	const outcome = session
 		? (toolChangeOutcome(change, rejected.length) ??
 			(active.length
 				? `This session selects ${active.length} of ${value.tools.length} available tools.`
@@ -496,7 +508,7 @@ function toolsReadback(value: Record<string, unknown>): Readback | undefined {
 		outcome,
 		lines,
 		extra,
-		...(value.session && change.applied === false ? { warning: "[Some requested effects were not confirmed.]" } : {}),
+		...(session && change.applied === false ? { warning: "[Some requested effects were not confirmed.]" } : {}),
 	};
 }
 

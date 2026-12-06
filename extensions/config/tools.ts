@@ -12,7 +12,7 @@ import {
 	union,
 	unknown,
 } from "@earendil-works/pi-schema";
-import { type ConfigDisplayDetails, describeConfigEdit } from "./display.ts";
+import { type ConfigDisplayDetails, describeConfigEdit, EDIT_TOOL_NAME } from "./display.ts";
 import type { ConfigBackend } from "./operations.ts";
 import type { ApplyState, Change, EditRequest, EditResult, Entry } from "./protocol.ts";
 
@@ -142,7 +142,7 @@ export async function executeConfigTool<T>(
 		const serialized = JSON.stringify(result);
 		const limited = Buffer.byteLength(serialized) > OUTPUT_BYTES;
 		const facts = describe?.(result, limited) ?? {};
-		if (!limited) return send(serialized, facts);
+		if (!limited) return send(configResultText(name, result), facts);
 		const diagnostic = facts.diagnostic ?? outputDiagnostic;
 		const error = facts.edit
 			? `Edit mode ${facts.edit.mode} returned ${facts.edit.outcome}. ${diagnostic}`
@@ -203,4 +203,108 @@ export function runTools(backend: ConfigBackend, input: ToolsInput) {
 		defaults: view.defaults,
 		notes: view.notes,
 	};
+}
+
+const FIND_COVERAGE_LIMIT =
+	"incomplete: extensions this process does not load cannot answer; their saved sections appear as unmanaged";
+
+function findCoverageText(coverage: string[]): string {
+	const facts = coverage.flatMap((fact) => {
+		if (fact.startsWith("Pi settings come from the schema of Pi ")) return [];
+		if (fact === "Sections, descriptions and documented defaults come from the installed settings reference.")
+			return [];
+		if (
+			fact.startsWith("Harness settings come from ") &&
+			fact.includes(
+				"Extensions that this process does not load cannot answer; their saved sections appear as unmanaged.",
+			)
+		)
+			return [FIND_COVERAGE_LIMIT];
+		return [fact];
+	});
+	return facts.length ? facts.join(" ") : "complete";
+}
+
+function findResultText(result: ReturnType<typeof runFind>): string {
+	const { coverage, ...page } = result;
+	return JSON.stringify({ ...page, ...(coverage ? { coverage: findCoverageText(coverage) } : {}) });
+}
+
+function getResultText(result: ReturnType<typeof runGet>): string {
+	const documents = result.context.documents.map(({ path: _path, writable, ...document }) => ({
+		...document,
+		...(writable ? {} : { writable }),
+	}));
+	const entries = result.entries.map(({ diagnostics, session, ...entry }) => {
+		const compactSession =
+			session && (session.value !== undefined || session.differs)
+				? {
+						...(session.value === undefined ? {} : { value: session.value }),
+						...(session.differs ? { differs: true } : {}),
+					}
+				: undefined;
+		return {
+			...entry,
+			...(diagnostics.length ? { diagnostics } : {}),
+			...(compactSession ? { session: compactSession } : {}),
+		};
+	});
+	const owners = result.owners.filter((owner) => owner.state !== "available");
+	return JSON.stringify({
+		context: { projectTrusted: result.context.projectTrusted, documents },
+		entries,
+		...(result.missing.length ? { missing: result.missing } : {}),
+		...(owners.length ? { owners } : {}),
+	});
+}
+
+function editResultText(result: EditResult): string {
+	const documents = result.documents.map(({ path: _path, before: _before, after, changes, ...document }) => ({
+		...document,
+		...(after === null ? {} : { after }),
+		changes: changes.map(({ status, problems, notes, ...change }) => ({
+			...change,
+			...(status === "ok" ? {} : { status }),
+			...(problems.length ? { problems } : {}),
+			...(notes.length ? { notes } : {}),
+		})),
+	}));
+	return JSON.stringify({
+		...(result.requestId === undefined ? {} : { requestId: result.requestId }),
+		mode: result.mode,
+		outcome: result.outcome,
+		...(documents.length ? { documents } : {}),
+	});
+}
+
+function toolsChangeProjection(change: NonNullable<ReturnType<typeof runTools>["change"]>, reason?: string) {
+	const unchanged = change.applied && !change.activated.length && !change.deactivated.length;
+	return {
+		...(change.applied ? {} : { applied: false }),
+		...(change.activated.length ? { activated: change.activated } : {}),
+		...(change.deactivated.length ? { deactivated: change.deactivated } : {}),
+		...(change.rejected.length ? { rejected: change.rejected } : {}),
+		...(unchanged || (!change.applied && change.text !== reason) ? { text: change.text } : {}),
+	};
+}
+
+function toolsResultText(result: ReturnType<typeof runTools>): string {
+	const change = result.change ? toolsChangeProjection(result.change, result.reason) : undefined;
+	return JSON.stringify({
+		...(change && Object.keys(change).length ? { change } : {}),
+		...(result.session ? {} : { session: false }),
+		...(result.reason ? { reason: result.reason } : {}),
+		active: result.active,
+		tools: result.tools.map(({ source: _source, ...tool }) => tool),
+		defaults: result.defaults,
+		notes: result.notes,
+	});
+}
+
+function configResultText(name: string, result: unknown): string {
+	if (name === "config_find") return findResultText(result as ReturnType<typeof runFind>);
+	if (name === "config_get") return getResultText(result as ReturnType<typeof runGet>);
+	if (name === EDIT_TOOL_NAME) return editResultText(result as EditResult);
+	if (name === "config_tools") return toolsResultText(result as ReturnType<typeof runTools>);
+	return JSON.stringify(result);
 }

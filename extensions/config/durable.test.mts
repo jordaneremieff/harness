@@ -96,7 +96,6 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 		const [find, get, edit, tools, oversized] = results;
 		assert.equal(find.value.rows[0].id, "pi:/hideThinkingBlock");
 		assert.equal(get.value.entries[0].resolved.source, "default");
-		assert.equal(get.value.context.host.kind, "durable");
 		assert.equal(edit.error, false);
 		assert.equal(edit.value.outcome, "committed", edit.value.summary);
 		assert.deepEqual(find.details, { summary: "config_find" });
@@ -106,7 +105,7 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 				mode: "commit",
 				outcome: "committed",
 				lines: [
-					edit.value.summary,
+					"Saved Hide thinking block in Pi global settings. Saved note in harness settings.",
 					...edit.value.documents.flatMap((document: (typeof edit.value.documents)[number]) =>
 						document.changes.map((change: (typeof document.changes)[number]) => `${change.id}: ${change.apply.text}`),
 					),

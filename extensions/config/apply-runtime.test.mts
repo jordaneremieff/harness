@@ -70,7 +70,7 @@ test("a real ordinary session applies tool activation now and Pi settings at rel
 			.find((tool) => tool.exposure === "direct" && !session.getActiveToolNames().includes(tool.name));
 		assert.ok(inactive, "the session has a configured tool that is not active");
 		const tools = await call("config_tools", { activate: [inactive.name] });
-		assert.equal(tools.change.applied, true);
+		assert.ok(tools.active.includes(inactive.name));
 		assert.deepEqual(tools.change.activated, [inactive.name]);
 		assert.ok(session.getActiveToolNames().includes(inactive.name));
 		assert.equal(JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")).defaultTools, undefined);
@@ -100,7 +100,6 @@ test("a real ordinary session applies tool activation now and Pi settings at rel
 			reasoningDrops: false,
 		});
 		const after = await call("config_get", { ids: ["pi:/notices/compactionCosts"] });
-		assert.equal(after.entries[0].session.differs, false);
 		assert.equal(after.entries[0].applyState.state, "applied");
 		session.dispose();
 	} finally {

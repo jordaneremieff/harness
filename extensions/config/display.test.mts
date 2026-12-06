@@ -94,7 +94,31 @@ test("Pi draws a single hint after the call, then after the result, and none whe
 	assert.ok(partial.indexOf("Saving settings…") < partial.indexOf(hints(partial)[0]));
 
 	const result = await executeEdit(receipt);
-	assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify(receipt) }]);
+	assert.deepEqual(result.content, [
+		{
+			type: "text",
+			text: JSON.stringify({
+				mode: "commit",
+				outcome: "committed",
+				documents: [
+					{
+						document: "pi-global",
+						scope: "global",
+						outcome: "committed",
+						after: "revision",
+						changes: [
+							{
+								id: "pi:/hideThinkingBlock",
+								scope: "global",
+								action: "set",
+								apply: receipt.documents[0].changes[0].apply,
+							},
+						],
+					},
+				],
+			}),
+		},
+	]);
 	settle(component, result);
 	const settled = screen(component);
 	assert.deepEqual(hints(settled), ["... (ctrl+o to expand)"]);
@@ -110,7 +134,6 @@ test("Pi draws a single hint after the call, then after the result, and none whe
 	assert.deepEqual(hints(expanded), []);
 	assert.ok(expanded.includes("1 change · global"));
 	assert.ok(expanded.includes("mode: commit"));
-	assert.ok(expanded.includes("global: settings.json (committed)"));
 	assert.ok(expanded.some((row) => row.includes("[withheld]")));
 	assert.ok(
 		expanded.includes(
