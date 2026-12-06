@@ -19,13 +19,12 @@ export type { AgentPreferences } from "./preference-schema.ts";
 export function presetParameter(snapshot: PreferenceSnapshot) {
 	return opt({
 		...name,
-		description: `Delegate with a named execution preset. Omit model and preset for the machine default on creation. Explicit fields override the preset. ${presetDeclaration(snapshot)}`,
+		description: `${presetDeclaration(snapshot)} Explicit fields override. Omit model and preset to use the creation default.`,
 	});
 }
 export const PresetParameter = opt({
 	...name,
-	description:
-		"Delegate with a named execution preset. Omit model and preset for the machine default on creation; explicit fields override the preset.",
+	description: "Named preset. Explicit fields override. Omit model and preset to use the creation default.",
 });
 const rosterCitation = str({
 	minLength: 1,
@@ -304,14 +303,9 @@ export function presetChoices(snapshot: PreferenceSnapshot): {
 	return { ...(defaultPreset === undefined ? {} : { defaultPreset }), choices };
 }
 
-/**
- * The model-facing preset choices of a tool declaration. It omits the file digest, so an edit to
- * another part of the machine document leaves declarations byte-stable: Pi re-sends the tool list
- * and every tool guideline when one declaration changes. The agent-preferences section and dispatch
- * receipts carry the digest.
- */
+/** Declarations change with the available names, not a file digest or an unrelated setting. */
 export function presetDeclaration(snapshot: PreferenceSnapshot): string {
-	return `Presets: ${JSON.stringify(presetNames(snapshot))}; file ${JSON.stringify(snapshot.source.path)} (${snapshot.source.status}).`;
+	return `Presets: ${JSON.stringify(presetNames(snapshot))}.`;
 }
 
 export function presetInventory(snapshot: PreferenceSnapshot): string {
@@ -509,47 +503,42 @@ export function renderPreferenceStatus(snapshot: PreferenceSnapshot): string[] {
 	];
 }
 
-/** Compact current facts, with explicit omitted coverage rather than silent clipping. */
-export function renderAgentPreferences(snapshot: PreferenceSnapshot, { includeStaffingNotes = true } = {}): string {
-	const lines = [
-		"Operator machine configuration for agent delegation. Creation checks the selected model against the local catalog and reports the result in its receipt.",
-		`Source: ${JSON.stringify(snapshot.source.path)}; ${snapshot.source.status}.`,
-	];
-	if (snapshot.source.status === "unavailable" || snapshot.source.status === "invalid")
-		lines.push(
-			`Machine document is ${snapshot.source.status}. Previous preference text is not current. Invalid fields use safe defaults; valid environment settings remain available.`,
-		);
-	lines.push(...preferenceLines(snapshot.document, includeStaffingNotes));
-	for (const fact of snapshot.diagnostics)
-		lines.push(`Diagnostic ${JSON.stringify(fact.field)}: ${JSON.stringify(fact.message)}`);
-	return boundedLines(lines);
+/** The only machine preference a worker without staffing controls needs. */
+export function renderPlanningBudget(snapshot: PreferenceSnapshot, model?: string): string | undefined {
+	const budget = model === undefined ? undefined : snapshot.document?.preferences?.contextBudgetTokens?.[model];
+	return budget === undefined ? undefined : `Planning context budget: ${budget} tokens for ${model}.`;
 }
 
-function preferenceLines(document: AgentPreferences | undefined, includeStaffingNotes: boolean): string[] {
-	const lines: string[] = [];
+export function renderAgentPreferences(snapshot: PreferenceSnapshot): string {
+	const { source, document } = snapshot;
 	const preferences = document?.preferences;
-	lines.push(
+	const lines = [
+		`Staffing preferences: ${JSON.stringify(source.path)} (${source.status}).`,
 		`Default preset: ${preferences?.defaultPreset ?? "none"}; enforceRoster: ${preferences?.enforceRoster ?? false}.`,
-	);
+	];
+	if (source.status === "unavailable" || source.status === "invalid")
+		lines.push("Previous preferences are not current. Valid environment settings still apply.");
 	if (preferences?.enforceRoster) lines.push(rosterOverrideGuidance);
-	for (const value of preferences?.excludedModels ?? [])
-		lines.push(`Excluded model preference: ${JSON.stringify(value)}`);
-	for (const value of preferences?.excludedProviders ?? [])
-		lines.push(`Excluded provider preference: ${JSON.stringify(value)}`);
-	for (const [key, value] of Object.entries(preferences?.contextBudgetTokens ?? {}))
-		lines.push(`Planning context budget: ${JSON.stringify(key)} ${value} tokens`);
-	if (preferences?.quotaSubstitutionOrder)
+	for (const [label, values] of [
+		["Excluded models", preferences?.excludedModels],
+		["Excluded providers", preferences?.excludedProviders],
+	] as const)
+		if (values?.length) lines.push(`${label}:`, ...values.map((value) => JSON.stringify(value)));
+	const budgets = Object.entries(preferences?.contextBudgetTokens ?? {});
+	if (budgets.length)
 		lines.push(
-			`Quota substitution order: ${JSON.stringify(preferences.quotaSubstitutionOrder)}; deliberate selection, never automatic fallback.`,
+			"Planning context budgets (tokens):",
+			...budgets.map(([id, value]) => `${JSON.stringify(id)}: ${value}`),
 		);
-	if (includeStaffingNotes && preferences?.reportingNotes !== undefined)
+	if (preferences?.quotaSubstitutionOrder !== undefined)
+		lines.push(`Quota substitution order (not automatic): ${JSON.stringify(preferences.quotaSubstitutionOrder)}`);
+	if (preferences?.reportingNotes !== undefined)
 		lines.push(`Reporting notes: ${JSON.stringify(preferences.reportingNotes)}`);
-	return lines.concat(
-		Object.entries(document?.presets ?? {}).map(([key, { role: _role, ...settings }]) => {
-			const visible = includeStaffingNotes ? settings : { ...settings, notes: undefined };
-			return `Preset ${JSON.stringify(key)}: ${JSON.stringify(visible)}`;
-		}),
-	);
+	for (const [key, { role: _role, ...settings }] of Object.entries(document?.presets ?? {}))
+		lines.push(`Preset ${JSON.stringify(key)}: ${JSON.stringify(settings)}`);
+	for (const { field, message } of snapshot.diagnostics)
+		lines.push(`Diagnostic ${JSON.stringify(field)}: ${JSON.stringify(message)}`);
+	return boundedLines(lines);
 }
 
 function boundedLines(lines: string[]): string {

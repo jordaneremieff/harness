@@ -62,6 +62,7 @@ import {
 	resolveExecutionPreset,
 	effectiveExecutionSelection,
 	renderAgentPreferences,
+	renderPlanningBudget,
 	type PreferenceSnapshot,
 	type ExecutionSelection,
 } from "./agent-preferences.ts";
@@ -3158,11 +3159,14 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const isModelChoice = (tool: Durable.ToolRegistration) => MODEL_CHOICE_TOOL_NAMES.has(tool.name);
 	const preferences = durable.section("agent-preferences", ({ agent }) => {
-		const includeStaffingNotes =
+		const canStaff =
 			agent.tools.some(isModelChoice) ||
 			(offersToolSearch(agent) && agent.deferred.some(isModelChoice)) ||
 			(offersCodemode(agent) && agent.callable.some(isModelChoice));
-		return renderAgentPreferences(readPreferenceViews(host.agentDir).prompt, { includeStaffingNotes });
+		const { prompt } = readPreferenceViews(host.agentDir);
+		return canStaff
+			? renderAgentPreferences(prompt)
+			: renderPlanningBudget(prompt, agent.model && `${agent.model.provider}/${agent.model.modelId}`);
 	});
 
 	// One context-window decision is shared by the effort section and the provider-block section.

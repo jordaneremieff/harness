@@ -18,6 +18,7 @@ import {
 	resolveExecutionPreset,
 	effectiveExecutionSelection,
 	renderAgentPreferences,
+	renderPlanningBudget,
 	renderPreferenceStatus,
 	parseExecutionSelection,
 	parsePreferenceSnapshot,
@@ -128,6 +129,7 @@ it("reads fresh snapshots, preserves digests and resolution, and treats exclusio
 	writeFileSync(path, text);
 	const snapshot = readAgentPreferences(root, catalog);
 	assert.equal(snapshot.source.digest, createHash("sha256").update(text).digest("hex"));
+	assert.equal(renderPlanningBudget(snapshot, "other/unconfigured"), undefined);
 	assert.ok(snapshot.diagnostics.some((fact) => /exclusion/u.test(fact.message)));
 	assert.ok(snapshot.diagnostics.some((fact) => /capacity/u.test(fact.message)));
 	assert.ok(snapshot.diagnostics.some((fact) => /Unknown preset/u.test(fact.message)));
@@ -248,8 +250,7 @@ it("missing and malformed files never replace explicit selections with inheritan
 		"acme/model-x",
 	);
 	assert.throws(() => resolveExecutionPreset(malformed, { preset: "review" }, {}), /review.*harness.json/u);
-	assert.match(renderAgentPreferences(malformed), /Machine document is invalid/u);
-	assert.match(renderAgentPreferences(malformed), /Previous preference text is not current/u);
+	assert.match(renderAgentPreferences(malformed), /\(invalid\).*Previous preferences are not current/su);
 	rmSync(path);
 	mkdirSync(path);
 	assert.equal(readAgentPreferences(root, catalog).source.status, "unavailable");

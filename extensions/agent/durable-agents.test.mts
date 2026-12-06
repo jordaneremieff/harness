@@ -1520,7 +1520,12 @@ it("renders native staffing notes only when the request can reach a model-choice
 		JSON.stringify(
 			machineConfig({
 				presets: { standard: { model: `${model.provider}/${model.modelId}`, notes: "PRESET-NOTE" } },
-				preferences: { defaultPreset: "standard", enforceRoster: true, reportingNotes: "STAFFING-NOTE" },
+				preferences: {
+					defaultPreset: "standard",
+					enforceRoster: true,
+					reportingNotes: "STAFFING-NOTE",
+					contextBudgetTokens: { "faux/faux-1": 4000, "other/worker": 8000 },
+				},
 			}),
 		),
 	);
@@ -1563,8 +1568,9 @@ it("renders native staffing notes only when the request can reach a model-choice
 		const prompt = getCurrentSystemPrompt(route.requests.at(-1) ?? []);
 		assert.equal(prompt.includes("STAFFING-NOTE"), entry.visible, entry.name);
 		assert.equal(prompt.includes("PRESET-NOTE"), entry.visible, entry.name);
-		assert.match(prompt, /Default preset: standard; enforceRoster: true/u);
-		assert.match(prompt, /Preset "standard": \{"model":"faux\/faux-1"/u);
+		assert.equal(prompt.includes("Default preset: standard"), entry.visible, entry.name);
+		assert.equal(prompt.includes("other/worker"), entry.visible, entry.name);
+		if (!entry.visible) assert.match(prompt, /Planning context budget: 4000 tokens for faux\/faux-1/u);
 	}
 });
 
