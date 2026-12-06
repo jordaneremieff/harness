@@ -208,7 +208,7 @@ test("ordinary requests splice notices at admitted inputs and preserve system an
 		);
 		const customNotices = noticeTexts(requests.at(-1) as TranscriptContext);
 		assert.match(customNotices.at(-1) as string, /Source class: custom task/);
-		assert.doesNotMatch(customNotices.at(-1) as string, /Memory check: preference/);
+		assert.doesNotMatch(customNotices.at(-1) as string, /Memory check:/);
 		writeRecall(corpus, "Changed source permits recall from a long brief.");
 		const brief = `${recallText}. From now on I prefer long briefs.\n${"Unrelated filler words. ".repeat(120)}${recallText}.`;
 		await session.prompt(brief);

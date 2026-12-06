@@ -748,7 +748,9 @@ input receives no storage cue; recall extraction does not extend this detector.
 Its cue directs the agent to search with `memory_search`, then use `memory_edit`
 or `memory_write` if the message states knowledge that should guide future
 sessions. The cue tells the agent to skip
-task-only, quoted or already-stored content. The hook never writes memory; the
+task-only material, quotes from others and already-stored facts. Only the first
+visible storage cue for a corpus gives the full instructions. Later cues refer
+to those instructions and identify their own input as the source. The hook never writes memory; the
 agent decides whether the condition applies and performs the memory calls.
 Task-local phrases such as “we can use a loop here” also match; the cue is not a
 durable-fact classifier. It names a note only through the same strong recall gate.
@@ -764,8 +766,8 @@ when the request and the retained projection contain the same number of copies.
 The hook cannot distinguish a byte-for-byte replacement from the original row.
 
 A hidden or rewritten input has no matching row. Memory omits its notice rather
-than guess; a previously delivered notice returns unchanged if its exact row
-returns. This also applies to custom tasks that another hook rewrites before
+than guess; a previously delivered notice returns if its exact row returns.
+A storage cue regains its full instructions if no earlier one remains visible. This also applies to custom tasks that another hook rewrites before
 Memory runs: Pi does not send source IDs with hook rows. If a later hook rewrites
 a row in place, a notice already placed after that row remains there.
 

@@ -734,7 +734,7 @@ test("Durable notices stay stable through tool rounds and later tasks while thei
 		assert.deepEqual(notices[1], notices[0]);
 		assert.deepEqual(notices[2], notices[0]);
 		assert.match(notices[0][0], /unknown admitted task input/);
-		assert.doesNotMatch(notices[0][0], /Memory check: preference/);
+		assert.doesNotMatch(notices[0][0], /Memory check:/);
 		const entries = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
 		const records = entries.items.filter((entry) => entry.kind === "memory.notice");
 		assert.equal(records.length, 1);

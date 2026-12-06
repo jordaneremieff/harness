@@ -201,6 +201,17 @@ export function noteKey(root: string, slug: string, digest: string): string {
 	return JSON.stringify([root, slug, digest]);
 }
 
+const STORAGE_CUE =
+	"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only material, quotes from others and facts already stored.";
+
+/** The full storage criteria already occur earlier in this request. This cue concerns a different input. */
+export function repeatedStorageText(notice: Notice): string {
+	return notice.text.replace(
+		STORAGE_CUE,
+		"Memory check: apply the earlier storage criteria to this input. Cite this input if you record it.",
+	);
+}
+
 type Selected = RecallSource & { digest: string };
 function renderNotice(source: string, recall: Selected | undefined, storage: boolean, complete: boolean): string {
 	const lines = [`Memory notice. Source class: ${source}. Input-source labels do not prove human authorship.`];
@@ -211,10 +222,7 @@ function renderNotice(source: string, recall: Selected | undefined, storage: boo
 			`If relevant, use memory_read with that slug and digest ${recall.digest}. Check the full note, later qualifications and freshness before use. Current instructions win.`,
 		);
 	}
-	if (storage)
-		lines.push(
-			"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only material, quotes from others and facts already stored.",
-		);
+	if (storage) lines.push(STORAGE_CUE);
 	if (!complete) lines.push("Automatic recall coverage is partial; omitted sources remain unknown.");
 	return lines.join("\n");
 }

@@ -6,7 +6,7 @@ import {
 	type InputSource,
 	sessionEntryToContextMessages,
 } from "@earendil-works/pi-coding-agent";
-import { memoryNotice, noteKey, type Notice } from "./proactive.ts";
+import { memoryNotice, noteKey, repeatedStorageText, type Notice } from "./proactive.ts";
 
 type InputMessage = Extract<AgentMessage, { role: "user" | "custom" }>;
 type CustomInput = Extract<InputMessage, { role: "custom" }>;
@@ -21,7 +21,13 @@ type Capture = {
 };
 type Opaque = { mode: "opaque" };
 type Pending = Capture | Opaque;
-type Delivered = { notice: Notice; message: AgentMessage };
+type Delivered = { notice: Notice; message: CustomInput };
+function placedNotice({ notice, message }: Delivered, storageRoots: Set<string>): CustomInput {
+	if (notice.kind === "recall") return message;
+	if (storageRoots.has(notice.root)) return { ...message, content: repeatedStorageText(notice) };
+	storageRoots.add(notice.root);
+	return message;
+}
 function isInput(message: AgentMessage | undefined): message is InputMessage {
 	return message?.role === "user" || message?.role === "custom";
 }
@@ -286,13 +292,13 @@ export function registerProactive(
 		ctx: ExtensionContext,
 		dir: string | undefined,
 	) => {
-		const insertions = new Map<number, AgentMessage>();
+		const insertions = new Map<number, Delivered>();
 		for (const [index, input] of inputs.entries()) {
 			const position = positions.get(input.id);
 			const visible = position !== undefined && isDeepStrictEqual(input.raw, input.projected);
 			let notice = delivered.get(input.id);
 			if (!notice && index > previous) notice = await prepareAdmission(input, index, indexes, visible, ctx, dir);
-			if (visible && notice) insertions.set(position, notice.message);
+			if (visible && notice) insertions.set(position, notice);
 		}
 		return insertions;
 	};
@@ -308,10 +314,11 @@ export function registerProactive(
 		const positions = matchPositions(inputs, event.messages);
 		const insertions = await noticePositions(inputs, indexes, previous, positions, ctx, config.dir);
 		if (!insertions.size) return;
+		const storageRoots = new Set<string>();
 		return {
 			messages: event.messages.flatMap((message, index) => {
 				const notice = insertions.get(index);
-				return notice ? [message, notice] : [message];
+				return notice ? [message, placedNotice(notice, storageRoots)] : [message];
 			}),
 		};
 	});

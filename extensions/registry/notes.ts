@@ -588,7 +588,7 @@ function piSettingsNote(knowledge: NoteKnowledge): string | undefined {
 		settingsBoundary(),
 	);
 }
-function compose(target: Target, knowledge: NoteKnowledge): string | undefined {
+function compose(target: Target, knowledge: NoteKnowledge, sameSettings: boolean): string | undefined {
 	if (target.kind === "extension") return extensionNote(target.value, knowledge);
 	if (target.kind === "pi-settings") return piSettingsNote(knowledge);
 	if (target.kind === "host") {
@@ -633,7 +633,9 @@ function compose(target: Target, knowledge: NoteKnowledge): string | undefined {
 	const rows = selected
 		.flatMap((pub) => pub.records)
 		.filter((row) => target.kind !== "setting" || row.name === target.value);
-	const header = `[registry] Configured values published by loaded extensions at ${new Date().toISOString()}; running processes may not have applied file edits.`;
+	const header = sameSettings
+		? "[registry] Same settings snapshot:"
+		: `[registry] Configured values published by loaded extensions at ${new Date().toISOString()}; running processes may not have applied file edits.`;
 	if (target.kind === "document") return documentNote(header, selected);
 	return bounded(
 		header,
@@ -667,7 +669,7 @@ export class RegistryNotes {
 	private fits(notes: string[], note: string): boolean {
 		return notes.length < 2 && Buffer.byteLength([...notes, note].join("")) <= 1600;
 	}
-	private append(call: NoteCall, pending: string[]): void {
+	private append(call: NoteCall, pending: string[], outermost: boolean): void {
 		if (this.count >= 6 || !["read", "bash", "grep", "ls", "find"].includes(call.name)) return;
 		const knowledge = this.knowledge();
 		const detector = new NoteDetector(knowledge);
@@ -675,12 +677,17 @@ export class RegistryNotes {
 		if ((!targets.length && !detector.settingsCandidate) || !this.enabled()) return;
 		knowledge.settings = this.refresh();
 		const prior = new Set(targets.map((target) => target.key));
-		for (const target of noteTargets(call, knowledge)) {
+		// A nested note may be dropped on its way to the outer result. Only final, adjacent notes may share a header.
+		let settingsShown = false;
+		const eligible = noteTargets(call, knowledge).filter(
+			({ key }) => !this.seen.has(key) && (detector.settingsCandidate || prior.has(key)),
+		);
+		for (const target of eligible) {
 			if (this.count >= 6) break;
-			if (this.seen.has(target.key) || (!detector.settingsCandidate && !prior.has(target.key))) continue;
-			const note = compose(target, knowledge);
+			const note = compose(target, knowledge, settingsShown);
 			if (!note || !this.fits(pending, note)) continue;
 			pending.push(note);
+			settingsShown = outermost && (target.kind === "document" || target.kind === "setting");
 			this.seen.add(target.key);
 			this.count += 1;
 		}
@@ -694,7 +701,7 @@ export class RegistryNotes {
 		try {
 			const pending = this.queued.get(id) ?? [];
 			this.queued.delete(id);
-			this.append(call, pending);
+			this.append(call, pending, parent === undefined);
 			if (!parent) return pending;
 			this.forward(parent, pending);
 			return [];

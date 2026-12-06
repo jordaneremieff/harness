@@ -163,7 +163,9 @@ example commands do not trigger. The detector performs no directory walk or
 target-file read.
 
 Settings notes identify configured values from responding loaded extensions
-at a UTC time, not proof a running process applied edits. Rows include origin,
+at a UTC time, not proof a running process applied edits. Two notes about the
+same settings snapshot from one direct call share this header. Nested notes
+remain self-contained because the outer result can omit either note. Rows include origin,
 environment name, and invalid validity where applicable. Values are clipped
 to 80 characters, or 60 characters for environment overrides in document
 notes; secrets remain only `set` or `unset`. Unavailable or partial
