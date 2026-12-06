@@ -30,7 +30,7 @@ import { REX_GUIDANCE, ResultSchema, toolSpecs } from "./schema.ts";
 import { createTabLabelProjector, type TabLabelProjector } from "./tab-label.ts";
 import type { CliCall, CliResult, RexTransport } from "./transport.ts";
 
-test("ordinary Rex registers short prompt entries without changing descriptions, schemas or guidance", async () => {
+test("ordinary Rex registers each tool with its description, its schema and the shared guidance", async () => {
 	const tools = new Map<string, ToolDefinition<Schema>>();
 	const handlers = new Map<string, () => unknown>();
 	const pi = {
@@ -47,13 +47,12 @@ test("ordinary Rex registers short prompt entries without changing descriptions,
 		assert.equal(tools.size, toolSpecs.length);
 		for (const spec of toolSpecs) {
 			const tool = tools.get(spec.name);
-			assert.ok(tool?.promptSnippet, spec.name);
-			assert.doesNotMatch(tool.promptSnippet, /\n/);
-			assert.ok(tool.promptSnippet.length <= 80, spec.name);
+			assert.ok(tool, spec.name);
+			assert.equal(tool.promptSnippet, undefined, spec.name);
 			assert.equal(tool.description, spec.description);
 			assert.equal(tool.parameters, spec.parameters);
 			assert.equal(tool.outputSchema, ResultSchema);
-			assert.deepEqual(tool.promptGuidelines, spec.name === "rex_environment" ? [REX_GUIDANCE] : undefined);
+			assert.deepEqual(tool.promptGuidelines, [REX_GUIDANCE]);
 		}
 	} finally {
 		await handlers.get("session_shutdown")?.();
