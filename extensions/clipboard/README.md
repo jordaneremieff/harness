@@ -106,8 +106,10 @@ and its preview does not expose a phrase deep in the body. Query the archive:
 {"query":"rollback instructions"}
 ```
 
-The query response is JSON with `matches`, `scan`, `limits`, `stop`, `hasMore`,
-and `nextCursor`. An empty `matches` array with a cursor is an incomplete page,
+The query response is compact JSON with `query`, the optional `date`, `matches`,
+`hasMore`, `stop`, `coverage`, and `nextCursor` when a page follows. `coverage`
+reads `complete`, or names the bound that stopped the scan and the records the
+call skipped. An empty `matches` array with a cursor is an incomplete page,
 not archive-wide absence. Repeat the exact query and optional date with that
 cursor, even after an empty page:
 
@@ -183,7 +185,7 @@ produce a match. A final empty continuation page is possible.
 | Individual record | 64 MiB; larger records are skipped without retaining their remaining body. |
 | Match data | 16 KiB of serialized match objects, with at most `limit` results (default 10, maximum 50). |
 | Cursor | 1,024 characters; it carries positions and one pending candidate id, never record bodies. |
-| Complete tool output | Below 50 KiB and 2,000 lines, including complete ids, evidence, limits, and continuation. |
+| Complete tool output | Below 50 KiB and 2,000 lines, including complete ids, evidence, coverage, and continuation. |
 
 A directory above the discovery cap fails explicitly and requires an exact
 `date`, which bypasses directory enumeration. Unknown-date discovery does not
@@ -199,12 +201,15 @@ cut by a byte boundary restart on the next page. Oversized records continue in
 discard mode, so even a very large damaged record does not stall discovery.
 Output-boundary matches remain available on continuation instead of disappearing.
 
-`scan` reports work in this call, including repeat verification reads, not unique
-archive totals. `malformed`, `oversized`, and `duplicates` report exclusions or
-suppression observed during that work. An oversized record is counted when first
-detected, not again on each discard continuation. Keep earlier pages' exclusions
-when assessing a completed scan. Neither an empty page nor completion establishes
-absence in skipped, unavailable, newly appended, or changed data.
+`details.scan` reports work in this call, including repeat verification reads, not
+unique archive totals. `malformed`, `oversized`, and `duplicates` report exclusions
+or suppression observed during that work. An oversized record is counted when first
+detected, not again on each discard continuation. The result text reduces the scan
+to `coverage`: a page that reached no bound and skipped no record reads `complete`,
+and any other page names its gap. Each page reports only its own call, so keep
+earlier pages' exclusions when assessing a completed scan. Neither an empty page nor
+completion establishes absence in skipped, unavailable, newly appended, or changed
+data.
 
 Each cursor binds the query/date/store and a bounded metadata fingerprint of
 selected archive names, file identities, sizes, and modification times. Normal
