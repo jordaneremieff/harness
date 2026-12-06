@@ -7,6 +7,7 @@ import { readRecipientHint, readRecipientHints, recipientHintPath, type Recipien
 import { deliverColdStorage, type ColdDeliveryResult } from "./cold-delivery.ts";
 import { launchIndependentCommand, withIndependentExecution } from "./independent-launch.ts";
 import { REPORT_DELIVERY_BOUNDARY } from "./control-guidance.ts";
+import { parseCommunication } from "./communication.ts";
 import { readFleetStatus, validateFleetSelection, type FleetSelection } from "./fleet-status.ts";
 import {
 	assertHandleCwd,
@@ -1500,9 +1501,10 @@ export class AgentManager {
 		return select();
 	}
 
-	private requestedOperation(method: string): string {
+	private requestedOperation(method: string, params: Record<string, unknown>): string {
 		if (method === "submit") return "task-submit";
-		if (method === "report") return "submit";
+		if (method === "report")
+			return params.passive === true && params.origin !== "operator" ? "passive-submit" : "submit";
 		return method;
 	}
 
@@ -1588,18 +1590,29 @@ export class AgentManager {
 		signal?: AbortSignal,
 	): Promise<unknown> {
 		const sessionId = String(params.sessionId);
-		const requested = this.requestedOperation(method);
+		const requested = this.requestedOperation(method, params);
 		const versionError = hostRequestVersionError(requested, client.runtimeContract);
 		if (versionError) throw versionError;
 		if (method === "report") {
-			const receipt = await client.request("submit", {
-				sessionId,
-				message: `Report from ${caller.id}:\n${String(params.message ?? "")}`,
-				requestId: params.requestId ?? randomUUID(),
-				whenBusy: "followUp",
-				inputClass: "report",
-				inputSender: caller.id,
-			});
+			const text = String(params.message ?? "");
+			const message = `Report from ${caller.id}:\n${text}`;
+			const requestId = params.requestId ?? randomUUID();
+			let payload: Record<string, unknown>;
+			if (requested === "passive-submit") {
+				const communication = parseCommunication({
+					format: "agent.communication/1",
+					kind: "report",
+					sender: { identity: caller.id, kind: "session" },
+					body: { text, complete: true, redacted: false },
+					metadata: { sourceId: requestId, requestId, passive: true },
+					recordedAt: Date.now(),
+				});
+				if (communication === undefined) throw new Error("Passive report does not fit the retained report format");
+				payload = { sessionId, message, requestId, communication };
+			} else {
+				payload = { sessionId, message, requestId, whenBusy: "followUp", inputClass: "report", inputSender: caller.id };
+			}
+			const receipt = await client.request(requested, payload);
 			return { ...(receipt as Record<string, unknown>), boundary: REPORT_DELIVERY_BOUNDARY };
 		}
 		if (["submit", "rewind", "fork"].includes(method)) params.requestId ??= randomUUID();
@@ -1754,7 +1767,7 @@ export class AgentManager {
 				liveOwner: true,
 				saved: false,
 				origin,
-				wake: origin !== "operator",
+				wake: origin !== "operator" && !(method === "report" && input.passive === true),
 				...(name === undefined ? {} : { name }),
 				...(observedPurpose === undefined ? {} : { observedPurpose: observedPurpose.text }),
 				...(caller.model === undefined ? {} : { provider: caller.model.provider, modelId: caller.model.modelId }),

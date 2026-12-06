@@ -423,6 +423,7 @@ export const SELF_MESSAGE_REFUSAL =
 
 /** Why an agent_send input with expectReply or inReplyTo refuses before any delivery. */
 export function questionInputRefusal(input: Record<string, unknown>, self: string): string | undefined {
+	if (input.passive !== undefined) return "expectReply and inReplyTo require an active message: omit passive";
 	if (input.mode === "report" || input.deliverAt !== undefined || input.replyTo !== undefined)
 		return "expectReply and inReplyTo require an immediate message to a session: omit mode report, deliverAt and replyTo";
 	if (input.checkInMinutes !== undefined)

@@ -91,6 +91,9 @@ export const ACTIVE_DELIVERY_BOUNDARY =
 export const REPORT_DELIVERY_BOUNDARY =
 	"An active report reaches a busy Durable agent after its current tool round. It interrupts no tool and starts no answer-bearing task. Use steer to correct current work.";
 
+export const PROGRESS_REPORT_GUIDANCE =
+	"Set passive:true for progress reports; send an active report, not a state note, when the recipient must act.";
+
 export const INSPECT_DESCRIPTION =
 	"Read retained history, activity or results. Ordinary targets expose latest-retained ancestry only (activity/history); page clipped text with textCursor. For exact native entries use entryId and offset:0, then nextOffset. Branch is raw. Pass nextCursor as cursor; repeat view and query for search. Result selectors (submissionId, scoped requestId, operationId) must agree. Follow answerContinuation for answer text, receiptGroup.next for recipients and work.finalReport.read for the final report of declared work. The answer of declared work is only a state note. Images, signatures and redacted thinking are omitted.";
 

@@ -160,6 +160,7 @@ import {
 	INSPECT_DESCRIPTION,
 	MODEL_SELECTION_GUIDANCE,
 	PLACE_PRESET_GUIDANCE,
+	PROGRESS_REPORT_GUIDANCE,
 	REPORT_DELIVERY_BOUNDARY,
 	RESET_HANDOFF_GUIDANCE,
 	agentControlGuidanceLines,
@@ -2256,7 +2257,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const sendTool = durable.defineTool<typeof SendParams, ControlDetails>({
 		name: "agent_send",
-		description: `Send work or a report. ${ACTIVE_DELIVERY_BOUNDARY} Reports start no reply or check-in. Use mode:report with passive:true only for progress that needs no action; it enters at the next result or normal boundary without a wake.`,
+		description: `Send work or a report. ${ACTIVE_DELIVERY_BOUNDARY} Reports start no reply or check-in. ${PROGRESS_REPORT_GUIDANCE}`,
 		parameters: SendParams,
 		replay: "safe",
 		execute: (args: SendInput, api, context) =>

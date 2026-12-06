@@ -50,6 +50,7 @@ import {
 	EXECUTION_PRESET_GUIDANCE,
 	INSPECT_DESCRIPTION,
 	PLACE_PRESET_GUIDANCE,
+	PROGRESS_REPORT_GUIDANCE,
 	type AgentControlExposure,
 	type AgentControlToolName,
 } from "./control-guidance.ts";
@@ -241,6 +242,7 @@ const send = obj(
 			}),
 		),
 		mode: opt(StringEnum(["followUp", "steer", "report"], { description: "Defaults to followUp." })),
+		passive: opt(bool({ description: "Report mode only." })),
 		checkInMinutes: checkIn,
 		expectReply: opt(
 			bool({
@@ -1213,11 +1215,13 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_send",
-		`Send work or a report. For interim notices use mode:report with sessionId set to the request's reply recipient, not its creator. Reports start no reply or check-in. Check the receipt for placement; admission alone proves no action. ${ACTIVE_DELIVERY_BOUNDARY} Messages to live ordinary primaries use immediate steer, not timers.`,
+		`Send work or a report. For interim notices use mode:report with sessionId set to the request's reply recipient, not its creator. Reports start no reply or check-in. ${PROGRESS_REPORT_GUIDANCE} Check the receipt for placement; admission alone proves no action. ${ACTIVE_DELIVERY_BOUNDARY} Messages to live ordinary primaries use immediate steer, not timers.`,
 		send,
 		(input, ctx, callId, _admissionCaller, signal) => {
 			if (input.expectReply === true || input.inReplyTo !== undefined)
 				return sendQuestionOrReply(input, ctx, callId, signal);
+			if (input.passive !== undefined && input.mode !== "report")
+				throw new Error("passive is valid only for report mode");
 			const { expectReply: _expectReply, inReplyTo: _inReplyTo, ...fields } = input;
 			input = fields;
 			if (input.mode === "report") {
