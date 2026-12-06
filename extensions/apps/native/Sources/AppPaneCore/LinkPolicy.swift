@@ -44,18 +44,16 @@ public enum LinkPolicy {
         public var terminalWindow: CGWindowID?
         /// The terminal window where the operator works now.
         public var workingWindow: CGWindowID?
-        public var browserActive: Bool
         /// The browser's windows in its own order, first to last.
         public var windows: [BrowserWindow]
         public var terminalBounds: CGRect?
         public var screens: [CGRect]
 
-        public init(own: String, terminalWindow: CGWindowID?, workingWindow: CGWindowID?, browserActive: Bool,
+        public init(own: String, terminalWindow: CGWindowID?, workingWindow: CGWindowID?,
                     windows: [BrowserWindow], terminalBounds: CGRect?, screens: [CGRect]) {
             self.own = own
             self.terminalWindow = terminalWindow
             self.workingWindow = workingWindow
-            self.browserActive = browserActive
             self.windows = windows
             self.terminalBounds = terminalBounds
             self.screens = screens
@@ -86,12 +84,11 @@ public enum LinkPolicy {
         return (normal.first { $0.bounds.contains(pointer) } ?? normal.first)?.number
     }
 
-    /// The step that keeps links where the operator works. While the browser is the active
-    /// application the operator chooses its windows directly, so nothing changes. Another pane's
+    /// The step that keeps links where the operator works while the browser is inactive. Another pane's
     /// window that the same terminal window shows keeps the first place, so the operator's own
     /// choice between two browser panes of one tab stands.
     public static func decide(_ situation: Situation) -> Action {
-        guard !situation.browserActive, let first = situation.windows.first else { return .none }
+        guard let first = situation.windows.first else { return .none }
         let isOwn: (BrowserWindow) -> Bool = { $0.id == situation.own }
         let onScreen: (BrowserWindow) -> Bool = { $0.drawn && visible($0.bounds, screens: situation.screens) }
         if let terminalWindow = situation.terminalWindow, situation.workingWindow == terminalWindow {

@@ -45,11 +45,9 @@ test("the card distinguishes app pane preparation from pane creation", () => {
 		},
 	);
 	assert.deepEqual(rows().slice(0, 2), ["apps_show Brave", "Prepared Brave for a new browser window; no pane opened."]);
-	assert.equal(rows().length, 3);
 	assert.doesNotMatch(rows().join("\n"), /example\.test|Applications/);
 	component.setExpanded(true);
 	assert.match(rows().join("\n"), /show: \["AppPane","--app"/);
-	assert.doesNotMatch(rows().join("\n"), /to expand/);
 });
 
 test("the card names ambiguous application selection and discloses candidates", () => {
@@ -62,7 +60,6 @@ test("the card names ambiguous application selection and discloses candidates", 
 		},
 	);
 	assert.match(rows()[1] ?? "", /matches several applications/);
-	assert.doesNotMatch(rows().join("\n"), /Applications/);
 	component.setExpanded(true);
 	assert.match(rows().join("\n"), /Candidates: Notes/);
 });

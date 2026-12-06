@@ -229,7 +229,7 @@ export function swap(staged: string, app: string, log = stderr): void {
 	}
 }
 
-export function scratchPath(app: string): string {
+function scratchPath(app: string): string {
 	return join(dirname(app), `.${basename(app)}-swift`);
 }
 

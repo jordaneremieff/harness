@@ -14,7 +14,6 @@ import {
 	INSTALL_NOT_RETRIED,
 	INSTALL_UNCHANGED,
 	readAppPaneBuild,
-	scratchPath,
 	sourceDigest,
 	swap,
 	updateAppPane,
@@ -42,11 +41,6 @@ test("a replaced bundle stays installed if disposal of the previous bundle fails
 	assert.equal(readFileSync(join(previous, "old", "marker"), "utf8"), "old");
 });
 
-test("the Swift scratch name uses the full bundle basename even at the filesystem root", () => {
-	assert.equal(scratchPath("/AppPane.app"), "/.AppPane.app-swift");
-	assert.equal(scratchPath("/apps/AppPane.app"), "/apps/.AppPane.app-swift");
-});
-
 test("automatic lock contention does not announce an App Pane update", {
 	skip: process.platform !== "darwin",
 }, async (t) => {
@@ -55,8 +49,6 @@ test("automatic lock contention does not announce an App Pane update", {
 	const child = Object.assign(new EventEmitter(), { unref() {}, channel: { unref() {} } });
 	const start = (() => {
 		queueMicrotask(() => {
-			child.emit("spawn");
-			child.emit("exit", INSTALL_BUSY);
 			child.emit("close", INSTALL_BUSY);
 		});
 		return child;

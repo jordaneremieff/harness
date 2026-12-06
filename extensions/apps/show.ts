@@ -147,7 +147,7 @@ const isEntry = (value: unknown): value is AppEntry =>
 	((value as AppEntry).bundleIdentifier === undefined || typeof (value as AppEntry).bundleIdentifier === "string");
 
 /** Runs the installed program with arguments that print one JSON value, within five seconds. */
-export function runJson(executable: string, args: string[], signal?: AbortSignal): Promise<unknown> {
+function runJson(executable: string, args: string[], signal?: AbortSignal): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		execFile(
 			executable,

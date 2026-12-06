@@ -3,8 +3,6 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INSTALL_BUSY, INSTALL_NOT_RETRIED, INSTALL_UNCHANGED } from "./native/build.mts";
 
-export { readAppPaneBuild } from "./native/build.mts";
-
 export interface Observer {
 	notify(text: string, level: "info" | "warning" | "error"): void;
 	status(text?: string): void;

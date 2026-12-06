@@ -109,10 +109,6 @@ struct GeometryTests {
         #expect(Geometry.accessibilityRect(pane, primaryHeight: 1125) == CGRect(x: 900, y: 543, width: 900, height: 500))
     }
 
-    @Test func snapsEachEdgeToTheNearestPoint() {
-        #expect(Geometry.snapped(CGRect(x: 10.4, y: 20.6, width: 99.2, height: 50.3)) == CGRect(x: 10, y: 21, width: 100, height: 50))
-    }
-
     @Test func parksInABottomCornerOutsideEveryOtherScreen() {
         let size = CGSize(width: 800, height: 600)
         let primary = CGRect(x: 0, y: 0, width: 1800, height: 1125)

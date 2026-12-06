@@ -137,7 +137,7 @@ final class LinkTarget {
         }
         let working = terminal.flatMap { terminal in LinkPolicy.workingWindow(pointer: pointer, terminal: server.filter { $0.owner == terminal }) }
         let situation = LinkPolicy.Situation(
-            own: ownID, terminalWindow: terminalWindow, workingWindow: working, browserActive: browserActive, windows: windows,
+            own: ownID, terminalWindow: terminalWindow, workingWindow: working, windows: windows,
             terminalBounds: server.first { $0.number == terminalWindow }?.bounds, screens: screens)
         let action = LinkPolicy.decide(situation)
         if case .raise(let id) = action, current() {

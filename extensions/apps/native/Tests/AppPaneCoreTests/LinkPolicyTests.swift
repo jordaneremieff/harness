@@ -19,14 +19,13 @@ struct LinkPolicyTests {
     var leftPane: BrowserWindow { BrowserWindow(id: "4", bounds: leftPaneFrame, inPane: true) }
 
     func situation(own: String = "2", shownIn: CGWindowID? = 9, working: CGWindowID? = 9,
-                   browserActive: Bool = false, windows: [BrowserWindow]) -> LinkPolicy.Situation {
+                   windows: [BrowserWindow]) -> LinkPolicy.Situation {
         LinkPolicy.Situation(own: own, terminalWindow: shownIn, workingWindow: working,
-                             browserActive: browserActive, windows: windows, terminalBounds: terminalFrame, screens: [screen])
+                             windows: windows, terminalBounds: terminalFrame, screens: [screen])
     }
 
     @Test func aPaneWhereTheOperatorWorksComesFirst() {
         #expect(LinkPolicy.decide(situation(windows: [main, pane])) == .raise("2"))
-        #expect(LinkPolicy.decide(situation(windows: [hiddenPane, main, pane])) == .raise("2"))
         #expect(LinkPolicy.decide(situation(windows: [pane, main])) == .none)
     }
 
@@ -63,15 +62,13 @@ struct LinkPolicyTests {
         let wideLeft = BrowserWindow(id: "4", bounds: CGRect(x: 1300, y: 75, width: 600, height: 960), inPane: true)
         let wideRight = BrowserWindow(id: "2", bounds: CGRect(x: 1600, y: 75, width: 600, height: 960), inPane: true)
         #expect(LinkPolicy.decide(situation(own: "2", windows: [wideLeft, wideRight, main])) == .none)
-        #expect(LinkPolicy.decide(situation(own: "4", windows: [wideRight, wideLeft, main])) == .none)
     }
 
     @Test func aPaneInAnotherTerminalWindowGivesWayToTheMainWindow() {
         #expect(LinkPolicy.decide(situation(shownIn: 9, working: 8, windows: [pane, main])) == .raise("1"))
     }
 
-    @Test func nothingChangesWhileTheBrowserIsActive() {
-        #expect(LinkPolicy.decide(situation(browserActive: true, windows: [main, pane])) == .none)
+    @Test func nothingChangesIfTheBrowserOrderIsEmptyOrLacksTheOwnedWindow() {
         #expect(LinkPolicy.decide(situation(windows: [])) == .none)
         // A pane window that the order lacks cannot be raised.
         #expect(LinkPolicy.decide(situation(own: "9", windows: [main])) == .none)

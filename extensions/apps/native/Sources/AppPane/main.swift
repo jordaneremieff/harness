@@ -2,8 +2,7 @@ import AppKit
 import AppPaneCore
 import NativePane
 
-/// `--list` prints the applications that a pane can show as JSON; `--resolve <text>` prints the
-/// application that the text names. Otherwise the program runs as the program of a terminal pane.
+/// `--resolve <text>` prints the application that the text names. Otherwise the program runs in a terminal pane.
 @MainActor
 private func run() {
     var arguments = Array(CommandLine.arguments.dropFirst())
@@ -11,11 +10,6 @@ private func run() {
     if ownsWindow { arguments.removeFirst() }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    if arguments == ["--list"] {
-        let data = (try? encoder.encode(Catalogue.entries())) ?? Data("[]".utf8)
-        FileHandle.standardOutput.write(data + Data("\n".utf8))
-        exit(0)
-    }
     if arguments.count == 2, arguments[0] == "--resolve" {
         struct Answer: Encodable {
             var app: AppEntry?

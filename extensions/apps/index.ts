@@ -2,8 +2,9 @@
 
 import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { AppPaneUpdater, readAppPaneBuild } from "./app-update.ts";
+import { AppPaneUpdater } from "./app-update.ts";
 import { toolDisplay } from "./display.ts";
+import { readAppPaneBuild } from "./native/build.mts";
 import {
 	outcomeText,
 	resolveWith,
