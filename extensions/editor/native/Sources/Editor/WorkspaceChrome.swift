@@ -110,7 +110,6 @@ final class WorkspaceChrome: NSView {
     private var activeGroup = 0
     private var accessory: NSView?
     private var showMessage = false
-    private var statusText = ""
     private var notice: Task<Void, Never>?
 
     private struct TabDrag {
@@ -248,7 +247,6 @@ final class WorkspaceChrome: NSView {
     private var overlayPlacement = OverlayPlacement.top
     /// The size an overlay wants inside a pane of the given size.
     private var overlaySize: ((NSSize) -> NSSize)?
-    var hasOverlay: Bool { overlayView != nil }
 
     /// Shows one overlay above the workspace, replacing the one on show. A docked overlay takes
     /// its height from the stage, so the source never sits under it.
@@ -275,8 +273,7 @@ final class WorkspaceChrome: NSView {
 
     // MARK: Status, messages and the path row
 
-    func setStatus(_ text: String, _ detail: String, canSave _: Bool) {
-        statusText = text
+    func setStatus(_ detail: String) {
         if notice == nil { showStatus() }
         if details.stringValue != detail { details.stringValue = detail; layoutStatus() }
     }
@@ -327,13 +324,13 @@ final class WorkspaceChrome: NSView {
         if changed { layoutStatus() }
     }
     private func showStatus() {
-        if status.stringValue != statusText {
-            status.stringValue = statusText
+        if !status.stringValue.isEmpty {
+            status.stringValue = ""
             layoutStatus()
         }
-        status.toolTip = statusText.isEmpty ? nil : statusText
+        status.toolTip = nil
     }
-    /// Returns the status line to the current status before its notice ends.
+    /// Clears a notice before its timeout.
     func clearNotice() {
         notice?.cancel()
         notice = nil

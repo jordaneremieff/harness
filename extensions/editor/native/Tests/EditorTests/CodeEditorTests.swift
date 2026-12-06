@@ -397,7 +397,7 @@ struct CodeEditorTests {
         #expect(fixture.textView.string == "one  \none\t")
     }
 
-    @Test(.timeLimit(.minutes(1))) func changeMarksFollowTheDraftAndSupportNavigation() async throws {
+    @Test(.timeLimit(.minutes(1))) func changeMarksFollowTheDraft() async throws {
         let fixture = try Fixture(text: "one\nnew\nthree\n")
         let stream = AsyncStream<[CodeChangeMark]> { continuation in
             fixture.editor.onChangeMarks = { [weak editor = fixture.editor] in
@@ -408,15 +408,11 @@ struct CodeEditorTests {
         var updates = stream.makeAsyncIterator()
         fixture.editor.setBaseText("one\nold\nthree\n")
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified)])
-        fixture.editor.moveToChange(direction: 1)
-        #expect(fixture.editor.caretPosition.line == 2)
         fixture.insert("extra\n", at: fixture.textView.lineRange(2).location)
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 2, kind: .added)])
         fixture.insert("tail\n", at: fixture.textView.source.length)
         #expect(await updates.next() == [CodeChangeMark(line: 1, kind: .modified), CodeChangeMark(line: 2, kind: .added),
                                         CodeChangeMark(line: 4, kind: .added)])
-        fixture.editor.moveToChange(direction: 1, fromLine: 2)
-        #expect(fixture.editor.caretPosition.line == 5)
     }
 
     @Test(.timeLimit(.minutes(1))) func revertsAChangeInTheDraftWithUndoAndRedo() async throws {

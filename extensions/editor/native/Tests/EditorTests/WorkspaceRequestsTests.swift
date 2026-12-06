@@ -18,7 +18,7 @@ struct WorkspaceRequestsTests {
         #expect(requests.session?.label == "Source Agent")
         let selected = editor.textView.source.range(of: "choice")
         editor.textView.setSelectedRange(selected)
-        editor.askSelection()
+        editor.ask(editor.textView.selectedRange())
         editor.scroll.layoutSubtreeIfNeeded()
         let avoided = try #require(editor.textView.collaborationBounds(for: selected, in: editor.textView.visibleRect))
         let cardInSource = editor.textView.convert(requests.view.bounds, from: requests.view)
@@ -36,7 +36,7 @@ struct WorkspaceRequestsTests {
         requests.view.input.keyDown(with: try key("\u{1b}", code: 53, window: window))
         #expect(requests.hasUnpostedText)
         #expect(window.firstResponder === editor.textView)
-        editor.askSelection()
+        editor.ask(editor.textView.selectedRange())
         #expect(requests.view.input.string.contains("Keep the explanation short."))
         requests.view.input.keyDown(with: try key("\r", code: 36, modifiers: .command, window: window))
         try await wait { api.sent.count == 1 && !requests.hasUnpostedText }
@@ -75,7 +75,7 @@ struct WorkspaceRequestsTests {
         requests.bind(editor)
         requests.state(["members": [api.agent], "currentSession": api.agent], editors: [editor])
         editor.textView.setSelectedRange(editor.textView.source.range(of: "choice"))
-        editor.askSelection()
+        editor.ask(editor.textView.selectedRange())
         let chip = try #require(buttons(requests.view).compactMap { $0 as? NSPopUpButton }.first)
         let action = try #require(chip.action)
         #expect(chip.titleOfSelectedItem == "Source Agent")
@@ -125,7 +125,7 @@ struct WorkspaceRequestsTests {
         defer { requests.stop(); editor.stop(); window.orderOut(nil) }
         requests.bind(editor)
         editor.textView.setSelectedRange(editor.textView.source.range(of: "choice"))
-        editor.askSelection()
+        editor.ask(editor.textView.selectedRange())
         let input = requests.view.input
         #expect(window.firstResponder === input)
         #expect(input.inlinePredictionType != .no)

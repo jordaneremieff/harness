@@ -131,7 +131,7 @@ struct WorkspaceScreenTests {
         }
         chrome.setEditorStatus(branch: "main", position: "Line 12, Column 3", compactPosition: "Ln 12, Col 3",
                                indentation: "Spaces: 4", language: "Swift", format: "LF")
-        chrome.setStatus("", "Draft", canSave: true)
+        chrome.setStatus("Draft")
         chrome.setSessionStatus("Editor session")
         let item = (title: "2 changes vs 1a2b3c4", help: "Show Diff: +2 −1 lines (cmd+option+Y)")
         let commit = "1a2b3c4" + String(repeating: "a", count: 33)
@@ -1250,7 +1250,7 @@ struct WorkspaceScreenTests {
         #expect(try !press("v", 9))
         #expect(actions == ["undo:", "redo:", "selectAll:", "cut:", "copy:", "paste:"])
         source.setSelectedRange(source.source.range(of: "return"))
-        editor.askSelection()
+        editor.ask(source.selectedRange())
         let field = screen.requests.view.input
         #expect(window.firstResponder === field)
         #expect(source.requestMark?.range == source.source.range(of: "return"))

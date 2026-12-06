@@ -61,15 +61,6 @@ struct CodeChangeDiff: Sendable {
         return hunk.newLines.contains(line) || hunk.sourceLine == line ? hunk : nil
     }
 
-    func nextHunk(fromLine line: Int, direction: Int) -> CodeChangeHunk? {
-        if let hunk = hunk(atLine: line) {
-            let offset = direction > 0 ? 1 : hunks.count - 1
-            return hunks[(hunk.id.index + offset) % hunks.count]
-        }
-        if direction > 0 { return hunks.first { $0.sourceLine > line } ?? hunks.first }
-        return hunks.last { $0.sourceLine < line } ?? hunks.last
-    }
-
     func inverse(_ id: CodeChangeHunkID) -> (range: NSRange, expected: String, replacement: String)? {
         guard let hunk = hunk(id) else { return nil }
         return (hunk.newRange, newLines[hunk.newLines].map(\.text).joined(), oldLines[hunk.oldLines].map(\.text).joined())

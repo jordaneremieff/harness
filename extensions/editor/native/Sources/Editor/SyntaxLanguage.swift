@@ -44,21 +44,6 @@ struct SyntaxLanguage: Sendable {
         return bracketPairs.contains { $0.open.last == last }
     }
 
-    func decreasesIndent(before line: String) -> Bool {
-        let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if bracketPairs.contains(where: { text.hasPrefix($0.close) }) { return true }
-        if ["html", "xml", "svg"].contains(id) { return text.hasPrefix("</") }
-        let first = text.prefix { $0.isLetter }
-        switch id {
-        case "python": return ["elif", "else", "except", "finally"].contains(first)
-        case "bash", "zsh": return ["elif", "else", "fi", "done", "esac"].contains(first)
-        case "fish": return ["else", "case", "end"].contains(first)
-        case "ruby": return ["elsif", "else", "when", "rescue", "ensure", "end"].contains(first)
-        case "lua": return ["elseif", "else", "until", "end"].contains(first)
-        default: return false
-        }
-    }
-
     private static let voidTags: Set<String> = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
     private static let brackets = [SyntaxPair("(", ")"), SyntaxPair("[", "]"), SyntaxPair("{", "}")]
     private static let quotes = [SyntaxPair("\"", "\""), SyntaxPair("'", "'")]

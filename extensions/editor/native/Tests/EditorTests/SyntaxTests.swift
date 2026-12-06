@@ -24,14 +24,12 @@ struct SyntaxTests {
         #expect(engine.language.id == "python")
         #expect(engine.language.lineComment == "#")
         #expect(engine.language.increasesIndent(after: "if ready:"))
-        #expect(engine.language.decreasesIndent(before: "else:"))
         #expect(engine.language.autoClosePairs.contains(SyntaxPair("[", "]")))
         storage.replaceCharacters(in: range("/usr/bin/env -S python3.13 -u", in: storage), with: "/bin/zsh")
         #expect(engine.language.id == "zsh")
         engine.setFile("script.swift")
         #expect(engine.language.id == "swift")
         #expect(engine.language.blockComment == SyntaxPair("/*", "*/"))
-        #expect(engine.language.decreasesIndent(before: "} else {"))
     }
 
     @Test func convergesAfterAnEditWithoutScanningTheCachedTail() {

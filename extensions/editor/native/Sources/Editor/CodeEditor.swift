@@ -200,11 +200,6 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
 
     func change(atLine line: Int) -> CodeChangeHunkID? { comparison?.hunk(atLine: line)?.id }
 
-    func moveToChange(direction: Int, fromLine: Int? = nil) {
-        let line = fromLine ?? (caretPosition.line - 1)
-        if let target = comparison?.nextHunk(fromLine: line, direction: direction) { go(line: target.sourceLine + 1) }
-    }
-
     @discardableResult
     func revealChange(_ id: CodeChangeHunkID) -> Bool {
         guard let hunk = comparison?.hunk(id) else { return false }
@@ -905,11 +900,6 @@ final class CodeEditor: NSObject, NSTextViewDelegate {
     }
 
     func track(_ range: NSRange) -> TrackedDraftRange { revisionMap.track(range) }
-
-    func askSelection() {
-        guard let range = textView.selections.last?.range else { return }
-        ask(range)
-    }
 
     func canEngage(_ range: NSRange, asking: Bool) -> Bool {
         (asking ? onAsk != nil : onNote != nil) && !conflicted && !textView.hasMarkedText() &&

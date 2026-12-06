@@ -626,21 +626,6 @@ extension SettingSpec {
         default: ""
         }
     }
-
-    fileprivate func display(_ value: SettingValue) -> String {
-        switch value {
-        case .flag(let flag): flag ? "On" : "Off"
-        case .text(let text):
-            switch kind {
-            case .choice(let values, let titles): values.firstIndex(of: text).map { titles[$0] } ?? text
-            case .font: text.isEmpty ? "System Monospaced" : text
-            default: text
-            }
-        case .number:
-            if case .number(_, _, let unit) = kind, !unit.isEmpty { "\(fieldText(value)) \(unit)" } else { fieldText(value) }
-        case .columns(let columns): columns.isEmpty ? "None" : fieldText(value)
-        }
-    }
 }
 
 @MainActor

@@ -188,10 +188,6 @@ final class CommandRegistry {
         if recent.count > 40 { recent.removeLast() }
     }
 
-    func menu(groups: [[String]]) -> NSMenu {
-        menu(entries: groups.map { $0.map(CommandMenuEntry.command) })
-    }
-
     private struct MenuRow {
         let item: NSMenuItem
         let title: String

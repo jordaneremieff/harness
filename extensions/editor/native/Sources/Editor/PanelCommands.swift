@@ -7,12 +7,6 @@ extension WorkspaceScreen {
         let project = PanelProjectSearch()
         onPanelEditorChange = { [weak find] in find?.activeEditorChanged($0) }
         let editing: @MainActor () -> Bool = { [weak self] in self?.currentSourceEditor != nil }
-        for (id, replaced) in [("view.search", "cmd+P"), ("view.searchContents", "cmd+shift+F")] {
-            if var command = registry.command(id), command.shortcut?.label == replaced {
-                command.shortcut = nil
-                registry.register(command)
-            }
-        }
         func add(_ id: String, _ title: String, _ category: String, keys: String,
                  enabled: @escaping @MainActor () -> Bool = { true }, _ body: @escaping @MainActor (WorkspaceScreen) -> Void) {
             registry.register(EditorCommand(id, title, category: category, keys: keys, isEnabled: enabled) { [weak self] in

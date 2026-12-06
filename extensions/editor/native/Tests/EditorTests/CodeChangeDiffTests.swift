@@ -84,7 +84,7 @@ struct CodeChangeDiffTests {
         try verifyInverses(diff, base: base, current: current)
     }
 
-    @Test func refusesAnIdentityFromAnotherComparisonAndStepsByHunk() throws {
+    @Test func refusesAnIdentityFromAnotherComparison() throws {
         let base = "same\na\nb\nsame\nc\nend\n"
         let current = "same\n1\n2\nsame\n3\nend\n"
         let first = try #require(CodeChangeDiff.compare(base: base, current: current))
@@ -92,9 +92,6 @@ struct CodeChangeDiffTests {
         let stale = try #require(first.hunks.first).id
         #expect(next.hunk(stale) == nil && next.inverse(stale) == nil)
         #expect(first.hunk(atLine: 2)?.id == stale)
-        #expect(first.nextHunk(fromLine: 1, direction: 1)?.sourceLine == 4)
-        #expect(first.nextHunk(fromLine: 2, direction: -1)?.sourceLine == 4)
-        #expect(first.nextHunk(fromLine: 4, direction: 1)?.sourceLine == 1)
     }
 
     @Test func cancellationAndInputBoundDoNotMasqueradeAsCleanComparisons() async {

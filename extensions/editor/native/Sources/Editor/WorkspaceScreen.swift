@@ -89,7 +89,6 @@ final class WorkspaceScreen {
     private var scrollObservers: [String: NSObjectProtocol] = [:]
     private var disconnected = false
     var onDisconnect: ((Bool) -> Void)?
-    var isDisconnected: Bool { disconnected }
 
     /// `defaults` keeps the layout a person chose for this pane between launches.
     init(api service: any EditorAPI, root: String, defaults: UserDefaults = .standard, files: WorkspaceFiles = WorkspaceFiles(),
@@ -1632,16 +1631,16 @@ final class WorkspaceScreen {
             let encoding = formats[editor.doc]?.bom.map { $0 ? "UTF-8 BOM" : "UTF-8" }
             let format = [ending, encoding].compactMap { $0 }.joined(separator: "  ·  ")
             chrome.setEditorStatus(branch: branch, position: at, compactPosition: "Ln \(caret.line), Col \(caret.column)", indentation: "\(indentation.spaces ? "Spaces" : "Tabs"): \(indentation.width)", language: editor.languageName, format: format)
-            chrome.setStatus("", status, canSave: !disconnected && !editor.conflicted)
+            chrome.setStatus(status)
         } else if let key = selected, let page = comparisons[key] {
             chrome.setEditorStatus(branch: branch, position: page.detail, indentation: nil, language: nil, format: "")
-            chrome.setStatus("", "Read only", canSave: false)
+            chrome.setStatus("Read only")
         } else if let id = viewID(for: selected), let h = viewHeaders.first(where: { $0["id"] as? String == id }) {
             chrome.setEditorStatus(branch: branch, position: h["title"] as? String ?? "Composed tab", indentation: nil, language: nil, format: "")
-            chrome.setStatus("", "Composed", canSave: false)
+            chrome.setStatus("Composed")
         } else {
             chrome.setEditorStatus(branch: branch, position: "", indentation: nil, language: nil, format: "")
-            chrome.setStatus("", disconnected ? "Service stopped" : "", canSave: false)
+            chrome.setStatus(disconnected ? "Service stopped" : "")
         }
     }
 
@@ -2451,8 +2450,8 @@ final class WorkspaceScreen {
             screen.act { _ = try await $0.closeTab(key) }
         }
         add("view.files", "Show Project Files", "View", keys: "cmd+O") { $0.command("files") }
-        add("view.search", "Show Project Search", "View", keys: "cmd+P") { $0.command("search") }
-        add("view.searchContents", "Search Text in Files", "View", keys: "cmd+shift+F") { $0.command("searchContents") }
+        add("view.search", "Show Project Search", "View") { $0.command("search") }
+        add("view.searchContents", "Search Text in Files", "View") { $0.command("searchContents") }
         add("view.git", "Toggle Changes Panel", "Git", keys: "cmd+option+G", on: { [weak self] in self?.panel == .git }) { $0.command("git") }
         add("view.notes", "Show Conversations", "View", keys: "cmd+option+T") { $0.command("notes") }
         add("view.sidebar", "Toggle Side Bar", "View", keys: "cmd+K cmd+B", on: { [weak self] in self?.panel != nil }) { $0.command("sidebar") }
