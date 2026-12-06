@@ -8,6 +8,7 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
@@ -27,14 +28,6 @@ function runningCommands(): readonly string[] {
 }
 
 const slotName = /^[0-9a-f]{64}$/;
-/** Builds of other sources that stay for Pi processes still running earlier harness snapshots. */
-const keptOtherSlots = 2;
-
-/**
- * Removes the app builds of other sources that nothing can use. A slot stays while a process runs
- * its app, while another process holds its build lock, or while it is one of the newest other
- * slots. Without the process list nothing is removed, and no failure here fails the install.
- */
 function removeUnusedSlots(apps: string, current: string, running: RunningCommands): void {
 	let commands: readonly string[];
 	let names: string[];
@@ -45,23 +38,36 @@ function removeUnusedSlots(apps: string, current: string, running: RunningComman
 		return;
 	}
 	const present = new Set(names);
-	const unused: { slot: string; modified: number }[] = [];
 	for (const name of names) {
 		if (name === current || !slotName.test(name) || present.has(`${name}.lock`)) continue;
 		const slot = join(apps, name);
-		const info = lstat(slot);
-		if (!info?.isDirectory()) continue;
-		const app = `${join(slot, "Editor.app")}/`;
-		if (commands.some((command) => command.includes(app))) continue;
-		unused.push({ slot, modified: info.mtimeMs });
-	}
-	unused.sort((a, b) => b.modified - a.modified);
-	for (const { slot } of unused.slice(keptOtherSlots)) {
+		const app = join(slot, "Editor.app");
+		if (appInUse(app, commands)) continue;
 		try {
-			rmSync(slot, { recursive: true, force: true });
+			removeSlot(slot, app, name, running);
 		} catch {
-			// A slot that cannot be removed now stays until a later build.
+			// Cleanup never prevents use of the current build.
 		}
+	}
+}
+
+function appInUse(app: string, commands: readonly string[]): boolean {
+	return commands.some((command) => command.includes(`${app}/`));
+}
+
+function removeSlot(slot: string, app: string, digest: string, running: RunningCommands): void {
+	const before = lstat(slot);
+	if (!before?.isDirectory() || !owned(before) || lstat(`${slot}.lock`)) return;
+	const release = lockfile.lockSync(slot, { retries: 0 });
+	try {
+		const now = lstat(slot);
+		if (!now?.isDirectory() || !sameEntry(before, now) || !ownedBundle(app, digest)) return;
+		if (readdirSync(slot).some((child) => child !== "Editor.app" && child !== "build.log")) return;
+		const log = lstat(join(slot, "build.log"));
+		if (log && (!log.isFile() || !owned(log))) return;
+		if (!appInUse(app, running())) rmSync(slot, { recursive: true, force: true });
+	} finally {
+		release();
 	}
 }
 
@@ -69,13 +75,27 @@ function lstat(path: string) {
 	return lstatSync(path, { throwIfNoEntry: false });
 }
 
-function matches(app: string, digest: string): boolean {
+type Entry = NonNullable<ReturnType<typeof lstat>>;
+const owned = (entry: Entry) => entry.uid === process.getuid?.() && (entry.mode & 0o022) === 0;
+const sameEntry = (a: Entry, b: Entry) => a.dev === b.dev && a.ino === b.ino;
+
+function ownedBundle(app: string, digest: string): Entry | undefined {
 	try {
-		if (!lstat(app)?.isDirectory()) return false;
+		const bundle = lstat(app);
+		if (!bundle?.isDirectory() || !owned(bundle)) return;
 		const record = join(app, recordInApp);
 		const info = lstat(record);
-		if (!info?.isFile() || info.size > 1024 || JSON.parse(readFileSync(record, "utf8"))?.sourceDigest !== digest)
-			return false;
+		if (!info?.isFile() || !owned(info) || info.size > 1024) return;
+		if (realpathSync(record) !== join(realpathSync(app), recordInApp)) return;
+		if (JSON.parse(readFileSync(record, "utf8"))?.sourceDigest === digest) return bundle;
+	} catch {
+		return;
+	}
+}
+
+function matches(app: string, digest: string): boolean {
+	if (!ownedBundle(app, digest)) return false;
+	try {
 		const executable = join(app, executableInApp);
 		if (!lstat(executable)?.isFile()) return false;
 		accessSync(executable, constants.X_OK);

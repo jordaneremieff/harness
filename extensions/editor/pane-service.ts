@@ -49,14 +49,12 @@ const storeOps = new Set([
 	"state",
 	"read",
 	"new",
-	"edit",
 	"patch",
 	"save",
 	"revert",
 	"note",
 	"thread",
 	"reply",
-	"compose",
 	"view",
 	"rename",
 	"remove",
@@ -293,11 +291,11 @@ export async function startPaneService(config: PaneConfig) {
 		const version = input.version;
 		if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1)
 			throw Error("Invalid watch version.");
-		if (input.changes !== undefined && typeof input.changes !== "boolean") throw Error("Invalid Changes visibility.");
+		if (typeof input.changes !== "boolean") throw Error("Invalid Changes visibility.");
 		if (version > watchVersion) {
 			const docs = new Set(input.docs.map((doc) => fileName(field({ doc }, "doc", FIELD_LIMIT))));
 			replaceWatchedPaths(docs, version);
-			gitWatch.setWatches(docs, input.changes === true);
+			gitWatch.setWatches(docs, input.changes);
 		}
 		return { watched: watched.size };
 	}
@@ -457,7 +455,7 @@ export async function startPaneService(config: PaneConfig) {
 				if (!participant) return false;
 				currentSession = participant;
 				await publishRecord();
-				events.publish({ type: "attach", participant, doc: input.doc, line: input.line });
+				events.publish({ type: "attach", participant, doc: input.doc });
 				return true;
 			}
 			case "show":

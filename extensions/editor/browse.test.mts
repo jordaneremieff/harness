@@ -852,7 +852,7 @@ test("pane Git invalidates an open file after an external fixture commit without
 	await writeFile(tracked, "now committed\n");
 	git(root, "add", "tracked.txt");
 	const pane = await freshnessPane(t, root);
-	await pane.call("watch", { docs: ["tracked.txt"], version: 1 });
+	await pane.call("watch", { docs: ["tracked.txt"], changes: false, version: 1 });
 	assert.equal((await pane.call("gitBase", { doc: "tracked.txt" })).text, "original\n");
 	const before = await stat(tracked, { bigint: true });
 	commitFixture(root);

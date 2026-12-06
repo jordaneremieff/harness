@@ -33,7 +33,7 @@ function fixture(t: TestContext) {
 	return { nativePane, sources, palette, agentDir: join(root, "agent") };
 }
 
-function writeBundle({ app, digest }: EditorBuild, mode = 0o755) {
+function writeBundle({ app, digest }: Pick<EditorBuild, "app" | "digest">, mode = 0o755) {
 	const executable = join(app, executableInApp);
 	const record = join(app, recordInApp);
 	mkdirSync(dirname(executable), { recursive: true });
@@ -49,13 +49,14 @@ function otherSources(n: number): string {
 /** A build of other sources, last changed `minutesAgo` minutes ago. */
 function otherSlot(agentDir: string, n: number, minutesAgo: number): string {
 	const slot = join(agentDir, "editor-apps", otherSources(n));
-	mkdirSync(join(slot, "Editor.app"), { recursive: true });
+	const app = join(slot, "Editor.app");
+	writeBundle({ app, digest: otherSources(n) });
 	const time = new Date(Date.now() - minutesAgo * 60_000);
 	utimesSync(slot, time, time);
 	return slot;
 }
 
-test("Editor caches the app for matching sources and keeps the previous executable on an update", async (t) => {
+test("Editor reuses matching app builds and rebuilds when its sources change", async (t) => {
 	const { sources, nativePane, palette, agentDir } = fixture(t);
 	let builds = 0;
 	const installer = editorAppInstaller(sources, async (build) => {
@@ -74,7 +75,7 @@ test("Editor caches the app for matching sources and keeps the previous executab
 	writeFileSync(palette, "changed palette");
 	assert.notEqual(await installer(agentDir), next);
 	assert.equal(builds, 3);
-	assert.equal(readFileSync(first, "utf8"), "built app");
+	assert.equal(existsSync(first), false);
 });
 
 test("a failed or non-executable build leaves a log and never publishes an app", async (t) => {
@@ -110,8 +111,8 @@ test("a new build removes the builds of other sources that nothing uses", async 
 	const older = otherSlot(agentDir, 4, 20);
 	const newer = otherSlot(agentDir, 5, 10);
 	const newest = otherSlot(agentDir, 6, 5);
-	const unrelated = join(agentDir, "editor-apps", "notes");
-	mkdirSync(unrelated);
+	const unrelated = join(agentDir, "editor-apps", otherSources(7));
+	mkdirSync(join(unrelated, "Editor.app"), { recursive: true });
 	const installer = editorAppInstaller(
 		sources,
 		async (build) => writeBundle(build),
@@ -119,9 +120,8 @@ test("a new build removes the builds of other sources that nothing uses", async 
 	);
 	const executable = await installer(agentDir);
 	assert.equal(existsSync(executable), true);
-	for (const kept of [running, building, `${building}.lock`, newer, newest, unrelated])
-		assert.equal(existsSync(kept), true, kept);
-	for (const removed of [oldest, older]) assert.equal(existsSync(removed), false, removed);
+	for (const kept of [running, building, `${building}.lock`, unrelated]) assert.equal(existsSync(kept), true, kept);
+	for (const removed of [oldest, older, newer, newest]) assert.equal(existsSync(removed), false, removed);
 });
 
 test("a missing process list and a cache hit leave other builds in place", async (t) => {

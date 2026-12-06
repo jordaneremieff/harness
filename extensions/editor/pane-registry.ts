@@ -8,7 +8,7 @@ import { isParticipant, type Participant } from "./participants.ts";
 
 export const paneIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 export type PaneControl =
-	| { op: "attach"; participant: Participant; doc?: string; line?: number }
+	| { op: "attach"; participant: Participant; doc?: string }
 	| { op: "show"; event: ShowEvent }
 	| { op: "file"; event: FileReport }
 	| { op: "workspace" }

@@ -22,7 +22,7 @@ export type PaneEvent =
 	| { type: "workspace"; seq: number }
 	| { type: "git"; prefixes: string[] }
 	| FileEvent
-	| { type: "attach"; participant: Participant; doc?: string; line?: number }
+	| { type: "attach"; participant: Participant; doc?: string }
 	| ShowEvent
 	| { type: "members"; members: Participant[] }
 	| { type: "request"; thread: string; state: RequestState; by: Participant; at: number };
