@@ -69,10 +69,6 @@ export class ConfigUpdater {
 	private launching = false;
 
 	async check(app: string, ui: Observer, explicit = false): Promise<void> {
-		if (process.platform !== "darwin") {
-			if (explicit) ui.notify("The Config app requires macOS.", "warning");
-			return;
-		}
 		if (!isAbsolute(app) || !app.endsWith(".app")) {
 			ui.notify("The Config app path must be an absolute .app path.", "warning");
 			return;

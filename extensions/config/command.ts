@@ -65,7 +65,6 @@ export async function openConfig(options: {
 }): Promise<OpenResult> {
 	if (options.bridge.reveal(options.query))
 		return { outcome: "revealed", detail: "Config is already open for this conversation; it moved to the front." };
-	if (process.platform !== "darwin") throw new Error("The Config app needs macOS. The config_* tools work everywhere.");
 	const executable = join(options.app, "Contents", "MacOS", "Config");
 	try {
 		await access(executable, constants.X_OK);

@@ -404,7 +404,6 @@ function defaultAgentDir(): string {
 }
 
 async function main(args: string[]): Promise<number> {
-	if (process.platform !== "darwin") throw new Error("Config builds only on macOS.");
 	const output = resolve(process.env.CONFIG_BUILD_DIR || join(directory, ".build"));
 	const app = join(output, "Config.app");
 	if (args[0] === "update") return backgroundInstall(args.slice(1));
