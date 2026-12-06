@@ -8,20 +8,20 @@ import Foundation
 ///
 /// Frames, such as a redrawn placeholder, replace one another while earlier output is still on
 /// its way; other output is never dropped and keeps its order.
-public final class TerminalOutput: @unchecked Sendable {
+final class TerminalOutput: @unchecked Sendable {
     private let descriptor: Int32
     private let queue: DispatchQueue
     private let lock = NSLock()
     private var frame: [UInt8]?
     private var frameScheduled = false
 
-    public init(descriptor: Int32, label: String) {
+    init(descriptor: Int32, label: String) {
         self.descriptor = descriptor
         queue = DispatchQueue(label: label, qos: .userInitiated)
     }
 
     /// Sends a frame. A newer frame replaces this one if it is still waiting.
-    public func post(frame bytes: [UInt8]) {
+    func post(frame bytes: [UInt8]) {
         lock.lock()
         frame = bytes
         let schedule = !frameScheduled
@@ -39,7 +39,7 @@ public final class TerminalOutput: @unchecked Sendable {
     }
 
     /// Sends bytes after all earlier output without waiting for them.
-    public func enqueue(_ bytes: [UInt8]) {
+    func enqueue(_ bytes: [UInt8]) {
         queue.async { [descriptor] in _ = Self.write(descriptor, bytes) }
     }
 
@@ -47,7 +47,7 @@ public final class TerminalOutput: @unchecked Sendable {
     /// on the monotonic clock, passes. Returns whether they were written in time; bytes that
     /// were not can still be written later.
     @discardableResult
-    public func send(_ bytes: [UInt8], before deadline: DispatchTime) -> Bool {
+    func send(_ bytes: [UInt8], before deadline: DispatchTime) -> Bool {
         let done = DispatchSemaphore(value: 0)
         let outcome = Outcome()
         queue.async { [descriptor] in

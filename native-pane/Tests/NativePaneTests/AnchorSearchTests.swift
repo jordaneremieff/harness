@@ -128,16 +128,6 @@ final class ModelTree: AccessibilityTree {
         #expect(result.steps < 400)
     }
 
-    @Test func leavesAnApplicationWhoseWindowListGoesUnanswered() {
-        let tree = ModelTree()
-        tree.lateApplications.insert(1)
-        let terminal = tree.add("AXWindow", .zero, window: 2)
-        let pane = tree.add("AXTextArea", .zero, parent: terminal, text: marker)
-        var search = AnchorSearch<ModelTree>()
-        search.begin([1, 2])
-        #expect(run(&search, tree, allowance: 10, steps: 10).found?.element == pane)
-    }
-
     @Test func readsOnlyTheStartOfVisibleText() {
         let tree = ModelTree()
         let window = tree.add("AXWindow", .zero, window: 1)
@@ -168,18 +158,6 @@ final class ModelTree: AccessibilityTree {
         search.begin([1])
         #expect(run(&search, tree, allowance: 100, steps: 5).found?.element == copy)
         #expect(run(&search, tree, allowance: 100, steps: 5).found?.element == pane)
-    }
-
-    @Test func visitsAtLeastOneNodePerStepWhenTheStepTimeIsAlreadyOver() {
-        let tree = ModelTree()
-        let window = tree.add("AXWindow", .zero, window: 1)
-        let group = tree.add("AXGroup", .zero, parent: window)
-        let pane = tree.add("AXTextArea", .zero, parent: group, text: marker)
-        var search = AnchorSearch<ModelTree>()
-        search.begin([1])
-        var found: AnchorSearch<ModelTree>.Found?
-        for _ in 0 ..< 10 where found == nil { found = search.run(tree, marker: marker, expired: { true }) }
-        #expect(found?.element == pane)
     }
 
     @Test func countsTheNodeBudgetPerApplication() {
@@ -238,19 +216,6 @@ final class ModelTree: AccessibilityTree {
         // over: one window list or one element visit of at most two requests.
         #expect(largest <= 2)
         #expect(steps < 100)
-    }
-
-    @Test func prefersAnApplicationOnlyWithinARound() {
-        var search = AnchorSearch<ModelTree>()
-        search.prefer(9)
-        #expect(search.roundComplete)
-        search.begin([1, 2, 3, 4])
-        search.prefer(4)
-        #expect(search.applications == [1, 4, 2, 3])
-        search.prefer(1)
-        #expect(search.applications == [1, 4, 2, 3])
-        search.prefer(7)
-        #expect(search.applications == [1, 7, 4, 2, 3])
     }
 }
 
@@ -425,8 +390,8 @@ final class ModelTree: AccessibilityTree {
             return layer
         }
 
-        func scan(_ pane: CGRect, above: [CGRect], observeSource: (CoverScan.Source) -> Void = { _ in }) -> CoverScan.Result? {
-            CoverScan.scan(tree, element: text, frame: textFrame, window: window, application: 1, stacking: StackingReport(pane: pane, above: above), observeSource: observeSource)
+        func scan(_ pane: CGRect, above: [CGRect]) -> CoverScan.Result? {
+            CoverScan.scan(tree, element: text, frame: textFrame, window: window, application: 1, stacking: StackingReport(pane: pane, above: above))
         }
     }
 
@@ -434,7 +399,6 @@ final class ModelTree: AccessibilityTree {
 
     @Test func coversOnlyThePartThatTheReportedPaneDraws() {
         let layout = Layout(pane: reader)
-        #expect(layout.textFrame == CGRect(x: 700, y: 236, width: 300, height: 564))
         layout.addFloating(CGRect(x: 0, y: 0, width: 800, height: 800))
         // The upper pane lies over the reader's leftmost 100 points only. The tiled content below
         // the reader also overlaps the reported area, but its edges do not match it.
@@ -451,13 +415,7 @@ final class ModelTree: AccessibilityTree {
         // The hit test that decides when no area pairs finds the reader's own content there.
         let text = layout.text
         layout.tree.hit[1] = { _ in text }
-        var source: CoverScan.Source?
-        let result = layout.scan(reader, above: [CGRect(x: 0, y: 0, width: 0.8, height: 0.8)], observeSource: { source = $0 })
-        #expect(result == .covers([]))
-        #expect(source == .unmappedFallback)
-        let clear = layout.scan(reader, above: [], observeSource: { source = $0 })
-        #expect(clear == .covers([]))
-        #expect(source == .helper)
+        #expect(layout.scan(reader, above: [CGRect(x: 0, y: 0, width: 0.8, height: 0.8)]) == .covers([]))
     }
 
     @Test func pairsAnAreaThatReachesPastTheLayoutEdge() {

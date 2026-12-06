@@ -558,10 +558,10 @@ enum CoverScan {
 
 /// The part of a rectangle that holes leave visible. The reader window's mask and the decision to
 /// hide a fully covered window both use it, so they never disagree.
-public enum CoverRegion {
+enum CoverRegion {
     /// Rectangles that do not overlap and together form `frame` without the holes, which can
     /// overlap one another.
-    public static func visible(_ frame: CGRect, holes: [CGRect]) -> [CGRect] {
+    static func visible(_ frame: CGRect, holes: [CGRect]) -> [CGRect] {
         let clipped = holes.map { $0.intersection(frame) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
         guard !clipped.isEmpty else { return frame.isEmpty ? [] : [frame] }
         let xs = Set([frame.minX, frame.maxX] + clipped.flatMap { [$0.minX, $0.maxX] }).sorted()
@@ -585,7 +585,7 @@ public enum CoverRegion {
     }
 
     /// Whether the holes leave nothing of `frame` visible but strips thinner than a point.
-    public static func coversEntirely(_ frame: CGRect, holes: [CGRect]) -> Bool {
+    static func coversEntirely(_ frame: CGRect, holes: [CGRect]) -> Bool {
         visible(frame, holes: holes).allSatisfy { $0.width < 1 || $0.height < 1 }
     }
 }

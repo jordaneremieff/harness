@@ -4,10 +4,10 @@ import OSLog
 /// One report of the pane stacking contract (`docs/conventions/pane-stacking.md`): where the
 /// pane sits in its terminal window's layout, and the areas of other content that the terminal
 /// draws over it, in fractions of the window's layout area.
-public struct StackingReport: Equatable, Sendable {
+struct StackingReport: Equatable, Sendable {
     /// Nil when the pane is not part of a shown layout.
-    public var pane: CGRect?
-    public var above: [CGRect]
+    var pane: CGRect?
+    var above: [CGRect]
 
     static let lineLimit = 16 * 1024
     static let areaLimit = 64
@@ -86,7 +86,7 @@ struct StackingLines {
 
 /// Runs the stacking command that the pane's environment offers and keeps its last valid report.
 /// The command ends when this process closes its input, at the latest when the process exits.
-public final class StackingFeed: @unchecked Sendable {
+final class StackingFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var report: StackingReport?
     private var generation = 0
@@ -96,18 +96,14 @@ public final class StackingFeed: @unchecked Sendable {
     private var lines = StackingLines()
     private let logger: Logger?
     /// Called on an arbitrary queue after each new report.
-    public var onReport: (@Sendable () -> Void)?
+    var onReport: (@Sendable () -> Void)?
 
     private init(logger: Logger?) {
         self.logger = logger
     }
 
     /// Starts the offered command; nil when the environment offers none or it cannot start.
-    public static func start(environment: [String: String] = ProcessInfo.processInfo.environment) -> StackingFeed? {
-        start(environment: environment, logger: nil)
-    }
-
-    static func start(environment: [String: String] = ProcessInfo.processInfo.environment, logger: Logger?) -> StackingFeed? {
+    static func start(environment: [String: String] = ProcessInfo.processInfo.environment, logger: Logger? = nil) -> StackingFeed? {
         guard let command = StackingReport.command(environment) else {
             logger?.notice("stacking helper: \(environment["PI_PANE_STACKING"] == nil ? "not offered" : "invalid offer", privacy: .public)")
             return nil
@@ -146,7 +142,7 @@ public final class StackingFeed: @unchecked Sendable {
     }
 
     /// The last valid report and a number that changes with each new report.
-    public var latest: (report: StackingReport?, generation: Int) {
+    var latest: (report: StackingReport?, generation: Int) {
         lock.lock()
         defer { lock.unlock() }
         return (report, generation)
@@ -154,7 +150,7 @@ public final class StackingFeed: @unchecked Sendable {
 
     /// Closes the command's input, which ends a command that keeps the contract, and terminates
     /// a command that still runs a second later.
-    public func stop() {
+    func stop() {
         output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
         let process = process

@@ -4,7 +4,7 @@
 public enum TerminalText {
     /// Removes control, format and separator characters, including escape, C1 controls and
     /// bidirectional overrides.
-    public static func printable(_ text: String) -> String {
+    static func printable(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { scalar in
             switch scalar.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator: false
@@ -20,12 +20,12 @@ public enum TerminalText {
     }
 
     /// Shortens text to `width` characters, ending with an ellipsis when it was longer.
-    public static func fit(_ text: String, _ width: Int) -> String {
+    static func fit(_ text: String, _ width: Int) -> String {
         text.count <= width ? text : String(text.prefix(max(1, width - 1))) + "…"
     }
 
     /// Breaks text at spaces into lines of at most `width` characters; a longer word is shortened.
-    public static func wrap(_ text: String, _ width: Int) -> [String] {
+    static func wrap(_ text: String, _ width: Int) -> [String] {
         var lines: [String] = []
         var line = ""
         for word in text.split(separator: " ") {

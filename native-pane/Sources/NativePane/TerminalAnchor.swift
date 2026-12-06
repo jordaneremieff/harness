@@ -43,10 +43,10 @@ public final class TerminalAnchor {
         public var window: CGWindowID?
         /// The lowest other window of the host that lies over the element, such as a command
         /// palette or a dialog that the host shows above the window that contains the element.
-        public var coveredBy: CGWindowID?
+        var coveredBy: CGWindowID?
         /// Parts of the frame that other content of the same window lies over, such as a floating
         /// pane above a tiled one, in AppKit screen coordinates.
-        public var covers: [CGRect]
+        var covers: [CGRect]
 
         /// Whether the covers together leave nothing of the frame visible.
         public var coveredEntirely: Bool {
@@ -71,8 +71,8 @@ public final class TerminalAnchor {
     /// element; `onMarker` then asks the terminal to show the new text.
     public private(set) var marker = TerminalAnchor.newMarker()
     public private(set) var status: Status = .searching
-    public var onChange: ((Status) -> Void)?
-    public var onMarker: (() -> Void)?
+    var onChange: ((Status) -> Void)?
+    var onMarker: (() -> Void)?
     /// The placement is unchanged, but the panel is outside its place in the window stack.
     var onOrderLost: (() -> Void)?
 
@@ -102,10 +102,6 @@ public final class TerminalAnchor {
     private var fastUntil = Date.distantPast
 
     /// Starts the stacking command that the pane's environment offers, if any.
-    public convenience init(eventDriven: Bool = false) {
-        self.init(eventDriven: eventDriven, logger: nil)
-    }
-
     init(eventDriven: Bool, logger: Logger?, panel: CGWindowID? = nil) {
         self.eventDriven = eventDriven
         self.logger = logger
@@ -140,13 +136,13 @@ public final class TerminalAnchor {
     }
 
     /// Starts following. The first status arrives after the first step.
-    public func start() {
+    func start() {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(AnchorWorker.messagingTimeout))
         schedule(interval: 0.1)
         step()
     }
 
-    public func stop() {
+    func stop() {
         timer?.invalidate()
         timer = nil
         install(nil)
@@ -307,7 +303,7 @@ public final class TerminalAnchor {
     // MARK: - Pure helpers
 
     /// The visible part of a window with holes, as `CoverRegion` computes it. Nil without holes.
-    public nonisolated static func maskPath(bounds: CGRect, holes: [CGRect]) -> CGPath? {
+    nonisolated static func maskPath(bounds: CGRect, holes: [CGRect]) -> CGPath? {
         guard !holes.isEmpty else { return nil }
         let path = CGMutablePath()
         for rect in CoverRegion.visible(bounds, holes: holes) { path.addRect(rect) }

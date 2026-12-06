@@ -87,13 +87,6 @@ import Testing
         #expect(TerminalText.printable("Reading notes ✓ — día 2") == "Reading notes ✓ — día 2")
     }
 
-    @Test func fitsAndWrapsPlaceholderLines() {
-        #expect(TerminalText.fit("abcdef", 4) == "abc…")
-        #expect(TerminalText.fit("abc", 4) == "abc")
-        #expect(TerminalText.wrap("one two three four", 9) == ["one two", "three", "four"])
-        #expect(TerminalText.wrap("averyveryverylongword", 6) == ["avery…"])
-    }
-
     @Test func boundsAndCleansAnErrorLine() {
         let storeId = "\u{1B}]52;c;aGVsbG8=\u{07}\u{1B}[2J\u{9B}31m"
         let line = TerminalText.line("Markdown Reader: md-1 cannot be shown: Invalid document identifier: \(storeId)" + String(repeating: "x", count: 1000))

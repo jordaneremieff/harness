@@ -91,7 +91,7 @@ public final class PaneTerminal {
     }
 
     /// Columns and rows of the terminal.
-    public func size() -> (columns: Int, rows: Int) {
+    func size() -> (columns: Int, rows: Int) {
         var size = winsize()
         let result = withUnsafeMutablePointer(to: &size) { ioctl(STDOUT_FILENO, TIOCGWINSZ, $0) }
         guard result == 0, size.ws_col > 0, size.ws_row > 0 else { return (80, 24) }

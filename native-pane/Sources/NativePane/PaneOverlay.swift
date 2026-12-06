@@ -93,7 +93,6 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
             let frame = Self.snapped(shown.frame)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            content.prepareBase(width: frame.width, paneHeight: frame.height)
             if window.frame != frame { window.setFrame(frame, display: true) }
             CATransaction.commit()
             let holes = shown.covers.map { $0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
@@ -180,14 +179,11 @@ public final class PaneContentView: NSView {
     }
 
     private let background: () -> NSColor
-    private let base = CALayer()
 
     init(frame: NSRect, background: @escaping () -> NSColor) {
         self.background = background
         super.init(frame: frame)
         wantsLayer = true
-        layer?.addSublayer(base)
-        prepareBase(width: frame.width, paneHeight: frame.height)
     }
 
     public required init?(coder: NSCoder) { nil }
@@ -195,11 +191,7 @@ public final class PaneContentView: NSView {
     public override var wantsUpdateLayer: Bool { true }
 
     public override func updateLayer() {
-        base.backgroundColor = background().cgColor
-    }
-
-    func prepareBase(width: CGFloat, paneHeight: CGFloat) {
-        base.frame = CGRect(x: 0, y: 0, width: width, height: max(0, paneHeight))
+        layer?.backgroundColor = background().cgColor
     }
 
     public override func layout() {
