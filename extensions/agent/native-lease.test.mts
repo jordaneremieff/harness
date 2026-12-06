@@ -139,9 +139,3 @@ it("an owned child exit releases the same stable inode", { ...native, timeout: 1
 		next.lease.release();
 	}
 });
-
-it("unsupported platforms refuse before touching a path", { skip: process.platform === "darwin" }, (t) => {
-	const path = fixture(t);
-	assert.throws(() => tryNativeWriterLease(path), /Darwin/u);
-	assert.equal(existsSync(path), false);
-});

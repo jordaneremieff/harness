@@ -266,12 +266,7 @@ migration and task-source recheck on 2026-12-07.
   compatibility reader for older hosts.
 
 Sources: `pi-durable/dist/{ids.js,storage/sqlite,harness/{tool,generation,live,scheduler}.js}`
-and `chord/dist/sqlite/migrations.js`. The controlled
-[`host-upgrade` regression](../extensions/agent/host-upgrade.test.mts) exercises a
-separate old and new host against drained synthetic data. It checks both link
-refusals, conversion after lease release, retained result, follow-up, old
-reader refusal and rejected malformed copies. It does not test recovery of
-unfinished work or acceptance for a live store.
+and `chord/dist/sqlite/migrations.js`.
 
 ## Native codemode composition
 
