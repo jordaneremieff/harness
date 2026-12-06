@@ -14,8 +14,7 @@ import {
 import { describeRules } from "./check-rules.ts";
 import { loadLexicon, loadReader, WritingConfigError, type WritingOptions } from "./writing-config.ts";
 
-export const BRIEF_GUIDANCE = "Call markdown_brief before drafting a document for the operator.";
-const description = `${BRIEF_GUIDANCE} It supplies the reader profile, recent requests, technical terms to explain or omit, and the checks that apply at publication.`;
+const description = `Call markdown_brief before drafting a document for the operator. It supplies the reader profile, recent requests, technical terms to explain or omit, and the checks that apply at publication.`;
 const Parameters = obj({ title: opt(str({ maxLength: 200 })) }, { open: false });
 export const WritingBriefSchema = obj({
 	title: opt(str()),

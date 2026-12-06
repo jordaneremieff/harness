@@ -540,7 +540,6 @@ export default function markdown(pi: ExtensionAPI): void {
 			panes: async (ctx) => paneInventory(await live.find(ctx)),
 			show: createLocalShow(live.find, showOptions),
 			pane: agentPane,
-			paneNotices: true,
 			workReference,
 		}),
 	);

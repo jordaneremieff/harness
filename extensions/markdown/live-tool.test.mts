@@ -228,9 +228,10 @@ test("both tool registrations declare disjoint structured read outcomes", async 
 		long = snapshot("a".repeat(65537));
 	const { tool } = scriptedTool(short, long, long, { status: "busy", message: "Draft in use." }, long);
 	const native = createNativeLiveTool(Durable, async () => undefined);
-	assert.deepEqual(native.structuredOutputSchema, tool.outputSchema);
-	assert.ok(tool.outputSchema);
-	const check = compile(tool.outputSchema).check;
+	assert.ok(tool.outputSchema && native.structuredOutputSchema);
+	// The ordinary declaration names the result fields for scripts; the native schema states each status exactly.
+	const declared = compile(tool.outputSchema).check;
+	const check = compile(native.structuredOutputSchema).check;
 	const read = async (params: { offset?: number; baseGeneration?: number; baseDigest?: string } = {}) => {
 		const result = await tool.execute(
 			"read",
@@ -241,6 +242,7 @@ test("both tool registrations declare disjoint structured read outcomes", async 
 		);
 		const value = JSON.parse((result.content[0] as { text: string }).text);
 		assert.ok(check(result.structuredContent));
+		assert.ok(declared(result.structuredContent));
 		assert.equal(Object.hasOwn(result, "isError") && result.isError, value.status === "error");
 		const {
 			totalBytes: _totalBytes,

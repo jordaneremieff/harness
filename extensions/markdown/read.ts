@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import { ShowRequestSchema, type ShowRequest } from "./pane-state.ts";
-import { arr, bool, int, lit, obj, opt, str, union, type Static } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, obj, opt, str, union, unknown, type Static } from "@earendil-works/pi-schema";
 import { toolDisplay } from "./display.ts";
 import { coverageText, referenceSummary, ReferenceSummarySchema, type ReferenceSummary } from "./publish.ts";
 import {
@@ -204,8 +204,29 @@ export const ReadOutcomeSchema = union([
 	}),
 ]);
 
+/**
+ * The result fields that a script reads by name. Ordinary Pi writes a tool's output declaration into every
+ * request, so the declaration names the fields and ReadOutcomeSchema states the exact shape of each outcome.
+ */
+const DeclaredOutcome = obj(
+	{
+		ok: bool(),
+		op: opt(str()),
+		rows: opt(unknown()),
+		nextCursor: opt(unknown()),
+		documentId: opt(str()),
+		revision: opt(int()),
+		currentRevision: opt(int()),
+		status: opt(str()),
+		text: opt(str()),
+		fragment: opt(str()),
+		nextOffset: opt(unknown()),
+		error: opt(unknown()),
+	},
+	{ open: true },
+);
 const DESCRIPTION =
-	"Find and read stored Markdown documents exactly, without opening a window. Without document, list the newest documents of one collection, optionally matching query against titles and IDs and contains against the current source. If nextCursor is not null, pass it as cursor with the same filters, even after an empty page. A changed inventory requires a fresh search; new revisions do not invalidate the cursor. With document, read the exact source of its current revision, or of a named revision, in pages of at most 64 KiB; use a fragment on its own for a passage. Before copying or republishing a whole document, join all fragments in order from offset zero using nextOffset and the same revision. The result names the current revision, the source digest and the reference coverage. For a connected pane, use markdown_live to read or edit its actual buffer. To correct a stored publication instead, read its entire current revision, then call markdown_publish with document and expectedRevision set to that revision. After a conflict, read the revision that the conflict names before you publish again. Reading starts no model work and leaves stored document content unchanged.";
+	"Find and read stored Markdown documents exactly; it opens no window. Without document, list the newest documents of one collection, filtered by query and contains. With document, read the exact source of the current or a named revision in pages of at most 64 KiB. One fragment serves a passage; before you copy or republish a whole document, join every fragment in order from offset zero with nextOffset and the same revision. For the buffer of a connected pane, use markdown_live.";
 
 function validate(params: ReadInput): void {
 	if (!params || typeof params !== "object")
@@ -603,7 +624,7 @@ export function createReadTool(options: {
 		label: "Markdown Read",
 		description: DESCRIPTION,
 		parameters: ReadParameters,
-		outputSchema: ReadOutcomeSchema,
+		outputSchema: DeclaredOutcome,
 		async execute(_id, params, _signal, _update, context) {
 			const outcome = await readStored(options.store, params as ReadInput);
 			if (outcome.ok && outcome.op === "read")

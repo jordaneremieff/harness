@@ -137,7 +137,7 @@ async function offerLaunch(
 		expiresAt: launch.expiresAt,
 		argv: launch.show,
 		message:
-			`Run this exact one-use argv as the initial pane program before ${new Date(launch.expiresAt).toISOString()}. This offer does not confirm startup or display. Use list to confirm the document and revision; ` +
+			`Run this exact one-use argv as the program of a new pane, with no target, before ${new Date(launch.expiresAt).toISOString()}, and set the pane to close when its program ends. This offer does not confirm startup or display. Use list to confirm the document and revision; ` +
 			(newPane === true ? "use the offer only once." : "do not start a second pane."),
 	};
 }

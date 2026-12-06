@@ -7,14 +7,7 @@ import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding
 import type * as Durable from "@earendil-works/pi-durable";
 import { arr, bool, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { buildBrief, formatBrief, type WritingBrief } from "./brief.ts";
-import {
-	BRIEF_GUIDANCE,
-	type BriefBuilder,
-	makeBrief,
-	nativeBrief,
-	ordinaryBriefMessages,
-	WritingBriefSchema,
-} from "./brief-tool.ts";
+import { type BriefBuilder, makeBrief, nativeBrief, ordinaryBriefMessages, WritingBriefSchema } from "./brief-tool.ts";
 import { describeRules, RULE_IDS } from "./check-rules.ts";
 import { checkWriting, describeFindings, type Finding } from "./checks.ts";
 import { toolDisplay } from "./display.ts";
@@ -234,22 +227,18 @@ const PLACEMENT: Record<AgentPane, string> = {
 	split: "a split on the left of your pane",
 	float: "a floating pane that stays in place",
 };
-const USE_PANE =
-	"To show what you publish, call markdown_publish with show: true; it saves and shows in one call. To show a stored document, use markdown_live show with its ID. Status navigated confirms the document, revision and pane. Status launch gives a one-use argv: run it unchanged as the program of a new pane, with no target, and close the pane when its program ends. Then call markdown_live list once to confirm the document and revision. For a pending or uncertain show, list panes; never start another pane. Respect the operator's requested placement. Do not take focus unless the operator asked to see it now.";
 const CHAT_BESIDE_PANE =
 	"When a reader pane shows your material, the chat reply is at most three sentences: the answer or the decision you need, and what the pane holds. Do not summarise or repeat the pane in chat.";
 /**
  * Standing guidance on when to publish and show. The tool description states how a show works, and a reader
  * question carries its own answer rules, so neither repeats here.
  */
-export const NATIVE_PUBLISH_GUIDANCE = `Publish silently when a document helps the recipient. ${REPORT} Do not open or navigate a reader pane unless the operator explicitly asks you to show the material. For that request, reuse a reader pane you opened. For a new pane, use a split on the left of the inherited pane. ${BRIEF_GUIDANCE}`;
+export const NATIVE_PUBLISH_GUIDANCE = `Publish silently when a document helps the recipient. ${REPORT} Do not open or navigate a reader pane unless the operator explicitly asks you to show the material. For that request, reuse a reader pane you opened. For a new pane, use a split on the left of the inherited pane unless the operator names another placement, and take focus only when the operator asked to see it now.`;
 export const publishGuideline = (pane: AgentPane): string =>
-	`If you work for another agent or run without an interactive conversation, publish silently and do not open or navigate a reader pane unless the operator explicitly asks you to show the material. ${REPORT} In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked: ${READER_MATERIAL}. Choose which findings from other agents to show. Publish your synthesis or use markdown_read with the reported document ID. Reuse your reader pane across reports. For a new pane, use ${PLACEMENT[pane]}. Say that the pane holds the material only after a navigated result or a confirming list. ${CHAT_BESIDE_PANE} A plain answer of a few sentences stays in chat without a document. ${BRIEF_GUIDANCE}`;
-const EDITORIAL_POLICY =
-	"Writing checks apply to new full publications and replacements, not to live edits, private drafts, Undo, recovery, exact captures or saved replays. If publication checks refuse your text, repair it rather than switching to live edits. Use markdown_live for a requested change to the actual buffer.";
-const describePublication = (paneNotices: boolean) =>
-	`Save an exact Markdown document silently. Supply a title and one source: text or an explicit local file. To capture the earlier answer exactly, use response "previous" alone. For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored draft, use its document ID and expectedRevision. Read the current revision with markdown_read if you do not hold its text. A clean editor permits a stored revision. On conflict, follow the receipt: preserve unsaved edits, check the current stored revision, and never retry an older replacement blindly. ${EDITORIAL_POLICY} ${USE_PANE} Without show, publication does not open or navigate panes. paneState.showing identifies only panes that reported the saved revision. Check the observations before you claim a pane shows it.${paneNotices ? " When a reader pane connected to this conversation closes, a notice identifies the departed pane." : ""} The operator can also open a document under Published in the Markdown view or with the open command in ordinary Pi.`;
-export const publishDescription = (paneNotices = false): string => describePublication(paneNotices);
+	`If you work for another agent or run without an interactive conversation, publish silently and do not open or navigate a reader pane unless the operator explicitly asks you to show the material. ${REPORT} In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked: ${READER_MATERIAL}. Choose which findings from other agents to show. Publish your synthesis or use markdown_read with the reported document ID. Reuse your reader pane across reports. For a new pane, use ${PLACEMENT[pane]} unless the operator names another placement, and take focus only when the operator asked to see it now. Say that the pane holds the material only after a navigated result or a confirming list. ${CHAT_BESIDE_PANE} A plain answer of a few sentences stays in chat without a document.`;
+/** How to call the tool. The result carries the steps for a conflict, a refusal and a show. */
+export const PUBLISH_DESCRIPTION =
+	'Save an exact Markdown document silently: new text, a local file, or the earlier answer with response "previous". For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored document, pass its ID and expectedRevision; read the current revision with markdown_read if you do not hold its text. To change the buffer of a connected pane, use markdown_live. The result states what was saved and what each pane confirmed; after a conflict or a refusal, follow its steps.';
 export type {
 	InspectionOptions,
 	InspectionResult,
@@ -835,7 +824,7 @@ function failureText(error: PublishError): string {
 			error.message,
 			...describeFindings(error.findings, true),
 			...(error.brief ? ["", formatBrief(error.brief)] : []),
-			"Fix the passages and publish again.",
+			"Fix the passages and publish again. Do not move the text into markdown_live to avoid the checks.",
 		].join("\n");
 	const text = `Markdown publication failed (${error.code}): ${error.message}`;
 	const current = currentText(error);
@@ -897,8 +886,6 @@ export function createPublishTool(
 		cwd?: string;
 		panes?: (context: ExtensionContext) => Promise<PaneInventory | undefined>;
 		pane?: AgentPane;
-		/** The conversation receives a notice when a connected reader pane closes. */
-		paneNotices?: boolean;
 		/** Reports a stored document that this session published; see docs/conventions/work-references.md. */
 		workReference?: (sessionId: string, document: { id: string; title: string }) => void;
 	},
@@ -910,7 +897,7 @@ export function createPublishTool(
 		...presentation,
 		name: "markdown_publish",
 		label: "Markdown Publish",
-		description: publishDescription(options.paneNotices),
+		description: PUBLISH_DESCRIPTION,
 		promptGuidelines: [publishGuideline(pane)],
 		parameters: PublishParameters,
 		outputSchema: PublishOutcomeSchema,
@@ -965,7 +952,7 @@ export function createNativePublishTool(
 ): Durable.ToolRegistration<typeof PublishParameters, Durable.JsonObject> {
 	return host.durable.defineTool({
 		name: "markdown_publish",
-		description: describePublication(false),
+		description: PUBLISH_DESCRIPTION,
 		parameters: PublishParameters,
 		structuredOutputSchema: PublishOutcomeSchema,
 		replay: "safe",

@@ -15,6 +15,7 @@ import {
 	type Static,
 	str,
 	union,
+	unknown,
 } from "@earendil-works/pi-schema";
 import { toolDisplay } from "./display.ts";
 import type { LiveBridge } from "./live-bridge.ts";
@@ -31,7 +32,7 @@ import { PaneInventoryFields, PaneSchema, paneInventory } from "./pane-state.ts"
 import { responseDigest, SOURCE_BYTES, validUnicode } from "./responses.ts";
 
 const DESCRIPTION =
-	"Use list for this conversation's connected panes, pending launches, recent launch failures and the last confirmed view of departed panes. Each handle names an exact live buffer; view.documentId names its stored document. A dirty or conflicted view reports its base, not saved live text. Conflict means autosave stopped: preserve the draft and read the stored revision separately. Use show with a full stored document ID for current/follow, or add revision to pin. To show a document as you publish it, use markdown_publish with show: true instead. Show reuses an agent pane by default, never an operator pane. Set newPane: true to request a separate launch without changing any existing pane. Do not combine it with a handle. Only navigated confirms a switch. Only launch supplies argv for an initial pane; confirm its view with list. Never type navigation into the terminal or repeat an uncertain show. Use read on an exact handle. Only complete has whole source; for page, join all fragments from offset zero with nextOffset and unchanged baseGeneration/baseDigest. Use apply with unique {find,replace} anchors. An explicit base binds the edit; range edits require it. Claim ranges before composing a larger edit; claims never block the person. If busy, edit elsewhere or read after the person leaves the passage. Retry an uncertain edit only with its UUID and identical arguments. Applied confirms private recovery, not a saved revision. Use comments for delivered open or closed comments; continue with nextOffset and the sheet version as expectedVersion. setComment requires the listed item ID, its version as expectedVersion, and the new state. It does not send a message.";
+	"Work on the live buffer of a reader pane connected to this conversation, or show a stored document in one. list returns the connected panes, pending and failed launches and departed panes; a handle names one live buffer and view.documentId its stored document. show takes a full stored document ID and follows its current revision, or pins revision; it reuses your agent pane unless newPane is true. Only a navigated result confirms the view; follow the message of any other result, and never type navigation into the pane. read takes the exact handle: complete carries the whole source; join the fragments of a page in order from offset zero with nextOffset and the same baseGeneration and baseDigest. apply takes the handle and unique {find, replace} anchors; an explicit base binds the edit, and ranges require one. applied means the pane holds the edit, not that a revision is saved. claim ranges before you compose a larger edit, and release a claim you do not use. comments lists the delivered comments of a pane; page with nextOffset and the sheet version as expectedVersion. setComment takes a commentId, its version as expectedVersion and the new commentState, and sends no message.";
 const Anchor = obj({ find: str({ minLength: 1 }), replace: str() }, { open: false });
 const Range = obj(
 	{ start: int({ minimum: 0 }), end: int({ minimum: 0 }), expected: str(), replacement: str() },
@@ -140,6 +141,32 @@ const LiveOutcomeSchema = union([
 ]);
 type LiveOutcome = Static<typeof LiveOutcomeSchema>;
 const checkOutcome = compile(LiveOutcomeSchema).check;
+/**
+ * The result fields that a script reads by name. Ordinary Pi writes a tool's output declaration into every
+ * request, so the declaration names the fields and LiveOutcomeSchema checks the exact shape of each status.
+ */
+const DeclaredOutcome = obj(
+	{
+		status: str(),
+		message: opt(str()),
+		panes: opt(unknown()),
+		pending: opt(unknown()),
+		departed: opt(unknown()),
+		handle: opt(str()),
+		view: opt(unknown()),
+		argv: opt(unknown()),
+		source: opt(str()),
+		fragment: opt(str()),
+		nextOffset: opt(unknown()),
+		generation: opt(int()),
+		digest: opt(str()),
+		operationId: opt(str()),
+		claimId: opt(str()),
+		comments: opt(unknown()),
+		version: opt(int()),
+	},
+	{ open: true },
+);
 function checkedOutcome(value: unknown): LiveOutcome {
 	if (!checkOutcome(value)) throw new Error("The live Markdown result does not match its output contract.");
 	return value;
@@ -519,8 +546,14 @@ async function executeOnBridge(
 }
 
 type ReportedPane = ReturnType<typeof paneInventory>["panes"][number];
+/** A pane with unsaved edits or a conflict reports the base of its draft, so the row says what its revision means. */
 function paneViewProjection(view: ReportedPane["view"]) {
-	return { ...view, dirty: view.dirty || undefined, conflict: view.conflict || undefined };
+	const note = view.conflict
+		? "Autosave stopped on a conflict. Keep the draft and read the stored revision separately; revision names the draft's base."
+		: view.dirty
+			? "Unsaved edits: revision names their base, not the live text."
+			: undefined;
+	return { ...view, dirty: view.dirty || undefined, conflict: view.conflict || undefined, ...(note && { note }) };
 }
 function paneProjection({ live: _live, pid: _pid, view, ...pane }: ReportedPane) {
 	return { ...pane, view: paneViewProjection(view) };
@@ -636,7 +669,7 @@ export function createLiveTool(
 		label: "Markdown Live",
 		description: DESCRIPTION,
 		parameters: LiveParameters,
-		outputSchema: LiveOutcomeSchema,
+		outputSchema: DeclaredOutcome,
 		async execute(_id, input, signal, _update, ctx) {
 			if (!checkInput(input)) throw new Error("Invalid live Markdown arguments.");
 			const result = await runLocal(find, show, input, signal, ctx);
