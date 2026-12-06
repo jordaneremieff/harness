@@ -438,7 +438,7 @@
 					}),
 				showDetails: () => views.show("details"),
 				showSource: () => views.show("source"),
-				showLibrary: () => views.show("library"),
+				showLibrary: () => views.show("library", args),
 				inspectImage: () => views.show("image", args),
 				imageZoom: () => views.imageZoom(String(args.mode ?? "fit")),
 				zoomIn: () => views.textZoom(0.05),
@@ -716,7 +716,10 @@
 			controller.on("claims", claims),
 			controller.on("ack", showKind),
 			controller.on("documentMetadata", showKind),
-			controller.on("command", (m) => command(m.name, m.args)),
+			controller.on("command", (m) => {
+				// The block editor owns native format commands; local keys still use command().
+				if (m.name !== "format") command(m.name, m.args);
+			}),
 			controller.on("error", (error) => notice(`The reader did not complete the change: ${String(error)}`, "warn")),
 			controller.on("notice", (m) => {
 				if (m.actions?.some((action) => action.id === "releaseHold")) ask.noteHeld();

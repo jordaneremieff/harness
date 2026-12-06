@@ -249,8 +249,8 @@
 					: `Source search: ${c.searched} of ${c.total} documents checked.`;
 			return [scope, c.stopped ? "Search stopped at its limit." : "", c.reason ?? ""].filter(Boolean).join(" ");
 		}
-		async function libraryView(container: HTMLElement) {
-			let collection = "drafts",
+		async function libraryView(container: HTMLElement, requested: unknown) {
+			let collection: "drafts" | "recent" | "published" = requested === "published" ? "published" : "drafts",
 				match = "title",
 				query = "",
 				cursor: string | undefined,
@@ -268,7 +268,7 @@
 			);
 			const next = button("Read next documents", "", () => void load(true), { className: "view-done" });
 			next.hidden = true;
-			for (const value of ["drafts", "recent", "published"]) {
+			for (const value of ["drafts", "recent", "published"] as const) {
 				const b = button(
 					value[0].toUpperCase() + value.slice(1),
 					"",
@@ -370,7 +370,7 @@
 				return body;
 			}
 			if (view === "library") {
-				void libraryView(body);
+				void libraryView(body, args.collection);
 				return body;
 			}
 			const result = (await host.request("query", { kind: view, ...args })) as Record<string, unknown>;
