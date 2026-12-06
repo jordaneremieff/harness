@@ -14,7 +14,7 @@ const CHARACTER_UNIT = "base code points with attached marks, selectors, joiner 
 /** JSON Schema lengths count code points; the handler enforces the combined-character limit. */
 export const DraftSchema = str({
 	minLength: 1,
-	description: `Agent-authored draft to assess. Pass no other fields. Limit ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}). Retained in history.`,
+	description: `Up to ${MAX_DRAFT_CHARACTERS} characters (${CHARACTER_UNIT}). Retained in history.`,
 });
 export const DRAFT_GUIDANCE = `Before you deliver a consequential proposal, decision, or answer, check it with the draft alone, {"draft": "..."}; do not wait for an operator cue. Preserve routine execution and exact-output tasks without added ceremony. Check a document above the draft limit in sections.`;
 

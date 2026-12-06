@@ -12,18 +12,10 @@ export const ShowParameters = obj(
 		app: str({
 			minLength: 1,
 			maxLength: 1024,
-			description:
-				'Application name such as "Brave", "Slack" or "Notes", a bundle identifier, or an absolute .app path',
+			description: "Name, bundle identifier, or absolute .app path.",
 		}),
-		url: opt(str({ minLength: 1, maxLength: 2048, description: "http or https address for a new browser window" })),
-		window: opt(
-			str({
-				minLength: 1,
-				maxLength: 256,
-				description:
-					"Text in the title of an existing window to show instead of a new browser window or the main window",
-			}),
-		),
+		url: opt(str({ minLength: 1, maxLength: 2048, description: "HTTP(S); omit when window is set." })),
+		window: opt(str({ minLength: 1, maxLength: 256 })),
 	},
 	{},
 );

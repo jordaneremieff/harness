@@ -28,43 +28,24 @@ const IMAGE_REFERENCE_CHARS = 160;
 export const ReadParameters = obj(
 	{
 		document: opt(
-			str({
-				minLength: 1,
-				maxLength: 23,
-				description:
-					"Document ID, or a unique prefix of at least six characters such as md-1a2b3c. Omit it to find documents.",
-			}),
+			str({ minLength: 1, maxLength: 23, description: "Full ID or unique prefix of at least six characters." }),
 		),
-		revision: opt(int({ minimum: 1, description: "Exact revision to read. Defaults to the current revision." })),
-		offset: opt(int({ minimum: 0, description: "Continue a page from its nextOffset, with the same revision." })),
+		revision: opt(int({ minimum: 1 })),
+		offset: opt(int({ minimum: 0 })),
 		query: opt(
-			str({
-				minLength: 1,
-				maxLength: 200,
-				description: "Without document: literal, case-insensitive text in document titles and IDs.",
-			}),
+			str({ minLength: 1, maxLength: 200, description: "Literal, case-insensitive match in titles and IDs." }),
 		),
 		contains: opt(
-			str({
-				minLength: 1,
-				maxLength: 200,
-				description:
-					"Without document: literal, case-insensitive text in the current revision's source. Each page searches at most 200 remaining documents, newest update first.",
-			}),
+			str({ minLength: 1, maxLength: 200, description: "Literal, case-insensitive match in current stored source." }),
 		),
 		cursor: opt(
 			str({
 				minLength: 1,
 				maxLength: CURSOR_CHARS,
-				description:
-					"Without document: pass nextCursor from the previous listing with the same query, contains and kind, even after an empty page.",
+				description: "Pass nextCursor with the same query, contains and kind, even after an empty page.",
 			}),
 		),
-		kind: opt(
-			union([lit("published"), lit("response"), lit("file")], {
-				description: "Without document: the collection to search. Defaults to published.",
-			}),
-		),
+		kind: opt(union([lit("published"), lit("response"), lit("file")], { description: "Defaults to published." })),
 	},
 	{ open: false },
 );

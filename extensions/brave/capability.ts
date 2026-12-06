@@ -21,14 +21,13 @@ const FreshnessPattern = "^(pd|pw|pm|py|\\d{4}-\\d{2}-\\d{2}to\\d{4}-\\d{2}-\\d{
 export const BRAVE_WEB_SEARCH_PARAMETERS = obj(
 	{
 		query: str({
-			description:
-				"Search query (maximum 400 characters). Supports Brave search operators such as site: and filetype:.",
+			description: "Supports Brave operators such as site: and filetype:.",
 			minLength: 1,
 			maxLength: 400,
 		}),
 		count: opt(
 			int({
-				description: "Web results per page (default 10, maximum 20)",
+				description: "Results per page.",
 				minimum: 1,
 				maximum: 20,
 				default: 10,
@@ -36,18 +35,16 @@ export const BRAVE_WEB_SEARCH_PARAMETERS = obj(
 		),
 		offset: opt(
 			int({
-				description: "Zero-based result page to skip (default 0, maximum 9)",
+				description: "Result pages to skip, not individual results.",
 				minimum: 0,
 				maximum: 9,
 				default: 0,
 			}),
 		),
-		country: opt(
-			str({ description: "Two-letter result country code, for example AU or US", pattern: "^[A-Za-z]{2}$" }),
-		),
+		country: opt(str({ description: "Country code, e.g. AU.", pattern: "^[A-Za-z]{2}$" })),
 		search_lang: opt(
 			str({
-				description: "Result language code, for example en or de",
+				description: "Result language code, e.g. en.",
 				minLength: 2,
 				maxLength: 10,
 				pattern: "^[A-Za-z][A-Za-z-]+$",
@@ -55,23 +52,22 @@ export const BRAVE_WEB_SEARCH_PARAMETERS = obj(
 		),
 		freshness: opt(
 			str({
-				description: "Page-age filter: pd, pw, pm, py, or YYYY-MM-DDtoYYYY-MM-DD",
+				description: "Past day (pd), week (pw), month (pm), year (py), or YYYY-MM-DDtoYYYY-MM-DD.",
 				pattern: FreshnessPattern,
 			}),
 		),
 		safesearch: opt(
 			StringEnum(["off", "moderate", "strict"] as const, {
-				description: "Adult-content filtering (default moderate)",
 				default: "moderate",
 			}),
 		),
 		extra_snippets: opt(
 			bool({
-				description: "Include up to five additional excerpts per result (default false)",
+				description: "Up to five additional excerpts per result.",
 				default: false,
 			}),
 		),
-		spellcheck: opt(bool({ description: "Allow Brave to correct the query (default true)", default: true })),
+		spellcheck: opt(bool({ default: true })),
 	},
 	{ open: false },
 );
@@ -79,44 +75,39 @@ export const BRAVE_WEB_SEARCH_PARAMETERS = obj(
 export const BRAVE_WEB_READ_PARAMETERS = obj(
 	{
 		url: str({
-			description: "Public HTTP(S) URL, without credentials; default ports only",
+			description: "No credentials; default ports only.",
 			minLength: 1,
 			maxLength: 4096,
 		}),
 		view: opt(
 			StringEnum(["text", "links"] as const, {
-				description:
-					"Output view: text (default) or text/html anchor links. Links view refuses XHTML. Link destinations are not fetched.",
+				description: "Defaults to text. Links require text/html, not XHTML.",
 			}),
 		),
 		find: opt(
 			str({
-				description:
-					"Optional case-sensitive literal in normalized retained text or, with view: links, retained labels only. Nonblank, single-line, at most 200 UTF-16 code units; no controls or unpaired surrogates. No regex, case folding, or query normalization. Repeat find for continuation.",
+				description: "Nonblank, single-line, case-sensitive literal (200 UTF-16 units). Links search labels only.",
 				minLength: 1,
 				maxLength: 200,
 			}),
 		),
 		excerpt_offset: opt(
 			int({
-				description:
-					"Zero-based snapshot excerpt index (default 0), also with find. Use returned nextOffset; nonzero offsets require expected_source_id.",
+				description: "Text view only: zero-based excerpt index, default 0.",
 				minimum: 0,
 				maximum: 131072,
 			}),
 		),
 		link_offset: opt(
 			int({
-				description:
-					"Zero-based retained link index (default 0), only with view: links. Use returned nextOffset; nonzero offsets require the links expected_source_id. Do not supply excerpt_offset.",
+				description: "Links view only: zero-based retained link index, default 0.",
 				minimum: 0,
 				maximum: PAGE_LINK_LIMITS.records,
 			}),
 		),
 		expected_source_id: opt(
 			str({
-				description:
-					"Source ID from the same view's previous response. Required for nonzero excerpt_offset or link_offset; refuses changed source. Text and link identities are not interchangeable.",
+				description: "Required for nonzero offsets. Use the ID from the same view.",
 				minLength: 16,
 				maxLength: 16,
 				pattern: "^[a-f0-9]{16}$",
@@ -124,7 +115,7 @@ export const BRAVE_WEB_READ_PARAMETERS = obj(
 		),
 		max_bytes: opt(
 			int({
-				description: "Excerpt or complete-link record byte budget (default 16000, maximum 24000)",
+				description: "Output budget for excerpts or complete link records; default 16000 bytes.",
 				minimum: 1000,
 				maximum: 24000,
 			}),

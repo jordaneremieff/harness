@@ -11,51 +11,44 @@ export const ViewParams = obj({
 	entry: opt(Id),
 	scope: opt(scope),
 	query: opt(str()),
-	starter: opt(bool({ description: "Compare the starter set with this catalog, or read one starter entry." })),
+	starter: opt(bool({ description: "With entry, read its starter version." })),
 });
 export const CheckParams = obj({
-	text: opt(str({ description: "Inline prose, at most 8 MiB. Supply exactly one of text, path or diff." })),
+	text: opt(str({ description: "Inline prose, up to 8 MiB. Set exactly one of text, path or diff." })),
 	kind: opt(
 		union(
 			proseKinds.map((name) => lit(name)),
 			{
 				description:
-					'For text, select reply (default), document or commit. For a prose file, set its scope; omit kind for recognised code. For a diff, omit to check all supported added lines and range commit messages. Use "document" for added document lines only or "commit" for range commit messages only (no paths).',
+					"Inline text defaults to reply. Set for unrecognised prose files; omit for code. Diff defaults to all supported additions and range commit messages. Use document for added document lines, or commit for range messages (no paths).",
 			},
 		),
 	),
 	path: opt(
 		str({
 			minLength: 1,
-			description:
-				"One regular UTF-8 file, absolute or relative to the working directory, at most 8 MiB. The name selects document, code and comment checks. Supply a prose kind for a draft the name does not identify. Do not combine with text or diff.",
+			description: "Regular UTF-8 file up to 8 MiB. Defaults to checks for its filename.",
 		}),
 	),
 	diff: opt(
 		obj(
 			{
-				staged: opt(lit(true, { description: "Compare the index with HEAD. Do not combine with range." })),
-				range: opt(str({ minLength: 1, description: "Two commit endpoints A..B. Do not combine with staged." })),
+				staged: opt(lit(true)),
+				range: opt(str({ minLength: 1, description: "Two commit endpoints A..B; omit staged." })),
 				paths: opt(
-					arr(
-						str({ minLength: 1, description: "A literal file or directory path relative to the working directory." }),
-						{
-							minItems: 1,
-							description:
-								"Limit changed files, not commit messages. No absolute paths, parent components or Git pathspec magic.",
-						},
-					),
+					arr(str({ minLength: 1 }), {
+						minItems: 1,
+						description:
+							"Literal relative files or directories; no .. or pathspec magic. Does not filter commit messages.",
+					}),
 				),
 			},
 			{
-				description:
-					"Git changes. Use {} for tracked worktree and index changes versus HEAD. Do not combine with text or path.",
+				description: "Defaults to tracked worktree and index changes versus HEAD.",
 			},
 		),
 	),
-	entries: opt(
-		arr(Id, { minItems: 1, description: "Limit checks to these catalog entry IDs. Omit to use all active detectors." }),
-	),
+	entries: opt(arr(Id, { minItems: 1, description: "Catalog IDs; defaults to all active detectors." })),
 });
 const DetectorParams = obj({
 	id: nonempty,
@@ -73,25 +66,23 @@ const DetectorParams = obj({
 const saveField = (text: string) => opt(str({ minLength: 1, description: `Required for a new entry: ${text}` }));
 export const RecordParams = obj({
 	action: union([lit("save"), lit("remove"), lit("disable"), lit("enable"), lit("import")]),
-	id: opt(
-		str({ pattern: idPattern, maxLength: 128, description: "Entry id in kebab-case. Required except for import." }),
-	),
+	id: opt(str({ pattern: idPattern, maxLength: 128, description: "Required except for import." })),
 	ids: opt(
 		arr(Id, {
-			description: "Import only: replace these entries with starter copies. Omit to import new entries only.",
+			description: "Import only: replace listed entries with starter copies; omit to import missing entries.",
 		}),
 	),
 	title: saveField("a short name for the habit itself, not for the topic of the reply."),
 	domain: opt(
 		union(
 			domains.map((name) => lit(name)),
-			{ description: "Required for a new entry: prose, code or ui." },
+			{ description: "Required for a new entry." },
 		),
 	),
 	applies: opt(
 		arr(scope, {
 			minItems: 1,
-			description: "Required for a new entry: where the habit occurs: reply, document, commit, comment or code.",
+			description: "Required for a new entry: scopes where the habit occurs.",
 		}),
 	),
 	recognition: saveField("how to spot the habit."),
@@ -100,28 +91,25 @@ export const RecordParams = obj({
 	operator: opt(str({ minLength: 1, description: "Required for every save: the operator's own words." })),
 	prompt: opt(
 		bool({
-			description: "Show the repair in later prompts. New entries default to true; existing entries keep their value.",
+			description: "Include the repair in later prompts. Defaults to true for new entries; otherwise unchanged.",
 		}),
 	),
-	excerpt: opt(str({ description: "The flagged passage, when there is one." })),
+	excerpt: opt(str({ description: "Flagged passage." })),
 	note: opt(str()),
 	detectors: opt(
 		arr(DetectorParams, {
-			description:
-				"Replace the detector list. Use [] to clear it. Each detector must match a Slop example and no Better examples.",
+			description: "Replace the list; [] clears it. Each detector must match a slop example and no better example.",
 		}),
 	),
-	reason: opt(str({ description: "Only with remove, disable or enable: why the state changes." })),
+	reason: opt(str({ description: "Only with remove, disable or enable." })),
 	examples: opt(
 		arr(
 			obj({
 				kind: str({
 					minLength: 1,
-					description: "reply, document or commit for prose, or a file extension such as ts for code.",
+					description: "reply, document or commit for prose; file extension for code.",
 				}),
-				verdict: union([lit("slop"), lit("better")], {
-					description: "slop for the flagged passage, better for your repair.",
-				}),
+				verdict: union([lit("slop"), lit("better")]),
 				text: str(),
 			}),
 			{ description: "Append examples that are not already in the entry." },

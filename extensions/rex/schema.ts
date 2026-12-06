@@ -23,7 +23,7 @@ const text = (maxLength = 4096) => str({ minLength: 1, maxLength });
 const choice = <T extends string>(...values: T[]): Schema<T> => ({ type: "string", enum: values });
 /** A field description names its owning operation where the flat provider declaration hides it. */
 const described = <T>(schema: Schema<T>, description: string): Schema<T> => ({ ...schema, description });
-const jsonObject = obj({}, { open: true, description: "JSON object passed to Rex unchanged." });
+const jsonObject = obj({}, { open: true, description: "Forwarded unchanged to Rex." });
 const TargetSchema = obj({
 	server: opt(text()),
 	session: opt(text()),
@@ -39,33 +39,16 @@ const base = {
 };
 const variant = <const T extends Properties>(properties: T) => obj({ ...properties, ...base });
 const page = {
-	offset: opt(
-		int({
-			minimum: 0,
-			description: "Ops owned, observe and reconcile only: the first selected record of this page; defaults to 0.",
-		}),
-	),
-	limit: opt(
-		int({
-			minimum: 1,
-			maximum: 4,
-			description: "Ops owned, observe and reconcile only: the most records on this page; defaults to 4.",
-		}),
-	),
+	offset: opt(int({ minimum: 0, description: "Owned, observe or reconcile: first record index, default 0." })),
+	limit: opt(int({ minimum: 1, maximum: 4, description: "Default: 4 records." })),
 };
 const phase = opt(
 	described(
 		choice("pending", "confirmed", "unknown", "closed", "released"),
-		"Ops owned and observe only: select records in exactly this stored phase, finished phases included. Without phase or recordId, a page selects open claims only: pending, unknown, and confirmed records with resources.",
+		"Owned or observe only. Open means pending, unknown, or confirmed with resources.",
 	),
 );
-const maxSnapshots = opt(
-	int({
-		minimum: 2,
-		maximum: 64,
-		description: "Conditions text and status only: the most snapshots this wait takes; defaults to 24.",
-	}),
-);
+const maxSnapshots = opt(int({ minimum: 2, maximum: 64, description: "Text or status waits: default 24." }));
 
 /**
  * Each tool accepts one operation shape per `op` (and `kind` or `condition` where those select the shape).
@@ -90,57 +73,35 @@ export const requestVariants = {
 				arr(num({ minimum: 0, maximum: 1 }), {
 					minItems: 4,
 					maxItems: 4,
-					description:
-						"Floating pane rectangle as [x, y, width, height] fractions of the anchor block's window. Defaults to a centred pane. Float creation only.",
+					description: "Float only: [x, y, width, height] as fractions of the anchor's window; default centred.",
 				}),
 			),
-			keepOpen: opt(
-				bool({
-					description:
-						"Keep the pane open after its program exits, so completed output stays readable. Defaults to true. False closes the pane when its program exits successfully, for interactive programs such as viewers that the operator closes from inside; a failed program still leaves it open.",
-				}),
-			),
-			keepFloating: opt(
-				bool({
-					description:
-						"Keep a floating pane where it is when your run ends. Defaults to false: a float that covers your own conversation then moves beside it. Set true for material that the operator reads in place, such as a document; it stays until the operator moves or closes it. Float creation only.",
-				}),
-			),
-			focus: opt(
-				bool({
-					description:
-						"Show the new window, split or floating pane to the operator by making it active. Defaults to false so background work does not take focus. Not accepted for a new session.",
-				}),
-			),
+			keepOpen: opt(bool({ description: "Default true. False closes the pane only after successful exit." })),
+			keepFloating: opt(bool({ description: "Float only. True opts out of automatic moves; default false." })),
+			focus: opt(bool({ description: "Activate the new window, split or float. Defaults to false." })),
 		}),
 		variant({
 			op: choice("inspect"),
-			view: opt(
-				described(
-					choice("summary", "capture", "process", "status", "structure"),
-					"Op inspect only: what to read; defaults to summary.",
-				),
-			),
+			view: opt(described(choice("summary", "capture", "process", "status", "structure"), "Default: summary.")),
 			maxBytes: opt(
 				int({
 					minimum: 256,
 					maximum: 524288,
-					description: "Op inspect only: JSON-encoded byte budget for the captured output of view summary or capture.",
+					description: "JSON-encoded capture budget for summary and capture views.",
 				}),
 			),
 		}),
 		variant({
 			op: choice("input"),
-			text: opt(str({ minLength: 1, maxLength: 65536, description: "Op input only: literal text to write." })),
+			text: opt(str({ minLength: 1, maxLength: 65536 })),
 			keys: opt(
 				arr(text(64), {
 					minItems: 1,
 					maxItems: 16,
-					description:
-						"Key presses in Rex key binding syntax, one per item: a key name with modifiers joined by +, for example enter, ctrl+c or shift+left. Other notations such as C-c are not accepted.",
+					description: "Rex key names with + modifiers, e.g. enter, ctrl+c or shift+left.",
 				}),
 			),
-			observe: opt(bool({ description: "Op input only: return a summary inspection after delivery." })),
+			observe: opt(bool({ description: "Return a summary after delivery." })),
 		}),
 	],
 	rex_wait: [
@@ -148,27 +109,14 @@ export const requestVariants = {
 		variant({
 			op: choice("wait"),
 			condition: choice("text"),
-			text: str({
-				minLength: 1,
-				maxLength: 2048,
-				description: "Condition text only: literal text to find in the most recent output.",
-			}),
+			text: str({ minLength: 1, maxLength: 2048 }),
 			maxSnapshots,
 		}),
 		variant({
 			op: choice("wait"),
 			condition: choice("status"),
-			state: described(
-				choice("idle", "working", "done", "blocked", "error"),
-				"Condition status only: the reported program state to wait for.",
-			),
-			statusId: opt(
-				str({
-					minLength: 1,
-					maxLength: 128,
-					description: "Condition status only: the ID of the one status record that must report the state.",
-				}),
-			),
+			state: choice("idle", "working", "done", "blocked", "error"),
+			statusId: opt(str({ minLength: 1, maxLength: 128, description: "Limit a status wait to one record ID." })),
 			maxSnapshots,
 		}),
 	],
@@ -180,17 +128,11 @@ export const requestVariants = {
 				str({
 					minLength: 1,
 					maxLength: 256,
-					description: "Case-sensitive literal substring of the complete installed method name.",
+					description: "Case-sensitive literal substring of method names.",
 				}),
 			),
 			offset: opt(int({ minimum: 0, maximum: 1048576 })),
-			limit: opt(
-				int({
-					minimum: 1,
-					maximum: 100,
-					description: "Method page size; defaults to 50. Preserve query when following nextOffset.",
-				}),
-			),
+			limit: opt(int({ minimum: 1, maximum: 100, description: "Default: 50 methods." })),
 		}),
 		variant({ op: choice("native"), kind: choice("describe"), method: text(256) }),
 		variant({ op: choice("native"), kind: choice("api"), method: text(256), args: opt(jsonObject) }),
@@ -209,8 +151,7 @@ export const requestVariants = {
 				int({
 					minimum: 256,
 					maximum: 16384,
-					description:
-						"Op observe only: requested JSON-encoded bytes per tail, reduced by the configured capture cap and remaining shared page budget.",
+					description: "Observe only: JSON-encoded bytes per tail, subject to capture and page budgets.",
 				}),
 			),
 		}),
@@ -220,21 +161,19 @@ export const requestVariants = {
 			recover: opt(
 				bool({
 					description:
-						"Op reconcile with one recordId only: adopt the conclusive current presence or absence of every retained resource. Present blocks stay claimed for cleanup; a claim without present blocks closes.",
+						"Use one recordId. After conclusive checks, retain present blocks for cleanup or close the claim if none remain.",
 				}),
 			),
 			release: opt(
 				bool({
-					description:
-						"Op reconcile with one recordId and a note only: release this bookkeeping claim. Its native effects are not undone or proven absent.",
+					description: "Requires recordId and note; omit recover. Does not undo native effects or prove absence.",
 				}),
 			),
 			note: opt(
 				str({
 					minLength: 1,
 					maxLength: 2048,
-					description:
-						"Op reconcile with release only: what remains of the native effects that the release leaves in place.",
+					description: "For release: describe remaining native effects.",
 				}),
 			),
 			...page,
@@ -242,12 +181,7 @@ export const requestVariants = {
 		variant({
 			op: choice("cleanup"),
 			recordId: text(1024),
-			forget: opt(
-				bool({
-					description:
-						"Op cleanup only: also remove the record. A finished record (closed, released, or confirmed without resources) is removed at once; the owned blocks of a confirmed record are closed first.",
-				}),
-			),
+			forget: opt(bool({ description: "Also remove the record after owned blocks close, if any." })),
 		}),
 	],
 	rex_status: [obj({ op: choice("snapshot", "bind", "unbind"), ...base })],

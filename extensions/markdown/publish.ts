@@ -38,38 +38,24 @@ import { loadLexicon, WritingConfigError, type WritingOptions } from "./writing-
 
 export const PublishParameters = obj(
 	{
-		title: opt(
-			str({ minLength: 1, maxLength: 200, description: "One-line document title. Required with text or file." }),
-		),
-		text: opt(str({ description: "Exact Markdown source. Supply one of text, file or response." })),
+		title: opt(str({ minLength: 1, maxLength: 200, description: "One line; required with text or file." })),
+		text: opt(str()),
 		file: opt(
-			str({
-				minLength: 1,
-				description:
-					"Explicit local UTF-8 source path, relative to the working directory or absolute. The source file stays unchanged.",
-			}),
+			str({ minLength: 1, description: "Path to a UTF-8 file, absolute or relative to the working directory." }),
 		),
 		response: opt(
-			lit("previous", {
-				description:
-					"Save the exact earlier answer instead of new text: the newest assistant response with text before the newest user message. Takes no title, document, expectedRevision or reuseKey.",
-			}),
+			lit("previous", { description: "Newest assistant response with text before the latest user message." }),
 		),
-		document: opt(str({ description: "Stable ID of a published document to update." })),
+		document: opt(str()),
 		expectedRevision: opt(int({ minimum: 1 })),
 		reuseKey: opt(
 			str({
 				minLength: 1,
 				maxLength: 256,
-				description: "Explicit request identity. Equal input reuses the first publication; different input conflicts.",
+				description: "The same key and input return the first publication; different input conflicts.",
 			}),
 		),
-		show: opt(
-			bool({
-				description:
-					"After the save, show the saved document in your reader pane in this call, exactly as markdown_live show does. Use it only when you may show material.",
-			}),
-		),
+		show: opt(bool({ description: "Show the saved document in your reader pane." })),
 	},
 	{ open: false },
 );

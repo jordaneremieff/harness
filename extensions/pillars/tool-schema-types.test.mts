@@ -107,9 +107,8 @@ it("declares explicit parameter types and matching field hints, ordinary and nat
 	}
 	assert.deepEqual([...violations(ordinary, "ordinary"), ...violations(native, "native")], []);
 	for (const [name, field, meaning] of [
-		["pillars", "resource", /identifier.*not a filename or path.*\{"resource":"governance"\}/],
-		["pillars", "offset", /nextOffset with referenceBodyDigest from the same page.*omit both/],
-		["pillars_usage", "cursor", /cursor alone, without view or windowDays/],
+		["pillars", "resource", /identifier.*not a filename or path/i],
+		["pillars", "offset", /nextOffset.*referenceBodyDigest.*same page/],
 	] as const) {
 		const ordinaryHint = fieldHint(ordinary, name, field);
 		assert.equal(fieldHint(native, name, field), ordinaryHint);

@@ -588,24 +588,17 @@ export function pillarsDurableContribution(
 					resource: opt(
 						str({
 							maxLength: 64,
-							description:
-								'Canonical identifier from the inventory, not a filename or path. For governance use {"resource":"governance"}; omit for inventory.',
+							description: "Inventory identifier, not a filename or path.",
 						}),
 					),
 					offset: opt(
 						int({
 							minimum: 0,
 							maximum: 1048576,
-							description:
-								"Copy nextOffset with referenceBodyDigest from the same page; omit both fields for a fresh read.",
+							description: "Continue with nextOffset and referenceBodyDigest from the same page.",
 						}),
 					),
-					referenceBodyDigest: opt(
-						str({
-							pattern: "^[a-f0-9]{64}$",
-							description: "Required for continuation; prevents mixing source revisions",
-						}),
-					),
+					referenceBodyDigest: opt(str({ pattern: "^[a-f0-9]{64}$" })),
 					draft: opt(DraftSchema),
 				},
 				{ open: false },
@@ -671,14 +664,7 @@ export function pillarsDurableContribution(
 								{
 									view: opt(StringEnum(["overview", "revisions"])),
 									windowDays: opt(int({ minimum: 1, maximum: 30 })),
-									cursor: opt(
-										str({
-											minLength: 4,
-											maxLength: 256,
-											pattern: "^[-_A-Za-z0-9]+$",
-											description: "Copy nextCursor unchanged and send cursor alone, without view or windowDays.",
-										}),
-									),
+									cursor: opt(str({ minLength: 4, maxLength: 256, pattern: "^[-_A-Za-z0-9]+$" })),
 								},
 								{ open: false },
 							),

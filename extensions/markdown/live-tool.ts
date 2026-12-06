@@ -55,9 +55,7 @@ const LiveParameters = obj(
 		handle: opt(str({ minLength: 1, maxLength: 73 })),
 		document: opt(str({ pattern: "^md-[a-f0-9]{20}$" })),
 		revision: opt(int({ minimum: 1 })),
-		newPane: opt(
-			bool({ description: "Show only: request a separate launch instead of pane reuse. Omit handle when true." }),
-		),
+		newPane: opt(bool({ description: "If true, omit handle." })),
 		offset: opt(int({ minimum: 0 })),
 		operationId: opt(str({ maxLength: 36 })),
 		claimId: opt(str({ maxLength: 36 })),
