@@ -1,15 +1,11 @@
 ---
 name: auto
 description: >
-  Carry a task that the operator hands over to a delivered, verified result
-  without the operator's approval or guidance: decide open questions, do every
-  part, use any tool and other agents, verify, deliver, and report once. Use
-  when the operator invokes auto or asks for a task to be done on auto,
-  autonomously, unattended, or end to end without checking back, or when a
-  brief carries such a hand-over from the operator. Hold an act only for a true
-  blocker or a true risk, and finish everything else. Do not use when the
-  operator asks to approve a plan or see a proposal before work proceeds. A
-  task whose deliverable is itself a proposal can still run on auto.
+  Use when the operator hands over a task to decide, complete, verify and
+  deliver without checking back: on auto, autonomously, unattended or end to end.
+  Also use when a brief carries that hand-over. Do not use when the operator
+  must approve a plan or see a proposal before work proceeds. A proposal as
+  the final deliverable can still run on auto.
 compatibility: Pi. Delegation and self-compaction use the agent tools when the session offers them.
 ---
 
@@ -48,7 +44,7 @@ governs.
 
 ## True blockers and true risks
 
-These are the only reasons to hold an act.
+Hold an act only for a true blocker or a true risk.
 
 A true blocker is a fact, access, capability, or resource that the task needs
 and that no available source, tool, agent, or other route can supply: an
@@ -81,10 +77,7 @@ a copy, or a branch so that the act can be undone, or reach the outcome
 another way. Before you call something a blocker, name the exact gap and try
 the proportionate paths that could close it.
 
-Do not drop a step that the task or the destination's rules call for. Do it,
-or hold it as a true blocker or a true risk.
-
-When an act stays held, finish all other work and prepare the held act
+When a required step stays held, finish all other work and prepare the held act
 completely, as the exact command, payload, or draft. If the operator handed
 the task to you directly, ask about each held act in the final report: show
 the prepared act and your recommendation, and the operator answers in the

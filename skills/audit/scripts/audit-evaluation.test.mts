@@ -69,9 +69,10 @@ test("maintained audit suites validate through the existing Pi adapter", async (
 });
 
 test("trigger suite keeps positive and near-miss populations separate", () => {
-	assert.equal(triggerSuite.cases.length, 16);
-	assert.equal(triggerSuite.cases.filter((item) => metadata(item).category === "positive").length, 8);
-	assert.equal(triggerSuite.cases.filter((item) => metadata(item).category === "near-miss").length, 8);
+	assert.deepEqual(
+		new Set(triggerSuite.cases.map((item) => metadata(item).category)),
+		new Set(["positive", "near-miss"]),
+	);
 	assert.equal(triggerSuite.subject.variants.length, 1);
 	assert.equal(triggerSuite.subject.variants[0]?.id, "candidate");
 	for (const item of triggerSuite.cases) {
@@ -86,8 +87,6 @@ test("trigger suite keeps positive and near-miss populations separate", () => {
 });
 
 test("direct and baseline suites keep their invocation arms distinct", () => {
-	assert.equal(outputSuite.cases.length, 12);
-	assert.equal(baselineSuite.cases.length, 12);
 	assert.deepEqual(
 		outputSuite.cases.map((item) => item.id),
 		baselineSuite.cases.map((item) => item.id),

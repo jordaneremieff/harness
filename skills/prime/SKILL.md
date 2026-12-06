@@ -13,9 +13,7 @@ compatibility: Requires Pi with read-only source-discovery tools. If work is del
 # Prime
 
 Prepare for a later task. Establish what is known now, what remains historical
-or uncertain, and which relevant sources were examined. Do not begin the task.
-This skill supplies instructions, not enforced access controls or guaranteed
-model behavior.
+or uncertain, and which relevant sources you examined.
 
 ## 1. Set the boundary and orient briefly
 
@@ -43,21 +41,13 @@ freshness and lifecycle qualifications, rather than relying on index snippets.
 Memory guides the search; it does not verify active state. Do not read large
 code, documentation, test files, or transcripts into the parent before dispatch.
 
-Keep discovery of a capability separate from search of its content. Discover
-each capability by function and evidence role through the current tool
-descriptions and the environment's discovery surfaces: the resource registry,
-deferred-tool search, namespace instructions, and resource lists or templates
-where the environment exposes them. The topic's name need not appear in a
-capability's description; search for what the capability does, and reuse a
-route already known to be valid. One search with no match does not establish
-absence: when the facet warrants it, try a bounded alternative functional term
-or the relevant namespace or resource route, and account for discovery that is
-incomplete, truncated, or not yet ready. Once the route is known, query the
-actual subject terms, identifiers, and dates, and read the defining records; a
-listing or a search snippet is not a read. Do not assume a tool name, a path,
-or access, and do not infer access from a resource name. A role the environment
-does not expose is an explicit limit, not a reason to open private stores.
-Avoid whole-machine inventories and scans of private tool stores.
+Reuse a known route or discover it by function through tool descriptions, the
+registry, deferred-tool search, namespace instructions, or resource lists and
+templates. When one miss matters, try a bounded alternative; note incomplete
+or truncated discovery. Then query the subject by terms, identifiers and dates.
+Read the defining records, not just a listing or snippet. Do not assume tool
+names, paths or access. Report an unavailable route as a limit; do not scan the
+machine or open private stores to make up for it.
 
 ## 2. Choose relevant sources and divide the survey
 
@@ -80,7 +70,7 @@ Consider these evidence roles where they answer a real facet of the topic:
 | Current conversation history | Bounded history search followed by exact entry reads for earlier decisions and results. Keep branch, truncation, and coverage limits. |
 | Earlier sessions and standing experts | Catalogue discovery, then exact transcript or result inspection through public readers. A standing session-history expert, when the environment has one, answers a bounded question through its reply route; read its role and sourced expertise first. Session labels and summaries are not acceptance or current runtime evidence. |
 | Peer threads and related efforts | Thread frames, contributions, and intent claims for live or retained work on the topic. Declarations, not verification or permission. |
-| Public sources | Primary pages or repository records when relevant and authorized. Load the applicable skill, such as the GitHub skill, before its workflow. Search snippets select sources; they do not substantiate the final facts. |
+| Public sources | Primary pages or repository records when relevant and authorized. Load any applicable skill before following its workflow. |
 | Pillars | Consult the live corpus when judgment needs doctrine. Doctrine guides judgment; it is not runtime evidence. |
 
 After orientation, survey each source at the depth the topic needs. The survey
@@ -114,8 +104,7 @@ Give every worker a self-contained contract with these four parts:
 ## 3. Survey breadth first
 
 Apply the same method inline and in workers. Use one or two focused searches
-per relevant source before synthesis. Read the selected actual sources, not
-just search summaries. A continuation is part of its search, not permission to
+per relevant source before synthesis. A continuation is part of its search, not permission to
 crawl everything: honor the tool's cursor, digest, offset, and source-identity
 rules within a bounded scope. Stop with explicit partial coverage if the bound
 prevents completion. Do not treat an empty page with a continuation as an

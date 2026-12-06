@@ -13,9 +13,7 @@ compatibility: Pi-specific evidence contracts. The optional activity collector r
 
 # Audit
 
-Use this skill to answer a question about observed local Pi work. Treat the
-skill as a read-only evidence workflow. It does not create a recorder, repair a
-store, change settings, publish results, or infer a grant for any of those acts.
+Answer a question about observed local Pi work from read-only evidence.
 
 ## 1. Resolve the audit question
 
@@ -102,8 +100,8 @@ Use the public source that matches the unit:
 - Use `history_search` and `history_read` for the current session's selected
   ancestry. Preserve continuation fields, including empty pages.
 - Use `registry` for current resource or tool metadata when the needed contract
-  is not already available. A registry call is not required when the contract
-  is already known and does not establish whether the later decision was right.
+  is not already available. The lookup does not establish whether a later
+  decision was right.
 - Use policy, Pillars, clipboard, or stash readers only when their retained
   evidence answers the selected question. Treat current rule and usage views as
   snapshots or retained observations, not universal event logs.
@@ -200,11 +198,8 @@ its window, cohort, configuration, failures, exclusions, and coverage. Do not
 claim machine-wide frequency, historical activation, hidden failures, cost,
 time savings, or completeness without evidence that reaches that claim.
 
-If the evidence supports a recommendation, state one bounded next action. Base
-it on a known tool or source contract. If it depends on a mechanism absent from
-available contracts, label it a proposed capability and unverified; do not
-assume that mechanism exists. Keep the recommendation separate from any repair,
-publication, settings change, or other act that needs an explicit grant.
+Base any recommended next action on a known tool or source contract. If it
+needs a mechanism absent from those contracts, label it an unverified proposal.
 
 ## 7. Return the result
 
@@ -221,4 +216,4 @@ Cite the defining path or public reader beside each load-bearing claim. Say
 whether coverage is complete only for the retained accepted scope, partial, or
 unavailable. Put known unreadable source counts beside that coverage statement.
 Keep failed reads separate from sources not attempted and from records actually
-examined. Do not write a local report unless the operator requests one.
+examined.

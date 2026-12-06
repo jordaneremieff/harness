@@ -4,14 +4,10 @@ description: >
   Use when adding, changing, removing, testing, packaging, or evaluating any
   surface of the Pi agent harness — Agent Skill, extension-owned tool or
   command, provider, lifecycle hook, TUI, prompt template, theme, package,
-  SDK/RPC integration, standalone CLI — when a requested capability needs
-  classification among them, or when changing harness rules and shared
-  contracts. Also use when a request opens harness inspection or improvement
-  without naming the change, or when harness work is delegated across workers
-  or sessions. New enumerated surfaces require authority before they land;
-  check the request and carried operator decisions before asking for approval.
-  Reclassifying an addition does not supply authority. Do not use for invoking
-  or installing an unchanged resource, ordinary application code, unrelated
+  SDK/RPC integration, standalone CLI — or when classifying a Pi capability or
+  changing harness rules and shared contracts. Also use for open-ended harness
+  inspection or improvement and for harness work across workers or sessions.
+  Do not use to invoke or install an unchanged resource, for ordinary application code, unrelated
   uses of "tool", "skill", or "extension", or Pi core development.
 compatibility: Pi-specific workflow. The bundled skill validator uses dependency-free TypeScript and requires Node.js 22.19 or newer for direct execution; verify Pi-sensitive behavior against the active Pi installation. Uses the sibling repository instructions at `../../AGENTS.md` for the owning repository's binding rules and `../../extensions/` for extension telemetry source contracts.
 ---
@@ -29,7 +25,6 @@ Select, design, change, and verify Pi harness surfaces through one entry point. 
 - Treat current Pi documentation, declarations, installed source, and shipped examples as the authority for version-sensitive claims.
 - Follow the owning repository's rules in `AGENTS.md` for provenance, privacy, worktree, testing, release, scope, and dependency approval.
 - Keep common decisions here and lane-specific detail in one-level references. Read only the references that the selected lane requires.
-- **New surfaces require authority before they land.** A private prototype needs none. Apply the approval gate below. The enumeration decides what counts, not the agent's framing of the request.
 
 ## New surfaces require authority
 
@@ -141,15 +136,6 @@ Every required warrant states its capability, the nearest existing surface and w
 Classification cannot be changed to obtain the skill rule. A capability that requires scheduling, event interception, or deterministic enforcement is not a skill and takes the non-skill rule regardless of what it is called.
 
 No warrant is needed for a fixed repair, an operator-selected outcome or architecture, ordinary maintenance, a removal, or a documentation/test correction that preserves an established contract; those still require surface classification and proportionate verification.
-
-*Rationale (auditability, not operative):* the skill rule is a bounded, operator-approved exception to this workflow’s evidence gate for other agent-proposed surfaces and mechanisms. Harness Over Architecture also permits a grounded exploratory question to warrant a bounded capability probe; this workflow retains its narrower evidence gate for other agent-proposed surfaces and mechanisms. The skill exception is evidentiary only; the retained requirements above implement the pillar's nearest-surface, reversibility, and skill-sprawl guidance, against which the exception remains auditable.
-
-**Complete when** (warrant classification/content only; approval is gated by the approval section, not retested here):
-- no suggestion was mistaken for a surface;
-- no agent-proposed skill was withheld for lack of an incident, measured omission, structural evidence, or binding requirement;
-- every warrant-required non-skill surface or mechanism carries a grounded basis;
-- every agent-proposed mechanism paid repeatedly or hard to remove carries the caliber fields;
-- every required warrant states its capability, nearest existing surface, and lowest sufficient layer.
 
 ### 4. Load one implementation lane
 

@@ -8,25 +8,17 @@ description: >
   what really happened", "research X thoroughly and tell me", "what does the
   community think of X", "figure out why it behaves this way", or "compare
   these options with evidence", including when the evidence is on the public
-  web. The agent frames the question, finds the sources that own the answer,
-  investigates directly or with other agents as the question warrants, checks
-  the evidence, and synthesizes. Do not use for a request that says "scout" or
-  explicitly asks for a web search or web research (scout), preparation-only
-  orientation (prime), audits of Pi session or harness activity (audit), a
-  single lookup or a question already answered, code review, or ordinary
-  implementation with a known cause.
+  web. Do not use for explicit scout, web search or web research requests;
+  preparation-only orientation; audits of Pi sessions or harness activity;
+  single lookups or answered questions; code review; or ordinary implementation
+  with a known cause.
 compatibility: Requires Pi with agent delegation controls and automatic task-result delivery when other agents investigate facets, plus the discovery surfaces the environment exposes for tools, deferred tools, namespaces, resources, memory, handovers, session history, and agents.
 ---
 
 # Dig
 
-Answer a hard question with cited evidence, or report the exact blocker. The
-agent that owns the answer frames the question, finds the sources that own
-the answer, investigates, checks evidence, and synthesizes. It reads,
-searches, runs, and measures itself, and involves other agents where an
-independent contribution improves the investigation. This skill supplies an
-investigation method, not a staffing rule, enforced limits, or guaranteed
-model behavior.
+Answer a hard question with cited evidence, or report the exact blocker.
+Investigate directly or involve other agents where they improve the evidence.
 
 ## 1. Frame the question
 

@@ -8,13 +8,9 @@ description: >
   tangled or modular it is, where a change would spread, whether an outside
   project is sound to build on, to decompose a project, to compare two
   designs, or to check a design before building, including requests that name
-  Axiomatic Design, a design matrix or Parnas's criteria. The agent builds a
-  requirements grid and a change grid with evidence for every mark, orders and
-  checks them with the bundled script, and reports where the split makes
-  change costly, with repairs. Do not use for splitting a task into subtasks
-  or work for agents, explaining or summarising a codebase without judging it,
-  audits of Pi sessions (audit), review of one change, open-ended research
-  (dig), or carrying out a refactor.
+  Axiomatic Design, a design matrix or Parnas's criteria. Do not use to divide
+  tasks, summarise code without judging its structure, audit Pi sessions,
+  review one change, conduct open-ended research, or carry out a refactor.
 compatibility: The bundled script needs Node.js 22.19 or newer (direct TypeScript execution) and no packages. Reading commit history needs the git CLI and a repository with commits.
 ---
 
@@ -23,12 +19,9 @@ compatibility: The bundled script needs Node.js 22.19 or newer (direct TypeScrip
 Judge how a project is split into parts with two grids that need each other.
 The requirements grid shows where each thing the project does lives and what
 that place leans on. The change grid shows which parts a likely change forces
-you to edit. You build both with evidence for every mark. The bundled script
-checks the evidence, puts the grids in order and measures them. You read
-them, find where the split makes change costly, and test a repair for each
-place against what the project enforces. You deliver a report that a person
-can decide from and a coding agent can work from, and you keep the grids
-beside it as a ledger.
+you to edit. Use the bundled script to check and order the grids, then test
+repairs against project constraints. Deliver a report with the grids in its
+ledger.
 
 The requirements grid adapts the design matrix of Axiomatic Design (N. P.
 Suh). The script calls a grid `independent`, `layered` or `tangled` from the
@@ -504,11 +497,9 @@ grid files, the saved output of every script run, the projections and your
 notes. The script's tables stay in the ledger. The report says where the
 ledger is.
 
-Write the report in plain words and whole sentences. Call each part by its
-name, not its id, and explain a term of the grids where you use it. Keep
-paths and commands out of the sentences unless the person needs one to act.
-They belong in the work order of each finding. The ids of the grid file
-belong in neither. Report in this order:
+Use plain sentences, explain grid terms and call parts by name, not by grid
+id. Keep paths and commands in work orders unless the person needs them to
+act. Report in this order:
 
 1. Give the answer to the question from step 1 in two to four sentences:
    what is sound, where the split makes change costly, and what to do about
@@ -579,11 +570,6 @@ count in it stands in a saved output. Each sentence that calls the structure
 sound also names what sits at the base. Each repair passed step 8. When the
 session has a tool that checks a draft against the operator's principles,
 such as `pillars`, run it on the report.
-
-**Complete when:** every finding says how likely its changes are, every
-repair has a work order with every line, the order of work names each
-decision that a person must make, the limits are stated, and the report
-names the ledger.
 
 ## References
 

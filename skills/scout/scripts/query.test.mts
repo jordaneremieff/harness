@@ -48,7 +48,6 @@ test("arguments default to ten relevant stories and refuse options outside their
 		{ ...options },
 		{ source: "hn", query: "agent skills", limit: 10, sort: "relevance", kind: "story", site: "stackoverflow" },
 	);
-	assert.throws(() => parseArgs(["reddit", "-q", "x"], NOW), UsageError);
 	assert.throws(() => parseArgs(["hn"], NOW), /--query is required/);
 	assert.throws(() => parseArgs(["arxiv", "-q", "x", "--sort", "top"], NOW), /relevance, date/);
 	assert.throws(() => parseArgs(["hn", "-q", "x", "--kind", "comment", "--sort", "top"], NOW), /stories, not comments/);

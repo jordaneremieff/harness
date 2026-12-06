@@ -3,23 +3,17 @@ name: scout
 description: >
   Use only when the request says "scout" or explicitly asks for a web search
   or web research, for example "scout X", "search the web for Y", or "do web
-  research on Z". The agent sweeps the public web for knowledge newer than the
-  model's training or missing from it (community discussion, practitioner
-  posts, technical papers, public code, issues and releases), reads the
-  sources, traces each claim to its origin, checks recency, independence and
-  dissent, and returns the best resources with a graded confidence for every
-  claim. Do not use for general investigation that does not ask for web
-  research, preparation-only orientation, audits of Pi sessions, or local
-  files, internal systems and sign-in sources.
+  research on Z". Find fresh or missing public evidence, trace it to its
+  sources, and grade confidence in each claim. Do not use for general
+  investigation without an explicit web request, preparation-only orientation,
+  audits of Pi sessions, local files, internal systems or sign-in sources.
 compatibility: Requires a web search capability and a public page reader in the host. The query script needs Node.js 22.19 or newer (built-in fetch and direct TypeScript execution) and outbound HTTPS.
 ---
 
 # Scout
 
-Build knowledge from the public web that neither the model nor the machine
-already holds, and grade it. Scout reads; it never posts, comments, votes,
-signs in or changes anything on the web. This skill supplies a method, not
-enforced access controls or guaranteed model behaviour.
+Find and grade public web evidence. Do not post, comment, vote, sign in or
+change anything on the web.
 
 ## Boundaries
 
@@ -60,9 +54,6 @@ Discover the capabilities this session actually has by function: a web search
 tool (prefer one that filters by date), a public page reader, and the query
 script below. A missing tool in the inline list is not proof of absence; check
 deferred tools or the registry when the session exposes them.
-
-Search results and API listings are for discovery. Read the item itself before
-you rely on it.
 
 | Source kind | Find with | Read with | Known limits |
 | --- | --- | --- | --- |
