@@ -206,6 +206,177 @@ export function readableControlText(value: unknown): string {
 	return row?.view === "result" ? readableResult(row) : controlText(value);
 }
 
+function nonEmpty(value: unknown): string | undefined {
+	return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/** The exact admitted reference stays one line of JSON; other receipt fields do not repeat it. */
+function resultLine(value: Record<string, unknown>): string | undefined {
+	const result = record(value.result);
+	if (!result) return undefined;
+	return `Result: ${JSON.stringify(result)}`;
+}
+
+function placementLine(value: Record<string, unknown>): string | undefined {
+	if (value.placement === "placed") return "Placement: placed.";
+	if (value.placement === "unplaced")
+		return "Placement: unplaced. The recipient is busy; the input is placed when its current tool round ends.";
+	if (value.placement === "withdrawn")
+		return "Placement: withdrawn. The input is not in the recipient's inbox or transcript; send it again if it is still needed.";
+	return undefined;
+}
+
+function modelLine(value: Record<string, unknown>, status: Record<string, unknown> | undefined): string[] {
+	const agent = record(status?.agent);
+	const model = record(agent?.model);
+	const selection = record(record(value.selection)?.values);
+	const provider = nonEmpty(model?.provider);
+	const modelId = nonEmpty(model?.modelId);
+	const selected = nonEmpty(selection?.model);
+	const thinking = nonEmpty(agent?.thinkingLevel) ?? nonEmpty(selection?.thinkingLevel);
+	const named = provider === undefined || modelId === undefined ? selected : `${provider}/${modelId}`;
+	return [
+		...(named === undefined ? [] : [`Model: ${named}${thinking === undefined ? "" : `; thinking ${thinking}`}.`]),
+		...(named !== undefined || thinking === undefined ? [] : [`Thinking level: ${thinking}.`]),
+	];
+}
+
+function dispatchIntro(
+	receipt: Record<string, unknown>,
+	identity: string | undefined,
+	label: string,
+	kind: DispatchReceiptKind,
+): string {
+	if (kind === "dispatch")
+		return `Input admitted${identity === undefined ? "" : ` to ${identity}`}. The answer will report back.`;
+	const deduped = receipt.deduped === true;
+	if (deduped)
+		return `Reused the agent created by this call: ${identity === undefined ? label : `${label} (${identity})`}.`;
+	if (identity === undefined) return `Created ${label}.`;
+	if (typeof receipt.conversationId === "number") return `Spawned ${label} as ${identity} in your storage.`;
+	const independent = nonEmpty(receipt.lifetime) !== undefined;
+	return `Spawned ${label} as ${identity}${independent ? " with an independent host process" : " with its own storage and host"}.`;
+}
+
+function dispatchWorkLine(receipt: Record<string, unknown>): string {
+	return receipt.result !== undefined || receipt.admission !== undefined
+		? "The prompt was admitted and the answer will report back."
+		: "No prompt started work; the agent is idle.";
+}
+
+function dispatchStatusLines(status: Record<string, unknown> | undefined): string[] {
+	const limit = record(status?.limits);
+	const ordinaryOnly = Array.isArray(limit?.ordinaryOnly)
+		? limit.ordinaryOnly.filter((item): item is string => typeof item === "string")
+		: [];
+	const fault = nonEmpty(status?.error);
+	return [
+		...(ordinaryOnly.length === 0 ? [] : [`Ordinary-only extensions absent here: ${ordinaryOnly.join(", ")}.`]),
+		...(fault === undefined ? [] : [`State: ${fault}.`]),
+	];
+}
+
+export type DispatchReceiptKind = "spawn" | "dispatch";
+
+/**
+ * A spawn, brief or dispatch receipt keeps identity, work state, placement, any model adjustment and faults.
+ * Execution selection origins and the full status snapshot stay in the structured details.
+ */
+export function dispatchReceiptText(value: unknown, kind: DispatchReceiptKind = "spawn"): string {
+	if (typeof value === "string") return value;
+	const receipt = record(value);
+	if (!receipt) return controlText(value);
+	const status = record(receipt.status);
+	const identity = nonEmpty(receipt.sessionId) ?? nonEmpty(status?.identity);
+	const name = nonEmpty(receipt.name) ?? nonEmpty(status?.name);
+	const cwd = nonEmpty(receipt.cwd) ?? nonEmpty(status?.cwd);
+	const adjusted = record(receipt.thinking);
+	const snapshotError = nonEmpty(receipt.snapshotError);
+	const placement = placementLine(receipt);
+	const result = resultLine(receipt);
+	const creation = kind === "spawn";
+	const lines = [
+		dispatchIntro(receipt, identity, name ?? "agent", kind),
+		...(creation && cwd !== undefined ? [`Working directory: ${cwd}.`] : []),
+		...(creation ? [dispatchWorkLine(receipt)] : []),
+		...(creation ? modelLine(receipt, status) : []),
+		...(adjusted === undefined
+			? []
+			: [`Thinking level: requested ${String(adjusted.requested)}; effective ${String(adjusted.effective)}.`]),
+		...(result === undefined ? [] : [result]),
+		...(placement === undefined ? [] : [placement]),
+		...(snapshotError === undefined ? [] : [`Status snapshot unavailable: ${snapshotError}. Use agent_status.`]),
+		...dispatchStatusLines(status),
+	];
+	return lines.join("\n");
+}
+
+function listRowLine(row: Record<string, unknown>): string {
+	const identity = nonEmpty(row.sessionId) ?? nonEmpty(row.identity);
+	const value: Record<string, unknown> = {
+		...(identity === undefined ? {} : { sessionId: identity }),
+		...(nonEmpty(row.name) === undefined ? {} : { name: row.name }),
+		...(nonEmpty(row.handle) === undefined ? {} : { handle: row.handle }),
+		...(nonEmpty(row.role) === undefined ? {} : { role: row.role }),
+		...(nonEmpty(row.cwd) === undefined ? {} : { cwd: row.cwd }),
+		...(nonEmpty(row.owner) === undefined ? {} : { owner: row.owner }),
+		...(row.busy === true ? { busy: true } : {}),
+		...(nonEmpty(row.firstMessage) === undefined ? {} : { firstMessage: row.firstMessage }),
+		...(nonEmpty(row.profileCoverage) === undefined ? {} : { profileCoverage: row.profileCoverage }),
+		...(row.forkSource === undefined ? {} : { forkSource: row.forkSource }),
+	};
+	return JSON.stringify(value);
+}
+
+function recordsIn(value: unknown): Record<string, unknown>[] {
+	const items = Array.isArray(value) ? value : [];
+	return items.map(record).filter((item): item is Record<string, unknown> => item !== undefined);
+}
+
+function listCoverageLine(coverage: Record<string, unknown> | undefined, unavailable: number): string {
+	const complete = coverage?.complete === true;
+	const catalog = record(coverage?.catalog);
+	const visited = typeof coverage?.storagesVisited === "number" ? coverage.storagesVisited : undefined;
+	const pending = typeof catalog?.pending === "number" ? catalog.pending : undefined;
+	const hints = record(coverage?.profileHints);
+	const hintNote =
+		hints !== undefined && hints.complete !== true
+			? `; profile hints incomplete (${String(hints.omitted ?? 0)} omitted, ${String(hints.unknownStorages ?? 0)} unknown)`
+			: "";
+	return `Coverage: ${complete ? "complete" : "incomplete"}${visited === undefined ? "" : `; storages visited ${visited}`}${pending === undefined ? "" : `; pending ${pending}`}${unavailable === 0 ? "" : `; unavailable ${unavailable}`}${hintNote}${complete ? "" : "; a page without rows is not absence"}.`;
+}
+
+function listNextLine(
+	page: Record<string, unknown>,
+	coverage: Record<string, unknown> | undefined,
+): string | undefined {
+	const next = record(coverage?.next);
+	if (next !== undefined) {
+		const { tool, ...args } = next;
+		return `Next: ${String(tool ?? "agent_list")}(${JSON.stringify(args)})`;
+	}
+	return typeof page.nextCursor === "string" ? `Next cursor: ${page.nextCursor}` : undefined;
+}
+
+/** A discovery page keeps each actionable row, every omission, the exact continuation and the authority boundary. */
+export function listReceiptText(value: unknown): string {
+	if (typeof value === "string") return value;
+	const page = record(value);
+	if (!page) return controlText(value);
+	const rows = recordsIn(page.rows);
+	const coverage = record(page.coverage);
+	const unavailable = recordsIn(coverage?.unavailable);
+	const lines = [`Rows: ${rows.length}. ${listCoverageLine(coverage, unavailable.length)}`];
+	for (const row of rows) lines.push(listRowLine(row));
+	for (const row of unavailable)
+		lines.push(`Unavailable: ${String(row.storageId ?? "storage")}: ${String(row.reason ?? "unknown reason")}`);
+	const next = listNextLine(page, coverage);
+	if (next !== undefined) lines.push(next);
+	const authority = nonEmpty(page.authority);
+	if (authority !== undefined) lines.push(`Authority: ${authority}`);
+	return lines.join("\n");
+}
+
 /** Render a host control result for the model without losing structure. */
 export function controlText(value: unknown): string {
 	if (value === undefined) return "Host control completed without a result.";

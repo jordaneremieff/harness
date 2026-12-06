@@ -2829,11 +2829,12 @@ it("spawns a native child through the existing temporary-directory alias", async
 		context,
 	);
 	assert.equal(admitted?.id, reference.submissionId);
-	assert.ok(
-		outcome.text.startsWith(
-			`Spawned linked as conversation ${reference.sessionId} in your storage. The prompt was admitted and the answer will report back.\nResult: ${JSON.stringify(reference)}\nPlacement: placed.\nExecution selection: `,
-		),
-	);
+	assert.ok(outcome.text.startsWith(`Spawned linked as ${reference.sessionId} in your storage.\n`));
+	assert.match(outcome.text, /^Working directory: /m);
+	assert.match(outcome.text, /^The prompt was admitted and the answer will report back\.$/m);
+	assert.ok(outcome.text.includes(`\nResult: ${JSON.stringify(reference)}\n`));
+	assert.match(outcome.text, /^Placement: placed\.$/m);
+	assert.doesNotMatch(outcome.text, /Execution selection/u);
 	assert.equal(
 		(outcome.details as { placement?: string }).placement,
 		"placed",
@@ -2908,7 +2909,7 @@ for (const adjusted of [false, true])
 		assert.deepEqual(reference, { sessionId: "other-storage:7", submissionId: 23, requestId: spawn.params.requestId });
 		assert.equal(
 			outcome.text,
-			`Spawned remote in /elsewhere as other-storage:7 with its own storage and host. The prompt was admitted and the answer will report back.\nResult: ${JSON.stringify(reference)}${adjusted ? "\nThinking level: requested max; effective off." : ""}`,
+			`Spawned remote as other-storage:7 with its own storage and host.\nWorking directory: /elsewhere.\nThe prompt was admitted and the answer will report back.\n${adjusted ? "Thinking level: requested max; effective off.\n" : ""}Result: ${JSON.stringify(reference)}`,
 		);
 		assert.deepEqual((outcome.details as { thinking?: unknown }).thinking, holder.spawnThinking);
 	});

@@ -50,7 +50,13 @@ import {
 	type AgentControlToolName,
 } from "./control-guidance.ts";
 import { dashboardPreferences } from "./dashboard-preferences.ts";
-import { readableControlText, projectReportReceipt } from "./control-result.ts";
+import {
+	controlText,
+	dispatchReceiptText,
+	listReceiptText,
+	readableControlText,
+	projectReportReceipt,
+} from "./control-result.ts";
 import { projectSelectedStatus, validateStatusDetail } from "./status-overview.ts";
 import { fitStorageStatusPage } from "./storage-page-fit.ts";
 import {
@@ -344,6 +350,25 @@ const result = (value: unknown, schema?: Schema): AgentToolResult<unknown> => ({
 	details: value,
 	structuredContent: schema ? structuredObservation(schema, value) : JSON.parse(JSON.stringify(value ?? null)),
 });
+function modelVisibleText(
+	name: AgentControlToolName,
+	input: Record<string, unknown>,
+	value: unknown,
+	projected: unknown,
+): string | undefined {
+	if (name === "agent_brief" && input.preview === true) return briefPreviewText(value as BriefPreview);
+	const compact = (value as { text?: unknown } | null)?.text;
+	if (name === "agent_compact" && typeof compact === "string") return compact;
+	if (name === "agent_spawn") return dispatchReceiptText(projected);
+	if (name === "agent_brief")
+		return dispatchReceiptText(projected, input.sessionId === undefined ? "spawn" : "dispatch");
+	if (name === "agent_list") return listReceiptText(projected);
+	if (name === "agent_intent" || name === "agent_status") return controlText(projected);
+	if (name === "agent_inspect" && (projected as { view?: unknown } | null)?.view !== "result")
+		return controlText(projected);
+	return undefined;
+}
+
 function controlToolResult(
 	name: AgentControlToolName,
 	input: Record<string, unknown>,
@@ -352,13 +377,7 @@ function controlToolResult(
 ): AgentToolResult<unknown> {
 	const projected = name === "agent_send" && input.mode === "report" ? projectReportReceipt(value) : value;
 	const output = result(projected, schema);
-	const compactText = (value as { text?: unknown } | null)?.text;
-	const text =
-		name === "agent_brief" && input.preview === true
-			? briefPreviewText(value as BriefPreview)
-			: name === "agent_compact" && typeof compactText === "string"
-				? compactText
-				: undefined;
+	const text = modelVisibleText(name, input, value, projected);
 	return text === undefined ? output : { ...output, content: [{ type: "text", text }] };
 }
 function releaseCommandOutcome(value: unknown, label: string, sessionId: string): ActionOutcome {
@@ -1024,14 +1043,18 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			validateIntentInput(input);
 			const { action, ...fields } = input;
 			const ownerId = ctx.sessionManager.getSessionId();
-			if (action === "read") return result({ awareness: await getManager().awareness(ownerId, ctx.cwd) });
-			requireRegistration();
-			return result(
-				await getManager().publishIntent(
-					ownerId,
-					action === "clear" ? undefined : (fields as Omit<PrimaryIntentClaim, "updatedAt">),
-				),
-			);
+			const value =
+				action === "read"
+					? { awareness: await getManager().awareness(ownerId, ctx.cwd) }
+					: await (async () => {
+							requireRegistration();
+							return getManager().publishIntent(
+								ownerId,
+								action === "clear" ? undefined : (fields as Omit<PrimaryIntentClaim, "updatedAt">),
+							);
+						})();
+			const output = result(value);
+			return { ...output, content: [{ type: "text", text: controlText(value) }] };
 		},
 		renderCall: cards.agent_intent.renderCall,
 		renderResult: cards.agent_intent.renderResult,

@@ -110,7 +110,14 @@ import {
 } from "./brief.ts";
 import { ProfiledListOutputSchema } from "./profile-discovery.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
-import { controlText, readableControlText, projectReportReceipt, unconfirmedStopText } from "./control-result.ts";
+import {
+	controlText,
+	dispatchReceiptText,
+	listReceiptText,
+	readableControlText,
+	projectReportReceipt,
+	unconfirmedStopText,
+} from "./control-result.ts";
 import { blankPrompt, startsWork, withoutBlankPrompt } from "./creation-prompt.ts";
 import { projectSelectedStatus, projectStorageStatus, validateStatusDetail } from "./status-overview.ts";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -354,15 +361,6 @@ function selectionSnapshot(child: Pick<AgentChild, "selection">): { selection?: 
 	return child.selection === undefined
 		? {}
 		: { selection: JSON.parse(JSON.stringify(child.selection)) as ExecutionSelection };
-}
-
-function thinkingNotice(child: Pick<AgentChild, "thinking" | "selection">): string {
-	return (
-		(child.thinking === undefined
-			? ""
-			: `\nThinking level: requested ${child.thinking.requested}; effective ${child.thinking.effective}.`) +
-		(child.selection === undefined ? "" : `\nExecution selection: ${JSON.stringify(child.selection)}`)
-	);
 }
 
 // ─── Shared helpers ─────────────────────────────────────────────────────────
@@ -1737,26 +1735,21 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const foreignSpawnResult = (
 		outcome: ForeignCreationOutcome,
-		args: SpawnInput,
 		cwd: string,
 	): Durable.ToolExecutionResult<ControlDetails> => {
 		if (outcome.kind === "error") return errorResult(outcome.message);
-		return textResult(
-			(outcome.deduped
-				? `Reused the agent created by this call: ${outcome.child.name} (${outcome.sessionId}).`
-				: `Spawned ${outcome.child.name} in ${cwd} as ${outcome.sessionId} with its own storage and host.${args.prompt === undefined ? "" : " The prompt was admitted and the answer will report back."}`) +
-				(outcome.child.result === undefined ? "" : `\nResult: ${JSON.stringify(outcome.child.result)}`) +
-				thinkingNotice(outcome.child),
-			{
-				sessionId: outcome.sessionId,
-				name: outcome.child.name,
-				...(outcome.child.selection === undefined
-					? {}
-					: { selection: JSON.parse(JSON.stringify(outcome.child.selection)) }),
-				...thinkingFacts(outcome.child),
-				...(outcome.child.result === undefined ? {} : { result: outcome.child.result }),
-			},
-		);
+		const details = {
+			sessionId: outcome.sessionId,
+			name: outcome.child.name,
+			deduped: outcome.deduped,
+			cwd,
+			...(outcome.child.selection === undefined
+				? {}
+				: { selection: JSON.parse(JSON.stringify(outcome.child.selection)) }),
+			...thinkingFacts(outcome.child),
+			...(outcome.child.result === undefined ? {} : { result: outcome.child.result }),
+		};
+		return textResult(dispatchReceiptText(details), details);
 	};
 
 	const admissionOwner = async (
@@ -1836,24 +1829,18 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 						(error) => api.diagnostic({ severity: "error", message: String(error) }),
 						Date.now(),
 					);
-		return textResult(
-			(outcome.deduped
-				? `Reused the agent created by this call: ${child.name} (${identity(child.conversationId)}).`
-				: `Spawned ${child.name} as conversation ${identity(child.conversationId)} in your storage.${args.prompt === undefined ? "" : " The prompt was admitted and the answer will report back."}`) +
-				(admission === undefined
-					? ""
-					: `\nResult: ${JSON.stringify(admission.result)}${placementText(admission.placement)}`) +
-				thinkingNotice(child),
-			{
-				sessionId: identity(child.conversationId),
-				conversationId: child.conversationId,
-				name: child.name,
-				anchorTaskId: child.anchorTaskId,
-				...selectionSnapshot(child),
-				...thinkingFacts(child),
-				...(admission === undefined ? {} : { result: admission.result, placement: admission.placement }),
-			},
-		);
+		const details = {
+			sessionId: identity(child.conversationId),
+			conversationId: child.conversationId,
+			name: child.name,
+			anchorTaskId: child.anchorTaskId,
+			deduped: outcome.deduped,
+			...(cwd === undefined ? {} : { cwd }),
+			...selectionSnapshot(child),
+			...thinkingFacts(child),
+			...(admission === undefined ? {} : { result: admission.result, placement: admission.placement }),
+		};
+		return textResult(dispatchReceiptText(details), details);
 	};
 
 	const sharesSpawnDirectory = (requestedCwd: string, hostCwd: string): boolean => {
@@ -1881,7 +1868,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					if (receipt.digest !== foreignSpawnDigest(api, given))
 						return errorResult("Spawn request ID belongs to different inputs");
 					const retained = JSON.parse(receipt.outcome) as { outcome: ForeignCreationOutcome; cwd: string };
-					return foreignSpawnResult(retained.outcome, args, retained.cwd);
+					return foreignSpawnResult(retained.outcome, retained.cwd);
 				}
 				await rememberRunInputs(api, context);
 				if (args.handle !== undefined)
@@ -1901,7 +1888,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				const hostCwd = resolve(host.cwd);
 				const requestedCwd = args.cwd === undefined ? undefined : resolve(host.cwd, args.cwd);
 				return requestedCwd !== undefined && !sharesSpawnDirectory(requestedCwd, hostCwd)
-					? foreignSpawnResult(await spawnForeign(api, context, given, requestedCwd), args, requestedCwd)
+					? foreignSpawnResult(await spawnForeign(api, context, given, requestedCwd), requestedCwd)
 					: localSpawnResult(api, context, args, requestedCwd);
 			},
 		}),
@@ -2885,14 +2872,17 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"Discover retained conversations through the session host's common observation. An exact retained handle match comes first, with or without the leading @. A query then observes other storages whose catalog record carries it. While coverage.complete is false, a page without rows is not absence: call agent_list again with the fields of coverage.next.",
 			parameters: ListParams,
 			replay: "safe",
-			execute: async (args: ListInput, _api, context) =>
-				hostObservation(
+			execute: async (args: ListInput, _api, context) => {
+				const result = await hostObservation(
 					"profile-list",
 					{ global: true, ...defined(args, ["query", "cwd", "limit", "cursor"]) },
 					"List of retained conversations failed",
 					ProfiledListOutputSchema,
 					context,
-				),
+				);
+				if (result.isError === true || result.details === undefined) return result;
+				return { ...result, output: [{ type: "text", text: listReceiptText(result.details) }] };
+			},
 		}),
 		structuredOutputSchema: ProfiledListOutputSchema,
 	};
