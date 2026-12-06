@@ -5,6 +5,7 @@
  * Both sides rebuild their state from public ordinary Pi session entries.
  */
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { sentInputClass } from "./input-entry.ts";
 import { primaryEndpointOwnerState } from "./primary-channel.ts";
 
 export const PEER_QUESTION_ENTRY = "agent.peer-question";
@@ -480,15 +481,26 @@ export function durableTargetInput(
 		},
 	};
 }
-export function peerMessageText(
-	message: string,
+export function peerMessageContent(
+	input: Record<string, unknown>,
+	method: "submit" | "report",
+	origin: "operator" | "model",
 	fields: ReturnType<typeof peerQuestionFields>,
 	sender: string,
 	name?: string,
-): string {
-	if (fields.question !== undefined) return questionText(message, fields.question, sender, name);
-	if (fields.inReplyTo !== undefined) return replyText(message, fields.inReplyTo, sender, name);
-	return message;
+) {
+	const message = String(input.message ?? "");
+	if (fields.question !== undefined)
+		return { text: questionText(message, fields.question, sender, name), details: fields };
+	if (fields.inReplyTo !== undefined)
+		return { text: replyText(message, fields.inReplyTo, sender, name), details: fields };
+	if (fields.questionNotice !== undefined) return { text: message, details: fields };
+	const label =
+		method === "report" ? "report" : sentInputClass(origin, input.whenBusy === "steer" ? "steer" : undefined);
+	return {
+		text: `From peer session ${sender}: ${label} (origin: ${origin}).${label === "report" ? " No answer expected." : ""}\n\n${message}`,
+		details: { operatorMessage: message },
+	};
 }
 export function questionReceipt(
 	fields: ReturnType<typeof peerQuestionFields>,

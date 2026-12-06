@@ -22,7 +22,7 @@ import {
 } from "./identity.ts";
 import {
 	durableTargetInput,
-	peerMessageText,
+	peerMessageContent,
 	peerQuestionFields,
 	questionReceipt,
 	SELF_MESSAGE_REFUSAL,
@@ -1735,13 +1735,13 @@ export class AgentManager {
 			await channel.close();
 			throw error;
 		}
-		const text = peerMessageText(String(input.message ?? ""), question, caller.id, name);
+		const content = peerMessageContent(input, method, origin, question, caller.id, name);
 		const message = {
 			sourceId,
 			requireRetained: false,
-			text,
+			text: content.text,
 			details: {
-				...question,
+				...content.details,
 				kind: method === "report" ? "report" : "message",
 				senderKind: "session",
 				senderIdentity: caller.id,

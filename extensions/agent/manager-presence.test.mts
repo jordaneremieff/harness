@@ -169,7 +169,7 @@ it("carries the current primary name and published purpose on direct session mes
 	assert.equal(named.thinkingLevel, "high");
 	assert.equal(named.wake, false);
 	assert.equal(received[0]?.replyTo, senderId);
-	assert.equal(received[0]?.text, "Direct message");
+	assert.equal(named.operatorMessage, "Direct message");
 	manager.updatePrimary(senderId, { name: undefined });
 	await manager.control(
 		"submit",

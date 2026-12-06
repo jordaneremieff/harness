@@ -4452,7 +4452,7 @@ it("refuses a question and a malformed reply to a Durable target, whose answer a
 		);
 });
 
-it("delivers a question to an ordinary primary with how to answer it, and names it in the receipt", async (t) => {
+it("attributes ordinary peer inputs without replacing the question or reply text", async (t) => {
 	const root = fixtureRoot(t);
 	const manager = new AgentManager(managerOptions(root));
 	t.after(() => manager.close());
@@ -4486,6 +4486,22 @@ it("delivers a question to an ordinary primary with how to answer it, and names 
 		delivered[1].text,
 		new RegExp(`^Reply from session ${asker} to the question you asked \\(${id}\\):\\n\\nYes\\.$`, "u"),
 	);
+
+	for (const [method, input, inputClass, noAnswer] of [
+		["submit", { origin: "model" }, "followUp", ""],
+		["submit", { origin: "model", whenBusy: "steer" }, "steer", ""],
+		["report", { origin: "model" }, "report", " No answer expected."],
+		["submit", { origin: "operator" }, "operator", ""],
+	] as const) {
+		const body = `Source text for ${inputClass}.`;
+		await manager.control(method, { sessionId: recipient, message: body, ...input }, { id: asker, cwd: root });
+		const delivery = delivered.at(-1);
+		assert.equal(
+			delivery?.text,
+			`From peer session ${asker}: ${inputClass} (origin: ${input.origin}).${noAnswer}\n\n${body}`,
+		);
+		assert.equal(delivery?.details.operatorMessage, body);
+	}
 });
 
 it("returns a compact status snapshot from a mutation instead of the full status", async (t) => {
