@@ -84,10 +84,6 @@ export class AppPaneUpdater {
 	}
 
 	async check(app: string, ui: Observer, explicit = false): Promise<void> {
-		if (process.platform !== "darwin") {
-			if (explicit) ui.notify("App panes require macOS.", "warning");
-			return;
-		}
 		const owner = Symbol();
 		const status = (text?: string) => {
 			if (text) this.statusOwner = owner;

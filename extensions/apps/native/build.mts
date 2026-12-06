@@ -383,7 +383,6 @@ async function backgroundInstall(app: string, explicit: boolean): Promise<number
 }
 
 async function main(args: string[]): Promise<number> {
-	if (process.platform !== "darwin") throw new Error("App Pane builds only on macOS.");
 	const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
 	if (args[0] === "test" && args.length === 1) {
 		await test();

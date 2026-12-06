@@ -75,7 +75,6 @@ function paneText(value: string, limit: number): string | undefined {
 
 /** Why the request cannot reach App Pane, before any application is looked up. */
 function requestProblem(input: ShowInput): string | undefined {
-	if (process.platform !== "darwin") return "App panes require macOS.";
 	if (paneText(input.app, 1024) === undefined)
 		return "app must contain 1 to 1024 characters without control characters.";
 	if (input.window !== undefined && paneText(input.window, 256) === undefined)
