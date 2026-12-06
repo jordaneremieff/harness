@@ -191,6 +191,10 @@ export function deadlineResult(value: RexResult, budget: RexBudget | undefined, 
 			: value;
 	return { ...stopped, coverage: { ...stopped.coverage, deadline: deadlineCoverage(budget) } };
 }
+export const LUA_LOCALITY = "Lua and rex.exec run in the CLI process host.";
+export const OPEN_CLAIMS =
+	"Without recordId or phase, the page selects open claims only; select a phase to list finished records.";
+
 export class RexCore {
 	private readonly transport: RexTransport;
 	private readonly env: Readonly<Record<string, string | undefined>>;
@@ -547,8 +551,7 @@ export class RexCore {
 				},
 				inheritedContext:
 					this.options.launch?.description ?? "Launch environment only. It is not operator focus or ownership proof.",
-				luaLocality:
-					"Lua and rex.exec run in the CLI process host. Rex API calls target the selected server; explicit rex.server calls select other configured hosts.",
+				luaLocality: `${LUA_LOCALITY} Rex API calls target the selected server; explicit rex.server calls select other configured hosts.`,
 			},
 		);
 	}
@@ -1164,7 +1167,7 @@ export class RexCore {
 			...result(true, "owned", undefined, {
 				records: page.records,
 				inheritedRecords: state.records.length - own.length,
-				note: "Stored phases are retained claims, not current presence or cleanup permission. Without recordId or phase, the page selects open claims only; select a phase to list finished records. Foreign-owner records do not authorise cleanup. Pending records after interruption have unknown effects.",
+				note: `Stored phases are retained claims, not current presence or cleanup permission. ${OPEN_CLAIMS} Foreign-owner records do not authorise cleanup. Pending records after interruption have unknown effects.`,
 			}),
 			records: recordRefs(page.records),
 			coverage: pageCoverage(page, page.records.length),

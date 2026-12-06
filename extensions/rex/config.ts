@@ -1,14 +1,67 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { RexBudget } from "./deadline.ts";
-import type { RexCoreOptions, RexResult } from "./core.ts";
-import { validateStatusBinding, type RexExecutor, type StatusStore } from "./status.ts";
+import { LUA_LOCALITY, OPEN_CLAIMS, type RexCoreOptions, type RexResult } from "./core.ts";
+import { STATUS_TRUST, validateStatusBinding, type RexExecutor, type StatusStore } from "./status.ts";
 import {
 	initialOwnershipState,
 	validateOwnershipState,
 	type OwnershipState,
 	type OwnershipStore,
 } from "./ownership.ts";
+
+function rexResultData(result: RexResult): unknown {
+	const { outcome, data } = result;
+	if (data === null || typeof data !== "object" || Array.isArray(data)) return data;
+	const fields = data as Record<string, unknown>;
+	if (outcome === "environment" && typeof fields.luaLocality === "string")
+		return { ...fields, luaLocality: fields.luaLocality.replace(`${LUA_LOCALITY} `, "") };
+	if (outcome === "owned" && typeof fields.note === "string")
+		return {
+			...fields,
+			note: fields.note.replace(` ${OPEN_CLAIMS}`, ""),
+			inheritedRecords: fields.inheritedRecords === 0 ? undefined : fields.inheritedRecords,
+		};
+	if (outcome === "catalog" && Array.isArray(fields.methods)) {
+		const count = fields.methods.length;
+		const redundant = (value: unknown) => (value === count ? undefined : value);
+		return {
+			...fields,
+			totalMethods: redundant(fields.totalMethods),
+			matchedMethods: redundant(fields.matchedMethods),
+			returnedMethods: redundant(fields.returnedMethods),
+			omittedMethods: fields.omittedMethods === 0 ? undefined : fields.omittedMethods,
+		};
+	}
+	return data;
+}
+
+/** The receipts keep their full structured values; only the text condenses the evidence. */
+function rexResultText(result: RexResult): string {
+	const { coverage, data: _data, ok, ...receipt } = result;
+	const { bounded: _bounded, note, deadline, ...facts } = coverage;
+	const qualification = note?.endsWith(STATUS_TRUST) ? note.slice(0, -STATUS_TRUST.length).trimEnd() : note;
+	const incomplete = coverage.truncated || coverage.dataOmitted || coverage.omittedRecordRefs;
+	const count = result.records?.length;
+	const redundant = (value: number | undefined) => (value === count ? undefined : value);
+	return JSON.stringify({
+		...receipt,
+		ok: ok ? undefined : false,
+		data: rexResultData(result),
+		coverage: incomplete
+			? qualification
+				? `incomplete: ${qualification}`
+				: "incomplete"
+			: qualification || "complete",
+		...facts,
+		deadline: deadline && (ok && !deadline.overrunMs ? { ...deadline, elapsedMs: undefined } : deadline),
+		totalRecords: redundant(coverage.totalRecords),
+		returnedRecords: redundant(coverage.returnedRecords),
+		omittedRecords: coverage.omittedRecords || undefined,
+		dataOmitted: coverage.dataOmitted || undefined,
+		emittedRecordRefs: redundant(coverage.emittedRecordRefs),
+	});
+}
 
 /** A wait whose budget ended without the condition is a normal ending, not a tool error: terminal work continues. */
 export function resultChannels(result: RexResult): {
@@ -18,7 +71,7 @@ export function resultChannels(result: RexResult): {
 	details: { outcome: string; effects: string };
 } {
 	return {
-		content: [{ type: "text", text: JSON.stringify(result) }],
+		content: [{ type: "text", text: rexResultText(result) }],
 		structuredContent: JSON.parse(JSON.stringify(result)) as JsonValue,
 		isError: !result.ok && result.outcome !== "not_observed",
 		details: { outcome: result.outcome, effects: result.effects.state },

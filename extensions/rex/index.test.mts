@@ -212,12 +212,14 @@ test("the final ordinary adapter bounds status composition into one canonical re
 			.join("");
 		const model = JSON.parse(text);
 		assert.equal(model.data.omitted, true, "host activity added after core execution reaches the final semantic bound");
-		assert.equal(model.coverage.dataOmitted, true);
-		assert.match(model.coverage.note, /Source status qualification/);
-		assert.match(model.coverage.note, /not permission, ownership or task acceptance/);
+		assert.equal(model.dataOmitted, true);
+		assert.match(model.coverage, /Source status qualification/);
+		assert.doesNotMatch(model.coverage, /not permission, ownership or task acceptance/);
 		assert.deepEqual(model.records, [{ recordId: "record", server, resources: [resource] }]);
 		assert.deepEqual(model.effects, { state: "none", note: "Reported status grants no permission." });
-		assert.deepEqual(model, result.structuredContent);
+		const structured = result.structuredContent as unknown as RexResult;
+		assert.deepEqual(structured.data, model.data);
+		assert.match(structured.coverage.note ?? "", /not permission, ownership or task acceptance/);
 		assert.ok(Buffer.byteLength(text, "utf8") <= budget);
 	} finally {
 		await handlers.get("session_shutdown")?.();
@@ -294,13 +296,10 @@ test("ordinary owned observation preserves the shared request and canonical read
 		const received = response.structuredContent as unknown as RexResult;
 		assert.equal(received.coverage.deadline?.effectiveMs, 30000);
 		assert.deepEqual({ ...received, coverage: expected.coverage }, expected);
-		assert.equal(
-			response.content
-				.filter((part) => part.type === "text")
-				.map((part) => part.text)
-				.join(""),
-			JSON.stringify(received),
-		);
+		const model = JSON.parse(response.content.map((part) => (part.type === "text" ? part.text : "")).join(""));
+		assert.deepEqual(model.data, received.data);
+		assert.deepEqual(model.effects, received.effects);
+		assert.equal(model.coverage, "complete");
 		assert.equal(writes, 0);
 	} finally {
 		await handlers.get("session_shutdown")?.();
@@ -373,7 +372,7 @@ test("ordinary native verified reads leave ownership storage untouched", async (
 		const readModel = JSON.parse(readText) as RexResult;
 		assert.equal(readModel.effects.state, "none");
 		assert.equal((readModel.data as { value: { padding: string } }).value.padding.length, 40000);
-		assert.deepEqual(read.structuredContent, readModel);
+		assert.deepEqual((read.structuredContent as unknown as RexResult).data, readModel.data);
 		assert.equal(writes, 0, "a verified read writes no ordinary ownership entry");
 		const mutation = await tool.execute(
 			"mutate-call",

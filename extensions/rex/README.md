@@ -55,10 +55,13 @@ field descriptions name the owning operation of such fields as well. `cleanup`
 never selects a claim without its exact `recordId`. The rejected arguments are the
 same arguments policy saw.
 
-Results share `ok`, `outcome`, optional `target`/`data`/`error`, `effects` and
-`coverage`. Inspect `ok` and `effects.state` in program callers. Ordinary results
-use `structuredContent`; native results use `structuredOutput` with the same
-schema. One canonical result serves model text and program callers in both hosts.
+Structured results share `ok`, `outcome`, optional `target`/`data`/`error`,
+`effects` and `coverage`. Inspect `ok` and `effects.state` in program callers.
+Ordinary results use `structuredContent`; native results use `structuredOutput`
+with the same schema. Model text in both hosts is compact JSON from that same
+result: it omits `ok: true`, redundant counts and repeated guidance. It folds
+coverage into a short description (`"complete"` for unqualified coverage), with
+its exact paging offsets, omission markers and other limiting facts beside it.
 The core and final adapters apply the same semantic result bound. The final bound
 also covers status and host activity added after core execution. If the envelope
 exceeds its budget, the bound replaces bulk `data` with an explicit omission and
@@ -92,9 +95,10 @@ oversized JSON.
 The native tools declare `outputLimits.maxBytes` equal to that shared result
 budget instead of Pi's smaller default 50KiB limit. Compact JSON remains one line,
 so the default 2000-line limit does not cut a JSON envelope. Model text and
-structured output contain the same canonical omission and qualifications. Native
-direct model calls do not retain a separate larger structured value for later
-inspection; request a smaller view instead of replaying an effect. Presentation
+structured output both report the same payload omissions, effects and exact
+continuations. Native direct model calls do not retain a separate larger
+structured value for later inspection; request a smaller view instead of
+replaying an effect. Presentation
 details contain only a short outcome and effect state, not a second machine-result
 channel.
 

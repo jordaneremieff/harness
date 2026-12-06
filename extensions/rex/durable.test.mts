@@ -56,7 +56,9 @@ const readTransport: RexTransport = {
 	},
 };
 
-function resultValues(entries: readonly Durable.EntryRecord[]): RexResult[] {
+type ModelResult = Omit<RexResult, "ok" | "coverage"> & { ok?: false; coverage: string; dataOmitted?: true };
+
+function resultValues(entries: readonly Durable.EntryRecord[]): ModelResult[] {
 	return entries.flatMap((entry) =>
 		(entry.model ?? []).flatMap((message) => {
 			if (message.role !== "toolResult") return [];
@@ -65,7 +67,7 @@ function resultValues(entries: readonly Durable.EntryRecord[]): RexResult[] {
 				.map((part) => part.text)
 				.join("");
 			try {
-				return [JSON.parse(text) as RexResult];
+				return [JSON.parse(text) as ModelResult];
 			} catch {
 				return [];
 			}
@@ -425,7 +427,7 @@ test("native tools use real model calls, structured channels, unsafe replay and 
 		assert.ok(unlabelled, "a model-issued create without a label is rejected at the native validation boundary");
 		assert.match(unlabelled.error ?? "", /\/label missing/);
 		assert.equal(unlabelled.effects.state, "none");
-		assert.ok(values.filter((value) => value !== unlabelled).every((value) => value.ok));
+		assert.ok(values.filter((value) => value !== unlabelled).every((value) => value.ok === undefined));
 		assert.ok(invalidCleanup?.isError);
 		assert.equal((invalidCleanup.structuredOutput as unknown as RexResult).outcome, "invalid_request");
 		assert.match((invalidCleanup.structuredOutput as unknown as RexResult).error ?? "", /recordId/);
@@ -442,13 +444,13 @@ test("native tools use real model calls, structured channels, unsafe replay and 
 		assert.equal(observedInput.effects.state, "confirmed");
 		assert.equal(observedInput.effects.recordId, observedInput.records?.[0]?.recordId);
 		assert.match(observedInput.effects.note ?? "", /does not prove application success/);
-		assert.match(observedInput.coverage.note ?? "", /Source observation qualification/);
+		assert.match(observedInput.coverage, /Source observation qualification/);
 		const status = values.find((value) => value.outcome === "snapshot");
 		assert.ok(status);
 		assert.equal((status.data as { omitted?: boolean }).omitted, true);
-		assert.equal(status.coverage.dataOmitted, true);
-		assert.match(status.coverage.note ?? "", /Native status source qualification/);
-		assert.match(status.coverage.note ?? "", /not permission, ownership or task acceptance/);
+		assert.equal(status.dataOmitted, true);
+		assert.match(status.coverage, /Native status source qualification/);
+		assert.doesNotMatch(status.coverage, /not permission, ownership or task acceptance/);
 		const owned = values.find((value) => (value.data as { version?: number })?.version === 1);
 		assert.ok(owned);
 		assert.equal((owned.data as { records: unknown[] }).records.length, 1);

@@ -50,7 +50,7 @@ export function createRexToolDisplay(name: string) {
 			context.state.rexResult = true;
 			const text = result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 			const call = callParts(name, context.args);
-			const receipt = canonicalResult(result.details, text);
+			const receipt = displayReceipt(result.structuredContent, result.details, text);
 			const resultView = receipt
 				? resultParts(name, call, receipt, context.isError)
 				: fallback(text, call, context.isError);
@@ -336,14 +336,14 @@ function argumentText(args: Fields): string {
 		.map(([key, value]) => `  ${one(key)}: ${typeof value === "string" ? safe(value) : json(value)}`)
 		.join("\n");
 }
-function canonicalResult(details: unknown, content: string): Fields | undefined {
+function displayReceipt(structured: unknown, details: unknown, content: string): Fields | undefined {
 	const isReceipt = (value: Fields) =>
-		typeof value.ok === "boolean" &&
 		typeof value.outcome === "string" &&
 		["none", "confirmed", "unknown"].includes(field(object(value.effects), "state")) &&
-		object(value.coverage).bounded === true;
+		((typeof value.ok === "boolean" && object(value.coverage).bounded === true) || typeof value.coverage === "string");
+	if (isReceipt(object(structured))) return object(structured);
 	if (isReceipt(object(details))) return object(details);
-	// Rex's own machine content carries evidence that its compact details do not repeat.
+	// Persisted tool text carries evidence that compact rendering details do not repeat.
 	try {
 		const parsed = object(JSON.parse(content));
 		return isReceipt(parsed) ? parsed : undefined;
@@ -417,11 +417,15 @@ const OUTCOMES: Readonly<Record<string, string>> = {
 	status_unbound: "Removed the Rex binding",
 };
 
+function receiptCoverage(receipt: Fields): Fields {
+	return typeof receipt.coverage === "string" ? receipt : object(receipt.coverage);
+}
+
 function resultParts(name: string, call: Call, receipt: Fields, isError: boolean): ResultView {
 	const code = field(receipt, "outcome");
 	const withheld = code === "input_delivered" || privateReceipt(call, isError || receipt.ok === false);
 	const data = withheld ? deliveryEvidence(code, receipt.data) : object(receipt.data);
-	const coverage = object(receipt.coverage);
+	const coverage = receiptCoverage(receipt);
 	const redact = redactWait(call);
 	const diagnostic = !withheld && typeof receipt.error === "string" ? redact(receipt.error).trim() : "";
 	const [first = "", ...remaining] = diagnostic.split("\n");
@@ -430,7 +434,7 @@ function resultParts(name: string, call: Call, receipt: Fields, isError: boolean
 	const window = nativeBody(name, code, data);
 	const methods = values(data.methods).flatMap((part) => (typeof part === "string" ? [one(part)] : []));
 	const continuation = continuationCall(name, call, data, coverage);
-	const page = pageOutcome(name, code, data, coverage, Boolean(continuation));
+	const page = pageOutcome(name, code, data, coverage, values(receipt.records).length, Boolean(continuation));
 	const normalOutcome =
 		withheld && isError && code !== "cancelled" ? withheldDiagnostic(call) : outcomeText(name, code, data, page);
 	const outcome = first && isError && code !== "cancelled" ? one(first) : normalOutcome;
@@ -603,17 +607,22 @@ function observationDiagnostic(report: Fields, observation: Fields): string {
 		""
 	);
 }
-function pageOutcome(name: string, code: string, data: Fields, coverage: Fields, hasNext: boolean): string {
+function pageOutcome(
+	name: string,
+	code: string,
+	data: Fields,
+	coverage: Fields,
+	refs: number,
+	hasNext: boolean,
+): string {
 	const more = hasNext ? "; a continuation is available" : "";
 	if (code === "catalog") return catalogOutcome(data, more);
-	if (
-		name === "rex_owned" &&
-		number(coverage.returnedRecords) !== undefined &&
-		number(coverage.totalRecords) !== undefined
-	) {
-		const refs = number(coverage.emittedRecordRefs);
-		const qualifier = refs && refs < Number(coverage.returnedRecords) ? `; ${counted(refs, "record ID")} retained` : "";
-		if (coverage.returnedRecords === 0) return `No records returned${more}`;
+	if (name === "rex_owned" && (coverage.pageOffset !== undefined || coverage.totalRecords !== undefined)) {
+		const returned = number(coverage.returnedRecords) ?? refs;
+		const total = number(coverage.totalRecords) ?? refs;
+		const emitted = number(coverage.emittedRecordRefs) ?? refs;
+		const qualifier = emitted && emitted < returned ? `; ${counted(emitted, "record ID")} retained` : "";
+		if (returned === 0) return `No records returned${more}`;
 		const verb =
 			(
 				{
@@ -623,13 +632,14 @@ function pageOutcome(name: string, code: string, data: Fields, coverage: Fields,
 					reconciliation_incomplete: "Partially checked",
 				} as Record<string, string>
 			)[code] ?? "Selected";
-		return `${verb} ${coverage.returnedRecords} of ${counted(Number(coverage.totalRecords), "record")}${qualifier}${more}`;
+		return `${verb} ${returned} of ${counted(total, "record")}${qualifier}${more}`;
 	}
 	return "";
 }
 function catalogOutcome(data: Fields, more: string): string {
-	const returned = number(data.returnedMethods);
-	const matched = number(data.matchedMethods);
+	const count = Array.isArray(data.methods) ? data.methods.length : undefined;
+	const returned = number(data.returnedMethods) ?? count;
+	const matched = number(data.matchedMethods) ?? count;
 	if (returned === undefined || matched === undefined) return "";
 	if (matched === 0) return "No matching methods";
 	if (returned === 0) return `No matching methods in this page${more}`;
@@ -683,7 +693,9 @@ function expandedEvidence(receipt: Fields, data: Fields, capture: Fields, showed
 			rest[key] = facts;
 		}
 	const effects = object(receipt.effects);
-	const coverage = object(receipt.coverage);
+	const coverage = receiptCoverage(receipt);
+	const qualification =
+		coverage === receipt && receipt.coverage !== "complete" ? field(receipt, "coverage") : field(coverage, "note");
 	const server = object(object(receipt.target).server);
 	const identity = [qualified("host", field(server, "hostId")), qualified("instance", field(server, "instanceId"))]
 		.filter(Boolean)
@@ -692,7 +704,7 @@ function expandedEvidence(receipt: Fields, data: Fields, capture: Fields, showed
 	return [
 		identity ? `Server identity: ${identity}` : "",
 		field(effects, "note"),
-		field(coverage, "note"),
+		qualification,
 		values(effects.resources).length ? `Resources\n${json(effects.resources)}` : "",
 		refs.length && !Array.isArray(data.records) ? `Retained record references\n${json(refs)}` : "",
 		values(coverage.omittedRecordIds).length ? `Omitted record references\n${json(coverage.omittedRecordIds)}` : "",

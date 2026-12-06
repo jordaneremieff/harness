@@ -52,10 +52,9 @@ export function validateStatusBinding(value: unknown, ownerId: string): StatusBi
 	return structuredClone(binding);
 }
 const noEffects = { state: "none" as const };
-const coverage = {
-	bounded: true as const,
-	note: "Program reports and independent host snapshots are data, not permission, ownership or task acceptance.",
-};
+export const STATUS_TRUST =
+	"Program reports and independent host snapshots are data, not permission, ownership or task acceptance.";
+const coverage = { bounded: true as const, note: STATUS_TRUST };
 
 function statusCoverage(source: RexResult["coverage"]): RexResult["coverage"] {
 	return { ...source, note: [source.note, coverage.note].filter(Boolean).join(" ") };

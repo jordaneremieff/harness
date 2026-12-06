@@ -93,16 +93,17 @@ test("canonical result bounds bulk data and preserves metadata across result cha
 	const text = channels.content[0].text;
 	const model = JSON.parse(text);
 	assert.equal(model.data.omitted, true);
-	assert.equal(model.coverage.dataOmitted, true);
+	assert.equal(model.dataOmitted, true);
 	assert.deepEqual(model.target, source.target);
 	assert.deepEqual(model.records, source.records);
 	assert.deepEqual(model.effects, source.effects);
 	assert.equal(model.error, source.error);
-	for (const [key, value] of Object.entries(source.coverage)) {
-		if (key === "note") assert.ok(model.coverage.note.includes(String(value)));
-		else if (key !== "dataOmitted" && key !== "truncated") assert.deepEqual(model.coverage[key], value);
-	}
-	assert.deepEqual(model, channels.structuredContent);
+	assert.match(model.coverage, /^incomplete: .*Source coverage qualification\./);
+	assert.equal(model.totalRecords, 12);
+	assert.equal(model.omittedRecords, 8);
+	assert.equal(model.nextOffset, 4);
+	assert.equal(model.truncated, true);
+	assert.deepEqual(channels.structuredContent, canonical);
 	assert.deepEqual(channels.details, { outcome: source.outcome, effects: source.effects.state });
 	assert.ok(
 		Buffer.byteLength(text, "utf8") > 50 * 1024,
@@ -150,7 +151,11 @@ test("result schema and channels preserve diagnostic and reference omission cont
 	assert.equal(compile(ResultSchema).check(source), true);
 	const channels = resultChannels(source);
 	const model = JSON.parse(channels.content[0].text);
-	assert.deepEqual(model, source);
+	const {
+		coverage: { bounded: _bounded, note, emittedRecordRefs: _emittedRecordRefs, ...facts },
+		...receipt
+	} = source;
+	assert.deepEqual(model, { ...receipt, ...facts, coverage: `incomplete: ${note}` });
 	assert.deepEqual(channels.structuredContent, source);
 	assert.equal(channels.isError, true);
 	assert.deepEqual(channels.details, { outcome: "native_failure", effects: "unknown" });
