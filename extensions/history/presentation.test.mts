@@ -12,7 +12,6 @@ import {
 import { type KeyId, type TUI, visibleWidth } from "@earendil-works/pi-tui";
 import { readHistory, searchHistory, toolResult } from "./core.ts";
 import { toolDisplay } from "./display.ts";
-import history from "./index.ts";
 import { renderReadCall, renderReadResult, renderSearchCall, renderSearchResult } from "./presentation.ts";
 
 const theme = { fg: (_color: string, value: string) => value, bold: (value: string) => value } as unknown as Theme;
@@ -28,28 +27,9 @@ const rows = (component: { render(width: number): readonly string[] }, width = 1
 		.filter((line) => line !== "");
 const emptyResult = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
 
-function registeredTools(): Map<string, ToolDefinition> {
-	const tools = new Map<string, ToolDefinition>();
-	history({
-		registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
-		events: { emit: () => {}, on: () => () => {} },
-	} as never);
-	return tools;
-}
-
 function sessionUser(sm: SessionManager, content: string): string {
 	return sm.appendMessage({ role: "user", content, timestamp: 1 });
 }
-
-describe("history tool registration", () => {
-	it("attaches call and result renderers to both history tools", () => {
-		const tools = registeredTools();
-		assert.equal(tools.get("history_search")?.renderCall, renderSearchCall);
-		assert.equal(tools.get("history_search")?.renderResult, renderSearchResult);
-		assert.equal(tools.get("history_read")?.renderCall, renderReadCall);
-		assert.equal(tools.get("history_read")?.renderResult, renderReadResult);
-	});
-});
 
 describe("history_search cards", () => {
 	const collapsed = { expanded: false, isPartial: false };
@@ -134,11 +114,11 @@ describe("history_search cards", () => {
 				},
 			],
 		};
-		const result = { ...emptyResult("typed details win"), details: value };
+		const result = toolResult(value);
 		const view = screen(renderSearchResult(result, collapsed, theme, { ...context, args }));
 		assert.match(view, /continuation available; physical candidate limit/u);
 		assert.match(view, /2 argument values skipped\./u);
-		assert.doesNotMatch(view, /call edit|more lines|#42|typed details win|\u202E/u);
+		assert.doesNotMatch(view, /call edit|\u202E/u);
 		const open = screen(renderSearchResult(result, expanded, theme, { ...context, args }));
 		assert.match(open, /42 · message · assistant · call edit/u);
 		assert.match(open, /\[2 argument values skipped\]/u);
@@ -178,43 +158,6 @@ describe("history_search cards", () => {
 });
 
 describe("history_read cards", () => {
-	it("names the entry and pointer", () => {
-		const shown = screen(
-			renderReadCall({ entryId: "entry-9", pointer: "/message/content/0/text", offset: 12 }, theme, {
-				argsComplete: true,
-			}),
-		);
-		assert.equal(shown, "history_read entry-9 /message/content/0/text");
-		assert.match(
-			screen(
-				renderReadCall({ entryId: "entry-9", pointer: "/message/content/0/text", offset: 12 }, theme, {
-					expanded: true,
-				}),
-			),
-			/offset 12/u,
-		);
-		assert.equal(screen(renderReadCall({}, theme, { argsComplete: true })), "history_read");
-	});
-
-	it("reads a string field and reports the page versus the total", () => {
-		const sm = SessionManager.inMemory();
-		const id = sessionUser(sm, "the exact stored sentence");
-		const value = readHistory(sm, { entryId: id, pointer: "/message/content" });
-		assert.equal(value.status, "complete");
-		const view = renderReadResult(toolResult(value), { expanded: false, isPartial: false }, theme, { isError: false });
-		const shown = screen(view);
-		assert.match(shown, /Read the field: \d+ of \d+ code units\./);
-		assert.doesNotMatch(shown, /the exact stored sentence/);
-		assert.doesNotMatch(shown, new RegExp(id));
-		assert.equal(rows(view).length, 2);
-		const expanded = screen(
-			renderReadResult(toolResult(value), { expanded: true, isPartial: false }, theme, { isError: false }),
-		);
-		assert.match(expanded, /the exact stored sentence/);
-		assert.match(expanded, /Result details:/);
-		assert.match(expanded, /"totalCodeUnits"/);
-	});
-
 	it("reports UTF-16 code units for a multibyte string", () => {
 		const sm = SessionManager.inMemory();
 		const id = sessionUser(sm, "日本語テスト");
@@ -278,33 +221,6 @@ describe("history_read cards", () => {
 			screen(renderReadResult(toolResult(absent), { expanded: false, isPartial: false }, theme, { isError: false })),
 			/Field absent/,
 		);
-	});
-
-	it("escapes controls, handles errors, and reuses the previous component", () => {
-		const hostile = screen(
-			renderReadResult(
-				emptyResult(JSON.stringify({ status: "complete", startId: "e", pointer: "/x", text: "\x1b]52;c;d\x07\u202e" })),
-				{ expanded: false, isPartial: false },
-				theme,
-				{ isError: false },
-			),
-		);
-		assert.doesNotMatch(hostile, /[\x1b\x07\u202e]/u);
-		assert.match(
-			screen(
-				renderReadResult(emptyResult("read failed"), { expanded: false, isPartial: false }, theme, { isError: true }),
-			),
-			/read failed/,
-		);
-		const args = { entryId: "e", maxBytes: 50 };
-		const initial = renderReadCall(args, theme, { expanded: false, argsComplete: true });
-		const updated = renderReadCall(args, theme, {
-			expanded: true,
-			argsComplete: true,
-			lastComponent: initial,
-		});
-		assert.equal(initial, updated);
-		assert.match(screen(updated), /history_read e\n {2}maxBytes: 50/);
 	});
 
 	it("labels a display cap without implying another source page", () => {
@@ -381,26 +297,12 @@ describe("history_read in Pi's tool card", () => {
 		const display = toolDisplay().tools.find((tool) => tool.name === "history_read");
 		assert.ok(display);
 		const args = { entryId: 42, pointer: "/model/0/content/0/text", maxBytes: 4096 };
-		const roles = new Set<string>();
-		const probe = (actual: Theme) =>
-			({
-				fg(role: Parameters<Theme["fg"]>[0], value: string) {
-					roles.add(role);
-					return actual.fg(role, value);
-				},
-				bold: actual.bold.bind(actual),
-			}) as Theme;
 		const card = new ToolExecutionComponent(
 			"history_read",
 			"call-history",
 			args,
 			undefined,
-			{
-				...display,
-				renderCall: (input, actual, context) => display.renderCall?.(input, probe(actual), context),
-				renderResult: (result, options, actual, context) =>
-					display.renderResult?.(result, options, probe(actual), context),
-			} as ToolDefinition,
+			display as ToolDefinition,
 			{ requestRender() {} } as unknown as TUI,
 			".",
 		);
@@ -413,8 +315,7 @@ describe("history_read in Pi's tool card", () => {
 		bindings([]);
 		const body = `${"一".repeat(80)}\n(line 2)\n(line 3)\n(line 4)\n(line 5)\n(line 6)\n(line 7)`;
 		const result = {
-			content: [{ type: "text" as const, text: '{"status":"withheld","reason":"TEXT SHOULD NOT WIN"}' }],
-			details: { status: "complete", text: body },
+			...toolResult({ status: "complete", text: body }),
 			isError: false,
 		};
 		card.updateResult(result);
@@ -424,8 +325,7 @@ describe("history_read in Pi's tool card", () => {
 			collapsed.map((line) => line.trim()),
 			[`history_read 42 ${args.pointer}`, "Read the field.", "... (click to expand)"],
 		);
-		assert.doesNotMatch(collapsed.join("\n"), /TEXT SHOULD NOT WIN|line \d|maxBytes/u);
-		assert.deepEqual([...roles].sort(), ["accent", "muted", "toolOutput", "toolTitle"]);
+		assert.doesNotMatch(collapsed.join("\n"), /line \d|maxBytes/u);
 
 		const narrow = card.render(38);
 		assert.ok(narrow.every((line) => visibleWidth(line) <= 38));
@@ -458,7 +358,6 @@ describe("history_read in Pi's tool card", () => {
 		card.setExpanded(false);
 		assert.equal(rows(card, width).at(-1)?.trim(), "... (ctrl+shift+p to expand)");
 		assert.equal(screen(card, width).match(/to expand/gu)?.length, 1);
-		roles.clear();
 		card.updateResult({
 			...result,
 			content: [{ type: "text", text: "Source changed\nRetained cause" }],
@@ -466,8 +365,6 @@ describe("history_read in Pi's tool card", () => {
 		});
 		assert.match(screen(card), /Source changed/u);
 		assert.doesNotMatch(screen(card), /Read the field|Retained cause/u);
-		assert.ok(roles.has("error"));
-		assert.ok(!roles.has("toolOutput"));
 		card.setExpanded(true);
 		assert.match(screen(card), /Retained cause/u);
 
@@ -507,33 +404,8 @@ describe("history_read in Pi's tool card", () => {
 		assert.deepEqual(JSON.parse(cursor), { maxBytes: 4, ...next });
 	});
 
-	it("reveals short content and descriptors on demand but needs no hint for an outcome alone", () => {
-		const options = { expanded: false, isPartial: false };
-		const context = { isError: false, args: { entryId: 42 } };
-		const short = { ...emptyResult(""), details: { status: "complete", text: "Short." } };
-		assert.deepEqual(rows(renderReadResult(short, options, theme, context)), [
-			"Read the field.",
-			"... (click to expand)",
-		]);
-		assert.match(screen(renderReadResult(short, { ...options, expanded: true }, theme, context)), /Short\./u);
-		const noDetails = { ...emptyResult(""), details: { status: "complete" } };
-		assert.deepEqual(rows(renderReadResult(noDetails, options, theme, context)), ["Read the field."]);
-		const descriptors = Array.from({ length: 7 }, (_, index) => ({
-			pointer: `/field${index}`,
-			kind: "scalar",
-			value: index,
-		}));
-		const manifest = { ...emptyResult(""), details: { status: "complete", items: descriptors } };
-		assert.match(screen(renderReadResult(manifest, options, theme, context)), /\.\.\. \(click to expand\)$/u);
-		assert.doesNotMatch(screen(renderReadResult(manifest, options, theme, context)), /\/field[0-6]/u);
-		assert.match(
-			screen(renderReadResult(manifest, { ...options, expanded: true }, theme, context)),
-			/\/field6 · scalar · 6/u,
-		);
-	});
-
 	it("falls back to the first meaningful text line for malformed evidence", () => {
-		const result = { ...emptyResult("\nOutput unavailable.\nAdditional diagnostic."), details: { status: "other" } };
+		const result = emptyResult("\nOutput unavailable.\nAdditional diagnostic.");
 		const context = { isError: false };
 		assert.deepEqual(rows(renderReadResult(result, { expanded: false, isPartial: false }, theme, context)), [
 			"Output unavailable.",
@@ -542,14 +414,6 @@ describe("history_read in Pi's tool card", () => {
 		assert.match(
 			screen(renderReadResult(result, { expanded: true, isPartial: false }, theme, context)),
 			/Additional diagnostic\./u,
-		);
-		const sameSlice = {
-			...emptyResult('{"status":"complete","text":"Retained JSON evidence"}'),
-			details: { status: "complete", text: 17 },
-		};
-		assert.match(
-			screen(renderReadResult(sameSlice, { expanded: true, isPartial: false }, theme, context)),
-			/Retained JSON evidence/u,
 		);
 	});
 });

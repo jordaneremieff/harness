@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
@@ -7,10 +6,9 @@ import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { durableContribution, type DurableContributionHost } from "./durable.ts";
+import { durableContribution } from "./durable.ts";
 
 const SOURCE = fileURLToPath(new URL("./index.ts", import.meta.url));
 
@@ -49,21 +47,11 @@ interface ReadResult {
 
 async function openHarness(storageId: string, extraExtensions: Durable.Extension[] = []) {
 	const context = BACKGROUND_CONTEXT;
-	const host: DurableContributionHost = {
-		durable: Durable,
-		// The history contribution reads no services fields.
-		services: undefined as unknown as AgentSessionServices,
-		cwd: fileURLToPath(new URL(".", import.meta.url)),
-		agentDir: join(fileURLToPath(new URL(".", import.meta.url)), "agent"),
-		storageId,
-		signal: new AbortController().signal,
-		inventory: { contributions: [{ name: "history", source: SOURCE, commands: [] }], ordinaryOnly: [] },
-	};
 	const faux = fauxProvider({ tokensPerSecond: Infinity });
 	const models = createModels();
 	models.setProvider(faux.provider);
 	const registry = Durable.createRegistry();
-	const extension = await durableContribution(SOURCE).create(host);
+	const extension = durableContribution(SOURCE).create({ durable: Durable, storageId });
 	registry.install(extension);
 	for (const extra of extraExtensions) registry.install(extra);
 	const harness = await Durable.Harness.open(new Durable.MemoryStorage(), { models, registry }, context);
@@ -91,14 +79,9 @@ async function openHarness(storageId: string, extraExtensions: Durable.Extension
 }
 
 async function nativeSearch(entries: Durable.EntryRecord[], context: Context = BACKGROUND_CONTEXT) {
-	const extension = await durableContribution(SOURCE).create({
+	const extension = durableContribution(SOURCE).create({
 		durable: Durable,
-		services: undefined as unknown as AgentSessionServices,
-		cwd: ".",
-		agentDir: ".",
 		storageId: "synthetic",
-		signal: new AbortController().signal,
-		inventory: { contributions: [], ordinaryOnly: [] },
 	});
 	const tool = extension.tools?.find((item) => item.name === "history_search");
 	assert.ok(tool);
@@ -668,14 +651,9 @@ interface ArgumentSearchResult {
 }
 
 async function nativeArgumentSearch(entries: Durable.EntryRecord[], callId?: string) {
-	const extension = await durableContribution(SOURCE).create({
+	const extension = durableContribution(SOURCE).create({
 		durable: Durable,
-		services: undefined as unknown as AgentSessionServices,
-		cwd: ".",
-		agentDir: ".",
 		storageId: "synthetic",
-		signal: new AbortController().signal,
-		inventory: { contributions: [], ordinaryOnly: [] },
 	});
 	const tool = extension.tools?.find((item) => item.name === "history_search");
 	assert.ok(tool);
@@ -920,14 +898,9 @@ test("native scan continuations resume after a surrogate pair at the overlap bou
 });
 
 test("native history_read lists a tool call's argument keys and keeps other opaque objects omitted", async () => {
-	const extension = await durableContribution(SOURCE).create({
+	const extension = durableContribution(SOURCE).create({
 		durable: Durable,
-		services: undefined as unknown as AgentSessionServices,
-		cwd: ".",
-		agentDir: ".",
 		storageId: "synthetic",
-		signal: new AbortController().signal,
-		inventory: { contributions: [], ordinaryOnly: [] },
 	});
 	const tool = extension.tools?.find((item) => item.name === "history_read");
 	assert.ok(tool);

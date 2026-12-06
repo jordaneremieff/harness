@@ -10,14 +10,14 @@ interface CardState {
 	resultArrived?: boolean;
 }
 
-export interface CallContext extends Hints {
+interface CallContext extends Hints {
 	expanded?: boolean;
 	argsComplete?: boolean;
 	lastComponent?: Component;
 	state?: CardState;
 }
 
-export interface ResultContext extends Hints {
+interface ResultContext extends Hints {
 	isError: boolean;
 	args?: unknown;
 	lastComponent?: Component;
@@ -259,14 +259,9 @@ function resultPayload(
 	result: AgentToolResult<unknown>,
 	accepts: (value: RecordValue) => boolean,
 ): RecordValue | undefined {
-	const evidence = (value: unknown) => {
-		const record = asRecord(value);
-		return record && accepts(record) ? record : undefined;
-	};
-	const typed = evidence(result.details);
-	if (typed) return typed;
 	try {
-		return evidence(JSON.parse(textContent(result)));
+		const value = asRecord(JSON.parse(textContent(result)));
+		return value && accepts(value) ? value : undefined;
 	} catch {
 		return undefined;
 	}
@@ -376,8 +371,6 @@ function readCount(value: RecordValue): string {
 		const start = numberField(value, "offset");
 		if (total !== undefined && end !== undefined && start !== undefined && end >= start)
 			return `${end - start} of ${countNoun(total, "code unit", "code units")}`;
-		const bytes = numberField(value, "bytes");
-		if (bytes !== undefined) return countNoun(bytes, "byte", "bytes");
 	}
 	return "";
 }
