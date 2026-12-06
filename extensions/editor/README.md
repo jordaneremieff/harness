@@ -73,7 +73,7 @@ The first open for a new set of app sources builds Editor with the macOS 26 Swif
 
 ## Agent tool
 
-Ordinary and Durable sessions use the same `editor` tool. Each successful operation returns a structured object. `root` defaults to the caller's working directory; use the root from an invitation to join its exact workspace.
+Ordinary and Durable sessions use the same `editor` tool. Each successful operation returns a structured object. `root` defaults to the caller's working directory; use the root from an invitation to join its exact workspace. The tool description always says to read the current shared draft and save edits explicitly. Editor adds no conversation-specific system section, so its instructions stay the same before and after the first use in Durable.
 
 | Operation | Result or effect |
 | --- | --- |

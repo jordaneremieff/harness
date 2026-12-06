@@ -77,6 +77,9 @@ test("native editor hand-offs run in the selected conversation and share draft c
 			onClose: (dispose) => disposers.push(dispose),
 		});
 		assert.equal(extension.tools?.[0].replay, "unsafe");
+		assert.deepEqual(extension.sections ?? [], []);
+		assert.match(extension.tools?.[0].description ?? "", /Read the current draft/);
+		assert.match(extension.tools?.[0].description ?? "", /save writes it to disk/);
 		registry.install(extension);
 	}
 	installEditor();

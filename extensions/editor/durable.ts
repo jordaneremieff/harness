@@ -60,7 +60,7 @@ export function contribution(source: string) {
 		source,
 		display: { version: 1, entry: "./display.ts", export: "toolDisplay" } as const,
 		create(host: EditorHost): Durable.Extension {
-			const { defineExtension, defineTool, hook, section, ToolTask } = host.durable;
+			const { defineExtension, defineTool, hook, ToolTask } = host.durable;
 			const writes = new Map<Durable.TaskId, { path: string; existed: boolean }>();
 			const rooms = new Map<Durable.ConversationId, EditorRoom>();
 			const pending = new Map<Durable.ConversationId, PendingRequests>();
@@ -260,13 +260,6 @@ export function contribution(source: string) {
 						beforeTool: (call, api, context) => beforeFile(call, api, context).catch(() => undefined),
 						afterTool: (call, result, api, context) => afterFile(call, result, api, context).catch(() => undefined),
 					}),
-				],
-				sections: [
-					section("editor", ({ conversationId }) =>
-						rooms.has(conversationId)
-							? "Use editor read for the current shared draft. Editor edits stay in the shared draft until an explicit save."
-							: undefined,
-					),
 				],
 				tools: [
 					defineTool({
