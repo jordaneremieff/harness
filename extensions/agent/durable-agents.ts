@@ -144,10 +144,12 @@ import {
 	ABORT_DESCRIPTION,
 	AGENT_CONTROL_EXPOSURE,
 	AGENT_CONTROL_TOOL_NAMES,
-	FOLLOW_UP_DELIVERY_BOUNDARY,
+	EXECUTION_PRESET_GUIDANCE,
 	NATIVE_COMPACTION_SEED,
 	MODEL_SELECTION_GUIDANCE,
+	PLACE_PRESET_GUIDANCE,
 	REPORT_DELIVERY_BOUNDARY,
+	RESET_HANDOFF_GUIDANCE,
 	agentControlGuidanceLines,
 	type AgentControlToolName,
 } from "./control-guidance.ts";
@@ -794,7 +796,6 @@ type ResetInput = Static<typeof ResetParams>;
 
 const SECTION_PREAMBLE = [
 	"Every conversation has an external identity: the bare storage id for the root, storageId:conversationId otherwise. Use the identity from agent_status or agent_list as sessionId for agent_send, agent_steer, agent_abort, agent_configure, agent_compact, agent_rewind, and agent_command.",
-	"Final answers route to each request's reply recipient. Use agent_send mode: report for interim notices; the creating owner is provenance, not every request's recipient.",
 ];
 
 /** A failed stop answer after its local wait ended reports an unconfirmed outcome instead of inviting a repeat. */
@@ -1878,7 +1879,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		...durable.defineTool<typeof SpawnParams, ControlDetails>({
 			name: "agent_spawn",
 			description:
-				"Create an agent conversation. The same cwd uses an owned conversation in this storage; a different cwd starts an agent in a new storage. Answers report back to you. Owner check-ins for an unanswered task run only when checkInMinutes, or the configured agent.checkInMinutes setting, names an interval; the default is 0. At a check-in, assess progress, let work continue, steer a wrap-up, or abort a hung tool; steering does not interrupt a running tool. Names may repeat.",
+				"Create an agent conversation. The same cwd uses an owned conversation in this storage; a different cwd starts an agent in a new storage. Answers report back to you.",
 			parameters: presetParams(SpawnParams),
 			replay: "safe",
 			execute: async (given: SpawnInput, api, context) => {
@@ -2236,7 +2237,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const sendTool = durable.defineTool<typeof SendParams, ControlDetails>({
 		name: "agent_send",
-		description: `Send a message to an agent conversation. A busy conversation receives it at its next tool boundary, the end of its current tool round; mode is the class of the message, not a placement time. ${FOLLOW_UP_DELIVERY_BOUNDARY} ${REPORT_DELIVERY_BOUNDARY} Reports request attention by default. For progress that asks for no action, set mode:'report',passive:true. Passive reports enter context at the next result or normal boundary. They do not wake the recipient. Keep questions, blockers, corrections and capacity interventions active. Send explicit instructions as followUp or steer, not passive reports. Task answers report back to you. With expectReply, ask an ordinary session a question: its reply, or one notice that its run ended without a reply, arrives as a report. With deliverAt, schedule the input instead of admitting it now. Owner check-ins for an unanswered task run only when checkInMinutes, or the configured agent.checkInMinutes setting, names an interval; the default is 0. At a check-in, assess progress, let work continue, steer a wrap-up, or abort a hung tool.`,
+		description:
+			"Send a message to an agent conversation. A busy conversation receives it at its next tool boundary, the end of its current tool round. Reports request attention by default. For progress that asks for no action, set mode:'report',passive:true. Passive reports enter context at the next result or normal boundary. They do not wake the recipient. Keep questions, blockers, corrections and capacity interventions active. Send explicit instructions as followUp or steer, not passive reports. Task answers report back to you.",
 		parameters: SendParams,
 		replay: "safe",
 		execute: (args: SendInput, api, context) =>
@@ -2555,7 +2557,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const forkTool = durable.defineTool({
 		name: "agent_fork",
 		description:
-			"Create a conversation branch from one point of another conversation's history. The source is unchanged; the fork starts idle unless a prompt is given.",
+			"Fork a conversation for side work: create a branch from one point of another conversation's history. The source is unchanged; the fork starts idle unless a prompt is given.",
 		parameters: ForkParams,
 		replay: "safe",
 		execute: async (args: ForkInput, api, context) => {
@@ -2681,8 +2683,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const configureTool = durable.defineTool({
 		name: "agent_configure",
-		description:
-			"Change a conversation's model, preset, thinking level, or name. Configuration requires an idle target.",
+		description: `Change a conversation's model, preset, thinking level, or name. Configuration requires an idle target. No task starts. ${EXECUTION_PRESET_GUIDANCE}`,
 		parameters: presetParams(ConfigureParams),
 		replay: "unsafe",
 		execute: async (args: ConfigureInput, api, context) => {
@@ -3000,8 +3001,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const placeTool = durable.defineTool({
 		name: "agent_place",
-		description:
-			"Resolve the durable owner of a directory through the session host's shared place registry. Create it on first use; reuse it when its retained context and ownership serve the task. A prompt starts work. Results arrive without check-ins. Task check-ins run only when checkInMinutes or the configured agent.checkInMinutes sets a nonzero interval; the default is 0.",
+		description: `Resolve the durable owner of a directory through the session host's shared place registry. Create it on first use; reuse it when its retained context and ownership serve the task. A prompt starts work. Results arrive without check-ins. Task check-ins run only when checkInMinutes or the configured agent.checkInMinutes sets a nonzero interval; the default is 0. ${EXECUTION_PRESET_GUIDANCE} ${PLACE_PRESET_GUIDANCE}`,
 		parameters: presetParams(PlaceParams),
 		replay: "safe",
 		execute: async (args: PlaceInput, api, context) => {
@@ -3022,8 +3022,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const resetTool = durable.defineTool({
 		name: "agent_reset",
-		description:
-			"Reset one conversation's active context with an optional handoff. History, identity, files, settings, and timers stay. The write places at the next native boundary while the conversation is busy and starts no model turn.",
+		description: `Reset one conversation's active context with an optional handoff. History, identity, files, settings, and timers stay. The write places at the next native boundary while the conversation is busy and starts no model turn. ${RESET_HANDOFF_GUIDANCE}`,
 		parameters: ResetParams,
 		replay: "safe",
 		execute: async (args: ResetInput, api, context) =>

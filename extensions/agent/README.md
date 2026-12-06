@@ -212,8 +212,9 @@ another server does not have to enable it.
 
 Control guidance follows the offered tools. Ordinary sessions keep
 `promptGuidelines` on each registration; native sections render only names in
-`PromptInput.agent.tools`. A deferred control therefore adds its guidance when
-discovery has loaded it. Policy enforcement and shell guidance do not depend on
+`PromptInput.agent.tools`. A deferred control states all of its guidance in its
+description and schema, so loading it adds one declaration and changes no
+prompt section. Policy enforcement and shell guidance do not depend on
 whether these controls are offered.
 
 An explicit spawn `role` is saved on the new agent's profile with or without

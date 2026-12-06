@@ -225,7 +225,6 @@ export function registerOrdinaryWork(
 		name: ORDINARY_YIELD_TOOL,
 		label: "Agent yield",
 		description: ORDINARY_WORK_DESCRIPTION,
-		promptSnippet: "End the turn while work sent to agents is still open, with one state note and no chat text",
 		parameters: OrdinaryWorkParams,
 		outputSchema: OrdinaryWorkOutputSchema,
 		// A nested call's `terminate` does not reach the model's tool batch, so a script that called the tool would

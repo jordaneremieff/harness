@@ -937,9 +937,12 @@ it("states the tool-round boundary for a steer and the check-in default of zero 
 	assert.match(description("agent_steer"), /placed at its next tool boundary, the end of its current tool round/u);
 	assert.doesNotMatch(description("agent_steer"), /next step/u);
 	for (const name of ["agent_send", "agent_spawn"]) {
+		const schema = extension.tools?.find((tool) => tool.name === name)?.parameters as {
+			properties: Record<string, { description?: string }>;
+		};
 		assert.match(
-			description(name),
-			/Owner check-ins for an unanswered task run only when checkInMinutes, or the configured agent\.checkInMinutes setting, names an interval; the default is 0\./u,
+			schema.properties.checkInMinutes.description ?? "",
+			/Default configured agent\.checkInMinutes, which is 0 \(no check-ins\) unless set/u,
 			name,
 		);
 		assert.doesNotMatch(description(name), /send automatic owner check-ins/u, name);
@@ -3169,7 +3172,7 @@ it("renders the delegation guidance into the model-facing section", async () => 
 	};
 	const text = await section.render(input, context);
 	assert.ok(text, "the section renders when agent_spawn is offered");
-	assert.match(text, /Spawn a background full agent session/u);
+	assert.match(text, /^- agent_spawn:$/mu);
 	assert.match(text, /carry each operator decision with its source, scope, and restrictions/u);
 	assert.match(text, /Never poll with sleeps/u);
 	assert.match(text, /Every conversation has an external identity/u);
@@ -3183,7 +3186,11 @@ it("renders the delegation guidance into the model-facing section", async () => 
 		["agent_attach", "agent_command", "agent_configure", "agent_fork", "agent_place", "agent_reset", "agent_rewind"],
 	);
 	for (const name of ["agent_inspect", "agent_list", "agent_profile"])
-		assert.match(text, new RegExp(`^- ${name}:`, "mu"), `${name} is offered with its guidance`);
+		assert.ok(
+			input.agent.tools.some((tool) => tool.name === name),
+			`${name} is offered`,
+		);
+	assert.match(text, /^- agent_profile:$/mu, "a control with standing guidance has its block");
 	assert.deepEqual(
 		exposed
 			.filter((tool) => tool.callers?.includes("model") && !tool.callers.includes("tools"))
@@ -3205,8 +3212,12 @@ it("renders the delegation guidance into the model-facing section", async () => 
 		{ ...input, agent: { ...input.agent, tools: exposed.filter((tool) => tool.name === "agent_command") } },
 		context,
 	);
-	assert.ok(deferredOnly, "an offered deferred control renders its guidance");
-	assert.match(deferredOnly, /^- agent_command: Run a command through an agent's owner$/mu);
+	assert.ok(deferredOnly, "an offered control renders the section");
+	assert.doesNotMatch(
+		deferredOnly,
+		/^- agent_command:/mu,
+		"a deferred control carries its guidance in its description",
+	);
 	assert.doesNotMatch(deferredOnly, /- agent_spawn:/u);
 	const withoutSpawn = await section.render(
 		{
@@ -3216,7 +3227,7 @@ it("renders the delegation guidance into the model-facing section", async () => 
 		context,
 	);
 	assert.ok(withoutSpawn, "status-only guidance still renders");
-	assert.match(withoutSpawn, /- agent_status: Show agent session status/u);
+	assert.match(withoutSpawn, /^- agent_status:$/mu);
 	assert.match(withoutSpawn, /Never poll with sleeps/u);
 	assert.doesNotMatch(withoutSpawn, /- agent_spawn:/u);
 	const withoutControls = await section.render(

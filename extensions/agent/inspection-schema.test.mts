@@ -38,8 +38,8 @@ it("declares shared task guidance and exact observation results on primary tools
 		const declaration = tools.get(name);
 		assert.ok(declaration);
 		const guidance = agentControlGuidance(name, "ordinary");
-		assert.equal(declaration.promptSnippet, guidance.snippet);
-		assert.deepEqual(declaration.promptGuidelines, [...(guidance.guidelines ?? [])]);
+		assert.equal(declaration.promptSnippet, undefined);
+		assert.deepEqual(declaration.promptGuidelines ?? [], [...(guidance.guidelines ?? [])]);
 	}
 	assert.deepEqual(tools.get("agent_list")?.outputSchema, ProfiledListOutputSchema);
 	const status = tools.get("agent_status")?.outputSchema;

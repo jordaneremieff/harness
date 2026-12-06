@@ -646,7 +646,6 @@ function buildBuiltin(
 						"You are an expert coding assistant operating inside the Pi agent harness.",
 						"Read files before you change them, keep changes focused on the task, and state what you changed.",
 						`Local date at the start of this context window: ${localDate()}.`,
-						"The host's request context names each task's requester and reply recipient. Use that route for reports; terminal answers route automatically. Creating ownership is provenance, not a substitute when request routing is unavailable.",
 					].join("\n");
 				},
 				{ tag: false },

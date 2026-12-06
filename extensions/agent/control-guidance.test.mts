@@ -13,6 +13,8 @@ import {
 	AGENT_CONTROL_TOOL_NAMES,
 	agentControlGuidance,
 	agentControlGuidanceLines,
+	EXECUTION_PRESET_GUIDANCE,
+	MODEL_SELECTION_GUIDANCE,
 } from "./control-guidance.ts";
 
 it("ordinary delegation guidance names only registered controls and native guidance retains open-work declarations", async () => {
@@ -43,11 +45,13 @@ it("ordinary delegation guidance names only registered controls and native guida
 	const stop = tools.get("agent_abort");
 	assert.match(stop?.description ?? "", /plain stop spares spawned children/u);
 	assert.match(stop?.description ?? "", /background: true[^.]*in this storage, never other storages/u);
+	for (const name of ["agent_place", "agent_configure"])
+		assert.ok(tools.get(name)?.description.includes(EXECUTION_PRESET_GUIDANCE), `${name} states the preset advice`);
 	for (const name of ["agent_spawn", "agent_send"] as const) {
 		const actual = tools.get(name)?.promptGuidelines;
 		assert.deepEqual(actual, agentControlGuidance(name, "ordinary").guidelines);
 		const ordinary = actual?.join("\n") ?? "";
-		assert.match(ordinary, /call agent_yield with a short note for the operator/u);
+		assert.match(ordinary, /If delegated work remains open, call agent_yield\./u);
 		assert.doesNotMatch(
 			ordinary,
 			/background job|nothing (is )?(needed|needs) (from )?you|needs? nothing from/iu,
@@ -100,20 +104,20 @@ const CURRENT_TOOLS = [
 ];
 
 it("limits preset advice to supported controls and distinguishes target retention from inheritance", () => {
-	for (const name of ["agent_spawn", "agent_place", "agent_configure"] as const) {
-		const text = AGENT_CONTROL_GUIDANCE[name].guidelines?.join("\n") ?? "";
-		assert.match(text, /Creation uses defaultPreset unless selected/u);
-		assert.match(text, /verify exact provider\/model and supported thinking/u);
-		assert.match(text, /Otherwise use preset resolution/u);
-		assert.match(text, /Respect route, budget and role/u);
-		assert.doesNotMatch(text, /^Use an exact/u);
-		assert.match(text, /explicit fields win/u);
-		assert.match(text, /Configure retains unspecified target values/u);
-		assert.match(text, /No parent inheritance/u);
-		assert.match(text, /Receipts identify overrides/u);
-		assert.match(text, /enforceRoster.*pass model and rosterOverride on clear operator direction/u);
-		assert.match(text, /role applies only to handle creation/u);
-	}
+	// Spawn states the preset advice as a guideline; the deferred place and configure controls state it in their descriptions.
+	assert.ok(AGENT_CONTROL_GUIDANCE.agent_spawn.guidelines?.includes(EXECUTION_PRESET_GUIDANCE));
+	assert.match(MODEL_SELECTION_GUIDANCE, /verify exact provider\/model and supported thinking/u);
+	assert.match(MODEL_SELECTION_GUIDANCE, /Otherwise use preset resolution/u);
+	assert.match(MODEL_SELECTION_GUIDANCE, /Respect route, budget and role/u);
+	assert.doesNotMatch(MODEL_SELECTION_GUIDANCE, /^Use an exact/u);
+	const text = EXECUTION_PRESET_GUIDANCE;
+	assert.match(text, /Creation uses defaultPreset unless selected/u);
+	assert.match(text, /explicit fields win/u);
+	assert.match(text, /Configure retains unspecified target values/u);
+	assert.match(text, /No parent inheritance/u);
+	assert.match(text, /Receipts identify overrides/u);
+	assert.match(text, /enforceRoster.*pass model and rosterOverride on clear operator direction/u);
+	assert.match(text, /role applies only to handle creation/u);
 	assert.doesNotMatch((AGENT_CONTROL_GUIDANCE.agent_send.guidelines ?? []).join("\n"), /preset/u);
 	assert.doesNotMatch((AGENT_CONTROL_GUIDANCE.agent_attach.guidelines ?? []).join("\n"), /preset/u);
 });
@@ -127,30 +131,11 @@ it("covers every current control and no removed surface", () => {
 	assert.ok(!Object.hasOwn(AGENT_CONTROL_GUIDANCE, "agent_runs"), "runs has no entry");
 });
 
-it("keeps the approved snippets", () => {
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_spawn.snippet, "Spawn a background full agent session");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_send.snippet, "Send a task to an agent session");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_steer.snippet, "Redirect a running agent session");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_abort.snippet, "Abort an agent session operation");
+it("keeps the release guidance of the stop control", () => {
 	assert.match((AGENT_CONTROL_GUIDANCE.agent_abort.guidelines ?? []).join(" "), /release: true/u);
 	assert.match(
 		(AGENT_CONTROL_GUIDANCE.agent_abort.guidelines ?? []).join(" "),
 		/Do not combine release with timerId or background: true/u,
-	);
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_fork.snippet, "Fork an agent session for side work");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_status.snippet, "Show agent session status");
-	assert.equal(
-		AGENT_CONTROL_GUIDANCE.agent_rewind.snippet,
-		"Rewind an agent session to an entry and re-derive the work",
-	);
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_place.snippet, "Work in the session bound to an area");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_reset.snippet, "Reset an agent's active context with an optional handoff");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_attach.snippet, "Attach to a stored agent session");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_configure.snippet, "Configure a session without starting work");
-	assert.equal(AGENT_CONTROL_GUIDANCE.agent_list.snippet, "Find retained agent sessions");
-	assert.equal(
-		AGENT_CONTROL_GUIDANCE.agent_intent.snippet,
-		"Read related efforts or publish or clear your integration intent",
 	);
 });
 
@@ -215,10 +200,9 @@ it("describes retained delivery and opt-in unfinished-task check-ins", () => {
 it("teaches substantial assignments through a checked brief", () => {
 	const tools = agentControlGuidanceLines(["agent_send", "agent_brief", "agent_spawn"], true).join("\n");
 	assert.match(tools, /Use agent_brief for substantial tasks/u);
-	assert.match(tools, /- agent_brief: Brief an agent with a checked, standard task brief/u);
+	assert.match(tools, /- agent_brief:\n/u);
 	assert.match(tools, /Provide objective, endCondition and result/u);
 	assert.match(tools, /Quote operator decisions with source and scope/u);
-	assert.match(tools, /Use preview to check without dispatch/u);
 	assert.equal(AGENT_CONTROL_TOOL_NAMES.indexOf("agent_brief"), AGENT_CONTROL_TOOL_NAMES.indexOf("agent_spawn") + 1);
 });
 
@@ -236,8 +220,8 @@ it("teaches nested spawn placement and lineage status", () => {
 it("renders only the selected controls in control order", () => {
 	const lines = agentControlGuidanceLines(["agent_status", "agent_spawn"], true);
 	const text = lines.join("\n");
-	assert.match(text, /- agent_spawn: Spawn a background full agent session/u);
-	assert.match(text, /- agent_status: Show agent session status/u);
+	assert.match(text, /- agent_spawn:\n/u);
+	assert.match(text, /- agent_status:\n/u);
 	assert.doesNotMatch(text, /- agent_place:/u);
 	assert.ok(text.indexOf("agent_spawn") < text.indexOf("agent_status"), "order follows the control list");
 });
@@ -248,7 +232,6 @@ it("renders shared rules once without depending on an unselected control", () =>
 		true,
 	).join("\n");
 	for (const rule of [
-		/Override only for the task/gu,
 		/Creation uses defaultPreset unless selected/gu,
 		/When no independent work remains/gu,
 		/Set checkInMinutes only for a watchdog/gu,
@@ -260,9 +243,10 @@ it("renders shared rules once without depending on an unselected control", () =>
 		assert.match(text, /agent_work continue with the request and exact admitted result references/u);
 		assert.match(text, /Set checkInMinutes only for a watchdog/u);
 	}
-	for (const name of ["agent_spawn", "agent_configure", "agent_place"]) {
-		assert.match(agentControlGuidanceLines([name], true).join("\n"), /Creation uses defaultPreset unless selected/u);
-	}
+	assert.match(
+		agentControlGuidanceLines(["agent_spawn"], true).join("\n"),
+		/Creation uses defaultPreset unless selected/u,
+	);
 });
 
 it("scopes handle reuse and thread discovery to choices made for the task", () => {
@@ -271,7 +255,6 @@ it("scopes handle reuse and thread discovery to choices made for the task", () =
 	assert.match(spawn, /reuse keeps its settings/u);
 	const thread = agentControlGuidanceLines(["agent_collaborate"], true).join("\n");
 	assert.match(thread, /If a shared thread would help/u);
-	assert.match(thread, /Post or close in one call up to 24,000 UTF-16 units/u);
 	assert.match(thread, /Notify only for needed attention/u);
 	assert.match(thread, /Brief new agents before notify/u);
 });
@@ -282,10 +265,9 @@ it("keeps the no-polling guidance when only status is selected", () => {
 	assert.doesNotMatch(text, /agent_spawn/u);
 });
 
-it("gives every control a snippet", () => {
+it("leaves the guidance of a deferred control to its description", () => {
 	for (const name of AGENT_CONTROL_TOOL_NAMES) {
-		const snippet = AGENT_CONTROL_GUIDANCE[name].snippet;
-		assert.ok(snippet !== undefined && snippet.length > 0, `${name} has a snippet`);
+		if (AGENT_CONTROL_EXPOSURE[name] === "deferred") assert.deepEqual(AGENT_CONTROL_GUIDANCE[name], {}, name);
 	}
 });
 
@@ -326,11 +308,8 @@ it("keeps frequent controls direct and defers infrequent ones", () => {
 	assert.deepEqual(Object.keys(AGENT_CONTROL_EXPOSURE).sort(), CURRENT_TOOLS);
 });
 
-it("renders the compact, command, and inspect snippets", () => {
-	const text = agentControlGuidanceLines(["agent_compact", "agent_command", "agent_inspect"], true).join("\n");
-	assert.match(text, /- agent_compact: /u);
-	assert.match(text, /- agent_command: /u);
-	assert.match(text, /- agent_inspect: /u);
+it("renders no line for a control whose description carries its guidance", () => {
+	assert.deepEqual(agentControlGuidanceLines(["agent_compact", "agent_command", "agent_inspect"], true), []);
 });
 
 it("declares the controls that results and instructions name as the next call and names the deferred rest", () => {

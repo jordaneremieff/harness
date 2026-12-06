@@ -274,7 +274,7 @@ it("ends the turn in the call, takes only a note, and keeps the note nowhere out
 		/\bwait|background job|jobs?\b|nothing (is )?(needed|needs) (from )?you|needs? nothing from|nothing for you/iu,
 		"no wait wording, no job vocabulary and no pseudo-state line",
 	);
-	assert.match(f.tool.promptSnippet ?? "", /no chat text/u);
+	assert.match(f.tool.description, /no chat text/u);
 });
 
 it("records when the turn ended and the open requests of the session for the card", async () => {

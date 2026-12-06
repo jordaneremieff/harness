@@ -45,7 +45,9 @@ import {
 	AGENT_CONTROL_EXPOSURE,
 	AGENT_CONTROL_GUIDANCE,
 	agentControlGuidance,
+	EXECUTION_PRESET_GUIDANCE,
 	MODEL_SELECTION_GUIDANCE,
+	PLACE_PRESET_GUIDANCE,
 	type AgentControlExposure,
 	type AgentControlToolName,
 } from "./control-guidance.ts";
@@ -997,7 +999,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				name,
 				label: name.replace("agent_", "Agent "),
 				description,
-				promptSnippet: guidance.snippet,
 				promptGuidelines: [...(guidance.guidelines ?? [])],
 				parameters: presetAware
 					? {
@@ -1029,7 +1030,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	pi.registerTool({
 		name: "agent_intent",
 		label: "Agent intent",
-		promptSnippet: AGENT_CONTROL_GUIDANCE.agent_intent.snippet,
 		promptGuidelines: [...(AGENT_CONTROL_GUIDANCE.agent_intent.guidelines ?? [])],
 		description:
 			"Read related efforts or publish or clear this session's claim without a model wake. Publish only for a shared dependency; update or clear intent when integration completes.",
@@ -1277,7 +1277,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_fork",
-		"Create an idle native conversation branch in the same storage. The source remains unchanged.",
+		"Fork an agent for side work: create an idle native conversation branch in the same storage. The source remains unchanged.",
 		obj({ sessionId: id, entryId: opt(id), trust: maybeTrust }, {}),
 		(input, ctx, _callId, _admissionCaller, signal) => control("fork", input, ctx, signal),
 	);
@@ -1289,7 +1289,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_configure",
-		"Change a Durable agent's name, exact model, preset, or reasoning level. Changes require an idle target. No task starts.",
+		`Change a Durable agent's name, exact model, preset, or reasoning level. Changes require an idle target. No task starts. ${EXECUTION_PRESET_GUIDANCE}`,
 		configure,
 		(input, ctx, callId, admissionCaller) =>
 			getManager().control(
@@ -1306,7 +1306,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_place",
-		"Use the longest matching directory binding or create an agent. A prompt starts work; results arrive automatically.",
+		`Use the longest matching directory binding or create an agent. A prompt starts work; results arrive automatically. ${EXECUTION_PRESET_GUIDANCE} ${PLACE_PRESET_GUIDANCE}`,
 		obj(
 			{
 				area: opt(str()),

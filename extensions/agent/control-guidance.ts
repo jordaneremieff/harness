@@ -66,14 +66,12 @@ export const AGENT_CONTROL_EXPOSURE: Readonly<Record<AgentControlToolName, Agent
 };
 
 export interface AgentToolGuidance {
-	/** Short model-facing phrase for delegation menus. */
-	readonly snippet?: string;
-	/** Longer model-facing instructions for the tool. */
+	/** Standing model-facing instructions that the tool's description and schema do not state. */
 	readonly guidelines?: readonly string[];
 }
 
 /** Selection is a current task decision, not a fixed provider roster. */
-const EXECUTION_PRESET_GUIDANCE =
+export const EXECUTION_PRESET_GUIDANCE =
 	"Creation uses defaultPreset unless selected; explicit fields win. No parent inheritance; absent thinking is off. Configure retains unspecified target values. Receipts identify overrides. Exclusions advise unless enforceRoster is on. For an off-roster or excluded choice under enforcement, pass model and rosterOverride on clear operator direction. Keep the setting on; no second confirmation is needed. Preset role applies only to handle creation.";
 export const MODEL_SELECTION_GUIDANCE =
 	"Override only for the task or operator's direction. Respect route, budget and role; verify exact provider/model and supported thinking. Otherwise use preset resolution. Access and past use do not establish preference.";
@@ -104,7 +102,7 @@ export const OPEN_WORK_GUIDANCE =
 
 /** While sent work is open, an ordinary session ends its turn in a tool call whose note is its transcript card, so the turn leaves no chat line. The note is operator text; the result references stay with the receipts and the host. */
 const ORDINARY_OPEN_WORK_GUIDANCE =
-	"Do independent work first. If delegated work remains open, call agent_yield with a short note for the operator: what still runs and what happens next, in plain words without IDs. Include other required turn-ending tools in the last batch; every call must end the turn. Write no chat text. Otherwise, while agents work, chat only for an operator decision or action, a blocker, or a result; let it stand alone. Results arrive as events. Never sleep, poll or hold a foreground command open to wait. Recover open request references from receipts or compaction continuity, not names, timers or latest answers.";
+	"Do independent work first. If delegated work remains open, call agent_yield. Include other required turn-ending tools in the last batch; every call must end the turn. Write no chat text. Otherwise, while agents work, chat only for an operator decision or action, a blocker, or a result; let it stand alone. Results arrive as events. Never sleep, poll or hold a foreground command open to wait. Recover open request references from receipts or compaction continuity, not names, timers or latest answers.";
 const NATIVE_SEND_GUIDANCE =
 	"Send progress and blocking questions with mode: report to the current request's reply recipient, using the task route, not creator provenance. Each request retains its route. Reports start no task or check-in. Answer with the result or exact blocker. For declared work, start the state note by saying it is not the result; only agent_work complete sends the final report to the original recipient. Use followUp for unrelated new work.";
 const ORDINARY_SEND_GUIDANCE =
@@ -124,18 +122,24 @@ export const CONTINUITY_SEED =
 	"Preserve the current purpose; consequential operator corrections and what they changed; qualified evidence; unresolved questions. Results of requests routed to this session keep arriving here.";
 /** The native host retains outgoing requests; the summary preserves the work that still owes a final report. */
 export const NATIVE_COMPACTION_SEED = `${CONTINUITY_SEED} Preserve each owed final report with its request, reply recipient, dependencies, and next action. After the summary, the Agent continuity note lists the requests that this session sent and that have no delivered result here.`;
-const RESET_HANDOFF_GUIDANCE =
+export const RESET_HANDOFF_GUIDANCE =
 	"A handoff states the current purpose; consequential operator corrections and what they changed; qualified evidence; unresolved questions; and the newest handover or checkpoint identifier.";
+
+/** A place owner keeps its configuration; a preset applies to creation only. */
+export const PLACE_PRESET_GUIDANCE =
+	"A preset supplies creation defaults, not changes to a reused place owner. Configure an idle owner explicitly to change its model.";
 
 /** Names every deferred control, so a result or refusal that names one leads to discovery, not a failed call. */
 const DEFERRED_CONTROL_GUIDANCE = `These agent controls start undeclared: ${AGENT_CONTROL_TOOL_NAMES.filter((name) => AGENT_CONTROL_EXPOSURE[name] === "deferred").join(", ")}. If you need one that is not declared, load it with tool_search before you call it.`;
 
-/** Per-tool snippets and guidelines for the current controls. */
+/**
+ * Per-tool guidelines for the current controls. Each description states what its tool does, so no control has
+ * a separate one-line summary. A deferred control has no entry text: its description and schema carry all of
+ * its guidance, so its activation adds one declaration and changes no prompt section.
+ */
 export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, AgentToolGuidance>> = {
 	agent_spawn: {
-		snippet: "Spawn a background full agent session",
 		guidelines: [
-			MODEL_SELECTION_GUIDANCE,
 			EXECUTION_PRESET_GUIDANCE,
 			"When delegating a recurring concern, look for a suitable @handle. Spawn with handle reuses or creates an independent root; reuse keeps its settings. Target @handle or canonical ID, not display name.",
 			"Explicit roles persist with or without handles. In Durable, a child without a handle shares storage in the same cwd; another cwd starts a new host. Read placement from the receipt. Children may delegate and appear in /agent.",
@@ -146,15 +150,12 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 		],
 	},
 	agent_brief: {
-		snippet: "Brief an agent with a checked, standard task brief",
 		guidelines: [
 			"Brief substantial assignments; send short follow-ups and reports, steer corrections.",
 			"Provide objective, endCondition and result so the agent can judge completion. Quote operator decisions with source and scope. Reference files in sources rather than pasting them.",
-			"Use preview to check without dispatch.",
 		],
 	},
 	agent_send: {
-		snippet: "Send a task to an agent session",
 		guidelines: [
 			NATIVE_SEND_GUIDANCE,
 			FOLLOW_UP_DELIVERY_BOUNDARY,
@@ -167,51 +168,36 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 		],
 	},
 	agent_steer: {
-		snippet: "Redirect a running agent session",
 		guidelines: [
 			"Say whether a correction comes from the operator or from you, and keep the scope of an operator correction.",
 		],
 	},
 	agent_abort: {
-		snippet: "Abort an agent session operation",
 		guidelines: [
 			"Self-targets refuse. To stop one spawned child without stopping its siblings, target the child by sessionId.",
 			"With timerId from agent_status, cancel only that scheduled input and leave other work running.",
 			"With release: true, abort the target and request host retirement. Other work and timers stay; blockers are reported. Do not combine release with timerId or background: true; abort with background first, then release.",
 		],
 	},
-	agent_fork: { snippet: "Fork an agent session for side work" },
-	agent_rewind: { snippet: "Rewind an agent session to an entry and re-derive the work" },
-	agent_reset: {
-		snippet: "Reset an agent's active context with an optional handoff",
-		guidelines: [
-			"History, identity, files, settings, and scheduled inputs stay; the reset places at the next native boundary while the agent is busy and starts no model turn.",
-			RESET_HANDOFF_GUIDANCE,
-		],
-	},
-	agent_configure: {
-		snippet: "Configure a session without starting work",
-		guidelines: [MODEL_SELECTION_GUIDANCE, EXECUTION_PRESET_GUIDANCE],
-	},
+	agent_fork: {},
+	agent_rewind: {},
+	agent_reset: {},
+	agent_configure: {},
 	agent_profile: {
-		snippet: "Read or update a durable agent profile",
 		guidelines: [
 			"When a profile hint identifies saved expertise, read it before relying on past findings. To edit role or sourced expertise, read a current expectedRevision. Edits apply at a busy tool boundary; use agent_configure for model or name. Current evidence and task restrictions outrank saved expertise.",
 		],
 	},
 	agent_intent: {
-		snippet: "Read related efforts or publish or clear your integration intent",
 		guidelines: [
 			"Independent work needs no claim. For possible overlap or a shared act (activation, host or stored-format change, removing another effort's worktree or snapshot), check relevant claims and thread frames first; current context may suffice. Publish only your own dependency, scope and carried direction. A claim is neither authority nor a lock; update or clear it on release.",
 		],
 	},
 	agent_compact: {
-		snippet: "Compact an agent while preserving its continuity",
 		guidelines: [`In a summary or in instructions: ${CONTINUITY_SEED}`],
 	},
-	agent_command: { snippet: "Run a command through an agent's owner" },
+	agent_command: {},
 	agent_status: {
-		snippet: "Show agent session status",
 		guidelines: [
 			"Use status to orient and agent_inspect for transcript or result evidence. Never poll with sleeps or repeated reads; results arrive automatically.",
 			"Selected Durable detail lists timers. Ordinary presence and latest-retained ancestry do not establish live idle state, selected branch, tasks or timers. Reads do not wake a primary.",
@@ -221,23 +207,14 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 			DEFERRED_CONTROL_GUIDANCE,
 		],
 	},
-	agent_list: { snippet: "Find retained agent sessions" },
-	agent_inspect: { snippet: "Read an agent's retained entries, activity, or results" },
-	agent_attach: { snippet: "Attach to a stored agent session" },
-	agent_place: {
-		snippet: "Work in the session bound to an area",
-		guidelines: [
-			MODEL_SELECTION_GUIDANCE,
-			EXECUTION_PRESET_GUIDANCE,
-			"A preset supplies creation defaults, not changes to a reused place owner. Configure an idle owner explicitly to change its model.",
-		],
-	},
+	agent_list: {},
+	agent_inspect: {},
+	agent_attach: {},
+	agent_place: {},
 	agent_collaborate: {
-		snippet: "Find peers and exchange work in a shared purpose thread",
 		guidelines: [
 			"If a shared thread would help, find one before asking the primary for identities. Read its frame before joining.",
 			"The creator, integrator or operator can revise the frame. Rejoin to replace your contribution and cite the exchange. Contributions are declarations, not consensus or permission.",
-			"Participation is a short declaration. Post or close in one call up to 24,000 UTF-16 units; for more, post a summary and local file path.",
 			"Ordinary primaries can create their own thread: omit sessionId.",
 			"Distinguish sourced operator decisions and scope from members' interpretations or proposals.",
 			"Joined members see passive notices at normal boundaries. Notify only for needed attention: it wakes idle recipients. Brief new agents before notify. Notices request neither replies nor check-ins.",
@@ -248,7 +225,9 @@ export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, Agent
 /** Select instructions for the controls available on the recipient's execution surface. */
 export function agentControlGuidance(name: AgentControlToolName, surface: "ordinary" | "native"): AgentToolGuidance {
 	const guidance = AGENT_CONTROL_GUIDANCE[name];
-	if (surface === "native" || (name !== "agent_spawn" && name !== "agent_send")) return guidance;
+	// The native agent_compact description states the fixed summariser text itself.
+	if (surface === "native") return name === "agent_compact" ? {} : guidance;
+	if (name !== "agent_spawn" && name !== "agent_send") return guidance;
 	return {
 		...guidance,
 		guidelines: guidance.guidelines?.map((line) =>
@@ -263,18 +242,20 @@ export function agentControlGuidance(name: AgentControlToolName, surface: "ordin
 	};
 }
 
-/** Render the guidance lines for the selected controls, in control order. */
+/** Render the native guidance lines for the selected controls, in control order; each guideline appears once. */
 export function agentControlGuidanceLines(selected: readonly string[], toolSearchAvailable: boolean): string[] {
 	const offered = new Set(selected);
 	const lines: string[] = [];
 	const renderedGuidelines = new Set<string>();
 	for (const name of AGENT_CONTROL_TOOL_NAMES) {
 		if (!offered.has(name)) continue;
-		const guidance = AGENT_CONTROL_GUIDANCE[name];
-		if (guidance.snippet !== undefined) lines.push(`- ${name}: ${guidance.snippet}`);
-		for (const guideline of guidance.guidelines ?? []) {
-			if (guideline === DEFERRED_CONTROL_GUIDANCE && !toolSearchAvailable) continue;
-			if (renderedGuidelines.has(guideline)) continue;
+		const fresh = (agentControlGuidance(name, "native").guidelines ?? []).filter(
+			(guideline) =>
+				!renderedGuidelines.has(guideline) && (guideline !== DEFERRED_CONTROL_GUIDANCE || toolSearchAvailable),
+		);
+		if (fresh.length === 0) continue;
+		lines.push(`- ${name}:`);
+		for (const guideline of fresh) {
 			renderedGuidelines.add(guideline);
 			lines.push(`  ${guideline}`);
 		}

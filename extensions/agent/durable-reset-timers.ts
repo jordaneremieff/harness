@@ -20,7 +20,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { str, opt, obj, type Static } from "@earendil-works/pi-schema";
 import type { AgentCommandAction } from "./command.ts";
 import type { ActionOutcome } from "./action-outcome.ts";
-import { AGENT_CONTROL_EXPOSURE, AGENT_CONTROL_GUIDANCE } from "./control-guidance.ts";
+import { AGENT_CONTROL_EXPOSURE, RESET_HANDOFF_GUIDANCE } from "./control-guidance.ts";
 import type { CancelTimerResult, ScheduleTimerResult, TimerListRow, TimerMode } from "./durable-timers.ts";
 import { parseDeliverAt } from "./timer-input.ts";
 import type { ResetResult } from "./durable-reset.ts";
@@ -263,7 +263,6 @@ export function registerResetTimerTools(
 	bind: (ctx: ExtensionContext) => ResetTimerDeps,
 	card: AgentToolCard = createAgentToolCards().agent_reset,
 ): void {
-	const guidance = AGENT_CONTROL_GUIDANCE.agent_reset;
 	const paramsSchema = obj({ sessionId: str({ minLength: 1, maxLength: 256 }), handoff: opt(str()) });
 	pi.registerTool({
 		name: "agent_reset",
@@ -271,11 +270,8 @@ export function registerResetTimerTools(
 		renderCall: card.renderCall,
 		renderResult: card.renderResult,
 		label: "Agent Reset",
-		description:
-			"Reset one agent's active context with an optional handoff. History, identity, files, settings, and timers stay. The write places at the next native boundary while the agent is busy and starts no model turn.",
+		description: `Reset one agent's active context with an optional handoff. History, identity, files, settings, and timers stay. The write places at the next native boundary while the agent is busy and starts no model turn. ${RESET_HANDOFF_GUIDANCE}`,
 		parameters: paramsSchema,
-		...(guidance.snippet === undefined ? {} : { promptSnippet: guidance.snippet }),
-		...(guidance.guidelines === undefined ? {} : { promptGuidelines: [...guidance.guidelines] }),
 		async execute(_callId, params: Static<typeof paramsSchema>, _signal, _update, ctx) {
 			return toolResult(
 				await resetAgentContext(bind(ctx), {

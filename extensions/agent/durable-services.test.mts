@@ -831,7 +831,6 @@ it("runs the built-in read tool through a real Harness and returns images", { ti
 		const preamble = system.sections?.preamble ?? "";
 		assert.ok(preamble.includes(`Local date at the start of this context window: ${localDate()}`));
 		assert.match(preamble, /expert coding assistant/u);
-		assert.match(preamble, /Creating ownership is provenance, not a substitute when request routing is unavailable/u);
 		assert.doesNotMatch(preamble, /owning session is the default requester/u);
 	} finally {
 		await services.close();
