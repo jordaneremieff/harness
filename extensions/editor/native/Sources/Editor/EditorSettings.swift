@@ -259,42 +259,64 @@ final class SettingsStore {
 
     /// Applies a set of choices with one file write and one appearance update.
     func set(_ changes: [(key: String, value: SettingValue?, language: String?)]) {
-        let before = (base, languages)
+        let before = (base, languages, problems)
+        defer {
+            if before.0 != base || before.1 != languages || before.2 != problems { onChange?() }
+        }
+        // A hand edit or another pane's write may precede the file watch notification.
+        guard let record = read() else { return }
+        var nextBase = base
+        var nextLanguages = languages
         for (key, value, language) in changes {
             guard let spec = EditorSettings.specsByKey[key], language == nil || spec.perLanguage,
                   value == nil || value.flatMap({ spec.accept($0.json) }) != nil else { continue }
             if let language {
-                var overrides = languages[language] ?? EditorSettings()
+                var overrides = nextLanguages[language] ?? EditorSettings()
                 overrides.set(key, value, keepDefault: true)
-                languages[language] = overrides.values.isEmpty ? nil : overrides
+                nextLanguages[language] = overrides.values.isEmpty ? nil : overrides
             } else {
-                base.set(key, value)
+                nextBase.set(key, value)
             }
         }
-        guard before.0 != base || before.1 != languages else { return }
-        write()
-        onChange?()
-    }
-
-    /// The JSON text that the file holds for the current values.
-    var encoded: Data {
-        var record: [String: Any] = base.values.mapValues(\.json)
-        let languageRecords = languages.compactMapValues { settings -> [String: Any]? in
-            settings.values.isEmpty ? nil : settings.values.mapValues(\.json)
+        guard base != nextBase || languages != nextLanguages else { return }
+        guard let file else {
+            base = nextBase; languages = nextLanguages
+            return
         }
-        if !languageRecords.isEmpty { record["languages"] = languageRecords }
-        let data = (try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
-        return data + Data("\n".utf8)
-    }
-
-    private func write() {
-        guard let file else { return }
+        // Patch only values that changed. An ignored value stays on disk unless the edit replaces it.
+        for (key, _, language) in changes {
+            if let language {
+                let next = nextLanguages[language]?.values[key]
+                guard languages[language]?.values[key] != next else { continue }
+                let entries = record["languages"] ?? NSMutableDictionary()
+                guard let entries = entries as? NSMutableDictionary,
+                      let overrides = (entries[language] ?? NSMutableDictionary()) as? NSMutableDictionary else {
+                    problems.append("Editor did not write \(file.path). Fix the invalid language overrides first.")
+                    return
+                }
+                overrides[key] = next?.json
+                entries[language] = overrides.count == 0 ? nil : overrides
+                record["languages"] = entries.count == 0 ? nil : entries
+            } else if base.values[key] != nextBase.values[key] {
+                record[key] = nextBase.values[key]?.json
+            }
+        }
         do {
+            guard JSONSerialization.isValidJSONObject(record) else {
+                problems.append("Editor did not write \(file.path). The file contains values that cannot be written as JSON.")
+                return
+            }
+            let encoded = try JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data("\n".utf8)
+            guard encoded.count <= Self.byteLimit else {
+                problems.append("Editor did not write \(file.path). The edit would make the file larger than 256 KiB.")
+                return
+            }
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try replaceFileAtomically(file, with: encoded)
+            _ = read()
         } catch {
-            problems = ["Editor could not write \(file.path): \(error.localizedDescription)"]
+            problems.append("Editor could not write \(file.path): \(error.localizedDescription)")
         }
     }
 
@@ -304,27 +326,47 @@ final class SettingsStore {
         if before.0 != base || before.1 != languages || before.2 != problems { onChange?() }
     }
 
-    private func read() {
-        guard let file, let data = try? Data(contentsOf: file) else {
-            base = EditorSettings(); languages = [:]; problems = []
-            return
+    @discardableResult
+    private func read() -> NSMutableDictionary? {
+        guard let file else { return NSMutableDictionary() }
+        base = EditorSettings(); languages = [:]; problems = []
+        do {
+            let (record, problem) = Self.decode(try Data(contentsOf: file))
+            if let record { (base, languages, problems) = Self.parse(record) }
+            if let problem { problems = ["\(file.path): \(problem)"] }
+            return record
+        } catch CocoaError.fileReadNoSuchFile {
+            return NSMutableDictionary()
+        } catch {
+            problems = ["Editor could not read \(file.path). The file was not changed."]
+            return nil
         }
-        let parsed = Self.parse(data)
-        base = parsed.base
-        languages = parsed.languages
-        problems = parsed.problems
+    }
+
+    private static let byteLimit = 262_144
+
+    // NSDictionary distinguishes canonically equivalent Unicode key spellings.
+    private static func decode(_ data: Data) -> (NSMutableDictionary?, String?) {
+        guard data.count <= byteLimit else {
+            return (nil, "The settings file is larger than 256 KiB; Editor uses the defaults and leaves the file unchanged.")
+        }
+        guard let record = (try? JSONSerialization.jsonObject(with: data, options: [.json5Allowed, .mutableContainers])) as? NSMutableDictionary else {
+            return (nil, "The settings file is not a JSON object; Editor uses the defaults until it is fixed.")
+        }
+        return (record, nil)
     }
 
     static func parse(_ data: Data) -> (base: EditorSettings, languages: [String: EditorSettings], problems: [String]) {
-        guard data.count <= 262_144 else { return (EditorSettings(), [:], ["The settings file is larger than 256 KiB; Editor uses the defaults."]) }
-        guard let object = try? JSONSerialization.jsonObject(with: data, options: [.json5Allowed]),
-              let record = object as? [String: Any] else {
-            return (EditorSettings(), [:], ["The settings file is not a JSON object; Editor uses the defaults until it is fixed."])
-        }
+        let (record, problem) = decode(data)
+        if let record { return parse(record) }
+        return (EditorSettings(), [:], problem.map { [$0] } ?? [])
+    }
+
+    private static func parse(_ record: NSDictionary) -> (base: EditorSettings, languages: [String: EditorSettings], problems: [String]) {
         var problems: [String] = []
-        func settings(_ record: [String: Any], language: String?) -> EditorSettings {
+        func settings(_ record: NSDictionary, language: String?) -> EditorSettings {
             var result = EditorSettings()
-            for key in record.keys.sorted() where !(language == nil && key == "languages") {
+            for key in record.allKeys.compactMap({ $0 as? String }).sorted() where !(language == nil && key == "languages") {
                 guard let spec = EditorSettings.specsByKey[key] else { problems.append("\(key): not an Editor setting."); continue }
                 if language != nil && !spec.perLanguage { problems.append("languages.\(language!).\(key): applies to every language only."); continue }
                 guard let value = spec.accept(record[key]!) else {
@@ -338,9 +380,9 @@ final class SettingsStore {
         let base = settings(record, language: nil)
         var languages: [String: EditorSettings] = [:]
         if let entries = record["languages"] {
-            if let entries = entries as? [String: Any] {
-                for (language, value) in entries {
-                    guard let overrides = value as? [String: Any] else { problems.append("languages.\(language): expected an object."); continue }
+            if let entries = entries as? NSDictionary {
+                for language in entries.allKeys.compactMap({ $0 as? String }).sorted() {
+                    guard let overrides = entries[language] as? NSDictionary else { problems.append("languages.\(language): expected an object."); continue }
                     let parsed = settings(overrides, language: language)
                     if !parsed.values.isEmpty { languages[language] = parsed }
                 }
