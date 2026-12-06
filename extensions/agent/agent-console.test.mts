@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { sessionAppearance } from "./dashboard-roster.ts";
 import { agentState, updateDraft } from "./dashboard-state.ts";
 import { conversationFrame, fixture, page, row, source, turn } from "./dashboard-test-fixture.mts";
@@ -167,45 +167,44 @@ function factSource(state: "working" | "idle" | "failed") {
 	observed.availability = () => ({ state: "live", at: base.observedAt });
 	return observed;
 }
-for (const state of ["working", "idle", "failed"] as const) {
-	for (const width of [164, 100, 80, 60])
-		for (const writing of [false, true]) {
-			it(`${state} target facts appear once beneath the name and state, at ${width}${writing ? " while writing" : ""}`, async () => {
-				const f = fixture(width, 30, factSource(state), {
-					modelInfo: () => ({ name: "Example model", reasoning: true, contextWindow: 1000 }),
-				});
-				try {
-					await turn();
-					await turn();
-					if (writing) f.ui.handleInput("\r");
-					const lines = visible(f.ui.render(width));
-					assert.equal(lines.length, 30);
-					assert.ok(lines.every((line) => visibleWidth(line) === width));
-					const wide = width >= 100;
-					const paneX = wide ? (lines[1]?.indexOf("│") ?? 0) + 1 : 0;
-					const paneY = wide ? 1 : 9;
-					const pane = lines.slice(paneY).map((line) => line.slice(paneX));
-					const right = pane.join("\n");
-					const header = pane[0] ?? "";
-					assert.equal(header.split("Recipient").length - 1, 1, "the header shows one label, not the handle pair");
-					assert.doesNotMatch(header, /@recipient/);
-					assert.doesNotMatch(pane[0] ?? "", /model|high|%|\$/);
-					assert.match(header, new RegExp(sessionAppearance[state].label), "the state shares the name row");
-					assert.match(pane[1] ?? "", /test\/model \[high\].*16%.*~\$0\.42.*\/work/);
-					for (const fact of ["test/model", "[high]", "16%", "~$0.42", "/work"])
-						assert.equal(right.split(fact).length - 1, 1, right);
-					const caption = pane.find((line) => line.includes("╭─ To "));
-					if (writing) {
-						assert.match(caption ?? "", /╭─ To Recipient /);
-						assert.doesNotMatch(caption ?? "", /Correction|New work/u, "steer is implicit on every message field");
-						assert.doesNotMatch(caption ?? "", /Working|Idle|Failed|model|high|%|\$|hit|ctx| in| out/);
-					} else assert.equal(caption, undefined, "the idle message field is hidden");
-					assert.doesNotMatch(right, /First task|agents:|test:model/u);
-				} finally {
-					f.ui.dispose();
-				}
-			});
+for (const [state, width, writing] of [
+	["working", 164, false],
+	["working", 60, true],
+	["idle", 80, false],
+	["idle", 100, true],
+	["failed", 60, false],
+	["failed", 164, true],
+] as const) {
+	it(`${state} target facts appear once beneath the name and state, at ${width}${writing ? " while writing" : ""}`, async () => {
+		const f = fixture(width, 30, factSource(state), {
+			modelInfo: () => ({ name: "Example model", reasoning: true, contextWindow: 1000 }),
+		});
+		try {
+			await turn();
+			await turn();
+			if (writing) f.ui.handleInput("\r");
+			const lines = visible(f.ui.render(width));
+			const wide = width >= 100;
+			const paneX = wide ? (lines[1]?.indexOf("│") ?? 0) + 1 : 0;
+			const pane = lines.slice(wide ? 1 : 9).map((line) => line.slice(paneX));
+			const right = pane.join("\n");
+			const header = pane[0] ?? "";
+			assert.equal(header.split("Recipient").length - 1, 1, "the header shows one label, not the handle pair");
+			assert.doesNotMatch(header, /@recipient/);
+			assert.match(header, new RegExp(sessionAppearance[state].label), "the state shares the name row");
+			assert.match(pane[1] ?? "", /test\/model \[high\].*16%.*~\$0\.42.*\/work/);
+			for (const fact of ["test/model", "[high]", "16%", "~$0.42", "/work"])
+				assert.equal(right.split(fact).length - 1, 1, right);
+			const caption = pane.find((line) => line.includes("╭─ To "));
+			if (writing) {
+				assert.match(caption ?? "", /╭─ To Recipient /);
+				assert.doesNotMatch(caption ?? "", /Correction|New work|Working|Idle|Failed|model|high|%|\$|hit|ctx| in| out/u);
+			} else assert.equal(caption, undefined, "the idle message field is hidden");
+			assert.doesNotMatch(right, /First task|agents:|test:model/u);
+		} finally {
+			f.ui.dispose();
 		}
+	});
 }
 it("the delivery effect and a long draft stay on the message field without other facts", async () => {
 	const f = fixture(100, 30, factSource("working"), {

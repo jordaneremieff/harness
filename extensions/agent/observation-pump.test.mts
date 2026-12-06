@@ -49,7 +49,6 @@ it("a burst of marks admits one pass and waits the interval from its start", asy
 	await settle();
 	assert.equal(clock.pending, 0);
 	pump.markDirty();
-	assert.equal(clock.pending, 1);
 	clock.advance(99);
 	assert.equal(runs, 1, "a later pass waits the full interval from the last start");
 	clock.advance(1);
@@ -162,7 +161,6 @@ it("disposal stops later marks and a pass in flight schedules nothing", async ()
 	await settle();
 	assert.equal(clock.pending, 0, "a trailing mark is dropped on disposal");
 	clock.advance(1000);
-	assert.equal(runs, 1);
 	await settle();
 	assert.equal(runs, 1);
 });

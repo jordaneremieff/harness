@@ -169,7 +169,7 @@ it("replaces terminal raw text, keeps stream/result agreement and partial usage,
 	const before = structuredClone(context);
 	models.streamSimple = (_model, received, options) => {
 		calls++;
-		assert.equal(received, context);
+		assert.deepEqual(received, before);
 		assert.equal(options?.maxRetries, 7);
 		const stream = createAssistantMessageEventStream();
 		stream.push({ type: "error", reason: "error", error: original });
@@ -181,7 +181,6 @@ it("replaces terminal raw text, keeps stream/result agreement and partial usage,
 	for await (const event of stream) events.push(event);
 	const result = await stream.result();
 	assert.equal(result.errorMessage, PROVIDER_BLOCK_ERROR);
-	assert.equal(events.at(-1)?.type, "error");
 	assert.equal(isContextOverflow(result), false);
 	assert.equal(isRetryableAssistantError(result), false);
 	const terminal = events.at(-1);
@@ -245,7 +244,7 @@ it("keeps the provider block result when the process notes cannot be read", asyn
 });
 
 it("explicit same-model recovery invalidates pinned dispatch and old-epoch failures", async (t) => {
-	const { host, models, adapter, model, sessionId } = await fixture(t);
+	const { host, adapter, model, sessionId } = await fixture(t);
 	const old = await host.harness.commit(
 		(tx) => captureProviderAttempt(tx, sessionId, { provider: model.provider, modelId: model.id }),
 		BACKGROUND_CONTEXT,
@@ -288,7 +287,6 @@ it("explicit same-model recovery invalidates pinned dispatch and old-epoch failu
 	assert.ok(fresh);
 	assert.equal((await adapter.models.completeSimple(fresh, { messages: [] }, { sessionId })).stopReason, "stop");
 	assert.equal((await host.harness.snapshot(ProviderControlDoc, sessionId, BACKGROUND_CONTEXT))?.epoch, 1);
-	assert.ok(models);
 });
 
 it("retains burst facts without a preterminal report while typed retry notice IDs remain stable", async (t) => {

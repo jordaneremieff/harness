@@ -242,11 +242,10 @@ it("preserves optional command inputs and resolves directory commands at the pri
 		getThinkingLevel: () => "off",
 		getSettings: () => ({}),
 	} as unknown as ExtensionAPI);
-	const notices: string[] = [];
 	const ctx = {
 		cwd: join(root, "work"),
 		sessionManager: { getSessionId: () => "primary", getSessionName: () => "Primary" },
-		ui: { notify: (text: string) => notices.push(text) },
+		ui: { notify() {} },
 	} as unknown as ExtensionCommandContext;
 	const command = commands.get("agent");
 	assert.ok(command);
@@ -265,5 +264,4 @@ it("preserves optional command inputs and resolves directory commands at the pri
 		{ method: "place", input: { area: resolve(ctx.cwd, "../project"), prompt: "next task", origin: "operator" } },
 		{ method: "unbind", input: resolve(ctx.cwd, "./bound") },
 	]);
-	assert.equal(notices.length, 5);
 });

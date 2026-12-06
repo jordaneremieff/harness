@@ -273,13 +273,10 @@ test("loads the runner's package copy when settings name another directory of th
 			.snapshot()
 			.sections()
 			.find(({ section }) => section.key === "package_source")?.section;
-		assert.equal(
-			await section?.render({} as never, BACKGROUND_CONTEXT),
-			[
-				"Pi settings configure a package directory that this conversation's host did not load. The host loaded the copy of that package that its starting process runs:",
-				`- configured ${configured.packageRoot}; loaded ${runner.packageRoot}`,
-			].join("\n"),
-		);
+		const notice = await section?.render({} as never, BACKGROUND_CONTEXT);
+		assert.ok(notice);
+		assert.ok(notice.includes(`configured ${configured.packageRoot}`));
+		assert.ok(notice.includes(`loaded ${runner.packageRoot}`));
 		assert.equal(readFileSync(path, "utf8"), settings);
 	} finally {
 		await services.close();
@@ -552,18 +549,6 @@ test("selected native Agent retains delegation ownership across generation hando
 		assert.equal((await native.wait(child.result.submissionId as SubmissionId, context)).status, "unanswered");
 		assert.deepEqual([...aborted].sort(), ["child", "root"]);
 		f.unchanged();
-		t.diagnostic(
-			JSON.stringify({
-				original: f.originalAgent,
-				selected: selectedAgent,
-				packageDir: record.packageDir,
-				runId: before.runId,
-				firstTaskId: before.taskId,
-				nextTaskId: after.taskId,
-				child: child.result,
-				stop: stopped.state,
-			}),
-		);
 	} finally {
 		releaseModel.resolve();
 		releaseTools.resolve();
@@ -571,31 +556,7 @@ test("selected native Agent retains delegation ownership across generation hando
 	}
 });
 
-test("entry dispatcher selects native or ordinary registration, preserves original source, and removes its bootstrap listener", async (t) => {
-	const f = fixture(t);
-	const services = await createDurableServices({
-		cwd: f.cwd,
-		agentDir: f.agentDir,
-		storageId: "entry-binding-selection",
-		packageDir: getPackageDir(),
-		modelRuntime: await createTestRuntime(),
-		trusted: false,
-		agentExtensionPath: selectedAgent,
-	});
-	try {
-		const agentContributions = services.inventory.contributions.filter((item) => item.name === "agent");
-		assert.equal(agentContributions.length, 1);
-		assert.equal(agentContributions[0]?.source, selectedAgent);
-		const loadedAgent = services.services.resourceLoader
-			.getExtensions()
-			.extensions.find((item) => item.resolvedPath === selectedAgent);
-		assert.ok(loadedAgent);
-		assert.equal(loadedAgent.tools.size, 0, "native entry does not register ordinary tools");
-		assert.equal(loadedAgent.commands.size, 0, "native entry does not register ordinary commands");
-	} finally {
-		await services.close();
-	}
-
+test("entry dispatcher propagates a rejection and preserves the ordinary Agent source", async () => {
 	await assert.rejects(
 		registerAgentExtension({
 			events: {

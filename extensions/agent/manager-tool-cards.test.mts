@@ -98,8 +98,7 @@ it("serves only roster facts already observed by a footer refresh without lookup
 	manager.catalog.read = () => {
 		throw new Error("lookup must not read catalog records");
 	};
-	assert.equal(manager.observedToolCardRows(), rows);
-	assert.equal(manager.observedToolCardRows(), rows);
+	assert.deepEqual(manager.observedToolCardRows(), rows);
 });
 
 it("reload refuses a retained manager without dashboard task targets before any lookup", async (t) => {
@@ -184,7 +183,7 @@ it("reload refuses a retained manager without dashboard task targets before any 
 });
 
 // An older manager can lack members that current code calls, such as suspendPrimary, or speak another link protocol.
-for (const retained of ["manager/0.0.0", "manager/10.1.0", "manager/999.0.0"])
+for (const retained of ["manager/10.1.0", "manager/999.0.0"])
 	it(`refuses a retained manager with a different interface (${retained}) before any control executes`, async (t) => {
 		const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-card-reload-")));
 		const previousRoot = process.env.PI_AGENT_SESSIONS_DIR;

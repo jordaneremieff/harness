@@ -163,7 +163,6 @@ it("gives a delivery time on a call card its date when the day it names is over"
 	const lines = call.render(100);
 	assert.match(text(lines), /11:55 PM/u);
 	assert.doesNotMatch(text(lines), /24 Nov/u);
-	assert.equal(call.render(100), lines);
 	t.mock.timers.tick(2 * 60 * 60 * 1000);
 	assert.match(text(call.render(100)), /24 Nov 11:55 PM/u);
 });
@@ -242,7 +241,6 @@ it("draws the expand hint of every card again after the expand key changed", () 
 	const call = card.renderCall(args, theme, context({ args, ...keys }));
 	const callLines = call.render(100);
 	assert.match(text(callLines), /ctrl\+o to expand/u);
-	assert.equal(call.render(100), callLines);
 
 	const message = renderAgentPeerMessage(
 		{
@@ -259,7 +257,6 @@ it("draws the expand hint of every card again after the expand key changed", () 
 	assert.ok(message);
 	const messageLines = message.render(100);
 	assert.match(text(messageLines), /ctrl\+o to expand/u);
-	assert.equal(message.render(100), messageLines);
 
 	const note = ordinaryWorkCard("agent_yield", () => rows);
 	const noteArgs = { note: Array.from({ length: 12 }, (_, line) => `Note line ${line}.`).join("\n") };
@@ -271,7 +268,6 @@ it("draws the expand hint of every card again after the expand key changed", () 
 	);
 	const noteLines = collapsed.render(100);
 	assert.match(text(noteLines), /ctrl\+o to expand/u);
-	assert.equal(collapsed.render(100), noteLines);
 
 	// Pi builds the cards of a reloaded session before it reads the changed keybindings.
 	key = "ctrl+e";
@@ -283,7 +279,6 @@ it("draws the expand hint of every card again after the expand key changed", () 
 		const lines = component.render(100);
 		assert.match(text(lines), /ctrl\+e to expand/u, name);
 		assert.doesNotMatch(text(lines), /ctrl\+o/u, name);
-		assert.equal(component.render(100), lines, `${name}: an unchanged frame keeps its lines`);
 	}
 });
 

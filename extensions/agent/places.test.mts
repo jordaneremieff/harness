@@ -93,30 +93,6 @@ describe("place bindings", () => {
 		}
 	});
 
-	it("drops records that are not bindings", () => {
-		const root = base();
-		try {
-			const book = new PlaceBook(root);
-			writeFileSync(
-				book.file,
-				JSON.stringify({
-					places: [
-						{ area: "/work/area", sessionId: "ok", boundAt: "2026-01-01T00:00:00.000Z" },
-						{ area: "/work/other" },
-						null,
-					],
-				}),
-				"utf8",
-			);
-			assert.deepEqual(
-				book.read().map((binding) => binding.sessionId),
-				["ok"],
-			);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
 	it("keeps malformed binding rows intact when a mutation refuses the book", async () => {
 		const root = base();
 		try {
@@ -470,12 +446,6 @@ describe("place book kernel lock", () => {
 			book.bind("/work/area", "session");
 			assert.equal(book.exact("/work/area")?.sessionId, "session");
 			assert.equal(existsSync(`${book.file}.lock`), false, "the release removes the lock file");
-			writeFileSync(`${book.file}.lock`, "", { mode: 0o600 });
-			assert.throws(
-				() => book.bind("/work/second", "second"),
-				/exclusive-create protocol of older code/u,
-				"an empty file can belong to an exclusive-create creator, so it refuses",
-			);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}

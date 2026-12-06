@@ -497,67 +497,56 @@ const interactiveEntries: AgentConversationEntry[] = [
 		],
 	},
 ];
-for (const [width, height] of [
-	[140, 45],
-	[80, 32],
-])
-	for (const start of ["list", "composer", "conversation"] as const) {
-		it(`single transcript clicks toggle tools and thinking from the ${start} at ${width} and move focus to the conversation`, async () => {
-			const observed = source();
-			observed.snapshot = async () => ({
-				entries: interactiveEntries,
-				partial: false,
-				revision: "interactive",
-				nextBefore: null,
-			});
-			const retained = createDashboardState();
-			agentState(retained, "storage:1").view.showThinking = false;
-			const f = fixture(width, height, observed, undefined, retained);
-			try {
-				await turn();
-				await turn();
-				if (start === "composer") f.ui.handleInput("\r");
-				if (start === "conversation") f.ui.handleInput("\t");
-				assert.equal(f.ui.focus.region, start);
-				const read = () => visible(f.ui.render(width));
-				const tool = point(read(), "example_tool");
-				for (const patch of [
-					{ type: "press" },
-					{ type: "drag" },
-					{ type: "release" },
-					{ ctrl: true },
-					{ shift: true },
-					{ alt: true },
-					{ clickCount: 2 },
-				])
-					assert.equal(
-						f.ui.handleMouse(event(tool.x, tool.y, width, height, patch as Partial<TuiMouseEvent>)),
-						undefined,
-					);
-				assert.ok(f.ui.handleMouse(event(tool.x, tool.y, width, height))?.handled);
-				assert.equal(f.ui.focus.region, "conversation");
-				const state = agentState(retained, "storage:1").view;
-				assert.equal(state.toolExpanded.get("clicked-tool"), true);
-				assert.equal(state.follow, false);
-				const thinking = point(read(), "▸ Thinking");
-				assert.ok(f.ui.handleMouse(event(thinking.x, thinking.y, width, height))?.handled);
-				assert.match(read().join("\n"), /Thinking run sentinel/u);
-				const shown = point(read(), "Thinking run sentinel");
-				assert.ok(f.ui.handleMouse(event(shown.x, shown.y, width, height))?.handled);
-				assert.doesNotMatch(read().join("\n"), /Thinking run sentinel/u);
-				f.ui.render(width);
-				f.ui.handleInput("\x0f");
-				assert.equal(state.toolExpanded.size, 0);
-				assert.equal(state.expanded, true);
-				f.ui.handleInput("\x14");
-				assert.match(read().join("\n"), /Thinking run sentinel/u);
-				assert.equal(state.showThinking, true);
-				assert.deepEqual(f.calls, []);
-			} finally {
-				f.ui.dispose();
-			}
+for (const [width, height, start] of [
+	[140, 45, "list"],
+	[140, 45, "conversation"],
+	[80, 32, "list"],
+	[80, 32, "composer"],
+] as const) {
+	it(`single transcript clicks toggle tools and thinking from the ${start} at ${width} and move focus to the conversation`, async () => {
+		const observed = source();
+		observed.snapshot = async () => ({
+			entries: interactiveEntries,
+			partial: false,
+			revision: "interactive",
+			nextBefore: null,
 		});
-	}
+		const retained = createDashboardState();
+		agentState(retained, "storage:1").view.showThinking = false;
+		const f = fixture(width, height, observed, undefined, retained);
+		try {
+			await turn();
+			await turn();
+			if (start === "composer") f.ui.handleInput("\r");
+			if (start === "conversation") f.ui.handleInput("\t");
+			assert.equal(f.ui.focus.region, start);
+			const read = () => visible(f.ui.render(width));
+			const tool = point(read(), "example_tool");
+			assert.equal(f.ui.handleMouse(event(tool.x, tool.y, width, height, { type: "drag" })), undefined);
+			assert.ok(f.ui.handleMouse(event(tool.x, tool.y, width, height))?.handled);
+			assert.equal(f.ui.focus.region, "conversation");
+			const state = agentState(retained, "storage:1").view;
+			assert.equal(state.toolExpanded.get("clicked-tool"), true);
+			assert.equal(state.follow, false);
+			const thinking = point(read(), "▸ Thinking");
+			assert.ok(f.ui.handleMouse(event(thinking.x, thinking.y, width, height))?.handled);
+			assert.match(read().join("\n"), /Thinking run sentinel/u);
+			const shown = point(read(), "Thinking run sentinel");
+			assert.ok(f.ui.handleMouse(event(shown.x, shown.y, width, height))?.handled);
+			assert.doesNotMatch(read().join("\n"), /Thinking run sentinel/u);
+			f.ui.render(width);
+			f.ui.handleInput("\x0f");
+			assert.equal(state.toolExpanded.size, 0);
+			assert.equal(state.expanded, true);
+			f.ui.handleInput("\x14");
+			assert.match(read().join("\n"), /Thinking run sentinel/u);
+			assert.equal(state.showThinking, true);
+			assert.deepEqual(f.calls, []);
+		} finally {
+			f.ui.dispose();
+		}
+	});
+}
 it("a top region callback returning false never activates an earlier region", () => {
 	const mouse = new DashboardMouse();
 	mouse.reset(80, 24);

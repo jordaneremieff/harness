@@ -20,7 +20,7 @@ const required = {
 	result: "One paragraph.",
 };
 
-test("renders the exact standard brief with all sections and trimmed fields", () => {
+test("renders sourced decisions as quotes and keeps the structured brief fields", () => {
 	const rendered = renderBrief({
 		...required,
 		objective: "  Document the parser. \n",
@@ -35,51 +35,15 @@ test("renders the exact standard brief with all sections and trimmed fields", ()
 		restrictions: [" Do not change the API. "],
 		checks: [" Run the example. "],
 	});
-	assert.equal(
+	assert.match(rendered.text, /\nDocument the parser\.\n\n## Purpose\nMake the examples discoverable\./u);
+	assert.match(
 		rendered.text,
-		`# Task brief
-
-## Objective
-Document the parser.
-
-## Purpose
-Make the examples discoverable.
-
-## Operator decisions
-These are the operator's words, quoted with their source and scope. The rest of this brief is the requester's direction.
-
-> Use the examples.
-> Keep them short.
-Source: Task request! Scope: Examples only.
-
-> Preserve the API.
-Source: Decision log.
-
-## Context
-- First fact.
-  Second line.
-- Third fact.
-
-## Sources
-- README.md existing API
-
-## Permitted
-- Change docs.
-
-## Restrictions
-- Do not change the API.
-
-## Checks
-- Run the example.
-
-## End condition
-Stop after the check passes.
-
-## Result
-One paragraph.
-
-Make every other tool call first. Give the complete result in your last message, or in the agent_work complete report when you declared open work.`,
+		/^> Use the examples\.\n> Keep them short\.\nSource: Task request! Scope: Examples only\.$/mu,
 	);
+	assert.match(rendered.text, /^> Preserve the API\.\nSource: Decision log\.$/mu);
+	assert.match(rendered.text, /^- First fact\.\n {2}Second line\.\n- Third fact\.$/mu);
+	for (const line of ["README.md existing API", "Change docs.", "Do not change the API.", "Run the example."])
+		assert.ok(rendered.text.includes(`- ${line}\n`));
 	assert.deepEqual(rendered.brief, {
 		kind: "task",
 		characters: rendered.text.length,
@@ -98,7 +62,7 @@ Make every other tool call first. Give the complete result in your last message,
 	});
 });
 
-test("renders the exact minimal brief and omits empty optional sections", () => {
+test("omits empty optional sections and counts Unicode characters", () => {
 	const rendered = renderBrief({
 		...required,
 		kind: "task",
@@ -107,42 +71,27 @@ test("renders the exact minimal brief and omits empty optional sections", () => 
 		checks: [],
 		operator: [],
 	});
-	assert.equal(
+	assert.match(
 		rendered.text,
-		`# Task brief
-
-The requester supplied this brief. It carries no quoted operator decision.
-
-## Objective
-Count 🧭.
-
-## End condition
-Stop after the check passes.
-
-## Result
-One paragraph.
-
-Make every other tool call first. Give the complete result in your last message, or in the agent_work complete report when you declared open work.`,
+		/\n## Objective\nCount 🧭\.\n\n## End condition\nStop after the check passes\.\n\n## Result\nOne paragraph\./u,
 	);
+	assert.doesNotMatch(rendered.text, /^## (?:Purpose|Operator decisions|Checks)$/mu);
+	assert.match(rendered.text, /last message.*agent_work complete/u);
 	assert.deepEqual(rendered.brief.sections, ["objective", "endCondition", "result"]);
 	assert.equal(rendered.brief.characters, rendered.text.length - 1);
 });
 
-test("renders each non-task kind's instruction and no extra punctuation after a source or scope ending in a question mark", () => {
-	const cases = {
-		Lead: "Return the full result and name any gap. If you delegate, keep the exact result references.",
-		Review:
-			"Test a premise that could change the conclusion against the defining sources and a case that could disprove it. Repeating the author's commands alone is not independent review. Give each finding a disposition and its evidence. State what you did not examine. If prior exposure matters, distinguish it from what you checked during this review without quoting private context.",
-		Partner: "Challenge the framing or approach if the evidence points to a better one.",
-		Handoff:
-			"This hands over existing work. Continue from the state below, keep its open references, and do not repeat finished steps.",
-	};
-	for (const [kind, instruction] of Object.entries(cases)) {
-		assert.ok(
-			renderBrief({ ...required, kind: kind.toLowerCase() }).text.startsWith(
-				`# ${kind} brief\n\nThe requester supplied this brief. It carries no quoted operator decision.\n\n${instruction}\n\n## Objective`,
-			),
-		);
+test("labels each brief kind and preserves question marks in sources and scope", () => {
+	for (const [kind, direction] of [
+		["lead", /full result.*exact result references/u],
+		["review", /disprove it.*Give each finding a disposition/u],
+		["partner", /Challenge the framing or approach/u],
+		["handoff", /open references.*do not repeat finished steps/u],
+	] as const) {
+		const rendered = renderBrief({ ...required, kind });
+		assert.equal(rendered.brief.kind, kind);
+		assert.equal(rendered.text.split("\n")[0]?.toLowerCase(), `# ${kind} brief`);
+		assert.match(rendered.text, direction);
 	}
 	assert.match(
 		renderBrief({

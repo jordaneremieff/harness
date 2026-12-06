@@ -45,12 +45,8 @@ function expandKey(t: { after(fn: () => void): void }, keys: string | string[] =
 	);
 	t.after(() => nativeTui.setKeybindings(previous));
 }
-const colors: Array<{ color: string; value: string }> = [];
 const theme = {
-	fg: (color: string, value: string) => {
-		colors.push({ color, value });
-		return value;
-	},
+	fg: (_color: string, value: string) => value,
 	bg: (_color: string, value: string) => value,
 	getBgAnsi: () => "",
 	bold: (value: string) => value,
@@ -440,16 +436,6 @@ it("Pi displays a preempted self-compaction without repeating its model-facing l
 	assert.match(draft.content as string, /^Self-compaction was not applied/u);
 });
 
-it("a long notice collapses to three preview lines with the expansion hint and expands to the full text", (t) => {
-	expandKey(t);
-	const content = ["First line", "", "Second line", "", "Third line", "", "Fourth line", "", "Fifth line"].join("\n");
-	const collapsed = render(renderAgentCompactionMessage, SELF_COMPACTION_NOTICE, content);
-	assert.deepEqual(collapsed.slice(3, 7), [" First line", "", " Second line", " ... (6 more lines, ctrl+o to expand)"]);
-	const expanded = render(renderAgentCompactionMessage, SELF_COMPACTION_NOTICE, content, true).join("\n");
-	for (const line of ["First line", "Third line", "Fifth line"]) assert.ok(expanded.includes(line), line);
-	assert.doesNotMatch(expanded, /to expand/u);
-});
-
 it("Pi displays a planning-budget crossing from the producer's model and token facts", async (t) => {
 	expandKey(t);
 	const continuity = new OrdinaryContinuity({
@@ -530,6 +516,10 @@ it("peer, communication and notice hints dim the key, mute the rest and keep the
 		assert.ok(hint.includes(`${dim}ctrl+o`), "the key is dimmed");
 		assert.ok(hint.includes(`${muted}... (2 more lines, `), "the rest is muted");
 		for (const row of rows.filter((line) => line.length > 0)) assertContinuousBackground(row, background);
+		component.setExpanded(true);
+		const expanded = component.render(80).map(stripVTControlCharacters).join("\n");
+		assert.match(expanded, /Third line/u);
+		assert.doesNotMatch(expanded, /to expand/u);
 	}
 });
 

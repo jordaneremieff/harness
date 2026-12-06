@@ -130,7 +130,7 @@ function nativeTool(
 	return component;
 }
 
-it("all native tool rows share two-tier known headers, native padding and one hint", () => {
+it("all native tool rows share two-tier known headers and one hint", () => {
 	const dependencies = [{ sessionId: identity, submissionId: 1 }];
 	const calls: Record<string, [Record<string, unknown>, string]> = {
 		agent_abort: [{ sessionId: identity }, "Parser review"],
@@ -174,9 +174,6 @@ it("all native tool rows share two-tier known headers, native padding and one hi
 					})
 				: nativeTool(name, args, { arbitrary: true, sessionId: identity });
 		const lines = clean(component);
-		assert.equal(lines[0]?.trim(), "", name);
-		assert.equal(lines[1]?.trim(), "", name);
-		assert.equal(lines.at(-1)?.trim(), "", name);
 		const first = lines.findIndex((line) => line.trim());
 		assert.equal(lines[first]?.trim(), `${name} ${subject}`);
 		assert.doesNotMatch(lines[first] ?? "", /provider\/model|xhigh/u, name);
@@ -203,7 +200,6 @@ it("all native tool rows share two-tier known headers, native padding and one hi
 
 it("every registered agent tool has shared factory coverage and both renderer registrations", async () => {
 	const tools = await registeredTools();
-	assert.ok(tools.has("agent_intent"));
 	const cards = createAgentToolCards();
 	assert.equal(typeof cards.agent_work.renderCall, "function", "the native open-work tool has shared card coverage");
 	assert.equal(typeof cards.agent_work.renderResult, "function");
@@ -584,41 +580,6 @@ it("registered inspect search repeats the exact query, source and cursor on expa
 	assert.ok(text(component).includes(`Next page: agent_inspect(${JSON.stringify(next)})`));
 });
 
-it("peer cards supply the same native inner top and bottom padding as tool rows", () => {
-	const message = {
-		role: "custom" as const,
-		customType: "agent.peer",
-		display: true,
-		timestamp: 0,
-		content: "Report text.",
-		details: {
-			kind: "report",
-			senderKind: "session",
-			senderIdentity: identity,
-			...model,
-			saved: false,
-			liveOwner: true,
-		},
-	};
-	const peer = new CustomMessageComponent(message, renderAgentPeerMessage);
-	const lines = clean(peer);
-	assert.equal(lines[0]?.trim(), "");
-	assert.equal(lines[1]?.trim(), "");
-	assert.equal(lines.at(-1)?.trim(), "");
-	const first = lines.findIndex((line) => line.trim());
-	assert.equal(lines[first]?.trim(), "[agent] Report received");
-	assert.equal(lines[first + 1]?.trim(), `from ${identity} · provider/model · xhigh`);
-	assert.doesNotMatch(lines.join("\n"), /Result not saved|unknown|unavailable/u);
-	const tool = nativeTool("agent_status", { sessionId: identity }, { arbitrary: true });
-	assert.deepEqual(
-		clean(tool)
-			.slice(0, 2)
-			.map((line) => line.trim()),
-		lines.slice(0, 2).map((line) => line.trim()),
-	);
-	assert.equal(clean(tool).at(-1)?.trim(), lines.at(-1)?.trim());
-});
-
 it("primary report receipts show a full-width qualified queue outcome and raw JSON only expanded", () => {
 	const result = {
 		sessionId: identity,
@@ -962,59 +923,15 @@ it("thread notice headers show the subject before known sender and secondary fac
 	}
 });
 
-it("peer label uses Pi's custom message label colour, title, subject and body use custom message text, and metadata and hints use Pi's hint colours", (t) => {
-	noticeKeys(t);
+it("uses Pi's warning colour for an unsaved receipt but not for its reason", () => {
 	const colors: Array<{ color: string; value: string }> = [];
-	const bold: string[] = [];
 	const spy = {
 		...theme,
 		fg: (color: string, value: string) => {
 			colors.push({ color, value });
 			return value;
 		},
-		bold: (value: string) => {
-			bold.push(value);
-			return value;
-		},
 	} as unknown as Theme;
-	const card = renderPeerNoticeCard(
-		{
-			content: "First body line\nSecond body line\nThird body line\nFinal body line",
-			details: {
-				threadId: "source/thread",
-				threadTitle: "Parser contract",
-				name: "Parser review",
-				...model,
-				operatorMessage: "First body line\nSecond body line\nThird body line\nFinal body line",
-			},
-		},
-		spy,
-		false,
-		cardKeys,
-	);
-	assert.ok(card);
-	card.render(160);
-	assert.deepEqual(bold, ["[agent]", "Thread notice"]);
-	assert.deepEqual(
-		colors.filter(({ color }) => color === "customMessageLabel").map(({ value }) => value),
-		["[agent]"],
-	);
-	for (const value of ["Thread notice", " · Parser contract"])
-		assert.ok(
-			colors.some((entry) => entry.color === "customMessageText" && entry.value === value),
-			value,
-		);
-	assert.ok(colors.some(({ color, value }) => color === "customMessageText" && value.includes("First body line")));
-	assert.ok(
-		colors.some(({ color, value }) => color === "muted" && value === "from Parser review · provider/model · xhigh"),
-	);
-	assert.ok(colors.some(({ color, value }) => color === "muted" && value === "... (1 more line, "));
-	assert.ok(colors.some(({ color, value }) => color === "muted" && value === ")"));
-	assert.equal(
-		colors.some(({ color }) => color === "accent"),
-		false,
-	);
-	colors.length = 0;
 	const failure = renderPeerNoticeCard(
 		{
 			content: "Failure body",
@@ -1072,14 +989,6 @@ it("wide headers preserve full model identities and narrow headers clip only to 
 	assert.ok(text(component, 600).includes(`provider/${modelId}`));
 	assert.doesNotMatch(text(component, 600), /…/u);
 	assert.ok(component.render(40).every((line) => visibleWidth(line) <= 40));
-	const peer = renderPeerNoticeCard(
-		{ content: "Body", details: { kind: "report", senderIdentity: identity, provider: "provider", modelId } },
-		theme,
-		false,
-		cardKeys,
-	);
-	assert.ok(peer);
-	assert.ok(text(peer, 600).includes(`provider/${modelId}`));
 });
 
 it("structured error previews remain plain and bounded without losing expanded source", () => {

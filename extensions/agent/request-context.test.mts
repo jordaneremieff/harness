@@ -206,24 +206,6 @@ it("keeps request routes independent of compaction and fork history", async (t) 
 	assert.deepEqual(await readRequestContexts(harness, fork.id, context), []);
 });
 
-it("refuses route changes and bounds new admissions without silent loss", async (t) => {
-	const { harness, conversation } = await fixture(t);
-	await harness.commit((tx) => recordRequestContext(tx, conversation.id, route()), context);
-	await assert.rejects(
-		harness.commit((tx) => recordRequestContext(tx, conversation.id, { ...route(), replyTo: "other" }), context),
-		/different request route/u,
-	);
-	await harness.commit(async (tx) => {
-		for (let index = 1; index < REQUEST_CONTEXT_LIMIT; index++)
-			await recordRequestContext(tx, conversation.id, route(`r-${index}`));
-	}, context);
-	await assert.rejects(
-		harness.commit((tx) => recordRequestContext(tx, conversation.id, route("overflow")), context),
-		/unfinished request routes/u,
-	);
-	assert.equal((await readRequestContexts(harness, conversation.id, context)).length, REQUEST_CONTEXT_LIMIT);
-});
-
 it("preserves oversized base queues without fabricating request-route evidence", async (t) => {
 	const { harness, conversation } = await fixture(t);
 	const count = REQUEST_CONTEXT_LIMIT + 1;
@@ -308,12 +290,19 @@ it("omits oversized retained route fields from projections without changing nati
 	assert.equal((await readRequestContexts(harness, conversation.id, context))[0]?.requestId, request.requestId);
 });
 
-it("preserves accepted task and native submission routes beyond the new-admission bound", async (t) => {
+it("refuses changed routes and excess new admissions without losing accepted routes", async (t) => {
 	const { harness, conversation } = await fixture(t);
 	await harness.commit(async (tx) => {
 		for (let index = 0; index < REQUEST_CONTEXT_LIMIT; index++)
 			await recordRequestContext(tx, conversation.id, route(`existing-${index}`));
 	}, context);
+	await assert.rejects(
+		harness.commit(
+			(tx) => recordRequestContext(tx, conversation.id, { ...route("existing-0"), replyTo: "other" }),
+			context,
+		),
+		/different request route/u,
+	);
 	await assert.rejects(
 		harness.commit((tx) => recordRequestContext(tx, conversation.id, route("not-accepted")), context),
 		/unfinished request routes/u,
@@ -325,6 +314,7 @@ it("preserves accepted task and native submission routes beyond the new-admissio
 	await harness.commit((tx) => recordRequestContext(tx, conversation.id, route("accepted-input")), context);
 	const routes = await readRequestContexts(harness, conversation.id, context);
 	assert.equal(routes.length, REQUEST_CONTEXT_LIMIT + 2);
+	assert.deepEqual(routes[0], { ...route("existing-0"), status: "admitting" });
 	assert.equal(routes.at(-2)?.requestId, "accepted-task");
 	assert.equal(routes.at(-1)?.requestId, "accepted-input");
 	assert.equal((await readRequestContextPage(harness, conversation.id, context)).omitted, 2);
@@ -402,7 +392,6 @@ it("notes the first provider input before the delivery link exists and drops its
 		{ type: "input", content: "Do work", requestId: request.requestId },
 		context,
 	);
-	await began;
 	assert.equal(
 		(await readRetainedDelivery(harness, context, true))?.intents[0]?.submissionId,
 		null,

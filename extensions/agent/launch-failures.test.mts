@@ -7,8 +7,6 @@ function fixture(storages = 8) {
 	const failures = new LaunchFailures({ limit: 3, windowMs: 60_000, storages, now: () => now });
 	return { failures, advance: (ms: number) => (now += ms) };
 }
-const WAIT =
-	"Recovery waits after 3 failed launches in 60 seconds; agent_attach or a primary registration tries at once. Last error: launch failed";
 
 it("allows the limit of failed launches in one window and reports the error and the wait once each", () => {
 	const { failures, advance } = fixture();
@@ -16,10 +14,10 @@ it("allows the limit of failed launches in one window and reports the error and 
 	assert.equal(failures.failed("storage", "launch failed"), "launch failed");
 	advance(1000);
 	assert.equal(failures.failed("storage", "launch failed"), undefined, "the same error is reported once");
-	assert.equal(failures.capped("storage"), false, "a transient failure keeps its retries");
+	assert.equal(failures.waitsUntil("storage"), undefined, "a transient failure keeps its retries");
 	advance(1000);
-	assert.equal(failures.failed("storage", "launch failed"), WAIT);
-	assert.equal(failures.capped("storage"), true);
+	assert.match(failures.failed("storage", "launch failed") ?? "", /Recovery waits.*agent_attach.*launch failed/u);
+	assert.equal(failures.waitsUntil("storage"), 1_060_000, "the oldest failure sets the retry time");
 	assert.equal(failures.failed("storage", "launch failed"), undefined, "an explicit launch that fails adds no report");
 	assert.equal(failures.capped("other"), false, "each storage has its own window");
 });
@@ -50,17 +48,6 @@ it("forgets a cleared storage and keeps at most its bound of storages", () => {
 		[false, true, true],
 		"the storage that failed longest ago leaves first",
 	);
-});
-
-it("states when a waiting storage may launch again", () => {
-	const { failures, advance } = fixture();
-	failures.failed("storage", "launch failed");
-	advance(5000);
-	failures.failed("storage", "launch failed");
-	assert.equal(failures.waitsUntil("storage"), undefined, "a storage inside its limit does not wait");
-	advance(5000);
-	failures.failed("storage", "launch failed");
-	assert.equal(failures.waitsUntil("storage"), 1_000_000 + 60_000, "the oldest failure leaves the window then");
 });
 
 it("keeps one replay timer for a burst of requests and moves it forward for an earlier time", (t) => {

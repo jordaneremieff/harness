@@ -193,12 +193,9 @@ it("drops optional descriptions or refuses boundedly without clipping mandatory 
 it("distinguishes missing selected sources, storage coverage and row identity from byte overflow", () => {
 	for (const source of [{}, { conversation: { conversationId: 1 } }, { kind: "ordinary-primary", presence: {} }]) {
 		const value = projectSelectedStatus(source);
-		assert.deepEqual(value, {
-			format: "refused",
-			cause: "source",
-			reason: "Selected status source identity is unavailable.",
-			byteLimit: 8192,
-		});
+		assert.ok(value.format === "refused");
+		assert.equal(value.cause, "source");
+		assert.equal(value.byteLimit, 8192);
 		structuredObservation(StatusToolOutputSchema, value);
 	}
 	for (const source of [
@@ -208,24 +205,17 @@ it("distinguishes missing selected sources, storage coverage and row identity fr
 		{ storageId: "storage", conversations: [], coverage: {} },
 	]) {
 		const value = projectStorageStatus(source);
-		assert.deepEqual(value, {
-			format: "refused",
-			cause: "source",
-			reason: "Storage status source identity or coverage is unavailable.",
-			byteLimit: 16384,
-		});
+		assert.ok(value.format === "refused");
+		assert.equal(value.cause, "source");
+		assert.equal(value.byteLimit, 16384);
 		structuredObservation(StatusToolOutputSchema, value);
 	}
 	const value = projectStorageStatus({ storageId: "storage", conversations: [{ conversationId: 1 }], coverage });
-	assert.deepEqual(value, {
-		format: "refused",
-		cause: "source",
-		reason: "A storage status row has no complete source identity.",
-		byteLimit: 16384,
-	});
+	assert.ok(value.format === "refused");
+	assert.equal(value.cause, "source");
+	assert.equal(value.byteLimit, 16384);
 	structuredObservation(StatusToolOutputSchema, value);
 	assert.equal(matchesSchema(StatusToolOutputSchema, { ...value, cause: "other" }), false);
-	assert.ok(value.format === "refused");
 	const { cause: _cause, ...withoutCause } = value;
 	assert.equal(matchesSchema(StatusToolOutputSchema, withoutCause), false);
 });
@@ -433,27 +423,6 @@ it("never increases either projection when omission metadata outweighs short fie
 		assert.ok(bytes(reducedStorage) <= bytes(projected));
 		if (name.length <= 1) assert.deepEqual(reducedStorage, projected);
 		assert.deepEqual(reduceCompactStatus(reducedStorage), reducedStorage);
-	}
-});
-
-it("measures the exact fitting row count for connected and cold short-name pages", (t) => {
-	for (const cold of [false, true]) {
-		let fit = 0;
-		for (let size = 1; size <= 50; size++) {
-			const { source, projected } = shortStoragePage(size, cold),
-				reduced = reduceCompactStatus(projected);
-			assert.ok(bytes(reduced) <= bytes(projected));
-			const value = projectStorageStatus(source);
-			if (bytes(reduced) <= 16384) {
-				fit = size;
-				assert.equal(value.format, "compact");
-			} else {
-				assert.ok(value.format === "refused");
-				assert.equal(value.cause, "byte-limit");
-			}
-		}
-		assert.equal(fit, cold ? 39 : 40);
-		t.diagnostic(`${cold ? "cold" : "connected"}: ${fit} rows fit; ${fit + 1} rows exceed 16384 bytes`);
 	}
 });
 

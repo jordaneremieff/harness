@@ -59,10 +59,9 @@ async function endpoint(t: TestContext) {
 	return { requests, url: `http://127.0.0.1:${address.port}` };
 }
 
-function fail(request: WireRequest, error: object): number {
+function fail(request: WireRequest, error: object): void {
 	request.response.writeHead(429, { "content-type": "application/json", "retry-after": "300" });
 	request.response.end(JSON.stringify({ error }));
-	return Date.now();
 }
 function succeed(request: WireRequest): void {
 	request.response.writeHead(200, { "content-type": "text/event-stream" });
@@ -80,16 +79,13 @@ function fixture(t: TestContext, url: string, retryDelayMs?: number): RuntimeFix
 		...(process.env.DURABLE_TEST_PACKAGE_DIR === undefined ? {} : { packageDir: process.env.DURABLE_TEST_PACKAGE_DIR }),
 	});
 }
-function loadProof(t: TestContext, f: RuntimeFixture, pid: number): { httpIdleTimeoutMs: number } {
+function loadProof(f: RuntimeFixture, pid: number): { httpIdleTimeoutMs: number } {
 	const proof = JSON.parse(readFileSync(join(f.testDir, `load-proof-${pid}.json`), "utf8"));
 	assert.equal(proof.modelRuntime, true, "the host loaded the selected installation's ModelRuntime");
 	assert.equal(proof.packageDir, f.metadata.packageDir);
 	assert.equal(proof.providerRetry.maxRetries, undefined, "provider retries remain optional, not overridden");
 	assert.equal(proof.providerRetry.timeoutMs, undefined, "the fixture introduces no transport timeout");
-	assert.match(proof.piAiEntry, /pi-ai\/dist\/[a-z-]+\.js$/u);
 	assert.equal(proof.piAi, proof.codingAgent);
-	assert.match(proof.durableEntry, /pi-durable\/dist\/index\.js$/u);
-	t.diagnostic(`runtime load proof ${JSON.stringify(proof)}`);
 	return proof as { httpIdleTimeoutMs: number };
 }
 function exposed(f: RuntimeFixture): { at: number; error: string } {
@@ -215,7 +211,7 @@ for (const limit of limits)
 		const host = await acquireHost(f.metadata, { env: f.env("answer") });
 		trackHost(t, host.pid);
 		try {
-			const proof = loadProof(t, f, host.pid);
+			const proof = loadProof(f, host.pid);
 			const admitted = (await host.request("submit", {
 				message: "Synthetic exhausted request",
 				requestId: "quota-request",
@@ -229,7 +225,7 @@ for (const limit of limits)
 				() => result(host, admitted.submissionId),
 				(row) => row.status === "unanswered",
 			);
-			const sentAt = fail(http.requests[0], limit.error);
+			fail(http.requests[0], limit.error);
 			const settled = await terminal;
 			await f.marker("error-exposed");
 			await notices.waitForCount(1);
@@ -295,9 +291,6 @@ for (const limit of limits)
 			);
 			assert.ok(terminalCommit.at - error.at < 5000);
 			assert.ok(notices[0].at - error.at < 5000);
-			t.diagnostic(
-				`latency ms ${JSON.stringify({ wireResponseToExposure: error.at - sentAt, exposureToTerminalCommit: terminalCommit.at - error.at, exposureToTerminalObservation: settled.at - error.at, exposureToRequesterNotification: notices[0].at - error.at })}`,
-			);
 		} finally {
 			await host.close().catch(() => {});
 		}

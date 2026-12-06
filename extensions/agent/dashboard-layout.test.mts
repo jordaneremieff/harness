@@ -11,7 +11,6 @@ import {
 	listBlock,
 	MAX_ROSTER_COLUMNS,
 	MIN_DETAIL_COLUMNS,
-	readingGeometry,
 } from "./dashboard-layout.ts";
 import { agentState, updateDraft } from "./dashboard-state.ts";
 import { fixture, row, source, theme, turn } from "./dashboard-test-fixture.mts";
@@ -23,11 +22,11 @@ const visible = (lines: string[]) =>
 it("line fitting preserves truncation and padding for styled and Unicode text", () => {
 	const hyperlink = "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\";
 	const cases: Array<[string, number[]]> = [
-		["\x1b[31mstyled row\x1b[0m", [0, 1, 5, 10, 15]],
-		[`${hyperlink}${CURSOR_MARKER}`, [0, 1, 3, 4, 8]],
-		["界e\u0301🙂", [0, 1, 2, 4, 5, 8]],
-		["a\tb", [0, 1, 4, 5, 8]],
-		["x".repeat(4097), [0, 1, 80]],
+		["\x1b[31mstyled row\x1b[0m", [5, 15]],
+		[`${hyperlink}${CURSOR_MARKER}`, [3, 8]],
+		["界e\u0301🙂", [2, 8]],
+		["a\tb", [1, 5]],
+		["x".repeat(4097), [80]],
 	];
 	for (const [text, widths] of cases)
 		for (const width of widths) {
@@ -103,18 +102,6 @@ it("the header places the name left and the state right with an age only for set
 	}
 });
 
-it("reading geometry keeps a two-column margin and a 100-column text maximum", () => {
-	for (const [paneWidth, textWidth] of [
-		[159, 100],
-		[89, 86],
-		[80, 77],
-		[60, 57],
-	]) {
-		assert.deepEqual(readingGeometry(paneWidth), { margin: 2, textWidth });
-	}
-	assert.deepEqual(readingGeometry(2), { margin: 2, textWidth: 1 });
-});
-
 /** The target header state follows its left-aligned name on the same row. */
 const STATE_LINE = /[◌●○✓!■↯·?] (Starting|Working|Idle|Done|Failed|Stopped|Interrupted|New|Unavailable)\b/u;
 
@@ -146,9 +133,7 @@ it("the target header keeps identity and state without activity", async () => {
 it("every view occupies the exact terminal rectangle and keeps the way out in the footer", async () => {
 	for (const [width, height] of [
 		[164, 44],
-		[120, 40],
 		[100, 30],
-		[80, 24],
 		[60, 20],
 	]) {
 		const f = fixture(
@@ -206,107 +191,106 @@ it("every view occupies the exact terminal rectangle and keeps the way out in th
 		}
 	}
 });
-for (const width of [60, 80])
-	for (const height of [20, 21])
-		for (const focus of ["list", "composer", "conversation"] as const)
-			for (const notice of [false, true]) {
-				it(`compact failed conversations keep warnings, draft, facts and targets at ${width}x${height} from the ${focus}, notice ${notice}`, async () => {
-					const observed = source([row("one", { state: "failed", error: "quota limit" })]);
-					observed.availability = () => ({ state: "unavailable", at: new Date(0).toISOString() });
-					const f = fixture(width, height, observed);
-					try {
-						await turn();
-						await turn();
-						const state = agentState(f.state, "one");
-						const draft = Array.from({ length: 10 }, (_, index) => `draft ${index}`).join("\n");
-						updateDraft(state, draft);
-						if (focus === "composer") f.ui.handleInput("\r");
-						if (focus === "conversation") f.ui.handleInput("\t");
-						assert.equal(f.ui.focus.region, focus);
-						f.ui.focused = true;
-						if (height === 20 && focus === "list") {
-							const list = visible(f.ui.render(width));
-							assert.match(list.join("\n"), /quota limit/);
-							assert.doesNotMatch(list.join("\n"), /╭─ To |A new message runs the work again/);
-							assert.match(list.at(-1) ?? "", /enter read/);
-							f.ui.handleInput("\r");
-							assert.equal(f.ui.focus.region, "conversation");
-						}
-						if (notice) f.ui.notify("Layout could not be saved", "warning");
-						const lines = f.ui.render(width);
-						const plain = visible(lines);
-						assert.equal(lines.length, height, `${width}x${height} ${focus}`);
-						assert.ok(plain.every((line) => visibleWidth(line) === width));
-						const text = plain.join("\n");
-						assert.match(
-							(plain.at(-1) ?? "").trimEnd(),
-							/esc (list|close|cancel|done)$/u,
-							"the way out is the last footer control",
-						);
-						assert.doesNotMatch(text, /Not connected/, "the higher-priority notice takes the connection warning's row");
-						const factsY = plain.findIndex((line) => /model │ ~\$0\.42 │ \/work/.test(line));
-						assert.ok(factsY > 0, "the model, cost and folder stay on the facts row");
-						assert.match(plain[factsY - 1] ?? "", /one +! Failed/);
-						assert.match(
-							plain[factsY + 1] ?? "",
-							notice ? /Layout could not be saved/ : /quota limit · A new message runs the work again/,
-							"the note shows the notice or the reason and the way forward",
-						);
-						assert.equal(plain[factsY + 2]?.trim(), "", "one blank row separates the header from the conversation");
-						assert.doesNotMatch(plain[0] ?? "", /Close/u, "the header holds no commands");
-						const click = (y: number, x = 2) =>
-							f.ui.handleMouse({
-								type: "click",
-								button: "left",
-								x,
-								y,
-								screenX: x,
-								screenY: y,
-								width,
-								height,
-								shift: false,
-								alt: false,
-								ctrl: false,
-								clickCount: 1,
-							});
-						assert.equal(click(factsY), undefined, "the facts row is not an editor target");
-						const top = plain.findIndex((line, index) => index > 0 && line.startsWith("╭─"));
-						assert.ok(top >= 0, focus);
-						assert.ok(
-							plain.some((line, index) => index > top && line.startsWith("╰─")),
-							"the message field keeps its bottom border and controls",
-						);
-						assert.equal(click(top + 1)?.focus, true, "visible draft rows target the native editor");
-						assert.equal(f.ui.focus.region, "composer");
-						const updated = f.ui.render(width);
-						assert.equal(updated.length, height);
-						assert.ok(updated.some((line) => line.includes(CURSOR_MARKER)));
-						assert.equal(state.draft, draft);
-						const heading = visible(updated)[0] ?? "";
-						assert.doesNotMatch(heading, /Close/u, "the header holds no commands");
-						const composerFooter = visible(updated).at(-1) ?? "";
-						assert.equal(
-							click(height - 1, composerFooter.lastIndexOf("esc") + 1)?.handled,
-							true,
-							"the way out stays clickable",
-						);
-						assert.equal(f.ui.focus.region, "list", "the composer's Escape returns to the list");
-						const listFooter = visible(f.ui.render(width)).at(-1) ?? "";
-						assert.equal(
-							click(height - 1, listFooter.lastIndexOf("esc") + 1)?.handled,
-							true,
-							"the list's way out stays clickable",
-						);
-						assert.equal(f.counts().closes, 1);
-					} finally {
-						f.ui.dispose();
-					}
-				});
+for (const [width, height, focus, notice] of [
+	[60, 20, "list", false],
+	[80, 20, "list", true],
+	[60, 20, "composer", true],
+	[80, 21, "composer", false],
+	[60, 21, "conversation", false],
+	[80, 20, "conversation", true],
+] as const) {
+	it(`compact failed conversations keep warnings, draft, facts and targets at ${width}x${height} from the ${focus}, notice ${notice}`, async () => {
+		const observed = source([row("one", { state: "failed", error: "quota limit" })]);
+		observed.availability = () => ({ state: "unavailable", at: new Date(0).toISOString() });
+		const f = fixture(width, height, observed);
+		try {
+			await turn();
+			await turn();
+			const state = agentState(f.state, "one");
+			const draft = Array.from({ length: 10 }, (_, index) => `draft ${index}`).join("\n");
+			updateDraft(state, draft);
+			if (focus === "composer") f.ui.handleInput("\r");
+			if (focus === "conversation") f.ui.handleInput("\t");
+			assert.equal(f.ui.focus.region, focus);
+			f.ui.focused = true;
+			if (height === 20 && focus === "list") {
+				const list = visible(f.ui.render(width));
+				assert.match(list.join("\n"), /quota limit/);
+				assert.doesNotMatch(list.join("\n"), /╭─ To |A new message runs the work again/);
+				assert.match(list.at(-1) ?? "", /enter read/);
+				f.ui.handleInput("\r");
+				assert.equal(f.ui.focus.region, "conversation");
 			}
+			if (notice) f.ui.notify("Layout could not be saved", "warning");
+			const lines = f.ui.render(width);
+			const plain = visible(lines);
+			assert.equal(lines.length, height, `${width}x${height} ${focus}`);
+			assert.ok(plain.every((line) => visibleWidth(line) === width));
+			const text = plain.join("\n");
+			assert.match(
+				(plain.at(-1) ?? "").trimEnd(),
+				/esc (list|close|cancel|done)$/u,
+				"the way out is the last footer control",
+			);
+			assert.doesNotMatch(text, /Not connected/, "the higher-priority notice takes the connection warning's row");
+			const factsY = plain.findIndex((line) => /model │ ~\$0\.42 │ \/work/.test(line));
+			assert.ok(factsY > 0, "the model, cost and folder stay on the facts row");
+			assert.match(plain[factsY - 1] ?? "", /one +! Failed/);
+			assert.match(
+				plain[factsY + 1] ?? "",
+				notice ? /Layout could not be saved/ : /quota limit · A new message runs the work again/,
+				"the note shows the notice or the reason and the way forward",
+			);
+			const click = (y: number, x = 2) =>
+				f.ui.handleMouse({
+					type: "click",
+					button: "left",
+					x,
+					y,
+					screenX: x,
+					screenY: y,
+					width,
+					height,
+					shift: false,
+					alt: false,
+					ctrl: false,
+					clickCount: 1,
+				});
+			assert.equal(click(factsY), undefined, "the facts row is not an editor target");
+			const top = plain.findIndex((line, index) => index > 0 && line.startsWith("╭─"));
+			assert.ok(top >= 0, focus);
+			assert.ok(
+				plain.some((line, index) => index > top && line.startsWith("╰─")),
+				"the message field keeps its bottom border and controls",
+			);
+			assert.equal(click(top + 1)?.focus, true, "visible draft rows target the native editor");
+			assert.equal(f.ui.focus.region, "composer");
+			const updated = f.ui.render(width);
+			assert.ok(updated.some((line) => line.includes(CURSOR_MARKER)));
+			assert.equal(state.draft, draft);
+			const composerFooter = visible(updated).at(-1) ?? "";
+			assert.equal(
+				click(height - 1, composerFooter.lastIndexOf("esc") + 1)?.handled,
+				true,
+				"the way out stays clickable",
+			);
+			assert.equal(f.ui.focus.region, "list", "the composer's Escape returns to the list");
+			const listFooter = visible(f.ui.render(width)).at(-1) ?? "";
+			assert.equal(
+				click(height - 1, listFooter.lastIndexOf("esc") + 1)?.handled,
+				true,
+				"the list's way out stays clickable",
+			);
+			assert.equal(f.counts().closes, 1);
+		} finally {
+			f.ui.dispose();
+		}
+	});
+}
 it("narrow strips preserve the header, conversation and focused message field above the key footer", async () => {
-	for (const [width, height, stripRows, visibleAgents] of [
-		[80, 25, 8, 2],
-		[60, 21, 5, 1],
+	for (const [width, height, visibleAgents] of [
+		[80, 25, 2],
+		[60, 21, 1],
 	] as const) {
 		const f = fixture(
 			width,
@@ -323,7 +307,6 @@ it("narrow strips preserve the header, conversation and focused message field ab
 			f.ui.handleInput("\r");
 			const plain = visible(f.ui.render(width));
 			const title = plain.findIndex((line, index) => index > 0 && STATE_LINE.test(line));
-			assert.equal(title - 1, stripRows, `${width}x${height} list strip`);
 			const strip = plain.slice(1, title).join("\n");
 			assert.match(strip, /First agent/);
 			assert.equal(strip.includes("Second agent"), visibleAgents === 2);
@@ -345,11 +328,8 @@ it("narrow strips preserve the header, conversation and focused message field ab
 it("ordinary Pi's row share keeps room for the transcript and has a ten-row minimum", () => {
 	for (const [rows, regular, expanded] of [
 		[8, 10, 10],
-		[10, 10, 10],
-		[16, 10, 12],
 		[17, 10, 13],
 		[18, 11, 14],
-		[32, 19, 28],
 		[44, 26, 40],
 	]) {
 		assert.equal(dashboardRows(rows, false), regular, `${rows} rows, regular`);

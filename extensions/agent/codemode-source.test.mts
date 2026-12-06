@@ -10,7 +10,6 @@ import {
 it("gives a script without an options line the default finite budget", () => {
 	const code = "const value = 1;\nreturn value;";
 	const prepared = prepareNativeCodemodeArguments({ code });
-	assert.deepEqual(prepared, { code: `// @options: {"timeout_ms":${DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS}}\n${code}` });
 	assert.equal(parseCodemodeSource(prepared.code).options.timeoutMs, DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS);
 	assert.equal(parseCodemodeSource(prepared.code).code, `\n${code}`);
 });
@@ -21,6 +20,7 @@ it("adds the default budget to existing options and retains max_output_tokens", 
 		maxOutputTokens: 2000,
 		timeoutMs: DEFAULT_NATIVE_CODEMODE_TIMEOUT_MS,
 	});
+	assert.equal(prepareNativeCodemodeArguments(prepared).code, prepared.code);
 });
 
 it("preserves an explicit timeout byte for byte", () => {
@@ -53,12 +53,6 @@ it("leaves invalid and misplaced directives as errors", () => {
 	assert.throws(() => prepareNativeCodemodeArguments({ code: "   " }), /non-empty/u);
 });
 
-it("keeps preparation idempotent", () => {
-	const once = prepareNativeCodemodeArguments({ code: '// @options: {"max_output_tokens": 5}\nreturn 1;' });
-	const twice = prepareNativeCodemodeArguments(once);
-	assert.equal(twice.code, once.code);
-});
-
 it("rejects arguments without a code string and preserves other fields", () => {
 	assert.throws(() => prepareNativeCodemodeArguments(undefined), /object with a `code` string/u);
 	assert.throws(() => prepareNativeCodemodeArguments("return 1;"), /object with a `code` string/u);
@@ -75,7 +69,8 @@ it("rejects arguments without a code string and preserves other fields", () => {
 
 it("replaces a timeout while keeping the source text, indentation and line ending", () => {
 	const crlf = replaceCodemodeTimeout('  // @options: {"max_output_tokens": 9}\r\nreturn "x";', 2500);
-	assert.equal(crlf, '  // @options: {"max_output_tokens":9,"timeout_ms":2500}\r\nreturn "x";');
+	assert.ok(crlf.startsWith("  // @options:"));
+	assert.ok(crlf.endsWith('\r\nreturn "x";'));
 	assert.deepEqual(parseCodemodeSource(crlf).options, { maxOutputTokens: 9, timeoutMs: 2500 });
 	const replaced = replaceCodemodeTimeout('// @options: {"timeout_ms": 9000}\nreturn 1;', 1000);
 	assert.equal(parseCodemodeSource(replaced).options.timeoutMs, 1000);

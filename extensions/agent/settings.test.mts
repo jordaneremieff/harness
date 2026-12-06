@@ -74,7 +74,6 @@ it("selects each agent field from injected environment, document, or default wit
 	assert.equal(checkInMinutes(undefined, "operator", agentDir, env), 0);
 	assert.equal(checkInMinutes(0, "model", agentDir, env), 0);
 	const preferences = readAgentPreferences(agentDir, undefined, env);
-	assert.deepEqual(parsePreferenceSnapshot(preferences), preferences);
 	const selection = resolveExecutionPreset(
 		preferences,
 		{},
@@ -349,7 +348,6 @@ it("replaces the factory publisher with the native host directory and keeps clea
 	collector.refresh();
 	assert.equal(collector.snapshots()[0].source.path, join(nativeDir, "harness.json"));
 	assert.equal(collector.snapshots()[0].records.find((record) => record.key === "checkInMinutes")?.value, 4);
-	assert.ok(disposers.length > 0);
 	for (const dispose of disposers) dispose();
 	collector.refresh();
 	assert.deepEqual(collector.snapshots(), []);

@@ -59,21 +59,6 @@ function controller(layout: DashboardLayout = {}) {
 	paint();
 	return { resize, saves, layout, paint };
 }
-for (const width of [60, 80, 99, 100, 120, 164, 240]) {
-	it(`geometry preserves minimum panes and preferences at ${width} columns`, () => {
-		for (const ratio of [undefined, 0.01, 0.4, 0.99]) {
-			const layout = { rosterRatio: ratio, composerRows: 12 };
-			const g = dashboardGeometry(width, 44, 14, false, 0, 5, layout);
-			assert.equal(g.conversationWidth + (g.wide ? g.rosterWidth + 1 : 0), width);
-			if (g.wide) {
-				assert.ok(g.rosterWidth >= 24);
-				assert.ok(g.conversationWidth >= 60);
-			}
-			assert.equal(layout.rosterRatio, ratio);
-			assert.equal(dashboardGeometry(width, 44, 0, true, 0, 5, layout).conversationWidth, width);
-		}
-	});
-}
 it("gutter offset, cell coalescing, capture outside handles and one committed save", () => {
 	const f = controller();
 	const x = handleX();

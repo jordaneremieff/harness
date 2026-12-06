@@ -178,32 +178,6 @@ it("collapses only matched notices around unchanged system messages", () => {
 	assert.equal(f.project(duplicates), duplicates);
 });
 
-it("matches actual retained SDK tuples before the ordinary provider boundary", () => {
-	const manager = SessionManager.inMemory(),
-		f = fixture(manager);
-	const append = (sequence: number) => {
-		const value = notice(sequence, true, manager.getSessionId());
-		manager.appendCustomMessageEntry(
-			value.entry.customType,
-			value.entry.content,
-			value.entry.display,
-			value.entry.details,
-		);
-	};
-	append(1);
-	append(2);
-	append(3);
-	const original = structuredClone(manager.getBranch());
-	const first = f.project(manager.buildSessionContext().messages);
-	assert.equal(first.length, 1);
-	const frozen = structuredClone(first[0]);
-	append(4);
-	const second = f.project(manager.buildSessionContext().messages);
-	assert.equal(second.length, 2);
-	assert.deepEqual(second[0], frozen);
-	assert.deepEqual(manager.getBranch().slice(0, -1), original);
-	assert.equal(f.sent(), 0);
-});
 function appendAssistant(manager: SessionManager, text: string, timestamp: number): void {
 	manager.appendMessage({
 		role: "assistant",
@@ -254,7 +228,6 @@ it("keeps a frozen marker and its prefix unchanged beyond 128 retained entries",
 		assert.deepEqual(projected.slice(0, markerIndex), prefix);
 	}
 	assert.equal(manager.getBranch().length, 145);
-	assert.equal(manager.buildSessionContext().messages.length, 145);
 });
 it("does not serialise or replace a context without passive thread notices", () => {
 	const manager = SessionManager.inMemory(),

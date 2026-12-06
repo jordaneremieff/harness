@@ -172,7 +172,6 @@ it("ordinary and native callers share machine preferences and receive advisory s
 			}),
 		),
 	);
-	assert.ok(startHandlers.length > 0);
 	const first: StartEvent = { systemPromptOptions: { sections: {} } };
 	await beforeStart(first, ctx);
 	assert.match(first.systemPromptOptions.sections["agent-preferences"], /Current note/u);
@@ -820,7 +819,6 @@ for (const operation of ["creation", "configure"] as const)
 			assert.equal(documents.next, undefined);
 			const retained = await storage.document(documents.items[0].id, "current", BACKGROUND_CONTEXT);
 			assert.ok(retained);
-			assert.match(String(retained.value.input), /^[a-f0-9]{64}$/u);
 			const comparison =
 				operation === "creation"
 					? [

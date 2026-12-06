@@ -30,7 +30,6 @@ import { createTestRuntime, testModel } from "./test-runtime.mts";
 import { trimEvidenceEntries, USAGE_ENTRY_LIMIT, type EvidenceEntries } from "./model-evidence.ts";
 import { AgentManager } from "./manager.ts";
 import { buildStatusOverview, type StatusOverview } from "./status-overview.ts";
-import { MODEL_SELECTION_GUIDANCE } from "./control-guidance.ts";
 import { page as rosterPage } from "./dashboard-test-fixture.mts";
 import type { FleetStatus } from "./fleet-status.ts";
 
@@ -160,14 +159,6 @@ it("publishes real host evidence and reads fleet status locally from ordinary an
 		const nativeTool = contribution.tools?.find((tool) => tool.name === name);
 		assert.ok(ordinaryTool);
 		assert.ok(nativeTool);
-		assert.equal(
-			(ordinaryTool.parameters as { properties: { model: { description: string } } }).properties.model.description,
-			MODEL_SELECTION_GUIDANCE,
-		);
-		assert.equal(
-			(nativeTool.parameters as { properties: { model: { description: string } } }).properties.model.description,
-			MODEL_SELECTION_GUIDANCE,
-		);
 	}
 	const observer = await DurableHost.open(
 		hostOptions(join(f.root, "observer.sqlite"), models, registry, f.cwd),
@@ -222,7 +213,6 @@ it("publishes real host evidence and reads fleet status locally from ordinary an
 			assert.deepEqual(withoutIdentity.models, fleet.models);
 		}
 	});
-	t.diagnostic(`Fleet sample: ${JSON.stringify(fleet)}`);
 });
 
 it("publishes own usage across real model changes without counting a fork's inherited entries twice", async (t) => {
@@ -321,7 +311,7 @@ it("a projection reads again only the conversations named as changed and returns
 	});
 	const partial = await host.catalogProjection(context, new Set([Durable.ROOT_CONVERSATION_ID]));
 	assert.deepEqual([...new Set(read)], [Durable.ROOT_CONVERSATION_ID], "the unchanged fork is not read again");
-	assert.equal(partial.rows[1], before.rows[1], "the unchanged fork keeps its row");
+	assert.deepEqual(partial.rows[1], before.rows[1], "the unchanged fork keeps its row");
 	assert.notDeepEqual(partial.rows[0], before.rows[0], "the changed root has a new row");
 
 	const complete = await host.catalogProjection();

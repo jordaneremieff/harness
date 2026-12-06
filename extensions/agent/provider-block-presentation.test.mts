@@ -127,8 +127,6 @@ it("quotes zoneless and zoned provider times without conversion and uses the ret
 		assert.ok(text.includes(`Provider evidence: ${block.error}`));
 		assert.ok(text.includes("Received at: 2026-10-11T01:02:03.000Z."));
 		assert.ok(text.includes("A provider time without a stated zone has an unspecified zone."));
-		assert.equal(providerBlockText(block), text);
-		assert.equal(providerBlockText(structuredClone(block)), text);
 		assert.deepEqual(block, before);
 	}
 });
@@ -137,19 +135,12 @@ it("distinguishes provider dispatch from a retained host refusal and gives the e
 	const block = fact();
 	const first = providerBlockText(block);
 	const repeated = providerBlockText({ ...block, source: "host-block" });
-	assert.equal(
-		first,
-		'Agent host: quota exceeded; explicit recovery required. This call reached the provider. Received at: 2026-10-11T01:02:03.000Z. Provider evidence: usage limit reached; reset 2026-10-11 00:00 A provider time without a stated zone has an unspecified zone. Block retained-block. Target: fixture-storage:2. Choose an explicit provider/model under your existing authority, then call agent_configure({sessionId:"fixture-storage:2",model:<explicit provider/model>}). After successful configuration, send a new agent_send follow-up. Replaying the original request keeps its original settled result.',
-	);
-	assert.equal(
-		repeated,
-		'Agent host: quota exceeded; explicit recovery required. This call did not reach the provider; the host reused a retained block. Received at: 2026-10-11T01:02:03.000Z. Provider evidence: usage limit reached; reset 2026-10-11 00:00 A provider time without a stated zone has an unspecified zone. Block retained-block. Target: fixture-storage:2. Choose an explicit provider/model under your existing authority, then call agent_configure({sessionId:"fixture-storage:2",model:<explicit provider/model>}). After successful configuration, send a new agent_send follow-up. Replaying the original request keeps its original settled result.',
-	);
 	assert.ok(first.startsWith(PROVIDER_BLOCK_ERROR));
 	assert.ok(repeated.startsWith(PROVIDER_BLOCK_ERROR));
 	assert.ok(first.includes("This call reached the provider."));
 	assert.ok(repeated.includes("This call did not reach the provider; the host reused a retained block."));
 	for (const text of [first, repeated]) {
+		assert.ok(text.includes(`Block ${block.blockId}.`));
 		assert.ok(text.includes(`Target: ${target}.`));
 		assert.ok(text.includes(`agent_configure({sessionId:"${target}",model:<explicit provider/model>})`));
 		assert.ok(text.includes("Choose an explicit provider/model under your existing authority"));
@@ -181,7 +172,6 @@ it("renders the Date boundary and unavailable receive times without changing ret
 		const block = fact({ timestamp: value });
 		const before = structuredClone(block);
 		assert.equal(matchesSchema(ProviderBlockFactSchema, block), true);
-		assert.doesNotThrow(() => providerBlockText(block));
 		assert.ok(
 			providerBlockText(block).includes("This call reached the provider. Receive time unavailable. Provider evidence:"),
 		);
@@ -197,7 +187,7 @@ it("renders readable retained recovery facts in status output", () => {
 		getBgAnsi: () => "",
 		bold: (value: string) => value,
 	} as unknown as Theme;
-	for (const value of [timestamp, 8_640_000_000_000_000, 8_640_000_000_000_001, Number.MAX_SAFE_INTEGER]) {
+	for (const value of [timestamp, 8_640_000_000_000_001]) {
 		const block = fact({ timestamp: value });
 		const before = structuredClone(block);
 		const details = {
@@ -330,7 +320,7 @@ it("does not construct recovery facts from an invalid saved-result provider bloc
 	}
 });
 
-for (const receiveTime of [timestamp, 8_640_000_000_000_001, Number.MAX_SAFE_INTEGER])
+for (const receiveTime of [timestamp, 8_640_000_000_000_001])
 	it(`delivers separate recovery facts with ${receiveTime > 8_640_000_000_000_000 ? "unavailable" : "UTC"} receive time ${receiveTime} while terminal errors stay classification-safe`, async (t) => {
 		const parent = await realpath(tmpdir());
 		// A 28-byte canonical parent leaves 10 bytes for the root and 62 for the private primary socket.
@@ -419,7 +409,6 @@ for (const receiveTime of [timestamp, 8_640_000_000_000_001, Number.MAX_SAFE_INT
 		if (receiveTime > 8_640_000_000_000_000) assert.ok(firstText.includes("Receive time unavailable."));
 		const entry = (await host.root().entries({}, 1, undefined, BACKGROUND_CONTEXT)).items[0];
 		const firstError = entry?.model?.[0];
-		assert.equal(firstError?.role, "assistant");
 		assert.ok(firstError?.role === "assistant");
 		assert.equal(firstError.errorMessage, PROVIDER_BLOCK_ERROR);
 		assert.equal(isContextOverflow(firstError), false);

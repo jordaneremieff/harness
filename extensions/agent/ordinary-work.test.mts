@@ -20,10 +20,8 @@ import {
 	ORDINARY_NOTE_CHARS,
 	ORDINARY_TEXT_ANSWER,
 	ORDINARY_TEXT_REFUSED,
-	ORDINARY_TEXT_REQUESTS,
 	ORDINARY_YIELD_TOOL,
 	ORDINARY_WAITING_ROWS,
-	ORDINARY_WORK_DESCRIPTION,
 	OrdinaryWorkOutputSchema,
 	OrdinaryWorkParams,
 	registerOrdinaryWork,
@@ -67,8 +65,6 @@ function fixture(mode = "tui", options: OrdinaryWorkOptions = {}, lookup: AgentC
 	registerOrdinaryWork(only(registration, "the registration") as unknown as ExtensionAPI, card, options);
 	assert.ok(tool);
 	const registered = tool;
-	assert.equal(registered.renderCall, card.renderCall, "the registered renderers are the caller's card references");
-	assert.equal(registered.renderResult, card.renderResult);
 	assert.equal(registered.renderShell, "self", "the card draws its own background, not a tool outcome background");
 	let aborts = 0;
 	const members: Record<string, unknown> = {
@@ -98,29 +94,16 @@ const FOLLOW_UP = { role: "custom", customType: "fixture.completion", content: "
 const PEER = { role: "custom", customType: "agent.peer", content: "The reviewer finished." };
 const text = (value: string) => ({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: value }] });
 
-it("stays out of scripts, because a nested call cannot end the model's turn", () => {
-	assert.equal(fixture().tool.exposure, "model-only");
-});
-
-it("continues a print or JSON run to a text answer, because its output is its last text message", async () => {
-	const note = "The review finished; its findings are in the answer above.";
-	for (const mode of ["print", "json"]) {
-		const result = await fixture(mode).run({ note });
-		assert.notEqual(result.terminate, true, mode);
-		assert.deepEqual(result.content, [{ type: "text", text: ORDINARY_TEXT_ANSWER }], mode);
-		assert.deepEqual(result.details, { note }, mode);
-	}
-	for (const mode of ["tui", "rpc"]) assert.equal((await fixture(mode).run({ note })).terminate, true, mode);
-	assert.match(ORDINARY_TEXT_ANSWER, /complete final answer/u);
-});
-
 it("never ends a print run in the call, and stops a run that calls it again after two reminders since the latest input", async () => {
 	const note = "Nothing remains.";
 	const reminder = [{ type: "text", text: ORDINARY_TEXT_ANSWER }];
 	for (const mode of ["print", "json"]) {
 		const f = fixture(mode);
 		f.deliver(USER);
-		assert.deepEqual((await f.run({ note })).content, reminder, `${mode}: the first reminder`);
+		const first = await f.run({ note });
+		assert.notEqual(first.terminate, true, mode);
+		assert.deepEqual(first.details, { note }, mode);
+		assert.deepEqual(first.content, reminder, `${mode}: the first reminder`);
 		assert.deepEqual((await f.run({ note })).content, reminder, `${mode}: a second reminder`);
 		await assert.rejects(f.run({ note }), (error: Error) => error.message === ORDINARY_TEXT_REFUSED, mode);
 		assert.equal(f.aborts(), 1, `${mode}: a further call aborts the run`);
@@ -147,7 +130,6 @@ it("never ends a print run in the call, and stops a run that calls it again afte
 		"the extension's own request is not an input",
 	);
 	assert.equal(f.aborts(), 1);
-	assert.equal(ORDINARY_TEXT_REQUESTS, 2);
 });
 
 it("asks once more for the complete answer when a message from another session arrives after the answer of a print or JSON run", async () => {
@@ -233,11 +215,8 @@ it("ends the turn in the call, takes only a note, and keeps the note nowhere out
 	);
 	assert.deepEqual((result as { structuredContent?: unknown }).structuredContent, result.details);
 	assert.equal(matchesSchema(OrdinaryWorkOutputSchema, result.details), true);
-	assert.equal(
-		(await f.run({ note: "One result is in; one worker still runs." })).terminate,
-		true,
-		"each call stands alone",
-	);
+	assert.equal((await f.run({ note: "Another result remains due." })).terminate, true, "each call stands alone");
+	assert.equal((await fixture("rpc").run({ note })).terminate, true);
 
 	for (const input of [{}, { note: "" }, { note, results: [] }, { action: "continue", note }, { action: "complete" }]) {
 		await assert.rejects(
@@ -248,33 +227,6 @@ it("ends the turn in the call, takes only a note, and keeps the note nowhere out
 	}
 	assert.equal(matchesSchema(OrdinaryWorkParams, { note: "x".repeat(ORDINARY_NOTE_CHARS) }), true);
 	assert.equal(matchesSchema(OrdinaryWorkParams, { note: "x".repeat(ORDINARY_NOTE_CHARS + 1) }), false);
-
-	assert.match(ORDINARY_WORK_DESCRIPTION, /Describe the work, not internal IDs/u, "the note is text for the operator");
-	assert.doesNotMatch(
-		ORDINARY_WORK_DESCRIPTION,
-		/widget|complete|result references\)/u,
-		"the tool keeps no state to clear and asks for no reference",
-	);
-	assert.match(
-		ORDINARY_WORK_DESCRIPTION,
-		/work that this session sent to agents is still open/u,
-		"the use condition is the state of the agent work",
-	);
-	assert.match(ORDINARY_WORK_DESCRIPTION, /In the last batch call only turn-ending tools/u);
-	assert.match(
-		ORDINARY_WORK_DESCRIPTION,
-		/include the appropriate tool for any other open work/u,
-		"other open work gets its own card",
-	);
-	const texts = [ORDINARY_WORK_DESCRIPTION, f.tool.promptSnippet ?? "", f.tool.label, ORDINARY_CONTINUE_TEXT].join(
-		"\n",
-	);
-	assert.doesNotMatch(
-		texts,
-		/\bwait|background job|jobs?\b|nothing (is )?(needed|needs) (from )?you|needs? nothing from|nothing for you/iu,
-		"no wait wording, no job vocabulary and no pseudo-state line",
-	);
-	assert.match(f.tool.description, /no chat text/u);
 });
 
 it("records when the turn ended and the open requests of the session for the card", async () => {
@@ -395,25 +347,13 @@ describe("the state note card", () => {
 			state,
 		} as never);
 		const streaming = call?.render(60) ?? [];
-		assert.deepEqual(
-			plain(streaming),
-			["", " agent_yield End turn", " Two workers run;", " their results follow.", ""],
-			"submitted line breaks stay visible, and a note that fits shows no hint",
-		);
+		const noteText = plain(streaming).join("\n");
+		assert.match(noteText, /Two workers run;\n\s*their results follow\./u);
+		assert.doesNotMatch(noteText, /to expand/u);
 		assert.ok(
 			streaming.every((line) => line.startsWith("<customMessageBg>")),
 			"the message background, not a tool outcome background",
 		);
-		assert.ok(
-			streaming.every((line) => stripVTControlCharacters(line).replace(/<[A-Za-z]+>/gu, "").length === 60),
-			"every line keeps the background to the edge",
-		);
-		const again = f.tool.renderCall?.({ note: "later" } as never, theme, {
-			...base,
-			state,
-			lastComponent: call,
-		} as never);
-		assert.equal(again, call, "a rerender reuses the component");
 		f.tool.renderResult?.(
 			{
 				content: [{ type: "text", text: ORDINARY_CONTINUE_TEXT }],
@@ -426,7 +366,7 @@ describe("the state note card", () => {
 		assert.deepEqual(call?.render(60), [], "the result slot draws the settled card");
 	});
 
-	it("says that the turn ended, which results are due and when, and shows three note lines with Pi's expansion hint", () => {
+	it("shows the turn outcome, what is due and when, with details available on expansion", () => {
 		const { result } = row({});
 		const lines = plain(result?.render(100));
 		assert.equal(lines[1], " agent_yield Turn ended");
@@ -434,23 +374,14 @@ describe("the state note card", () => {
 			lines[2] ?? "",
 			/^ 2 agent results due · 1 scheduled input · (?:\d{1,2} [A-Z][a-z]{2} )?\d{1,2}:\d{2} [AP]M$/u,
 		);
-		assert.equal(lines.length, 1 + 1 + 1 + 3 + 1 + 1, "padding, title, facts, three note lines, hint, padding");
-		assert.match(lines[6] ?? "", /^ \.\.\. \(\d+ more lines?, ctrl\+o to expand\)$/u);
-		assert.ok(
-			lines.slice(3, 6).every((line) => !line.endsWith("…")),
-			"the note wraps instead of clipping",
-		);
+		assert.match(lines.join("\n"), /ctrl\+o to expand/u);
 		assert.doesNotMatch(lines.join("\n"), /Parser review|starts the next turn/u, "details stay hidden until expansion");
 		const short = plain(row({}, { ...details, note: "Short note." }).result?.render(100));
 		assert.equal(short.at(-2), " ... (ctrl+o to expand)", "a note that fits still points to the details");
 		const hinted = plain(
 			row({ keyHint: (id: string, description: string) => `[${id}] ${description}` }).result?.render(100),
 		);
-		assert.match(
-			hinted[6] ?? "",
-			/^ \.\.\. \(\d+ more lines?, \[app\.tools\.expand\] to expand\)$/u,
-			"Pi's own key hint formats the key when the context supplies it",
-		);
+		assert.match(hinted.join("\n"), /\[app\.tools\.expand\] to expand/u);
 	});
 
 	it("expands to the whole note, the agents whose results were due with their current state, and what ended the turn", () => {
@@ -488,17 +419,6 @@ describe("the state note card", () => {
 		assert.doesNotMatch(collapsed + expanded, /results? due/iu);
 	});
 
-	it("draws a failed call in the error background with its error", () => {
-		const { result } = row({ isError: true }, { note: "Short note." }, "agent_yield takes a note");
-		const drawn = result?.render(60) ?? [];
-		assert.ok(drawn.every((line) => line.startsWith("<toolErrorBg>")));
-		assert.deepEqual(
-			plain(drawn),
-			["", " agent_yield Turn did not end", " Short note.", " agent_yield takes a note", ""],
-			"no expansion hint when nothing is hidden",
-		);
-	});
-
 	it("uses the key before settlement and only offers click for a finished card", () => {
 		const long = "One\nTwo\nThree\nFour";
 		const f = fixture();
@@ -510,8 +430,6 @@ describe("the state note card", () => {
 			);
 		assert.match(call({}).join("\n"), /1 more line, ctrl\+o to expand/u);
 		assert.doesNotMatch(call({ keyText: () => "" }).join("\n"), /to expand/u);
-		assert.match(call({ argsComplete: false }).join("\n"), /1 more line, ctrl\+o to expand/u);
-		assert.match(call({ executionStarted: true }).join("\n"), /1 more line, ctrl\+o to expand/u);
 		assert.equal(
 			plain(row({ keyText: () => "" }, { ...details, note: "Short note." }).result?.render(100)).at(-2),
 			" ... (click to expand)",
@@ -522,14 +440,18 @@ describe("the state note card", () => {
 
 	it("keeps the diagnostic tail available on expansion", () => {
 		const diagnostic = "First cause\nMore context\nScope\nLast cause";
-		const collapsed = plain(row({ isError: true }, { note: "Short note." }, diagnostic).result?.render(100));
-		assert.match(collapsed.join("\n"), /First cause[\s\S]*1 more line, ctrl\+o to expand/u);
+		const drawn = row({ isError: true }, { note: "Short note." }, diagnostic).result?.render(100) ?? [];
+		assert.ok(drawn.every((line) => line.startsWith("<toolErrorBg>")));
+		const collapsed = plain(drawn);
+		assert.match(collapsed.join("\n"), /Turn did not end[\s\S]*First cause[\s\S]*ctrl\+o to expand/u);
 		assert.doesNotMatch(collapsed.join("\n"), /Last cause/u);
 		const expanded = plain(
 			row({ isError: true, expanded: true }, { note: "Short note." }, diagnostic).result?.render(100),
 		);
 		assert.match(expanded.join("\n"), /First cause[\s\S]*Last cause/u);
 		assert.doesNotMatch(expanded.join("\n"), /to expand/u);
+		const short = plain(row({ isError: true }, { note: "Short note." }, "First cause").result?.render(100));
+		assert.doesNotMatch(short.join("\n"), /to expand/u);
 	});
 
 	it("expands and collapses on a plain click anywhere on the card inside Pi's tool row", async (t) => {

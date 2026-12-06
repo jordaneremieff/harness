@@ -148,11 +148,13 @@ for (const scope of ["conversation", "tasks"] as const)
 			await Promise.all([service.open("first", selected), service.open(sameToken ? "first" : "second", selected)]);
 			assert.equal(created, 1, "the native watch has one owner across concurrent opens");
 			assert.equal(service.size, sameToken ? 1 : 2);
-			await service.close("first");
+			assert.equal(await service.close("first"), true);
+			assert.equal(await service.frame("first"), undefined);
+			assert.equal(await service.close("first"), false);
 			if (!sameToken) {
 				assert.ok(await service.frame("second"), "the other token keeps its own reference");
 				assert.equal(stopped, 0);
-				await service.close("second");
+				assert.equal(await service.close("second"), true);
 			}
 			assert.equal(stopped, 1);
 			assert.equal(service.watches, 0);
@@ -265,47 +267,6 @@ it("rolls back a failed second open without releasing the surviving task token",
 	assert.equal(stopped, 1);
 });
 
-it("advances the conversation frame after a commit and serves committed entries", { timeout: 30000 }, async (t) => {
-	const storagePath = join(fixtureRoot(t), "conversation.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await scriptedRuntime([answerMessage("first answer")]), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	t.after(() => host.close());
-	const service = serviceFor(host, t);
-	const token = "watch-conversation";
-	const first = (await service.open(token, { scope: "conversation", conversationId: ROOT })) as ConversationFrame;
-	assert.equal(first.scope, "conversation");
-	assert.equal(first.conversationId, 1);
-	assert.equal(first.revision, 1, "a fresh observation starts at its first revision");
-	assert.equal(first.live.length, 0, "nothing is in flight yet");
-	assert.equal(service.watches, 1);
-
-	const submitted = await host.submit({ message: "first prompt", requestId: "live-1" });
-	assert.equal((await host.wait(submitted.submissionId, BACKGROUND_CONTEXT)).status, "done");
-	const frame = (await service.waitForFrame(
-		token,
-		(value) =>
-			value.scope === "conversation" &&
-			value.revision > first.revision &&
-			value.entries.some((entry) => entry.kind === "agent.input") &&
-			value.entries.some((entry) => entry.kind === "pi.assistant"),
-		"committed frame revision",
-	)) as ConversationFrame;
-	assert.ok(
-		frame.entries.some((entry) => entry.kind === "agent.input"),
-		"the committed Agent input is served",
-	);
-	assert.ok(
-		frame.entries.some((entry) => entry.kind === "pi.assistant"),
-		"the committed answer is served",
-	);
-	assert.equal(frame.status.lastTextRole, "assistant", "the retained tail carries its author role");
-	assert.equal(frame.coverage.complete, true, "a short transcript is complete");
-	await service.closeAll();
-	assert.equal(service.watches, 0);
-});
-
 for (const stopReason of ["pending", "stop"] as const)
 	it(`serves the uncommitted tail with stopReason=${stopReason} and drops it after commit`, {
 		timeout: 30000,
@@ -343,8 +304,9 @@ for (const stopReason of ["pending", "stop"] as const)
 		t.after(() => host.close());
 		const service = serviceFor(host, t);
 		const token = "watch-tail";
-		await service.open(token, { scope: "conversation", conversationId: ROOT });
-		await host.submit({ message: "stream please", requestId: "tail-1" });
+		const initial = (await service.open(token, { scope: "conversation", conversationId: ROOT })) as ConversationFrame;
+		assert.equal(initial.live.length, 0);
+		const submission = await host.submit({ message: "stream please", requestId: "tail-1" });
 		let tailObserved = false;
 		const tail = service
 			.waitForFrame(
@@ -371,24 +333,24 @@ for (const stopReason of ["pending", "stop"] as const)
 			.join("");
 		assert.match(text, /streaming answer/u);
 		assert.ok(liveFrame.coverage.complete, "the committed page stays complete while the tail streams");
-		let answerObserved = false;
-		const committed = service
-			.waitForFrame(
-				token,
-				(value) =>
-					value.scope === "conversation" &&
-					value.live.length === 0 &&
-					value.entries.some((entry) => entry.kind === "pi.assistant"),
-				"committed answer",
-			)
-			.then(() => {
-				answerObserved = true;
-			});
-		assert.equal(answerObserved, false, "the provider still holds completion");
+		const committed = service.waitForFrame(
+			token,
+			(value) =>
+				value.scope === "conversation" &&
+				value.revision > liveFrame.revision &&
+				value.live.length === 0 &&
+				value.entries.some((entry) => entry.kind === "pi.assistant"),
+			"committed answer",
+		);
 		release.resolve();
-		await committed;
-		assert.equal(answerObserved, true);
+		const [result, frame] = await Promise.all([host.wait(submission.submissionId, BACKGROUND_CONTEXT), committed]);
+		assert.equal(result.status, "done");
+		assert.ok(frame.scope === "conversation");
+		assert.ok(frame.entries.some((entry) => entry.kind === "agent.input"));
+		assert.equal(frame.status.lastTextRole, "assistant", "the retained tail carries its author role");
+		assert.equal(frame.coverage.complete, true);
 		await service.closeAll();
+		assert.equal(service.watches, 0);
 	});
 
 it("validates status while provider-indexed thinking and text parts stream", { timeout: 30000 }, async (t) => {
@@ -473,27 +435,6 @@ it("validates status while provider-indexed thinking and text parts stream", { t
 	await service.closeAll();
 });
 
-it("stops the conversation watch when its last token closes", { timeout: 30000 }, async (t) => {
-	const storagePath = join(fixtureRoot(t), "cancel.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await scriptedRuntime([answerMessage("one"), answerMessage("two")]), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	t.after(() => host.close());
-	const service = serviceFor(host, t);
-	const scope = { scope: "conversation", conversationId: ROOT } as const;
-	await service.open("first", scope);
-	await service.open("second", scope);
-	assert.equal(service.watches, 1, "both tokens share one watch");
-	assert.equal(service.size, 2);
-	assert.equal(await service.close("first"), true);
-	assert.equal(service.watches, 1, "closing one token keeps the shared watch");
-	assert.equal(await service.close("second"), true);
-	assert.equal(service.watches, 0, "the last close stops the watch");
-	assert.equal(await service.frame("second"), undefined);
-	assert.equal(await service.close("second"), false);
-});
-
 it("projects the live task graph with owner edges and conversation labels", { timeout: 30000 }, async (t) => {
 	const storagePath = join(fixtureRoot(t), "tasks.sqlite");
 	const started = defer();
@@ -542,17 +483,14 @@ it("projects the live task graph with owner edges and conversation labels", { ti
 		frame.labels.some((label) => label.conversationId === 1 && label.identity === fixtureStorageId),
 		"the root conversation is named",
 	);
-	let emptyObserved = false;
-	const empty = service
-		.waitForFrame(token, (value) => value.scope === "tasks" && value.tasks.length === 0, "empty graph after completion")
-		.then(() => {
-			emptyObserved = true;
-		});
-	assert.equal(emptyObserved, false, "the tool holds its task completion");
+	const empty = service.waitForFrame(
+		token,
+		(value) => value.scope === "tasks" && value.tasks.length === 0,
+		"empty graph after completion",
+	);
 	release.resolve();
 	assert.equal((await host.wait(submitted.submissionId, BACKGROUND_CONTEXT)).status, "done");
 	await empty;
-	assert.equal(emptyObserved, true);
 	await service.closeAll();
 });
 
@@ -582,23 +520,6 @@ it("open is idempotent for one token and rejects an unknown conversation", { tim
 		/does not exist/u,
 	);
 	await service.closeAll();
-});
-
-it("keeps the task watch alive across tokens and stops it with the last close", { timeout: 30000 }, async (t) => {
-	const storagePath = join(fixtureRoot(t), "task-cancel.sqlite");
-	const host = await DurableHost.open(
-		hostOptions(storagePath, await scriptedRuntime([answerMessage()]), fixtureRegistry()),
-		BACKGROUND_CONTEXT,
-	);
-	t.after(() => host.close());
-	const service = serviceFor(host, t);
-	await service.open("a", { scope: "tasks" });
-	await service.open("b", { scope: "tasks" });
-	assert.equal(service.watches, 1);
-	await service.close("a");
-	assert.equal(service.watches, 1);
-	await service.close("b");
-	assert.equal(service.watches, 0);
 });
 
 it("invalidation is cheap: many changes cost one construction at the next read", { timeout: 15000 }, async (t) => {

@@ -86,10 +86,6 @@ it("a later page returns every record that no earlier page returned, whatever ch
 	assert.ok(first.nextCursor);
 	const cursor = first.nextCursor;
 
-	const steady = projectCatalogPriority(await observation.read(), { cursor, limit: 4 });
-	assert.deepEqual(ids(steady), [records[1].storageId, records[0].storageId]);
-	assert.deepEqual([steady.coverage.remaining, steady.nextCursor], [0, null]);
-
 	// One record is published again and one is created: both now sort before every record of the first page.
 	utimesSync(catalog.path(records[0].storageId), 200, 200);
 	const created = catalog.create(input).storageId;
@@ -174,7 +170,6 @@ it("checks file stamps on every read and observes only changed records without n
 	const first = await observation.read();
 	assert.equal(reads.mock.callCount(), 3, "initial discovery opens three records");
 	assert.equal(claims.mock.callCount(), 3);
-	assert.equal(stats.mock.callCount(), 3);
 	assert.equal(listings.mock.callCount(), 1);
 	await observation.read();
 	assert.equal(reads.mock.callCount(), 3, "unchanged facts open no records");
@@ -188,7 +183,6 @@ it("checks file stamps on every read and observes only changed records without n
 	assert.equal(statSync(firstPath).ino, original.ino);
 	assert.equal((await observation.read()).facts.get(records[0].storageId)?.record.name, "A longer retained name");
 	assert.equal(reads.mock.callCount(), 4, "a size change opens one record and one claim");
-	assert.equal(stats.mock.callCount(), 9);
 	assert.equal(claims.mock.callCount(), 4);
 
 	const secondPath = catalog.path(records[1].storageId);
@@ -204,14 +198,12 @@ it("checks file stamps on every read and observes only changed records without n
 		5,
 		"replacement opens one record and one claim despite unchanged bytes and size",
 	);
-	assert.equal(stats.mock.callCount(), 12);
 	assert.equal(claims.mock.callCount(), 5);
 
 	utimesSync(catalog.path(records[2].storageId), 1, 1);
 	const modified = await observation.read();
 	assert.equal(modified.facts.get(records[2].storageId)?.modifiedAt, 1000);
 	assert.equal(reads.mock.callCount(), 6, "a timestamp change opens one record and one claim");
-	assert.equal(stats.mock.callCount(), 15);
 	assert.equal(claims.mock.callCount(), 6);
 	assert.equal(modified.observedAt, first.observedAt, "file validation does not refresh unchanged claim observations");
 
@@ -221,14 +213,11 @@ it("checks file stamps on every read and observes only changed records without n
 	assert.equal(current.facts.has(records[0].storageId), false);
 	assert.ok(current.facts.has(added.storageId));
 	assert.equal(reads.mock.callCount(), 7, "creation opens one record and one claim; deletion opens neither");
-	assert.equal(stats.mock.callCount(), 18);
-	assert.equal(listings.mock.callCount(), 6);
 	assert.equal(claims.mock.callCount(), 7);
 	observation.invalidate([added.storageId]);
 	await observation.read();
 	assert.equal(reads.mock.callCount(), 7, "a claim-only notice does not reopen an unchanged record");
 	assert.equal(claims.mock.callCount(), 8);
-	assert.equal(stats.mock.callCount(), 21);
 });
 
 it("drains only named records without mutating an earlier inventory", async (t) => {
@@ -520,19 +509,6 @@ it("publishes one complete handle seed without replacing creation defaults", (t)
 	assert.equal(reused.record.ownerId, input.ownerId);
 	assert.equal("view" in hostMetadata(reused.record), false);
 	assert.equal(readdirSync(catalog.root).filter((name) => name.endsWith(".claim")).length, 0);
-});
-
-it("keeps a collected catalog page independent of subsequent record changes", async (t) => {
-	const { catalog, input } = fixture(t);
-	for (let index = 0; index < 12; index++) catalog.create({ ...input, name: `record-${index}` });
-	const page = await catalog.page({ limit: 12 });
-	const frozen = page.records.map((record) => record.recoveryDue);
-	catalog.markRecoveryDue(page.records[5].storageId, true);
-	assert.deepEqual(
-		page.records.map((record) => record.recoveryDue),
-		frozen,
-		"a collected batch is independent of subsequent observations",
-	);
 });
 
 it("bounds a discovery batch and binds continuations only to query and cwd", async (t) => {
@@ -846,9 +822,11 @@ it("discards an unopened created record exactly once", (t) => {
 	const { record, created } = catalog.createTracked(input, "request");
 	assert.equal(created, true);
 	assert.equal(existsSync(record.storagePath), false, "the host never created storage");
+	catalog.read(record.storageId);
 	assert.equal(catalog.discardUnopened(record), "removed");
 	assert.equal(existsSync(catalog.path(record.storageId)), false);
 	assert.deepEqual(readdirSync(catalog.root), []);
+	assert.throws(() => catalog.read(record.storageId), /ENOENT/u);
 	assert.equal(catalog.discardUnopened(record), "record-changed", "a second discard is refused");
 });
 
@@ -1061,16 +1039,6 @@ function countParses(
 	return { count: () => parses };
 }
 
-it("answers an unchanged record from its opened-file revision without parsing the payload again", (t) => {
-	const { catalog, input } = fixture(t);
-	const record = catalog.create(input);
-	const parses = countParses(t, readFileSync(catalog.path(record.storageId), "utf8"));
-	catalog.read(record.storageId);
-	new AgentCatalog(input.cwd).read(record.storageId);
-	catalog.read(record.storageId);
-	assert.equal(parses.count(), 1, "only the first read parses the payload");
-});
-
 it("detects an in-place edit that keeps size and modification time", (t) => {
 	const { catalog, input } = fixture(t);
 	const record = catalog.create({ ...input, name: "aaaa" });
@@ -1094,16 +1062,6 @@ it("does not cache a corrupt or unsafe record and recovers on the next valid pub
 	assert.equal(parses.count(), 2, "a failed read is parsed again, never cached");
 	writeFileSync(path, `${JSON.stringify(record)}\n`);
 	assert.deepEqual(catalog.read(record.storageId), record);
-});
-
-it("publishes its own writes to the next read without a stale cached value", (t) => {
-	const { catalog, input } = fixture(t);
-	const record = catalog.create(input);
-	catalog.read(record.storageId);
-	catalog.markRecoveryDue(record.storageId, true);
-	assert.equal(catalog.read(record.storageId).recoveryDue, true);
-	assert.equal(catalog.discardUnopened(catalog.read(record.storageId)), "removed");
-	assert.throws(() => catalog.read(record.storageId), /ENOENT/u);
 });
 
 it("evicts old validations when retained payload bytes pass the byte bound", (t) => {

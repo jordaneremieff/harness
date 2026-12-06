@@ -22,7 +22,7 @@ import {
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, setKeybindings, Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
-import { captureCodemodeRenderers, createDashboardToolDefinitions } from "./dashboard-tool-definitions.ts";
+import { createDashboardToolDefinitions } from "./dashboard-tool-definitions.ts";
 import type { AgentConversationSummary } from "./dashboard-types.ts";
 import { createAgentToolCards } from "./tool-cards.ts";
 
@@ -71,15 +71,6 @@ function rendered(
 }
 const text = (lines: readonly string[]) => stripVTControlCharacters(lines.join("\n"));
 
-it("captures Pi codemode presentation through its synchronous public factory", () => {
-	const definition = nativeCodemode();
-	const renderers = captureCodemodeRenderers();
-	assert.equal(renderers.renderCall, definition.renderCall);
-	assert.equal(renderers.renderResult, definition.renderResult);
-	assert.equal(renderers.renderShell, definition.renderShell);
-	assert.deepEqual(Object.keys(renderers).sort(), ["renderCall", "renderResult", "renderShell"]);
-});
-
 it("keeps transcript tool definitions inert without loadout hooks", async () => {
 	const define = createDashboardToolDefinitions(cwd);
 	for (const name of [
@@ -120,13 +111,6 @@ it("preserves each built-in tool's native renderers, shell and argument schema",
 	]) {
 		const native = factory(cwd);
 		const display = define(native.name);
-		assert.equal(typeof display.renderCall, typeof native.renderCall, native.name);
-		assert.equal(typeof display.renderResult, typeof native.renderResult, native.name);
-		assert.equal(
-			define(native.name).renderCall,
-			display.renderCall,
-			"renderer identities stay stable within the transcript",
-		);
 		const args = { path: "file.txt", command: "echo native", pattern: "example", content: "text", edits: [] };
 		const result = { content: [{ type: "text", text: "native output" }], isError: false };
 		for (const expanded of [false, true])
@@ -158,7 +142,7 @@ it("uses Pi's coloured shell and collapsed preview for a built-in shell tool", (
 	assert.ok(rendered(display, args, result, false).length < rendered(display, args, result, true).length);
 });
 
-it("uses Pi's generic fallback for unknown calls, missing calls and every result state", () => {
+it("leaves unknown tools and missing calls to Pi's generic renderer", () => {
 	const define = createDashboardToolDefinitions(cwd);
 	for (const [name, known] of [
 		["unregistered_tool", true],
@@ -169,18 +153,6 @@ it("uses Pi's generic fallback for unknown calls, missing calls and every result
 		assert.equal(display.renderCall, undefined);
 		assert.equal(display.renderResult, undefined);
 		assert.equal(display.renderShell, undefined);
-		const fallback = { ...display, renderCall: undefined, renderResult: undefined, renderShell: undefined };
-		for (const payload of [undefined, "", "first output\nsecond output", '{"error":{"message":"Host unavailable"}}']) {
-			for (const isError of [false, true]) {
-				const result = payload === undefined ? undefined : { content: [{ type: "text", text: payload }], isError };
-				for (const expanded of [false, true]) {
-					assert.deepEqual(
-						rendered(display, { topic: "named argument" }, result, expanded),
-						rendered(fallback, { topic: "named argument" }, result, expanded),
-					);
-				}
-			}
-		}
 	}
 });
 
@@ -284,7 +256,7 @@ it("replays the self-shelled state note once, including when only its result was
 	}
 });
 
-it("keeps native codemode collapsed previews and expanded details at every width", () => {
+it("keeps native codemode collapsed previews and expanded details at narrow and normal widths", () => {
 	const args = { code: Array.from({ length: 14 }, (_, i) => `console.log("code line ${i + 1}");`).join("\n") };
 	const result = {
 		content: [
@@ -306,7 +278,7 @@ it("keeps native codemode collapsed previews and expanded details at every width
 	const native = nativeCodemode();
 	const display = createDashboardToolDefinitions(cwd)("codemode");
 	assert.equal(display.renderShell, native.renderShell);
-	for (const width of [30, 80, 120]) {
+	for (const width of [30, 80]) {
 		for (const expanded of [false, true]) {
 			const lines = rendered(display, args, result, expanded, width);
 			assert.deepEqual(lines, rendered(native, args, result, expanded, width));

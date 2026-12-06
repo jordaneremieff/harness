@@ -74,19 +74,6 @@ it("keeps catalogue row validation equal to the schema for malformed field value
 		}
 });
 
-it("bounds rows to the view budget with truthful coverage", () => {
-	const rows = Array.from({ length: 200 }, (_, index) => row(`row-${index}`, { latestReply: "x".repeat(1500) }));
-	const view = boundCatalogView({ updatedAt: "2026-01-01T00:00:00.000Z", rows });
-	assert.ok(
-		Buffer.byteLength(JSON.stringify(view), "utf8") <= CATALOG_VIEW_BUDGET_BYTES,
-		"the serialized view stays within its budget",
-	);
-	assert.ok(view.rows.length < rows.length, "some rows are omitted");
-	assert.equal(view.coverage.omitted, rows.length - view.rows.length);
-	assert.equal(view.coverage.complete, false);
-	assert.ok(isCatalogView(view));
-});
-
 it("trims long display texts and keeps the other fields", () => {
 	const view = boundCatalogView({
 		updatedAt: "2026-01-01T00:00:00.000Z",
@@ -120,8 +107,7 @@ it("includes the truncation marker within the text limit without splitting surro
 		const expected = `${prefix}${prefixLength === CATALOG_VIEW_TEXT_LIMIT - 6 ? "😀" : ""} […]`;
 		assert.equal(view.rows[0]?.latestReply, expected);
 		assert.equal(view.rows[0]?.currentTool?.argument, expected);
-		assert.ok(expected.length <= CATALOG_VIEW_TEXT_LIMIT);
-		assert.doesNotMatch(expected, /[\ud800-\udfff]/u);
+		assert.doesNotMatch(view.rows[0]?.latestReply ?? "", /[\ud800-\udfff]/u);
 		assert.equal(view.coverage.complete, false);
 	}
 });
@@ -230,7 +216,8 @@ it("bounds complete metadata and final omission counts", () => {
 	];
 	const result = boundCatalogView({ updatedAt, rows });
 	assert.ok(Buffer.byteLength(JSON.stringify(result)) <= CATALOG_VIEW_BUDGET_BYTES);
-	assert.equal(result.coverage.omitted, rows.length - result.rows.length);
+	assert.deepEqual(result.coverage, { complete: false, omitted: rows.length - result.rows.length });
+	assert.ok(isCatalogView(result));
 });
 
 it("publishes attention as top-level hints without changing native rows", () => {

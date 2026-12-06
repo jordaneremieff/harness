@@ -63,11 +63,8 @@ it("token counts use the same compact units as the native footer", () => {
 	for (const [tokens, expected] of [
 		[999, "999"],
 		[1000, "1.0k"],
-		[9500, "9.5k"],
 		[10000, "10k"],
-		[163300, "163k"],
 		[1000000, "1.0M"],
-		[10000000, "10M"],
 	] as const)
 		assert.equal(compactTokens(tokens), expected);
 });

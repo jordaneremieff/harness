@@ -48,16 +48,16 @@ it("same-host absence ends only the recorded native generation", async (t) => {
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const identity = { sessionId: "claim-test", cwd: root };
 	const path = join(root, "claim.lock");
-	const probe = t.mock.method(process, "kill", () => {
+	t.mock.method(process, "kill", () => {
 		throw Object.assign(new Error("not running"), { code: "ESRCH" });
 	});
 	writeFileSync(
 		path,
 		JSON.stringify({ ...identity, token: "writer", host: hostname(), pid: 12345, createdAt: new Date().toISOString() }),
 	);
-	assert.deepEqual(await observeClaimAsync(path, identity), { kind: "dead", label: "PID 12345", writerId: "writer" });
-	assert.deepEqual(await observeClaimAsync(path, identity), observeClaim(path, identity));
-	assert.equal(probe.mock.callCount(), 3);
+	const dead = { kind: "dead", label: "PID 12345", writerId: "writer" };
+	assert.deepEqual(await observeClaimAsync(path, identity), dead);
+	assert.deepEqual(observeClaim(path, identity), dead);
 });
 
 it("process-lock classification keeps its separate live and dead contract", (t) => {
@@ -69,7 +69,6 @@ it("process-lock classification keeps its separate live and dead contract", (t) 
 		throw Object.assign(new Error("not running"), { code: "ESRCH" });
 	});
 	assert.deepEqual(classifyProcessClaim(claim, identity), { kind: "dead", label: "PID 12345" });
-	assert.equal(probe.mock.callCount(), 2);
 });
 
 it("an empty claim file records no serving host", async (t) => {

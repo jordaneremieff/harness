@@ -156,7 +156,6 @@ it("accumulates concurrent identity notices and makes unknown or overflowing cha
 	await notices.waitFor(
 		(events) => events.some((event) => !event) || identities.every((id) => events.some((event) => event?.includes(id))),
 	);
-	assert.ok(notices.some((event) => !event) || identities.every((id) => notices.some((event) => event?.includes(id))));
 	assert.equal(catalogChange(["unknown"]), undefined);
 	assert.equal(catalogChange([]), undefined);
 	const count = notices.length;

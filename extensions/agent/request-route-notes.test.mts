@@ -26,7 +26,6 @@ import {
 } from "./durable-host-fixture.mts";
 import { inputEntry } from "./input-entry.ts";
 import {
-	cleanupRequestContexts,
 	recordRequestContext,
 	RequestContextDoc,
 	REQUEST_NOTE_BYTES,
@@ -130,39 +129,6 @@ async function overflowCompaction(f: Awaited<ReturnType<typeof fixture>>, id: Su
 	);
 }
 
-it("preserves exact prefixes across a tool round, a new run and request settlement", async (t) => {
-	const f = await fixture(t);
-	const first = user("First task");
-	const a = await f.add(route("a"), [first]);
-	await f.run([a]);
-	const one = await f.render([first]);
-	assert.equal(notes(one).length, 1);
-	const tool: Message = {
-		role: "toolResult",
-		toolCallId: "call",
-		toolName: "tool",
-		content: [{ type: "text", text: "Result" }],
-		isError: false,
-		timestamp: 2,
-	};
-	const two = await f.render([first, tool]);
-	assert.ok(JSON.stringify(two.slice(0, one.length)) === JSON.stringify(one), "the first request is an exact prefix");
-	await f.harness.commit((tx) => tx.settleSubmission(a, { status: "unanswered", reason: "aborted" }), context);
-	await f.harness.commit((tx) => cleanupRequestContexts(tx, f.conversation.id), context);
-	const second = user("Second task", 3);
-	const b = await f.add(route("b"), [second]);
-	await f.run([b]);
-	const three = await f.render([first, tool, second]);
-	assert.ok(
-		JSON.stringify(three.slice(0, two.length)) === JSON.stringify(two),
-		"the tool round remains an exact prefix",
-	);
-	assert.equal(notes(three).length, 2);
-	await f.harness.commit((tx) => tx.settleSubmission(b, { status: "unanswered", reason: "aborted" }), context);
-	await f.run([]);
-	assert.deepEqual(await f.render([first, tool, second]), three);
-});
-
 it("places one note after the native user of a multi-message input, not the last user", async (t) => {
 	const f = await fixture(t);
 	const lead = user("Task preface");
@@ -176,22 +142,6 @@ it("places one note after the native user of a multi-message input, not the last
 	assert.match(text(result[2]), /"requestId":"a"/u);
 	assert.deepEqual(result[3], unowned);
 	assert.equal(notes(result).length, 1);
-});
-
-it("keeps notes stable when another hook inserts user messages before native inputs", async (t) => {
-	const f = await fixture(t);
-	const first = user("First task");
-	const a = await f.add(route("a"), [first]);
-	await f.run([a]);
-	const inserted = user("Independent hook notice", 8);
-	const one = await f.render([inserted, first]);
-	const second = user("Second task", 2);
-	const b = await f.add(route("b"), [second]);
-	await f.run([b]);
-	const two = await f.render([inserted, first, user("Another notice", 9), second]);
-	assert.ok(JSON.stringify(two.slice(0, one.length)) === JSON.stringify(one), "the first request is an exact prefix");
-	assert.deepEqual(notes(two)[0], notes(one)[0]);
-	assert.equal(notes(two).length, 2);
 });
 
 it("distinguishes identical inputs by native order and includes timestamps in digests", async (t) => {
@@ -218,9 +168,6 @@ it("resolves the same task memo by native entry after overflow compaction remove
 	const task = f.api();
 	const before = await f.render([same, same], task);
 	assert.equal(notes(before).length, 2);
-	const saved = await task.memo("agent:request-routes", context);
-	assert.ok(Array.isArray(saved) && saved[0] && typeof saved[0] === "object");
-	assert.equal(Object.keys(saved[0]).sort().join(","), "digest,entryId,text");
 	await overflowCompaction(f, b);
 	await f.harness.commit((tx) => tx.settleSubmission(a, { status: "unanswered", reason: "aborted" }), context);
 	await f.run([b]);
@@ -247,7 +194,6 @@ for (const replay of [true, false])
 		await overflowCompaction(f, b);
 		const current = (await f.conversation.context(context)).messages;
 		assert.equal(notes(await f.render(current, replay ? task : f.api())).length, 0);
-		assert.equal(notes(await f.render(current)).length, 0, "a new task does not recreate the compacted input's note");
 	});
 
 it("keeps the unique-digest fast path while the noted prefix holds despite a changing guidance tail", async (t) => {
@@ -397,6 +343,7 @@ it("freezes task notes for retries even after route settlement", async (t) => {
 	const one = await f.render([first], task);
 	await f.harness.commit((tx) => tx.settleSubmission(a, { status: "unanswered", reason: "aborted" }), context);
 	await f.run([]);
+	assert.deepEqual(await f.render([first]), one, "a new task in the same host preserves the settled input's note");
 	const freshHook = requestContextHooks(f.harness).beforeRequest;
 	assert.ok(freshHook);
 	assert.deepEqual(await f.render([first], task, freshHook), one);

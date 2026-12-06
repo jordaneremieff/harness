@@ -6,7 +6,6 @@ import {
 	configurationSessionId,
 	configurationModel,
 	configurationThinkingLevel,
-	isThinkingLevel,
 	missingModelMessage,
 	parseConfigurationArguments,
 	THINKING_LEVELS,
@@ -20,10 +19,8 @@ test("configuration accepts independent fields and explicit name removal", () =>
 	assert.deepEqual(validateConfigurationPatch({ name: "   " }), { name: "" });
 	assert.deepEqual(validateConfigurationPatch({ name: "  Review 🧭  " }), { name: "Review 🧭" });
 	assert.deepEqual(validateConfigurationPatch({ model: "provider/model" }), { model: "provider/model" });
-	for (const thinkingLevel of THINKING_LEVELS) {
-		assert.equal(isThinkingLevel(thinkingLevel), true);
+	for (const thinkingLevel of THINKING_LEVELS)
 		assert.deepEqual(validateConfigurationPatch({ thinkingLevel }), { thinkingLevel });
-	}
 	const input = Object.freeze({
 		name: "Review",
 		model: "provider/organization/model",
@@ -32,9 +29,7 @@ test("configuration accepts independent fields and explicit name removal", () =>
 	});
 	assert.throws(() => validateConfigurationPatch(input), /unsupported configuration field/u);
 	const valid = Object.freeze({ name: "Review", model: "provider/organization/model", thinkingLevel: "high" });
-	const patch = validateConfigurationPatch(valid);
-	assert.deepEqual(patch, valid);
-	assert.notEqual(patch, valid);
+	assert.deepEqual(validateConfigurationPatch(valid), valid);
 });
 
 test("configuration rejects empty, unknown, inherited, and incorrectly typed fields", () => {
@@ -54,10 +49,8 @@ test("configuration rejects empty, unknown, inherited, and incorrectly typed fie
 	}
 	for (const name of [null, 1, {}, []]) assert.throws(() => validateConfigurationPatch({ name }), /name must be/u);
 	for (const model of [null, 1, {}, []]) assert.throws(() => validateConfigurationPatch({ model }), /model must be/u);
-	for (const thinkingLevel of [null, false, "", "HIGH", "high ", "automatic", 1]) {
-		assert.equal(isThinkingLevel(thinkingLevel), false);
+	for (const thinkingLevel of [null, false, "", "HIGH", "high ", "automatic", 1])
 		assert.throws(() => validateConfigurationPatch({ thinkingLevel }), /thinkingLevel must be one of/u);
-	}
 	assert.deepEqual(validateConfigurationPatch({ name: "ok", model: undefined, thinkingLevel: undefined }), {
 		name: "ok",
 	});

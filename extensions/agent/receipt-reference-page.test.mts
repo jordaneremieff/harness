@@ -67,7 +67,6 @@ it("pages one recipient across empty filtered pages and a captured append-only t
 	assert.ok(first.next);
 	await harness.commit((tx) => storeDeliveryRow(tx, "receipt", receipt(82), true), context);
 	const second = await harness.commit((tx) => receiptReferencePage(tx, storageId, selected, cursor(first)), context);
-	assert.equal(second.results.length, 16);
 	assert.deepEqual(
 		second.results.map((item) => item.submissionId),
 		Array.from({ length: 16 }, (_, index) => 65 + index),

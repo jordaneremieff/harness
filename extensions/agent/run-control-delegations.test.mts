@@ -204,30 +204,6 @@ test("Stop reaches an older group's surviving delegation without aborting a newe
 	);
 });
 
-test("foreign Stop withdraws its exact queued input before it observes unrelated active work", {
-	timeout: 10000,
-}, async (t) => {
-	const { host } = await family(t);
-	const queued = await host.submit({
-		message: "foreign queued delegation",
-		requestId: "queued-delegation",
-		whenBusy: "followUp",
-	});
-	const before = (await host.request("run-scope")) as RunScope;
-	const methods: string[] = [];
-	const result = await stopForeignReferences(
-		async (method, input) => {
-			methods.push(method);
-			return host.request(method, input);
-		},
-		[{ sessionId: fixtureStorageId, submissionId: queued.submissionId, requestId: "queued-delegation" }],
-		BACKGROUND_CONTEXT,
-	);
-	assert.equal(result.state, "cancelled");
-	assert.deepEqual(methods, ["request-cancel"]);
-	assert.equal((await host.harness.getTask(before.taskId as native.TaskId, BACKGROUND_CONTEXT))?.abortRequested, false);
-});
-
 test("foreign Stop withdraws multiple exact owned queued inputs behind unrelated active work", {
 	timeout: 10000,
 }, async (t) => {
@@ -465,11 +441,11 @@ async function placedFamily(
 			assert.ok(placeTaskId);
 			return placeTaskId;
 		},
-		async reopen(removeArea = false) {
+		async reopen() {
 			rebound = true;
 			assert.ok(source);
 			await placeDeadline(source.close());
-			if (removeArea) rmSync(area, { recursive: true });
+			rmSync(area, { recursive: true });
 			source = await DurableHost.open(sourceOptions, BACKGROUND_CONTEXT);
 			wireStop();
 			await placeDeadline(captured[1].promise);
@@ -542,26 +518,25 @@ test("Stop reports partial coverage when unrelated input shares a placed owner's
 	assert.equal((await f.target.harness.getTask(taskId, BACKGROUND_CONTEXT))?.abortRequested, false);
 });
 
-for (const reused of [false, true])
-	test(`empty-prompt place resolves a ${reused ? "reused" : "created"} owner without delegation`, {
-		timeout: 15000,
-	}, async (t) => {
-		const f = await placedFamily(t, { reused, prompt: "" });
-		assert.equal(
-			await f.source.harness.snapshot(
-				agentRunControlDoc(native),
-				f.source.root().id,
-				String(f.taskId),
-				BACKGROUND_CONTEXT,
-			),
-			undefined,
-		);
-		const scope = (await f.source.request("run-scope")) as RunScope;
-		assert.equal(scope.coverage.complete, true);
-		assert.deepEqual(scope.delegations, []);
-		const targetScope = (await f.target.request("run-scope")) as RunScope;
-		assert.equal(targetScope.runId, null);
-	});
+test("empty-prompt place resolves an owner without delegation", {
+	timeout: 15000,
+}, async (t) => {
+	const f = await placedFamily(t, { prompt: "" });
+	assert.equal(
+		await f.source.harness.snapshot(
+			agentRunControlDoc(native),
+			f.source.root().id,
+			String(f.taskId),
+			BACKGROUND_CONTEXT,
+		),
+		undefined,
+	);
+	const scope = (await f.source.request("run-scope")) as RunScope;
+	assert.equal(scope.coverage.complete, true);
+	assert.deepEqual(scope.delegations, []);
+	const targetScope = (await f.target.request("run-scope")) as RunScope;
+	assert.equal(targetScope.runId, null);
+});
 
 for (const invalid of [undefined, "target", "request", "missing"] as const)
 	test(`unconfirmed place admission stays partial with response=${invalid ?? "interrupted"}`, {
@@ -577,60 +552,55 @@ for (const invalid of [undefined, "target", "request", "missing"] as const)
 	});
 
 for (const areaSource of ["capture", "absent"] as const)
-	for (const removeArea of [false, true])
-		test(`confirmed place replay retains admission and Stop with area=${areaSource} after ${removeArea ? "directory removal" : "owner rebinding"}`, {
-			timeout: 15000,
-		}, async (t) => {
-			const f = await placedFamily(t);
-			const before = (await f.source.request("run-scope")) as RunScope;
-			const targetBefore = (await f.target.request("run-scope")) as RunScope;
-			assert.notEqual(f.outcomes[0].isError, true);
-			assert.equal((f.outcomes[0].details as Record<string, unknown>).area, f.area);
-			if (areaSource !== "capture")
-				await f.source.harness.commit(async (tx) => {
-					const state = await tx.doc(agentRunControlDoc(native), f.source.root().id, String(f.taskId), null);
-					assert.equal(state.dispatch, "confirmed");
-					assert.ok(state.response);
-					delete state.placeArea;
-				}, BACKGROUND_CONTEXT);
-			const retained = await f.source.harness.snapshot(
-				agentRunControlDoc(native),
-				f.source.root().id,
-				String(f.taskId),
-				BACKGROUND_CONTEXT,
-			);
-			assert.ok(retained?.response);
-			await f.reopen(removeArea);
-			if (areaSource === "capture") assert.deepEqual(f.outcomes[1], f.outcomes[0]);
-			else {
-				const heading = `The place owner is ${retained.result?.sessionId}.`;
-				assert.deepEqual(f.outcomes[1], {
-					output: [{ type: "text", text: `${heading}\n${JSON.stringify(retained.response)}` }],
-					details: retained.response,
-				});
-				assert.equal(Object.hasOwn(f.outcomes[1].details as object, "area"), false);
-				assert.equal(JSON.stringify(f.outcomes[1]).includes(f.area), false);
-			}
-			const after = (await f.source.request("run-scope")) as RunScope;
-			assert.deepEqual(after.delegations, before.delegations);
-			assert.equal(after.coverage.complete, true);
-			assert.equal(f.calls(), 1);
-			const control = await f.source.harness.snapshot(
-				agentRunControlDoc(native),
-				f.source.root().id,
-				String(after.delegations[0].createdBy),
-				BACKGROUND_CONTEXT,
-			);
-			assert.deepEqual(control?.result, before.delegations[0].result);
-			assert.deepEqual(control, retained);
-			const stopped = (await f.source.request("run-stop", { runId: after.runId })) as RunStop;
-			assert.equal(stopped.state, "stopped");
-			assert.equal(stopped.delegations[0].state, "stopped");
-			assert.equal(
-				(await f.target.harness.getTask(targetBefore.taskId as native.TaskId, BACKGROUND_CONTEXT))?.abortRequested,
-				true,
-			);
-		});
+	test(`confirmed place replay retains admission and Stop with area=${areaSource} after directory removal`, {
+		timeout: 15000,
+	}, async (t) => {
+		const f = await placedFamily(t);
+		const before = (await f.source.request("run-scope")) as RunScope;
+		const targetBefore = (await f.target.request("run-scope")) as RunScope;
+		assert.notEqual(f.outcomes[0].isError, true);
+		assert.equal((f.outcomes[0].details as Record<string, unknown>).area, f.area);
+		if (areaSource !== "capture")
+			await f.source.harness.commit(async (tx) => {
+				const state = await tx.doc(agentRunControlDoc(native), f.source.root().id, String(f.taskId), null);
+				assert.equal(state.dispatch, "confirmed");
+				assert.ok(state.response);
+				delete state.placeArea;
+			}, BACKGROUND_CONTEXT);
+		const retained = await f.source.harness.snapshot(
+			agentRunControlDoc(native),
+			f.source.root().id,
+			String(f.taskId),
+			BACKGROUND_CONTEXT,
+		);
+		assert.ok(retained?.response);
+		await f.reopen();
+		if (areaSource === "capture") assert.deepEqual(f.outcomes[1], f.outcomes[0]);
+		else {
+			assert.notEqual(f.outcomes[1].isError, true);
+			assert.deepEqual(f.outcomes[1].details, retained.response);
+			assert.equal(JSON.stringify(f.outcomes[1]).includes(f.area), false);
+		}
+		const after = (await f.source.request("run-scope")) as RunScope;
+		assert.deepEqual(after.delegations, before.delegations);
+		assert.equal(after.coverage.complete, true);
+		assert.equal(f.calls(), 1);
+		const control = await f.source.harness.snapshot(
+			agentRunControlDoc(native),
+			f.source.root().id,
+			String(after.delegations[0].createdBy),
+			BACKGROUND_CONTEXT,
+		);
+		assert.deepEqual(control?.result, before.delegations[0].result);
+		assert.deepEqual(control, retained);
+		const stopped = (await f.source.request("run-stop", { runId: after.runId })) as RunStop;
+		assert.equal(stopped.state, "stopped");
+		assert.equal(stopped.delegations[0].state, "stopped");
+		assert.equal(
+			(await f.target.harness.getTask(targetBefore.taskId as native.TaskId, BACKGROUND_CONTEXT))?.abortRequested,
+			true,
+		);
+	});
 
 for (const fault of ["area", "session", "submission", "request", "reference"] as const)
 	test(`confirmed place replay refuses inconsistent ${fault} facts without new dispatch`, {
@@ -649,7 +619,7 @@ for (const fault of ["area", "session", "submission", "request", "reference"] as
 			if (fault === "request") (state.response.result as Record<string, unknown>).requestId = "different-request";
 			if (fault === "reference") state.result.submissionId++;
 		}, BACKGROUND_CONTEXT);
-		await f.reopen(true);
+		await f.reopen();
 		assert.equal(f.outcomes[1].isError, true);
 		assert.match(JSON.stringify(f.outcomes[1].output), /Place replay failed:/u);
 		assert.equal(f.calls(), 1);

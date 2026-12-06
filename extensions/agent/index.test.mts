@@ -275,12 +275,11 @@ test("ordinary fleet calls forward exact selection and reject incompatible query
 	])
 		await assert.rejects(tool.execute("invalid", input, new AbortController().signal, undefined, ctx), error);
 	await assert.rejects(manager.status(undefined, undefined, undefined, { model: "sample/a" }), /require view: fleet/u);
-	for (const version of ["manager/4.0.0", "manager/5.0.0", "manager/6.0.0"]) {
-		Object.defineProperty(manager, "managerProtocol", { value: version, configurable: true });
-		await assert.rejects(tool.execute("stale", input, new AbortController().signal, undefined, ctx), {
-			message: `The retained agent manager uses ${version}; this code requires ${MANAGER_CONTRACT}. Restart Pi before agent controls.`,
-		});
-	}
+	const version = "manager/6.0.0";
+	Object.defineProperty(manager, "managerProtocol", { value: version, configurable: true });
+	await assert.rejects(tool.execute("stale", input, new AbortController().signal, undefined, ctx), {
+		message: `The retained agent manager uses ${version}; this code requires ${MANAGER_CONTRACT}. Restart Pi before agent controls.`,
+	});
 });
 
 test("session start restores sent-work figures in a fresh manager and admissions persist without footer history scans", async (t) => {

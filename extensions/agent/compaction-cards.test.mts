@@ -197,27 +197,17 @@ it("retains a completed compaction outcome when its optional summary-size read f
 it("keeps complete target, operation, thread and revision identities at wide widths", () => {
 	const cards = createAgentToolCards();
 	for (const [name, card] of Object.entries(cards)) {
-		if (name === "agent_list" || name === "agent_place") continue;
+		if (name === "agent_list" || name === "agent_place" || name === "agent_work") continue;
 		const args = {
-			results: [{ sessionId: `${identity}:12345678901234567890`, submissionId: 1 }],
 			sessionId: `${identity}:12345678901234567890`,
 			action: "read",
 			message: "Task",
 			name: "command",
 		};
-		const callArgs =
-			name === "agent_intent"
-				? { action: "clear" }
-				: name === "agent_work"
-					? { action: "continue", request: "request-1", results: args.results, note: "Read the result" }
-					: args;
+		const callArgs = name === "agent_intent" ? { action: "clear" } : args;
 		const state = name === "agent_intent" ? { observation: { identity: args.sessionId } } : undefined;
 		const rendered = screen(card.renderCall(callArgs, theme, context({ state })), 600);
-		if (name === "agent_work") {
-			assert.match(rendered, /^agent_work request request-1$/mu);
-			assert.match(rendered, /^continue · 1 result reference$/mu);
-			assert.equal(rendered.includes(args.sessionId), false, "a local work declaration does not target its dependency");
-		} else assert.ok(rendered.includes(args.sessionId), name);
+		assert.ok(rendered.includes(args.sessionId), name);
 		assert.doesNotMatch(rendered.split("\n")[0] ?? "", /…/u, name);
 		const narrow = card.renderCall(callArgs, theme, context({ state })).render(24);
 		assert.ok(

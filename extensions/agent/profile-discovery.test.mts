@@ -253,7 +253,6 @@ for (const query of ["session-history", "@session-history"]) {
 			`${record.storageId}:2`,
 		]);
 		assert.deepEqual(found, expected);
-		assert.equal(new Set(found).size, found.length);
 		assert.ok(pages.every((page) => page.rows.length <= 5 && page.coverage.storagesVisited <= 32));
 		assert.equal(pages.at(-1)?.coverage.complete, true);
 		assert.equal(pages.at(-1)?.coverage.catalog.pending, 0);

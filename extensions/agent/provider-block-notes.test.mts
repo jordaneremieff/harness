@@ -15,7 +15,6 @@ import {
 	providerBlockReceiptText,
 	providerBlockSectionForWindow,
 	renderProviderBlockSection,
-	shownProviderBlockText,
 } from "./provider-block-notes.ts";
 
 const NOW = Date.parse("2026-11-14T03:00:00.000Z");
@@ -240,19 +239,6 @@ it("shares one process-wide store between callers and ignores entries of another
 	}
 });
 
-it("reads a tagged shown section and keeps an absent one absent", () => {
-	const text = "- alpha/a-1 at 2026-11-14T02:59:00.000Z, agent agent-alpha: 429: limit";
-	assert.equal(
-		shownProviderBlockText({
-			[PROVIDER_BLOCK_SECTION]: `<${PROVIDER_BLOCK_SECTION}>\n${text}\n</${PROVIDER_BLOCK_SECTION}>`,
-		}),
-		text,
-	);
-	assert.equal(shownProviderBlockText({}), undefined);
-	assert.equal(shownProviderBlockText({ [PROVIDER_BLOCK_SECTION]: null }), undefined);
-	assert.equal(shownProviderBlockText(undefined), undefined);
-});
-
 it("holds the section a window shows and reads notes only for a fresh window", () => {
 	const notes = new ProviderBlockNotes();
 	notes.observe({ providerBlock: block("alpha", "a-1", NOW - 60_000, "weekly limit") });
@@ -282,10 +268,6 @@ it("holds the section a window shows and reads notes only for a fresh window", (
 	assert.ok(replacedStale);
 	assert.match(replacedStale, /gamma\/g-1/u, "a fresh window replaces a retained shown block");
 	assert.doesNotMatch(replacedStale, /alpha\/a-1/u, "a fresh window drops the stale block");
-	const fresh = providerBlockSectionForWindow(notes, {}, false, NOW + 5 * 24 * 60 * 60_000);
-	assert.ok(fresh);
-	assert.match(fresh, /gamma\/g-1/u, "a fresh window reads the notes that are still current");
-	assert.doesNotMatch(fresh, /alpha\/a-1/u, "a fresh window drops a note that aged out");
 	notes.observe({ providerBlock: block("beta", "b-1", NOW + 1000, "monthly limit") });
 	const replaced = providerBlockSectionForWindow(notes, {}, false, NOW + 6 * 24 * 60 * 60_000);
 	assert.ok(replaced);

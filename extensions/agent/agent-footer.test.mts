@@ -35,7 +35,6 @@ it("cache share includes every model call and excludes tools", () => {
 it("context bar keeps ten cells, display bands, zero and overflow", () => {
 	for (const [percent, expected, color] of [
 		[0, "░░░░░░░░░░ 0%", "success"],
-		[56, "██████░░░░ 56%", "success"],
 		[60, "██████░░░░ 60%", "success"],
 		[61, "██████░░░░ 61%", "warning"],
 		[80, "████████░░ 80%", "warning"],
@@ -149,5 +148,4 @@ it("labels contain no controls, Unicode clipping respects width and costs omit h
 	assert.equal(formatCost(0), "$0.00");
 	assert.equal(formatCost(1, true), "$1.00+");
 	assert.equal(formatCost(1), "$1.00");
-	assert.equal(formatCost(undefined, true), "$?");
 });

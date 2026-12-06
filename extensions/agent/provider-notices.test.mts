@@ -146,14 +146,14 @@ it("success, explicit abort, and orphaned abort cleanup add no end report", asyn
 	}
 });
 
-it("groups oversized result sets by actual recipient and adds recipients admitted during a burst", async () => {
+it("groups result references by recipient as a retry burst grows beyond the display bound", async () => {
 	const f = fixture();
-	for (let index = 0; index < 20; index++) f.add();
+	f.add();
 	f.add("operator-recipient", "operator");
 	await f.retain();
 	assert.equal(f.ledger.reports.length, 0, "no preterminal report bypasses a native await threshold");
+	for (let index = 0; index < 20; index++) f.add();
 	f.add("later-recipient");
-	f.add();
 	await f.retain();
 	assert.equal(f.ledger.reports.length, 0);
 	f.end("failed");
@@ -163,22 +163,6 @@ it("groups oversized result sets by actual recipient and adds recipients admitte
 		["actual-recipient", "later-recipient"],
 	);
 	assert.match(f.ledger.reports[0].message, /Omitted result references: 5/u);
-});
-
-it("does not send a preterminal report when a recipient group grows beyond the reference display bound", async () => {
-	for (const added of [1, 16]) {
-		const f = fixture();
-		f.add();
-		await f.retain();
-		for (let index = 0; index < added; index++) f.add();
-		await f.retain();
-		assert.equal(f.ledger.reports.length, 0);
-		f.end("failed");
-		await f.retain();
-		assert.equal(f.ledger.reports.length, 1);
-		assert.equal(f.ledger.reports[0].providerRetry, undefined);
-		assert.equal(f.ledger.reports[0].acknowledged, false);
-	}
 });
 
 it("a successful tool response ends one burst and the successor generation starts another", async () => {

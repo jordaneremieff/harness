@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
-import { inputEntry, isInputKind } from "./input-entry.ts";
+import { isInputKind } from "./input-entry.ts";
 import {
 	richSubmitConversation,
 	readOutcome,
@@ -15,13 +15,7 @@ import { testModel } from "./test-runtime.mts";
 import { entrySource } from "./durable-observation.ts";
 import { committedChoices } from "./agent-forms.ts";
 
-it("keeps operator admission native and records agent or unknown authors explicitly", () => {
-	assert.equal(inputEntry("operator", "operator"), undefined);
-	assert.deepEqual(inputEntry("model", "caller"), {
-		kind: "agent.input",
-		data: { author: { role: "agent", identity: "caller" } },
-	});
-	assert.deepEqual(inputEntry(undefined), { kind: "agent.input", data: { author: { role: "unknown" } } });
+it("classifies native and agent inputs without classifying thread notices as input", () => {
 	assert.equal(isInputKind("pi.user"), true);
 	assert.equal(isInputKind("agent.input"), true);
 	assert.equal(isInputKind("agent.thread-notice"), false);

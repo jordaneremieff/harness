@@ -327,7 +327,6 @@ it("validates final timer settings without a child rewrite and preserves mismatc
 			before = readFileSync(path),
 			stat = lstatSync(path);
 		requireScheduleSettings(agentDir);
-		requireScheduleSettings(agentDir);
 		assert.deepEqual(readFileSync(path), before);
 		assert.equal(lstatSync(path).ino, stat.ino);
 		assert.equal(lstatSync(path).mtimeMs, stat.mtimeMs);

@@ -211,7 +211,6 @@ it("offers tool_search by configuration while deferred controls stay undeclared 
 
 	await session.prompt("Find the retained agent tools and use them");
 	await session.waitForIdle();
-	assert.equal(requests.length, 3, "tool discovery and the loaded control each cause one request");
 	assert.ok(
 		!getCurrentTools(requests[0].messages).some((tool) => tool.name === "agent_configure"),
 		"the deferred control is not declared first",

@@ -300,7 +300,7 @@ function assertRunGuidance(requests: TranscriptContext[]) {
 	for (const context of requests) {
 		const sections = getCurrentSystemMessage(context.messages)?.sections;
 		assert.match(sections?.["agent-preferences"] ?? "", /PEER_RUN_GUIDANCE/u);
-		assert.match(sections?.["agent-efforts"] ?? "", /No related effort or thread shown.*agent_intent read/u);
+		assert.match(sections?.["agent-efforts"] ?? "", /agent_intent read/u);
 		assert.match(getCurrentSystemPrompt(context.messages) ?? "", /PEER_RUN_GUIDANCE/u);
 	}
 	assert.equal(

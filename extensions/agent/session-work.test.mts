@@ -40,7 +40,7 @@ test("restores successful retained dispatches across branches and custom markers
 	receipt(session, "agent_send", { identity: `${storage}:8`, timerId: 3 });
 	session.branch(user);
 	session.appendCustomEntry(SENT_WORK_ENTRY, { sessionId: `${storage}:1` });
-	session.appendCustomEntry(SENT_WORK_ENTRY, { sessionId: `${storage}:2` });
+	session.appendCustomEntry(SENT_WORK_ENTRY, { sessionId: `${storage}:9` });
 	const path = session.getSessionFile();
 	assert.ok(path);
 	const reopened = SessionManager.open(path, root);
@@ -50,7 +50,7 @@ test("restores successful retained dispatches across branches and custom markers
 	);
 	assert.deepEqual(
 		[...retainedSentWork(reopened.getEntries())].sort(),
-		[storage, ...Array.from({ length: 7 }, (_, index) => `${storage}:${index + 2}`)].sort(),
+		[storage, ...Array.from({ length: 8 }, (_, index) => `${storage}:${index + 2}`)].sort(),
 	);
 });
 
@@ -72,8 +72,8 @@ test("ignores failure, report, idle creation, attachment, observations, and malf
 	assert.deepEqual([...retainedSentWork(session.getEntries())], []);
 });
 
-test("historical nested call arguments prove no admission; forward work markers survive disk reopen", (t) => {
-	const { session, root } = fixture(t);
+test("historical nested call arguments prove no admission", (t) => {
+	const { session } = fixture(t);
 	session.appendMessage({
 		role: "toolResult",
 		toolCallId: "script",
@@ -93,10 +93,6 @@ test("historical nested call arguments prove no admission; forward work markers 
 		[],
 		"public nested records contain no admitted result identity",
 	);
-	session.appendCustomEntry(SENT_WORK_ENTRY, { sessionId: `${storage}:2` });
-	const path = session.getSessionFile();
-	assert.ok(path);
-	assert.deepEqual([...retainedSentWork(SessionManager.open(path, root).getEntries())], [`${storage}:2`]);
 });
 
 test("sent-work fallback retains targets after peer settlement regardless of reply route", (t) => {

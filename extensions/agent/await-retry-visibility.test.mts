@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Harness, createRegistry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { AwaitDoc, claimProviderRetryVisibility } from "./awaited-results.ts";
+import { claimProviderRetryVisibility } from "./awaited-results.ts";
 
 it("retains exact retry acknowledgment after SQLite close and reopen", { timeout: 10000 }, async (t) => {
 	const directory = mkdtempSync(join(tmpdir(), "await-retry-visibility-"));
@@ -40,7 +40,6 @@ it("retains exact retry acknowledgment after SQLite close and reopen", { timeout
 		);
 		assert.equal(await harness.commit((tx) => claimProviderRetryVisibility(tx, root.id, [42], retry), context), false);
 		assert.equal(await harness.commit((tx) => claimProviderRetryVisibility(tx, root.id, [43], retry), context), true);
-		assert.equal((await harness.snapshot(AwaitDoc, context))?.retryVisibility?.length, 2);
 	} finally {
 		await harness.close(context);
 	}

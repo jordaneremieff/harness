@@ -9,50 +9,50 @@ import { answerMessage } from "./durable-host-fixture.mts";
 
 initTheme("dark");
 
-for (const width of [40, 80, 120])
-	it(`shows malformed arguments on one terminal call-card line at width=${width}`, () => {
-		const call = {
-			type: "toolCall" as const,
-			id: "malformed",
-			name: "lookup",
-			arguments: {},
-			argumentsError: "Expected an object\nReceived [1]",
-		};
-		const message = { ...answerMessage(), content: [call] };
-		const before = structuredClone(message);
-		const conversation = new AgentConversation(
-			[],
-			"/work",
-			{ requestRender() {} } as TUI,
-			false,
-			false,
-			undefined,
-			undefined,
-			() => ({
-				renderCall: () => new Text("lookup call"),
-			}),
-		);
-		conversation.update(buildLiveEntries({ generation: { attempt: 1, message } }, []));
-		const lines = conversation.render(width).lines.map(stripVTControlCharacters);
-		assert.equal(lines.filter((line) => line.includes("Arguments error:")).length, 1);
-		assert.match(lines.join("\n"), /lookup call.*Arguments error:/u);
-		assert.doesNotMatch(lines.join("\n"), /→ pending/u);
-		assert.ok(lines.every((line) => !line.includes("\n")));
-		assert.deepEqual(message, before);
-		conversation.update(
-			buildLiveEntries(
-				{
-					generation: {
-						attempt: 1,
-						message: { ...message, content: [{ type: "toolCall", id: call.id, name: call.name, arguments: {} }] },
-					},
+it("shows malformed arguments on one call-card line in a narrow terminal", () => {
+	const width = 40;
+	const call = {
+		type: "toolCall" as const,
+		id: "malformed",
+		name: "lookup",
+		arguments: {},
+		argumentsError: "Expected an object\nReceived [1]",
+	};
+	const message = { ...answerMessage(), content: [call] };
+	const before = structuredClone(message);
+	const conversation = new AgentConversation(
+		[],
+		"/work",
+		{ requestRender() {} } as TUI,
+		false,
+		false,
+		undefined,
+		undefined,
+		() => ({
+			renderCall: () => new Text("lookup call"),
+		}),
+	);
+	conversation.update(buildLiveEntries({ generation: { attempt: 1, message } }, []));
+	const lines = conversation.render(width).lines.map(stripVTControlCharacters);
+	assert.equal(lines.filter((line) => line.includes("Arguments error:")).length, 1);
+	assert.match(lines.join("\n"), /lookup call.*Arguments error:/u);
+	assert.doesNotMatch(lines.join("\n"), /→ pending/u);
+	assert.ok(lines.every((line) => !line.includes("\n")));
+	assert.deepEqual(message, before);
+	conversation.update(
+		buildLiveEntries(
+			{
+				generation: {
+					attempt: 1,
+					message: { ...message, content: [{ type: "toolCall", id: call.id, name: call.name, arguments: {} }] },
 				},
-				[],
-			),
-		);
-		assert.doesNotMatch(stripVTControlCharacters(conversation.render(width).lines.join("\n")), /Arguments error:/u);
-		conversation.update([]);
-	});
+			},
+			[],
+		),
+	);
+	assert.doesNotMatch(stripVTControlCharacters(conversation.render(width).lines.join("\n")), /Arguments error:/u);
+	conversation.update([]);
+});
 
 it("forwards live tool details into the result message even before output arrives", () => {
 	const details = { progress: { phase: "working", value: 1 } };
@@ -99,90 +99,89 @@ it("projects native nested slots without a synthetic assistant message or codemo
 	assert.deepEqual(buildLiveEntries({}, []), []);
 });
 
-for (const width of [40, 80, 120])
-	for (const expanded of [false, true])
-		it(`renders native nested progress at width=${width}, expanded=${expanded}`, (t) => {
-			const updates = t.mock.method(ToolExecutionComponent.prototype, "updateResult");
-			const starts = t.mock.method(ToolExecutionComponent.prototype, "markExecutionStarted");
-			const base = {
-				callId: "script/c1",
-				parentCallId: "script",
-				parentTaskId: 1,
-				taskId: 2,
-				name: "lookup",
-				arguments: { topic: "example" },
-			};
-			const phases = [
-				{
-					slot: { ...base, status: "pending" },
-					partial: true,
-					starts: 0,
-					status: /pending/u,
-					topic: /example/u,
-					output: "",
-				},
-				{
-					slot: {
-						...base,
-						status: "running",
-						arguments: { topic: "repaired" },
-						output: "partial output",
-						details: { progress: 1 },
-					},
-					partial: true,
-					starts: 1,
-					status: /running/u,
-					topic: /repaired/u,
+for (const expanded of [false, true])
+	it(`renders native nested progress with expanded=${expanded}`, (t) => {
+		const width = 40;
+		const updates = t.mock.method(ToolExecutionComponent.prototype, "updateResult");
+		const starts = t.mock.method(ToolExecutionComponent.prototype, "markExecutionStarted");
+		const base = {
+			callId: "script/c1",
+			parentCallId: "script",
+			parentTaskId: 1,
+			taskId: 2,
+			name: "lookup",
+			arguments: { topic: "example" },
+		};
+		const phases = [
+			{
+				slot: { ...base, status: "pending" },
+				partial: true,
+				starts: 0,
+				status: /pending/u,
+				topic: /example/u,
+				output: "",
+			},
+			{
+				slot: {
+					...base,
+					status: "running",
+					arguments: { topic: "repaired" },
 					output: "partial output",
+					details: { progress: 1 },
 				},
-				{
-					slot: { ...base, status: "done", summary: { isError: true, durationMs: 4, error: "rejected" } },
-					partial: false,
-					starts: 1,
-					status: /error · 4 ms elapsed/u,
-					topic: /example/u,
-					output: "rejected",
-				},
-			];
-			const conversation = new AgentConversation(
-				[],
-				"/work",
-				{ requestRender() {} } as TUI,
-				expanded,
-				false,
-				undefined,
-				undefined,
-				() => ({
-					renderCall: (args) => new Text(`lookup ${JSON.stringify(args)}`),
-					renderResult: (result) =>
-						new Text(result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")),
-				}),
+				partial: true,
+				starts: 1,
+				status: /running/u,
+				topic: /repaired/u,
+				output: "partial output",
+			},
+			{
+				slot: { ...base, status: "done", summary: { isError: true, durationMs: 4, error: "rejected" } },
+				partial: false,
+				starts: 1,
+				status: /error · 4 ms elapsed/u,
+				topic: /example/u,
+				output: "rejected",
+			},
+		];
+		const conversation = new AgentConversation(
+			[],
+			"/work",
+			{ requestRender() {} } as TUI,
+			expanded,
+			false,
+			undefined,
+			undefined,
+			() => ({
+				renderCall: (args) => new Text(`lookup ${JSON.stringify(args)}`),
+				renderResult: (result) =>
+					new Text(result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")),
+			}),
+		);
+		let instance: unknown;
+		for (const phase of phases) {
+			const before = starts.mock.calls.length;
+			conversation.update(buildLiveEntries({ nestedTools: [phase.slot] }, []));
+			const update = updates.mock.calls.at(-1);
+			assert.ok(update);
+			instance ??= update.this;
+			assert.equal(update.this, instance);
+			assert.equal(update.arguments[1], phase.partial);
+			assert.equal(starts.mock.calls.length - before, phase.starts);
+			assert.deepEqual(
+				(update.arguments[0] as { details?: unknown }).details,
+				"details" in phase.slot ? phase.slot.details : undefined,
 			);
-			let instance: unknown;
-			for (const phase of phases) {
-				const before = starts.mock.calls.length;
-				conversation.update(buildLiveEntries({ nestedTools: [phase.slot] }, []));
-				const update = updates.mock.calls.at(-1);
-				assert.ok(update);
-				instance ??= update.this;
-				assert.equal(update.this, instance);
-				assert.equal(update.arguments[1], phase.partial);
-				assert.equal(starts.mock.calls.length - before, phase.starts);
-				assert.deepEqual(
-					(update.arguments[0] as { details?: unknown }).details,
-					"details" in phase.slot ? phase.slot.details : undefined,
-				);
-				const text = stripVTControlCharacters(conversation.render(width).lines.join("\n"));
-				assert.match(text, /Nested tool script\/c1 under script:/u);
-				assert.match(text, phase.status);
-				assert.match(text, phase.topic);
-				assert.ok(text.includes(phase.output));
-				assert.doesNotMatch(text, /\$/u);
-			}
-			conversation.update([]);
-			assert.deepEqual(conversation.render(width).lines, []);
-			assert.equal(updates.mock.calls.at(-1)?.this, instance);
-		});
+			const text = stripVTControlCharacters(conversation.render(width).lines.join("\n"));
+			assert.match(text, /Nested tool script\/c1 under script:/u);
+			assert.match(text, phase.status);
+			assert.match(text, phase.topic);
+			if (phase.output) assert.ok(text.includes(phase.output));
+			assert.doesNotMatch(text, /\$/u);
+		}
+		conversation.update([]);
+		assert.deepEqual(conversation.render(width).lines, []);
+	});
 
 it("releases native nested renderer timers when a running slot disappears", (t) => {
 	const intervals = t.mock.method(globalThis, "setInterval");

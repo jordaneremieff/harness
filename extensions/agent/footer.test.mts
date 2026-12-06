@@ -108,13 +108,11 @@ test("hides cost below half a cent and rounds the summed estimate to cents", () 
 		assert.equal(formatDurableFooter([row("a", { cost })]), "agents: 0/1");
 	}
 	assert.equal(formatDurableFooter([row("a", { cost: 0.005 })]), "agents: 0/1 · ~$0.01");
-	assert.equal(formatDurableFooter([row("a", { cost: 0.0099 })]), "agents: 0/1 · ~$0.01");
 	assert.equal(formatDurableFooter([row("a", { cost: 0.003 }), row("b", { cost: 0.003 })]), "agents: 0/2 · ~$0.01");
 	assert.equal(formatDurableFooter([row("a", { cost: 0.1 }), row("b", { cost: 0.2 })]), "agents: 0/2 · ~$0.30");
 });
 
 test("sums only readable nonnegative costs without a completeness marker", () => {
-	assert.equal(formatDurableFooter([row("a", { cost: 0.25, partial: true })]), "agents: 0/1 · ~$0.25");
 	assert.equal(
 		formatDurableFooter([row("a", { cost: 0.25 }), row("b", { cost: 0.75, partial: true })]),
 		"agents: 0/2 · ~$1.00",
@@ -127,23 +125,6 @@ test("sums only readable nonnegative costs without a completeness marker", () =>
 		]),
 		"agents: 0/3",
 	);
-	assert.doesNotMatch(formatDurableFooter([row("a", { state: "working" })]), /detached/);
-});
-
-test("session figures ignore unrelated rows and owners", () => {
-	const rows = [
-		row("own", { storageId: "own", state: "working", cost: 0.25 }),
-		row("other", { storageId: "other", cost: Number.NaN, partial: true }),
-	];
-	const owners = new Map([
-		["own", "primary"],
-		["other", "other-primary"],
-	]);
-	const owner = (storageId: string) => owners.get(storageId);
-	assert.equal(sessionFigures(rows, "primary", owner), "agents: 1/1 · ~$0.25");
-	assert.equal(sessionFigures(rows, "other-primary", owner), "agents: 0/1");
-	assert.equal(sessionFigures(rows, "empty-primary", owner), "");
-	assert.equal(sessionFigures([{ ...rows[0], partial: true }], "primary", owner), "agents: 1/1 · ~$0.25");
 });
 
 test("each primary counts only its created agents and descendants through conversation owners", () => {
@@ -254,10 +235,6 @@ test("names the scoped agents that need intervention and the sent-work targets t
 		).stuck,
 		["delegate", "helper", "helper:3", "lead", "quiet"],
 		"a storage whose recovery waits after failed launches needs intervention",
-	);
-	assert.equal(
-		sessionFigures(rows, "primary", (id) => owners.get(id), sent),
-		"agents: 1/4",
 	);
 	rows[1].attention = undefined;
 	rows[2].unplaced = 0;

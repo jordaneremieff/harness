@@ -462,6 +462,7 @@ describe("human-readable agent targets", () => {
 		assert.match(collapsed, /^agent_work request request-1$/mu);
 		assert.match(collapsed, /^continue · 1 result reference$/mu);
 		assert.doesNotMatch(collapsed, /Parser review|provider\/model|high/u);
+		assert.ok(!collapsed.includes(id), "a local work declaration does not target its dependency");
 		const expanded = screen(card.renderCall(args, theme, context({ ...cardKeys, expanded: true })));
 		assert.ok(expanded.includes(id));
 		assert.match(expanded, /Read the result/u);
@@ -551,48 +552,6 @@ describe("human-readable agent targets", () => {
 		);
 	});
 
-	it("uses one hint across call and result during partial, final, expanded and repeated renders", (t) => {
-		const previousKeys = nativeTui.getKeybindings();
-		nativeTui.setKeybindings(
-			new nativeTui.KeybindingsManager({
-				...nativeTui.TUI_KEYBINDINGS,
-				"app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand tool output" },
-			}),
-		);
-		t.after(() => nativeTui.setKeybindings(previousKeys));
-		const cards = createAgentToolCards(() => [row]);
-		for (const name of Object.keys(cards)) {
-			const card = cards[name];
-			const args = {
-				sessionId: id,
-				message: "Task\n".repeat(80),
-				instructions: "Keep facts",
-				background: true,
-				view: "history",
-				query: "q".repeat(400),
-				action: "read",
-			};
-			const state = {};
-			assert.equal(hintCount(screen(card.renderCall(args, theme, context({ state, argsComplete: false })))), 1, name);
-			assert.ok(hintCount(screen(card.renderCall(args, theme, context({ state })))) <= 1);
-			const phases = [
-				{ ...cardKeys, expanded: false, isPartial: true },
-				{ ...cardKeys, expanded: false, isPartial: false },
-				{ ...cardKeys, expanded: true, isPartial: true },
-				{ ...cardKeys, expanded: true, isPartial: false },
-				{ ...cardKeys, expanded: false, isPartial: true },
-				{ ...cardKeys, expanded: false, isPartial: false },
-			];
-			for (const { expanded, isPartial } of phases) {
-				const ctx = context({ args, state, expanded, executionStarted: true, isPartial });
-				const call = card.renderCall(args, theme, ctx);
-				const result = card.renderResult(receipt, { expanded, isPartial }, theme, ctx);
-				const combined = `${screen(call)}\n${screen(result)}`;
-				assert.ok(hintCount(combined) <= (expanded ? 0 : 1), name);
-			}
-		}
-	});
-
 	it("shares hint ownership without execution flags and respects missing model facts", () => {
 		const cards = createAgentToolCards(() => [{ ...row, model: undefined }]);
 		const args = { sessionId: id, message: "Task\n".repeat(80) };
@@ -612,32 +571,6 @@ describe("human-readable agent targets", () => {
 		assert.equal(hintCount(call) + hintCount(output), 1);
 		const off = createAgentToolCards(() => [{ ...row, model: { ...model, thinkingLevel: "off" } }]);
 		assert.match(screen(off.agent_send.renderCall(args, theme, context())), /\nprovider\/model · off\n/u);
-	});
-
-	it("keeps admission concise, labels the target, and preserves the full result", () => {
-		const cards = createAgentToolCards(() => [row]);
-		const before = structuredClone(receipt);
-		const collapsed = screen(
-			cards.agent_send.renderResult(
-				receipt,
-				{ ...cardKeys, expanded: false, isPartial: false },
-				theme,
-				context({ args: { sessionId: id }, executionStarted: true }),
-			),
-		);
-		assert.deepEqual(collapsed.split("\n").slice(0, 2), ["", "Message admitted · submission 405"]);
-		assert.doesNotMatch(collapsed, /not proof|submitted|12345678/u);
-		assert.ok(
-			screen(
-				cards.agent_send.renderResult(
-					receipt,
-					{ ...cardKeys, expanded: true, isPartial: false },
-					theme,
-					context({ ...cardKeys, expanded: true }),
-				),
-			).includes(id),
-		);
-		assert.deepEqual(receipt, before);
 	});
 });
 

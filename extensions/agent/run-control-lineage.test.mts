@@ -184,7 +184,6 @@ async function lineage(t: TestContext, foreign: boolean, newer: boolean, shared 
 	const rootInput = await source.submit({ message: "root work", requestId: "root-work" });
 	await rootReady.promise;
 	const scope = (await source.request("run-scope")) as RunScope;
-	assert.doesNotThrow(() => JSON.stringify(scope));
 	const child = scope.delegations[0]?.result;
 	assert.ok(child);
 	assert.equal((await target.wait(child.submissionId as native.SubmissionId)).status, "done");
@@ -217,16 +216,16 @@ async function lineage(t: TestContext, foreign: boolean, newer: boolean, shared 
 	return { source, target, scope, grandTask: grandScope.taskId as native.TaskId, newerTask };
 }
 for (const foreign of [false, true])
-	for (const newer of [false, true])
-		test(`Stop traverses an answered ${foreign ? "foreign" : "local"} child to its active grandchild with newer child work ${newer}`, {
-			timeout: 10000,
-		}, async (t) => {
-			const { source, target, scope, grandTask, newerTask } = await lineage(t, foreign, newer);
-			const stopped = (await source.request("run-stop", { runId: scope.runId })) as RunStop;
-			assert.equal(stopped.state, "stopped");
-			assert.equal((await target.harness.getTask(grandTask, BACKGROUND_CONTEXT))?.abortRequested, true);
-			if (newerTask) assert.equal((await target.harness.getTask(newerTask, BACKGROUND_CONTEXT))?.abortRequested, false);
-		});
+	test(`Stop reaches the active grandchild of an answered ${foreign ? "foreign" : "local"} child without stopping newer child work`, {
+		timeout: 10000,
+	}, async (t) => {
+		const { source, target, scope, grandTask, newerTask } = await lineage(t, foreign, true);
+		const stopped = (await source.request("run-stop", { runId: scope.runId })) as RunStop;
+		assert.equal(stopped.state, "stopped");
+		assert.equal((await target.harness.getTask(grandTask, BACKGROUND_CONTEXT))?.abortRequested, true);
+		assert.ok(newerTask);
+		assert.equal((await target.harness.getTask(newerTask, BACKGROUND_CONTEXT))?.abortRequested, false);
+	});
 for (const foreign of [false, true])
 	test(`Stop protects a shared answered ${foreign ? "foreign" : "local"} child's surviving grandchild`, {
 		timeout: 10000,

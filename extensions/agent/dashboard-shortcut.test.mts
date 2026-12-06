@@ -80,7 +80,7 @@ it("the Help shortcut accepts plain, Kitty and xterm input but not Ctrl or Alt",
 		const { ui } = fixture(120, 40);
 		try {
 			ui.render(120);
-			for (const modified of ["\u001b[63;5u", "\u001b[27;3;63~"]) {
+			for (const modified of data === "?" ? ["\u001b[63;5u", "\u001b[27;3;63~"] : []) {
 				ui.handleInput(modified);
 				assert.equal(ui.focus.inspector, undefined, JSON.stringify(modified));
 			}

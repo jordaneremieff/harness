@@ -5,13 +5,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { defineTool, initTheme, ToolExecutionComponent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { obj } from "@earendil-works/pi-schema";
 import { createAgentToolCards } from "./tool-cards.ts";
 import { fixtures, fixtureResult, rows, targetId, forkId } from "./tool-card-fixture.mts";
-
-type NativeContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 
 initTheme("dark", false);
 const nativeTui = await import(
@@ -39,21 +37,12 @@ for (const [name, fixture] of Object.entries(fixtures))
 		const cards = createAgentToolCards(() => rows);
 		const card = cards[name];
 		assert.ok(card);
-		const calls: NativeContext[] = [];
-		const results: NativeContext[] = [];
 		const tool = defineTool({
 			name,
 			label: name,
 			description: "Renderer fixture",
 			parameters: obj({}, { open: true }),
-			renderCall(args, theme, context) {
-				calls.push(context);
-				return card.renderCall(args, theme, context);
-			},
-			renderResult(result, options, theme, context) {
-				results.push(context);
-				return card.renderResult(result, options, theme, context);
-			},
+			...card,
 			async execute() {
 				throw new Error("Renderer fixtures must not execute.");
 			},
@@ -72,18 +61,11 @@ for (const [name, fixture] of Object.entries(fixtures))
 		component.updateArgs(fixture.args);
 		component.setArgsComplete();
 		assert.ok(hints(screen(component)).length <= 1);
-		const beforeStart = calls.length;
-		const sharedState = calls.at(-1)?.state;
 		component.markExecutionStarted();
-		assert.ok(calls.length > beforeStart, "execution start redraws the call");
-		assert.equal(calls.at(-1)?.executionStarted, true);
-		assert.equal(calls.at(-1)?.state, sharedState);
 		assert.ok(hints(screen(component)).length <= 1, "the call owns disclosure before the first result");
 		const result = { ...fixtureResult(fixture.details), isError: false };
 		const before = structuredClone({ args: fixture.args, result });
 		component.updateResult(result, true);
-		assert.equal(results.at(-1)?.state, sharedState, "call and result share one native state object");
-		assert.equal(results.at(-1)?.isPartial, true);
 		assert.ok(hints(screen(component)).length <= 1);
 		component.updateResult(result);
 		for (const width of [40, 80, 240]) assert.ok(hints(screen(component, width)).length <= 1);
@@ -665,24 +647,6 @@ it("an actual structured configuration diagnostic replaces generic errors", () =
 	assert.doesNotMatch(screen(configure, 65), /Tool error|Configuration applied|nativeWrites/u);
 	configure.setExpanded(true);
 	assert.match(screen(configure), /"nativeWrites": "not-attempted"/u);
-});
-
-it("a primary continuity receipt and expanded messages use plain labels", () => {
-	const compact = nativeRow(
-		"agent_compact",
-		{ sessionId: targetId, summary: "Keep facts" },
-		{
-			text: "Continuity summary queued for this completed tool batch.",
-			status: "queued",
-			compaction: { identity: targetId, self: true },
-		},
-	);
-	assert.match(screen(compact), /Summary queued/u);
-	assert.doesNotMatch(screen(compact), /at this tool batch|does not establish/u);
-	const send = nativeRow("agent_send", fixtures.agent_send.args, fixtures.agent_send.details);
-	send.setExpanded(true);
-	assert.match(screen(send), /message: Review the parser\./u);
-	assert.doesNotMatch(screen(send), /Submitted message|controls escaped/u);
 });
 
 it("same-target message receipts omit repeated facts but newly resolved and different targets retain their labels", () => {

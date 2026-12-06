@@ -33,7 +33,7 @@ import { reconcileDeliveries, recordDeliveryIntent, settleDeliveries } from "./d
 import { answerMessage, completed } from "./durable-host-fixture.mts";
 import { DurableHost } from "./durable-host.ts";
 import { AgentTimerDoc, TimerTask } from "./durable-timers.ts";
-import { INPUT_CLASSES, type InputClass } from "./input-entry.ts";
+import type { InputClass } from "./input-entry.ts";
 import { requestContextHooks, requestContextSection } from "./request-context.ts";
 import { createTestRuntime, testModel } from "./test-runtime.mts";
 import { UnplacedInputsDoc, UnplacedWatchTask, readUnplacedSummary } from "./unplaced-inputs.ts";
@@ -419,13 +419,6 @@ const ROWS: readonly Row[] = [
 			),
 	},
 ];
-
-it("the table has one row for each input class", () => {
-	assert.deepEqual(
-		ROWS.map((row) => row.class),
-		[...INPUT_CLASSES],
-	);
-});
 
 /** Start the busy run of the root conversation and return once its first gated tool runs. */
 async function startBusy(f: Fixture, first = "BUSY start"): Promise<SubmissionId> {

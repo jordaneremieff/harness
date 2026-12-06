@@ -3,16 +3,9 @@ import { it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import * as Durable from "@earendil-works/pi-durable";
-import { readCreatedAgents, renderCreatedAgents } from "./agent-lineage.ts";
+import { readCreatedAgents } from "./agent-lineage.ts";
 
 const context = BACKGROUND_CONTEXT;
-async function lineageText(
-	harness: Durable.Harness,
-	caller: { storageId: string; conversationId: Durable.ConversationId },
-): Promise<string> {
-	const lineage = await readCreatedAgents(harness, Children, caller, context);
-	return lineage === undefined ? "" : renderCreatedAgents(lineage);
-}
 type Child = { name?: string; conversationId?: Durable.ConversationId; foreignSessionId?: string };
 const Children = Durable.defineDoc<{ children: Child[] }>({
 	kind: "agent.children",
@@ -39,14 +32,14 @@ async function fixture(t: { after(fn: () => Promise<void>): void }) {
 
 it("omits lineage for an absent or empty child document", async (t) => {
 	const { harness, root, caller } = await fixture(t);
-	assert.equal(await lineageText(harness, caller), "");
+	assert.equal(await readCreatedAgents(harness, Children, caller, context), undefined);
 	await harness.commit(async (tx) => {
 		await tx.doc(Children, root.id);
 	}, context);
-	assert.equal(await lineageText(harness, caller), "");
+	assert.equal(await readCreatedAgents(harness, Children, caller, context), undefined);
 });
 
-it("renders native and foreign children newest first with retained names", async (t) => {
+it("returns native and foreign children newest first with retained names", async (t) => {
 	const { harness, root, caller } = await fixture(t);
 	await harness.commit(async (tx) => {
 		(await tx.doc(Children, root.id)).children.push(
@@ -55,19 +48,18 @@ it("renders native and foreign children newest first with retained names", async
 			{ conversationId: 3 as Durable.ConversationId },
 		);
 	}, context);
-	assert.equal(
-		await lineageText(harness, caller),
-		[
-			"Created agents (newest first; retained creation labels):",
-			"- lineage-storage:3: conversation in this storage",
-			'- foreign-storage "writer": storage with own host',
-			'- lineage-storage:2 "reader": conversation in this storage',
-		].join("\n"),
-	);
+	assert.deepEqual(await readCreatedAgents(harness, Children, caller, context), {
+		agents: [
+			{ identity: "lineage-storage:3", kind: "conversation" },
+			{ identity: "foreign-storage", kind: "storage", name: "writer" },
+			{ identity: "lineage-storage:2", kind: "conversation", name: "reader" },
+		],
+		omitted: 0,
+	});
 	assert.equal(
 		(await harness.snapshot(Children, root.id, context))?.children[0]?.name,
 		"reader",
-		"rendering does not reorder retained state",
+		"reading does not reorder retained state",
 	);
 });
 
@@ -79,15 +71,14 @@ it("caps lineage rows and reports the exact omitted count", async (t) => {
 			name: "repeat",
 		}));
 	}, context);
-	const block = await lineageText(harness, caller);
-	const rows = block.split("\n");
-	assert.equal(rows.length, 22);
-	assert.equal(rows[1], '- foreign-22 "repeat": storage with own host');
-	assert.equal(rows[20], '- foreign-3 "repeat": storage with own host');
-	assert.equal(rows[21], "3 more omitted.");
+	const lineage = await readCreatedAgents(harness, Children, caller, context);
+	assert.equal(lineage?.agents.length, 20);
+	assert.equal(lineage?.agents[0]?.identity, "foreign-22");
+	assert.equal(lineage?.agents.at(-1)?.identity, "foreign-3");
+	assert.equal(lineage?.omitted, 3);
 });
 
-it("bounds and escapes retained names without creating extra rows", async (t) => {
+it("bounds the retained name in the result", async (t) => {
 	const { harness, root, caller } = await fixture(t);
 	await harness.commit(async (tx) => {
 		(await tx.doc(Children, root.id)).children.push({
@@ -95,10 +86,8 @@ it("bounds and escapes retained names without creating extra rows", async (t) =>
 			name: `line\nbreak${"x".repeat(200)}`,
 		});
 	}, context);
-	const block = await lineageText(harness, caller);
-	assert.equal(block.split("\n").length, 2);
-	assert.ok(block.includes("line\\nbreak"));
-	assert.ok(block.includes("…"));
-	assert.equal((await readCreatedAgents(harness, Children, caller, context))?.agents[0]?.name?.length, 161);
-	assert.ok((block.split("\n")[1]?.length ?? 0) < 220);
+	assert.equal(
+		(await readCreatedAgents(harness, Children, caller, context))?.agents[0]?.name,
+		`line\nbreak${"x".repeat(150)}…`,
+	);
 });

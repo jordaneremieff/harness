@@ -193,6 +193,7 @@ it("native peer tools read ordinary retained work and errors without admitting p
 		assert.ok(nested, "executeTool returns the native program result");
 		return nested;
 	};
+	let textCursor: OrdinaryPrimaryObservation["entries"][number]["textCursor"];
 	for (const [name, view] of [
 		["agent_status", "status"],
 		["agent_inspect", "activity"],
@@ -219,16 +220,12 @@ it("native peer tools read ordinary retained work and errors without admitting p
 				(entry) => entry.id === "22222222" && entry.isError && entry.text?.includes("Parser test failed"),
 			),
 		);
+		if (view === "activity") textCursor = observed.entries.find((entry) => entry.id === "33333333")?.textCursor;
 	}
 	const inspectSchema = (
 		tools.find((tool) => tool.name === "agent_inspect") as { structuredOutputSchema?: Schema } | undefined
 	)?.structuredOutputSchema;
 	assert.ok(inspectSchema);
-	const activity = structuredObservation(
-		inspectSchema,
-		(await invoke("agent_inspect", { sessionId: ordinaryId, view: "activity" })).structuredOutput,
-	) as OrdinaryPrimaryObservation;
-	const textCursor = activity.entries.find((entry) => entry.id === "33333333")?.textCursor;
 	assert.ok(textCursor, "a clipped entry carries its text cursor through the native route");
 	let full = "";
 	for (let cursor: unknown = textCursor, pages = 0; cursor !== undefined && pages < 8; pages++) {

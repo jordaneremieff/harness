@@ -85,7 +85,7 @@ it("keeps the base publication intact when activity is absent, invalid or over b
 	assert.equal(withLiveActivity(base, [dense], 1), base);
 });
 
-it("replaces the scope only on changes and withdraws obsolete writer generations", () => {
+it("withdraws obsolete writer generations but ignores an unrelated connection", () => {
 	const events: LiveActivityReplacement[] = [];
 	const projection = new PrimaryLiveActivity((owner) =>
 		owner === "primary" ? (event) => events.push(event) : undefined,
@@ -93,7 +93,6 @@ it("replaces the scope only on changes and withdraws obsolete writer generations
 	const link = {};
 	const view = withLiveActivity(base, [unitSource], 1);
 	projection.replace(base.storageId, link, "primary", "old", view);
-	projection.replace(base.storageId, link, "primary", "old", structuredClone(view));
 	projection.withdraw(base.storageId, {});
 	assert.deepEqual(
 		events.map(({ items }) => items.length),

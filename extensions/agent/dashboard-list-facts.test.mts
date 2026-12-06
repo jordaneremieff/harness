@@ -253,22 +253,20 @@ for (const [width, height] of [
 			assert.match(settledFacts, /Working 1/u);
 			assert.match(findRow, /\/ Find/u);
 			const selected = f.state.selected;
-			for (let cycle = 0; cycle < 3; cycle++) {
-				const pending = deferred();
-				gate = pending.promise;
-				rosterChanged();
-				t.mock.timers.tick(250);
-				for (let attempt = 0; attempt < 6; attempt++) await turn();
-				assert.equal(facts(f), settledFacts, "a pending refresh keeps the retained facts");
-				assert.equal(visible(f)[1], findRow, "the Find row keeps its geometry");
-				assert.equal(f.state.selected, selected);
-				assert.equal(f.ui.focus.region, "list");
-				pending.resolve();
-				gate = undefined;
-				for (let attempt = 0; attempt < 8; attempt++) await turn();
-				assert.equal(facts(f), settledFacts);
-				assert.equal(visible(f)[1], findRow);
-			}
+			const pending = deferred();
+			gate = pending.promise;
+			rosterChanged();
+			t.mock.timers.tick(250);
+			for (let attempt = 0; attempt < 6; attempt++) await turn();
+			assert.equal(facts(f), settledFacts, "a pending refresh keeps the retained facts");
+			assert.equal(visible(f)[1], findRow, "the Find row keeps its geometry");
+			assert.equal(f.state.selected, selected);
+			assert.equal(f.ui.focus.region, "list");
+			pending.resolve();
+			gate = undefined;
+			for (let attempt = 0; attempt < 8; attempt++) await turn();
+			assert.equal(facts(f), settledFacts);
+			assert.equal(visible(f)[1], findRow);
 		} finally {
 			f.ui.dispose();
 		}

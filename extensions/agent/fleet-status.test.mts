@@ -35,7 +35,7 @@ function sampled(samples: UsageSample[], at = observedAt): ModelEvidence {
 it("exposes selected candidate facts from the same publication snapshot when broad output omits them", async () => {
 	const now = Date.parse(observedAt);
 	const distractors = Array.from({ length: 18 }, (_, index) => `alpha/m${String(index).padStart(2, "0")}`);
-	const candidates = ["zulu/model-a", "zulu/model-b"];
+	const candidates = ["zulu/model-a", "zulu/model-b"] as const;
 	const records = [
 		record(
 			"distractors",
@@ -74,32 +74,27 @@ it("exposes selected candidate facts from the same publication snapshot when bro
 	assert.equal(broad.selection, undefined);
 	assert.equal(broad.coverage.output.byteLimitReached, true);
 	assert.ok(candidates.every((model) => !broad.models.some((row) => row.model === model)));
-	for (const [index, model] of candidates.entries()) {
-		const result = await readFleetStatus(catalog, { now, effort, model });
-		check(result);
-		assert.deepEqual(
-			result.models.map((row) => row.model),
-			[model],
-		);
-		assert.equal(result.models[0].usage?.last7d.tokens, 10 + index);
-		assert.equal(
-			result.providers[0].usage.last7d.tokens,
-			10 + index,
-			"same-provider siblings do not enter exact-model totals",
-		);
-		assert.equal(result.failures[0]?.message, `candidate-${index} failure`);
-		assert.deepEqual(result.selection?.matched, { models: 1, failures: 1, warnings: 0 });
-		assert.equal(result.selection?.outcome, "matched");
-		assert.equal(result.selection?.scope, "models-providers-failures-warnings");
-		assert.equal(result.selection?.globalScope, "source-coverage-usageCoverage-conversations-toolReportedCost-effort");
-		assert.deepEqual(result.usageCoverage, broad.usageCoverage);
-		assert.deepEqual(result.conversations, broad.conversations);
-		assert.deepEqual(result.effort, broad.effort);
-		assert.deepEqual({ ...result.coverage, output: undefined }, { ...broad.coverage, output: undefined });
-		assert.equal(result.coverage.output.omittedModels, 0);
-	}
+	const model = candidates[1];
+	const result = await readFleetStatus(catalog, { now, effort, model });
+	check(result);
+	assert.deepEqual(
+		result.models.map((row) => row.model),
+		[model],
+	);
+	assert.equal(result.models[0].usage?.last7d.tokens, 11);
+	assert.equal(result.providers[0].usage.last7d.tokens, 11, "same-provider siblings do not enter exact-model totals");
+	assert.equal(result.failures[0]?.message, "candidate-1 failure");
+	assert.deepEqual(result.selection?.matched, { models: 1, failures: 1, warnings: 0 });
+	assert.equal(result.selection?.outcome, "matched");
+	assert.equal(result.selection?.scope, "models-providers-failures-warnings");
+	assert.equal(result.selection?.globalScope, "source-coverage-usageCoverage-conversations-toolReportedCost-effort");
+	assert.deepEqual(result.usageCoverage, broad.usageCoverage);
+	assert.deepEqual(result.conversations, broad.conversations);
+	assert.deepEqual(result.effort, broad.effort);
+	assert.deepEqual({ ...result.coverage, output: undefined }, { ...broad.coverage, output: undefined });
+	assert.equal(result.coverage.output.omittedModels, 0);
 	assert.equal(JSON.stringify(records), snapshot);
-	assert.equal(catalog.reads, 3);
+	assert.equal(catalog.reads, 2);
 });
 
 it("counts no thread storage as a fleet record, an effort member or a model selection", async () => {

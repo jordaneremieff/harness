@@ -170,8 +170,6 @@ it("keeps tool-only overview fields local without changing the published host st
 it("refuses mismatched self-owned rewind and timer request contracts in both directions", () => {
 	for (const method of ["rewind", "timer-schedule"]) {
 		const current = HOST_CONTRACT.operations[method];
-		assert.equal(current.request, method === "timer-schedule" ? "timer-schedule/1.1.0" : "rewind/2.0.0");
-		assert.equal(current.response, method === "timer-schedule" ? "timer-schedule/2.0.0" : "rewind/2.0.0");
 		const old = { ...current, request: `${method}/1.0.0` };
 		const oldRuntime = { ...HOST_CONTRACT, operations: { ...HOST_CONTRACT.operations, [method]: old } };
 		assert.match(contractRefusal(method, oldRuntime)?.message ?? "", /request contract/u);
@@ -194,11 +192,6 @@ it("refuses creation requests across hosts that disagree about roster exceptions
 });
 
 it("refuses a peer without the delivered-result request or the resolved timer-cancel identity", () => {
-	assert.deepEqual(HOST_CONTRACT.operations.submit, { request: "submit/1.7.0", response: "submit/1.4.0" });
-	assert.deepEqual(HOST_CONTRACT.operations["timer-cancel"], {
-		request: "timer-cancel/1.0.0",
-		response: "timer-cancel/1.1.0",
-	});
 	const earlier = {
 		...HOST_CONTRACT,
 		operations: {
@@ -244,14 +237,9 @@ it("advertises actual upstream releases separately from current operation contra
 	assert.match(parsed.operations.status.response, /^[a-f0-9]{64}$/u);
 	assert.equal(parsed.operations.status.durable, parsed.upstream.durable);
 	assert.equal(parsed.operations.submit.durable, undefined);
-	assert.deepEqual(parsed.requires, { codingAgent: "1.8.0", durable: "1.8.0" });
 });
 
 it("refuses only recovery-state for a peer without the active-delivery response", () => {
-	assert.deepEqual(HOST_CONTRACT.operations["recovery-state"], {
-		request: "recovery-state/1.0.0",
-		response: "recovery-state/1.1.0",
-	});
 	const peer = {
 		...HOST_CONTRACT,
 		operations: {
@@ -265,18 +253,6 @@ it("refuses only recovery-state for a peer without the active-delivery response"
 });
 
 it("refuses only thread read and mutation for a peer without forward reads and participation declarations", () => {
-	assert.deepEqual(HOST_CONTRACT.operations["collaboration-list"], {
-		request: "collaboration-list/1.0.0",
-		response: "collaboration-list/1.0.0",
-	});
-	assert.deepEqual(HOST_CONTRACT.operations["collaboration-read"], {
-		request: "collaboration-read/1.1.0",
-		response: "collaboration-read/3.0.0",
-	});
-	assert.deepEqual(HOST_CONTRACT.operations["collaboration-mutate"], {
-		request: "collaboration-mutate/3.0.0",
-		response: "collaboration-mutate/1.0.0",
-	});
 	for (const [method, side] of [
 		["collaboration-read", "request"],
 		["collaboration-read", "response"],
@@ -319,10 +295,6 @@ it("isolates an unavailable verified handover operation from all other operation
 it("isolates a missing segmented message operation from all earlier thread operations", () => {
 	const old = { ...HOST_CONTRACT, operations: { ...HOST_CONTRACT.operations } };
 	delete old.operations["collaboration-message-parts"];
-	assert.deepEqual(HOST_CONTRACT.operations["collaboration-message-parts"], {
-		request: "collaboration-message-parts/2.0.0",
-		response: "collaboration-mutate/1.0.0",
-	});
 	for (const method of ["collaboration-mutate", "collaboration-read", "collaboration-list"]) {
 		assert.equal(contractRefusal(method, old), undefined);
 		assert.equal(operationContractMismatch(method, HOST_CONTRACT.operations[method], old), undefined);

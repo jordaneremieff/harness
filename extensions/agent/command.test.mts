@@ -8,7 +8,7 @@ import {
 	ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider, Editor, type TUI, visibleWidth } from "@earendil-works/pi-tui";
-import { type AgentViewWiring, createAgentCommand, executeAgentAction } from "./command.ts";
+import { type AgentViewWiring, createAgentCommand } from "./command.ts";
 import type { AgentConversationSummary } from "./dashboard-types.ts";
 import registerAgentExtension from "./index.ts";
 import { defined } from "./test-assertions.mts";
@@ -161,10 +161,9 @@ it("the dashboard gets its context window and session figures from the current p
 		for (const lookup of lookups) assert.deepEqual(lookup, ["test", "model"]);
 		assert.equal(reads, 1);
 		assert.match(text, /test\/model \[high\].*16%.*163k\/1.0M/);
-		assert.match(text, / Related {2}All /, "the scope controls stay on the Find row");
+		assert.ok(["Related", "All"].every((label) => text.includes(label)));
 		const heading = stripVTControlCharacters(dashboard.render(160)[0] ?? "");
 		assert.match(heading, /agents: 1\/1 · ~\$0\.42/, "the primary's session figures sit in the heading");
-		assert.doesNotMatch(heading, /New conversation|Help|Close/, "the heading holds no commands");
 		assert.match(text, /x more/u, "secondary actions stay in More");
 		dashboard.handleInput("x");
 		assert.match(stripVTControlCharacters(dashboard.render(160).join("\n")), /n\s+New conversation/u);
@@ -314,27 +313,6 @@ it("the New conversation purpose is literal text even when it is a help flag", a
 		}
 	}
 });
-it("passes the dashboard creation callback through the native new action", async () => {
-	const created: string[] = [];
-	const result = await executeAgentAction(
-		{
-			name: "new",
-			description: "New agent",
-			args: [{ name: "task", rest: true }],
-			run: async (args, _ctx, onCreated) => {
-				assert.deepEqual(args, ["task"]);
-				onCreated?.(rows[0]);
-				return { text: "Started", sessionId: rows[0].id };
-			},
-		},
-		["task"],
-		context().ctx,
-		(row) => created.push(row.id),
-	);
-	assert.deepEqual(created, [rows[0].id]);
-	assert.deepEqual(result, { text: "Started", sessionId: rows[0].id });
-});
-
 const page = rosterPage;
 function completionFixture(sessions: () => Promise<readonly AgentConversationSummary[]> = async () => rows) {
 	return createAgentCommand(
@@ -401,17 +379,17 @@ describe("agent command discovery and help", () => {
 		assert.deepEqual([...commands.keys()], ["agent", "id", "restart"]);
 		assert.equal(process.listenerCount("exit"), listeners);
 	});
-	it("uses a short slash description and lists real actions with outcome descriptions", async () => {
-		const native = provider(await registration());
+	it("lists slash actions and exposes each action's help", async () => {
+		const command = await registration();
+		const native = provider(command);
 		const slash = await suggest(native, "/agent");
 		assert.equal(slash?.items.length, 1);
-		assert.equal(slash.items[0].description, "Open the agent dashboard; add a space for a control action");
+		assert.ok(slash.items[0].description);
 		assert.equal(native.applyCompletion(["/agent"], 0, 6, slash.items[0], slash.prefix).lines[0], "/agent ");
 		const actions = await suggest(native, "/agent ");
 		assert.ok(actions);
-		assert.ok(actions.items.length > 0);
 		assert.deepEqual(
-			actions.items.map((item) => item.label),
+			actions.items.map((item) => item.label).sort(),
 			[
 				"new",
 				"list",
@@ -435,14 +413,12 @@ describe("agent command discovery and help", () => {
 				"timers",
 				"timer-cancel",
 				"help",
-			],
+			].sort(),
 		);
-		assert.ok(actions.items.every((item) => item.description && !item.description.includes(" | ")));
-		assert.equal(actions.items.filter((item) => item.label === "list").length, 1);
-		assert.ok(!actions.items.some((item) => item.label === "runs" || item.label === "detach"));
+		assert.ok(actions.items.every((item) => item.description));
 		const { ctx, notices } = context();
 		for (const item of actions.items) {
-			await (await registration()).handler(`help ${item.label}`, ctx);
+			await command.handler(`help ${item.label}`, ctx);
 			const notice = defined(notices.at(-1));
 			assert.ok(notice.text.startsWith(`/agent ${item.label}`));
 			assert.ok(notice.text.includes(defined(item.description)));

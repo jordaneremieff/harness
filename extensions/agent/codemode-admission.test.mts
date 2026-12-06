@@ -26,7 +26,7 @@ parentPort.on("message", () => {});
 parentPort.postMessage({type: "done", ok: true, value: '"ok"', writes: "[]"});`)}`,
 );
 
-for (const value of [undefined, "", "0", "-1", "1.5", "NaN", "Infinity", "invalid", "3"])
+for (const value of [undefined, "0", "-1", "1.5", "Infinity", "invalid", "3"])
 	it(`uses the process worker limit or the default for ${JSON.stringify(value)}`, async (t) => {
 		const previous = process.env.PI_CODEMODE_MAX_WORKERS;
 		t.after(() => {
@@ -142,17 +142,6 @@ it("bounds retained waiters and keeps FIFO order after a full-queue refusal", as
 	releaseSecond();
 	(await replacement)();
 	assert.deepEqual(order, [2, 4]);
-});
-
-it("expires a persisted queue deadline without reserving capacity", async () => {
-	const queue = new CodemodeWorkerQueue(1);
-	const sandbox = new QueuedCodemodeSandbox(admission(Date.now() - 1), queue, { wasm: {}, workerUrl });
-	const result = await sandbox.start("return 'never';", runOptions()).result;
-	assert.equal(result.ok, false);
-	if (!result.ok) assert.match(result.error.message, /timed out/u);
-	const release = await queue.reserve(new AbortController().signal, Date.now() + 1000);
-	release();
-	await sandbox.close();
 });
 
 it("debits the script deadline while queued and never launches an expired script", { timeout: 5000 }, async () => {
@@ -322,25 +311,6 @@ it("fences late wasm launch after the persisted script clock expires", { timeout
 	await sandbox.close();
 });
 
-it("propagates admission storage failures and releases reserved capacity", async () => {
-	const queue = new CodemodeWorkerQueue(1);
-	const sandbox = new QueuedCodemodeSandbox(
-		{
-			deadline: async () => Date.now() + 5000,
-			admitted: async () => {
-				throw new Error("storage failed");
-			},
-			now: Date.now,
-			executionDeadline: Infinity,
-		},
-		queue,
-	);
-	await assert.rejects(sandbox.start("return 'never';", runOptions()).result, /storage failed/u);
-	const release = await queue.reserve(new AbortController().signal, Date.now() + 1000);
-	release();
-	await sandbox.close();
-});
-
 it("releases capacity after worker construction and wasm failures", { timeout: 5000 }, async () => {
 	const queue = new CodemodeWorkerQueue(1);
 	for (const options of [
@@ -376,11 +346,10 @@ it("reports a full waiter queue with its stable failure code and state", async (
 	await sandbox.close();
 });
 
-it("reports an expired admission deadline with its stable failure code and state", async () => {
+it("reports an expired admission deadline without reserving capacity", async () => {
 	const failures: unknown[] = [];
-	const sandbox = new QueuedCodemodeSandbox(admission(Date.now() - 1), new CodemodeWorkerQueue(1), {}, (failure) =>
-		failures.push(failure),
-	);
+	const queue = new CodemodeWorkerQueue(1);
+	const sandbox = new QueuedCodemodeSandbox(admission(Date.now() - 1), queue, {}, (failure) => failures.push(failure));
 	const result = await sandbox.start("return 'never';", runOptions()).result;
 	assert.equal(result.ok, false);
 	if (!result.ok) assert.equal(result.error.kind, "timeout");
@@ -393,6 +362,8 @@ it("reports an expired admission deadline with its stable failure code and state
 			limit: 1,
 		},
 	]);
+	const release = await queue.reserve(new AbortController().signal, Date.now() + 1000);
+	release();
 	await sandbox.close();
 });
 
@@ -415,7 +386,9 @@ it("reports a cancelled waiter immediately with its stable failure code and stat
 	await sandbox.close();
 });
 
-it("reports no admission failure for a successful run or a storage failure", { timeout: 5000 }, async () => {
+it("reports no admission failure for a success or a storage error, and releases capacity", {
+	timeout: 5000,
+}, async () => {
 	const failures: unknown[] = [];
 	const queue = new CodemodeWorkerQueue(1);
 	const sandbox = new QueuedCodemodeSandbox(admission(), queue, { wasm: {}, workerUrl }, (failure) =>
@@ -437,6 +410,8 @@ it("reports no admission failure for a successful run or a storage failure", { t
 		(failure) => failures.push(failure),
 	);
 	await assert.rejects(failing.start("return 'never';", runOptions()).result, /storage failed/u);
+	const release = await queue.reserve(new AbortController().signal, Date.now() + 1000);
+	release();
 	await failing.close();
 	assert.deepEqual(failures, []);
 });

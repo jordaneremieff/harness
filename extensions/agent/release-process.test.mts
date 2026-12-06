@@ -78,35 +78,33 @@ it("aborts a run with a queued notice and retires without recovery", { timeout: 
 	}
 });
 
-for (const background of [false, true])
-	it(`preserves a pending timer on release with background=${background}`, { timeout: 30000 }, async (t) => {
-		const { f, host } = await launch(t, "answer");
-		const timer = (await host.request("timer-schedule", {
-			message: "later",
-			deliverAt: Date.now() + 3600000,
-			origin: "operator",
-			ownerId: f.ownerId,
-		})) as { timerId: number };
-		if (background) {
-			await assert.rejects(
-				host.request("release", { sessionId: f.metadata.storageId, background: true }),
-				/release cannot be combined with background; abort with background first, then release/u,
-			);
-		} else {
-			const result = (await host.request("release", { sessionId: f.metadata.storageId })) as {
-				retiring: boolean;
-				blockers: string[];
-			};
-			assert.equal(result.retiring, false);
-			assert.ok(
-				result.blockers.some((blocker) => blocker.includes("timer")),
-				JSON.stringify(result),
-			);
-		}
-		const page = (await host.request("timer-list", { sessionId: f.metadata.storageId })) as {
+it("preserves a pending timer when release is blocked or rejects background mode", { timeout: 30000 }, async (t) => {
+	const { f, host } = await launch(t, "answer");
+	const sessionId = f.metadata.storageId;
+	const { timerId } = (await host.request("timer-schedule", {
+		message: "later",
+		deliverAt: Date.now() + 3600000,
+		origin: "operator",
+		ownerId: f.ownerId,
+	})) as { timerId: number };
+	const assertPending = async () => {
+		const page = (await host.request("timer-list", { sessionId })) as {
 			timers: Array<{ timerId: number; status: string }>;
 		};
-		assert.equal(page.timers.find((row) => row.timerId === timer.timerId)?.status, "pending");
+		assert.equal(page.timers.find((row) => row.timerId === timerId)?.status, "pending");
 		process.kill(host.pid, 0);
-		await host.request("timer-cancel", { timerId: timer.timerId });
-	});
+	};
+	await assert.rejects(
+		host.request("release", { sessionId, background: true }),
+		/release cannot be combined with background/u,
+	);
+	await assertPending();
+	const result = (await host.request("release", { sessionId })) as { retiring: boolean; blockers: string[] };
+	assert.equal(result.retiring, false);
+	assert.ok(
+		result.blockers.some((blocker) => blocker.includes("timer")),
+		JSON.stringify(result),
+	);
+	await assertPending();
+	await host.request("timer-cancel", { timerId });
+});

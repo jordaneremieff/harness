@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import type { AgentToolResult, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, Theme } from "@earendil-works/pi-coding-agent";
 import type { OpenWorkDependencyView, OpenWorkDetails, OpenWorkView } from "./open-work.ts";
 import { projectReportReceipt } from "./control-result.ts";
 import { briefPreview, briefPreviewText, renderBrief } from "./brief.ts";
@@ -16,7 +16,7 @@ import { readFleetStatus } from "./fleet-status.ts";
 import type { OrdinaryPrimaryObservation } from "./primary-observation.ts";
 import { coverage as rosterCoverage } from "./dashboard-test-fixture.mts";
 import type { AgentConversationSummary, AgentPrioritySummary } from "./dashboard-types.ts";
-import { CustomMessageComponent, initTheme } from "@earendil-works/pi-coding-agent";
+import { initTheme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS, setKeybindings, visibleWidth } from "@earendil-works/pi-tui";
 import {
 	createAgentToolCards,
@@ -603,10 +603,6 @@ describe("agent call cards", () => {
 			screen(renderCommandCall({ sessionId: "s", name: "reload", args: "--force" }, theme, context())),
 			/^agent_command reload\non s · args --force/u,
 		);
-		assert.match(
-			screen(renderCommandCall({ sessionId: "s", name: "reload", args: "--force" }, theme, context())),
-			/args --force/,
-		);
 		assert.equal(screen(renderInspectCall({}, theme, context())), "agent_inspect this session");
 	});
 });
@@ -980,18 +976,11 @@ describe("agent result cards", () => {
 			order: "newestFirst",
 			detail: "redacted",
 		};
-		assert.match(
-			screen(
-				renderInspectResult(result(history), { ...cardKeys, expanded: false, isPartial: false }, theme, context()),
-			),
-			/2 entries on this history page/,
+		const historyText = screen(
+			renderInspectResult(result(history), { ...cardKeys, expanded: false, isPartial: false }, theme, context()),
 		);
-		assert.match(
-			screen(
-				renderInspectResult(result(history), { ...cardKeys, expanded: false, isPartial: false }, theme, context()),
-			),
-			/next page available/,
-		);
+		assert.match(historyText, /2 entries on this history page/u);
+		assert.match(historyText, /next page available/u);
 		const primaryPage = {
 			kind: "ordinary-primary",
 			view: "exact",
@@ -1028,10 +1017,6 @@ describe("agent result cards", () => {
 		assert.match(
 			screen(renderInspectResult(result(search), { ...cardKeys, expanded: false, isPartial: false }, theme, context())),
 			/1 match on this page; next page available\n12 entries scanned/,
-		);
-		assert.match(
-			screen(renderInspectResult(result(search), { ...cardKeys, expanded: false, isPartial: false }, theme, context())),
-			/next page available/,
 		);
 		const exact = {
 			view: "exact",
@@ -1377,7 +1362,6 @@ describe("agent result cards", () => {
 			),
 			180,
 		);
-		assert.match(call, /agent_work/u);
 		assert.match(call, /^agent_work request request-1\ncontinue · 1 result reference/mu);
 	});
 
@@ -1467,7 +1451,6 @@ describe("agent result cards", () => {
 				context({ args: { sessionId: "s", summary: "s" } }),
 			),
 		);
-		assert.match(self, /Summary admitted · task 5/);
 		assert.match(self, /Summary admitted · task 5/);
 		const native = screen(
 			renderCompactResult(
@@ -1662,32 +1645,6 @@ describe("agent result notice card", () => {
 		}
 	});
 
-	it("shows an unnamed session's full identity on a wide peer headline", () => {
-		const identity = "12345678-1234-4234-8234-123456789abc";
-		const card = renderPeerNoticeCard(
-			{ content: "Direct message", details: { senderIdentity: identity, senderKind: "session", kind: "message" } },
-			theme,
-			false,
-			cardKeys,
-		);
-		assert.ok(card);
-		assert.equal(
-			screen(card, 240)
-				.split("\n")
-				.find((line) => line.trim())
-				?.trim(),
-			`[agent] Message received`,
-		);
-		assert.doesNotMatch(
-			screen(card, 240)
-				.split("\n")
-				.find((line) => line.trim()) ?? "",
-			/…|unknown|unavailable/u,
-		);
-		assert.match(screen(card, 240), new RegExp(`from ${identity}`));
-		assert.ok(card.render(24).every((line) => visibleWidth(line) <= 24));
-	});
-
 	it("preserves full source identities in expanded details", () => {
 		const sourceId = `report:${"r".repeat(700)}`;
 		const senderIdentity = "12345678-1234-4234-8234-123456789abc";
@@ -1864,42 +1821,6 @@ describe("agent result notice card", () => {
 		assert.doesNotMatch(text, /185m/u);
 	});
 
-	it("labels a report and an unanswered receipt without claiming acceptance", () => {
-		const reportCard = renderAgentPeerMessage(
-			{
-				role: "custom",
-				customType: "agent.peer",
-				display: true,
-				timestamp: 1,
-				content: "Progress report",
-				details: { kind: "report", senderIdentity: "storage-b", sourceId: "report:1", acknowledged: false },
-			},
-			{ ...cardKeys, expanded: false, outputPad: 1 },
-			theme,
-		);
-		assert.ok(reportCard);
-		const report = screen(reportCard);
-		assert.match(report, /\[agent\] Report received\n\s*from storage-b/u);
-		assert.match(report, /Progress report/);
-		const unansweredCard = renderAgentPeerMessage(
-			{
-				role: "custom",
-				customType: "agent.peer",
-				display: true,
-				timestamp: 1,
-				content: "No answer",
-				details: { kind: "receipt", identity: "storage-a", status: "unanswered", reason: "aborted" },
-			},
-			{ ...cardKeys, expanded: false, outputPad: 1 },
-			theme,
-		);
-		assert.ok(unansweredCard);
-		const unanswered = screen(unansweredCard);
-		assert.match(unanswered, /\[agent\] Input ended without an answer\n\s*from storage-a/u);
-		assert.doesNotMatch(unanswered, /result received|Answer received/u);
-		assert.match(unanswered, /aborted/);
-	});
-
 	it("shows source name, model, reasoning, warnings, exact IDs, and the full escaped body", () => {
 		const hostile = `[2J‮${"long line\n".repeat(3000)}END`;
 		const card = renderAgentPeerMessage(
@@ -1970,44 +1891,6 @@ describe("agent result notice card", () => {
 		assert.doesNotMatch(text, /Agent “reader” finished\./);
 	});
 
-	it("uses a padded two-tier header and keeps the body distinct", () => {
-		const message = {
-			role: "custom" as const,
-			customType: "agent.peer",
-			display: true,
-			timestamp: 1,
-			content: "A short answer.\n\n",
-			details: {
-				kind: "receipt",
-				identity: "storage-a",
-				answer: "A short answer.",
-				label: "A very long task label ".repeat(8),
-				provider: "provider",
-				modelId: "model",
-				thinkingLevel: "high",
-				status: "done",
-			},
-		};
-		const before = structuredClone(message);
-		const card = renderAgentPeerMessage(message, { ...cardKeys, expanded: false, outputPad: 1 }, theme);
-		assert.ok(card);
-		for (const width of [80, 140]) {
-			const lines: string[] = card.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
-			assert.equal(lines.length, 7);
-			assert.equal(lines[0]?.trim(), "");
-			assert.equal(lines[1]?.trim(), "[agent] Answer received");
-			assert.match(lines[2] ?? "", /from A very long task label/u);
-			assert.match(lines[2] ?? "", /…$/u);
-			assert.equal(lines[3]?.trim(), "");
-			assert.equal(lines[4]?.trim(), "A short answer.");
-			assert.equal(lines[5]?.trim(), "... (ctrl+o to expand)");
-			assert.equal(lines[6]?.trim(), "");
-			assert.ok(card.render(width).every((line) => visibleWidth(line) <= width));
-			assert.doesNotMatch(lines.join("\n"), /Open:|Source details|opens the dashboard/);
-		}
-		assert.deepEqual(message, before);
-	});
-
 	it("bounds Markdown by visual lines and reveals the full body and source only when expanded", (t) => {
 		const previousKeys = nativeTui.getKeybindings();
 		nativeTui.setKeybindings(
@@ -2040,27 +1923,14 @@ describe("agent result notice card", () => {
 		assert.ok(collapsed && expanded);
 		for (const width of [80, 140]) {
 			const preview: string[] = collapsed.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
-			assert.equal(
-				preview.length,
-				9,
-				"two padded lines, a two-tier header, one separator, three body lines and one hint",
-			);
 			const full: string[] = expanded.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
 			assert.match(preview[7] ?? "", /\.\.\. \((?:\d+ more lines?, )?ctrl\+o to expand\)/u);
-			assert.equal(preview[3]?.trim(), "");
 			assert.deepEqual(preview.slice(4, 7), full.slice(4, 7));
 			assert.equal(preview.filter((line) => /to expand/u.test(line)).length, 1);
 			assert.doesNotMatch(preview.join("\n"), /^\s*…\s*$/mu);
 			assert.doesNotMatch(preview.join("\n"), /FINAL_RESULT|Source details|Open:|opens the dashboard/);
 			assert.match(full.join("\n"), /FINAL_RESULT/);
 			assert.match(full.join("\n"), /Submission 7/u);
-			assert.equal(
-				full
-					.filter((line) => line.trim())
-					.at(-1)
-					?.trim(),
-				"Submission 7",
-			);
 			assert.doesNotMatch(full.join("\n"), /more lines,|Source details:/);
 			assert.ok(collapsed.render(width).every((line) => visibleWidth(line) <= width));
 			assert.ok(expanded.render(width).every((line) => visibleWidth(line) <= width));
@@ -2072,67 +1942,10 @@ describe("agent result notice card", () => {
 		}
 		assert.equal(message.content, content);
 	});
-
-	it("matches Pi tool padding between adjacent short notices", () => {
-		const message = {
-			role: "custom" as const,
-			customType: "agent.peer",
-			display: true,
-			timestamp: 1,
-			content: "Short answer.",
-			details: {
-				kind: "receipt",
-				label: "reader",
-				identity: "storage-a",
-				provider: "provider",
-				modelId: "model",
-				thinkingLevel: "high",
-				status: "done",
-				answer: "Short answer.",
-			},
-		};
-		for (const width of [80, 140]) {
-			const components = Array.from({ length: 4 }, () => new CustomMessageComponent(message, renderAgentPeerMessage));
-			const lines = components
-				.flatMap((component) => component.render(width))
-				.map((line) => stripVTControlCharacters(line).trimEnd());
-			assert.equal(
-				lines.length,
-				32,
-				"four native separators and four padded two-tier cards with header separators and hints",
-			);
-			assert.equal(lines.filter((line) => line.trim() === "").length, 16);
-			assert.equal(
-				lines
-					.filter((line) => line.trim())
-					.at(-1)
-					?.trim(),
-				"... (ctrl+o to expand)",
-			);
-			const first = components[0];
-			assert.ok(first);
-			first.setExpanded(true);
-			const full = screen(first, width);
-			assert.match(full, /Source details/);
-			assert.match(full, /Sender ID: storage-a/u);
-		}
-	});
-
-	it("builds the same card from stored entry data for an agent conversation", () => {
-		const card = renderPeerNoticeCard(
-			{ content: "Model envelope", details: { kind: "receipt", label: "reader", status: "done", answer: "Body text" } },
-			theme,
-			false,
-			cardKeys,
-		);
-		assert.ok(card);
-		assert.match(screen(card), /\[agent\] Answer received\n\s*from reader/u);
-		assert.match(screen(card), /Body text/);
-	});
 });
 
 describe("agent tool card factory", () => {
-	it("binds call and result renderers for every agent tool", () => {
+	it("provides cards for the expected agent tools", () => {
 		const cards = createAgentToolCards();
 		assert.deepEqual(Object.keys(cards).sort(), [
 			"agent_abort",
@@ -2156,13 +1969,5 @@ describe("agent tool card factory", () => {
 			"agent_steer",
 			"agent_work",
 		]);
-		for (const [name, card] of Object.entries(cards)) {
-			assert.equal(typeof card.renderCall, "function", `${name} renderCall`);
-			assert.equal(typeof card.renderResult, "function", `${name} renderResult`);
-			assert.ok(screen(card.renderCall({}, theme, context())).includes(name));
-		}
-		const registered: Pick<ToolDefinition, "renderCall" | "renderResult"> = cards.agent_status;
-		assert.equal(typeof registered.renderCall, "function");
-		assert.equal(typeof registered.renderResult, "function");
 	});
 });

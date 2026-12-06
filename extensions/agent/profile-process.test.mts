@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
-import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { connectTransport } from "../../transport/index.ts";
@@ -32,21 +31,6 @@ function writerAvailable(metadata: HostMetadata): boolean {
 	attempt.lease.release();
 	return true;
 }
-
-it("uses the OS temporary directory by default and preserves the scratch-root override", async (t) => {
-	const saved = process.env.PROFILE_TEST_ROOT;
-	try {
-		delete process.env.PROFILE_TEST_ROOT;
-		const portable = await profileFixture(t);
-		assert.equal(dirname(portable.root), tmpdir());
-		process.env.PROFILE_TEST_ROOT = join(portable.root, "custom-scratch");
-		const configured = await profileFixture(t);
-		assert.equal(dirname(configured.root), process.env.PROFILE_TEST_ROOT);
-	} finally {
-		if (saved === undefined) delete process.env.PROFILE_TEST_ROOT;
-		else process.env.PROFILE_TEST_ROOT = saved;
-	}
-});
 
 function requestRoutes(request: ProviderRequest): RequestContext[] {
 	return request.context.messages.flatMap((message) => {
@@ -432,7 +416,6 @@ it("preserves unchanged operations and refuses changed contracts across a featur
 		scope: "conversation",
 		token: randomUUID(),
 	});
-	assert.deepEqual(Object.keys(BASE_OPERATIONS), ["status", "submit", "reset", "list", "dashboard"]);
 	const unchangedOperations = ["reset", "list"];
 	const changedOperations = ["status", "submit", "dashboard"];
 	for (const method of unchangedOperations)

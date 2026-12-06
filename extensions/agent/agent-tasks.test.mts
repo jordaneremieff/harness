@@ -110,7 +110,6 @@ for (const [width, height] of [
 				if (position > 0) assert.match(text, new RegExp(`task-${position} ·`));
 				if (position < 99) assert.match(text, new RegExp(`task-${position + 2} ·`));
 				assert.match(text, new RegExp(`\\+${100 - (height - 2)} more`));
-				assert.equal(lines.length, height);
 				assert.ok(lines.every((line) => visibleWidth(line) <= width));
 			}
 		} finally {

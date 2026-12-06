@@ -292,7 +292,7 @@ test("restart refuses arguments without preflight", async () => {
 			throw new Error("preflight ran");
 		};
 		await f.command.handler("now", f.ctx);
-		assert.deepEqual(f.notices, ["Use /restart without arguments to restart Pi."]);
+		assert.match(f.notices[0], /\/restart without arguments/u);
 		assert.deepEqual(f.calls, []);
 	} finally {
 		f.close();
@@ -484,8 +484,7 @@ test("accepted restart preserves Pi resume flags and uses the unchanged environm
 			"--no-tools",
 		];
 		let captured: unknown[] = [];
-		f.ctx.ui.confirm = async (title, body) => {
-			assert.equal(title, "Restart this Pi session?");
+		f.ctx.ui.confirm = async (_title, body) => {
 			assert.match(body, /Other extensions' work/u);
 			assert.match(body, /A running ! command also stops/u);
 			assert.match(body, /private compaction queue/u);
@@ -511,11 +510,8 @@ test("accepted restart preserves Pi resume flags and uses the unchanged environm
 			[process.execPath, ...f.host.execArgv, f.cli, "--session-dir", f.root, "--session", f.session, ...flags],
 			f.host.env,
 		]);
-		assert.equal(captured[2], f.host.env);
 		assert.equal(f.events.listenerCount("exit"), 0);
-		assert.match(output[0], /'\\''quoted'\\''/u);
 		assert.match(output[0], /^Restarting Pi\./u);
-		assert.ok(output[0].endsWith("'-e' './ext.ts' '--tools' 'read,grep' '-ne'\n"));
 		assert.doesNotMatch(
 			output.join(""),
 			/not printed|sensitive text|--agent-dir|old-session|--fork|a prompt|--no-tools/u,
@@ -639,7 +635,8 @@ test("shutdown rejection removes the listener and releases admission without uns
 		await f.command.handler("", f.ctx);
 		assert.equal(f.events.listenerCount("exit"), 0);
 		assert.equal(f.guard.pending, false);
-		assert.deepEqual(f.notices, ["Pi remains open because restart did not reach shutdown: EACCES."]);
+		assert.match(f.notices[0], /EACCES/u);
+		assert.doesNotMatch(f.notices.join("\n"), /private value/u);
 		assert.deepEqual(f.levels, ["error"]);
 	} finally {
 		f.close();

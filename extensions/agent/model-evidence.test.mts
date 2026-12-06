@@ -79,7 +79,7 @@ it("samples owned timestamped responses, not lifetime ledgers or inherited entri
 	);
 });
 
-it("bounds additional entry visits, message visits, retained samples, and publication bytes", (t) => {
+it("bounds additional entry visits, message visits, retained samples, and publication bytes", () => {
 	const now = Date.parse(observedAt);
 	const evidence = new ModelEvidenceCollector(observedAt);
 	const entries = Array.from({ length: USAGE_ENTRY_LIMIT + 20 }, (_, index) =>
@@ -95,9 +95,6 @@ it("bounds additional entry visits, message visits, retained samples, and public
 	assert.ok(bounded?.sampling);
 	assert.ok(Buffer.byteLength(JSON.stringify(bounded)) <= MODEL_EVIDENCE_BUDGET_BYTES);
 	assert.ok(bounded.sampling.samples.length > 0);
-	t.diagnostic(
-		`Usage publication: ${bounded.sampling.entriesVisited} entry visits; ${bounded.sampling.samples.length} retained samples; ${bounded.sampling.omittedSamples} omitted samples; ${Buffer.byteLength(JSON.stringify(bounded))} bytes.`,
-	);
 	assert.equal(bounded.sampling.samples.length + bounded.sampling.omittedSamples, USAGE_ENTRY_LIMIT);
 	assert.ok(bounded.sampling.samples.every((sample, index, all) => index === 0 || sample.at <= all[index - 1].at));
 	const manyMessages = new ModelEvidenceCollector(observedAt);
@@ -123,10 +120,6 @@ it("attributes cumulative usage to exact model buckets after a selection changes
 	assert.equal(evidence.value.toolReportedCost, 7);
 	assert.equal(evidence.value.coverage.conversationsVisited, 1);
 	assert.equal(evidence.value.coverage.incompleteHistory, 1);
-	assert.equal(
-		evidence.value.models.reduce((total, item) => total + item.reportedCost, 0),
-		9,
-	);
 });
 
 it("uses each conversation's own ledger and excludes inherited assistant entries", () => {

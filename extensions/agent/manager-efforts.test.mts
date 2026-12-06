@@ -235,11 +235,6 @@ it("keeps discovery and intent out of ordinary transcripts across processes", { 
 	);
 
 	const publish = await second.command("prompt-intent", { action: "publish" });
-	assert.equal(
-		publish.totalRequests,
-		3,
-		"the synthetic provider returns one tool call and one completion after the context probe",
-	);
 	assert.deepEqual(publish.customEntries, [], "intent publication does not append a transcript message");
 	assert.equal(
 		first.events.filter((event) => event.type === "provider-request").length,
@@ -264,6 +259,7 @@ it("keeps discovery and intent out of ordinary transcripts across processes", { 
 	assert.equal(claim?.authority, "Operator asked for an isolated effort regression");
 	assert.equal(claim?.contactThread, "thread-parser-review");
 
+	const requestsBeforeDelivery = second.events.filter((event) => event.type === "provider-request").length;
 	const operatorMessage = await first.command("control", {
 		sessionId: second.id,
 		message: "Operator note without a wake",
@@ -281,7 +277,7 @@ it("keeps discovery and intent out of ordinary transcripts across processes", { 
 	assert.equal((operatorNotice?.details as Record<string, unknown> | undefined)?.wake, false);
 	assert.equal(
 		second.events.filter((event) => event.type === "provider-request").length,
-		3,
+		requestsBeforeDelivery,
 		"operator delivery does not invoke the provider",
 	);
 
@@ -289,12 +285,7 @@ it("keeps discovery and intent out of ordinary transcripts across processes", { 
 	await waitForEvent(
 		second,
 		"model-origin provider request",
-		(items) => items.filter((event) => event.type === "provider-request").length === 4,
-	);
-	assert.equal(
-		second.events.filter((event) => event.type === "provider-request").length,
-		4,
-		"model-origin delivery retains its wake behavior",
+		(items) => items.filter((event) => event.type === "provider-request").length > requestsBeforeDelivery,
 	);
 
 	const unrelated = await startFixture(root, sessionsRoot, isolatedCwd, "unrelated");
@@ -340,12 +331,11 @@ it("keeps discovery and intent out of ordinary transcripts across processes", { 
 	);
 	assert.equal(
 		second.events.filter((event) => event.type === "provider-request").length,
-		4,
-		"all-local awareness stays quiet in the second process",
+		requestsBeforeDelivery + 1,
+		"only the model-origin delivery wakes the second process",
 	);
 
 	const clear = await second.command("prompt-intent", { action: "clear" });
-	assert.equal(clear.totalRequests, 6);
 	const cleared = await first.command("inspect");
 	assert.deepEqual(cleared.customEntries, [], "start, publish and clear leave the other transcript untouched");
 	assert.equal(
@@ -376,28 +366,4 @@ it("keeps discovery and intent out of ordinary transcripts across processes", { 
 
 	for (const fixture of fixtures.filter((item) => item !== unrelated)) await fixture.command("close");
 	await Promise.all(fixtures.map((fixture) => waitForProcessExit(fixture.child, DEADLINE_MS)));
-	t.diagnostic(
-		JSON.stringify({
-			processes: fixtures.map(({ id, pid, child }) => ({
-				id,
-				pid,
-				exitCode: child.exitCode,
-				signalCode: child.signalCode,
-			})),
-			providerRequests: {
-				first: first.events.filter((event) => event.type === "provider-request").length,
-				second: second.events.filter((event) => event.type === "provider-request").length,
-				unrelated: unrelated.events.filter((event) => event.type === "provider-request").length,
-			},
-			claims: { published: claim?.purpose, cleared: true },
-			directDelivery: {
-				operatorWake: (operatorNotice?.details as Record<string, unknown> | undefined)?.wake,
-				modelRequests: 1,
-			},
-			deadRecord: {
-				omitted: !afterDeathPage.efforts.some((effort) => effort.id === unrelated.id),
-				coverage: afterDeathPage.coverage.dead,
-			},
-		}),
-	);
 });

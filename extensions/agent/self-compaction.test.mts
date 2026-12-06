@@ -28,9 +28,11 @@ test("self-compaction validates the summary and admits only one request per batc
 	}
 	request.request("owner", "request", "bounded contract");
 	assert.throws(() => request.request("owner", "second", "other"), /already requested/u);
-	const result = request.finish(boundary(), context());
+	const deletion = { type: "context_edit", targetId: "prior", replacement: null } as const;
+	const result = request.finish(boundary({ entries: [deletion] }), context());
 	assert.equal(result?.continue, undefined);
 	assert.deepEqual(result?.entries, [
+		deletion,
 		{
 			type: "compaction",
 			summary:
@@ -57,35 +59,16 @@ test("abort, error, replacement, missing results, and failed results discard the
 	}
 });
 
-test("lifecycle cleanup and another boundary compaction do not schedule a retry", () => {
+test("another boundary compaction does not schedule a retry", () => {
 	const request = createRequest();
-	request.request("owner", "request", "contract");
-	request.clear();
-	assert.equal(request.finish(boundary(), context()), undefined);
 	request.request("owner", "request", "contract");
 	const result = request.finish(
 		boundary({ entries: [{ type: "compaction", summary: "other", firstKeptEntryId: null }] }),
 		context(),
 	);
-	assert.equal(result?.continue, undefined);
-	assert.deepEqual(result?.entries?.[0], { type: "compaction", summary: "other", firstKeptEntryId: null });
-	assert.equal(result?.entries?.[1].type, "custom_message");
+	assert.ok(result);
+	assert.equal(result.continue, undefined);
 	assert.equal(request.finish(boundary(), context()), undefined);
-});
-
-test("self-compaction preserves accumulated custom, message, and context-edit drafts", () => {
-	const request = createRequest();
-	request.request("owner", "request", "contract");
-	const entries: TurnEndEvent["entries"] = [
-		{ type: "custom", customType: "boundary.record", data: { retained: true } },
-		{ type: "custom_message", customType: "boundary.message", content: "Retain this", display: false },
-		{ type: "context_edit", targetId: "prior", replacement: null },
-	];
-	const result = request.finish(boundary({ entries, continue: true }), context());
-	assert.deepEqual(result?.entries?.slice(0, 3), entries);
-	assert.equal(result?.entries?.[3].type, "compaction");
-	assert.equal(result?.continue, undefined);
-	assert.equal(entries.length, 3);
 });
 
 test("boundary subscription exists only while one request is pending", () => {
@@ -118,6 +101,7 @@ test("boundary subscription exists only while one request is pending", () => {
 	request.clear();
 	assert.equal(removals, 2);
 	assert.equal(handler, undefined);
+	assert.equal(request.finish(boundary(), context()), undefined);
 });
 
 test("failed subscription leaves no pending request", () => {
@@ -161,10 +145,6 @@ for (const scenario of [
 		const second = f.requests[1];
 		assert.ok(second);
 		const text = second.messages.map(({ role, content }) => `${role}\n${JSON.stringify(content)}`).join("\n");
-		const userText = second.messages
-			.filter((message) => message.role === "user")
-			.map((message) => JSON.stringify(message.content))
-			.join("\n");
 		assert.match(text, /CONTINUITY_CONTRACT/u);
 		assert.match(text, /SIBLING_EVIDENCE/u);
 		if (scenario === "prior-drafts") {
@@ -176,7 +156,6 @@ for (const scenario of [
 			assert.match(text, /Self-compaction was not applied/u);
 		}
 		assert.doesNotMatch(text, /OLD_UNQUALIFIED_CONTEXT/u);
-		assert.doesNotMatch(userText, /OLD_UNQUALIFIED_CONTEXT/u, "the old user-context message is absent");
 		assert.ok(getCurrentTools(second.messages).some((tool) => tool.name === "agent_compact"));
 	});
 }

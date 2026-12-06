@@ -394,24 +394,20 @@ it("retains one own-budget notice at the first crossing of a context episode", (
 	assert.equal(f.turn(310_000), undefined, "a first sample above the budget is no crossing");
 	assert.equal(f.turn(200_000), undefined);
 	const kept: SessionBoundaryDraft = { type: "custom", customType: "other.entry", data: {} };
-	assert.deepEqual(f.turn(300_000, [kept]), {
-		entries: [
-			kept,
-			{
-				type: "custom_message",
-				customType: PLANNING_BUDGET_NOTICE,
-				display: true,
-				content:
-					"Context use reached 300000 tokens at 2030-01-01T00:00:00.000Z (planning budget: 300000 for acme/model-x). If work remains, compact before the next large read or tool batch; use agent_compact if available. Otherwise finish.",
-				details: {
-					tokens: 300_000,
-					budget: 300_000,
-					provider: "acme",
-					modelId: "model-x",
-					operatorMessage: "The budget is a planning preference, not a limit.",
-				},
-			},
-		],
+	const entries = f.turn(300_000, [kept])?.entries;
+	assert.ok(entries);
+	assert.equal(entries.length, 2);
+	const [prior, notice] = entries;
+	assert.deepEqual(prior, kept);
+	assert.ok(notice?.type === "custom_message");
+	assert.equal(notice.customType, PLANNING_BUDGET_NOTICE);
+	assert.equal(notice.display, true);
+	assert.deepEqual(notice.details, {
+		tokens: 300_000,
+		budget: 300_000,
+		provider: "acme",
+		modelId: "model-x",
+		operatorMessage: "The budget is a planning preference, not a limit.",
 	});
 	assert.equal(f.turn(200_000), undefined);
 	assert.equal(f.turn(400_000), undefined, "one episode has one notice");

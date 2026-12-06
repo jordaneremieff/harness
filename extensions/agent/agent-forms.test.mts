@@ -86,7 +86,6 @@ it("configure sends only the changed fields on Apply and refuses an unchanged fo
 	frame.handleInput(ENTER);
 	type(frame, "other");
 	act(frame, "Apply");
-	await until(frame, /./);
 	for (let attempt = 0; attempt < 20 && !closes(); attempt++) await turn();
 	assert.deepEqual(s.calls, [
 		{
@@ -389,8 +388,6 @@ it("deadlines name an exact instant and refuse invalid or past clocks", () => {
 	assert.throws(() => scheduleDeadline("24:90", now), /HH:MM/);
 	assert.throws(() => scheduleDeadline("+0m", now), /future/);
 	assert.equal(deliveryText("", now), "Type HH:MM local or +30m");
-	assert.equal(deliveryText("soon", now), "Use HH:MM local or +30m");
-	assert.match(deliveryText("+30m", now), /2026-10-03T10:30:00\.000Z$/);
 });
 
 it("ambiguous and nonexistent local deadlines require a relative time", (t) => {

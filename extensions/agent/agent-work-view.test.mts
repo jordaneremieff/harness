@@ -224,9 +224,6 @@ it("opens Work with w, reads an arrived dependency, then reads the exact final r
 	try {
 		await settle();
 		assert.doesNotMatch(visible(f).at(-1) ?? "", /w work/u, "the footer keeps only focus-specific controls");
-		press(f, "x");
-		assert.match(shown(f), /w\s+Work/u, "More offers the declared work view");
-		press(f, "\x1b");
 		press(f, "w");
 		await settle();
 		assert.equal(f.ui.focus.inspector, "Work");
@@ -234,11 +231,10 @@ it("opens Work with w, reads an arrived dependency, then reads the exact final r
 		assert.match(screen, /○ open · 1 of 2 arrived/u);
 		assert.match(screen, new RegExp(`↳ result arrived · ${scenario.surveyId} #${scenario.surveyInput}`, "u"));
 		assert.match(screen, new RegExp(`↳ pending · ${scenario.auditId} #${scenario.auditInput}`, "u"));
-		assert.match(screen, /│Combine the survey and the audit/u, "the detail holds the whole state note");
 		assert.match(screen, /1 open · 0 closed · read/u);
 		assert.match(screen, /Request task-a/u, "the detail names the exact request");
 		assert.match(screen, /Reply recipient: recipient-c/u);
-		assert.match(screen, /What remains/u, "the declared note is not called a state note");
+		assert.match(screen, /What remains[\s\S]*Combine the survey and the audit/u);
 
 		press(f, DOWN);
 		screen = shown(f);
@@ -319,6 +315,7 @@ it("opens Work from More and reads a result from the footer control", async (t) 
 		await settle();
 		assert.doesNotMatch(shown(f), /work open: 1, oldest/u, "the header omits work statistics");
 		press(f, "x");
+		assert.match(shown(f), /w\s+Work/u, "More shows the Work shortcut");
 		click(f, "Work");
 		await settle();
 		assert.equal(f.ui.focus.inspector, "Work", "the More control opens Work, as w does");
@@ -485,12 +482,18 @@ it("names a status read failure and a final report that is not retained", async 
 	}
 });
 
-it("orders open work before closed work and keeps every identity in its row key", () => {
+it("orders open work before closed work and reports malformed status", () => {
 	const rows = workRows([closedItem("delivered"), openItem()]);
 	assert.deepEqual(
-		rows.map((entry) => entry.key),
-		["request:task-b", "dependency:task-b:other-storage:4:9", "request:task-a", "report:task-a"],
+		rows.map(({ kind, item }) => [kind, item.requestId]),
+		[
+			["request", "task-b"],
+			["dependency", "task-b"],
+			["request", "task-a"],
+			["report", "task-a"],
+		],
 	);
+	assert.equal(new Set(rows.map((row) => row.key)).size, rows.length);
 	assert.deepEqual(readWork({}), { items: [], unreadable: 0 });
 	assert.deepEqual(readWork({ openWork: "x" }), { items: [], unreadable: 1 });
 	assert.throws(() => readWork(null), /names no conversation/u);

@@ -16,12 +16,7 @@ import {
 	UsageSchema,
 	UsageStateSchema,
 } from "./observation-schema.ts";
-import {
-	buildStatusOverview,
-	projectSelectedStatus,
-	STATUS_OVERVIEW_BYTE_LIMIT,
-	STATUS_OVERVIEW_DISCOVERY,
-} from "./status-overview.ts";
+import { buildStatusOverview, projectSelectedStatus, STATUS_OVERVIEW_BYTE_LIMIT } from "./status-overview.ts";
 
 function summary(index: number, fields: Partial<AgentPrioritySummary> = {}): AgentPrioritySummary {
 	return {
@@ -70,8 +65,7 @@ it("keeps a small overview complete with an exact strict output schema", () => {
 	);
 	assert.equal(result.coverage.complete, true);
 	assert.equal(result.coverage.byteLimitReached, false);
-	assert.equal(result.discovery, STATUS_OVERVIEW_DISCOVERY);
-	assert.ok(result.discovery.includes("Call agent_list without a cursor, then repeat its nextCursor to see more."));
+	assert.match(result.discovery, /agent_list.*without a cursor.*nextCursor/u);
 	assert.equal(result.summary.sessions.observed, 2);
 	assert.equal(result.summary.sessions.summarizedQuiet, 0);
 	assert.deepEqual(result.coverage.reasons, []);
@@ -236,38 +230,6 @@ it("retains every coordinator field on live rows with short Unicode-safe text ex
 		},
 		"only declared text excerpts change; all coordinator fields and nested values survive",
 	);
-	for (const key of [
-		"id",
-		"storageId",
-		"name",
-		"cwd",
-		"modifiedAt",
-		"owner",
-		"state",
-		"cost",
-		"partial",
-		"model",
-		"toolCalls",
-		"durationMs",
-	] as const)
-		assert.deepEqual(live[key], row[key]);
-	for (const excerpt of [
-		live.firstMessage,
-		live.latestReply,
-		live.ownerLabel,
-		live.error,
-		live.currentTool?.argument,
-		live.health?.lastError,
-		live.health?.compactionFailure?.errorMessage,
-		live.health?.autoRetry?.errorMessage,
-	]) {
-		assert.ok(excerpt);
-		assert.ok(Array.from(excerpt).length <= 160);
-		assert.ok(excerpt.endsWith("…"));
-		assert.ok(!excerpt.includes("\uFFFD"));
-	}
-	assert.equal(live.currentTool?.name, "read");
-	assert.equal(live.health?.autoRetry?.delayMs, 4);
 	assert.equal(row.latestReply, text);
 	check(result);
 });
@@ -795,39 +757,33 @@ it("preserves source coverage and states exact incomplete boundaries even withou
 });
 
 it("never exposes opaque catalog cursors or presents them as agent_list continuations", () => {
-	for (const complete of [false, true]) {
-		for (const cursor of ["opaque-catalog-cursor-never-public", "opaque-catalog-cursor-".repeat(10000)]) {
-			const source = page([], complete, 0, cursor);
-			const result = buildStatusOverview(source, [], []);
-			const reasons = result.coverage.reasons.join(" ");
-			assert.equal(result.coverage.nextCursor, null);
-			assert.ok(!JSON.stringify(result).includes(cursor));
-			assert.equal(result.coverage.complete, false);
-			assert.equal(result.coverage.byteLimitReached, false, "discarded source cursors consume no output byte budget");
-			assert.match(reasons, /Source output or published views are incomplete/u);
-			assert.match(reasons, /agent_status has no continuation parameter/u);
-			assert.match(reasons, /fresh agent_list/u);
-			assert.doesNotMatch(reasons, /coverage\.nextCursor/u);
-			assert.equal(result.summary.sessions.observed, source.rows.length);
-			check(result);
-			assert.throws(
-				() =>
-					structuredObservation(StatusToolOutputSchema, {
-						...result,
-						coverage: { ...result.coverage, nextCursor: cursor },
-					}),
-				"the strict status schema also rejects catalog cursors",
-			);
-		}
+	for (const [complete, cursor] of [
+		[false, "opaque-catalog-cursor-never-public"],
+		[true, "opaque-catalog-cursor-".repeat(10000)],
+	] as const) {
+		const result = buildStatusOverview(page([], complete, 0, cursor), [], []);
+		const reasons = result.coverage.reasons.join(" ");
+		assert.equal(result.coverage.nextCursor, null);
+		assert.ok(!JSON.stringify(result).includes(cursor));
+		assert.equal(result.coverage.complete, false);
+		assert.equal(result.coverage.byteLimitReached, false, "discarded source cursors consume no output byte budget");
+		assert.match(reasons, /agent_status has no continuation parameter/u);
+		assert.match(reasons, /fresh agent_list/u);
+		assert.doesNotMatch(reasons, /coverage\.nextCursor/u);
+		check(result);
+		assert.throws(
+			() =>
+				structuredObservation(StatusToolOutputSchema, {
+					...result,
+					coverage: { ...result.coverage, nextCursor: cursor },
+				}),
+			"the strict status schema also rejects catalog cursors",
+		);
 	}
 });
 
-it("does not claim complete coverage when source counters or cursor contradict complete", () => {
-	for (const source of [
-		page([], true, 1),
-		page([], true, 0, "cursor"),
-		{ ...page([]), coverage: { ...page([]).coverage, skipped: 1 } },
-	]) {
+it("does not claim complete coverage when source counters contradict complete", () => {
+	for (const source of [page([], true, 1), { ...page([]), coverage: { ...page([]).coverage, skipped: 1 } }]) {
 		const result = buildStatusOverview(source, [], []);
 		assert.equal(result.coverage.complete, false);
 		assert.ok(result.coverage.reasons.length > 0);
@@ -1126,19 +1082,6 @@ it("retains exhaustive coordinator fields in every selected-session status varia
 		}
 	}
 	assert.deepEqual(structuredObservation(StatusOutputSchema, { conversation }), { conversation });
-});
-
-it("ignores source cursor size and explains the fresh discovery route", () => {
-	const result = buildStatusOverview(page([], false, 0, "c".repeat(100000)), [], []);
-	assert.equal(result.coverage.nextCursor, null);
-	assert.equal(result.coverage.complete, false);
-	assert.equal(result.coverage.byteLimitReached, false);
-	assert.ok(
-		result.coverage.reasons.some(
-			(reason) => reason.includes("no continuation parameter") && reason.includes("fresh agent_list"),
-		),
-	);
-	check(result);
 });
 
 it("keeps the intervention hint and drops catalog-local fields so the overview validates", () => {

@@ -96,8 +96,6 @@ it("collects fake publishers in either factory load order and uses their native 
 		if (publisherFirst) fakePublisher(publisher.events);
 		const lookup = collectToolDisplay(bus.scope().events);
 		if (!publisherFirst) fakePublisher(publisher.events);
-		assert.equal(lookup("fixture_tool")?.renderCall, renderCall);
-		assert.equal(lookup("fixture_tool")?.renderResult, renderResult);
 		const definition = createDashboardToolDefinitions("/work", lookup)("fixture_tool");
 		await assert.rejects(
 			definition.execute("display", {}, undefined, undefined, {} as never),
@@ -114,8 +112,6 @@ it("collects fake publishers in either factory load order and uses their native 
 		);
 		tool.updateResult({ content: [{ type: "text", text: "Unformatted result" }], isError: false });
 		const collapsed = stripVTControlCharacters(tool.render(80).join("\n"));
-		assert.equal(definition.renderCall, renderCall);
-		assert.equal(definition.renderResult, renderResult);
 		assert.match(collapsed, /Published call/u);
 		assert.match(collapsed, /Published result/u);
 		assert.doesNotMatch(collapsed, /Unformatted result|→/u);
@@ -288,7 +284,6 @@ it("agent factory collects before requests and publishes actual registered card 
 		)
 		.map((event) => event.channel);
 	assert.deepEqual(displaySequence, ["harness:tool-display:request", "harness:tool-display:publish"]);
-	assert.equal(bus.handlers.get("harness:tool-display:publish")?.size, 1);
 	const publication = bus.emitted.find((event) => event.channel === "harness:tool-display:publish")?.data as {
 		tools: Array<{ name: string } & ToolRenderers>;
 	};

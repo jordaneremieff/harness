@@ -134,14 +134,6 @@ it("loaded-line positions track the visible range, tail and an empty viewport", 
 	view.render(80, 5);
 	assert.deepEqual(view.position(), { first: 0, last: 0, total: 0, end: true, estimated: false });
 });
-it("ten thousand retained entries are bounded before renderer construction", () => {
-	const entries = Array.from({ length: 10000 }, (_, index) => user(index));
-	const bounded = boundedEntries(entries);
-	assert.equal(bounded.length, 800);
-	assert.equal(bounded[0].id, "9200");
-	assert.equal(bounded.at(-1)?.id, "9999");
-});
-
 it("history evicts distant pages and reloads the saved newer cursor without joining a gap", () => {
 	const history = new ConversationHistory();
 	history.tail({

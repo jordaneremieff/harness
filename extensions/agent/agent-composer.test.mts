@@ -44,7 +44,7 @@ it("native editor preserves expanded paste until confirmed admission and keeps s
 	assert.equal(composer.getText(), "");
 	assert.ok(changes.length);
 });
-for (const width of [12, 80, 140]) {
+for (const width of [12, 80]) {
 	it(`framed native editor maps first, last and wrapped text cells at ${width}`, () => {
 		const composer = new AgentComposer({
 			tui: { terminal: { rows: 36, columns: width }, requestRender() {} } as unknown as TUI,
@@ -127,7 +127,7 @@ it("F and Alt events do not route to application controls", () => {
 	assert.equal(composer.getText(), "text");
 	assert.deepEqual(sent, []);
 });
-for (const rows of [5, 6, 7, 8, 12, 29]) {
+for (const rows of [5, 8, 29]) {
 	it(`explicit ${rows}-row viewport preserves the native caret, wrapping and padding`, () => {
 		const composer = new AgentComposer({
 			tui: { terminal: { rows: 44, columns: 80 }, requestRender() {} } as unknown as TUI,

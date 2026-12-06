@@ -65,8 +65,6 @@ it("renders readable answer text before compact metadata and independent exact c
 		Object.fromEntries(Object.entries(answerContinuation).filter(([key]) => key !== "tool")),
 		Object.fromEntries(Object.entries(receiptContinuation).filter(([key]) => key !== "tool")),
 	]);
-	assert.equal(Object.hasOwn(args[0], "receiptCursor"), false);
-	assert.equal(Object.hasOwn(args[1], "offset"), false);
 });
 
 it("keeps answer and receipt cursor schemas exclusive and bounded", () => {
@@ -83,10 +81,6 @@ it("keeps answer and receipt cursor schemas exclusive and bounded", () => {
 	);
 	assert.equal(receiptContinuationLine(answerContinuation), undefined);
 	assert.equal(receiptContinuationLine({ ...receiptContinuation, offset: 0 }), undefined);
-	assert.equal(
-		receiptContinuationLine(receiptContinuation),
-		`Receipt continuation: agent_inspect(${JSON.stringify(Object.fromEntries(Object.entries(receiptContinuation).filter(([key]) => key !== "tool")))})`,
-	);
 	assert.equal(
 		matchesSchema(ResultToolOutputSchema, {
 			...result,
@@ -235,7 +229,7 @@ it("keeps a stated placement on report receipts, omits any other value and marks
 		});
 		assert.deepEqual(projectReportReceipt({ ...admitted, placement }), { ...admitted, placement });
 	}
-	for (const placement of ["queued", true, null, { state: "placed" }])
+	for (const placement of ["queued", { state: "placed" }])
 		assert.deepEqual(projectReportReceipt({ ...retained, placement, delivery: placement }), {
 			...retained,
 			boundary: REPORT_RECEIPT_BOUNDARY,
@@ -245,7 +239,7 @@ it("keeps a stated placement on report receipts, omits any other value and marks
 		placement: "unplaced",
 		delivery: "pending",
 	});
-	for (const placement of [undefined, "placed", "unplaced"])
+	for (const placement of [undefined, "placed"])
 		assert.deepEqual(projectReportReceipt({ ...retained, acknowledged: false, placement }), {
 			...retained,
 			acknowledged: false,

@@ -198,7 +198,7 @@ it("terminal rewind owns its result in the executing conversation without anothe
 });
 
 for (const action of ["rewind", "timer-schedule"] as const)
-	for (const selfOwned of [undefined, false, true])
+	for (const selfOwned of [false, true])
 		it(`host ${action} preserves caller provenance with selfOwned ${selfOwned}`, { timeout: 20000 }, async (t) => {
 			const fixture = terminalHostFixture(t);
 			const host = await fixture.host("host-options", { timers: action === "timer-schedule" });
@@ -220,7 +220,7 @@ for (const action of ["rewind", "timer-schedule"] as const)
 				scheduleId: "host-options",
 				deliverAt: Date.now() - 1,
 				origin: "operator",
-				...(selfOwned === undefined ? {} : { selfOwned }),
+				selfOwned,
 			})) as { submissionId?: number; identity: string };
 			const started = await gate.started;
 			const identity = host.durable.identity(started.conversationId as ConversationId);

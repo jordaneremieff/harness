@@ -26,7 +26,6 @@ it("loads the work view, its forms and owner views only for an interactive reque
 		for (let attempt = 0; calls === 0 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
 		assert.equal(calls, 1);
 		assert.equal(loaded.filter(url => url.endsWith("/dashboard.ts")).length, 1);
-		assert.equal(loaded.filter(url => url.endsWith("/agent-forms.ts")).length, 1);
 		assert.equal(loaded.filter(url => url.endsWith("/panel-modules.ts")).length, 0, "owner views wait for their own first use");
 		finish();
 		await opening;

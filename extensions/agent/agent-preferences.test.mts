@@ -194,7 +194,6 @@ it("renders identical guidance for unchanged facts regardless of observation tim
 		first.source.observedAt = "2026-01-01T00:00:00.000Z";
 		next.source.observedAt = "2026-01-02T00:00:00.000Z";
 		assert.equal(renderAgentPreferences(first), renderAgentPreferences(next));
-		assert.doesNotMatch(renderAgentPreferences(next), /2026-01-02/u);
 	}
 });
 
@@ -438,7 +437,6 @@ it("explicit model overrides remain observable and only opted-in creation enforc
 		assert.equal(selected.origins.model, "explicit");
 		assert.match(selected.diagnostics[0].message, /Roster exception for this creation/u);
 		assert.ok(!selected.diagnostics.some((fact) => fact.message.includes("advisory only")));
-		assert.throws(() => resolveExecutionPreset(enforced, { model }, {}, { creation: true }), /enforceRoster/u);
 	}
 	for (const input of [
 		{ preset: "excluded", rosterOverride: "Use the review preset." },

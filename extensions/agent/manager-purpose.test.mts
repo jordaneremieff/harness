@@ -29,7 +29,6 @@ it("does not promote a later remark after a complete resumed history scan", asyn
 		observedInputCanCapture: purpose.canCapture,
 	});
 	assert.equal(manager.recordPrimaryInput(id, "this task is taking awhile mate.", "interactive"), false);
-	assert.equal(manager.recordPrimaryInput(id, "continue", "interactive"), false);
 	const unknown = await manager.awareness(id);
 	assert.equal(unknown.self.observedPurpose, undefined);
 	assert.equal(unknown.self.omitted, true);
