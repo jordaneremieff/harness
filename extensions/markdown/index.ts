@@ -241,12 +241,7 @@ export function readerUpdates(
 		active: () => !session.signal.aborted,
 	});
 	pi.on("session_start", (event, ctx) => {
-		if (
-			(event.reason !== "startup" && event.reason !== "reload") ||
-			ctx.mode !== "tui" ||
-			process.platform !== "darwin"
-		)
-			return;
+		if ((event.reason !== "startup" && event.reason !== "reload") || ctx.mode !== "tui") return;
 		const settings = localSettings();
 		const report = reporter(ctx);
 		void check({ app: settings.app, store: settings.dir, reporter: report }).catch((error) =>

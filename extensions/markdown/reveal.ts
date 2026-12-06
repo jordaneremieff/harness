@@ -48,13 +48,12 @@ type RevealOutcome = SavedDocument &
 		| { state: "pane-unavailable" | "pane-uncertain"; request: string; pane: PaneDispatch }
 		| {
 				state: "reveal-failed";
-				reason: "app-missing" | "app-incompatible" | "unsupported-platform" | "launch-failed";
+				reason: "app-missing" | "app-incompatible" | "launch-failed";
 				remedy: string;
 		  }
 	);
 /** Only tests replace the process runner; callers never supply an executable. */
 export interface RevealRuntime {
-	platform: string;
 	acceptanceMs?: number;
 	run(
 		executable: string,
@@ -63,7 +62,6 @@ export interface RevealRuntime {
 	): Promise<{ stdout: string }>;
 }
 const runtime: RevealRuntime = {
-	platform: process.platform,
 	run: (executable, args, { input, ...options }) =>
 		new Promise((resolve, reject) => {
 			const child = execFile(
@@ -355,12 +353,12 @@ async function revealWithOrigin(
 	live?: LiveConfig,
 ): Promise<RevealOutcome> {
 	signal.throwIfAborted();
-	const failed = (
-		reason: "app-missing" | "app-incompatible" | "unsupported-platform" | "launch-failed",
-		remedy: string,
-	): RevealOutcome => ({ ...saved, state: "reveal-failed", reason, remedy });
-	if (processRuntime.platform !== "darwin")
-		return failed("unsupported-platform", "Open the saved document on macOS 26 or later.");
+	const failed = (reason: "app-missing" | "app-incompatible" | "launch-failed", remedy: string): RevealOutcome => ({
+		...saved,
+		state: "reveal-failed",
+		reason,
+		remedy,
+	});
 	const app = readSettings({ agentDir: getAgentDir() }).values.app;
 	const status = await appStatus(app, presentation, live !== undefined);
 	signal.throwIfAborted();
@@ -457,7 +455,6 @@ async function revealEditor(
 	target?: StoredTarget,
 ): Promise<EditorReveal> {
 	const processRuntime = options.runtime ?? runtime;
-	if (processRuntime.platform !== "darwin") throw new Error("The Markdown editor requires macOS 26 or later.");
 	signal.throwIfAborted();
 	const app = readSettings({ agentDir: getAgentDir() }).values.app;
 	const presentation = options.presentation ?? "pane";
@@ -609,7 +606,6 @@ export function revealNotice(outcome: RevealOutcome, level?: (level: RevealLevel
 		const reason = {
 			"app-missing": "The reader app is missing",
 			"app-incompatible": "The reader app has an incompatible build",
-			"unsupported-platform": "The reader requires macOS 26 or later",
 			"launch-failed": "The reader launch failed",
 		}[outcome.reason];
 		return `${saved} ${reason}. ${outcome.remedy}`;

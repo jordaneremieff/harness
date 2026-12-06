@@ -188,7 +188,6 @@ for (const abort of [false, true])
 			});
 		let opens = 0;
 		const runtime: RevealRuntime = {
-			platform: "darwin",
 			run: async (executable, _args, options) => {
 				if (executable !== "/usr/bin/open") return { stdout: "null" };
 				opens++;
@@ -337,7 +336,6 @@ test("pane and editor openers reserve operator launches only with the current re
 	const saved = await selectStored(f.store.root, record.document.id);
 	let dispatches = 0;
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		acceptanceMs: 5,
 		run: async (_exe, args, options) => {
 			if (args[1] === "capture") return { stdout: "null" };

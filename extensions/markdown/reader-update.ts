@@ -316,10 +316,6 @@ export async function checkReader(
 
 /** /markdown update: installs the reader of this harness now, whatever the installed app is. */
 export async function updateNow(options: StartupOptions): Promise<void> {
-	if (process.platform !== "darwin") {
-		options.reporter.notify("The Markdown reader app builds only on macOS.", "warning");
-		return;
-	}
 	const nativeDir = options.nativeDir ?? NATIVE_DIR;
 	const build = await import("./native/build.mts");
 	const holder = build.lockHolder(dirname(options.app));

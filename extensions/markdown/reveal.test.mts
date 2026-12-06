@@ -41,7 +41,6 @@ async function fixture(build: unknown = { contract: 1 }) {
 	process.env.PI_MARKDOWN_APP = app;
 	const calls: { executable: string; args: string[] }[] = [];
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		acceptanceMs: 5,
 		run: async (executable, args) => {
 			calls.push({ executable, args });
@@ -331,18 +330,16 @@ test("stale after origin capture never invokes open", async () => {
 		await f.cleanup();
 	}
 });
-test("missing, incompatible, non-Mac and failed launch retain saved source", async () => {
-	for (const [build, platform, failure, expected] of [
-		[null, "darwin", false, "app-missing"],
-		[{ contract: 2 }, "darwin", false, "app-incompatible"],
-		[{ contract: 1 }, "linux", false, "unsupported-platform"],
-		[{ contract: 1 }, "darwin", true, "launch-failed"],
+test("missing, incompatible and failed launch retain saved source", async () => {
+	for (const [build, failure, expected] of [
+		[null, false, "app-missing"],
+		[{ contract: 2 }, false, "app-incompatible"],
+		[{ contract: 1 }, true, "launch-failed"],
 	] as const) {
 		const f = await fixture(build);
 		try {
 			const result = await revealSaved(f.saved, new AbortController().signal, {
 				...f.runtime,
-				platform,
 				run: async (exe) => {
 					if (failure && exe === "/usr/bin/open") throw new Error("launch failed");
 					return { stdout: "null" };
@@ -351,7 +348,7 @@ test("missing, incompatible, non-Mac and failed launch retain saved source", asy
 			assert.equal(result.state, "reveal-failed");
 			if (result.state === "reveal-failed") {
 				assert.equal(result.reason, expected);
-				if (expected !== "unsupported-platform") assert.match(result.remedy, /native\/build\.mts/u);
+				assert.match(result.remedy, /native\/build\.mts/u);
 				assert.match(revealNotice(result), /^Selected md-[a-f0-9]{20} revision 1\. The reader/u);
 				assert.match(revealNotice({ ...result, newlySaved: true }), /^Saved md-[a-f0-9]{20} revision 1\. The reader/u);
 			}

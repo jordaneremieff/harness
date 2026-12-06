@@ -36,7 +36,6 @@ test("New dispatches a fixed editor command beside the captured conversation wit
 	const f = await fixture(t);
 	let dispatches = 0;
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		run: async (executable, args, options) => {
 			assert.equal(executable, process.execPath);
 			if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
@@ -80,7 +79,6 @@ test("explicit file editing passes the literal absolute path to a new standalone
 	const before = await readFile(path);
 	const calls: string[][] = [];
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		run: async (exe, args) => {
 			calls.push([exe, ...args]);
 			return { stdout: JSON.stringify(origin) };
@@ -105,7 +103,6 @@ test("Edit refuses a snapshot before it records a request or dispatches the edit
 	});
 	let dispatches = 0;
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		acceptanceMs: 1,
 		run: async (_exe, args) => {
 			if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
@@ -136,7 +133,6 @@ test("Edit a Copy passes an exact pinned revision and never edits the stored sou
 		contentOrigin: { kind: "tool", capturedAt: "2026-01-02T00:00:00Z" },
 	});
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		acceptanceMs: 5,
 		run: async (_exe, args, options) => {
 			if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
@@ -184,7 +180,6 @@ test("an unconfirmed editor open does not report use of the selected revision", 
 	});
 	const uses: string[] = [];
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		run: async (_exe, args) => ({
 			stdout:
 				args[1] === "capture"
@@ -205,7 +200,6 @@ for (const state of ["unavailable", "stale", "uncertain"] as const)
 		await fixture(t);
 		let dispatches = 0;
 		const runtime: RevealRuntime = {
-			platform: "darwin",
 			run: async (exe, args) => {
 				assert.equal(exe, process.execPath);
 				if (args[1] === "capture") return { stdout: "null" };
@@ -224,7 +218,6 @@ test("old installed readers do not accept editor requests and cancelled actions 
 	let calls = 0;
 	const controller = new AbortController();
 	const runtime: RevealRuntime = {
-		platform: "darwin",
 		run: async () => {
 			calls++;
 			controller.abort();
