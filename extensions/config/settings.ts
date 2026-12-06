@@ -2,11 +2,6 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 
-export const CUSTOM_TYPES = ["string", "number", "integer", "boolean", "array", "object", "json"] as const;
-const CUSTOM_MAX_ENTRIES = 512;
-const CUSTOM_KEY_MAX = 256;
-const CUSTOM_DESCRIPTION_MAX = 1024;
-
 export const settings = {
 	slice: "config",
 	fields: {
@@ -15,46 +10,6 @@ export const settings = {
 			env: "PI_CONFIG_APP",
 			defaultText: "<agentDir>/config-app/Config.app",
 			description: "Installed native Config application that /config opens.",
-			apply: "use",
-		},
-		custom: {
-			type: "json",
-			env: "PI_CONFIG_CUSTOM",
-			default: {},
-			schema: {
-				type: "object",
-				propertyNames: {
-					type: "string",
-					title: "Setting name",
-					minLength: 1,
-					maxLength: CUSTOM_KEY_MAX,
-					pattern: "^[^\\p{Cc}\\p{Cf}\\ud800-\\udfff]+$",
-				},
-				maxProperties: CUSTOM_MAX_ENTRIES,
-				additionalProperties: {
-					type: "object",
-					title: "Custom setting",
-					properties: {
-						value: {},
-						description: {
-							type: "string",
-							title: "Description",
-							maxLength: CUSTOM_DESCRIPTION_MAX,
-							pattern: "^[^\\p{Cc}\\p{Cf}\\ud800-\\udfff]*$",
-						},
-						type: {
-							title: "Value type",
-							anyOf: CUSTOM_TYPES.map((type) => ({
-								const: type,
-								title: type === "json" ? "JSON" : `${type[0].toUpperCase()}${type.slice(1)}`,
-							})),
-						},
-					},
-					additionalProperties: false,
-				},
-			},
-			description:
-				"User-created settings: an object keyed by setting name, each entry {value?, description?, type?}. type is string, number, integer, boolean, array, object or json. The Config app and the config tools read and change these entries; they add no behaviour to Pi or another extension.",
 			apply: "use",
 		},
 	},
@@ -68,10 +23,8 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 export type Origin = "env" | "file" | "default";
 export type ReadOptions = { agentDir: string; env?: Environment };
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-export type CustomType = (typeof CUSTOM_TYPES)[number];
-export type CustomEntry = { value?: Json; description?: string; type?: CustomType };
 type Key = keyof typeof settings.fields;
-type Values = { app: string; custom: Record<string, CustomEntry> };
+type Values = { app: string };
 export type Diagnostic = {
 	field: string;
 	source: Origin;
@@ -114,11 +67,6 @@ function unknownField(key: string): string {
 }
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function plainObject(value: unknown): value is Record<string, unknown> {
-	if (!object(value)) return false;
-	const prototype = Object.getPrototypeOf(value);
-	return prototype === Object.prototype || prototype === null;
 }
 export function settingsPath({ agentDir, env = process.env }: ReadOptions): string {
 	if (!isAbsolute(agentDir) || !textValid(agentDir) || agentDir.length > 4096)
@@ -189,78 +137,6 @@ function readDocument(options: ReadOptions): {
 	}
 }
 
-/** Bounds every `json` value before the structural validator runs. */
-export function boundedJson(input: unknown): input is Json {
-	let nodes = 0;
-	const visit = (value: unknown, depth: number): boolean => {
-		if (++nodes > 10000 || depth > 32) return false;
-		if (value === null || typeof value === "boolean") return true;
-		if (typeof value === "number") return Number.isFinite(value);
-		if (typeof value === "string") return value.length <= 131072 && !/[\u0000\ud800-\udfff]/u.test(value);
-		if (Array.isArray(value)) return value.every((item) => visit(item, depth + 1));
-		if (!plainObject(value)) return false;
-		return Object.entries(value).every(([key, item]) => textValid(key) && key.length <= 4096 && visit(item, depth + 1));
-	};
-	try {
-		return visit(input, 0) && Buffer.byteLength(JSON.stringify(input)) <= 131072;
-	} catch {
-		return false;
-	}
-}
-function customValueMatches(type: CustomType, value: Json): boolean {
-	switch (type) {
-		case "string":
-			return typeof value === "string";
-		case "number":
-			return typeof value === "number";
-		case "integer":
-			return typeof value === "number" && Number.isSafeInteger(value);
-		case "boolean":
-			return typeof value === "boolean";
-		case "array":
-			return Array.isArray(value);
-		case "object":
-			return plainObject(value);
-		case "json":
-			return true;
-	}
-}
-function customKeyProblem(key: string): string | undefined {
-	if (!textValid(key) || !key.length || key.length > CUSTOM_KEY_MAX)
-		return `A setting name has 1 to ${CUSTOM_KEY_MAX} printable characters.`;
-}
-function customFieldProblem(entry: Record<string, unknown>): string | undefined {
-	for (const name of Object.keys(entry))
-		if (name !== "value" && name !== "description" && name !== "type")
-			return "An entry holds only value, description and type.";
-	if (entry.description !== undefined) {
-		const description = entry.description;
-		if (!textValid(description) || description.length > CUSTOM_DESCRIPTION_MAX)
-			return `A description is one line of at most ${CUSTOM_DESCRIPTION_MAX} characters.`;
-	}
-	if (entry.type !== undefined && !(CUSTOM_TYPES as readonly unknown[]).includes(entry.type))
-		return `type is one of ${CUSTOM_TYPES.join(", ")}.`;
-}
-function customStoredValueProblem(entry: Record<string, unknown>): string | undefined {
-	if (!Object.hasOwn(entry, "value")) return;
-	if (!boundedJson(entry.value)) return "The value is not bounded JSON.";
-	if (entry.type !== undefined && !customValueMatches(entry.type as CustomType, entry.value))
-		return `The value does not match type ${entry.type}.`;
-}
-/** Validates one user-created entry; returns the problem or undefined. */
-export function customEntryProblem(key: string, entry: unknown): string | undefined {
-	const keyProblem = customKeyProblem(key);
-	if (keyProblem) return keyProblem;
-	if (!plainObject(entry)) return "An entry is an object with value, description and type.";
-	return customFieldProblem(entry) ?? customStoredValueProblem(entry);
-}
-function checkedCustom(input: unknown): Record<string, CustomEntry> {
-	if (!boundedJson(input) || !plainObject(input)) throw new Error("Invalid custom settings");
-	const entries = Object.entries(input);
-	if (entries.length > CUSTOM_MAX_ENTRIES) throw new Error("Too many custom settings");
-	for (const [key, entry] of entries) if (customEntryProblem(key, entry)) throw new Error("Invalid custom setting");
-	return structuredClone(input) as Record<string, CustomEntry>;
-}
 function checkedPath(value: unknown, agentDir: string): string {
 	if (!textValid(value) || !value.length || value.length > 4096) throw new Error("Invalid path");
 	const path = resolve(agentDir, value);
@@ -289,7 +165,7 @@ function readSection(options: ReadOptions) {
 			diagnostics.push(diagnostic("coverage", "file", "coverage"));
 	};
 	for (const key of Object.keys(section)) {
-		if (!Object.hasOwn(settings.fields, key)) add(diagnostic(unknownField(key), "file", "unknown"));
+		if (key !== "custom" && !Object.hasOwn(settings.fields, key)) add(diagnostic(unknownField(key), "file", "unknown"));
 	}
 	return { source, section, diagnostics, add };
 }
@@ -305,14 +181,7 @@ function selectField(
 	const origin = env[field.env] !== undefined ? "env" : Object.hasOwn(section, key) ? "file" : undefined;
 	if (origin === undefined) return { value: fallback, origin: "default", invalid: false };
 	try {
-		let input: unknown = origin === "env" ? env[field.env] : section[key];
-		if (key === "custom") {
-			if (origin === "env") {
-				if (typeof input !== "string" || Buffer.byteLength(input) > 131072) throw new Error("Invalid environment");
-				input = JSON.parse(input);
-			}
-			return { value: checkedCustom(input), origin, invalid: false };
-		}
+		const input: unknown = origin === "env" ? env[field.env] : section[key];
 		return { value: checkedPath(input, options.agentDir), origin, invalid: false };
 	} catch {
 		add(diagnostic(`${settings.slice}.${key}`, origin, "invalid"));
@@ -336,14 +205,13 @@ function settingRecord(key: Key, selected: Selection): SettingRecord {
 export function readSettings(options: ReadOptions): Snapshot {
 	const { source, section, diagnostics, add } = readSection(options);
 	const app = selectField("app", defaultApp(options.agentDir), section, options, add);
-	const custom = selectField("custom", {}, section, options, add);
 	return {
 		version: 2,
 		slice: settings.slice,
 		source,
 		diagnostics,
-		records: [settingRecord("app", app), settingRecord("custom", custom)],
-		values: { app: app.value as string, custom: custom.value as Record<string, CustomEntry> },
+		records: [settingRecord("app", app)],
+		values: { app: app.value as string },
 	};
 }
 export type SettingsBus = {

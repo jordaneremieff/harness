@@ -214,7 +214,7 @@ test("an error preserves its cause; a lost edit receipt preserves the known outc
 				...document,
 				changes: Array.from({ length: 4 }, (_, i) => ({
 					...largeChange,
-					id: `custom:/sample${i}`,
+					id: `pi:/sample${i}`,
 					resolved: { source: "machine", value: "x".repeat(25_000) },
 				})),
 			},
@@ -352,11 +352,11 @@ test("config_get shows secret set-state, reports absent IDs, and distinguishes s
 });
 
 test("config_get identifies an individually omitted value without reporting a failed read", () => {
-	const component = card({ ids: ["custom:/large"] }, "config_get");
+	const component = card({ ids: ["pi:/large"] }, "config_get");
 	receiptOnly(component, {
 		entries: [
 			{
-				id: "custom:/large",
+				id: "pi:/large",
 				resolved: {
 					source: "machine",
 					value: {

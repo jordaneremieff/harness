@@ -6,7 +6,7 @@ import { control } from "./structure.ts";
 import { initialValue, parseValue } from "./value.ts";
 
 export { setModelChoices } from "./parts.ts";
-export { initialValue, parseValue } from "./value.ts";
+export { parseValue } from "./value.ts";
 
 type View = {
 	node: HTMLElement;

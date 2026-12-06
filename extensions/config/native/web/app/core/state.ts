@@ -2,12 +2,12 @@ import type {
 	Catalogue,
 	Change,
 	ChangeResult,
+	ConfigContext,
 	EditResult,
 	Entry,
 	Json,
 	Saved,
 	Scope,
-	ConfigContext,
 	ValueSchema,
 } from "../../../../protocol.ts";
 
@@ -38,18 +38,11 @@ export function begin(entry: Entry, scope: Scope, context: ConfigContext, action
 			id: entry.id,
 			scope,
 			action,
-			base: entry.editBase ?? entry.saved[scope] ?? { present: false },
+			base: entry.saved[scope] ?? { present: false },
 			schema: entry.schema,
 			raw: entry.raw,
 		},
 	};
-}
-export function draftBaseValue({ change }: Draft): Json | undefined {
-	const base = change.base?.present ? change.base.value : undefined;
-	if (!change.id.startsWith("custom:/")) return base;
-	return base !== null && typeof base === "object" && !Array.isArray(base) && Object.hasOwn(base, "value")
-		? base.value
-		: undefined;
 }
 function canonical(value: unknown): string {
 	if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -69,7 +62,7 @@ export function blocker(draft: Draft, catalogue: Catalogue): string | undefined 
 	if (scope === "project" && !catalogue.context.projectTrusted) return "This session does not trust the project.";
 	const entry = catalogue.entries.find((item) => item.id === id);
 	if (action === "create")
-		return (entry?.editBase ?? entry?.saved[scope])?.present ? "This key now exists in the chosen scope." : draft.error;
+		return entry?.saved[scope]?.present ? "This key now exists in the chosen scope." : draft.error;
 	if (!entry?.scopes.includes(scope)) return "This setting is no longer editable in the chosen scope.";
 	if (
 		draft.ownerState !== entry.ownerState ||
@@ -168,7 +161,6 @@ export function sectionFor(
 ): string {
 	if (entry.group === "harness" && entry.ownerState !== "available") return "advanced:unmanaged";
 	if (entry.kind !== "setting") return `advanced:${entry.kind}`;
-	if (entry.group === "custom") return "custom";
 	if (entry.group === "harness") return `extension:${entry.owner}`;
 	if (entry.category === "Tools" || entry.path[0] === "defaultTools" || entry.path[0] === "codemode") return "tools";
 	return `pi:${entry.category}`;

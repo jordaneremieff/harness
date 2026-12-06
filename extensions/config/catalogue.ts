@@ -28,7 +28,7 @@ import type {
 	ToolRow,
 	ValueSchema,
 } from "./protocol.ts";
-import { CUSTOM_TYPES, type CustomEntry, type CustomType, settings as ownSettings, settingsPath } from "./settings.ts";
+import { settings as ownSettings, settingsPath } from "./settings.ts";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 export type ToolInfoLike = {
@@ -177,30 +177,11 @@ function modelChoices(host: ConfigHost): ModelChoice[] {
 	}
 	return [...choices.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
-function customSchema(type: CustomType | undefined): ValueSchema {
-	switch (type) {
-		case "string":
-			return { type: "string" };
-		case "number":
-		case "integer":
-			return { type };
-		case "boolean":
-			return { type: "boolean" };
-		case "array":
-			return { type: "array", items: { type: "json" } };
-		case "object":
-			return { type: "map", values: { type: "json" } };
-		default:
-			return { type: "json" };
-	}
-}
-
 const APPLY_TEXT = {
 	use: "Applies at the next use in each process that loads the extension.",
 	reload: "Applies after /reload or a new session; Durable agent hosts read it when they start.",
 	restart: "Applies when the process that reads it starts again.",
 	pi: "Pi reads its settings files at startup and at /reload. Some settings take effect only in a new process.",
-	custom: "Nothing reads custom settings automatically; agents and the Config app read them when asked.",
 } as const;
 
 export function applyFor(entry: Entry, host: ConfigHost): ApplyState {
@@ -209,7 +190,6 @@ export function applyFor(entry: Entry, host: ConfigHost): ApplyState {
 			state: "masked",
 			text: `${entry.env.name} is set in this process, so it keeps the environment value here. The saved value applies where ${entry.env.name} is unset.`,
 		};
-	if (entry.group === "custom") return { state: "not-applicable", text: APPLY_TEXT.custom };
 	if (entry.group === "pi") {
 		if (entry.resolved.source === "project" && !entry.saved.project?.present)
 			return { state: "masked", text: "The project file overrides this setting here." };
@@ -614,10 +594,10 @@ function orphanSections(document: unknown, collection: Collection): { entries: E
 			section: true,
 			detail: "No loaded extension in this process answers for this section. Its values stay as they are.",
 		});
-		if (isObject(section))
-			for (const key of Object.keys(section))
+		if (isObject(section)) {
+			for (const key of sectionKeys(slice, section))
 				entries.push(unmanagedEntry(slice, key, getAt(document, [slice, key]), "absent"));
-		else
+		} else
 			entries.push({
 				...unmanagedEntry(slice, "", { present: true, value: section as Json }, "absent"),
 				id: entryId("harness", [slice]),
@@ -646,11 +626,15 @@ function publicationOwner(
 	};
 }
 
+function sectionKeys(slice: string, section: Record<string, unknown>): string[] {
+	return Object.keys(section).filter((key) => slice !== ownSettings.slice || key !== "custom");
+}
+
 /** Keys stored under an owned section that its declaration does not name. */
 function unmanagedSectionKeys(document: unknown, publication: Publication, slice: string, section: Saved): Entry[] {
 	const entries: Entry[] = [];
 	if (!section.present || !isObject(section.value)) return entries;
-	for (const key of Object.keys(section.value)) {
+	for (const key of sectionKeys(slice, section.value)) {
 		if (Object.hasOwn(publication.declaration.fields, key)) continue;
 		entries.push(unmanagedEntry(slice, key, getAt(document, [slice, key]), "available", publication.schema));
 	}
@@ -711,68 +695,6 @@ function unmanagedEntry(
 	};
 }
 
-/** The value an owner recorded for the custom map, or the stored one when no environment masks it. */
-function customLiveValue(
-	masked: boolean,
-	effective: Record<string, CustomEntry>,
-	item: CustomEntry | undefined,
-	name: string,
-): CustomEntry | undefined {
-	return masked ? effective[name] : item;
-}
-
-function customEntryRow(
-	publication: Publication | undefined,
-	masked: boolean,
-	effective: Record<string, CustomEntry>,
-	stored: Record<string, unknown>,
-	name: string,
-): Entry {
-	const editBase = getAt(stored, [name]);
-	const item = editBase.present && isObject(editBase.value) ? (editBase.value as CustomEntry) : undefined;
-	const live = customLiveValue(masked, effective, item, name);
-	const type = item?.type && (CUSTOM_TYPES as readonly string[]).includes(item.type) ? item.type : undefined;
-	const entrySaved: Saved =
-		item && Object.hasOwn(item, "value") ? { present: true, value: item.value as Json } : { present: false };
-	return {
-		id: entryId("custom", [name]),
-		group: "custom",
-		category: "Custom",
-		path: [ownSettings.slice, "custom", name],
-		label: name,
-		description: typeof item?.description === "string" ? item.description : "",
-		kind: "setting",
-		value: customSchema(type),
-		scopes: ["machine"],
-		owner: ownSettings.slice,
-		ownerState: publication ? "available" : "unavailable",
-		...(publication ? { schema: publication.schema } : {}),
-		saved: { machine: entrySaved },
-		editBase,
-		resolved:
-			live && Object.hasOwn(live, "value")
-				? { value: live.value as Json, source: masked ? "env" : "machine" }
-				: { source: "unset" },
-		env: { name: ownSettings.fields.custom.env, set: masked, secret: false },
-		apply: { timing: "custom", text: APPLY_TEXT.custom },
-		diagnostics: [],
-	};
-}
-
-function customEntries(host: ConfigHost, read: DocumentRead, collection: Collection): Entry[] {
-	const saved = getAt(read.value, [ownSettings.slice, "custom"]);
-	const stored = saved.present && isObject(saved.value) ? (saved.value as Record<string, unknown>) : {};
-	const publication = collection.publications.get(ownSettings.slice);
-	const record = publication?.records.find((item) => item.key === "custom");
-	const effective =
-		record?.value !== undefined && isObject(record.value) ? (record.value as Record<string, CustomEntry>) : {};
-	const masked = host.env[ownSettings.fields.custom.env] !== undefined;
-	const names = new Set([...Object.keys(stored), ...(masked ? Object.keys(effective) : [])]);
-	return [...names]
-		.sort((a, b) => a.localeCompare(b))
-		.map((name) => customEntryRow(publication, masked, effective, stored, name));
-}
-
 let generation = 0;
 const schemaHistory = new WeakMap<Bus, Map<string, string>>();
 
@@ -803,8 +725,7 @@ export function buildSnapshot(host: ConfigHost): Snapshot {
 	const previous = schemaHistory.get(host.bus);
 	const harness = harnessEntries(host, reads.harness, collection, previous);
 	schemaHistory.set(host.bus, new Map([...collection.publications.values()].map((item) => [item.slice, item.schema])));
-	const custom = customEntries(host, reads.harness, collection);
-	const all = [...pi.entries, ...harness.entries, ...custom];
+	const all = [...pi.entries, ...harness.entries];
 	const context: ConfigContext = {
 		version: 1,
 		machine: hostname(),

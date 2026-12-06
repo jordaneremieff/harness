@@ -87,18 +87,10 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 		assert.deepEqual(bad.value.missing, ["nonsense"]);
 		assert.equal(bad.error, false);
 		await writeFile(
-			join(agentDir, "harness.json"),
-			JSON.stringify({
-				version: 1,
-				config: {
-					custom: {
-						a: { type: "string", value: "x".repeat(30_000) },
-						b: { type: "string", value: "y".repeat(30_000) },
-					},
-				},
-			}),
+			join(agentDir, "settings.json"),
+			JSON.stringify({ theme: "dark", sampleA: "x".repeat(30_000), sampleB: "y".repeat(30_000) }),
 		);
-		const oversized = await call("config_get", { ids: ["custom:/a", "custom:/b"] });
+		const oversized = await call("config_get", { ids: ["pi:/sampleA", "pi:/sampleB"] });
 		assert.deepEqual(oversized, {
 			error: true,
 			value: { error: "The result exceeds 98304 bytes; request fewer ids or a smaller page." },

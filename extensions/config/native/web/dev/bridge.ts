@@ -6,12 +6,10 @@ import type {
 	EditRequest,
 	EditResult,
 	Entry,
-	Json,
 	Saved,
 	Scope,
 	ToolsChange,
 	ToolsResult,
-	ValueSchema,
 } from "../../../protocol.ts";
 import { parseValue } from "../app/form/control.ts";
 import { catalogue, context, toolView } from "./fixture.ts";
@@ -65,41 +63,31 @@ function updateTool(active: Set<string>, name: string, activate: boolean, change
 	changed.push(name);
 }
 
-function schemaFor(type: Change["type"]): ValueSchema {
-	if (type === "array") return { type, items: { type: "json" } };
-	if (type === "object") return { type, properties: {}, additional: true };
-	return { type: type ?? "json" };
-}
 function newEntry(change: Change, scope: Scope): Entry {
-	const [group, pointer] = change.id.split(/:(.*)/s);
-	const path = pointer
-		.slice(1)
+	const path = change.id
+		.slice("pi:/".length)
 		.split("/")
 		.map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
-	const custom = group === "custom";
 	return {
 		id: change.id,
-		group: custom ? "custom" : "pi",
-		category: custom ? "Custom" : "General",
+		group: "pi",
+		category: "General",
 		label: path.at(-1) ?? change.id,
-		path: custom ? ["config", "custom", ...path] : path,
-		description: change.description ?? "",
-		owner: custom ? "config" : "Pi",
+		path,
+		description: "",
+		owner: "Pi",
 		ownerState: "available",
-		kind: custom ? "setting" : "unregistered",
-		value: schemaFor(change.type),
+		kind: "unregistered",
+		value: { type: "json" },
 		scopes: [scope],
 		saved: {},
 		resolved: { source: "unset" },
 		diagnostics: [],
-		raw: !custom,
-		apply: custom
-			? { timing: "custom", text: "No tool reads this value automatically." }
-			: { timing: "pi", text: "Pi reads this setting at startup or reload." },
+		raw: true,
+		apply: { timing: "pi", text: "Pi reads this setting at startup or reload." },
 	};
 }
-function storedAfter(change: Change, entry: Entry, saved: Saved): Saved {
-	if (entry.group === "custom" && change.action === "set" && change.value === undefined) return saved;
+function storedAfter(change: Change): Saved {
 	return (change.action === "set" || change.action === "create") && change.value !== undefined
 		? { present: true, value: change.value }
 		: absent;
@@ -173,8 +161,7 @@ function stage(change: Change, request: EditRequest, batch: Batch, file: File): 
 		return;
 	}
 	if (request.mode === "commit") simulateWriter(change, entry, batch, file);
-	const saved = entry.saved[scope] ?? absent;
-	const base = entry.editBase ?? saved;
+	const base = entry.saved[scope] ?? absent;
 	const expected = request.revisions?.[file.document];
 	if (baseChanged(change.base, base, expected, file.revision)) {
 		result.status = "conflict";
@@ -182,7 +169,7 @@ function stage(change: Change, request: EditRequest, batch: Batch, file: File): 
 		result.problems.push("The stored value or file revision changed.");
 		return;
 	}
-	const next = storedAfter(change, entry, saved);
+	const next = storedAfter(change);
 	const shape = shapeProblem(change, entry, next);
 	if (shape) {
 		result.status = "invalid";
@@ -193,8 +180,7 @@ function stage(change: Change, request: EditRequest, batch: Batch, file: File): 
 	result.resolved = resolve(entry, nextSaved);
 	result.apply = applyState(entry);
 	if (entry.raw) result.notes.push("No available owner validates this raw edit.");
-	const nextBase = entry.group === "custom" ? customBaseAfter(entry, change, next) : next;
-	if (change.action !== "create" && change.action !== "delete" && JSON.stringify(nextBase) === JSON.stringify(base)) {
+	if (change.action !== "create" && change.action !== "delete" && JSON.stringify(next) === JSON.stringify(base)) {
 		result.status = "unchanged";
 		return;
 	}
@@ -215,7 +201,8 @@ function baseChanged(
 }
 
 function editableEntry(change: Change, existing: Entry | undefined, scope: Scope): Entry | undefined {
-	if (change.action === "create") return existing ? undefined : newEntry(change, scope);
+	if (change.action === "create")
+		return !existing && change.id.startsWith("pi:/") ? newEntry(change, scope) : undefined;
 	if (!existing?.scopes.includes(scope) || (existing.raw && !change.raw)) return;
 	return existing;
 }
@@ -226,25 +213,8 @@ function writeEntry(change: Change, entry: Entry, existing: Entry | undefined, s
 		return;
 	}
 	entry.saved[scope] = saved;
-	if (entry.group === "custom") {
-		entry.editBase = customBaseAfter(entry, change, saved);
-		if (change.description !== undefined) entry.description = change.description;
-		if (change.type !== undefined) entry.value = schemaFor(change.type);
-	}
 	entry.resolved = resolve(entry, entry.saved);
 	if (!existing) catalogue.entries.push(entry);
-}
-
-function customBaseAfter(entry: Entry, change: Change, saved: Saved): Saved {
-	const current = entry.editBase?.present ? entry.editBase.value : undefined;
-	const value: Record<string, Json> =
-		current && typeof current === "object" && !Array.isArray(current) ? { ...current } : {};
-	if (change.type !== undefined) value.type = change.type;
-	if (change.description === "") delete value.description;
-	else if (change.description !== undefined) value.description = change.description;
-	if (saved.present) value.value = saved.value;
-	else if (change.action === "unset") delete value.value;
-	return { present: true, value };
 }
 
 function simulateWriter(change: Change, entry: Entry, batch: Batch, file: File): void {

@@ -18,9 +18,8 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 	const cwd = join(root, "project");
 	await mkdir(agentDir);
 	await mkdir(cwd);
-	const saved = { PI_HARNESS_FILE: process.env.PI_HARNESS_FILE, PI_CONFIG_CUSTOM: process.env.PI_CONFIG_CUSTOM };
+	const saved = process.env.PI_HARNESS_FILE;
 	process.env.PI_HARNESS_FILE = join(agentDir, "harness.json");
-	delete process.env.PI_CONFIG_CUSTOM;
 	await writeFile(join(agentDir, "settings.json"), JSON.stringify({ theme: "dark" }));
 	const faux = fauxProvider();
 	const models = createModels();
@@ -67,16 +66,19 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 					mode: "commit",
 					changes: [
 						{ id: "pi:/hideThinkingBlock", scope: "global", action: "set", value: true, base: { present: false } },
-						{ id: "custom:/note", action: "create", value: largeValue, type: "string" },
+						{ id: "harness:/unmanaged/note", action: "create", value: largeValue, raw: true },
 					],
 					revisions: { harness: null },
 				}),
 				{ stopReason: "toolUse" },
 			),
 			fauxAssistantMessage(fauxToolCall("config_tools", { activate: ["grep"] }), { stopReason: "toolUse" }),
-			fauxAssistantMessage(fauxToolCall("config_get", { ids: ["custom:/note", "custom:/note"] }), {
-				stopReason: "toolUse",
-			}),
+			fauxAssistantMessage(
+				fauxToolCall("config_get", { ids: ["harness:/unmanaged/note", "harness:/unmanaged/note"] }),
+				{
+					stopReason: "toolUse",
+				},
+			),
 			fauxAssistantMessage("Done."),
 		]);
 		const run = await (await conversation.submit({ type: "input", content: "Hide thinking blocks." }, context)).wait(
@@ -105,7 +107,7 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 		});
 		const display = edit.details as { edit: { lines: string[] } };
 		assert.ok(display.edit.lines.some((line) => line.includes("pi:/hideThinkingBlock")));
-		assert.ok(display.edit.lines.some((line) => line.includes("custom:/note")));
+		assert.ok(display.edit.lines.some((line) => line.includes("harness:/unmanaged/note")));
 		const pi = edit.value.documents.find((item: { document: string }) => item.document === "pi-global");
 		assert.equal(pi.changes[0].apply.state, "pending-restart");
 		assert.deepEqual(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")), {
@@ -114,7 +116,7 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 		});
 		assert.deepEqual(JSON.parse(await readFile(join(agentDir, "harness.json"), "utf8")), {
 			version: 1,
-			config: { custom: { note: { value: largeValue, type: "string" } } },
+			unmanaged: { note: largeValue },
 		});
 		assert.equal(tools.value.session, false);
 		assert.equal(tools.value.change.applied, false);
@@ -131,10 +133,8 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 	} finally {
 		for (const dispose of close) await dispose();
 		await harness.close(context);
-		for (const [key, value] of Object.entries(saved)) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
-		}
+		if (saved === undefined) delete process.env.PI_HARNESS_FILE;
+		else process.env.PI_HARNESS_FILE = saved;
 		await rm(root, { recursive: true, force: true });
 	}
 });

@@ -125,7 +125,7 @@ export default function configExtension(pi: ExtensionAPI): void {
 	};
 
 	pi.registerCommand("config", {
-		description: "Find, understand and change Pi, extension and custom settings in the Config app",
+		description: "Find, understand and change Pi and extension settings in the Config app",
 		getArgumentCompletions: completions,
 		async handler(args, ctx) {
 			context = ctx;

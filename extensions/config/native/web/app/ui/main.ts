@@ -2,14 +2,15 @@ import type {
 	BridgeCommand,
 	BridgeResponse,
 	Catalogue,
+	ConfigContext,
 	EditResult,
 	Entry,
 	Json,
 	Scope,
-	ConfigContext,
 	ToolsView,
 	ValueSchema,
 } from "../../../../protocol.ts";
+import { describeChanges } from "../core/changes.ts";
 import {
 	begin,
 	blocker,
@@ -17,7 +18,6 @@ import {
 	type Draft,
 	display,
 	documentFor,
-	draftBaseValue,
 	draftKey,
 	pointer,
 	responseGate,
@@ -29,8 +29,7 @@ import {
 	stored,
 	targetKey,
 } from "../core/state.ts";
-import { describeChanges } from "../core/changes.ts";
-import { editor, initialValue, parseValue, setModelChoices } from "../form/control.ts";
+import { editor, parseValue, setModelChoices } from "../form/control.ts";
 import { button, el, id, message, option } from "./dom.ts";
 import { entryRow } from "./entry.ts";
 
@@ -152,7 +151,7 @@ function sections() {
 	const groups = new Map<string, { key: string; label: string; group: string }>();
 	for (const entry of catalogue?.entries ?? []) {
 		const key = sectionFor(entry);
-		if (key === "custom" || key === "tools") continue;
+		if (key === "tools") continue;
 		groups.set(key, {
 			key,
 			label: advancedLabels[key] ?? (entry.group === "pi" ? entry.category : entry.owner),
@@ -161,10 +160,7 @@ function sections() {
 	}
 	return [...groups.values()]
 		.sort((a, b) => a.label.localeCompare(b.label))
-		.concat([
-			{ key: "custom", label: "Custom values", group: "Workspace" },
-			{ key: "tools", label: "Tools", group: "Workspace" },
-		]);
+		.concat({ key: "tools", label: "Tools", group: "Workspace" });
 }
 function select(key: string): void {
 	section = key;
@@ -184,7 +180,7 @@ function paint(): void {
 	if (!catalogue) return;
 	const all = sections();
 	if (!all.some((item) => item.key === section))
-		section = all.find((item) => item.key === "pi:General")?.key ?? all[0]?.key ?? "custom";
+		section = all.find((item) => item.key === "pi:General")?.key ?? all[0]?.key ?? "tools";
 	const current = all.find((item) => item.key === section);
 	const query = search.value.trim();
 	paintNav(all, query);
@@ -343,53 +339,28 @@ function show(title: string, ...nodes: Node[]): void {
 	dialogBody.replaceChildren(...nodes);
 	if (!dialog.open) dialog.showModal();
 }
-function create(custom: boolean): void {
+function create(): void {
 	if (!catalogue || closing || busy || !connected) return;
 	const cat = catalogue;
-	const destination = custom ? "machine" : scope;
+	const destination = scope;
 	const file = documentFor(destination, cat.context);
 	const form = el("form", undefined, "form");
 	const name = el("input");
 	name.required = true;
-	const input = (label: string, control: HTMLElement) => {
-		const container = el("label", label);
-		container.append(control);
-		return container;
-	};
-	const type = el("select");
-	const kind = ["string", "number", "integer", "boolean", "array", "object", "json"] as const;
-	for (const value of kind) type.append(option(value, value[0]?.toUpperCase() + value.slice(1)));
-	const description = el("input");
+	const key = el("label", "Key or JSON pointer");
+	key.append(name);
 	const field = el("div", undefined, "editor");
 	const issue = el("p", undefined, "problem");
 	issue.setAttribute("role", "status");
-	let valueSchema: ValueSchema = { type: "json" };
+	const valueSchema: ValueSchema = { type: "json" };
 	let rawText = "null";
-	const configure = () => {
-		const selected = kind.find((item) => item === type.value);
-		valueSchema =
-			!custom || !selected || selected === "json"
-				? { type: "json" }
-				: selected === "array"
-					? { type: "array", items: { type: "json" } }
-					: selected === "object"
-						? { type: "map", values: { type: "json" } }
-						: { type: selected };
-		const seed = initialValue(valueSchema);
-		rawText = JSON.stringify(seed, null, 2);
-		issue.textContent = "";
-		field.replaceChildren(
-			editor(valueSchema, seed, rawText, "New value", (raw, error) => {
-				rawText = raw;
-				issue.textContent = error ?? "";
-			}),
-		);
-	};
-	configure();
-	type.addEventListener("change", configure);
-	form.append(input(custom ? "Name" : "Key or JSON pointer", name));
-	if (custom) form.append(input("Type", type), input("Description (optional)", description));
-	else form.append(el("p", "Enter a top-level key or a JSON pointer to a nested key, such as /section/key.", "help"));
+	field.append(
+		editor(valueSchema, null, rawText, "New value", (raw, error) => {
+			rawText = raw;
+			issue.textContent = error ?? "";
+		}),
+	);
+	form.append(key, el("p", "Enter a top-level key or a JSON pointer to a nested key, such as /section/key.", "help"));
 	const submit = el("button", "Add to drafts", "primary");
 	submit.type = "submit";
 	form.append(el("span", "Value"), field, issue, submit);
@@ -401,9 +372,8 @@ function create(custom: boolean): void {
 			return;
 		}
 		if (!file?.writable || !name.value.length) return;
-		const id = createId(name.value, custom, cat, destination, issue);
+		const id = createId(name.value, cat, destination, issue);
 		if (!id) return;
-		const chosen = kind.find((item) => item === type.value);
 		changeDraft({
 			label: name.value,
 			path: file.path,
@@ -415,19 +385,13 @@ function create(custom: boolean): void {
 				action: "create",
 				base: { present: false },
 				value: parsed.value,
-				raw: custom ? undefined : true,
-				description: custom ? description.value : undefined,
-				type: custom ? chosen : undefined,
+				raw: true,
 			},
 		});
 		dialog.close();
 		openReview();
 	});
-	show(
-		custom ? "Add custom value" : `Add Pi key to ${scopeLabel[destination]}`,
-		el("p", file?.path ?? "File unavailable", "muted"),
-		form,
-	);
+	show(`Add Pi key to ${scopeLabel[destination]}`, el("p", file?.path ?? "File unavailable", "muted"), form);
 	name.focus();
 }
 
@@ -601,15 +565,20 @@ async function start(): Promise<void> {
 		paintTarget();
 		try {
 			const result = await call<{ recoveries: { id: string; snapshot: string }[] }>("draftLoad");
-			recoveries = result.recoveries
-				.flatMap((item): Recovery[] => {
-					try {
-						return [{ id: item.id, snapshot: JSON.parse(item.snapshot) as Snapshot }];
-					} catch {
-						return [];
-					}
-				})
-				.filter((item) => item.snapshot?.version === 1 && Array.isArray(item.snapshot.drafts));
+			recoveries = result.recoveries.flatMap((item): Recovery[] => {
+				try {
+					const snapshot = JSON.parse(item.snapshot) as Snapshot | null;
+					if (snapshot?.version !== 1 || !Array.isArray(snapshot.drafts)) return [];
+					// Each recovery is one file. Never offer only part of it.
+					const supported = snapshot.drafts.every((draft) => {
+						const id = draft?.change?.id;
+						return typeof id === "string" && (id.startsWith("pi:/") || id.startsWith("harness:/"));
+					});
+					return supported ? [{ id: item.id, snapshot }] : [];
+				} catch {
+					return [];
+				}
+			});
 		} catch (error) {
 			retentionError = `Draft recovery unavailable: ${message(error)}`;
 		}
@@ -824,15 +793,7 @@ function paintHeading(
 		heading("Search results", `${entries.length} ${entries.length === 1 ? "setting" : "settings"} match your search.`);
 		return;
 	}
-	if (section === "custom")
-		heading(
-			"Custom values",
-			"Values you name and manage. Pi does not use them automatically.",
-			readOnly || !documentFor("machine", catalogue.context)?.writable
-				? undefined
-				: button("Add value", () => create(true)),
-		);
-	else if (section === "advanced:unmanaged")
+	if (section === "advanced:unmanaged")
 		heading("Unmanaged extensions", "The extension owner is unavailable or its declaration changed.");
 	else if (current?.group === "Pi" || section === "advanced:unregistered")
 		heading(
@@ -844,27 +805,24 @@ function paintHeading(
 }
 
 function addKeyControl(readOnly: boolean, catalogue: Catalogue): HTMLButtonElement | undefined {
-	if (!readOnly && documentFor(scope, catalogue.context)?.writable) return button("Add key", () => create(false));
+	if (!readOnly && documentFor(scope, catalogue.context)?.writable) return button("Add key", create);
 }
 
 function createId(
 	name: string,
-	custom: boolean,
 	cat: Catalogue,
 	destination: Draft["change"]["scope"],
 	issue: HTMLElement,
 ): string | undefined {
-	const key = !custom && name.startsWith("/") ? name : pointer([name]);
+	const key = name.startsWith("/") ? name : pointer([name]);
 	if (/~(?![01])/u.test(key)) {
 		issue.textContent = "A JSON pointer uses ~0 for ~ and ~1 for /.";
 		return;
 	}
-	const id = `${custom ? "custom" : "pi"}:${key}`;
+	const id = `pi:${key}`;
 	if (
 		drafts.has(draftKey(id, destination)) ||
-		cat.entries.some(
-			(entry) => entry.id === id && (custom || entry.kind !== "unregistered" || entry.saved[destination]?.present),
-		)
+		cat.entries.some((entry) => entry.id === id && (entry.kind !== "unregistered" || entry.saved[destination]?.present))
 	) {
 		issue.textContent = "This key already has an editor or a pending change in this scope.";
 		return;
@@ -930,7 +888,8 @@ function appendProposedValue(line: HTMLElement, draft: Draft, action: Draft["cha
 	else if (action === "delete") line.append(el("p", "Remove this key"));
 	else if (draft.error) line.append(el("p", "The draft has incomplete or invalid input.", "note"));
 	else if (draft.change.value !== undefined) {
-		const changes = describeChanges(draftBaseValue(draft), draft.change.value, draft.valueSchema);
+		const base = draft.change.base;
+		const changes = describeChanges(base?.present ? base.value : undefined, draft.change.value, draft.valueSchema);
 		if (!changes.length) {
 			line.append(el("p", "Draft value", "muted"), el("pre", display(draft.change.value)));
 			return;
@@ -1059,7 +1018,10 @@ function acceptCatalogue(ticket: ReturnType<typeof catalogueGate.issue>, respons
 		return;
 	}
 	if (response.generation !== ticket.serial || response.generation !== response.catalogue.generation) return;
-	catalogue = response.catalogue;
+	catalogue = {
+		...response.catalogue,
+		entries: response.catalogue.entries.filter(({ group }) => group === "pi" || group === "harness"),
+	};
 	setModelChoices(catalogue.models ?? []);
 	context = catalogue.context;
 	paintTarget();

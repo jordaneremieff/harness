@@ -39,7 +39,7 @@ export type ConfigContext = {
 	documents: DocumentState[];
 };
 
-/** A form descriptor derived from the Pi schema, an owner declaration or a custom entry. */
+/** A form descriptor derived from the Pi schema or an owner declaration. */
 /** The kind of text a string holds, as the extension configuration contract names it. */
 export type TextFormat = "model" | "provider" | "path";
 export type TextSchema = {
@@ -78,18 +78,18 @@ export type Resolution = {
 	/** One plain sentence when resolution needs explanation, such as a global-only setting. */
 	note?: string;
 };
-type ApplyTiming = "use" | "reload" | "restart" | "pi" | "custom" | "unknown";
+type ApplyTiming = "use" | "reload" | "restart" | "pi" | "unknown";
 export type ApplyState = {
 	state: "applied" | "next-use" | "pending-reload" | "pending-restart" | "masked" | "not-applicable" | "unknown";
 	text: string;
 };
 
-export type EntryGroup = "pi" | "harness" | "custom";
+export type EntryGroup = "pi" | "harness";
 type EntryKind = "setting" | "deprecated" | "internal" | "unregistered";
 type OwnerAvailability = "available" | "absent" | "changed" | "unavailable";
 
 export type Entry = {
-	/** `<group>:<JSON pointer>`, for example `pi:/compaction/enabled` or `custom:/a~1b`. */
+	/** `<group>:<JSON pointer>`, for example `pi:/compaction/enabled`. */
 	id: string;
 	group: EntryGroup;
 	/** Display section, such as `Compaction` or an extension name. */
@@ -107,8 +107,6 @@ export type Entry = {
 	/** Owner declaration digest for harness entries; the Pi schema digest for Pi entries. */
 	schema?: string;
 	saved: Partial<Record<Scope, Saved>>;
-	/** For custom settings, the complete stored entry to use as the edit base. */
-	editBase?: Saved;
 	resolved: Resolution;
 	/** The value this host's running session uses, when the host exposes it. */
 	session?: { value?: Json; differs: boolean };
@@ -149,14 +147,11 @@ export type ModelChoice = { id: string; name?: string };
 
 export type Change = {
 	id: string;
-	/** Required for Pi entries; harness and custom entries use the machine scope. */
+	/** Required for Pi entries; harness entries use the machine scope. */
 	scope?: Scope;
 	action: "set" | "unset" | "create" | "delete";
 	value?: Json;
-	/** Custom entries only. */
-	description?: string;
-	type?: "string" | "number" | "integer" | "boolean" | "array" | "object" | "json";
-	/** The stored value the author saw at this path, or the complete editBase for a custom setting. */
+	/** The stored value the author saw at this path. */
 	base?: Saved;
 	/** Owner declaration digest the author saw. */
 	schema?: string;

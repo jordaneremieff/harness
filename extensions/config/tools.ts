@@ -22,12 +22,9 @@ const id = str({
 	description: "Setting id from config_find, such as pi:/compaction/enabled",
 });
 const scope = union([lit("global"), lit("project"), lit("machine")], {
-	description: "Pi settings: global (agent directory) or project. Harness and custom settings: machine or omitted.",
+	description: "Pi settings: global (agent directory) or project. Harness settings: machine or omitted.",
 });
-const saved = obj(
-	{ present: bool(), value: opt(unknown()) },
-	{ description: "The stored value this change replaces; for a custom setting, use editBase from config_get" },
-);
+const saved = obj({ present: bool(), value: opt(unknown()) }, { description: "The stored value this change replaces" });
 
 export const FindParameters = obj(
 	{
@@ -37,7 +34,7 @@ export const FindParameters = obj(
 				description: "Words that must all appear in the id, name, section, description or environment name",
 			}),
 		),
-		group: opt(union([lit("pi"), lit("harness"), lit("custom")])),
+		group: opt(union([lit("pi"), lit("harness")])),
 		limit: opt(int({ minimum: 1, maximum: 50 })),
 		offset: opt(int({ minimum: 0, maximum: 100000 })),
 	},
@@ -54,20 +51,6 @@ export const EditParameters = obj(
 					action: union([lit("set"), lit("unset"), lit("create"), lit("delete")]),
 					scope: opt(scope),
 					value: opt(unknown({ description: "JSON value for set or create" })),
-					description: opt(
-						str({ maxLength: 1024, description: "Custom settings: one-line description; empty removes it" }),
-					),
-					type: opt(
-						union([
-							lit("string"),
-							lit("number"),
-							lit("integer"),
-							lit("boolean"),
-							lit("array"),
-							lit("object"),
-							lit("json"),
-						]),
-					),
 					base: opt(saved),
 					schema: opt(str({ maxLength: 128, description: "The entry's schema from config_get" })),
 					raw: opt(bool({ description: "Edit an internal, deprecated, unregistered or unmanaged target as raw JSON" })),
@@ -100,7 +83,7 @@ export type EditInput = Static<typeof EditParameters>;
 export type ToolsInput = Static<typeof ToolsParameters>;
 
 export const DESCRIPTIONS = {
-	find: "Search the settings of Pi, of loaded harness extensions, and the operator's custom settings. Returns ids with the current value and its source. Use config_get for detail before an edit.",
+	find: "Search the settings of Pi and of loaded harness extensions. Returns ids with the current value and its source. Use config_get for detail before an edit.",
 	get: "Read settings in full by id: saved value in each scope, the value in force and its source, environment masking, the session's loaded value, defaults, owner state, when a change applies, and document revisions for config_edit.",
 	edit: "Preview or commit a batch of setting changes: set, unset (reset to normal resolution), create or delete. Owners validate harness values; Pi values are checked against the installed schema. A commit needs revisions from config_get or each change's base, and reports what was saved and when it applies.",
 	tools:
@@ -121,8 +104,6 @@ function boundedEntry(entry: Entry & { applyState?: ApplyState }) {
 		const item = copy.saved[key];
 		if (item?.present) (item as { value: unknown }).value = trim(item.value);
 	}
-	if (copy.editBase?.present && Buffer.byteLength(JSON.stringify(copy.editBase.value)) > VALUE_BYTES)
-		delete copy.editBase;
 	if (copy.resolved.value !== undefined) copy.resolved.value = trim(copy.resolved.value);
 	if (copy.session?.value !== undefined) copy.session.value = trim(copy.session.value);
 	return copy;

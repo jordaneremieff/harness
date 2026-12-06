@@ -1,4 +1,4 @@
-import type { Catalogue, Entry, Json, ConfigContext, ToolsView, ValueSchema } from "../../../protocol.ts";
+import type { Catalogue, ConfigContext, Entry, Json, ToolsView, ValueSchema } from "../../../protocol.ts";
 
 const home = "/opt/demo/agent";
 const cwd = "/work/sandbox";
@@ -295,29 +295,6 @@ const entries: Entry[] = [
 		{ type: "string" },
 		"Before",
 	),
-	{
-		...harness(
-			"config",
-			"welcomeNote",
-			"Welcome note",
-			"A personal note with no automatic effect.",
-			{ type: "string", multiline: true },
-			"Review project settings before you start.",
-		),
-		id: "custom:/welcomeNote",
-		group: "custom",
-		category: "Custom",
-		path: ["config", "custom", "welcomeNote"],
-		editBase: {
-			present: true,
-			value: {
-				type: "string",
-				description: "A personal note with no automatic effect.",
-				value: "Review project settings before you start.",
-			},
-		},
-		apply: { timing: "custom", text: "No tool reads this value automatically." },
-	},
 ];
 
 export const catalogue: Catalogue = {

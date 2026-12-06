@@ -5,7 +5,6 @@ import {
 	begin,
 	blocker,
 	compareResult,
-	draftBaseValue,
 	draftKey,
 	pointer,
 	responseGate,
@@ -108,16 +107,6 @@ test("binds a draft to its original scope, file, value and owner schema", () => 
 		blocker(global, { ...catalogue, context: { ...context, documents: changedFiles } }) ?? "",
 		/original file/,
 	);
-});
-
-test("a custom draft submits the full stored entry but previews only its value", () => {
-	const editBase = {
-		present: true,
-		value: { type: "object", value: { colour: "green" }, description: "Sample" },
-	} as const;
-	const draft = begin({ ...entry, group: "custom", id: "custom:/sample", editBase }, "machine", context, "set");
-	assert.deepEqual(draft.change.base, editBase);
-	assert.deepEqual(draftBaseValue(draft), { colour: "green" });
 });
 
 test("search uses words across catalogue metadata and never searches values", () => {

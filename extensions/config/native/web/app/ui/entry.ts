@@ -219,7 +219,7 @@ function appendDocument(
 	) {
 		if (entry.kind !== "unregistered" && target !== options.scope)
 			controls.append(button(`Reset ${scopeLabel[target]}`, () => options.act("unset", target)));
-		if (entry.group === "custom" || entry.kind === "unregistered")
+		if (entry.kind === "unregistered")
 			controls.append(button(`Remove from ${scopeLabel[target]}`, () => options.act("delete", target)));
 	}
 	if (controls.childNodes.length) value.append(controls);

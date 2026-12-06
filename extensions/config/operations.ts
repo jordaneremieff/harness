@@ -40,11 +40,10 @@ import type {
 	ToolsResult,
 	ToolsView,
 } from "./protocol.ts";
-import { customEntryProblem, settings as ownSettings } from "./settings.ts";
+import { settings as ownSettings } from "./settings.ts";
 
 const MAX_CHANGES = 64;
 const ACTIONS = ["set", "unset", "create", "delete"] as const;
-const CUSTOM_TYPE_NAMES = ["string", "number", "integer", "boolean", "array", "object", "json"];
 
 /** One planned change: what it does to which document path, and how it is judged. */
 type Planned = {
@@ -126,7 +125,7 @@ function plan(
 		refuse(planned, shape.status, shape.problem);
 		return planned;
 	}
-	let parsed: { group: string; path: string[] };
+	let parsed: ReturnType<typeof parseEntryId>;
 	try {
 		parsed = parseEntryId(change.id);
 	} catch (error) {
@@ -144,8 +143,7 @@ function plan(
 		return planned;
 	}
 	if (parsed.group === "pi") planPi(snapshot, planned, parsed.path);
-	else if (parsed.group === "harness") planHarness(snapshot, planned, parsed.path);
-	else planCustom(snapshot, planned, parsed.path);
+	else planHarness(snapshot, planned, parsed.path);
 	result.scope = planned.scope;
 	const revision = revisionRefusal(planned, change, mode, revisions);
 	if (revision) refuse(planned, "refused", revision);
@@ -317,19 +315,13 @@ function planHarness(snapshot: Snapshot, planned: Planned, path: string[]): void
 		refuse(planned, "refused", "Harness settings live in the machine document; omit scope or use machine.");
 		return;
 	}
+	const pathProblem = harnessPathProblem(path);
+	if (pathProblem) {
+		refuse(planned, "refused", pathProblem);
+		return;
+	}
 	const slice = path[0];
-	if (slice === "version") {
-		refuse(planned, "refused", "The document's version envelope is not a setting.");
-		return;
-	}
-	if (path.length > 2) {
-		refuse(planned, "refused", "Harness settings are stored whole; set the complete value of the setting.");
-		return;
-	}
-	if (slice === ownSettings.slice && path[1] === "custom") {
-		refuse(planned, "refused", "Change custom settings through their custom: ids.");
-		return;
-	}
+
 	planned.valuePath = path;
 	planned.targetPath = path;
 	planned.slice = slice;
@@ -350,98 +342,28 @@ function planHarness(snapshot: Snapshot, planned: Planned, path: string[]): void
 		return;
 	}
 	assignMutate(planned, change, path);
-}
-/** Rewrites one custom entry in place from the change's value, description and type. */
-function applyCustomChange(change: Change, entryPath: string[], document: Record<string, unknown>): void {
-	const current = getAt(document, entryPath);
-	const entry: Record<string, unknown> =
-		current.present && isObject(current.value) ? structuredClone(current.value) : {};
-	if (change.action === "delete") return void unsetAt(document, entryPath);
-	if (change.action === "unset") delete entry.value;
-	else if (change.value !== undefined) entry.value = change.value;
-	if (change.description !== undefined) {
-		if (change.description === "") delete entry.description;
-		else entry.description = change.description;
-	}
-	if (change.type !== undefined) entry.type = change.type;
-	setAt(document, entryPath, entry as Json);
+	if (slice === ownSettings.slice && path.length === 1) protectConfigSection(planned);
 }
 
-/** The stored value the change leaves behind, for no-op detection. */
-function customDesired(snapshot: Snapshot, planned: Planned, change: Change): Saved {
-	if (change.action === "delete" || change.action === "unset" || change.value === undefined) {
-		if (change.action !== "set") return { present: false };
-		return getAt(snapshot.reads.harness.value, planned.valuePath);
-	}
-	return { present: true, value: change.value as Json };
+function harnessPathProblem(path: string[]): string | undefined {
+	if (path[0] === "version") return "The document's version envelope is not a setting.";
+	if (path.length > 2) return "Harness settings are stored whole; set the complete value of the setting.";
+	if (path[0] === ownSettings.slice && path[1] === "custom") return "This path is not a setting.";
 }
 
-/** Applies the change to a probe document and judges the entry with the owner's own rules. */
-function probeCustomProblem(
-	snapshot: Snapshot,
-	name: string,
-	entryPath: string[],
-	change: Change,
-	mutate: (document: Record<string, unknown>) => void,
-): string | undefined {
-	const probe: Record<string, unknown> = structuredClone(snapshot.reads.harness.value ?? { version: 1 });
-	try {
-		mutate(probe);
-	} catch (error) {
-		return (error as Error).message;
-	}
-	if (change.action === "delete") return;
-	const result = getAt(probe, entryPath);
-	if (result.present) return customEntryProblem(name, result.value);
+/** Protect the private member even when the Config owner does not answer. */
+function protectConfigSection(planned: Planned): void {
+	const mutate = planned.mutate;
+	planned.mutate = (document) => {
+		if (getAt(document, [ownSettings.slice, "custom"]).present || getAt(planned.change.value, ["custom"]).present) {
+			throw new Error("This change includes a path that is not a setting.");
+		}
+		mutate(document);
+	};
 }
 
-function planCustom(snapshot: Snapshot, planned: Planned, path: string[]): void {
-	const { change } = planned;
-	if (change.scope !== undefined && change.scope !== "machine") {
-		refuse(planned, "refused", "Custom settings live in the machine document; omit scope or use machine.");
-		return;
-	}
-	if (path.length !== 1) {
-		refuse(planned, "refused", "A custom id names one setting: custom:/<name>, with ~1 for / and ~0 for ~.");
-		return;
-	}
-	const name = path[0];
-	const entryPath = [ownSettings.slice, "custom", name];
-	planned.slice = ownSettings.slice;
-	planned.valuePath = [...entryPath, "value"];
-	planned.targetPath = entryPath;
-	const exists = snapshot.entries.has(change.id) || getAt(snapshot.reads.harness.value, entryPath).present;
-	if (change.action === "create" && exists) {
-		refuse(planned, "refused", `A custom setting named ${JSON.stringify(name)} exists; use set.`);
-		return;
-	}
-	if (change.action !== "create" && !exists) {
-		refuse(planned, "refused", `No custom setting named ${JSON.stringify(name)} exists; use create.`);
-		return;
-	}
-	if (change.type !== undefined && !CUSTOM_TYPE_NAMES.includes(change.type)) {
-		refuse(planned, "invalid", `type is one of ${CUSTOM_TYPE_NAMES.join(", ")}.`);
-		return;
-	}
-	if (
-		change.action === "set" &&
-		change.value === undefined &&
-		change.description === undefined &&
-		change.type === undefined
-	) {
-		refuse(planned, "invalid", "set needs a value, a description or a type.");
-		return;
-	}
-	planned.mutate = (document) => applyCustomChange(change, entryPath, document);
-	planned.desired = customDesired(snapshot, planned, change);
-	const problem = probeCustomProblem(snapshot, name, entryPath, change, planned.mutate);
-	if (problem) refuse(planned, "invalid", problem);
-}
 function fieldName(item: Planned): string | undefined {
-	if (!item.slice) return;
-	return item.slice === ownSettings.slice && item.valuePath[1] === "custom"
-		? `${item.slice}.custom`
-		: `${item.slice}.${item.valuePath[1]}`;
+	if (item.slice) return `${item.slice}.${item.valuePath[1]}`;
 }
 function diagnosticKey(fact: Diagnostic): string {
 	return `${fact.field}\0${fact.source}\0${fact.code}`;
@@ -478,7 +400,7 @@ function ownedSlices(snapshot: Snapshot, items: Planned[]): Map<string, Planned[
 
 /** Predicts what this process selects after the change, from the owner's judgement and the environment. */
 function predictedResolution(snapshot: Snapshot, item: Planned, name: string, candidate: Publication): void {
-	if (!item.slice || item.valuePath.includes("custom")) return;
+	if (!item.slice) return;
 	const field = snapshot.collection.publications.get(item.slice)?.declaration.fields[item.valuePath[1]];
 	if (field && snapshot.host.env[field.env] !== undefined) {
 		const live = snapshot.collection.publications.get(item.slice)?.records.find((record) => record.name === name);

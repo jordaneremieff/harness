@@ -10,7 +10,6 @@ Config is one place to find, understand, create and change the settings that Pi 
 
 - **Pi settings.** Every property of the settings schema that the running Pi installation ships (`schemas/settings.schema.json` under `getPackageDir()`), in the agent-directory file (`global`) and the project file (`project`). The installed settings reference (`docs/settings.md`) supplies sections, descriptions, documented defaults and the agent-directory-only markers. Properties in the schema but not in the reference are Pi's internal records; deprecated properties stay visible with their migration note. Keys outside the schema are shown as unregistered entries.
 - **Harness settings.** Every setting that a loaded extension declares under the [extension configuration contract](../../docs/conventions/extension-config.md). Config learns each owner's declaration from its ordinary publication, lets the owner judge proposed values through that same publication, and writes the machine document (`<agentDir>/harness.json`, or `PI_HARNESS_FILE`). A structured setting declares its shape as a value schema, so the app shows its parts as ordinary inputs and Config checks a value against that shape before the owner judges it. Owners carry no code for Config: an extension that is added, removed or changed needs no Config code, and removing Config leaves the owners unchanged.
-- **Custom settings.** User-created values in this extension's own section (`config.custom`), keyed by any name, each with an optional description and type. They add no behaviour to Pi or another extension; the app and the tools read and change them.
 - **Tools.** Pi's `defaultTools` setting, resolved with Pi's own rules, beside the current session's active tools and the configured tool inventory.
 
 Credentials, project-trust records, models and provider configuration, MCP configuration and other extensions' private stores are not settings here.
@@ -19,7 +18,6 @@ Credentials, project-trust records, models and provider configuration, MCP confi
 | Key | Environment | Type | Default | Applies | Constraints | Description |
 |---|---|---|---|---|---|---|
 | app | `PI_CONFIG_APP` | path | &lt;agentDir&gt;/config-app/Config.app | next use | none | Installed native Config application that /config opens. |
-| custom | `PI_CONFIG_CUSTOM` | json | {} | next use | declared schema | User-created settings: an object keyed by setting name, each entry {value?, description?, type?}. type is string, number, integer, boolean, array, object or json. The Config app and the config tools read and change these entries; they add no behaviour to Pi or another extension. |
 <!-- harness:settings:end -->
 
 ## Targets, scopes and sources
@@ -39,9 +37,9 @@ Pi resolution uses Pi's public `SettingsManager` with the host's trust state. Pr
 A change names an entry, an action and, for Pi entries, a scope:
 
 - `set` stores a value at the entry's path.
-- `unset` removes the stored override so that normal resolution selects the value; it never writes a copied default. For a custom entry it keeps the entry's description and type.
-- `create` adds a custom entry, or an explicit unregistered key where the Pi schema allows extra properties.
-- `delete` removes a custom entry or an unregistered key.
+- `unset` removes the stored override so that normal resolution selects the value; it never writes a copied default.
+- `create` adds an explicit unregistered key where the Pi schema allows extra properties, or where no harness owner is available to validate the edit.
+- `delete` removes an unregistered key.
 
 Changes are desired values, not toggles, so a retry is safe. Each change carries the stored value its author saw (`base`), or the request carries the expected document revision. Under the document's lock the backend compares them with the current file. A different current value at the same path is a conflict and nothing in that document is written; a change to another path is kept. Config never replaces a malformed or unreadable document.
 
@@ -57,14 +55,13 @@ The machine document follows the [owner writer rules](../../docs/conventions/ext
 
 - Harness settings apply as their owner declares: at the next use, after a reload or new session, or after a restart of the reading process. An environment value masks a saved value in the processes where it is set.
 - Pi reads its settings files at startup and at `/reload`. Config compares the running session's settings with the saved result and reports a pending reload where they differ. Some Pi settings are read only at process start; Pi does not declare which, so Config says that a new process may be needed.
-- Custom settings apply when a reader reads them; nothing reads them automatically.
 - The current session's active tools change at once through Pi's public tool controls. That change is not saved; `defaultTools` is.
 
 ## Tools
 
 - `config_find` searches the catalogue and returns bounded rows.
 - `config_get` returns entries in full: scopes, saved values, resolution and source, masking, the session value, defaults, owner state and application timing, with document revisions.
-- `config_edit` previews or commits a batch of changes. A commit requires the document revision or each change's `base`. For custom settings, copy `editBase` from `config_get` as the base: it covers the entire stored entry, including type and description. If that field is omitted for size, use the document revision.
+- `config_edit` previews or commits a batch of changes. A commit requires the document revision or each change's `base`.
 - `config_tools` shows the configured tools, the active ones and the resolved `defaultTools`, and changes the current session's active tools where the host allows it.
 
 Tool cards follow the [emission grammar](../../docs/conventions/emissions.md). Search pages give the exact next call on expansion. Secret entries show set state only, and edit cards withhold supplied values and bases. An oversized edit receipt preserves the known outcome and directs the reader to read the settings before another edit. In interactive Pi, `/config help` opens a local view without adding a conversation message.

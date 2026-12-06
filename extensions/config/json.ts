@@ -65,7 +65,7 @@ export function entryId(group: EntryGroup, path: readonly string[]): string {
 	return `${group}:${pointer(path)}`;
 }
 export function parseEntryId(id: string): { group: EntryGroup; path: string[] } {
-	const match = /^(pi|harness|custom):(\/.*)$/su.exec(id);
+	const match = /^(pi|harness):(\/.*)$/su.exec(id);
 	if (!match || !printable(id, 8192)) throw new Error(`Unknown setting id ${JSON.stringify(id.slice(0, 200))}.`);
 	const path = parsePointer(match[2]);
 	if (!path.length || path.some((segment) => !segment.length))
