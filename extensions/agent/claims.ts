@@ -26,8 +26,8 @@ export interface ClaimFile {
 
 /**
  * Native `absent` records no serving host: no file, or an empty one. A serving
- * host writes its record as soon as it takes the lease, while a cold stop or a
- * page adoption takes the lease without writing one. Native `dead` ends only
+ * host writes its record when it takes the lease; one-shot writers do not.
+ * Native `dead` ends only
  * the recorded generation. Native `unknown` establishes no current holder; for
  * a running writer process it names that process. The separate process-lock
  * classifier also returns `live` for a present same-host process. None of these

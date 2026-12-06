@@ -1,18 +1,9 @@
 /** Native keyed delivery records and bounded reference pages. Payloads have one retained owner. */
 import { createHash } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { canonicalIdentity } from "./native-identity.ts";
 import type { ReceiptReferencePage } from "./result-schema.ts";
 import type { Context } from "@earendil-works/chord/context";
-import {
-	defineDoc,
-	defineDocFamily,
-	type Cursor,
-	type Harness,
-	type Session,
-	type Storage,
-	type Tx,
-} from "@earendil-works/pi-durable";
+import { defineDoc, defineDocFamily, type Harness, type Session, type Tx } from "@earendil-works/pi-durable";
 import type { AgentDeliveryState, DeliveryIntent, DeliveryReceipt, DeliveryReport } from "./durable-controls.ts";
 
 export const DELIVERY_PAGE_SIZE = 64;
@@ -30,7 +21,6 @@ type StoredRow = {
 type List = { head: string | null; tail: string | null; count: number };
 type Page = { ownerList: string; refs: string[]; previous: string | null; next: string | null };
 type StoreState = { ready: boolean; nextPage: number; migrationKind: number; migrationOffset: number };
-type StorageReader = Pick<Storage, "scanDocuments" | "findDocument" | "document" | "scanTasks">;
 
 /** Retained only until a completed representation transition retires it. */
 export const DeliveryArchiveDoc = defineDoc<AgentDeliveryState>({
@@ -87,35 +77,6 @@ const DeliveryPageDoc = defineDocFamily<Page, null>({
 	initial: () => ({ ownerList: "", refs: [], previous: null, next: null }),
 	checkpointWhen: () => true,
 });
-/** Exact manual command that adopts version 1 pages; it ships beside this module. */
-export const ADOPTION_COMMAND = `node ${fileURLToPath(new URL("./adopt-delivery-pages.ts", import.meta.url))}`;
-
-/** Pi refuses a version 1 page; the refusal stays and names its cause and remedy. */
-function pageRefusal(error: unknown): unknown {
-	if (!(error instanceof Error) || !/requires migration from version 1/u.test(error.message)) return error;
-	return new Error(
-		`${error.message}. This storage keeps delivery reference pages in the format of an earlier release, so delivery appends and reads refuse here. Run \`${ADOPTION_COMMAND}\` for a dry run, then add --apply (and --storage <id> for one storage) to adopt the pages.`,
-		{ cause: error },
-	);
-}
-async function pageAt(tx: Tx, id: string): Promise<Page> {
-	try {
-		return await tx.doc(DeliveryPageDoc, id, null);
-	} catch (error) {
-		throw pageRefusal(error);
-	}
-}
-async function pageSnapshot(
-	session: Pick<Session, "snapshot">,
-	id: string,
-	context: Context,
-): Promise<Page | undefined> {
-	try {
-		return await session.snapshot(DeliveryPageDoc, id, context);
-	} catch (error) {
-		throw pageRefusal(error);
-	}
-}
 function requirePageOwner(page: Page, name: string): void {
 	if (page.ownerList !== name)
 		throw new Error("Delivery reference page has no current owner-list identity or belongs to another list");
@@ -145,13 +106,13 @@ function copy<T>(value: T): T {
 
 async function appendReference(tx: Tx, name: string, key: string): Promise<string> {
 	const list = await tx.doc(DeliveryListDoc, name, null);
-	let page = list.tail === null ? undefined : await pageAt(tx, list.tail);
+	let page = list.tail === null ? undefined : await tx.doc(DeliveryPageDoc, list.tail, null);
 	if (page) requirePageOwner(page, name);
 	if (!page || page.refs.length === DELIVERY_PAGE_SIZE) {
 		const root = await tx.doc(DeliveryStoreDoc);
 		if (!Number.isSafeInteger(root.nextPage + 1)) throw new Error("Delivery page identity exhausted");
 		const id = String(++root.nextPage);
-		const next = await pageAt(tx, id);
+		const next = await tx.doc(DeliveryPageDoc, id, null);
 		next.ownerList = name;
 		next.previous = list.tail;
 		if (page) page.next = id;
@@ -168,16 +129,16 @@ async function appendReference(tx: Tx, name: string, key: string): Promise<strin
 
 async function removePending(tx: Tx, key: string, pageId: string, name = "pending"): Promise<void> {
 	const list = await tx.doc(DeliveryListDoc, name, null);
-	const page = await pageAt(tx, pageId);
+	const page = await tx.doc(DeliveryPageDoc, pageId, null);
 	requirePageOwner(page, name);
 	const index = page.refs.indexOf(key);
 	if (index < 0) throw new Error("Delivery pending reference is inconsistent");
 	page.refs.splice(index, 1);
 	list.count -= 1;
 	if (page.refs.length !== 0) return;
-	if (page.previous !== null) (await pageAt(tx, page.previous)).next = page.next;
+	if (page.previous !== null) (await tx.doc(DeliveryPageDoc, page.previous, null)).next = page.next;
 	else list.head = page.next;
-	if (page.next !== null) (await pageAt(tx, page.next)).previous = page.previous;
+	if (page.next !== null) (await tx.doc(DeliveryPageDoc, page.next, null)).previous = page.previous;
 	else list.tail = page.previous;
 	await tx.retireDoc(DeliveryPageDoc, pageId);
 }
@@ -341,7 +302,7 @@ async function listReferences(tx: Tx, name: string): Promise<string[]> {
 	const refs: string[] = [];
 	let id = list.head;
 	while (id !== null) {
-		const page = await pageAt(tx, id);
+		const page = await tx.doc(DeliveryPageDoc, id, null);
 		requirePageOwner(page, name);
 		refs.push(...page.refs);
 		id = page.next;
@@ -426,7 +387,7 @@ async function snapshotListRows(
 	const list = await session.snapshot(DeliveryListDoc, name, context);
 	let id = list?.head ?? null;
 	while (id !== null) {
-		const page = await pageSnapshot(session, id, context);
+		const page = await session.snapshot(DeliveryPageDoc, id, context);
 		if (!page) throw new Error("Delivery reference has no retained page");
 		requirePageOwner(page, name);
 		for (const key of page.refs) {
@@ -478,7 +439,7 @@ export async function terminalDeliveryState(harness: Harness, context: Context):
 	for (const kind of ["intent", "receipt", "report"] as const) {
 		const list = await harness.snapshot(DeliveryListDoc, `terminal:${kind}`, context);
 		if (list?.head == null) continue;
-		const page = await pageSnapshot(harness, list.head, context);
+		const page = await harness.snapshot(DeliveryPageDoc, list.head, context);
 		if (!page?.refs.length) continue;
 		requirePageOwner(page, `terminal:${kind}`);
 		const row = await harness.snapshot(DeliveryRowDoc, page.refs[0], context);
@@ -498,10 +459,10 @@ async function pendingReferencePage(
 ) {
 	const list = await harness.snapshot(DeliveryListDoc, kind ? `pending:${kind}` : "pending", context);
 	let id = cursor ?? list?.head ?? null;
-	let page = id === null ? undefined : await pageSnapshot(harness, id, context);
+	let page = id === null ? undefined : await harness.snapshot(DeliveryPageDoc, id, context);
 	if (!page && cursor !== undefined) {
 		id = list?.head ?? null;
-		page = id === null ? undefined : await pageSnapshot(harness, id, context);
+		page = id === null ? undefined : await harness.snapshot(DeliveryPageDoc, id, context);
 	}
 	if (page) requirePageOwner(page, kind ? `pending:${kind}` : "pending");
 	return { id, page };
@@ -542,10 +503,10 @@ export async function automaticDeliveryPage(
 ): Promise<{ reports: DeliveryReport[]; next: string | null }> {
 	const list = await harness.snapshot(DeliveryListDoc, "automatic", context);
 	let id = cursor ?? list?.head ?? null;
-	let page = id === null ? undefined : await pageSnapshot(harness, id, context);
+	let page = id === null ? undefined : await harness.snapshot(DeliveryPageDoc, id, context);
 	if (!page && cursor !== undefined) {
 		id = list?.head ?? null;
-		page = id === null ? undefined : await pageSnapshot(harness, id, context);
+		page = id === null ? undefined : await harness.snapshot(DeliveryPageDoc, id, context);
 	}
 	const reports: DeliveryReport[] = [];
 	if (!page || id === null) return { reports, next: null };
@@ -764,7 +725,7 @@ function selectedCursor(
 }
 async function receiptEnd(tx: Tx, tail: string, answerEntryId: number, captured?: ReceiptCursorValue) {
 	const endPageId = captured?.endPageId ?? tail;
-	const end = await pageAt(tx, endPageId);
+	const end = await tx.doc(DeliveryPageDoc, endPageId, null);
 	validateAnswerPage(end, answerEntryId);
 	const endOffset = captured?.endOffset ?? end.refs.length;
 	if (endOffset < 1 || endOffset > end.refs.length)
@@ -783,7 +744,7 @@ async function receiptRange(
 	const captured = selectedCursor(cursor, storageId, selected);
 	const { endPageId, endOffset, end } = await receiptEnd(tx, list.tail, answerEntryId, captured);
 	const pageId = captured?.pageId ?? list.head;
-	const page = pageId === endPageId ? end : await pageAt(tx, pageId);
+	const page = pageId === endPageId ? end : await tx.doc(DeliveryPageDoc, pageId, null);
 	if (pageId !== endPageId) validateAnswerPage(page, answerEntryId);
 	const offset = captured?.offset ?? 0;
 	const limit = pageId === endPageId ? endOffset : page.refs.length;
@@ -936,141 +897,6 @@ async function validateMigrationCounts(tx: Tx, groups: readonly (readonly Row[])
 		const list = await tx.doc(DeliveryListDoc, `all:${kind}`, null);
 		if (list.count !== groups[index].length) throw new Error("Delivery migration row count differs");
 	}
-}
-
-/** Owner-less page shape of earlier releases; only the page adoption below reads it. */
-const DeliveryPageV1Doc = defineDocFamily<{ refs: string[]; previous: string | null; next: string | null }, null>({
-	kind: "agent.delivery-page",
-	version: 1,
-	scope: "session",
-	family: true,
-	initial: () => ({ refs: [], previous: null, next: null }),
-	checkpointWhen: () => true,
-});
-const SESSION_SCOPE = { kind: "session" } as const;
-
-export type DeliveryPageAdoption = {
-	/** Version 1 pages that this call gave their owner list. */
-	adopted: number;
-	/** Reachable pages that already carried their owner list. */
-	current: number;
-	/** Current version 1 pages that no list reaches; they stay unchanged. */
-	unreached: string[];
-	/** Live `agent.reporter` tasks of version 1; Pi blocks them, and the adoption leaves them unchanged. */
-	activeReporterTasks: number[];
-};
-
-async function scanKeys(storage: StorageReader, kind: string, context: Context): Promise<string[]> {
-	const keys: string[] = [];
-	let cursor: Cursor | undefined;
-	do {
-		const page = await storage.scanDocuments({ scope: SESSION_SCOPE, at: "current", kind }, 256, cursor, context);
-		for (const record of page.items) if (record.key !== undefined) keys.push(record.key);
-		cursor = page.next ?? undefined;
-	} while (cursor !== undefined);
-	return keys;
-}
-
-async function storedPage(storage: StorageReader, id: string, context: Context) {
-	const record = await storage.findDocument(
-		{ kind: DeliveryPageDoc.definition.kind, scope: SESSION_SCOPE, key: id },
-		"current",
-		context,
-	);
-	return record === undefined ? undefined : storage.document(record.id, "current", context);
-}
-
-/** Each reachable version 1 page with its owner list, from one enumeration of the current lists. */
-async function ownerlessPages(
-	storage: StorageReader,
-	context: Context,
-): Promise<{ owned: Map<string, string>; current: number }> {
-	const owned = new Map<string, string>();
-	const seen = new Set<string>();
-	let current = 0;
-	for (const name of await scanKeys(storage, "agent.delivery-list", context))
-		current += await walkList(storage, name, seen, owned, context);
-	return { owned, current };
-}
-
-/** Record the version 1 pages of one list; returns its count of pages that already name it. */
-async function walkList(
-	storage: StorageReader,
-	name: string,
-	seen: Set<string>,
-	owned: Map<string, string>,
-	context: Context,
-): Promise<number> {
-	const list = await storage.findDocument(
-		{ kind: "agent.delivery-list", scope: SESSION_SCOPE, key: name },
-		"current",
-		context,
-	);
-	let id =
-		list === undefined
-			? null
-			: (((await storage.document(list.id, "current", context))?.value as List | undefined)?.head ?? null);
-	let current = 0;
-	while (id !== null) {
-		if (seen.has(id)) throw new Error(`Delivery reference page ${id} belongs to more than one list or forms a cycle`);
-		seen.add(id);
-		const stored = await storedPage(storage, id, context);
-		if (stored === undefined) throw new Error(`Delivery list ${name} names an absent page ${id}`);
-		if (stored.version === 1) owned.set(id, name);
-		else {
-			requirePageOwner(stored.value as Page, name);
-			current += 1;
-		}
-		id = (stored.value as { next: string | null }).next;
-	}
-	return current;
-}
-
-/** Live `agent.reporter` tasks of version 1, read from the stored task records without loading the scheduler. */
-async function activeReporterTasks(storage: StorageReader, context: Context): Promise<number[]> {
-	const ids: number[] = [];
-	let cursor: Cursor | undefined;
-	do {
-		const page = await storage.scanTasks({ kind: "agent.reporter" }, 256, cursor, context);
-		for (const task of page.items) if (task.version === 1 && task.state.status !== "terminal") ids.push(task.id);
-		cursor = page.next ?? undefined;
-	} while (cursor !== undefined);
-	return ids;
-}
-
-/**
- * Give every retained version 1 reference page its owner list, so a store written by an earlier release accepts
- * appends and owner-checked reads again. An explicit call of the storage owner runs it; opening a store does not.
- * One commit replaces every reachable version 1 page: its incarnation is retired and stays in Pi history, and a
- * version 2 incarnation at the same address keeps its references and links. Rows, pointers and lists are not
- * rewritten. An interruption therefore leaves the store wholly unadopted or wholly adopted; a call on an adopted
- * store changes nothing. The commit needs only a Session: a plain Session over the storage runs no task scheduler,
- * so task records stay as stored. Live version 1 Reporter tasks are reported, never changed.
- */
-export async function adoptDeliveryPages(
-	session: Pick<Session, "commit">,
-	storage: StorageReader,
-	context: Context,
-): Promise<DeliveryPageAdoption> {
-	const { owned, current } = await ownerlessPages(storage, context);
-	const unreached: string[] = [];
-	for (const id of await scanKeys(storage, DeliveryPageDoc.definition.kind, context)) {
-		if (owned.has(id)) continue;
-		if ((await storedPage(storage, id, context))?.version === 1) unreached.push(id);
-	}
-	if (owned.size > 0)
-		await session.commit(async (tx) => {
-			for (const [id, name] of owned) {
-				const old = copy(await tx.doc(DeliveryPageV1Doc, id, null));
-				await tx.retireDoc(DeliveryPageV1Doc, id);
-				const page = await tx.doc(DeliveryPageDoc, id, null);
-				page.ownerList = name;
-				page.refs.push(...old.refs);
-				page.previous = old.previous;
-				page.next = old.next;
-			}
-		}, context);
-	return { adopted: owned.size, current, unreached, activeReporterTasks: await activeReporterTasks(storage, context) };
 }
 
 /** Copy one bounded batch with its cursor. The original document remains authoritative until completion. */

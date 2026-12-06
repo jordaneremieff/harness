@@ -256,8 +256,7 @@ migration and task-source recheck on 2026-12-07.
   surrogate escape refuses it. Direct reads reject malformed indexed strings
   without failing the Session. New document keys normalise lone surrogates;
   empty keys and NUL are refused. Request IDs also refuse lone surrogates.
-- The Agent's schema-3 delivery classifier skips older schemas without a
-  migration. Cold observation opens SQLite only on a copy. A 1.7.0 writer
+- Cold observation opens SQLite only on a copy. A 1.7.0 writer
   cannot reopen the converted store. JSONL stays at format 1; unchanged format
   does not imply compatible task replay.
 - Stored task versions are independent of SQLite schema. `pi.tool` is version

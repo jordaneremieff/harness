@@ -4040,7 +4040,7 @@ a token request after close.
 - Each storage has one descriptor-held writer lease on a permanent inode. The
   runner takes one nonblocking Darwin lock before it opens SQLite or resumes the
   Durable scheduler. A busy lease prevents a second runtime from opening. Every
-  writer (serving host, cold stop, delivery-page adoption) holds two lease files:
+  writer (serving host, cold stop, cold delivery) holds two lease files:
   the one under `durable-hosts` and `.leases/<storage file>.writer` in the
   storage's own directory, so removing the `durable-hosts` directory does not
   admit a second newer writer, and an older host that takes only the first file
@@ -4071,7 +4071,7 @@ a token request after close.
   diagnostic metadata, not ownership or current process-liveness evidence. Its
   PID, hostname, age and continued existence grant no takeover. Status and
   presence read it this way: an empty file records no serving host, because a
-  cold stop and the adoption of delivery pages hold the lease without writing a
+  cold stop and cold delivery hold the lease without writing a
   record; an end marker, a missing PID, or a PID that this user may not signal
   ends the recorded generation; a PID whose current process started more than
   two seconds after the record was written is reused and also ends it; any
@@ -4801,92 +4801,7 @@ migration from version 1. These consequences apply to existing data:
   a task that waits to post its report, before a host with this release opens
   the storage.
 
-#### Version 1 page transition
-
-A one-time manual command adopts retained version 1 pages:
-
-```sh
-node extensions/agent/adopt-delivery-pages.ts [--apply] [--storage <id>] [--agent-dir <dir>]
-```
-
-Run it from the harness release or checkout. It reads the catalogue that hosts
-use: `<dir>/agent-sessions` with `--agent-dir`, otherwise `PI_AGENT_SESSIONS_DIR`,
-otherwise `agent-sessions` under `PI_AGENT_DIR` or Pi's agent directory; the
-records sit in its `durable` directory. `--agent-dir` selects the catalogue
-only. Each record names its storage file and its agent directory by absolute
-path, and those are the targets that the command changes: the storage file,
-the writer lease file under `durable-hosts` in the record's agent
-directory, which may lie outside the catalogue, and the lease file in the
-catalogue's `.leases` directory. The catalogue refuses a record
-whose storage file is not in its own directory, so a copied catalogue with
-unchanged records stops the command before it reads or changes any storage. To
-try the command on a copy, rewrite `storagePath` and `agentDir` in each copied
-record; with `storagePath` alone, the lease file goes to the original agent
-directory. The command never rewrites a record.
-
-`--storage` selects one catalogued storage. For each storage it takes the
-host's native writer leases (creating the lease files as a host does), so it never
-reads or writes a storage beside a running host. It prints no message content.
-The first line names the catalogue directory: `dry run of catalogue <dir>` or
-`apply to catalogue <dir>`. Then one line names the storage file and agent
-directory of each storage that the run adopts, would adopt, skips, or that
-`--storage` names: `adopted <id>: <n> pages; storage <file>; agent directory
-<dir>`, `skipped <id>: <state>; ...`, or `storage <id>: <state>; ...` (a dry
-run, or a named storage that needs nothing; `no storage file` when the named
-file is absent). Counts follow, by state: `version 2 only`, `no pages`,
-`version 1`, `version 1 with active task` (a live version 1 Reporter task),
-`older storage schema`, `writer busy` and `unreadable`, then one `storage
-schema <n>: <count>` line for each SQLite schema version it read.
-
-Every run classifies each storage through a read-only SQLite connection that
-writes nothing to the storage file or its WAL. Without a WAL file it opens the
-file with `immutable=1`, which creates no `-wal` or `-shm` file; a retained WAL
-is read, not written. The queries read schema 3 and match task and document
-kinds as plain text. Another schema requires a fresh check of those queries.
-A storage with an older schema is `older storage schema`: Pi's storage open
-applies its schema migration, so the command never opens it. That storage waits
-for the operator's schema migration decision, which a normal host open carries
-out; run the command again afterwards.
-
-The default is a dry run. `--apply` opens through Pi's storage only a storage
-that the read-only pass classified as `version 1` at the current schema, still
-under the same lease, and adopts it. It skips each active-task, older-schema,
-busy or unreadable storage, and never opens or changes one. Rerun it after the
-host ends or the task settles. A storage whose adoption refuses stops the run
-with an error that names its ID and file; storages adopted before it stay
-adopted.
-
-`--apply` commits through a plain Durable Session over the opened storage
-(`createSession`), not a Harness. A Harness open recovers retained tasks: it
-commits each `running` task back to `pending` with one more restart and
-schedules reconciliation, abort cascades included. The adoption loads no task
-scheduler, starts no task, calls no model, and reads task records only to
-report live version 1 Reporter tasks. Every task record stays as stored, also
-when the adoption refuses; the next host open recovers retained tasks as usual.
-
-Adoption runs `adoptDeliveryPages` in `delivery-store.ts` in one commit per
-storage. It enumerates the current delivery lists once, walks each list from its
-head, and gives every reachable version 1 page that list as its owner. The
-version 1 incarnation is retired and stays in Pi's document history; a version
-2 incarnation at the same address keeps the references and links. Rows,
-pointers, lists, tasks and request deduplication stay unchanged. An
-interruption therefore leaves a storage wholly unadopted or wholly adopted, and
-a repeated run changes nothing. A page that two lists reach, or a list that
-names an absent page, refuses that storage. Version 1 pages that no list
-reaches stay unchanged. Opening a storage never runs the adoption.
-
-Until adoption, an owned admission, a report append or a delivery read in a
-version 1 storage refuses with Pi's migration error, followed by the cause and
-the exact command for the running release. After adoption, a host of a release
-older than the page format still opens the storage and reads its delivery rows,
-pointers and lists, but refuses every page read and append, because the pages
-are a newer version than its own. Restore a copy of the storage file, taken while
-no host runs, to return to the earlier state. The command and
-`adoptDeliveryPages` serve only this transition: remove them when a dry run
-reports no `version 1` storage.
-
-No read path accepts version 1 pages, and no migration exists for the Reporter
-task.
+Use the earlier release with its matching dependencies for offline recovery of version 1 pages.
 
 The host completes a retained delivery transition before request admission,
 output observers and native resume. Each bounded batch commits its copied rows
