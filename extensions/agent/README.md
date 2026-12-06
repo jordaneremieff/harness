@@ -184,9 +184,20 @@ current committed result immediately; it does not wait or acknowledge delivery.
 If supplied, selectors must agree. Do not select by display name, latest answer,
 or the host's task ID. Read the [native result contract](../../docs/agent-host-contract.md#native-result-inspection)
 for bounds and retained request grouping. A successful receipt for declared work
-is a passive state note. A group with a direct model-requested result still
-wakes its recipient, as does a failure or a separate final report. An operator's
-admission and a stopped recipient keep their own delivery rules.
+is a passive state note. A direct model-requested result or a separate final
+report normally wakes its recipient.
+
+On an immediate `agent_send` or `agent_brief` to a Durable agent, the requester
+can set `passiveResult: true`. The target still does the work. The reply
+recipient receives a usable successful answer, or a successful final report
+for declared work, without a new model turn. The answer, result reference and
+read calls remain available. Omission and `false` keep the usual wake.
+Every direct result in a shared answer must qualify. A native recipient still
+wakes for a result that its open work needs. Failures, empty answers and
+independent requests for attention keep their usual delivery. Report mode,
+timers, typed questions or replies, and ordinary-primary targets do not accept
+`passiveResult: true`. An operator's admission and a stopped recipient keep
+their own delivery rules.
 
 For an ordinary session, `agent_status` with `detail: true` shows bounded recent
 peer entries, including their recorded wake flag when available. Use

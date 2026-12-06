@@ -42,6 +42,20 @@ the field and uses the marks, so it can still mistake an unanswered input for
 a state note. Passive reports carry no dependency marks. These marks
 record admitted dependency evidence, not task acceptance.
 
+On a result return, `submit` accepts `passiveResult:true` when every direct
+member of the answer group for this recipient is a usable success from a
+model request marked at admission. A successful final report for a marked
+request carries the same flag and its arrived mark. Neither case uses
+`passive-submit`: the result body and dependency evidence still arrive.
+`resultEvidenceIncomplete:true` means the captured group contains a direct
+result outside the supplied marks, not just that another reference page exists.
+An open dependency matching an arrived mark keeps the native wake. With
+incomplete evidence, an unresolved dependency on the same producer that the
+marks do not identify also keeps the wake. A later batch for an already quiet
+body retains its new marks without duplicating the body. If one newly arrived
+mark now satisfies open work, the host retains a notice for the recipient to
+resume it. Retrying that batch does not repeat the notice.
+
 The existing `submit` and `passive-submit` request objects accept optional `communication: Communication`. This application value never changes native input parameters, model content, admission order, cancellation, reply routing or settlement. Inputs without an envelope keep the original path. Metadata rejection does not reject or resubmit an otherwise valid input.
 
 `Communication` is a closed object with `format: "agent.communication/1"`, `sender`, `body`, `recordedAt`, `kind` and `metadata`. Sender identity is the canonical external conversation identity; optional name and kind are checked supplied facts, not labels or inferred roles. Body has `text`, `complete` and `redacted`. Redaction or omission requires `complete:false`. These local same-user assertions establish neither cryptographic authentication nor instruction authority.
@@ -671,7 +685,7 @@ in pages) and, when readable, final-report `delivery` (`active`,
 `parked`, `terminal`, `delivered`, `absent` or `retained`). A delivery state does
 not change the declared-work state.
 
-A passive report or state note that reaches an idle mixed inbox stays queued until an independent boundary.
+A passive report, state note or quiet result that reaches an idle inbox with a stranded input stays queued until an independent boundary.
 
 Delivered state-note receipts retain the normal result identity. Their native
 follow-up text labels the answer as a state note; ordinary-primary details add
@@ -1089,11 +1103,13 @@ Text input params:
 ```text
 {
   sessionId:string, message:string,
-  origin:"operator", requester:string, replyTo:string,
+  origin:"operator"|"model", requester:string, replyTo?:string,
   requestId:string, whenBusy?:"steer"|"followUp"|"reject",
-  operationId?:string, checkInMinutes?:number
+  operationId?:string, checkInMinutes?:number, passiveResult?:boolean
 }
 ```
+
+A model requester can use `origin:"model"` and optional `passiveResult:true` to opt out of a wake for a successful result. Admission records true on the existing delivery intent; settlement copies it to the receipt. A successful nonempty final report for that same request carries it on the report row. Replaying admission by request ID keeps the first choice. Omission, false and operator origin keep the default. The option adds no operation or required field. A task host that ignores it retains the usual delivery, as does a native result receiver that ignores it. A foreign request still needs the negotiated task admission operation.
 
 The broader native input also accepts content-part arrays; a text-only consumer need not implement them. Origin and requester are required. `replyTo` defaults to requester, so a consumer seeking a self-owned result must explicitly set `replyTo` to the target conversation. The server supplies senderIdentity from that conversation; do not impersonate a native sender to create work.
 
@@ -1253,7 +1269,7 @@ Params: `{sessionId,background?:boolean}`; background defaults false. A live hos
 
 For an absent endpoint, an acquiring abort tries a temporary writer under the same lease as the serving host. The configured contributions install against a read-only Harness, so even setup code cannot enable scheduling on the target. A contribution that requires a write during setup refuses this cold path. Only the stop implementation holds a writable, paused Harness. It uses the same task definitions without starting tools, task phases or a delivery driver. It commits the scope's stop marks, withdraws eligible queued inputs and marks live tasks before closing and reporting `cold: true`. Pending abort handlers and delivery resume on the next normal start. The writer does not expose an endpoint or send a second abort. Its separate two-minute process limit bounds its own lifetime, not the caller's wait. Failure after queue withdrawal or between native task marks leaves the result unconfirmed. The writer retains the recovery marker for pending work or deliveries and publishes the recipient hints of the rows it leaves. Lease contention permits only an attachment to the actual owner. A cold release uses the same stop writer and leaves no serving host. An attach-only stop never starts a writer. A foreign stop bounds its caller's local wait to 60 seconds; disconnection or expiry is an unconfirmed outcome, never permission to repeat the stop.
 
-A stopped conversation stays quiet until an explicit input arrives. An input that expects no answer and whose class is `result`, `report`, `check-in`, `thread-notice` or `timer` is admitted as a write of kind `agent.quiet-input` with data `{reason:"stopped",class,requestId,sender?}`: it joins the next run's context and starts none. An operator input, steer, follow-up, task submission or fired timer permits waking unless the abort withdraws or aborts that input. A result `submit` with `stateNotesOnly:true` and no answer route is kept the same way on any conversation, with reason `state-note`. The `submit` response then carries the additive field `quiet: true`; its identity stays `submit/1.4.0`. Each conversation owns its stop mark; stops in unrelated conversations never evict it. Scope capture and native abort enter the same session line consecutively. At capture, queued automatic wakes without an answer route keep their body in a passive write, independently of the withdrawn wake. The host of a thread storage withdraws agent work that an earlier host admitted before its scheduler resumes: each queued input and each scheduled input that has not fired becomes an `agent.quiet-input` entry with reason `thread-storage`, appended to its conversation in the withdrawal commit.
+A stopped conversation stays quiet until an explicit input arrives. An input that expects no answer and whose class is `result`, `report`, `check-in`, `thread-notice` or `timer` is admitted as a write of kind `agent.quiet-input` with data `{reason:"stopped",class,requestId,sender?}`: it joins the next run's context and starts none. An operator input, steer, follow-up, task submission or fired timer permits waking unless the abort withdraws or aborts that input. A result `submit` with `stateNotesOnly:true` and no answer route is kept the same way on any conversation, with reason `state-note`. Opted-in result returns without a dependency wake use reason `passive-result` unless the stop rule applies. The `submit` response then carries the additive field `quiet: true`; its identity stays `submit/1.4.0`. Each conversation owns its stop mark; stops in unrelated conversations never evict it. Scope capture and native abort enter the same session line consecutively. At capture, queued automatic wakes without an answer route keep their body in a passive write, independently of the withdrawn wake. The host of a thread storage withdraws agent work that an earlier host admitted before its scheduler resumes: each queued input and each scheduled input that has not fired becomes an `agent.quiet-input` entry with reason `thread-storage`, appended to its conversation in the withdrawal commit.
 
 ### configure
 
