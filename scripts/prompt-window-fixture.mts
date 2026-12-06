@@ -131,6 +131,8 @@ export async function checkPromptWindow(t: TestContext, f: Fixture, start: numbe
 	const inventory = JSON.parse(toolText(before, "pillars")) as { text: string };
 	assert.match(inventory.text, /# Pillars/u);
 	await repeatInventory(t, "same inventory", await f.ask("Read it again.", ["pillars", {}]));
+	const explicit = await f.ask("Read the whole inventory.", ["pillars", { resource: "inventory" }]);
+	assert.match(toolText(explicit, "pillars"), /# Pillars/u, "an explicit inventory read returns the full page");
 	await f.compact();
 	before = await f.ask("First input in the next window.");
 	await t.test("new window receives fresh facts", () => {
