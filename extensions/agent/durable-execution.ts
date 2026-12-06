@@ -399,14 +399,18 @@ function expandHome(value: string): string {
 	return value;
 }
 
-function resolveHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined {
+function resolveHeaders(
+	server: string,
+	headers?: Readonly<Record<string, string>>,
+): Record<string, string> | undefined {
 	if (headers === undefined) return undefined;
-	const resolved: Record<string, string> = {};
-	for (const [key, value] of Object.entries(headers)) {
-		const resolvedValue = resolveConfigValue(value);
-		if (resolvedValue !== undefined) resolved[key] = resolvedValue;
-	}
-	return Object.keys(resolved).length > 0 ? resolved : undefined;
+	return Object.fromEntries(
+		Object.entries(headers).map(([key, value]) => {
+			const resolved = resolveConfigValue(value);
+			if (resolved === undefined) throw new Error(`MCP server "${server}" header "${key}" did not resolve`);
+			return [key, resolved];
+		}),
+	);
 }
 
 /** Build the transport auth for one server from its configured provider or stored OAuth tokens. */
@@ -421,9 +425,7 @@ function createServerAuthProvider(
 		const provider = config.auth.provider;
 		return { token: async () => (await modelRuntime.getAuth(provider))?.auth.apiKey };
 	}
-	const headers = resolveHeaders(config.headers);
-	if (headers !== undefined && Object.keys(headers).some((header) => header.toLowerCase() === "authorization"))
-		return undefined;
+	if (Object.keys(config.headers ?? {}).some((header) => header.toLowerCase() === "authorization")) return undefined;
 	return auth.provider(name, config, resolveConfigValue);
 }
 
@@ -442,7 +444,7 @@ function createTransport(entry: McpServerEntry, cwd: string, authProvider: AuthP
 	if ("url" in config) {
 		return new StreamableHttpTransport({
 			url: config.url,
-			headers: resolveHeaders(config.headers),
+			headers: resolveHeaders(name, config.headers),
 			...(authProvider === undefined ? {} : { authProvider }),
 		});
 	}
