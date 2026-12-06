@@ -463,11 +463,13 @@ function deliverySender(row: DeliveryRow, host: DurableHost): string {
 	return row.kind === "receipt" ? host.identity(row.receipt.conversationId) : row.report.senderIdentity;
 }
 
+function isStateNote(receipt: DeliveryReceipt, work: RequestWork | undefined): boolean {
+	return receipt.status === "done" && work !== undefined;
+}
+
 function stateNoteIds(states: readonly ReceiptState[]): Set<number> {
 	return new Set(
-		states
-			.filter(({ receipt, work }) => work !== undefined && (receipt.status === "done" || receipt.recoveredWork))
-			.map(({ receipt }) => receipt.submissionId),
+		states.filter(({ receipt, work }) => isStateNote(receipt, work)).map(({ receipt }) => receipt.submissionId),
 	);
 }
 
@@ -2111,7 +2113,7 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 						receipt.status === "done"
 							? await requestWork(workReader, metadata.storageId, receipt.conversationId, receipt)
 							: undefined;
-					return { note: work !== undefined, model: receiptOrigin(receipt) === "model" };
+					return { note: isStateNote(receipt, work), model: receiptOrigin(receipt) === "model" };
 				},
 			);
 		}
