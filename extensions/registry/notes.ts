@@ -585,7 +585,7 @@ function piSettingsNote(knowledge: NoteKnowledge): string | undefined {
 		facts,
 		'registry {"kind":"setting"}; registry {"kind":"setting","search":"<extension>."}',
 		7,
-		`Extension count follows available host provenance. ${settingsBoundary()}`,
+		settingsBoundary(),
 	);
 }
 function compose(target: Target, knowledge: NoteKnowledge): string | undefined {
@@ -593,7 +593,7 @@ function compose(target: Target, knowledge: NoteKnowledge): string | undefined {
 	if (target.kind === "pi-settings") return piSettingsNote(knowledge);
 	if (target.kind === "host") {
 		const text = [
-			"[registry] Running Pi facts from this process.",
+			"[registry] Running Pi facts.",
 			`version = ${knowledge.version}`,
 			`package = ${clip(knowledge.packageDir, 4096)}`,
 			`docs = ${clip(knowledge.docsPath, 4096)}`,
