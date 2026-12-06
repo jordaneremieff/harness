@@ -30,7 +30,9 @@ struct StackingReport: Equatable, Sendable {
     }
 
     private static func area(_ value: Any?) -> CGRect? {
-        guard let numbers = value as? [NSNumber], numbers.count == 4 else { return nil }
+        guard let numbers = value as? [NSNumber], numbers.count == 4,
+              numbers.allSatisfy({ CFGetTypeID($0) != CFBooleanGetTypeID() })
+        else { return nil }
         let values = numbers.map(\.doubleValue)
         guard values.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) else { return nil }
         return CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
