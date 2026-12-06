@@ -1,10 +1,9 @@
 # Terminal pane presentation
 
-This package-level contract lets a local operator action start its own fixed program in a new
-terminal split beside the invoking conversation, or in a floating pane over its tab. The terminal integration owns target validation
-and creation. The consumer owns its program, arguments and application acceptance. Neither side
-imports the other extension. This is a fixed subprocess interface, not a tool bus or general API
-bridge. It creates no ownership store, service or background watcher.
+A local operator action uses a fixed subprocess to start its program in a split beside the
+invoking conversation or a float over its tab. Rex validates the target and creates the pane;
+the consumer owns the program, arguments and acceptance. Neither extension imports the other.
+The adapter provides no general API, ownership store, service or background watcher.
 
 ## Request
 
@@ -48,23 +47,19 @@ interpolation occurs. The terminal's documented working-directory semantics stil
 
 ## Effect and result
 
-The adapter uses the trusted Rex executable from the terminal-origin contract. It removes
-inherited Rex routing variables from the child environment, supplies the exact server and runs
-`rex do --block` for the anchor block, so Rex attaches the request to the session that holds the
-anchor at that time. A block keeps its ID when its tab moves to another session, so no request
-names a session from an earlier one. The adapter disables autostart and checks host/instance
-identity on the same connection as its single `session.new_split` call. It finds the verified
-terminal block in that session's window layout, then uses that full block ID as the explicit
-split anchor. The public Rex API owns splitting,
-startup and exit behaviour. The split uses the requested side and share. Its label defaults to `Reader`. The split does not take focus. Rex
-0.1.0-preview.24 and later keep a zoom across a split without focus, so when the tab's focused
-block is still zoomed after the split, the adapter ends that zoom by window, which keeps focus
-and the active tab; earlier servers end every zoom in the tab with the split. A zoom of the
-tiled layout behind a focused floating layer ends only when focus moves, so it stays, and the
-result detail says that it hides the split. When the server
-is a local Unix socket and the stacking helper is available, the adapter starts the program with
-the [pane stacking](pane-stacking.md) offer in its environment, so a program that places its own
-window over the pane learns from Rex's layout which content lies above it.
+The adapter follows the [terminal-origin routing rules](terminal-origin.md#fixed-helper-invocation).
+It uses the trusted executable and disables autostart, then routes `rex do --block` to the exact
+server and block without inherited Rex routing. On the same connection as its single
+`session.new_split` call, it checks the host and instance and verifies the terminal block in its
+current layout. That full block ID is the split anchor. The public Rex API owns splitting,
+startup and exit behaviour.
+
+The split does not take focus. If the tab's focused block remains zoomed after the split, the
+adapter ends that zoom by window without changing focus or the active tab. A tiled zoom behind a
+focused floating layer stays until focus moves; the result detail reports if a zoom still hides
+the split. If the server uses a local Unix socket and the helper is available, the adapter passes
+the [pane stacking offer](pane-stacking.md) in the program's environment. See
+[Rex's feed](../../extensions/rex/README.md#pane-stacking-feed).
 
 One creation attempt is the maximum. A post-create read checks that the new block and anchor
 occupy the same tab. Moving the conversation before creation, to another tab or another session,
@@ -146,15 +141,12 @@ is the maximum; the deadlines, output bounds and uncertain-effect rules of a spl
 
 ## Consumers
 
-The Markdown command's Read action requests a half-width split on the left for its native
-reader and a pinned open-request path. Request consumption separately establishes acceptance.
-Browse-only selection and publication do not invoke the adapter.
-
-The interactive `/editor` command connects to a live Editor pane for the folder, even if
-it is hidden. If no pane for the folder is live, it opens Editor.app to the right of the invoking Pi pane. The one-use
-launch ticket identifies the local folder, optional file and pane-owned service program. The app
-reports workspace load and panel visibility separately and stays open when its opening Pi closes.
-Joining an Editor workspace through the agent tool neither starts an app nor creates a split.
-
-The troll extension's `/troll` command opens a Pi session in a floating pane over the invoking
-Pi pane's tab. Pi's own startup establishes acceptance.
+- [Markdown Read](../../extensions/markdown/README.md#client-local-reveal) requests the left
+  half with a pinned request. Request consumption establishes acceptance; browse and publication
+  do not invoke the adapter.
+- [`/editor`](../../extensions/editor/README.md) connects to an open pane for the folder, even
+  if hidden, or requests a right split. Joining through the tool does not open a pane. Editor
+  stays open when the opening Pi closes; see [the pane service](../../extensions/editor/README.md#pane-service).
+- [`/config`](../../extensions/config/README.md) reveals a connected pane or requests a right split.
+- [`/troll`](../../extensions/troll/README.md#opening-the-pane) requests a float. Pi startup
+  establishes acceptance.

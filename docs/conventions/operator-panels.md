@@ -184,9 +184,9 @@ own UI opens next, or text placed in the editor, sees the real editor.
 
 - Opening is a harmless read: it shows content and performs no owner effect.
   Commands that start work, such as `/evo`, are not views.
-- A view does not need a command of its own. The statusline's Model view opens
-  from the footer's model and level segments. Pi's footer carries no other
-  navigation.
+- A view does not need its own command. In fullscreen, the footer's model and level segments
+  open Model, `+N` opens Statuses, and [status cells](status-keys.md#rules) run the matching
+  extension command without arguments. The footer adds no navigation labels or menu.
 - A second open request while the owner's view opens or shows changes nothing.
   A session shutdown closes an open view.
 - Presentation code loads when the view opens, not when the extension factory
@@ -309,12 +309,12 @@ Each owner documents its request union and effects in its README:
 
 | Owner | Reads | Effects |
 |---|---|---|
-| jobs | active and finished managed commands for the selected conversation, bounded pages, live or retained completion output, local list clock, detail-scoped live output refresh, and manual refresh | cancel: aborts a queued or running managed job task of the selected conversation quietly (no completion delivered) |
-| clipboard | recent entries, bounded archive search with continuation, exact preview | restore: rereads the exact `id` + `archiveDate` record and writes the host's clipboard; it adds no archive record |
-| stash | recent and archive views, exact preview, lifecycle and coverage | pickup (optionally with a note) activates the record and submits one follow-up to the bound conversation, keyed by the invocation; close, release, reopen, rotate through the owner's lifecycle rules |
+| [jobs](../../extensions/jobs/README.md#operator-views) | Managed jobs in the bound conversation; the view uses a local list clock | Cancel aborts an owned queued or running job without delivery of a completion. |
+| [clipboard](../../extensions/clipboard/README.md#history-view) | Recent entries, archive search and preview | Restore rereads the exact `id` + `archiveDate` record and writes the host's clipboard without a new archive entry. |
+| [stash](../../extensions/stash/README.md#durable-agents) | Recent and archive views, preview, lifecycle and coverage | Pickup activates the record and submits one follow-up, optionally with a note, to the bound conversation. Close, release, reopen and rotate follow the owner's lifecycle rules. |
 | policy | registry, fire summary, recent activity, inspection views, data list and show | none; use the agent in chat for policy changes |
-| pillars | inventory and source pages with resource identity, offset, continuation, and digest | none; browsing never starts a judgment run or corpus mutation |
-| markdown | recent assistant responses, exact response pages, published documents with host store identity | Read saves a response snapshot in the client store or opens a locally accessible published document. Explicit New, Edit and Edit a Copy actions launch the fixed native editor in the client. The host command stays read-only, starts no model work and launches no GUI |
+| [pillars](../../extensions/pillars/README.md#durable-agents) | Inventory and exact source pages | None: no judgment run or corpus change. |
+| [markdown](../../extensions/markdown/README.md#attached-agent-terminal) | Responses and documents with host store identity | The host command writes no documents, starts no model work and launches no GUI. Only explicit client actions save a snapshot or open the native reader or editor. |
 
 ## Client-local reveal
 
@@ -351,13 +351,8 @@ than inventing a transfer path.
 
 ## Verification
 
-Each owner tests its own views against these rules: its key row and More, the
-Escape order, its browser and forms, its request union, its text route without
-data, and that importing its panel module registers and emits nothing. The
-Agent slice tests descriptor admission (refused entry, absent command, unloaded
-source), the command result shape, origin propagation, module loading through
-the real resolver (missing module, throwing export, wrong shape, source
-replacement), and the binding of requests to the captured target. No slice
-test imports another slice's source. `scripts/check-slices.mts` refuses a
-slice import that reaches another slice or leaves the slice for a repository
-module, apart from the exceptions it names.
+Owners verify view interaction, both command routes and imports without side effects. The Agent
+slice verifies descriptor admission, module loading and replacement through the real resolver,
+command result shape, origin propagation and request binding to the captured target. Tests do not
+import another slice's source. `scripts/check-slices.mts` enforces the repository's import boundary
+and names its exceptions.

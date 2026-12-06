@@ -1,12 +1,8 @@
 # Pane appearance
 
-Native pane apps that show a Catppuccin page share one theme choice per machine. One machine file
-holds the choice. Each app that follows this convention reads and writes the file with its own
-code; no runtime module is shared, and no app knows which other apps follow it.
-
-The colours come from the shared palette in [`assets/themes/`](../../assets/README.md). Each app
-copies the palette into its bundle at build time; this convention covers only the choice of
-appearance and flavour.
+Native pane apps with Catppuccin pages share one machine file for appearance and flavour. Each app
+reads and writes it with its own code, without a shared runtime module or knowledge of other apps.
+Each app bundles the [shared palette](../../assets/README.md) at build time.
 
 ## The choice
 
@@ -14,8 +10,7 @@ appearance and flavour.
 - **Dark theme**: the Catppuccin flavour of the dark appearance: `frappe`, `macchiato` or `mocha`.
   The light appearance always uses Latte.
 
-Each app offers both choices in its own chrome. A choice made in one app applies to every app that
-follows the convention, including windows and panes that are already open.
+Each app offers both choices in its own chrome.
 
 ## The file
 
@@ -43,11 +38,10 @@ other value as it last read it. Writers never edit the file in place.
 
 ## Following changes
 
-Each app reads the file at launch and watches its folder. When the folder changes, the app reads
-the file again; if the choice differs, it applies the new choice to every open window and pane
-and to its native paper and application appearance. A page selects the flavour with `data-dark` on
-its root element, as the shared palette expects. A change reaches the open panes of every app that
-follows the convention within about a second.
+Each app reads the file at launch and watches its folder. On a folder change it rereads the file
+and applies a changed choice to all its windows and panes, native paper and application appearance.
+Open panes across participating apps receive the change within about a second. Pages select the
+flavour with `data-dark` on the root element.
 
 ## Checks
 

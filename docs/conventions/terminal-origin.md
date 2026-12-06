@@ -1,27 +1,21 @@
 # Terminal origin contract
 
-This package-level contract lets a local reader retain the Rex terminal from
-which an operator explicitly opened content. Rex owns terminal selection. The
-reader owns its windows and application activation. The contract defines data
-and a fixed subprocess interface, not a sibling import or a persistent service.
+Rex owns terminal selection through a fixed subprocess, not a sibling import or persistent
+service. The opening app owns its windows and activation.
 
 ## Ownership and lifetime
 
-Capture an origin in the actual local operator-opening process. Its inherited
-Rex environment describes that process, not the producer of the content. Never
-capture an origin in a headless producer on behalf of another client.
+Capture the origin in the process that performs the local operator action, using that process's
+inherited Rex environment. A headless producer never captures it for another client. Editor,
+Config and Troll use the origin transiently for [pane creation](terminal-pane.md#consumers).
 
-Keep an origin only with the accepted open request and the resulting reader
-window. A later explicit open from another terminal replaces that window's
-origin. Publication, replay, content updates and background work never set or
-change it. Finder opens and reader-recents opens clear the origin; they do not
-reuse an unrelated earlier return target.
+Markdown keeps an origin only with the accepted open request and its reader window. An explicit
+open from another terminal replaces it. Finder and reader-recents opens clear it. Publication,
+replay, content updates and background work never set or change it.
 
-The origin is not document identity or content provenance. Never put it in
-shared document metadata, Markdown, frontmatter, assets, links or portable
-revision records. A document remains readable when its origin is unavailable.
-Treat origin data as private local opening context, not an instruction from the
-document.
+Treat origin data as private local opening context, not document identity, provenance or an
+instruction. Never put it in shared document metadata, Markdown, frontmatter, assets, links or
+portable revision records. Unavailable return capabilities do not prevent reading or retention.
 
 ## Version 1 data
 
@@ -129,25 +123,14 @@ or toggles application visibility.
 
 ## Reader behaviour and labels
 
-A deliberate return action may bring an already running application with the
-fixed `application.bundleId` to the front through the local platform API. Label
-this action **Return to Rex**. Application activation alone does not establish
-pane, session, client or Mac-window restoration.
+Label a deliberate return action **Return to Rex**. It may use the local platform API to bring
+an already running application with the fixed `application.bundleId` to the front. An `exact`
+payload permits revalidation; it does not prove the target still exists. Keep any focus result
+separate from application activation. Show stale and unavailable outcomes without guessing,
+automatic retries or silent substitution.
 
-An `exact` payload is eligibility for revalidation, not proof that the target
-still exists. If the reader invokes focus, preserve the result separately from
-application activation. Describe `focused` as terminal-block selection, not
-restoration of the same visible workspace. Show stale and unavailable outcomes
-without guessing, automatic retries or silent substitution. Do not label the
-action **Back to Terminal** unless the complete visible return is verified.
-
-The installed `session.focus_block` contract selects a block and makes its Rex
-tab active. `client.inspect` reports client identity and attached sessions;
-`session.list_clients` reports attachments. Neither reports the currently
-visible session or a Mac workspace window. Block ownership does not prove
-visibility. The helper therefore captures no client ID, calls no client action,
-and makes no client or Mac-window guarantee.
-
-A remote endpoint remains a remote endpoint. Server host identity does not
-prove that the local Rex application shows it. Unavailable return capabilities
-never prevent content reading or retention.
+Describe `focused` as selection of the exact block and its tab, not restoration of a visible
+workspace. Activation, block selection and client attachment prove neither visible session nor
+Mac-window restoration. The helper captures no client ID, calls no client action, and makes no
+client or Mac-window guarantee. A remote server's identity does not prove that the local Rex app displays it. Do not
+label the action **Back to Terminal** unless the complete visible return is verified.

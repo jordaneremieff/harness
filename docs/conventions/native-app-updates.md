@@ -1,8 +1,7 @@
 # Native app updates
 
-An extension that ships a native app builds it from its own sources and installs it outside the
-harness checkout. A harness update therefore leaves the installed app as it was. The Markdown
-reader and App Pane keep their apps in step with the loaded harness by this procedure.
+The Markdown reader and App Pane build from their own sources and install outside the checkout.
+Their extensions check the installed apps against the sources Pi loads.
 
 ## When an app is replaced
 
@@ -27,27 +26,24 @@ keeps its build until it closes.
 
 ## What the person sees
 
-While an install runs, the footer shows `<App> update`. Notices use one form, with each app's own
-name and command:
+While an install runs, the footer shows `<App> update`. For the reader, `<App>` is `Markdown reader`
+and the update command is `/markdown update`. For App Pane, `<App>` is `App Pane` and the command
+is `/apps update`.
 
-| Event | Notice |
-| --- | --- |
-| Start | `<App> app update started in the background; log: <log path>.` |
-| Success | `<App> app is up to date; open a new pane to use it.` An app that can count its running instances adds how many still run the previous build. |
-| Another install runs (explicit request only) | `<App> app update is already running; the installed app stays until it ends.` |
-| Failure | `<App> app update failed: <reason>; the previous app stays installed. See <log path> and run /<name> update to try again.` |
-| Earlier failure for these sources (start only) | `<App> app update failed earlier for these sources and was not retried; the previous app stays installed. See <log path> and run /<name> update to try again.` |
+Notices identify the app and the result:
 
-For the reader, `<App>` is `Markdown reader` and `<name>` is `markdown`. For App Pane, `<App>` is
-`App Pane` and `<name>` is `apps`.
+- Start: say the install runs in the background and give the log path.
+- Success: direct the operator to open a new pane. If the extension counts running instances,
+  say how many still use the previous build.
+- Busy (explicit request only): say another install is in progress and the installed app stays
+  until it ends.
+- Failure: give the reason, say the previous app stays installed, and give the log path and update command.
+- Earlier failure on automatic check: say the failure was for these sources, no retry ran, and the
+  installed app stays. Give the log path and update command.
 
 ## Ownership
 
-Each extension reads its own manifest, computes its own source digest and holds its own failure
-record and log beside its app. No module is shared between them. See
-[Keeping the reader app current](../../extensions/markdown/README.md#keeping-the-reader-app-current)
-and [App Pane](../../extensions/apps/README.md).
-
-Pi has no hook that runs extension code after `pi update`, and a harness activation only changes
-which snapshot new Pi processes load, so the first interactive start after a change is the point
-where the apps update.
+Each extension reads its own manifest, computes its own source digest and keeps its failure
+record and log beside its app. They share no module. The
+[Markdown reader](../../extensions/markdown/README.md#keeping-the-reader-app-current) and
+[App Pane](../../extensions/apps/README.md#setup-and-permissions) document their own update paths.

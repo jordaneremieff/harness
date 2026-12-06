@@ -1,15 +1,10 @@
 # Pane stacking contract
 
-This package-level contract lets a program that shows its own Mac window over
-its terminal pane learn which content of the terminal window lies above that
-pane. The terminal integration that creates the pane offers the information
-through a fixed subprocess interface. The program uses it to leave that content
-visible and clickable. Neither side imports, names or depends on the other.
-
-The terminal application owns its layout and its stacking order. The program
-owns its window, its placement over the pane and its use of the information.
-The contract carries geometry only. It is not a control channel, and the
-program never acts on the terminal application through it.
+The terminal integration that creates a pane offers its stacking geometry through a fixed
+subprocess. The terminal owns layout and stacking; the program owns its Mac window and its
+placement over the pane, and uses the geometry to leave higher terminal content visible and
+clickable. Neither side imports, names or depends on the other. The subprocess reports geometry
+only; a report never authorises the program to act on the terminal application.
 
 ## What a report describes
 
@@ -82,4 +77,3 @@ every window, the command writes `{"version":1,"pane":null}`.
   An area for which the screen shows no matching content makes no hole.
 - If the command cannot start, exits, or reports nothing valid, continue
   without the information and use the program's own fallback.
-- The information never authorises an action on the terminal application.
