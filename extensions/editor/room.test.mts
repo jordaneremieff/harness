@@ -71,7 +71,6 @@ test("a native pane hands a folder thread to one participant, which edits its sh
 	assert.ok(api);
 	assert.equal((await fetch(api, { method: "POST" })).status, 403);
 	assert.deepEqual((await (await pane({ op: "members" })).json()).members, [a]);
-	assert.deepEqual(await author.tool({ op: "files" }), { files: ["sample.ts"], limited: false });
 	for (const op of ["rename", "remove", "mkdir", "copy"]) {
 		await assert.rejects(author.tool({ op }), /Unknown editor action/);
 	}
@@ -88,6 +87,7 @@ test("a native pane hands a folder thread to one participant, which edits its sh
 	).json();
 	assert.equal(changed.rev, file.rev + 1);
 	const found = await (await pane({ op: "search", kind: "text", query: "count = 2" })).json();
+	assert.deepEqual((await author.tool({ op: "search", query: "count = 2" })).hits, found.hits);
 	assert.equal(found.hits[0].draft, true);
 	const note = await (await pane({ op: "note", target: { kind: "folder", key: "" }, text: "Map this folder" })).json();
 	assert.equal((await pane({ op: "send", id: note.id, to: b.id, message: "Map this folder" })).status, 200);

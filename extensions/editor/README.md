@@ -79,7 +79,7 @@ Ordinary and Durable sessions use the same `editor` tool. Each successful operat
 | --- | --- |
 | `join`, `members` | Connect silently, or list live participants in this folder. Other tool operations also connect the caller. |
 | `state` | List draft, view and thread headers. Continue a page with `nextOffset` as `offset` and the returned `seq`. |
-| `tree`, `files`, `search`, `git` | Inspect a directory page, list the project's files (inside a Git work tree, the tracked and unignored ones), look for paths or text, or read local Git information. Text search reads unsaved drafts and takes `caseSensitive`, `wholeWord`, `regex`, `include`, `exclude` and `contextLines`. |
+| `search` | Search project text, including unsaved drafts. It takes `caseSensitive`, `wholeWord`, `regex`, `include`, `exclude` and `contextLines`. |
 | `replace`, `revert` | Replace text across files as new draft revisions, never on disk, or return a draft to its disk text. |
 | `read` | Read the current draft. Continue with `nextOffset` as `offset` and the same `rev`. Offsets count UTF-16 units. |
 | `new`, `edit`, `patch`, `save` | Create a draft, replace a unique literal, splice a range or write to disk. Edits and saves require the exact document revision. |

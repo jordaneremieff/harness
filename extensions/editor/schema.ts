@@ -1,4 +1,4 @@
-import { arr, bool, int, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 
 const choice = <T extends string>(values: readonly T[], description?: string): Schema<T> => ({
 	type: "string",
@@ -11,11 +11,8 @@ export const editorParameters = obj({
 		"join",
 		"members",
 		"state",
-		"tree",
-		"files",
 		"search",
 		"replace",
-		"git",
 		"read",
 		"new",
 		"edit",
@@ -31,7 +28,7 @@ export const editorParameters = obj({
 	] as const),
 	root: opt(text("Folder shared with the other participants. Defaults to your working directory.", 4096)),
 	doc: opt(text("Relative file path or an existing scratch ID.", 4096)),
-	path: opt(text("Directory for tree, new file name for new, or an unused destination for Save As.", 4096)),
+	path: opt(text("New file name for new, or an unused destination for Save As.", 4096)),
 	rev: opt(
 		int({
 			minimum: 0,
@@ -41,7 +38,7 @@ export const editorParameters = obj({
 	offset: opt(
 		int({
 			minimum: 0,
-			description: "Read or state: continue with nextOffset and the same rev or seq. Tree: listing offset.",
+			description: "Read or state: continue with nextOffset and the same rev or seq.",
 		}),
 	),
 	seq: opt(int({ minimum: 0, description: "Workspace sequence to continue a state page." })),
@@ -67,9 +64,6 @@ export const editorParameters = obj({
 		}),
 	),
 	query: opt(text("Search or replace: literal text, or a JavaScript regular expression when regex is true.", 512)),
-	kind: opt(
-		choice(["paths", "text"] as const, "Search relative path names or text. Text search includes unsaved file drafts."),
-	),
 	caseSensitive: opt(bool({ description: "Text search and replace: match case. Defaults to true." })),
 	wholeWord: opt(bool({ description: "Text search and replace: require word boundaries." })),
 	regex: opt(bool({ description: "Text search and replace: interpret query as a JavaScript regular expression." })),
@@ -90,9 +84,6 @@ export const editorParameters = obj({
 			description: "Replace only these files; omit to replace across the filtered project.",
 		}),
 	),
-	base: opt(
-		bool({ description: "Git: return the HEAD text of doc instead of status and diff, within the response limit." }),
-	),
 	title: opt(text("Name of the composed tab.", 160)),
 	blocks: opt(
 		arr(
@@ -111,4 +102,4 @@ export const editorParameters = obj({
 });
 
 export const editorToolDescription =
-	"Work with people and other agents in one Editor folder. Join makes this conversation available in the editor without opening a pane. State lists shared drafts, threads and composed tabs; members lists connected conversations. Read the current draft (not just disk), then edit a unique passage or patch an exact UTF-16 range at that revision. New creates a draft; save writes it to disk; revert resets it to the disk file. Note anchors a thread to a UTF-16 range or a named target; thread reads it and reply posts back. Compose creates an interactive tab of text, code and file locations, or updates its exact id and rev. View reads a tab. Show reveals a document and an optional range or line in open Editor panes. Tree lists folder children; files lists project file paths. Search checks paths or text, including unsaved drafts. Replace edits matching drafts without writing disk files. Git shows status, a diff or HEAD text. Always use the root supplied with an invitation. No tool opens a pane or wakes another agent.";
+	"Work with people and other agents in one Editor folder. Join makes this conversation available in the editor without opening a pane. State lists shared drafts, threads and composed tabs; members lists connected conversations. Read the current draft (not just disk), then edit a unique passage or patch an exact UTF-16 range at that revision. New creates a draft; save writes it to disk; revert resets it to the disk file. Note anchors a thread to a UTF-16 range or a named target; thread reads it and reply posts back. Compose creates an interactive tab of text, code and file locations, or updates its exact id and rev. View reads a tab. Show reveals a document and an optional range or line in open Editor panes. Search checks text, including unsaved drafts. Replace edits matching drafts without writing disk files. Always use the root supplied with an invitation. No tool opens a pane or wakes another agent.";

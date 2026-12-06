@@ -1,4 +1,4 @@
-import { execFile, type ExecFileException } from "node:child_process";
+import { type ExecFileException, execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -19,8 +19,6 @@ const GIT_TIME = 1_500;
 const STATUS_BYTES = 256 * 1024;
 const STATUS_FILES = 400;
 const NEW_FILE_BYTES = 4 * 1024 * 1024;
-const DIFF_FILE_BYTES = 2 * 1024 * 1024;
-const DIFF_BYTES = 128 * 1024;
 const LIST_BYTES = 4 * 1024 * 1024;
 const HISTORY_PAGE = 50;
 const HISTORY_MAX_OFFSET = 10_000;
@@ -164,27 +162,20 @@ async function repoAt(root: string, worktree: string): Promise<Repo | undefined>
 	return { worktree, metadata };
 }
 
-async function selectedLocation(root: string, doc: string | undefined, signal?: AbortSignal, checkFile = true) {
+async function selectedWorktrees(root: string, doc: string | undefined, signal?: AbortSignal) {
 	const worktrees = [root];
-	if (doc === undefined) return { worktrees, fileBytes: 0 };
-	const parts = doc.split("/");
-	const leaf = parts.pop() as string;
+	if (doc === undefined) return worktrees;
+	const parts = doc.split("/").slice(0, -1);
 	let path = root;
 	for (const part of parts) {
 		signal?.throwIfAborted();
 		path = join(path, part);
 		const entry = await stat(path);
-		if (!entry) return { worktrees, fileBytes: 0 };
+		if (!entry) return worktrees;
 		if (!entry.isDirectory() || (await realpath(path)) !== path) throw new Error("Use a file path without symlinks.");
 		worktrees.push(path);
 	}
-	if (!checkFile) return { worktrees, fileBytes: 0 };
-	const selected = join(path, leaf);
-	const entry = await stat(selected);
-	if (entry && (!entry.isFile() || (await realpath(selected)) !== selected)) {
-		throw new Error("Use a regular file path without symlinks.");
-	}
-	return { worktrees, fileBytes: entry?.size ?? 0 };
+	return worktrees;
 }
 
 async function findRepo(root: string, worktrees: string[], signal?: AbortSignal): Promise<Repo | undefined> {
@@ -356,27 +347,6 @@ function parseStatus(root: string, repo: Repo, result: Run) {
 	return { ...branch, files, limited };
 }
 
-function diffText(result: Run): string | undefined {
-	const bytes = result.limited ? result.output.subarray(0, result.output.lastIndexOf(10) + 1) : result.output;
-	try {
-		return decoder.decode(bytes);
-	} catch {
-		return;
-	}
-}
-
-async function makePatch(command: Command, file: string, untracked: boolean, unborn: boolean): Promise<Run> {
-	if (untracked) {
-		// Force a relative operand even if the name begins with a dash or colon.
-		return command(["diff", "--no-index", ...DIFF_FLAGS, "--", "/dev/null", `./${file}`], DIFF_BYTES, 1);
-	}
-	if (!unborn) return command(["diff", ...DIFF_FLAGS, "HEAD", "--", file], DIFF_BYTES);
-	const staged = await command(["diff", ...DIFF_FLAGS, "--cached", "--", file], DIFF_BYTES);
-	if (staged.limited) return staged;
-	const unstaged = await command(["diff", ...DIFF_FLAGS, "--", file], DIFF_BYTES - staged.output.length);
-	return { output: Buffer.concat([staged.output, unstaged.output]), limited: unstaged.limited };
-}
-
 async function gitCommand(root: string, repo: Repo, end: number, signal?: AbortSignal): Promise<Command | undefined> {
 	const tool = await run("/usr/bin/xcrun", ["--no-cache", "--find", "git"], root, end, 4096, signal);
 	if (tool.limited) return;
@@ -444,24 +414,6 @@ export async function gitFiles(root: string, end: number, maximum: number, signa
 	return { files: [...files], limited };
 }
 
-async function headText(command: Command, file: string) {
-	const empty = { repo: true, tracked: false, limited: false };
-	const tree = await command(["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], 512, 1);
-	if (tree.limited) return { ...empty, limited: true };
-	const oid = tree.output.toString().trim();
-	if (!oid) return empty;
-	if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(oid))
-		throw new EditorError("Git returned an invalid HEAD tree.", "invalid");
-	const result = await command(["ls-tree", "-z", oid, "--", file], 8192);
-	if (result.limited) return { ...empty, limited: true };
-	// Read only regular files from HEAD; a symlink blob is just its target name.
-	const match = /^100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t/u.exec(result.output.toString());
-	if (!match) return empty;
-	const blob = await command(["cat-file", "blob", match[1]], MAX_FILE_BYTES + 1);
-	if (blob.limited || blob.output.length > MAX_FILE_BYTES) return { repo: true, tracked: true, limited: true };
-	return { repo: true, tracked: true, limited: false, text: decode(blob.output).text };
-}
-
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const REGULAR_MODE = /^100(?:644|755)$/u;
 type Availability = "text" | "absent" | "unavailable" | "limited" | "notRepository";
@@ -487,7 +439,7 @@ function paneDocument(input: unknown): string {
 }
 
 async function paneRepo(root: string, doc: string | undefined, signal?: AbortSignal) {
-	const { worktrees } = await selectedLocation(root, doc, signal, false);
+	const worktrees = await selectedWorktrees(root, doc, signal);
 	return findRepo(root, worktrees, signal);
 }
 
@@ -1130,45 +1082,14 @@ export async function gitPaneCommitFiles(
 	return historyFiles(diskDiff(result, prefix ? `${prefix}/` : ""), parent);
 }
 
-export async function gitBrowse(
-	root: string,
-	inputDoc: unknown,
-	signal?: AbortSignal,
-	base = false,
-): Promise<Record<string, unknown>> {
-	if ((inputDoc !== undefined || base) && typeof inputDoc !== "string") {
-		throw new EditorError("Use a folder-relative file path.", "invalid");
-	}
-	const doc = inputDoc === undefined ? undefined : fileName(inputDoc as string);
+export async function gitBrowse(root: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
 	const end = performance.now() + GIT_TIME;
-	const { worktrees, fileBytes } = await selectedLocation(root, doc, signal);
-	const repo = await findRepo(root, worktrees, signal);
+	const repo = await repoAt(root, root);
 	signal?.throwIfAborted();
-	const empty = base ? { tracked: false } : { branch: "", files: [] };
+	const empty = { branch: "", files: [] };
 	if (!repo) return { ...empty, repo: false, limited: false };
 	const command = await gitCommand(root, repo, end, signal);
 	if (!command) return { ...empty, repo: true, limited: true };
-	if (base && doc !== undefined) return headText(command, relative(repo.worktree, join(root, doc)));
-	return gitStatus(root, repo, command, doc, fileBytes);
-}
-
-async function gitStatus(root: string, repo: Repo, command: Command, doc: string | undefined, fileBytes: number) {
-	const status = await command(["status", ...STATUS_FLAGS], STATUS_BYTES);
-	const { branch, files, limited, unborn } = parseStatus(root, repo, status);
-	const result = { repo: true, branch, files, limited };
-	if (doc === undefined) return result;
-	if (fileBytes > DIFF_FILE_BYTES) return { ...result, limited: true };
-	const file = relative(repo.worktree, join(root, doc));
-	let selected = files.find((entry) => entry.path === doc);
-	let initial = unborn;
-	if (!selected && limited) {
-		const specific = parseStatus(root, repo, await command(["status", ...STATUS_FLAGS, "--", file], STATUS_BYTES));
-		if (specific.limited) return result;
-		result.branch ||= specific.branch;
-		selected = specific.files[0];
-		initial = specific.unborn;
-	}
-	const diff = await makePatch(command, file, selected?.status === "??", initial);
-	const text = diffText(diff);
-	return { ...result, limited: limited || diff.limited || text === undefined, diff: text };
+	const { branch, files, limited } = parseStatus(root, repo, await command(["status", ...STATUS_FLAGS], STATUS_BYTES));
+	return { repo: true, branch, files, limited };
 }

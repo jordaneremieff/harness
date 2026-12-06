@@ -10,7 +10,6 @@ import { browse } from "./browse.ts";
 import { gitPaneBase, gitPaneChanges, gitPaneCommitFiles, gitPaneCommits, gitPaneCommitText } from "./browse-git.ts";
 import { PaneGitWatch } from "./pane-git-watch.ts";
 import { startPaneService } from "./pane-service.ts";
-import { browsePage } from "./results.ts";
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise<string> {
 	const path = await realpath(await mkdtemp(join(tmpdir(), "editor-browse-")));
@@ -84,7 +83,7 @@ test("byte-limited directory pages continue at the first omitted entry despite s
 	}
 	const page = async (offset: number) => {
 		const input = { op: "tree", offset };
-		return browsePage(await browse(root, input), input);
+		return browse(root, input);
 	};
 	const first = await page(0);
 	const entries = first.entries as { name: string }[];
@@ -169,26 +168,16 @@ test("Git reports the root and nearest nested repository without refreshing the 
 	const outer = await browse(root, { op: "git" });
 	assert.equal(outer.branch, "outer");
 	assert.ok((outer.files as { path: string }[]).some(({ path }) => path === "tracked.txt"));
-	const child = await browse(root, { op: "git", doc: "nested/lib/special[1].txt" });
+	const child = await gitPaneChanges(root, "nested/lib/special[1].txt");
 	assert.equal(child.branch, "inner");
 	assert.equal(child.limited, false);
 	assert.deepEqual(child.files, [
-		{ path: "nested/lib/special[1].txt", status: " M" },
-		{ path: "nested/lib/special1.txt", status: "??" },
+		{ path: "nested/lib/special[1].txt", status: "modified", source: "present", added: 1, removed: 1 },
+		{ path: "nested/lib/special1.txt", status: "untracked", source: "present", added: 1, removed: 0 },
 	]);
-	assert.match(String(child.diff), /--- a\/lib\/special\[1\]\.txt\n\+\+\+ b\/lib\/special\[1\]\.txt\n/);
-	assert.match(String(child.diff), /-original\n\+inner change/);
-	assert.doesNotMatch(String(child.diff), /not the selected path|outer change/);
 	assert.deepEqual(await readFile(index), original);
 	assert.equal((await stat(index, { bigint: true })).mtimeNs, before.mtimeNs);
 	assert.equal(await readFile(join(nested, "lib", "special[1].txt"), "utf8"), "inner change\n");
-
-	const untracked = await browse(root, { op: "git", doc: "nested/lib/special1.txt" });
-	assert.match(String(untracked.diff), /--- \/dev\/null\n/);
-	assert.match(String(untracked.diff), /\+not the selected path/);
-	await unlink(join(root, "tracked.txt"));
-	const deleted = await browse(root, { op: "git", doc: "tracked.txt" });
-	assert.match(String(deleted.diff), /deleted file mode/);
 });
 
 test("Git does not discover a parent outside the folder and refuses external metadata", async (t) => {
@@ -199,15 +188,13 @@ test("Git does not discover a parent outside the folder and refuses external met
 	await writeFile(join(root, "actual.txt"), "data\n");
 	const none = { branch: "", files: [], limited: false, repo: false };
 	assert.deepEqual(await browse(root, { op: "git" }), none);
-	assert.deepEqual(await browse(root, { op: "git", doc: "actual.txt" }), none);
-	await assert.rejects(browse(root, { op: "git", doc: "../tracked.txt" }));
-	await symlink(join(outer, "tracked.txt"), join(root, "linked.txt"));
-	await assert.rejects(browse(root, { op: "git", doc: "linked.txt" }), /without symlinks/);
+	assert.equal((await gitPaneChanges(root, "actual.txt")).repo, false);
+	await assert.rejects(gitPaneChanges(root, "../tracked.txt"));
 	await writeFile(join(root, ".git"), "gitdir: ../.git\n");
 	await assert.rejects(browse(root, { op: "git" }), /outside the selected folder/);
 	await mkdir(join(root, "inner"));
 	await repo(join(root, "inner"), "inside");
-	assert.equal((await browse(root, { op: "git", doc: "inner/tracked.txt" })).branch, "inside");
+	assert.equal((await gitPaneChanges(root, "inner/tracked.txt")).branch, "inside");
 });
 
 test("Git scopes a registered linked worktree even when shared metadata is outside the selected folder", async (t) => {
@@ -220,14 +207,17 @@ test("Git scopes a registered linked worktree even when shared metadata is outsi
 	await writeFile(join(linked, "tracked.txt"), "linked worktree change\n");
 	await writeFile(join(primary, "tracked.txt"), "private primary worktree change\n");
 	await writeFile(join(primary, "only-primary.txt"), "private primary file\n");
-	const inFolder = await browse(root, { op: "git", doc: "linked/tracked.txt" });
-	assert.deepEqual(inFolder.files, [{ path: "linked/tracked.txt", status: " M" }]);
+	const inFolder = await gitPaneChanges(root, "linked/tracked.txt");
+	assert.deepEqual(
+		inFolder.files.map(({ path }) => path),
+		["linked/tracked.txt"],
+	);
 
 	const index = join(primary, ".git", "worktrees", "linked", "index");
 	const originalIndex = await readFile(index);
 	const indexTime = (await stat(index, { bigint: true })).mtimeNs;
 	const status = await browse(linked, { op: "git" });
-	const result = await browse(linked, { op: "git", doc: "tracked.txt" });
+	const result = await gitPaneChanges(linked, "tracked.txt");
 	assert.deepEqual(await readFile(index), originalIndex);
 	assert.equal((await stat(index, { bigint: true })).mtimeNs, indexTime);
 	assert.deepEqual(status, {
@@ -236,13 +226,14 @@ test("Git scopes a registered linked worktree even when shared metadata is outsi
 		files: [{ path: "tracked.txt", status: " M" }],
 		limited: false,
 	});
-	assert.match(String(result.diff), /-original\n\+linked worktree change/);
-	assert.doesNotMatch(String(result.diff), /private primary/);
+	assert.deepEqual(result.files, [
+		{ path: "tracked.txt", status: "modified", source: "present", added: 1, removed: 1 },
+	]);
 	assert.deepEqual(await browse(linked, { op: "search", kind: "text", query: "private primary" }), {
 		hits: [],
 		limited: false,
 	});
-	await assert.rejects(browse(linked, { op: "git", doc: "../primary/only-primary.txt" }));
+	await assert.rejects(gitPaneChanges(linked, "../primary/only-primary.txt"));
 
 	const config = join(primary, ".git", "config");
 	const base = await readFile(config, "utf8");
@@ -258,9 +249,9 @@ test("Git validates both registered pointers in a relative linked worktree", asy
 	await repo(primary, "main");
 	git(primary, "worktree", "add", "-q", "--relative-paths", "-b", "linked", linked);
 	await writeFile(join(linked, "tracked.txt"), "relative linked change\n");
-	const result = await browse(linked, { op: "git", doc: "tracked.txt" });
+	const result = await browse(linked, { op: "git" });
 	assert.equal(result.branch, "linked");
-	assert.match(String(result.diff), /\+relative linked change/);
+	assert.deepEqual(result.files, [{ path: "tracked.txt", status: " M" }]);
 
 	const metadata = join(primary, ".git", "worktrees", "linked");
 	const backlink = join(metadata, "gitdir");
@@ -273,34 +264,6 @@ test("Git validates both registered pointers in a relative linked worktree", asy
 	await repo(other, "other");
 	await writeFile(join(metadata, "commondir"), `${join(other, ".git")}\n`);
 	await assert.rejects(browse(linked, { op: "git" }), /not registered to this worktree/);
-});
-
-test("Git in an unborn repository returns staged and untracked changes and reports a capped patch", async (t) => {
-	const root = await fixture(t);
-	git(root, "init", "-q", "-b", "unborn");
-	await writeFile(join(root, "staged.txt"), "first\n");
-	git(root, "add", "staged.txt");
-	await writeFile(join(root, "staged.txt"), "second\n");
-	const staged = await browse(root, { op: "git", doc: "staged.txt" });
-	assert.equal(staged.branch, "unborn");
-	assert.match(String(staged.diff), /\+first\n/);
-	assert.match(String(staged.diff), /\+second\n/);
-
-	await writeFile(join(root, "big.txt"), "ABCD0123456789\n".repeat(14000));
-	const big = await browse(root, { op: "git", doc: "big.txt" });
-	assert.equal(big.limited, true);
-	assert.ok(Buffer.byteLength(String(big.diff)) <= 128 * 1024);
-});
-
-test("Git still diffs a selected untracked file past the status list cap", async (t) => {
-	const root = await fixture(t);
-	await repo(root, "main");
-	await Promise.all(Array.from({ length: 410 }, (_, i) => writeFile(join(root, `file-${i}`), "")));
-	await writeFile(join(root, "z.txt"), "outside status page\n");
-	const result = await browse(root, { op: "git", doc: "z.txt" });
-	assert.equal(result.limited, true);
-	assert.equal((result.files as unknown[]).length, 400);
-	assert.match(String(result.diff), /\+outside status page/);
 });
 
 test("project files list only existing regular tracked and unignored paths", async (t) => {
@@ -328,7 +291,7 @@ test("project file walk skips dependency folders and symlinks outside Git", asyn
 	assert.deepEqual(await browse(root, { op: "files" }), { files: ["src/index.ts"], limited: false });
 });
 
-test("Git base reads a regular file from HEAD instead of disk or the index", async (t) => {
+test("pane Git base reads regular UTF-8 from HEAD, not disk or the index", async (t) => {
 	const root = await fixture(t);
 	await repo(root, "main");
 	await mkdir(join(root, "sub"));
@@ -341,27 +304,10 @@ test("Git base reads a regular file from HEAD instead of disk or the index", asy
 	git(root, "add", "--", "sub/base[1].txt");
 	await writeFile(join(root, "sub/base[1].txt"), "disk text\n");
 	await unlink(join(root, "link"));
-	assert.deepEqual(await browse(root, { op: "git", doc: "sub/base[1].txt", base: true }), {
-		repo: true,
-		tracked: true,
-		limited: false,
-		text: "head text\n",
-	});
-	assert.deepEqual(await browse(root, { op: "git", doc: "untracked", base: true }), {
-		repo: true,
-		tracked: false,
-		limited: false,
-	});
-	assert.deepEqual(await browse(root, { op: "git", doc: "link", base: true }), {
-		repo: true,
-		tracked: false,
-		limited: false,
-	});
-	assert.deepEqual(await browse(root, { op: "git", doc: "large", base: true }), {
-		repo: true,
-		tracked: true,
-		limited: true,
-	});
+	assert.deepEqual(await gitPaneBase(root, "sub/base[1].txt"), { state: "text", prefix: "", text: "head text\n" });
+	assert.equal((await gitPaneBase(root, "untracked")).state, "absent");
+	assert.equal((await gitPaneBase(root, "link")).state, "unavailable");
+	assert.equal((await gitPaneBase(root, "large")).state, "limited");
 });
 
 test("pane Git reports disk changes against HEAD instead of staged changes", async (t) => {
@@ -1000,8 +946,17 @@ test("Git ignores project diff helpers and does not read an external config incl
 	);
 	await writeFile(join(root, ".gitattributes"), "*.txt diff=viewer filter=viewer\n");
 	await writeFile(join(root, "tracked.txt"), "plain patch\n");
-	const result = await browse(root, { op: "git", doc: "tracked.txt" });
-	assert.match(String(result.diff), /\+plain patch/);
+	const result = await gitPaneChanges(root, "tracked.txt");
+	assert.deepEqual(
+		result.files.find(({ path }) => path === "tracked.txt"),
+		{
+			path: "tracked.txt",
+			status: "modified",
+			source: "present",
+			added: 1,
+			removed: 1,
+		},
+	);
 	await assert.rejects(stat(marker), { code: "ENOENT" });
 
 	await writeFile(join(outer, "external-config"), "[broken\n");

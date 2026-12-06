@@ -4,8 +4,8 @@ import { gitBrowse } from "./browse-git.ts";
 import { canonicalDirectory, type Entry, FILES_LIMIT, leaf, projectFiles, type Scan, walk } from "./project-files.ts";
 import { projectSearch } from "./project-search.ts";
 import { pageBytes } from "./results.ts";
-import { EditorError, fileName } from "./store-files.ts";
 import type { Workspace } from "./store.ts";
+import { EditorError, fileName } from "./store-files.ts";
 
 const PAGE_SIZE = 160;
 const TREE_ENTRIES = 20_000;
@@ -104,10 +104,7 @@ export async function browse(
 			if (input.kind === "text") return projectSearch(root, input, signal, store);
 			throw new EditorError("Choose path or text search.", "invalid");
 		case "git":
-			if (input.base !== undefined && typeof input.base !== "boolean") {
-				throw new EditorError("base must be true or false.", "invalid");
-			}
-			return gitBrowse(root, input.doc, signal, input.base === true);
+			return gitBrowse(root, signal);
 		default:
 			throw new EditorError("Unknown file navigation operation.", "invalid");
 	}

@@ -26,39 +26,14 @@ export function statePage(data: Data, input: Data): Data {
 	return { ...data, ...groups, offset: start, nextOffset: n < rows.length ? n : null, total: rows.length };
 }
 
-const browseKeys = new Map([
-	["git", "files"],
-	["files", "files"],
-]);
-
-function basePage(data: Data): Data {
-	if (typeof data.text !== "string" || Buffer.byteLength(data.text) <= pageBytes) return data;
-	const { text: _omitted, ...rest } = data;
-	return { ...rest, limited: true };
-}
-
-export function browsePage(data: Data, input: Data): Data {
-	if (input.op === "tree") return data;
-	if (input.op === "git" && input.base === true) return basePage(data);
-	const key = browseKeys.get(String(input.op)) ?? "hits";
-	const entries = data[key];
-	if (!Array.isArray(entries)) return data;
-	const result = { ...data };
-	if (typeof result.diff === "string" && result.diff.length > 16000) {
-		result.diff = result.diff.slice(0, 16000).replace(/[\ud800-\udbff]$/, "");
-		result.limited = true;
-	}
+export function searchPage(data: { hits: unknown[]; limited: boolean }): Data {
 	let bytes = 0,
 		n = 0;
-	for (const row of entries) {
-		const size = Buffer.byteLength(JSON.stringify(row));
+	for (const hit of data.hits) {
+		const size = Buffer.byteLength(JSON.stringify(hit));
 		if (n > 0 && bytes + size > pageBytes) break;
 		bytes += size;
 		n++;
 	}
-	if (n < entries.length) {
-		result[key] = entries.slice(0, n);
-		result.limited = true;
-	}
-	return result;
+	return n < data.hits.length ? { hits: data.hits.slice(0, n), limited: true } : data;
 }

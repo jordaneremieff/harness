@@ -4,13 +4,12 @@ import { open, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join as joinPath, relative, resolve, sep } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { browse } from "./browse.ts";
 import type { FileEvent, RequestState, ShowEvent } from "./pane-events.ts";
 import { type PreparePane, preparePane } from "./pane-launch.ts";
 import { attachPane, notifyPanes, type PaneControl, readPane } from "./pane-registry.ts";
 import { type Invitation, join, members, type Participant } from "./participants.ts";
-import { projectReplace } from "./project-search.ts";
-import { browsePage, statePage } from "./results.ts";
+import { projectReplace, projectSearch } from "./project-search.ts";
+import { searchPage, statePage } from "./results.ts";
 import { Workspace } from "./store.ts";
 import { fileName, locate, signature } from "./store-files.ts";
 
@@ -34,7 +33,6 @@ const storageOps = new Set([
 	"compose",
 	"view",
 ]);
-const browseOps = new Set(["tree", "files", "search", "git"]);
 const field = (input: Data, name: string, limit: number) => {
 	const v = input[name];
 	if (typeof v !== "string" || !v.trim() || v.length > limit) throw Error(`Invalid ${name}.`);
@@ -85,7 +83,7 @@ function notify(store: Workspace, input: PaneControl): Promise<number> {
 
 const program = fileURLToPath(new URL("./pane-program.ts", import.meta.url));
 const draftWrites = new Set(["new", "edit", "patch", "revert", "save"]);
-const roomOps = new Set(["replace", "join", "members", "show"]);
+const roomOps = new Set(["search", "replace", "join", "members", "show"]);
 
 async function startupProblem(path: string): Promise<string | undefined> {
 	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
@@ -324,14 +322,14 @@ export class EditorRoom {
 		signal?.throwIfAborted();
 		const { root, ...input } = request;
 		const op = String(input.op);
-		if (!storageOps.has(op) && !browseOps.has(op) && !roomOps.has(op)) throw Error("Unknown editor action.");
+		if (!storageOps.has(op) && !roomOps.has(op)) throw Error("Unknown editor action.");
 		const { store } = await this.forInput({ root });
 		signal?.throwIfAborted();
 		if (this.closed) throw Error("This Editor session closed.");
 		if (op === "join") return { root: store.root, folder: basename(store.root), participant: this.actor };
 		if (op === "members") return { members: await members(store.dir) };
 		if (op === "show") return this.show(store, input);
-		if (browseOps.has(op)) return browsePage(await browse(store.root, input, signal, store), input);
+		if (op === "search") return searchPage(await projectSearch(store.root, input, signal, store));
 		if (op === "state") return statePage(store.run({ op }, this.actor.label), input);
 		return this.runStoreOp(store, op, input, signal, invitation);
 	}

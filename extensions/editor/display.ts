@@ -85,16 +85,6 @@ function workspaceOutcome(data: Fields): string | undefined {
 	return `Workspace has ${count(total, "draft, view or thread", "drafts, views and threads total")}${number(data.nextOffset) === undefined ? "" : "; more rows follow"}.`;
 }
 
-function gitOutcome(data: Fields, args: Fields): string | undefined {
-	if (args.base === true) {
-		if (data.limited === true) return "HEAD text exceeded the result limit.";
-		return typeof data.text === "string" ? "Read the file at HEAD." : undefined;
-	}
-	if (!Array.isArray(data.files)) return undefined;
-	const lead = data.files.length ? `Reported ${count(data.files.length, "changed file")}` : "No changed files";
-	return `${lead}${data.limited === true ? "; result bounded" : ""}.`;
-}
-
 function readOutcome(data: Fields): string | undefined {
 	if (data.unchanged === true) return `Draft unchanged${revision(data)}.`;
 	if (typeof data.text !== "string") return undefined;
@@ -123,10 +113,7 @@ const summaries: Record<string, (data: Fields, args: Fields) => string | undefin
 	join: (data) => (typeof data.folder === "string" ? `Joined ${line(data.folder)}.` : undefined),
 	state: workspaceOutcome,
 	members: (data) => page(data, "members", "participant"),
-	tree: (data) => page(data, "entries", "entry", "entries"),
-	files: (data) => page(data, "files", "file"),
 	search: (data) => page(data, "hits", "match", "matches"),
-	git: gitOutcome,
 	read: readOutcome,
 	new: (data) => (hasDraft(data) ? `Created a draft${revision(data)}; nothing saved to disk.` : undefined),
 	edit: editOutcome,
