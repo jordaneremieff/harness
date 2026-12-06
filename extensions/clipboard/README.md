@@ -10,7 +10,7 @@ Agent tools for the macOS clipboard and a dedicated `/clipboard` history view.
 | `clipboard_get` | Inspect one archived copy by stable id. |
 | `clipboard_restore` | Restore a copy by stable id without adding a history record. |
 
-`archive: false` skips this extension's archive only. It does not hide content from the system clipboard, clipboard managers, or the agent session. A successful clipboard write followed by an archive failure reports success with a warning. A failed clipboard write does not add history. The macOS commands take no shell and respect cancellation and a 30-second timeout.
+`archive: false` skips this extension's archive only. It does not hide content from the system clipboard, clipboard managers, or the agent session. A successful clipboard write followed by an archive failure reports success and a warning, without an archive id. A failed clipboard write does not add history. The macOS commands take no shell and respect cancellation and a 30-second timeout.
 
 ## Read and recover text
 

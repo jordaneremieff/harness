@@ -282,11 +282,12 @@ export async function clipboardCopy(
 	const entry = makeEntry(params.content, params.label);
 	const archiveError = archived ? await appendEntry(dir, entry) : null;
 	const label = params.label ? ` | ${safeLine(params.label)}` : "";
-	const warning = archiveError
-		? `\nWarning: archive write failed: ${safeLine(archiveError)}`
-		: archived
-			? ""
-			: "\nNot added to clipboard history.";
+	const warning =
+		archiveError !== null
+			? `\nWarning: archive write failed: ${safeLine(archiveError)}`
+			: archived
+				? ""
+				: "\nNot added to clipboard history.";
 	const preview = safeLine(entry.preview);
 	const previewTruncated = entry.chars > countCharacters(entry.preview);
 	return {
@@ -297,7 +298,7 @@ export async function clipboardCopy(
 			},
 		],
 		details: {
-			...(archived ? { id: entry.id } : { archived: false }),
+			...(!archived ? { archived: false } : archiveError === null ? { id: entry.id } : {}),
 			lines: entry.lines,
 			chars: entry.chars,
 			...(params.label === undefined ? {} : { label: params.label }),

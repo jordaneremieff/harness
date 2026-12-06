@@ -77,11 +77,9 @@ it("discloses only the size of a copy argument before and after expansion", (t) 
 it("keeps the confirmed clipboard write separate from an archive failure or opt-out", (t) => {
 	theme(t);
 	const component = card("clipboard_copy", { content: privateText });
-	component.updateResult(
-		result(`Preview: ${privateText}`, { chars: 25, lines: 1, id: "not-archived", archiveError: "Permission denied" }),
-	);
+	component.updateResult(result(`Preview: ${privateText}`, { chars: 25, lines: 1, archiveError: "Permission denied" }));
 	assert.match(screen(component), /Copied 25 characters · 1 line, but the archive write failed\./);
-	assert.doesNotMatch(screen(component), /Archive entry not-archived|private clipboard fixture|Permission denied/);
+	assert.doesNotMatch(screen(component), /Archive entry|private clipboard fixture|Permission denied/);
 	component.setExpanded(true);
 	assert.match(screen(component), /Clipboard history write failed: Permission denied/);
 	component.setExpanded(false);
