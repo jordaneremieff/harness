@@ -255,11 +255,7 @@ function readCall(args: unknown, theme: Theme, context: CallContext): Component 
 function historyCall(args: unknown, theme: Theme, context: CallContext): Component {
 	const fields = record(args);
 	const limit = countField(fields.limit);
-	const facts = joinedParts([
-		textField(fields.cursor) ? "continuation" : "",
-		fields.plan ? "read-only plan" : "",
-		limit === null ? "" : `limit ${limit}`,
-	]);
+	const facts = joinedParts([textField(fields.cursor) ? "continuation" : "", limit === null ? "" : `limit ${limit}`]);
 	return cardCall(
 		"memory_history",
 		textField(fields.slug) ?? "",
@@ -944,32 +940,10 @@ function writeResult(
 	);
 }
 
-function historyPlanEvidence(plan: Record<string, unknown>): string[] {
-	if (Object.keys(plan).length === 0) return [];
-	return [
-		"Read-only history plan",
-		knownLabel("Captured before", captureClock(plan.capturedBefore)),
-		...numberLines([
-			["Keep newest", plan.keepNewest],
-			["Available bytes on this metadata page", plan.availableBytes],
-			["Keep bytes on this metadata page", plan.keepBytes],
-			["Candidate bytes on this metadata page", plan.candidateBytes],
-			["Kept revisions on this page", plan.kept],
-			["Candidate revisions on this page", plan.candidates],
-			["Unavailable revisions on this page", plan.unavailable],
-		]),
-		knownLabel("Plan scope", plan.meaning),
-		"Capture-name digests are unverified. This plan authorises no removal and imposes no retained-storage bound.",
-	].filter(Boolean);
-}
-
-function historyContinuation(details: Record<string, unknown>, slug: string, plan: Record<string, unknown>): string {
+function historyContinuation(details: Record<string, unknown>, slug: string): string {
 	const cursor = textField(details.nextCursor);
 	if (!cursor) return details.nextCursor === null ? "End of the capture inventory; coverage limits still apply." : "";
-	const { capturedBefore, keepNewest } = plan;
-	if (Object.keys(plan).length && (!textField(capturedBefore) || countField(keepNewest) === null))
-		return `More capture metadata follows; reuse the original plan with cursor:\n${cursor}`;
-	const args = { slug, ...(capturedBefore ? { plan: { capturedBefore, keepNewest } } : {}), cursor };
+	const args = { slug, cursor };
 	return `Continue with memory_history:\n${JSON.stringify(args, null, 2)}`;
 }
 
@@ -997,8 +971,6 @@ function revisionEvidence(revision: Record<string, unknown>): string {
 		knownLabel("Captured", captureClock(revision.capturedAt)),
 		knownLabel("Digest", revision.digest),
 		...numberLines([["Bytes", revision.bytes]]),
-		knownLabel("Selection", revision.selection),
-		knownLabel("Reason", revision.reason),
 	]
 		.filter(Boolean)
 		.join("\n");
@@ -1016,15 +988,13 @@ function historyResult(
 		return unstructuredResult(result, options, theme, context, "History read in progress");
 	const revisions = details.revisions.map(record);
 	const coverage = record(details.coverage);
-	const plan = record(details.plan);
 	const unavailable = countField(coverage.unavailable);
 	const available = revisions.length ? counted(revisions.length, "prior capture") : "No prior captures returned";
-	const continuation = historyContinuation(details, slug, plan);
+	const continuation = historyContinuation(details, slug);
 	const body = [
 		continuation,
 		textField(details.authority) ?? "Historical evidence, not current authority.",
 		...historyCoverage(coverage),
-		...historyPlanEvidence(plan),
 		...revisions.map(revisionEvidence),
 	]
 		.filter(Boolean)
@@ -1034,16 +1004,7 @@ function historyResult(
 		coverage.inventoryComplete === false ? "partial capture inventory" : "",
 		unavailable ? counted(unavailable, "unavailable revision") : "",
 	]);
-	const preview = revisions.map((revision) =>
-		rowText(joinedParts([textField(revision.revision) ?? "", textField(revision.selection) ?? ""])),
-	);
-	if (Object.keys(plan).length)
-		preview.unshift(
-			joinedParts([
-				"Read-only plan",
-				countField(plan.candidates) === null ? "" : counted(Number(plan.candidates), "candidate"),
-			]),
-		);
+	const preview = revisions.map((revision) => rowText(textField(revision.revision) ?? ""));
 	return cardResult({ outcome, warning, body, preview: preview.filter(Boolean).join("\n") }, options, theme, context);
 }
 

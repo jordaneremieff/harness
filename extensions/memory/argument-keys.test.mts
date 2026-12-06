@@ -22,12 +22,6 @@ const cases = [
 	["memory_search", { include_retired: value }, "include_retired", "includeRetired"],
 	["memory_read", { slg: value }, "slg", "slug"],
 	["memory_history", { slug, limt: value }, "limt", "limit"],
-	[
-		"memory_history",
-		{ slug, plan: { keepNewest: 0, captured_before: value } },
-		"plan.captured_before",
-		"plan.capturedBefore",
-	],
 	["memory_write", { slug, titel: value }, "titel", "title"],
 	[
 		"memory_write",

@@ -671,8 +671,7 @@ describe("read and history cards", () => {
 		assert.ok(full.includes(`"revision": "${revision}"`));
 	});
 
-	it("keeps history metadata, partial coverage and an exact plan cursor on empty pages", () => {
-		const plan = { capturedBefore: new Date(2001, 10, 23, 14, 32, 21, 789).toISOString(), keepNewest: 1 };
+	it("keeps history metadata, partial coverage and an exact cursor on empty pages", () => {
 		const details = {
 			ok: true,
 			kind: "history",
@@ -680,21 +679,17 @@ describe("read and history cards", () => {
 			revisions: [],
 			nextCursor: "opaque-history-token",
 			coverage: { inventoryComplete: true, unavailable: 1, bodiesRead: false, totalRevisions: 2 },
-			plan: { ...plan, candidates: 0, availableBytes: 0, meaning: "Inventory floor includes unavailable names." },
 		};
 		const compact = show("memory_history", details);
 		assert.match(compact, /No prior captures returned on this metadata page; more pages available/);
 		assert.match(compact, /\[1 unavailable revision\]/);
 		assert.doesNotMatch(compact, /opaque-history-token|End of/);
 		const body = show("memory_history", details, expandedView);
-		assert.match(body, /Captured before: 23 Nov 2001 2:32 PM/);
 		assert.match(body, /Capture name inventory: complete/);
 		assert.match(body, /Historical bodies were not read/);
-		assert.match(body, /Capture-name digests are unverified/);
-		assert.match(body, /authorises no removal/);
 		const continuation = body.match(/Continue with memory_history:\n(\{[\s\S]+?\n\})/);
 		assert.ok(continuation);
-		assert.deepEqual(JSON.parse(continuation[1]), { slug: "editor", plan, cursor: details.nextCursor });
+		assert.deepEqual(JSON.parse(continuation[1]), { slug: "editor", cursor: details.nextCursor });
 		const final = {
 			...details,
 			nextCursor: null,
@@ -704,8 +699,6 @@ describe("read and history cards", () => {
 					capturedAt: new Date(2001, 10, 22, 0, 1).toISOString(),
 					digest,
 					bytes: 200,
-					selection: "candidate",
-					reason: "before-cutoff-outside-floor",
 				},
 			],
 		};
@@ -713,7 +706,6 @@ describe("read and history cards", () => {
 		assert.match(finalBody, /End of the capture inventory/);
 		assert.ok(finalBody.includes(revision));
 		assert.match(finalBody, /Captured: 22 Nov 2001 12:01 AM/);
-		assert.match(finalBody, /Selection: candidate\nReason: before-cutoff-outside-floor/);
 		assert.match(finalBody, /Bytes: 200/);
 	});
 

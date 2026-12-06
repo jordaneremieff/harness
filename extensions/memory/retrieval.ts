@@ -138,8 +138,7 @@ export type SearchOptions = {
 	detail?: boolean;
 };
 export type ReadOptions = { slug: string; offset?: number; digest?: string; revision?: string };
-export type HistoryPlan = { capturedBefore: string; keepNewest: number };
-export type HistoryOptions = { slug: string; cursor?: string; limit?: number; plan?: HistoryPlan };
+export type HistoryOptions = { slug: string; cursor?: string; limit?: number };
 
 export class MemoryRetrievalError extends Error {
 	readonly code: "input" | "corpus" | "changed" | "aborted";
@@ -1597,15 +1596,12 @@ function validateRoot(raw: string): string {
 const RETRIEVAL_ARGUMENT_KEYS = {
 	search: ["query", "cursor", "limit", "includeRetired", "detail"],
 	read: ["slug", "offset", "digest", "revision"],
-	history: ["slug", "cursor", "limit", "plan"],
+	history: ["slug", "cursor", "limit"],
 } as const;
 
 export function preflightRetrievalArguments(tool: keyof typeof RETRIEVAL_ARGUMENT_KEYS, input: unknown): void {
 	try {
 		assertKnownArgumentKeys(input, RETRIEVAL_ARGUMENT_KEYS[tool]);
-		if (tool === "history" && input.plan !== undefined) {
-			assertKnownArgumentKeys(input.plan, ["capturedBefore", "keepNewest"], "plan");
-		}
 	} catch (error) {
 		throw new UsageError(error instanceof Error ? error.message : "Invalid retrieval input");
 	}
@@ -1714,54 +1710,27 @@ function validateHistorySlug(slug: string): void {
 		throw new UsageError(`History requires a lowercase subject slug, not README: ${slug}`);
 }
 
-function normalizeHistoryPlan(plan: HistoryPlan | undefined): HistoryPlan | undefined {
-	if (plan === undefined) return undefined;
-	const { capturedBefore, keepNewest } = plan;
-	if (
-		typeof capturedBefore !== "string" ||
-		!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(capturedBefore) ||
-		!Number.isFinite(Date.parse(capturedBefore)) ||
-		new Date(capturedBefore).toISOString() !== capturedBefore
-	)
-		throw new UsageError("plan.capturedBefore must be an exact ISO UTC timestamp with milliseconds");
-	return { capturedBefore, keepNewest: boundedInt("plan.keepNewest", keepNewest, 0, INVENTORY_CAP) };
-}
-
 type HistoryRecord = {
 	revision: string;
 	capturedAt: string;
 	digest: string;
 	bytes: number;
-	selection?: "keep" | "candidate";
-	reason?: string;
 };
-
-function historySelection(
-	item: { capturedAt: string },
-	index: number,
-	plan: HistoryPlan,
-): Pick<HistoryRecord, "selection" | "reason"> {
-	if (index < plan.keepNewest) return { selection: "keep", reason: "newest-retention-floor" };
-	if (item.capturedAt >= plan.capturedBefore) return { selection: "keep", reason: "at-or-after-cutoff" };
-	return { selection: "candidate", reason: "before-cutoff-outside-floor" };
-}
 
 function historyPage(
 	directory: string | undefined,
 	candidates: Array<{ revision: string; capturedAt: string; digest: string }>,
-	start: number,
-	plan?: HistoryPlan,
 	signal?: AbortSignal,
 ) {
 	const revisions: HistoryRecord[] = [];
 	const issues: Issue[] = [];
 	let unavailable = 0;
-	for (const [index, item] of candidates.entries()) {
+	for (const item of candidates) {
 		checkAbort(signal);
 		try {
 			const info = lstatSync(join(directory as string, `${item.revision}.md`));
 			if (!info.isFile() || info.nlink !== 1 || info.size > SOURCE_READ_BYTES) throw new Error();
-			revisions.push({ ...item, bytes: info.size, ...(plan ? historySelection(item, start + index, plan) : {}) });
+			revisions.push({ ...item, bytes: info.size });
 		} catch {
 			unavailable++;
 			if (issues.length < MAX_ISSUES)
@@ -1781,7 +1750,6 @@ export async function historyMemory(
 		checkAbort(signal);
 		preflightRetrievalArguments("history", options);
 		validateHistorySlug(options.slug);
-		const plan = normalizeHistoryPlan(options.plan);
 		const limit = boundedInt("limit", options.limit === undefined ? 25 : options.limit, 1, 100);
 		const resolved = validateRoot(root);
 		requireReadme(resolved);
@@ -1801,18 +1769,12 @@ export async function historyMemory(
 				}
 			})
 			.reverse();
-		const request = sha256(Buffer.from(JSON.stringify([resolved, "history", options.slug, plan ?? null])));
+		const request = sha256(Buffer.from(JSON.stringify([resolved, "history", options.slug])));
 		const cursor = decodeCursor(options.cursor, request, inventory.digest);
 		if (cursor.start > candidates.length || cursor.page !== 0 || cursor.evidence !== null)
 			throw new UsageError("Invalid history cursor");
 		const end = Math.min(cursor.start + limit, candidates.length);
-		const { revisions, issues, unavailable } = historyPage(
-			directory,
-			candidates.slice(cursor.start, end),
-			cursor.start,
-			plan,
-			signal,
-		);
+		const { revisions, issues, unavailable } = historyPage(directory, candidates.slice(cursor.start, end), signal);
 		const nextCursor =
 			end < candidates.length
 				? encodeCursor({ request, inventory: inventory.digest, start: end, page: 0, evidence: null })
@@ -1822,26 +1784,6 @@ export async function historyMemory(
 			kind: "history",
 			slug: options.slug,
 			revisions,
-			...(plan
-				? {
-						plan: {
-							...plan,
-							scope: "metadata-page",
-							availableBytes: revisions.reduce((sum, item) => sum + item.bytes, 0),
-							keepBytes: revisions.reduce((sum, item) => sum + (item.selection === "keep" ? item.bytes : 0), 0),
-							candidateBytes: revisions.reduce(
-								(sum, item) => sum + (item.selection === "candidate" ? item.bytes : 0),
-								0,
-							),
-							kept: revisions.filter((item) => item.selection === "keep").length,
-							candidates: revisions.filter((item) => item.selection === "candidate").length,
-							unavailable,
-							digestsVerified: false,
-							meaning:
-								"The floor selects newest inventory names, including unavailable revisions. Byte totals cover available records on this page only; gaps remain unknown. Capture-name digests are unverified. This read-only plan grants no removal authority, guarantees no recoverable copies, and bounds no retained storage.",
-						},
-					}
-				: {}),
 			returned: revisions.length,
 			nextCursor,
 			coverage: {

@@ -464,26 +464,6 @@ return {
 		);
 		currentDigest = digest(retiredAgain.digest);
 		current = readFileSync(path, "utf8");
-		const plan = { capturedBefore: "9999-01-01T00:00:00.000Z", keepNewest: 1 };
-		const fractionalPlan = await invoke("memory_history", {
-			slug: input.slug,
-			plan: { ...plan, keepNewest: 0.5 },
-		});
-		assert.equal(fractionalPlan.isError, true);
-		assert.match(text(fractionalPlan), /keepNewest|multipleOf|multiple of/i);
-		assert.equal((fractionalPlan.details as JsonObject | undefined)?.plan, undefined);
-		assert.equal(readFileSync(path, "utf8"), current);
-		const planned = details(await invoke("memory_history", { slug: input.slug, plan, limit: 1 }));
-		assert.equal((planned.plan as JsonObject).digestsVerified, false);
-		assert.equal((planned.plan as JsonObject).scope, "metadata-page");
-		assert.equal((planned.revisions as JsonObject[])[0].selection, "keep");
-		assert.equal((planned.coverage as JsonObject).bodiesRead, false);
-		const plannedNext = details(
-			await invoke("memory_history", { slug: input.slug, plan, limit: 1, cursor: planned.nextCursor }),
-		);
-		assert.equal((plannedNext.revisions as JsonObject[])[0].selection, "candidate");
-		assert.equal(readFileSync(path, "utf8"), current);
-
 		const token = `ghp_${"x".repeat(24)}`;
 		const refused = await invoke("memory_write", { ...input, slug: "refused", details: `\`\`\`\n${token}\n\`\`\`` });
 		assert.equal(refused.isError, true);

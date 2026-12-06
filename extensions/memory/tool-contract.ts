@@ -1,4 +1,4 @@
-import { arr, bool, int, num, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
 import { REVISION_PATTERN } from "./history.ts";
 import type { Lifecycle } from "./note-identity.ts";
 import { preflightRetrievalArguments } from "./retrieval.ts";
@@ -88,15 +88,6 @@ export const memoryHistoryParameters = obj(
 		slug: slug(),
 		cursor: opt(str({ minLength: 1, maxLength: 1024 })),
 		limit: opt(int({ minimum: 1, maximum: 100, description: "Revisions examined per page; default 25." })),
-		plan: opt(
-			obj(
-				{
-					capturedBefore: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" }),
-					keepNewest: num({ minimum: 0, maximum: 16384, multipleOf: 1 }),
-				},
-				{ open: true },
-			),
-		),
 	},
 	{ open: true },
 );
@@ -194,7 +185,7 @@ export const MEMORY_TOOL_DESCRIPTIONS = {
 		"Find durable operator knowledge; omit query to browse. Try short alternatives or exact identifiers. Read selected notes from offset 0 with their digests. Rank is not confidence. Follow nextCursor even after empty pages; rank and counts are per window, not a corpus snapshot. Unavailable sources remain unknown. Retired notes require includeRetired:true.",
 	read: "Read exact note bytes as text, with lifecycle and freshness. Use a search digest on the first page and the same digest and revision on continuation. On a changed current source, restart at offset 0 without the old digest; search if the slug is absent. Historical revisions are not current authority.",
 	history:
-		"List prior captures for a subject; read a revision with memory_read. Captures do not prove a write succeeded. Continue with nextCursor. A retention plan lists metadata only; it neither verifies bytes nor authorises removal.",
+		"List prior captures; follow nextCursor. Open a revision with memory_read. Captures do not prove publication.",
 	write:
 		"Create a note or rewrite one with its current digest. Use memory_edit for targeted changes. Name subjects this note replaces in supersedes with their current digests. On partial publication, inspect written and notWritten before retry.",
 	edit: "Correct a note's title, make exact nonoverlapping body edits, or both. Supply its current digest and attest to the whole result. verified:true clears a concern.",
@@ -354,9 +345,8 @@ type HistoryCoverage = {
 };
 
 export function memoryHistoryText(details: Record<string, unknown>): string {
-	const { ok, kind, returned, coverage, plan, revisions, ...fields } = details;
+	const { ok, kind, returned, coverage, revisions, ...fields } = details;
 	const { totalRevisions, excludedEntries, unavailable, issues } = coverage as HistoryCoverage;
-	const { unavailable: repeatedUnavailable, digestsVerified, ...planFields } = (plan ?? {}) as Record<string, unknown>;
 	const gaps: string[] = [];
 	if (excludedEntries) gaps.push(`${excludedEntries} entries are not recognised revisions`);
 	if (unavailable) gaps.push(`${unavailable} unavailable revisions`);
@@ -368,7 +358,6 @@ export function memoryHistoryText(details: Record<string, unknown>): string {
 		coverage: `${status}; note bodies and digests not checked`,
 		...(totalRevisions !== (revisions as unknown[]).length ? { totalRevisions } : {}),
 		...(issues.length ? { issues } : {}),
-		...(plan === undefined ? {} : { plan: planFields }),
 	});
 }
 

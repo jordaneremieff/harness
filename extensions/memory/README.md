@@ -66,7 +66,7 @@ notes but do not establish their truth.
 |---|---|
 | `memory_search` | Find subject notes or browse discovery cues. |
 | `memory_read` | Read a current note, corpus contract, or exact prior revision with lifecycle and freshness evidence. |
-| `memory_history` | List prior source captures and make a read-only retention plan. |
+| `memory_history` | List prior source captures. |
 | `memory_write` | Create a subject or intentionally rewrite a whole note. |
 | `memory_edit` | Correct a title or replace exact body text against the current digest. |
 | `memory_review` | Record whole-note confirmation or an unresolved concern. |
@@ -100,7 +100,7 @@ and recovery. [System prompt index](#system-prompt-index) and
 Use the declared argument names. For example, a write takes `reviewPolicy`;
 `review_policy` is the field in the Markdown file, not a tool argument.
 Ordinary and Durable tool preparation reject unknown keys before schema validation,
-including keys inside a history plan, body edit or supersession target. A unique
+including keys inside a body edit or supersession target. A unique
 near spelling names the accepted argument; the extension does not silently rename
 it or quote its value. Direct calls make the same checks before corpus access.
 Pi's later validation of types and required fields can include the submitted
@@ -362,7 +362,7 @@ slug with `nextCursor` until null, including empty pages with unavailable entrie
 The subject inventory has the same 16,384-entry hard capacity and overflow lookahead.
 New or removed entries invalidate the cursor. Listing reads names and file metadata,
 not historical bodies; digest validation occurs during `memory_read`.
-JSON for the model keeps the revision rows, any plan, the exact cursor, and a short
+JSON for the model keeps the revision rows, the exact cursor, and a short
 `coverage` string. Tool `details` retain the full coverage record.
 
 Pass an exact `revision` from this list to `memory_read`. The read returns those
@@ -382,40 +382,6 @@ For a correction:
    `verified: false` clears its date. A superseded current subject still refuses.
 
 There is no raw restore, merge engine, automatic lifecycle reversal, or graph rollback.
-
-An optional `plan: { capturedBefore, keepNewest }` adds a read-only maintenance plan.
-Both fields are required: the cutoff is an exact UTC timestamp with milliseconds,
-and the retention floor is an integer from 0 through the inventory capacity. There
-is no retention default. Repeat the complete plan with `nextCursor`; changed plans
-or inventories refuse continuation.
-
-Each available revision receives `selection: keep | candidate` and a reason:
-`newest-retention-floor`, `at-or-after-cutoff`, or `before-cutoff-outside-floor`.
-Selection uses capture time and deterministic revision-ID order, not inferred causality.
-The `keepNewest` floor counts revision names, including unavailable entries. It does
-not promise a recoverable floor. The result's `meaning` states these limits.
-The `plan` result names its `metadata-page` scope and reports `availableBytes`,
-`keepBytes`, `candidateBytes`, `kept`, `candidates`, and `unavailable`. These totals
-cover only available records on that page; gaps remain unknown. `digestsVerified: false`
-and `coverage.bodiesRead: false` make the source boundary explicit. The plan opens no
-historical bodies, writes no plan state, and grants no deletion authority.
-
-A plan does not bound retained disk use, reclaim bytes, or create a quota. After a
-separate explicit instruction selects a backup destination and exact removal scope:
-
-1. Stop other corpus writers and recheck the complete selected inventory.
-2. Verify every selected source against its revision digest.
-3. Archive the complete selected files with a manifest of subject, revision, digest,
-   and byte length.
-4. Read the archive independently and verify every selected byte digest.
-5. Remove only approved captures. Preserve live notes and all unselected files.
-6. Report successful and remaining removals separately. Preserve the verified archive
-   after partial failure.
-
-Use ordinary file tools for that authorized procedure. There is no archive format,
-cleanup service, deletion tool, or automatic pruning. Full indefinite recovery and a
-fixed total-byte ceiling are incompatible for arbitrary new data. An explicit forget
-request separately accounts for live notes, retained captures, and external archives.
 
 ### `memory_write`
 
@@ -1190,8 +1156,7 @@ A read previews the returned text. Expansion shows its range in Unicode code
 points (end excluded), digest, continuation and any advisories. Historical
 reads identify the exact capture rather than attributing it to the current note.
 History counts describe the available metadata, not verified note bodies. The
-card distinguishes unavailable revisions from the end of the inventory and
-shows the selections and totals for a retention plan.
+card distinguishes unavailable revisions from the end of the inventory.
 
 A mutation reports whether it published no files, some files or all files,
 including when publication succeeded but cleanup failed. A prior capture or a
@@ -1224,7 +1189,7 @@ session and drives its registered tools with a controlled provider. It checks
 technical-note creation, empty-window cursor continuation, Unicode current and
 historical paging, edit, current-digest correction, digest refusal, credential refusal,
 unresolved review, whole-note confirmation, retirement, explicit reactivation,
-retired-target supersession, history plans, and the next prompt's qualified pointers. This establishes the
+retired-target supersession, history paging, and the next prompt's qualified pointers. This establishes the
 host/tool contract, not live-model judgment or general retrieval quality.
 The same native regression uses Pi's public codemode factory to verify object
 results, declared fields, candidate filtering, digest and freshness access, thrown

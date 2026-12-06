@@ -269,7 +269,7 @@ test("schema rejects empty payloads, excess formulations and unbounded pages", (
 		assert.throws(() => call(editor, args));
 });
 
-test("lifecycle schemas reject unsupported policies, incomplete plans and unbounded metadata", () => {
+test("lifecycle schemas reject unsupported policies and unbounded metadata", () => {
 	const all = tools();
 	const reviewer = all.get("memory_review") as Registered;
 	const retire = all.get("memory_retire") as Registered;
@@ -290,16 +290,6 @@ test("lifecycle schemas reject unsupported policies, incomplete plans and unboun
 		{ slug: "one", expectedDigest: "a".repeat(64), reason: "", sources: "Source." },
 	];
 	for (const args of retireCases) assert.throws(() => argumentsFor(retire, args));
-	const planCases: JsonObject[] = [
-		{ capturedBefore: "2026-01-01T00:00:00.000Z" },
-		{ keepNewest: 1 },
-		{ capturedBefore: "2026-01-01", keepNewest: 1 },
-		{ capturedBefore: "2026-01-01T00:00:00.000Z", keepNewest: -1 },
-		{ capturedBefore: "2026-01-01T00:00:00.000Z", keepNewest: 16385 },
-		{ capturedBefore: "2026-01-01T00:00:00.000Z", keepNewest: 0.5 },
-	];
-	for (const plan of planCases)
-		assert.throws(() => argumentsFor(all.get("memory_history") as Registered, { slug: "one", plan }));
 	assert.throws(() => argumentsFor(all.get("memory_search") as Registered, { includeRetired: "yes" }));
 	const writer = all.get("memory_write") as Registered;
 	const { reviewPolicy, ...unclassified } = input;
