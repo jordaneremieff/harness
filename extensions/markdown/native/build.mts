@@ -28,14 +28,14 @@ import {
 	mkdirSync,
 	opendirSync,
 	readdirSync,
-	realpathSync,
 	readFileSync,
+	realpathSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { createRequire, stripTypeScriptTypes } from "node:module";
+import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EDITOR_OPEN, PANE_MODE, PANE_OPEN, PANE_PROTOCOL, PANE_REVISION } from "../pane-command.ts";
@@ -378,7 +378,7 @@ function copyWebEntry(from: string, to: string, name: string, root: string): voi
 		return;
 	}
 	if (!stat.isFile()) throw new Error(`The web source contains a non-regular entry: ${relative(root, source)}.`);
-	if (webTestFile(name)) return;
+	if (webTestFile(name) || relative(root, source) === "app/core/README.md") return;
 	if (name.endsWith(".ts")) {
 		const stripped = stripTypeScriptTypes(readFileSync(source, "utf8"), { mode: "strip", sourceMap: false });
 		writeFileSync(join(to, name.replace(/\.ts$/u, ".js")), stripped);
@@ -612,10 +612,6 @@ export function installBundle(
 }
 
 function main(): void {
-	if (process.platform !== "darwin") {
-		console.error("The Markdown Reader app builds only on macOS.");
-		process.exit(1);
-	}
 	if (process.argv[2] === "test") {
 		test();
 		return;
