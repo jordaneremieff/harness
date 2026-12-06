@@ -18,7 +18,8 @@ export const settings = {
 			env: "PI_SLOP_PROMPT",
 			choices: ["on", "off"],
 			default: "on",
-			description: "Include active catalog cues in the system prompt. Off leaves the tools, command and CLI available.",
+			description:
+				"Include active catalog cues when a context window opens. Off leaves the tools, command and CLI available.",
 			apply: "use",
 		},
 		promptBudget: {
@@ -27,7 +28,8 @@ export const settings = {
 			default: 1500,
 			min: 256,
 			max: 16000,
-			description: "Maximum UTF-16 code units for slop prompt content, including the omission notice.",
+			description:
+				"Maximum UTF-16 code units of catalog guidance when a context window opens, including the omission notice.",
 			apply: "use",
 		},
 		lexicon: {

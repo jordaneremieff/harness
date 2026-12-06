@@ -17,6 +17,8 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { diffInput } from "./input.ts";
 import { catalogSection, check, inspectCatalog, record } from "./operations.ts";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SystemWindow } from "./window.ts";
 import { readSettings } from "./settings.ts";
 import {
 	compareStarter,
@@ -600,4 +602,25 @@ test("prompt reports omissions even if no entire repair fits, and catalog expose
 	settings(1100);
 	assert.match(catalogSection(options) ?? "", /Release diary:/);
 	assert.doesNotMatch(inspectCatalog(options, { scope: "document" }).content[0].text, /omitted/);
+});
+
+test("a cold ordinary window distinguishes the old compaction snapshot from a later system entry", () => {
+	const session = SessionManager.inMemory();
+	const value = (text?: string) =>
+		session.appendMessage({
+			role: "system",
+			timestamp: 1,
+			content: "",
+			sections: { slop: text === undefined ? null : `<slop>\n${text}\n</slop>` },
+		});
+	const initial = value("Before.");
+	const catalog = () => "Now.";
+	const read = () => new SystemWindow().read(session, catalog);
+	assert.equal(read(), "Before.");
+	session.appendCompaction("Summary", initial, 10);
+	assert.equal(read(), "Now.", "the old snapshot does not establish a new window");
+	value();
+	assert.equal(read(), undefined, "the new window already established an absent section");
+	session.branch(initial);
+	assert.equal(read(), "Before.", "the selected branch owns the section");
 });

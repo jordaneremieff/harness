@@ -14,9 +14,11 @@ import {
 import { publishSettings, type SettingsBus } from "./settings.ts";
 import { retryCatalogLock } from "./store.ts";
 import { CheckParams, RecordParams, ViewParams } from "./tool-contract.ts";
+import { DurableSystemWindow } from "./window.ts";
 
 interface Host {
 	readonly durable: typeof Durable;
+	readonly harness: Durable.Harness;
 	readonly agentDir: string;
 	readonly cwd: string;
 	readonly storageId: string;
@@ -53,6 +55,7 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 		create(host: Host): Durable.Extension {
 			const { defineExtension, defineTool, section } = host.durable;
 			const options = { agentDir: host.agentDir };
+			const systemWindow = new DurableSystemWindow(() => host.harness, host.onClose);
 			stopOrdinaryPublications();
 			host.onClose(publishSettings(bus, options));
 			const result = (value: { content: { type: "text"; text: string }[]; details: Durable.JsonObject }) => ({
@@ -62,7 +65,9 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 			return defineExtension({
 				name: "slop",
 				sections: [
-					section("slop", () => catalogSection(options)),
+					section("slop", (input, context) => systemWindow.read(input, () => catalogSection(options), context), {
+						tag: false,
+					}),
 					section("slop_record", ({ agent }) =>
 						agent.tools.some((tool) => tool.name === "slop_record") ? RECORD_GUIDELINES.join("\n") : undefined,
 					),

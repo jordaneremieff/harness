@@ -31,7 +31,7 @@ import { checkPrompt } from "./command.ts";
 import type { toolDisplay } from "./display.ts";
 import { slopContribution } from "./durable.ts";
 import slopExtension from "./index.ts";
-import { inspectCatalog, RECORD_GUIDELINES } from "./operations.ts";
+import { inspectCatalog, RECORD_GUIDELINES, record } from "./operations.ts";
 import { openView } from "./view.ts";
 
 const fixture = `---
@@ -113,7 +113,7 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	scopedEnv(t, root, dir);
 	const events = bus();
 	const registered: Parameters<ExtensionAPI["registerTool"]>[0][] = [];
-	const hooks = new Map<string, (event: unknown) => void>();
+	const hooks = new Map<string, (event: unknown, ctx?: ExtensionContext) => void>();
 	let command: Parameters<ExtensionAPI["registerCommand"]>[1] | undefined;
 	const messages: Parameters<ExtensionAPI["sendMessage"]>[] = [];
 	const notices: [string, string][] = [];
@@ -129,7 +129,7 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 		registerCommand: (_name: string, spec: typeof command) => {
 			command = spec;
 		},
-		on: (name: string, handler: (event: unknown) => void) => hooks.set(name, handler),
+		on: (name: string, handler: (event: unknown, ctx?: ExtensionContext) => void) => hooks.set(name, handler),
 		sendMessage: (...args: Parameters<ExtensionAPI["sendMessage"]>) => messages.push(args),
 	};
 	slopExtension(host as unknown as ExtensionAPI);
@@ -149,12 +149,21 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	assert.ok(record?.promptGuidelines?.length, "the record tool carries prompt rules");
 	for (const rule of record?.promptGuidelines ?? []) assert.match(rule, /\bslop_record\b/, "each rule names its tool");
 	assert.match(record?.promptGuidelines?.[0] ?? "", /in other words/);
-	assert.deepEqual([...hooks.keys()].sort(), ["before_agent_start", "session_shutdown"]);
+	assert.deepEqual([...hooks.keys()].sort(), [
+		"before_agent_start",
+		"session_compact",
+		"session_shutdown",
+		"session_start",
+		"session_tree",
+	]);
 	events.emit("harness:tool-display:request", { version: 1 });
 	assert.equal(seen.length, 2);
 	assert.equal(seen[1].tools[0].renderResult, registered[0].renderResult);
 	const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
-	hooks.get("before_agent_start")?.(prompt);
+	const promptContext = {
+		sessionManager: SessionManager.inMemory(root),
+	} as unknown as ExtensionContext;
+	hooks.get("before_agent_start")?.(prompt, promptContext);
 	assert.match(prompt.systemPromptOptions.sections.slop, /Field note: State the result first/);
 	const ctx = {
 		ui: { notify: (text: string, level: string) => notices.push([text, level]) },
@@ -213,6 +222,9 @@ test("native Pi installs the same tools, example-backed check and prompt section
 	assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
 	const installed = contribution.create({
 		durable,
+		get harness(): durable.Harness {
+			throw Error("No Harness opens in this registration test");
+		},
 		agentDir: root,
 		cwd: root,
 		storageId: "store",
@@ -242,11 +254,9 @@ test("native Pi installs the same tools, example-backed check and prompt section
 	)) as durable.ToolExecutionResult;
 	assert.equal(checked.structuredOutput, undefined);
 	assert.partialDeepStrictEqual(checked.details, { ok: false, findingCount: 1, skippedCount: 0 });
-	const section = installed.sections?.[0];
-	assert.ok(section);
-	assert.match((await section.render({} as durable.PromptInput, context)) ?? "", /State the result first/);
+	assert.ok(installed.sections?.some(({ key }) => key === "slop"));
 	await mutate.execute({ action: "disable", id: "field-note" }, api, context);
-	assert.doesNotMatch((await section.render({} as durable.PromptInput, context)) ?? "", /Field note:/);
+	assert.match(inspectCatalog({ agentDir: root }, { entry: "field-note" }).content[0].text, /off/);
 	for (const close of closures) close();
 	assert.equal(events.count("harness:settings:request"), 0);
 });
@@ -262,6 +272,9 @@ test("Durable scripts receive the full check report and model requests receive a
 	const closures: (() => void)[] = [];
 	const slop = slopContribution("/fixture/index.ts", bus(), () => {}).create({
 		durable,
+		get harness(): durable.Harness {
+			return harness;
+		},
 		agentDir: root,
 		cwd: root,
 		storageId: "store",
@@ -317,7 +330,7 @@ test("Durable scripts receive the full check report and model requests receive a
 	assert.ok(guidance == null);
 });
 
-test("ordinary and Durable model requests reflect prompt budget changes on the next turn", {
+test("ordinary and Durable pin the slop section for one window and refresh it at a boundary", {
 	timeout: 20_000,
 }, async (t) => {
 	const { root, dir } = settingsDirectory(t);
@@ -330,6 +343,9 @@ test("ordinary and Durable model requests reflect prompt budget changes on the n
 			.replaceAll("Field note", "Long note")
 			.replace("State the result first.", `Check ${"each cited source and ".repeat(20)}the result.`),
 	);
+	const budget = (promptBudget: number) =>
+		writeFileSync(join(root, "harness.json"), JSON.stringify({ version: 1, slop: { dir, promptBudget } }));
+	budget(256);
 	const faux = fauxProvider({ tokensPerSecond: 0 });
 	const model = faux.getModel();
 	const modelRuntime = await ModelRuntime.create({
@@ -339,7 +355,7 @@ test("ordinary and Durable model requests reflect prompt budget changes on the n
 		refreshOnCreate: false,
 	});
 	modelRuntime.registerNativeProvider(faux.provider);
-	const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false } });
+	const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 1 } });
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: root,
 		agentDir: root,
@@ -367,16 +383,22 @@ test("ordinary and Durable model requests reflect prompt budget changes on the n
 	models.setProvider(faux.provider);
 	const registry = durable.createRegistry();
 	const closures: Array<() => void> = [];
-	registry.install(
-		slopContribution("/fixture/index.ts", bus(), () => {}).create({
-			durable,
-			agentDir: root,
-			cwd: root,
-			storageId: "store",
-			onClose: (close) => closures.push(close),
-		}),
+	const slop = slopContribution("/fixture/index.ts", bus(), () => {}).create({
+		durable,
+		get harness(): durable.Harness {
+			return harness;
+		},
+		agentDir: root,
+		cwd: root,
+		storageId: "store",
+		onClose: (close) => closures.push(close),
+	});
+	registry.install(slop);
+	const harness = await durable.Harness.open(
+		new durable.MemoryStorage(),
+		{ models, registry, settings: { compaction: { keepRecentTokens: 1 } } },
+		BACKGROUND_CONTEXT,
 	);
-	const harness = await durable.Harness.open(new durable.MemoryStorage(), { models, registry }, BACKGROUND_CONTEXT);
 	t.after(async () => {
 		await harness.close(BACKGROUND_CONTEXT);
 		for (const close of closures) close();
@@ -402,24 +424,41 @@ test("ordinary and Durable model requests reflect prompt budget changes on the n
 			const submission = await conversation.submit({ type: "input", content: "Review the draft." }, BACKGROUND_CONTEXT);
 			await submission.wait(BACKGROUND_CONTEXT);
 		});
-	for (const promptBudget of [256, 1500]) {
-		writeFileSync(join(root, "harness.json"), JSON.stringify({ version: 1, slop: { dir, promptBudget } }));
-		const prompts = [await ordinary(), await native()];
-		assert.equal(prompts[0], prompts[1]);
-		const prompt = prompts[0];
-		assert.ok(prompt);
-		assert.match(prompt, /Field note: State the result first/);
-		if (promptBudget === 256) {
-			assert.match(prompt, /1 of 2 eligible slop repairs omitted.*prompt omitted/);
-			assert.doesNotMatch(prompt, /Long note:/);
-		} else {
-			assert.match(prompt, /Long note: Check/);
-			assert.doesNotMatch(prompt, /omitted/);
-		}
-	}
+	const first = [await ordinary(), await native()];
+	assert.equal(first[0], first[1]);
+	assert.match(first[0] ?? "", /Field note: State the result first/);
+	assert.match(first[0] ?? "", /1 of 2 eligible slop repairs omitted/);
+	budget(1500);
+	assert.deepEqual([await ordinary(), await native()], first);
+
+	const boundary = async () => {
+		faux.setResponses([fauxAssistantMessage("History summary."), fauxAssistantMessage("Turn prefix summary.")]);
+		await session.compact();
+		const history = await conversation.entries({}, 128, undefined, BACKGROUND_CONTEXT);
+		const retained = history.items.find(durable.SystemEntry.is);
+		assert.ok(retained);
+		await harness.commit(
+			(tx) => tx.appendEntry(conversation.id, { kind: "pi.compaction", head: retained.id }),
+			BACKGROUND_CONTEXT,
+		);
+	};
+	await boundary();
+	const larger = [await ordinary(), await native()];
+	assert.equal(larger[0], larger[1]);
+	assert.match(larger[0] ?? "", /Long note: Check/);
+	assert.doesNotMatch(larger[0] ?? "", /omitted/);
+	record(
+		{ agentDir: root },
+		{ action: "disable", id: "long-note", reason: "Hidden." },
+		{ session: "fixture", model: null },
+	);
+	assert.match(inspectCatalog({ agentDir: root }, { entry: "long-note" }).content[0].text, /off/);
 	process.env.PI_SLOP_PROMPT = "off";
-	assert.equal(await ordinary(), undefined);
-	assert.equal(await native(), undefined);
+	assert.deepEqual([await ordinary(), await native()], larger);
+	await boundary();
+	assert.deepEqual([await ordinary(), await native()], [undefined, undefined]);
+	process.env.PI_SLOP_PROMPT = "on";
+	assert.deepEqual([await ordinary(), await native()], [undefined, undefined], "an absent section stays absent");
 });
 
 test("Durable Pi submits the slop check as a steer with the invocation's request id", async () => {

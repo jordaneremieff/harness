@@ -27,6 +27,7 @@ import {
 	ViewParams,
 } from "./tool-contract.ts";
 import type { ViewState } from "./view.ts";
+import { SystemWindow } from "./window.ts";
 
 function identity(ctx: ExtensionContext): Identity {
 	return {
@@ -81,9 +82,13 @@ export default function slopExtension(pi: ExtensionAPI) {
 			retryCatalogLock(() => record(options, args, identity(ctx)), signal),
 	});
 
-	pi.on("before_agent_start", (event) => {
+	const systemWindow = new SystemWindow();
+	pi.on("session_start", () => systemWindow.invalidate());
+	pi.on("session_compact", () => systemWindow.invalidate());
+	pi.on("session_tree", () => systemWindow.invalidate());
+	pi.on("before_agent_start", (event, ctx) => {
+		const text = systemWindow.read(ctx.sessionManager, () => catalogSection(options));
 		delete event.systemPromptOptions.sections.slop;
-		const text = catalogSection(options);
 		if (text !== undefined) event.systemPromptOptions.sections.slop = text;
 	});
 

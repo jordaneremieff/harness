@@ -27,6 +27,15 @@ them. The catalog marks those rows `prompt omitted`; use `slop` with `scope`
 or `query` to narrow the list, then read the entry by ID. This works even when
 no repair fits.
 
+The system-prompt section is fixed for one context window. It is built from the
+catalog at session start and again after a compaction or reset; between those
+boundaries it stays byte-identical, including when it was initially absent.
+Catalog edits therefore do not rewrite an open window's prompt. The tools still
+read and write the current catalog immediately, so use `slop` and `slop_record`
+for the live state. Resuming or reopening a session reuses the section recorded
+in its transcript and does not start a fresh window; the next window receives
+the current catalog.
+
 ## Browse and compare
 
 In the ordinary terminal, use **Enter** or **Right** to read, **/** to search,
@@ -164,14 +173,16 @@ and files publish by atomic rename. A later write reclaims an expired lock.
 
 The `slop` section of `<agentDir>/harness.json` uses the harness settings
 contract. A present environment value takes precedence. Relative paths resolve
-from the agent directory. Changes apply at the next use.
+from the agent directory. Changes to the store, lexicon and tools apply at the
+next use. `prompt` and `promptBudget` apply to the next context window, not to
+an open one.
 
 <!-- harness:settings:start -->
 | Key | Environment | Type | Default | Applies | Constraints | Description |
 |---|---|---|---|---|---|---|
 | dir | `PI_SLOP_DIR` | path | &lt;agentDir&gt;/slop | next use | none | Private store for the machine catalog and its state. |
-| prompt | `PI_SLOP_PROMPT` | enum | "on" | next use | on, off | Include active catalog cues in the system prompt. Off leaves the tools, command and CLI available. |
-| promptBudget | `PI_SLOP_PROMPT_BUDGET` | integer | 1500 | next use | min 256; max 16000 | Maximum UTF-16 code units for slop prompt content, including the omission notice. |
+| prompt | `PI_SLOP_PROMPT` | enum | "on" | next use | on, off | Include active catalog cues when a context window opens. Off leaves the tools, command and CLI available. |
+| promptBudget | `PI_SLOP_PROMPT_BUDGET` | integer | 1500 | next use | min 256; max 16000 | Maximum UTF-16 code units of catalog guidance when a context window opens, including the omission notice. |
 | lexicon | `PI_SLOP_LEXICON` | path | unset | next use | none | File of permitted UTF-8 matches for detectors that use the lexicon. |
 <!-- harness:settings:end -->
 
