@@ -285,17 +285,6 @@ if (process.argv[2] === "--transaction-child") {
 			await assert.rejects(lstat(reg.path), /ENOENT/);
 			await assert.rejects(lstat(join(dir, lockName)), /ENOENT/);
 		});
-		it("keeps a present zero-byte store healthy after initialisation", async (t) => {
-			const dir = await directory(t);
-			const reg = registry(dir, [row()]);
-			await writeFile(reg.path, "", { mode: 0o600 });
-			for (let attempt = 0; attempt < 2; attempt++) {
-				const snapshot = await reg.snapshot();
-				assert.equal(snapshot.health.status, "ok");
-				assert.equal(snapshot.records.size, 0);
-			}
-			assert.equal(await readFile(reg.path, "utf8"), "");
-		});
 		for (const boundary of [
 			"lock-open",
 			"lock-stat",

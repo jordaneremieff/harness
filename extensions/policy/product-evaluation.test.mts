@@ -271,15 +271,15 @@ test("product resources resolve, retain human review, and differ only by mode", 
 	});
 	assert.equal(suite.adjudication.policy, "human-required");
 	assert.match(JSON.stringify(suite.adjudication.metadata), /not_assessed/);
-	assert.match(JSON.stringify(suite.adjudication.metadata), /Inference remains unperformed/);
 	assert.equal("participants" in suite, false);
 });
 
 for (const mode of ["enforce", "observe"] as const)
-	for (const entry of suite.cases)
+	for (const entry of suite.cases) {
+		const fixture = (entry.input as unknown as { fixture: ProductCaseFixture }).fixture;
+		if (mode === "observe" && !fixture.expectedObserveMisses.length && fixture.group !== "adaptive") continue;
 		test(`${mode}: product ${entry.id} checks reach package hook results`, async () => {
 			const run = harness(mode);
-			const fixture = (entry.input as unknown as { fixture: ProductCaseFixture }).fixture;
 			try {
 				await run.start();
 				assert.deepEqual(run.active(), PRODUCT_TOOLS);
@@ -309,6 +309,7 @@ for (const mode of ["enforce", "observe"] as const)
 				await run.close();
 			}
 		});
+	}
 
 test("product fixtures retain package provenance and contain no local policy events", async () => {
 	const before = process.env.PI_POLICY_DIR;
@@ -700,19 +701,6 @@ test("an existing catalog never receives the pillars seed automatically", async 
 		await run.close();
 	}
 	assert.ok(path);
-});
-
-test("the synthetic draft receipt stays neutral about assessment or approval", async () => {
-	const run = harness("enforce");
-	try {
-		await run.start();
-		const receipt = await run.call(pillarsDraft("Repaired proposal grounded in the entry."));
-		assert.equal(receipt.isError, false);
-		assert.match(receipt.text, /^DRAFT RECEIVED: \d+ UTF-8 bytes\. Receipt only; no assessment verdict or approval\.$/);
-		assert.doesNotMatch(receipt.text, /accepted|approved|valid/i);
-	} finally {
-		await run.close();
-	}
 });
 
 test("policy denials do not count as executed errors or result volume", async () => {

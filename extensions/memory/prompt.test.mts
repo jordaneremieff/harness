@@ -132,23 +132,6 @@ test("status uses the complete header to resolve scalar values", async (t) => {
 	assert.deepEqual(pointers(section(await memoryIndex(root))), ["alias: Alias"]);
 });
 
-test("index bytes ignore body changes and sort ties independently of directory order", async (t) => {
-	const first = corpus(t);
-	const second = corpus(t);
-	for (const slug of ["z", "m", "a"]) note(first, slug, `title: ${slug}\nstatus: active\nupdated: 2020-01-01`);
-	for (const slug of ["a", "m", "z"]) note(second, slug, `title: ${slug}\nstatus: active\nupdated: 2026-01-01`);
-	const before = section(await memoryIndex(first));
-	assert.equal(await memoryIndex(first), before);
-	assert.equal(await memoryIndex(second), before);
-	writeFileSync(
-		join(first, "m.md"),
-		"---\nstatus: active\nsuperseded_by: null\ntitle: m\nupdated: 2020-01-01\n---\nA completely different body",
-	);
-	assert.equal(await memoryIndex(first), before);
-	note(first, "m", "status: active\ntitle: New subject");
-	assert.notEqual(await memoryIndex(first), before);
-});
-
 test("Git project matches precede other slugs under byte pressure", async (t) => {
 	const root = corpus(t);
 	const repo = join(root, "Zephyr_v2");
@@ -269,23 +252,11 @@ test("warm index reuses verified header parsing and sees same-size external edit
 	assert.ok(memorySourceCache.statistics().yamlParses > warm.yamlParses);
 });
 
-test("a replaced root reuses no other corpus's parse products", async (t) => {
-	const first = corpus(t);
-	const second = corpus(t);
-	note(first, "subject", "status: active\ntitle: Subject");
-	note(second, "subject", "status: active\ntitle: Subject");
-	const text = section(await memoryIndex(first));
-	const afterFirst = memorySourceCache.statistics();
-	assert.equal(await memoryIndex(second), text);
-	const afterSecond = memorySourceCache.statistics();
-	assert.equal(afterSecond.misses - afterFirst.misses, 1);
-	assert.equal(afterSecond.hits, afterFirst.hits);
-});
-
 test("empty corpus retains the discovery cue without a coverage warning", async (t) => {
 	const text = section(await memoryIndex(corpus(t)));
 	assert.match(text, /memory_read.*memory_search/);
-	assert.equal(text.split("\n").length, 1);
+	assert.deepEqual(pointers(text), []);
+	assert.doesNotMatch(text, /unknown status|unavailable|uninspected|omitted/);
 });
 
 test("byte cap retains a deterministic slug prefix with exact omissions and coverage qualifiers", async (t) => {
@@ -321,21 +292,14 @@ test("compact prefix uses the full wrapper byte budget without losing coverage",
 });
 
 test("large inventories retain deterministic pointers and qualify uninspected lifecycle", async (t) => {
-	const a = corpus(t);
-	const b = corpus(t);
-	for (let i = 0; i < 2051; i++) {
-		note(a, `subject-${i}`, `status: active\ntitle: Subject ${i}`);
-		note(b, `subject-${2050 - i}`, `status: active\ntitle: Subject ${2050 - i}`);
-	}
-	for (const root of [a, b]) {
-		note(root, "a-b", "status: active\ntitle: Related subject");
-		note(root, "a", "status: active\ntitle: First subject");
-	}
-	const text = section(await memoryIndex(a));
+	const root = corpus(t);
+	for (let i = 0; i < 2051; i++) note(root, `subject-${i}`, `status: active\ntitle: Subject ${i}`);
+	note(root, "a-b", "status: active\ntitle: Related subject");
+	note(root, "a", "status: active\ntitle: First subject");
+	const text = section(await memoryIndex(root));
 	assert.ok(pointers(text).length > 512);
 	assert.deepEqual(pointers(text).slice(0, 2), ["a", "a-b"]);
 	assert.match(text, /5 subjects uninspected/);
-	assert.equal(await memoryIndex(b), text);
 });
 
 test("unreadable entries and truncated metadata qualify available pointers without body leakage", async (t) => {

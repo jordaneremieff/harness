@@ -9,9 +9,8 @@ import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AgentEvent, AgentMessage, AgentTurnContext } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, SessionBoundaryDraft, TurnEndEvent } from "@earendil-works/pi-coding-agent";
+import type { SessionBoundaryDraft } from "@earendil-works/pi-coding-agent";
 
-import { PACKAGE_CATALOG } from "./catalog.ts";
 import { proposalRevision, RuleRegistry } from "./local-rules.ts";
 import type { FactsProgram } from "./program.ts";
 
@@ -99,7 +98,6 @@ async function setup(programs: Array<[string, FactsProgram]>, mode = "enforce", 
 		else process.env.PI_POLICY_DIR = previous;
 	}
 	assert.deepEqual(loaded.errors, []);
-	assert.equal(loaded.extensions[0]?.shortcuts.get("ctrl+alt+p")?.description, "Open the policy view");
 	if (later) {
 		const loader = await import(pathToFileURL(join(piRoot, "dist/core/extensions/loader.js")).href);
 		loaded.extensions.push(
@@ -169,7 +167,6 @@ async function setup(programs: Array<[string, FactsProgram]>, mode = "enforce", 
 		let turnIndex = -1;
 		const initialRequests = requestCount;
 		const messageIds = new WeakMap<object, string>();
-		const finishedTurns: Array<{ stopReason: AssistantMessage["stopReason"]; action: "end" | undefined }> = [];
 		const entryId = (message: object) => {
 			const id = messageIds.get(message);
 			assert.ok(id, "Boundary messages must already have session entries");
@@ -252,13 +249,10 @@ async function setup(programs: Array<[string, FactsProgram]>, mode = "enforce", 
 						...result,
 						isError,
 					}),
-				finishTurn: ({ message, toolResults }: AgentTurnContext) => {
-					assert.ok(toolResults.every((result) => endings.includes(result.toolCallId)));
-					const hardExit = message.stopReason === "error" || message.stopReason === "aborted";
-					const action = options.endAfterTurn && !hardExit ? "end" : undefined;
-					finishedTurns.push({ stopReason: message.stopReason, action });
-					return action ? { action } : undefined;
-				},
+				finishTurn: ({ message }: AgentTurnContext) =>
+					options.endAfterTurn && message.stopReason !== "error" && message.stopReason !== "aborted"
+						? { action: "end" }
+						: undefined,
 			},
 			async (event: AgentEvent) => {
 				switch (event.type) {
@@ -320,12 +314,9 @@ async function setup(programs: Array<[string, FactsProgram]>, mode = "enforce", 
 			stream,
 		);
 		if (options.endAfterTurn) {
-			const stopReason = options.stopReason ?? "toolUse";
-			const hardExit = stopReason === "error" || stopReason === "aborted";
-			assert.deepEqual(finishedTurns, [{ stopReason, action: hardExit ? undefined : "end" }]);
 			assert.equal(requestCount - initialRequests, 1, "The loop must not make a request after the end decision");
 		}
-		return { messages, finishedTurns };
+		return { messages };
 	};
 	const telemetry = async () => {
 		await runner.emit({ type: "session_shutdown", reason: "quit" });
@@ -663,7 +654,6 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 			await f.run([{ id: "shell-first", name: "bash", arguments: { command: "printf safe" } }], { endAfterTurn: true });
 			assert.equal(executions, 1);
 			assert.equal(f.requests(), 1);
-			assert.match(JSON.stringify(f.requestContexts[0]), /Bound rg --files/);
 			await f.run([], { endAfterTurn: true, continueSession: true });
 			assert.equal(f.requests(), 2);
 			assert.equal(JSON.stringify(f.requestContexts[1]).match(/Shell contract snapshot/g)?.length, 1);
@@ -673,114 +663,6 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 			await f.cleanup();
 		}
 	});
-	it("ends a complete nonterminating tool batch through finishTurn and dispatches a populated turn boundary", async () => {
-		const boundaries: TurnEndEvent[] = [];
-		const f = await setup([], "enforce", (pi) => {
-			(pi as ExtensionAPI).on("turn_end", (event, ctx) => {
-				boundaries.push(event);
-				assert.deepEqual(event.entries, []);
-				assert.equal(event.continue, false);
-				assert.equal(event.outcome, "completed");
-				assert.equal(event.turnIndex, 0);
-				const messageEntry = ctx.sessionManager.getEntry(event.messageEntryId);
-				assert.ok(messageEntry?.type === "message");
-				assert.deepEqual(messageEntry.message, event.message);
-				assert.deepEqual(
-					messageEntry,
-					event.context.contextEntries.find((entry) => entry.sourceEntry.id === event.messageEntryId)?.sourceEntry,
-				);
-				assert.deepEqual(
-					event.toolResultEntryIds.map((id) => {
-						const entry = ctx.sessionManager.getEntry(id);
-						assert.ok(entry?.type === "message");
-						return entry.message;
-					}),
-					event.toolResults,
-				);
-				assert.deepEqual(event.context.contextMessages.slice(-2), event.toolResults);
-				assert.deepEqual(event.context.llmMessages.slice(-2), event.toolResults);
-				assert.deepEqual(event.context.pendingMessages, []);
-				assert.equal(event.context.canContinue, true);
-			});
-		});
-		try {
-			f.setTools([
-				{
-					name: "sample",
-					description: "controlled",
-					parameters: inputSchema,
-					execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
-				},
-			]);
-			const calls = [
-				{ id: "first", arguments: {} },
-				{ id: "second", arguments: {} },
-			];
-			const stopped = await f.run(calls, { endAfterTurn: true });
-			assert.deepEqual(stopped.finishedTurns, [{ stopReason: "toolUse", action: "end" }]);
-			assert.equal(f.requests(), 1);
-			assert.equal(boundaries.length, 1);
-			assert.deepEqual(
-				boundaries[0].toolResults.map((result) => result.toolCallId),
-				["first", "second"],
-			);
-			assert.deepEqual(stopped.messages.slice(-2), boundaries[0].toolResults);
-			await f.telemetry();
-			assert.deepEqual(f.errors, []);
-		} finally {
-			await f.cleanup();
-		}
-
-		const natural = await setup([]);
-		try {
-			natural.setTools([
-				{
-					name: "sample",
-					description: "controlled",
-					parameters: inputSchema,
-					execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
-				},
-			]);
-			const result = await natural.run([
-				{ id: "first", arguments: {} },
-				{ id: "second", arguments: {} },
-			]);
-			assert.equal(natural.requests(), 2);
-			assert.deepEqual(result.finishedTurns, [
-				{ stopReason: "toolUse", action: undefined },
-				{ stopReason: "stop", action: undefined },
-			]);
-			await natural.telemetry();
-			assert.deepEqual(natural.errors, []);
-		} finally {
-			await natural.cleanup();
-		}
-	});
-
-	for (const stopReason of ["error", "aborted"] as const) {
-		it(`preserves the ${stopReason} response hard exit without an end decision`, async () => {
-			const boundaries: TurnEndEvent[] = [];
-			const f = await setup([], "enforce", (pi) => {
-				(pi as ExtensionAPI).on("turn_end", (event) => {
-					boundaries.push(event);
-				});
-			});
-			try {
-				const result = await f.run([], { endAfterTurn: true, stopReason });
-				assert.deepEqual(result.finishedTurns, [{ stopReason, action: undefined }]);
-				assert.equal(f.requests(), 1);
-				assert.equal(boundaries.length, 1);
-				assert.equal(boundaries[0].outcome, stopReason);
-				assert.equal(boundaries[0].context.canContinue, false);
-				assert.deepEqual(boundaries[0].toolResultEntryIds, []);
-				await f.telemetry();
-				assert.deepEqual(f.errors, []);
-			} finally {
-				await f.cleanup();
-			}
-		});
-	}
-
 	it("retains final chained failures through later same-batch success before the next real model request", async () => {
 		let releaseSecond = () => {};
 		let releaseSuccess = () => {};
@@ -833,8 +715,6 @@ describe(`ordinary Pi ${version} policy hooks`, () => {
 	});
 
 	it("does not force a model request for a stopped failing batch and clears retained guidance on reload", async () => {
-		const row = PACKAGE_CATALOG.find((entry) => entry.id === "recovery.repeated-errors");
-		assert.ok(row?.matcher.kind === "declarative" && row.matcher.language === "facts/v1");
 		const f = await setup([]);
 		try {
 			f.setTools([

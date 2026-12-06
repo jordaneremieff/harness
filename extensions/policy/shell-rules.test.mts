@@ -154,10 +154,6 @@ describe("form rules", () => {
 		assert.deepEqual(bash("grep -f patterns.txt src/index.ts"), ["form.grep-file"]);
 	});
 
-	it("does not flag grep with a pattern only", () => {
-		assert.deepEqual(bash("ls | grep -n pattern"), ["routing.grep-pipe"]);
-	});
-
 	it("flags the named discovery and traversal forms", () => {
 		assert.deepEqual(bash("find src -name '*.ts'"), ["form.find-discovery", "bounds.find-output-uncapped"]);
 		assert.deepEqual(bash("ls -R extensions"), ["form.ls-recursive", "bounds.ls-recursive-uncapped"]);

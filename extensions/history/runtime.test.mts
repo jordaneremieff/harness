@@ -20,7 +20,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
-test("ordinary Pi session loads history and executes source-filtered retrieval against mixed raw entries", async (t) => {
+test("ordinary Pi session loads history and executes source-filtered retrieval against mixed raw entries", async () => {
 	const root = await mkdtemp(join(tmpdir(), "history-runtime-"));
 	try {
 		const faux = fauxProvider({ tokensPerSecond: Infinity });
@@ -142,25 +142,6 @@ test("ordinary Pi session loads history and executes source-filtered retrieval a
 				[branch, compact],
 			);
 			assert.equal(results.find((message) => message.toolCallId === "invalid")?.isError, true);
-			assert.equal(faux.state.callCount, 2);
-			t.diagnostic(
-				JSON.stringify({
-					baseline: {
-						status: baseline.status,
-						visited: baseline.visited,
-						scannedBytes: baseline.scannedBytes,
-						matchedRole: baseline.matches[0].entry.role,
-					},
-					filtered: {
-						status: filtered.status,
-						visited: filtered.visited,
-						excluded: filtered.excluded,
-						coverage: filtered.coverage,
-						matchedRole: filtered.matches[0].entry.role,
-						excerpt: filtered.matches[0].excerpt,
-					},
-				}),
-			);
 		} finally {
 			session.dispose();
 		}
@@ -169,7 +150,7 @@ test("ordinary Pi session loads history and executes source-filtered retrieval a
 	}
 });
 
-test("ordinary Pi session finds an earlier edit through its arguments and reads the exact pointer", async (t) => {
+test("ordinary Pi session finds an earlier edit through its arguments and reads the exact pointer", async () => {
 	const root = await mkdtemp(join(tmpdir(), "history-arguments-"));
 	try {
 		const faux = fauxProvider({ tokensPerSecond: Infinity });
@@ -278,14 +259,6 @@ test("ordinary Pi session finds an earlier edit through its arguments and reads 
 			const text = resultOf(messages, "text");
 			assert.equal(text.status, "ancestry_exhausted");
 			assert.equal(text.matches.length, 0);
-			assert.equal(faux.state.callCount, 6);
-			t.diagnostic(
-				JSON.stringify({
-					arguments: { status: found.status, visited: found.visited, pointer: found.matches[0].pointer },
-					read: { status: read.status, text: read.text },
-					text: { status: text.status, matches: text.matches.length },
-				}),
-			);
 		} finally {
 			session.dispose();
 		}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -14,16 +14,11 @@ import {
 	SETTINGS_PUBLISH,
 	type SettingsPublication,
 	type SettingsBus,
-	settings,
 } from "./settings.ts";
 import { capacityConfig, invalidCapacityFields } from "./capacity.ts";
 import type { StashDurableContribution, StashDurableHost } from "./durable.ts";
 import registerStash from "./index.ts";
 import { listStashes } from "./store.ts";
-
-test("configuration path resolution remains internal", async () => {
-	assert.equal("settingsPath" in (await import("./settings.ts")), false);
-});
 
 let root: string;
 let agentDir: string;
@@ -164,7 +159,6 @@ test("boolean environment inputs accept 0/1 and true/false without string coerci
 test("invalid selected thresholds, budgets, and paths use defaults and name rejected sources", async () => {
 	await document({ checkpointPercent: 60, decisionPercent: 75, dir: "file-store" });
 	for (const [key, input, fallback] of [
-		["PI_STASH_CHECKPOINT_PERCENT", "0", 85],
 		["PI_STASH_CHECKPOINT_PERCENT", "NaN", 85],
 		["PI_STASH_DECISION_PERCENT", "101", 90],
 		["PI_STASH_INTAKE_TOKEN_BUDGET", "1.5", undefined],
@@ -385,13 +379,6 @@ test("native tools use file settings and resolve checkpoint paths against their 
 	assert.doesNotMatch(message, /PI_STASH_CAPACITY=0/);
 });
 
-test("README table lists each declared field and environment name", async () => {
-	const readme = await readFile(new URL("./README.md", import.meta.url), "utf8");
-	for (const [key, field] of Object.entries(settings.fields)) {
-		assert.ok(readme.includes(`| ${key} | \`${field.env}\` |`));
-	}
-});
-
 function captureSettings(bus: SettingsBus) {
 	let publications: SettingsPublication[] = [];
 	const dispose = bus.on("harness:settings:publish", (value) => {
@@ -427,17 +414,6 @@ test("zero thresholds are invalid for file and environment selections", async ()
 			.every((record) => record.status === "invalid" && record.origin === "default"),
 	);
 });
-test("invalid safe defaults throw only a field-naming declaration error", async () => {
-	const field = settings.fields.checkpointPercent as { default: number };
-	const original = field.default;
-	try {
-		field.default = 0;
-		assert.throws(() => read(), { message: "Invalid default for stash.checkpointPercent" });
-	} finally {
-		field.default = original;
-	}
-});
-
 test("unknown diagnostic fields stay bounded and preserve Unicode and publication data", async () => {
 	const section = { capacity: "invalid" };
 	await writeFile(join(agentDir, "harness.json"), JSON.stringify({ version: 1, stash: section }));

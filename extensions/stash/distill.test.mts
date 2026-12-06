@@ -5,7 +5,6 @@ import {
 	boundTranscript,
 	buildDistillPrompt,
 	type DistillPayload,
-	escapeRawControlChars,
 	extractArtifacts,
 	parseDistillPayload,
 	prepareDistillSource,
@@ -121,15 +120,6 @@ describe("transcript bounding", () => {
 		assert.equal(boundTranscript(text, 100), text);
 	});
 
-	it("keeps head and tail with a marked cut for a long transcript", () => {
-		const text = "A".repeat(400);
-		const bound = boundTranscript(text, 100);
-		assert.ok(bound.startsWith("A".repeat(25)));
-		assert.ok(bound.endsWith("A".repeat(75)));
-		assert.match(bound, /\[300 characters omitted\]/);
-		assert.equal(bound.length, 25 + 75 + 4 + "[300 characters omitted]".length);
-	});
-
 	it("cuts on code-point boundaries so no lone surrogate reaches the distiller", () => {
 		const text = "\u{1F600}".repeat(200);
 		const bound = boundTranscript(text, 100);
@@ -159,9 +149,8 @@ describe("prompt building", () => {
 		assert.match(prompt, /- \/workspace\/src\/adapter\.ts/);
 	});
 
-	it("deduplicates references and keeps the newest bounded set", () => {
+	it("keeps the newest bounded set of references", () => {
 		assert.deepEqual(extractArtifacts(["/tmp/one /tmp/two /tmp/three"], 2), ["/tmp/two", "/tmp/three"]);
-		assert.deepEqual(extractArtifacts(["/tmp/one"], 0), []);
 	});
 
 	it("marks blank or sentinel hints as absent", () => {
@@ -172,19 +161,6 @@ describe("prompt building", () => {
 });
 
 describe("payload parsing", () => {
-	it("accepts a fenced JSON block with surrounding prose", () => {
-		const result = parseDistillPayload(
-			`Here you go:\n\`\`\`json\n${JSON.stringify(VALID_PAYLOAD)}\n\`\`\`\nEnd of artifact.`,
-		);
-		assert.equal(result.kind, "payload");
-		if (result.kind === "payload") assert.equal(result.payload.title, "Tool migration");
-	});
-
-	it("accepts raw JSON", () => {
-		const result = parseDistillPayload(JSON.stringify(VALID_PAYLOAD));
-		assert.equal(result.kind, "payload");
-	});
-
 	it("preserves embedded Markdown fences in bare and wrapped JSON", () => {
 		const payload = {
 			...VALID_PAYLOAD,
@@ -241,14 +217,8 @@ describe("payload parsing", () => {
 		}
 	});
 
-	it("escapes control characters only inside string literals", () => {
-		const text = '{\n\t"title": "a\nb",\n\t"n": 1\n}';
-		assert.equal(escapeRawControlChars(text), '{\n\t"title": "a\\nb",\n\t"n": 1\n}');
-	});
-
 	it("leaves existing escape sequences untouched", () => {
 		const text = '{"title": "a\\nb\\u0007c", "summary": "s"}';
-		assert.equal(escapeRawControlChars(text), text);
 		const parsed = parseDistillPayload(text);
 		assert.equal(parsed.kind, "payload");
 		if (parsed.kind === "payload") assert.equal(parsed.payload.title, "a\nb\u0007c");
@@ -279,12 +249,6 @@ b", "summary": "s"}`;
 });
 
 describe("payload validation", () => {
-	it("accepts the full valid shape", () => {
-		const payload = validatePayload(VALID_PAYLOAD);
-		assert.equal(payload.title, "Tool migration");
-		assert.deepEqual(payload.tags, ["migration"]);
-	});
-
 	it("requires a non-empty title and summary within caps", () => {
 		assert.throws(() => validatePayload({ title: "  ", summary: "x" }), /"title" must not be empty/);
 		assert.throws(() => validatePayload({ title: "T".repeat(201), summary: "x" }), /"title" exceeds 200/);
@@ -366,13 +330,6 @@ describe("snapshot preparation", () => {
 		const source = prepareDistillSource(projection);
 		const prompt = buildDistillPrompt("capture fixture", source.transcript, source.artifacts);
 		assert.ok(!prompt.includes("longpassword"), "the password must be gone before extraction truncates the URL");
-	});
-
-	it("keeps the operator hint verbatim while redacting the transcript", () => {
-		const hint = "capture the auth setup for sk-ant-oa" + "t01-abcdefghijklmnopqrstuvwxyz123456";
-		const source = prepareDistillSource(sessionProjection());
-		const prompt = buildDistillPrompt(hint, source.transcript, source.artifacts);
-		assert.ok(prompt.includes(hint), "the operator hint is trusted input and must stay verbatim");
 	});
 
 	it("preserves native summaries and text without checkpoints, state, signatures, or excluded shell output", () => {

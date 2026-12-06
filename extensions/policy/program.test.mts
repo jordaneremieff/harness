@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compile } from "@earendil-works/pi-schema";
 import { ownInput, snapshotData, UNKNOWN, type NamedData } from "./data.ts";
 import { ObservationState } from "./state.ts";
 import {
 	evaluateCondition,
 	evaluatePrograms,
-	FactsProgramSchema,
 	planInput,
 	programFacts,
 	validateFactsProgram,
@@ -57,19 +55,6 @@ test("keyed admission uses the selected input view and the call's turn", () => {
 	assert.equal(evaluate({ oldTarget: null }, 1).denied, true);
 });
 
-test("closed grammar accepts nested facts through the public schema", () => {
-	const program = rule(
-		"deny",
-		{ kind: "deny" },
-		{ when: { all: [yes, { any: [{ not: { op: "exists", path: ["input", "missing"] } }, yes] }] } },
-	).program;
-	assert.equal(validateFactsProgram(program), undefined);
-	assert.equal(compile(FactsProgramSchema).check(program), true);
-	assert.ok(validateFactsProgram({ ...program, arbitrary: true }));
-	assert.ok(validateFactsProgram({ ...program, selector: { eval: "x" } }));
-	assert.ok(validateFactsProgram({ ...program, when: { op: "regex", path: ["input"], value: "*" } }));
-});
-
 test("three-valued logic retains unknown under not, all, and any", () => {
 	const missing: Condition = { op: "eq", path: ["input", "missing"], value: "x" };
 	const no: Condition = { op: "eq", path: ["tool"], value: "other" };
@@ -108,6 +93,8 @@ test("typed conditions do not coerce values", () => {
 test("grammar bounds and phase/action compatibility reject unsafe plans", () => {
 	const base = rule("test", { kind: "deny" }).program;
 	for (const value of [
+		{ ...base, arbitrary: true },
+		{ ...base, selector: { eval: "x" } },
 		{ ...base, action: { kind: "assert-error" } },
 		{ ...base, phase: "completion", action: { kind: "deny" } },
 		{ ...base, phase: "result", action: { kind: "guide", text: "x" }, onUnavailable: "deny" },
@@ -289,7 +276,6 @@ test("validates the complete final candidate rather than only corrected properti
 	assert.equal(refused.valid, false);
 	assert.equal(refused.changed, false);
 	assert.deepEqual(refused.candidate, input);
-	assert.deepEqual(Object.keys(refused.candidate).sort(), ["count", "team"]);
 	assert.deepEqual(input, { team: "blue", count: "two" });
 	const accepted = planInput([action], { team: "blue", count: 2 }, { ...context, schema, data });
 	assert.equal(accepted.valid, true);

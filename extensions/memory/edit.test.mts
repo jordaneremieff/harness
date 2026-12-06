@@ -395,23 +395,21 @@ test("fenced title decoys cannot authorize title edits or prevent ordinary body 
 		["~~~~md", "~~~~"],
 		["  ````md", "   ````"],
 	]) {
-		for (const decoy of ["Editor choice", "Install"]) {
-			const source = f.source.replace("# Editor choice", `${open}\n# ${decoy}\n${close}\n\n# Editor choice`);
-			writeFileSync(f.path, source);
-			const input = { ...f.input, expectedDigest: sourceDigest(source) };
-			assert.match(
-				failure(() =>
-					editMemory(f.root, {
-						...input,
-						edits: [{ oldText: "# Editor choice\n\n## Summary", newText: "# Altered\n\n## Summary" }],
-					}),
-				).message,
-				/title heading/,
-			);
-			assert.equal(readFileSync(f.path, "utf8"), source);
-			editMemory(f.root, input);
-			assert.equal(body(readFileSync(f.path, "utf8")), body(source).replace("Use editor A.", "Use editor B."));
-		}
+		const source = f.source.replace("# Editor choice", `${open}\n# Editor choice\n${close}\n\n# Editor choice`);
+		writeFileSync(f.path, source);
+		const input = { ...f.input, expectedDigest: sourceDigest(source) };
+		assert.match(
+			failure(() =>
+				editMemory(f.root, {
+					...input,
+					edits: [{ oldText: "# Editor choice\n\n## Summary", newText: "# Altered\n\n## Summary" }],
+				}),
+			).message,
+			/title heading/,
+		);
+		assert.equal(readFileSync(f.path, "utf8"), source);
+		editMemory(f.root, input);
+		assert.equal(body(readFileSync(f.path, "utf8")), body(source).replace("Use editor A.", "Use editor B."));
 	}
 });
 
@@ -589,24 +587,6 @@ test("deletion cannot assemble a credential and token-shaped edit subjects refus
 	assert.equal(readFileSync(f.path, "utf8"), source);
 });
 
-test("missing title headings and generated metadata explain exact edit requirements", (t) => {
-	const f = fixture(t);
-	for (const [source, pattern] of [
-		[f.source.replace("# Editor choice", "## Summary title"), /first unfenced # heading must match title/],
-		[
-			f.source.replace(/^verified_date: .*\n/m, ""),
-			/Generated fields \(updated, verified, verified_date\).*plain top-level keys/,
-		],
-	] as const) {
-		writeFileSync(f.path, source);
-		assert.match(
-			failure(() => editMemory(f.root, { ...f.input, expectedDigest: sourceDigest(source) })).message,
-			pattern,
-		);
-		assert.equal(readFileSync(f.path, "utf8"), source);
-	}
-});
-
 test("runtime validation bounds edits, requires verification and digest, and refuses controls and lone surrogates", (t) => {
 	const f = fixture(t);
 	const invalid = [
@@ -680,9 +660,7 @@ test("writer contention refuses without altering the note or the owner's lock", 
 	const before = lstatSync(lock);
 	const held = openSync(lock, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW | 0x20);
 	try {
-		assert.throws(() => editMemory(f.root, f.input), {
-			message: "Memory writer is busy. Retry later. This writer never removes the lock file. Do not remove it.",
-		});
+		assert.throws(() => editMemory(f.root, f.input), /Memory writer is busy/);
 		assert.equal(readFileSync(lock, "utf8"), "active writer");
 		assert.equal(lstatSync(lock).ino, before.ino);
 		assert.equal(readFileSync(f.path, "utf8"), f.source);

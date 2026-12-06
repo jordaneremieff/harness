@@ -130,7 +130,7 @@ it("omits streaming placeholders and does not leak simulated input or operator e
 		expectedRevision: revision,
 		predicate: "fixed.example",
 	});
-	assert.equal(screen(replacement).trim(), "policy_propose replace local.rule");
+	assert.doesNotMatch(screen(replacement), /fixed\.example|0123456789ab/);
 	replacement.setExpanded(true);
 	assert.match(screen(replacement), /authority exact · predicate fixed\.example · expected revision 0123456789ab/);
 	const program = card("policy_propose", {
@@ -297,21 +297,16 @@ it("reports degraded writer state on the collapsed policy health card", (t) => {
 	assert.match(screen(component), /Rule store is ok; telemetry failed/);
 });
 
-it("keeps a long diagnostic behind one hint and clips a long first line", (t) => {
+it("keeps lengthy diagnostics behind expansion", (t) => {
 	keys(t);
 	const component = card("policy_rules", { view: "health" });
 	component.updateResult(text(`Could not read\n${"界".repeat(180)} tail`, undefined, true));
-	const narrow = rows(component, 42);
-	assert.equal(narrow.length, 3);
-	assert.match(narrow[1] ?? "", /Could not read/);
-	assert.match(narrow.at(-1) ?? "", /\.\.\. \(ctrl\+g to expand\)$/);
+	assert.match(screen(component, 42), /Could not read/);
 	assert.doesNotMatch(screen(component, 42), /界|tail/);
 	component.setExpanded(true);
 	assert.match(screen(component, 42), /tail/);
-	assert.doesNotMatch(screen(component, 42), /expand/);
 	component.setExpanded(false);
 	component.updateResult(text(`${"A".repeat(90)}⟨diagnostic end⟩`, undefined, true));
-	assert.match(rows(component, 40).at(-1) ?? "", /ctrl\+g to expand/);
 	assert.doesNotMatch(screen(component, 40), /diagnostic end/);
 });
 

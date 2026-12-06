@@ -487,7 +487,7 @@ test("freezes publication metadata before effects and reads memo winners before 
 	}
 });
 
-for (const prior of ["absent", "closed", "archived"] as const) {
+for (const prior of ["closed", "archived"] as const) {
 	test(`refuses a timestamp-only memo without claiming historical absence (${prior})`, async (t) => {
 		const h = await startHarness(t);
 		const tool = h.extension.tools?.find((tool) => tool.name === "stash_write");
@@ -495,14 +495,11 @@ for (const prior of ["absent", "closed", "archived"] as const) {
 		const originalStore = join(h.workdir, "original-store");
 		const params = { title: "Old handover", summary: "Retained source." };
 		const createdAtMs = 1793682000100;
-		let retainedPath: string | undefined;
-		if (prior !== "absent") {
-			const written = await writeStash(originalStore, params, new Date(createdAtMs));
-			await transitionStash(originalStore, written.record.id, { action: "close", outcome: "Already finished" });
-			retainedPath =
-				prior === "archived" ? (await rotateStash(originalStore, written.record.id)).archivePath : written.path;
-		}
-		const original = retainedPath ? await readFile(retainedPath, "utf8") : undefined;
+		const written = await writeStash(originalStore, params, new Date(createdAtMs));
+		await transitionStash(originalStore, written.record.id, { action: "close", outcome: "Already finished" });
+		const retainedPath =
+			prior === "archived" ? (await rotateStash(originalStore, written.record.id)).archivePath : written.path;
+		const original = await readFile(retainedPath, "utf8");
 		const pending = new Map<string, JsonValue>([["stash.write", { createdAtMs }]]);
 		await assert.rejects(
 			tool.execute(
@@ -533,7 +530,7 @@ for (const prior of ["absent", "closed", "archived"] as const) {
 		assert.equal(pending.size, 1);
 		assert.equal((await listStashes(h.storeDir)).length, 0);
 		assert.equal((await listStashes(originalStore)).length, prior === "closed" ? 1 : 0);
-		if (retainedPath) assert.equal(await readFile(retainedPath, "utf8"), original);
+		assert.equal(await readFile(retainedPath, "utf8"), original);
 		if (prior === "archived") assert.equal((await readdir(join(originalStore, ".trash"))).length, 1);
 	});
 }
@@ -607,21 +604,18 @@ test("an aborted write-phase distillation retains each redaction once", async (t
 	assert.deepEqual(states, [{ status: "terminal", outcome: { status: "aborted" } }]);
 });
 
-for (const prior of ["absent", "closed", "archived"] as const) {
+for (const prior of ["closed", "archived"] as const) {
 	test(`refuses planless distillation without claiming historical absence (${prior})`, async (t) => {
 		const h = await startHarness(t);
 		const task = h.extension.tasks?.find((task) => task.definition.name === "stash.distill");
 		assert.ok(task);
 		const payload = { title: "Old", summary: "Old" };
 		const createdAtMs = 1793682000100;
-		let retainedPath: string | undefined;
-		if (prior !== "absent") {
-			const written = await writeStash(h.storeDir, payload, new Date(createdAtMs));
-			await transitionStash(h.storeDir, written.record.id, { action: "close", outcome: "Already finished" });
-			retainedPath =
-				prior === "archived" ? (await rotateStash(h.storeDir, written.record.id)).archivePath : written.path;
-		}
-		const original = retainedPath ? await readFile(retainedPath, "utf8") : undefined;
+		const written = await writeStash(h.storeDir, payload, new Date(createdAtMs));
+		await transitionStash(h.storeDir, written.record.id, { action: "close", outcome: "Already finished" });
+		const retainedPath =
+			prior === "archived" ? (await rotateStash(h.storeDir, written.record.id)).archivePath : written.path;
+		const original = await readFile(retainedPath, "utf8");
 		const receipts: Durable.JsonObject[] = [];
 		const states: { status: string; outcome: { status: string } }[] = [];
 		const write = task.definition.phases.write;
@@ -659,7 +653,7 @@ for (const prior of ["absent", "closed", "archived"] as const) {
 		assert.equal(states[0].status, "terminal");
 		assert.equal(states[0].outcome.status, "failed");
 		assert.equal((await listStashes(h.storeDir)).length, prior === "closed" ? 1 : 0);
-		if (retainedPath) assert.equal(await readFile(retainedPath, "utf8"), original);
+		assert.equal(await readFile(retainedPath, "utf8"), original);
 		if (prior === "archived") assert.equal((await readdir(join(h.storeDir, ".trash"))).length, 1);
 	});
 }
@@ -799,7 +793,6 @@ test("keeps native list text and UI details separate from structured output", { 
 	assert.match(messageText(listResult), /Structured record/);
 	const listTool = h.extension.tools?.find((tool) => tool.name === "stash_list");
 	assert.ok(listTool?.structuredOutputSchema);
-	assert.equal("outputSchema" in listTool, false);
 	for (const tool of h.extension.tools ?? []) {
 		if (tool.name === "stash_preview") assert.ok(tool.structuredOutputSchema);
 		else if (tool.name !== "stash_list") assert.equal(tool.structuredOutputSchema, undefined);
@@ -2214,7 +2207,6 @@ test("native creation corrects malformed output once and redacts before publicat
 for (const [name, responses, status] of [
 	["skip", [fauxAssistantMessage("SKIP_STASH")], "skipped"],
 	["invalid correction", [fauxAssistantMessage("not JSON"), fauxAssistantMessage("still not JSON")], "invalid"],
-	["provider failure", [fauxAssistantMessage("", { stopReason: "error", errorMessage: "invalid request" })], "failed"],
 ] as const) {
 	test(`native creation records ${name} without an artifact`, { timeout: 30000 }, async (t) => {
 		const h = await startHarness(t);

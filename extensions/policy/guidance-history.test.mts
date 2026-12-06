@@ -7,11 +7,9 @@ import {
 	guidanceHistory,
 	guidanceMessage,
 	guidanceRecord,
-	guidanceRecordBytes,
 	messageDigest,
 	parseGuidanceRecord,
 	parseGuidanceRetirement,
-	prepareGuidance,
 	projectGuidance,
 	planGuidance,
 	type GuidanceAnchor,
@@ -19,27 +17,8 @@ import {
 	type GuidanceRecord,
 	type GuidanceSource,
 } from "./guidance-history.ts";
-import { evaluatePrograms, type FactsProgram, type ProgramRule } from "./program.ts";
-import { ObservationState } from "./state.ts";
 
 type Draft = { role: string } & Record<string, unknown>;
-
-function rule(id: string, program: FactsProgram): ProgramRule {
-	return { id, revision: "123456abcdef", program };
-}
-
-function baseRule(id = "guide"): ProgramRule {
-	return rule(id, {
-		phase: "context",
-		when: { op: "gte", path: ["state", "count"], value: 1 },
-		action: { kind: "guide", text: "Inspect the completed outcome." },
-		onUnavailable: "skip",
-		state: {
-			observe: { op: "eq", path: ["outcome", "kind"], value: "success" },
-			once: "period",
-		},
-	});
-}
 
 function user(text: string, timestamp = 1): Draft {
 	return { role: "user", content: [{ type: "text", text }], timestamp };
@@ -85,30 +64,6 @@ const assistant = (text: string, timestamp: number): Draft => ({
 	role: "assistant",
 	content: [{ type: "text", text }],
 	timestamp,
-});
-
-test("prepared guidance does not consume an allowance before persistence", () => {
-	const state = new ObservationState();
-	const policy = baseRule();
-	state.sync([policy], 0);
-	const pin = state.pin(policy.id);
-	assert.ok(pin);
-	assert.equal(state.complete(pin, { outcome: { kind: "success" } }, 1, 1), true);
-	const evaluations = evaluatePrograms([policy], "context", {
-		tool: "",
-		facts: { context: {} },
-		states: Object.fromEntries(state.snapshot(2, 1).map((view) => [view.id, view])),
-		now: 2,
-	});
-	const prepared = prepareGuidance(evaluations, state, 2, 1);
-	assert.ok(prepared);
-	assert.equal(prepared.text, "[policy] Inspect the completed outcome.");
-	assert.deepEqual(prepared.pins, [pin]);
-	assert.equal(state.view(policy.id, 2, 1)?.projected, 0);
-	assert.equal(state.eligible(policy.id, 2, 1), true);
-	assert.equal(state.project(policy.id, 2, 1), true);
-	assert.equal(state.view(policy.id, 2, 1)?.projected, 1);
-	assert.equal(prepareGuidance(evaluations, state, 3, 1), undefined);
 });
 
 test("record identity is deterministic for a retry at the same anchor", () => {
@@ -442,7 +397,6 @@ test("capacity refuses new records without evicting existing ones", () => {
 	assert.equal(byteRefusal.status, "capacity");
 	assert.deepEqual(byteRefusal.history, synthetic);
 	assert.equal(appendGuidance(filled, { ...large, id: "record-second" }).status, "appended");
-	assert.equal(guidanceRecordBytes(large) > 0, true);
 });
 
 test("restoration checks surviving records before capacity and never selects guidance for an oversized ledger", () => {

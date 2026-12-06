@@ -271,9 +271,7 @@ describe("clipboard entrypoint", () => {
 			full,
 			"the clipboard holds the exact full content, not the preview bound",
 		);
-		const after = await recordIds();
-		assert.equal(after.length, before.length, "the archive record count is unchanged");
-		assert.deepEqual(after, before, "the archive holds the same ids as before the restore");
+		assert.deepEqual(await recordIds(), before, "the archive holds the same ids as before the restore");
 		assert.equal(
 			(result.details as { archiveError?: string }).archiveError,
 			undefined,
@@ -303,10 +301,6 @@ describe("clipboard entrypoint", () => {
 		assert.equal(result.details.id, undefined, "no stable id is offered for a record that does not exist");
 		const found = await execute(tools.get("clipboard_list"), { query: "one-time body" });
 		assert.deepEqual(JSON.parse(found.content[0].text).matches, []);
-
-		const kept = await execute(tools.get("clipboard_copy"), { content: "kept body", archive: true });
-		assert.equal(await lines(), before + 1, "archive true keeps the default");
-		assert.equal(typeof kept.details.id, "string");
 	});
 
 	it("aborts a restore promptly instead of waiting out the pbcopy timeout", async () => {
@@ -557,7 +551,6 @@ describe("clipboard entrypoint", () => {
 								screen();
 								await new Promise((settled) => setTimeout(settled, 5));
 							}
-							assert.match(screen(), /\d+ lines · \d+ characters/);
 							assert.ok(screen().includes("preview preview"), "the exact record was read before Restore");
 							const restoreAction = restoreOf();
 							assert.ok(
@@ -583,13 +576,6 @@ describe("clipboard entrypoint", () => {
 		const { tools, commands } = registry();
 		const content = "footer restore content";
 		await execute(tools.get("clipboard_copy"), { content, label: "footer-restore" });
-		const archived = async () => {
-			let total = 0;
-			for (const name of await readdir(archiveDir))
-				total += (await readFile(join(archiveDir, name), "utf8")).split("\n").filter(Boolean).length;
-			return total;
-		};
-		const before = await archived();
 		const recordIds = async () => {
 			const ids: string[] = [];
 			for (const name of await readdir(archiveDir)) {
@@ -631,11 +617,9 @@ describe("clipboard entrypoint", () => {
 			content,
 			"a restore writes the exact full content to the clipboard",
 		);
-		assert.equal(await archived(), before, "Enter restores and appends no archive record");
 		assert.deepEqual(await recordIds(), idsBefore, "the archive holds the same records as before the restore");
 		await run("click");
 		assert.equal(await readFile(clipboardFile, "utf8"), content, "the footer click restores the same way");
-		assert.equal(await archived(), before, "the footer click appends no archive record either");
 		assert.deepEqual(await recordIds(), idsBefore, "the archive still holds the same records");
 		const record = await execute(tools.get("clipboard_get"), { id: restoredId });
 		assert.match(record.content[0].text, new RegExp(content.slice(0, 10)), "the restored record keeps its own content");

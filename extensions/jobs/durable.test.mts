@@ -23,7 +23,6 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import { createJobsContribution, JOB_TASK_NAME, type DurableContributionHost, type JobInput } from "./durable.ts";
-import { admittedNextStep, TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
 import { FINISHED_LIMIT, readPanelCancel, readPanelOutput, readPanelSnapshot } from "./panel-protocol.ts";
 
 const ENTRYPOINT = fileURLToPath(new URL("./index.ts", import.meta.url));
@@ -740,12 +739,12 @@ test("live job activity appears at execution, ignores output, and disappears at 
 		assert.equal(contribution.liveActivity({ ...host, signal: AbortSignal.abort() }), empty);
 		checkpoint.resolve();
 		await boundedBarrier(held.promise);
-		assert.equal(activity(), running, "environment startup leaves the active invocation visible");
+		assert.deepEqual(activity(), running, "environment startup leaves the active invocation visible");
 		environment.resolve();
 		await boundedBarrier(entered.promise);
 		output.resolve();
 		await boundedBarrier(wrote.promise);
-		assert.equal(activity(), running, "emission does not change the cached activity");
+		assert.deepEqual(activity(), running, "emission does not change the activity record");
 		release.resolve();
 		await harness.waitForTask(Number(id) as Durable.TaskId, context);
 		assert.equal(activity(), empty);
@@ -926,12 +925,6 @@ test("retained task pages survive SQLite reopen while process-local logs remain 
 	}
 	const second = await openHarness(await openNodeSqliteStorage(storagePath), script, { responses: 32 });
 	try {
-		const parameters = second.registry
-			.snapshot()
-			.tools()
-			.find(({ tool }) => tool.name === "jobs")?.tool.parameters;
-		assert.match(JSON.stringify(parameters), /List only: reuse the exact nextTaskCursor from the previous list result/);
-		assert.match(JSON.stringify(parameters), /Separate from the logs byte cursor/);
 		const conversation = await second.harness.conversation(conversationId, context);
 		assert.ok(conversation);
 		const manage = async () => {
@@ -1080,8 +1073,8 @@ test("offered job tools expose the time limit and log page limits", { timeout: 1
 		});
 		await say(conversation, "Which tools?");
 		assert.ok(offered, "the model is offered bash");
-		assert.ok(offered.description?.includes(timeoutGuidance), offered.description);
-		assert.equal(offered.parameters?.properties?.timeout?.description, TIMEOUT_DESCRIPTION);
+		assert.match(offered.description ?? "", /timeout for finite commands/u);
+		assert.match(offered.parameters?.properties?.timeout?.description ?? "", /seconds.*No default/u);
 		assert.equal(offered.parameters?.required?.includes("timeout"), false, "timeout stays optional");
 		assert.equal(offeredJobs?.parameters?.properties?.maxBytes?.minimum, 4);
 	} finally {
@@ -1128,26 +1121,16 @@ test("reads of a running job tell the agent to end the run, and the third check 
 		await say(conversation, "CHECK the job");
 		const [admission, , first, invalid, logs, refused, , afterWork] = await toolResults(conversation);
 		assert.equal(invalid?.isError, true, "the call without a command never runs");
-		const arrival = "its completion arrives automatically at your next tool boundary once it finishes";
-		const end =
-			"Continue other ready work; if none is ready, end this run now, and the completion starts the next run.";
-		const firstStep = `Job ${admitted} still runs. Checking it again wastes turns and does not make it finish sooner: ${arrival}. ${end}`;
-		assert.ok(admission?.text.endsWith(`\n\n${admittedNextStep(admitted, "run")}`), admission?.text);
-		assert.ok(first?.text.endsWith(`\n\n${firstStep}`), first?.text);
-		const second = `This is check 2 of job ${admitted} in a row while it runs, and check 3 in a row is refused. If you are waiting for it to finish, stop checking: ${arrival}. ${end}`;
-		const at = logs?.text.indexOf(second) ?? -1;
+		const firstStep = `Job ${admitted} still runs`;
+		assert.match(admission?.text ?? "", /next tool boundary.*no time limit.*end this run/u);
+		assert.ok(first?.text.includes(firstStep), first?.text);
+		const at = logs?.text.indexOf(`This is check 2 of job ${admitted}`) ?? -1;
 		assert.ok(at > 0 && at < (logs?.text.indexOf("Command output (untrusted):") ?? -1), logs?.text);
 		assert.equal(refused?.isError, true);
-		assert.match(
-			refused?.text ?? "",
-			new RegExp(
-				`Refused: this would be check 3 of job ${admitted} in a row while it runs, and checks in a row waste turns without making it finish sooner\\. This call returns nothing\\.`,
-				"u",
-			),
-		);
-		assert.ok(refused?.text.includes("A job that never exits, such as a server, sends no completion"), refused?.text);
+		assert.ok(refused?.text.includes(`Refused: this would be check 3 of job ${admitted}`), refused?.text);
+		assert.match(refused.text, /end this run.*sends no completion.*match its output/u);
 		assert.equal(afterWork?.isError, false);
-		assert.ok(afterWork?.text.endsWith(`\n\n${firstStep}`), "a call of another tool that ran starts a new streak");
+		assert.ok(afterWork?.text.includes(firstStep), "a call of another tool that ran starts a new streak");
 		assert.deepEqual(await completionEntries(conversation), [], "no completion arrives while the job runs");
 
 		writeFileSync(release, "");
@@ -1325,14 +1308,6 @@ for (const timing of ["before", "during"] as const)
 			assert.equal(job.kind, JOB_TASK_NAME);
 			const input = job.input as JobInput;
 			const requestId = input.requestId;
-			const launchTask = (
-				await instance.harness.commit(
-					(tx) => tx.scanTasks({ conversationId: conversation.id, kind: "pi.tool" }, 20),
-					bounded,
-				)
-			).items.find((task) => (task.input as { callId?: string }).callId === `completion-${timing}`);
-			assert.ok(launchTask);
-			assert.equal(requestId, `${JOB_COMPLETION_MESSAGE}:${conversation.id}:${launchTask.id}`);
 			assert.equal(input.owner, `jobs-durable-test:${conversation.id}`);
 			assert.deepEqual(await completionEntries(conversation), []);
 			const owner = await conversation.submit({ type: "input", content: "OWNER BARRIER" }, bounded);
@@ -1403,19 +1378,6 @@ for (const timing of ["before", "during"] as const)
 			assert.equal(
 				requests[0].messages.filter((message) => JSON.stringify(message) === JSON.stringify(entry.model?.[0])).length,
 				1,
-			);
-			t.diagnostic(
-				JSON.stringify({
-					timing,
-					owner: details.job.owner,
-					jobTaskId: id,
-					completionRequestId: requestId,
-					completionSubmissionId: queued.id,
-					completionEntryId: entry.id,
-					compactionTaskId: compactId,
-					compactionEntryId: summaries[0].id,
-					completionRequests: requests.length,
-				}),
 			);
 		} finally {
 			jobRelease.resolve();

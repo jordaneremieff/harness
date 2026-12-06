@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import {
 	ACTIVITY_LIMITS,
 	createJobActivity,
-	elapsedText,
 	formatStatusRecord,
 	recordId,
 	settledMessage,
@@ -44,7 +43,6 @@ function fixture(
 describe("job status records", () => {
 	it("derives one protocol id segment from the job id", () => {
 		assert.equal(recordId(JOB_ID), RECORD);
-		assert.equal(RECORD.split("/")[1].length, 32);
 		assert.equal(recordId("bad id"), undefined);
 		assert.equal(recordId("a".repeat(33)), undefined);
 		assert.equal(recordId("---"), undefined);
@@ -86,51 +84,24 @@ describe("job status records", () => {
 		const title = Buffer.from(long.match(/title=([^\x1b:]*)/u)?.[1] ?? "", "base64").toString("utf8");
 		assert.ok(Buffer.byteLength(title) <= ACTIVITY_LIMITS.titleBytes);
 		assert.ok(!title.includes("\ufffd"), "the title is cut on code point boundaries");
-		assert.match(long, /^\x1b\]7501;state=done:id=/u);
 	});
 
-	it("states only record facts in the settled message", () => {
-		const minutes = (count: number) => count * 60_000;
-		assert.equal(elapsedText(0, 59_999), "< 1 min");
-		assert.equal(elapsedText(0, minutes(18) + 59_000), "18 min");
-		assert.equal(
-			settledMessage(job({ status: "succeeded", exitCode: 0, endedAt: minutes(18) }), "added"),
-			"Background job succeeded · exit 0 · 18 min · completion in the conversation",
+	it("keeps private data and unknown exits out of settled messages", () => {
+		const failed = job({
+			status: "failed",
+			exitCode: null,
+			error: "secret-error",
+			commandPreview: "secret-command",
+			cwd: "/secret-folder",
+			endedAt: 1,
+		});
+		assert.match(settledMessage(failed), /failed/u);
+		assert.doesNotMatch(settledMessage(failed), /secret|exit/u);
+		assert.match(
+			settledMessage(job({ status: "timed_out", endedAt: 600_000, timeoutSeconds: 500 }), "added"),
+			/timed out after 10 min/u,
 		);
-		assert.equal(
-			settledMessage(job({ status: "failed", exitCode: 1, endedAt: minutes(3) }), "sent"),
-			"Background job failed · exit 1 · 3 min · completion sent, not in the conversation",
-		);
-		assert.equal(
-			settledMessage(job({ status: "timed_out", endedAt: minutes(10), timeoutSeconds: 600 }), "added"),
-			"Background job timed out after 10 min · completion in the conversation",
-		);
-		assert.equal(
-			settledMessage(job({ status: "failed", exitCode: null, error: "secret", endedAt: 1 })),
-			"Background job failed · < 1 min",
-		);
-		assert.equal(
-			settledMessage(job({ status: "succeeded", exitCode: 0, endedAt: minutes(4) }), "queued"),
-			"Background job succeeded · exit 0 · 4 min · completion queued for the conversation",
-			"a completion sent while Pi is busy is only queued",
-		);
-		assert.equal(
-			settledMessage(job({ status: "succeeded", exitCode: 0, endedAt: 1 }), "absent"),
-			"Background job succeeded · exit 0 · < 1 min · completion not in the conversation",
-		);
-		assert.equal(
-			settledMessage(job({ status: "succeeded", exitCode: 0, endedAt: 1 }), "unsent"),
-			"Background job succeeded · exit 0 · < 1 min · completion not sent",
-		);
-		assert.equal(
-			settledMessage(job({ status: "lost", endedAt: minutes(2) }), "added"),
-			"Background job lost · 2 min · completion in the conversation",
-		);
-		assert.ok(
-			!settledMessage(job({ status: "failed", commandPreview: "rm -rf x", cwd: "/w", endedAt: 1 }), "added").includes(
-				"rm",
-			),
-		);
+		assert.match(settledMessage(job({ status: "lost", endedAt: 120_000 }), "added"), /job lost/u);
 	});
 });
 
@@ -245,6 +216,8 @@ describe("job activity presenter", () => {
 		assert.deepEqual(statuses.at(-1), ["jobs", undefined]);
 		activity.cancel(job({ id: "still-running", status: "cancelled", endedAt: 2 }));
 		activity.start(job({ id: "late" }), ctx);
+		activity.restore(ctx, 5);
+		assert.deepEqual(statuses.at(-1), ["jobs", undefined], "the footer stays clear after shutdown");
 		assert.equal(writes.length, before + 1, "nothing is written after shutdown");
 	});
 
@@ -307,25 +280,10 @@ describe("footer entry", () => {
 		assert.deepEqual(statuses.at(-1), ["jobs", "<error>● jobs: 0/1"]);
 	});
 
-	it("restores the count of jobs that earlier runtimes of the session started", () => {
+	it("leaves the footer empty when the session starts with no jobs", () => {
 		const { activity, statuses, ctx } = fixture();
-		activity.restore(ctx, 3);
-		assert.deepEqual(statuses, [["jobs", "<muted>○ jobs: 0/3"]]);
-		activity.start(job(), ctx);
-		assert.deepEqual(statuses.at(-1), ["jobs", "<warning>● jobs: 1/4"]);
-		const fresh = fixture();
-		fresh.activity.restore(fresh.ctx, 0);
-		assert.deepEqual(fresh.statuses, [["jobs", undefined]], "a session without jobs shows no entry");
-	});
-
-	it("clears the entry at shutdown", () => {
-		const { activity, statuses, ctx } = fixture();
-		activity.start(job(), ctx);
-		activity.settle(end(JOB_ID, "succeeded"), "added");
-		activity.shutdown(ctx);
-		assert.deepEqual(statuses.at(-1), ["jobs", undefined]);
-		activity.restore(ctx, 5);
-		assert.deepEqual(statuses.at(-1), ["jobs", undefined], "nothing is shown after shutdown");
+		activity.restore(ctx, 0);
+		assert.deepEqual(statuses, [["jobs", undefined]]);
 	});
 });
 

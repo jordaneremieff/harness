@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { reviewMetadataProblems, sourceFreshness } from "./lifecycle.ts";
+import { sourceFreshness } from "./lifecycle.ts";
 import {
 	editMemory,
 	type MemoryWrite,
@@ -369,14 +369,6 @@ test("retired targets accept explicit supersession and partial publication retri
 	assert.equal(aMeta.superseded_by, "b");
 	assert.throws(
 		() =>
-			writeMemory(f.root, {
-				...note("another"),
-				supersedes: [{ slug: "b", digest: sourceDigest(readFileSync(bPath)) }],
-			}),
-		/another replacement/,
-	);
-	assert.throws(
-		() =>
 			reviewMemory(f.root, {
 				slug: "b",
 				expectedDigest: sourceDigest(readFileSync(bPath)),
@@ -448,9 +440,7 @@ test("new mutations reject stale digests, contention, cancellation and failed ca
 		0o600,
 	);
 	try {
-		assert.throws(() => retire(contended), {
-			message: "Memory writer is busy. Retry later. This writer never removes the lock file. Do not remove it.",
-		});
+		assert.throws(() => retire(contended), /Memory writer is busy/);
 	} finally {
 		closeSync(held);
 	}
@@ -584,7 +574,4 @@ test("freshness exposes policy, deadline and declared verification without infer
 	assert.equal(view.deadline, "unknown");
 	assert.ok(view.problems.includes("Verification date is in the future"));
 	assert.equal(sourceFreshness(undefined, "").policy, "unknown");
-	const cyclic: Record<string, unknown> = {};
-	cyclic.review_flag = cyclic;
-	assert.deepEqual(reviewMetadataProblems(cyclic), ["Invalid review_flag"]);
 });

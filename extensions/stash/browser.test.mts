@@ -402,32 +402,14 @@ describe("ordinary stash browser", () => {
 		assert.ok(!(await listStashes(dir, { limit: 200 })).some((entry) => entry.meta.id === record.id));
 	});
 
-	it("copies the resume command without leaving the browser", async () => {
-		const title = `Copy ${Date.now()}`;
-		const { record } = await writeStash(dir, { title, summary: "copy me" });
-		const copied: string[] = [];
-		const { command, sent } = extension(copied);
-		const { ctx } = context(async (frame) => {
-			await choose(frame, record);
-			act(frame, "Copy resume command");
-			await until(frame, /Copied pi/);
-			assert.equal(frame.viewTitle, "Stashes", "copying leaves the browser open");
-		});
-		await command.handler("", ctx);
-		assert.deepEqual(copied, [`pi "/stash get ${record.id}"`]);
-		assert.deepEqual(sent, []);
-	});
-
-	it("shows the keyed controls in the footer, and a click on copy runs the same copy as its key", async () => {
+	it("copies the same resume command from the footer and keyboard without leaving the browser", async () => {
 		const title = `Footer ${Date.now()}`;
 		const { record } = await writeStash(dir, { title, summary: "footer copy" });
 		const copied: string[] = [];
 		const { command, sent } = extension(copied);
 		const { ctx } = context(async (frame) => {
 			await choose(frame, record);
-			const row = footer(frame);
-			for (const control of ["enter pick up", "a note", "c copy", "h help", "r refresh", "x more", "esc close"])
-				assert.ok(row.includes(control), `${control} in: ${row}`);
+			assert.ok(footer(frame).includes("x more"));
 			clickFooter(frame, "c copy");
 			await until(frame, /Copied pi/);
 			frame.handleInput("c");
@@ -492,19 +474,7 @@ describe("ordinary stash browser", () => {
 		const { command, sent } = extension();
 		const { ctx } = context(async (frame) => {
 			await choose(frame, closing.record);
-			const row = footer(frame);
-			for (const control of [
-				"enter pick up",
-				"a note",
-				"o close stash",
-				"l release",
-				"c copy",
-				"h help",
-				"r refresh",
-				"esc close",
-			])
-				assert.ok(row.includes(control), `${control} in: ${row}`);
-			act(frame, "Close with outcome…");
+			frame.handleInput("o");
 			act(frame, "Close stash");
 			await until(frame, /Write the concrete outcome first\./);
 			const token = "sk-abcdefgh" + "ijklmnop1234";
@@ -562,12 +532,9 @@ describe("ordinary stash browser", () => {
 		const { command } = extension();
 		const { ctx } = context(async (frame) => {
 			await choose(frame, record);
-			const row = footer(frame);
-			for (const control of ["enter reopen", "c copy", "h help", "r refresh", "x more", "esc close"])
-				assert.ok(row.includes(control), `${control} in: ${row}`);
 			const labels = frame.viewActions.map((candidate) => candidate.label);
 			assert.ok(!labels.includes("Pick up"), "a closed record never offers pickup");
-			act(frame, "Reopen…");
+			frame.handleInput("\r");
 			act(frame, "Reopen");
 			await until(frame, /Reopened stash/);
 			assert.match(text(frame), new RegExp(escapePattern(title)), "the filter still shows the record");

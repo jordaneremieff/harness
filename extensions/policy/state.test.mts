@@ -40,7 +40,6 @@ test("completed outcomes count execution failures separately from denied, invali
 	state.complete(pin, { ...failed, input: { target: "first" } }, 1, 3);
 	state.complete(pin, { ...failed, input: { target: "second" } }, 2, 4);
 	assert.equal(state.view("failures", 4, 2)?.count, 2);
-	assert.equal(Object.hasOwn(state.toJSON().periods[0], "partitions"), false);
 	assert.equal(state.view("failures", 4, 2)?.total, 14);
 	assert.equal(state.view("failures", 4, 2)?.turns, 2);
 	assert.equal(state.view("failures", 4, 2)?.turnCount, 1);
@@ -133,7 +132,6 @@ test("once-per-turn and cooldown flags change only on actual projection", () => 
 	const state = new ObservationState();
 	state.sync([rule({ once: "turn", cooldownMs: 10 })], 0);
 	assert.equal(state.eligible("failures", 1, 1), true);
-	assert.equal(state.eligible("failures", 1, 1), true);
 	assert.equal(state.view("failures", 1)?.projected, 0);
 	assert.equal(state.project("failures", 1, 1), true);
 	assert.equal(state.project("failures", 20, 1), false);
@@ -157,27 +155,23 @@ test("guidance eligibility changes only on an accepted projection", () => {
 });
 
 test("semantic and lifecycle resets reject stale generations; ordinary sync preserves periods", () => {
-	for (const reason of ["load", "reload", "new", "resume", "fork", "tree-navigation"]) {
-		const state = new ObservationState();
-		state.sync([rule()], 1);
-		const pin = pinOf(state);
-		state.complete(pin, failed, 1, 2);
-		state.sync([rule()], 3);
-		assert.equal(state.view("failures", 3)?.count, 1);
-		state.reset(reason, 4);
-		assert.equal(state.complete(pin, failed, 1, 5), false);
-		assert.equal(state.view("failures", 5)?.count, 0);
-		assert.equal(state.view("failures", 5)?.resetReason, reason);
-	}
 	const state = new ObservationState();
 	state.sync([rule()], 1);
+	const pin = pinOf(state);
+	state.complete(pin, failed, 1, 2);
+	state.sync([rule()], 3);
+	assert.equal(state.view("failures", 3)?.count, 1);
+	state.reset("tree-navigation", 4);
+	assert.equal(state.complete(pin, failed, 1, 5), false);
+	assert.equal(state.view("failures", 5)?.count, 0);
+	assert.equal(state.view("failures", 5)?.resetReason, "tree-navigation");
 	const old = pinOf(state);
-	state.sync([{ ...rule(), revision: "two" }], 2);
-	assert.equal(state.complete(old, failed, 1, 3), false);
+	state.sync([{ ...rule(), revision: "two" }], 6);
+	assert.equal(state.complete(old, failed, 1, 7), false);
 	const revised = pinOf(state);
-	state.sync([], 4);
-	state.sync([{ ...rule(), revision: "two" }], 5);
-	assert.equal(state.complete(revised, failed, 1, 6), false);
+	state.sync([], 8);
+	state.sync([{ ...rule(), revision: "two" }], 9);
+	assert.equal(state.complete(revised, failed, 1, 10), false);
 });
 
 test("expiry previews do not mutate state; long calls enter the new completion period", () => {

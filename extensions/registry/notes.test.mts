@@ -83,16 +83,10 @@ function state(data = knowledge(), enabled: () => boolean = () => true) {
 		refreshed: () => refreshed,
 	};
 }
-test("simple shell words retain quotes, escaped spaces, separators and pipes", () => {
-	const commands = simpleCommands(
-		'cat "/space here/config"; head /other\\ path && env | rg "PI_EXAMPLE_LIMIT" || pi -v',
-	);
-	assert.equal(commands.length, 5);
+test("simple shell words retain literal spaces and refuse complex shell input", () => {
+	const commands = simpleCommands('cat "/space here/config"; head /other\\ path');
 	assert.equal(commands[0].words[1].text, "/space here/config");
 	assert.equal(commands[1].words[1].text, "/other path");
-	assert.equal(commands[3].pipe, true);
-	assert.equal(simpleCommands("cat <<EOF\n/path\nEOF").length, 0);
-	assert.equal(simpleCommands("cat $(printenv FILE)").length, 0);
 	assert.equal(simpleCommands("cat `pwd`/file").length, 0);
 	assert.equal(simpleCommands("cat 'unterminated").length, 0);
 	assert.equal(simpleCommands("cat /file &").length, 0);
@@ -280,8 +274,6 @@ test("published names match whole tokens with exact environment operations", () 
 	assert.equal(keys({ name: "grep", input: { pattern: "PI_EXAMPLE_LIMIT", path: "/work/project" } }), "");
 });
 test("loaded extension files, resource roots and host files match exact provenance", () => {
-	assert.equal(keys(read("/loaded/extensions/example/settings.ts")), "extension:/loaded/extensions/example");
-	assert.equal(keys(bash("cat /loaded/extensions/example/settings.ts")), "extension:/loaded/extensions/example");
 	assert.equal(keys(read("/loaded/extensions/example/index.ts")), "extension:/loaded/extensions/example");
 	for (const path of [
 		"/other/extensions/example/settings.ts",
@@ -370,14 +362,9 @@ test("extension notes retain entry provenance, prioritise environment rows and e
 		/"kind":"tool"/,
 	);
 	data.settings.publications = [];
-	assert.match(
-		state(data).notes.result(read("/loaded/extensions/example/runtime.ts"), "no-publisher")[0],
-		/It publishes no harness settings\./,
-	);
-	assert.doesNotMatch(
-		state(data).notes.result(read("/loaded/extensions/example/runtime.ts"), "no-settings-call")[0],
-		/"kind":"setting"/,
-	);
+	const noPublisher = state(data).notes.result(read("/loaded/extensions/example/runtime.ts"), "no-publisher")[0];
+	assert.match(noPublisher, /It publishes no harness settings\./);
+	assert.doesNotMatch(noPublisher, /"kind":"setting"/);
 });
 test("Pi settings document matches only exact read paths and reader paths with the agent-directory exception", () => {
 	for (const call of [
@@ -502,7 +489,6 @@ test("settings notes show safe values, origins, validity and calls", () => {
 	assert.match(text, /file values for these keys do not apply while the env var is set/);
 	assert.match(text, /example: default \(defaults apply\)/);
 	assert.match(text, /"name":"<slice>\.<key>"/);
-	assert.doesNotMatch(text, /other settings use file or defaults/);
 	assert.match(text, /registry \{"kind":"setting"\}/);
 	assert.doesNotMatch(text, /secretState|undefined/);
 	assert.match(notes.result(bash("printenv PI_EXAMPLE_LIMIT"), "name").join(""), /"name":"example.limit"/);

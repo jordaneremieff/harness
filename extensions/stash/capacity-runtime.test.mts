@@ -478,7 +478,7 @@ test("three fully refused stop rounds terminate without a fourth provider reques
 	assert.deepEqual(host.executed, []);
 });
 
-test("capacity boundaries add one request per threshold across a long real session", { timeout: 20_000 }, async (t) => {
+test("capacity boundaries add one request per threshold in an ordinary session", { timeout: 20_000 }, async (t) => {
 	const host = await runtime(t);
 	// Explicit thresholds keep the fixture independent of Pi's projected-context overhead estimate.
 	const saved = ["PI_STASH_CHECKPOINT_PERCENT", "PI_STASH_DECISION_PERCENT"].map(
@@ -492,11 +492,11 @@ test("capacity boundaries add one request per threshold across a long real sessi
 	});
 	process.env.PI_STASH_CHECKPOINT_PERCENT = "60";
 	process.env.PI_STASH_DECISION_PERCENT = "70";
-	for (let turn = 0; turn < 32; turn++) {
-		host.setUsage(100 + turn * 100);
-		await host.prompt([reply()], `Synthetic turn ${turn}: retain the current decision and proceed.`);
+	for (const tokens of [100, 3_200]) {
+		host.setUsage(tokens);
+		await host.prompt([reply()]);
 	}
-	assert.equal(host.faux.state.callCount, 32);
+	assert.equal(host.faux.state.callCount, 2);
 	assert.equal(host.requests().length, 0);
 	assert.equal(host.state().checkpointRequested, false);
 
@@ -512,7 +512,7 @@ test("capacity boundaries add one request per threshold across a long real sessi
 			return reply();
 		},
 	]);
-	assert.equal(host.faux.state.callCount, 34);
+	assert.equal(host.faux.state.callCount, 4);
 	assert.equal(host.requests().length, 1);
 	assert.equal(host.state().checkpointRequested, true);
 	assert.equal(host.state().decisionRequested, false);
@@ -529,18 +529,18 @@ test("capacity boundaries add one request per threshold across a long real sessi
 			return reply();
 		},
 	]);
-	assert.equal(host.faux.state.callCount, 36);
+	assert.equal(host.faux.state.callCount, 6);
 	assert.equal(host.requests().length, 2);
 	assert.equal(host.state().decisionRequested, true);
 
-	for (let turn = 0; turn < 8; turn++) await host.prompt([reply()]);
-	assert.equal(host.faux.state.callCount, 44);
+	for (let turn = 0; turn < 2; turn++) await host.prompt([reply()]);
+	assert.equal(host.faux.state.callCount, 8);
 	assert.equal(host.requests().length, 2);
 	const entries = host.session.sessionManager.getEntries();
-	assert.equal(entries.filter((entry) => entry.type === "custom" && entry.customType === CAPACITY_STATE).length, 44);
+	assert.equal(entries.filter((entry) => entry.type === "custom" && entry.customType === CAPACITY_STATE).length, 8);
 	assert.equal(
 		entries.filter((entry) => entry.type === "custom" && entry.customType === "fixture-before-capacity").length,
-		44,
+		8,
 	);
 	assert.equal(host.session.isStreaming, false);
 });

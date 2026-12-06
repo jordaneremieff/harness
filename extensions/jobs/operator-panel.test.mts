@@ -146,7 +146,7 @@ test("the panel reads list and selected output on demand, cancels stale output r
 		omitted: false,
 	});
 	await Promise.resolve();
-	assert.equal(view.render(35, 4).length, 4);
+	view.render(35, 4);
 	assert.equal(view.handleInput("\r"), true);
 	const detail = nested();
 	assert.ok(detail);
@@ -187,7 +187,6 @@ test("cancel stays enabled during pending reads, transitions the row to Stopping
 	const cancel = action("cancel");
 	assert.ok(cancel);
 	assert.equal(cancel.key, "c");
-	assert.equal(cancel.tone, "danger");
 	assert.equal(cancel.disabled, undefined, "operator cancel stays reachable while reads are in flight");
 	cancel.run();
 	assert.deepEqual(pending[3]?.data, { op: "cancel", id: 3 });

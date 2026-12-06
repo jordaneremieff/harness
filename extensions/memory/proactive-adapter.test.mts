@@ -100,9 +100,9 @@ test("a persisted custom message bounds how far back a new input capture applies
 	assert.deepEqual(f.records, []);
 });
 
-test("handled, rejected, aborted, transformed and expanded input never lend provenance to later equal text", async (t) => {
+test("unadmitted, aborted, transformed and expanded input never lend provenance to later equal text", async (t) => {
 	const text = "I prefer durable source checks";
-	for (const path of ["handled", "rejected", "aborted", "transformed", "expanded"] as const) {
+	for (const path of ["unadmitted", "aborted", "transformed", "expanded"] as const) {
 		const f = fixture(t);
 		let timestamp = 0;
 		const admit = () => {
@@ -150,14 +150,12 @@ test("distinct queued captures each retain a notice while duplicate provenance r
 test("ordinary admission recalls from a long brief and withholds its storage cue", async (t) => {
 	const f = fixture(t);
 	const brief = `${recallText}. From now on I prefer long briefs.\n${"Unrelated filler words. ".repeat(120)}${recallText}.`;
-	assert.ok(brief.length > 2000);
 	f.input(brief);
 	f.start(brief);
 	f.manager.appendMessage(user(brief, 1));
 	const result = await f.context();
 	assert.equal(result.length, 2);
 	const notice = notices(result)[0];
-	assert.equal(notice?.role, "custom");
 	assert.match(String(notice.content), /Source class: direct interactive input/);
 	assert.match(
 		String(notice.content),

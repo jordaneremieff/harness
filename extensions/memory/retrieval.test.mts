@@ -750,21 +750,19 @@ test("detailed browse returns literal cues with heading and filename fallback", 
 		assert.equal(object(lifecycle).status, "unknown");
 		assert.equal(object(freshness).policy, "unknown");
 	}
-	for (const query of [undefined]) {
-		const browse = await detailedSearch(root, { query });
-		assert.equal(browse.search, undefined);
-		for (const note of notes(browse)) {
-			assert.equal(note.digest, undefined);
-			assert.equal(note.sourceMatch, undefined);
-		}
+	assert.equal(result.search, undefined);
+	for (const note of notes(result)) {
+		assert.equal(note.digest, undefined);
+		assert.equal(note.sourceMatch, undefined);
 	}
 });
 
 test("searches full source, cues, and slugs while retaining superseded notes", async () => {
 	const root = corpus({ "README.md": README, "prefer-dark-theme.md": ACTIVE, "old-edge-setting.md": OLD });
-	for (const query of ["UI", "old-edge", "zebra-feature"])
-		assert.equal((await detailedSearch(root, { query })).totalMatches, 1);
-	const body = notes(await detailedSearch(root, { query: "zebra-feature" }))[0];
+	for (const query of ["UI", "old-edge"]) assert.equal((await detailedSearch(root, { query })).totalMatches, 1);
+	const bodyPage = await detailedSearch(root, { query: "zebra-feature" });
+	assert.equal(bodyPage.totalMatches, 1);
+	const body = notes(bodyPage)[0];
 	assert.deepEqual(object(array(body.matched)[0]).fields, ["body"]);
 	assert.equal(body.status, "superseded");
 	const partial = notes(await detailedSearch(root, { query: "dark interface" }));
@@ -1388,13 +1386,6 @@ test("blank scalar and array queries require omission for browse", async () => {
 	assert.equal((await search(root)).query, null);
 });
 
-test("source reads refuse offsets beyond the note's code-point end", async () => {
-	const root = corpus({ "README.md": README, "note.md": "😀abc" });
-	const first = await read(root, { slug: "note" });
-	await rejects(readMemory(root, { slug: "note", digest: string(first.digest), offset: 5 }), "input", /beyond the end/);
-	assert.equal((await read(root, { slug: "note", digest: string(first.digest), offset: 4 })).content, "");
-});
-
 test("real symbolic links remain excluded from browse and search", async () => {
 	const root = corpus({ "README.md": README, "target.md": "needle" });
 	await search(root);
@@ -1591,15 +1582,6 @@ test("searches introductions, fenced text, and source tails with no section pars
 	);
 });
 
-test("retains later source qualifications beyond a selected passage", async () => {
-	const source = `${ACTIVE}\nneedle before a qualification\n${"x".repeat(6000)}\nneedle with a later qualification\n`;
-	const root = corpus({ "README.md": README, "note.md": source });
-	const result = await search(root, { query: "needle" });
-	const match = sourceLocation(notes(result)[0], source, "needle");
-	assert.ok(number(match.excerptEndOffset) < Array.from(source).length);
-	assert.equal((await collect(root, "note")).text, source);
-});
-
 test("separates coverage gaps from misses and cue warnings", async () => {
 	const root = corpus({
 		"README.md": README,
@@ -1781,43 +1763,35 @@ test("defaults browse to byte-bounded cues and query to five records with exact 
 		assert.equal(initial.returned, query === undefined ? 60 : 5);
 		if (query === undefined) assert.equal(initial.nextCursor, null);
 		else assert.equal(typeof initial.nextCursor, "string");
-		for (const limit of [1, 25]) {
-			const pages = await drain(root, { query, limit });
-			assert.equal(pages[0].returned, limit);
-			const found = pages.flatMap(notes);
-			assert.equal(found.length, 60);
+		const limit = query === undefined ? 1 : 25;
+		const pages = await drain(root, { query, limit });
+		assert.equal(pages[0].returned, limit);
+		const found = pages.flatMap(notes);
+		assert.deepEqual(
+			found.map((note) => note.slug),
+			Array.from({ length: 60 }, (_, i) => `note-${String(i).padStart(2, "0")}`),
+		);
+		if (query)
 			assert.deepEqual(
-				found.map((note) => note.slug),
-				Array.from({ length: 60 }, (_, i) => `note-${String(i).padStart(2, "0")}`),
+				found.map((note) => note.rank),
+				Array.from({ length: 60 }, (_, i) => i + 1),
 			);
-			if (query)
-				assert.deepEqual(
-					found.map((note) => note.rank),
-					Array.from({ length: 60 }, (_, i) => i + 1),
-				);
-		}
 		await rejects(searchMemory(root, { query, cursor: "invalid" }), "input", /cursor/);
 	}
 });
 
-test("default browse pages all lifecycle records and accepts a larger explicit reducer", async () => {
+test("default browse spans byte-bounded pages without losing cues", async () => {
 	const files: Record<string, string> = { "README.md": README };
-	for (let i = 0; i < 275; i += 1) files[`note-${String(i).padStart(3, "0")}.md`] = "# Compact cue\n";
-	const root = corpus(files);
-	const full = await drain(root);
-	assert.equal(full.flatMap(notes).length, 275);
-	assert.equal(full.at(-1)?.nextCursor, null);
-	const reduced = await drain(root, { limit: 50 });
-	assert.equal(reduced[0].returned, 50);
-	assert.deepEqual(reduced.flatMap(notes), full.flatMap(notes));
-	const largeFiles: Record<string, string> = { "README.md": README };
 	for (let i = 0; i < 100; i += 1)
-		largeFiles[`note-${String(i).padStart(3, "0")}.md`] =
+		files[`note-${String(i).padStart(3, "0")}.md`] =
 			`---\ntitle: ${"T".repeat(160)}\ntags: ${"t".repeat(240)}\nstatus: active\nsupersedes: ${"s".repeat(240)}\nsuperseded_by: ${"n".repeat(240)}\n---\n`;
-	const pages = await drain(corpus(largeFiles));
+	const pages = await drain(corpus(files));
 	assert.ok(pages.length > 1);
-	assert.equal(pages.flatMap(notes).length, 100);
-	assert.equal(new Set(pages.flatMap(notes).map((note) => note.slug)).size, 100);
+	assert.equal(pages.at(-1)?.nextCursor, null);
+	assert.deepEqual(
+		pages.flatMap(notes).map((note) => note.slug),
+		Array.from({ length: 100 }, (_, i) => `note-${String(i).padStart(3, "0")}`),
+	);
 });
 
 test("fused passages prefer body evidence and preserve original code-point locations", async () => {

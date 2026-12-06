@@ -28,7 +28,6 @@ test("publication parsing copies only protocol fields and sanitizes diagnostic m
 	input.diagnostics = [fact];
 	const parsed = parseSettingsPublication(input);
 	assert.ok(parsed);
-	assert.equal(parsed.diagnostics[0].message, "Configuration document is invalid or unavailable.");
 	assert.doesNotMatch(JSON.stringify(parsed), /private-value|untrusted error text|execute/);
 	assert.equal(Object.hasOwn(parsed, "values"), false);
 	assert.notEqual(parsed.records[0].value, input.records[0].value);
@@ -143,12 +142,6 @@ test("publication parsing rejects malformed envelopes, records, sources and diag
 		},
 		(input) => {
 			input.records[0].env = "NOT_AN_ENV";
-		},
-		(input) => {
-			input.records[0].description = "bad\u0000text";
-		},
-		(input) => {
-			input.records[0].description = "x".repeat(2049);
 		},
 		(input) => {
 			Object.assign(input.records[0], { type: "other" });

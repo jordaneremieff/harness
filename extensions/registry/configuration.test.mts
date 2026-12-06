@@ -116,21 +116,17 @@ test("setting queries inspect fresh public snapshots, origins and diagnostics wi
 		assert.deepEqual(rows[0].constraints, { min: 1, max: 20 });
 		assert.match(first.text, /default: 2\n {2}constraints: min 1; max 20\n {2}applies: next use/);
 		assert.match(first.text, /example.unknown: file unknown/);
-		assert.equal(typeof first.details.cursor, "string");
-		const continuation = await inspect({ cursor: first.details.cursor });
-		assert.equal(continuation.outcome, "ok", "observation time does not invalidate cursors");
-		assert.equal(verify(continuation)[0].secretState, "set");
-		assert.equal(Object.hasOwn(verify(continuation)[0], "value"), false);
-		assert.equal(Object.hasOwn(verify(continuation)[0], "default"), false);
-		assert.match(continuation.text, /default: env-only\n {2}applies: reload/);
 		const originalCursor = first.details.cursor;
+		assert.equal(typeof originalCursor, "string");
 		current.source.observedAt = "2026-01-02T00:00:00.000Z";
 		current.source.digest = "a".repeat(64);
-		assert.equal(
-			(await inspect({ cursor: originalCursor })).outcome,
-			"ok",
-			"observation time and document digest do not enter fingerprints",
-		);
+		const continuation = await inspect({ cursor: originalCursor });
+		assert.equal(continuation.outcome, "ok", "observation time and document digest do not enter fingerprints");
+		const [secret] = verify(continuation);
+		assert.equal(secret.secretState, "set");
+		assert.equal(Object.hasOwn(secret, "value"), false);
+		assert.equal(Object.hasOwn(secret, "default"), false);
+		assert.match(continuation.text, /default: env-only\n {2}applies: reload/);
 		current.declaration.fields.count.apply = "restart";
 		assert.equal(
 			(await inspect({ cursor: originalCursor })).outcome,
@@ -146,15 +142,17 @@ test("setting queries inspect fresh public snapshots, origins and diagnostics wi
 			message: "Selected input is invalid; the safe default is in effect.",
 		});
 		const rejected = await inspect({ name: "example.count", kind: "setting" });
-		assert.equal(verify(rejected)[0].status, "invalid");
-		assert.equal(verify(rejected)[0].value, 2);
-		assert.equal((verify(rejected)[0].diagnostics as unknown[]).length, 1);
+		const [fallback] = verify(rejected);
+		assert.equal(fallback.status, "invalid");
+		assert.equal(fallback.value, 2);
+		assert.equal((fallback.diagnostics as unknown[]).length, 1);
 		assert.equal((await inspect({ cursor: originalCursor })).outcome, "stale_cursor");
 		current.records[0] = { ...current.records[0], value: 5, status: "valid", origin: "file" };
 		current.diagnostics.pop();
 		const file = await inspect({ kind: "setting", search: "bounded" });
-		assert.equal(verify(file)[0].origin, "file");
-		assert.equal(verify(file)[0].value, 5);
+		const [fromFile] = verify(file);
+		assert.equal(fromFile.origin, "file");
+		assert.equal(fromFile.value, 5);
 		assert.deepEqual(
 			verify(await inspect({ kind: "setting", search: "count BOUNDED pi_example" })).map((record) => record.name),
 			["example.count"],

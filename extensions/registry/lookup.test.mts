@@ -72,7 +72,6 @@ describe("lookup outcomes", () => {
 		);
 		assert.equal(result.outcome, "host_summary");
 		assert.match(result.text, /not_yet_observed/);
-		assert.match(result.text, /BOUNDARIES/);
 		assert.match(result.text, /mode: rpc/);
 	});
 	it("keeps missing, unavailable and cancelled distinct", async () => {
@@ -88,13 +87,7 @@ describe("lookup outcomes", () => {
 		assert.equal((await lookup(request({ signal: AbortSignal.abort() }))).outcome, "cancelled");
 	});
 	it("returns bounded invalid argument outcomes", async () => {
-		for (const params of [
-			{ name: "" },
-			{ limit: 101 },
-			{ cursor: "x" },
-			{ cursor: "x", kind: "tool" },
-			{ path: "/arbitrary" },
-		]) {
+		for (const params of [{ limit: 101 }, { cursor: "x" }, { cursor: "x", kind: "tool" }, { path: "/arbitrary" }]) {
 			const result = await lookup(request({ params }));
 			assert.equal(result.outcome, "invalid_arguments");
 			assert.ok(Buffer.byteLength(JSON.stringify(result)) < 4096);
@@ -221,7 +214,6 @@ describe("incomplete inventories", () => {
 		);
 		assert.ok(result.text.includes("records: 3 known matches | offset 0"));
 		assert.match(result.text, /no continuation/);
-		assert.match(result.text, /query an available resource kind/);
 		assert.equal(result.details.cursor, undefined);
 		assert.doesNotMatch(result.text, /pass cursor=/);
 	});

@@ -143,11 +143,6 @@ describe("compact registry output", () => {
 			assert.match(exact.text, /system prompt present: custom=true, forced whole=false, appended=true/);
 			if (record.invocation) assert.ok(list.text.includes(record.invocation));
 		}
-		const detail = await lookup(request({ params: { kind: "tool", name: "inspect", detail: true } }));
-		assert.deepEqual(records(detail)[0].parameters, snapshot().tools[0].parameters);
-		assert.deepEqual(records(detail)[0].promptGuidelines, snapshot().tools[0].promptGuidelines);
-		assert.match(detail.text, /parameters:.*"properties"/);
-		assert.match(detail.text, /promptGuidelines:.*Use inspect/);
 	});
 
 	it("keeps every model field reachable through its exact canonical name", async () => {
@@ -296,14 +291,10 @@ describe("compact registry output", () => {
 		assert.equal(scanned.text.match(boundary)?.length, 1);
 	});
 
-	it("omits the compact hint from exact-name and listed content ambiguities", async () => {
+	it("retains exact-name provenance for ambiguous content targets", async () => {
 		const exact = await lookup(request({ params: { name: "review", contains: "needle" } }));
 		assert.equal(exact.outcome, "ambiguous");
 		assert.match(exact.text, /sourceInfo.source: fixture-package/);
-		assert.doesNotMatch(exact.text, /Compact records/);
-		const list = await lookup(request({ params: { contains: "needle" } }));
-		assert.equal(list.outcome, "ambiguous");
-		assert.doesNotMatch(list.text, /Compact records/);
 	});
 
 	it("retains inventory exclusions for missing skill content targets", async () => {

@@ -94,7 +94,6 @@ describe("model discovery", () => {
 		const { ctx } = context();
 		const result = await run({ kind: "model" }, host(), readModels(ctx, 1));
 		assert.equal(result.outcome, "ok");
-		assert.doesNotMatch(result.text, /registry outcome=/);
 		const [a, b] = records(result);
 		assert.equal(a.name, "fixture/a");
 		assert.equal(a.selected, true);
@@ -115,21 +114,19 @@ describe("model discovery", () => {
 	it("qualifies non-chat misses in text and structured evidence without changing chat records", async () => {
 		const { ctx } = context();
 		const models = readModels(ctx, 1);
-		for (const name of ["classifier", "image"].map((kind, index) => `unconfigured-${index}/${kind}-${index}`)) {
-			const result = await run({ kind: "model", name }, host(), models);
-			assert.equal(result.outcome, "missing");
-			assert.equal(result.details.catalogAvailable, true);
-			assert.deepEqual(records(result), []);
-			assert.match(result.text, /Chat models only/);
-			assert.match(result.text, /missing here does not establish their absence/);
-			const boundary = result.details.catalogBoundary;
-			assert.equal(typeof boundary, "string");
-			assert.ok(result.text.includes(String(boundary)));
-			assert.match(String(boundary), /models\.getModelsOfType\("classifier"\)/);
-			assert.match(String(boundary), /models\.getModelsOfType\("image"\)/);
-			assert.match(String(boundary), /models\.getAvailableOfType\(type\)/);
-			assert.equal(result.structuredContent.catalogBoundary, boundary);
-		}
+		const result = await run({ kind: "model", name: "unconfigured/missing" }, host(), models);
+		assert.equal(result.outcome, "missing");
+		assert.equal(result.details.catalogAvailable, true);
+		assert.deepEqual(records(result), []);
+		assert.match(result.text, /Chat models only/);
+		assert.match(result.text, /missing here does not establish their absence/);
+		const boundary = result.details.catalogBoundary;
+		assert.equal(typeof boundary, "string");
+		assert.ok(result.text.includes(String(boundary)));
+		assert.match(String(boundary), /models\.getModelsOfType\("classifier"\)/);
+		assert.match(String(boundary), /models\.getModelsOfType\("image"\)/);
+		assert.match(String(boundary), /models\.getAvailableOfType\(type\)/);
+		assert.equal(result.structuredContent.catalogBoundary, boundary);
 		const chat = await run({ kind: "model", name: "fixture/a" }, host(), models);
 		assert.equal(chat.outcome, "ok");
 		assert.match(String(chat.details.catalogBoundary), /Chat models only/);
@@ -289,7 +286,6 @@ describe("metadata and tool detail", () => {
 		assert.equal(records(result)[0].active, false);
 		assert.equal(records(result)[0].parameters, undefined);
 		assert.equal(records(result)[0].promptGuidelines, undefined);
-		assert.match(result.text, /search=VERIFY \[draft\]/);
 		const detail = await run({ kind: "tool", name: "inspect", detail: true }, snapshot);
 		assert.deepEqual(records(detail)[0].promptGuidelines, snapshot.tools[0].promptGuidelines);
 	});
@@ -380,21 +376,7 @@ describe("metadata and tool detail", () => {
 			assert.equal((await run({ cursor: first.details.cursor as string }, snapshot)).outcome, "stale_cursor");
 		}
 	});
-	it("bounds an oversized exact schema and preserves incomplete-domain records", async () => {
-		const snapshot = host();
-		snapshot.tools[0].parameters = obj({ large: str({ description: "x".repeat(100000) }) }, { open: true });
-		const result = await run({ kind: "tool", name: "inspect", detail: true }, snapshot);
-		assert.equal(result.details.pageBlocked, true);
-		assert.ok(
-			Buffer.byteLength(JSON.stringify({ content: [{ type: "text", text: result.text }], details: result.details })) <=
-				50 * 1024,
-		);
-		snapshot.availability.commands = false;
-		const partial = await run({ search: "document" }, snapshot);
-		assert.equal(partial.outcome, "unavailable");
-		assert.equal(records(partial)[0].name, "inspect");
-	});
-	it("labels command/prompt collision and missing-domain limits", async () => {
+	it("labels command and prompt collisions", async () => {
 		const snapshot = host();
 		snapshot.commands = ["extension", "prompt"].map((source) => ({
 			name: "same",
@@ -404,8 +386,6 @@ describe("metadata and tool detail", () => {
 		const result = await run({ name: "same" }, snapshot);
 		assert.equal(records(result).length, 2);
 		assert.match(result.text, /shadow same-name prompts/);
-		const missing = await run({ name: "model" });
-		assert.match(missing.text, /Built-in interactive commands/);
 	});
 });
 

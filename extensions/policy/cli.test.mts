@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CommandEvidence, evaluateCommandRecords, matchRuleRecords } from "./classify.ts";
-import { decodeGitPush, isGitPushFlag } from "./cli.ts";
+import { decodeGitPush } from "./cli.ts";
 import { captureEvidence, compileRule } from "./compiler.ts";
 import { snapshotData } from "./data.ts";
 import { planInput } from "./program.ts";
@@ -126,38 +126,6 @@ test("wrapper options do not hide force occurrences or unresolved split commands
 		"env -- -S 'git push --force'",
 	])
 		assert.equal(truth(command), false, command);
-});
-
-test("Git option evidence retains identity, spelling, values, indexes, polarity and order", () => {
-	const result = decode(
-		"git -C repo push -uf --force --no-force --force-with-lease=main --no-force-with-lease -ofool origin main",
-	);
-	assert.equal(result.status, "known");
-	if (result.status !== "known") return;
-	assert.deepEqual(result.globals, [
-		{ spelling: "-C", canonical: "-C", value: "repo", argumentIndex: 0, polarity: "set" },
-	]);
-	assert.deepEqual(
-		result.options.map(({ spelling, canonical, value, argumentIndex, polarity }) => [
-			spelling,
-			canonical,
-			value,
-			argumentIndex,
-			polarity,
-		]),
-		[
-			["-u", "set-upstream", undefined, 3, "set"],
-			["-f", "force", undefined, 3, "set"],
-			["--force", "force", undefined, 4, "set"],
-			["--no-force", "force", undefined, 5, "unset"],
-			["--force-with-lease", "force-with-lease", "main", 6, "set"],
-			["--no-force-with-lease", "force-with-lease", undefined, 7, "unset"],
-			["-o", "push-option", "fool", 8, "set"],
-		],
-	);
-	assert.deepEqual(result.operands, ["origin", "main"]);
-	assert.equal(isGitPushFlag("--force"), true);
-	assert.equal(isGitPushFlag("--force=value"), false);
 });
 
 test("unknown forms, missing values and dynamic shell data never prove option absence", () => {

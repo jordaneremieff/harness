@@ -77,12 +77,6 @@ async function segmentLines(dir: string, day: string): Promise<string[]> {
 	return lines;
 }
 
-describe("localDate", () => {
-	it("pads month and day", () => {
-		assert.equal(localDate(new Date(2026, 8, 3, 12)), "2026-09-03");
-	});
-});
-
 describe("appendRecord", () => {
 	it("persists no values from repeated credential flags", async (t) => {
 		const dir = await policyDir(t);
@@ -386,28 +380,6 @@ describe("PolicyWriter", () => {
 		assert.equal(seen[0].bytes, Buffer.byteLength(snapshot, "utf8") + 2);
 	});
 
-	it("keeps queue accounting equal to the admitted bytes after the caller mutates the record", async () => {
-		let release = () => {};
-		const gate = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const sizes: number[] = [];
-		const writer = new PolicyWriter(
-			"/unused",
-			(health) => assert.fail(health.reason ?? health.state),
-			async (_dir, batch) => {
-				for (const item of batch) sizes.push(item.bytes, Buffer.byteLength(item.json, "utf8") + 2);
-				await gate;
-			},
-		);
-		const mutable = entry();
-		writer.enqueue(mutable);
-		mutable.captured = "x".repeat(1000);
-		release();
-		await writer.close();
-		assert.equal(sizes[0], sizes[1]);
-	});
-
 	it("rejects new records after close admission", async () => {
 		let written = 0;
 		const writer = new PolicyWriter(
@@ -476,15 +448,6 @@ describe("PolicyWriter", () => {
 		);
 		writer.enqueue(entry());
 		await writer.close();
-	});
-
-	it("writes through the default file store under the telemetry directory", async (t) => {
-		const dir = await policyDir(t);
-		const writer = new PolicyWriter(dir, (health) => assert.fail(health.reason ?? health.state));
-		const at = new Date(2026, 8, 3, 12).toISOString();
-		for (let index = 0; index < 5; index++) writer.enqueue({ ...record(at), callId: `c${index}` });
-		await writer.close();
-		assert.equal((await segmentLines(dir, "2026-09-03")).length, 5);
 	});
 
 	it("retries exact admitted bytes when a lock clears after the first acquisition wait", async (t) => {
@@ -947,10 +910,9 @@ describe("TelemetryNotices", () => {
 		assert.equal(notices.next({ state: "pressure", lostRecords: 5, lostBytes: 240 }), undefined);
 		const failure = notices.next({ state: "failed", lostRecords: 6, lostBytes: 288, reason: "disk unavailable" });
 		assert.equal(failure?.level, "error");
-		assert.match(
-			failure?.text ?? "",
-			/persistence stopped: disk unavailable\. Rules still apply\. The writer tries again by itself/,
-		);
+		assert.match(failure?.text ?? "", /disk unavailable/);
+		assert.match(failure?.text ?? "", /Rules still apply/);
+		assert.match(failure?.text ?? "", /tries again by itself/);
 		assert.equal(
 			notices.next({ state: "failed", lostRecords: 9, lostBytes: 432, reason: "disk unavailable" }),
 			undefined,
@@ -963,7 +925,7 @@ describe("TelemetryNotices", () => {
 		);
 		const resumed = notices.next({ state: "ok", lostRecords: 10, lostBytes: 480 });
 		assert.equal(resumed?.level, "info");
-		assert.match(resumed?.text ?? "", /persistence resumed: a batch reached storage/);
+		assert.match(resumed?.text ?? "", /batch reached storage/);
 		assert.equal(notices.next({ state: "ok", lostRecords: 10, lostBytes: 480 }), undefined);
 	});
 

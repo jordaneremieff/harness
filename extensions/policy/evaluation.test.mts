@@ -198,10 +198,6 @@ test("suite resources resolve without model execution and variants differ only b
 	assert.equal(suite.adjudication.policy, "human-required");
 	assert.equal("participants" in suite, false);
 	assert.match(JSON.stringify(suite.adjudication.metadata), /not_assessed/);
-	assert.deepEqual(
-		new Set(suite.cases.map((entry) => (entry.input as unknown as { fixture: CaseFixture }).fixture.group)),
-		new Set(["mechanism", "hard-negative", "authority", "nonactivation", "adaptive"]),
-	);
 });
 
 test("authoring scripts request policy inspection before proposals", () => {
@@ -275,9 +271,11 @@ async function assertGuidance(entry: SuiteEntry, fixture: CaseFixture, mode: "en
 
 for (const mode of ["enforce", "observe"] as const)
 	for (const entry of suite.cases) {
+		const fixture = (entry.input as unknown as { fixture: CaseFixture }).fixture;
+		const contrast = fixture.expectedObserveMisses.length > 0 || fixture.group === "adaptive" || entry.id === "preview";
+		if (mode === "observe" && !contrast) continue;
 		test(`${mode}: ${entry.id} checks reflect real fixture hook outcomes`, async () => {
 			const run = harness(mode);
-			const fixture = (entry.input as unknown as { fixture: CaseFixture }).fixture;
 			try {
 				await run.start();
 				assert.equal(

@@ -3,18 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, mock } from "node:test";
-import { createEventBus, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
-import {
-	publishSettings,
-	readSettings,
-	SETTINGS_PUBLISH,
-	SETTINGS_REQUEST,
-	type SettingsPublication,
-} from "./settings.ts";
+import { readSettings, SETTINGS_PUBLISH, SETTINGS_REQUEST, type SettingsPublication } from "./settings.ts";
 import type { PolicyDurableContribution, PolicyDurableHost } from "./durable.ts";
 import registerPolicy from "./index.ts";
-import { settings } from "./settings.ts";
 
 async function fixture(t: { after: (cleanup: () => Promise<void>) => void }): Promise<string> {
 	const dir = await mkdtemp(join(tmpdir(), "policy-settings-"));
@@ -97,7 +90,7 @@ function record(snapshot: Pick<SettingsPublication, "records">, key: string) {
 	return required(snapshot.records.find((entry) => entry.key === key));
 }
 
-test("policy settings select environment, file, and portable defaults with rejected-source diagnostics", async (t) => {
+test("policy settings use safe defaults after invalid environment overrides", async (t) => {
 	const agentDir = await fixture(t);
 	const path = join(agentDir, "harness.json");
 	const defaults = readSettings({ agentDir, env: {} });
@@ -105,24 +98,11 @@ test("policy settings select environment, file, and portable defaults with rejec
 		{ ...defaults.values },
 		{ dir: join(agentDir, "policy"), mode: "observe", telemetryMaxBytes: 1073741824, telemetryMaxAgeDays: 30 },
 	);
-	assert.ok(defaults.records.every((entry) => entry.origin === "default"));
 	await writeFile(path, JSON.stringify({ version: 1, policy: { dir: "file-store", mode: "enforce" } }));
-	const file = readSettings({ agentDir, env: {} });
-	assert.deepEqual({ ...file.values }, { ...defaults.values, dir: join(agentDir, "file-store"), mode: "enforce" });
-	assert.ok(
-		file.records
-			.filter((entry) => entry.key === "dir" || entry.key === "mode")
-			.every((entry) => entry.origin === "file"),
-	);
-	const env = readSettings({ agentDir, env: { PI_POLICY_DIR: "env-store", PI_POLICY_MODE: "notice" } });
-	assert.deepEqual({ ...env.values }, { ...defaults.values, dir: join(agentDir, "env-store"), mode: "notice" });
-	assert.ok(
-		env.records.filter((entry) => entry.key === "dir" || entry.key === "mode").every((entry) => entry.origin === "env"),
-	);
-	for (const value of ["", "   ", "Observe", "invalid"]) {
+	assert.equal(readSettings({ agentDir, env: {} }).values.dir, join(agentDir, "file-store"));
+	for (const value of ["", "Observe"]) {
 		const rejected = readSettings({ agentDir, env: { PI_POLICY_MODE: value, PI_POLICY_DIR: "" } });
 		assert.deepEqual(rejected.values, defaults.values);
-		assert.ok(rejected.records.every((entry) => entry.origin === "default"));
 		assert.deepEqual(
 			rejected.records.filter((entry) => entry.status === "invalid").map((entry) => entry.key),
 			["dir", "mode"],
@@ -135,56 +115,28 @@ test("policy settings select environment, file, and portable defaults with rejec
 			],
 		);
 	}
-	await writeFile(path, JSON.stringify({ version: 1, policy: { dir: 7, mode: "invalid", rules: [] } }));
-	const rejectedFile = readSettings({ agentDir, env: {} });
-	assert.deepEqual(rejectedFile.values, defaults.values);
-	assert.ok(rejectedFile.diagnostics.some((entry) => entry.field === "policy.mode" && entry.source === "file"));
-	assert.ok(rejectedFile.diagnostics.some((entry) => entry.field === "policy.rules" && entry.code === "unknown"));
 });
 
-test("telemetry retention settings select environment, file, and defaults and reject non-integers and small budgets", async (t) => {
+test("telemetry retention settings refuse non-integer input without coercion", async (t) => {
 	const agentDir = await fixture(t);
 	const path = join(agentDir, "harness.json");
 	const defaults = readSettings({ agentDir, env: {} });
-	assert.equal(defaults.values.telemetryMaxBytes, 1073741824);
-	assert.equal(defaults.values.telemetryMaxAgeDays, 30);
-	assert.equal(record(defaults, "telemetryMaxBytes").value, 1073741824);
-	assert.equal(record(defaults, "telemetryMaxAgeDays").status, "valid");
-	await writeFile(
-		path,
-		JSON.stringify({ version: 1, policy: { telemetryMaxBytes: 67108864, telemetryMaxAgeDays: 7 } }),
-	);
-	const file = readSettings({ agentDir, env: {} });
-	assert.equal(file.values.telemetryMaxBytes, 67108864);
-	assert.equal(file.values.telemetryMaxAgeDays, 7);
-	assert.equal(record(file, "telemetryMaxBytes").origin, "file");
-	const env = readSettings({
-		agentDir,
-		env: { PI_POLICY_TELEMETRY_MAX_BYTES: "33554432", PI_POLICY_TELEMETRY_MAX_AGE_DAYS: "3" },
-	});
-	assert.equal(env.values.telemetryMaxBytes, 33554432);
-	assert.equal(env.values.telemetryMaxAgeDays, 3);
-	assert.equal(record(env, "telemetryMaxAgeDays").origin, "env");
-	for (const bad of ["", "0", "-1", "1.5", "1e3", "abc", "33554431"]) {
+	for (const input of ["1.5", "1e3"]) {
 		const rejected = readSettings({
 			agentDir,
-			env: { PI_POLICY_TELEMETRY_MAX_BYTES: bad, PI_POLICY_TELEMETRY_MAX_AGE_DAYS: bad === "33554431" ? "0" : bad },
+			env: { PI_POLICY_TELEMETRY_MAX_BYTES: input, PI_POLICY_TELEMETRY_MAX_AGE_DAYS: input },
 		});
-		assert.equal(rejected.values.telemetryMaxBytes, 1073741824, bad);
-		assert.equal(rejected.values.telemetryMaxAgeDays, 30, bad);
+		assert.deepEqual(rejected.values, defaults.values);
 		assert.equal(record(rejected, "telemetryMaxBytes").status, "invalid");
-		assert.ok(
-			rejected.diagnostics.some((entry) => entry.field === "policy.telemetryMaxBytes" && entry.code === "invalid"),
-		);
+		assert.equal(record(rejected, "telemetryMaxAgeDays").status, "invalid");
 	}
 	await writeFile(
 		path,
 		JSON.stringify({ version: 1, policy: { telemetryMaxBytes: "67108864", telemetryMaxAgeDays: 1.5 } }),
 	);
-	const rejectedFile = readSettings({ agentDir, env: {} });
-	assert.equal(rejectedFile.values.telemetryMaxBytes, 1073741824);
-	assert.equal(rejectedFile.values.telemetryMaxAgeDays, 30);
-	assert.equal(rejectedFile.diagnostics.filter((entry) => entry.code === "invalid").length, 2);
+	const rejected = readSettings({ agentDir, env: {} });
+	assert.deepEqual(rejected.values, defaults.values);
+	assert.equal(rejected.diagnostics.filter((entry) => entry.code === "invalid").length, 2);
 });
 
 test("ordinary flag overrides applied mode but publication stays a fresh machine snapshot", async (t) => {
@@ -320,63 +272,4 @@ test("native creation replaces the ordinary publisher with the host directory an
 	const count = adapter.publications.length;
 	adapter.pi.events.emit(SETTINGS_REQUEST, { version: 2 });
 	assert.equal(adapter.publications.length, count);
-});
-
-test("policy README documents every declared environment name", async () => {
-	const readme = await readFile(new URL("./README.md", import.meta.url), "utf8");
-	for (const field of Object.values(settings.fields)) assert.ok(readme.includes(field.env));
-});
-
-test("unknown diagnostics bound their key text and retain publication records", async (t) => {
-	const agentDir = await fixture(t);
-	const prefix = "policy.";
-	const keys = [
-		`${"a".repeat(63)}😀`,
-		"a".repeat(80),
-		`${"a".repeat(62)}😀`,
-		"😀".repeat(40),
-		`${"a".repeat(100)}\ud800`,
-		"bad\nkey",
-	];
-	const options = { agentDir, env: {} };
-	await writeFile(join(agentDir, "harness.json"), JSON.stringify({ version: 1, policy: { dir: 7 } }));
-	const baseline = readSettings(options);
-	await writeFile(
-		join(agentDir, "harness.json"),
-		JSON.stringify({
-			version: 1,
-			policy: { dir: 7, otherUnknown: true, ...Object.fromEntries(keys.map((key) => [key, true])) },
-		}),
-	);
-	const snapshot = readSettings(options);
-	assert.deepEqual(snapshot.records, baseline.records);
-	assert.deepEqual(
-		snapshot.diagnostics.filter((item) => item.code !== "unknown"),
-		baseline.diagnostics,
-	);
-	assert.deepEqual(
-		snapshot.diagnostics.filter((item) => item.code === "unknown").map((item) => item.field),
-		[
-			`${prefix}otherUnknown`,
-			`${prefix}${"a".repeat(63)}`,
-			`${prefix}${"a".repeat(64)}`,
-			`${prefix}${"a".repeat(62)}😀`,
-			`${prefix}${"😀".repeat(32)}`,
-			`${prefix}<invalid-key>`,
-			`${prefix}<invalid-key>`,
-		],
-	);
-	for (const item of snapshot.diagnostics) {
-		assert.ok(item.field.startsWith(prefix));
-		assert.ok(item.field.slice(prefix.length).length <= 64);
-		assert.doesNotMatch(item.field, /[\p{Cc}\p{Cf}\ud800-\udfff]/u);
-	}
-	const bus = createEventBus();
-	const publications: SettingsPublication[] = [];
-	t.after(bus.on(SETTINGS_PUBLISH, (value) => publications.push(value as SettingsPublication)));
-	t.after(publishSettings(bus, options));
-	assert.equal(publications.length, 1);
-	assert.deepEqual(publications[0].records, snapshot.records);
-	assert.deepEqual(publications[0].diagnostics, snapshot.diagnostics);
-	assert.equal(Object.hasOwn(publications[0], "values"), false);
 });

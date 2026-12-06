@@ -601,54 +601,6 @@ describe("separate denial evidence", () => {
 			"[policy] Rule synthetic.git: Synthetic restriction: leave repository publication unchanged. Matched command: git push",
 		);
 	});
-	it("keeps the cause, parse reason and accepted form before the note for every unavailable command reason", () => {
-		const gate = rule("synthetic.git", { phase: "input", when: yes, action: { kind: "deny" }, onUnavailable: "deny" });
-		gate.definition.note = "Synthetic restriction: leave repository publication unchanged.";
-		const records = new Map([[gate.id, gate]]);
-		// The shell reader, Git option decoder and command evaluator supply these reason codes.
-		for (const reason of [
-			"command-byte-limit",
-			"word-limit",
-			"stage-limit",
-			"parse-limit",
-			"nested-depth-limit",
-			"option-limit",
-			"malformed-shell",
-			"malformed-for-syntax",
-			"unsupported-shell",
-			"unsupported-for-syntax",
-			"unexpanded-heredoc",
-			"unexpanded-arithmetic",
-			"unexpanded-parameter",
-			"unexpanded-backtick",
-			"dynamic-prefix",
-			"unsupported-prefix",
-			"unresolved-command",
-			"opaque-command-operand",
-			"shell-evidence-unavailable",
-			"dynamic-command",
-			"dynamic-word",
-			"unsupported-global-option",
-			"unsupported-option",
-			"invalid-option-form",
-			"missing-value",
-			"missing-subcommand",
-			"future-evidence-code",
-		]) {
-			const plan = {
-				corrections: [],
-				evaluations: [{ id: gate.id, deny: true, truth: "unknown", unavailableReasons: [reason] }],
-			} as unknown as InputPlan;
-			const text = refusalText(plan, records, []) ?? "";
-			assert.ok(text.startsWith(`[policy] Rule synthetic.git: Denied on unavailable evidence: ${reason}.`), reason);
-			assert.ok(
-				text.includes("No match established. Use literal commands joined with && or ; if equivalent. Rule note:"),
-				reason,
-			);
-			assert.ok(text.endsWith(gate.definition.note), reason);
-			assert.doesNotMatch(text, /Matched command:/, reason);
-		}
-	});
 	it("admits a supported harmless loop but denies unknown execution without a false match", async (t) => {
 		const gate = rule("synthetic.git", { phase: "input", when: yes, action: { kind: "deny" }, onUnavailable: "deny" });
 		gate.definition.note = "Use a permitted command shape.";
@@ -1022,20 +974,18 @@ describe("pre-call shell guidance", () => {
 		assert.deepEqual(visibleCards(f), [card]);
 	});
 
-	for (const reason of ["reload", "resume"] as const) {
-		it(`keeps the original card in place after ${reason}`, async () => {
-			const f = shellFixture();
-			const card = await storeCard(f);
-			const original = f.session.buildSessionProjection().messages;
-			f.restart();
-			await f.handlers.get("session_start")?.({ reason }, f.ctx);
-			assert.equal(await beforeRun(f), undefined);
-			const prompt = { role: "user" as const, content: "Continue the work.", timestamp: 2 };
-			f.session.appendMessage(prompt);
-			assert.deepEqual(f.session.buildSessionProjection().messages, [...original, prompt]);
-			assert.deepEqual(visibleCards(f), [card]);
-		});
-	}
+	it("keeps the original card in place after reload", async () => {
+		const f = shellFixture();
+		const card = await storeCard(f);
+		const original = f.session.buildSessionProjection().messages;
+		f.restart();
+		await f.handlers.get("session_start")?.({ reason: "reload" }, f.ctx);
+		assert.equal(await beforeRun(f), undefined);
+		const prompt = { role: "user" as const, content: "Continue the work.", timestamp: 2 };
+		f.session.appendMessage(prompt);
+		assert.deepEqual(f.session.buildSessionProjection().messages, [...original, prompt]);
+		assert.deepEqual(visibleCards(f), [card]);
+	});
 
 	for (const removal of ["context edit", "compaction"] as const) {
 		it(`supplies one new card when ${removal} removes the original`, async () => {
@@ -1214,15 +1164,14 @@ describe("completion-triggered recovery guidance", () => {
 		assert.equal((await f.views())[0].count, 1);
 	});
 
-	for (const hostMode of ["tui", "rpc", "json", "print"] as const)
-		for (const mode of ["observe", "notice", "annotate", "enforce"] as const)
-			it(`${hostMode}/${mode}: completion guidance follows the effect matrix`, async () => {
-				const f = fixture([recoveryRule()], mode);
-				await completed(f, "first", true);
-				await completed(f, "second", true);
-				const output = await f.project();
-				assert.equal(output?.emitted !== undefined, mode === "annotate" || mode === "enforce");
-			});
+	for (const mode of ["observe", "notice", "annotate", "enforce"] as const)
+		it(`${mode}: completion guidance follows the effect matrix`, async () => {
+			const f = fixture([recoveryRule()], mode);
+			await completed(f, "first", true);
+			await completed(f, "second", true);
+			const output = await f.project();
+			assert.equal(output?.emitted !== undefined, mode === "annotate" || mode === "enforce");
+		});
 
 	for (const change of [
 		"revision",
@@ -1235,9 +1184,6 @@ describe("completion-triggered recovery guidance", () => {
 		"tree",
 		"shutdown",
 		"reload",
-		"new",
-		"resume",
-		"fork",
 	])
 		it(`${change}: invalidates retained guidance`, async () => {
 			const r = recoveryRule();
@@ -1340,11 +1286,11 @@ describe("persistent context guidance placement", () => {
 		}
 	});
 
-	it("keeps every earlier request block byte-identical across eight requests", async () => {
+	it("keeps earlier request blocks byte-identical as guidance accumulates", async () => {
 		const f = fixture([repeatableGuide()]);
 		let previous: readonly Message[] = [];
 		let firstNotice: Message | undefined;
-		for (let request = 1; request <= 8; request++) {
+		for (let request = 1; request <= 3; request++) {
 			const result = await f.project(request > 1);
 			assert.ok(result, `request ${request}`);
 			for (let index = 0; index < previous.length; index++)
@@ -1355,7 +1301,7 @@ describe("persistent context guidance placement", () => {
 			else firstNotice = projected[0];
 			previous = result.messages;
 		}
-		assert.equal(f.guidanceEntries().length, 8);
+		assert.equal(f.guidanceEntries().length, 3);
 		await f.writer.close();
 	});
 

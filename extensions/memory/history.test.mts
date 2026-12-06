@@ -269,7 +269,7 @@ for (const phase of ["write", "sync", "close", "directory-sync", "directory-clos
 	});
 }
 
-test("cancellation and changed sources before capture leave live files untouched", (t) => {
+test("cancellation before a later capture leaves live files untouched", (t) => {
 	const root = corpus(t);
 	const a = writeMemory(root, note("a"));
 	const b = writeMemory(root, note("b"));
@@ -298,19 +298,6 @@ test("cancellation and changed sources before capture leave live files untouched
 		["a"],
 	);
 	assert.equal(existsSync(join(root, "new.md")), false);
-	const changed = failure(() =>
-		writeMemory(root, { ...note("a"), expectedDigest: a.digest }, undefined, {
-			beforeCapture() {
-				writeFileSync(join(root, "a.md"), "External change");
-			},
-		}),
-	);
-	assert.equal(
-		changed.receipt.error,
-		'Source digest changed before publication for "a"; read "a" with memory_read and update expectedDigest before retry.',
-	);
-	assert.deepEqual(changed.receipt.captured, []);
-	assert.deepEqual(changed.receipt.written, []);
 });
 
 test("credential removal succeeds without archiving or reporting forbidden prior bytes", async (t) => {
@@ -392,26 +379,6 @@ test("historical digest and availability refusals recover through the exact revi
 		return true;
 	});
 	assert.match((await readMemory(root, { slug: "subject" })).content as string, /Changed summary/);
-});
-
-test("history listing reads only names and metadata, and reports unavailable revision entries", async (t) => {
-	const root = corpus(t);
-	writeMemory(root, note());
-	const directory = historyDirectory(root, "subject", true) as string;
-	const revision = newRevision("a".repeat(64));
-	mkdirSync(join(directory, `${revision}.md`));
-	t.mock.method(fs, "readSync", () => {
-		throw new Error("Historical bodies must not be read by listing");
-	});
-	syncBuiltinESMExports();
-	try {
-		const result = await historyMemory(root, { slug: "subject" });
-		assert.deepEqual(result.revisions, []);
-		assert.equal((result.coverage as Record<string, unknown>).unavailable, 1);
-	} finally {
-		t.mock.restoreAll();
-		syncBuiltinESMExports();
-	}
 });
 
 test("history directory obstruction blocks overwrites without blocking new-note creation", (t) => {

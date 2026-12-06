@@ -389,12 +389,7 @@ test("approved error assertion precedes guidance and retains the declared data",
 	}
 });
 
-for (const options of [
-	{ mode: "observe" as const },
-	{ mode: "notice" as const },
-	{ enabled: false },
-	{ degraded: true },
-]) {
+for (const options of [{ mode: "notice" as const }, { enabled: false }, { degraded: true }]) {
 	test(`nested guidance stays inactive for ${JSON.stringify(options)}`, { timeout: 30000 }, async () => {
 		const f = await fixture(options);
 		try {

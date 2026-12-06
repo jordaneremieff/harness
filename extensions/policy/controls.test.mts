@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { compile } from "@earendil-works/pi-schema";
-import { type NamedData, snapshotData } from "./data.ts";
+import type { NamedData } from "./data.ts";
 import {
 	type DataSetEvent,
 	type LocalRuleCandidate,
@@ -591,18 +591,6 @@ describe("named data controls", () => {
 		assert.equal(reduced.data.get(data.name)?.revision, data.revision);
 		assert.throws(() => validateRuleEvent({ ...set, file: "/arbitrary/path" }), /unknown field/);
 		assert.throws(() => validateRuleEvent({ ...set, data: { ...data, rawResult: "do not retain" } }), /data:/);
-	});
-
-	it("keeps data copies separate and reports fresh versus stale identities", async (t) => {
-		const reg = await registry(t);
-		await reg.setData(binding(), null, operator);
-		const first = await reg.snapshot();
-		const data = first.data.get("identities");
-		assert.ok(data);
-		assert.equal(snapshotData([data], 1001).identities.status, "ready");
-		assert.equal(snapshotData([data], 11000).identities.status, "stale");
-		data.source = "local mutation";
-		assert.equal((await reg.snapshot()).data.get(data.name)?.source, "operator-table");
 	});
 });
 

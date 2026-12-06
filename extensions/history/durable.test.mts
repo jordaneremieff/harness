@@ -266,8 +266,7 @@ test("native physical cursors preserve pointers, filters, overlap, Unicode and o
 
 test("native search refuses retired text-slot cursors and incomplete physical continuations", async () => {
 	const search = await nativeSearch([nativeEntry([{ content: "😀target" }])]);
-	for (const slot of [0, 512])
-		await assert.rejects(search({ query: "target", fromId: 1, slot, offset: 0 }), /retired.*Start a new search/);
+	await assert.rejects(search({ query: "target", fromId: 1, slot: 0, offset: 0 }), /retired.*Start a new search/);
 	await assert.rejects(search({ query: "target", fromId: 1, offset: 2 }), /physical position/);
 	await assert.rejects(search({ query: "target", position: { message: 0, block: -1 } }), /requires fromId/);
 	await assert.rejects(
@@ -282,7 +281,7 @@ test("native search refuses retired text-slot cursors and incomplete physical co
 	assert.equal(listed.candidatesVisited, undefined);
 });
 
-test("history contribution serves model-issued search and read calls over the real Harness", async (t) => {
+test("history contribution serves model-issued search and read calls over the real Harness", async () => {
 	const { context, extension, faux, harness, listed, resultText, root, say, toolResults, userText } =
 		await openHarness("history-durable-test");
 	try {
@@ -379,18 +378,6 @@ test("history contribution serves model-issued search and read calls over the re
 		const { messages } = await root.context(context);
 		const system = messages.find((message) => message.role === "system");
 		assert.match(system?.sections?.history ?? "", /history_search/);
-		assert.equal(faux.state.callCount, 7);
-		t.diagnostic(
-			JSON.stringify({
-				firstPage: { status: firstPage.status, matched: firstPage.matches[0].entry.id },
-				secondPage: {
-					status: secondPage.status,
-					matched: secondPage.matches[0].entry.id,
-					visited: secondPage.visited,
-				},
-				read: { status: read.status, text: read.text, membership: read.membership },
-			}),
-		);
 	} finally {
 		await harness.close(context);
 	}
@@ -785,7 +772,7 @@ test("native argument search reports skips, leaves out the calling call and vali
 	}
 });
 
-test("history contribution finds a model-issued edit through its arguments over the real Harness", async (t) => {
+test("history contribution finds a model-issued edit through its arguments over the real Harness", async () => {
 	const fixture = Durable.defineExtension({
 		name: "edit-fixture",
 		tools: [
@@ -866,12 +853,6 @@ test("history contribution finds a model-issued edit through its arguments over 
 		assert.equal(read.status, "complete");
 		assert.equal(read.text, "argument-only-token");
 		assert.equal(read.membership, "checked_visible");
-		t.diagnostic(
-			JSON.stringify({
-				search: { status: search.status, visited: search.visited, pointer: match.pointer },
-				read: { status: read.status, text: read.text },
-			}),
-		);
 	} finally {
 		await harness.close(context);
 	}

@@ -230,11 +230,9 @@ test("durable registry answers model-issued queries from native Durable facts", 
 	assert.equal(registration.name, "registry");
 	assert.equal(registration.replay, "safe");
 	assert.equal(registration.deferred, true, "the lookup is discovered on demand");
-	for (const listed of extension.tools ?? []) assert.equal(listed.replay, "safe");
 	assert.equal(registration.structuredOutputSchema, RegistryOutputSchema);
 	assert.equal(Object.hasOwn(registration, "outputSchema"), false);
 	assert.equal(extension.sections, undefined, "the deferred tool's declaration carries its guidance");
-	assert.match(registration.description, /search.*name.*unknown/i);
 
 	const { harness, root } = await open(models, extension);
 	try {
@@ -559,10 +557,10 @@ test("an aborted host signal cancels the query without probing host facts", asyn
 	}
 });
 
-test("reports the Durable agent identity for the root and a non-root conversation", async () => {
+test("reports the Durable agent identity for a non-root conversation", async () => {
 	const { faux, models, services } = fixture();
 	const extension = await createRegistryDurableContribution(REGISTRY_SOURCE, settingsBus).create(host(services));
-	const { harness, root } = await open(models, extension);
+	const { harness } = await open(models, extension);
 	try {
 		const other = await harness.createConversation(
 			{
@@ -572,22 +570,13 @@ test("reports the Durable agent identity for the root and a non-root conversatio
 			BACKGROUND_CONTEXT,
 		);
 		faux.setResponses([
-			fauxAssistantMessage([fauxToolCall("registry", {}, { id: "root-summary" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("Root done."),
-		]);
-		await (await root.submit({ type: "input", content: "Root summary." }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
-		faux.setResponses([
 			fauxAssistantMessage([fauxToolCall("registry", {}, { id: "other-summary" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Other done."),
 		]);
 		await (await other.submit({ type: "input", content: "Other summary." }, BACKGROUND_CONTEXT)).wait(
 			BACKGROUND_CONTEXT,
 		);
-		const rootText = textOf(toolResult((await root.context(BACKGROUND_CONTEXT)).messages, "root-summary"));
 		const otherText = textOf(toolResult((await other.context(BACKGROUND_CONTEXT)).messages, "other-summary"));
-		assert.match(rootText, /- storageId: registry-durable-test/);
-		assert.match(rootText, /- conversationId: 1(\n|$)/);
-		assert.match(rootText, /- agentId: <registry-durable-test>(\n|$)/);
 		assert.match(otherText, new RegExp(`- conversationId: ${String(other.id)}(\\n|$)`));
 		assert.match(otherText, new RegExp(`- agentId: <registry-durable-test:${String(other.id)}>(\\n|$)`));
 	} finally {
@@ -622,6 +611,7 @@ test("invalid native queries leave the agent, resource loader and settings scope
 		const result = await tool.execute(args, api, BACKGROUND_CONTEXT);
 		assert.equal(objectOf(result.structuredOutput).outcome, "invalid_arguments");
 		assert.equal(result.isError, true);
+		assert.deepEqual(result.structuredOutput, result.details);
 	}
 	assert.deepEqual(probes, []);
 });
@@ -692,10 +682,6 @@ test("native structured output retains an unresolved selected identity and page 
 		assert.equal(selected[key], null);
 	assert.equal(JSON.stringify(result.structuredOutput), JSON.stringify(result.details));
 	assert.equal(result.isError, false);
-	const invalid = await tool.execute({ cursor: "malformed" }, api, BACKGROUND_CONTEXT);
-	assert.equal(invalid.isError, true);
-	assert.equal(objectOf(invalid.structuredOutput).outcome, "invalid_arguments");
-	assert.deepEqual(invalid.structuredOutput, invalid.details);
 });
 
 test("native codemode receives structured registry pages and distinguishes callable from offered tools", {

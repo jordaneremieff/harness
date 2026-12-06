@@ -78,7 +78,7 @@ async function setup(t: TestContext, mode: PolicyMode = "enforce") {
 
 describe("context-authorized policy approval tool", () => {
 	for (const [state, bytes, expected, controlExpected] of [
-		["healthy", undefined, /^No rule or pending proposal named missing\.rule\.$/, /No rule or proposal/],
+		["healthy", undefined, /No rule or pending proposal.*missing\.rule/, /No rule or proposal/],
 		["degraded", "invalid\n", /registry health: degraded=true/, /registry health: degraded=true/],
 		["incomplete", "{", /append in flight/, /append in flight/],
 	] as const) {

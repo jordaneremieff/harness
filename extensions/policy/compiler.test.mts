@@ -7,7 +7,6 @@ import {
 	evaluatePrograms,
 	observationSelected,
 	planInput,
-	programSteps,
 	type FactsProgram,
 } from "./program.ts";
 import type { RuleRecord } from "./rule.ts";
@@ -74,17 +73,9 @@ const data = snapshotData(
 	2,
 );
 
-test("compiler captures immutable syntax and shares one identity across denial and guidance steps", () => {
+test("compiler captures immutable command syntax", () => {
 	const record = command();
 	const compiled = compileRule(record);
-	assert.deepEqual(
-		programSteps(compiled).map((rule) => [rule.id, rule.program.phase, rule.program.inputView]),
-		[
-			[record.id, "result", undefined],
-			[record.id, "input", "original"],
-			[record.id, "input", "effective"],
-		],
-	);
 	record.matcher = { kind: "declarative", language: "command-shape/v1", spec: { command: "changed" } };
 	assert.equal(
 		captureEvidence([compiled], "bash", { command: "restricted target" }, context.scope).get(record.id),
@@ -316,5 +307,4 @@ test("exact actions ignore effect overrides and retain their approved condition"
 	};
 	const compiled = compileRule(record);
 	assert.deepEqual(compiled.program, record.matcher.kind === "declarative" ? record.matcher.spec : undefined);
-	assert.equal(compiled.program.action.kind, "rename-key");
 });

@@ -162,15 +162,12 @@ test("entry visits, slot visits and text scan bytes have independent hard caps",
 
 test("scan continuation retains matches across chunk boundaries without duplicates", () => {
 	const text = `${"a".repeat(2046)}needle${"b".repeat(2500)}needle`;
-	const sm = source([raw("a", null, text)]);
-	let result = searchHistory(sm, { query: "needle", maxScanBytes: 2048 });
-	const offsets = matches(result).map((m) => m.offset);
-	for (let i = 0; result.next !== null && i < 10; i++) {
-		result = searchHistory(sm, { query: "needle", maxScanBytes: 2048, ...next(result) });
-		offsets.push(...matches(result).map((m) => m.offset));
-	}
-	assert.equal(result.status, "ancestry_exhausted");
-	assert.deepEqual(offsets, [2046, 4552]);
+	const pages = allPages(source([raw("a", null, text)]), { query: "needle", maxScanBytes: 2048 });
+	assert.equal(pages.at(-1)?.status, "ancestry_exhausted");
+	assert.deepEqual(
+		pages.flatMap((page) => matches(page).map((match) => match.offset)),
+		[2046, 4552],
+	);
 });
 
 test("literal queries and match continuations preserve exact offsets", () => {
@@ -745,7 +742,7 @@ function nest(depth: number, leaf: string): unknown {
 	for (let level = 0; level < depth; level++) value = { k: value };
 	return value;
 }
-/** Follow argument-search continuations until the walk ends; every call keeps the original query and limits. */
+/** Follow search continuations with the original query and limits. */
 function allPages(sm: HistorySource, args: Record<string, unknown>) {
 	const pages = [searchHistory(sm, args)];
 	while (pages.at(-1)?.next !== null && pages.length < 50)

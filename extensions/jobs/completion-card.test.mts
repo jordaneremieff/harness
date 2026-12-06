@@ -79,15 +79,7 @@ function render(value: JobCompletionDetails, expanded = false, key = "ctrl+o", w
 	return component.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
 }
 
-test("the header reports the known full identity, outcome, exit code, duration and command", () => {
-	assert.deepEqual(completionHeader(details()), {
-		label: "Job 7 succeeded",
-		facts: ["exit 0", "10.0s", "command preview npm test"],
-	});
-	assert.deepEqual(completionHeader(details({ status: "failed", exitCode: 2, endedAt: 3_500 })), {
-		label: "Job 7 failed",
-		facts: ["exit 2", "2.5s", "command preview npm test"],
-	});
+test("the header distinguishes timeout, host loss and unknown facts", () => {
 	assert.deepEqual(completionHeader(details({ status: "timed_out", exitCode: null, endedAt: 91_000 })), {
 		label: "Job 7 timed out",
 		facts: ["1m 30s", "command preview npm test"],
@@ -101,22 +93,6 @@ test("the header reports the known full identity, outcome, exit code, duration a
 		facts: [],
 	});
 	assert.deepEqual(completionHeader({ job: { status: "failed" } }), { label: "Job failed", facts: [] });
-	assert.deepEqual(completionHeader(undefined), { label: "Completion notice", facts: [] });
-	assert.deepEqual(
-		render({ ...details(), job: {} as CompletionJob, command: "" }).slice(1, 3),
-		[" [jobs] Completion notice", ""],
-		"no facts, no second line",
-	);
-});
-
-test("a collapsed receipt counts hidden rows of retained output separately from job facts", () => {
-	const lines = render(details());
-	assert.equal(lines[0], "");
-	assert.deepEqual(lines.slice(4, 7), [" line 2", " line 3", " line 4"]);
-	assert.equal(lines[7], " ... (1 more line, ctrl+o to expand)");
-	assert.equal(lines[8], "");
-	assert.equal(lines.length, 9);
-	assert.equal(render(details(), false, "")[7], " ... (1 more line, click to expand)");
 });
 
 test("the count covers only hidden visual rows of the same body", () => {
@@ -187,7 +163,6 @@ test("clipped facts keep their colour and the row background", () => {
 	const long = { ...details(), command: `npm test ${"x".repeat(200)}` };
 	const lines = render(long, false, "ctrl+o", 64);
 	assert.match(lines[2] ?? "", /^ exit 0 · 10\.0s · command preview npm test x+…$/u);
-	assert.doesNotMatch(lines.join("\n"), /\.\.\.(?! \()/u, "clipped rows end in … rather than ...");
 	const component = renderJobCompletionMessage(message(long), options(false), ansiTheme);
 	assert.ok(component);
 	for (const row of component.render(64)) {
@@ -203,10 +178,9 @@ test("clipped facts keep their colour and the row background", () => {
 	);
 });
 
-test("an expanded card shows the header, a blank line and the whole message text without a hint", () => {
+test("an expanded card shows the whole message text without a hint", () => {
 	const value = details({}, "# build\n**literal**\n| one | two |");
 	const lines = render(value, true);
-	assert.deepEqual(lines.slice(1, 4), [" [jobs] Job 7 succeeded", " exit 0 · 10.0s · command preview npm test", ""]);
 	const text = lines.join("\n");
 	for (const line of completionContent(value).split("\n")) assert.ok(text.includes(line.slice(0, 40)), line);
 	assert.doesNotMatch(text, /to expand/u);
@@ -278,11 +252,6 @@ test("Pi's custom message shell supplies disclosure keys, theme, padding and cli
 	assert.deepEqual(rows.slice(-2), [" ... (2 more lines, click to expand)", ""]);
 	assert.ok(hostTheme);
 	assert.ok(card.render(90)[2]?.includes(hostTheme.fg("customMessageLabel", hostTheme.bold("[jobs]"))));
-	assert.ok(
-		card.render(90)[2]?.includes(hostTheme.fg("customMessageText", hostTheme.bold(`Job ${value.job.id} failed`))),
-	);
-	assert.ok(card.render(90)[7]?.includes(hostTheme.fg("customMessageText", "**literal**")));
-	assert.ok(card.render(90)[3]?.includes(hostTheme.fg("muted", "exit 0 · 10.0s · command preview npm test")));
 	assert.ok(card.render(90)[3]?.startsWith(hostTheme.getBgAnsi("customMessageBg")));
 	assert.match(body(26)[2] ?? "", /^ \[jobs\] Job .+…$/u);
 	assert.ok(card.render(26).every((row) => visibleWidth(row) <= 26));

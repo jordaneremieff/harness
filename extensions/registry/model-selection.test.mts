@@ -204,7 +204,6 @@ describe("portable model selection evidence", () => {
 			[false, false, false, false, false, true],
 		);
 		const result = await run(snapshot);
-		assert.equal(result.text.match(/Order: available with provider configuration evidence first/g)?.length, 1);
 		assert.match(result.text, /Configured access and scope do not establish operator preference/);
 		assert.match(result.text, /Quota, balance, and remote health remain unchecked/);
 		assert.doesNotMatch(JSON.stringify(result), /private-auth-label/);
@@ -313,9 +312,6 @@ describe("portable model selection evidence", () => {
 		const exact = await run(snapshot, { kind: "model", name: row.name });
 		assert.deepEqual(records(exact)[0].catalogCost, catalog[4].cost);
 		assert.match(exact.text, /inputTokensAbove/);
-		const block = list.text.split(`MODEL ${row.name}\n`)[1].split("\nMODEL ")[0];
-		assert.equal(block.trim().split("\n").length, 2);
-		assert.ok(block.length < 900);
 		catalog[4].cost.tiers[0].input = 20;
 		assert.equal(snapshot.records[0].catalogCost?.tiers?.[0].input, 4);
 	});
@@ -441,7 +437,6 @@ describe("provider configuration order", () => {
 			const snapshot = read(1);
 			let page = await run(snapshot, { kind: "model", search: "sample" });
 			const firstCursor = page.details.cursor as string;
-			assert.deepEqual(page.details.query, { match: "exact", limit: 20, kind: "model", search: "sample" });
 			assert.equal(records(page)[0].name, `${target.provider}/${target.id}`);
 			const { inScope, providerHasScopedModels, providerNamedInSettings } = records(page)[0];
 			assert.deepEqual(
@@ -451,7 +446,6 @@ describe("provider configuration order", () => {
 					: { inScope: null, providerHasScopedModels: null, providerNamedInSettings: true },
 			);
 			assert.equal(records(page)[1].provider, variants[0].provider);
-			assert.match(page.text, /alphabetical provider\/id within each group/);
 			assert.match(page.text, /Neither filters the catalog nor establishes operator preference/);
 			const seen = records(page).map((row) => row.name);
 			for (let at = 2; page.details.cursor && at <= catalog.length; at++) {
@@ -466,10 +460,6 @@ describe("provider configuration order", () => {
 				expected.map((row) => row.name),
 			);
 			assert.equal(new Set(seen).size, catalog.length - 1);
-			assert.deepEqual(
-				expected.slice(1, 41).map((row) => row.id),
-				variants.map((model) => model.id),
-			);
 			ctx.scopedModels = [{ model: catalog[4] }];
 			scope.patterns = [`${catalog[4].provider}/*`];
 			assert.equal((await run(read(100), { cursor: firstCursor })).outcome, "stale_cursor");

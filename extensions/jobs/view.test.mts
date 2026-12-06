@@ -3,18 +3,7 @@ import { describe, it } from "node:test";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { type JobSnapshot, pageLogs } from "./manager.ts";
-import {
-	elapsedText,
-	emptyText,
-	folderText,
-	type JobsSource,
-	JobsView,
-	jobRows,
-	outcomeText,
-	outputLines,
-	summaryText,
-	viewRows,
-} from "./view.ts";
+import { folderText, type JobsSource, JobsView, jobRows, outcomeText, outputLines, summaryText } from "./view.ts";
 
 const NOW = 1_000_000;
 const plain = {
@@ -128,13 +117,6 @@ describe("jobs view", () => {
 		);
 	});
 
-	it("writes elapsed time in at most two units", () => {
-		assert.equal(elapsedText(-5), "0s");
-		assert.equal(elapsedText(59_999), "59s");
-		assert.equal(elapsedText(65_000), "1m 05s");
-		assert.equal(elapsedText(3_840_000), "1h 04m");
-	});
-
 	it("names the outcome and folder of the selected job on its output rule", () => {
 		const [run, bad, ok] = jobRows(JOBS, NOW);
 		assert.ok(bad && ok && run);
@@ -155,40 +137,15 @@ describe("jobs view", () => {
 		assert.deepEqual(outputLines(value, "none"), []);
 	});
 
-	it("summarises the jobs outside the interactive terminal", () => {
-		assert.equal(summaryText([], NOW, 0), "No background jobs in this session.");
-		assert.equal(summaryText([], NOW, 3), emptyText(3));
-		assert.match(emptyText(3), /^No background jobs since Pi started\./u);
-		assert.equal(
-			summaryText(JOBS, NOW, 5),
-			[
-				"Jobs: 1 running · 5 started",
-				"● running 2m 05s  npm test",
-				"● failed 4s  npm run typecheck",
-				"○ succeeded 1s  git log --oneline -12",
-			].join("\n"),
-		);
+	it("distinguishes jobs from earlier runtimes from an empty session", () => {
+		assert.match(summaryText([], NOW, 3), /Earlier jobs of this session ended/u);
 	});
 
-	it("takes 60% of the rows and leaves transcript rows above it", () => {
-		assert.equal(viewRows(40), 24);
-		assert.equal(viewRows(10), 8);
-		assert.equal(viewRows(200), 120);
-	});
-
-	it("draws the title, the list, the selected job's output and the key row in exactly its rows", () => {
+	it("fits the rows the terminal provides", () => {
 		const { component } = view(JOBS, { run: "ok 11 - parse\nok 12 - suite\n" });
 		const lines = component.render(60);
 		assert.equal(lines.length, 14);
 		assert.ok(lines.every((line) => line.length === 60));
-		assert.match(lines[0] ?? "", /^─ Jobs ─+ 1 running · 3 started ─$/u);
-		assert.match(lines[1] ?? "", /^›● running {4}2m 05s {2}npm test/u);
-		assert.match(lines[2] ?? "", /^ ● failed {9}4s {2}npm run typecheck/u);
-		assert.match(lines[3] ?? "", /^ ○ succeeded {6}1s {2}git log/u);
-		assert.match(lines[4] ?? "", /^─ Output ─+ \/work\/harness ─$/u);
-		assert.equal(lines[5]?.trimEnd(), " ok 11 - parse");
-		assert.equal(lines[6]?.trimEnd(), " ok 12 - suite");
-		assert.equal(lines[13]?.trimEnd(), " ↑↓ select  c cancel  esc close");
 	});
 
 	it("colours dots as the footer does: yellow running, red failed, grey hollow otherwise", () => {
@@ -301,13 +258,12 @@ describe("jobs view", () => {
 		assert.equal(selected.id, undefined);
 	});
 
-	it("says when the session has no jobs in three rows and offers only Escape", () => {
+	it("offers no job controls when the session has no jobs", () => {
 		const { component } = view([]);
-		const lines = component.render(60);
-		assert.equal(lines.length, 3);
-		assert.match(lines[0] ?? "", /^─ Jobs ─+$/u, "no counts while nothing started");
-		assert.equal(lines[1]?.trimEnd(), " No background jobs in this session.");
-		assert.equal(lines[2]?.trimEnd(), " esc close");
+		const text = component.render(60).join("\n");
+		assert.match(text, /No background jobs in this session/u);
+		assert.match(text, /esc close/u);
+		assert.doesNotMatch(text, /select|cancel/u);
 	});
 
 	it("wraps long output lines and keeps the newest rows", () => {

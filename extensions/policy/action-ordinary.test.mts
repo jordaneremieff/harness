@@ -74,7 +74,7 @@ async function fixture(
 		refreshOnCreate: false,
 	});
 	modelRuntime.registerNativeProvider(faux.provider);
-	const writes: Array<{ tool: string; arguments: unknown; frozen: boolean }> = [];
+	const writes: Array<{ tool: string; arguments: unknown }> = [];
 	const synthetic: sdk.ExtensionFactory = (pi) => {
 		for (const name of [SEND, TOPIC])
 			pi.registerTool({
@@ -83,7 +83,7 @@ async function fixture(
 				description: "A harmless local messaging write.",
 				parameters: options.schema ?? obj({ room: str(), text: str() }, { open: false }),
 				execute: async (_id, input) => {
-					writes.push({ tool: name, arguments: structuredClone(input), frozen: Object.isFrozen(input) });
+					writes.push({ tool: name, arguments: structuredClone(input) });
 					return { content: [{ type: "text", text: "saved locally" }], details: { count: writes.length } };
 				},
 			});
@@ -236,7 +236,6 @@ test("ordinary SDK gates direct and nested MCP-style writes once, with complete 
 		await f.invoke(SEND, args);
 		assert.equal(f.writes.length, 1);
 		assert.deepEqual(f.writes[0].arguments, args);
-		assert.equal(f.writes[0].frozen, true);
 		result = await f.invoke(SEND, args);
 		assert.equal(result.isError, true);
 		assert.equal(f.writes.length, 1);
@@ -424,14 +423,13 @@ test("ordinary policy correction refuses an unproved exact-execution identity", 
 	}
 });
 
-for (const mode of ["observe", "notice", "annotate"])
-	test(`ordinary ${mode} reports mode without creating permissions`, { timeout: 30000 }, async () => {
-		const f = await fixture({ mode });
-		try {
-			await f.invoke(SEND, args);
-			assert.equal(f.writes.length, 1);
-			assert.deepEqual(await f.pending(), []);
-		} finally {
-			await f.close();
-		}
-	});
+test("ordinary annotate mode executes without creating permissions", { timeout: 30000 }, async () => {
+	const f = await fixture({ mode: "annotate" });
+	try {
+		await f.invoke(SEND, args);
+		assert.equal(f.writes.length, 1);
+		assert.deepEqual(await f.pending(), []);
+	} finally {
+		await f.close();
+	}
+});

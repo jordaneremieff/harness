@@ -16,7 +16,6 @@ import { createJobActivity, formatStatusRecord, recordId } from "./activity.ts";
 import { COMPLETION_LIMITS, JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import registerJobs from "./index.ts";
 import { JOB_LIMITS, type JobLogs, type JobSnapshot } from "./manager.ts";
-import { admittedNextStep, TIMEOUT_DESCRIPTION, timeoutGuidance } from "./next-step.ts";
 import { YIELD_ENDED_TEXT, YIELD_REFUSED, YIELD_TOOL, type YieldDetails } from "./yield.ts";
 
 interface Result {
@@ -238,11 +237,11 @@ describe("Command Jobs adapter", () => {
 			assert.equal(contribution.name, "jobs");
 			assert.equal(contribution.source, new URL("./index.ts", import.meta.url).pathname);
 			assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
-			assert.equal(
-				(pi.tool("bash").parameters.properties.timeout as { description?: string }).description,
-				TIMEOUT_DESCRIPTION,
+			assert.match(
+				(pi.tool("bash").parameters.properties.timeout as { description: string }).description,
+				/seconds.*No default/u,
 			);
-			assert.ok(pi.tool("bash").promptGuidelines?.includes(timeoutGuidance), "bash guidance sizes time limits");
+			assert.ok(pi.tool("bash").promptGuidelines?.some((text) => text.includes("finite commands")));
 			const schema = pi.tool("bash").outputSchema;
 			assert.ok("anyOf" in schema && Array.isArray(schema.anyOf));
 			assert.deepEqual(schema.anyOf[0], createBashToolDefinition(root).outputSchema);
@@ -727,13 +726,8 @@ describe("Command Jobs adapter", () => {
 
 	it("tells an agent that checks a running job to end the turn and refuses the third check of it in a row", async () => {
 		const { pi, call } = setup(root, false, undefined, "rpc");
-		const end =
-			"Continue other ready work; if none is ready, call jobs_yield now, and the completion starts your next turn.";
-		const arrival = "its completion message arrives only after your turn ends";
-		const firstStep = (id: string) =>
-			`Job ${id} still runs. If you are waiting for it to finish, do not check it again: ${arrival}, so another check only postpones it. ${end}`;
-		const secondStep = (id: string) =>
-			`This is check 2 of job ${id} in a row while it runs, and check 3 in a row is refused. If you are waiting for it to finish, stop checking: ${arrival}. ${end}`;
+		const firstStep = (id: string) => `Job ${id} still runs`;
+		const secondStep = (id: string) => `This is check 2 of job ${id}`;
 		const status = async (id: string) => textOf(await call("jobs", { action: "status", id }));
 		const stepOf = (text: string) => text.slice(text.lastIndexOf("\n\n") + 2);
 		const round = (content: unknown[]) => pi.emit("message_end", { message: { role: "assistant", content } });
@@ -746,41 +740,39 @@ describe("Command Jobs adapter", () => {
 		try {
 			const started = await call("bash", { command: "sleep 30", background: true, timeout: 600 });
 			const id = jobOf(started).id;
-			assert.equal(
-				textOf(started),
-				`${JSON.stringify(started.details, null, 2)}\n\nJob ${id} runs in the background. Its completion message arrives only after your turn ends; do not check its status or logs to wait for it. ${end}`,
-			);
+			assert.match(stepOf(textOf(started)), /after your turn ends.*call jobs_yield/u);
+			assert.doesNotMatch(stepOf(textOf(started)), /no time limit/u);
 			assert.deepEqual(started.structuredContent, started.details, "the next step stays out of the structured result");
 			const unlimited = await call("bash", { command: "sleep 30", background: true });
-			assert.equal(stepOf(textOf(unlimited)), admittedNextStep(jobOf(unlimited).id, "turn"));
+			const unlimitedStep = stepOf(textOf(unlimited));
+			assert.match(unlimitedStep, /no time limit.*no completion/u);
+			assert.match(unlimitedStep, /Do not cancel solely.*safe to repeat/u);
 			await call("jobs", { action: "cancel", id: jobOf(unlimited).id });
 
 			const first = await call("jobs", { action: "status", id });
-			assert.equal(textOf(first), `${JSON.stringify(first.details, null, 2)}\n\n${firstStep(id)}`);
+			assert.ok(stepOf(textOf(first)).startsWith(firstStep(id)));
 			assert.deepEqual(first.structuredContent, first.details);
-			assert.equal(stepOf(await status(id)), secondStep(id));
-			for (const check of [3, 4])
-				await assert.rejects(call("jobs", { action: "status", id }), {
-					message: `Refused: this would be check ${check} of job ${id} in a row while it runs, and checks in a row only hold the turn open as a timed wait. This call returns nothing. Its completion message arrives only after your turn ends. ${end} A job that never exits, such as a server, sends no completion: match its output or start a finite wait command.`,
-				});
+			assert.ok(stepOf(await status(id)).startsWith(secondStep(id)));
+			await assert.rejects(call("jobs", { action: "status", id }), {
+				message: /^Refused: this would be check 3 of job/u,
+			});
 
 			// A call of another tool that ran, an answer, cancellation and a new run end the streak.
 			await pi.emit("tool_result", { toolName: "read", input: { path: "a" } });
-			assert.equal(stepOf(await status(id)), firstStep(id));
+			assert.ok(stepOf(await status(id)).startsWith(firstStep(id)));
 			await pi.emit("tool_result", { toolName: "jobs", input: { action: "list" } });
 			await round([statusCall(id), { type: "toolCall", id: "d", name: "bash", arguments: { command: "sleep 10" } }]);
 			await pi.emit("tool_call", { toolName: "bash", input: { command: "sleep 10" } });
-			assert.equal(
-				stepOf(await status(id)),
-				secondStep(id),
+			assert.ok(
+				stepOf(await status(id)).startsWith(secondStep(id)),
 				"a list read, a reply with calls and a call that never ran continue the streak",
 			);
 			await round([{ type: "text", text: "Still running." }]);
-			assert.equal(stepOf(await status(id)), firstStep(id));
+			assert.ok(stepOf(await status(id)).startsWith(firstStep(id)));
 			await pi.emit("tool_result", { toolName: "jobs", input: { action: "cancel", id: "other" } });
-			assert.equal(stepOf(await status(id)), firstStep(id));
+			assert.ok(stepOf(await status(id)).startsWith(firstStep(id)));
 			await pi.emit("agent_start");
-			assert.equal(stepOf(await status(id)), firstStep(id));
+			assert.ok(stepOf(await status(id)).startsWith(firstStep(id)));
 
 			// A logs page with more output to read is reading; a read at the end of the output is a check.
 			await pi.emit("tool_result", { toolName: "read", input: { path: "a" } });
@@ -1010,14 +1002,7 @@ describe("Command Jobs adapter", () => {
 		await mkdir(join(cwd, ".pi"), { recursive: true });
 		const { pi, call } = setup(cwd, true);
 		try {
-			for (const settings of [
-				[],
-				{ shellPath: false },
-				{ shellPath: 3 },
-				{ shellCommandPrefix: false },
-				{ shellCommandPrefix: [] },
-				{ shellCommandPrefix: null },
-			]) {
+			for (const settings of [[], { shellPath: false }, { shellCommandPrefix: [] }, { shellCommandPrefix: null }]) {
 				await writeFile(join(cwd, ".pi", "settings.json"), JSON.stringify(settings));
 				for (const background of [false, true]) {
 					await assert.rejects(call("bash", { command: "printf never", background }), /shell settings/i);

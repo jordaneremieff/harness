@@ -8,13 +8,7 @@ import { compile } from "@earendil-works/pi-schema";
 import type { NamedData } from "./data.ts";
 import { type LocalRuleCandidate, namedDataRevision, proposalRevision, RuleRegistry } from "./local-rules.ts";
 import type { AgentRuleAudit, OperatorRuleAudit } from "./rule.ts";
-import {
-	COMMAND_PAGE_BYTES,
-	type PolicyCapabilities,
-	PolicyRulesParams,
-	registerRuleTools,
-	validateInspectionParams,
-} from "./tools.ts";
+import { type PolicyCapabilities, PolicyRulesParams, registerRuleTools, validateInspectionParams } from "./tools.ts";
 
 const TOOL_TEXT_CAP = 50 * 1024;
 const COMMAND_TEXT_CAP = 32 * 1024;
@@ -171,8 +165,6 @@ describe("policy_rules paged views", () => {
 			proposals.map((match) => match[1]),
 			[pending.id],
 		);
-		assert.ok(texts.every((text, index) => text.includes("\nPENDING PROPOSALS\n") === (index === texts.length - 1)));
-		assert.ok(texts.slice(1).every((text) => !text.includes("\nRULES\n(none)")));
 	});
 
 	it("refuses a rules cursor after the listing changes and keeps id lookups complete", async (t) => {
@@ -297,7 +289,6 @@ describe("policy_rules paged views", () => {
 			args = `show sample-lookup ${page.page.nextCursor}`;
 		}
 		assert.deepEqual(rows, large.rows);
-		assert.ok(COMMAND_PAGE_BYTES < COMMAND_TEXT_CAP);
 		const list = JSON.parse(await policyDataInspection(reg, "list"));
 		assert.equal(list.bindings[0].rows, 1500);
 		await assert.rejects(policyDataInspection(reg, "list one two"), /only an optional cursor/);

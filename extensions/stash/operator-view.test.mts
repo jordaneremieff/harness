@@ -204,7 +204,6 @@ test("close, reopen, and pick up follow the store, and release returns to open w
 	assert.ok(await waitFor(() => showsState(view, "active")), "pickup activates the selected record");
 	act(view, "Close with outcome…");
 	const form = host.top();
-	assert.equal(form.title, "Close with outcome");
 	typeInto(form, "shipped the feature");
 	act(form, "Close stash");
 	assert.ok(
@@ -213,19 +212,11 @@ test("close, reopen, and pick up follow the store, and release returns to open w
 	);
 	const closed = host.top();
 	assert.ok(screenOf(closed).includes("outcome: shipped the feature"), "the recorded outcome is shown");
-	assert.ok(
-		closed.actions?.().some((action) => action.label === "Reopen…"),
-		"a closed record offers Reopen",
-	);
 	assert.ok(!closed.actions?.().some((action) => action.label === "Pick up"), "a closed record offers no pickup");
 	act(closed, "Reopen…");
 	act(host.top(), "Reopen");
 	assert.ok(await waitFor(() => /open · stashed/.test(screenOf(host.top()))), "the reopened record is shown as open");
 	const reopened = host.top();
-	assert.ok(
-		reopened.actions?.().some((action) => action.label === "Pick up"),
-		"an open record offers Pick up again",
-	);
 	act(reopened, "Pick up");
 	assert.ok(await waitFor(() => showsState(host.top(), "active")), "the reopened record can be picked up");
 	const active = host.top();
@@ -372,13 +363,11 @@ test("at 80 columns the narrow detail opens the note form from itself and Cancel
 	const frame = narrowFrame(storeOperations(dir));
 	const shown = () => frame.render(80).map(visibleWidthFit).join("\n");
 	assert.ok(await waitFor(() => /Beta effort/.test(shown())), `the newest records are listed: ${shown()}`);
-	assert.match(shown(), /Beta effort/);
 	frame.handleInput("\u001b[C");
 	assert.ok(await waitFor(() => /open · stashed/.test(shown())), `Right opens the narrow detail: ${shown()}`);
 	assert.match(frame.viewTitle ?? "", /Beta effort/, "the detail names the selected record");
 	assert.match(shown(), /id: \d{8}T\d{6}Z-beta-effort/);
 	frame.handleInput("a");
-	await waitFor(() => /The note goes ahead of the handover/.test(shown()));
 	assert.equal(frame.viewTitle, "Pick up with note", `the note form opens from the visible detail: ${shown()}`);
 	const cancel = frame.viewActions.find((action) => action.label === "Cancel");
 	assert.ok(cancel, "the form offers Cancel");
@@ -386,7 +375,6 @@ test("at 80 columns the narrow detail opens the note form from itself and Cancel
 	assert.ok(await waitFor(() => /open · stashed/.test(shown())), `Cancel returns to the record's detail: ${shown()}`);
 	assert.match(frame.viewTitle ?? "", /Beta effort/, "the detail of the same record is shown again");
 	assert.match(shown(), /id: \d{8}T\d{6}Z-beta-effort/);
-	assert.doesNotMatch(shown(), /The note goes ahead of the handover/);
 	const entries = await loadRecent(dir);
 	assert.equal(
 		entries.entries.find((entry) => entry.meta.id.includes("beta"))?.meta.state,

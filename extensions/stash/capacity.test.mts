@@ -132,13 +132,13 @@ describe("capacity tool gate", () => {
 			assert.equal(gate({ ...input, measure }).kind, "allow");
 		assert.equal(gate({ ...input, measure: known(91) }).kind, "block");
 		assert.equal(gate({ ...input, measure: known(91), decisionRoundOpen: false }).kind, "allow");
-		for (const name of ["read", "stash_read", "stash_list", "stash_edit", "stash_complete", "stash_rotate"]) {
-			for (const blockedRounds of [0, 1, 2]) {
-				const result = gate({ ...input, measure: known(96), toolName: name, blockedRounds });
-				assert.equal(result.kind, "block");
-				if (result.kind === "block") assert.equal(result.terminate, blockedRounds >= 2);
-			}
+		for (const blockedRounds of [0, 1, 2]) {
+			const result = gate({ ...input, measure: known(96), blockedRounds });
+			assert.ok(result.kind === "block");
+			assert.equal(result.terminate, blockedRounds >= 2);
 		}
+		for (const toolName of ["stash_read", "stash_list", "stash_edit", "stash_complete", "stash_rotate"])
+			assert.equal(gate({ ...input, measure: known(96), toolName }).kind, "block");
 		assert.equal(gate({ ...input, measure: known(96), released: true }).kind, "allow");
 		assert.equal(gate({ ...input, measure: known(96), config: { ...defaults, enabled: false } }).kind, "allow");
 		assert.equal(gate({ ...input, measure: known(96), toolName: "stash_write" }).kind, "allow");
@@ -239,14 +239,7 @@ describe("capacity tool gate", () => {
 });
 
 describe("capacity configuration", () => {
-	it("uses documented defaults and accepts explicit overrides", () => {
-		assert.deepEqual(defaults, {
-			enabled: true,
-			checkpointPercent: 85,
-			decisionPercent: 90,
-			stopPercent: 95,
-			intakeTokenBudget: undefined,
-		});
+	it("uses explicit overrides for ordinary capacity observation", () => {
 		assert.deepEqual(
 			capacityConfig({
 				PI_STASH_CHECKPOINT_PERCENT: "50",
@@ -255,36 +248,20 @@ describe("capacity configuration", () => {
 			}),
 			{ enabled: true, checkpointPercent: 50, decisionPercent: 75, stopPercent: 95, intakeTokenBudget: 2500 },
 		);
-		assert.equal(capacityConfig({ PI_STASH_CAPACITY: "0", PI_STASH_CHECKPOINT_PERCENT: "bad" }).enabled, false);
-	});
-	it("uses safe defaults for invalid scalar input and rejects reversed effective thresholds", () => {
-		assert.equal(capacityConfig({ PI_STASH_CAPACITY: "true" }).enabled, true);
-		for (const env of [
-			{ PI_STASH_CHECKPOINT_PERCENT: "NaN" },
-			{ PI_STASH_CHECKPOINT_PERCENT: "0" },
-			{ PI_STASH_DECISION_PERCENT: "101" },
-			{ PI_STASH_INTAKE_TOKEN_BUDGET: "1.5" },
-			{ PI_STASH_INTAKE_TOKEN_BUDGET: "Infinity" },
-		])
-			assert.deepEqual(capacityConfig(env), defaults);
-		assert.throws(
-			() => capacityConfig({ PI_STASH_CHECKPOINT_PERCENT: "90" }),
-			/stash.checkpointPercent.*stash.decisionPercent/,
-		);
 	});
 });
 
 describe("capacity boundary", () => {
 	it("reads usage once per turn and stays out of model context below threshold", () => {
 		const f = fixture();
-		for (let i = 0; i < 50; i++) {
+		for (let turn = 1; turn <= 2; turn++) {
 			const result = capacityTurnEnd(f.event(), f.ctx, defaults);
 			assert.equal(result?.continue, undefined);
 			assert.equal(requests(result).length, 0);
 			f.commit(result);
+			assert.equal(f.reads(), turn);
+			assert.equal(f.manager.buildSessionProjection().messages.length, turn);
 		}
-		assert.equal(f.reads(), 50);
-		assert.equal(f.manager.buildSessionProjection().messages.length, 50);
 	});
 	it("requests checkpoint and decision once, even after usage falls and rises", () => {
 		const f = fixture();

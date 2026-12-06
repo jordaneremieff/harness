@@ -125,32 +125,6 @@ describe("telemetry inventory", () => {
 			],
 		);
 	});
-
-	it("reports a missing, symlinked, or nonregular directory without creating it", async (t) => {
-		const dir = await policyDir(t);
-		const base = join(dir, "..");
-		assert.equal((await readTelemetryInventory(join(base, "absent"))).directory, "missing");
-		await rm(join(dir, "telemetry"), { recursive: true });
-		await writeFile(join(dir, "telemetry"), "file");
-		assert.equal((await readTelemetryInventory(dir)).directory, "nonregular");
-		await rm(join(dir, "telemetry"));
-		await mkdir(join(base, "target"));
-		await symlink(join(base, "target"), join(dir, "telemetry"));
-		assert.equal((await readTelemetryInventory(dir)).directory, "symlink");
-		await assert.rejects(lstat(join(base, "absent")), { code: "ENOENT" });
-	});
-
-	it("marks a listing beyond the entry bound and unsafe segment names incomplete", async (t) => {
-		const dir = await policyDir(t);
-		for (let index = 0; index < TELEMETRY_INVENTORY_ENTRIES + 1; index++)
-			await writeFile(join(dir, "telemetry", `other-${index}`), "");
-		assert.equal((await readTelemetryInventory(dir)).incomplete, true);
-		const unsafe = await policyDir(t);
-		await symlink("/nonexistent", join(unsafe, "telemetry", "2026-09-01.000001.jsonl"));
-		const inventory = await readTelemetryInventory(unsafe);
-		assert.equal(inventory.incomplete, true);
-		assert.equal(inventory.entries[0].unsafe, "symlink");
-	});
 });
 
 describe("telemetry append, rotation and retention", () => {

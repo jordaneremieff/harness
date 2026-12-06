@@ -281,10 +281,7 @@ it("imports the reviewed plan and refuses changed override targets", async (t) =
 	assert.equal(allPlan.rows.length, (await f.registry.snapshot()).records.size);
 	assert.equal(allPlan.current.length, allPlan.rows.length);
 	assert.ok(allPlan.revision);
-	const allText = all.content[0];
-	assert.equal(allText.type, "text");
-	if (allText.type === "text")
-		t.diagnostic(`Complete bundled all-import preview: ${Buffer.byteLength(allText.text)} bytes`);
+	assert.equal(all.content[0].type, "text");
 	const selection = "routing.cat-read";
 	const preview = await f.call({ operation: "import-preview", selection });
 	const revision = (preview.details as { revision: string }).revision;

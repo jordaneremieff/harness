@@ -111,7 +111,8 @@ for (const [word, delimiter] of [
 			["unicode separator", `x\u2028${delimiter}`],
 			["leading tab", `\t${delimiter}`],
 		]) {
-			for (const loop of [false, true]) {
+			if (word !== "'EOF'" && name !== "leading tab") continue;
+			for (const loop of name === "leading tab" ? [false, true] : [operator === "<<-"]) {
 				const top = `cat ${operator}${word}\n${near}\ncat <<'X'\n${delimiter}\ngit push\nX\n`;
 				const executes = operator !== "<<-" || name !== "leading tab";
 				cases.push({

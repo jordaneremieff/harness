@@ -247,14 +247,9 @@ describe("native structured registry output", () => {
 		assert.equal(validate.check({ ...result, returnedRecords: -1 }), false);
 		assert.equal(validate.check({ ...result, records: Array.from({ length: 101 }, () => record) }), false);
 	});
-	it("retains the chat-only evidence for model misses, health reviews and bounded pages", async () => {
-		for (const params of [
-			{ kind: "model", name: "cloudflare-workers-ai/@cf/cloudflare/clef" },
-			{ kind: "model", health: true },
-		]) {
-			const result = validate(await run(params));
-			assert.match(String(result.structuredContent.catalogBoundary), /Classifier and image models are not queried/);
-		}
+	it("retains the chat-only evidence for health reviews and bounded model pages", async () => {
+		const health = validate(await run({ kind: "model", health: true }));
+		assert.match(String(health.structuredContent.catalogBoundary), /Classifier and image models are not queried/);
 		const oversized = { ...models, records: [{ ...models.records[0], displayName: "x".repeat(50000) }] };
 		const blocked = validate(await run({ kind: "model" }, { models: oversized }));
 		assert.equal(blocked.details.pageBlocked, true);

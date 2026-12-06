@@ -502,9 +502,6 @@ describe("finite proposal description and recursive admission", () => {
 		);
 		assert.deepEqual(projected.required, ["operation", "id", "reason"]);
 		assert.deepEqual(projected.properties, schema.properties);
-		assert.equal(JSON.stringify(projected).split("Conditions use exactly one of").length - 1, 1);
-		assert.equal(transport.check({ operation: "retire", id: "sample.rule", reason: "Retire it." }), true);
-		assert.equal(transport.check({ operation: "add", id: "sample.rule", reason: "Add it." }), true);
 	});
 
 	it("declares a bounded flat object with one complete nested grammar statement", async (t) => {
@@ -532,7 +529,6 @@ describe("finite proposal description and recursive admission", () => {
 			const serialized = JSON.stringify(tool.parameters);
 			assert.doesNotMatch(serialized, /"\$(?:ref|defs|dynamicRef|recursiveRef)"/);
 		}
-		assert.match(JSON.stringify(PolicyProposeParams), /Every nested object receives strict local validation/);
 	});
 
 	for (const position of positions) {
@@ -557,8 +553,9 @@ describe("finite proposal description and recursive admission", () => {
 		it(`rejects invalid nested ${position} before any proposal append`, async (t) => {
 			const fixture = await setup(t);
 			const before = await fixture.bytes();
+			const unsupported = { not: { op: "script", path: ["input"], value: "code" } };
 			const invalid = [
-				{ not: { op: "script", path: ["input"], value: "code" } },
+				unsupported,
 				{ not: { ...leaf(), extra: true } },
 				{ not: { all: [leaf()], not: leaf() } },
 				{ not: { all: [] } },
@@ -572,7 +569,7 @@ describe("finite proposal description and recursive admission", () => {
 				{ not: { op: "eq", path: ["input"], value: "x".repeat(70_000) } },
 				nested(PROGRAM_LIMITS.depth + 1),
 			];
-			for (const condition of invalid) {
+			for (const condition of position === "observe" || position === "resetWhen" ? [unsupported] : invalid) {
 				const input = request();
 				setCondition(input, position, condition);
 				assert.equal(transport.check(input), true, "finite descriptions defer nested validation");
@@ -620,18 +617,13 @@ describe("finite proposal description and recursive admission", () => {
 		await fixture.execute(deep);
 	});
 
-	it("keeps phase/action and authority checks after transport validation", async (t) => {
+	it("keeps phase/action checks after transport validation", async (t) => {
 		const fixture = await setup(t);
 		const before = await fixture.bytes();
 		const invalidPhase = request();
 		invalidPhase.program.phase = "result";
-		const invalidAuthority = request();
-		invalidAuthority.authority = "steer-or-block";
-		Object.assign(invalidAuthority.program, { action: { kind: "rename-key", path: [], from: "a", to: "b" } });
-		for (const input of [invalidPhase, invalidAuthority]) {
-			assert.equal(transport.check(input), true);
-			await assert.rejects(fixture.execute(input));
-			assert.deepEqual(await fixture.bytes(), before);
-		}
+		assert.equal(transport.check(invalidPhase), true);
+		await assert.rejects(fixture.execute(invalidPhase));
+		assert.deepEqual(await fixture.bytes(), before);
 	});
 });

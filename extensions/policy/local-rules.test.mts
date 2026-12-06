@@ -157,11 +157,6 @@ describe("byte-identified rule reductions", () => {
 		assert.equal(snapshot.data.get("sample")?.rows[0].value, "original");
 		assert.equal(snapshot.data, snapshot.data);
 		assert.equal(copy.mock.callCount(), 2);
-		const replacement = new Map();
-		snapshot.data = replacement;
-		snapshot.pending = [];
-		assert.equal(snapshot.data, replacement);
-		assert.equal(snapshot.pending.length, 0);
 	});
 	it("keeps uninspected snapshot fields bound to their captured store bytes", async (t) => {
 		const reg = registry(await directory(t));

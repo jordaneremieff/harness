@@ -562,10 +562,6 @@ test("native pinned phase hooks cannot change the executed approved payload", { 
 		assert.equal(setupCalls, 1, JSON.stringify(result.content));
 		assert.equal(currentWithoutTail, true);
 		assert.equal(tailCalls, 1);
-		assert.equal(
-			(await f.root.agent(context)).extensions.some((extension) => extension.name === "after-input"),
-			false,
-		);
 	} finally {
 		await f.close();
 	}

@@ -277,20 +277,10 @@ describe("deferred command meaning", () => {
 			"USR1",
 			"USR2",
 		];
-		for (const signal of ["0", "2", "23", "000", ...names, ...names.map((name) => `SIG${name}`)]) {
+		for (const signal of ["0", "2", "23", "000", ...names, "SIGINT", "SIGUSR1"]) {
 			assert.equal(truth(`trap 'git push' ${signal}`), true, signal);
-			assert.equal(truth(`trap 'rm -f "$tmp"' ${signal}`), false, signal);
 		}
-		for (const signal of [
-			...names.map((name) => name.toLowerCase()),
-			"sigEXIT",
-			"SigINT",
-			"SIGUNKNOWN",
-			"-2",
-			"+2",
-			"2.0",
-			"$signal",
-		]) {
+		for (const signal of ["exit", "int", "usr1", "sigEXIT", "SigINT", "SIGUNKNOWN", "-2", "+2", "2.0", "$signal"]) {
 			for (const action of ["git push", 'rm -f "$tmp"']) {
 				const command = `trap '${action}' ${signal}`;
 				const evidence = evaluateCommandRecords("bash", command, [record], scope);

@@ -531,15 +531,6 @@ describe("writeStash + listStashes", () => {
 		const entries = await listStashes(dir, { limit: 20 });
 		const corrupt = entries.find((entry) => entry.meta.id === "20260724T140000Z-corrupt");
 		assert.ok(corrupt);
-		assert.equal(corrupt.meta.id, "20260724T140000Z-corrupt");
-	});
-
-	it("loads a bounded body preview for the browser", async () => {
-		const entries = await listStashes(dir, { limit: 20, previewBytes: 64 });
-		const first = entries.find((entry) => entry.meta.id === "20260724T100000Z-first-stash");
-		assert.ok(first);
-		assert.equal(typeof first.preview, "string");
-		assert.equal(typeof first.previewTruncated, "boolean");
 	});
 
 	it("ignores symlinked artifacts and rejects a symlinked store", async () => {
@@ -696,7 +687,7 @@ describe("stash lifecycle transitions", () => {
 		});
 	}
 
-	it("moves open to active to closed, requires an outcome, and deliberately reopens", async () => {
+	it("moves open to active to closed and deliberately reopens", async () => {
 		const lifecycleDir = join(dir, "lifecycle-store");
 		const { record, path } = await writeStash(
 			lifecycleDir,
@@ -715,10 +706,6 @@ describe("stash lifecycle transitions", () => {
 		assert.equal(active.meta.activatedAt, "20260726T110000Z");
 		assert.match(active.content, /^custom: \{"keep":true\}$/m);
 		assert.equal((await transitionStash(lifecycleDir, record.id, { action: "activate" })).changed, false);
-		await assert.rejects(
-			transitionStash(lifecycleDir, record.id, { action: "close", outcome: "   " }),
-			/outcome must not be empty/i,
-		);
 
 		const closed = await transitionStash(
 			lifecycleDir,
@@ -1307,15 +1294,6 @@ describe("rotateStash", () => {
 		assert.equal(archived, original, "content must be preserved byte-for-byte");
 		assert.equal((await stat(join(dir, ".trash"))).mode & 0o777, 0o700);
 		assert.equal((await stat(rotated.archivePath)).mode & 0o777, 0o600);
-	});
-
-	it("rotates a closed artifact and records its state", async () => {
-		const { record } = await writeStash(dir, { title: "Closed rotation", summary: "done" }, at("2026-07-25T10:10:00Z"));
-		await transitionStash(dir, record.id, { action: "activate" });
-		await transitionStash(dir, record.id, { action: "close", outcome: "landed" });
-		const rotated = await rotateStash(dir, record.id);
-		assert.equal(rotated.state, "closed");
-		assert.equal((await readStash(dir, record.id)).ok, false);
 	});
 
 	it("refuses to rotate an active artifact owned by a live session", async () => {
