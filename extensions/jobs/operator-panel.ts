@@ -21,8 +21,8 @@ import {
 	type PanelSnapshot,
 } from "./panel-protocol.ts";
 
-export const LIST_TICK_MS = 1000;
-export const DETAIL_REFRESH_MS = 2000;
+const LIST_TICK_MS = 1000;
+const DETAIL_REFRESH_MS = 2000;
 
 type ViewTheme = Pick<Theme, "bold" | "fg">;
 

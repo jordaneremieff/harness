@@ -7,7 +7,7 @@
  */
 
 /** Where the completion arrives: `turn` for an ordinary session that offers `jobs_yield`, `run` for a Durable conversation. */
-export type CompletionRoute = "turn" | "run";
+type CompletionRoute = "turn" | "run";
 
 /** When a queued completion enters a busy session: at the next tool boundary (`boundary`) or after the turn/run ends (`end`). */
 export type DeliveryTiming = "boundary" | "end";
@@ -49,9 +49,8 @@ export const TIMEOUT_DESCRIPTION =
  * How to choose a limit, for the guidance of each host: generous enough that a normal run on a loaded machine never
  * meets it, small enough that a hang ends within minutes instead of hours.
  */
-export function timeoutGuidance(route: CompletionRoute): string {
-	return `Unless you are asked otherwise, set timeout on every bash command that should finish, foreground or background: about three times its usual duration and at least 60 seconds, or a generous limit when you cannot estimate the duration. A hung command without a limit holds the ${route}, and a hung background job never sends its completion. Leave the limit out only for a server or watcher that you stop through jobs.`;
-}
+export const timeoutGuidance =
+	"Unless asked otherwise, set timeout for finite commands: about three times the usual duration, at least 60 seconds, or a generous limit if unsure. Leave it out only for a server or watcher you stop through jobs.";
 
 /**
  * The next step after `bash` admits a background job. A job without a time limit also gets the consequence of a hang
@@ -98,7 +97,7 @@ export function refusedCheck(
 		timing === "boundary"
 			? "and checks in a row waste turns without making it finish sooner"
 			: `and checks in a row only hold the ${route} open as a timed wait`;
-	return `Refused: this would be check ${check} of job ${id} in a row while it runs, ${reason}. This call returns nothing. ${capitalize(ARRIVAL[route][timing])}. Continue other ready work; if none is ready, ${END[route]}. A job that never exits, such as a server, sends no completion: to wait for a condition such as its readiness, start a finite job that exits once the condition holds.`;
+	return `Refused: this would be check ${check} of job ${id} in a row while it runs, ${reason}. This call returns nothing. ${capitalize(ARRIVAL[route][timing])}. Continue other ready work; if none is ready, ${END[route]}. A job that never exits, such as a server, sends no completion: match its output or start a finite wait command.`;
 }
 
 /** A call of `jobs` that only reads: status, logs and list. Any other call, cancellation included, is other work. */

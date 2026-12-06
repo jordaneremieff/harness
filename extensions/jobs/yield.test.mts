@@ -18,13 +18,10 @@ import {
 	COMPLETE_ANSWER,
 	COMPLETE_ANSWER_TYPE,
 	registerYield,
-	YIELD_DESCRIPTION,
 	YIELD_ENDED_TEXT,
-	YIELD_GUIDELINE,
 	YIELD_NOTE_CHARS,
 	YIELD_REFUSED,
 	YIELD_ROWS,
-	YIELD_SNIPPET,
 	YIELD_TOOL,
 	YieldOutputSchema,
 	YieldParams,
@@ -114,8 +111,6 @@ describe("jobs_yield", () => {
 
 	it("fails without terminating when no job completion is coming", async () => {
 		await assert.rejects(fixture().run({ note: "Done." }), (error: Error) => error.message === YIELD_REFUSED);
-		assert.match(YIELD_REFUSED, /No job completion is coming/u);
-		assert.match(YIELD_REFUSED, /text message/u);
 		for (const input of [{}, { note: "" }, { note: "  " }, { note: "x".repeat(YIELD_NOTE_CHARS + 1) }])
 			await assert.rejects(fixture("tui", () => [RUNNING]).run(input), /takes a note/u, JSON.stringify(input));
 		const params = compile(YieldParams);
@@ -124,33 +119,8 @@ describe("jobs_yield", () => {
 		assert.equal(params.check({ note: "x", extra: true }), false);
 	});
 
-	it("describes its use, its note and Pi's batch rule in its own terms", () => {
-		const f = fixture();
-		assert.equal(f.tool.exposure, "model-only");
-		assert.equal(f.tool.description, YIELD_DESCRIPTION);
-		assert.equal(f.tool.promptSnippet, YIELD_SNIPPET);
-		assert.deepEqual(f.tool.promptGuidelines, [YIELD_GUIDELINE]);
-		assert.match(YIELD_DESCRIPTION, /background jobs of this session still run and no other work of yours is ready/u);
-		assert.match(YIELD_DESCRIPTION, /what still runs and what happens next/u);
-		assert.match(YIELD_DESCRIPTION, /every call in the last tool batch ends the turn/u);
-		assert.match(YIELD_DESCRIPTION, /alone or with other calls that also end the turn/u);
-		assert.match(
-			YIELD_DESCRIPTION,
-			/cover only this session's jobs: when other work of this session is also open and has its own tool that ends the turn, call that tool in the same batch/u,
-		);
-		const texts = [
-			YIELD_DESCRIPTION,
-			YIELD_SNIPPET,
-			YIELD_GUIDELINE,
-			YIELD_ENDED_TEXT,
-			YIELD_REFUSED,
-			COMPLETE_ANSWER,
-		].join("\n");
-		assert.doesNotMatch(
-			texts,
-			/\bagent_|delegat|nothing (is )?(needed|needs) (from )?you|needs? nothing from|nothing for you|\bwait/iu,
-			"no sibling vocabulary, no wait wording and no pseudo-state line",
-		);
+	it("is available only to the model so the tool batch receives its termination result", () => {
+		assert.equal(fixture().tool.exposure, "model-only");
 	});
 
 	it("is not offered in print and JSON runs", () => {

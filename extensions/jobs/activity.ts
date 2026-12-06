@@ -15,13 +15,13 @@ export const ACTIVITY_LIMITS = Object.freeze({
 	titleBytes: 192,
 	sequenceBytes: 4096,
 });
-export const FOOTER_STATUS_KEY = "jobs";
+const FOOTER_STATUS_KEY = "jobs";
 const RECORD_TITLE = "Background job";
 const ID_SEGMENT = /^[A-Za-z0-9_.+-]{1,32}$/u;
 const ID_PATH = /^[A-Za-z0-9_.+-]{1,32}(?:\/[A-Za-z0-9_.+-]{1,32}){0,7}$/u;
 
-export type StatusRecordState = "working" | "done" | "error" | "clear";
-export interface StatusRecord {
+type StatusRecordState = "working" | "done" | "error" | "clear";
+interface StatusRecord {
 	id: string;
 	state: StatusRecordState;
 	title?: string;
@@ -88,7 +88,7 @@ const DELIVERY_TEXT: Record<Delivery, string> = {
 };
 
 /** Delivery states that a later signal can still change to `added`. */
-export function awaitsConversation(delivery: Delivery | undefined): boolean {
+function awaitsConversation(delivery: Delivery | undefined): boolean {
 	return delivery === "queued" || delivery === "sent" || delivery === "absent";
 }
 
@@ -113,12 +113,12 @@ export function settledMessage(job: CompletionJob, delivery?: Delivery): string 
  * `failed` when no job runs and a job that ended since jobs last stopped failed, timed out or was lost; `quiet`
  * otherwise.
  */
-export type FooterDot = "running" | "failed" | "quiet";
+type FooterDot = "running" | "failed" | "quiet";
 const DOT_GLYPH: Record<FooterDot, string> = { running: "●", failed: "●", quiet: "○" };
 const DOT_COLOUR = { running: "warning", failed: "error", quiet: "muted" } as const;
 
 /** The local running/started count and the separate count of active jobs observed on agents. */
-export function footerText(running: number, started: number, dot: string, onAgents = 0): string | undefined {
+function footerText(running: number, started: number, dot: string, onAgents = 0): string | undefined {
 	const local = started > 0 ? `${running}/${started}` : "";
 	const observed = onAgents > 0 ? `${onAgents} on agents` : "";
 	return local || observed ? `${dot} jobs: ${[local, observed].filter(Boolean).join(" + ")}` : undefined;

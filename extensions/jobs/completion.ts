@@ -11,7 +11,7 @@ export const COMPLETION_LIMITS = Object.freeze({
 	failureTailLines: 160,
 });
 
-export interface CompletionTailLimits {
+interface CompletionTailLimits {
 	readonly tailBytes: number;
 	readonly tailLines: number;
 }

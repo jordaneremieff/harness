@@ -11,7 +11,7 @@ import { displayText } from "./completion.ts";
 import { formatDuration } from "./presentation.ts";
 
 /** Collapsed completion cards show at most this many visual body lines under the header. */
-export const COMPLETION_PREVIEW_LINES = 3;
+const COMPLETION_PREVIEW_LINES = 3;
 
 function record(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};

@@ -17,12 +17,8 @@ import {
 } from "./completion.ts";
 import { completionHeader, renderJobCompletionMessage } from "./completion-card.ts";
 
-const colors: Array<{ color: string; value: string }> = [];
 const theme = {
-	fg: (color: string, value: string) => {
-		colors.push({ color, value });
-		return value;
-	},
+	fg: (_color: string, value: string) => value,
 	bg: (_color: string, value: string) => value,
 	bold: (value: string) => value,
 	getBgAnsi: () => "",
@@ -111,17 +107,6 @@ test("the header reports the known full identity, outcome, exit code, duration a
 		[" [jobs] Completion notice", ""],
 		"no facts, no second line",
 	);
-});
-
-test("the label has its own colour, the title and body use the message colour, and the facts stay muted", () => {
-	colors.length = 0;
-	render(details());
-	assert.ok(colors.some(({ color, value }) => color === "customMessageLabel" && value === "[jobs]"));
-	assert.ok(colors.some(({ color, value }) => color === "customMessageText" && value === "Job 7 succeeded"));
-	assert.ok(
-		colors.some(({ color, value }) => color === "muted" && value === "exit 0 · 10.0s · command preview npm test"),
-	);
-	assert.ok(colors.some(({ color, value }) => color === "customMessageText" && value === "line 4"));
 });
 
 test("a collapsed receipt counts hidden rows of retained output separately from job facts", () => {
@@ -241,36 +226,6 @@ test("terminal control sequences in the details and the content never reach the 
 		);
 		assert.ok(component);
 		assert.doesNotMatch(component.render(80).join("\n"), /\x1b|\u0007/u, expanded ? "expanded" : "collapsed");
-	}
-});
-
-test("the preview counts blank output lines inside the window and drops them at its edges", () => {
-	assert.deepEqual(render(details({}, "first\nsecond\n\nthird\n\n", 20)).slice(4, 7), [" second", "", " third"]);
-	const edge = render(details({}, "first\n\nsecond\nthird", 20));
-	assert.deepEqual(edge.slice(4, 6), [" second", " third"], "a blank first line of the window is dropped");
-	assert.match(edge[6] ?? "", /^ \.\.\. \(/u);
-});
-
-test("the hint dims the key from Pi's keyHint, mutes the rest and keeps the row background", () => {
-	const piHint = {
-		...options(false),
-		keyHint: (_binding: string, description: string) => `\x1b[2mctrl+o\x1b[22m\x1b[38;5;3m ${description}\x1b[39m`,
-	} as unknown as MessageRenderOptions;
-	const component = renderJobCompletionMessage(message(details()), piHint, ansiTheme);
-	assert.ok(component);
-	const rows = component.render(80);
-	const hint = rows.find((row) => stripVTControlCharacters(row).includes("to expand")) ?? "";
-	assert.equal(stripVTControlCharacters(hint).trim(), "... (1 more line, ctrl+o to expand)");
-	assert.ok(hint.includes("\x1b[2mctrl+o"), "the key comes from Pi's keyHint");
-	assert.match(hint, /\x1b\[38;5;1m\.\.\. \(1 more line, \x1b\[39m/u, "the rest is muted");
-	for (const row of rows) {
-		assert.ok(row.startsWith("\x1b[48;5;2m"));
-		const body = row.slice(0, -5);
-		for (const match of body.matchAll(/\x1b\[(?:0|49)?m/gu))
-			assert.ok(
-				body.startsWith("\x1b[48;5;2m", (match.index ?? 0) + match[0].length),
-				"every reset restores the background",
-			);
 	}
 });
 

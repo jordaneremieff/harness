@@ -14,7 +14,7 @@ export const JOB_LIMITS = Object.freeze({
 	commandBytes: 64 * 1024,
 	errorBytes: 2048,
 });
-export type JobStatus = "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
+type JobStatus = "running" | "succeeded" | "failed" | "cancelled" | "timed_out";
 export interface JobSnapshot {
 	id: string;
 	/** Display identity is absent when the owning record does not supply it. */
@@ -268,8 +268,11 @@ export class JobManager {
 		// Validate and arm the launch match before capacity checks, on a tail that has no bytes yet.
 		const tail = new OutputTail(JOB_LIMITS.logBytes);
 		if (match) tail.arm(match.literal);
-		if (this.list().filter((job) => job.status === "running").length >= JOB_LIMITS.active)
-			throw new Error("Active job limit reached");
+		let active = 0;
+		for (const job of this.jobs.values()) {
+			if (job.snapshot.status === "running" && ++active === JOB_LIMITS.active)
+				throw new Error("Active job limit reached");
+		}
 		if (this.jobs.size >= JOB_LIMITS.retained) {
 			const terminal = [...this.jobs.values()]
 				.filter((job) => job.snapshot.status !== "running")

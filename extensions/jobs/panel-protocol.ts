@@ -5,17 +5,8 @@ export const OPEN_LIMIT = 8;
 export const FINISHED_LIMIT = 12;
 export const OUTPUT_MAX_BYTES = 16 * 1024;
 export const COMPLETION_SCAN_LIMIT = 200;
-export const JOB_STATES = [
-	"Queued",
-	"Running",
-	"Stopping",
-	"Succeeded",
-	"Failed",
-	"Cancelled",
-	"Timed out",
-	"Lost",
-] as const;
-export const OUTPUT_SOURCES = ["live", "completion", "unavailable"] as const;
+const JOB_STATES = ["Queued", "Running", "Stopping", "Succeeded", "Failed", "Cancelled", "Timed out", "Lost"] as const;
+const OUTPUT_SOURCES = ["live", "completion", "unavailable"] as const;
 
 export type PanelJob = {
 	id: number;
@@ -40,7 +31,7 @@ export type PanelSnapshot = {
 	next?: Cursor;
 	openIncomplete?: true;
 };
-export type PanelOutputSource = (typeof OUTPUT_SOURCES)[number];
+type PanelOutputSource = (typeof OUTPUT_SOURCES)[number];
 export type PanelOutput = {
 	id: number;
 	job: PanelJob;
@@ -51,7 +42,7 @@ export type PanelOutput = {
 	omitted: boolean;
 	outputBytes: number;
 };
-export type PanelCancel = {
+type PanelCancel = {
 	job: PanelJob;
 	observedAt: number;
 };

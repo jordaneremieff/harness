@@ -242,7 +242,7 @@ describe("Command Jobs adapter", () => {
 				(pi.tool("bash").parameters.properties.timeout as { description?: string }).description,
 				TIMEOUT_DESCRIPTION,
 			);
-			assert.ok(pi.tool("bash").promptGuidelines?.includes(timeoutGuidance("turn")), "bash guidance sizes time limits");
+			assert.ok(pi.tool("bash").promptGuidelines?.includes(timeoutGuidance), "bash guidance sizes time limits");
 			const schema = pi.tool("bash").outputSchema;
 			assert.ok("anyOf" in schema && Array.isArray(schema.anyOf));
 			assert.deepEqual(schema.anyOf[0], createBashToolDefinition(root).outputSchema);
@@ -761,7 +761,7 @@ describe("Command Jobs adapter", () => {
 			assert.equal(stepOf(await status(id)), secondStep(id));
 			for (const check of [3, 4])
 				await assert.rejects(call("jobs", { action: "status", id }), {
-					message: `Refused: this would be check ${check} of job ${id} in a row while it runs, and checks in a row only hold the turn open as a timed wait. This call returns nothing. Its completion message arrives only after your turn ends. ${end} A job that never exits, such as a server, sends no completion: to wait for a condition such as its readiness, start a finite job that exits once the condition holds.`,
+					message: `Refused: this would be check ${check} of job ${id} in a row while it runs, and checks in a row only hold the turn open as a timed wait. This call returns nothing. Its completion message arrives only after your turn ends. ${end} A job that never exits, such as a server, sends no completion: match its output or start a finite wait command.`,
 				});
 
 			// A call of another tool that ran, an answer, cancellation and a new run end the streak.

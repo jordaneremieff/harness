@@ -33,7 +33,7 @@ export interface JobsSource {
  * The state a row shows. The dot follows the footer's meanings: yellow while a job runs (wait), red when it went
  * wrong (look), grey hollow when nothing is out.
  */
-export type RowState = "running" | "stopping" | "succeeded" | "failed" | "timed_out" | "cancelled";
+type RowState = "running" | "stopping" | "succeeded" | "failed" | "timed_out" | "cancelled";
 const WORD: Record<RowState, string> = {
 	running: "running",
 	stopping: "stopping",
@@ -53,7 +53,7 @@ const DOT: Record<RowState, { glyph: string; colour: "warning" | "error" | "mute
 const WORD_WIDTH = Math.max(...Object.values(WORD).map((word) => word.length));
 const ELAPSED_WIDTH = 6;
 
-export function rowState(job: JobSnapshot): RowState {
+function rowState(job: JobSnapshot): RowState {
 	if (job.status === "running") return job.cancellationRequested ? "stopping" : "running";
 	return job.status;
 }
@@ -67,7 +67,7 @@ export function elapsedText(ms: number): string {
 	return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-export interface JobRow {
+interface JobRow {
 	readonly id: string;
 	readonly agent?: DisplayJob["agent"];
 	readonly state: RowState;
@@ -112,7 +112,7 @@ function agentLabel(agent: NonNullable<JobRow["agent"]>): string {
 }
 
 /** The local lifetime total and observed live agent count cover different work. */
-export function countsText(rows: readonly JobRow[], started: number, onAgents = 0): string {
+function countsText(rows: readonly JobRow[], started: number, onAgents = 0): string {
 	const running = rows.filter((row) => !row.agent && (row.state === "running" || row.state === "stopping")).length;
 	if (!onAgents) return `${running} running · ${started} started`;
 	const shown = rows.filter((row) => row.agent).length;
@@ -198,7 +198,7 @@ interface KeyTarget {
 	readonly key: string;
 }
 
-export interface JobsViewOptions {
+interface JobsViewOptions {
 	readonly source: JobsSource;
 	readonly theme: Theme;
 	readonly rows: () => number;
@@ -493,7 +493,7 @@ export class JobsView {
 }
 
 /** Refresh interval of an open view: elapsed times, states and output change while jobs run. */
-export const REFRESH_MS = 1000;
+const REFRESH_MS = 1000;
 
 /**
  * Shows the view in the editor slot below the transcript until Escape or `close` ends it. The editor and its draft

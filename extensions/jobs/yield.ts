@@ -51,25 +51,21 @@ export const YieldOutputSchema = obj({
 });
 export type YieldDetails = Static<typeof YieldOutputSchema>;
 
-export const YIELD_DESCRIPTION =
-	"End the turn while background jobs of this session still run and no other work of yours is ready, with one short state note for the operator. Each job's completion arrives as a jobs.completion message and starts the next turn, so do not poll. The call shows the note as one card in the transcript, with the jobs that remain. Write the note in plain words, in one or two short sentences: what still runs and what happens next. The card shows that the turn ended, so the note does not say that the operator has nothing to do. Pi ends the turn only when every call in the last tool batch ends the turn: make this call in the last batch, alone or with other calls that also end the turn, and write no chat text with it. The note and the card cover only this session's jobs: when other work of this session is also open and has its own tool that ends the turn, call that tool in the same batch, so that each kind of open work has its own card. When no job of this session is still to deliver a completion, the call fails; give the answer as a text message then.";
+const YIELD_DESCRIPTION =
+	"When this session has jobs due and no ready work, end the turn with a transcript note. A job completion starts the next turn. In the last tool batch, call this alone or with other tools that end the turn. Do not batch it with bash or write chat text.";
 
-export const YIELD_SNIPPET =
-	"End the turn while this session's background jobs run, with one state note and no chat text";
+const YIELD_SNIPPET = "End the turn while background jobs run";
 
-export const YIELD_GUIDELINE =
-	"When background jobs of this session still run and no other work of yours is ready, call jobs_yield with a short note instead of writing a chat message; each job's completion starts the next turn.";
-
-export const YIELD_ENDED_TEXT = "The turn ends here: write no chat text. Each job completion starts the next turn.";
+export const YIELD_ENDED_TEXT = "Turn ended. A job completion starts the next turn.";
 
 export const YIELD_REFUSED =
-	"No job completion is coming: this session has no running job and no completion still to arrive. If you just started a background job in this same tool batch, call jobs_yield alone in the next turn; tool calls in one batch run in parallel. Otherwise, give your answer as a text message.";
+	"No job completion is due. If you started a job in this batch, retry jobs_yield in the next tool batch; calls run in parallel. Otherwise, answer in chat.";
 
 /** Custom message type of the request to state the complete answer again after a later job completion. */
 export const COMPLETE_ANSWER_TYPE = "jobs-complete-answer";
 
 export const COMPLETE_ANSWER =
-	"This run prints only its last text message, and a job completion arrived after your answer. End the run with one text message, with no tool call, that states your complete final answer, including the results that you wrote before that completion.";
+	"A job completed after your answer. End this run with one text message that includes your complete answer and the job result. Do not call tools.";
 
 const machineMode = (mode: unknown) => mode === "print" || mode === "json";
 
@@ -86,7 +82,7 @@ function hasText(content: unknown): boolean {
 }
 
 /** The answer state of one print or JSON run, kept from the messages that the agent loop delivers. */
-export class LateCompletion {
+class LateCompletion {
 	private answered = false;
 	private late = false;
 
@@ -115,7 +111,7 @@ export class LateCompletion {
 	}
 }
 
-export interface YieldOptions {
+interface YieldOptions {
 	/** This session's jobs whose completion is still to arrive in the conversation, oldest first. */
 	readonly open: () => readonly YieldRow[];
 	readonly now?: () => number;
@@ -158,7 +154,6 @@ export function registerYield(pi: Pick<ExtensionAPI, "registerTool" | "on">, opt
 		label: "Jobs yield",
 		description: YIELD_DESCRIPTION,
 		promptSnippet: YIELD_SNIPPET,
-		promptGuidelines: [YIELD_GUIDELINE],
 		parameters: YieldParams,
 		outputSchema: YieldOutputSchema,
 		// A nested call's `terminate` does not reach the model's tool batch, so a script that called the tool would

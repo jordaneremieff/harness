@@ -9,7 +9,7 @@ import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from 
 import { homedir } from "node:os";
 import { displayText, executionErrorLabel } from "./completion.ts";
 
-export interface JobView {
+interface JobView {
 	id?: string;
 	commandPreview?: string;
 	cwd?: string;
