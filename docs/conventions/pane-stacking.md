@@ -42,9 +42,11 @@ to a pipe. The command reads no input. It exits when its standard input reaches
 end of file, so it never outlives the program. The program closes the pipe or
 ends the command when it stops using the information.
 
-While its standard input stays open, the command keeps reporting through
-interruptions of its own connection to the terminal application: it connects
-again and writes a fresh report once it has one. It follows the pane when the
+While its standard input stays open, the command reconnects after interruptions
+of its connection to the terminal application. It writes the report after a
+reconnect only if it differs from the last report it wrote. The consumer keeps
+the last valid report during the interruption and updates its state only when
+a valid report differs. The command follows the pane when the
 terminal application moves the pane's tab to another session.
 
 The command writes UTF-8 lines to standard output. Each line holds one JSON
