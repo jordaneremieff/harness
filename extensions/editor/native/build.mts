@@ -1,21 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-	appendFileSync,
-	copyFileSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	readdirSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { appendFileSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
-const native = dirname(fileURLToPath(import.meta.url));
 const nativePane = "../../../native-pane";
 /** The shared Catppuccin palette (assets/themes), copied into the bundle for the app's own theme code. */
 const palette = "../../../assets/themes/catppuccin.css";
@@ -100,7 +88,6 @@ export async function buildEditorApp({
 	digest,
 	paneAppearance,
 }: EditorBuild): Promise<void> {
-	if (process.platform !== "darwin") throw new Error("Editor requires macOS 26 or later.");
 	const flags = ["build", "--package-path", sources, "--scratch-path", scratch, "-c", "release", "--product", "Editor"];
 	await run(log, "/usr/bin/swift", flags, 300_000);
 	const products = await run(log, "/usr/bin/swift", [...flags, "--show-bin-path"], 15_000);
@@ -114,36 +101,4 @@ export async function buildEditorApp({
 	const record = paneAppearance ? { sourceDigest: digest, paneAppearance } : { sourceDigest: digest };
 	writeFileSync(join(app, recordInApp), `${JSON.stringify(record)}\n`);
 	await run(log, "/usr/bin/codesign", ["--force", "--sign", "-", app], 15_000);
-}
-
-async function cli(args: string[]): Promise<void> {
-	const [action, app] = args;
-	if (args.length !== 2 || action !== "build" || !app || !isAbsolute(app) || !app.endsWith(".app")) {
-		throw new Error("Usage: node build.mts build <new absolute .app path>");
-	}
-	const stage = mkdtempSync(join(dirname(app), ".editor-build-"));
-	const stagedApp = join(stage, "Editor.app");
-	const scratch = join(stage, "swift");
-	const log = join(stage, "build.log");
-	let built = false;
-	try {
-		writeFileSync(log, "", { mode: 0o600 });
-		await buildEditorApp({ sources: native, app: stagedApp, scratch, log, digest: editorSourceDigest(native) });
-		renameSync(stagedApp, app);
-		built = true;
-		console.log(join(app, executableInApp));
-	} catch (error) {
-		const reason = (error as Error).message;
-		appendFileSync(log, `${reason}\n`);
-		throw new Error(`Editor build failed: ${reason}. See ${log}.`, { cause: error });
-	} finally {
-		for (const path of built ? [stage] : [stagedApp, scratch]) rmSync(path, { force: true, recursive: true });
-	}
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	cli(process.argv.slice(2)).catch((error: Error) => {
-		console.error(error.message);
-		process.exitCode = 1;
-	});
 }
