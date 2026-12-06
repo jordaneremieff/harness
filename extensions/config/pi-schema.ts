@@ -51,21 +51,22 @@ export function loadPiSchema(packageDir: string): PiSchema {
 	const problems: string[] = [];
 	const leaves: PiLeaf[] = [];
 	const objects: string[][] = [[]];
-	const visit = (path: string[], raw: Raw, inheritedSection?: string) => {
+	const visit = (path: string[], raw: Raw, inheritedSection?: string, parentDocumented = false) => {
 		const node = resolveRef(root, raw);
 		const dotted = path.join(".");
 		const row = rows.get(dotted);
 		const section = row?.section ?? inheritedSection;
+		const documented = row !== undefined || parentDocumented;
 		if (node.type === "object" && isObject(node.properties) && !isObject(node.patternProperties)) {
 			objects.push(path);
 			for (const [child, value] of Object.entries(node.properties))
-				if (isObject(value)) visit([...path, child], value, section ?? humanize(path[0]));
+				if (isObject(value)) visit([...path, child], value, section ?? humanize(path[0]), documented);
 			return;
 		}
 		const unsupported = unsupportedKeywords(root, node);
 		if (unsupported.length)
 			problems.push(`${dotted} uses schema keywords ${unsupported.join(", ")} that Config does not check.`);
-		leaves.push(leafOf(root, path, raw, node, row, section));
+		leaves.push(leafOf(root, path, raw, node, { row, section, documented }));
 	};
 	for (const [key, value] of Object.entries(root.properties)) if (isObject(value)) visit([key], value);
 	const result: PiSchema = {
@@ -100,20 +101,20 @@ function leafOf(
 	path: string[],
 	raw: Raw,
 	node: Raw,
-	row: DocRow | undefined,
-	section: string | undefined,
+	{ row, section, documented }: { row: DocRow | undefined; section: string | undefined; documented: boolean },
 ): PiLeaf {
+	const value = settingShape(root, node);
 	const description = (typeof node.description === "string" ? node.description : "") || row?.description || "";
 	return {
 		path,
 		schema: node,
-		value: settingShape(root, node),
+		value,
 		description,
 		deprecated: node.deprecated === true || (isObject(raw) && raw.deprecated === true),
-		documented: row !== undefined,
+		documented,
 		category: section ?? (path.length > 1 ? humanize(path[0]) : "Other"),
 		globalOnly: globalOnlySetting(description, row),
-		combined: section === "Resources" && node.type === "array",
+		combined: section === "Resources" && value.type === "array",
 		default: leafDefault(node, row),
 	};
 }

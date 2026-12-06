@@ -242,6 +242,7 @@ function harnessDiagnostics(publication: Publication, key: string, env: string):
 type PiManager = {
 	getSettings(): unknown;
 	getGlobalSettings(): unknown;
+	getProjectSettings(): unknown;
 	getDefaultTools(): string[] | undefined;
 };
 
@@ -287,18 +288,17 @@ function globalOnlyResolution(
 	return value.present ? { value: value.value, source: "global" } : defaultResolution(leaf);
 }
 
-function combinedResolution(leaf: PiLeaf, saved: Partial<Record<Scope, Saved>>, trusted: boolean): Resolution {
-	const parts = (["global", "project"] as const).filter(
-		(scope) => saved[scope]?.present && (scope === "global" || trusted),
-	);
-	const value = parts.flatMap((scope) => {
-		const item = (saved[scope] as { value: Json }).value;
-		return Array.isArray(item) ? item : [];
-	});
-	return parts.length
+type PiScopes = { global: unknown; project: unknown };
+
+function combinedResolution(leaf: PiLeaf, migrated: PiScopes): Resolution {
+	const global = getAt(migrated.global, leaf.path);
+	const project = getAt(migrated.project, leaf.path);
+	const globalList = global.present && Array.isArray(global.value) ? global.value : undefined;
+	const projectList = project.present && Array.isArray(project.value) ? project.value : undefined;
+	return globalList || projectList
 		? {
-				value,
-				source: parts.length === 2 ? "combined" : parts[0],
+				value: [...(globalList ?? []), ...(projectList ?? [])],
+				source: globalList ? (projectList ? "combined" : "global") : "project",
 				note: "Pi's resource loader combines the global and project lists.",
 			}
 		: defaultResolution(leaf);
@@ -321,7 +321,7 @@ function leafResolution(
 	snapshot: Pick<Snapshot, "host" | "reads" | "schema" | "builtinTools">,
 	manager: PiManager,
 	merged: unknown,
-	migratedGlobal: unknown,
+	migrated: PiScopes,
 	leaf: PiLeaf,
 	saved: Partial<Record<Scope, Saved>>,
 	problems: string[],
@@ -329,8 +329,8 @@ function leafResolution(
 	const trusted = snapshot.host.projectTrusted;
 	if (leaf.path.length === 1 && leaf.path[0] === "defaultTools")
 		return defaultToolsResolution(snapshot, manager, saved);
-	if (leaf.globalOnly) return globalOnlyResolution(migratedGlobal, leaf, saved, problems);
-	if (leaf.combined) return combinedResolution(leaf, saved, trusted);
+	if (leaf.globalOnly) return globalOnlyResolution(migrated.global, leaf, saved, problems);
+	if (leaf.combined) return combinedResolution(leaf, migrated);
 	return storedResolution(merged, leaf, saved, trusted);
 }
 
@@ -356,7 +356,8 @@ function leafEntry(
 	session: unknown,
 ): Entry {
 	const visible = leaf.documented || !snapshot.schema.docs.available;
-	const sessionValue = session === undefined ? undefined : getAt(session, leaf.path);
+	// The merged session settings do not identify the inputs to the resource loader.
+	const sessionValue = session === undefined || leaf.combined ? undefined : getAt(session, leaf.path);
 	const entry: Entry = {
 		id: entryId("pi", leaf.path),
 		group: "pi",
@@ -473,7 +474,7 @@ export function piEntries(
 	const global = reads["pi-global"].value;
 	const project = reads["pi-project"].value;
 	const merged = manager.getSettings();
-	const migratedGlobal = manager.getGlobalSettings();
+	const migrated = { global: manager.getGlobalSettings(), project: manager.getProjectSettings() };
 	const trusted = host.projectTrusted;
 	const entries: Entry[] = [];
 	const leaves = new Map<string, PiLeaf>();
@@ -487,7 +488,7 @@ export function piEntries(
 			project: getAt(project, leaf.path),
 		};
 		const diagnostics = savedScopeProblems(snapshot, leaf, saved);
-		const resolved = leafResolution(snapshot, manager, merged, migratedGlobal, leaf, saved, diagnostics);
+		const resolved = leafResolution(snapshot, manager, merged, migrated, leaf, saved, diagnostics);
 		if (saved.project?.present && !trusted)
 			diagnostics.push("Pi ignores the project value because this session does not trust the project.");
 		entries.push(leafEntry(snapshot, leaf, saved, resolved, diagnostics, session));

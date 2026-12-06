@@ -22,8 +22,12 @@ test("the installed schema becomes form descriptors without dropping a property"
 	const mermaid = schema.leaves.find((leaf) => leaf.path.join(".") === "markdown.mermaid");
 	assert.deepEqual(mermaid?.value, { type: "enum", choices: ["off", "final", "streaming"] });
 	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "cacheWarming")?.globalOnly, true);
-	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "extensions")?.combined, true);
-	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "lastChangelogVersion")?.documented, false);
+	for (const name of ["extensions", "skills"])
+		assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === name)?.combined, true, name);
+	const docs = ["lastChangelogVersion", "thinkingBudgets.low"].map(
+		(name) => schema.leaves.find((leaf) => leaf.path.join(".") === name)?.documented,
+	);
+	assert.deepEqual(docs, [false, true]);
 });
 
 test("values are checked against the selected installation's schema", () => {
