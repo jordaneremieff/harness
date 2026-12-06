@@ -4,25 +4,25 @@ import { join } from "node:path";
 import {
 	applyFor,
 	buildSnapshot,
+	type ConfigHost,
 	documentSpecs,
 	piEntries,
 	piManager,
 	SCOPE_DOCUMENT,
-	type ConfigHost,
 	type Snapshot,
 	type ToolInfoLike,
 } from "./catalogue.ts";
 import {
-	documentByteLimit,
 	type DocumentRead,
 	type DocumentSpec,
+	documentByteLimit,
 	readDocument,
 	serializeReplacement,
 	withLockedDocument,
 } from "./documents.ts";
 import { boundedJson, getAt, isObject, jsonEqual, parseEntryId, preview, savedEqual, setAt, unsetAt } from "./json.ts";
-import { type Diagnostic, type Field, type Judgement, judgeCandidate, type Publication } from "./owners.ts";
 import { validateValue } from "./json-schema.ts";
+import { type Diagnostic, type Field, type Judgement, judgeCandidate, type Publication } from "./owners.ts";
 import type { PiLeaf } from "./pi-schema.ts";
 import type {
 	Catalogue,
@@ -42,7 +42,7 @@ import type {
 } from "./protocol.ts";
 import { customEntryProblem, settings as ownSettings } from "./settings.ts";
 
-export const MAX_CHANGES = 64;
+const MAX_CHANGES = 64;
 const ACTIONS = ["set", "unset", "create", "delete"] as const;
 const CUSTOM_TYPE_NAMES = ["string", "number", "integer", "boolean", "array", "object", "json"];
 
@@ -693,7 +693,7 @@ function labeller(snapshot: Snapshot): (id: string) => string {
 	};
 }
 
-export type FindRow = {
+type FindRow = {
 	id: string;
 	label: string;
 	category: string;

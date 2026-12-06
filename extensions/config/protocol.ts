@@ -70,7 +70,7 @@ export type ValueSchema = { label?: string; help?: string; default?: Json } & (
 );
 
 export type Saved = { present: false } | { present: true; value: Json };
-export type ResolvedSource = "env" | "machine" | "project" | "global" | "default" | "unset" | "combined";
+type ResolvedSource = "env" | "machine" | "project" | "global" | "default" | "unset" | "combined";
 export type Resolution = {
 	/** Absent for secrets and for values that cannot be shown. */
 	value?: Json;
@@ -78,15 +78,15 @@ export type Resolution = {
 	/** One plain sentence when resolution needs explanation, such as a global-only setting. */
 	note?: string;
 };
-export type ApplyTiming = "use" | "reload" | "restart" | "pi" | "custom" | "unknown";
+type ApplyTiming = "use" | "reload" | "restart" | "pi" | "custom" | "unknown";
 export type ApplyState = {
 	state: "applied" | "next-use" | "pending-reload" | "pending-restart" | "masked" | "not-applicable" | "unknown";
 	text: string;
 };
 
 export type EntryGroup = "pi" | "harness" | "custom";
-export type EntryKind = "setting" | "deprecated" | "internal" | "unregistered";
-export type OwnerAvailability = "available" | "absent" | "changed" | "unavailable";
+type EntryKind = "setting" | "deprecated" | "internal" | "unregistered";
+type OwnerAvailability = "available" | "absent" | "changed" | "unavailable";
 
 export type Entry = {
 	/** `<group>:<JSON pointer>`, for example `pi:/compaction/enabled` or `custom:/a~1b`. */
@@ -233,15 +233,6 @@ export type ToolsResult = {
 export const BRIDGE_PATHS = ["/connect", "/poll", "/catalogue", "/edit", "/tools", "/tools/apply", "/close"] as const;
 export type BridgePath = (typeof BRIDGE_PATHS)[number];
 export type BridgeCommand = { op: "reveal"; query?: string };
-export type BridgeRequest = {
-	"/connect": { version: 1; client: string; build?: string };
-	"/poll": { client: string; after: number };
-	"/catalogue": { client: string; generation: number };
-	"/edit": { client: string; request: EditRequest };
-	"/tools": { client: string };
-	"/tools/apply": { client: string; change: ToolsChange };
-	"/close": { client: string };
-};
 export type BridgeResponse = {
 	"/connect": { ok: true; context: ConfigContext; label: string; build?: { expected?: string; current: boolean } };
 	"/poll": { ok: true; sequence: number; command: BridgeCommand | null; changed: boolean };
@@ -251,6 +242,5 @@ export type BridgeResponse = {
 	"/tools/apply": { ok: true; result: ToolsResult };
 	"/close": { ok: true };
 };
-export type BridgeError = { ok: false; error: string };
 export const BRIDGE_REQUEST_BYTES = 1048576;
 export const BRIDGE_POLL_MS = 25000;

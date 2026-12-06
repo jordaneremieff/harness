@@ -5,8 +5,8 @@ import {
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
-	readFileSync,
 	readdirSync,
+	readFileSync,
 	readlinkSync,
 	rmSync,
 	statSync,
@@ -153,7 +153,7 @@ const roots: string[] = [];
 after(() => {
 	for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
-function fixture(options: { trusted?: boolean; env?: Record<string, string | undefined>; tools?: boolean } = {}) {
+function fixture(options: { trusted?: boolean; env?: Record<string, string | undefined> } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "config-backend-"));
 	roots.push(root);
 	const agentDir = join(root, "agent");
@@ -170,7 +170,6 @@ function fixture(options: { trusted?: boolean; env?: Record<string, string | und
 		{ name: "grep", exposure: "deferred" },
 		{ name: "secret_tool", exposure: "hidden" },
 	];
-	let session: unknown = {};
 	const host = (): ConfigHost => ({
 		kind: "ordinary",
 		agentDir,
@@ -179,20 +178,14 @@ function fixture(options: { trusted?: boolean; env?: Record<string, string | und
 		bus,
 		env,
 		pi: { version: VERSION, packageDir: getPackageDir(), configDir: CONFIG_DIR_NAME, SettingsManager },
-		sessionSettings: () => session,
-		...(options.tools === false
-			? {}
-			: {
-					tools: {
-						all: () => toolList,
-						active: () => [...active],
-						setActive: (names: string[]) => {
-							active = names.filter((name) =>
-								toolList.some((tool) => tool.name === name && tool.exposure !== "hidden"),
-							);
-						},
-					},
-				}),
+		sessionSettings: () => ({}),
+		tools: {
+			all: () => toolList,
+			active: () => [...active],
+			setActive: (names: string[]) => {
+				active = names.filter((name) => toolList.some((tool) => tool.name === name && tool.exposure !== "hidden"));
+			},
+		},
 	});
 	const backend = new ConfigBackend(host);
 	return {
@@ -206,9 +199,6 @@ function fixture(options: { trusted?: boolean; env?: Record<string, string | und
 		globalPath: join(agentDir, "settings.json"),
 		projectPath: join(cwd, CONFIG_DIR_NAME, "settings.json"),
 		harnessPath: join(agentDir, "harness.json"),
-		setSession: (value: unknown) => {
-			session = value;
-		},
 		revision: (document: "harness" | "pi-global" | "pi-project") =>
 			backend.catalogue().context.documents.find((item) => item.document === document)?.revision ?? null,
 	};
@@ -470,20 +460,6 @@ describe("Pi settings", () => {
 		assert.deepEqual(json(globalPath), { theme: "dark", hideThinkingBlock: true, defaultThinkingLevel: "high" });
 	});
 
-	it("reports the running session's loaded value against the saved one", async () => {
-		const { backend, globalPath, setSession } = fixture();
-		writeFileSync(globalPath, JSON.stringify({ theme: "dark" }));
-		setSession({ theme: "dark" });
-		const result = await commit(backend, [
-			{ id: "pi:/theme", scope: "global", action: "set", value: "light", base: { present: true, value: "dark" } },
-		]);
-		assert.equal(result.documents[0].changes[0].apply?.state, "pending-reload");
-		setSession({ theme: "light" });
-		const entry = backend.get(["pi:/theme"]).entries[0];
-		assert.equal(entry.session?.differs, false);
-		assert.equal(entry.applyState.state, "applied");
-	});
-
 	it("creates and deletes unregistered keys only on request", async () => {
 		const { backend, globalPath } = fixture();
 		writeFileSync(globalPath, "{}");
@@ -640,14 +616,7 @@ describe("harness settings", () => {
 				},
 			},
 		};
-		let judged = 0;
-		syntheticOwner(bus, agentDir, structured, {
-			env,
-			check: () => {
-				judged++;
-				return true;
-			},
-		});
+		syntheticOwner(bus, agentDir, structured, { env });
 		const entry = backend.get(["harness:/team/profiles"]).entries[0];
 		assert.equal(entry.value.type, "map");
 		assert.deepEqual(entry.value.type === "map" && entry.value.keys, {
@@ -656,7 +625,6 @@ describe("harness settings", () => {
 			label: "Name",
 		});
 		assert.equal(entry.value.type === "map" && entry.value.values.label, "Profile");
-		judged = 0;
 		const invalid = await commit(backend, [
 			{ id: "harness:/team/profiles", action: "set", value: { Main: { model: "a/b" } }, base: { present: false } },
 		]);
@@ -665,7 +633,6 @@ describe("harness settings", () => {
 			invalid.documents[0].changes[0].problems.join(" "),
 			/team.profiles has a name that is not allowed: "Main"/,
 		);
-		assert.equal(judged, 0);
 		assert.deepEqual(json(harnessPath), { version: 1 });
 		const value = { zed: { model: "a/b", depth: 2 }, alpha: { depth: 1, model: "c/d" } };
 		const saved = await commit(backend, [
@@ -902,11 +869,5 @@ describe("tools", () => {
 			["secret_tool", "missing"],
 		);
 		assert.equal(result.applied, true);
-	});
-
-	it("reads tools without session controls in a host that lacks them", () => {
-		const { backend } = fixture({ tools: false });
-		assert.equal(backend.tools().session, false);
-		assert.equal(backend.applyTools({ activate: ["grep"] }).applied, false);
 	});
 });

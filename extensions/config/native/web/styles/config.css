@@ -58,7 +58,6 @@ nav { padding: 15px 10px; background: var(--panel); scrollbar-width: thin; }
 #narrow-nav { display: none; }
 .advanced-nav > summary { margin: 0 8px 4px; color: var(--muted); font-size: 11px; font-weight: 650; cursor: pointer; }
 .advanced-nav .nav-group { margin: 0; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .content { max-width: 980px; margin: auto; padding: 0 clamp(16px, 4vw, 42px) 25px; }
 .section { min-height: 86px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); }
 h1 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -.026em; }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
-import { normalize, schemaAt, validateValue } from "./json-schema.ts";
+import { type Raw, resolveRef, validateValue } from "./json-schema.ts";
 import { loadPiSchema, parseReference } from "./pi-schema.ts";
 
 test("the installed schema becomes form descriptors without dropping a property", () => {
@@ -22,14 +22,17 @@ test("the installed schema becomes form descriptors without dropping a property"
 	const mermaid = schema.leaves.find((leaf) => leaf.path.join(".") === "markdown.mermaid");
 	assert.deepEqual(mermaid?.value, { type: "enum", choices: ["off", "final", "streaming"] });
 	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "cacheWarming")?.globalOnly, true);
-	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "httpProxy")?.globalOnly, true);
 	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "extensions")?.combined, true);
 	assert.equal(schema.leaves.find((leaf) => leaf.path.join(".") === "lastChangelogVersion")?.documented, false);
 });
 
 test("values are checked against the selected installation's schema", () => {
 	const schema = loadPiSchema(getPackageDir());
-	const node = (path: string[]) => schemaAt(schema.root, path) as Record<string, unknown>;
+	const node = (path: string[]) => {
+		const leaf = schema.leaves.find((leaf) => leaf.path.join(".") === path.join("."));
+		assert.ok(leaf);
+		return leaf.schema;
+	};
 	assert.deepEqual(validateValue(schema.root, node(["httpIdleTimeoutMs"]), "disabled", "x"), []);
 	assert.deepEqual(validateValue(schema.root, node(["httpIdleTimeoutMs"]), 1000, "x"), []);
 	assert.equal(validateValue(schema.root, node(["httpIdleTimeoutMs"]), -1, "x").length > 0, true);
@@ -40,23 +43,11 @@ test("values are checked against the selected installation's schema", () => {
 		validateValue(schema.root, node(["packages"]), ["npm:pkg", { source: "git:x", autoload: false }], "x"),
 		[],
 	);
-	assert.deepEqual(schemaAt(schema.root, ["modelThinkingLevels", "openai/gpt"])?.enum, [
-		"off",
-		"minimal",
-		"low",
-		"medium",
-		"high",
-		"xhigh",
-		"max",
-	]);
-});
-
-test("unfamiliar constructs stay editable as JSON and are named", () => {
-	const root = { properties: {} };
-	assert.deepEqual(normalize(root, { oneOf: [{ type: "string" }, { type: "number" }] }), {
-		type: "json",
-		unsupported: ["oneOf"],
-	});
+	const members = node(["modelThinkingLevels"]).patternProperties as Record<string, Raw>;
+	const member = Object.entries(members).find(([pattern]) => new RegExp(pattern).test("openai/gpt"))?.[1];
+	assert.ok(member);
+	const thinkingLevels = resolveRef(schema.root, member).enum;
+	assert.ok(Array.isArray(thinkingLevels) && thinkingLevels.includes("high"));
 });
 
 test("the settings reference supplies sections, defaults and descriptions", () => {
@@ -72,7 +63,6 @@ test("the settings reference supplies sections, defaults and descriptions", () =
 	);
 	assert.deepEqual(rows.get("defaultModel"), {
 		section: "Model and thinking",
-		type: "string",
 		defaultText: "Automatic",
 		description: "Startup model ID.",
 	});

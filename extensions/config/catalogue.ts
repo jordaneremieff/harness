@@ -2,20 +2,20 @@ import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { type DocumentRead, type DocumentSpec, readDocument } from "./documents.ts";
 import { entryId, getAt, humanize, isObject, jsonEqual } from "./json.ts";
+import { type Raw, settingShape, validateValue } from "./json-schema.ts";
 import {
 	type Bus,
 	type Collection,
 	collectPublications,
-	type Declaration,
 	type Field,
 	type Publication,
 	type SettingRecord,
 } from "./owners.ts";
-import { type Raw, settingShape, validateValue } from "./json-schema.ts";
 import { loadPiSchema, type PiLeaf, type PiSchema } from "./pi-schema.ts";
 import type {
 	ApplyState,
 	Catalogue,
+	ConfigContext,
 	DocumentName,
 	DocumentState,
 	Entry,
@@ -25,7 +25,6 @@ import type {
 	Resolution,
 	Saved,
 	Scope,
-	ConfigContext,
 	ToolRow,
 	ValueSchema,
 } from "./protocol.ts";
@@ -196,7 +195,7 @@ function customSchema(type: CustomType | undefined): ValueSchema {
 	}
 }
 
-export const APPLY_TEXT = {
+const APPLY_TEXT = {
 	use: "Applies at the next use in each process that loads the extension.",
 	reload: "Applies after /reload or a new session; Durable agent hosts read it when they start.",
 	restart: "Applies when the process that reads it starts again.",
@@ -861,8 +860,4 @@ export function buildSnapshot(host: ConfigHost): Snapshot {
 		leaves: pi.leaves,
 		builtinTools,
 	};
-}
-
-export function declarationOf(snapshot: Snapshot, slice: string): Declaration | undefined {
-	return snapshot.collection.publications.get(slice)?.declaration;
 }

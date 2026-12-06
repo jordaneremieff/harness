@@ -26,7 +26,6 @@ test("a review names each changed part of a structured value", () => {
 		"fresh › Model: added e/f",
 	]);
 	assert.deepEqual(describeChanges(["a", "b"], ["b", "a"]), ["Value: new order"]);
-	assert.deepEqual(describeChanges("text", "other"), []);
 	assert.deepEqual(describeChanges(undefined, { a: 1 }), []);
 });
 

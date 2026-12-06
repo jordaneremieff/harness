@@ -1,6 +1,6 @@
 import type { Json, TextSchema, ValueSchema } from "../../../../protocol.ts";
 
-export type Parsed = { value: Json } | { error: string };
+type Parsed = { value: Json } | { error: string };
 export type Enum = Extract<ValueSchema, { type: "enum" }>;
 export type List = Extract<ValueSchema, { type: "array" }>;
 export type Shape = Extract<ValueSchema, { type: "object" }>;
@@ -128,7 +128,7 @@ function dictionaryProblem(value: Json, schema: Dictionary, label: string): stri
 		if (issue) return issue;
 	}
 }
-export function ownProperty(properties: Record<string, ValueSchema>, key: string): ValueSchema | undefined {
+function ownProperty(properties: Record<string, ValueSchema>, key: string): ValueSchema | undefined {
 	return Object.hasOwn(properties, key) ? properties[key] : undefined;
 }
 function finite(value: Json): boolean {

@@ -33,9 +33,7 @@ test("accepts only the current manifest format and an executable", async (t) => 
 	assert.equal(await readConfigBuild(app), undefined);
 });
 
-test("a matching installed build does not start an automatic update", {
-	skip: process.platform !== "darwin",
-}, async (t) => {
+test("a matching installed build does not start an automatic update", async (t) => {
 	const { root, app, manifest } = await appFixture();
 	t.after(() => rm(root, { recursive: true, force: true }));
 	await writeFile(
@@ -63,10 +61,8 @@ test("an unsupported update reports a refusal without announcing an install", as
 		},
 		true,
 	);
-	const message =
-		process.platform === "darwin"
-			? "The Config app path must be an absolute .app path."
-			: "The Config app requires macOS.";
-	assert.deepEqual(notices, [[message, "warning"]]);
+	assert.equal(notices.length, 1);
+	assert.match(notices[0][0], /absolute/);
+	assert.equal(notices[0][1], "warning");
 	assert.deepEqual(status, []);
 });

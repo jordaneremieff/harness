@@ -99,19 +99,13 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 		assert.equal(edit.error, false);
 		assert.equal(edit.value.outcome, "committed", edit.value.summary);
 		assert.deepEqual(find.details, { summary: "config_find" });
-		assert.deepEqual(edit.details, {
+		assert.partialDeepStrictEqual(edit.details, {
 			summary: "config_edit",
-			edit: {
-				mode: "commit",
-				outcome: "committed",
-				lines: [
-					"Saved Hide thinking block in Pi global settings. Saved note in harness settings.",
-					...edit.value.documents.flatMap((document: (typeof edit.value.documents)[number]) =>
-						document.changes.map((change: (typeof document.changes)[number]) => `${change.id}: ${change.apply.text}`),
-					),
-				],
-			},
+			edit: { mode: "commit", outcome: "committed" },
 		});
+		const display = edit.details as { edit: { lines: string[] } };
+		assert.ok(display.edit.lines.some((line) => line.includes("pi:/hideThinkingBlock")));
+		assert.ok(display.edit.lines.some((line) => line.includes("custom:/note")));
 		const pi = edit.value.documents.find((item: { document: string }) => item.document === "pi-global");
 		assert.equal(pi.changes[0].apply.state, "pending-restart");
 		assert.deepEqual(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")), {

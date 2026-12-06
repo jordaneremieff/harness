@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INSTALL_BUSY, sourceDigest } from "./native/build.mts";
 
-export type ConfigBuild = { contract: 1; config: 1; sourceDigest: string; source: string };
+type ConfigBuild = { contract: 1; config: 1; sourceDigest: string; source: string };
 interface Observer {
 	notify(text: string, level: "info" | "warning" | "error"): void;
 	status(text?: string): void;

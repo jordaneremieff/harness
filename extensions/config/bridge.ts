@@ -27,7 +27,7 @@ type Client = {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_CLIENTS = 16;
 
-export type BridgeOptions = {
+type BridgeOptions = {
 	backend: ConfigBackend;
 	agentDir: string;
 	label: () => string;

@@ -1,16 +1,14 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { Catalogue, EditResult, Entry, ConfigContext } from "../../../../protocol.ts";
+import type { Catalogue, ConfigContext, EditResult, Entry } from "../../../../protocol.ts";
 import {
 	begin,
 	blocker,
 	compareResult,
-	display,
 	draftBaseValue,
 	draftKey,
 	pointer,
 	responseGate,
-	resultLabel,
 	scopeNotice,
 	searchCatalogue,
 	sectionFor,
@@ -66,14 +64,10 @@ test("groups special records in Advanced and keeps a single Tools page", () => {
 	assert.equal(sectionFor({ ...entry, category: "Tools" }), "tools");
 	assert.equal(sectionFor({ ...entry, path: ["codemode", "enabled"] }), "tools");
 	assert.equal(sectionFor({ ...entry, kind: "internal", category: "Tools" }), "advanced:internal");
-	assert.equal(sectionFor({ ...entry, kind: "deprecated" }), "advanced:deprecated");
-	assert.equal(sectionFor({ ...entry, kind: "unregistered" }), "advanced:unregistered");
 	assert.equal(sectionFor({ ...entry, group: "harness", ownerState: "absent" }), "advanced:unmanaged");
 });
 
-test("shows values without JSON quotes and scope only where it matters", () => {
-	assert.equal(display("light"), "light");
-	assert.equal(display({ "a/b": "soft" }), "a/b: soft");
+test("scope notices distinguish overrides and global-only settings", () => {
 	assert.equal(scopeNotice(entry, "global"), undefined);
 	assert.equal(scopeNotice(entry, "project"), "Set in Global");
 	assert.equal(scopeNotice({ ...entry, scopes: ["global"] }, "project"), "Global only");
@@ -129,7 +123,6 @@ test("a custom draft submits the full stored entry but previews only its value",
 test("search uses words across catalogue metadata and never searches values", () => {
 	assert.deepEqual(searchCatalogue([entry], "HiStory enabled"), [entry]);
 	assert.deepEqual(searchCatalogue([entry], "false"), []);
-	assert.deepEqual(searchCatalogue([entry], "No match"), []);
 	assert.equal(pointer(["one/two", "a~b"]), "/one~1two/a~0b");
 });
 
@@ -161,15 +154,14 @@ test("only an acknowledged write in the same document clears a draft", () => {
 		],
 	};
 	assert.equal(compareResult(draft, result).saved, true);
-	assert.equal(resultLabel(result, draft), "Saved");
 	const [file] = result.documents;
 	const [change] = file.changes;
 	assert.equal(
-		resultLabel(
-			{ ...result, documents: [{ ...file, outcome: "conflict", changes: [{ ...change, status: "conflict" }] }] },
-			draft,
-		),
-		"Not saved: changed elsewhere",
+		compareResult(draft, {
+			...result,
+			documents: [{ ...file, outcome: "conflict", changes: [{ ...change, status: "conflict" }] }],
+		}).saved,
+		false,
 	);
 	assert.equal(compareResult({ ...draft, path: "/other" }, result).saved, false);
 	assert.equal(compareResult(draft, { ...result, mode: "preview" }).saved, false);

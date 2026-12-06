@@ -21,7 +21,7 @@ import {
 	ToolsParameters,
 } from "./tools.ts";
 
-export interface ConfigDurableHost {
+interface ConfigDurableHost {
 	readonly durable: typeof Durable;
 	readonly agentDir: string;
 	readonly cwd: string;

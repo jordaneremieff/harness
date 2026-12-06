@@ -283,7 +283,7 @@ function summaryPart(schema: ValueSchema, value: Json, label: string): string | 
 	if (schema.type === "boolean" && typeof value === "boolean") return `${label} ${value ? "on" : "off"}`;
 }
 /** A short line that identifies a record while its card is closed. */
-export function summaryOf(schema: Shape, raw: string | undefined): string {
+function summaryOf(schema: Shape, raw: string | undefined): string {
 	let value: Json;
 	try {
 		value = JSON.parse(raw ?? "null") as Json;

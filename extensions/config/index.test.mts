@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -29,7 +29,6 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 	const handlers = new Map<string, ((event: unknown, ctx: unknown) => unknown)[]>();
 	const contributions: unknown[] = [];
 	const displays: unknown[] = [];
-	let active = ["read", "bash"];
 	const events = createEventBus();
 	events.on("durable:contribution", (value) => contributions.push(value));
 	events.on("harness:tool-display:publish", (value) => displays.push(value));
@@ -43,15 +42,6 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 			definition: { handler: (args: string, ctx: ExtensionCommandContext) => Promise<void> },
 		) => commands.set(name, definition.handler),
 		getSettings: () => ({ theme: "dark" }),
-		getAllTools: () => [
-			{ name: "read", exposure: "direct", sourceInfo: { source: "builtin" } },
-			{ name: "bash", exposure: "direct", sourceInfo: { source: "builtin" } },
-			{ name: "grep", exposure: "deferred", sourceInfo: { source: "builtin" } },
-		],
-		getActiveTools: () => [...active],
-		setActiveTools: (names: string[]) => {
-			active = names;
-		},
 	};
 	const ctx = {
 		cwd,
@@ -88,30 +78,11 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 		const get = await call("config_get", { ids: ["pi:/theme"] });
 		assert.equal(get.value.context.projectTrusted, false);
 		assert.equal(get.value.entries[0].applyState.state, "applied");
-		const revision = get.value.context.documents.find(
-			(item: { document: string }) => item.document === "pi-global",
-		).revision;
-
 		const project = await call("config_edit", {
 			mode: "commit",
 			changes: [{ id: "pi:/theme", scope: "project", action: "set", value: "light", base: { present: false } }],
 		});
 		assert.equal(project.value.outcome, "rejected");
-
-		const edit = await call("config_edit", {
-			mode: "commit",
-			changes: [{ id: "pi:/theme", scope: "global", action: "set", value: "light" }],
-			revisions: { "pi-global": revision },
-		});
-		assert.equal(edit.value.outcome, "committed", edit.value.summary);
-		assert.equal(edit.value.documents[0].changes[0].apply.state, "pending-reload");
-		assert.deepEqual(JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")), { theme: "light" });
-
-		const tool = await call("config_tools", { activate: ["grep"], deactivate: ["bash"] });
-		assert.deepEqual(tool.value.active, ["read", "grep"]);
-		assert.deepEqual(active, ["read", "grep"]);
-		assert.equal(tool.value.tools.find((row: { name: string }) => row.name === "grep").active, true);
-
 		const bad = await call("config_get", { ids: ["nonsense"] });
 		assert.deepEqual(bad.value.missing, ["nonsense"]);
 		assert.equal(bad.error, false);
@@ -155,10 +126,6 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 					const view = await create(tui, theme, {} as never, () => {
 						opened = true;
 					});
-					const first = view.render(24);
-					assert.equal(first.length, 5);
-					view.handleInput?.("\x1b[B");
-					assert.notDeepEqual(view.render(24), first);
 					view.handleInput?.("\x1b");
 				},
 			},

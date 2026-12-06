@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setAt } from "./json.ts";
-import { normalize, resolveRef, schemaAt, settingShape, validateValue } from "./json-schema.ts";
+import { normalize, resolveRef, validateValue } from "./json-schema.ts";
 
 test("member paths and references resolve only declared schema entries", () => {
 	const field = { type: "string" };
 	const entries = Object.assign(Object.create({ inherited: field }), { declared: field });
 	const root = { type: "object", properties: entries, additionalProperties: false, $defs: entries };
-	assert.equal(schemaAt(root, ["declared"]), field);
-	assert.equal(schemaAt(root, ["inherited"]), undefined);
 	assert.match(validateValue(root, root, { inherited: "sample" }, "setting").join(" "), /is not allowed/);
 	const ref = { $ref: "#/$defs/inherited" };
 	assert.equal(resolveRef(root, ref), ref);
@@ -90,8 +88,6 @@ test("a declared schema becomes a labelled form descriptor", () => {
 			},
 		},
 	});
-	const { label, help, default: fallback } = settingShape(presets, presets);
-	assert.deepEqual([label, help, fallback], [undefined, undefined, undefined]);
 });
 
 test("lists, pattern maps and open schemas keep their shape", () => {

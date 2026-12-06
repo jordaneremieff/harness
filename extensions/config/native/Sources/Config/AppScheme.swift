@@ -52,12 +52,7 @@ struct AppResources: Sendable {
         switch (path as NSString).pathExtension.lowercased() {
         case "html": "text/html; charset=utf-8"
         case "css": "text/css; charset=utf-8"
-        case "js", "ts": "text/javascript; charset=utf-8"
-        case "json": "application/json; charset=utf-8"
-        case "woff": "font/woff"
-        case "woff2": "font/woff2"
-        case "ttf": "font/ttf"
-        case "otf": "font/otf"
+        case "js": "text/javascript; charset=utf-8"
         default: nil
         }
     }

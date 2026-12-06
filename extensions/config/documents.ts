@@ -7,7 +7,7 @@ import { isObject } from "./json.ts";
 import type { DocumentName, Scope } from "./protocol.ts";
 
 export const HARNESS_DOCUMENT_BYTES = 131072;
-export const PI_DOCUMENT_BYTES = 4 * 1024 * 1024;
+const PI_DOCUMENT_BYTES = 4 * 1024 * 1024;
 
 export type DocumentSpec = {
 	name: DocumentName;
@@ -23,7 +23,7 @@ export type DocumentRead =
 	| { status: "loaded"; revision: string; value: Record<string, unknown>; layout: Layout; problem?: undefined }
 	| { status: "invalid" | "unavailable"; revision: string | null; value?: undefined; problem: string };
 
-export function revisionOf(bytes: Uint8Array): string {
+function revisionOf(bytes: Uint8Array): string {
 	return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 export function documentByteLimit(spec: DocumentSpec): number {
@@ -34,7 +34,7 @@ function layoutOf(text: string): Layout {
 	return { indent: indented ? indented[1] : "  ", newline: text.endsWith("\n") };
 }
 /** Parses document bytes with the owner's rules. */
-export function parseDocument(spec: DocumentSpec, bytes: Uint8Array): DocumentRead {
+function parseDocument(spec: DocumentSpec, bytes: Uint8Array): DocumentRead {
 	const revision = revisionOf(bytes);
 	if (bytes.length > documentByteLimit(spec))
 		return { status: "invalid", revision, problem: "The file exceeds its size limit." };
@@ -90,8 +90,8 @@ export function serializeReplacement(value: Record<string, unknown>, current: Do
 	return serialize(value, current.status === "loaded" ? current.layout : { indent: "  ", newline: true });
 }
 
-export type LockedWrite<T> = { write: false; result: T } | { write: true; value: Record<string, unknown>; result: T };
-export type CommitOutcome<T> =
+type LockedWrite<T> = { write: false; result: T } | { write: true; value: Record<string, unknown>; result: T };
+type CommitOutcome<T> =
 	| { written: false; result: T; read: DocumentRead }
 	| { written: true; result: T; before: string | null; after: string; readback: "matched" | "changed" };
 

@@ -13,7 +13,6 @@ const adapters = {
 	capture: fileURLToPath(new URL("extensions/rex/terminal-origin.ts", packageRoot)),
 	split: fileURLToPath(new URL("extensions/rex/terminal-pane.ts", packageRoot)),
 };
-export const BUILD_COMMAND = "node extensions/config/native/build.mts install";
 
 const help = {
 	open: {

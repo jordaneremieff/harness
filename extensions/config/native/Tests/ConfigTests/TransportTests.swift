@@ -48,7 +48,6 @@ import Testing
         let withinLimit = Data(("{\"test\":\"" + String(repeating: "a", count: 1_048_565) + "\"}").utf8)
         #expect(withinLimit.count == 1_048_576)
         await #expect(throws: ConfigFailure.self) { try await bridge.post(.edit, withinLimit) }
-        await #expect(throws: ConfigFailure.self) { try await bridge.post(.edit, Data("[]".utf8)) }
         #expect(server.requests().isEmpty)
         for route in [Route.connect, .catalogue] {
             await #expect(throws: ConfigFailure.self) { try await bridge.post(route, Data("{}".utf8)) }

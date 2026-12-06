@@ -135,7 +135,6 @@ function lifecycle(bridge: ConfigBridge) {
 	return bridge as unknown as {
 		open: ConfigBridge["open"];
 		hold: ConfigBridge["hold"];
-		startup: ConfigBridge["startup"];
 		clients: ConfigBridge["clients"];
 	};
 }
@@ -154,7 +153,6 @@ test("a failed bridge start does not prevent a later start", async (t) => {
 	assert.equal(attempts, 2);
 	bridge.close();
 	await assert.rejects(bridge.start(), /bridge closed/);
-	assert.equal(probe.startup, undefined);
 });
 
 function latch<T>() {

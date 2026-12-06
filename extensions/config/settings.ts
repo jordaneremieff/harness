@@ -3,9 +3,9 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 
 export const CUSTOM_TYPES = ["string", "number", "integer", "boolean", "array", "object", "json"] as const;
-export const CUSTOM_MAX_ENTRIES = 512;
-export const CUSTOM_KEY_MAX = 256;
-export const CUSTOM_DESCRIPTION_MAX = 1024;
+const CUSTOM_MAX_ENTRIES = 512;
+const CUSTOM_KEY_MAX = 256;
+const CUSTOM_DESCRIPTION_MAX = 1024;
 
 export const settings = {
 	slice: "config",
@@ -207,7 +207,7 @@ export function boundedJson(input: unknown): input is Json {
 		return false;
 	}
 }
-export function customValueMatches(type: CustomType, value: Json): boolean {
+function customValueMatches(type: CustomType, value: Json): boolean {
 	switch (type) {
 		case "string":
 			return typeof value === "string";

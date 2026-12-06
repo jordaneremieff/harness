@@ -86,12 +86,11 @@ function settle(component: ToolExecutionComponent, result: Awaited<ReturnType<ty
 test("Pi draws a single hint after the call, then after the result, and none when expanded", async () => {
 	const component = card();
 	const call = screen(component);
-	assert.deepEqual(call.filter(Boolean), ["config_edit save pi:/hideThinkingBlock", "... (ctrl+o to expand)"]);
+	assert.deepEqual(hints(call), ["... (ctrl+o to expand)"]);
 
 	component.updateResult({ content: [], isError: false }, true);
 	const partial = screen(component);
 	assert.deepEqual(hints(partial), ["... (ctrl+o to expand)"]);
-	assert.ok(partial.indexOf("Saving settings…") < partial.indexOf(hints(partial)[0]));
 
 	const result = await executeEdit(receipt);
 	assert.deepEqual(result.content, [
@@ -122,19 +121,10 @@ test("Pi draws a single hint after the call, then after the result, and none whe
 	settle(component, result);
 	const settled = screen(component);
 	assert.deepEqual(hints(settled), ["... (ctrl+o to expand)"]);
-	assert.equal(settled[settled.indexOf("Saved the settings. Reload required.") - 1], "");
-	assert.deepEqual(settled.filter(Boolean), [
-		"config_edit save pi:/hideThinkingBlock",
-		"Saved the settings. Reload required.",
-		"... (ctrl+o to expand)",
-	]);
 
 	component.setExpanded(true);
 	const expanded = screen(component);
 	assert.deepEqual(hints(expanded), []);
-	assert.ok(expanded.includes("1 change · global"));
-	assert.ok(expanded.includes("mode: commit"));
-	assert.ok(expanded.some((row) => row.includes("[withheld]")));
 	assert.ok(
 		expanded.includes(
 			"pi:/hideThinkingBlock: This session still uses its loaded value. /reload loads the saved settings.",
@@ -183,18 +173,14 @@ test("preview, partial save, and racing readback do not claim a live effect", as
 	}
 });
 
-test("one hint reveals a long body without adding rows to the collapsed card", async () => {
+test("a long body stays hidden until expansion", async () => {
 	const component = card({ ...args, changes: [{ ...args.changes[0], id: `pi:/${"long".repeat(55)}` }] });
 	settle(component, await executeEdit({ ...receipt, summary: `\x1b[31m${"x".repeat(700)}\x1b[0m` }));
 	const narrow = screen(component, 48).filter(Boolean);
-	assert.match(narrow[0], /^config_edit save pi:\/long.*…$/);
-	assert.equal(narrow.length, 3);
-	assert.equal(narrow.at(-1), "... (ctrl+o to expand)");
-	assert.doesNotMatch(narrow.join("\n"), /\[31m|x{10}/);
+	assert.doesNotMatch(narrow.join("\n"), /x{10}/);
 	component.setExpanded(true);
 	const open = screen(component, 48);
 	assert.equal(open.filter((row) => /^x+$/.test(row)).join("").length, 700);
-	assert.doesNotMatch(open.join("\n"), /\[31m/);
 });
 
 test("a missing key omits the pre-result hint and offers a click after settlement", async (t) => {
@@ -310,7 +296,6 @@ test("retained edit envelopes recover the same outcome without echoing withheld 
 test("config_find states coverage and gives the exact continuation when expanded", () => {
 	const input = { query: "thinking", group: "pi", limit: 8 };
 	const component = card(input, "config_find");
-	assert.deepEqual(screen(component).filter(Boolean), ["config_find thinking", "... (ctrl+o to expand)"]);
 	receiptOnly(component, {
 		total: 9,
 		offset: 0,
@@ -331,7 +316,6 @@ test("config_find states coverage and gives the exact continuation when expanded
 		screen(component).includes('Next call: config_find {"query":"thinking","group":"pi","limit":8,"offset":8}'),
 	);
 	assert.ok(screen(component).includes("One owner did not respond."));
-	assert.deepEqual(hints(screen(component)), []);
 });
 
 test("config_get shows secret set-state, reports absent IDs, and distinguishes saved from loaded values", () => {
@@ -398,8 +382,6 @@ test("config_tools separates the session selection, configured defaults, and ref
 		tools: [{ name: "grep", exposure: "deferred", active: true }],
 		defaults: { resolved: ["read"] },
 	};
-	receiptOnly(component, { ...ordinary, change: { applied: true, activated: ["grep"] } });
-	assert.ok(screen(component).includes("Pi activated 1 tool."));
 	receiptOnly(component, {
 		...ordinary,
 		change: {

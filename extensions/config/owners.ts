@@ -15,7 +15,7 @@ const MAX_DIAGNOSTICS = 385;
 const MAX_SLICES = 64;
 
 export type Origin = "env" | "file" | "default";
-export type FieldType = "string" | "path" | "integer" | "number" | "boolean" | "enum" | "json";
+type FieldType = "string" | "path" | "integer" | "number" | "boolean" | "enum" | "json";
 export type Apply = "use" | "reload" | "restart";
 export type Field = {
 	type: FieldType;
@@ -39,7 +39,6 @@ export type Diagnostic = {
 	field: string;
 	source: Origin;
 	code: "document" | "unknown" | "secret" | "invalid" | "coverage" | "relation";
-	message: string;
 };
 export type SettingRecord = {
 	name: string;
@@ -55,7 +54,7 @@ export type Publication = {
 	slice: string;
 	schema: string;
 	declaration: Declaration;
-	source: { path: string; status: "loaded" | "missing" | "invalid" | "unavailable"; digest: string | null };
+	source: { path: string; status: "loaded" | "missing" | "invalid" | "unavailable" };
 	records: SettingRecord[];
 	diagnostics: Diagnostic[];
 };
@@ -67,14 +66,6 @@ export type Bus = {
 const TYPES: readonly FieldType[] = ["string", "path", "integer", "number", "boolean", "enum", "json"];
 const APPLY: readonly Apply[] = ["use", "reload", "restart"];
 const CODES: readonly Diagnostic["code"][] = ["document", "unknown", "secret", "invalid", "coverage", "relation"];
-const MESSAGES: Record<Diagnostic["code"], string> = {
-	document: "Configuration document is invalid or unavailable.",
-	unknown: "Unknown setting in this section.",
-	secret: "Secret settings are environment-only; document input was rejected.",
-	invalid: "Selected input is invalid; the safe default is in effect.",
-	coverage: "Additional diagnostics were omitted at the diagnostic limit.",
-	relation: "Effective settings violate an owning cross-field constraint; values are unchanged.",
-};
 function identifier(value: unknown): value is string {
 	return typeof value === "string" && /^[a-z][a-zA-Z0-9]{0,63}$/.test(value);
 }
@@ -166,15 +157,14 @@ function applyRecordPayload(input: Record<string, unknown>, record: SettingRecor
 		record.value = structuredClone(input.value);
 	}
 }
-function parseRecord(input: unknown, slice: string, declaration?: Declaration): SettingRecord {
+function parseRecord(input: unknown, slice: string, declaration: Declaration): SettingRecord {
 	if (!isPlainObject(input) || !identifier(input.key) || input.name !== `${slice}.${input.key}`)
 		throw new Error("record");
 	if (!oneOf(input.type, TYPES) || !oneOf(input.origin, ["env", "file", "default"] as const)) throw new Error("record");
 	if (!oneOf(input.status, ["valid", "unset", "invalid"] as const) || typeof input.secret !== "boolean")
 		throw new Error("record");
-	const field = declaration?.fields[input.key];
-	if (declaration && (!field || field.type !== input.type || Boolean(field.secret) !== input.secret))
-		throw new Error("record");
+	const field = declaration.fields[input.key];
+	if (!field || field.type !== input.type || Boolean(field.secret) !== input.secret) throw new Error("record");
 	const record: SettingRecord = {
 		name: input.name as string,
 		key: input.key,
@@ -194,9 +184,9 @@ function parseDiagnostic(input: unknown): Diagnostic {
 	)
 		throw new Error("diagnostic");
 	if (!oneOf(input.code, CODES)) throw new Error("diagnostic");
-	return { field: input.field, source: input.source, code: input.code, message: MESSAGES[input.code] };
+	return { field: input.field, source: input.source, code: input.code };
 }
-function parseRecords(input: unknown, slice: string, declaration?: Declaration) {
+function parseRecords(input: unknown, slice: string, declaration: Declaration) {
 	if (!isPlainObject(input) || !Array.isArray(input.records) || !Array.isArray(input.diagnostics))
 		throw new Error("records");
 	if (input.records.length > MAX_RECORDS || input.diagnostics.length > MAX_DIAGNOSTICS) throw new Error("records");
@@ -205,7 +195,7 @@ function parseRecords(input: unknown, slice: string, declaration?: Declaration) 
 		diagnostics: input.diagnostics.map(parseDiagnostic),
 	};
 }
-export function parsePublication(input: unknown): Publication | undefined {
+function parsePublication(input: unknown): Publication | undefined {
 	try {
 		if (!isPlainObject(input) || input.version !== 2 || !identifier(input.slice)) return;
 		if (Buffer.byteLength(JSON.stringify(input)) > PUBLICATION_MAX_BYTES) return;
@@ -213,14 +203,13 @@ export function parsePublication(input: unknown): Publication | undefined {
 		const source = input.source;
 		if (!isPlainObject(source) || !printable(source.path) || !isAbsolute(source.path)) return;
 		if (!oneOf(source.status, ["loaded", "missing", "invalid", "unavailable"] as const)) return;
-		const digest = typeof source.digest === "string" && /^[a-f0-9]{64}$/.test(source.digest) ? source.digest : null;
 		const { records, diagnostics } = parseRecords(input, input.slice, declaration);
 		if (new Set(records.map((record) => record.key)).size !== records.length) return;
 		return {
 			slice: input.slice,
 			schema: createHash("sha256").update(JSON.stringify(input.declaration)).digest("hex"),
 			declaration,
-			source: { path: source.path, status: source.status, digest },
+			source: { path: source.path, status: source.status },
 			records,
 			diagnostics,
 		};

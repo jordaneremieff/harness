@@ -334,29 +334,3 @@ function typeMatches(type: string, value: unknown): boolean {
 function article(type: string): string {
 	return type === "integer" || type === "object" || type === "array" ? `an ${type}` : `a ${type}`;
 }
-
-/** Finds the schema node for a path below a top-level property, through objects and maps. */
-export function schemaAt(root: Raw, path: readonly string[]): Raw | undefined {
-	let node: Raw = root;
-	for (const segment of path) {
-		node = resolveRef(root, node);
-		const properties = isObject(node.properties) ? node.properties : undefined;
-		const property = properties && Object.hasOwn(properties, segment) ? properties[segment] : undefined;
-		if (isObject(property)) {
-			node = property;
-			continue;
-		}
-		const patterns = isObject(node.patternProperties) ? Object.entries(node.patternProperties) : [];
-		const match = patterns.find(([source]) => safeTest(source, segment));
-		if (match && isObject(match[1])) {
-			node = match[1];
-			continue;
-		}
-		if (isObject(node.additionalProperties)) {
-			node = node.additionalProperties;
-			continue;
-		}
-		return undefined;
-	}
-	return resolveRef(root, node);
-}

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { getAt, humanize, isObject } from "./json.ts";
+import { humanize, isObject } from "./json.ts";
 import { type Raw, resolveRef, settingShape, unsupportedKeywords } from "./json-schema.ts";
 import type { Json, ValueSchema } from "./protocol.ts";
 
-export type DocRow = { section: string; type: string; defaultText: string; description: string };
+type DocRow = { section: string; defaultText: string; description: string };
 export type PiLeaf = {
 	path: string[];
 	schema: Raw;
@@ -22,7 +22,7 @@ export type PiLeaf = {
 export type PiSchema = {
 	digest: string;
 	path: string;
-	docs: { path: string; available: boolean };
+	docs: { available: boolean };
 	root: Raw;
 	leaves: PiLeaf[];
 	/** Paths of schema objects whose own keys are known, for unregistered-key discovery. */
@@ -71,7 +71,7 @@ export function loadPiSchema(packageDir: string): PiSchema {
 	const result: PiSchema = {
 		digest,
 		path: schemaPath,
-		docs: { path: docsPath, available: rows.size > 0 },
+		docs: { available: rows.size > 0 },
 		root,
 		leaves,
 		objects,
@@ -134,7 +134,6 @@ export function parseReference(text: string): Map<string, DocRow> {
 		if (cells.length < 3) continue;
 		rows.set(row[1], {
 			section,
-			type: cleanCell(cells[0]),
 			defaultText: cleanCell(cells[1]),
 			description: cleanCell(cells.slice(2).join(" | ")),
 		});
@@ -166,8 +165,4 @@ function cleanCell(text: string): string {
 		.replace(/\*\*/g, "")
 		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
 		.trim();
-}
-
-export function savedAt(document: Record<string, unknown> | undefined, path: readonly string[]) {
-	return document ? getAt(document, path) : ({ present: false } as const);
 }
