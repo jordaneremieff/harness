@@ -10,8 +10,15 @@ import {
 import { displayText } from "./completion.ts";
 import { formatDuration } from "./presentation.ts";
 
-/** Collapsed completion cards show at most this many visual body lines under the header. */
-const COMPLETION_PREVIEW_LINES = 3;
+const PREVIEW_LINES = 3;
+
+type Notice = {
+	label: string;
+	facts: string[];
+	prose: string[];
+	output: string[];
+	omitted: boolean;
+};
 
 function record(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -82,6 +89,19 @@ function completionPreview(details: unknown): { prose: string[]; output: string[
 	return { prose, output, omitted: tail.omitted === true };
 }
 
+function matchNotice(details: unknown): Notice {
+	const data = record(details);
+	const id = oneLine(data.id);
+	const output = typeof data.excerpt === "string" ? bodyLines(data.excerpt) : [];
+	return {
+		label: id ? `Job ${id} output matched` : "Job output matched",
+		facts: finite(data.offset) ? [`byte ${data.offset}`] : [],
+		prose: output.length ? ["Untrusted output:"] : [],
+		output,
+		omitted: false,
+	};
+}
+
 function contentText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
@@ -146,17 +166,17 @@ function clickToggle(body: Component & { toggle(): void }): MouseRegion {
 }
 
 /** The preview uses the receipt; the expanded view shows the full safe copy, including literal command output. */
-class CompletionBody implements Component {
+class NoticeBody implements Component {
 	private readonly content: string[];
 	private cache: { width: number; lines: string[] } | undefined;
-	private readonly details: unknown;
+	private readonly notice: Notice;
 	private readonly theme: Theme;
 	private readonly options: MessageRenderOptions;
 	private readonly message: object;
 	private expanded: boolean;
-	constructor(message: object, details: unknown, content: string, theme: Theme, options: MessageRenderOptions) {
+	constructor(message: object, notice: Notice, content: string, theme: Theme, options: MessageRenderOptions) {
 		this.message = message;
-		this.details = details;
+		this.notice = notice;
 		this.theme = theme;
 		this.options = options;
 		this.expanded = disclosedExpansion(message, options.expanded);
@@ -164,7 +184,7 @@ class CompletionBody implements Component {
 	}
 	private header(): string[] {
 		const theme = this.theme;
-		const { label, facts } = completionHeader(this.details);
+		const { label, facts } = this.notice;
 		const title = `${theme.fg("customMessageLabel", theme.bold("[jobs]"))} ${theme.fg("customMessageText", theme.bold(label))}`;
 		return facts.length ? [title, theme.fg("muted", facts.join(" · "))] : [title];
 	}
@@ -176,15 +196,15 @@ class CompletionBody implements Component {
 	): { lines: string[]; hidden?: number | "details" } {
 		if (prose.length === 0 && output.length === 0) {
 			const first = this.content[0];
-			const lines = first ? wrapTextWithAnsi(first, width).slice(0, COMPLETION_PREVIEW_LINES) : [];
+			const lines = first ? wrapTextWithAnsi(first, width).slice(0, PREVIEW_LINES) : [];
 			return { lines, hidden: full.length - lines.length || undefined };
 		}
 		if ([...prose, ...output].join("\n") === this.content.join("\n")) {
-			const lines = full.slice(-COMPLETION_PREVIEW_LINES);
+			const lines = full.slice(-PREVIEW_LINES);
 			return { lines, hidden: full.length - lines.length || undefined };
 		}
-		const lines = prose.flatMap((paragraph) => wrapTextWithAnsi(paragraph, width)).slice(0, COMPLETION_PREVIEW_LINES);
-		const room = COMPLETION_PREVIEW_LINES - lines.length;
+		const lines = prose.flatMap((paragraph) => wrapTextWithAnsi(paragraph, width)).slice(0, PREVIEW_LINES);
+		const room = PREVIEW_LINES - lines.length;
 		const { shown, hidden } = tailPreview(this.content, output, width, room);
 		lines.push(...shown);
 		if (hidden) return { lines, hidden };
@@ -200,7 +220,7 @@ class CompletionBody implements Component {
 	render(width: number): string[] {
 		if (this.cache?.width === width) return this.cache.lines;
 		const full = this.content.length > 0 ? wrapTextWithAnsi(this.content.join("\n"), width) : [];
-		const { prose, output, omitted } = completionPreview(this.details);
+		const { prose, output, omitted } = this.notice;
 		const body = this.expanded ? { lines: full, hidden: undefined } : this.preview(width, full, prose, output);
 		const header = this.header();
 		const limit = omitted ? [this.theme.fg("warning", "[Excerpt: earlier output omitted]")] : [];
@@ -223,15 +243,24 @@ class CompletionBody implements Component {
 	}
 }
 
-/** The `jobs.completion` card: outcome and identity, known facts, then the preview or the full completion text. */
-export const renderJobCompletionMessage: MessageRenderer = (message, options, theme) => {
-	const background = theme.getBgAnsi("customMessageBg");
-	const box = new Box(options.outputPad, 1, (line) =>
-		theme.bg(
-			"customMessageBg",
-			line.replace(/\x1b\[(?:0|49)?m/gu, (reset) => reset + background),
-		),
-	);
-	box.addChild(clickToggle(new CompletionBody(message, message.details, contentText(message.content), theme, options)));
-	return box;
-};
+function noticeRenderer(present: (details: unknown) => Notice): MessageRenderer {
+	return (message, options, theme) => {
+		const background = theme.getBgAnsi("customMessageBg");
+		const box = new Box(options.outputPad, 1, (line) =>
+			theme.bg(
+				"customMessageBg",
+				line.replace(/\x1b\[(?:0|49)?m/gu, (reset) => reset + background),
+			),
+		);
+		box.addChild(
+			clickToggle(new NoticeBody(message, present(message.details), contentText(message.content), theme, options)),
+		);
+		return box;
+	};
+}
+
+export const renderJobCompletionMessage = noticeRenderer((details) => ({
+	...completionHeader(details),
+	...completionPreview(details),
+}));
+export const renderJobMatchMessage = noticeRenderer(matchNotice);

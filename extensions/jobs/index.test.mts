@@ -16,6 +16,7 @@ import { createJobActivity, formatStatusRecord, recordId } from "./activity.ts";
 import { COMPLETION_LIMITS, JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import registerJobs from "./index.ts";
 import { JOB_LIMITS, type JobLogs, type JobSnapshot } from "./manager.ts";
+import { JOB_MATCH_MESSAGE } from "./match.ts";
 import { YIELD_ENDED_TEXT, YIELD_REFUSED, YIELD_TOOL, type YieldDetails } from "./yield.ts";
 
 interface Result {
@@ -224,7 +225,7 @@ describe("Command Jobs adapter", () => {
 		const { pi, call } = setup();
 		try {
 			assert.deepEqual([...pi.tools.keys()], ["bash", "jobs", "jobs_yield"]);
-			assert.deepEqual([...pi.renderers.keys()], [JOB_COMPLETION_MESSAGE]);
+			assert.deepEqual([...pi.renderers.keys()], [JOB_COMPLETION_MESSAGE, JOB_MATCH_MESSAGE]);
 			assert.deepEqual(
 				pi.emitted.map((event) => event.channel),
 				["durable:contribution", "harness:tool-display:publish"],

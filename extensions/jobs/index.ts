@@ -23,7 +23,7 @@ import {
 	type JobCompletionDetails,
 	logsText,
 } from "./completion.ts";
-import { renderJobCompletionMessage } from "./completion-card.ts";
+import { renderJobCompletionMessage, renderJobMatchMessage } from "./completion-card.ts";
 import { createJobsContribution } from "./durable.ts";
 import { toolDisplay } from "./display.ts";
 import { JOB_LIMITS, JobManager, type JobSnapshot, type PageLogsOptions } from "./manager.ts";
@@ -223,6 +223,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 	});
 	publishDisplay();
 	pi.registerMessageRenderer(JOB_COMPLETION_MESSAGE, renderJobCompletionMessage);
+	pi.registerMessageRenderer(JOB_MATCH_MESSAGE, renderJobMatchMessage);
 	const manager = new JobManager();
 	const jobsDisplay = display.tools.find((tool) => tool.name === "jobs");
 	const bashDisplay = display.tools.find((tool) => tool.name === "bash");
