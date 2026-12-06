@@ -83,18 +83,26 @@
 		b.addEventListener("click", action);
 		return b;
 	}
-	/** Writes a key combination such as "cmd+shift+C" in the Mac menu form "⇧⌘C". */
 	function keys(combination: string) {
-		const glyphs: Record<string, string> = { ctrl: "⌃", option: "⌥", shift: "⇧", cmd: "⌘" };
-		const parts = combination.split("+");
+		const parts = combination.toLowerCase().split("+");
 		const key = parts.pop() ?? "";
-		const named: Record<string, string> = { esc: "esc", return: "↩", enter: "↩", up: "↑", down: "↓" };
-		return (
-			["ctrl", "option", "shift", "cmd"]
-				.filter((modifier) => parts.includes(modifier))
-				.map((modifier) => glyphs[modifier])
-				.join("") + (named[key.toLowerCase()] ?? key.toUpperCase())
-		);
+		const named: Record<string, string> = {
+			esc: "esc",
+			escape: "esc",
+			return: "return",
+			enter: "return",
+			tab: "tab",
+			up: "↑",
+			down: "↓",
+			left: "←",
+			right: "→",
+		};
+		return [
+			...["cmd", "control", "option", "shift"].filter(
+				(modifier) => parts.includes(modifier) || (modifier === "control" && parts.includes("ctrl")),
+			),
+			named[key] ?? key.toUpperCase(),
+		].join("+");
 	}
 	api.uiDOM = {
 		keys,

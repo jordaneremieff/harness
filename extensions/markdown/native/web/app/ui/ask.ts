@@ -1,6 +1,8 @@
 (() => {
 	const api = (globalThis as unknown as { reader: ReaderCoreAPI }).reader;
-	const { element: el, button, get, icon } = api.uiDOM;
+	const { element: el, button, get, icon, keys } = api.uiDOM;
+	const primaryKey = keys("cmd+return"),
+		secondaryKey = keys("cmd+shift+return");
 	api.createAskUI = (ctx, navigation) => {
 		const { controller, editor, host, app, doc, page } = ctx,
 			card = get("#askcard"),
@@ -661,14 +663,14 @@
 			const send = () => {
 				if (thread === session.current) void sendMessage();
 			};
-			if (followUp) return { primary: "Send", run: send, hint: "⌘↩ send" };
+			if (followUp) return { primary: "Send", run: send, hint: `${primaryKey} send` };
 			if (thread.pendingComment)
 				return {
 					primary: "Done",
 					run: () => ask.close(),
 					secondary: `Send all ${session.comments.length}`,
 					runSecondary: () => void sendBatch(),
-					hint: "⌘↩ done · ⇧⌘↩ send",
+					hint: `${primaryKey} done · ${secondaryKey} send`,
 				};
 			const add = () => addComment(thread);
 			if (!session.comments.length)
@@ -677,7 +679,7 @@
 					run: send,
 					secondary: "Add to batch",
 					runSecondary: add,
-					hint: "⌘↩ send · ⇧⌘↩ add",
+					hint: `${primaryKey} send · ${secondaryKey} add`,
 				};
 			return {
 				primary: "Add to batch",
@@ -686,7 +688,7 @@
 				runSecondary: () => {
 					if (add()) void sendBatch();
 				},
-				hint: "⌘↩ add · ⇧⌘↩ send",
+				hint: `${primaryKey} add · ${secondaryKey} send`,
 			};
 		}
 		function composerField(thread: ReaderThread, followUp: boolean) {
