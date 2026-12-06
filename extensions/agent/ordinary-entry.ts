@@ -931,6 +931,16 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			{ ...input, origin: "model", requestId: `spawn:${ctx.sessionManager.getSessionId()}:${callId}` },
 			admissionCaller ?? caller(ctx, pi),
 		);
+	const sendReport = (input: Record<string, unknown>, ctx: ExtensionContext, callId: string, signal?: AbortSignal) => {
+		if (input.deliverAt !== undefined || input.replyTo !== undefined || input.checkInMinutes !== undefined)
+			throw new Error("Report mode takes a recipient and message, not scheduling, replyTo, or check-ins");
+		return control(
+			"report",
+			{ ...input, requestId: `report:${ctx.sessionManager.getSessionId()}:${callId}`, origin: "model" },
+			ctx,
+			signal,
+		);
+	};
 	const sendImmediate = (input: Record<string, unknown>, ctx: ExtensionContext, signal?: AbortSignal) =>
 		control(
 			"submit",
@@ -1230,16 +1240,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				throw new Error("passive is valid only for report mode");
 			const { expectReply: _expectReply, inReplyTo: _inReplyTo, ...fields } = input;
 			input = fields;
-			if (input.mode === "report") {
-				if (input.deliverAt !== undefined || input.replyTo !== undefined || input.checkInMinutes !== undefined)
-					throw new Error("Report mode takes a recipient and message, not scheduling, replyTo, or check-ins");
-				return control(
-					"report",
-					{ ...input, requestId: `report:${ctx.sessionManager.getSessionId()}:${callId}`, origin: "model" },
-					ctx,
-					signal,
-				);
-			}
+			if (input.mode === "report") return sendReport(input, ctx, callId, signal);
 			if (input.deliverAt === undefined) return sendImmediate(input, ctx, signal);
 			if (input.replyTo !== undefined) throw new Error("replyTo cannot be combined with deliverAt");
 			const requestId = `timer-delivery:send:${ctx.sessionManager.getSessionId()}:${callId}`;

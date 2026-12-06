@@ -347,6 +347,23 @@ const CRASH_WINDOW_MS = 60_000;
 const MAX_AUTOMATIC_RESTARTS = 3;
 const MANAGED_LINK = { retryAttempts: 0 } as const;
 
+function nativeReportPayload(sessionId: string, sender: string, params: Record<string, unknown>, passive: boolean) {
+	const text = String(params.message ?? "");
+	const requestId = params.requestId ?? randomUUID();
+	const base = { sessionId, message: `Report from ${sender}:\n${text}`, requestId };
+	if (!passive) return { ...base, whenBusy: "followUp", inputClass: "report", inputSender: sender };
+	const communication = parseCommunication({
+		format: "agent.communication/1",
+		kind: "report",
+		sender: { identity: sender, kind: "session" },
+		body: { text, complete: true, redacted: false },
+		metadata: { sourceId: requestId, requestId, passive: true },
+		recordedAt: Date.now(),
+	});
+	if (!communication) throw new Error("Passive report does not fit the retained report format");
+	return { ...base, communication };
+}
+
 /** Admission origin as request parameters; an absent origin stays absent. */
 function originParams(origin: DeliveryOrigin | undefined): { origin?: DeliveryOrigin } {
 	return origin === undefined ? {} : { origin };
@@ -1594,25 +1611,10 @@ export class AgentManager {
 		const versionError = hostRequestVersionError(requested, client.runtimeContract);
 		if (versionError) throw versionError;
 		if (method === "report") {
-			const text = String(params.message ?? "");
-			const message = `Report from ${caller.id}:\n${text}`;
-			const requestId = params.requestId ?? randomUUID();
-			let payload: Record<string, unknown>;
-			if (requested === "passive-submit") {
-				const communication = parseCommunication({
-					format: "agent.communication/1",
-					kind: "report",
-					sender: { identity: caller.id, kind: "session" },
-					body: { text, complete: true, redacted: false },
-					metadata: { sourceId: requestId, requestId, passive: true },
-					recordedAt: Date.now(),
-				});
-				if (communication === undefined) throw new Error("Passive report does not fit the retained report format");
-				payload = { sessionId, message, requestId, communication };
-			} else {
-				payload = { sessionId, message, requestId, whenBusy: "followUp", inputClass: "report", inputSender: caller.id };
-			}
-			const receipt = await client.request(requested, payload);
+			const receipt = await client.request(
+				requested,
+				nativeReportPayload(sessionId, caller.id, params, requested === "passive-submit"),
+			);
 			return { ...(receipt as Record<string, unknown>), boundary: REPORT_DELIVERY_BOUNDARY };
 		}
 		if (["submit", "rewind", "fork"].includes(method)) params.requestId ??= randomUUID();
