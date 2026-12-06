@@ -770,7 +770,7 @@ it("dispatches a checked brief through native spawn and send, and retains its so
 	const spawned = await call(initial);
 	assert.ok(replayChecked);
 	assert.equal(spawned.isError, false);
-	assert.match(spawned.text, /Reused the agent created by this call/u);
+	assert.match(spawned.text, /Reused retained agent/u);
 	assert.doesNotMatch(spawned.text, /CONTRACT: reply INITIAL/u);
 	const childList = (await harness.snapshot(TestChildren, root.id, context))?.children;
 	assert.equal(childList?.length, 1);
@@ -1648,7 +1648,7 @@ it("returns retained native creation facts without revalidating a later catalog"
 	await say(root, "Create a worker");
 	const outcome = (await toolOutcomes(harness, root.id)).find((result) => result.name === "agent_spawn");
 	assert.ok(outcome && !outcome.isError, outcome?.text);
-	assert.match(outcome.text, /Reused the agent created by this call/u);
+	assert.match(outcome.text, /Reused retained agent/u);
 	assert.match(outcome.text, /requested max; effective off/u);
 	assert.equal((await harness.snapshot(TestChildren, root.id, context))?.children.length, 1);
 	assert.ok(catalogReads > 0);

@@ -1290,6 +1290,7 @@ export class AgentManager {
 			const outcome = {
 				sessionId: record.storageId,
 				cwd: record.cwd,
+				created,
 				selection: input.selection,
 				...this.spawnThinking(input, record),
 				lifetime: "independent host process",

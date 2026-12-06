@@ -226,42 +226,140 @@ function placementLine(value: Record<string, unknown>): string | undefined {
 	return undefined;
 }
 
-function modelLine(value: Record<string, unknown>, status: Record<string, unknown> | undefined): string[] {
-	const agent = record(status?.agent);
-	const model = record(agent?.model);
-	const selection = record(record(value.selection)?.values);
-	const provider = nonEmpty(model?.provider);
-	const modelId = nonEmpty(model?.modelId);
-	const selected = nonEmpty(selection?.model);
-	const thinking = nonEmpty(agent?.thinkingLevel) ?? nonEmpty(selection?.thinkingLevel);
-	const named = provider === undefined || modelId === undefined ? selected : `${provider}/${modelId}`;
+function createdOf(receipt: Record<string, unknown>): boolean | undefined {
+	if (typeof receipt.created === "boolean") return receipt.created;
+	if (receipt.deduped === true) return false;
+	if (receipt.deduped === false) return true;
+	return undefined;
+}
+
+function availabilityOf(
+	receipt: Record<string, unknown>,
+	profile: Record<string, unknown> | undefined,
+): string | undefined {
+	const stated = nonEmpty(receipt.availability);
+	if (stated !== undefined) return stated;
+	return typeof profile?.live === "boolean" ? (profile.live ? "live" : "retained") : undefined;
+}
+
+function modelIdentity(
+	profile: Record<string, unknown> | undefined,
+	status: Record<string, unknown> | undefined,
+	creation: Record<string, unknown> | undefined,
+	selection: Record<string, unknown> | undefined,
+): string | undefined {
+	const values = record(selection?.values);
+	const statusModel = record(record(status?.agent)?.model);
+	const profileModel = record(profile?.model);
+	const creationModel = record(creation?.model);
+	const provider =
+		nonEmpty(profileModel?.provider) ?? nonEmpty(statusModel?.provider) ?? nonEmpty(creationModel?.provider);
+	const modelId = nonEmpty(profileModel?.modelId) ?? nonEmpty(statusModel?.modelId) ?? nonEmpty(creationModel?.modelId);
+	if (provider !== undefined && modelId !== undefined) return `${provider}/${modelId}`;
+	return nonEmpty(values?.model);
+}
+
+function effectiveThinking(
+	profile: Record<string, unknown> | undefined,
+	status: Record<string, unknown> | undefined,
+	creation: Record<string, unknown> | undefined,
+	selection: Record<string, unknown> | undefined,
+	adjusted: Record<string, unknown> | undefined,
+): string | undefined {
+	const values = record(selection?.values);
+	return (
+		nonEmpty(profile?.thinkingLevel) ??
+		nonEmpty(record(status?.agent)?.thinkingLevel) ??
+		nonEmpty(creation?.thinkingLevel) ??
+		nonEmpty(adjusted?.effective) ??
+		nonEmpty(values?.thinkingLevel)
+	);
+}
+
+function thinkingAdjustmentLine(adjusted: Record<string, unknown> | undefined): string[] {
+	const requested = nonEmpty(adjusted?.requested);
+	const effective = nonEmpty(adjusted?.effective);
+	return requested === undefined || effective === undefined || requested === effective
+		? []
+		: [`Thinking level: requested ${requested}; effective ${effective}.`];
+}
+
+function selectionDiagnosticLines(selection: Record<string, unknown> | undefined): string[] {
+	return recordsIn(selection?.diagnostics).flatMap((fact) => {
+		const message = nonEmpty(fact.message);
+		if (message === undefined) return [];
+		const field = nonEmpty(fact.field);
+		return [`Selection note${field === undefined ? "" : ` (${field})`}: ${message}`];
+	});
+}
+
+function selectionLines(selection: Record<string, unknown> | undefined): string[] {
+	const unapplied = Array.isArray(selection?.unapplied)
+		? selection.unapplied.filter((item): item is string => typeof item === "string" && item.trim() !== "")
+		: [];
 	return [
-		...(named === undefined ? [] : [`Model: ${named}${thinking === undefined ? "" : `; thinking ${thinking}`}.`]),
-		...(named !== undefined || thinking === undefined ? [] : [`Thinking level: ${thinking}.`]),
+		...(unapplied.length === 0 ? [] : [`Unapplied: ${unapplied.join(", ")}.`]),
+		...selectionDiagnosticLines(selection),
 	];
+}
+
+function modelLines(
+	receipt: Record<string, unknown>,
+	status: Record<string, unknown> | undefined,
+	profile: Record<string, unknown> | undefined,
+	creation: Record<string, unknown> | undefined,
+	selection: Record<string, unknown> | undefined,
+): string[] {
+	const adjusted = record(selection?.thinking) ?? record(receipt.thinking);
+	const adjustment = thinkingAdjustmentLine(adjusted);
+	const model = modelIdentity(profile, status, creation, selection);
+	const thinking = effectiveThinking(profile, status, creation, selection, adjusted);
+	const role = nonEmpty(profile?.role);
+	const base =
+		model === undefined
+			? adjustment.length === 0 && thinking !== undefined
+				? [`Thinking level: ${thinking}.`]
+				: []
+			: [`Model: ${model}${adjustment.length === 0 && thinking !== undefined ? `; thinking ${thinking}` : ""}.`];
+	return [...base, ...(role === undefined ? [] : [`Role: ${role}.`]), ...adjustment, ...selectionLines(selection)];
+}
+
+function receiptLabel(handle: string | undefined, label: string): string | undefined {
+	if (handle !== undefined) return handle;
+	return label === "agent" ? undefined : label;
 }
 
 function dispatchIntro(
 	receipt: Record<string, unknown>,
 	identity: string | undefined,
 	label: string,
+	handle: string | undefined,
+	created: boolean | undefined,
 	kind: DispatchReceiptKind,
 ): string {
-	if (kind === "dispatch")
-		return `Input admitted${identity === undefined ? "" : ` to ${identity}`}. The answer will report back.`;
-	const deduped = receipt.deduped === true;
-	if (deduped)
-		return `Reused the agent created by this call: ${identity === undefined ? label : `${label} (${identity})`}.`;
-	if (identity === undefined) return `Created ${label}.`;
-	if (typeof receipt.conversationId === "number") return `Spawned ${label} as ${identity} in your storage.`;
-	const independent = nonEmpty(receipt.lifetime) !== undefined;
-	return `Spawned ${label} as ${identity}${independent ? " with an independent host process" : " with its own storage and host"}.`;
+	if (kind === "dispatch") return identity === undefined ? "Input admitted." : `Input admitted to ${identity}.`;
+	const named = receiptLabel(handle, label);
+	const namedText = named === undefined ? "" : ` ${named}`;
+	const asText = identity === undefined ? "" : ` as ${identity}`;
+	if (created === false) return `Reused retained agent${namedText}${asText}.`;
+	if (created === undefined) return `Agent${namedText}${identity === undefined ? "" : ` is ${identity}`}.`;
+	if (typeof receipt.conversationId === "number") return `Spawned ${label}${asText} in your storage.`;
+	const host =
+		nonEmpty(receipt.lifetime) === undefined ? " with its own storage and host" : " with an independent host process";
+	return `Spawned ${label}${asText}${host}.`;
 }
 
-function dispatchWorkLine(receipt: Record<string, unknown>): string {
-	return receipt.result !== undefined || receipt.admission !== undefined
-		? "The prompt was admitted and the answer will report back."
-		: "No prompt started work; the agent is idle.";
+function dispatchWorkLines(
+	admission: Record<string, unknown> | undefined,
+	result: string | undefined,
+	created: boolean | undefined,
+	kind: DispatchReceiptKind,
+): string[] {
+	if (kind === "dispatch") return result === undefined ? [] : ["The answer will report back."];
+	if (result !== undefined) return ["The prompt was admitted and the answer will report back."];
+	if (admission !== undefined) return ["The prompt was admitted."];
+	if (created === true) return ["No prompt on this call; the new agent has no work."];
+	return ["No prompt on this call."];
 }
 
 function dispatchStatusLines(status: Record<string, unknown> | undefined): string[] {
@@ -279,30 +377,64 @@ function dispatchStatusLines(status: Record<string, unknown> | undefined): strin
 export type DispatchReceiptKind = "spawn" | "dispatch";
 
 /**
- * A spawn, brief or dispatch receipt keeps identity, work state, placement, any model adjustment and faults.
- * Execution selection origins and the full status snapshot stay in the structured details.
+ * A spawn, brief or dispatch receipt keeps identity, reuse and availability, work state, placement,
+ * selection evidence and faults. Full selection origins and the status snapshot stay in structured details.
  */
+function receiptFacts(
+	receipt: Record<string, unknown>,
+	status: Record<string, unknown> | undefined,
+	profile: Record<string, unknown> | undefined,
+	creation: Record<string, unknown> | undefined,
+): {
+	handle: string | undefined;
+	identity: string | undefined;
+	name: string;
+	cwd: string | undefined;
+	created: boolean | undefined;
+	availability: string | undefined;
+} {
+	const handle = nonEmpty(receipt.handle);
+	return {
+		handle,
+		identity:
+			nonEmpty(receipt.sessionId) ??
+			nonEmpty(status?.identity) ??
+			nonEmpty(profile?.identity) ??
+			nonEmpty(creation?.identity),
+		name:
+			nonEmpty(receipt.name) ??
+			nonEmpty(status?.name) ??
+			nonEmpty(profile?.name) ??
+			nonEmpty(creation?.name) ??
+			handle ??
+			"agent",
+		cwd: nonEmpty(receipt.cwd) ?? nonEmpty(status?.cwd) ?? nonEmpty(profile?.cwd) ?? nonEmpty(creation?.cwd),
+		created: createdOf(receipt),
+		availability: availabilityOf(receipt, profile),
+	};
+}
+
 export function dispatchReceiptText(value: unknown, kind: DispatchReceiptKind = "spawn"): string {
 	if (typeof value === "string") return value;
 	const receipt = record(value);
 	if (!receipt) return controlText(value);
 	const status = record(receipt.status);
-	const identity = nonEmpty(receipt.sessionId) ?? nonEmpty(status?.identity);
-	const name = nonEmpty(receipt.name) ?? nonEmpty(status?.name);
-	const cwd = nonEmpty(receipt.cwd) ?? nonEmpty(status?.cwd);
-	const adjusted = record(receipt.thinking);
+	const profile = record(receipt.profile);
+	const creation = record(receipt.creation);
+	const admission = record(receipt.admission);
+	const selection = record(receipt.selection);
+	const facts = receiptFacts(receipt, status, profile, creation);
+	const { handle, identity, name, cwd, created, availability } = facts;
+	const result = resultLine(receipt) ?? (admission === undefined ? undefined : resultLine(admission));
+	const placement = placementLine(receipt) ?? (admission === undefined ? undefined : placementLine(admission));
 	const snapshotError = nonEmpty(receipt.snapshotError);
-	const placement = placementLine(receipt);
-	const result = resultLine(receipt);
-	const creation = kind === "spawn";
+	const spawn = kind === "spawn";
 	const lines = [
-		dispatchIntro(receipt, identity, name ?? "agent", kind),
-		...(creation && cwd !== undefined ? [`Working directory: ${cwd}.`] : []),
-		...(creation ? [dispatchWorkLine(receipt)] : []),
-		...(creation ? modelLine(receipt, status) : []),
-		...(adjusted === undefined
-			? []
-			: [`Thinking level: requested ${String(adjusted.requested)}; effective ${String(adjusted.effective)}.`]),
+		dispatchIntro(receipt, identity, name, handle, created, kind),
+		...(availability === undefined ? [] : [`Availability: ${availability}.`]),
+		...(spawn && cwd !== undefined ? [`Working directory: ${cwd}.`] : []),
+		...dispatchWorkLines(admission, result, created, kind),
+		...modelLines(receipt, status, profile, creation, selection),
 		...(result === undefined ? [] : [result]),
 		...(placement === undefined ? [] : [placement]),
 		...(snapshotError === undefined ? [] : [`Status snapshot unavailable: ${snapshotError}. Use agent_status.`]),
@@ -320,9 +452,12 @@ function listRowLine(row: Record<string, unknown>): string {
 		...(nonEmpty(row.role) === undefined ? {} : { role: row.role }),
 		...(nonEmpty(row.cwd) === undefined ? {} : { cwd: row.cwd }),
 		...(nonEmpty(row.owner) === undefined ? {} : { owner: row.owner }),
-		...(row.busy === true ? { busy: true } : {}),
+		...(typeof row.busy === "boolean" ? { busy: row.busy } : {}),
 		...(nonEmpty(row.firstMessage) === undefined ? {} : { firstMessage: row.firstMessage }),
 		...(nonEmpty(row.profileCoverage) === undefined ? {} : { profileCoverage: row.profileCoverage }),
+		...(typeof record(row.profile)?.hasExpertise === "boolean"
+			? { profile: { hasExpertise: record(row.profile)?.hasExpertise } }
+			: {}),
 		...(row.forkSource === undefined ? {} : { forkSource: row.forkSource }),
 	};
 	return JSON.stringify(value);
@@ -340,10 +475,10 @@ function listCoverageLine(coverage: Record<string, unknown> | undefined, unavail
 	const pending = typeof catalog?.pending === "number" ? catalog.pending : undefined;
 	const hints = record(coverage?.profileHints);
 	const hintNote =
-		hints !== undefined && hints.complete !== true
-			? `; profile hints incomplete (${String(hints.omitted ?? 0)} omitted, ${String(hints.unknownStorages ?? 0)} unknown)`
-			: "";
-	return `Coverage: ${complete ? "complete" : "incomplete"}${visited === undefined ? "" : `; storages visited ${visited}`}${pending === undefined ? "" : `; pending ${pending}`}${unavailable === 0 ? "" : `; unavailable ${unavailable}`}${hintNote}${complete ? "" : "; a page without rows is not absence"}.`;
+		hints === undefined || hints.complete === true
+			? ""
+			: ` Profile hints: incomplete (${String(hints.omitted ?? 0)} omitted, ${String(hints.unknownStorages ?? 0)} unknown).`;
+	return `Scan: ${complete ? "complete" : "incomplete"}${visited === undefined ? "" : `; storages visited ${visited}`}${pending === undefined ? "" : `; pending ${pending}`}${unavailable === 0 ? "" : `; unavailable ${unavailable}`}${complete ? "" : "; a page without rows is not absence"}.${hintNote}`;
 }
 
 function listNextLine(

@@ -1852,6 +1852,28 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		}
 	};
 
+	const spawnHandleControl = async (
+		given: SpawnInput,
+		api: Durable.ToolExecutionApi<ControlDetails>,
+		context: Context,
+	): Promise<Durable.ToolExecutionResult<ControlDetails>> => {
+		const result = await dispatchControl(
+			"resolve-agent",
+			{
+				...given,
+				preferenceSnapshot: await preferenceSnapshot(api, context),
+				origin: "model",
+				senderIdentity: identity(api.conversationId),
+				requestId: `resolve:${host.storageId}:${api.taskId}`,
+			},
+			"Handle resolution failed",
+			context,
+			{ api, context },
+		);
+		if (result.isError === true || result.details === undefined) return result;
+		return { ...result, output: [{ type: "text", text: dispatchReceiptText(result.details) }] };
+	};
+
 	const spawnTool = {
 		...durable.defineTool<typeof SpawnParams, ControlDetails>({
 			name: "agent_spawn",
@@ -1871,20 +1893,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					return foreignSpawnResult(retained.outcome, retained.cwd);
 				}
 				await rememberRunInputs(api, context);
-				if (args.handle !== undefined)
-					return dispatchControl(
-						"resolve-agent",
-						{
-							...given,
-							preferenceSnapshot: await preferenceSnapshot(api, context),
-							origin: "model",
-							senderIdentity: identity(api.conversationId),
-							requestId: `resolve:${host.storageId}:${api.taskId}`,
-						},
-						"Handle resolution failed",
-						context,
-						{ api, context },
-					);
+				if (args.handle !== undefined) return spawnHandleControl(given, api, context);
 				const hostCwd = resolve(host.cwd);
 				const requestedCwd = args.cwd === undefined ? undefined : resolve(host.cwd, args.cwd);
 				return requestedCwd !== undefined && !sharesSpawnDirectory(requestedCwd, hostCwd)
