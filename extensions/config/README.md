@@ -101,7 +101,7 @@ Press `⌘F` to search, `⌘S` to save and `⌘W` to close the pane. Use `↑` a
 
 ### Offscreen checks
 
-Run `node extensions/config/native/build.mts check <output-directory>` to capture the bundled fixture in light and dark at two widths. For a real bridge in an isolated test session, run `Config --check-live <capability> --script <file.js> --out <directory>` with absolute paths. The check consumes one launch capability and does not place a Rex pane. It uses a recovery directory under the output path. The script is a trusted async function body; return a JSON value for `result.json`. The check writes four PNGs of the final page state without a second connection.
+For a real bridge in an isolated test session, run `Config --check-live <capability> --script <file.js> --out <directory>` with absolute paths. The check consumes one launch capability and does not place a Rex pane. It uses a recovery directory under the output path. The script is a trusted async function body; return a JSON value for `result.json`. The check writes four PNGs of the final page state without a second connection.
 
 In the script, `window.__configCheck` exposes `search(text)`, `open(id)`, `setDraft(id, scope, value)`, `setRaw(id, scope, text)`, `revert(id, scope?)`, `preview()`, `save()`, `state()`, `refresh()` and `snapshot(name)`. `preview()` and `save()` return the bridge edit result, or `undefined` when the page did not receive a result. `snapshot(name)` writes `capture-<name>.png`. These controls are not available in a normal pane.
 

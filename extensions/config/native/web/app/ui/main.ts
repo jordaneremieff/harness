@@ -42,7 +42,6 @@ const review = id<HTMLButtonElement>("review");
 const revert = id<HTMLButtonElement>("revert");
 const save = id<HTMLButtonElement>("save");
 const parameters = new URLSearchParams(location.search);
-const fixture = parameters.has("fixture");
 const liveCheck = parameters.has("check");
 type Recovery = { id: string; snapshot: Snapshot };
 type Event = { type: "changed" | "disconnected" | "cancel" | "close" } | { type: "command"; command: BridgeCommand };
@@ -55,7 +54,6 @@ const host = window as Window & {
  * objects do not keep member order, and member order is part of a value that reaches the file.
  */
 async function call<T>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
-	if (fixture) return (await (await import("../../dev/bridge.ts")).fixtureMessage(op, payload)) as T;
 	const handler = host.webkit?.messageHandlers?.config;
 	if (!handler) throw new Error("Open Config from a Pi session.");
 	const reply = await handler.postMessage({ op, body: JSON.stringify(payload) });
@@ -554,7 +552,7 @@ async function close(): Promise<void> {
 }
 async function start(): Promise<void> {
 	const params = new URLSearchParams(location.search);
-	if (fixture || liveCheck) document.documentElement.dataset.theme = params.get("theme") ?? "light";
+	if (liveCheck) document.documentElement.dataset.theme = params.get("theme") ?? "light";
 	search.value = params.get("query") ?? "";
 	try {
 		const reply = await call<BridgeResponse["/connect"]>("connect");
@@ -591,7 +589,7 @@ async function start(): Promise<void> {
 	} catch {
 		disconnect();
 	} finally {
-		if (!fixture) await call("ready");
+		await call("ready");
 	}
 }
 
@@ -674,7 +672,7 @@ document.addEventListener("keydown", (event) => {
 			break;
 	}
 });
-if (fixture || liveCheck) installCheckSurface();
+if (liveCheck) installCheckSurface();
 void start();
 
 function rows(): HTMLElement[] {

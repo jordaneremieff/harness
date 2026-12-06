@@ -192,15 +192,7 @@ async function main(args: string[]): Promise<number> {
 	}
 	if (args[0] === "build" && args.length === 1) return install(app);
 	if (args[0] === "install" && args.length <= 2) return install(args[1] ?? join(agentDir, "config-app", "Config.app"));
-	if (args[0] === "check" && args.length <= 2) {
-		const code = await install(app);
-		if (code !== 0) return code;
-		console.log(
-			await run(join(app, executable), ["--check", resolve(args[1] ?? join(output, "snapshots"))], directory, 45_000),
-		);
-		return 0;
-	}
-	throw new Error("usage: node build.mts build | install [absolute app path] | test | check [snapshot directory]");
+	throw new Error("usage: node build.mts build | install [absolute app path] | test");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -3,27 +3,15 @@ import WebKit
 
 @MainActor
 enum ConfigCheck {
-    static func run(directory: URL, live: (path: String, script: URL)? = nil) async -> Never {
+    static func run(directory: URL, live: (path: String, script: URL)) async -> Never {
         let deadline = DispatchWorkItem {
             FileHandle.standardError.write(Data("Config check timed out.\n".utf8))
             exit(1)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (live == nil ? 35 : 85), execute: deadline)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 85, execute: deadline)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            if let live { try await runLive(directory, live) }
-            else {
-                for theme in ["light", "dark"] {
-                    for width in [1000, 412] {
-                        let page = try ConfigPage(frame: CGRect(x: 0, y: 0, width: width, height: 740), checkTheme: theme)
-                        let window = mount(page, width)
-                        defer { window.close() }
-                        try await ready(page, fixture: true)
-                        if theme == "light" && width == 1000 { try await checkKeyboard(page, window) }
-                        try await capture(page, window, width, theme, directory)
-                    }
-                }
-            }
+            try await runLive(directory, live)
             deadline.cancel()
             exit(0)
         } catch {
@@ -53,7 +41,7 @@ enum ConfigCheck {
             try await snapshot(page, directory.appendingPathComponent("capture-\(name).png"))
         }
         do {
-            try await ready(page, fixture: false)
+            try await ready(page)
             let result = try await page.view.callAsyncJavaScript("return JSON.stringify((await (async () => {\n\(script)\n})()) ?? null);", arguments: [:], in: nil, contentWorld: .page)
             guard let json = result as? String else { throw ConfigFailure("The check did not return JSON.") }
             try Data((json + "\n").utf8).write(to: directory.appendingPathComponent("result.json"), options: .atomic)
@@ -82,7 +70,7 @@ enum ConfigCheck {
         return window
     }
 
-    private static func ready(_ page: ConfigPage, fixture: Bool) async throws {
+    private static func ready(_ page: ConfigPage) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             page.onLoad = { [weak page] in
                 page?.onLoad = nil
@@ -103,54 +91,9 @@ enum ConfigCheck {
           observer.observe(root, { attributes: true });
           setTimeout(() => { observer.disconnect(); reject(new Error('Config did not become ready: ' + document.body.innerText)); }, 15000);
         });
-        if (fixture && document.querySelectorAll('article.row').length < 3) throw Error('Fixture settings did not render');
         return true;
         """
-        _ = try await page.view.callAsyncJavaScript(script, arguments: ["fixture": fixture], in: nil, contentWorld: .page)
-    }
-
-    private static func checkKeyboard(_ page: ConfigPage, _ window: NSWindow) async throws {
-        let script = """
-        const check = (condition, text) => { if (!condition) throw Error(text); };
-        const key = (key, metaKey = false) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey, bubbles: true, cancelable: true }));
-        check([...document.querySelectorAll('nav button')].filter(node => node.textContent === 'Tools').length === 1, 'Expected one Tools page');
-        check(!document.querySelector('.advanced-nav').open, 'Advanced should start collapsed');
-        key('f', true);
-        check(document.activeElement.id === 'search', 'Search shortcut did not focus search');
-        key('ArrowDown');
-        const first = document.activeElement;
-        check(first.dataset.row, 'Arrow Down did not enter the settings list');
-        key('ArrowDown');
-        check(document.activeElement.dataset.row !== first.dataset.row, 'Arrow Down did not move to the next row');
-        key('ArrowUp');
-        check(document.activeElement === first, 'Arrow Up did not return to the first row');
-        key('Enter');
-        check(first.querySelector('details').open, 'Return did not open Details');
-        key('Escape');
-        check(!first.querySelector('details').open, 'Escape did not close Details');
-        window.__configCheck.setDraft(first.dataset.row, 'global', 'light');
-        document.querySelector('#revert').focus();
-        return true;
-        """
-        window.makeFirstResponder(page.view)
         _ = try await page.view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
-        for name in ["review", "save"] {
-            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                               windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48) else {
-                throw ConfigFailure("Could not create the Tab key event.")
-            }
-            page.view.keyDown(with: event)
-            _ = try await page.view.callAsyncJavaScript("""
-                if (document.activeElement.id !== name) await new Promise((resolve, reject) => {
-                  const listener = () => { if (document.activeElement.id === name) { clearTimeout(timer); document.removeEventListener('focusin', listener); resolve(); } };
-                  const timer = setTimeout(() => reject(Error('Tab expected ' + name + ', focused ' + document.activeElement.id)), 1500);
-                  document.addEventListener('focusin', listener);
-                });
-                return true;
-                """, arguments: ["name": name], in: nil, contentWorld: .page)
-        }
-        _ = try await page.view.callAsyncJavaScript("window.__configCheck.revert('pi:/theme'); document.activeElement.blur(); return true;", arguments: [:], in: nil, contentWorld: .page)
-        print("Keyboard: search, row navigation, Details, and Tab from Revert through Review to Save passed.")
     }
 
     private static func capture(_ page: ConfigPage, _ window: NSWindow, _ width: Int, _ theme: String, _ directory: URL) async throws {

@@ -29,7 +29,7 @@ final class ConfigHost {
         self.build = build
         self.recoveryRoot = recoveryRoot
         bridge = Transport(capability: capability)
-        page = try ConfigPage(frame: checkFrame ?? overlay.content.bounds, query: query, checkTheme: checkFrame == nil ? nil : "light", liveCheck: checkFrame != nil)
+        page = try ConfigPage(frame: checkFrame ?? overlay.content.bounds, query: query, liveCheck: checkFrame != nil)
         page.receive = { [weak self] op, payload, body in
             guard let self else { throw ConfigFailure("This Config pane closed.") }
             return try await self.handle(op, payload, body)

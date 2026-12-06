@@ -14,14 +14,14 @@ final class ConfigPage: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
     var onFailure: ((String) -> Void)?
     var onLoad: (() -> Void)?
 
-    init(frame: CGRect, query: String? = nil, checkTheme: String? = nil, liveCheck: Bool = false) throws {
+    init(frame: CGRect, query: String? = nil, liveCheck: Bool = false) throws {
         guard let root = Bundle.main.resourceURL?.appendingPathComponent("web", isDirectory: true),
               FileManager.default.isReadableFile(atPath: root.appendingPathComponent("index.html").path) else {
             throw ConfigFailure("The Config app is missing its interface files.")
         }
         var parts = URLComponents(string: "config-app://app/index.html")!
-        if let checkTheme {
-            parts.queryItems = [URLQueryItem(name: liveCheck ? "check" : "fixture", value: "1"), URLQueryItem(name: "theme", value: checkTheme)]
+        if liveCheck {
+            parts.queryItems = [URLQueryItem(name: "check", value: "1"), URLQueryItem(name: "theme", value: "light")]
         } else if let query {
             parts.queryItems = [URLQueryItem(name: "query", value: query)]
         }
@@ -33,7 +33,7 @@ final class ConfigPage: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
         view = PaneWebView(frame: frame, configuration: configuration)
         view.autoresizingMask = [.width, .height]
         super.init()
-        if checkTheme == nil || liveCheck { configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "config") }
+        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "config")
         view.navigationDelegate = self
     }
 

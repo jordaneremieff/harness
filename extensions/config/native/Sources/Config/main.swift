@@ -5,7 +5,6 @@ import NativePane
 private final class Application: NSObject, NSApplicationDelegate {
     enum Launch {
         case live(path: String, query: String?)
-        case check(URL)
         case checkLive(path: String, script: URL, output: URL)
     }
     private let launch: Launch
@@ -19,8 +18,6 @@ private final class Application: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         switch launch {
-        case .check(let directory):
-            Task { await ConfigCheck.run(directory: directory) }
         case .checkLive(let path, let script, let output):
             Task { await ConfigCheck.run(directory: output, live: (path: path, script: script)) }
         case .live(let path, let query):
@@ -61,17 +58,14 @@ private func run() {
     let args = Array(CommandLine.arguments.dropFirst())
     let launch: Application.Launch
     let policy: NSApplication.ActivationPolicy
-    if args.count == 2, args[0] == "--check", args[1].hasPrefix("/") {
-        launch = .check(URL(fileURLWithPath: args[1], isDirectory: true))
-        policy = .prohibited
-    } else if args.count == 6, args[0] == "--check-live", args[2] == "--script", args[4] == "--out", [args[1], args[3], args[5]].allSatisfy({ $0.hasPrefix("/") }) {
+    if args.count == 6, args[0] == "--check-live", args[2] == "--script", args[4] == "--out", [args[1], args[3], args[5]].allSatisfy({ $0.hasPrefix("/") }) {
         launch = .checkLive(path: args[1], script: URL(fileURLWithPath: args[3]), output: URL(fileURLWithPath: args[5], isDirectory: true))
         policy = .prohibited
     } else if (args.count == 2 || (args.count == 4 && args[2] == "--query")), args[0] == "--live", args[1].hasPrefix("/") {
         launch = .live(path: args[1], query: args.count == 4 ? args[3] : nil)
         policy = .accessory
     } else {
-        FileHandle.standardError.write(Data("Usage: Config --live <absolute path> [--query <text>] | --check <absolute directory> | --check-live <capability> --script <file.js> --out <directory>\n".utf8))
+        FileHandle.standardError.write(Data("Usage: Config --live <absolute path> [--query <text>] | --check-live <capability> --script <file.js> --out <directory>\n".utf8))
         exit(2)
     }
     let app = NSApplication.shared
