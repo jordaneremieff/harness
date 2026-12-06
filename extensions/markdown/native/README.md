@@ -155,7 +155,7 @@ can reconcile the receipt without repeating an accepted submission. A batch foll
 the single shape and identifies the batch, with its overall comment when it had one, as
 context.
 Each thread keeps its first request identity, while follow-ups receive new request identities.
-Native emits `promptState` with the question and thread identities and the route-reported answer text. A late send receipt cannot hide an answer already in the card. If a running host cannot identify the question, the card does not quote unscoped chat activity as an answer. An agent edit
+Native emits `promptState` with the question and thread identities and the route-reported answer text. A late send receipt cannot hide an answer already in the card. The card ignores chat activity that does not identify a question. An agent edit
 names a thread only when one document thread is admitted or active. The page draws the comment
 interface and timeline. The quote is context, not an edit range or instruction.
 
@@ -164,7 +164,7 @@ interface and timeline. The quote is context, not an edit range or instruction.
 Card visibility, delivery and review status are independent. Send uses only the active batch.
 Closing a delivered item removes its mark without changing the original thread.
 
-For a stored document opened from a stable conversation, a separate private recovery file holds the definitely unsent batch, overall text and parked items. It contains no request token, submitted review or reply. Reopening that document from the same conversation restores its pending items without dispatch. Every write checks the previous recovery version. Before first dispatch the reader removes the active batch from that file, retaining only parked items. A definite refusal can return items to the batch; an uncertain delivery cannot restore them as new. Clearing a batch keeps a version marker, not a second copy of its text. Other documents and older hosts without a stable conversation keep pane-only pending state.
+For a stored document opened from a stable conversation, a separate private recovery file holds the definitely unsent batch, overall text and parked items. It contains no request token, submitted review or reply. Reopening that document from the same conversation restores its pending items without dispatch. Every write checks the previous recovery version. Before first dispatch the reader removes the active batch from that file, retaining only parked items. A definite refusal can return items to the batch; an uncertain delivery cannot restore them as new. Clearing a batch keeps a version marker, not a second copy of its text. Other documents and panes without a stable conversation keep pane-only pending state.
 
 After confirmed delivery, the reader retains the submitted comment, quote, authored revision and private passage anchor under `Reviews/` in the reader state directory. It stores no reply transcript, follow-up draft or unconfirmed request there. The stable conversation scope and document identity select one sheet, including across stored revisions and separately launched panes. Local files use their canonical reference. A scratchpad or private copy uses its private draft branch, not the source document's identity. A running host without a stable conversation scope has only the pane's private state. Files and locks have private permissions; sheet writes are atomic. A sheet has a 4 MiB limit and allows up to 16,384 items. A full or unreadable sheet does not evict comments or turn a delivered message into a failed send.
 

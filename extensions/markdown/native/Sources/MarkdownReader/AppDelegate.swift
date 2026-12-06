@@ -76,9 +76,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             Task { @MainActor in
                 do {
                     let configuration = try CollaborationConfiguration.consume(livePath)
-                    guard mode.isCheck || configuration.live == CollaborationConfiguration.paneProtocol else {
-                        throw StoreError.unreadable("The live launch configuration does not match this reader.")
-                    }
                     liveConfiguration = configuration
                     startupDeadline = try await configuration.reportStarting()
                     finishLaunch()

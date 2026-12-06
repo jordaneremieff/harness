@@ -273,7 +273,13 @@ export class LiveBridge {
 	async start(handoff?: LiveBridgeHandoff): Promise<LiveConfig> {
 		if (this.closed) throw new Error("The live Markdown host closed.");
 		if (this.config) return this.config;
-		if (handoff && (handoff.version !== 1 || handoff.conversation !== this.conversation || !handoff.server.listening)) {
+		if (
+			handoff &&
+			(handoff.version !== 1 ||
+				handoff.state?.version !== 1 ||
+				handoff.conversation !== this.conversation ||
+				!handoff.server.listening)
+		) {
 			discardLiveHandoff(handoff);
 			throw new Error("The prior Markdown connection cannot be resumed. Reopen the pane from this conversation.");
 		}
@@ -730,10 +736,8 @@ export class LiveBridge {
 		for (const [id, handle] of record.promptHandles) this.fencedPrompts.set(id, handle);
 		for (const id of record.editIds) this.fencedEdits.add(id);
 		this.monitor();
-		const state = record.state;
-		if (state?.version !== 1) return;
 		try {
-			this.restoreSnapshot(state);
+			this.restoreSnapshot(record.state);
 		} catch {
 			// Keep the listener, trusted reader leases and replay fences. No partially restored view is authoritative.
 			this.sequence = 0;

@@ -11,7 +11,7 @@ test("direct pane launches preserve explicit revision pins or refuse", async () 
 		const resources = join(app, "Contents", "Resources");
 		await mkdir(resources, { recursive: true });
 		const manifest = join(resources, "build.json");
-		const build = { contract: 1, pane: 1, paneOpen: 1 };
+		const build = { contract: 1, pane: 1 };
 		const id = "md-0123456789abcdef0123";
 		const command = [join(app, "Contents", "MacOS", "MarkdownReader"), "--pane", "--store", "/store", id];
 		const pin = { revision: 2, digest: `sha256:${"b".repeat(64)}` };

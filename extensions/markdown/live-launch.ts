@@ -31,10 +31,6 @@ export async function liveArguments(
 	options: Partial<Pick<LiveLaunch, "origin" | "documentId" | "revision">> & { newPane?: boolean } = {},
 ): Promise<{ argv: string[]; launchId?: string; expiresAt?: number; remove: () => Promise<void> }> {
 	if (!live) return { argv, remove: async () => {} };
-	if (live.live !== PANE_PROTOCOL)
-		throw new ReservationRefused(
-			"This Markdown host lacks reader launch reservations. Reload the conversation and update the reader app.",
-		);
 	const config = readLiveConfig(live);
 	if (live[LIVE_LIFETIME]?.aborted) throw new Error("The live Markdown host closed.");
 	const launchId = randomUUID();

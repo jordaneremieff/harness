@@ -8,17 +8,16 @@ struct CollaborationConfiguration: Decodable, Sendable {
     let version: Int
     let endpoint: URL
     let token: String
-    var live: Int?
-    var launchId: String?
-    var conversation: String?
-    var hostPid: Int32?
+    let live: Int
+    let launchId: String
+    let conversation: String
+    let hostPid: Int32
 
-    var target: String { conversation ?? "the original conversation" }
+    var target: String { conversation }
 
     private struct StartupReceipt: Decodable { let ok: Bool; let expiresAt: Int64 }
 
-    func reportStarting() async throws -> DispatchTime? {
-        guard live == Self.paneProtocol else { return nil }
+    func reportStarting() async throws -> DispatchTime {
         let session = CollaborationClient.transport()
         defer { session.invalidateAndCancel() }
         let deadline = ContinuousClock.now + .seconds(8)
@@ -44,7 +43,6 @@ struct CollaborationConfiguration: Decodable, Sendable {
     }
 
     @discardableResult func reportLaunchFailure(_ message: String) async -> Bool {
-        guard live == Self.paneProtocol else { return false }
         let transport = CollaborationClient.transport()
         defer { transport.invalidateAndCancel() }
         let reply = try? await launchReply("launch-failed", session: transport, timeout: 0.2, message: message)
@@ -85,7 +83,8 @@ struct CollaborationConfiguration: Decodable, Sendable {
               value.token.utf8.count == 64, value.token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw StoreError.unreadable("The live connection configuration is invalid.")
         }
-        guard value.live == nil || (value.live == Self.paneProtocol && value.launchId.flatMap(UUID.init(uuidString:)) != nil && value.hostPid.map { $0 > 0 } == true && value.conversation?.isEmpty == false) else {
+        guard value.live == Self.paneProtocol, UUID(uuidString: value.launchId) != nil,
+              value.hostPid > 0, !value.conversation.isEmpty else {
             throw StoreError.unreadable("The live connection version is unavailable. Reopen from the original Pi conversation.")
         }
         var current = stat()
@@ -370,14 +369,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     private func receiveActivity(_ state: AgentState, document: UUID) {
-        guard let request = state.operationId else {
-            // An already running host can still send conversation-wide activity. Never quote it as this answer.
-            if configuration.live != CollaborationConfiguration.paneProtocol, state.status == "answer", let thread = currentAdmittedThreadId(for: document),
-               let request = threads[threadKey(thread)]?.lastRequest {
-                emitPromptState("unanswered", detail: "This Pi session did not link its reply to a question. Reload Pi and reopen the pane for replies here.", request: request)
-            }
-            return
-        }
+        guard let request = state.operationId else { return }
         guard let origin = origins[request],
               state.document.map({ UUID(uuidString: $0) == origin.binding }) ?? (origin.binding == document) else { return }
         let logical = origin.logical
@@ -628,16 +620,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             while !Task.isCancelled, !self.closed, self.epoch == token {
                 do {
                     if !connected {
-                        var connection = self.identity(selected); connection["live"] = self.configuration.live ?? 2
                         let shown = self.view()
                         if self.requiresRenderedStart, !self.connectedOnce, shown.kind == "loading" {
                             try await self.awaitFirstViewChange()
                             continue
                         }
-                        if self.configuration.live == CollaborationConfiguration.paneProtocol {
-                            connection["pid"] = getpid(); connection["launchId"] = self.configuration.launchId
-                            connection["serial"] = self.nextSerial(); connection["view"] = try self.json(shown)
-                        }
+                        var connection = self.identity(selected); connection["live"] = self.configuration.live
+                        connection["pid"] = getpid(); connection["launchId"] = self.configuration.launchId
+                        connection["serial"] = self.nextSerial(); connection["view"] = try self.json(shown)
                         let ack: Acknowledgement = try await self.post("connect", body: connection, timeout: 3)
                         guard self.epoch == token, !Task.isCancelled, !self.closed else { return }
                         guard ack.ok else { throw Failure.response }
@@ -722,7 +712,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
     /// The command loop cannot poll while it waits for WebKit or recovery. Contact is a separate lease.
     private func maintainContact() {
-        guard configuration.live == CollaborationConfiguration.paneProtocol, pulseTask == nil else { return }
+        guard pulseTask == nil else { return }
         pulseTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -745,7 +735,6 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// Re-arm observation after acknowledgement; the new sample covers changes during the POST.
     private func observeView(document: UUID, initial: LivePaneView, epoch: Int) {
         reportTask?.cancel()
-        guard configuration.live == CollaborationConfiguration.paneProtocol else { return }
         reportTask = Task { [weak self] in
             guard let self else { return }
             var reported = initial
@@ -778,7 +767,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         case Failure.version: reason = "Incompatible reader connection"
         case Failure.refused: reason = "Conversation connection refused"
         case Failure.invalidInitialView: reason = "The first rendered view did not match the reserved document or revision"
-        case let error as URLError where error.code == .cannotConnectToHost && (connectedOnce || configuration.live == CollaborationConfiguration.paneProtocol):
+        case let error as URLError where error.code == .cannotConnectToHost:
             reason = "Conversation endpoint closed"
         default: return false
         }

@@ -11,9 +11,9 @@ export interface LiveConfig {
 	version: 1;
 	endpoint: string;
 	token: string;
-	live?: typeof PANE_PROTOCOL;
-	conversation?: string;
-	hostPid?: number;
+	live: typeof PANE_PROTOCOL;
+	conversation: string;
+	hostPid: number;
 	[LIVE_LIFETIME]?: AbortSignal;
 }
 export interface LiveBinding {
@@ -166,10 +166,9 @@ export function readLiveConfig(value: unknown): LiveConfig {
 		!/^[a-f0-9]{64}$/u.test(value.token)
 	)
 		throw new Error("Invalid live Markdown connection.");
-	const base = { version: 1 as const, endpoint: value.endpoint, token: value.token };
-	if (value.live === undefined) return base;
 	if (value.live !== PANE_PROTOCOL || !oneLine(value.conversation, 512) || !livePid(value.hostPid))
 		throw new Error("The live Markdown host and reader protocol do not match. Reload Pi and update the reader.");
+	const base = { version: 1 as const, endpoint: value.endpoint, token: value.token };
 	return { ...base, live: PANE_PROTOCOL, conversation: value.conversation, hostPid: value.hostPid };
 }
 export function readLiveBinding(value: unknown): LiveBinding {

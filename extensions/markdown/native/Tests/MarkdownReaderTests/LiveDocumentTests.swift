@@ -759,10 +759,18 @@ struct PromptFixture: Decodable, Equatable {
     @Test func liveConfigurationIsPrivateLoopbackAndOneUse() throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("connection.json")
-        func write(_ endpoint: String) throws {
-            let data = try JSONSerialization.data(withJSONObject: ["version": 1, "endpoint": endpoint, "token": String(repeating: "a", count: 64)])
+        func write(_ endpoint: String, live: Int? = CollaborationConfiguration.paneProtocol) throws {
+            var fields: [String: Any] = ["version": 1, "endpoint": endpoint, "token": String(repeating: "a", count: 64),
+                                         "launchId": UUID().uuidString, "hostPid": getpid(), "conversation": "ordinary:private"]
+            fields["live"] = live
+            let data = try JSONSerialization.data(withJSONObject: fields)
             try data.write(to: file)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+        for live: Int? in [nil, 2] {
+            try write("http://127.0.0.1:43210", live: live)
+            #expect(throws: (any Error).self) { try CollaborationConfiguration.consume(file.path) }
+            #expect(FileManager.default.fileExists(atPath: file.path))
         }
         try write("http://127.0.0.1:43210")
         #expect(try CollaborationConfiguration.consume(file.path).endpoint.port == 43210)

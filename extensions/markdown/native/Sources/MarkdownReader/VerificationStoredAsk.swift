@@ -20,7 +20,8 @@ extension Context {
             editor.reading = model
             // A loopback port that refuses connections: native answers the prompt without any request leaving the machine.
             editor.startCollaboration(CollaborationConfiguration(version: 1, endpoint: URL(string: "http://127.0.0.1:1")!,
-                                                                 token: "check", conversation: "ordinary:check"))
+                                                                 token: "check", live: CollaborationConfiguration.paneProtocol,
+                                                                 launchId: UUID().uuidString, conversation: "ordinary:check", hostPid: getpid()))
             defer { editor.collaboration?.stop() }
             let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
             defer { withExtendedLifetime(surface) {} }
@@ -67,7 +68,7 @@ extension Context {
             // (1) A question from the stored Reading page reaches native, and native's refusal shows in the card.
             let asked = await js(model, askPassage, ["quote": "First stored passage.", "text": "Explain this.", "selector": ".ask-primary"]) as? Bool == true
             let reached = await wait(seconds: 6) {
-                (await js(model, cardText) as? String ?? "").contains("Not sent: The selected document did not connect.")
+                (await js(model, cardText) as? String ?? "").contains("Not sent: Conversation endpoint closed")
             }
 
             // (2) While a message is on its way, a follow-up send says that it waits and keeps the text.

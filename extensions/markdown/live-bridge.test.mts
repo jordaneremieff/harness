@@ -87,7 +87,7 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		bridge.close();
 	}
 });
-test("a new loader keeps the listener but fences unknown receipts until its reader reports its view", {
+test("reload fences receipts if a current snapshot fails to restore and refuses unknown snapshot versions", {
 	timeout: 10000,
 }, async () => {
 	let submissions = 0;
@@ -105,7 +105,7 @@ test("a new loader keeps the listener but fences unknown receipts until its read
 		assert.equal((await post(config, "/prompt", prompt)).data.status, "requested");
 		const record = old.release();
 		assert.ok(record);
-		Object.assign(record.state, { version: 2 });
+		Object.assign(record.state, { panes: null });
 		assert.equal((await post(config, "/prompt", { ...prompt, operationId: randomUUID() })).status, 503);
 		const adopted = await current.start(record);
 		assert.equal(adopted.endpoint, config.endpoint);
@@ -122,9 +122,21 @@ test("a new loader keeps the listener but fences unknown receipts until its read
 		assert.equal(submissions, 2);
 		const unknown = current.release();
 		assert.ok(unknown);
-		Object.assign(unknown, { version: 2 });
-		await assert.rejects(new LiveBridge({ submit }).start(unknown), /Reopen/u);
-		assert.equal(unknown.server.listening, false);
+		Object.assign(unknown.state, { version: 2 });
+		const rejected = new LiveBridge({ submit });
+		try {
+			await assert.rejects(rejected.start(unknown), /Reopen/u);
+			assert.equal(unknown.server.listening, false);
+			assert.deepEqual(rejected.list(), []);
+			await rejected.start();
+			const unknownEnvelope = rejected.release();
+			assert.ok(unknownEnvelope);
+			Object.assign(unknownEnvelope, { version: 2 });
+			await assert.rejects(new LiveBridge({ submit }).start(unknownEnvelope), /Reopen/u);
+			assert.equal(unknownEnvelope.server.listening, false);
+		} finally {
+			rejected.close();
+		}
 	} finally {
 		old.close();
 		current.close();

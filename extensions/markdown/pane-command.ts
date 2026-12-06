@@ -5,8 +5,6 @@ import { join } from "node:path";
 export const PANE_MODE = 1;
 /** A live launch requires an exact match between the reader and its host. */
 export const PANE_PROTOCOL = 4;
-/** The reader build still advertises terminal input support to older hosts. */
-export const PANE_OPEN = 1;
 
 /** Version of pinned open-request intake in pane mode. */
 const PANE_OPEN_REQUEST = 1;
