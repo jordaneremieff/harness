@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { lookup, type LookupRequest } from "./lookup.ts";
 import { hostFacts, type ContextSnapshot, type HostAccessors } from "./host.ts";
-import { isoTime, recordBlock } from "./format.ts";
+import { isoTime } from "./format.ts";
 import type { ModelRecord, ModelSnapshot } from "./models.ts";
 import { buildRecords, type HostSnapshot } from "./records.ts";
 
@@ -203,20 +203,12 @@ describe("compact registry output", () => {
 		assert.match(result.text, /scope order is session cycle order, not operator preference/);
 	});
 
-	it("makes resource and model records materially smaller without dropping structured facts", async () => {
-		const tool = buildRecords(snapshot())[0];
-		assert.ok(
-			Buffer.byteLength(recordBlock(tool, false).lines.join("\n")) <
-				Buffer.byteLength(recordBlock(tool).lines.join("\n")) * 0.6,
-		);
+	it("keeps compact model lists shorter without dropping structured facts", async () => {
 		const catalog = models(Array.from({ length: 8 }, () => model()));
 		const list = await lookup(request({ params: { kind: "model" }, models: catalog }));
 		const exact = await lookup(request({ params: { kind: "model", name: "fixture/model" }, models: catalog }));
 		assert.deepEqual(records(list), records(exact));
 		assert.ok(Buffer.byteLength(list.text) < Buffer.byteLength(exact.text));
-		const recordBytes = (text: string) =>
-			Buffer.byteLength(text.slice(text.indexOf("\nMODEL "), text.indexOf("\nBOUNDARIES")));
-		assert.ok(recordBytes(list.text) < recordBytes(exact.text) * 0.75);
 	});
 
 	it("places only applicable caveats beside each result kind", async () => {

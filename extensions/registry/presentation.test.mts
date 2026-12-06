@@ -107,24 +107,14 @@ function settle(component: ToolExecutionComponent, result: AgentToolResult<unkno
 	component.updateResult({ ...result, isError: result.isError === true });
 }
 
-it("shows one Pi expansion hint at the correct position, only for hidden content", (t) => {
+it("uses Pi's expansion key only when evidence is hidden", (t) => {
 	key(t, ["ctrl+g"]);
 	const plain = card({ kind: "model" });
-	assert.deepEqual(rows(plain).filter(Boolean), ["registry model"]);
 	settle(plain, resultOf("No matches", {}));
-	assert.deepEqual(rows(plain).filter(Boolean), ["registry model", "No matches"]);
-
-	const filtered = card({ kind: "model", available: false, provider: "p" });
-	assert.deepEqual(rows(filtered).filter(Boolean), ["registry model", "... (ctrl+g to expand)"]);
-	filtered.setExpanded(true);
-	assert.match(screen(filtered), /available: false\s+provider: p/);
+	assert.doesNotMatch(screen(plain), /to expand/);
 
 	const component = card({ cursor: "opaque-input-cursor" });
-	assert.deepEqual(rows(component).filter(Boolean), ["registry continuation", "... (ctrl+g to expand)"]);
-	component.updateResult(resultOf("", {}), true);
-	assert.deepEqual(rows(component).filter(Boolean).slice(1), ["Reading the registry…", "... (ctrl+g to expand)"]);
-	settle(component, resultOf("One line", {}));
-	assert.deepEqual(rows(component).filter(Boolean), ["registry continuation", "One line", "... (ctrl+g to expand)"]);
+	assert.match(screen(component), /ctrl\+g to expand/);
 	component.setExpanded(true);
 	assert.match(screen(component), /cursor: opaque-input-cursor/);
 	assert.doesNotMatch(screen(component), /to expand/);

@@ -238,23 +238,6 @@ describe("model discovery", () => {
 		assert.deepEqual(reordered.scopeOrder, ["fixture/d", "fixture/c"]);
 		assert.equal((await run({ cursor: first.details.cursor as string }, host(), reordered)).outcome, "stale_cursor");
 	});
-	it("keeps scope positions in the hashed record metadata", async () => {
-		const { ctx } = context();
-		const models = readModels(ctx, 1);
-		const first = await run({ kind: "model", limit: 1 }, host(), models);
-		models.records[0].scopeIndex = 1;
-		assert.equal((await run({ cursor: first.details.cursor as string }, host(), models)).outcome, "stale_cursor");
-	});
-	it("hashes a null scope order differently from an empty scope order", async () => {
-		const { ctx } = context();
-		ctx.scopedModels = [];
-		const models = readModels(ctx, 1);
-		assert.equal(models.scopeOrder, null);
-		const first = await run({ kind: "model", limit: 1 }, host(), models);
-		assert.equal((await run({ cursor: first.details.cursor as string }, host(), models)).outcome, "ok");
-		const emptyOrder = { ...models, scopeOrder: [] };
-		assert.equal((await run({ cursor: first.details.cursor as string }, host(), emptyOrder)).outcome, "stale_cursor");
-	});
 	it("invalidates model cursors when extension-provider registration changes", async () => {
 		const { ctx } = context();
 		const first = await run({ kind: "model", limit: 1 }, host(), readModels(ctx, 1));

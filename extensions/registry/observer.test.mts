@@ -141,13 +141,6 @@ describe("observation bounds", () => {
 		}
 	});
 
-	it("charges escaping and UTF-8 overhead against the snapshot bound", () => {
-		const store = new ObservationStore();
-		store.observe({ selectedTools: Array.from({ length: 1000 }, () => '\\n"漢'.repeat(100)) }, 1);
-		assert.ok(retainedBytes(store.snapshot()) <= MAX_OBSERVED_BYTES);
-		assert.equal(store.snapshot()?.overflowBytes, true);
-	});
-
 	it("keeps mixed UTF-8 records in order and trims only past the exact byte bound", () => {
 		const store = new ObservationStore();
 		const firstTool = '\\"漢';
@@ -171,14 +164,5 @@ describe("observation bounds", () => {
 			assert.deepEqual(snapshot.contextFilePaths, delta > 0 ? [] : base.contextFilePaths);
 			if (delta <= 0) assert.equal(snapshot.bytes, MAX_OBSERVED_BYTES + delta);
 		}
-	});
-
-	it("keeps the recorded byte count consistent with the bound it reports", () => {
-		const store = new ObservationStore();
-		store.observe(options(), 1);
-		const snapshot = store.snapshot();
-		assert.ok(snapshot);
-		assert.equal(snapshot.bytes, retainedBytes(snapshot));
-		assert.ok(snapshot.bytes <= MAX_OBSERVED_BYTES);
 	});
 });

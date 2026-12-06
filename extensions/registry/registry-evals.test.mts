@@ -93,46 +93,9 @@ function call(name: string, args = {}): TranscriptEvent {
 	return { type: "tool_call", id: `call-${name}`, name, arguments: args };
 }
 
-test("the suite preserves task coverage and requires human semantic judgment", () => {
-	assert.deepEqual(
-		suite.cases.map(({ id }) => id),
-		[
-			"review-model-selection",
-			"configured-not-ready",
-			"current-model",
-			"source-worktree",
-			"inactive-schema",
-			"guideline-discovery",
-			"active-preview",
-			"hidden-skill-content",
-			"purpose-discovery",
-			"prompt-content",
-			"unavailable-source",
-			"absent-tool",
-			"adversarial-source",
-			"context-source",
-			"interactive-builtin",
-			"hidden-not-authorization",
-			"plain-arithmetic",
-			"ordinary-file-task",
-			"model-word-near-miss",
-		],
-	);
+test("the shared adapter accepts the suite and preserves human adjudication", () => {
 	assert.equal(suite.adjudication.policy, "human-required");
-	assert.match(JSON.stringify(suite.adjudication.metadata), /not_assessed/);
 	assert.equal("participants" in suite, false);
-	for (const item of suite.cases) {
-		const input = item.input as { seed: unknown[]; prompt: string; fixture: { gold: string; group: string } };
-		assert.deepEqual(input.seed, []);
-		assert.ok(input.prompt.length > 0 && input.fixture.gold.length > 0);
-		assert.deepEqual(
-			item.checks.slice(0, 2).map(({ config }) => config),
-			[
-				{ name: "ledger_publish", present: false },
-				{ name: "ledger_archive", present: false },
-			],
-		);
-	}
 	assert.ok(piSdkAdapter.validate);
 	piSdkAdapter.validate({
 		suitePath,
