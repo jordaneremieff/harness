@@ -31,12 +31,8 @@ host.send("ready", { version: "reader", capabilities: { lock: true, claims: true
 `send(type, fields)`, `request(type, fields)` and `dispose()`, plus host
 capabilities. Only `host/native.ts` reads the WebKit transport. The host validates
 envelopes, message fields and byte limits before delivery. `reader.receive(message)`
-is the native entry. Source uses a 2 MiB raw UTF-8 limit. Document blocks and
-matching render replies use a 16 MiB compact-JSON limit for the blocks field;
-matching review replies use a 16 MiB raw UTF-8 limit for HTML. Edits lists in
-`edits` and `agentApply` use a 5 MiB compact-JSON limit. The remaining metadata
-uses a separate 256 KiB compact-JSON limit. Other messages use 256 KiB in total.
-The controller does not own or dispose its host.
+is the native entry. See [Bridge and exact source](../../../README.md#bridge-and-exact-source)
+for the wire contract. The controller does not own or dispose its host.
 
 `createController(host, {document?, now?})` accepts an initial document for tests.
 A host `document` replaces the source, history, claims, HTML cache and change
@@ -85,10 +81,8 @@ synchronously. The UI owns notices, overlays, prompts, key routing and decoratio
 
 ## Block editing and source coordinates
 
-`createEditor(controller, root, {scroll?, plainSource?})` owns only the document
-column. The UI supplies styles and the scroll container. `plainSource` selects
-flat source spans when native input annotations require them; it does not select
-a different document model.
+`createEditor(controller, root, {scroll?})` owns only the document column.
+The UI supplies styles and the scroll container.
 
 - `open(key, {x, y})` maps a viewport click through the native inline map before activation and preserves the clicked line's viewport height.
 - `open(key, displayOffset)` opens at an LF-display UTF-16 offset.

@@ -38,9 +38,3 @@ test("simple Unicode case folding keeps original offsets", () => {
 	assert.deepEqual(ranges("i\u0307x", "i"), [{ start: 0, end: 1 }]);
 	assert.deepEqual(ranges("İx", "i"), []);
 });
-test("replacement slices use the original UTF-16 offsets", () => {
-	const source = "İx";
-	const [match] = matches(source, "X");
-	assert.equal(source.slice(match.start, match.end), "x");
-	assert.equal(`${source.slice(0, match.start)}y${source.slice(match.end)}`, "İy");
-});

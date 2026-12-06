@@ -104,8 +104,6 @@
   .doc [data-role="block-editor"] .link { color:var(--accent-text); }.doc [data-role="block-editor"] .code { font-family:var(--mono);color:var(--code-ink);background:var(--sunk); }
   #app[data-mode="writing"] .doc > .reader-block { cursor:text; }.doc a,.doc button { cursor:pointer; }
   .doc[data-over-mark] { cursor:pointer; }
-  .doc .agent-flash { border-radius:3px;animation:agent-flash 2.6s var(--ease) both; }
-  @keyframes agent-flash { from { background:color-mix(in oklch,var(--agent) 38%,transparent); } to { background:transparent; } }
   .doc .agent-claimed { padding:28px 8px 8px; }
   .doc .agent-claimed::before { content:attr(data-claim-label);position:absolute;right:8px;top:5px;font:550 11.5px/1.3 var(--font);color:var(--agent-text);user-select:none;pointer-events:none; }
   .doc .reader-block .pin { position:absolute;right:-32px;top:0;width:26px;height:26px;display:grid;place-items:center;border-radius:6px;background:var(--agent-soft);color:var(--agent-text); }

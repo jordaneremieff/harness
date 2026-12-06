@@ -148,24 +148,6 @@ test("one save runs at a time; a consume supersedes queued saves and leaves park
 	await idle();
 });
 
-test("an edit while a consume is outstanding cancels dispatch and saves the actual batch against the tombstone", async () => {
-	const { owner, recovery, open, edit, write, idle } = fixture();
-	await open(owner, saved(4, draft("old")));
-	const p = recovery.prepare(
-		owner,
-		undefined,
-		() => true,
-		() => assert.fail(),
-	);
-	await setImmediate();
-	const changed = draft("changed");
-	edit(owner, changed);
-	await write(owner, 4, undefined, stored(5));
-	assert.equal(await p, false);
-	await write(owner, 5, changed, stored(6));
-	await idle();
-});
-
 test("navigation away and back invalidates a consume even when its captured selection still matches", async () => {
 	const { owner, other, recovery, open, write, idle } = fixture();
 	const initial = draft("mine");

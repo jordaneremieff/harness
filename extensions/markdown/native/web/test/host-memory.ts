@@ -22,8 +22,6 @@
 			sent: ReaderHostMessage[] = [],
 			inbound: ReaderHostMessage[] = [];
 		const capabilities: ReaderHostCapabilities = {
-			menuBar: input.chrome === "window",
-			filePanels: true,
 			returnFocus: input.chrome === "pane",
 			windowChrome: String(input.chrome),
 		};

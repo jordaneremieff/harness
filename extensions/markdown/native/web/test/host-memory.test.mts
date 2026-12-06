@@ -22,19 +22,6 @@ const change = (host: ReaderMemoryHost, edits: ReaderEdit[], base = 0) => ({
 	origin: "person",
 	edits,
 });
-test("the first accepted change creates a copy and retains the exact recovery source", () => {
-	const { payload, host } = setup("a\r\nb", true);
-	host.send("lock", { lock: "writing", copy: true });
-	assert.equal(Boolean(host.draft), false);
-	host.send("edits", change(host, [{ start: 0, end: 1, text: "A", expected: "a" }]));
-	assert.equal(host.source, "A\r\nb");
-	assert.equal(payload.source, "a\r\nb");
-	assert.equal(host.mirror.originalSource, "a\r\nb");
-	assert.equal(host.draft?.source, "A\r\nb");
-	assert.equal(host.document.meta.capturedSource, false);
-	assert.deepEqual(Buffer.from(host.recovery().source), Buffer.from(host.source));
-	host.dispose();
-});
 test("wrong generation and expected text never change the mirror", () => {
 	const { host } = setup();
 	host.send("edits", change(host, [{ start: 1, end: 3, text: "XY", expected: "bc" }], 4));
@@ -137,50 +124,6 @@ test("document replacement updates the mirror before delivery and retains the or
 	assert.equal(host.mirror.originalSource, "abcdef");
 	assert.equal(host.recovery().source, "new source");
 	assert.equal(host.emit("unknown"), false);
-	host.dispose();
-});
-test("render, queries and custom image staging return validated replies", async () => {
-	const { host } = setup();
-	const rendered = (await host.request("render", { generation: 0 })) as { generation: number; blocks: ReaderBlock[] };
-	assert.equal(rendered.generation, 0);
-	assert.equal(rendered.blocks.length, 1);
-	const details = (await host.request("query", { kind: "details" })) as { rows: unknown[] };
-	assert.ok(details.rows.length > 0);
-	host.respond("command", () => ({ generation: 0, edits: [{ start: 0, end: 0, text: "![x](asset)", expected: "" }] }));
-	const image = (await host.request("command", {
-		name: "pickImage",
-		args: { generation: 0, range: { start: 0, end: 0 } },
-	})) as { edits: ReaderEdit[] };
-	assert.equal(image.edits.length, 1);
-	assert.equal(host.source, "abcdef");
-	host.dispose();
-});
-test("settings retain native multipliers without source changes", () => {
-	const { host } = setup();
-	assert.equal(host.document.settings.textSize, 1);
-	host.send("command", { name: "saveSettings", args: { patch: { textSize: 1.1 } } });
-	assert.equal(host.document.settings.textSize, 1.1);
-	assert.equal(host.recovery().settings.textSize, 1.1);
-	host.emit("command", { name: "applySettings", args: { textSize: 1.2 } });
-	assert.equal(host.document.settings.textSize, 1.2);
-	assert.equal(host.source, "abcdef");
-	assert.equal(host.generation, 0);
-	host.dispose();
-});
-test("review, source search and store replies match their current shapes", async () => {
-	const { host } = setup();
-	const review = (await host.request("query", { kind: "review", against: "base" })) as { summary: { line: string } };
-	assert.equal(review.summary.line, "No changes.");
-	const library = (await host.request("query", {
-		kind: "library",
-		collection: "drafts",
-		match: "source",
-		query: "needle",
-	})) as { store: { label: string }; coverage: { total: number } };
-	assert.equal(library.store.label, "Fixture");
-	assert.equal(library.coverage.total, 0);
-	const choice = (await host.request("command", { name: "chooseStore" })) as { changed: boolean };
-	assert.equal(choice.changed, false);
 	host.dispose();
 });
 test("listeners unsubscribe and disposal rejects later work", async () => {

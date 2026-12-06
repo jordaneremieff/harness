@@ -161,7 +161,6 @@
     .tick { visibility: hidden; color: var(--accent); }
   }
   .menu .sep { height: 1px; background: var(--line); margin: 6px calc(-1 * var(--sp-1)); }
-  .rev .lbl b { font-weight: 600; }
 
   /* Text and appearance: titled sections divided by hairlines, each holding one kind of control. */
   .panel { width: min(316px, calc(100cqw - 16px)); max-height: calc(100cqh - var(--bar-h) - 16px); overflow: auto; padding: 0; display: grid; align-content: start; }
@@ -258,13 +257,8 @@
     }
     .ask { color: oklch(85% 0.1 300); }
     .sep { width: 1px; height: 18px; background: rgb(255 255 255 / .16); margin: 0 3px; }
-    .fmt { display: none; }
   }
-  #app[data-mode='writing'] .seltools:not([data-ctx='multi']) .fmt { display: contents; }
   #app[data-mode='writing'] .seltools .selection-edit { display: none; }
-  @container app (width < 560px) {
-    #app[data-mode='writing'] .seltools .copyp button { font-size: 0; gap: 0; padding: 0 7px; }
-  }
   /* The reader's own context menu, in the selection strip's dark family. */
   .context-menu {
     position: absolute; z-index: 40; min-width: min(232px, calc(100cqw - 12px)); max-width: min(300px, calc(100cqw - 12px));
@@ -410,17 +404,6 @@
     background: var(--accent); color: var(--accent-ink);
     svg { width: 16px; height: 16px; }
     &:disabled { background: var(--hover); color: var(--ink-3); }
-  }
-  .timeline { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .timeline li {
-    display: flex; gap: 9px; align-items: flex-start; padding: 5px 4px; font-size: 13px; line-height: 1.4; color: var(--ink-2);
-    svg { width: 16px; height: 16px; margin-top: 1px; color: var(--ink-3); }
-    &.now { color: var(--ink); }
-    &.now svg { color: var(--agent); }
-    &.done svg { color: var(--ok); }
-    &.fail { color: var(--err); }
-    &.fail svg { color: var(--err); }
-    .acts { display: flex; gap: 12px; margin-top: 4px; }
   }
   .working { background: linear-gradient(90deg, var(--ink) 0 40%, var(--agent) 50%, var(--ink) 60% 100%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.6s linear infinite; }
   @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
@@ -668,7 +651,6 @@
 
 /* Offscreen checks: WebKit does not advance animations in a window that is not on screen. */
 html[data-check-mode] *, html[data-check-mode] *::before, html[data-check-mode] *::after { transition: none !important; animation: none !important; }
-html[data-check-mode] .agent-flash { background: color-mix(in oklch, var(--agent) 30%, transparent); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }

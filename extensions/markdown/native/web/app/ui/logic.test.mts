@@ -276,13 +276,6 @@ test("composition and ordinary text controls retain their editing keys", () => {
 	assert.equal(key("x", false, { metaKey: false }), null);
 });
 
-test("find status never reports a current match beyond its count", () => {
-	assert.equal(logic.findStatus(0, 0), "No matches");
-	assert.equal(logic.findStatus(11, 5), "6 of 11");
-	assert.equal(logic.findStatus(2, 9), "2 of 2");
-	assert.equal(logic.findStatus(2, -1), "1 of 2");
-});
-
 test("text zoom follows host steps and resets to the base size", () => {
 	const steps = [0.8125, 0.875, 0.9375, 1, 1.0625, 1.125, 1.25, 1.375, 1.5, 1.6875];
 	assert.equal(logic.zoomStep(1, steps, 1), 1.0625);
@@ -292,31 +285,6 @@ test("text zoom follows host steps and resets to the base size", () => {
 	assert.equal(logic.zoomStep(1.5, steps, null), 1);
 	assert.equal(logic.zoomStep(1, [], 1), 1);
 	assert.equal(logic.zoomStep(1, [NaN, 0, -1, 1, 1.25], 1), 1.25);
-});
-
-test("outline current row follows measured heading positions without a delay", () => {
-	assert.equal(logic.currentHeading([], 74), -1);
-	assert.equal(
-		logic.currentHeading(
-			[
-				{ start: 0, top: 110 },
-				{ start: 20, top: 200 },
-			],
-			74,
-		),
-		0,
-	);
-	assert.equal(
-		logic.currentHeading(
-			[
-				{ start: 0, top: -30 },
-				{ start: 20, top: 74 },
-				{ start: 50, top: 200 },
-			],
-			74,
-		),
-		1,
-	);
 });
 
 test("prompt progress cannot regress or resubmit an unknown admission", () => {

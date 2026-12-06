@@ -29,11 +29,6 @@
 		return { tokens, fragment };
 	}
 
-	function tokensFor(model: ReaderSourceModelAPI, text: string, type: string | undefined, plain: boolean) {
-		const tokens: EditorToken[] = plain ? [{ text, kind: "plain" }] : model.tokens(text, type);
-		return tokens;
-	}
-
 	// A restyle is skipped when the existing flat span structure already matches
 	// the token list exactly; this keeps typing cheap and the DOM stable.
 	function sameSpanStructure(el: HTMLElement, tokens: EditorToken[]) {
@@ -236,7 +231,7 @@
 		}
 		function restyle() {
 			if (!active || composing) return;
-			const tokens = tokensFor(model, active.shown, active.type, !!options.plainSource);
+			const tokens = model.tokens(active.shown, active.type);
 			if (sameSpanStructure(active.el, tokens)) return;
 			const selection = caret();
 			active.el.replaceChildren(buildSpans(owner, tokens).fragment);
@@ -702,7 +697,7 @@
 			oneOff = oneOffFlag;
 			applyEditorChrome(el, style, measurePadding(el, first));
 			controller.activate(block.key);
-			el.replaceChildren(buildSpans(owner, tokensFor(model, map.display, block.type, !!options.plainSource)).fragment);
+			el.replaceChildren(buildSpans(owner, model.tokens(map.display, block.type)).fragment);
 			el.focus({ preventScroll: true });
 			return map;
 		}

@@ -781,8 +781,6 @@
 		let sequence = 0,
 			disposed = false;
 		const capabilities: ReaderHostCapabilities = {
-			menuBar: false,
-			filePanels: true,
 			returnFocus: true,
 			windowChrome: "pane",
 		};
@@ -823,7 +821,6 @@
 			if (message.type === "document") {
 				// Native retains the old document on false. Once installation starts, errors must propagate.
 				capabilities.windowChrome = String(message.chrome);
-				capabilities.menuBar = message.chrome === "window";
 				capabilities.returnFocus = message.chrome === "pane";
 			}
 			// Once a mutation reaches a listener, an exception is not proof of refusal.

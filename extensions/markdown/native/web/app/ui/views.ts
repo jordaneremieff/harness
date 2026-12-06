@@ -289,11 +289,9 @@
 					"div",
 					{ class: "library-tools" },
 					store,
-					host.capabilities.filePanels
-						? button("Choose store", "open", () => void ctx.hostCommand("chooseStore").then(() => load()), {
-								className: "view-done",
-							})
-						: null,
+					button("Choose store", "open", () => void ctx.hostCommand("chooseStore").then(() => load()), {
+						className: "view-done",
+					}),
 				),
 				el(
 					"div",

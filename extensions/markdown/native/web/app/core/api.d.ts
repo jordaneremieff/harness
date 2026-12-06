@@ -15,7 +15,7 @@ declare global {
 		map?: [number, number, number, number][];
 	}
 	interface ReaderCoreHost {
-		readonly capabilities: { menuBar: boolean; filePanels: boolean; returnFocus: boolean; windowChrome: string };
+		readonly capabilities: { returnFocus: boolean; windowChrome: string };
 		on(type: string, handler: (message: unknown) => unknown): () => void;
 		send(type: string, fields?: Record<string, unknown>): void;
 		request(type: string, fields?: Record<string, unknown>): Promise<unknown>;
@@ -118,11 +118,7 @@ declare global {
 			host: ReaderCoreHost,
 			options?: { document?: ReaderCoreDocument; now?: () => number },
 		): ReaderController;
-		createEditor(
-			controller: ReaderController,
-			root: HTMLElement,
-			options?: { scroll?: HTMLElement; plainSource?: boolean },
-		): ReaderEditor;
+		createEditor(controller: ReaderController, root: HTMLElement, options?: { scroll?: HTMLElement }): ReaderEditor;
 	}
 	interface ReaderSourceModelAPI {
 		textNodes(root: Node): Text[];

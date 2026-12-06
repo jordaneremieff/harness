@@ -103,7 +103,6 @@
     --shadow-l: 0 2px 6px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .35)), 0 18px 48px light-dark(rgb(16 24 40 / .16), rgb(0 0 0 / .5));
     /* The edge of a floating surface: a hairline that reads on the page in both appearances. */
     --edge: 0 0 0 1px light-dark(rgb(76 79 105 / .14), rgb(255 255 255 / .07));
-    --focus: 0 0 0 2px var(--paper), 0 0 0 4px color-mix(in oklch, var(--accent) 70%, transparent);
 
     --bar-h: 46px;
     --outline-w: 252px;

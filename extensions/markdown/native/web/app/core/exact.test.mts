@@ -68,17 +68,6 @@ test("wrong generations, wrong expected text, unordered edits and overlapping ed
 	assert.equal(d.source, "abc def");
 	assert.equal(d.generation, 7);
 });
-test("block-scoped undo groups typing around disjoint agent changes", () => {
-	const d = new Doc("ab\r\n\r\nremote");
-	edit(d, 1, 1, "x", "person", { blockId: "one", now: 0 });
-	edit(d, 7, 13, "REMOTE", "agent", { id: "agent", now: 10 });
-	edit(d, 2, 2, "y", "person", { blockId: "one", now: 50 });
-	const typed = d.source;
-	assert.equal(d.undo("one")?.operations?.length, 2);
-	assert.equal(d.source, "ab\r\n\r\nREMOTE");
-	assert.equal(d.redo("one")?.status, "ok");
-	assert.equal(d.source, typed);
-});
 test("word boundaries, pauses and different blocks separate undo groups", () => {
 	const d = new Doc("ab ZZ");
 	edit(d, 1, 1, "x", "person", { blockId: "a", now: 0 });

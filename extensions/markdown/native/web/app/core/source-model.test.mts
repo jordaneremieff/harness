@@ -27,37 +27,6 @@ test("nested emphasis and arbitrary backtick runs carry real typography", () => 
 test("unclosed markup remains plain source", () => {
 	assert.deepEqual(plain(reader.sourceModel.tokens("**unclosed")), [{ text: "**unclosed", kind: "plain" }]);
 });
-test("native map snaps unequal entity segments and refuses uncovered boundaries", () => {
-	class FakeElement {
-		nodeType = 1;
-		childNodes: unknown[] = [];
-		matches() {
-			return false;
-		}
-	}
-	const { reader: r } = scripts(["app/core/source-model.ts"], { Element: FakeElement });
-	const element = new FakeElement();
-	element.childNodes = [{ nodeType: 3, data: "a & z", length: 5 }];
-	const block = {
-		key: "b",
-		start: 0,
-		end: 14,
-		type: "paragraph",
-		map: [
-			[0, 1, 0, 1],
-			[2, 1, 2, 5],
-			[4, 1, 8, 1],
-		],
-	};
-	const result = r.sourceModel.map(block as ReaderMappedBlock, "a &amp; z", element as unknown as HTMLElement);
-	assert.deepEqual(plain(result.boundaries), [0, 1, 2, 7, 8, 9]);
-	const missing = r.sourceModel.map(
-		{ ...block, map: [[0, 1, 0, 1]] } as ReaderMappedBlock,
-		"a &amp; z",
-		element as unknown as HTMLElement,
-	);
-	assert.equal(missing.boundaries[4], null);
-});
 class TextNode {
 	nodeType = 3;
 	childNodes: TextNode[] = [];

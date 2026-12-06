@@ -2,13 +2,6 @@ export {};
 declare global {
 	interface ReaderBlock extends ReaderMappedBlock {}
 	interface ReaderDocument extends ReaderCoreDocument {}
-	interface ReaderChange {
-		baseGeneration: number;
-		generation: number;
-		origin: "person" | "agent" | "history";
-		operationId?: string;
-		edits: ReaderEdit[];
-	}
 	interface ReaderHostMessage {
 		v: 1;
 		type: string;
@@ -17,8 +10,6 @@ declare global {
 	}
 	interface ReaderHost extends ReaderCoreHost {}
 	interface ReaderHostCapabilities {
-		menuBar: boolean;
-		filePanels: boolean;
 		returnFocus: boolean;
 		windowChrome: string;
 	}
