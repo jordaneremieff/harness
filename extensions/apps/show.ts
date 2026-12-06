@@ -31,10 +31,6 @@ export type ShowInput = Static<typeof ShowParameters>;
 
 export const SHOW_DESCRIPTION =
 	"Prepare a terminal pane that shows a real macOS application window, such as a browser, Slack or an editor, docked to the pane. A browser gets a new window, at url when given. Another application shows its main window, or the window whose title contains window. The result names show, the argv of the pane program. This tool opens no pane.";
-export const SHOW_GUIDELINES = [
-	"When the operator asks to open, show or put a macOS application in a pane, call apps_show, then use its exact show argv as the program of a new split to the right of your own pane, with no target, without taking focus, and with the pane set to close when its program ends, unless the operator names another placement.",
-	"For a new tab in a browser window that apps_show opened, send :tab or :tab <http(s) URL> and Enter to that exact app pane, even when another window has focus. Check the pane's reply; do not use a system URL opener or keyboard shortcut. For page actions, use the browser tools on a tab in the browser window ID shown by the pane.",
-];
 
 export type ShowOutcome =
 	| { ok: true; app: AppEntry; show: string[]; label: string }
@@ -128,9 +124,11 @@ export function outcomeText(outcome: ShowOutcome): string {
 		`show: ${JSON.stringify(outcome.show)}`,
 		`label: ${outcome.label}`,
 		`${app.name} (${app.running ? "running" : "not running; the pane starts it"}). The pane shows ${window}. Closing the pane ${created ? "closes that window" : "puts the window back where it was"}; closing the window closes the pane.`,
-		"Use show as the program of a new split to the right of your pane, set to close when its program ends, unless the operator asked for another placement.",
+		"Use this exact show as the program of a new split to the right of your pane, with no target and without taking focus, set to close when its program ends, unless the operator names another placement.",
 		...(created
-			? ["Keep the new pane's ID. To open another tab, send :tab <http(s) URL> and Enter to that pane."]
+			? [
+					"Keep the new pane's ID. To open another tab, send :tab or :tab <http(s) URL> and Enter to that exact pane, even when another window has focus, and check the pane's reply; do not use a system URL opener or a keyboard shortcut. For page actions, use the browser tools on a tab in the browser window ID that the pane shows.",
+				]
 			: []),
 	].join("\n");
 }

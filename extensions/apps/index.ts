@@ -5,15 +5,7 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil
 import { AppPaneUpdater } from "./app-update.ts";
 import { toolDisplay } from "./display.ts";
 import { readAppPaneBuild } from "./native/build.mts";
-import {
-	outcomeText,
-	resolveWith,
-	runShow,
-	SHOW_DESCRIPTION,
-	SHOW_GUIDELINES,
-	type ShowInput,
-	ShowParameters,
-} from "./show.ts";
+import { outcomeText, resolveWith, runShow, SHOW_DESCRIPTION, type ShowInput, ShowParameters } from "./show.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,7 +56,6 @@ export default function apps(pi: ExtensionAPI): void {
 		name: "apps_show",
 		label: "App pane",
 		description: SHOW_DESCRIPTION,
-		promptGuidelines: SHOW_GUIDELINES,
 		parameters: ShowParameters,
 		async execute(_id, input, signal, _update, ctx) {
 			const outcome = await runShow(input as ShowInput, {
