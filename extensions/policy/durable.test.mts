@@ -996,7 +996,7 @@ test("native unavailable command denials name their rule without claiming a matc
 		assert.equal(executions, 0);
 		assert.equal(result?.isError, true);
 		assert.match(textOf(result), /Rule synthetic\.git:.*opaque-command-operand/);
-		assert.match(textOf(result), /No matching command was established/);
+		assert.match(textOf(result), /No match established/);
 		assert.doesNotMatch(textOf(result), /Matched command:/);
 		await fixture.closeHost();
 		const records = (await telemetryLines(fixture.storeDir, localDate(new Date()))).map((line) => JSON.parse(line));
@@ -1675,7 +1675,7 @@ test("native read redirects preserve rule guidance and append concrete calls", a
 			);
 			const result = (await toolResults(fixture.root, "bash")).at(-1);
 			assert.equal(result?.isError, true);
-			assert.ok(textOf(result).includes(`\nFor this command: ${suggestion}`), textOf(result));
+			assert.ok(textOf(result).includes(`\nTry: ${suggestion}`), textOf(result));
 			assert.match(textOf(result), /Use the read tool/);
 		}
 		assert.equal(executed, 0);

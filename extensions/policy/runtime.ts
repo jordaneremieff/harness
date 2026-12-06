@@ -225,9 +225,10 @@ function commitInput(target: Record<string, unknown>, candidate: Record<string, 
 function refusalEvidence(entry: ProgramEvaluation, corrected: boolean): string | undefined {
 	if (entry.truth === "unknown") {
 		const reasons = entry.unavailableReasons?.join(", ") || "evidence-unavailable";
-		if (entry.unavailableReasons !== undefined)
-			return `Policy could not determine whether this command matches the rule. Evidence unavailable: ${reasons}. The rule denies unavailable evidence. No matching command was established. Use plain literal commands joined with && or ; when that preserves the task.`;
-		return `Policy could not determine whether this call matches the rule. Evidence unavailable: ${reasons}. The rule denies unavailable evidence. No matching command was established.`;
+		const cause = `Denied on unavailable evidence: ${reasons}. No match established.`;
+		return entry.unavailableReasons === undefined
+			? cause
+			: `${cause} Use literal commands joined with && or ; if equivalent.`;
 	}
 	if (entry.matchedSegment) return `Matched command: ${corrected ? "[corrected input omitted]" : entry.matchedSegment}`;
 	return undefined;
@@ -279,7 +280,7 @@ function remainingRefusal(text: string, parts: readonly string[], remaining: num
 
 function appendRefusalSuggestions(text: string, suggestions: ReadonlySet<string>, reserve: string): string {
 	for (const suggestion of suggestions) {
-		const extra = `\nFor this command: ${suggestion}`;
+		const extra = `\nTry: ${suggestion}`;
 		if (Buffer.byteLength(text + extra + reserve, "utf8") > GUIDANCE_BYTES) break;
 		text += extra;
 	}

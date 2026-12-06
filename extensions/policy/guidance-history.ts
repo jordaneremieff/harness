@@ -368,11 +368,11 @@ class RequestLocator {
 	}
 }
 
-/** The frozen user message for one record. */
-export function guidanceMessage(record: GuidanceRecord): GuidanceMessage {
+/** The user message at a record's anchor. The retained record always holds the full text. */
+export function guidanceMessage(record: GuidanceRecord, text = record.text): GuidanceMessage {
 	return {
 		role: "user",
-		content: [{ type: "text", text: record.text }],
+		content: [{ type: "text", text }],
 		timestamp: record.timestamp,
 	};
 }
@@ -537,15 +537,37 @@ function placeRecords(locator: RequestLocator, history: GuidanceHistory, epochs:
 	return placement;
 }
 
+/** Refer only to an unambiguous full notice earlier in this projection, never to text supplied by a tool or user. */
+function projectedNotice(record: GuidanceRecord, earlier: Map<string, GuidanceRecord | null>): GuidanceMessage {
+	const { text } = record;
+	if (!text.startsWith(`${GUIDANCE_PREFIX} `)) return guidanceMessage(record);
+	const opening = text
+		.slice(GUIDANCE_PREFIX.length + 1)
+		.split(" ", 8)
+		.join(" ");
+	const prior = earlier.get(opening);
+	if (prior === undefined) earlier.set(opening, record);
+	else if (prior?.text !== text) earlier.set(opening, null);
+	else if (
+		prior.pins.length === record.pins.length &&
+		prior.pins.every((pin, i) => pin.id === record.pins[i].id && pin.revision === record.pins[i].revision)
+	) {
+		const repeat = `${GUIDANCE_PREFIX} Same guidance applies again: ${JSON.stringify(`${opening}…`)}`;
+		if (repeat.length < text.length) return guidanceMessage(record, repeat);
+	}
+	return guidanceMessage(record);
+}
+
 function projectPlacement<M extends { role: string }>(
 	messages: readonly M[],
 	placement: Placement,
 ): GuidanceProjection<M> {
 	const projected: Array<M | GuidanceMessage> = [];
+	const earlier = new Map<string, GuidanceRecord | null>();
 	for (let index = 0; index < messages.length; index++) {
 		const message = messages[index];
 		if (message !== undefined) projected.push(message);
-		for (const record of placement.insertions.get(index) ?? []) projected.push(guidanceMessage(record));
+		for (const record of placement.insertions.get(index) ?? []) projected.push(projectedNotice(record, earlier));
 	}
 	return {
 		messages: projected,

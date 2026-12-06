@@ -180,7 +180,10 @@ test("ordinary source and Pi settings notes retain loaded provenance and known t
 		assert.match(text, /"kind":"tool","name":"example","detail":true/);
 		const settings = await sample.invoke("tool_result", event(join(getAgentDir(), "settings.json"), "pi-settings"));
 		const note = settings?.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n") ?? "";
-		assert.match(note, /This session loaded 1 extensions; Pi settings list configured sources, not load results/);
+		assert.match(
+			note,
+			/Loaded extensions in available host provenance: 1\. Pi settings list configured sources, not load results/,
+		);
 		assert.match(note, /example.limit = 7/);
 	} finally {
 		await sample.close();

@@ -593,7 +593,7 @@ describe("separate denial evidence", () => {
 		t.after(() => f.writer.close());
 		assert.equal(
 			(await f.call("brace", { command: "echo a{b,c}" }))?.reason,
-			"[policy] Rule synthetic.git: Policy could not determine whether this command matches the rule. Evidence unavailable: unsupported-shell. The rule denies unavailable evidence. No matching command was established. Use plain literal commands joined with && or ; when that preserves the task. Rule note: Synthetic restriction: leave repository publication unchanged.",
+			"[policy] Rule synthetic.git: Denied on unavailable evidence: unsupported-shell. No match established. Use literal commands joined with && or ; if equivalent. Rule note: Synthetic restriction: leave repository publication unchanged.",
 		);
 		assert.equal(await f.call("harmless-loop", { command: "for f in a b; do echo $f; done" }), undefined);
 		assert.equal(await f.call("harmless-substitution", { command: "echo $(date)" }), undefined);
@@ -642,17 +642,9 @@ describe("separate denial evidence", () => {
 				evaluations: [{ id: gate.id, deny: true, truth: "unknown", unavailableReasons: [reason] }],
 			} as unknown as InputPlan;
 			const text = refusalText(plan, records, []) ?? "";
+			assert.ok(text.startsWith(`[policy] Rule synthetic.git: Denied on unavailable evidence: ${reason}.`), reason);
 			assert.ok(
-				text.startsWith(
-					"[policy] Rule synthetic.git: Policy could not determine whether this command matches the rule.",
-				),
-				reason,
-			);
-			assert.ok(text.includes(`Evidence unavailable: ${reason}`), reason);
-			assert.ok(
-				text.includes(
-					"No matching command was established. Use plain literal commands joined with && or ; when that preserves the task. Rule note:",
-				),
+				text.includes("No match established. Use literal commands joined with && or ; if equivalent. Rule note:"),
 				reason,
 			);
 			assert.ok(text.endsWith(gate.definition.note), reason);
@@ -693,7 +685,7 @@ describe("separate denial evidence", () => {
 			assert.ok(denied);
 			assert.match(denied.reason, /Rule synthetic\.git:/);
 			assert.ok(denied.reason.includes(reason));
-			assert.match(denied.reason, /No matching command was established/);
+			assert.match(denied.reason, /No match established/);
 			assert.doesNotMatch(denied.reason, /Matched command:/);
 		}
 		assert.match(
@@ -740,7 +732,7 @@ describe("separate denial evidence", () => {
 		t.after(() => f.writer.close());
 		for (const command of ["echo a{b,c}", "mv file.{txt,md}", "arr=(a b)", "f() { true; }"]) {
 			const reason = (await f.call(command, { command }))?.reason ?? "";
-			assert.match(reason, /Evidence unavailable: unsupported-shell/);
+			assert.match(reason, /Denied on unavailable evidence: unsupported-shell/);
 			assert.doesNotMatch(reason, /shell group/);
 		}
 	});
@@ -774,7 +766,7 @@ describe("bounded first denial", () => {
 		([true, "unknown"] as const).flatMap((truth) => [false, true].map((later) => ({ note, truth, later }))),
 	);
 	for (const { note, truth, later } of cases) {
-		const cause = truth === true ? "Matched command: git push" : "Evidence unavailable: unexpanded-heredoc";
+		const cause = truth === true ? "Matched command: git push" : "Denied on unavailable evidence: unexpanded-heredoc";
 		const row = rule("deny.first", { phase: "input", when: yes, action: { kind: "deny" }, onUnavailable: "deny" });
 		row.definition.note = note;
 		const records = new Map([[row.id, row]]);
@@ -865,8 +857,8 @@ describe("command-specific refusal guidance", () => {
 				),
 			);
 			assert.deepEqual(
-				lines.filter((line) => line.startsWith("For this command:")),
-				suggestions.map((value) => `For this command: ${value}`),
+				lines.filter((line) => line.startsWith("Try:")),
+				suggestions.map((value) => `Try: ${value}`),
 			);
 			assert.deepEqual(record, before);
 		});
@@ -1871,7 +1863,7 @@ describe("effective command checks", () => {
 		assert.equal(decision?.block, true);
 		assert.ok(decision);
 		assert.match(decision.reason, /Matched command: \[corrected input omitted\]/);
-		assert.doesNotMatch(decision.reason, /cat notes\.md|For this command|path=notes\.md/);
+		assert.doesNotMatch(decision.reason, /cat notes\.md|Try:|path=notes\.md/);
 		assert.deepEqual(input, { command: "printf safe" });
 		await f.runtime.toolEnd(
 			{

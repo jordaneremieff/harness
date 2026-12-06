@@ -13,10 +13,10 @@ export const DEFAULT_LIMITS = {
 } as const;
 
 const OUTPUT_GUIDANCE =
-	"Recent executed tool results contain substantial text. This measure does not establish unnecessary breadth. Preserve required complete reads. For optional exploration, select relevant fields, paths, or bounded excerpts. Do not repeat source reads that already answer the question.";
+	"Recent executed tool results contain substantial text. Volume does not establish unnecessary breadth. Preserve required complete reads. Limit optional reads to relevant fields, paths or excerpts. Skip rereads that add no evidence.";
 
 const RECOVERY_GUIDANCE =
-	"Two consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before another attempt. Verify a recovery, then assess whether it is repeatable and warrants a narrowly scoped policy candidate. Use policy_propose only for a supported candidate; activation requires explicit operator approval.";
+	"Two consecutive completed tool executions failed within 30 seconds. Check the actual failed assumption or tool contract before retry. Verify the recovery. If it is repeatable, consider a narrow rule with policy_propose. Activation needs explicit operator approval.";
 
 function row(definition: Omit<PackageDefinitionRow, "revision">): PackageDefinitionRow {
 	return { ...definition, revision: packageRowRevision(definition) };
@@ -139,7 +139,7 @@ export const PACKAGE_CATALOG: PackageDefinitionRow[] = [
 			},
 			action: {
 				kind: "guide",
-				text: "Pillars entry text was read without a draft. If those entries govern a consequential decision, action, or answer now, check the concrete proposal with pillars({draft}) before delivery; send the draft alone, without a resource. Apply the assessment, fix affected work, and continue the authorized task. If the request is only to read or quote doctrine, the work is routine, or no proposal follows, proceed without an extra check. A source read or submitted draft does not prove application or grant permission.",
+				text: "Pillars entry text was read without a draft. If those entries govern a consequential decision, action or answer, check the proposal with pillars({draft}) alone before delivery. Apply the assessment, fix affected work and continue the authorized task. Skip the extra check for routine or source-only work, or when no proposal follows. Neither a read nor a submission proves application or grants permission.",
 			},
 			onUnavailable: "skip",
 		},

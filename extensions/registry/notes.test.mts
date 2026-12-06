@@ -419,7 +419,7 @@ test("Pi settings notes distinguish loaded provenance from configured sources an
 	const note = notes.result(read("~/.pi/agent/settings.json"), "pi-settings")[0];
 	assert.match(
 		note,
-		/^\[registry\] This session loaded 1 extensions; Pi settings list configured sources, not load results\./,
+		/^\[registry\] Loaded extensions in available host provenance: 1\. Pi settings list configured sources, not load results\./,
 	);
 	assert.match(note, /Harness settings set by environment \(file values do not apply while set\):/);
 	assert.match(note, /example.limit = 7 \(origin env, env PI_EXAMPLE_LIMIT\)/);

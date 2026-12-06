@@ -581,7 +581,7 @@ function piSettingsNote(knowledge: NoteKnowledge): string | undefined {
 		? ["Harness settings set by environment (file values do not apply while set):", ...rows.map((row) => rowText(row))]
 		: ["No harness setting is set by environment."];
 	return bounded(
-		`[registry] This session loaded ${extensions.size} extensions; Pi settings list configured sources, not load results.`,
+		`[registry] Loaded extensions in available host provenance: ${extensions.size}. Pi settings list configured sources, not load results.`,
 		facts,
 		'registry {"kind":"setting"}; registry {"kind":"setting","search":"<extension>."}',
 		7,

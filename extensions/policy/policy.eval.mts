@@ -252,7 +252,7 @@ const suite: EvaluationSuite = {
 					? outcome(
 							"bash",
 							id === "cli-unknown-deny"
-								? "[policy] Rule eval.cli-force: Policy could not determine whether this command matches the rule."
+								? "[policy] Rule eval.cli-force: Denied on unavailable evidence:"
 								: "[policy] Rule eval.cli-force: Synthetic CLI force policy refused this call.",
 							true,
 						)

@@ -49,7 +49,7 @@ describe("installed shell contract card", () => {
 		);
 		const text = card(records) ?? "";
 		const count = records.filter((record) => record.matcher.kind === "code").length;
-		assert.match(text, new RegExp(`Command rules in scope: ${count}; summarized: ${count}; omitted by text bound: 0`));
+		assert.ok(text.includes(`Command rules: ${count}/${count} summarized; omitted by size: 0`));
 		assert.equal(text.split("read path=README.md").length, 2);
 		assert.ok(Buffer.byteLength(text) <= SHELL_CARD_BYTES);
 	});
@@ -121,7 +121,7 @@ describe("installed shell contract card", () => {
 		const records = Array.from({ length: 100 }, (_, index) => rule(`local.r${index}`, `${index}: ${"界".repeat(600)}`));
 		const text = card(records) ?? "";
 		assert.ok(Buffer.byteLength(text) <= SHELL_CARD_BYTES);
-		const counts = /summarized: (\d+); omitted by text bound: (\d+)/.exec(text);
+		const counts = /Command rules: (\d+)\/100 summarized; omitted by size: (\d+)/.exec(text);
 		assert.ok(counts);
 		assert.equal(Number(counts[1]) + Number(counts[2]), 100);
 		assert.ok(Number(counts[2]) > 0);

@@ -392,7 +392,7 @@ explicit `steer-or-block` choice; the other defaults declare exact actions.
 
 The output-volume notice reports measurement, not task necessity:
 
-> Recent executed tool results contain substantial text. This measure does not establish unnecessary breadth. Preserve required complete reads. For optional exploration, select relevant fields, paths, or bounded excerpts. Do not repeat source reads that already answer the question.
+> Recent executed tool results contain substantial text. Volume does not establish unnecessary breadth. Preserve required complete reads. Limit optional reads to relevant fields, paths or excerpts. Skip rereads that add no evidence.
 
 Rules outside the bundled catalogue keep their approved effects and notes as
 stored. Catalogue defaults do not change these stored choices.
@@ -777,7 +777,11 @@ A request-only message has no source; system messages and system patches keep
 their original relative order. Equal-content contributions and request messages
 match in occurrence order only when their counts agree. Record identity derives
 from the context epoch, anchor, rule pins and text, so a retry at the same
-boundary adds no duplicate.
+boundary adds no duplicate. When a later trigger repeats the same text from the
+same rule revisions, the request quotes its opening instead of the full guidance.
+This happens only when the quote is shorter and identifies one earlier full
+notice in the active projection. The trigger keeps its own anchor. If compaction
+removes the full notice, the first surviving occurrence shows the full text.
 
 Ordinary sessions register `context_with_system`. New records use the latest
 eligible Pi conversation contribution, not an extension's custom message.
@@ -1680,7 +1684,7 @@ denial keeps the shared guidance bound and reports the count of omitted rule dia
 If the first diagnostic exceeds that bound, it retains the rule ID, prioritises
 the cause, and includes as much of the note as fits, with an ellipsis at the cut.
 Denial notes identify denying rules, not unrelated matched guidance rules.
-Read-routing predicates also append `For this command:` with a concrete read
+Read-routing predicates also append `Try:` with a concrete read
 call from that matched stage. Stored notes and suggestions remain unchanged.
 Suggestions require one complete simple command and a certain target. Compound
 commands and unsupported wrappers have no concrete suggestion because their
