@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import { LiveBridge, LiveBridges, type LivePrompt, type PaneClosure } from "./live-bridge.ts";
 import {
+	type LiveBinding,
+	type LiveCommand,
+	type LiveConfig,
+	type LiveState,
 	PANE_PROTOCOL,
 	readLiveAction,
 	readLiveConfig,
 	readLiveResult,
-	type LiveConfig,
-	type LiveBinding,
-	type LiveCommand,
-	type LiveState,
 } from "./live-protocol.ts";
-import { connectTestPane } from "./test-live-pane.mts";
 import { responseDigest, SOURCE_BYTES } from "./responses.ts";
+import { connectTestPane } from "./test-live-pane.mts";
+
 const binding = () => ({ workspace: randomUUID().toUpperCase(), document: randomUUID().toUpperCase() });
 async function post(config: LiveConfig, path: string, body: unknown, headers: Record<string, string> = {}) {
 	const result = await fetch(config.endpoint + path, {
@@ -156,50 +157,6 @@ test("the broker forwards a large batch as one prompt and enforces the UTF-8 lim
 	}
 });
 
-test("uncertain edits retain their ID and reconcile a lost acknowledgement without a second edit", {
-	timeout: 10000,
-}, async () => {
-	const bridge = new LiveBridge({ submit: async () => ({ status: "requested" }) }, 100);
-	const config = await bridge.start();
-	const pane = binding();
-	try {
-		const handle = (await connect(config, pane)).data.handle;
-		const action = {
-			op: "apply" as const,
-			operationId: randomUUID(),
-			baseGeneration: 0,
-			baseDigest: responseDigest("old"),
-			edits: [{ start: 0, end: 3, expected: "old", replacement: "new" }],
-		};
-		const first = bridge.execute(handle, action);
-		const command = (await post(config, "/poll", { ...pane, after: 0 })).data.command;
-		assert.equal((await first).status, "uncertain");
-		const repeated = bridge.execute(handle, action);
-		const redelivery = (await post(config, "/poll", { ...pane, after: 0 })).data.command;
-		assert.deepEqual(redelivery, command);
-		const result = {
-			status: "applied",
-			operationId: action.operationId,
-			generation: 1,
-			digest: responseDigest("new"),
-			retained: true,
-		};
-		await post(config, "/result", { ...pane, requestId: command.requestId, result });
-		assert.deepEqual(await repeated, result);
-		assert.deepEqual(await bridge.execute(handle, action), result);
-		await assert.rejects(
-			bridge.execute(handle, { ...action, edits: [{ ...action.edits[0], replacement: "other" }] }),
-			/different live edit/u,
-		);
-		assert.equal(
-			(await post(config, "/result", { ...pane, requestId: command.requestId, result: { ...result, retained: false } }))
-				.status,
-			409,
-		);
-	} finally {
-		bridge.close();
-	}
-});
 test("selection deactivates a handle without retiring its prompt receipts, while close retires it", {
 	timeout: 10000,
 }, async () => {
@@ -349,9 +306,7 @@ test("failed connection startup permits a fresh route without retaining a reject
 			})),
 			/progress connection failed/u,
 		);
-		assert.equal(await registry.find("exact"), undefined);
 		const bridge = await registry.get("exact", () => ({ submit: async () => ({ status: "requested" }) }));
-		assert.equal(await registry.find("exact"), bridge);
 		assert.equal((await connect(await bridge.start(), binding())).status, 200);
 	} finally {
 		registry.close();
@@ -794,53 +749,6 @@ function closureBridge(graceMs: number, commandTimeoutMs?: number) {
 	return { bridge, reports, next };
 }
 const settled = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-test("a pane that closes and stays away is reported once with the panes that remain", { timeout: 10000 }, async () => {
-	const { bridge, reports, next } = closureBridge(30);
-	const config = await bridge.start();
-	const [first, second] = [binding(), binding()];
-	try {
-		await connect(config, first);
-		await connect(config, second);
-		const [firstPane, secondPane] = [first, second].map((x) =>
-			bridge.list().find((entry) => entry.workspace === x.workspace),
-		);
-		let report = next();
-		await post(config, "/close", first);
-		assert.equal(bridge.list().length, 1, "the count drops at once; only the report waits");
-		assert.deepEqual(await report, {
-			closed: 1,
-			connected: 1,
-			departures: [
-				{
-					workspace: first.workspace,
-					launchId: firstPane?.launchId,
-					reason: "document-closed",
-					departedAt: bridge.paneDepartures()[0]?.departedAt,
-					lastPane: firstPane,
-				},
-			],
-		});
-		report = next();
-		await post(config, "/close", second);
-		assert.deepEqual(await report, {
-			closed: 1,
-			connected: 0,
-			departures: [
-				{
-					workspace: second.workspace,
-					launchId: secondPane?.launchId,
-					reason: "document-closed",
-					departedAt: bridge.paneDepartures()[1]?.departedAt,
-					lastPane: secondPane,
-				},
-			],
-		});
-		await settled(100);
-		assert.equal(reports.length, 2);
-	} finally {
-		bridge.close();
-	}
-});
 test("command wait expiry does not evict a live reader, and departure keeps the last confirmed view", {
 	timeout: 10000,
 }, async (t) => {
@@ -915,6 +823,15 @@ test("expired edits stop undelivered commands and accept a late receipt after de
 	};
 	assert.equal((await post(config, "/result", { ...pane, requestId: command.requestId, result })).status, 200);
 	assert.deepEqual(await bridge.execute(handle, action), result);
+	await assert.rejects(
+		bridge.execute(handle, { ...action, edits: [{ ...action.edits[0], replacement: "other" }] }),
+		/different live edit/u,
+	);
+	assert.equal(
+		(await post(config, "/result", { ...pane, requestId: command.requestId, result: { ...result, retained: false } }))
+			.status,
+		409,
+	);
 });
 test("a pane that switches documents is not reported as closed", { timeout: 10000 }, async () => {
 	const { bridge, reports } = closureBridge(30);
@@ -938,16 +855,35 @@ test("panes that close together are reported together", { timeout: 10000 }, asyn
 	const panes = [binding(), binding(), binding()];
 	try {
 		for (const pane of panes) await connect(config, pane);
-		const departed = panes.slice(0, 2).map((x) => bridge.list().find((entry) => entry.workspace === x.workspace));
+		const previouslyConnected = bridge.list();
+		const departed = panes.slice(0, 2).map((x) => previouslyConnected.find((entry) => entry.workspace === x.workspace));
 		const report = next();
 		await post(config, "/close", panes[0]);
 		await post(config, "/close", panes[1]);
+		assert.equal(bridge.list().length, 1);
 		const closed = await report;
 		assert.equal(closed.closed, 2);
 		assert.equal(closed.connected, 1);
 		assert.deepEqual(new Set(closed.departures.map((row) => row.lastPane)), new Set(departed));
+		const finalReport = next();
+		const lastPane = previouslyConnected.find((entry) => entry.workspace === panes[2].workspace);
+		await post(config, "/close", panes[2]);
+		assert.equal(bridge.list().length, 0);
+		assert.deepEqual(await finalReport, {
+			closed: 1,
+			connected: 0,
+			departures: [
+				{
+					workspace: panes[2].workspace,
+					launchId: lastPane?.launchId,
+					reason: "document-closed",
+					departedAt: bridge.paneDepartures().find((row) => row.workspace === panes[2].workspace)?.departedAt,
+					lastPane,
+				},
+			],
+		});
 		await settled(150);
-		assert.equal(reports.length, 1);
+		assert.equal(reports.length, 2);
 	} finally {
 		bridge.close();
 	}

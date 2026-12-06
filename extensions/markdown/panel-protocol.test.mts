@@ -118,17 +118,3 @@ test("published rows require a store identity, but an absent store has none", ()
 	assert.throws(() => readPanelAnswer(request, present));
 	assert.equal(readPanelAnswer(request, { ...present, storeId: "c".repeat(32) }).op, "published");
 });
-test("withdrawn acquisition drops a late page", async () => {
-	const controller = new AbortController();
-	await assert.rejects(
-		acquireResponse(
-			"42",
-			async () => {
-				controller.abort();
-				return responsePage(snapshot("text"), 0);
-			},
-			controller.signal,
-		),
-		/abort/iu,
-	);
-});

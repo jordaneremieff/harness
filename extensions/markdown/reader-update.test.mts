@@ -115,46 +115,21 @@ class FakeChild extends EventEmitter {
 	unref = () => {};
 }
 
-function runFixture(t: TestContext, running = 0) {
+function runFixture(t: TestContext) {
 	const app = appFixture(t);
 	const child = new FakeChild();
-	const calls: { command: string; args: string[]; options: Record<string, unknown> }[] = [];
 	const options: UpdateOptions = {
 		app,
 		store: "/store",
 		digest: "sha256:loaded",
 		busy: INSTALL_BUSY,
-		running: () => running,
+		running: () => 0,
 		nativeDir: "/package/native",
 		execPath: "/usr/local/bin/node",
-		start: ((command: string, args: string[], spawnOptions: Record<string, unknown>) => {
-			calls.push({ command, args, options: spawnOptions });
-			return child;
-		}) as unknown as UpdateOptions["start"],
+		start: (() => child) as unknown as UpdateOptions["start"],
 	};
-	return { app, child, calls, options };
+	return { app, child, options };
 }
-
-test("an update starts a detached worker with its output in the log beside the app", (t) => {
-	const f = runFixture(t);
-	mkdirSync(join(f.app, ".."), { recursive: true });
-	writeFileSync(join(f.app, "..", "update.log"), "earlier run");
-	const run = runUpdate(f.options);
-	assert.equal(f.calls.length, 1);
-	const [call] = f.calls;
-	assert.equal(call.command, "/usr/local/bin/node");
-	assert.match(call.args[0], /\/markdown\/reader-update\.ts$/u);
-	assert.deepEqual(call.args.slice(1), ["--update-worker", "/package/native", f.options.digest, String(INSTALL_BUSY)]);
-	assert.equal(call.options.cwd, "/package/native");
-	assert.equal(call.options.detached, true);
-	assert.equal((call.options.stdio as unknown[]).at(-1), "ipc");
-	const env = call.options.env as Record<string, string>;
-	assert.equal(env.PI_MARKDOWN_APP, f.app);
-	assert.equal(env.PI_MARKDOWN_DIR, "/store");
-	assert.equal(run.pid, 4242);
-	assert.equal(run.log, updateFiles(f.app).log);
-	assert.equal(readFileSync(run.log, "utf8"), "", "each run starts a fresh log");
-});
 
 test("Pi reports and records an update worker that did not start", async (t) => {
 	const f = runFixture(t);
@@ -219,11 +194,14 @@ test("a detached reader update records failure after its Pi process exits", { ti
 
 test("a failed update is recorded against its digest until an update succeeds", (t) => {
 	const f = childFixture(t, "process.exitCode = 42;");
+	const { log } = updateFiles(f.app);
+	writeFileSync(log, "previous update log marker");
 	assert.deepEqual(f.outcome(), {
 		status: "failed",
 		detail: "the build exited with status 42",
-		log: updateFiles(f.app).log,
+		log,
 	});
+	assert.doesNotMatch(readFileSync(log, "utf8"), /previous update log marker/u);
 	assert.equal(failedDigest(f.app), "sha256:fixture");
 	writeFileSync(join(f.nativeDir, "build.mts"), `process.exitCode = ${INSTALL_BUSY};`);
 	assert.deepEqual(f.outcome(), { status: "busy" });

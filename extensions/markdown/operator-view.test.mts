@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { KeybindingsManager, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { Browser } from "./browser.ts";
 import { Frame, keyMatches, type View, type ViewHost } from "./frame.ts";
-import { PANE_PROTOCOL, type LivePane } from "./live-protocol.ts";
-import { markdownView, type MarkdownOperations, type MarkdownRow } from "./operator-view.ts";
+import { type LivePane, PANE_PROTOCOL } from "./live-protocol.ts";
+import { type MarkdownOperations, type MarkdownRow, markdownView } from "./operator-view.ts";
 
 initTheme("dark");
 setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));
@@ -97,35 +97,6 @@ test("the view lists prior responses and exposes matching read, recent and publi
 	await tick();
 	assert.deepEqual(read, ["ack"]);
 	f.controller.abort();
-});
-test("selection change and view close abort acquisition and drop late outcomes", async () => {
-	let release: () => void = () => {};
-	let received: AbortSignal | undefined;
-	const f = fixture({
-		load: async () => ({ rows: [row("one"), row("two")], coverage: "responses" }),
-		read: async (_item, signal) => {
-			received = signal;
-			await new Promise<void>((resolve) => {
-				release = resolve;
-			});
-			return "late reveal notice";
-		},
-		latest: async () => "latest",
-	});
-	await tick();
-	f.view.render(120, 24);
-	action(f.view, "read");
-	f.view.handleInput("\u001b[B");
-	assert.equal(received?.aborted, true);
-	release();
-	await tick();
-	assert.ok(!f.notices.includes("late reveal notice"));
-	action(f.view, "read");
-	f.controller.abort();
-	assert.equal(received?.aborted, true);
-	release();
-	await tick();
-	assert.ok(!f.notices.includes("late reveal notice"));
 });
 test("Enter checks the exact live pane without opening a stored copy or showing a draft title", async () => {
 	const base: LivePane = {

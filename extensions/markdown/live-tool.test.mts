@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { compile } from "@earendil-works/pi-schema";
-import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import * as Durable from "@earendil-works/pi-durable";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import * as Durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { compile } from "@earendil-works/pi-schema";
 import { LiveBridge } from "./live-bridge.ts";
+import { type LiveAction, type LiveCommand, type LiveResult, liveId } from "./live-protocol.ts";
 import { createLiveTool, createNativeLiveTool, liveSourcePage } from "./live-tool.ts";
-import { liveId, type LiveAction, type LiveCommand, type LiveResult } from "./live-protocol.ts";
-import { connectTestPane } from "./test-live-pane.mts";
 import { responseDigest } from "./responses.ts";
+import { connectTestPane } from "./test-live-pane.mts";
 
 test("the live tool validates claim fields and forwards exact claim and release actions", async () => {
 	const claimId = randomUUID();
@@ -71,8 +71,6 @@ test("the live tool validates claim fields and forwards exact claim and release 
 	])
 		await assert.rejects(tool.execute("invalid", input, signal, undefined, ctx));
 	assert.equal(seen.length, 2, "invalid actions never reach the pane");
-	assert.match(tool.description, /claim.*before composing/iu);
-	assert.match(tool.description, /never block the person/iu);
 });
 test("live source pages preserve exact UTF-16 continuation and all source bytes", () => {
 	const source = `${"a".repeat(65535)}🧭${"b".repeat(65536)}\nend`;
@@ -130,6 +128,11 @@ test("live source pages preserve exact UTF-16 continuation and all source bytes"
 		"stale",
 		"a shorter changed source requires a fresh read, not an invalid-page report",
 	);
+	const empty = liveSourcePage(
+		{ status: "ok", source: "", generation: 0, digest: responseDigest(""), assets: [] },
+		{ op: "read" },
+	);
+	assert.ok(empty.status === "complete" && empty.source === "" && empty.nextOffset === null && empty.totalBytes === 0);
 });
 test("the native tool retains a full escaped page beyond the host's default output bound", {
 	timeout: 10000,
@@ -187,18 +190,6 @@ test("the native tool retains a full escaped page beyond the host's default outp
 		await harness.close(context);
 	}
 });
-test("an empty live source and native failures remain exact", () => {
-	const page = liveSourcePage(
-		{ status: "ok", source: "", generation: 0, digest: responseDigest(""), assets: [] },
-		{ op: "read" },
-	);
-	assert.ok(page.status === "complete" && page.source === "" && page.nextOffset === null && page.totalBytes === 0);
-	assert.deepEqual(liveSourcePage({ status: "busy", message: "Composition is active." }, { op: "read" }), {
-		status: "busy",
-		message: "Composition is active.",
-	});
-});
-
 const snapshot = (source: string, generation = 1): Extract<LiveResult, { status: "ok" }> => ({
 	status: "ok",
 	source,

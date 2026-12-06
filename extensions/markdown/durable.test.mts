@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { createEventBus } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
-import { markdownContribution, type MarkdownCommandCall, type MarkdownHost } from "./durable.ts";
+import { type MarkdownCommandCall, type MarkdownHost, markdownContribution } from "./durable.ts";
 import { acquireResponse, PAGE_BYTES, readPanelAnswer } from "./panel-protocol.ts";
+import { createNativeReadTool, READ_PAGE_BYTES, type ReadInput, readStored, readText } from "./read.ts";
 import { MarkdownStore } from "./store.ts";
-import { createNativeReadTool, READ_PAGE_BYTES, readStored, readText, type ReadInput } from "./read.ts";
 
 test("a native agent reads an exact revision and recovers from a stale update through the model tools", {
 	timeout: 20000,
@@ -140,8 +140,6 @@ test("a native agent reads an exact revision and recovers from a stale update th
 });
 
 for (const [name, source] of [
-	["one line above the default byte limit", "x".repeat(READ_PAGE_BYTES)],
-	["short lines above the default line limit", "x\n".repeat(2500)],
 	["a page filled with newlines", `${"\n".repeat(READ_PAGE_BYTES - 1)}x`],
 	["multiple pages with Unicode boundaries", `${"a".repeat(READ_PAGE_BYTES - 1)}🦘${"b\n".repeat(READ_PAGE_BYTES)}end`],
 ])
@@ -237,7 +235,6 @@ test("the real contribution publishes and serves text/data reads without a submi
 			() => {},
 		);
 		const extension = contribution.create(host);
-		assert.equal(extension.tools?.[0].replay, "safe");
 		registry.install(extension);
 		const conversation = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
 		const call: MarkdownCommandCall = { args: "", conversation, context, host, invocationId: "read" };

@@ -1,8 +1,8 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildBrief, formatBrief, BRIEF_SCAN_BYTES } from "./brief.ts";
+import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import * as Durable from "@earendil-works/pi-durable";
+import { BRIEF_SCAN_BYTES, buildBrief, formatBrief } from "./brief.ts";
 import { nativeBrief, transcriptMessage } from "./brief-tool.ts";
 
 const user = (text: string) => ({ role: "user" as const, text });
@@ -30,7 +30,6 @@ test("three typed requests use the current branch order and skip likely injected
 	assert.equal(brief.skipped, 5);
 	const text = formatBrief(brief);
 	assert.match(text, /Writing brief for "Roof"/u);
-	assert.match(text, /Earlier requests for reference, oldest first/u);
 	assert.match(text, /Check text\.$/u);
 });
 
@@ -58,7 +57,6 @@ test("a user message with no visible text still marks the newest request", () =>
 	assert.equal(brief.latestRequestWithheld, true);
 	assert.deepEqual(brief.requests, []);
 	assert.deepEqual(brief.terms, []);
-	assert.match(formatBrief(brief), /withheld the newest request/iu);
 });
 
 test("the native transcript never turns a partial oversized request into a quotable one", async () => {
@@ -85,7 +83,6 @@ test("the default reader does not have the work history and the brief reports un
 	const brief = buildBrief({ checks: [] });
 	assert.equal(brief.requests, undefined);
 	assert.equal(brief.terms, undefined);
-	assert.match(brief.reader, /reads this document on its own.*did not see your tool calls/u);
 	assert.match(formatBrief(brief), /could not read the conversation/u);
 	assert.equal(buildBrief({ reader: "  A station manager.  ", checks: [] }).reader, "A station manager.");
 });

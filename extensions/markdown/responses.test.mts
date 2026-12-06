@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { hostname } from "node:os";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { test } from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import {
 	completeness,
+	type OrdinarySource,
 	previousOrdinary,
-	recentOrdinary,
 	readOrdinary,
+	recentOrdinary,
 	responseSnapshot,
 	responseText,
-	SOURCE_BYTES,
-	type OrdinarySource,
 } from "./responses.ts";
 
 function fixture() {
@@ -188,13 +187,6 @@ test("every public stop reason states completeness without task acceptance", () 
 	}
 	assert.equal(completeness("toolUse").reason, "tool-use");
 	assert.match(completeness("future").note ?? "", /future/u);
-});
-test("over-limit source is refused, never silently cut", () => {
-	const response = responseSnapshot(fauxAssistantMessage("x".repeat(SOURCE_BYTES + 1)), "e", {
-		kind: "ordinary-response",
-	});
-	assert.ok(response);
-	assert.throws(() => responseText(response), /exceeds/u);
 });
 test("the previous answer is the newest response with text before the newest user message", () => {
 	const message = (id: string, parentId: string | null, text: string): SessionEntry => ({

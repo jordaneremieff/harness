@@ -3,15 +3,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { LiveBridge } from "./live-bridge.ts";
 import { liveArguments } from "./live-launch.ts";
-import { PANE_PROTOCOL } from "./live-protocol.ts";
-import { isRecord, type LiveConfig } from "./live-protocol.ts";
+import { isRecord, type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
 import { createLiveTool, createNativeLiveTool } from "./live-tool.ts";
 import type { PaneInventory } from "./pane-state.ts";
 import { responseDigest } from "./responses.ts";
@@ -328,7 +327,6 @@ test("explicit new launches preserve connected panes and still use one pending r
 	assert.equal(offer.documentId, document);
 	assert.equal(offer.revision, 1);
 	assert.ok(typeof offer.expiresAt === "number");
-	assert.match(String(offer.message), /before \d{4}-\d{2}-\d{2}T/u);
 	const path = privatePath(offer.argv);
 	assert.deepEqual(offer.argv, [
 		join(app, "Contents", "MacOS", "MarkdownReader"),

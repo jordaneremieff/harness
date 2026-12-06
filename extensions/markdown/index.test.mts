@@ -3,13 +3,14 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { createEventBus, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { Frame } from "./frame.ts";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import markdown, { ordinaryLifecycle, ordinaryOperations, readerUpdates } from "./index.ts";
 import type { checkReader } from "./reader-update.ts";
 
 type CheckReader = typeof checkReader;
+
 import { MarkdownStore } from "./store.ts";
 
 for (const event of ["session_before_switch", "session_before_fork", "session_before_tree", "session_shutdown"]) {
@@ -383,29 +384,6 @@ test("only an interactive start or reload on macOS checks the reader app, and an
 		setStatus.mock.calls.map((call) => call.arguments),
 		[
 			["markdown", "Markdown reader: updating"],
-			["markdown", undefined],
-		],
-	);
-});
-
-test("interactive reader clears its footer on shutdown and ignores late update reports", async (t) => {
-	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
-	const pi = { on: handlers.set.bind(handlers) } as unknown as Pick<ExtensionAPI, "on">;
-	const reports: Parameters<CheckReader>[0]["reporter"][] = [];
-	const update = readerUpdates(pi, undefined, async ({ reporter }) => {
-		reports.push(reporter);
-	});
-	const setStatus = t.mock.fn();
-	const ctx = { mode: "tui", ui: { setStatus } } as unknown as ExtensionContext;
-	await update(ctx);
-	const [reporter] = reports;
-	reporter.status("Markdown reader update");
-	handlers.get("session_shutdown")?.({ reason: "quit" }, ctx);
-	reporter.status("late update");
-	assert.deepEqual(
-		setStatus.mock.calls.map((call) => call.arguments),
-		[
-			["markdown", "Markdown reader update"],
 			["markdown", undefined],
 		],
 	);

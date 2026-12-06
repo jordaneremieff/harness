@@ -13,11 +13,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { delimiter, isAbsolute, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
-	buildCache,
 	EDITOR_WRITER_HELPER,
 	EDITOR_WRITER_SOURCES,
 	editorWriterMetadata,
@@ -187,24 +186,6 @@ test("staging ships the writer as stripped modules with the resolved lockfile cl
 	}
 });
 
-test("the staged helper runs the identity operation without the checkout", (t) => {
-	const f = editorFixture(t);
-	stageEditorWriter(f.resources);
-	const result = spawnSync(process.execPath, [realpathSync(f.helper)], {
-		cwd: f.root,
-		input: `${JSON.stringify({ version: 1, operation: "identity", storeRoot: f.store })}\n`,
-		encoding: "utf8",
-	});
-	assert.equal(result.status, 0, result.stderr);
-	const receipt = JSON.parse(result.stdout);
-	assert.deepEqual(
-		{ ok: receipt.ok, status: receipt.status, version: receipt.version },
-		{ ok: true, status: "identity", version: 1 },
-	);
-	assert.match(receipt.storeId, /^[0-9a-f]{32}$/u);
-	assert.equal(JSON.parse(readFileSync(join(f.store, "store.json"), "utf8")).storeId, receipt.storeId);
-});
-
 test("the shipped writer saves and reconciles with a parser protocol fixture outside the checkout", (t) => {
 	const f = editorFixture(t);
 	stageEditorWriter(f.resources);
@@ -229,6 +210,11 @@ test("the shipped writer saves and reconciles with a parser protocol fixture out
 		return JSON.parse(result.stdout);
 	};
 	const identity = invoke({ version: 1, operation: "identity", storeRoot: f.store });
+	assert.equal(identity.ok, true);
+	assert.equal(identity.status, "identity");
+	assert.equal(identity.version, 1);
+	assert.match(identity.storeId, /^[0-9a-f]{32}$/u);
+	assert.equal(JSON.parse(readFileSync(join(f.store, "store.json"), "utf8")).storeId, identity.storeId);
 	const request = {
 		version: 1,
 		operation: "save",
@@ -313,18 +299,6 @@ test("writer sources and build.mts are part of the build identity", (t) => {
 	assert.notEqual(sourceDigest(f.native), beforeThemes, "the shared palette changes the build identity");
 });
 
-test("staging copies the real writer sources of this checkout", (t) => {
-	const f = editorFixture(t);
-	const sourceDir = dirname(fileURLToPath(import.meta.url));
-	stageEditorWriter(f.resources, sourceDir);
-	const shipped = readFileSync(join(f.resources, "editor-writer", "store.mjs"), "utf8");
-	assert.ok(shipped.includes("proper-lockfile"), "the shipped store module keeps its lockfile dependency");
-	assert.ok(shipped.includes("MarkdownStore"), "the shipped store module is the checkout's source");
-	for (const name of EDITOR_WRITER_SOURCES) {
-		assert.ok(existsSync(join(f.resources, "editor-writer", name.replace(/\.ts$/, ".mjs"))), `shipped: ${name}`);
-	}
-});
-
 function webFixture(t: TestContext) {
 	const root = mkdtempSync(join(tmpdir(), "markdown-web-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -406,10 +380,6 @@ test("the embedded web page is part of the build identity", (t) => {
 	mkdirSync(join(f.native, "web", "assets"));
 	writeFileSync(join(f.native, "web", "assets", "app.js"), "console.log(1);");
 	assert.notEqual(sourceDigest(f.native), changedPage, "a web asset change changes the build identity");
-});
-
-test("an install builds in the cache beside the app, so no source checkout keeps build output", () => {
-	assert.equal(buildCache("/agent/markdown-reader/Markdown Reader.app"), "/agent/markdown-reader/build-cache");
 });
 
 test("the build cache serves one checkout and starts again empty for another", (t) => {

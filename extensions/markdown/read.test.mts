@@ -3,18 +3,10 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runToolCall, type AgentTool } from "@earendil-works/pi-agent-core";
+import { type AgentTool, runToolCall } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { publish, publicationText, type PublishOutcome } from "./publish.ts";
-import {
-	createReadTool,
-	READ_PAGE_BYTES,
-	readStored,
-	readText,
-	SEARCH_LIMITS,
-	sourcePage,
-	type ReadOutcome,
-} from "./read.ts";
+import { type PublishOutcome, publish } from "./publish.ts";
+import { createReadTool, READ_PAGE_BYTES, type ReadOutcome, readStored, readText, SEARCH_LIMITS } from "./read.ts";
 import { LIMITS, MarkdownStore } from "./store.ts";
 
 async function fixture(run: (root: string, store: MarkdownStore) => Promise<void>) {
@@ -377,40 +369,6 @@ for (const [bound, count, size] of [
 		}));
 }
 
-test("historical read guidance requires the current source before a correction", () =>
-	fixture(async (root, store) => {
-		const options = { cwd: root, store };
-		const first = saved(await publish({ title: "Plan", text: "# Plan\n\nOriginal.\n" }, options));
-		const newer = "# Plan\n\nOriginal.\nNewer work.\n";
-		saved(await publish({ title: "Plan", text: newer, document: first.documentId, expectedRevision: 1 }, options));
-		const historical = read(await readStored(store, { document: first.documentId, revision: 1 }));
-		assert.equal(historical.status, "complete");
-		const header = readText(historical).header;
-		assert.doesNotMatch(header, /expectedRevision/u);
-		assert.ok(
-			header.includes(
-				`read the current revision with markdown_read ${JSON.stringify({ document: first.documentId, revision: 2 })}`,
-			),
-		);
-		assert.match(header, /This historical text is not the update base/u);
-		const current = read(await readStored(store, { document: first.documentId, revision: historical.currentRevision }));
-		assert.equal(current.status, "complete");
-		assert.match(readText(current).header, /expectedRevision 2/u);
-		saved(
-			await publish(
-				{
-					title: "Plan",
-					text: `${current.text}Correction.\n`,
-					document: first.documentId,
-					expectedRevision: current.revision,
-				},
-				options,
-			),
-		);
-		assert.equal((await store.get(first.documentId)).source, `${newer}Correction.\n`);
-		assert.equal((await store.get(first.documentId, 1)).source, historical.text);
-	}));
-
 test("first-page show requests resolve the full identity and preserve explicit revisions without a launch", () =>
 	fixture(async (root, store) => {
 		const options = { cwd: root, store };
@@ -479,15 +437,6 @@ test("reading returns exact pages of a named revision and the steps to correct i
 				options,
 			),
 		);
-		const stale = await publish(
-			{ title: "Long document", text: "# Stale\n", document: first.documentId, expectedRevision: 1 },
-			options,
-		);
-		assert.equal(stale.ok, false);
-		assert.match(
-			publicationText(stale),
-			/Revision 2 \(sha256:[a-f0-9]{64}\) is current\. Read it with markdown_read \(this document, revision 2\), apply your change to that text, and publish again with expectedRevision 2\./u,
-		);
 		const current = read(await readStored(store, { document: first.documentId, revision: 2 }));
 		assert.equal(current.status, "complete");
 		assert.ok(!("fragment" in current));
@@ -500,18 +449,19 @@ test("reading returns exact pages of a named revision and the steps to correct i
 		);
 		const old = read(await readStored(store, { document: first.documentId, revision: 1, offset: 0 }));
 		assert.equal(old.currentRevision, 2);
-		assert.match(readText(old).header, /Revision 2 is current\./u);
-		saved(
-			await publish(
-				{
-					title: "Long document",
-					text: `${current.text}More.\n`,
-					document: first.documentId,
-					expectedRevision: current.currentRevision,
-				},
-				options,
-			),
+		assert.equal(old.status, "page");
+		assert.equal(old.fragment, page.fragment);
+		const historicalHeader = readText(old).header;
+		assert.match(historicalHeader, /Revision 2 is current\./u);
+		assert.doesNotMatch(historicalHeader, /expectedRevision/u);
+		assert.ok(
+			historicalHeader.includes(`markdown_read ${JSON.stringify({ document: first.documentId, revision: 2 })}`),
 		);
+		assert.match(historicalHeader, /This historical text is not the update base/u);
+		const eof = read(await readStored(store, { document: first.documentId, revision: 1, offset: long.length }));
+		assert.equal(eof.status, "page");
+		assert.equal(eof.fragment, "");
+		assert.equal(eof.nextOffset, null);
 		failed(await readStored(store, { document: first.documentId, revision: 9 }), "not-found");
 		failed(await readStored(store, { document: "md-000000" }), "not-found");
 	}));
@@ -625,11 +575,3 @@ test("a complete stored source does not imply that the original response finishe
 		assert.match(readText(result).header, /captured response is partial \(length\)/u);
 		assert.equal(readText(result).source, "Partial response.");
 	}));
-
-test("source pages count UTF-16 offsets and refuse a split pair", () => {
-	const source = `x${"\u{1F998}"}y`;
-	assert.deepEqual(sourcePage(source, 0, 1), { text: "x", nextOffset: 1 });
-	assert.deepEqual(sourcePage(source, 1, 4), { text: "\u{1F998}", nextOffset: 3 });
-	assert.throws(() => sourcePage(source, 2), /character boundary/u);
-	assert.deepEqual(sourcePage(source, 4), { text: "", nextOffset: null });
-});

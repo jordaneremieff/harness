@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { defineTool, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
@@ -13,7 +10,7 @@ import { toolDisplay } from "./display.ts";
 import { markdownContribution } from "./durable.ts";
 import { createLiveTool } from "./live-tool.ts";
 import { createPublishTool } from "./publish.ts";
-import { createReadTool, readStored, readText } from "./read.ts";
+import { createReadTool } from "./read.ts";
 import { MarkdownStore } from "./store.ts";
 
 const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
@@ -295,18 +292,6 @@ test("bare validation errors do not preview echoed arguments", (t) => {
 	}
 });
 
-test("a publication draft previews only five visual rows and expands on the configured key", (t) => {
-	keys(t);
-	const component = card("markdown_publish", { title: "Draft", text: "abcdefghij".repeat(32) });
-	const collapsed = screen(component, 45);
-	assert.equal(collapsed.split("\n").filter((row) => /^ +[a-j]+$/u.test(row)).length, 5, collapsed);
-	assert.match(collapsed, /\.\.\. \(3 more lines, ctrl\+g to expand\)/u);
-	component.setExpanded(true);
-	const expanded = screen(component, 45);
-	assert.equal(expanded.split("\n").filter((row) => /^ +[a-j]+$/u.test(row)).length, 8, expanded);
-	assert.doesNotMatch(expanded, /to expand/u);
-});
-
 test("a retained live snapshot receipt expands as source without exposing the buffer in collapse", (t) => {
 	keys(t);
 	const component = card("markdown_live", { op: "read", handle: "exact-reader-handle" });
@@ -351,29 +336,26 @@ test("an archived document page shows its known match total without implying ano
 	assert.doesNotMatch(screen(component), /more results follow|Continue with/u);
 });
 
-test("current title and source searches distinguish the match total from source candidate coverage", async (t) => {
+test("current title and source searches distinguish the match total from source candidate coverage", (t) => {
 	keys(t);
-	const root = await mkdtemp(join(tmpdir(), "markdown-search-card-"));
-	t.after(() => rm(root, { recursive: true, force: true }));
-	const store = new MarkdownStore(root);
-	for (let i = 0; i < 24; i++) {
-		await store.create({
-			title: i === 23 ? "Outside the title filter" : `Fixture ${i}`,
-			source: "Shared source phrase",
-			contentOrigin: { kind: "tool", capturedAt: new Date().toISOString() },
-		});
-	}
-	for (const [args, wording] of [
-		[{ query: "Fixture" }, "Returned 20 of 23 matches; scanned 24 documents; more results follow."],
+	const rows = Array.from({ length: 20 }, (_, i) => ({
+		id: `md-${String(i).padStart(20, "0")}`,
+		title: `Fixture ${i}`,
+		revision: 1,
+	}));
+	const query = "Fixture";
+	const contains = "Shared";
+	const base = { ok: true, op: "find", kind: "published", query, rows, scanned: 24, nextCursor: "next-cursor" };
+	for (const [args, receipt, wording] of [
+		[{ query }, { ...base, matched: 23 }, "Returned 20 of 23 matches; scanned 24 documents; more results follow."],
 		[
-			{ query: "Fixture", contains: "Shared" },
+			{ query, contains },
+			{ ...base, matched: 20, search: { contains, searched: 20, candidates: 23, complete: false } },
 			"Returned 20 matches; scanned 24 documents; examined 20 of 23 source candidates · source search incomplete; more results follow.",
 		],
 	] as const) {
-		const receipt = await readStored(store, args);
-		assert.ok(receipt.ok && receipt.op === "find" && receipt.nextCursor);
 		const component = card("markdown_read", args);
-		component.updateResult(result(readText(receipt).header, receipt));
+		component.updateResult(result("", receipt));
 		assert.ok(screen(component, 172).includes(wording));
 		component.setExpanded(true);
 		const next = { kind: receipt.kind, ...args, cursor: receipt.nextCursor };

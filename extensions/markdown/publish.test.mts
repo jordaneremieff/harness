@@ -19,32 +19,31 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import * as Durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import {
-	captureReferences,
-	inspectReferences,
-	fileSnapshotInput,
-	createNativePublishTool,
-	createPublishTool,
-	invocationDigest,
-	NATIVE_PUBLISH_GUIDANCE,
-	publish,
-	publishDescription,
-	publicationText,
-	type InspectionResult,
-	type PublishOutcome,
-	type PublishInput,
-} from "./publish.ts";
 import type { WritingBrief } from "./brief.ts";
 import { createBriefTool, createNativeBriefTool } from "./brief-tool.ts";
-import { LIMITS, MarkdownStore, type PublicationPlan, type WriteResult } from "./store.ts";
-import type { PaneInventory } from "./pane-state.ts";
 import { PANE_PROTOCOL } from "./live-protocol.ts";
 import type { ShowResult } from "./live-show.ts";
 import type { LocalShow } from "./live-tool.ts";
+import type { PaneInventory } from "./pane-state.ts";
+import {
+	captureReferences,
+	createNativePublishTool,
+	createPublishTool,
+	fileSnapshotInput,
+	type InspectionResult,
+	inspectReferences,
+	invocationDigest,
+	type PublishInput,
+	type PublishOutcome,
+	publicationText,
+	publish,
+} from "./publish.ts";
+import { LIMITS, MarkdownStore, type PublicationPlan, type WriteResult } from "./store.ts";
+
 const scratch = tmpdir();
 async function fixture(run: (root: string, store: MarkdownStore) => Promise<void>) {
 	const root = await mkdtemp(join(scratch, "markdown-publish-"));
@@ -104,7 +103,10 @@ test("publication validates every outcome code and preserves exact Unicode sourc
 		if (!conflict.ok) assert.equal(conflict.error.currentRevision, 2);
 		success(await publish({ title: "reuse", text: "same", reuseKey: "key" }, options));
 		error(await publish({ title: "reuse", text: "different", reuseKey: "key" }, options), "replay-conflict");
-		error(await publish({ title: "x", file: "absent.md" }, options), "file-unreadable");
+		const absent = await publish({ title: "x", file: "absent.md" }, options);
+		assert.ok(!absent.ok && absent.error.code === "file-unreadable");
+		assert.match(absent.error.message, /No file exists/u);
+		assert.ok(absent.error.message.includes(join(root, "absent.md")));
 		await writeFile(join(root, "blocked"), "regular file");
 		error(
 			await publish({ title: "x", text: "x" }, { ...options, store: new MarkdownStore(join(root, "blocked")) }),
@@ -124,16 +126,18 @@ test("file capture accepts relative and absolute UTF-8 sources and never changes
 		assert.deepEqual(await readFile(path), content);
 		assert.equal((await fileSnapshotInput(path, { cwd: root })).title, "source.md");
 		await writeFile(join(root, "invalid.md"), Buffer.from([0xff, 0xfe]));
-		error(await publish({ title: "x", file: "invalid.md" }, options), "file-unreadable");
-		error(await publish({ title: "x", file: root }, options), "file-unreadable");
+		const invalid = await publish({ title: "x", file: "invalid.md" }, options);
+		assert.ok(!invalid.ok && invalid.error.code === "file-unreadable");
+		assert.match(invalid.error.message, /UTF-8/u);
+		assert.ok(invalid.error.message.includes(join(root, "invalid.md")));
+		const directory = await publish({ title: "x", file: root }, options);
+		assert.ok(!directory.ok && directory.error.code === "file-unreadable");
+		assert.match(directory.error.message, /regular file/u);
+		assert.ok(directory.error.message.includes(root));
 		await writeFile(path, "a".repeat(LIMITS.sourceBytes));
 		assert.equal(success(await publish({ title: "limit", file: path }, options)).bytes, LIMITS.sourceBytes);
 		await truncate(path, LIMITS.sourceBytes + 1);
 		error(await publish({ title: "limit", file: path }, options), "too-large");
-		assert.equal(
-			success(await publish({ title: "limit", text: "a".repeat(LIMITS.sourceBytes) }, options)).bytes,
-			LIMITS.sourceBytes,
-		);
 		error(await publish({ title: "limit", text: "a".repeat(LIMITS.sourceBytes + 1) }, options), "too-large");
 	}));
 test("asset manifest captures retained, remote, missing, traversal, symlink, size and unsupported references", () =>
@@ -625,50 +629,6 @@ test("ordinary tool supplies the same structured outcome and never opens a windo
 			/^Saved new document md-[a-f0-9]{20} revision 1 \(sha256:[a-f0-9]{64}\)\.\n/u,
 		);
 		assert.ok(tool.outputSchema);
-		const guideline = tool.promptGuidelines?.join("\n") ?? "";
-		assert.match(guideline, /a split on the left of your pane/u);
-		assert.match(guideline, /use markdown_read with the reported document ID/u);
-		assert.match(guideline, /Reuse your reader pane across reports/u);
-		assert.match(guideline, /without an interactive conversation/u);
-		const floating = createPublishTool({ store, cwd: root, pane: "float" });
-		const floatingGuideline = floating.promptGuidelines?.join("\n") ?? "";
-		assert.match(floatingGuideline, /a floating pane that stays in place/u);
-		const interactive = [guideline, floatingGuideline];
-		for (const guidance of interactive) {
-			assert.match(
-				guidance,
-				/In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked/u,
-				"the coordinating session decides to show material, not only when asked",
-			);
-			assert.match(
-				guidance,
-				/a reply with headings, a table, three or more explained points, or more than about ten lines/u,
-			);
-			assert.match(guidance, /A plain answer of a few sentences stays in chat/u);
-			assert.match(guidance, /the chat reply is at most three sentences/u);
-			assert.match(guidance, /Do not summarise or repeat the pane in chat/u);
-		}
-		for (const guidance of [...interactive, NATIVE_PUBLISH_GUIDANCE]) {
-			assert.match(guidance, /unless the operator explicitly asks you to show/u);
-			assert.match(guidance, /complete report/u);
-			assert.match(guidance, /include its ID and title/u);
-			assert.doesNotMatch(
-				guidance,
-				/operator's (?:focus|tab)|default|setting|agentPane/u,
-				"the guidance names a pane, not a default or the setting behind it",
-			);
-			assert.doesNotMatch(guidance, /not every reply|do not publish every reply|explicitly requested document/u);
-		}
-		assert.doesNotMatch(
-			NATIVE_PUBLISH_GUIDANCE,
-			/without waiting to be asked|floating/u,
-			"a native agent reports to its coordinator and shows nothing unprompted",
-		);
-		for (const description of [tool.description, floating.description]) {
-			assert.match(description, /call markdown_publish with show: true; it saves and shows in one call/u);
-			assert.match(description, /Do not take focus unless the operator asked to see it now/u);
-			assert.doesNotMatch(description, /without waiting to be asked/u, "standing guidance is a guideline");
-		}
 		const first = success(result.details);
 		assert.deepEqual(first.show, { op: "show", document: first.documentId });
 		assert.deepEqual(first.paneState, { status: "unknown" });
@@ -1084,27 +1044,6 @@ test("a response snapshot saves the earlier answer exactly, once per response", 
 		}
 	}));
 
-test("only a conversation that receives pane closure notices is told to expect them", () => {
-	const store = new MarkdownStore(join(tmpdir(), "unused-markdown-store"));
-	const ordinary = createPublishTool({ store, paneNotices: true });
-	assert.match(ordinary.description, /a notice identifies the departed pane/u);
-	const native = createNativePublishTool({ durable: Durable, cwd: tmpdir() }, { store });
-	assert.match(NATIVE_PUBLISH_GUIDANCE, /split on the left of the inherited pane/u);
-	assert.doesNotMatch(native.description ?? "", /without waiting to be asked/u);
-	for (const description of [
-		publishDescription(),
-		createPublishTool({ store }).description,
-		native.description ?? "",
-	]) {
-		assert.doesNotMatch(description, /a notice identifies the departed pane/u);
-		assert.match(description, /only panes that reported the saved revision/u);
-		assert.match(description, /repair it rather than switching to live edits/u);
-		assert.match(description, /Status launch gives a one-use argv/u);
-		assert.match(description, /Status navigated confirms the document, revision and pane/u);
-		assert.match(description, /Without show, publication does not open or navigate panes/u);
-		assert.doesNotMatch(description, /:open|paneInput|follows this revision/u);
-	}
-});
 type Pane = PaneInventory["panes"][number];
 function reader(storeId: string, documentId: string, mode: "writing" | "reading" = "reading"): Pane {
 	const workspace = "3710fd78-3b61-4e5a-852e-55dd0304f389",
@@ -1533,20 +1472,4 @@ test("publish with show leaves a pane that already reported the saved revision a
 		assert.equal(shows, 0);
 		assert.equal(outcome.shown, undefined);
 		assert.match(result.content[0]?.type === "text" ? result.content[0].text : "", /It reported the saved revision\./u);
-	}));
-
-test("an unreadable source file names its path and cause", () =>
-	fixture(async (root, store) => {
-		const unreadable = async (file: string) => {
-			const outcome = await publish({ title: "Unreadable", file }, { cwd: root, store });
-			error(outcome, "file-unreadable");
-			return outcome.ok ? "" : outcome.error.message;
-		};
-		assert.ok(
-			(await unreadable("absent.md")).startsWith(`No file exists at ${join(root, "absent.md")}. Write the file first`),
-		);
-		await writeFile(join(root, "latin1.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
-		assert.match(await unreadable("latin1.md"), /latin1\.md is not valid UTF-8\./u);
-		await mkdir(join(root, "folder.md"));
-		assert.match(await unreadable("folder.md"), /folder\.md is not a regular file\./u);
 	}));

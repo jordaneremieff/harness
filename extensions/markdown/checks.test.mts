@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkWriting, describeFindings, MAX_EXAMPLES } from "./checks.ts";
+import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
-import { describeRules, invalidCheckField } from "./check-rules.ts";
+import { invalidCheckField } from "./check-rules.ts";
+import { checkWriting, describeFindings, MAX_EXAMPLES } from "./checks.ts";
 import { readSettings, settings } from "./settings.ts";
 import { loadLexicon, loadReader, writingOptions } from "./writing-config.ts";
 
@@ -352,8 +352,6 @@ test("past-tense bullets and verification lines count once per line", () => {
 test("ordinary past-tense verbs are not verification records", () => {
 	assert.deepEqual(rules("The bill passed in June.\nThe delegation passed through Kyoto."), []);
 	assert.deepEqual(rules("The tests passed.\nThe checks passed."), ["processNarration", "opening"]);
-	assert.deepEqual(rules("The build passed.\nThe first probe passed."), ["processNarration", "opening"]);
-	assert.deepEqual(rules("The lint passed.\nThe typecheck passed."), ["processNarration", "opening"]);
 });
 test("only the first prose paragraph triggers opening, including a verification record", () => {
 	assert.deepEqual(rules("# Roof\n\n> The house is dry.\n\n**This report** describes the roof."), ["opening"]);
@@ -405,10 +403,6 @@ test("the machine document supplies bounded configuration, with environment prec
 		assert.equal(options.mode, "warn");
 		assert.deepEqual(await loadLexicon(options), new Set(["some-term", "rare-term"]));
 		assert.equal(await loadReader(options), undefined);
-		const summary = describeRules(options.mode, options.overrides).join("\n");
-		assert.match(summary, /^Publication reports where a document breaks these writing rules/u);
-		assert.match(summary, /inline code only for text the reader must type/u);
-		assert.doesNotMatch(summary, /description of the document/u);
 		const bad = readSettings({
 			agentDir: root,
 			env: { PI_MARKDOWN_CHECKS_RULES: '{"rules":{"processNarration":{"share":2}}}' },

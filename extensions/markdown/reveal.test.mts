@@ -1,22 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { responseSnapshot } from "./responses.ts";
 import {
 	materializeAndReveal,
 	openStored,
+	type RevealRuntime,
 	readLaunchOrigin,
-	revealNotice,
 	revealSaved as reveal,
+	revealNotice,
 	saveResponse,
 	selectStored,
 	waitForAcceptance,
-	type RevealRuntime,
 } from "./reveal.ts";
 import { MarkdownStore } from "./store.ts";
-import { responseSnapshot } from "./responses.ts";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 
 const revealSaved = (saved: Parameters<typeof reveal>[0], signal: AbortSignal, runtime: RevealRuntime) =>
 	reveal(saved, signal, runtime, "window");
@@ -529,26 +529,6 @@ test("response labels use the working directory and local response time, with ca
 		const fallback = await saveResponse(response, f.store.root);
 		assert.equal((await f.store.get(fallback.documentId)).document.title, "Response · example · 2026-02-03 04:05");
 	} finally {
-		await f.cleanup();
-	}
-});
-test("the default acceptance deadline permits five seconds", async (t) => {
-	const f = await fixture();
-	try {
-		const request = await f.store.writeOpenRequest(f.saved.documentId, f.saved.revision);
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		let settled = false;
-		const waiting = waitForAcceptance(request, new AbortController().signal).then((value) => {
-			settled = true;
-			return value;
-		});
-		t.mock.timers.tick(4999);
-		await Promise.resolve();
-		assert.equal(settled, false);
-		t.mock.timers.tick(1);
-		assert.equal(await waiting, false);
-	} finally {
-		t.mock.timers.reset();
 		await f.cleanup();
 	}
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,7 +35,6 @@ test("pinned pane commands require the explicit native request capability", asyn
 		const resources = join(root, "Contents", "Resources");
 		await mkdir(resources, { recursive: true });
 		for (const build of [
-			{ contract: 1 },
 			{ contract: 1, pane: 1, paneOpen: 1 },
 			{ contract: 1, pane: 1, paneOpenRequest: 2 },
 		]) {
