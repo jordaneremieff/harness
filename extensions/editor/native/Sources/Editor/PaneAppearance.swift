@@ -130,7 +130,8 @@ final class PaneAppearance {
         guard next != (self.mode, self.flavour) else { return }
         (self.mode, self.flavour) = next
         reported = shownFlavour
-        if let file {
+        // Check the file again in case the folder watcher has not reported a new version yet.
+        if let file, Self.readRecord(file) != nil {
             let record: [String: Any] = ["version": 1, "appearance": next.0.rawValue, "darkTheme": next.1.rawValue]
             if let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) {
                 try? replaceFileAtomically(file, with: data + Data("\n".utf8))
@@ -146,15 +147,25 @@ final class PaneAppearance {
         if before != (mode, flavour) { onChange?() }
     }
 
-    /// A file with another version, or one that does not parse, counts as absent.
     private func read() {
-        var record: [String: Any] = [:]
-        if let file, let data = try? Data(contentsOf: file), data.count <= 65_536,
-           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           (object["version"] as? NSNumber)?.intValue == 1 {
-            record = object
-        }
+        let record = file.flatMap(Self.readRecord) ?? [:]
         mode = (record["appearance"] as? String).flatMap(Mode.init(rawValue:)) ?? .system
         flavour = (record["darkTheme"] as? String).flatMap(Flavour.init(rawValue:)) ?? .frappe
+    }
+
+    /// A missing file permits a first write. A file we cannot read or understand stays untouched.
+    private static func readRecord(_ file: URL) -> [String: Any]? {
+        do {
+            let data = try Data(contentsOf: file)
+            guard data.count <= 65_536,
+                  let record = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let version = record["version"] as? NSNumber,
+                  CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1 else { return nil }
+            return record
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return [:]
+        } catch {
+            return nil
+        }
     }
 }
