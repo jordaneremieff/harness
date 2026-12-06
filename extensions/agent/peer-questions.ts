@@ -499,7 +499,7 @@ export function peerMessageContent(
 	const label =
 		method === "report" ? "report" : sentInputClass(origin, input.whenBusy === "steer" ? "steer" : undefined);
 	return {
-		text: `From peer session ${sender}: ${label} (origin: ${origin}).${label === "report" ? " No answer expected." : ""}\n\n${message}`,
+		text: `From peer session ${sender}: ${label} (origin: ${origin}).\n\n${message}`,
 		details: { operatorMessage: message },
 	};
 }

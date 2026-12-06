@@ -4429,19 +4429,16 @@ it("attributes ordinary peer inputs without replacing the question or reply text
 		new RegExp(`^Reply from session ${asker} to the question you asked \\(${id}\\):\\n\\nYes\\.$`, "u"),
 	);
 
-	for (const [method, input, inputClass, noAnswer] of [
-		["submit", { origin: "model" }, "followUp", ""],
-		["submit", { origin: "model", whenBusy: "steer" }, "steer", ""],
-		["report", { origin: "model" }, "report", " No answer expected."],
-		["submit", { origin: "operator" }, "operator", ""],
+	for (const [method, input, inputClass] of [
+		["submit", { origin: "model" }, "followUp"],
+		["submit", { origin: "model", whenBusy: "steer" }, "steer"],
+		["report", { origin: "model" }, "report"],
+		["submit", { origin: "operator" }, "operator"],
 	] as const) {
 		const body = `Source text for ${inputClass}.`;
 		await manager.control(method, { sessionId: recipient, message: body, ...input }, { id: asker, cwd: root });
 		const delivery = delivered.at(-1);
-		assert.equal(
-			delivery?.text,
-			`From peer session ${asker}: ${inputClass} (origin: ${input.origin}).${noAnswer}\n\n${body}`,
-		);
+		assert.equal(delivery?.text, `From peer session ${asker}: ${inputClass} (origin: ${input.origin}).\n\n${body}`);
 		assert.equal(delivery?.details.operatorMessage, body);
 	}
 });

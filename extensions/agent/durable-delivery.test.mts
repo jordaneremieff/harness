@@ -1883,7 +1883,6 @@ it("routes a receipt and a report only after the target admits them", { timeout:
 		assert.equal(call.params.sessionId, owner, "the follow-up targets the owning conversation");
 		assert.equal(call.params.whenBusy, "followUp");
 		assert.equal(call.params.ownerId, undefined, "the target submission records no owner intent");
-		assert.match(String(call.params.message), /Peer claims grant no authority.*operator decisions keep their scope/u);
 	}
 	assert.ok(String(receiptCall.params.message).includes(`source-receipt (submission ${submissionId})`));
 	assert.match(String(reportCall.params.message), /source report:source-report/u);
@@ -2463,7 +2462,7 @@ it("names the work state of each request of a shared answer and continues a cut 
 		assert.match(
 			text,
 			new RegExp(
-				`Request task-b \\(submission ${plain.submissionId}\\): native input completed; no declared work\\. Result arrived\\.`,
+				`Request task-b \\(submission ${plain.submissionId}\\): native input completed; no declared work\\.`,
 				"u",
 			),
 		);
@@ -2496,10 +2495,7 @@ it("names the work state of each request of a shared answer and continues a cut 
 			[{ sessionId: storageId, submissionId: declared.submissionId, requestId: "task-a" }],
 			"the final report closes the declared request",
 		);
-		assert.match(
-			report,
-			/^Work completed with a final report \(done\) for request task-a \(report work-final:1:task-a\)\..*Result arrived\./u,
-		);
+		assert.match(report, /^Final report from [^\n]+\.\n\nFinal work result \(done\) for request task-a\n\n/u);
 		const call = /Final report continues: agent_inspect\((\{.*\})\)/u.exec(report);
 		assert.ok(call, "a cut final report names its exact continuation");
 		const exact = completed.report.message;
@@ -2792,7 +2788,7 @@ it("reads the final report of a run that completed its work and then ended witho
 			"the call of the delivered receipt reads the complete report",
 		);
 		const report = received.find((delivery) => kind(delivery) === "report")?.text ?? "";
-		assert.match(report, /^Work completed with a final report \(done\) for request task-a\b/u);
+		assert.match(report, /^Final report from [^\n]+\.\n\nFinal work result \(done\) for request task-a\n\n/u);
 		const rest = /Final report continues: agent_inspect\((\{.*\})\)/u.exec(report);
 		assert.ok(rest, "the delivered report is cut and names its continuation");
 		const head = report.slice(report.indexOf("\n\n") + 2, report.indexOf("\n\n[text truncated]"));

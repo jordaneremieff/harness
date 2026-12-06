@@ -49,6 +49,7 @@ import {
 	COLLABORATE_DESCRIPTION,
 	EXECUTION_PRESET_GUIDANCE,
 	INSPECT_DESCRIPTION,
+	PEER_DELIVERY_GUIDANCE,
 	PLACE_PRESET_GUIDANCE,
 	PROGRESS_REPORT_GUIDANCE,
 	type AgentControlExposure,
@@ -1990,6 +1991,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		event.systemPromptOptions.sections["agent-preferences"] = renderAgentPreferences(promptPreferences);
 		let update: ReturnType<typeof ordinaryEffortRun>["update"];
 		if (!unregistered) {
+			event.systemPromptOptions.sections["agent-delivery"] = PEER_DELIVERY_GUIDANCE;
 			const efforts = await effortRun(ctx);
 			event.systemPromptOptions.sections["agent-efforts"] = efforts.section;
 			if (efforts.baseline) pi.appendEntry(EFFORT_BASELINE_ENTRY, efforts.baseline);
