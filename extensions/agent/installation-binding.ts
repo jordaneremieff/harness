@@ -1,21 +1,7 @@
 /**
- * agent/installation-binding: resolve this extension's Pi package imports from
- * the caller's Pi installation inside a storage host process.
- *
- * In a primary session, Pi's extension loader resolves the extension's imports
- * of the packages Pi supplies to extensions to the running installation. A
- * storage host is a plain Node process, so without this binding the same
- * imports resolve from the extension checkout's own `node_modules`. That copy
- * may be absent, because the repository declares these packages as peers, or
- * it may hold another release than the caller runs.
- *
- * The binding registers one synchronous resolve hook. It sends each import of
- * a peer package, or of one of its subpaths, from a module under `sourceRoot`
- * to ordinary Node resolution from the installation's package root. Package
- * `exports` and the `node_modules` lookup of that installation still apply.
- * Imports from other modules, including installed dependencies, stay
- * unchanged. Register the binding once per process, before the first import
- * of a module that imports a peer package.
+ * A detached storage host runs in plain Node, outside Pi's extension loader.
+ * Bind the Agent's peer imports before its first load so Node resolves them
+ * from the caller's Pi installation, not the checkout's `node_modules`.
  */
 import { registerHooks } from "node:module";
 import { join } from "node:path";

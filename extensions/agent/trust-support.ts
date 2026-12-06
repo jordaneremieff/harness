@@ -1,17 +1,4 @@
-/**
- * trust-support: shared project-trust resolution for the Durable host and the
- * primary session that owns it.
- *
- * An explicit decision wins. Without trust-requiring project resources, the host
- * uses the saved decision or defaults to true. Otherwise it resolves trust from
- * configured `project_trust` handlers, the saved public store, the
- * `defaultProjectTrust` setting, then one routed ask to the primary session.
- * An unanswered ask refuses. A handler or answer with `remember` writes the
- * public store, so the decision survives restarts. The primary side maps its UI
- * selection through `promptProjectTrust`; the host receives the answer through
- * `askPrimary` and persists it. This module carries no transport, session, or
- * package-loading logic.
- */
+/** Resolve Durable project trust before Pi loads project resources. */
 import type {
 	ExtensionUIContext,
 	LoadExtensionsResult,
@@ -119,17 +106,8 @@ async function dispatchAsk(
 		return false;
 	}
 	if (answer === undefined) return false;
-	saveProjectTrustDecision(trustStore, cwd, answer);
+	if (answer.remember === true) trustStore.set(cwd, answer.trusted);
 	return answer.trusted;
-}
-
-/** Persist one decision. Session-only answers carry `remember: false`. */
-export function saveProjectTrustDecision(
-	trustStore: ProjectTrustStore,
-	cwd: string,
-	decision: ProjectTrustDecision,
-): void {
-	if (decision.remember === true) trustStore.set(cwd, decision.trusted);
 }
 
 /** Primary-side labels, including the session-only variants. */

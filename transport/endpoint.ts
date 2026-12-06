@@ -29,7 +29,7 @@ import { connectUnixLink, listenUnixLinks, UNIX_FRAME_BYTES, type UnixLink } fro
 const placement = hostKind("pi.agent", { serverId: str() });
 const hostName = (serverId: string) => `pi.agent:${serverId}`;
 type TransportPrincipal = { kind: "connection"; connection: string };
-export const Endpoint = remote("pi.agent.endpoint", {
+const Endpoint = remote("pi.agent.endpoint", {
 	version: 1,
 	params: { serverId: str() },
 	hostAddress: ({ serverId }) => placement({ serverId }),
@@ -46,7 +46,7 @@ export const Endpoint = remote("pi.agent.endpoint", {
 	},
 });
 const FeedState = obj({ ready: bool(), value: opt(unknown()) });
-export const Feed = remote("pi.agent.feed", {
+const Feed = remote("pi.agent.feed", {
 	version: 1,
 	params: { serverId: str(), kind: oneOf("changes", "observation"), token: str() },
 	hostAddress: ({ serverId }) => placement({ serverId }),
@@ -71,7 +71,7 @@ export interface TransportRequest {
 	readonly requestId?: string;
 	readonly contract?: unknown;
 }
-export type FeedKind = "changes" | "observation";
+type FeedKind = "changes" | "observation";
 export interface TransportSubscription {
 	readonly value: unknown;
 	dispose(): Promise<void>;
@@ -88,7 +88,7 @@ export interface TransportClient {
 	onClose(listener: (reason: string) => void): () => void;
 	dispose(): Promise<void>;
 }
-export interface TransportServerOptions {
+interface TransportServerOptions {
 	readonly serverId: string;
 	readonly path: string;
 	readonly maxFrameBytes?: number;

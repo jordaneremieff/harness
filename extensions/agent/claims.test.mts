@@ -93,7 +93,6 @@ it("a running process that holds the writer's PID is the writer only when it sta
 	t.mock.method(process, "kill", (): true => true);
 	const started: ProcessStartSource = {
 		platform: "darwin",
-		readFile: () => undefined,
 		psStart: async () => "Tue Nov 24 11:55:00 2026",
 	};
 	const record = (token: string, createdAt: string) => {

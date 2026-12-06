@@ -8,7 +8,7 @@ import type { Link } from "@earendil-works/chord";
 /** Default message payload bound; the four-byte length prefix is separate. */
 export const UNIX_FRAME_BYTES = 16 * 1024 * 1024;
 /** Queued encoded messages, including their length prefixes. */
-export const UNIX_QUEUE_BYTES = 64 * 1024 * 1024;
+const UNIX_QUEUE_BYTES = 64 * 1024 * 1024;
 /** The adapter format is independent of Chord's own protocol version. */
 export const UNIX_TRANSPORT_FORMAT = "harness.chord/2";
 const IDENTITY_BYTES = 1024;

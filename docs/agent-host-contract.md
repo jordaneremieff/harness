@@ -121,7 +121,7 @@ Sources: `extensions/agent/task-senders.ts`; `communication-retention.ts`;
 
 ## Ordinary peer communication mapping
 
-Ordinary Pi custom messages with `customType: "agent.peer"` expose a structured peer contribution through their supplied `details`. This section is the public mapping for consumers; it does not authorize imports of Agent-private types, prose parsing, new delivery operations, or history rewriting. The `primary-delivery/4.0.0` channel requires retained acceptance without changing this payload mapping. `sendMessage`, wake behavior, original content, and `display: false` exclusion retain their meanings. Saved `custom_message` entries and live `role: "custom"` messages use the same mapping before projection drops their details.
+Ordinary Pi custom messages with `customType: "agent.peer"` expose a structured peer contribution through `details`. The [primary delivery channel](#chord-wire-contract) requires retained acceptance without changing this payload. Saved `custom_message` entries and live `role: "custom"` messages use the same mapping. `display: false` entries remain excluded.
 
 The normalized value has `format: "agent.communication/1"`, `sender`, `body`, `recordedAt`, and exactly one of the variants below. Unknown properties are not copied into this closed value. Ordinary source records retain their original detail fields separately.
 
@@ -220,16 +220,16 @@ The public `unixSocketPath(serverId, directory)` uses
 path, it hashes the complete resolved endpoint path, takes its first 40 hex
 characters, and returns `/tmp/harness-chord-<uid>/<hash>.sock`. Hashing the complete
 path keeps different endpoint directories distinct. The host supplies
-`<agentDir>/durable-hosts` first. The listener validates the resulting private
-directory's ownership before chmod and uses an owner-only socket. A filename
-or hello name is not peer-credential authentication. The claim is:
+`<agentDir>/durable-hosts`. The writer claims are:
 
 ```text
 claimKey = sha256(JSON.stringify([resolvedCwd, storageId])).hex
 join(hostDirectory, ".claims", claimKey + ".lock")
+join(dirname(storagePath), ".leases", basename(storagePath) + ".writer")
 ```
 
-Source: `extensions/agent/host-protocol.ts:34,151-181`; `extensions/agent/claims.ts:47-52`.
+Source: `extensions/agent/host-protocol.ts` (`hostPaths`, `writerLeasePaths`);
+`extensions/agent/claims.ts` (`claimPath`).
 
 Import `connectTransport` from the public `transport/index.ts` entrypoint and
 call `connectTransport({serverId, path: socketPath})`, then negotiate with
@@ -244,7 +244,7 @@ Public Unix server discovery enumerates reachable sockets only. It is not retain
 
 ### Native writer evidence
 
-The native runner owns a stable-inode Darwin descriptor lease before runtime construction. It makes one nonblocking `O_EXLOCK|O_NOFOLLOW` open, validates a private regular file owned by the current user with one link, and holds the descriptor while native writes remain possible. A busy lease excludes a second runtime. Release closes only the descriptor; the pathname and inode remain. Path identity checks detect replacement but do not fence an uncooperative writer. The supported substrate is a private local macOS filesystem with cooperating writers. Network/shared filesystems and other platforms are outside this contract. Source: `extensions/agent/native-lease.ts`; `extensions/agent/host-process.ts`.
+Every native writer takes both stable-inode Darwin descriptor leases, in the listed order, before it opens storage. Each lease uses a nonblocking `O_EXLOCK|O_NOFOLLOW` open and validates a private regular file owned by the current user with one link. A busy lease excludes a second writer. Release closes only the descriptors; the pathnames and inodes remain. Path identity checks detect replacement but do not fence an uncooperative writer. The supported substrate is a private local macOS filesystem with cooperating writers. Sources: `extensions/agent/{native-lease,host-process,cold-stop,cold-delivery}.ts`.
 
 The diagnostic record contains `{sessionId,cwd,host,createdAt,pid}` and a token. Its bounded parser validates identity, resolved cwd, timestamp and PID without following symlinks. Native metadata-only observation returns `absent` for a missing file and for an empty one: a serving host writes its record as soon as it takes the lease, while cold stop and cold delivery take the leases without writing a record. Guarded cleanup of an unopened record still requires that no claim file exists, because a starting host's file is empty between its truncation and its record. A canonical `endedAt` at or after `createdAt`, with a valid bounded writer token and matching identity on this host, ends only that recorded generation. Without an end marker, `ESRCH` or `EPERM` on this host proves the recorded generation ended: the writer runs as the owner of its private lease file, which is also the reader, so a process the reader may not signal is another user's. When a process holds the PID, the async reader compares that process's start (`ps -o lstart`) with `createdAt`; a start more than two seconds later proves the PID reused and ends the generation. Otherwise the observation remains `unknown` and names the running writer process. A foreign host, malformed marker or other probe failure also remains `unknown`. None of this evidence establishes current lease possession, global absence or writer release. Malformed metadata retains its specific unknown reason. Places checks its separate process lock by PID. Source: `extensions/agent/claims.ts`; `extensions/agent/places.ts`.
 
@@ -308,42 +308,11 @@ Both ordinary and native registrations accept this closed branch with an exact b
 
 ## Chord wire contract
 
-The live interface uses Chord v2's `remote`, `method`, `hostKind`,
-`createHost`, facets, references, and byte `Link` contracts. The package-level
-transport entrypoint serves the Agent without imports from another extension.
-Its contract declarations are:
-
-```typescript
-import {
-  bool, hostKind, method, obj, oneOf, opt, remote, str, unknown,
-} from "@earendil-works/chord";
-
-const placement = hostKind("pi.agent", { serverId: str() });
-const Endpoint = remote("pi.agent.endpoint", {
-  version: 1,
-  params: { serverId: str() },
-  hostAddress: ({ serverId }) => placement({ serverId }),
-  methods: {
-    request: method(obj({
-      method: str({ min: 1, max: 128 }),
-      params: opt(unknown()),
-      requestId: opt(str({ min: 1, max: 128 })),
-      contract: opt(unknown()),
-    }), obj({ value: opt(unknown()) })),
-  },
-});
-const Feed = remote("pi.agent.feed", {
-  version: 1,
-  params: {
-    serverId: str(), kind: oneOf("changes", "observation"),
-    token: str(),
-  },
-  hostAddress: ({ serverId }) => placement({ serverId }),
-  state: {
-    value: obj({ ready: bool(), value: opt(unknown()) }),
-  },
-});
-```
+[`transport/endpoint.ts`](../transport/endpoint.ts) defines the Chord host
+address `pi.agent`, keyed by `serverId`, and the `pi.agent.endpoint/1` request
+and `pi.agent.feed/1` state contracts. Use the typed adapter at
+[`transport/index.ts`](../transport/index.ts) rather than duplicating those
+declarations.
 
 Each socket first exchanges one UTF-8 JSON identity record followed by LF:
 
@@ -356,21 +325,10 @@ empty name. Identity JSON is bounded at 1,024 bytes before LF. The adapter check
 the exact transport identifier, opposite role, and expected server name, and
 rejects additional fields. Identity admission has a five-second deadline; a
 client's configured connection deadline also applies. No Chord message reaches
-an accepted host before the adapter admits the identity. Old JSON-frame peers,
-unknown formats, wrong names, malformed UTF-8 and silent peers fail within a
-bound. The transport identifier is independent of Chord's protocol number:
-a matching Chord protocol number does not establish adapter compatibility.
-There is no old codec, fallback, or automatic protocol negotiation. Chord
-checks its own protocol number in the first message after the identity: Chord
-1.8.0 speaks protocol 4 and refuses a protocol 2 peer there, and a protocol 2
-peer refuses it in the same way. The client reports that refusal as
-`TransportProtocolError` with Chord's reason, for example
-`handshake: protocol 2, this host speaks 4`. The refusal admits no request.
-Processes on either side of a Chord protocol change share no link. The Agent's host client turns the refusal into
-an `unavailable` error that names the restart and starts no runner, and the
-manager and primary delivery identities change with the protocol, so retained
-managers and primary endpoints of the other release refuse by identity before
-a connection. The
+an accepted host before the adapter admits the identity. Chord then checks its
+own protocol number. A mismatch at either layer admits no request. The client
+reports a Chord mismatch as `TransportProtocolError` with Chord's reason. The
+Agent host client returns `unavailable` and does not start a runner. The
 connection deadline applies to the initial endpoint get, not subsequent feed
 hydration. The Agent client separately bounds feed setup and most connected requests at 60 seconds. Stop, release, timer cancellation, exact run-stop and compaction waits have 90 seconds. A command or a request that creates or resolves a new agent has seven minutes, to allow nested setup and project trust. Expiry ends the wait, not admitted native work. A mutation whose reply did not arrive has an unconfirmed outcome. A hydrated feed has no age limit. Client protocol-error
 reports retain their reason in connection failures and close notifications.
@@ -400,9 +358,9 @@ values, or complete observations. Larger exchanges need suitable limits at
 both peers. The server forwards its limits to each accepted link.
 
 The server assigns a unique connection principal with `kind: "connection"`.
-Supplied message fields never select that principal. Filesystem permissions,
-not the public name, enforce same-user access. Attach failure grants no
-authority to start or replace a host.
+Supplied message fields never select that principal. The listener checks the
+private directory's ownership before chmod and uses an owner-only socket.
+Filesystem permissions, not the public name, enforce same-user access.
 
 The server loads a facet that serves Endpoint and Feed. Client hosts load
 before acquiring references and connect their parent byte link explicitly.

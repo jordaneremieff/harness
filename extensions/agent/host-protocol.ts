@@ -9,7 +9,6 @@
  * by the public listener.
  */
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { unixSocketPath } from "../../transport/index.ts";
 import { type ClaimIdentity, claimPath } from "./claims.ts";
@@ -207,20 +206,6 @@ function serverIdFor(storageId: string, cwd: string): string {
 }
 
 /**
- * Choose a short socket directory. The public server binds
- * `<directory>/<serverId>.sock`, so the directory must keep the socket path
- * inside the platform limit. The private per-account paths come first.
- */
-function socketDirectory(agentDir: string, serverId: string): string {
-	const candidates = [join(agentDir, "durable-hosts"), join(tmpdir(), "pi-hosts"), join("/tmp", "pi-hosts")];
-	for (const directory of candidates) {
-		if (Buffer.byteLength(unixSocketPath(serverId, directory), "utf8") <= HOST_SOCKET_PATH_LIMIT_BYTES)
-			return directory;
-	}
-	throw new Error(`no Unix socket path within ${HOST_SOCKET_PATH_LIMIT_BYTES} bytes for durable host ${serverId}`);
-}
-
-/**
  * Derive the private host directory from the agent directory and the storage
  * identity. The key is stable for one storage and separate for a different
  * storage or working directory.
@@ -235,7 +220,7 @@ export function hostPaths(metadata: Pick<HostMetadata, "agentDir" | "storageId" 
 	return {
 		directory,
 		serverId,
-		socket: unixSocketPath(serverId, socketDirectory(metadata.agentDir, serverId)),
+		socket: unixSocketPath(serverId, join(metadata.agentDir, "durable-hosts")),
 		claim: claimPath(directory, identity),
 		identity,
 	};
