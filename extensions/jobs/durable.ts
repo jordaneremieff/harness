@@ -247,13 +247,17 @@ class LiveJob {
 	constructor(conversationId: number) {
 		this.conversationId = conversationId;
 	}
-	append(text: string, observer?: OutputMatch): MatchExcerpt | undefined {
-		if (!this.running) return;
-		const bytes = Buffer.from(text, "utf8");
-		const offset = this.end;
-		this.end += bytes.length;
-		this.tail.append(bytes);
-		return observer?.observe(bytes, offset);
+	outputHandler(literal: string | undefined, signal: AbortSignal, notify: (hit: MatchExcerpt) => void) {
+		const observer = literal === undefined ? undefined : new OutputMatch(literal);
+		return (text: string): void => {
+			if (!this.running) return;
+			const bytes = Buffer.from(text, "utf8");
+			const offset = this.end;
+			this.end += bytes.length;
+			this.tail.append(bytes);
+			const hit = !signal.aborted && observer?.observe(bytes, offset);
+			if (hit) notify(hit);
+		};
 	}
 	settle(endedAt: number): void {
 		this.running = false;
@@ -349,6 +353,10 @@ function jsonJob(job: CompletionJob): CompletionJob {
 	return JSON.parse(JSON.stringify(job)) as CompletionJob;
 }
 
+function matchField(input: { match?: string }): { match?: string } {
+	return input.match === undefined ? {} : { match: input.match };
+}
+
 function timeoutField(input: JobInput): { timeoutSeconds?: number } {
 	return input.timeoutSeconds === undefined ? {} : { timeoutSeconds: input.timeoutSeconds };
 }
@@ -366,7 +374,7 @@ function identityOf(input: JobInput): Pick<CompletionJob, "commandPreview" | "cw
 		(typeof input.conversationId === "number" ? `conversation:${input.conversationId}` : undefined);
 	return {
 		...(command === undefined ? {} : { commandPreview: commandPreview(command) }),
-		...(input.match === undefined ? {} : { match: input.match }),
+		...matchField(input),
 		...(cwd === undefined ? {} : { cwd }),
 		...(owner === undefined ? {} : { owner }),
 	};
@@ -783,7 +791,6 @@ export function createJobsContribution(options: { source: string }): DurableCont
 					const env = await jobEnvironment(runtime, context);
 					if (env === undefined) return;
 					const opened = live.open(id, input.conversationId);
-					const observer = input.match === undefined ? undefined : new OutputMatch(input.match);
 					let matchDelivery: Promise<void> | undefined;
 					const exec = await env.exec(
 						commandPrefix ? `${commandPrefix}\n${input.command}` : input.command,
@@ -792,16 +799,15 @@ export function createJobsContribution(options: { source: string }): DurableCont
 							env: {},
 							inheritEnv: true,
 							...(input.timeoutSeconds === undefined ? {} : { timeout: input.timeoutSeconds }),
-							onOutput: (text) => {
-								const hit = opened.append(text, runtime.signal.aborted ? undefined : observer);
-								if (hit) matchDelivery = admitMatch(runtime, String(id), hit, context);
-							},
+							onOutput: opened.outputHandler(input.match, runtime.signal, (hit) => {
+								matchDelivery = admitMatch(runtime, String(id), hit, context);
+							}),
 						},
 						withAbortSignal(runtime.signal, context),
 					);
 					const endedAt = runtime.now();
 					live.settle(id, endedAt);
-					if (matchDelivery) await matchDelivery;
+					await matchDelivery;
 					// An abort mark ends this invocation; the abort handler commits the terminal state.
 					if (runtime.signal.aborted) return;
 					const result = resultOf(exec, startedAt, endedAt, opened.end);
@@ -972,7 +978,7 @@ export function createJobsContribution(options: { source: string }): DurableCont
 					conversationId: api.conversationId,
 					command: args.command,
 					preview: commandPreview(args.command),
-					...(args.match === undefined ? {} : { match: args.match }),
+					...matchField(args),
 					...(api.env === undefined ? {} : { cwd: api.env.cwd }),
 					owner: `${host.storageId}:${api.conversationId}`,
 					createdAt,

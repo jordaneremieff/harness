@@ -211,17 +211,18 @@ function nonEmpty(value: unknown): string | undefined {
 }
 
 /** The exact admitted reference stays one line of JSON; other receipt fields do not repeat it. */
-function resultLine(value: Record<string, unknown>): string | undefined {
-	const result = record(value.result);
+function resultLine(value?: Record<string, unknown>): string | undefined {
+	const result = record(value?.result);
 	if (!result) return undefined;
 	return `Result: ${JSON.stringify(result)}`;
 }
 
-function placementLine(value: Record<string, unknown>): string | undefined {
-	if (value.placement === "placed") return "Placement: placed.";
-	if (value.placement === "unplaced")
+function placementLine(value?: Record<string, unknown>): string | undefined {
+	const placement = value?.placement;
+	if (placement === "placed") return "Placement: placed.";
+	if (placement === "unplaced")
 		return "Placement: unplaced. The recipient is busy; the input is placed when its current tool round ends.";
-	if (value.placement === "withdrawn")
+	if (placement === "withdrawn")
 		return "Placement: withdrawn. The input is not in the recipient's inbox or transcript; send it again if it is still needed.";
 	return undefined;
 }
@@ -419,7 +420,6 @@ function receiptFacts(
 }
 
 export function dispatchReceiptText(value: unknown, kind: DispatchReceiptKind = "spawn"): string {
-	if (typeof value === "string") return value;
 	const receipt = record(value);
 	if (!receipt || receipt.outcome === "failed") return controlText(value);
 	const status = record(receipt.status);
@@ -429,8 +429,8 @@ export function dispatchReceiptText(value: unknown, kind: DispatchReceiptKind = 
 	const selection = record(receipt.selection);
 	const facts = receiptFacts(receipt, status, profile, creation);
 	const { handle, identity, name, cwd, created, availability } = facts;
-	const result = resultLine(receipt) ?? (admission === undefined ? undefined : resultLine(admission));
-	const placement = placementLine(receipt) ?? (admission === undefined ? undefined : placementLine(admission));
+	const result = resultLine(receipt) ?? resultLine(admission);
+	const placement = placementLine(receipt) ?? placementLine(admission);
 	const snapshotError = nonEmpty(receipt.snapshotError);
 	const spawn = kind === "spawn";
 	const lines = [
