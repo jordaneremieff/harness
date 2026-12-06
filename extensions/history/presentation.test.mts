@@ -219,7 +219,6 @@ describe("history_read cards", () => {
 		const sm = SessionManager.inMemory();
 		const id = sessionUser(sm, "日本語テスト");
 		const value = readHistory(sm, { entryId: id, pointer: "/message/content" });
-		assert.equal(value.bytes, 18);
 		assert.equal(value.totalCodeUnits, 6);
 		const shown = screen(
 			renderReadResult(toolResult(value), { expanded: false, isPartial: false }, theme, { isError: false }),

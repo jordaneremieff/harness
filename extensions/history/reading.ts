@@ -120,18 +120,7 @@ const SEARCH_STOPS: Record<string, string> = {
 };
 
 export function historySearchText(value: RecordValue): string {
-	const {
-		notice: _notice,
-		coverage: _coverage,
-		excluded,
-		nodesVisited,
-		candidatesVisited,
-		slotsVisited,
-		scannedBytes,
-		skipped,
-		matches,
-		...page
-	} = value;
+	const { excluded, nodesVisited, candidatesVisited, slotsVisited, scannedBytes, skipped, matches, ...page } = value;
 	const status = String(page.status);
 	const limits: string[] = [];
 	if (status !== "ancestry_exhausted")
@@ -148,21 +137,17 @@ export function historySearchText(value: RecordValue): string {
 		...(status === "scan_limit" ? { scannedBytes } : {}),
 		...(excluded ? { excluded } : {}),
 		...(hasSkips ? { skipped: skips } : {}),
-		matches: (matches as RecordValue[]).map(({ action: _action, ...match }) => match),
+		matches,
 	});
 }
 
-export function historyReadText(value: RecordValue): string {
-	const { notice: _notice, offsetUnit: _offsetUnit, bytes: _bytes, ...page } = value;
-	return escapeJson(page);
-}
-
 /** Use the full envelope so presentation does not change page boundaries. */
-export function fits(value: unknown, cap: number): boolean {
-	return Buffer.byteLength(JSON.stringify(toolResult(value)), "utf8") <= cap;
+export function fits(value: RecordValue, cap: number, text?: (value: RecordValue) => string): boolean {
+	return Buffer.byteLength(JSON.stringify(toolResult(value, text)), "utf8") <= cap;
 }
-export function finish(value: RecordValue, cap: number) {
-	if (!fits(value, cap)) throw new Error("Output metadata exceeds the byte limit. Select a smaller field or page.");
+export function finish(value: RecordValue, cap: number, text?: (value: RecordValue) => string) {
+	if (!fits(value, cap, text))
+		throw new Error("Output metadata exceeds the byte limit. Select a smaller field or page.");
 	return value;
 }
 /** Copy the bounded metadata fields a record exposes at `prefix`. */

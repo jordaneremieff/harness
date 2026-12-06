@@ -10,6 +10,7 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { LIMITS, readHistory, searchHistory, toolResult, type HistorySource } from "./core.ts";
+import { historySearchText } from "./reading.ts";
 import history from "./index.ts";
 
 type Result = ReturnType<typeof searchHistory>;
@@ -221,7 +222,7 @@ test("control-heavy output fits the complete wire JSON cap and has useful contin
 	assert.ok(Buffer.byteLength(JSON.stringify(toolResult(read))) <= 4096);
 	assert.ok(Number(next(read).offset) > 0);
 	const search = searchHistory(sm, { query: "\u0001", maxOutputBytes: 4096 });
-	assert.ok(Buffer.byteLength(JSON.stringify(toolResult(search))) <= 4096);
+	assert.ok(Buffer.byteLength(JSON.stringify(toolResult(search, historySearchText))) <= 4096);
 	assert.equal(search.status, "output_limit");
 	assert.ok(search.next);
 	assert.ok(matches(search).length > 0);
@@ -793,14 +794,12 @@ test("argument search finds an edit argument that text search cannot reach, and 
 	assert.equal(text.mode, undefined);
 	assert.equal(typeof text.slotsVisited, "number");
 	assert.equal(text.nodesVisited, undefined);
-	assert.match(String(text.coverage), /tool arguments, images and other fields are not searched/);
 
 	const found = searchHistory(sm, { query: "argument-only-token", mode: "arguments" });
 	assert.equal(found.status, "ancestry_exhausted");
 	assert.equal(found.mode, "arguments");
 	assert.equal(found.slotsVisited, undefined);
 	assert.deepEqual(found.skipped, { depth: 0, pointerLength: 0 });
-	assert.match(String(found.coverage), /Argument search covers string values/);
 	assert.equal(argumentMatches(found).length, 1);
 	const [hit] = argumentMatches(found);
 	assert.equal(hit.entry.id, calls);

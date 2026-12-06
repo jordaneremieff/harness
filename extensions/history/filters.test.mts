@@ -90,7 +90,6 @@ test("source selection uses raw entry kinds and roles, not model-facing user con
 	}
 	assert.equal(searchHistory(sm, {}).filter, undefined);
 	assert.equal(searchHistory(sm, {}).excluded, undefined);
-	assert.match(String(searchHistory(sm, { filter: { source: "user" } }).notice), /metadata only/);
 });
 
 test("tool filters match exact result names and strictly true stored errors", () => {

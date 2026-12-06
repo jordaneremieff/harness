@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { LIMITS, searchHistory, toolResult, type HistorySource } from "./core.ts";
+import { historySearchText } from "./reading.ts";
 
 function message(
 	id: string,
@@ -150,7 +151,7 @@ function collectFilteredPages(
 		assert.equal(result.visited, calls - before);
 		assert.ok(Number(result.scannedBytes) <= 2048);
 		assert.ok(Number(result.slotsVisited) <= LIMITS.slots);
-		assert.ok(Buffer.byteLength(JSON.stringify(toolResult(result))) <= 4096);
+		assert.ok(Buffer.byteLength(JSON.stringify(toolResult(result, historySearchText))) <= 4096);
 		assert.deepEqual(result.filter, filter);
 		for (const hit of result.matches as { entry: { id: string }; pointer: string; offset?: number }[])
 			actual.push({ id: hit.entry.id, pointer: hit.pointer, ...(query === undefined ? {} : { offset: hit.offset }) });
