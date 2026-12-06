@@ -1,15 +1,13 @@
 # Work references
 
-This package-level contract lets an extension report that a session used a
-stored work item that other sessions can also use, such as a published document
-or a handover. A consumer can then find live sessions that work on the same
-items even when they run in different repositories or folders. Producers and
-consumers implement the contract with their own code. No slice imports another,
-shares a runtime module, or reads another slice's tool output or store.
+Extensions report shared work items so Agent can find related live sessions
+across repositories and folders. Implement this contract locally. Do not share
+a runtime module, import another slice, or read its tool output or store.
 
 ## Event and shape
 
-Copy this shape locally into each participating slice.
+`harness:work-reference` carries this process-local JavaScript object on
+`pi.events`. Only version `1` is defined.
 
 ```ts
 type WorkReferenceEvent = {
@@ -21,13 +19,8 @@ type WorkReferenceEvent = {
 };
 ```
 
-- `harness:work-reference` carries `WorkReferenceEvent` on the public
-  `pi.events` bus.
-
-The payload is a process-local JavaScript object. Only version `1` is defined.
-Consumers treat `kind` and `id` as opaque strings: two events name the same item
-when both are equal. A title is display text from the producer and never
-identifies an item.
+Consumers treat `kind` and `id` as opaque strings. Both must match to identify
+the same item. The producer's title is for display only.
 
 ## Current kinds
 
@@ -60,8 +53,7 @@ consumer needs no change.
 3. Treat a reference as the session's report, not as verified use or as a
    grant of authority over the item or the other session.
 
-The Agent extension is the current consumer. It keeps each ordinary session's
-newest distinct references, publishes them in the session's presence record,
-and shows live sessions that share a reference in per-run context,
-`agent_intent` reads, and `/agent`'s Related efforts view. See the
+Agent publishes references in the ordinary session's presence record and
+shows related live sessions in per-run context, `agent_intent` reads, and
+`/agent`'s Related efforts view. See the
 [Agent README](../../extensions/agent/README.md#efforts-presence-and-intent).

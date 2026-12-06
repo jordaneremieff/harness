@@ -1,17 +1,11 @@
 # Emission grammar
 
-This repository-level convention defines how every harness extension presents
-what it emits to a person: tool cards, message cards, notifications and the
-transcript replays of those cards. Pi's built-in tool and message components
-set the reference grammar; this document names the parts that every slice
-follows, so a reader meets one visual language across Pi and the harness.
-
-Each extension implements the grammar with its own code. No runtime module is
-shared, no slice imports another, and no consumer parses a sibling's rendered
-text. [Tool display](tool-display.md) owns how renderer references travel to
-the agent dashboard and the attached terminal; this document owns what those
-renderers draw. [Status keys](status-keys.md) own the footer, and
-[operator views](operator-panels.md) own panels.
+Every harness extension follows Pi's presentation grammar for tool cards,
+message cards, notifications and retained transcripts. Each slice implements
+its own renderers without shared runtime code, sibling imports or parsers for
+sibling output. [Tool display](tool-display.md) routes renderer references;
+[status keys](status-keys.md) cover the footer and
+[operator views](operator-panels.md) cover panels.
 
 ## Channels
 
@@ -52,14 +46,10 @@ not an effect, and a read is not a change.
 
 ## Tool card
 
-Every harness tool registers its own renderers. Pi's fallback card for a tool
-without them shows raw `key=value` arguments and counts logical lines, so one
-compact JSON result can fill the screen without a hint.
-
-Pi draws the shell: one blank row above, then a box with Pi's horizontal
-padding and one row of vertical padding on the pending, success or error
-background. Renderers draw only the content inside it and keep the default
-`renderShell`. The card has these parts, in this order:
+Every harness tool registers its own renderers. Keep the default `renderShell`:
+Pi draws the leading blank row and box with its horizontal padding, one row of
+vertical padding and the pending, success or error background. Draw only the
+content inside, in this order:
 
 1. **Call line.** The registered tool name in `toolTitle` bold, one space,
    then the subject in `accent`. A short range or limit that Pi's built-ins
@@ -93,10 +83,9 @@ with progress in `muted`; the outcome line appears when the result is final.
 
 ## Message card
 
-A message card is a custom message with `display: true` and a renderer that
-the owning extension registers with `pi.registerMessageRenderer`. A displayed
-custom type without a renderer is a defect: Pi's default box would show the
-raw model text.
+For each displayed custom type (`display: true`), the owning extension
+registers a renderer with `pi.registerMessageRenderer`. Without one, Pi shows
+raw model text in the default box.
 
 The renderer returns a box with Pi's `outputPad` horizontally and one row
 vertically on `customMessageBg`; Pi adds the blank row above. Inside it:
@@ -259,11 +248,9 @@ receives.
 
 ## Transcripts
 
-The agent dashboard and the attached terminal draw each retained tool call
-with the owning renderers, Pi's shell and the hint, as the main session does.
-When an extension registers a tool under a built-in name, its published
-renderers replace the built-in renderer field by field, as Pi does for that
-registration (see [Tool display](tool-display.md#agent-dashboard-resolution)).
+The agent dashboard and attached terminal replay cards with the owning
+renderers, Pi's shell and the hint. [Tool display](tool-display.md#agent-dashboard-resolution)
+defines resolution, including overrides of built-in renderers.
 
 ## Exceptions
 
@@ -277,7 +264,6 @@ Each exception names the platform fact that forces it.
   collapsed; `grep`, `find` and `ls` count logical lines). Harness cards follow
   the generic rule of Pi's newest renderers, codemode and MCP: five visual
   lines with a counted hint.
-- **Panels and status keys** follow their own conventions.
 
 ## Verification
 

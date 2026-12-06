@@ -1,19 +1,10 @@
 # Application messages
 
-This package-level contract gives applications one message format for the
-conversation that opened them. An application is an extension that serves a
-person outside the chat, such as the Markdown reader's Ask card. Each application places its own messages through Pi and
-follows its own replies with its own code, so it works whether or not any
-other extension is loaded. An extension that wants to show these messages
-reads them from Pi as every application writes them. No extension imports
-another, and no application depends on another extension to send or to
-receive a reply.
-
-The Markdown reader sends Ask requests that expect a final reply. Editor sends a
-request about a workspace thread to a selected ordinary session and marks it
-`reply: "final"`. Editor follows its own replies and posts the final answer to
-that thread unless the session already posted it through `editor reply`. The
-agent extension displays both applications' messages.
+An application serves a person outside the chat, such as the Markdown reader's
+Ask card or an Editor workspace thread. It sends messages through Pi and tracks
+its own replies without depending on another extension. Editor posts the final
+answer to the thread unless the session already used `editor reply` for the
+request.
 
 ## Message
 
@@ -41,8 +32,8 @@ type ApplicationMessageDetails = {
 };
 ```
 
-The message has `display: true`, these `details`, and text content of exactly
-two parts: the header line, one blank line, and the body.
+Set `display: true` and use these `details`. The text is one header line, one
+blank line, then the body.
 
 ```text
 [<application>] #<reference> · follows #<reference> · <subject> · <place> · reply in your final message
@@ -65,15 +56,11 @@ A place is exact: the model acts on it. An application that cannot represent
 its place within these limits refuses the request and says why; it never
 shortens or alters the place.
 
-The stored message never changes after placement. Standing explanation and
-guidance are added to the model's view of the context, never to the stored
-message.
-
 ## Standing explanation and guidance
 
 Each application adds standing text in its own Pi `context_with_system`
-handler. It changes only the application messages in the request, leaves
-system messages in place, and never edits the stored session:
+handler. Change only application messages in the model's request. Leave
+system messages in place and keep the stored messages unchanged after placement:
 
 - The first application message in the request's messages, from any source,
   receives this explanation directly after its header line and one blank line,
@@ -102,15 +89,11 @@ removes the first message, the next remaining message carries the text.
 
 ## Placement
 
-The application sends each message with `triggerTurn: true` and
-`deliverAs: "followUp"`. An idle session starts a run for it. A busy session
-places it when the current work ends, under the operator's follow-up mode.
-`pi.sendMessage` returning means that Pi queued or placed the message, not that
-Pi answered it.
-
-The application sends only from its own request handling, never from inside a
-Pi boundary handler, so a message never arrives between a boundary's preview
-and that boundary's handlers.
+Send with `triggerTurn: true` and `deliverAs: "followUp"`. Pi starts a run
+if idle or queues the message until current work ends, under the operator's
+follow-up mode. Return from `pi.sendMessage` confirms placement or queueing,
+not an answer. Send only from the application's request handler, never from
+a Pi boundary handler, so the message never arrives between preview and handlers.
 
 Pi can drop a queued message: interactive Escape clears the queue before it
 stops the run. Pi can also keep one: a run stopped without that clear leaves

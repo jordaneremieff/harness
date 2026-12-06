@@ -1,40 +1,27 @@
 # Durable capability contributions
 
-Agent sessions run on Pi Durable (`@earendil-works/pi-durable`). A Durable
-conversation receives tools, prompt sections, hooks, wrappers, and tasks only
-from native Durable extensions. This contract lets an extension slice supply its
-native form beside its ordinary entrypoint. The agent session host collects
-those forms from the same configured extension set that a primary Pi session
-loads at that working directory.
-
-The contract is package-level and structural. No slice imports another slice or
-a shared module to satisfy it. Each slice copies the members it uses from the
-[Shape](#shape) block below, and updates those copies when the block changes.
+Durable conversations receive tools, prompt sections, hooks, wrappers and tasks
+only from native Pi Durable extensions. An extension slice supplies its native
+form beside its ordinary entrypoint. Each slice copies the members it uses from
+[Shape](#shape) and keeps them current, without importing another slice or a
+shared module.
 
 ## Bootstrap
 
-1. The agent session host creates Pi's public cwd-bound services with
-   `createAgentSessionServices()` and passes its own `EventBus` through
-   `resourceLoaderOptions.eventBus`. Pi's resource loader then runs every
-   configured extension factory with the settings, package routing, and
-   project-trust resolution of a primary session at that directory.
-2. An extension with a Durable form emits one contribution from its factory,
-   synchronously:
-
-   ```ts
-   pi.events.emit("durable:contribution", contribution);
-   ```
-
-3. The host subscribes before loading and installs the contributions of the
-   loaded extension set. It matches each contribution's `source` to the
-   resolved paths of Pi's loaded extensions. A descriptor in `display` is kept only when its
-   entry resolves to a file inside the source's directory; a refused descriptor
-   is reported and the contribution still installs. A configured extension that emits
-   nothing has no Durable form. The host names it in agent status and in the
-   agent's prompt; it never substitutes ordinary execution for it. Loader
-   failures are a separate `inventory.failed` list, not ordinary-only extensions.
-4. In an ordinary Pi session no host listens on the channel, and the emission
-   has no effect.
+1. The host subscribes before it calls Pi's public `createAgentSessionServices()`.
+   It supplies its bus through `resourceLoaderOptions.eventBus`. Pi loads the
+   configured factories with the cwd, settings, package routing and project
+   trust of a primary session at that directory.
+2. Each factory with a native form calls
+   `pi.events.emit("durable:contribution", contribution)` once, synchronously.
+   An ordinary session has no listener and the emission has no effect.
+3. The host matches `source` against resolved loaded extension paths and installs
+   the matches. It reports a refused `display` entry without dropping the
+   contribution; the entry must resolve to a file inside the source's directory.
+   Loaded extensions without a contribution appear in agent status and the
+   prompt as ordinary-only. The host does not run their ordinary lifecycle.
+   Loader failures are a separate `inventory.failed` list, not ordinary-only
+   extensions.
 
 ## Shape
 
@@ -207,21 +194,19 @@ interface DurableCommandCall {
 
 ## Live activity
 
-A contribution can present active work it already tracks in memory. Its optional
-`liveActivity()` getter receives the same host object as `create()`. Keep the
-getter synchronous and pure: do not read Durable storage, start work, or create
-a listener. Add and remove items at work boundaries covered by existing host
-publications. Work that starts and ends between publications is not observed.
-The host uses the registered contribution name as `source`, not producer data.
+`liveActivity()` exposes active work already tracked in memory. It receives the
+same host as `create()`. Keep it synchronous and pure: do not read Durable
+storage, start work or create a listener. Add and remove items at work
+boundaries covered by existing host publications. Work wholly between
+publications is not observed. The host supplies `source` from the registered
+contribution name.
 
-The existing writer-bound changes feed carries the optional projection inside
-its live view for an opted-in creating lineage. The host checks that lineage
-against the storage's creating owners. The scope selects display data; it does
-not authenticate an ordinary session separately from the local transport. The
-base view and its catalogue record do not contain the projection. A peer that
-does not opt in receives the same base view as before. The ordinary manager
-opts in at feed setup only if the creating session has a local registration or
-one in progress. A feed already open without that scope stays unscoped.
+The projection appears only in the live view of a changes feed bound to the
+writer, and only by request. The host checks the scope against the storage's
+creating owners. That check selects display data, not a separate transport
+identity. The ordinary manager opts in at feed setup only if the creating
+session has a local registration or one in progress. A feed already open
+without that scope stays unscoped.
 
 An ordinary session receives full replacements on its Pi event bus:
 
@@ -236,9 +221,9 @@ interface LiveActivityReplacement {
 ```
 
 Use `sessionId` to bind the ordinary registration and `source` plus `storageId`
-to select the group to replace. Items use storage-local positive conversation
-IDs, source-local string IDs, and a nonnegative integer start time in Unix
-milliseconds. The host joins `agentName` from an exact conversation row in the
+to select the group to replace. Items use positive conversation IDs within the
+storage, string IDs within the source, and nonnegative integer start times in
+Unix milliseconds. The host joins `agentName` from an exact conversation row in the
 same published view, if present. The host admits up to eight items per storage,
 with source names and IDs of up to 128 UTF-16 code units, labels up to 160, and
 agent names up to 80. The projection has a 4 KiB JSON budget. It is omitted if
@@ -259,9 +244,9 @@ read well alone, such as a command preview: the view shows them as given.
 
 ## Independent command admission
 
-An ordinary extension command starts independent background work without a model
-acknowledgment through this package-level contract. It does not call a sibling
-agent tool, import sibling source, or encode structured input in command text.
+An ordinary extension command uses this contract to start independent work
+without a model acknowledgment. It does not call a sibling agent tool, import
+sibling source, or encode structured input in command text.
 
 ```ts
 interface IndependentCommandInput {
@@ -308,23 +293,22 @@ if (providers.length !== 1) {
 const receipt = await providers[0](input);
 ```
 
-Discovery has no asynchronous effects. No provider and multiple providers fail
-before launch. The Durable contribution host exposes the same function as
-`host.launchIndependent`. When either execution field is explicit, the caller
-requires `supportsExecutionOverride === true` before launch. This prevents an
-older provider from silently ignoring an override. No new model tool or slash
-command is registered.
+Discovery has no asynchronous effects. The Durable host exposes the same
+function as `host.launchIndependent`. If either execution field is explicit,
+require `supportsExecutionOverride === true` before launch. This contract
+registers no model tool or slash command.
 
-The host reads fresh cwd-bound Pi settings after normal project-trust
-resolution. Without a model override, it resolves `enabledModels` through
+The host reads fresh Pi settings for the working directory after it resolves
+project trust. Without a model override, it resolves `enabledModels` through
 Pi's public scope resolver, prefers a saved default inside that scope, and
 otherwise uses its first model. With no resolved scope, Pi's public SDK
 supplies model fallback. An explicit model must match exactly in the available
 catalog and, if `enabledModels` is nonempty, in its resolved scope. No fallback
 applies to an unavailable explicit model. An explicit thinking level overrides
 the scope suffix; otherwise the suffix for the selected model takes precedence
-over Pi's per-model and global defaults. An unprompted in-memory SDK session
-applies those defaults and model capability limits, then is disposed. The host
+over Pi's defaults for the model and its global defaults. An unprompted
+in-memory SDK session applies those defaults and model capability limits,
+then is disposed. The host
 neither prompts that session nor writes model defaults. It does not inherit
 invocation flags or caller model/thinking.
 
@@ -334,12 +318,12 @@ any execution overrides), and evaluated project trust before opening it. A
 session-only trust answer remains session-only; the host carries its evaluated
 result without writing it into the trust store. Replay uses those retained
 choices and rejects different command input or execution overrides. The
-owning contribution commits replay-safe native work keyed by `invocationId` and
-rejects conflicting data before returning its admission text.
+owning contribution keys native work by `invocationId` for safe replay and
+rejects conflicting data before it returns admission text.
 
-Admission uses the existing independent host process and command dispatch. It
-never uses answer-bearing task submission, a Reporter, a check-in, or a parent
-status subscription. The temporary launch link closes after command admission;
+Admission uses the independent host process and command dispatch. It never
+submits a task that expects an answer, uses a Reporter or check-in, or
+subscribes to parent status. The temporary launch link closes after admission;
 caller exit does not cancel committed work. `creatorId` is provenance for
 discovery and trust routing only, not a result destination.
 

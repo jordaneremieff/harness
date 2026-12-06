@@ -1,21 +1,13 @@
 # Extension configuration contract
 
-This package-level contract gives the operator one machine document for harness
-configuration, per-field `PI_*` environment overrides, one inspection view, and
-one generic editor, while every extension stays an independent slice. It defines
-file, data, and event shapes, not shared code. Each participating slice
-implements its own side in its own files. Do not create a shared runtime module,
-import another slice, or copy another slice's implementation as a dependency.
+Each participating extension implements this file, data, and event contract in
+its own slice. Do not share a runtime module, import another slice, or copy
+another slice's implementation as a dependency. Declarations, defaults,
+validation, and runtime application stay with each owner.
 
-The contract has two consumers. The registry is a read-only projection of the
-publications below. The [config extension](../../extensions/config/README.md)
-is the generic editor and the one writer of the machine document: it reads the
-same publications, writes the document under the rules in [Writes](#writes),
-and learns each owner's judgement of a proposed value from that owner's ordinary
-publication. Owners implement only this contract; neither consumer needs code
-in an owner, so either consumer can be removed without leaving code behind in
-the owners. Owners keep the meaning of their settings: declarations, validation,
-defaults, cross-field checks, and runtime application stay in the owning slice.
+The registry and the [config extension](../../extensions/config/README.md) read
+owner publications. Only Config [writes](#writes) the machine document. Neither
+consumer requires special code in an owner.
 
 Public Pi settings, provider configuration, project trust, and MCP configuration
 remain host-owned surfaces; consuming them does not create a harness
@@ -52,10 +44,8 @@ mechanism without amending this document first.
 Settings tune an extension while Pi loads it. This contract defines no
 extension-wide `enabled` key; to turn a whole extension off, stop loading it as
 described in [Turn an extension off](../architecture.md#turn-an-extension-off).
-The description of a setting that switches behaviour off or selects a mode
-states what the setting gates and what stays available. That description
-reaches the README table and the registry row, so an agent can answer from
-either without reading the slice's source.
+For an off switch or mode, describe what it gates and what stays available. The
+README table and registry both show that description.
 
 ## Settings and resolution
 
@@ -167,48 +157,25 @@ type SettingsPublication = {
 };
 ```
 
-The local snapshot adds the slice's typed `values`, which may hold an accepted
-secret. `values` never leaves the slice. `declaration` is the plain data of the
-[declaration](#declaration) below, so a consumer learns types, choices, bounds,
-value schemas, defaults, secrecy, and application timing from the owner without
-importing it.
+The local snapshot also contains typed `values`, including accepted secrets.
+`values` never leaves the slice.
 
 ## Declaration
 
 Each configuration-reading slice owns `extensions/<slice>/settings.ts`. It
-exports `settings`, a plain-data declaration, and the slice's own
-`readSettings` and `publishSettings` functions. The module may also hold the
-slice's validators and helpers. Importing the module performs no file,
-environment, registration, or other runtime work; only constant construction
-runs at import time. Runtime entrypoints and helpers of the slice import these
-functions from the module; nothing outside the slice does, except the
-repository check and conformance test described below.
+exports `settings`, a plain-data object with `slice` and `fields`, and the two
+functions below. The module may hold local validators and helpers. At import
+time, construct constants only: no file reads, environment reads, registration,
+or other runtime work. Only the owning slice's runtime entrypoints and helpers,
+the repository check, and the conformance test import this module.
 
 ```ts
-export const settings = {
-  slice: "policy",
-  fields: {
-    dir: {
-      type: "path",
-      env: "PI_POLICY_DIR",
-      description: "Private directory for rules, approved data, and telemetry.",
-      defaultText: "<agentDir>/policy",
-      apply: "reload",
-    },
-    mode: {
-      type: "enum",
-      env: "PI_POLICY_MODE",
-      choices: ["observe", "notice", "annotate", "enforce"],
-      default: "observe",
-      description: "Machine mode. observe records facts and candidate effects only; notice adds operator notices; annotate adds model guidance; enforce also applies approved denials and corrections. No mode unloads the extension. An ordinary --policy-mode flag overrides it for that session.",
-      apply: "reload",
-    },
-  },
-} as const;
 type ReadOptions = { agentDir: string; env?: Readonly<Record<string, string | undefined>> };
 export function readSettings(options: ReadOptions): Snapshot;
 export function publishSettings(bus: SettingsBus, options: ReadOptions): () => void;
 ```
+
+See [Policy's declaration](../../extensions/policy/settings.ts) for an example.
 
 Field entries carry `type`, `env` (always explicit and equal to the
 `PI_<SLICE>_<KEY>` name above), `description`, `apply` (see
@@ -217,9 +184,8 @@ JSON value the reader uses), `defaultText` (README text for a default the slice
 derives at run time), `secret`, `absolute`, `min`, `max`, `minLength`,
 `maxLength`, `choices`, and `schema`. A field has at most one of `default` and
 `defaultText`. Semantic checks and derivations live in the slice's reader code,
-not in the plain declaration. Without injected `env`, a read uses the current
-`process.env`. A slice applies its own cross-field checks inside its
-publication; `publishSettings` takes no validation callback.
+not in the declaration. Without injected `env`, a read uses the current
+`process.env`. `publishSettings` takes no validation callback.
 
 ### Value schemas
 
@@ -300,11 +266,9 @@ every publication, including `PI_HARNESS_FILE`; it keeps no copy of the
 environment. The editor relies on this to obtain an owner's judgement of a
 proposed document (see [Writes](#writes)).
 
-A publication is a configuration snapshot, not proof that a running runtime
-applied a value. It carries no execution capability, secret value, or local
-`values`. A slice has one publisher; a reload recreates it. A publication holds
-at most 128 records and 385 diagnostics and serializes to at most 262144
-bytes.
+A publication carries no execution capability, secret value, or local `values`.
+A slice has one publisher; a reload recreates it. A publication holds at most
+128 records and 385 diagnostics and serializes to at most 262144 bytes.
 
 The registry consumer keeps one collection per registry runtime: it
 subscribes to `harness:settings:publish` before it emits its first request,
@@ -424,18 +388,10 @@ the rows.
   override), `PI_SESSION_ID`, `PI_HARNESS_FILE`, `PI_CODEMODE_MAX_WORKERS`,
   `PI_OFFLINE` (Pi's own offline mode), `PI_PROGRAM_STATUS` (Pi's own
   terminal status reports), and `PI_*_TEST_*` are not settings.
-- `scripts/settings-contract.test.mts`, part of `npm test`, discovers every
-  `extensions/*/settings.ts` and runs its `readSettings` and `publishSettings`
-  against the cases of this contract with temporary agent directories and a
-  fake synchronous bus: defaults, document values, environment precedence,
-  invalid input, rejection outside declared bounds and acceptance at each
-  inclusive bound in each applicable source, absolute paths, unknown keys and
-  their diagnostic limit, invalid-key placeholders, Unicode-safe unknown-key
-  truncation with intact publication records and diagnostics, secrets,
-  malformed and missing documents, a
-  section that is not an object, relative and absolute `PI_HARNESS_FILE`, the
-  publication handshake with its declaration, a publisher that follows a
-  changed `process.env` `PI_HARNESS_FILE` at its next request, and unsubscribe.
+- The [settings conformance test](../../scripts/settings-contract.test.mts),
+  part of `npm test`, exercises `readSettings` and `publishSettings` for every
+  `extensions/*/settings.ts` with temporary agent directories and a synchronous
+  test bus.
 - Slice-local tests cover slice-specific semantics: session flags, semantic
   checks, derived defaults with an overridden dependency, cross-field
   publication checks, and structured validators. No slice test imports another

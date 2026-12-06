@@ -1,30 +1,11 @@
 # Development workflow
 
-The normal path is: implement, verify what the change can break, commit to
-`main`.
-
-```bash
-# in the main checkout, or in a branch worktree you created for isolation
-node --test <changed and consumer test files>
-git commit
-```
-
-`main` is the only source and the only published branch. Keep it fit to
-activate: land coherent states only. Three further acts are separate from the
-commit and from each other:
-
-- A [trial](#trial) runs a candidate checkout in one Pi process.
-- [Activation](#activate) makes a commit of `main` the code that new Pi
-  processes load.
-- [Publication](#publication-content-review) pushes `main` to its remote when
-  the operator's current direction permits a push.
+Implement, verify what the change can break, and land a coherent commit on
+`main`, the only published branch. [Trial](#trial), [activation](#activate)
+and [publication](#publication-content-review) are separate acts.
 
 A change is complete when it is accepted, on `main`, and active where the
-outcome needs running code. Report publication as its own state. There is no
-promotion command, no gate selection, and no sibling reconciliation.
-Independent work does not wait for another session; the
-[shared acts](#shared-acts) name the only points that need a look at other
-work.
+outcome needs running code. Report publication separately.
 
 ## Branches and worktrees
 
@@ -63,18 +44,11 @@ of a push.
 
 ## Checks
 
-- `npm test` runs every `*.test.mts` file matched by the inventory in
-  `package.json` with bounded concurrency; `npm run check` fails when a tracked
-  test file is outside that inventory. `npm run test:coverage` adds Node's
-  coverage report for diagnosis. `npm test` keeps Node's compile cache in
-  `node_modules/.cache/node-compile-cache` unless `NODE_COMPILE_CACHE` names
-  another directory; `test:coverage` turns the cache off, because code read
-  from the cache makes V8 coverage less precise.
-- `npm run check` also verifies slice isolation, settings declarations, and the
-  pillar inventory.
-- `npm run typecheck`, `npm run lint`. The lint script also fails on a file
-  that differs from the configured formatter; `npm run format` rewrites the
-  TypeScript sources in that format.
+- `npm test` uses the inventory in [`package.json`](../../package.json).
+  `npm run check` enforces that inventory, slice isolation, settings declarations
+  and the pillar inventory. Use `npm run test:coverage` for diagnosis; it
+  disables the Node compile cache for accurate coverage.
+- `npm run typecheck` and `npm run lint` check TypeScript and its format.
 - `node scripts/select-tests.mts <repository-relative-path> [...]` or
   `node scripts/select-tests.mts --range <revision-range>` prints sorted test
   paths from current tracked and non-ignored source: same-directory tests and
@@ -146,10 +120,9 @@ waits for none, apart from the [shared acts](#shared-acts).
    - Where those conditions are unknown, or no landing covered an interaction
      (two efforts in one slice, the consumers of a shared module or helper),
      check that interaction.
-   - Run the full suite once when the range changes something whose reach
-     focused checks do not bound and no applicable full-suite result exists.
-   - Judge a failure against its contract. A pass on rerun stays unexplained
-     until a cause is identified.
+   - Run the full suite once when focused checks do not bound the range's
+     reach and no applicable full-suite result exists.
+   - A pass on rerun does not explain a failure.
 3. **Settle old and new.** When the range changes a host operation identity, a
    stored format, or a contract with the Pi host or Durable runtime, do this
    before the switch:
@@ -190,14 +163,10 @@ waits for none, apart from the [shared acts](#shared-acts).
    the changed behaviour. This step checks the configured route under the
    running Pi.
 
-A Pi process started before the switch, and every host it started, keeps the
-code it loaded until it ends. A host that such a process starts after the
-switch also loads that process's snapshot, not the configured one, and reports
-both directories. The switch therefore stops no running process from starting
-or waking agents; a process reaches the new snapshot when it restarts. An
-older process can also wake a retired host whose store newer code wrote, which
-is one of the meetings that step 3 settles before the switch. A snapshot stays
-on disk while any process or host runs from it.
+An existing Pi process keeps its snapshot until restart. Hosts it starts
+load that snapshot, even after the switch; the process can also wake an older
+host against storage newer code wrote. Settle these combinations in step 3.
+Keep snapshots while a process or host uses them.
 
 ### Recover
 
@@ -214,13 +183,9 @@ restoration. A backup alone does not protect later work.
 
 ## Pi configuration
 
-Pi settings hold one local package entry for the active snapshot directory.
-That entry loads the snapshot's extensions, skills, and prompt templates from
-its manifest, so the resources of one commit become active together, and
-adding or removing an extension needs no settings edit. A branch's changes
-reach Pi through a [trial](#trial), or after they land and are
-[activated](#activate). A running process keeps the code it loaded;
-[storage host retirement](../pi-durable-harness.md#storage-host-retirement)
+One local package entry points at the active snapshot. The manifest loads
+its resources together; adding or removing an extension needs no settings
+edit. [Storage host retirement](../pi-durable-harness.md#storage-host-retirement)
 states what a reload refreshes.
 
 Two paths can be live from the main working tree instead: the global rules
@@ -261,13 +226,9 @@ Push `main` with `git push origin main` when the operator's current direction
 permits publication. A push can carry many commits, and no other act waits for
 it.
 
-The pre-push hook refuses recognised credentials, private keys, personal home
-paths, and retained session envelope openings. Credentials include recognised
-GitHub, Anthropic, OpenAI project, and Google API key shapes. Private-key
-signatures include PEM, age identities, and PGP armour with private-key packet
-bytes. Envelope signatures include request context, request routes, effort
-records, and agent preferences, with or without attributes. Install the hook
-in the effective hook directory for the selected worktree:
+The pre-push hook refuses recognised credential, private-key, personal-path
+and session-envelope signatures. [The scanner](../../scripts/publication-scan.mts)
+defines the signatures. Install the hook for the selected worktree:
 
 ```bash
 npm run hooks

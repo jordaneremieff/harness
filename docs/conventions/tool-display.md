@@ -1,9 +1,8 @@
 # Tool display contract
 
-This package-level contract lets the agent dashboard use an owning extension's
-ordinary Pi tool presentation. Pi's tool inventory does not expose renderer
-functions. Publishers send those references through the public `pi.events` bus;
-consumers never import sibling extensions or interpret their output formats.
+The agent dashboard reuses each extension's Pi tool renderers. Pi's tool
+inventory does not expose them, so publishers send renderer references through
+`pi.events`. Consumers do not import a sibling's extension or parse its output.
 
 ## Events and shape
 
@@ -29,9 +28,8 @@ type ToolDisplayRequest = { version: 1 };
 - `harness:tool-display:publish` carries `ToolDisplayPublication`.
 - `harness:tool-display:request` carries `ToolDisplayRequest`.
 
-These are process-local JavaScript payloads, not serialized messages. Renderer
-functions retain their identity. Only version `1` is defined. No aliases,
-predecessor shapes, or compatibility readers exist.
+Only version `1` is valid. These are process-local JavaScript payloads, not
+serialized messages; renderer functions retain their identity.
 
 Each tool has a nonempty name and at least one defined renderer or shell.
 `renderCall` and `renderResult`, when defined, are functions. `renderShell`, when
@@ -48,17 +46,13 @@ At extension factory setup:
 4. On a request with `version === 1`, emit the current publication.
 5. Emit that publication once during factory setup as well.
 
-Do not publish `execute`, parameters, prompts, schemas, loadout hooks, mutable
-extension state, or a tool registration API. Do not wait for `session_start`.
-A request response only emits display data; it executes no tool. Publishers own
-their renderer logic and its handling of arguments and result details.
+Do not wait for `session_start`. Publish no execution functions, parameters,
+prompts, schemas, loadout hooks, mutable state or registration API. Respond
+without executing a tool. The publisher owns how its renderer handles arguments
+and results.
 
-Every slice that registers a tool with a custom renderer publishes it; the
-[emission grammar](emissions.md) requires a renderer for every harness tool.
-Find the current publishers with `rg -l toolDisplay extensions/*/display.ts`.
-Agent publishes its internal cards from the same renderer records used by its
-ordinary registration. The agent dashboard also retains local precedence for
-those cards.
+Publish every custom tool renderer, including Agent's own cards. The
+[emission grammar](emissions.md) requires renderers for all harness tools.
 
 ## Consumer lifecycle and safety
 
@@ -74,16 +68,11 @@ replaces each valid entry by tool name; it does not merge a new entry with old
 fields. A publication does not withdraw names absent from its list. Each name
 belongs to its owning slice; concurrent duplicate owners violate this contract.
 
-The current Pi event bus invokes a synchronous handler immediately. This
-subscribe-before-emit handshake therefore covers both factory load orders:
-a later publisher's initial emission reaches an existing consumer, and a later
-consumer's request reaches an existing publisher. No timer or fixed wait is
-part of the protocol. Pi tracks `pi.events.on` subscriptions and removes them
-when its extension runtime is invalidated. A reload recreates the registry and
-subscriptions and repeats the same handshake, so the new consumer does not
-retain removed tools or old renderer closures. Dashboard component instances
-belong to the current view, not module-global reading state. Reopened views
-build new definitions from the current lookup rather than reuse old cards.
+Pi invokes synchronous handlers immediately. Subscribe before emitting so
+both factory load orders work without timers or waits. Pi removes
+`pi.events.on` subscriptions when it invalidates the extension runtime.
+Reload starts with a fresh registry and handshake; reopened dashboards build
+new cards from the current lookup and keep component instances local to the view.
 
 Renderer references are trusted extension code, not a sandbox. Sanitization
 prevents copied tool execution capabilities; it does not remove the ordinary
@@ -93,10 +82,8 @@ Pi's `ToolExecutionComponent` handles renderer errors with its standard fallback
 
 ## Agent dashboard resolution
 
-`collectToolDisplay(pi.events)` returns a dynamic name lookup. The agent factory
-passes that lookup through `createAgentCommand`, dashboard operations,
-`ConversationView`, and `AgentConversation` to `createDashboardToolDefinitions`.
-The lookup contains no sibling names or sibling-specific result logic.
+The dashboard resolves the current display record by tool name. The lookup
+contains no hardcoded sibling names or sibling-specific result logic.
 
 For a retained call under a Pi built-in name, use the checked owner publication
 if present. As in Pi's ordinary tool registry, fill each absent `renderCall` and
@@ -162,11 +149,9 @@ Host. The Agent host reads the descriptor only from a contribution that its
 loader admitted: the `source` must match a loaded extension entrypoint. A
 malformed descriptor, or an entry that does not resolve, removes only the
 descriptor. The contribution still installs and the host reports the refusal as a
-bootstrap issue. The inventory in `status` carries each admitted descriptor
-beside its contribution. The field is optional in `DurableInventorySchema`, so
-the status response identity changed with its introduction. A host and a client
-from different releases refuse each other through the existing operation
-identity check. No reader accepts the older shape.
+bootstrap issue. The `status` inventory carries each admitted descriptor as
+an optional field beside its contribution. The host and client reject a
+mismatched `status` schema through the operation identity check.
 
 Client. On selection and when observation connects to a live host, the client
 reads the host's `status` inventory and imports each advertised module under the

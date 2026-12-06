@@ -1,21 +1,14 @@
 # Footer status-key registry
 
-Repository-level registry for the extension status keys published through
-`ctx.ui.setStatus(key, text)`. The host keeps one text per key and exposes
-all keys through `footerData.getExtensionStatuses()`; the statusline
-extension renders every key generically on its second footer line. Keys are
-an informal namespace, so the registry is the contract: a publisher owns its
-key, and a consumer must not parse a sibling's status text.
+Each publisher owns its key in this registry.
 
 ## Host surface
 
-- Publish: `ctx.ui.setStatus(key, text)`; `text` of `undefined` clears the
-  key (Pi extension API, `core/extensions/types`).
-- Read: `footerData.getExtensionStatuses(): ReadonlyMap<string, string>`
-  (Pi footer data provider).
-- Render: the statusline extension appends every nonempty value, sanitized,
-  to footer line 2 (`extensions/statusline/index.ts`); Pi's own footer also
-  renders extension statuses.
+- Publish with `ctx.ui.setStatus(key, text)`. Pi stores one text per key;
+  `undefined` clears it.
+- Read `footerData.getExtensionStatuses(): ReadonlyMap<string, string>`.
+  Pi's footer renders extension statuses. The statusline extension sanitizes
+  each nonempty value and appends it to line 2.
 
 ## Registry
 
@@ -37,10 +30,8 @@ key, and a consumer must not parse a sibling's status text.
   `setStatus(key, undefined)` on `session_shutdown` and when its registered
   meaning no longer has state to show. A cost/status projection may remain
   after terminal work when the registry row says so.
-- A consumer renders status text generically; it must not parse or
-  reformat another extension's text (AGENTS.md: no sibling protocol).
-- Text stays short and bounded: the footer is width-constrained, and the
-  statusline sanitizes display text.
+- Render status text generically. Never parse or reformat another extension's text.
+- Keep status text short and bounded for the footer width.
 - A key that reports work which will come back and start the session's next
   turn leads its text with a dot whose colour says what to do, like a traffic
   light:

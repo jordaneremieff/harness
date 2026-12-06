@@ -1,8 +1,7 @@
 # Architecture
 
-This document owns package setup, the load model, resource anatomy, and routes
-to repository conventions. Start with [Setup](#setup) to install the package.
-The [repository instructions](../AGENTS.md) govern changes.
+[Setup](#setup) installs the package. The [repository instructions](../AGENTS.md)
+govern changes.
 
 ## Setup
 
@@ -63,15 +62,9 @@ Keep machine-local rules outside the repository, in `~/AGENTS.md` or workspace
 and project `AGENTS.md` files. Pi loads the global rules and the ancestor
 context files for the session directory.
 
-A rules file that a machine links to the working clone, and a Pillars corpus
-that its machine document points at the working clone, are live from that
-working tree and are not part of a snapshot. See
-[Pi configuration](conventions/worktrees.md#pi-configuration).
-
-Harness extension settings live in a machine document, by default
-`<agentDir>/harness.json`, not in `config/`. Each extension owns its section
-and its documented `PI_*` environment overrides. See the
-[extension configuration contract](conventions/extension-config.md).
+Read [which files stay live from the working tree](conventions/worktrees.md#pi-configuration).
+Configure extensions through [the machine document](conventions/extension-config.md),
+not through `config/`.
 
 ### Turn an extension off
 
@@ -107,17 +100,8 @@ and its documented `PI_*` environment overrides. See the
 
 ## Load model
 
-The harness is a Pi package. `package.json` declares the resources under the
-`pi` key, matching the documented package format:
-
-```json
-{
-  "pi": {
-    "skills": ["./skills"],
-    "extensions": ["./extensions"]
-  }
-}
-```
+Pi loads the skills and extensions named by the `pi` key in
+[`package.json`](../package.json). Other files are not package resources.
 
 - `npm run warmup:jiti` runs the package's extension entrypoints through the
   [entrypoint load check](conventions/worktrees.md#checks) to warm jiti's
@@ -127,9 +111,6 @@ The harness is a Pi package. `package.json` declares the resources under the
 - Extensions are TypeScript sources that Pi loads through jiti. There is no
   build step. Pi requires Node 22.19 or newer; Node runs the direct TypeScript
   tests through `node --test` over the glob in the `test` script.
-- [The manifest](../package.json) owns the dependency declarations. Its Pi
-  peer ranges are wildcards; the lockfile records the versions used for
-  repository checks.
 - Pi's extension loader binds the core AI, agent, coding-agent, TUI,
   and upstream TypeBox imports to its running installation. Harness-owned
   schemas use pi-schema instead of TypeBox. Chord, Pi Durable, pi-schema,
@@ -143,7 +124,6 @@ The harness is a Pi package. `package.json` declares the resources under the
   standalone checks. Refresh it with the Pi release used to validate the harness.
   Run `npm ci` in each affected checkout after a lockfile update. A new worktree
   or snapshot needs its own `npm ci`.
-- Validate changes against the installed Pi declarations, not only the tests.
 
 The manifest activates extensions and skills. Other tracked package content has
 explicit consumers:
@@ -159,24 +139,14 @@ explicit consumers:
 - `prompts/` holds maintained evaluation suites and their colocated deterministic tests.
 - `scripts/` contains repository automation.
 
-Maintained evaluations use the explicit,
-approval-gated [evaluation application](../evals/README.md). Evaluation evidence
-stays ignored under `.evals/`; no evaluation runs automatically in CI or normal
-tests.
-
-The root `AGENTS.md` governs work on this repository. The separate
-`config/pi/agent/AGENTS.md` file is the machine-independent source for global
-Pi rules. Its repository location does not establish how a particular machine
-deploys or loads it.
+Run maintained evaluations through the approval-gated
+[evaluation application](../evals/README.md), not through normal tests or CI.
 
 ## Repository verification
 
-Repository checks include the [extension registration and tool-schema
-check](../scripts/extension-load-check.test.mts). It loads the package with Pi's
-resource loader and checks registered and built-in tool schemas for tuple
-notation. It does not establish acceptance by a live provider or cover tools
-registered later at runtime. Follow the [worktree convention](conventions/worktrees.md)
-and repository instructions for completion checks.
+The [worktree convention](conventions/worktrees.md#checks) selects checks for a
+change. The [extension registration test](../scripts/extension-load-check.test.mts)
+checks startup registrations, not live provider acceptance or later registrations.
 
 ## Native Pi controls
 
@@ -184,49 +154,31 @@ Use the installed Pi documentation for exact settings and API contracts. Keep
 machine choices in Pi's own configuration rather than introducing harness
 extensions that duplicate these controls:
 
-- **Compaction:** `compaction.modelOverrides` sets `reserveTokens` and
-  `keepRecentTokens` by exact, case-sensitive `provider/modelId`. Pi merges
-  global and project settings before model lookup. A global model-specific
-  value therefore wins over a project-wide fallback. `compaction.enabled`
-  controls automatic compaction; manual `/compact` remains available when it
-  is false. Preserve the operator's current toggle and token budgets unless
-  a change is requested. `reserveTokens` controls when compaction starts, not
-  the summary's output cap; summary requests use the model's output limit.
-  See Pi's `docs/settings.md` and `docs/compaction.md`.
-- **Prompt cache warming:** global `cacheWarming` selects `off`, `streaming`,
-  or `idle`. Pi owns the refresh schedule and cost decision. Refresh requests
-  incur provider usage; a model needs a known cache lifetime for its selected
-  retention tier. `/session` exposes the decision and estimated cost. Do not
-  add a second refresh timer or infer that an absent refresh is a fault.
-  See Pi's `docs/settings.md` and `docs/models.md`.
-- **Transcript notices:** `/settings` → Notices controls cache misses, cache warming
-  costs, compaction costs, and dropped reasoning independently. The `notices`
-  booleans control what Pi shows, not whether it warms the cache, compacts, or
-  records usage. Config reads these settings from Pi's installed schema.
-- **Bug reports:** `/bug` offers upload or local zip export. Both include
-  configuration and error diagnostics even without the optional transcript.
-  The summary option sends transcript content to the current provider.
-  Review the selected evidence and obtain the required disclosure authority;
-  credential redaction is not proof that arbitrary diagnostic text is safe.
-  See Pi's `docs/sessions.md`.
+- **Compaction:** preserve the operator's toggle and token budgets. Pi's
+  `docs/settings.md` and `docs/compaction.md` own model overrides, automatic
+  and manual compaction, and the distinction between reserve and summary limits.
+- **Prompt cache:** Pi owns refresh scheduling and costs. Do not add a second
+  refresh timer or treat absence of a refresh as a fault. See Pi's
+  `docs/settings.md` and `docs/models.md`, and the decision in `/session`.
+- **Transcript notices:** `/settings` → Notices changes display, not execution
+  or usage records. Config reads the settings from Pi's installed schema.
+- **Bug reports:** `/bug` exports configuration and diagnostics even without
+  the transcript. Its summary option sends transcript content to the current
+  provider. Review the evidence and obtain disclosure authority; redaction is
+  not proof of safety. See Pi's `docs/sessions.md`.
 
 These controls are host capabilities, not package defaults. Installing this
 harness does not select their values or authorize an evidence upload.
 
-Pi publishes editor schemas for settings, models, keybindings, and themes.
-Use the `$schema` URLs documented by the installed Pi release when editing
-those files. An editor schema does not activate a resource, replace Pi's
-runtime validation, or add a repository completion gate. Pi's installed
-`docs/models-configuration.md` is the generated reference for provider, model,
-override, input-limit, and compatibility fields in `models.json`. Use it with
-`docs/models.md` for setup examples instead of a harness-owned field catalog.
+Use the installed Pi release's `$schema` URLs and generated
+`docs/models-configuration.md`. An editor schema does not activate a resource
+or replace runtime validation.
 
 ## Extension anatomy
 
-Each extension is an independent slice under `extensions/<name>/`. A slice is
-an independently developed repository area with its own behavior, state, and
-presentation. The [repository instructions](../AGENTS.md) define slice isolation;
-shared contracts live in the [conventions registry](#conventions-registry).
+Each extension is an independent slice under `extensions/<name>/`, with its
+own behaviour, state and presentation. The [repository instructions](../AGENTS.md)
+define slice isolation.
 
 An extension contains:
 
