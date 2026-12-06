@@ -31,6 +31,7 @@ import { dashboardClock } from "./dashboard-time.ts";
 import type { Communication } from "./communication.ts";
 import { receiptContinuationLine, resultContinuationLines } from "./control-result.ts";
 import { AnswerContinuationSchema } from "./observation-schema.ts";
+import { profileUpdateReceipt } from "./profile-schema.ts";
 import { FinalReportReadSchema } from "./open-work-schema.ts";
 import { THREAD_NOTICE_DISPLAY_UNITS, threadEventTitle } from "./thread-notice-display.ts";
 import { threadRecoveryText, utcTime } from "./thread-notice-projection.ts";
@@ -2179,13 +2180,24 @@ function profilePresentation(
 		limit: omitted ? quantity(omitted, "route omitted by source", "routes omitted by source") : undefined,
 	};
 }
+function mutationCardResult(result: AgentToolResult<unknown>, receipt: unknown): AgentToolResult<unknown> {
+	const [first, ...rest] = result.content;
+	if (receipt === undefined || first?.type !== "text" || first.text !== JSON.stringify(receipt)) return result;
+	return {
+		...result,
+		structuredContent: undefined,
+		content: [{ type: "text", text: JSON.stringify(result.details, null, 2) }, ...rest],
+	};
+}
+
 export function renderProfileResult(
 	result: AgentToolResult<unknown>,
 	options: ToolRenderResultOptions,
 	theme: Theme,
 	context: AgentCardContext,
 ): Component {
-	return queryCard(result, options, theme, context, profilePresentation);
+	const display = mutationCardResult(result, profileUpdateReceipt(result.details));
+	return queryCard(display, options, theme, context, profilePresentation);
 }
 
 export function renderListResult(

@@ -127,7 +127,7 @@ import {
 import { primaryEndpointOwnerState, primaryRefusal, verifyPrimaryOwners } from "./primary-channel.ts";
 import { PrimaryRetention, retainedDeliveryRefusal } from "./primary-retention.ts";
 import { ProfiledListOutputSchema } from "./profile-discovery.ts";
-import { HandleSchema, ProfileOutputSchema, ProfileParams } from "./profile-schema.ts";
+import { HandleSchema, ProfileParams, ProfileToolOutputSchema, profileUpdateReceipt } from "./profile-schema.ts";
 import { createRestartCommand, type RestartHosts } from "./restart.ts";
 import { BriefOutputSchema, DispatchOutputSchema } from "./result-schema.ts";
 import {
@@ -382,6 +382,8 @@ function controlToolResult(
 	schema: Schema | undefined,
 ): AgentToolResult<unknown> {
 	const projected = name === "agent_send" && input.mode === "report" ? projectReportReceipt(value) : value;
+	const profile = name === "agent_profile" && input.action === "update" ? profileUpdateReceipt(projected) : undefined;
+	if (profile !== undefined) return { ...result(profile, schema, controlText(profile)), details: projected };
 	return result(projected, schema, modelVisibleText(name, input, projected));
 }
 function releaseCommandOutcome(value: unknown, label: string, sessionId: string): ActionOutcome {
@@ -412,7 +414,7 @@ const observationSchemas: Partial<Record<AgentControlToolName, Schema>> = {
 	agent_send: DispatchOutputSchema,
 	agent_steer: DispatchOutputSchema,
 	agent_list: ProfiledListOutputSchema,
-	agent_profile: ProfileOutputSchema,
+	agent_profile: ProfileToolOutputSchema,
 	agent_status: StatusToolOutputSchema,
 	agent_inspect: InspectToolOutputSchema,
 };

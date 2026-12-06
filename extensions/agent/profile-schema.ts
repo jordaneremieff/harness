@@ -13,6 +13,7 @@ import {
 	type Static,
 } from "@earendil-works/pi-schema";
 import { HANDLE_PATTERN } from "./identity.ts";
+import { matchesSchema } from "./schema-check.ts";
 
 const nullableText = union([str(), nul()]);
 const nullableTime = union([num(), nul()]);
@@ -68,12 +69,21 @@ export const AgentProfileSchema = obj({
 	),
 });
 export type AgentProfile = Static<typeof AgentProfileSchema>;
-export const ProfileUpdateSchema = obj({
-	outcome: union([lit("applied"), lit("conflict")]),
-	deduped: bool(),
-	profile: AgentProfileSchema,
-});
+const profileUpdateFields = { deduped: bool(), profile: AgentProfileSchema };
+export const ProfileUpdateSchema = obj({ outcome: union([lit("applied"), lit("conflict")]), ...profileUpdateFields });
 export const ProfileOutputSchema = union([AgentProfileSchema, ProfileUpdateSchema]);
+const ProfileUpdateReceiptSchema = obj({ outcome: lit("applied"), deduped: bool(), identity: str(), revision: str() });
+export const ProfileToolOutputSchema = union([
+	AgentProfileSchema,
+	obj({ outcome: lit("conflict"), ...profileUpdateFields }),
+	ProfileUpdateReceiptSchema,
+]);
+
+export function profileUpdateReceipt(value: unknown): Static<typeof ProfileUpdateReceiptSchema> | undefined {
+	if (!matchesSchema(ProfileUpdateSchema, value) || value.outcome !== "applied") return undefined;
+	const { identity, revision } = value.profile;
+	return { identity, revision, outcome: value.outcome, deduped: value.deduped };
+}
 
 export function profileText(value: unknown, field: "role" | "expertise"): string {
 	const limit = field === "role" ? 2000 : 16384;

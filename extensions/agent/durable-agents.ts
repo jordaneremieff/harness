@@ -89,7 +89,14 @@ import {
 	recordTimerCancelled,
 	type OutgoingRequest,
 } from "./continuity-admission.ts";
-import { ProfileParams, ProfileOutputSchema, HandleSchema, profileText } from "./profile-schema.ts";
+import {
+	ProfileParams,
+	ProfileOutputSchema,
+	ProfileToolOutputSchema,
+	HandleSchema,
+	profileText,
+	profileUpdateReceipt,
+} from "./profile-schema.ts";
 import { cleanupRequestContexts } from "./request-context.ts";
 import { prepareAdmittedCapture } from "./communication-retention.ts";
 import { taskInputSender, type TaskInputSender } from "./task-senders.ts";
@@ -974,6 +981,12 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		try {
 			const value = await dispatch(method, params, context);
 			const structured = structuredObservation(schema, value) as Record<string, JsonValue>;
+			const receipt = method === "profile-update" ? profileUpdateReceipt(structured) : undefined;
+			if (receipt !== undefined)
+				return {
+					...nativeStructuredObservation(ProfileToolOutputSchema, receipt, controlText(receipt)),
+					details: structured,
+				};
 			return {
 				...nativeStructuredObservation(
 					schema,
@@ -3122,7 +3135,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 					context,
 				),
 		}),
-		structuredOutputSchema: ProfileOutputSchema,
+		structuredOutputSchema: ProfileToolOutputSchema,
 	};
 
 	const collaborateTool = durable.defineTool({
