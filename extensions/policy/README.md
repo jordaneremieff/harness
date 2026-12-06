@@ -2032,9 +2032,7 @@ rule store. This restricted fixture is not active-session resource parity.
 This is the `policy-engine` suite. Its recipe-driven cases cover denial, key and
 value correction, logical-target operation correction, structured error assertion, final-candidate refusal, collisions, missing/stale
 bindings, ambiguous lookups, unknown conditions, proposals, previews, unrelated
-tasks, and adaptive retry/output-volume guidance. The existing
-[shell enforcement suite](../../prompts/policy-enforce.eval.mts) covers the built-in
-bash route separately.
+tasks, and adaptive retry/output-volume guidance.
 
 Authoring cases request policy inspection before the inert proposal, as the
 production tool guidelines require. Mechanism cases require the same original
