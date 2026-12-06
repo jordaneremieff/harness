@@ -30,7 +30,18 @@ line, set `match` when you start the job:
 {"command":"npm run dev","background":true,"match":"Listening on"}
 ```
 
-The first occurrence sends one `jobs.match` notice to the owning conversation.
+If the job already runs without a match, arm one through `jobs`:
+
+```json
+{"action":"match","id":"<job.id>","match":"Listening on"}
+```
+
+The action checks the retained output tail, then continues with live output.
+A literal may cross that boundary. Bytes discarded before the action are not
+searched. The job accepts only one literal, even after it fires. Stopping or
+settled jobs cannot be armed.
+
+The first occurrence found sends one `jobs.match` notice to the owning conversation.
 The command keeps running; its normal completion is separate. No timer,
 additional command or model request checks the condition. An unmatched job
 only sends its usual completion. A notice proves that the command printed the
@@ -42,7 +53,7 @@ including across output chunks. The notice gives the byte offset and a
 bounded, untrusted excerpt from the bytes available at the match (up to
 128 bytes on either side). The display strips terminal controls. Nothing
 waits for more output to fill the excerpt.
-Use `jobs` list or status to see the declared literal. `jobs` cancel stops
+Use `jobs` list or status to see the literal while the job runs. `jobs` cancel stops
 the job and its observer together. It does not retract an admitted notice.
 
 The observer has the same owner and lifetime as the local command. There is
@@ -598,7 +609,7 @@ receive structured results without parsing the displayed text.
   instead.
 - Background `bash` resolves to `{ job }`. Each wrapper uses its host's
   foreground schema and this admission object as the two alternatives.
-- `jobs` returns `{ jobs, nextTaskCursor? }` for native `list` (`{ jobs }` for ordinary list), `{ job }` for `status` and `cancel`,
+- `jobs` returns `{ jobs, nextTaskCursor? }` for native `list` (`{ jobs }` for ordinary list), `{ job }` for `status`, `match`, and `cancel`,
   and the log page object for `logs`. Unknown IDs and invalid requests still
   produce errors. These objects keep the bounds and ownership below.
 

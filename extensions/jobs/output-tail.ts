@@ -1,8 +1,12 @@
+import { OutputMatch, type MatchExcerpt } from "./match.ts";
+
 /** Fixed-capacity byte retention. Appends copy new bytes, never the retained prefix. */
 export class OutputTail {
 	private storage: Buffer | undefined;
 	private start = 0;
 	private used = 0;
+	private total = 0;
+	private observer?: OutputMatch;
 	readonly capacity: number;
 
 	constructor(capacity: number) {
@@ -14,7 +18,22 @@ export class OutputTail {
 		return this.used;
 	}
 
-	append(input: Buffer): void {
+	get end(): number {
+		return this.total;
+	}
+
+	get match(): string | undefined {
+		return this.observer?.literal;
+	}
+
+	/** Attach and seed the same observer synchronously, so no bytes fall between retained and live output. */
+	arm(literal: string): MatchExcerpt | undefined {
+		if (this.observer) throw new Error("This job already has an output match.");
+		this.observer = new OutputMatch(literal);
+		return this.used ? this.observer.observe(this.read(), this.total - this.used) : undefined;
+	}
+
+	append(input: Buffer): MatchExcerpt | undefined {
 		if (input.length === 0) return;
 		let storage = this.storage;
 		if (storage === undefined) {
@@ -30,6 +49,9 @@ export class OutputTail {
 		retained.copy(storage, destination, 0, first);
 		if (first < retained.length) retained.copy(storage, 0, first);
 		this.used += retained.length;
+		const offset = this.total;
+		this.total += input.length;
+		return this.observer?.observe(input, offset);
 	}
 
 	/** Return independent contiguous bytes for one reader. */

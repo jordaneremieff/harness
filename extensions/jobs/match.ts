@@ -5,6 +5,8 @@ export const MATCH_BYTES = 256;
 const CONTEXT_BYTES = 128;
 export const MATCH_DESCRIPTION =
 	"Background only: notify once when combined output contains this literal (up to 256 UTF-8 bytes). The job continues.";
+export const MATCH_ACTION_DESCRIPTION =
+	"Match action only: one literal per running job, up to 256 UTF-8 bytes. Checks retained and future output.";
 export const WAIT_GUIDANCE =
 	"For an outside event, use a finite background wait (e.g. gh run watch <id> --exit-status) or match your job's output. Never wait with check-ins or repeated model turns.";
 
@@ -22,6 +24,13 @@ export function validateMatch(value: unknown, background: unknown): void {
 		);
 }
 
+export function validateMatchAction(action: string, match: unknown): void {
+	if (action === "match") {
+		if (match === undefined) throw new Error("match requires a literal in the match field.");
+		validateMatch(match, true);
+	} else if (match !== undefined) throw new Error("Only the match action accepts a match literal.");
+}
+
 export type MatchExcerpt = { offset: number; excerpt: string };
 
 /** Search the combined stream once. Copy only the bytes needed at the next chunk boundary or for the notice. */
@@ -29,8 +38,11 @@ export class OutputMatch {
 	#needle: Buffer | undefined;
 	#previous: Buffer = Buffer.alloc(0);
 
+	readonly literal: string;
+
 	constructor(literal: string) {
 		validateMatch(literal, true);
+		this.literal = literal;
 		this.#needle = Buffer.from(literal);
 	}
 

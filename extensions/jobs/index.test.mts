@@ -249,6 +249,7 @@ describe("Command Jobs adapter", () => {
 			assert.deepEqual(Object.keys(pi.tool("jobs").parameters.properties), [
 				"action",
 				"id",
+				"match",
 				"cursor",
 				"tail",
 				"maxBytes",

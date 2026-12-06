@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { commandPreview } from "./completion.ts";
-import { OutputMatch, type MatchExcerpt } from "./match.ts";
+import type { MatchExcerpt } from "./match.ts";
 import { OutputTail } from "./output-tail.ts";
 
 export const JOB_LIMITS = Object.freeze({
@@ -84,7 +84,7 @@ interface Job {
 	controller: AbortController;
 	stopReason?: "cancelled" | "timed_out";
 	tail: OutputTail;
-	end: number;
+	notify?: (id: string, hit: MatchExcerpt) => void;
 	done: Promise<void>;
 }
 
@@ -122,13 +122,14 @@ function validEnvironment(env: NodeJS.ProcessEnv): boolean {
 	});
 }
 
-/** Accumulate bounded tail output for a running job; terminal jobs ignore late chunks. */
-function appendOutput(job: Job, data: Buffer, observer?: OutputMatch): MatchExcerpt | undefined {
+/** Accumulate bounded tail output for a running job; terminal and stopping jobs send no further notice. */
+function appendOutput(job: Job, data: Buffer): void {
 	if (job.snapshot.status !== "running") return;
-	const offset = job.end;
-	job.end += data.length;
-	job.tail.append(data);
-	return job.stopReason ? undefined : observer?.observe(data, offset);
+	const hit = job.tail.append(data);
+	if (!hit || job.stopReason) return;
+	const notify = job.notify;
+	job.notify = undefined;
+	notify?.(job.snapshot.id, hit);
 }
 
 function failureMessage(error: unknown): string {
@@ -264,7 +265,9 @@ export class JobManager {
 	): JobSnapshot {
 		if (this.closed) throw new Error("Job manager is closed");
 		validateStartArgs(command, cwd, operations, timeoutSeconds, env);
-		const observer = match && new OutputMatch(match.literal);
+		// Validate and arm the launch match before capacity checks, on a tail that has no bytes yet.
+		const tail = new OutputTail(JOB_LIMITS.logBytes);
+		if (match) tail.arm(match.literal);
 		if (this.list().filter((job) => job.status === "running").length >= JOB_LIMITS.active)
 			throw new Error("Active job limit reached");
 		if (this.jobs.size >= JOB_LIMITS.retained) {
@@ -278,7 +281,6 @@ export class JobManager {
 			snapshot: {
 				id: randomUUID(),
 				commandPreview: preview ?? commandPreview(command),
-				...(match ? { match: match.literal } : {}),
 				cwd,
 				...(owner === undefined ? {} : { owner }),
 				status: "running",
@@ -287,20 +289,24 @@ export class JobManager {
 				...(timeoutSeconds === undefined ? {} : { timeoutSeconds }),
 			},
 			controller: new AbortController(),
-			tail: new OutputTail(JOB_LIMITS.logBytes),
-			end: 0,
+			tail,
+			...(match ? { notify: match.notify } : {}),
 			done: Promise.resolve(),
 		};
 		const environment = env === undefined ? undefined : { ...env };
 		this.jobs.set(job.snapshot.id, job);
 		job.done = Promise.resolve().then(() =>
-			this.#executeJob(job, command, cwd, operations, environment, timeoutSeconds, observer, match?.notify),
+			this.#executeJob(job, command, cwd, operations, environment, timeoutSeconds),
 		);
 		return this.snapshot(job);
 	}
 
 	private snapshot(job: Job): JobSnapshot {
-		return { ...job.snapshot, observedAt: Date.now() };
+		return {
+			...job.snapshot,
+			...(job.tail.match === undefined ? {} : { match: job.tail.match }),
+			observedAt: Date.now(),
+		};
 	}
 
 	/** Run one job after the caller has its snapshot; every terminal path sets endedAt. */
@@ -311,8 +317,6 @@ export class JobManager {
 		operations: BashOperations,
 		environment: NodeJS.ProcessEnv | undefined,
 		timeoutSeconds: number | undefined,
-		observer?: OutputMatch,
-		notify?: (id: string, hit: MatchExcerpt) => void,
 	): Promise<void> {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
@@ -322,8 +326,7 @@ export class JobManager {
 				signal: job.controller.signal,
 				env: environment,
 				onData: (data) => {
-					const hit = appendOutput(job, data, observer);
-					if (hit) notify?.(job.snapshot.id, hit);
+					appendOutput(job, data);
 				},
 			});
 			if (!result || (result.exitCode !== null && !Number.isInteger(result.exitCode)))
@@ -339,6 +342,7 @@ export class JobManager {
 			if (timer !== undefined) clearTimeout(timer);
 			if (job.stopReason) job.snapshot.status = job.stopReason;
 			job.snapshot.endedAt = Date.now();
+			job.notify = undefined;
 		}
 	}
 
@@ -356,7 +360,20 @@ export class JobManager {
 	logs(id: string, cursor?: number, options?: PageLogsOptions): JobLogs {
 		if (options?.tail && cursor !== undefined) throw new Error("tail cannot be combined with cursor");
 		const job = this.get(id);
-		return pageLogs(id, job.tail.read(), job.end, job.snapshot.status === "running", cursor, options);
+		return pageLogs(id, job.tail.read(), job.tail.end, job.snapshot.status === "running", cursor, options);
+	}
+	/**
+	 * Arm the one output matcher of an owned running job. Retained output is scanned before later bytes;
+	 * either hit sends one notice. A job that already armed, including one whose match fired, refuses.
+	 */
+	arm(id: string, literal: string, notify: (id: string, hit: MatchExcerpt) => void, owner?: string): JobSnapshot {
+		if (this.closed) throw new Error("Job manager is closed");
+		const job = this.get(id, owner);
+		if (job.snapshot.status !== "running" || job.stopReason) throw new Error("Only a running job can match.");
+		const hit = job.tail.arm(literal);
+		if (hit) notify(job.snapshot.id, hit);
+		else job.notify = notify;
+		return this.snapshot(job);
 	}
 	cancel(id: string): JobSnapshot {
 		const job = this.get(id);
@@ -371,15 +388,17 @@ export class JobManager {
 		}
 		return this.disposal;
 	}
-	private get(id: string): Job {
+	private get(id: string, owner?: string): Job {
 		const job = this.jobs.get(id);
-		if (!job) throw new Error("Unknown job ID");
+		// A job owned by another session is not observable as a different job.
+		if (!job || (owner !== undefined && job.snapshot.owner !== owner)) throw new Error("Unknown job ID");
 		return job;
 	}
 	private stop(job: Job, reason: "cancelled" | "timed_out"): void {
 		if (job.snapshot.status !== "running" || job.stopReason) return;
 		job.stopReason = reason;
 		job.snapshot.cancellationRequested = true;
+		job.notify = undefined;
 		job.controller.abort();
 	}
 }
