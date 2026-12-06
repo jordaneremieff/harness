@@ -511,15 +511,19 @@ const testServices: AgentContributionHost["services"] = {
 	},
 };
 
-let fixtureHarness: Durable.Harness | undefined;
+const fixtureHarnesses = new WeakMap<Durable.Registry, Durable.Harness>();
 
 /** A host built before its Harness opens reads it lazily, as the real contribution host does. */
-function fixtureHost(host: Omit<AgentContributionHost, "harness">): AgentContributionHost {
+function fixtureHost(
+	registry: () => Durable.Registry,
+	host: Omit<AgentContributionHost, "harness">,
+): AgentContributionHost {
 	return {
 		...host,
 		get harness(): Durable.Harness {
-			if (fixtureHarness === undefined) throw new Error("the fixture harness is not open");
-			return fixtureHarness;
+			const opened = fixtureHarnesses.get(registry());
+			if (!opened) throw new Error("the fixture harness is not open");
+			return opened;
 		},
 	};
 }
@@ -555,7 +559,7 @@ function buildRegistry(
 		...(dispatch === undefined ? {} : { dispatch }),
 	});
 	const extension: Durable.Extension = contribution.create(
-		fixtureHost({
+		fixtureHost(() => registry, {
 			onClose() {},
 			durable: Durable,
 			storageId: sourceStorageId,
@@ -581,7 +585,7 @@ async function openHarness(
 		{ models, registry, ...(settings === undefined ? {} : { settings }) },
 		context,
 	);
-	fixtureHarness = harness;
+	fixtureHarnesses.set(registry, harness);
 	harness.resume();
 	const deferred = registry
 		.snapshot()
@@ -707,8 +711,7 @@ it("declares every control tool with an explicit replay classification", () => {
 
 it("dispatches a checked brief through native spawn and send, and retains its source decision on replay", async (t) => {
 	const route = createRoute();
-	const { extension } = buildRegistry();
-	const registry = Durable.createRegistry();
+	const { registry, extension } = buildRegistry();
 	const source = join(testCwd, "brief-source.md");
 	writeFileSync(source, "Reference");
 	t.after(() => rmSync(source, { force: true }));
@@ -1397,7 +1400,16 @@ it("retains native preset selection through replay after a machine file edit", a
 	const extension = createAgentContribution({
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
-	}).create(fixtureHost({ onClose() {}, durable: Durable, storageId, cwd: testCwd, agentDir, services: testServices }));
+	}).create(
+		fixtureHost(() => registry, {
+			onClose() {},
+			durable: Durable,
+			storageId,
+			cwd: testCwd,
+			agentDir,
+			services: testServices,
+		}),
+	);
 	let original: ExecutionSelection | undefined;
 	registry.install({
 		...extension,
@@ -1452,7 +1464,16 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 					: {}),
 			};
 		},
-	}).create(fixtureHost({ onClose() {}, durable: Durable, storageId, cwd: testCwd, agentDir, services: testServices }));
+	}).create(
+		fixtureHost(() => registry, {
+			onClose() {},
+			durable: Durable,
+			storageId,
+			cwd: testCwd,
+			agentDir,
+			services: testServices,
+		}),
+	);
 	const registry = Durable.createRegistry();
 	registry.install(extension);
 	const route = createRoute();
@@ -1586,7 +1607,7 @@ it("returns retained native creation facts without revalidating a later catalog"
 		configureSettings: () => {},
 		source: "/abs/extensions/agent/index.ts",
 	}).create(
-		fixtureHost({
+		fixtureHost(() => registry, {
 			onClose() {},
 			durable: Durable,
 			storageId,
@@ -1649,7 +1670,7 @@ it("replays the original foreign spawn receipt through the native tool", { timeo
 			return source.request(method, JSON.parse(JSON.stringify(args)), { requestId: String(args.requestId) });
 		},
 	}).create(
-		fixtureHost({
+		fixtureHost(() => registry, {
 			onClose() {},
 			durable: Durable,
 			storageId: fixture.metadata.storageId,
@@ -1921,6 +1942,7 @@ for (const conflictingProfile of [false, true])
 			return fauxAssistantMessage("NOTED");
 		});
 		const first = await Durable.Harness.open(await openNodeSqliteStorage(storagePath), { models, registry }, context);
+		fixtureHarnesses.set(registry, first);
 		t.after(async () => {
 			await resumed?.close(context);
 			await first.close(context);
@@ -1970,6 +1992,7 @@ for (const conflictingProfile of [false, true])
 			{ models, registry, onReport: (report) => warnings.push(report.error) },
 			context,
 		);
+		fixtureHarnesses.set(registry, resumed);
 		registry.install({ name: "retained-request-routes", sections: [requestContextSection(resumed)] });
 		const settled = await resumed.waitForTask(taskId, context);
 		assert.equal(settled.state.outcome.status, "completed");
@@ -3727,7 +3750,7 @@ it("keeps the request identity of a blank-prompt spawn over the arguments as giv
 			return { sessionId: "foreign-storage" };
 		},
 	}).create(
-		fixtureHost({
+		fixtureHost(() => registry, {
 			onClose() {},
 			durable: Durable,
 			storageId,
