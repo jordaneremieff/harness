@@ -9,7 +9,7 @@
 		const controller = api.createController(host),
 			editor = api.createEditor(controller, column, { scroll }),
 			ui = api.createUI(host, controller, editor);
-		host.send("ready", { version: "web-1", capabilities: { lock: true, claims: true, inlineChanges: true } });
+		host.send("ready");
 		return {
 			host,
 			controller,

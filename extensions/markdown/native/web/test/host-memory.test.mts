@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scripts, plain } from "./load.mts";
+import { plain, scripts } from "./load.mts";
+
 function setup(source = "abcdef", captured = false) {
 	const api = scripts([
 		"app/host/native.ts",
@@ -105,7 +106,7 @@ test("memory host retains the new destination without reloading or replaying met
 			presentation: payload.presentation,
 			generation: payload.generation,
 			digest: "old",
-			recovery: "retained",
+
 			meta: payload.meta,
 		}),
 		false,

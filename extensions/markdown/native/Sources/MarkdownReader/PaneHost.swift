@@ -90,7 +90,6 @@ final class PaneHost {
         let next = ReaderSurface(model: model, state: state, chrome: "pane", workspace: workspace)
         next.frame = content.bounds
         next.autoresizingMask = [.width, .height]
-        next.onClose = { [weak self] in self?.end(status: 0) }
         next.onReturnFocus = { [weak self] in self?.releaseFocus() }
         next.onWorkspace = { [weak self] workspace in
             guard let self else { return }

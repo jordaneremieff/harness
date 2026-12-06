@@ -107,8 +107,8 @@
 		function install() {
 			emit("document", { ...snapshot(), presentation: `memory-view-${++delivery}` });
 		}
-		function refuse(presentation: string, generation: number, reason: string) {
-			emit("refused", { presentation, generation, reason });
+		function refuse(presentation: string, generation: number) {
+			emit("refused", { presentation, generation });
 			if (presentation === payload.presentation) install();
 		}
 		function copyMeta() {
@@ -139,23 +139,22 @@
 				generation,
 				digest: `memory-${generation}`,
 				...(copied ? { meta: clone(mirror.meta) } : {}),
-				recovery: "retained",
 			});
 		}
 		function mirrorEdit(m: ReaderHostMessage) {
 			const presentation = m.presentation as string,
 				generation = m.generation as number;
 			if (presentation !== payload.presentation) {
-				refuse(presentation, generation, "presentation");
+				refuse(presentation, generation);
 				return;
 			}
 			if (m.baseGeneration !== mirror.generation) {
-				refuse(presentation, generation, "generation");
+				refuse(presentation, generation);
 				return;
 			}
 			const edits = m.edits as ReaderEdit[];
 			if (!matching(edits)) {
-				refuse(presentation, generation, "expected");
+				refuse(presentation, generation);
 				return;
 			}
 			let next = "",
@@ -166,7 +165,7 @@
 			}
 			next += mirror.source.slice(cursor);
 			if (new TextEncoder().encode(next).length > 2 * 1024 * 1024) {
-				refuse(presentation, generation, "size");
+				refuse(presentation, generation);
 				return;
 			}
 			commitMirror(next, m.generation as number);

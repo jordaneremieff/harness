@@ -543,7 +543,7 @@ public final class ReaderModel {
             "shortId": snapshot.document?.id ?? snapshot.location.lastPathComponent,
             "digest": snapshot.digest,
             "revision": snapshot.revision as Any? ?? NSNull(),
-            "revisions": snapshot.revisions.map { ["n": $0, "createdAt": "", "current": $0 == snapshot.revision] as [String: Any] },
+            "revisions": snapshot.revisions.map { ["n": $0, "current": $0 == snapshot.revision] as [String: Any] },
             "provenance": Provenance.summary(snapshot, rendered: rendered, latestRevision: latestRevision),
             "capturedSource": captured,
         ]
@@ -640,9 +640,6 @@ public final class ReaderModel {
             let nativeCommands: Set<String> = ["saveSettings"]
             if page.onMessage != nil, !nativeCommands.contains(message.fields["name"] as? String ?? "") { return nil }
             return try await handleCommand(message.fields)
-        case .log:
-            readerLog.notice("page: \(message.fields["message"] as? String ?? "", privacy: .public)")
-            return [:]
         case .edits, .agentRefused, .prompt:
             guard page.onMessage != nil else { throw ReaderBridgeError.invalid("No edit or prompt owner") }
             return nil
@@ -687,10 +684,6 @@ public final class ReaderModel {
         case "returnFocus": await returnToTerminal()
         case "showRevision": if let n = args["n"] as? Int { await showRevision(n) }
         case "showLatest": await refresh()
-        case "reviewChanges": await reviewChanges(base: args["against"] as? Int)
-        case "inspectImage": if let index = args["index"] as? Int { await inspectImage(index) }
-        case "showOriginal": await toggleSource()
-        case "details": await sendCommand("showDetails")
         case "saveSettings":
             let patch = args["patch"] as? [String: Any] ?? args
             var index = settings.textSize

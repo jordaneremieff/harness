@@ -11,7 +11,7 @@ public enum ReaderBridgeError: Error, Equatable, Sendable {
 }
 
 public enum ReaderBridgeMessageType: String, Sendable {
-    case ready, state, edits, agentRefused, render, lock, prompt, command, log, query
+    case ready, state, edits, agentRefused, render, lock, prompt, command, query
 }
 
 public enum ReaderBridgeLock: String, Codable, Sendable { case reading, writing }
@@ -83,7 +83,7 @@ public struct ReaderBridgePageState: Equatable, Sendable {
         }
         var overlay: String?
         if let value = fields["overlay"], !(value is NSNull) {
-            try BridgeField.choice(fields, "overlay", values: ["review", "image", "details", "source", "library", "answer"])
+            try BridgeField.choice(fields, "overlay", values: ["review", "image", "details", "source", "library"])
             overlay = value as? String
         }
         self.init(lock: lock, canUndo: try BridgeField.bool(fields, "canUndo"),
@@ -192,23 +192,6 @@ public enum ReaderBridgeCodec {
         return try decodeObject(object)
     }
 
-    public static func decode(data: Data) throws -> ReaderBridgeMessage {
-        // The small allowance covers the edits member's key and JSON separators. Group
-        // validation below still enforces each exact budget independently.
-        guard data.count <= editListLimit + messageLimit + 16 else { throw ReaderBridgeError.oversized }
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ReaderBridgeError.invalid("object")
-        }
-        if data.count > messageLimit, object["type"] as? String != "edits" {
-            guard object["type"] as? String == "command", object["name"] as? String == "setReviewDraft",
-                  let args = object["args"] as? [String: Any], let draft = args["draft"] as? [String: Any],
-                  data.count <= reviewDraftLimit + messageLimit + 9 else { throw ReaderBridgeError.oversized }
-            let draftBytes = try JSONSerialization.data(withJSONObject: draft, options: [.withoutEscapingSlashes]).count
-            guard data.count <= draftBytes + messageLimit + 9 else { throw ReaderBridgeError.oversized }
-        }
-        return try decodeObject(object)
-    }
-
     private static func decodeObject(_ object: [String: Any]) throws -> ReaderBridgeMessage {
         guard try BridgeField.integer(object, "v") == 1 else { throw ReaderBridgeError.invalid("v") }
         guard let type = ReaderBridgeMessageType(rawValue: try BridgeField.string(object, "type", limit: 32)) else {
@@ -229,15 +212,7 @@ public enum ReaderBridgeCodec {
         var pageState: ReaderBridgePageState?
         switch type {
         case .ready:
-            try BridgeField.keys(fields, allowed: ["version", "capabilities"])
-            _ = try BridgeField.string(fields, "version", limit: 256)
-            let capabilities = try BridgeField.object(fields, "capabilities")
-            guard capabilities.count <= 32 else { throw ReaderBridgeError.invalid("capabilities") }
-            for (key, value) in capabilities {
-                guard key.utf8.count <= 80, !key.isEmpty, BridgeField.isBool(value) else {
-                    throw ReaderBridgeError.invalid("capabilities")
-                }
-            }
+            try BridgeField.keys(fields, allowed: [])
         case .state:
             try BridgeField.keys(fields, allowed: ["lock", "overlay", "canUndo", "canRedo", "canBack", "canForward", "hasSelection", "findOpen", "held", "activeBlock", "scroll", "find", "selection", "editingPending"])
             pageState = try ReaderBridgePageState(fields: fields)
@@ -293,10 +268,6 @@ public enum ReaderBridgeCodec {
             try validateCommand(fields)
         case .query:
             try validateQuery(fields)
-        case .log:
-            try BridgeField.keys(fields, allowed: ["level", "message"])
-            try BridgeField.choice(fields, "level", values: ["debug", "info", "warn", "error"])
-            _ = try BridgeField.string(fields, "message", limit: 8192, empty: true)
         }
         return ReaderBridgeMessage(type: type, id: id, fields: fields, change: change, pageState: pageState)
     }
@@ -344,8 +315,6 @@ public enum ReaderBridgeCodec {
             var withoutSource = fields
             withoutSource.removeValue(forKey: "source")
             try validateArrayGroup(withoutSource, key: "blocks", limit: renderedLimit)
-        case "renderResult":
-            try validateArrayGroup(fields, key: "blocks", limit: renderedLimit)
         case "agentApply":
             try validateArrayGroup(fields, key: "edits", limit: editListLimit)
         case "reviewChanged":
@@ -547,7 +516,7 @@ public enum ReaderBridgeCodec {
             _ = try BridgeField.string(args, "commentId", limit: 39)
             try BridgeField.choice(args, "commentState", values: ["open", "closed"])
             guard try BridgeField.integer(args, "expectedVersion") > 0 else { throw ReaderBridgeError.invalid("expectedVersion") }
-        case "returnFocus", "close", "showOriginal", "details", "newDraft", "chooseStore", "readClipboard", "showLatest":
+        case "returnFocus", "newDraft", "chooseStore", "readClipboard", "showLatest":
             try BridgeField.keys(args, allowed: [])
         case "pickImage":
             try BridgeField.keys(args, allowed: ["generation", "range"])
@@ -566,11 +535,10 @@ public enum ReaderBridgeCodec {
             try BridgeField.choice(args, "format", values: ["archive", "sharing", "pdf"])
         case "open":
             try BridgeField.keys(args, allowed: ["ref"])
-            _ = try BridgeField.optionalString(args, "ref", limit: 8192)
-        case "showRevision", "reviewChanges", "inspectImage":
-            let key = name == "showRevision" ? "n" : name == "reviewChanges" ? "against" : "index"
-            try BridgeField.keys(args, allowed: [key])
-            _ = try BridgeField.integer(args, key)
+            _ = try BridgeField.string(args, "ref", limit: 8192)
+        case "showRevision":
+            try BridgeField.keys(args, allowed: ["n"])
+            _ = try BridgeField.integer(args, "n")
         case "saveSettings":
             try BridgeField.keys(args, allowed: ["patch"])
             let patch = try BridgeField.object(args, "patch")
@@ -632,27 +600,6 @@ public struct ReaderSourceMirror: Sendable {
     private static func isBoundary(_ offset: Int, in units: [UInt16]) -> Bool {
         guard offset > 0, offset < units.count else { return true }
         return !(0xD800...0xDBFF).contains(units[offset - 1]) || !(0xDC00...0xDFFF).contains(units[offset])
-    }
-}
-
-public enum ReaderPageCommand: String, CaseIterable, Sendable {
-    case undo, redo, back, forward, find, findNext, findPrevious, replace, zoomIn, zoomOut, zoomReset
-    case toggleOutline, toggleLock, askSelection, askDocument, copyMarkdown, copyPassage, open, selectAll, escape, format
-    case showReview, showDetails, inspectImage, showSource, showLibrary
-
-    public func isEnabled(state: ReaderBridgePageState?, documentLoaded: Bool) -> Bool {
-        if self == .open { return true }
-        guard documentLoaded, let state else { return false }
-        switch self {
-        case .undo: return state.canUndo
-        case .redo: return state.canRedo
-        case .back: return state.canBack
-        case .forward: return state.canForward
-        case .askSelection, .copyPassage: return state.hasSelection
-        case .replace: return state.lock == .writing
-        case .format: return state.lock == .writing && state.activeBlock != nil
-        default: return true
-        }
     }
 }
 

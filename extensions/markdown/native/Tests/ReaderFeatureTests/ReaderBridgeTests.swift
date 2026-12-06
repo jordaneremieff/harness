@@ -9,7 +9,7 @@ import Testing
     }
 
     @Test func incomingShapesAndStrictPrimitives() throws {
-        let ready = try ReaderBridgeCodec.decode(body: envelope("ready", ["version": "test", "capabilities": ["editing": true]]))
+        let ready = try ReaderBridgeCodec.decode(body: envelope("ready"))
         #expect(ready.type == .ready)
         let render = try ReaderBridgeCodec.decode(body: envelope("render", ["generation": 0, "id": "request"]))
         #expect(render.id == "request")
@@ -29,8 +29,6 @@ import Testing
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
         #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: [1, 2, 3]) }
-        #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(data: Data("[]".utf8)) }
-        #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(data: Data("not JSON".utf8)) }
     }
 
     @Test func privateReviewDraftHasAnIndependentBoundOnlyForTheMatchingGroup() throws {
@@ -44,8 +42,7 @@ import Testing
         let excess = try JSONSerialization.data(withJSONObject: draft).count - ReaderBridgeCodec.reviewDraftLimit
         comments[0] = ["text": String(repeating: "x", count: 65536 - excess)]
         draft["comments"] = comments
-        let encoded = try JSONSerialization.data(withJSONObject: set(draft))
-        #expect(try ReaderBridgeCodec.decode(data: encoded).type == .command)
+        #expect(try ReaderBridgeCodec.decode(body: set(draft)).type == .command)
         let req = try ReaderBridgeCodec.decode(body: envelope("query", ["kind": "reviewDraft", "documentKey": "doc", "id": "q"]))
         var reply = envelope("reply", ["ok": true, "id": "q", "available": true, "version": 1, "draft": draft])
         try ReaderBridgeCodec.validateReply(reply, request: req)
@@ -86,17 +83,13 @@ import Testing
     }
 
     @Test func encodedMessageAndFieldBounds() throws {
-        let base = try JSONSerialization.data(withJSONObject: envelope("render", ["generation": 0]))
-        var atLimit = base
-        atLimit.append(Data(repeating: 32, count: ReaderBridgeCodec.messageLimit - base.count))
-        #expect(try ReaderBridgeCodec.decode(data: atLimit).type == .render)
-        atLimit.append(32)
-        #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.decode(data: atLimit) }
-        let tooLarge = Data(repeating: 32, count: ReaderBridgeCodec.editListLimit + ReaderBridgeCodec.messageLimit + 17)
-        #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.decode(data: tooLarge) }
-        #expect(throws: (any Error).self) {
-            try ReaderBridgeCodec.decode(body: envelope("log", ["level": "info", "message": String(repeating: "a", count: 8193)]))
+        func copy(_ text: String) -> [String: Any] {
+            envelope("command", ["name": "copy", "args": ["text": text]])
         }
+        let overhead = try JSONSerialization.data(withJSONObject: copy("")).count
+        let atLimit = String(repeating: "a", count: ReaderBridgeCodec.messageLimit - overhead)
+        #expect(try ReaderBridgeCodec.decode(body: copy(atLimit)).type == .command)
+        #expect(throws: ReaderBridgeError.oversized) { try ReaderBridgeCodec.decode(body: copy(atLimit + "a")) }
         #expect(throws: (any Error).self) {
             try ReaderBridgeCodec.decode(body: envelope("render", ["generation": 0, "id": String(repeating: "é", count: 129)]))
         }
@@ -198,8 +191,7 @@ import Testing
             let (expected, text, origin) = entry
             let edits: [[String: Any]] = [["start": 0, "end": expected.utf16.count, "expected": expected, "text": text]]
             let fields: [String: Any] = ["presentation": UUID().uuidString, "baseGeneration": index, "generation": index + 1, "origin": origin, "edits": edits]
-            let data = try JSONSerialization.data(withJSONObject: envelope("edits", fields), options: [.withoutEscapingSlashes])
-            let decoded = try ReaderBridgeCodec.decode(data: data)
+            let decoded = try ReaderBridgeCodec.decode(body: envelope("edits", fields))
             let change = try #require(decoded.change)
             try mirror.apply(change)
             #expect(mirror.source.utf8.elementsEqual(text.utf8))
@@ -231,7 +223,7 @@ import Testing
         for fields: [String: Any] in [["v": 2, "type": "command"], ["v": true, "type": "command"], ["v": 1, "type": "unknown"], ["v": 1, "type": "command", "args": ["value": Double.nan]]] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.validateNativeEnvelope(fields) }
         }
-        let request = try ReaderBridgeCodec.decode(body: envelope("ready", ["version": "test", "capabilities": [:]]))
+        let request = try ReaderBridgeCodec.decode(body: envelope("ready"))
         try ReaderBridgeCodec.validateReply(["v": 1, "type": "reply", "ok": true], request: request)
         #expect(throws: ReaderBridgeError.oversized) {
             try ReaderBridgeCodec.validateReply(["v": 1, "type": "reply", "ok": true, "data": String(repeating: "a", count: ReaderBridgeCodec.messageLimit)], request: request)
@@ -351,9 +343,8 @@ import Testing
         for format in ["archive", "sharing", "pdf"] {
             #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "export", "args": ["format": format]])).type == .command)
         }
-        #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "open"])).type == .command)
         #expect(try ReaderBridgeCodec.decode(body: envelope("command", ["name": "open", "args": ["ref": "native-reference"]])).type == .command)
-        for command: [String: Any] in [["name": "unknown"], ["name": "close", "args": ["extra": true]], ["name": "inspectImage", "args": ["index": -1]],
+        for command: [String: Any] in [["name": "unknown"], ["name": "close"], ["name": "inspectImage", "args": ["index": 0]], ["name": "open"],
                                       ["name": "export", "args": ["format": "html"]], ["name": "export", "args": ["format": "markdown"]],
                                       ["name": "open", "args": ["ref": ["kind": "file", "path": "/notes/file.md"]]]] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", command)) }
@@ -583,38 +574,5 @@ import Testing
         try history.apply(.init(baseGeneration: 0, generation: 1, origin: .agent, operationId: "op", edits: [.init(start: 3, end: 4, text: "β", expected: "B")]))
         try history.apply(.init(baseGeneration: 1, generation: 2, origin: .history, edits: [.init(start: 3, end: 4, text: "B", expected: "β")]))
         #expect(Array(history.source.utf8) == Array("A\r\nB\rC\n".utf8))
-    }
-
-    @Test func menuEnablementUsesPageState() {
-        let reading = ReaderBridgePageState()
-        for command in ReaderPageCommand.allCases where command != .open {
-            #expect(!command.isEnabled(state: nil, documentLoaded: true))
-            #expect(!command.isEnabled(state: reading, documentLoaded: false))
-        }
-        #expect(ReaderPageCommand.open.isEnabled(state: nil, documentLoaded: false))
-        #expect(!ReaderPageCommand.undo.isEnabled(state: reading, documentLoaded: true))
-        #expect(!ReaderPageCommand.redo.isEnabled(state: reading, documentLoaded: true))
-        #expect(!ReaderPageCommand.back.isEnabled(state: reading, documentLoaded: true))
-        #expect(!ReaderPageCommand.forward.isEnabled(state: reading, documentLoaded: true))
-        #expect(!ReaderPageCommand.replace.isEnabled(state: reading, documentLoaded: true))
-        #expect(!ReaderPageCommand.askSelection.isEnabled(state: reading, documentLoaded: true))
-        #expect(ReaderPageCommand.find.isEnabled(state: reading, documentLoaded: true))
-        var history = ReaderBridgePageState(canBack: true)
-        #expect(ReaderPageCommand.back.isEnabled(state: history, documentLoaded: true))
-        #expect(!ReaderPageCommand.forward.isEnabled(state: history, documentLoaded: true))
-        history.canBack = false
-        history.canForward = true
-        #expect(!ReaderPageCommand.back.isEnabled(state: history, documentLoaded: true))
-        #expect(ReaderPageCommand.forward.isEnabled(state: history, documentLoaded: true))
-        #expect(!ReaderPageCommand.back.isEnabled(state: history, documentLoaded: false))
-        #expect(!ReaderPageCommand.forward.isEnabled(state: history, documentLoaded: false))
-        var writing = ReaderBridgePageState(lock: .writing, canUndo: true, canRedo: true, hasSelection: true)
-        #expect(ReaderPageCommand.undo.isEnabled(state: writing, documentLoaded: true))
-        #expect(ReaderPageCommand.redo.isEnabled(state: writing, documentLoaded: true))
-        #expect(ReaderPageCommand.copyPassage.isEnabled(state: writing, documentLoaded: true))
-        #expect(ReaderPageCommand.replace.isEnabled(state: writing, documentLoaded: true))
-        #expect(!ReaderPageCommand.format.isEnabled(state: writing, documentLoaded: true))
-        writing.activeBlock = .init(start: 0, end: 1)
-        #expect(ReaderPageCommand.format.isEnabled(state: writing, documentLoaded: true))
     }
 }

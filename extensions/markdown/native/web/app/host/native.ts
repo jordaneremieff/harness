@@ -251,7 +251,7 @@
 		ensure(Array.isArray(m.revisions));
 		for (const row of m.revisions) {
 			const r = object(row);
-			ensure(integer(r.n) && string(r.createdAt, 100, true) && typeof r.current === "boolean");
+			ensure(integer(r.n) && typeof r.current === "boolean");
 		}
 	}
 	function documentMessage(m: Fields) {
@@ -292,19 +292,6 @@
 		ensure(optional(m.label, (v) => string(v, 80, true)));
 		for (const item of m.ranges) range(item);
 	}
-	const formats = [
-		"bold",
-		"italic",
-		"code",
-		"link",
-		"indent",
-		"outdent",
-		"heading",
-		"bulletList",
-		"numberedList",
-		"taskList",
-		"quote",
-	];
 	const pageCommands = [
 		"back",
 		"forward",
@@ -339,15 +326,11 @@
 	function nativeCommand(m: Fields) {
 		ensure(one(m.name, pageCommands));
 		const args = m.args === undefined ? {} : object(m.args);
-		if (m.name === "format") formatArgs(args);
+		if (m.name === "format") ensure(one(args.command, ["bold", "italic", "link", "indent", "outdent"]));
 		if (m.name === "toggleLock") ensure(optional(args.lock, (v) => one(v, ["reading", "writing"])));
 		if (m.name === "applySettings") settings(args);
 		if (m.name === "imageZoom") ensure(one(args.mode, ["fit", "actual"]));
 		if (m.name === "inspectImage") ensure(integer(args.index) && optional(args.zoom, (v) => one(v, ["fit", "actual"])));
-	}
-	function formatArgs(args: Fields) {
-		ensure(one(args.command, formats));
-		if (args.command === "heading") ensure(integer(args.level, 6));
 	}
 	function native(value: unknown) {
 		const m = envelope(value);
@@ -366,12 +349,12 @@
 		},
 		ack(m) {
 			ensure(string(m.presentation, 200));
-			ensure(integer(m.generation) && string(m.digest, 200) && one(m.recovery, ["retained", "pending"]));
+			ensure(integer(m.generation) && string(m.digest, 200));
 			if (m.meta !== undefined) meta(m.meta, false);
 		},
 		refused(m) {
 			ensure(string(m.presentation, 200));
-			ensure(integer(m.generation) && string(m.reason, 2000));
+			ensure(integer(m.generation));
 		},
 		agentApply(m) {
 			identity(m);
@@ -396,9 +379,7 @@
 		saveState(m) {
 			ensure(string(m.presentation, 200) && optional(m.revision, revision));
 			ensure(
-				one(m.state, ["saving", "saved", "retrying", "conflict"]) &&
-					optional(m.detail, (v) => string(v, 8192, true)) &&
-					optional(m.words, integer),
+				one(m.state, ["saving", "saved", "retrying", "conflict"]) && optional(m.detail, (v) => string(v, 8192, true)),
 			);
 		},
 		command: nativeCommand,
@@ -409,15 +390,10 @@
 				ensure(string(a.id, 200) && string(a.label, 1000));
 			}
 		},
-		renderResult(m) {
-			ensure(integer(m.generation));
-			blocks(m.blocks);
-		},
 	};
 	function state(m: Fields) {
 		ensure(
-			one(m.lock, ["reading", "writing"]) &&
-				one(m.overlay, [null, "review", "image", "details", "source", "library", "answer"]),
+			one(m.lock, ["reading", "writing"]) && one(m.overlay, [null, "review", "image", "details", "source", "library"]),
 		);
 		for (const key of ["canBack", "canForward", "canUndo", "canRedo", "hasSelection", "findOpen", "editingPending"])
 			ensure(typeof m[key] === "boolean");
@@ -439,15 +415,10 @@
 		"openLink",
 		"copy",
 		"returnFocus",
-		"close",
 		"export",
 		"open",
 		"showRevision",
 		"showLatest",
-		"reviewChanges",
-		"inspectImage",
-		"showOriginal",
-		"details",
 		"pickImage",
 		"newDraft",
 		"saveSettings",
@@ -480,11 +451,9 @@
 		openLink: (a) => ensure(string(a.href, META)),
 		copy: (a) => ensure(string(a.text, META, true) && Object.keys(a).length === 1),
 		export: (a) => ensure(one(a.format, ["archive", "sharing", "pdf"])),
-		open: (a) => ensure(optional(a.ref, (v) => string(v, 8192))),
+		open: (a) => ensure(string(a.ref, 8192)),
 		showRevision: (a) => ensure(integer(a.n)),
 		showLatest: (a) => ensure(Object.keys(a).length === 0),
-		reviewChanges: (a) => ensure(one(a.against, ["previous", "base"]) || integer(a.against)),
-		inspectImage: (a) => ensure(integer(a.index)),
 		pickImage(a) {
 			ensure(integer(a.generation));
 			range(a.range);
@@ -539,11 +508,7 @@
 		for (const item of m.annotations) annotation(object(item), true);
 	}
 	const pageValidators: Record<string, (m: Fields) => void> = {
-		ready(m) {
-			ensure(string(m.version, 200));
-			const caps = object(m.capabilities);
-			ensure(Object.values(caps).every((v) => typeof v === "boolean"));
-		},
+		ready: (m) => keys(m, ["v", "type", "id"]),
 		state,
 		edits(m) {
 			ensure(string(m.presentation, 200));
@@ -564,7 +529,6 @@
 		prompt,
 		command: hostCommand,
 		query,
-		log: (m) => ensure(one(m.level, ["debug", "info", "warn", "error"]) && string(m.message, 8192, true)),
 	};
 	function page(value: unknown) {
 		const m = envelope(value);

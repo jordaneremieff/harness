@@ -84,7 +84,6 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 360, height: 320)
         window.delegate = self; window.center()
-        surface.onClose = { [weak window] in window?.performClose(nil) }
         window.onCancel = { [weak surface] in surface?.sendCommand("escape"); return true }
         surfaces[ObjectIdentifier(window)] = surface
         return window

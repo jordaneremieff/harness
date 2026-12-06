@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { scripts } from "../../test/load.mts";
+
 function bridge() {
 	return scripts(["app/host/native.ts"]).reader as ReaderNamespace;
 }
@@ -41,13 +42,10 @@ test("disposal rejects pending requests", async () => {
 });
 test("ready and format use the current command vocabulary", () => {
 	const api = bridge();
-	assert.equal(api.bridge.page({ v: 1, type: "ready", version: "reader", capabilities: { lock: true } }).v, 1);
-	assert.equal(
-		api.bridge.native({ v: 1, type: "command", name: "format", args: { command: "heading", level: 2 } }).type,
-		"command",
-	);
+	assert.equal(api.bridge.page({ v: 1, type: "ready" }).v, 1);
+	assert.equal(api.bridge.native({ v: 1, type: "command", name: "format", args: { command: "bold" } }).type, "command");
 	assert.throws(() =>
-		api.bridge.native({ v: 1, type: "command", name: "format", args: { command: "heading", level: 7 } }),
+		api.bridge.native({ v: 1, type: "command", name: "format", args: { command: "heading", level: 2 } }),
 	);
 });
 test("the page sends a batch as one prompt and refuses mixed or invalid shapes", async () => {
@@ -442,12 +440,12 @@ test("external snapshot bases are validated before dispatch", () => {
 	assert.throws(() => native({ ...message, base: { ...message.base, presentation: "" } }));
 });
 
-test("local files without a stored revision and revisions without a creation time are accepted", () => {
+test("local file and published revision metadata keep their distinct shapes", () => {
 	const api = bridge(),
 		message = documentMessage("# Local\n");
 	Object.assign(message.meta, { kind: "localFile", revision: null });
 	assert.equal(api.bridge.native(message).type, "document");
-	Object.assign(message.meta, { kind: "published", revision: 2, revisions: [{ n: 2, createdAt: "", current: true }] });
+	Object.assign(message.meta, { kind: "published", revision: 2, revisions: [{ n: 2, current: true }] });
 	assert.equal(api.bridge.native(message).type, "document");
 	Object.assign(message.meta, { revision: "2" });
 	assert.throws(() => api.bridge.native(message));
@@ -466,12 +464,18 @@ test("document blocks and matching render replies have a separate exact JSON bou
 		}).generation,
 		0,
 	);
-	assert.throws(
-		() => api.bridge.native({ v: 1, type: "renderResult", generation: 0, blocks: message.blocks }),
-		/byte limit/,
-	);
 	block.html += "a";
 	assert.throws(() => api.bridge.native(message), /byte limit/);
+	assert.throws(
+		() =>
+			api.bridge.reply(
+				{ v: 1, type: "reply", id: "r", ok: true, generation: 0, blocks: message.blocks },
+				"r",
+				"render",
+				{ generation: 0 },
+			),
+		/byte limit/,
+	);
 });
 test("review HTML has the large bound only for a matching review request", () => {
 	const api = bridge(),

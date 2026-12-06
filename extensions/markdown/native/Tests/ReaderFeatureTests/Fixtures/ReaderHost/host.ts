@@ -173,5 +173,5 @@
 	document.addEventListener("selectionchange", () => {
 		reportState().catch(() => {});
 	});
-	send("ready", { version: "reader-host-fixture-1", capabilities: {} }).catch((error) => console.error(String(error)));
+	send("ready").catch((error) => console.error(String(error)));
 })();

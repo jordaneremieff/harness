@@ -51,15 +51,6 @@
 			if (key) b.append(el("kbd", {}, api.uiDOM.keys(key)));
 			return b;
 		}
-		function age(value: unknown) {
-			const time = typeof value === "string" ? Date.parse(value) : Number(value);
-			if (!Number.isFinite(time)) return "";
-			const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
-			if (minutes < 1) return "now";
-			if (minutes < 60) return `${minutes} min ago`;
-			if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
-			return `${Math.floor(minutes / 1440)} d ago`;
-		}
 		function menuIndex(key: string, index: number, length: number) {
 			if (key === "Home") return 0;
 			if (key === "End") return length - 1;
@@ -476,7 +467,7 @@
 			const meta = controller.payload?.meta;
 			return meta?.kind === "draft" || meta?.capturedSource ? "base" : "previous";
 		}
-		type Revision = { n: number; createdAt: unknown; current: boolean };
+		type Revision = { n: number; current: boolean };
 		// The shown revision and the five newest, newest first; the check marks the shown one.
 		function revisionItems(revisions: Revision[]) {
 			const latest = Math.max(...revisions.map((revision) => revision.n));
@@ -494,8 +485,7 @@
 						{ role: "menuitemradio", "aria-checked": String(revision.current) },
 					);
 					b.querySelector("svg")?.classList.add("tick");
-					const when = [revision.n === latest ? "latest" : "", age(revision.createdAt)].filter(Boolean).join(" · ");
-					if (when) b.append(el("span", { class: "meta" }, when));
+					if (revision.n === latest) b.append(el("span", { class: "meta" }, "latest"));
 					return b;
 				});
 		}

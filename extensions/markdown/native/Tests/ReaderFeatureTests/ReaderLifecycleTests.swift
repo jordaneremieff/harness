@@ -264,7 +264,7 @@ private final class LifecycleGate {
         let token = try #require(reader.page.presentation)
         let key = UUID().uuidString
         let ack: [String: Any] = ["v": 1, "type": "ack", "generation": 8, "presentation": token,
-                                  "meta": ["documentKey": key], "digest": Digest.sha256(Data(exact.utf8)), "recovery": "retained"]
+                                  "meta": ["documentKey": key], "digest": Digest.sha256(Data(exact.utf8))]
         _ = try await reader.sendEnvelope(ack)
         #expect(reader.page.documentKey == key)
         #expect(reader.page.presentation == token)

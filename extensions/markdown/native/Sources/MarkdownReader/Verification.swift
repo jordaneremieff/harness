@@ -389,7 +389,7 @@ struct Context {
             catch (error) { return error instanceof TypeError; }
             """) as? Bool == true
             await Task.yield()
-            let errors = diagnostics.errors + model.page.consoleErrors
+            let errors = diagnostics.errors
             await model.close()
             return .init(name: name, pass: loaded && trustedTypes && errors.isEmpty,
                          detail: "reader-app page and document loaded: \(loaded); Trusted Types enforced: \(trustedTypes); startup errors: \(errors)")

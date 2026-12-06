@@ -60,7 +60,7 @@ multipliers; native stores the nearest size index. The CLI's text-size option re
 The page sends ordered, non-overlapping `edits` with a base generation, next generation,
 origin and exact expected text. Native checks every range and expected value before it
 changes the mirror. A wrong base or expected value changes nothing; native sends `refused`
-and a fresh `document`. An `ack` names the retained generation, digest and recovery state.
+and a fresh `document`. An `ack` names the generation and digest.
 The first change to a captured source creates the copy before acknowledgement.
 
 All offsets count UTF-16 code units of the exact source. Untouched source bytes, including

@@ -13,7 +13,6 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
     public private(set) var documentKey: String?
     public var onDocumentReady: ((Bool) -> Void)?
     private var documentDelivery = 0
-    public private(set) var consoleErrors: [String] = []
     public var onMessage: (([String: Any]) async throws -> [String: Any])?
     var receiveMessage: ((ReaderBridgeMessage) async throws -> [String: Any]?)?
     var contentProcessTerminated: (() -> Void)?
@@ -194,9 +193,6 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
                     let waiters = Array(readyWaiters.values)
                     readyWaiters.removeAll()
                     for waiter in waiters { waiter.resume() }
-                }
-                if decoded.type == .log, decoded.fields["level"] as? String == "error", let text = decoded.fields["message"] as? String {
-                    if consoleErrors.count < 100 { consoleErrors.append(String(text.prefix(4096))) }
                 }
                 let owned = try await receiveMessage?(decoded)
                 let result: [String: Any]

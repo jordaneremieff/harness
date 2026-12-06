@@ -11,7 +11,6 @@ final class ReaderSurface: NSView {
     let state: ReadingStateStore
     private(set) var workspace: EditorWorkspace?
     var onWorkspace: ((EditorWorkspace) -> Void)?
-    var onClose: (() -> Void)?
     var onReturnFocus: (() -> Void)?
     private var pendingAgent: (id: String, attempt: UUID, deadline: Task<Void, Never>, finish: (WebAgentApplyResult) -> Void)?
     private var observedDocument: UUID?
@@ -395,9 +394,9 @@ final class ReaderSurface: NSView {
         return !updatingDestination && model.page.documentKey == key.uuidString && installed(presentation)
     }
 
-    private func refuseChange(_ change: WebPageChange, presentation: String, reason: String = "stale") async {
+    private func refuseChange(_ change: WebPageChange, presentation: String) async {
         _ = try? await model.sendEnvelope(["v": 1, "type": "refused", "presentation": presentation,
-            "generation": change.generation, "reason": reason])
+            "generation": change.generation])
         if let operation = change.operationId { finishAgent(operation, result: .refused(reason: "stale")) }
     }
 
@@ -419,7 +418,7 @@ final class ReaderSurface: NSView {
                 resolver: document.assetResolver, draftId: document.session.record.id)
             guard installed(presentation), workspace.active === document else { throw BridgeFailure.invalid }
             var envelope: [String: Any] = ["v": 1, "type": "ack", "presentation": presentation, "generation": ack.generation,
-                "digest": ack.digest, "recovery": ack.recoveryRetained ? "retained" : "pending"]
+                "digest": ack.digest]
             if wasReading { envelope["meta"] = metadata(document) }
             guard try await model.sendEnvelope(envelope) as? Bool == true else { throw BridgeFailure.invalid }
             if installed(presentation), workspace.active === document {
@@ -429,7 +428,7 @@ final class ReaderSurface: NSView {
             if let operation = change.operationId { finishAgent(operation, result: .accepted(change)) }
             await reportStatus()
         } catch {
-            await refuseChange(change, presentation: presentation, reason: String(describing: error))
+            await refuseChange(change, presentation: presentation)
             if installed(presentation), pageMatchesWorkspace {
                 applying = false
                 await resynchronise()
@@ -441,7 +440,6 @@ final class ReaderSurface: NSView {
         switch name {
         case "returnFocus":
             if let onReturnFocus { onReturnFocus() } else { await model.returnToTerminal() }
-        case "close": onClose?()
         case "openLink":
             guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw BridgeFailure.invalid }
             let alert = NSAlert()
@@ -469,13 +467,6 @@ final class ReaderSurface: NSView {
             guard !model.isDraft, let n = args["n"] as? Int, n > 0 else { throw BridgeFailure.invalid }
             await model.showRevision(n)
         case "showLatest": await model.refresh()
-        case "reviewChanges":
-            var arguments = args
-            if workspace?.active != nil { arguments["against"] = "base" }
-            await model.sendCommand("showReview", args: arguments)
-        case "inspectImage": await model.sendCommand("inspectImage", args: args)
-        case "showOriginal": await model.sendCommand("showReview", args: ["against": "base"])
-        case "details": await model.sendCommand("showDetails")
         case "pickImage":
             guard let generation = Self.generation(args["generation"]), generation == model.sourceGeneration,
                   let range = Self.range(args["range"]) else { throw BridgeFailure.invalid }
@@ -487,7 +478,7 @@ final class ReaderSurface: NSView {
             let result = try await Self.chooseStore(state: state, workspace: workspace)
             return result
         case "open":
-            guard let token = args["ref"] as? String else { sendCommand("open"); return [:] }
+            guard let token = args["ref"] as? String else { throw BridgeFailure.invalid }
             let workspace = ensureWorkspace()
             if let draft = draftReferences[token] {
                 switch draft {

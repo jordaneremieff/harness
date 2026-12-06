@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scripts, plain } from "../../test/load.mts";
+import { plain, scripts } from "../../test/load.mts";
 
 class Clock {
 	time = 0;
@@ -277,7 +277,6 @@ test("the native entry refuses replacements until marked text and each submitted
 		presentation: first.presentation,
 		generation: 1,
 		digest: "one",
-		recovery: "retained",
 	};
 	assert.equal(host.receive(ack), true);
 	assert.equal(host.receive(ack), true);
@@ -353,7 +352,7 @@ test("Save As changes only the destination, even during composition and outstand
 		presentation: first.presentation,
 		generation: 1,
 		digest: "edited",
-		recovery: "retained",
+
 		meta: first.meta,
 	};
 	const receipts: unknown[] = [];
@@ -408,16 +407,16 @@ test("late acknowledgements and refusals do not reach a replacement at the same 
 				presentation: before.presentation,
 				generation,
 				digest: "copy",
-				recovery: "retained",
+
 				meta: before.meta,
 			}),
 			true,
 		);
 	}
-	assert.equal(host.emit("refused", { presentation: before.presentation, generation: 0, reason: "stale" }), true);
+	assert.equal(host.emit("refused", { presentation: before.presentation, generation: 0 }), true);
 	assert.deepEqual(events, []);
 	assert.equal(c.payload?.meta.documentKey, after.meta.documentKey);
-	assert.equal(host.emit("refused", { presentation: after.presentation, generation: 0, reason: "conflict" }), true);
+	assert.equal(host.emit("refused", { presentation: after.presentation, generation: 0 }), true);
 	assert.deepEqual(events, ["refused"]);
 	dispose();
 });
@@ -436,7 +435,7 @@ test("each edit names its installed presentation and a copy acknowledgement reta
 			presentation: next.presentation,
 			generation: 1,
 			digest: "copy",
-			recovery: "retained",
+
 			meta: { ...copy, documentId: "copy" },
 		}),
 		true,

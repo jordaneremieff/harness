@@ -93,7 +93,7 @@
 				title: "Fixture",
 				shortId: "fixture",
 				revision: 1,
-				revisions: [{ n: 1, createdAt: "2026-01-01", current: true }],
+				revisions: [{ n: 1, current: true }],
 				digest: "fixture",
 				provenance: {},
 				capturedSource: false,

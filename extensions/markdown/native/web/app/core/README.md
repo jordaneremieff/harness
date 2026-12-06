@@ -24,7 +24,7 @@ const controller = reader.createController(host);
 const editor = reader.createEditor(controller, documentColumn, {
   scroll: scrollContainer,
 });
-host.send("ready", { version: "reader", capabilities: { lock: true, claims: true } });
+host.send("ready");
 ```
 
 `ReaderHost` is the only native boundary. It supplies `on(type, handler)`,
