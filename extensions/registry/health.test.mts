@@ -345,7 +345,7 @@ describe("offline catalog health", () => {
 		} as unknown as ExtensionAPI);
 		assert.ok(tool);
 		assert.equal(RegistryParams.properties.health.type, "boolean");
-		assert.match(tool.description, /health true/);
+		assert.match(JSON.stringify(tool.parameters.properties.health), /offline/i);
 		const { ctx, calls } = fixture();
 		const result = await tool.execute("health", { kind: "model", health: true }, undefined, undefined, ctx);
 		assert.equal(result.details?.total, 1);

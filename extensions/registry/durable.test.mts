@@ -234,7 +234,7 @@ test("durable registry answers model-issued queries from native Durable facts", 
 	assert.equal(registration.structuredOutputSchema, RegistryOutputSchema);
 	assert.equal(Object.hasOwn(registration, "outputSchema"), false);
 	assert.equal(extension.sections, undefined, "the deferred tool's declaration carries its guidance");
-	assert.match(registration.description, /Use registry when the needed resource/);
+	assert.match(registration.description, /search.*name.*unknown/i);
 
 	const { harness, root } = await open(models, extension);
 	try {
