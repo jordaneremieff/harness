@@ -76,6 +76,10 @@ function scope(ctx: ExtensionContext) {
 	};
 }
 
+function choiceText(text: string): string {
+	return capText(terminalSafe(text).replace(/[\r\n]+/g, " "), 240);
+}
+
 function showCompletions(partial: string, snapshot: RuleSnapshot): AutocompleteItem[] {
 	const records = [...snapshot.records.values()]
 		.filter((record) => record.id.startsWith(partial))
