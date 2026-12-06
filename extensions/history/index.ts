@@ -16,8 +16,7 @@ const sessionId = opt(
 	str({
 		minLength: 1,
 		maxLength: 256,
-		description:
-			"Expected current session ID. Copy from a previous response to reject stale continuation after session replacement.",
+		description: "Copy the previous session ID to reject continuation after session replacement.",
 	}),
 );
 const filter = opt({
@@ -31,7 +30,7 @@ const filter = opt({
 					toolName: opt(str({ minLength: 1, maxLength: 256, description: "Exact stored tool name." })),
 					errorsOnly: opt(
 						bool({
-							description: "True selects stored isError === true; false or omission selects any error flag.",
+							description: "True requires stored isError === true; otherwise no error filter.",
 						}),
 					),
 				},
@@ -40,7 +39,7 @@ const filter = opt({
 		],
 		{
 			description:
-				"Select before text scanning or listing. user selects raw message entries with role user, not custom messages or proof of human authorship. summary selects compaction and branch_summary entries. toolResult selects stored tool-result messages, not assistant calls or bashExecution. Excluded entries still consume visits. Retain the same filter for continuation.",
+				"user matches raw user messages, not custom messages. summary matches compaction and branch_summary. toolResult excludes assistant calls and bashExecution. Excluded entries count as visits; repeat the filter on continuation.",
 		},
 	),
 	type: "object",
@@ -49,23 +48,18 @@ const outputBytes = opt(
 	int({
 		minimum: 4096,
 		maximum: LIMITS.outputBytes,
-		description: `Maximum UTF-8 bytes of the serialized tool result, including JSON escaping and the result wrapper: 4096 to ${LIMITS.outputBytes}.`,
+		description: "UTF-8 bytes of the JSON result, including escaping and the wrapper.",
 	}),
 );
 
 const HistorySearchParameters = obj(
 	{
 		query: opt(str({ minLength: 1, maxLength: 256 })),
-		mode: opt(
-			StringEnum(
-				["text", "arguments"],
-				"text (default) searches text fields. arguments searches string values inside earlier tool-call arguments, such as a file path or command; it requires query and takes no filter.",
-			),
-		),
+		mode: opt(StringEnum(["text", "arguments"], "Default: text. arguments requires query and forbids filter.")),
 		filter,
 		sessionId,
 		fromId: opt(str({ minLength: 1, maxLength: 256 })),
-		slot: opt(int({ minimum: 0, description: "Text-slot index from next; retain with fromId." })),
+		slot: opt(int({ minimum: 0, description: "Text slot from next; keep fromId." })),
 		position: opt(
 			obj(
 				{
@@ -73,14 +67,14 @@ const HistorySearchParameters = obj(
 					path: opt(
 						arr(int({ minimum: 0 }), {
 							maxItems: LIMITS.argumentDepth,
-							description: "Child indexes below the tool call's arguments.",
+							description: "Child indexes within the tool arguments.",
 						}),
 					),
 				},
-				{ open: false, description: "Argument-search position from next; retain with fromId, mode and offset." },
+				{ open: false, description: "From next; keep fromId, mode and offset." },
 			),
 		),
-		offset: opt(int({ minimum: 0, description: "UTF-16 offset from next; retain with fromId and slot or position." })),
+		offset: opt(int({ minimum: 0, description: "UTF-16 offset from next; keep fromId and slot or position." })),
 		maxVisits: opt(int({ minimum: 1, maximum: LIMITS.visits })),
 		maxScanBytes: opt(int({ minimum: 2048, maximum: LIMITS.scanBytes })),
 		maxMatches: opt(int({ minimum: 1, maximum: LIMITS.matches })),
@@ -94,15 +88,13 @@ const HistoryReadParameters = obj(
 		entryId: str({
 			minLength: 1,
 			maxLength: 256,
-			description:
-				"Entry ID from a history_search match or listing (omit query to list entries), or from a prior read.",
+			description: "From history_search or a prior read.",
 		}),
 		sessionId,
 		pointer: opt(
 			str({
 				maxLength: LIMITS.pointerUnits,
-				description:
-					"JSON pointer; escape ~ as ~0 and / as ~1. Maximum depth 32. Empty selects the standard entry manifest.",
+				description: "JSON pointer, depth up to 32. Escape ~ as ~0 and / as ~1. Empty selects the manifest.",
 			}),
 		),
 		offset: opt(int({ minimum: 0 })),

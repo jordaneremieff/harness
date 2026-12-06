@@ -62,32 +62,30 @@ export function briefParameters<const P extends Properties, C extends Properties
 		kind: opt(
 			briefEnum(
 				BRIEF_KINDS,
-				"task: bounded contribution; lead: return the whole result; review: independent judgment, not isolated context; partner: shared inquiry; handoff: continue existing work.",
+				"Default task. Lead owns the whole result; review judges evidence; partner shares inquiry; handoff continues work.",
 			),
 		),
-		objective: str({ description: "Observable outcome." }),
-		purpose: opt(str({ description: "Decision or goal the result serves." })),
+		objective: str(),
+		purpose: opt(str()),
 		operator: opt(
 			arr(
 				obj({
-					quote: str({ description: "The operator's exact words." }),
-					source: str({ description: "Where and when the operator gave the decision." }),
-					scope: opt(str({ description: "Limits of the decision." })),
+					quote: str({ description: "Exact operator words." }),
+					source: str({ description: "Where and when." }),
+					scope: opt(str()),
 				}),
 				{
-					description: "Only the operator's decisions, not your interpretations.",
+					description: "Operator decisions, not interpretations.",
 				},
 			),
 		),
-		context: items("Verified facts and sources; mark facts to recheck."),
-		sources: items("Files, URLs, commits or threads and what each establishes. Lead with the path to check it."),
-		permitted: items("Edits and acts the task authorises: paths, branches, commits."),
-		restrictions: items("Prohibited acts and reserved decisions."),
-		checks: items("Checks that establish the result and their time limits."),
-		endCondition: str({
-			description: "When to stop and report, including blockers.",
-		}),
-		result: str({ description: "What the final message contains: form, sections and length." }),
+		context: items("Mark facts to recheck."),
+		sources: items("Lead with path, URL, commit or thread; say what it establishes."),
+		permitted: opt(arr(str())),
+		restrictions: opt(arr(str())),
+		checks: opt(arr(str())),
+		endCondition: str(),
+		result: str({ description: "Contents and form of the final report." }),
 		sessionId: opt(
 			str({
 				minLength: 1,
@@ -97,12 +95,12 @@ export function briefParameters<const P extends Properties, C extends Properties
 		mode: opt(
 			briefEnum(
 				["followUp", "steer"],
-				"Existing agent only: followUp adds work (default); steer redirects it at the next tool boundary.",
+				"Existing agent only. Defaults to followUp; steer redirects at the next tool boundary.",
 			),
 		),
 		...creation,
 		checkInMinutes,
-		preview: opt(bool({ description: "Return the brief and any problems without dispatch." })),
+		preview: opt(bool()),
 	});
 }
 

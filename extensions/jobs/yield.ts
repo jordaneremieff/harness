@@ -27,8 +27,7 @@ export const YieldParams = obj(
 		note: str({
 			minLength: 1,
 			maxLength: YIELD_NOTE_CHARS,
-			description:
-				"The state for the operator in plain words: what still runs and what happens next. One or two short sentences.",
+			description: "In one or two plain sentences, say what still runs and what happens next.",
 		}),
 	},
 	{ open: false },

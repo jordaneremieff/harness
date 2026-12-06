@@ -81,34 +81,34 @@ export const StorageStatusPageInputSchema = obj({
 });
 /** Object-root parameters survive provider conversion; execution validates selector combinations. */
 export const StatusToolInputSchema = obj({
-	sessionId: opt(str({ minLength: 1, description: "Select one conversation. Omit for the existing overview scope." })),
+	sessionId: opt(str({ minLength: 1 })),
 	detail: opt(
 		bool({
-			description:
-				"Request full selected status with true and an explicit sessionId. False is equivalent to omission on every view.",
+			description: "true requires sessionId; false is equivalent to omission.",
 		}),
 	),
 	view: opt<Schema<"fleet" | "storage-page">>({
 		type: "string",
 		enum: ["fleet", "storage-page"],
-		description:
-			"Read sampled machine-local model evidence with fleet, without a sessionId. Optional exact model/provider filters select published evidence, not provider health. Use storage-page for one exact storageId.",
+		description: "fleet takes no sessionId.",
 	}),
 	...FleetSelectionProperties,
 	storageId: opt(
-		str({ pattern: STORAGE_STATUS_ID_PATTERN, description: "Exact bare storage ID. Only with view: storage-page." }),
+		str({
+			pattern: STORAGE_STATUS_ID_PATTERN,
+			description: "storage-page only. Bare storage ID, not a conversation ID.",
+		}),
 	),
 	cursor: opt(
 		map(unknown(), {
-			description: "Opaque backend cursor. Pass the returned cursor object unchanged. Only with view: storage-page.",
+			description: "storage-page only. Reuse coverage.next.cursor unchanged.",
 		}),
 	),
 	limit: opt(
 		int({
 			minimum: 1,
 			maximum: 50,
-			description:
-				"Rows per storage page; default 50. Only with view: storage-page. Every other view is already bounded and takes no limit.",
+			description: "storage-page only. Default 50 rows.",
 		}),
 	),
 });

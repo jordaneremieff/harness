@@ -33,14 +33,13 @@ const frameFields = {
 };
 const participation = opt(
 	str({
-		description:
-			"Create and join only. Use a short declaration (256 UTF-16 units); put details in a separate post. Empty text clears the declaration; omission preserves it.",
+		description: "Create or join only, up to 256 UTF-16 units. Empty clears; omission preserves.",
 	}),
 );
 const message = str({
 	minLength: 1,
 	description:
-		"Post and close require nonblank text, up to 24,000 UTF-16 units in one call. The thread links longer text across events and returns the final sequence. Leave accepts an optional message up to 8,000 units. For larger text, write a file under the working directory and post a summary with its path.",
+		"Required for post and close (24,000 UTF-16 units); optional for leave (8,000 units). Long posts span linked events.",
 });
 const threadId = textSchema(128);
 const limit = opt(int({ minimum: 1, maximum: 20 }));
@@ -80,83 +79,77 @@ const CollaborationActionParams = union([
 
 /** Object-root parameters survive provider conversion; execution validates closed action branches. */
 export const CollaborationParams = obj({
-	action: {
-		...StringEnum(["create", "list", "read", "join", "leave", "post", "revise", "close"]),
-		description: "Select create, list, read, join, leave, post, revise or close.",
-	},
+	action: StringEnum(["create", "list", "read", "join", "leave", "post", "revise", "close"]),
 	sessionId: opt(
 		str({
 			minLength: 1,
 			maxLength: 256,
-			description: "Create or list: select the storage through an exact agent identity.",
+			description: "Create or list only. Exact agent identity for storage.",
 		}),
 	),
 	threadId: opt(
 		str({
 			minLength: 1,
 			maxLength: 128,
-			description: "Read, join, leave, post, revise or close: select the retained thread.",
+			description: "Required except for create or list.",
 		}),
 	),
-	title: opt(str({ minLength: 1, maxLength: 160, description: "Create and revise require a nonblank title." })),
-	purpose: opt(
-		str({ minLength: 1, maxLength: 4000, description: "Optional purpose. Revise preserves omitted charter fields." }),
+	title: opt(
+		str({
+			minLength: 1,
+			maxLength: 160,
+			description: "Required for create and revise. Revise preserves other omitted charter fields.",
+		}),
 	),
-	authority: opt(str({ minLength: 1, maxLength: 4000, description: "Optional attributed authority statement." })),
+	purpose: opt(str({ minLength: 1, maxLength: 4000 })),
+	authority: opt(str({ minLength: 1, maxLength: 4000, description: "Attribute the authority to its source." })),
 	source: opt(
 		str({ minLength: 1, maxLength: 2000, description: "Required for carried-authority posts; optional otherwise." }),
 	),
-	restrictions: opt(str({ minLength: 1, maxLength: 4000, description: "Optional restrictions." })),
-	acceptance: opt(str({ minLength: 1, maxLength: 4000, description: "Optional acceptance criteria." })),
+	restrictions: opt(str({ minLength: 1, maxLength: 4000 })),
+	acceptance: opt(str({ minLength: 1, maxLength: 4000 })),
 	integrator: opt(
 		str({
 			minLength: 1,
 			maxLength: 256,
-			description:
-				"Optional exact integration identity. Create does not assign an integrator by default; revise preserves the current integrator if omitted.",
+			description: "Exact agent identity. Unassigned by default on create.",
 		}),
 	),
 	participation,
 	message: opt(message),
-	kind: opt({
-		...StringEnum(["contribution", "carried-authority"]),
-		description: "Post only: attributed message category; carried-authority requires source.",
-	}),
+	kind: opt({ ...StringEnum(["contribution", "carried-authority"]), description: "Post only." }),
 	replyTo: opt(int({ minimum: 1, description: "Post only: an earlier event sequence in this thread." })),
 	notify: opt(
 		arr(textSchema(256), {
 			maxItems: 16,
 			uniqueItems: true,
-			description: "Create, leave, post, revise and close: exact identities that require active attention.",
+			description: "Exact agent identities to wake. For create, leave, post, revise or close.",
 		}),
 	),
 	query: opt(str({ minLength: 1, maxLength: 256, description: "List only: literal thread query." })),
-	cursor: opt(
-		str({ minLength: 1, maxLength: 2048, description: "List only: continuation returned by the previous list call." }),
-	),
+	cursor: opt(str({ minLength: 1, maxLength: 2048, description: "List only. Reuse the returned cursor." })),
 	before: opt(
 		int({
 			minimum: 1,
 			maximum: Number.MAX_SAFE_INTEGER,
-			description: "Read only: exclusive backward event cursor; do not combine with after.",
+			description: "Read only. Exclusive backward event cursor; omit after.",
 		}),
 	),
 	after: opt(
 		int({
 			minimum: 0,
 			maximum: Number.MAX_SAFE_INTEGER,
-			description: "Read only: exclusive forward event sequence; zero starts at the first event.",
+			description: "Read only. Exclusive forward event sequence; 0 starts at the first event.",
 		}),
 	),
 	knownFrameRevision: opt(
 		int({
 			minimum: 1,
 			maximum: Number.MAX_SAFE_INTEGER,
-			description:
-				"Read only: with after, omit an unchanged frame at this revision. A read without after returns the frame and ignores it.",
+			description: "With after, omit the frame if it still has this revision.",
 		}),
 	),
-	limit: opt(int({ minimum: 1, maximum: 20, description: "List or read: maximum returned rows or events." })),
+	limit: opt(int({ minimum: 1, maximum: 20, description: "List or read only." })),
 });
 
 const actionFields: Record<string, readonly string[]> = {

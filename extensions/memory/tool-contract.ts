@@ -23,7 +23,7 @@ const reviewAfter = (): Schema<string | null> => ({ type: ["string", "null"], pa
 const reviewSources = () => str({ minLength: 1, maxLength: 1500 });
 const reviewReason = () => str({ minLength: 1, maxLength: 600 });
 const QUERY_DESCRIPTION =
-	"Exact tokens or quoted literals; case-insensitive, no stemming or camelCase splitting. Up to 16 terms.";
+	"Exact tokens or quoted literals; case-insensitive, no stemming or camelCase splits. Max 16 distinct terms per query.";
 const query = () => str({ maxLength: 200 });
 const queryOrList: Schema<string | string[]> = {
 	type: ["string", "array"],
@@ -47,14 +47,14 @@ const memorySearchParameters = obj(
 			int({
 				minimum: 1,
 				maximum: 512,
-				description: "Query: 1–25 (default 5). Browse: up to 512 cues within the byte limit.",
+				description: "Search: 1–25, default 5. Browse: default 512, subject to the byte cap.",
 			}),
 		),
 		cursor: opt(
 			str({
 				minLength: 1,
 				maxLength: 1024,
-				description: "Returned nextCursor; repeat query and includeRetired.",
+				description: "nextCursor; keep query and includeRetired.",
 			}),
 		),
 	},
@@ -63,20 +63,20 @@ const memorySearchParameters = obj(
 
 const memoryReadParameters = obj(
 	{
-		slug: str({ minLength: 1, maxLength: 120, description: "Note slug, or README for the corpus contract." }),
+		slug: str({ minLength: 1, maxLength: 120, description: "Use README for the corpus contract." }),
 		digest: opt(digest()),
 		revision: opt(
 			str({
 				pattern: REVISION_PATTERN.source,
 				maxLength: 121,
-				description: "From memory_history. Omit for the current note.",
+				description: "From memory_history; omit for the current note.",
 			}),
 		),
 		offset: opt(
 			int({
 				minimum: 0,
 				maximum: 1000000000,
-				description: "Returned nextOffset in code points; null ends the read.",
+				description: "nextOffset in code points; stop at null.",
 			}),
 		),
 	},
@@ -87,7 +87,7 @@ const memoryHistoryParameters = obj(
 	{
 		slug: slug(),
 		cursor: opt(str({ minLength: 1, maxLength: 1024 })),
-		limit: opt(int({ minimum: 1, maximum: 100, description: "Revisions examined per page; default 25." })),
+		limit: opt(int({ minimum: 1, maximum: 100, description: "Revisions scanned per page; default 25." })),
 	},
 	{ open: true },
 );
@@ -118,7 +118,7 @@ const memoryEditParameters = obj(
 		slug: slug(),
 		expectedDigest: digest(),
 		verified: bool({ description: "Attest to the whole result; false clears verification." }),
-		title: opt(str({ minLength: 1, maxLength: 160, description: "New single-line title; required without edits." })),
+		title: opt(str({ minLength: 1, maxLength: 160, description: "Single line; required without edits." })),
 		edits: opt(
 			arr(
 				obj(
@@ -128,7 +128,7 @@ const memoryEditParameters = obj(
 					},
 					{ open: true },
 				),
-				{ minItems: 1, maxItems: 32, description: "Exact replacements against the original body." },
+				{ minItems: 1, maxItems: 32, description: "Match exact text against the original body." },
 			),
 		),
 	},
@@ -141,7 +141,7 @@ const memoryReviewParameters = obj(
 		expectedDigest: digest(),
 		outcome: StringEnum(["confirmed", "unresolved"]),
 		sources: reviewSources(),
-		reason: opt(str({ minLength: 1, maxLength: 600, description: "Required for unresolved only." })),
+		reason: opt(str({ minLength: 1, maxLength: 600, description: "Required only for unresolved." })),
 		reviewPolicy: opt(reviewPolicyOrNull),
 		reviewAfter: opt(reviewAfter()),
 		reactivate: opt(booleanLiteral(true)),

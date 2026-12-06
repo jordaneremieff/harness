@@ -121,10 +121,9 @@ describe("Pi adapter", () => {
 		assert.equal(tool.promptSnippet, undefined);
 		assert.equal(tool.promptGuidelines, undefined, "the deferred tool's declaration carries its guidance");
 		assert.match(tool.description, /chat models/i);
-		assert.match(
-			JSON.stringify(RegistryParams.properties.kind),
-			/"description":"Resource kind\. model queries chat models only/,
-		);
+		const kindDescription = RegistryParams.properties.kind.description;
+		assert.ok(typeof kindDescription === "string");
+		assert.match(kindDescription, /model:\s*chat only/u);
 		const result = await tool.execute("lookup", {}, undefined, undefined, { ...context, hasUI: false });
 		assert.equal(result.details?.outcome, "host_summary");
 		assert.equal(result.content[0].type, "text");

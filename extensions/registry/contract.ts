@@ -27,18 +27,18 @@ const registryParams = obj({
 		str({
 			minLength: NAME_MIN,
 			maxLength: NAME_MAX,
-			description: "Exact case-sensitive resource name. A skill also answers to its skill:<name> invocation form.",
+			description: "Skills also accept skill:<name>.",
 		}),
 	),
 	match: opt(
 		stringEnum(["exact", "substring"] as const, {
-			description: "Name comparison mode; exact is the default. Both are case-sensitive.",
+			description: "Case-sensitive name match (default exact).",
 		}),
 	),
 	kind: opt(
 		stringEnum(QUERY_KINDS, {
 			description:
-				"Resource kind. model queries chat models only, not classifiers or image models; context_file returns prior observed paths only. setting inspects fresh configured values from responding loaded publishers.",
+				"model: chat only. context_file: observed paths only. setting: fresh values from responding loaded publishers.",
 		}),
 	),
 	search: opt(
@@ -46,41 +46,40 @@ const registryParams = obj({
 			minLength: 1,
 			maxLength: NAME_MAX,
 			description:
-				"Case-insensitive search that requires every whitespace-separated term as a literal substring, in any order, in any searched field: names, descriptions, tool guidance, and tool namespace names and aliases, not file contents. Models search canonical and display names; settings search names, descriptions, and environment variable names.",
+				"Every whitespace-separated term must match a case-insensitive substring of a name or description, tool guidance or namespace (name or alias), model display name, or setting environment name. No file contents.",
 		}),
 	),
 	detail: opt(
 		bool({
-			description: "Return parameters and promptGuidelines for kind tool and one exact name; no search or contains.",
+			description: "Return parameters and promptGuidelines. Requires kind tool and exact name; no search or contains.",
 		}),
 	),
-	provider: opt(str({ minLength: 1, maxLength: NAME_MAX, description: "Exact provider ID; requires kind model." })),
-	available: opt(bool({ description: "Filter cached availability; requires kind model. Not remote health." })),
+	provider: opt(str({ minLength: 1, maxLength: NAME_MAX, description: "Exact provider ID; kind model only." })),
+	available: opt(bool({ description: "Filter cached availability; kind model only." })),
 	health: opt(
 		bool({
-			description:
-				"With kind model, true returns flagged local catalog records with reasons and checked boundaries. Offline only; false is an ordinary model query.",
+			description: "Kind model only. True shows offline flags, reasons and check scope; false is a regular lookup.",
 		}),
 	),
 	contains: opt(
 		str({
 			minLength: CONTAINS_MIN,
 			maxLength: CONTAINS_MAX,
-			description: "Literal, case-insensitive content query against one uniquely resolved file-backed skill or prompt.",
+			description: "Case-insensitive literal in one uniquely resolved file-backed skill or prompt.",
 		}),
 	),
 	limit: opt(
 		int({
 			minimum: LIMIT_MIN,
 			maximum: LIMIT_MAX,
-			description: `Records per page; default ${LIMIT_DEFAULT}.`,
+			description: `Records per page (default ${LIMIT_DEFAULT}).`,
 		}),
 	),
 	cursor: opt(
 		str({
 			minLength: 1,
 			maxLength: CURSOR_MAX_BYTES,
-			description: "Opaque continuation from a previous page. Pass it as the only argument.",
+			description: "Cursor from the previous page. Pass it alone.",
 		}),
 	),
 });

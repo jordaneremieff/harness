@@ -18,19 +18,19 @@ import {
 export function presetParameter(snapshot: PreferenceSnapshot) {
 	return opt({
 		...name,
-		description: `${presetDeclaration(snapshot)} Explicit fields override. Omit model and preset to use the creation default.`,
+		description: `${presetDeclaration(snapshot)} Explicit fields override. Omit preset and model to use defaultPreset on creation.`,
 	});
 }
 export const PresetParameter = opt({
 	...name,
-	description: "Named preset. Explicit fields override. Omit model and preset to use the creation default.",
+	description: "Explicit fields override. Omit preset and model to use defaultPreset on creation.",
 });
 const rosterCitation = str({
 	minLength: 1,
 	maxLength: 512,
 	pattern: "\\S",
 	description:
-		"Creation only. With an explicit model, quote the current operator direction authorising that choice for this task. Cite its source if relayed. Task fit or a quota failure is not authority.",
+		"Creation with an explicit model only. Quote current operator authorisation for this task; cite its source if relayed.",
 });
 export const RosterOverrideParameter = opt(rosterCitation);
 const model = presetProperties.model;

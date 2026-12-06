@@ -49,7 +49,6 @@ import {
 	COLLABORATE_DESCRIPTION,
 	EXECUTION_PRESET_GUIDANCE,
 	INSPECT_DESCRIPTION,
-	MODEL_SELECTION_GUIDANCE,
 	PLACE_PRESET_GUIDANCE,
 	type AgentControlExposure,
 	type AgentControlToolName,
@@ -217,19 +216,17 @@ const abort = obj(
 		trust: maybeTrust,
 		background: opt(bool({ description: ABORT_BACKGROUND_DESCRIPTION })),
 		release: opt(bool({ description: "Request host retirement after abort." })),
-		timerId: opt(int({ minimum: 1, description: "Timer ID from agent_status; cancels only that scheduled input." })),
+		timerId: opt(int({ minimum: 1, description: "From agent_status. Cancel only this timer." })),
 	},
 	{},
 );
-const replyRecipient = opt(
-	str({ minLength: 1, maxLength: 256, description: "Answer recipient; defaults to this session." }),
-);
+const replyRecipient = opt(str({ minLength: 1, maxLength: 256, description: "Defaults to this session." }));
 const message = obj({ sessionId: id, message: str({ minLength: 1 }), replyTo: replyRecipient }, {});
 const checkIn = opt(
 	num({
 		minimum: 0,
 		maximum: 35791,
-		description: "Minutes between owner check-ins while unanswered. Defaults to agent.checkInMinutes (0 disables).",
+		description: "Minutes while unanswered. Defaults to agent.checkInMinutes; 0 disables.",
 	}),
 );
 const send = obj(
@@ -240,21 +237,21 @@ const send = obj(
 		deliverAt: opt(
 			str({
 				minLength: 1,
-				description: "ISO 8601 deadline. The target storage host must run at that time.",
+				description: "Absolute ISO 8601 time. The host must run at that time.",
 			}),
 		),
-		mode: opt(StringEnum(["followUp", "steer", "report"], { description: "Default followUp: new work." })),
+		mode: opt(StringEnum(["followUp", "steer", "report"], { description: "Defaults to followUp." })),
 		checkInMinutes: checkIn,
 		expectReply: opt(
 			bool({
-				description: "Ask an ordinary primary for a reply. Its answer or an unanswered-run notice arrives as an event.",
+				description: "Ordinary primary only. Receive a reply or non-reply notice as an event.",
 			}),
 		),
 		inReplyTo: opt(
 			str({
 				minLength: 1,
 				maxLength: 512,
-				description: "Answer a question that another session asked here: its question ID. sessionId names the asker.",
+				description: "Question ID from this session. Set sessionId to the asker.",
 			}),
 		),
 	},
@@ -267,13 +264,12 @@ const spawnFields = {
 	role: opt(
 		str({
 			maxLength: 2000,
-			description:
-				"Durable role text saved on the new agent's profile, with or without a handle. Reuse does not change the role.",
+			description: "Save to a new agent's profile, with or without a handle. Ignored on reuse.",
 		}),
 	),
 	cwd: opt(str()),
 	name: opt(str({ maxLength: 256 })),
-	model: opt(str({ description: MODEL_SELECTION_GUIDANCE })),
+	model: opt(str({ description: "Exact provider/model ID." })),
 	thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 	trust: maybeTrust,
 };
@@ -285,12 +281,8 @@ const inspect = obj(
 	{
 		sessionId: id,
 		view: opt(StringEnum(["history", "activity", "branch", "search", "exact", "result", "operator"])),
-		snapshotId: opt(str({ maxLength: 36, description: "Exact handover receipt; operator view only." })),
-		cursor: opt(
-			map(unknown(), {
-				description: "Opaque native cursor. Pass the returned next object unchanged.",
-			}),
-		),
+		snapshotId: opt(str({ maxLength: 36, description: "Handover receipt for operator view." })),
+		cursor: opt(map(unknown())),
 		limit: opt(int({ minimum: 1, maximum: 200 })),
 		entryId: opt(nativeEntryId),
 		fromId: opt(nativeEntryId),
@@ -298,22 +290,18 @@ const inspect = obj(
 		query: opt(str({ minLength: 1, maxLength: 256 })),
 		source: opt(StringEnum(["user", "assistant", "toolResult", "summary", "custom"])),
 		submissionId: opt(nativeEntryId),
-		requestId: opt(
-			str({ minLength: 1, description: "Native request ID within the selected conversation; result view only." }),
-		),
+		requestId: opt(str({ minLength: 1 })),
 		operationId: opt(id),
 		receiptCursor: opt(
 			str({
 				minLength: 1,
 				maxLength: 2048,
-				description:
-					"Recipient reference continuation from a result page. Separate from answer offset and history cursor.",
+				description: "Result view only. Use receiptGroup.next, not an answer or history cursor.",
 			}),
 		),
 		finalReport: opt(
 			bool({
-				description:
-					"Result view only: page the retained final report of the selected input's declared work instead of its answer; offset continues it.",
+				description: "Result view only. Read the declared work's final report; continue with offset.",
 			}),
 		),
 	},
@@ -332,7 +320,7 @@ const configure = obj(
 		sessionId: id,
 		preset: PresetParameter,
 		name: opt(str({ maxLength: 256 })),
-		model: opt(str({ maxLength: 512, description: MODEL_SELECTION_GUIDANCE })),
+		model: opt(str({ maxLength: 512, description: "Exact provider/model ID." })),
 		thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 		trust: maybeTrust,
 	},
@@ -1329,7 +1317,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				area: opt(str()),
 				preset: PresetParameter,
 				rosterOverride: RosterOverrideParameter,
-				model: opt(str({ description: MODEL_SELECTION_GUIDANCE })),
+				model: opt(str({ description: "Exact provider/model ID." })),
 				thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 				topic: opt(str()),
 				prompt: opt(str()),

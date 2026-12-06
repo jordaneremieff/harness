@@ -28,22 +28,16 @@ export const CLIPBOARD_GUIDANCE = [...COPY_GUIDELINES, ...LIST_GUIDELINES].join(
 
 export const CopyParams = obj(
 	{
-		content: str({ description: "Content to copy to the clipboard", maxLength: 8 * 1024 * 1024 }),
-		label: opt(str({ description: "Brief label for what was copied", maxLength: 200 })),
-		archive: opt(
-			bool({
-				description:
-					"Add the copy to clipboard history (default true). False writes the clipboard only; the copy cannot be listed or restored later.",
-			}),
-		),
+		content: str({ maxLength: 8 * 1024 * 1024 }),
+		label: opt(str({ description: "History label.", maxLength: 200 })),
+		archive: opt(bool()),
 	},
 	{ open: true },
 );
 
 const sourceIdParam = opt(
 	str({
-		description:
-			"SHA-256 sourceId from the previous read; pass unchanged with its nextOffset to reject changed content",
+		description: "Pass the previous SHA-256 sourceId with its nextOffset to reject changes.",
 		pattern: "^[a-f0-9]{64}$",
 		minLength: 64,
 		maxLength: 64,
@@ -53,10 +47,10 @@ const sourceIdParam = opt(
 export const PasteParams = obj(
 	{
 		sourceId: sourceIdParam,
-		offset: opt(int({ description: "Unicode-character offset (default 0)", minimum: 0, default: 0 })),
+		offset: opt(int({ description: "Unicode code points.", minimum: 0, default: 0 })),
 		max_chars: opt(
 			int({
-				description: `Maximum Unicode characters in this page (default and max ${PAGE_CHARS})`,
+				description: "Unicode code points per page.",
 				minimum: 1,
 				maximum: PAGE_CHARS,
 				default: PAGE_CHARS,
@@ -68,18 +62,18 @@ export const PasteParams = obj(
 
 export const ListParams = obj(
 	{
-		limit: opt(int({ description: "Max entries (default 10, max 50)", minimum: 1, maximum: 50, default: 10 })),
-		date: opt(str({ description: "YYYY-MM-DD local date", pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
+		limit: opt(int({ minimum: 1, maximum: 50, default: 10 })),
+		date: opt(str({ description: "Local date (YYYY-MM-DD).", pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
 		query: opt(
 			str({
-				description: "Case-sensitive literal text in the full content or label; nonblank, at most 256 UTF-16 units",
+				description: "Nonblank, case-sensitive literal in content or label; cap in UTF-16 units.",
 				minLength: 1,
 				maxLength: SEARCH_LIMITS.queryChars,
 			}),
 		),
 		cursor: opt(
 			str({
-				description: "Opaque query continuation. Repeat the same query and date; archive changes require a restart.",
+				description: "Use nextCursor with the same query and date. Restart if the archive changes.",
 				minLength: 1,
 				maxLength: SEARCH_LIMITS.cursorChars,
 			}),
@@ -91,12 +85,12 @@ export const ListParams = obj(
 export const GetParams = obj(
 	{
 		sourceId: sourceIdParam,
-		id: str({ description: "Stable entry id from clipboard_list", minLength: 1, maxLength: 200 }),
-		date: opt(str({ description: "YYYY-MM-DD local date to narrow the scan", pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
-		offset: opt(int({ description: "Unicode-character offset (default 0)", minimum: 0, default: 0 })),
+		id: str({ description: "Entry ID from clipboard_list.", minLength: 1, maxLength: 200 }),
+		date: opt(str({ description: "Local date (YYYY-MM-DD).", pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
+		offset: opt(int({ description: "Unicode code points.", minimum: 0, default: 0 })),
 		max_chars: opt(
 			int({
-				description: `Maximum Unicode characters in this page (default and max ${PAGE_CHARS})`,
+				description: "Unicode code points per page.",
 				minimum: 1,
 				maximum: PAGE_CHARS,
 				default: PAGE_CHARS,
@@ -108,8 +102,8 @@ export const GetParams = obj(
 
 export const RestoreParams = obj(
 	{
-		id: str({ description: "Stable entry id from clipboard_list", minLength: 1, maxLength: 200 }),
-		date: opt(str({ description: "YYYY-MM-DD local date to narrow the scan", pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
+		id: str({ description: "Entry ID from clipboard_list.", minLength: 1, maxLength: 200 }),
+		date: opt(str({ description: "Local date (YYYY-MM-DD).", pattern: "^\\d{4}-\\d{2}-\\d{2}$" })),
 	},
 	{ open: true },
 );

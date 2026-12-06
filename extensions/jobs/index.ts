@@ -57,9 +57,9 @@ const StringEnum = <T extends readonly string[]>(values: T): Schema<T[number]> =
 
 const BashParameters = obj(
 	{
-		command: str({ description: "Shell command to execute", minLength: 1, maxLength: 32_768 }),
+		command: str({ minLength: 1, maxLength: 32_768 }),
 		timeout: opt(num({ description: TIMEOUT_DESCRIPTION, exclusiveMinimum: 0, maximum: 2_147_483.647 })),
-		background: opt(bool({ description: "Return a managed job ID without waiting for command completion" })),
+		background: opt(bool({ description: "Return a job ID without waiting for exit." })),
 		match: opt(str({ minLength: 1, maxLength: MATCH_BYTES, description: MATCH_DESCRIPTION })),
 	},
 	{ open: true },
@@ -68,24 +68,19 @@ const BashParameters = obj(
 const JobsParameters = obj(
 	{
 		action: StringEnum(["list", "status", "logs", "match", "cancel"] as const),
-		id: opt(str({ description: "Job ID returned by bash with background:true", minLength: 1, maxLength: 100 })),
+		id: opt(str({ description: "Job ID from background bash.", minLength: 1, maxLength: 100 })),
 		match: opt(str({ minLength: 1, maxLength: MATCH_BYTES, description: MATCH_ACTION_DESCRIPTION })),
 		cursor: opt(
 			int({
-				description: "Byte cursor from a previous logs result; default starts at retained output",
+				description: "Logs only: use next from the prior page (byte offset). Default: oldest retained byte.",
 				minimum: 0,
 				maximum: Number.MAX_SAFE_INTEGER,
 			}),
 		),
-		tail: opt(
-			bool({
-				description:
-					"Logs only: return the last readable page ending at the current end of output (cannot combine with cursor)",
-			}),
-		),
+		tail: opt(bool({ description: "Logs only: last readable page. If true, omit cursor." })),
 		maxBytes: opt(
 			int({
-				description: `Logs only: cap returned page bytes (${JOB_LIMITS.minPageBytes} to ${JOB_LIMITS.pageBytes}, default ${JOB_LIMITS.pageBytes})`,
+				description: `Logs only: page byte cap (default ${JOB_LIMITS.pageBytes}).`,
 				minimum: JOB_LIMITS.minPageBytes,
 				maximum: JOB_LIMITS.pageBytes,
 			}),

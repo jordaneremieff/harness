@@ -17,22 +17,18 @@ const writeFields = (described: boolean) => {
 		opt(arr(str({ maxLength: 20_000 }), { ...text(description), maxItems: 200 }));
 	return {
 		checkpoint: opt(
-			bool(
-				text(
-					"Save provisional working material in the configured checkpoint directory, discoverable with collection checkpoints. No handover pickup.",
-				),
-			),
+			bool(text("Write to the checkpoint directory. List with collection checkpoints. No handover pickup.")),
 		),
-		title: str({ ...text("Short human title for the handover"), maxLength: 200 }),
+		title: str({ maxLength: 200 }),
 		summary: str({
-			...text("Distilled state of the effort: what is true now, what was done, what matters. Prose, self-contained."),
+			...text("Current state, work done and what matters, in self-contained prose."),
 			maxLength: 100_000,
 		}),
-		decisions: itemList("Committed decisions, each with its why"),
-		openLoops: itemList("Unresolved questions, blockers, unknowns"),
-		nextActions: itemList("Ordered next steps for whoever resumes"),
-		files: itemList("Relevant file paths"),
-		tags: opt(arr(str({ maxLength: 80 }), { ...text("Subject tags (tag by subject, not by consumer)"), maxItems: 50 })),
+		decisions: itemList("Decisions and their reasons."),
+		openLoops: itemList("Unresolved questions and blockers."),
+		nextActions: itemList("Steps in pickup order."),
+		files: itemList("Paths needed for pickup."),
+		tags: opt(arr(str({ maxLength: 80 }), { ...text("Tag by subject, not by consumer."), maxItems: 50 })),
 	};
 };
 
@@ -44,7 +40,7 @@ export const OrdinaryWriteParams = obj(
 		...writeFields(true),
 		threadId: opt(
 			str({
-				description: "Explicit thread address to carry on a verified handover pickup. Do not infer a thread.",
+				description: "Verified pickup only; never infer the thread address.",
 				pattern: THREAD_ID_PATTERN,
 			}),
 		),
@@ -52,33 +48,27 @@ export const OrdinaryWriteParams = obj(
 	{ open: true },
 );
 
-const stateSchema = StringEnum(STASH_STATES, { description: "Lifecycle state: open, active, or closed" });
+const stateSchema = StringEnum(STASH_STATES);
 
-const collectionSchema = opt(
-	StringEnum(["handovers", "checkpoints"] as const, {
-		description:
-			"Collection to read. Default handovers; checkpoints are provisional working material in the current configured checkpoint directory.",
-	}),
-);
+const collectionSchema = opt(StringEnum(["handovers", "checkpoints"] as const, { description: "Default: handovers." }));
 
 export const ListParams = obj(
 	{
 		collection: collectionSchema,
-		limit: opt(int({ description: "Max entries (default 10, max 50)", minimum: 1, maximum: 50 })),
-		tag: opt(str({ description: "Only stashes carrying this tag", maxLength: 80 })),
+		limit: opt(int({ description: "Default: 10.", minimum: 1, maximum: 50 })),
+		tag: opt(str({ maxLength: 80 })),
 		state: opt(stateSchema),
 		query: opt(
 			str({
 				description:
-					"Literal query across metadata and complete supported-size bodies. Nonblank Unicode, at most 256 UTF-16 units; no controls or line separators. Unicode simple case-insensitive matching, no normalization.",
+					"Literal match with Unicode simple case folding, no normalisation. Nonblank Unicode, at most 256 UTF-16 units, no controls or line separators.",
 				minLength: 1,
 				maxLength: 256,
 			}),
 		),
 		cursor: opt(
 			str({
-				description:
-					"Opaque search continuation. Repeat query and filters, even after an empty page. Changed inventory requires restart.",
+				description: "Reuse nextCursor with the same query and filters. Restart if inventory changes.",
 				minLength: 1,
 				maxLength: 1024,
 			}),
@@ -91,8 +81,7 @@ export const ReadParams = obj(
 	{
 		collection: collectionSchema,
 		id: str({
-			description:
-				"Id from stash_list. Checkpoints require their checkpoint: prefix and collection checkpoints; handover ids remain unchanged.",
+			description: "ID from stash_list. For checkpoints, keep the checkpoint: prefix and use collection checkpoints.",
 			minLength: 1,
 			maxLength: 211,
 			pattern: "^(checkpoint:)?[A-Za-z0-9._-]+$",
@@ -104,41 +93,39 @@ export const ReadParams = obj(
 export const EditParams = obj(
 	{
 		id: str({
-			description: "Stash id or unique id prefix from stash_read",
+			description: "ID or unique prefix from stash_read.",
 			minLength: 1,
 			maxLength: 200,
 			pattern: "^[A-Za-z0-9._-]+$",
 		}),
 		expectedDigest: str({
-			description: "SHA-256 digest from the latest stash_read; binds the complete artifact, including lifecycle state",
+			description: "Latest stash_read SHA-256; covers the artifact and lifecycle state.",
 			pattern: "^[a-f0-9]{64}$",
 		}),
 		edits: arr(
 			obj(
 				{
 					oldText: str({
-						description: "Exact nonempty text occurring once in the original body, outside its title heading",
+						description: "Exact text that occurs once in the body, outside the title heading.",
 						minLength: 1,
 						maxLength: 100_000,
 					}),
 					newText: str({
-						description:
-							"Replacement text; empty deletes the matched text. Include the anchor plus new text to append an amendment.",
+						description: "Empty deletes the match. Include the anchor to append to it.",
 						maxLength: 100_000,
 					}),
 				},
 				{ open: true },
 			),
 			{
-				description: "Nonoverlapping body replacements, all matched against the original artifact, not earlier edits",
+				description: "Nonoverlapping replacements against the original body.",
 				minItems: 1,
 				maxItems: 32,
 			},
 		),
 		allowActive: opt(
 			bool({
-				description:
-					"Set true to edit an active handover when the edit serves its effort; stash_read reports that state. Without it, an active stash refuses. Closed stashes always refuse.",
+				description: "Set true for edits that serve an active handover. Closed handovers refuse.",
 			}),
 		),
 	},
@@ -148,16 +135,12 @@ export const EditParams = obj(
 export const CompleteParams = obj(
 	{
 		id: str({
-			description: "Open or active stash id or unique id prefix",
+			description: "ID or unique prefix.",
 			minLength: 1,
 			maxLength: 200,
 			pattern: "^[A-Za-z0-9._-]+$",
 		}),
-		outcome: str({
-			description: "Concrete terminal outcome of the stashed effort",
-			minLength: 1,
-			maxLength: 20_000,
-		}),
+		outcome: str({ minLength: 1, maxLength: 20_000 }),
 	},
 	{ open: true },
 );
@@ -165,7 +148,7 @@ export const CompleteParams = obj(
 export const RotateParams = obj(
 	{
 		id: str({
-			description: "Stash id or unique id prefix (from stash_list)",
+			description: "ID or unique prefix from stash_list.",
 			minLength: 1,
 			maxLength: 200,
 			pattern: "^[A-Za-z0-9._-]+$",

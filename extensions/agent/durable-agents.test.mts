@@ -949,10 +949,9 @@ it("saves an explicit handle-less creation role and documents it in both schemas
 		const spawn = tools.find((tool) => tool.name === "agent_spawn");
 		assert.ok(spawn);
 		const schema = spawn.parameters as { properties: Record<string, { description?: string }> };
-		assert.match(
-			schema.properties.role.description ?? "",
-			/saved.*profile.*with or without a handle.*Reuse does not change/u,
-		);
+		const roleDescription = schema.properties.role.description ?? "";
+		assert.match(roleDescription, /profile.*with or without a handle/u);
+		assert.match(roleDescription, /ignored on reuse|reuse does not change/iu);
 	}
 	const route = createRoute();
 	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));

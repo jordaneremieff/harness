@@ -90,7 +90,7 @@ it("storage page selectors are closed and keep backend JSON cursors unchanged", 
 	}
 	const declared = StatusToolInputSchema.properties as Record<string, { description?: string }>;
 	for (const key of ["storageId", "cursor", "limit"])
-		assert.match(declared[key]?.description ?? "", /Only with view: storage-page\./u);
+		assert.match(declared[key]?.description ?? "", /storage-page only/u);
 	const coverage = storageStatusCoverage(storageId, 1, 1, 0, cursor);
 	assert.equal(matchesSchema(StorageStatusCoverageSchema, coverage), true);
 	assert.equal(coverage.complete, false);
@@ -443,7 +443,5 @@ async function assertProviderStatusParameters(parameters: object): Promise<void>
 	assert.equal(typeof cursorDescription, "string");
 	const view = schema.properties.view as Record<string, unknown>;
 	assert.ok(typeof view.description === "string");
-	assert.match(view.description, /sampled machine-local model evidence/u);
-	assert.match(view.description, /not provider health/u);
-	assert.match(view.description, /storage-page/u);
+	assert.match(view.description, /fleet.*no sessionId/u);
 }

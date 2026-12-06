@@ -32,8 +32,7 @@ export const OrdinaryWorkParams = obj({
 	note: str({
 		minLength: 1,
 		maxLength: ORDINARY_NOTE_CHARS,
-		description:
-			"The state for the operator in plain words: what still runs and what happens next. One or two short sentences, no session, submission or request ID.",
+		description: "One or two sentences: what still runs and what happens next.",
 	}),
 });
 

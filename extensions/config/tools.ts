@@ -19,19 +19,19 @@ import type { ApplyState, Change, EditRequest, EditResult, Entry } from "./proto
 const id = str({
 	minLength: 3,
 	maxLength: 4096,
-	description: "Setting id from config_find, such as pi:/compaction/enabled",
+	description: "ID from config_find, e.g. pi:/compaction/enabled.",
 });
 const scope = union([lit("global"), lit("project"), lit("machine")], {
-	description: "Pi settings: global (agent directory) or project. Harness settings: machine or omitted.",
+	description: "Pi: global (agent directory) or project. Harness: machine or omit.",
 });
-const saved = obj({ present: bool(), value: opt(unknown()) }, { description: "The stored value this change replaces" });
+const saved = obj({ present: bool(), value: opt(unknown()) }, { description: "Prior stored value." });
 
 export const FindParameters = obj(
 	{
 		query: opt(
 			str({
 				maxLength: 200,
-				description: "Words that must all appear in the id, name, section, description or environment name",
+				description: "Match every word in IDs, names, sections, descriptions or environment names.",
 			}),
 		),
 		group: opt(union([lit("pi"), lit("harness")])),
@@ -50,10 +50,12 @@ export const EditParameters = obj(
 					id,
 					action: union([lit("set"), lit("unset"), lit("create"), lit("delete")]),
 					scope: opt(scope),
-					value: opt(unknown({ description: "JSON value for set or create" })),
+					value: opt(unknown({ description: "JSON for set or create." })),
 					base: opt(saved),
-					schema: opt(str({ maxLength: 128, description: "The entry's schema from config_get" })),
-					raw: opt(bool({ description: "Edit an internal, deprecated, unregistered or unmanaged target as raw JSON" })),
+					schema: opt(str({ maxLength: 128, description: "Schema digest from config_get." })),
+					raw: opt(
+						bool({ description: "Raw JSON edits for internal, deprecated, unregistered or unmanaged settings." }),
+					),
 				},
 				{},
 			),
@@ -61,12 +63,10 @@ export const EditParameters = obj(
 		),
 		revisions: opt(
 			map(nullable(str({ maxLength: 80 })), {
-				description: "Document revisions from config_get, keyed by harness, pi-global or pi-project",
+				description: "Revisions from config_get keyed by harness, pi-global or pi-project.",
 			}),
 		),
-		requestId: opt(
-			str({ minLength: 1, maxLength: 128, description: "Reuse the same id to retry the same commit safely" }),
-		),
+		requestId: opt(str({ minLength: 1, maxLength: 128, description: "Reuse only to retry the same commit." })),
 	},
 	{},
 );

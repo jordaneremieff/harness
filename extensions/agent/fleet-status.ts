@@ -45,14 +45,14 @@ export const FleetSelectionProperties = {
 		str({
 			minLength: 1,
 			maxLength: 512,
-			description: "Exact provider/model identity; only with view: fleet. Combines with provider by intersection.",
+			description: "fleet only. Exact provider/model ID; intersects with provider.",
 		}),
 	),
 	provider: opt(
 		str({
 			minLength: 1,
 			maxLength: 200,
-			description: "Exact provider identity; only with view: fleet. No provider health or quota query.",
+			description: "fleet only. Exact provider ID.",
 		}),
 	),
 };
