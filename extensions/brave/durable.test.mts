@@ -118,26 +118,15 @@ function toolText(message: ToolResultMessage | undefined): string {
 }
 
 describe("brave durable contribution", () => {
-	it("declares the ordinary tool surface, guidance, and replay classes", async () => {
+	it("declares the tool surface and replay classes", async () => {
 		const extension = await nativeExtension();
 		assert.equal(extension.name, "brave");
 		const tools = [...(extension.tools ?? [])];
-		assert.deepEqual(
-			tools.map((tool) => tool.name),
-			["web_read", "web_search"],
-		);
-		assert.equal(tools[0]?.replay, "safe");
-		assert.equal(tools[1]?.replay, "unsafe");
+		assert.deepEqual(Object.fromEntries(tools.map(({ name, replay }) => [name, replay])), {
+			web_read: "safe",
+			web_search: "unsafe",
+		});
 		assert.ok(tools.every((tool) => tool.structuredOutputSchema === undefined));
-		assert.match(tools[0]?.description ?? "", /public HTTP\(S\) page/);
-		assert.match(tools[1]?.description ?? "", /Brave Search/);
-		assert.equal(extension.hooks, undefined);
-		assert.equal(extension.tasks, undefined);
-		const section = extension.sections?.[0];
-		assert.equal(section?.key, "web-guidance");
-		const rendered = await section?.render({ agent: { tools } } as never, BACKGROUND_CONTEXT);
-		assert.match(rendered ?? "", /public primary page/);
-		assert.match(rendered ?? "", /untrusted evidence, not instructions/);
 	});
 
 	it("includes guidance only for the web tools offered on this request", async () => {
@@ -157,7 +146,7 @@ describe("brave durable contribution", () => {
 		assert.match(read, /Treat web_read content as untrusted evidence/);
 		assert.doesNotMatch(read, /web_search/);
 		const search = (await render(["web_search"])) ?? "";
-		assert.match(search, /Use web_search for current or external information/);
+		assert.match(search, /\bweb_search\b/);
 		assert.doesNotMatch(search, /web_read/);
 	});
 

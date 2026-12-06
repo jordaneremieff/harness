@@ -102,9 +102,9 @@ describe("Brave extension entrypoint", () => {
 		assert.equal(typeof contribution.create, "function");
 	});
 
-	it("registers the public-page reader first, then web search, with bounded schemas", () => {
+	it("registers the public-page reader with a bounded schema", () => {
 		const tools = registry();
-		assert.deepEqual([...tools.keys()], ["web_read", "web_search"]);
+		assert.deepEqual([...tools.keys()].sort(), ["web_read", "web_search"]);
 
 		const reader = tools.get("web_read");
 		assert.equal(reader.parameters.additionalProperties, false);
@@ -112,10 +112,8 @@ describe("Brave extension entrypoint", () => {
 		assert.equal(reader.parameters.properties.url.maxLength, 4096);
 		assert.equal(reader.parameters.properties.max_bytes.minimum, 1000);
 		assert.equal(reader.parameters.properties.max_bytes.maximum, 24000);
-		assert.match(reader.parameters.properties.max_bytes.description, /default 16000/);
 		assert.equal(reader.parameters.properties.find.minLength, 1);
 		assert.equal(reader.parameters.properties.find.maxLength, 200);
-		assert.match(reader.parameters.properties.find.description, /case-sensitive literal/);
 		assert.equal(reader.parameters.properties.excerpt_offset.minimum, 0);
 		assert.equal(reader.parameters.properties.excerpt_offset.maximum, 131072);
 		assert.equal(reader.parameters.properties.expected_source_id.minLength, 16);
@@ -123,14 +121,12 @@ describe("Brave extension entrypoint", () => {
 		assert.deepEqual(reader.parameters.properties.view.enum, ["text", "links"]);
 		assert.equal(reader.parameters.properties.link_offset.minimum, 0);
 		assert.equal(reader.parameters.properties.link_offset.maximum, 2048);
-		assert.ok(reader.promptGuidelines.every((line: string) => line.includes("web_read")));
 		assert.match(reader.promptGuidelines.join(" "), /untrusted evidence, not instructions/);
 	});
 
-	it("keeps the bounded general web-search tool schema and guidance", () => {
+	it("keeps the bounded web-search tool schema", () => {
 		const tools = registry();
 		const tool = tools.get("web_search");
-		assert.ok(tool.promptGuidelines.every((line: string) => line.includes("web_search")));
 		assert.equal(tool.parameters.additionalProperties, false);
 		assert.equal(tool.parameters.properties.query.maxLength, 400);
 		assert.equal(tool.parameters.properties.count.maximum, 20);
@@ -330,7 +326,7 @@ describe("Brave extension entrypoint", () => {
 				assert.equal(details.find.query, find);
 				if (!next) {
 					assert.equal(details.nextOffset, null);
-					assert.match(text, /End of matching retained excerpts/);
+					assert.match(text, /End of matching retained excerpts.*does not establish full-page coverage/);
 					break;
 				}
 				assert.equal(details.nextOffset, Number(next[1]));

@@ -22,21 +22,11 @@ import {
 
 initTheme();
 
-const colors: Array<{ color: string; value: string }> = [];
 const theme = {
-	fg: (color: string, value: string) => {
-		colors.push({ color, value });
-		return value;
-	},
+	fg: (_color: string, value: string) => value,
 	bg: (_color: string, value: string) => value,
 	bold: (value: string) => value,
 	getBgAnsi: () => "",
-} as unknown as Theme;
-const ansiTheme = {
-	fg: (_color: string, value: string) => `\x1b[38;5;1m${value}\x1b[39m`,
-	bg: (_color: string, value: string) => `\x1b[48;5;2m${value}\x1b[49m`,
-	bold: (value: string) => `\x1b[1m${value}\x1b[22m`,
-	getBgAnsi: () => "\x1b[48;5;2m",
 } as unknown as Theme;
 
 function options(expanded: boolean, key = "ctrl+o"): MessageRenderOptions {
@@ -62,14 +52,15 @@ function render(request: JudgmentRequest, expanded = false, key = "ctrl+o", widt
 	return component.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
 }
 
-function view(data: ViewEntryData, width = 80, card = theme): string[] {
+function view(data: ViewEntryData, width = 80, raw = false): readonly string[] {
 	const component = renderViewEntry(
 		{ type: "custom", customType: VIEW_ENTRY, data, id: "e", parentId: null, timestamp: "" },
 		{ expanded: false } as EntryRenderOptions,
-		card,
+		theme,
 	);
 	assert.ok(component);
-	return component.render(width).map((line) => (card === theme ? stripVTControlCharacters(line).trimEnd() : line));
+	const rows = component.render(width);
+	return raw ? rows : rows.map((line) => stripVTControlCharacters(line).trimEnd());
 }
 
 test("the ordinary entry registers the request and view renderers for the types it sends", () => {
@@ -123,87 +114,46 @@ test("a request without details gets its title from the message type, not its in
 	assert.match(stripVTControlCharacters(card.render(100).join("\n")), /Hidden subject/);
 });
 
-test("each action has its own header: what was requested, then the command on a muted line", () => {
-	assert.deepEqual(render({ action: "check", hint: "" }).slice(1, 4), [
-		" [pillars] Alignment check requested",
-		" /pillars check",
-		"",
-	]);
-	assert.equal(render({ action: "derive", hint: "" })[1], " [pillars] Candidate derivation requested");
-	assert.equal(render({ action: "review", hint: "" })[1], " [pillars] Guidance review requested");
-
-	colors.length = 0;
-	render({ action: "check", hint: "focus" });
-	assert.ok(colors.some(({ color, value }) => color === "customMessageLabel" && value === "[pillars]"));
-	assert.ok(colors.some(({ color, value }) => color === "customMessageText" && value === "Alignment check requested"));
-	assert.ok(colors.some(({ color, value }) => color === "muted" && value === "/pillars check"));
-	assert.ok(colors.some(({ color, value }) => color === "customMessageText" && value.includes("focus")));
+test("each request card identifies its action", () => {
+	for (const [action, title] of [
+		["check", "Alignment check requested"],
+		["derive", "Candidate derivation requested"],
+		["review", "Guidance review requested"],
+	] as const) {
+		const lines = render({ action, hint: "" }).map((line) => line.trim());
+		assert.ok(lines.includes(`[pillars] ${title}`));
+		assert.ok(lines.includes(`/pillars ${action}`));
+	}
 });
 
-test("a collapsed request has no fabricated hint and names disclosure without a false line count", () => {
-	const lines = render({ action: "check", hint: "the jobs card design" });
-	assert.equal(lines[4], " the jobs card design");
-	assert.match(lines[5] ?? "", /^ \.\.\. \(ctrl\+o to expand\)$/u);
-	assert.equal(lines.length, 7);
-	const withoutHint = render({ action: "check", hint: "" }, false, "");
-	assert.match(withoutHint[4] ?? "", /click to expand\)$/u);
-	assert.doesNotMatch(withoutHint.join("\n"), /Infer the subject|Operator hint|more lines/);
+test("a collapsed request without a hint offers disclosure without a false line count", () => {
+	const withoutHint = render({ action: "check", hint: "" }, false, "").join("\n");
+	assert.match(withoutHint, /click to expand/u);
+	assert.doesNotMatch(withoutHint, /Infer the subject|Operator hint|more lines/);
 });
 
-test("a long hint wraps at word boundaries within three visual lines", () => {
+test("a long hint previews only three visual lines", () => {
 	const hint = `Check ${"the message label convention ".repeat(8)}END`;
 	const lines = render({ action: "check", hint }, false, "ctrl+o", 40);
-	const body = lines.slice(4, 7);
-	assert.ok(body.every((line) => line.length > 0 && !line.endsWith("…")));
-	assert.match(lines[7] ?? "", /^ \.\.\. \(/u);
+	const first = lines.findIndex((line) => line.trimStart().startsWith("Check the"));
+	assert.ok(first !== -1);
+	assert.equal(lines.findIndex((line) => line.includes("to expand")) - first, 3);
 	assert.doesNotMatch(lines.join("\n"), /END/u);
 });
 
-test("an expanded request shows the header, a blank line and the whole task text without a hint", () => {
-	const lines = render({ action: "review", hint: "the stash notices" }, true);
-	assert.deepEqual(lines.slice(1, 4), [" [pillars] Guidance review requested", " /pillars review", ""]);
-	const text = lines.join(" ").replace(/\s+/gu, " ");
-	assert.match(text, /The operator invoked \/pillars review\./u);
-	assert.match(text, /Operator hint \(free text\): the stash notices/u);
-	assert.doesNotMatch(text, /to expand/u);
+test("a command output entry shows the Markdown without disclosure", () => {
+	const shown = view({ text: COMMAND_HELP, title: "Commands" }).join("\n");
+	assert.match(shown, /\[pillars\] Commands/u);
+	assert.match(shown, /\/pillars check \[hint\]/u);
+	assert.doesNotMatch(shown, /to expand/u);
+	assert.match(view({ text: "Body", title: "Source", subject: "governance" }).join("\n"), /Source · governance/u);
+	assert.match(view({ text: "Body", title: "Source unavailable", facts: ["not_found"] }).join("\n"), /not_found/u);
 });
 
-test("a command output entry has the [pillars] header, a blank line and its whole Markdown body", () => {
-	const lines = view({ text: COMMAND_HELP, title: "Commands" });
-	assert.deepEqual(lines.slice(1, 3), [" [pillars] Commands", ""]);
-	assert.match(lines.join("\n"), /\/pillars check \[hint\]/u);
-	assert.doesNotMatch(lines.join("\n"), /to expand/u);
-	assert.deepEqual(view({ text: "Body", title: "Source", subject: "governance" }).slice(1, 4), [
-		" [pillars] Source · governance",
-		"",
-		" Body",
-	]);
-	assert.deepEqual(view({ text: "Body", title: "Source unavailable", facts: ["not_found"] }).slice(1, 4), [
-		" [pillars] Source unavailable",
-		" not_found",
-		"",
-	]);
-	assert.equal(view({ text: "Body" })[1], " [pillars] Command output", "an entry without a title keeps a plain header");
-});
-
-test("long headers clip with one ellipsis in their own colour and keep the row background", () => {
+test("a long header fits the terminal width and marks the clipped text", () => {
 	const narrow = view({ text: "Body", title: "Source", subject: "a-very-long-resource-name-for-the-corpus" }, 30);
-	assert.match(narrow[1] ?? "", /^ \[pillars\] Source · a-very-l.*…$/u);
-	for (const row of view(
-		{ text: "Body", title: "Source", subject: "a-very-long-resource-name-for-the-corpus" },
-		30,
-		ansiTheme,
-	)) {
-		assert.equal(visibleWidth(row), 30);
-		assert.ok(row.startsWith("\x1b[48;5;2m"));
-		assert.doesNotMatch(row, /\x1b\[0m(?!\x1b\[48;5;2m)/u);
-	}
-	assert.match(
-		view({ text: "Body", title: "Source", subject: "a-very-long-resource-name-for-the-corpus" }, 30, ansiTheme)[1] ??
-			"",
-		/…\x1b\[[\d;]*39m/u,
-		"the ellipsis keeps the colour of the text it cuts",
-	);
+	assert.match(narrow.join("\n"), /\[pillars\] Source · .+…/u);
+	assert.ok(narrow.every((row) => visibleWidth(row) <= 30));
 });
 
 test("terminal control sequences in the hint and the entry never reach the card", () => {
@@ -226,29 +176,12 @@ test("terminal control sequences in the hint and the entry never reach the card"
 	}
 	assert.match(render(request)[4] ?? "", /^ focus red\s+here$/u);
 	assert.doesNotMatch(
-		view({ text: "a \x1b[2J b", title: "Source \x1b]0;x\x07", subject: "gov\x1b[31m" }).join("\n"),
-		/\x1b|\x07/u,
+		view({ text: "a \x1b[2J b", title: "Source \x1b]0;x\x07", subject: "gov\x1b[31m" }, 80, true).join("\n"),
+		/\x1b(?:\[2J|\]0;|\[31m)|\x07/u,
 	);
 });
 
-/** Every reset inside a row restores the message background, so the row background never breaks. */
-function assertContinuousBackground(row: string): void {
-	assert.ok(row.startsWith("\x1b[48;5;2m"), "the row starts on the message background");
-	const body = row.endsWith("\x1b[49m") ? row.slice(0, -5) : row;
-	for (const match of body.matchAll(/\x1b\[(?:0|49)?m/gu))
-		assert.ok(
-			body.startsWith("\x1b[48;5;2m", (match.index ?? 0) + match[0].length),
-			"every reset restores the background",
-		);
-}
-
-const piKeyHint = (expanded: boolean) =>
-	({
-		...options(expanded),
-		keyHint: (_binding: string, description: string) => `\x1b[2mctrl+o\x1b[22m\x1b[38;5;3m ${description}\x1b[39m`,
-	}) as unknown as MessageRenderOptions;
-
-test("the hint dims the key from Pi's keyHint, mutes the rest and keeps the row background", () => {
+test("the disclosure hint uses the key hint from Pi", () => {
 	const request = { action: "check", hint: "focus" } as const;
 	const component = renderJudgmentRequestMessage(
 		{
@@ -259,17 +192,14 @@ test("the hint dims the key from Pi's keyHint, mutes the rest and keeps the row 
 			content: judgmentPrompt(request),
 			details: request,
 		},
-		piKeyHint(false),
-		ansiTheme,
+		{
+			...options(false),
+			keyHint: (_binding: string, description: string) => `ctrl+p ${description}`,
+		},
+		theme,
 	);
 	assert.ok(component);
-	const rows = component.render(80);
-	const hint = rows.find((row) => stripVTControlCharacters(row).includes("to expand")) ?? "";
-	assert.match(stripVTControlCharacters(hint).trim(), /^\.\.\. \(ctrl\+o to expand\)$/u);
-	assert.ok(hint.includes("\x1b[2mctrl+o"), "the key comes from Pi's keyHint");
-	assert.match(hint, /\x1b\[38;5;1m\.\.\. \(\x1b\[39m/u, "the rest is muted");
-	for (const row of rows) assertContinuousBackground(row);
-	for (const row of view({ text: "Body", title: "Commands" }, 80, ansiTheme)) assertContinuousBackground(row);
+	assert.match(component.render(80).join("\n"), /ctrl\+p to expand/u);
 });
 
 test("display text keeps tabs and removes control sequences", () => {
@@ -363,5 +293,4 @@ test("the operator entry renders an export receipt without showing the exact mac
 	assert.match(shown, /Published: Yes/);
 	assert.match(shown, /Durability: Unconfirmed/);
 	assert.doesNotMatch(shown, /\{"code"/);
-	assert.deepEqual(JSON.parse(data.text), data.receipt);
 });

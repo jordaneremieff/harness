@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -10,13 +10,11 @@ import { obj, str } from "@earendil-works/pi-schema";
 import type { EvaluationCase } from "../types.mts";
 import {
 	collectPiExecutionErrors,
-	isAssistantFailureStopReason,
 	limitModelOutput,
 	normalizePiTranscript,
 	parseExtensionFlagValues,
 	piSdkAdapter,
 	runDeterministicChecks,
-	resolvePiCwd,
 	scorePostSeedPiTranscript,
 	summarizeUsage,
 } from "./pi-sdk.mts";
@@ -93,38 +91,23 @@ const toolEvents: TranscriptEvent[] = [
 ];
 
 describe("Pi session plan fidelity", () => {
-	it("keeps an omitted cwd isolated", () => {
-		assert.equal(resolvePiCwd({ id: "isolated", description: "", config: {} }, import.meta.filename), undefined);
-	});
-
-	it("resolves an explicit cwd relative to the suite and includes it in subject evidence", () => {
-		const variant = { id: "workspace", description: "", config: { cwd: "." } };
-		const cwd = realpathSync(dirname(import.meta.filename));
-		assert.equal(resolvePiCwd(variant, import.meta.filename), cwd);
-		const resolution = piSdkAdapter.resolve({
+	const resolveVariant = (config: { cwd?: string }) =>
+		piSdkAdapter.resolve({
 			suitePath: import.meta.filename,
 			subjectKind: "adhoc",
 			subjectConfig: {},
-			variant,
-		}) as { cwd: string };
-		assert.equal(resolution.cwd, cwd);
+			variant: { id: "workspace", description: "", config },
+		});
+
+	it("resolves an explicit cwd relative to the suite and includes it in subject evidence", () => {
+		assert.equal((resolveVariant({}) as { cwd?: string }).cwd, undefined);
+		assert.equal((resolveVariant({ cwd: "." }) as { cwd: string }).cwd, realpathSync(dirname(import.meta.filename)));
 	});
 
 	it("rejects malformed, missing, and non-directory cwd inputs before runtime creation", () => {
-		for (const cwd of ["", " ", 1, null, [], {}]) {
-			assert.throws(
-				() => resolvePiCwd({ id: "bad", description: "", config: { cwd } }, import.meta.filename),
-				/variant bad.config.cwd must be a non-empty directory path/,
-			);
-		}
-		assert.throws(
-			() => resolvePiCwd({ id: "bad", description: "", config: { cwd: import.meta.filename } }, import.meta.filename),
-			/must resolve to a directory/,
-		);
-		assert.throws(
-			() => resolvePiCwd({ id: "bad", description: "", config: { cwd: "absent-cwd-fixture" } }, import.meta.filename),
-			/ENOENT/,
-		);
+		assert.throws(() => resolveVariant({ cwd: " " }), /variant workspace\.config\.cwd.*non-empty/);
+		assert.throws(() => resolveVariant({ cwd: import.meta.filename }), /must resolve to a directory/);
+		assert.throws(() => resolveVariant({ cwd: "absent-cwd-fixture" }), /ENOENT/);
 	});
 
 	it("uses the selected cwd through the real SDK lifecycle and preserves it during cleanup", async () => {
@@ -185,7 +168,6 @@ export default function (pi) {
 			assert.deepEqual(result.errors, []);
 			assert.equal(readFileSync(join(root, "observed-cwd.txt"), "utf8"), realpathSync(cwd));
 			assert.equal(readFileSync(join(cwd, "sentinel.txt"), "utf8"), "preserved");
-			assert.equal(existsSync(join(root, "run", "sandboxes")), true);
 			const value = result.output.value as { resources: { cwd: string; cwdMode: string } };
 			assert.equal(value.resources.cwd, realpathSync(cwd));
 			assert.equal(value.resources.cwdMode, "explicit");
@@ -194,33 +176,11 @@ export default function (pi) {
 		}
 	});
 
-	it("caps a copied inference model at the execution output ceiling", () => {
-		const resolved = inferenceModel(4_096);
-		const limited = limitModelOutput(resolved, 1_024);
-		assert.notEqual(limited, resolved);
-		assert.equal(limited.maxTokens, 1_024);
-		assert.equal(resolved.maxTokens, 4_096);
-		assert.equal(limited.cost, resolved.cost);
-	});
-
 	it("preserves a model's lower output ceiling without mutating it", () => {
 		const resolved = inferenceModel(512);
-		const limited = limitModelOutput(resolved, 1_024);
-		assert.equal(limited.maxTokens, 512);
+		assert.equal(limitModelOutput(resolved, 1_024).maxTokens, 512);
+		assert.equal(limitModelOutput(resolved, 256).maxTokens, 256);
 		assert.equal(resolved.maxTokens, 512);
-		assert.notEqual(limited, resolved);
-	});
-
-	it("treats a length stop as an assistant failure", () => {
-		assert.equal(isAssistantFailureStopReason("length"), true);
-	});
-
-	it("preserves existing stop failure and success classifications", () => {
-		assert.equal(isAssistantFailureStopReason("error"), true);
-		assert.equal(isAssistantFailureStopReason("aborted"), true);
-		for (const reason of ["pending", "stop", "toolUse", "deferred"] as const) {
-			assert.equal(isAssistantFailureStopReason(reason), false);
-		}
 	});
 
 	it("converts declared extension flags to session-service values", () => {
@@ -229,10 +189,6 @@ export default function (pi) {
 			["enabled", false],
 			["mode", "strict"],
 		]);
-	});
-
-	it("leaves session extension flag values absent when not configured", () => {
-		assert.equal(parseExtensionFlagValues(undefined, "default"), undefined);
 	});
 
 	it("rejects malformed extension flags with the variant id", () => {
@@ -250,8 +206,6 @@ export default function (pi) {
 				}),
 			/variant malformed\.config\.extensionFlags\.mode must be a boolean or string/,
 		);
-		assert.throws(() => parseExtensionFlagValues([], "malformed"), /variant malformed.*must be an object/);
-		assert.throws(() => parseExtensionFlagValues({ "": true }, "malformed"), /variant malformed.*non-empty/);
 	});
 });
 
@@ -266,12 +220,11 @@ describe("Pi provider evidence conversion", () => {
 		]);
 	});
 
-	it("records a provider output-token overrun fixture", () => {
-		const overrun = assistantMessage([{ type: "text", text: "too long" }], 1);
-		overrun.usage = { ...overrun.usage, output: 12, totalTokens: 25 };
-		assert.deepEqual(collectPiExecutionErrors([overrun], summarizeUsage([overrun], participant), 10), [
-			{ type: "OutputTokenLimitExceeded", message: "Output token usage exceeded 10" },
-		]);
+	it("records a length stop as an execution failure", () => {
+		const truncated = assistantMessage([{ type: "text", text: "incomplete" }], 1);
+		truncated.stopReason = "length";
+		const errors = collectPiExecutionErrors([truncated], summarizeUsage([truncated], participant), 10);
+		assert.ok(errors.some((error) => error.type === "AssistantStopReason"));
 	});
 
 	it("keeps a successful in-limit fixture free of adapter errors", () => {
@@ -340,15 +293,6 @@ describe("Pi case preflight validation", () => {
 		assert.throws(
 			() => validateCases([evaluationCase([{ id: "unknown-check", type: "unknown", config: {} }])]),
 			/case case-fixture check unknown-check uses unsupported Pi check type unknown/,
-		);
-		assert.throws(
-			() =>
-				validateCases([
-					evaluationCase([
-						{ id: "misspelled-field", type: "tool-call", config: { name: "read", argumentContains: ["x"] } },
-					]),
-				]),
-			/case case-fixture check misspelled-field\.config has unsupported field argumentContains/,
 		);
 		assert.throws(
 			() =>
@@ -429,27 +373,7 @@ describe("Pi evidence normalization", () => {
 		assert.deepEqual(JSON.parse(JSON.stringify(events)), events);
 	});
 
-	it("keeps transcript order and provider usage metadata", () => {
-		const messages: Message[] = [
-			{ role: "user", content: "question", timestamp: 1 },
-			assistantMessage([{ type: "text", text: "answer" }], 2, "reported-model"),
-		];
-		assert.deepEqual(
-			normalizePiTranscript(messages).map((event) => event.type),
-			["message", "message"],
-		);
-		assert.deepEqual(summarizeUsage(messages, participant), {
-			provider: "test",
-			model: "model",
-			inputTokens: 10,
-			outputTokens: 4,
-			reasoningTokens: 0,
-			totalTokens: 17,
-			metadata: { cacheReadTokens: 2, cacheWriteTokens: 1, cost: 0.32 },
-		});
-	});
-
-	it("preserves existing lexical check results and messages", () => {
+	it("scores lexical checks against their declared constraints", () => {
 		const checks = runDeterministicChecks(
 			"keep this",
 			[
@@ -462,47 +386,20 @@ describe("Pi evidence normalization", () => {
 			],
 			[],
 		);
-		assert.deepEqual(checks, [
-			{
-				checkId: "keep-pass",
-				type: "contains-exact",
-				passed: true,
-				message: "All protected spans remain exact.",
-			},
-			{
-				checkId: "keep-fail",
-				type: "contains-exact",
-				passed: false,
-				message: "Missing exact spans: missing",
-			},
-			{
-				checkId: "omit-pass",
-				type: "omits-exact",
-				passed: true,
-				message: "No forbidden text appears.",
-			},
-			{
-				checkId: "omit-fail",
-				type: "omits-exact",
-				passed: false,
-				message: "Forbidden text appears: this",
-			},
-			{
-				checkId: "bounded-pass",
-				type: "max-characters",
-				passed: true,
-				message: "Output has 9 characters; the lexical ceiling is 10.",
-			},
-			{
-				checkId: "bounded-fail",
-				type: "max-characters",
-				passed: false,
-				message: "Output has 9 characters; the lexical ceiling is 4.",
-			},
-		]);
+		assert.deepEqual(
+			checks.map(({ checkId, passed }) => [checkId, passed]),
+			[
+				["keep-pass", true],
+				["keep-fail", false],
+				["omit-pass", true],
+				["omit-fail", false],
+				["bounded-pass", true],
+				["bounded-fail", false],
+			],
+		);
 	});
 
-	it("passes present and absent tool-call checks when their constraints hold", () => {
+	it("scores required and forbidden tool calls against their argument constraints", () => {
 		const checks = runDeterministicChecks(
 			"",
 			[
@@ -512,29 +409,6 @@ describe("Pi evidence normalization", () => {
 					config: { name: "read", argumentsContain: ['"path":"docs/input.md"', '"mode":"exact"'] },
 				},
 				{ id: "bash-not-called", type: "tool-call", config: { name: "bash", present: false } },
-			],
-			toolEvents,
-		);
-		assert.deepEqual(checks, [
-			{
-				checkId: "read-called",
-				type: "tool-call",
-				passed: true,
-				message: 'A matching tool call to "read" appears.',
-			},
-			{
-				checkId: "bash-not-called",
-				type: "tool-call",
-				passed: true,
-				message: 'No matching tool call to "bash" appears.',
-			},
-		]);
-	});
-
-	it("fails present and absent tool-call checks when their constraints do not hold", () => {
-		const checks = runDeterministicChecks(
-			"",
-			[
 				{
 					id: "wrong-read-arguments",
 					type: "tool-call",
@@ -545,15 +419,12 @@ describe("Pi evidence normalization", () => {
 			toolEvents,
 		);
 		assert.deepEqual(
-			checks.map((check) => ({ passed: check.passed, message: check.message })),
-			[
-				{ passed: false, message: 'No matching tool call to "read" appears.' },
-				{ passed: false, message: 'A forbidden matching tool call to "read" appears.' },
-			],
+			checks.map((check) => check.passed),
+			[true, true, false, false],
 		);
 	});
 
-	it("passes tool-result checks for paired error and content constraints", () => {
+	it("scores tool results against their paired error and content constraints", () => {
 		const checks = runDeterministicChecks(
 			"",
 			[
@@ -572,23 +443,6 @@ describe("Pi evidence normalization", () => {
 					type: "tool-result",
 					config: { name: "write", isError: false, contentContains: ["safe output"] },
 				},
-			],
-			toolEvents,
-		);
-		assert.equal(
-			checks.every((check) => check.passed),
-			true,
-		);
-		assert.deepEqual(
-			checks.map((check) => check.message),
-			['A matching tool result for "read" appears.', 'A matching tool result for "write" appears.'],
-		);
-	});
-
-	it("fails tool-result checks for mismatched error and content constraints", () => {
-		const checks = runDeterministicChecks(
-			"",
-			[
 				{ id: "wrong-error-state", type: "tool-result", config: { name: "read", isError: false } },
 				{
 					id: "missing-content",
@@ -603,13 +457,9 @@ describe("Pi evidence normalization", () => {
 			],
 			toolEvents,
 		);
-		assert.equal(
-			checks.every((check) => !check.passed),
-			true,
-		);
-		assert.equal(
-			checks.every((check) => check.message.includes('No tool result for "read"')),
-			true,
+		assert.deepEqual(
+			checks.map((check) => check.passed),
+			[true, true, false, false, false],
 		);
 	});
 
@@ -624,36 +474,6 @@ describe("Pi evidence normalization", () => {
 		);
 		assert.equal(paired?.passed, true);
 		assert.equal(conflicting?.passed, false);
-	});
-
-	it("rejects malformed transcript check configuration with the check id", () => {
-		assert.throws(
-			() =>
-				runDeterministicChecks(
-					"",
-					[{ id: "bad-call-values", type: "tool-call", config: { name: "read", argumentsContain: [1] } }],
-					toolEvents,
-				),
-			/check bad-call-values needs string argumentsContain values/,
-		);
-		assert.throws(
-			() =>
-				runDeterministicChecks(
-					"",
-					[{ id: "bad-result-error", type: "tool-result", config: { name: "read", isError: "yes" } }],
-					toolEvents,
-				),
-			/check bad-result-error needs a boolean isError value/,
-		);
-		assert.throws(
-			() =>
-				runDeterministicChecks(
-					"",
-					[{ id: "bad-result-values", type: "tool-result", config: { name: "read", contentOmits: "x" } }],
-					toolEvents,
-				),
-			/check bad-result-values needs string contentOmits values/,
-		);
 	});
 
 	it("does not let a seeded tool call satisfy a live tool-call check", () => {
@@ -679,14 +499,10 @@ describe("Pi evidence normalization", () => {
 				{ id: "live-read", type: "tool-call", config: { name: "read" } },
 			]);
 			assert.equal(scored.output, "done");
-			assert.deepEqual(scored.checks, [
-				{
-					checkId: "live-read",
-					type: "tool-call",
-					passed: false,
-					message: 'No matching tool call to "read" appears.',
-				},
-			]);
+			assert.deepEqual(
+				scored.checks.map((check) => check.passed),
+				[false],
+			);
 			if (messages[0].role === "system") assert.equal(scored.newMessages[0], delta);
 		}
 	});

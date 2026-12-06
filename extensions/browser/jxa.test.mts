@@ -687,7 +687,7 @@ it("reports why page script could not navigate, so the caller sets the URL", () 
 	}
 });
 
-it("refuses a page of another origin with its own identity, a blocked page, and a timed-out script", () => {
+it("refuses a page of another origin with its own identity and reports a timed-out script", () => {
 	const mismatch = navigate("navigate", {
 		scriptResult: JSON.stringify({ kind: "origin-mismatch", page: { ...PAGE_BEFORE, origin: "https://b.example" } }),
 		events: [],
@@ -697,9 +697,6 @@ it("refuses a page of another origin with its own identity, a blocked page, and 
 		assert.equal(mismatch.error.code, "origin-mismatch");
 		assert.equal(obj(obj(mismatch.error.extra).page).origin, "https://b.example");
 	}
-	const blocked = navigate("navigate", { probeError: -1712, events: [] });
-	assert.equal(blocked.ok, false);
-	if (!blocked.ok) assert.equal(blocked.error.code, "page-blocked");
 	const timeout = navigate("navigate", { scriptError: -1712, events: [] });
 	assert.equal(timeout.ok, false);
 	if (!timeout.ok) assert.equal(timeout.error.number, -1712);
@@ -772,6 +769,7 @@ it("refuses a page that does not answer a trivial script before sending the oper
 	const navigation: JxaEvent[] = [];
 	const refused = navigate("navigate", { probeError: -1712, events: navigation });
 	assert.equal(refused.ok, false);
+	if (!refused.ok) assert.equal(refused.error.code, "page-blocked");
 	assert.equal(navigation.filter((event) => event.eventId === CODE.execute).length, 1);
 });
 
@@ -835,7 +833,6 @@ it("lists windows and tabs in one reply after fresh process checks", () => {
 	assert.equal(windows.length, 1);
 	assert.equal(windows[0].id, "1");
 	assert.equal(items(windows[0].tabs)[0].id, String(tabId));
-	assert.equal(events.filter((event) => event.property === CODE.id && event.container === "windows").length, 1);
 });
 
 it("returns static facts and sends no Apple Event when access is absent", () => {

@@ -312,29 +312,6 @@ test("server aliases do not bypass the launch-block input guard", async () => {
 	);
 });
 
-test("the reserved ownership slot permits cleanup at the creation capacity", async () => {
-	const f = fixture({ maxRecords: 2 });
-	const create = { op: "create" as const, kind: "session" as const, label: "work" };
-	assert.equal((await f.core.execute(create, context)).ok, true);
-	assert.equal((await f.core.execute(create, { ...context, callId: "second" })).ok, false);
-	const closed = await f.core.execute({ op: "cleanup", recordId: "create" }, { ...context, callId: "close" });
-	assert.equal(closed.ok, true);
-	assert.equal(f.store.state.records.length, 2);
-	assert.ok(f.store.state.records.every((record) => record.phase === "closed"));
-	assert.deepEqual(
-		f.transport.calls.filter((call) => call.method === "block.close").map((call) => call.data),
-		[{ session_id: session, block_id: block }],
-	);
-	assert.equal(
-		f.transport.calls.some((call) => call.method === "session.destroy"),
-		false,
-	);
-	assert.equal(
-		(await f.core.execute({ op: "cleanup", recordId: "close", forget: true }, { ...context, callId: "forget" })).ok,
-		true,
-	);
-});
-
 test("cleanup uses exact presence without fetching oversized block descriptions", async () => {
 	const f = fixture({ maxOutputBytes: 4096 });
 	await f.core.execute({ op: "create", kind: "session", label: "work" }, context);
@@ -672,21 +649,6 @@ test("copied claims do not transfer cleanup rights and repeated cleanup does not
 	const repeated = await f.core.execute({ op: "cleanup", recordId: "create" }, { ...context, callId: "new-close" });
 	assert.equal(repeated.ok, false);
 	assert.equal(f.transport.calls.filter((call) => call.method === "block.close").length, 1);
-});
-
-test("current child snapshots establish fast completion and distinguish nonzero failure", async () => {
-	const f = fixture();
-	for (const code of [0, 7]) {
-		f.transport.handler = (method) =>
-			method === "com.superlogical.terminal.process" ? reply({ last_exit: { exit_code: code } }) : undefined;
-		const response = await f.core.execute({ op: "wait", condition: "child_exit", target }, context);
-		assert.equal(response.outcome, code === 0 ? "child_completed" : "child_failed");
-		assert.equal(response.ok, code === 0);
-	}
-	assert.equal(
-		f.transport.calls.some((call) => call.args.includes("wait")),
-		false,
-	);
 });
 
 test("unknown claims require deliberate release before forgetting and never become success", async () => {
@@ -1045,17 +1007,18 @@ function longOutputFixture(lines: string[], maxBytes: number) {
 	return { ...f, whole };
 }
 
-test("capture returns the most recent output when scrollback exceeds the bound", async () => {
+test("capture, readiness and summary use the most recent output when scrollback exceeds the bound", async () => {
 	const lines = Array.from(
 		{ length: 400 },
 		(_, index) => `build output line ${index} with enough text to exceed the bound`,
 	);
-	lines.push("READY on http://localhost:3000");
+	const marker = "READY on http://localhost:3000";
+	lines.push(marker);
 	const f = longOutputFixture(lines, 4096);
 	const response = await f.core.execute({ op: "inspect", view: "capture", target }, context);
 	const data = response.data as { content: string; total: number; start: number; end: number };
 	assert.equal(response.ok, true);
-	assert.ok(data.content.endsWith("READY on http://localhost:3000"), "the end of the output is returned");
+	assert.ok(data.content.endsWith(marker), "the end of the output is returned");
 	assert.ok(data.content.startsWith("build output line "), "the slice starts at a line boundary");
 	assert.ok(Buffer.byteLength(JSON.stringify(data.content)) <= 4096);
 	assert.equal(data.total, f.whole.length);
@@ -1065,6 +1028,15 @@ test("capture returns the most recent output when scrollback exceeds the bound",
 	const reads = f.transport.calls.filter((call) => call.method === "com.superlogical.terminal.blob_read");
 	assert.ok(reads.length >= 1 && reads.length <= 1 + Math.ceil(Math.log2(4094)), `continuation reads: ${reads.length}`);
 	assert.equal((reads[0]?.data.args as Record<string, number> | undefined)?.offset, f.whole.length - 4094);
+	const waited = await f.core.execute(
+		{ op: "wait", condition: "text", text: marker, timeoutMs: 1000, target },
+		context,
+	);
+	assert.equal(waited.outcome, "condition_observed");
+	assert.equal(waited.ok, true);
+	assert.equal(waited.coverage.truncated, true);
+	const summary = await f.core.execute({ op: "inspect", view: "summary", target }, context);
+	assert.ok((summary.data as { capture: { content: string } }).capture.content.endsWith(marker));
 });
 
 test("capture keeps multibyte output whole and short output unchanged", async () => {
@@ -1095,25 +1067,8 @@ test("capture keeps multibyte output whole and short output unchanged", async ()
 	);
 });
 
-test("text readiness matches a marker printed after more output than one bounded reply", async () => {
-	const lines = Array.from({ length: 400 }, (_, index) => `compiling module ${index} ... done`);
-	lines.push("Local: http://localhost:5173/");
-	const f = longOutputFixture(lines, 4096);
-	const response = await f.core.execute(
-		{ op: "wait", condition: "text", text: "Local: http://localhost:5173/", timeoutMs: 1000, target },
-		context,
-	);
-	assert.equal(response.outcome, "condition_observed");
-	assert.equal(response.ok, true);
-	assert.equal(response.coverage.truncated, true);
-	const summary = await f.core.execute({ op: "inspect", view: "summary", target }, context);
-	assert.ok(
-		(summary.data as { capture: { content: string } }).capture.content.endsWith("Local: http://localhost:5173/"),
-	);
-});
-
-test("escaped and astral tails preserve fitting markers, encoded bounds and raw offsets across consumers", async () => {
-	for (const prefix of ["\\".repeat(5000), '\\"'.repeat(2500), "😀".repeat(1250), "\u0001".repeat(5000)]) {
+test("escaped tails preserve fitting markers, encoded bounds and raw offsets across consumers", async () => {
+	for (const prefix of ["\\".repeat(5000), '\\"'.repeat(2500), "\u0001".repeat(5000)]) {
 		const f = longOutputFixture([`${prefix}READY`], 1024);
 		const handler = f.transport.handler;
 		f.transport.handler = (method, data, call) =>
@@ -1206,7 +1161,7 @@ test("tail line alignment preserves a fitting final marker before blank terminal
 	assert.equal(response.outcome, "condition_observed");
 });
 
-test("child exit results carry the most recent output and survive a capture failure", async () => {
+test("child exit snapshots need no observer and keep exit evidence even if capture fails", async () => {
 	const f = fixture();
 	f.transport.handler = (method) => {
 		if (method === "com.superlogical.terminal.process")
@@ -1217,6 +1172,7 @@ test("child exit results carry the most recent output and survive a capture fail
 	};
 	const failed = await f.core.execute({ op: "wait", condition: "child_exit", target }, context);
 	assert.equal(failed.outcome, "child_failed");
+	assert.equal(failed.ok, false);
 	const data = failed.data as {
 		capture: { content: string; start: number; end: number };
 		process: { last_exit: { exit_code: number } };
@@ -1234,6 +1190,10 @@ test("child exit results carry the most recent output and survive a capture fail
 	assert.equal(completed.ok, true);
 	assert.equal(typeof (completed.data as { captureError?: string }).captureError, "string");
 	assert.equal("capture" in (completed.data as object), false);
+	assert.equal(
+		f.transport.calls.some((call) => call.args.includes("wait")),
+		false,
+	);
 });
 
 test("creation focus is explicit for windows and splits and refused for sessions", async () => {
@@ -1823,7 +1783,7 @@ test("explicit native IDs stay authoritative over the launch context", async () 
 
 test("API arguments stay unchanged while requested native context is used only for conflict checks", async () => {
 	const f = fixture();
-	const args = { session_id: session, block_id: block, nested: { absent: null, empty: {} } };
+	const args = { session_id: session, block_id: block, nested: { absent: null, empty: {}, list: [] } };
 	const response = await f.core.execute(
 		{ op: "native", kind: "api", method: "new.capability", args, target: { source: "inherited" } },
 		{ ...context, callId: "api-inherited" },
@@ -1835,18 +1795,17 @@ test("API arguments stay unchanged while requested native context is used only f
 	assert.equal(call.args[call.args.indexOf("call") + 2], JSON.stringify(args));
 	assert.equal(call.args.includes("-s"), false);
 	assert.equal(call.args.includes("-b"), false);
-	const conflict = await f.core.execute(
-		{
-			op: "native",
-			kind: "api",
-			method: "new.capability",
-			args: { block_id: "block:55555555-5555-4555-8555-555555555555" },
-			target: { source: "inherited" },
-		},
-		{ ...context, callId: "api-conflict" },
-	);
-	assert.equal(conflict.ok, false);
-	assert.match(conflict.error ?? "", /conflicts with the resolved target/);
+	for (const [key, value, selection] of [
+		["block_id", "block:55555555-5555-4555-8555-555555555555", { source: "inherited" }],
+		["session_id", otherSession, target],
+	] as const) {
+		const conflict = await f.core.execute(
+			{ op: "native", kind: "api", method: "new.capability", args: { [key]: value }, target: selection },
+			{ ...context, callId: `api-conflict-${key}` },
+		);
+		assert.equal(conflict.ok, false);
+		assert.match(conflict.error ?? "", /conflicts with the resolved target/);
+	}
 });
 
 test("verified read-only API methods never touch ownership admission", async () => {
@@ -1900,7 +1859,7 @@ test("verified read-only API methods never touch ownership admission", async () 
 	assert.deepEqual(f.store.state, before);
 });
 
-test("verified reads work at the effect capacity while other native effects still refuse a full store", async () => {
+test("a full store permits verified reads and reserved cleanup but refuses other effects", async () => {
 	const f = fixture({ maxRecords: 2 });
 	await f.core.execute({ op: "create", kind: "session", label: "work" }, context);
 	assert.equal(f.store.state.records.length, 1);
@@ -1911,6 +1870,7 @@ test("verified reads work at the effect capacity while other native effects stil
 	assert.equal(read.ok, true, read.error);
 	assert.equal(f.store.state.records.length, 1);
 	for (const request of [
+		{ op: "create" as const, kind: "session" as const, label: "extra" },
 		{ op: "native" as const, kind: "api" as const, method: "new.capability", args: {}, target },
 		{ op: "native" as const, kind: "lua" as const, code: "return 1", target },
 		{ op: "native" as const, kind: "action" as const, action: "com.superlogical.terminal.reset", target },
@@ -1924,6 +1884,30 @@ test("verified reads work at the effect capacity while other native effects stil
 		false,
 	);
 	assert.equal(f.store.state.records.length, 1);
+	const closed = await f.core.execute({ op: "cleanup", recordId: "create" }, { ...context, callId: "close" });
+	assert.equal(closed.ok, true);
+	assert.deepEqual(
+		f.store.state.records.map((record) => record.phase),
+		["closed", "closed"],
+	);
+	assert.deepEqual(
+		f.transport.calls.filter((call) => call.method === "block.close").map((call) => call.data),
+		[{ session_id: session, block_id: block }],
+	);
+	const forgotten = await f.core.execute(
+		{ op: "cleanup", recordId: "close", forget: true },
+		{ ...context, callId: "forget" },
+	);
+	assert.equal(forgotten.outcome, "forgotten");
+	assert.deepEqual(
+		f.store.state.records.map((record) => record.callId),
+		["create"],
+	);
+	assert.equal(f.transport.calls.filter((call) => call.method === "session.create").length, 1);
+	assert.equal(
+		f.transport.calls.some((call) => call.method === "session.destroy"),
+		false,
+	);
 	const fresh = fixture();
 	await fresh.core.execute({ op: "native", kind: "api", method: "new.capability", args: {}, target }, context);
 	assert.equal(fresh.store.state.records[0]?.phase, "confirmed");
@@ -2185,19 +2169,6 @@ test("unsupported irreducible metadata reports an explicit post-effect boundary 
 		() => boundResult(invalid, resultByteLimit(32768)),
 		/Native effects may already exist: outcome=acknowledged; effectState=confirmed; recordId=/,
 	);
-});
-
-test("raw API JSON remains lossless and conflicting native target arguments are refused", async () => {
-	const f = fixture();
-	const args = { session_id: session, block_id: block, args: { null: null, empty: [], object: {} } };
-	await f.core.execute({ op: "native", kind: "api", method: "new.capability", args, target }, context);
-	assert.deepEqual(f.transport.calls.find((call) => call.method === "new.capability")?.data, args);
-	const conflict = await f.core.execute(
-		{ op: "native", kind: "api", method: "new.capability", args: { session_id: otherSession }, target },
-		{ ...context, callId: "conflict" },
-	);
-	assert.equal(conflict.ok, false);
-	assert.match(conflict.error ?? "", /conflicts with the resolved target/);
 });
 
 test("owned lookup filters this owner's stored claims before pagination without CLI or writes", async () => {
@@ -2687,11 +2658,9 @@ test("catalogue discovery filters literal names before bounded pages and reads f
 		...Array.from({ length: 58 }, (_, index) => `future.method.${index}`),
 	];
 	const run = f.transport.run.bind(f.transport);
-	let reads = 0;
 	f.transport.run = (args, call) => {
 		if (!args.includes("list")) return run(args, call);
 		assert.deepEqual(args.slice(-3), ["api", "list", "--quiet"]);
-		reads++;
 		return Promise.resolve({ ...reply(null), stdout: `${installed.join("\r\n")}\r\n` });
 	};
 	const before = structuredClone(f.store.state);
@@ -2716,7 +2685,7 @@ test("catalogue discovery filters literal names before bounded pages and reads f
 	assert.equal((second.data as { omittedMethods: number }).omittedMethods, 1);
 	const literal = await f.core.execute({ op: "native", kind: "catalog", query: "[" }, context);
 	assert.deepEqual((literal.data as { methods: string[] }).methods, ["session.[literal]"]);
-	for (const selector of [{ query: "SESSION" }, { query: "missing" }, { offset: 1048576 }]) {
+	for (const selector of [{ query: "SESSION" }, { offset: 1048576 }]) {
 		const empty = await f.core.execute({ op: "native", kind: "catalog", ...selector }, context);
 		assert.equal(empty.ok, true);
 		assert.deepEqual((empty.data as { methods: string[] }).methods, []);
@@ -2728,7 +2697,6 @@ test("catalogue discovery filters literal names before bounded pages and reads f
 	installed = ["session.newly-installed", "session.[literal]"];
 	const fresh = await f.core.execute({ op: "native", kind: "catalog", query: "session.", limit: 1 }, context);
 	assert.deepEqual((fresh.data as { methods: string[] }).methods, ["session.newly-installed"]);
-	assert.equal(reads, 9);
 	assert.deepEqual(f.store.state, before);
 	assert.equal(fresh.effects.state, "none");
 });

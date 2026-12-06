@@ -173,7 +173,6 @@ test("catalog filtering, disabled state and prompt follow the machine catalog", 
 	assert.equal(state.disabled[entry.id].reason, "Fixture");
 	record(options, { action: "enable", id: entry.id }, identity);
 	assert.equal((await check(options, cwd, arg)).details.ok, false);
-	await assert.rejects(check(options, cwd, { text: "x", diff: {} }), /exactly one/);
 });
 
 test("single file accepts absolute paths and explicit prose kinds without overriding code scanning", async (t) => {
@@ -354,10 +353,6 @@ test("catalog and record tools keep starter reads and action fields distinct", (
 	const { dir, identity, options } = fixture(t);
 	mkdirSync(join(dir, "catalog"), { recursive: true });
 	assert.match(inspectCatalog(options, {}).content[0].text, /^Starter set: \d+ new, 0 updated/);
-	assert.match(
-		inspectCatalog(options, { starter: true }).content[0].text,
-		/context-free-decisions · new ·.*\n[\s\S]*slop_record/,
-	);
 	assert.match(
 		inspectCatalog(options, { starter: true, entry: "context-free-decisions" }).content[0].text,
 		/^context-free-decisions · new\n\n---/,

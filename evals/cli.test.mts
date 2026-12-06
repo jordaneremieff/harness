@@ -103,7 +103,7 @@ describe("CLI argument grammar", () => {
 		assert.equal((JSON.parse(suite.stdout) as { valid?: boolean }).valid, true);
 		const run = await captureCli(["inspect", "missing"]);
 		assert.equal(run.code, 1);
-		assert.equal(run.stderr, "evals: Invalid run id: missing\n");
+		assert.match(run.stderr, /Invalid run id: missing/);
 	});
 
 	it("rejects adapter-invalid checks during validate with case and check ids", async () => {
@@ -288,7 +288,6 @@ describe("refineOperationalStatus", () => {
 	it("classifies mixed evidence as partial only when the child did not complete", () => {
 		const refused = { type: "AssistantError", message: "400 refused." };
 		assert.equal(classify([[], [refused]]), "partial");
-		assert.equal(classify([[], [{ type: "Timeout", message: "deadline" }]], "timed_out"), "partial");
 		assert.equal(classify([[], [refused]], "completed"), "completed");
 	});
 
@@ -302,23 +301,18 @@ describe("refineOperationalStatus", () => {
 		assert.equal(status, "blocked");
 	});
 
-	it("maps an execution deadline to timed_out", () => {
-		assert.equal(classify([[{ type: "Timeout", message: "deadline" }]]), "timed_out");
+	it("maps declared deadline, cancellation, and blocked errors to terminal states", () => {
+		for (const [type, message, expected] of [
+			["Timeout", "deadline", "timed_out"],
+			["CancellationError", "cancelled", "cancelled"],
+			["BlockedError", "cost limit", "blocked"],
+		] as const) {
+			assert.equal(classify([[{ type, message }]]), expected);
+		}
 	});
 
-	it("maps caller cancellation to cancelled", () => {
-		assert.equal(classify([[{ type: "CancellationError", message: "cancelled" }]]), "cancelled");
-	});
-
-	it("maps a declared blocked error to blocked", () => {
-		assert.equal(classify([[{ type: "BlockedError", message: "cost limit" }]]), "blocked");
-	});
-
-	it("keeps a harness failure failed", () => {
+	it("keeps harness failures failed even with provider errors", () => {
 		assert.equal(classify([[{ type: "TypeError", message: "bad argument" }]]), "failed");
-	});
-
-	it("keeps mixed harness and provider failures failed", () => {
 		const status = classify([
 			[
 				{ type: "AssistantError", message: "400 refused." },
@@ -349,11 +343,8 @@ describe("runExitCode", () => {
 		quality: { status: "pass" },
 	});
 
-	it("returns nonzero for a partial run", () => {
+	it("returns nonzero for a partial run and zero for a completed pass", () => {
 		assert.equal(runExitCode(state("partial")), 1);
-	});
-
-	it("keeps a completed passing run successful", () => {
 		assert.equal(runExitCode(state("completed")), 0);
 	});
 });

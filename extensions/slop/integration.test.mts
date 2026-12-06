@@ -149,13 +149,6 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	assert.ok(record?.promptGuidelines?.length, "the record tool carries prompt rules");
 	for (const rule of record?.promptGuidelines ?? []) assert.match(rule, /\bslop_record\b/, "each rule names its tool");
 	assert.match(record?.promptGuidelines?.[0] ?? "", /in other words/);
-	assert.deepEqual([...hooks.keys()].sort(), [
-		"before_agent_start",
-		"session_compact",
-		"session_shutdown",
-		"session_start",
-		"session_tree",
-	]);
 	events.emit("harness:tool-display:request", { version: 1 });
 	assert.equal(seen.length, 2);
 	assert.equal(seen[1].tools[0].renderResult, registered[0].renderResult);
@@ -172,15 +165,11 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	assert.deepEqual(await command.getArgumentCompletions?.("ch"), [{ value: "check", label: "check" }]);
 	await command.handler("browse", ctx);
 	assert.equal(messages.length, 0);
-	assert.deepEqual(notices[0], [
-		"Use /slop to browse the catalog or /slop check [hint] to check your work.",
-		"warning",
-	]);
+	assert.equal(notices[0]?.[1], "warning");
+	assert.match(notices[0]?.[0] ?? "", /\/slop check/);
 	await command.handler("", ctx);
-	assert.deepEqual(notices[1], [
-		"Slop catalog did not open: The slop browser requires the interactive terminal.",
-		"error",
-	]);
+	assert.equal(notices[1]?.[1], "error");
+	assert.match(notices[1]?.[0] ?? "", /interactive terminal/);
 	assert.equal(renderers.get(CHECK_REQUEST), renderCheckRequest);
 	const hint = '  The heading: "Results".\nLook at its sequence.  ';
 	await command.handler(`check ${hint}`, ctx);

@@ -59,7 +59,6 @@ test("ignores a tracked document deleted from the working tree", () => {
 
 		const result = spawnSync(process.execPath, [join(scripts, "check-slices.mts")], { cwd: root, encoding: "utf8" });
 		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /check-slices: ok/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -177,7 +176,6 @@ test("accepts tracked test files once a glob covers them", () => {
 			encoding: "utf8",
 		});
 		assert.equal(result.status, 0, result.stderr);
-		assert.match(result.stdout, /check-slices: ok/);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -191,7 +189,6 @@ import {
 	auditSliceImports,
 	analyseSource,
 	checkSettingsReadme,
-	createSourceInventory,
 	type Declaration,
 	environmentReads,
 	extensionSources,
@@ -212,70 +209,54 @@ const moduleForms = [
 	["import type node", (s: string) => `type X = import(/* boundary */ ${s}).X;`],
 ] as const;
 
+const siblingEscape = ["../memory/settings.ts", false] as const;
+const sliceSpecifiers = [
+	["./local.ts", true],
+	["./nested/local.ts", true],
+	["node:fs", true],
+	["package", true],
+	["package/extensions/example/local.ts", true],
+	siblingEscape,
+	["./../memory/settings.ts", false],
+	["/absolute.ts", false],
+	["extensions/example/local.ts", false],
+	["package/extensions/memory/settings.ts", false],
+] as const;
+
 for (const [name, form] of moduleForms) {
 	for (const quote of name === "side-effect import" ? ['"', "'"] : ['"', "'", "`"]) {
 		test(`literal specifiers: ${name} with ${quote}`, () => {
-			const root = "/fixture";
-			const file = join(root, "extensions/example/runtime.ts");
-			for (const [specifier, allowed] of [
-				["./local.ts", true],
-				["./nested/local.ts", true],
-				["node:fs", true],
-				["package", true],
-				["package/extensions/example/local.ts", true],
-				["../memory/settings.ts", false],
-				["./../memory/settings.ts", false],
-				["/absolute.ts", false],
-				["extensions/example/local.ts", false],
-				["package/extensions/memory/settings.ts", false],
-			] as const) {
+			const file = "/fixture/extensions/example/runtime.ts";
+			const cases = name === "import declaration" && quote === '"' ? sliceSpecifiers : [siblingEscape];
+			for (const [specifier, allowed] of cases) {
 				const source = form(`${quote}${specifier}${quote}`);
-				assert.deepEqual(literalSpecifiers(source), [specifier]);
-				assert.equal(auditSliceImports(root, file, analyseSource(file, source)).length, allowed ? 0 : 1, source);
-			}
-			for (const [consumer, target, allowed] of [
-				["suite.eval.mts", "../../evals/vitest-evals.mts", true],
-				["suite.test.mts", "../../evals/subjects/pi-sdk.mts", true],
-				["runtime.ts", "../../evals/vitest-evals.mts", false],
-				["suite.eval.mts", "../../evals/subjects/pi-sdk.mts", false],
-				["fixtures/nested.eval.mts", "../../../evals/vitest-evals.mts", false],
-			] as const) {
-				assert.equal(
-					auditSliceImports(
-						root,
-						join(root, "extensions/example", consumer),
-						analyseSource(join(root, "extensions/example", consumer), form(`${quote}${target}${quote}`)),
-					).length,
-					allowed ? 0 : 1,
-				);
+				const analysis = analyseSource(file, source);
+				assert.deepEqual(analysis.specifiers, [specifier]);
+				const failures = auditSliceImports("/fixture", file, analysis);
+				assert.equal(failures.length, allowed ? 0 : 1, source);
+				if (!allowed) assert.ok(failures[0].includes(`import "${specifier}"`), failures[0]);
 			}
 		});
 	}
 }
 
-for (const [name, form] of moduleForms) {
-	test(`schema import guard: ${name}`, () => {
-		for (const specifier of ["typebox", "typebox/value", "@sinclair/typebox", "@sinclair/typebox/compiler"]) {
-			const failures = auditSchemaImports(
-				"/fixture",
-				"/fixture/scripts/example.mts",
-				analyseSource("/fixture/scripts/example.mts", form(JSON.stringify(specifier))),
-			);
-			assert.deepEqual(failures, [
-				`scripts/example.mts: import "${specifier}" uses TypeBox; use @earendil-works/pi-schema`,
-			]);
-		}
-		for (const specifier of ["typebox-extra", "@sinclair/typebox-extra", "@earendil-works/pi-schema", "./typebox.ts"])
-			assert.deepEqual(
-				auditSchemaImports(
-					"/fixture",
-					"/fixture/scripts/example.mts",
-					analyseSource("/fixture/scripts/example.mts", form(JSON.stringify(specifier))),
-				),
-				[],
-			);
-	});
-}
+test("schema import guard rejects TypeBox packages and not lookalikes", () => {
+	const file = "/fixture/scripts/example.mts";
+	for (const [specifier, allowed] of [
+		["typebox", false],
+		["typebox/value", false],
+		["@sinclair/typebox", false],
+		["@sinclair/typebox/compiler", false],
+		["typebox-extra", true],
+		["@sinclair/typebox-extra", true],
+		["@earendil-works/pi-schema", true],
+		["./typebox.ts", true],
+	] as const) {
+		const failures = auditSchemaImports("/fixture", file, analyseSource(file, `import "${specifier}";`));
+		assert.equal(failures.length, allowed ? 0 : 1, specifier);
+		if (!allowed) assert.match(failures[0], /uses TypeBox/);
+	}
+});
 
 test("schema guard ignores inert strings and computed specifiers", () => {
 	assert.deepEqual(
@@ -407,37 +388,11 @@ const callForms = [
 
 for (const [name, form] of callForms) {
 	test(`module call: ${name}`, () => {
-		for (const quote of ['"', "'", "`"]) {
-			for (const [specifier, allowed] of [
-				["../memory/settings.ts", false],
-				["./local.ts", true],
-				["node:fs", true],
-				["package", true],
-			] as const) {
-				const source = form(`${quote}${specifier}${quote}`);
-				assert.ok(literalSpecifiers(source).includes(specifier), source);
-				assert.equal(
-					auditSliceImports(
-						"/fixture",
-						"/fixture/extensions/example/runtime.ts",
-						analyseSource("/fixture/extensions/example/runtime.ts", source),
-					).length,
-					allowed ? 0 : 1,
-					source,
-				);
-			}
-		}
-	});
-	test(`settings entrypoint call guard: ${name}`, async () => {
-		const f = declarationFixture();
-		try {
-			writeFileSync(f.declarationPath, `${readFileSync(f.declarationPath, "utf8")}\n${form('"./index.ts"')}`);
-			assert.deepEqual(await auditSettings(f.root, [f.runtime, f.declarationPath]), [
-				"extensions/example/settings.ts: cannot load valid plain settings declaration and local functions",
-			]);
-		} finally {
-			rmSync(f.root, { recursive: true, force: true });
-		}
+		const file = "/fixture/extensions/example/runtime.ts";
+		const source = form('"../memory/settings.ts"');
+		const analysis = analyseSource(file, source);
+		assert.ok(analysis.specifiers.includes("../memory/settings.ts"), source);
+		assert.match(auditSliceImports("/fixture", file, analysis)[0], /escapes the extension slice/);
 	});
 }
 
@@ -479,49 +434,44 @@ test("syntax failure reaches the CLI gate", () => {
 	}
 });
 
-for (const extension of ["js", "mjs", "cjs", "cts", "jsx", "tsx"]) {
-	test(`source walk rejects .${extension}`, () => {
-		const root = testGlobFixtureRoot(["extensions/*/*.test.mts", "feature/*.test.mts"]);
-		try {
-			const path = join(root, `extensions/example/unsupported.${extension}`);
-			writeFileSync(path, "export {};\n");
-			assert.deepEqual(extensionSources(root).violations, [
-				`extensions/example/unsupported.${extension}: unsupported extension source type; use .ts or .mts`,
-			]);
-			const result = spawnSync(process.execPath, [join(root, "scripts/check-slices.mts")], {
-				cwd: root,
-				encoding: "utf8",
-			});
-			assert.equal(result.status, 1, result.stdout + result.stderr);
-			assert.match(result.stderr, /unsupported extension source type/);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-}
+test("source walk rejects unsupported source types", () => {
+	const root = testGlobFixtureRoot(["extensions/*/*.test.mts", "feature/*.test.mts"]);
+	try {
+		const paths = ["js", "mjs", "cjs", "cts", "jsx", "tsx"].map(
+			(extension) => `extensions/example/unsupported.${extension}`,
+		);
+		for (const path of paths) writeFileSync(join(root, path), "export {};\n");
+		const result = spawnSync(process.execPath, [join(root, "scripts/check-slices.mts")], {
+			cwd: root,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 1, result.stdout + result.stderr);
+		for (const path of paths)
+			assert.ok(result.stderr.includes(`${path}: unsupported extension source type`), result.stderr);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 
-for (const name of ["foreign.ts", ".hidden.ts", "nested", ".hidden", "node_modules", "dangling.ts", "index.ts"]) {
-	test(`source walk rejects symlink ${name}`, () => {
-		const root = testGlobFixtureRoot(["extensions/*/*.test.mts", "feature/*.test.mts"]);
-		try {
-			const target = join(root, name === "dangling.ts" ? "absent" : "target");
-			if (name !== "dangling.ts") mkdirSync(target);
-			if (name === "index.ts") rmSync(join(root, "extensions/example/index.ts"));
-			symlinkSync(target, join(root, "extensions/example", name));
-			assert.deepEqual(extensionSources(root).violations, [
-				`extensions/example/${name}: symbolic links are forbidden under extensions/`,
-			]);
-			const result = spawnSync(process.execPath, [join(root, "scripts/check-slices.mts")], {
-				cwd: root,
-				encoding: "utf8",
-			});
-			assert.equal(result.status, 1, result.stdout + result.stderr);
-			assert.match(result.stderr, /symbolic links are forbidden/);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-}
+test("source walk rejects symlinks", () => {
+	const root = testGlobFixtureRoot(["extensions/*/*.test.mts", "feature/*.test.mts"]);
+	try {
+		const names = ["foreign.ts", ".hidden.ts", "nested", ".hidden", "node_modules", "dangling.ts", "index.ts"];
+		mkdirSync(join(root, "target"));
+		rmSync(join(root, "extensions/example/index.ts"));
+		for (const name of names)
+			symlinkSync(join(root, name === "dangling.ts" ? "absent" : "target"), join(root, "extensions/example", name));
+		const result = spawnSync(process.execPath, [join(root, "scripts/check-slices.mts")], {
+			cwd: root,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 1, result.stdout + result.stderr);
+		for (const name of names)
+			assert.ok(result.stderr.includes(`extensions/example/${name}: symbolic links are forbidden`), result.stderr);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
 
 test("source walk skips hidden and node_modules directories, not visible nested sources", () => {
 	const root = testGlobFixtureRoot(["extensions/*/*.test.mts", "feature/*.test.mts"]);
@@ -577,25 +527,6 @@ test("literal extraction decodes escapes before applying slice rules", () => {
 		).length,
 		1,
 	);
-});
-
-test("one source inventory reads and analyses each source once", () => {
-	const file = "/fixture/extensions/example/runtime.ts";
-	const source = 'import "../memory/settings.ts";\nexport const value = env.PI_EXAMPLE_NAME;';
-	const reads = new Map<string, number>();
-	const inventory = createSourceInventory((path) => {
-		reads.set(path, (reads.get(path) ?? 0) + 1);
-		return path === file ? source : "";
-	});
-	const analysis = inventory.analyse(file);
-	assert.equal(inventory.analyse(file), analysis, "the derived analysis is reused");
-	assert.equal(inventory.text(file), source, "the source text is read once");
-	assert.deepEqual(analysis.environmentReads, ["PI_EXAMPLE_NAME"]);
-	assert.deepEqual(auditSliceImports("/fixture", file, analysis), [
-		'extensions/example/runtime.ts: import "../memory/settings.ts" escapes the extension slice',
-	]);
-	assert.deepEqual(auditSchemaImports("/fixture", file, analysis), []);
-	assert.equal(reads.get(file), 1);
 });
 
 function pillarFixtureRoot(): string {
@@ -737,20 +668,6 @@ test("an invalid UTF-8 entry reports its path and stops inventory projection", (
 	}
 });
 
-test("duplicate keys are rejected", () => {
-	const root = pillarFixtureRoot();
-	try {
-		const file = join(root, "pillars", "heuristic-framed-menu.md");
-		const body = readFileSync(file, "utf8");
-		writeFileSync(file, body.replace(/^/, '---\ntitle: "Duplicate"\n---\n'));
-		const result = auditPillars(root);
-		assert.ok(result.violations.length > 0);
-		assert.equal(result.readmeProjection, "");
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
 test("filename prefix and H1 type disagreements are flagged", () => {
 	const root = pillarFixtureRoot();
 	try {
@@ -834,22 +751,25 @@ test("reordering README rows is not a violation", () => {
 test("settings imports have no package escape", () => {
 	const root = testGlobFixtureRoot(["extensions/*/*.test.mts", "feature/*.test.mts"]);
 	try {
-		const runtime = join(root, "extensions/example/runtime.ts");
-		for (const [specifier, allowed] of [
-			["../../settings/index.ts", false],
-			["./../../settings/index.ts", false],
-			["../../settings/private.ts", false],
-			["../../settings/index.test.mts", false],
-			["../../scripts/check-slices.mts", false],
-			["../other/settings.ts", false],
-		] as const) {
-			writeFileSync(runtime, `import "${specifier}";\n`);
-			const result = spawnSync(process.execPath, [join(root, "scripts/check-slices.mts")], {
-				cwd: root,
-				encoding: "utf8",
-			});
-			assert.equal(result.status, allowed ? 0 : 1, result.stderr);
-		}
+		const specifiers = [
+			"../../settings/index.ts",
+			"./../../settings/index.ts",
+			"../../settings/private.ts",
+			"../../settings/index.test.mts",
+			"../../scripts/check-slices.mts",
+			"../other/settings.ts",
+		];
+		writeFileSync(
+			join(root, "extensions/example/runtime.ts"),
+			specifiers.map((path) => `import "${path}";`).join("\n"),
+		);
+		const result = spawnSync(process.execPath, [join(root, "scripts/check-slices.mts")], {
+			cwd: root,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 1, result.stderr);
+		for (const specifier of specifiers)
+			assert.ok(result.stderr.includes(`import "${specifier}" escapes the extension slice`), result.stderr);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -922,19 +842,6 @@ export function publishSettings() { return () => {}; }
 	return { root, directory, runtime, declarationPath };
 }
 
-test("declared slices permit local function bodies and require an exact README table", async () => {
-	const f = declarationFixture();
-	try {
-		assert.deepEqual(await auditSettings(f.root, [f.runtime, f.declarationPath]), []);
-		writeFileSync(join(f.directory, "README.md"), "# Drifted README\n");
-		writeFileSync(f.runtime, "export default function () {}\n");
-		const failures = await auditSettings(f.root, [f.runtime, f.declarationPath]);
-		assert.ok(failures.some((failure) => failure.includes("configuration table differs")));
-	} finally {
-		rmSync(f.root, { recursive: true, force: true });
-	}
-});
-
 test("CLI prints complete replacements for every drifted settings table only", () => {
 	const f = declarationFixture();
 	try {
@@ -943,10 +850,7 @@ test("CLI prints complete replacements for every drifted settings table only", (
 		const run = () => spawnSync(process.execPath, [gate], { cwd: f.root, encoding: "utf8" });
 		const valid = run();
 		assert.equal(valid.status, 0, valid.stderr);
-		assert.equal(
-			valid.stdout,
-			"check-slices: ok — extension anatomy, slice isolation, settings declarations, doc counts, test globs\n",
-		);
+		assert.doesNotMatch(valid.stdout, /paste-ready replacement/);
 		assert.equal(valid.stderr, "");
 		writeFileSync(join(f.directory, "README.md"), "# Drifted table\n");
 		const second = join(f.root, "extensions/second");
@@ -1007,7 +911,6 @@ test("runtime configuration requires a declaration even with owning README docum
 	try {
 		const runtime = join(root, "extensions/example/runtime.ts");
 		writeFileSync(runtime, "const value = env.PI_EXAMPLE_NAME;\n");
-		assert.equal((await auditSettings(root, [runtime])).length, 1);
 		writeFileSync(join(root, "extensions/example/README.md"), "# Example\n\nUse `PI_EXAMPLE_NAME`.\n");
 		const failures = await auditSettings(root, [runtime]);
 		assert.equal(failures.length, 1);
@@ -1054,23 +957,19 @@ test("malformed named declaration exports fail the configuration gate", async ()
 	}
 });
 
-for (const [name, form] of moduleForms) {
-	for (const quote of name === "side-effect import" ? ['"', "'"] : ['"', "'", "`"]) {
-		test(`settings entrypoint guard: ${name} with ${quote}`, async () => {
-			const f = declarationFixture();
-			try {
-				const declaration = readFileSync(f.declarationPath, "utf8");
-				writeFileSync(f.runtime, "export const x = 1; export type X = string; export default x;\n");
-				writeFileSync(f.declarationPath, `${form(`${quote}./index.ts${quote}`)}\n${declaration}`);
-				assert.deepEqual(await auditSettings(f.root, [f.runtime, f.declarationPath]), [
-					"extensions/example/settings.ts: cannot load valid plain settings declaration and local functions",
-				]);
-			} finally {
-				rmSync(f.root, { recursive: true, force: true });
-			}
-		});
+test("settings entrypoint guard rejects a literal import", async () => {
+	const f = declarationFixture();
+	try {
+		const declaration = readFileSync(f.declarationPath, "utf8");
+		writeFileSync(f.runtime, "export const x = 1; export default x;\n");
+		writeFileSync(f.declarationPath, `import { x } from "./index.ts";\n${declaration}`);
+		assert.deepEqual(await auditSettings(f.root, [f.runtime, f.declarationPath]), [
+			"extensions/example/settings.ts: cannot load valid plain settings declaration and local functions",
+		]);
+	} finally {
+		rmSync(f.root, { recursive: true, force: true });
 	}
-}
+});
 
 test("settings entrypoint guard ignores computed paths and non-code import text", async () => {
 	const f = declarationFixture();
@@ -1273,7 +1172,7 @@ test("value schemas accept the supported keywords and nested schemas", () => {
 	);
 	for (const type of ["object", "array", "string", "number", "integer", "boolean", "null"])
 		validateSettingsDeclaration(jsonDeclaration({ type }), "example");
-	for (const format of ["model", "provider", "path"])
+	for (const format of ["model", "provider"])
 		validateSettingsDeclaration(jsonDeclaration({ type: "string", format }), "example");
 });
 

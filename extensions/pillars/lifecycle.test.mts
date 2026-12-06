@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -63,52 +63,10 @@ function committedShard(root: string, day: string): Shard {
 	return shard;
 }
 
-test("the actual Pi CLI prints the Pillars inventory without a provider request", { timeout: 40000 }, async () => {
+test("the Pi CLI prints inventory offline and sends warnings to stderr", { timeout: 40000 }, async () => {
 	const f = await fixture();
 	try {
-		const output = execFileSync(
-			process.execPath,
-			[
-				join(hostRoot ?? sdk.getPackageDir(), "dist/cli.js"),
-				"--print",
-				"--offline",
-				"--no-session",
-				"--no-extensions",
-				"--no-skills",
-				"--no-prompt-templates",
-				"--no-themes",
-				"--no-context-files",
-				"--extension",
-				entry,
-				"--model",
-				"anthropic/claude-sonnet-4-5",
-				"/pillars",
-			],
-			{
-				cwd: f.root,
-				input: "",
-				encoding: "utf8",
-				stdio: "pipe",
-				timeout: 30000,
-				maxBuffer: 65536,
-				env: {
-					PATH: process.env.PATH,
-					HOME: join(f.root, "home"),
-					PI_CODING_AGENT_DIR: f.agentDir,
-					PI_MEMORY_DIR: join(f.root, "memory"),
-					PI_PILLARS_DIR: f.store,
-					PI_PILLARS_COLLECT: "0",
-					PI_PILLARS_CORPUS: f.corpusDir,
-					PI_OFFLINE: "1",
-					NO_COLOR: "1",
-				},
-			},
-		);
-		assert.match(output, /# Synthetic lifecycle inventory/);
-		assert.match(output, /principle-lifecycle\.md/);
-		assert.match(output, /Source: inventory; SHA-256: [a-f0-9]{64}\./);
-		assert.doesNotMatch(output, /source_unavailable/);
-		const invalid = spawnSync(
+		const output = spawnSync(
 			process.execPath,
 			[
 				join(hostRoot ?? sdk.getPackageDir(), "dist/cli.js"),
@@ -145,10 +103,12 @@ test("the actual Pi CLI prints the Pillars inventory without a provider request"
 				},
 			},
 		);
-		assert.equal(invalid.status, 0);
-		assert.match(invalid.stdout, /# Synthetic lifecycle inventory/);
-		assert.match(invalid.stderr, /pillars\.collect requires a boolean/);
-		assert.doesNotMatch(invalid.stdout, /pillars\.collect requires/);
+		assert.equal(output.status, 0);
+		assert.match(output.stdout, /# Synthetic lifecycle inventory/);
+		assert.match(output.stdout, /principle-lifecycle\.md/);
+		assert.match(output.stdout, /Source: inventory; SHA-256: [a-f0-9]{64}\./);
+		assert.match(output.stderr, /pillars\.collect requires a boolean/);
+		assert.doesNotMatch(output.stdout, /source_unavailable|pillars\.collect requires/);
 	} finally {
 		await rm(f.root, { recursive: true, force: true });
 	}

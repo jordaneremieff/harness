@@ -109,7 +109,7 @@ describe("Brave settings", () => {
 	it("rejects empty, blank, control-bearing and oversized environment credentials without a file fallback", async (t) => {
 		const f = fixture(t);
 		f.write({ version: 1, brave: { apiKey: "synthetic-file-token" } });
-		for (const apiKey of ["", "   ", "synthetic-env-token\n", "x".repeat(4097)]) {
+		for (const apiKey of ["", "   ", "\u00a0", "synthetic-env-token\n", "x".repeat(4097)]) {
 			const env = { PI_BRAVE_API_KEY: apiKey };
 			const snapshot = readSettings({ agentDir: f.agentDir, env });
 			assert.equal(snapshot.values.apiKey, undefined);
@@ -118,21 +118,6 @@ describe("Brave settings", () => {
 			assert.ok(snapshot.diagnostics.some((item) => item.source === "env" && item.code === "invalid"));
 			assertSecretFree(snapshot);
 			await assert.rejects(resolveApiKey({ agentDir: f.agentDir, env }), /not configured.*PI_BRAVE_API_KEY/);
-		}
-	});
-
-	it("marks blank and whitespace environment tokens invalid without document input", (t) => {
-		const f = fixture(t);
-		for (const apiKey of ["", "   ", "\u00a0"]) {
-			const snapshot = readSettings({ agentDir: f.agentDir, env: { PI_BRAVE_API_KEY: apiKey } });
-			assert.equal(snapshot.values.apiKey, undefined);
-			assert.equal(snapshot.records[0].status, "invalid");
-			assert.equal(snapshot.records[0].origin, "default");
-			assert.equal(snapshot.records[0].secretState, "unset");
-			assert.deepEqual(
-				snapshot.diagnostics.map(({ field, source, code }) => ({ field, source, code })),
-				[{ field: "brave.apiKey", source: "env", code: "invalid" }],
-			);
 		}
 	});
 

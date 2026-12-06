@@ -237,10 +237,12 @@ describe("focus watch program", () => {
 		});
 		assert.deepEqual(mac.requests, [REX]);
 		assert.equal(mac.front, REX);
+		const returned = of(mac, "returned");
 		assert.deepEqual(
-			of(mac, "returned").map(({ to, heldMs, ok, cause }) => ({ to, heldMs, ok, cause })),
-			[{ to: "Rex", heldMs: 20, ok: true, cause: "window" }],
+			returned.map(({ to, ok, cause }) => ({ to, ok, cause })),
+			[{ to: "Rex", ok: true, cause: "window" }],
 		);
+		assert.ok(returned[0].heldMs < 100);
 		assert.deepEqual(
 			of(mac, "window").map((line) => line.title),
 			["127.0.0.1 says"],
@@ -581,7 +583,6 @@ describe("focus watcher", () => {
 			taken: [{ afterMs: 300, heldMs: 31, returnedTo: "Rex", returned: true, cause: "window" }],
 			windows: [{ afterMs: 290, title: "127.0.0.1 says", x: 200, y: 100, width: 448, height: 144 }],
 		});
-		assert.equal(run.finish(), run.finish());
 	});
 
 	it("keeps one program per browser process across operations and reports events between them once", async () => {

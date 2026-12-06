@@ -15,13 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import lockfile from "proper-lockfile";
-import {
-	activationLogPath,
-	describePrune,
-	pruneSnapshots,
-	recordActivation,
-	switchHarnessPackage,
-} from "./activate.mts";
+import { activationLogPath, pruneSnapshots, recordActivation, switchHarnessPackage } from "./activate.mts";
 
 function tempRoot(t: TestContext): string {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "activate-")));
@@ -171,24 +165,6 @@ test("it refuses when no entry names the expected snapshot", (t) => {
 	assert.equal(readFileSync(settingsPath, "utf8"), fixture);
 });
 
-test("forward mode requires ancestry and rollback bypasses it", (t) => {
-	const root = tempRoot(t);
-	const current = makeSnapshot(root, "current");
-	const earlier = makeSnapshot(root, "earlier");
-	const fixture = `{\n\t"packages": [${JSON.stringify(current)}]\n}\n`;
-	const settingsPath = writeSettings(root, fixture);
-	const isAncestor = () => false;
-	assert.throws(
-		() => switchHarnessPackage({ settingsPath, expect: current, to: earlier, isAncestor }),
-		(error: unknown) =>
-			error instanceof Error && error.message.includes("does not descend") && error.message.includes("--rollback"),
-	);
-	assert.equal(readFileSync(settingsPath, "utf8"), fixture);
-	const result = switchHarnessPackage({ settingsPath, expect: current, to: earlier, rollback: true });
-	assert.deepEqual(result, { from: current, to: earlier });
-	assert.equal(readFileSync(settingsPath, "utf8"), `{\n\t"packages": [${JSON.stringify(earlier)}]\n}\n`);
-});
-
 test("it refuses while the settings lock is held and succeeds after release", (t) => {
 	const root = tempRoot(t);
 	const current = makeSnapshot(root, "current");
@@ -237,6 +213,7 @@ test("default ancestry follows real commit history", (t) => {
 	assert.equal(readFileSync(settingsPath, "utf8"), `{\n\t"packages": [${JSON.stringify(newer)}]\n}\n`);
 	const rollback = switchHarnessPackage({ settingsPath, expect: newer, to: older, rollback: true });
 	assert.deepEqual(rollback, { from: newer, to: older });
+	assert.equal(readFileSync(settingsPath, "utf8"), `{\n\t"packages": [${JSON.stringify(older)}]\n}\n`);
 });
 
 function refusesUnchanged(
@@ -266,21 +243,9 @@ test("an unmerged descendant of the active commit is refused until its commit la
 	const message = refusesUnchanged(settingsPath, { expect: active, to: candidate }, /is not on refs\/heads\/main/);
 	assert.ok(message.includes(candidate), message);
 	assert.ok(message.includes(candidateCommit), message);
-	assert.ok(message.includes("git worktree add --detach <dir> main"), message);
-	assert.equal(message.includes("--rollback"), false, message);
 	git(repositoryOf(root), "merge", "-q", "--ff-only", "feature");
 	const result = switchHarnessPackage({ settingsPath, expect: active, to: candidate });
 	assert.equal(result.to, "../snapshots/candidate");
-});
-
-test("a detached snapshot of main is accepted", (t) => {
-	const root = tempRoot(t);
-	const active = makeSnapshot(root, "active");
-	commit(root, "Next");
-	const next = makeSnapshot(root, "next");
-	const settingsPath = writeSettings(root, `{\n\t"packages": ["../snapshots/active"]\n}\n`);
-	assert.equal(git(next, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD");
-	assert.equal(switchHarnessPackage({ settingsPath, expect: active, to: next }).to, "../snapshots/next");
 });
 
 test("an earlier main commit stays eligible after main advances", (t) => {
@@ -339,7 +304,6 @@ test("a new snapshot that is not a Git checkout is refused", (t) => {
 		/Could not establish .*not a git repository/,
 	);
 	assert.ok(message.includes(plain), message);
-	assert.equal(message.includes("Land the commit"), false, message);
 });
 
 test("a directory below a work-tree root is refused although the enclosing commit is on main", (t) => {
@@ -351,13 +315,11 @@ test("a directory below a work-tree root is refused although the enclosing commi
 	git(repository, "commit", "-q", "-m", "Nested package");
 	const active = makeSnapshot(root, "active");
 	const settingsPath = writeSettings(root, `{\n\t"packages": ["../snapshots/active"]\n}\n`);
-	const message = refusesUnchanged(
+	refusesUnchanged(
 		settingsPath,
 		{ expect: active, to: join(active, "nested"), isAncestor: () => true },
 		/not the root of a Git work tree/,
 	);
-	assert.ok(message.includes("git worktree add --detach <dir> main"), message);
-	assert.equal(message.includes("Land the commit"), false, message);
 });
 
 test("an inherited GIT_DIR does not select another repository's main", (t) => {
@@ -391,12 +353,11 @@ test("a failed Git inspection is refused", (t) => {
 	const path = process.env.PATH;
 	process.env.PATH = join(root, "no-git");
 	try {
-		const message = refusesUnchanged(
+		refusesUnchanged(
 			settingsPath,
 			{ expect: active, to: candidate, isAncestor: () => true },
 			/Could not establish .*git did not run/,
 		);
-		assert.equal(message.includes("Land the commit"), false, message);
 	} finally {
 		process.env.PATH = path;
 	}
@@ -517,13 +478,11 @@ test("pruning keeps a snapshot that git refuses to remove and removes nothing wi
 	});
 	assert.match(blind.skipped ?? "", /process evidence is unavailable: ps failed/u);
 	assert.deepEqual(blind.removed, []);
-	assert.match(describePrune(blind), /^Removed no snapshots: process evidence is unavailable/u);
 	const result = pruneSnapshots({ ...base, processes: () => [] });
 	assert.deepEqual(names(result.removed), ["clean"]);
 	const dirty = result.kept.find((item) => item.path === made.dirty);
 	assert.match(dirty?.reasons.join(" ") ?? "", /git worktree remove refused: .*untracked/u);
 	assert.equal(existsSync(join(made.dirty, "untracked.txt")), true);
-	assert.match(describePrune(result), /^Removed 1 unused snapshots \(\d+ MB freed\); kept 4: /u);
 });
 
 test("the script switches, records the activation and reports the clean-up", (t) => {

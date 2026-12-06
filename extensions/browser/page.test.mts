@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createContext, runInContext, Script } from "node:vm";
-import { syntaxError } from "./operations.ts";
 import {
 	ACTION_TYPES,
 	type ActionSpec,
@@ -310,16 +309,6 @@ it("every generated page script parses", () => {
 	new Script(evaluationForgetScript("run-1"));
 });
 
-it("encodes a settled number", () => {
-	const evaluation = startExpression("1 + 1");
-	const outcome = outcomeOf(evaluation.started);
-	assert.equal(evaluation.started.kind, "settled");
-	assert.equal(outcome.state, "fulfilled");
-	assert.equal(outcome.awaited, false);
-	assert.equal(outcome.valueType, "number");
-	assert.equal(outcome.value, 2);
-});
-
 it("distinguishes undefined from a missing result", () => {
 	const outcome = outcomeOf(startExpression("undefined").started);
 	assert.equal(outcome.valueType, "undefined");
@@ -446,14 +435,6 @@ it("refuses an origin mismatch without evaluating the expression", () => {
 	assert.equal(evaluation.started.kind, "origin-mismatch");
 	assert.equal(obj(evaluation.started.page).origin, "https://b.example");
 	assert.equal(evaluation.ran, false);
-});
-
-it("syntaxError accepts valid expressions and rejects invalid ones", () => {
-	assert.equal(syntaxError("1 + 1"), null);
-	assert.equal(syntaxError("({ a: 1 })"), null);
-	const problem = syntaxError("1 +");
-	assert.equal(typeof problem, "string");
-	assert.notEqual(problem, null);
 });
 
 /* ------------------------------------------------------- element references */

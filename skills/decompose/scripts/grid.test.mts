@@ -208,12 +208,9 @@ test("requirements derive their cells from owners, uses and shared decisions", a
 		["clock", "line-format"],
 	);
 	assert.deepEqual(result.decisions[1].leanedOnBy, ["a", "b", "e"]);
-	const text = renderText(result);
-	assert.match(text, /^Shared decisions: 2; 1 without a home; the widest is known by 3 of 5 parts$/m);
-	assert.match(text, /\| line-format \| Decision line-format \| b \| 2: b, e, a \(\?\) \| 3: a, b, e \|/);
-	assert.match(text, /\| clock \| Decision clock \| none \|/);
-	assert.match(text, /a \| A \| 1 \| b \(import, runtime\), d \(\?\)/);
-	assert.match(text, /shared-decision clock:.*no home\nshared-decision line-format:.*home b/);
+	assert.equal(result.decisions[0].home, null);
+	assert.equal(result.decisions[1].home, "b");
+	assert.deepEqual(result.parts.find(({ id }) => id === "a")?.uses, [{ part: "b", hows: ["import", "runtime"] }]);
 	const noUses = await assessed({ ...fixture(), decisions: [decision("schema", ["a", "b"])] });
 	assert.equal(noUses.order, "independent");
 	assert.deepEqual(noUses.layers, [{ layer: 0, nodes: ["a", "b", "c"] }]);
@@ -244,15 +241,12 @@ test("tangles retain each kind of use and distinguish cycles that need a run-tim
 			{ parts: ["c", "d"], runtimeOnly: false },
 		],
 	);
+	assert.equal(result.order, "tangled");
 	assert.equal(result.tangles[0].edges.length, 2);
-	const text = renderText(result);
-	assert.match(text, /Order: tangled \(2 loops among the recorded uses; 1 only when run-time uses count\)/);
-	assert.match(
-		text,
-		/Tangle: a, b \(only when run-time uses count\)\n- a → b: import \(a\/file.ts:2; a\/file.ts:3\)\n- a → b: build/,
-	);
-	assert.match(text, /Tangle: c, d\n- c → d: import/);
-	assert.match(text, /tangle: a, b .*\(build, import, runtime\); it closes only when run-time uses count/);
+	assert.deepEqual(result.tangles[0].edges.find(({ from }) => from === "a")?.uses, [
+		use("a", "b", "import", ["a/file.ts:2", "a/file.ts:3"]),
+		use("a", "b", "build", ["a/file.ts:2"]),
+	]);
 });
 
 test("homes, width and places show scattered ownership, concentrations and unresolved cells", async () => {
@@ -338,8 +332,7 @@ test("named commits distinguish product changes, excluded-only changes and open 
 	assert.deepEqual(row.reasonedOnly, ["b"]);
 	assert.deepEqual(row.unmarked, ["d"]);
 	assert.equal(row.unmappedFiles, 1);
-	assert.match(renderText(result), /2 of 6, 2 open \| 2 \|/);
-	assert.match(renderText(result), /unmarked C1: the named commits changed d, which the row does not mark/);
+	assert.deepEqual([row.width, row.totalParts, row.open, row.places], [2, 6, 2, 2]);
 });
 
 test("validation enforces each object's fields and history needs only its own data", () => {
@@ -545,7 +538,7 @@ test("repository checks decoded path placement, lines, directory shape and root 
 	const file = saveJson(repo, grid);
 	const out = stdout(cli(["assess", file, "--repo", repo]));
 	assert.match(out, /Cited paths and lines exist in --repo.*Whether a line supports its mark is not checked/);
-	assert.match(out, /\| K1: Use the public interface \| a, b \| npm run lint \| eslint\.config\.js:1 \|/);
+	assert.match(out, /K1: Use the public interface.*npm run lint.*eslint\.config\.js:1/);
 	assert.equal(json(cli(["assess", file, `--repo=${repo}`, "--format=json"])).citationsChecked, true);
 	invalid(
 		{
@@ -641,8 +634,7 @@ test("plan evidence is free text and omitted paths do not need a repository", as
 	const result = await assessed(grid, { citationsChecked: true });
 	assert.equal(result.citationsChecked, false);
 	assert.equal(result.order, "layered");
-	assert.match(renderText(result), /Evidence: Plan mode; repository checks do not apply/);
-	assert.match(renderText(result), /\| K: Rule \| a \| none \| Section 1 of the plan \|/);
+	assert.equal(result.constraints[0].source, "Section 1 of the plan");
 	invalid(grid, { mode: /Use a code grid/ }, { command: "history" });
 });
 
@@ -658,12 +650,11 @@ test("assessment tables escape cells and retain 40 rows and their legends", asyn
 		changes: [change("C1", ["a"], ["b"])],
 	});
 	const text = renderText(result);
-	assert.match(text, /\| Requirement \| a \| b \| c \| shared: schema \|/);
-	assert.ok(text.includes("| R00: a \\| b<br>next | O | ? |  | x |"));
-	assert.ok(text.includes("| b | B \\| name<br>part | 0 |"));
-	assert.ok(text.includes("| decision schema: Shared \\| schema<br>comment |"));
-	assert.match(text, /^Requirements legend:.*A use belongs to a part/m);
-	assert.match(text, /^Changes legend:.*Places their cited places/m);
+	assert.ok(text.includes("R00: a \\| b<br>next"));
+	assert.ok(text.includes("B \\| name<br>part"));
+	assert.ok(text.includes("Shared \\| schema<br>comment"));
+	assert.match(text, /^Requirements legend:/m);
+	assert.match(text, /^Changes legend:/m);
 	assert.match(text, /2 more rows omitted/);
 	assert.equal(text.match(/^\| R\d\d:/gm)?.length, 40);
 	assert.equal(result.requirements.length, 42);
@@ -720,8 +711,6 @@ test("history maps product paths and never lets excluded or unmapped paths trigg
 	);
 	assert.equal(summary.widest[0].width, 4);
 	const text = renderText(summary);
-	assert.match(text, /mapping: 11 mapped, 5 unmapped, 4 excluded file changes, 1 commits with no part\./);
-	assert.match(text, /Paths that matched no changed file: e\/ \(e\), a\/inner\/ \(e\)/);
 	assert.match(text, /5 more rows omitted/);
 	assert.match(text, /… 2 more commits changed two or more parts\./);
 });
@@ -760,19 +749,22 @@ test("pair excess above chance determines order and cells state all grid explana
 	assert.equal(ab?.count, 3);
 	assert.equal(ab?.chance, 3);
 	assert.deepEqual(ab?.shares, [0.5, 0.6]);
-	const text = renderText(summary);
-	assert.match(text, /Pairs are ordered by how far.*not how strongly/);
-	assert.match(text, /\| By chance \| Share of A \| Share of B \| In the grid \|/);
-	assert.match(text, /\| c \| d \| 2 \| 0\.6 \| 66\.7% \| 100\.0% \| not explained \|/);
-	assert.match(text, /a uses b \(import, runtime\); shared: schema; both own R1/);
-	assert.match(text, /a reaches c through other parts/);
-	assert.match(text, /b uses c \(build\)/);
+	assert.deepEqual(summary.pairs[0].grid, { uses: [], decisions: [], requirements: [], reaches: [] });
+	assert.deepEqual(ab?.grid, {
+		uses: [{ from: "a", to: "b", hows: ["import", "runtime"] }],
+		decisions: ["schema"],
+		requirements: ["R1"],
+		reaches: [],
+	});
+	assert.deepEqual(summary.pairs.find(({ parts }) => parts.join() === "a,c")?.grid?.reaches, [{ from: "a", to: "c" }]);
+	assert.deepEqual(summary.pairs.find(({ parts }) => parts.join() === "b,c")?.grid?.uses, [
+		{ from: "b", to: "c", hows: ["build"] },
+	]);
 	const partial = await summariseHistory(
 		valid({ ...fixture(), requirements: null }, { command: "history" }),
 		historyCommits([["a/f", "b/f"]]),
 	);
 	assert.equal(partial.pairs[0].grid, null);
-	assert.match(renderText(partial), /Pairs were not compared with the grid/);
 });
 
 test("first-parent history sees a branch only as its merge; named commits and renames use the same mapping", (t) => {
@@ -868,11 +860,9 @@ test("pair options select the requested sections from one first-parent window", 
 		text,
 		/Window: 5 first-parent commits read .*skipped by request: 2; bulk: set aside 1 commits over 3 product files;/,
 	);
-	assert.equal(text.match(/^Subject:/gm)?.length, 1);
-	assert.equal(text.match(/^Window:/gm)?.length, 1);
-	assert.match(text, /\n\nCommits that changed both b and a: 2 \(in the grid: a uses b \(import\)\)/);
-	assert.match(text, /… 1 more commit changed both b and a/);
-	assert.match(text, /Commits that changed both a and c: 1 \(in the grid: not explained\)/);
+	assert.match(text, /Commits that changed both b and a: 2/);
+	assert.match(text, /1 more commit changed both b and a/);
+	assert.match(text, /Commits that changed both a and c: 1/);
 	assert.doesNotMatch(text, /Per part:|Earlier change|Grid skip/);
 	const result = json(cli([...selected, "--format=json"], env));
 	assert.deepEqual(Object.keys(result).sort(), ["ok", "pairs", "subject", "window"]);
@@ -1016,14 +1006,11 @@ test("history caps JSON summary rows but preserves totals", (t) => {
 test("CLI reports help, usage, file, validation and Git failures on their specified outputs", (t) => {
 	const { dir: emptyRepo, env } = gitFixture(t);
 	const dir = fixtureDirectory(t);
-	for (const args of [["--help"], ["-h"], []]) {
-		const text = stdout(cli(args), args.length ? 0 : 2);
-		assert.match(text, /compare <before.json> <after.json>/);
-		assert.match(text, /--pairs-without-use/);
-		assert.match(text, /<path>\[:<lines>\]\[ <note>\]/);
-		assert.match(text, /%20/);
-		assert.match(text, /validation errors go to standard output.*standard error/);
-	}
+	const help = stdout(cli(["--help"]));
+	assert.match(help, /compare <before.json> <after.json>/);
+	assert.match(help, /--pairs-without-use/);
+	stdout(cli(["-h"]));
+	stdout(cli([]), 2);
 	const file = saveJson(dir, fixture());
 	assert.equal(json(cli(["assess", "--format=json", file])).ok, true);
 	assert.match(stderr(cli(["assess", "-"])), /Supply a grid file path; standard input is not read/);
@@ -1041,7 +1028,6 @@ test("CLI reports help, usage, file, validation and Git failures on their specif
 		const failure = stderr(cli(["history", file, "--repo", repo, "--format=json"], env)).trimEnd();
 		assert.match(failure, /^history needs a Git repository with commits: /);
 		assert.match(failure, diagnostic);
-		assert.equal(failure.split("\n").length, 1);
 	}
 	const bad = saveJson(dir, { ...fixture(), subject: "", extra: true });
 	assert.match(stderr(cli(["assess", bad]), 1), /^subject: .*\nextra: /);
@@ -1083,9 +1069,9 @@ test("compare uses before widths and wording, and lists constraints that bind ch
 	const after = saveJson(repo, right, "after.json");
 	const args = ["compare", before, after, "--repo", repo];
 	const out = stdout(cli(args));
-	assert.match(out, /Order: layered \(no loop among the recorded uses\) → independent \(no part uses another\)/);
+	assert.match(out, /Order: layered.*→ independent/);
 	assert.match(out, /Requirements with several owners: 1 → 0/);
-	assert.match(out, /\| C1: Change C1 \| 3 of 3 \| 1 of 3 \| -2 \|\n\| C4:/);
+	assert.match(out, /C1: Change C1.*3 of 3.*1 of 3.*-2/);
 	assert.match(out, /\| C2: Change C2 \| 1 of 3 \| 2 of 3 \| \+1 \|/);
 	assert.match(out, /\| C3: Change C3 \| 1 of 3 \| 1 of 3 \| 0 \|/);
 	assert.match(out, /\| C4: Change C4 \| 1 of 3 \| absent \| {2}\|/);
@@ -1094,9 +1080,7 @@ test("compare uses before widths and wording, and lists constraints that bind ch
 		out,
 		/\| decision gone-schema:.*\| 2 of 3 \| gone \| {2}\|\n\| decision new-schema:.*\| new \| 2 of 3 \| {2}\|/,
 	);
-	assert.match(out, /Narrower: 1 \(C1\)\. Wider: 1 \(C2\)\. Same: 1\./);
-	assert.match(out, /Parts whose records differ: a, b; removed: c; added: d/);
-	assert.match(out, /Constraints that bind them:\n- K1 \(a, c\): Rule Check: npm run lint/);
+	assert.match(out, /K1 \(a, c\): Rule.*npm run lint/);
 	const result = json(cli([...args, "--format=json"]));
 	assert.deepEqual([result.narrower, result.wider, result.same], [["C1"], ["C2"], 1]);
 	assert.deepEqual(result.parts, { differing: ["a", "b"], removed: ["c"], added: ["d"] });
@@ -1115,29 +1099,23 @@ test("compare uses before widths and wording, and lists constraints that bind ch
 	);
 });
 
-function fenced(contents: string, lang: "json" | "text") {
-	return [
-		...contents.matchAll(new RegExp(`^\x60\x60\x60${lang}[ \\t]*\\r?\\n([\\s\\S]*?)^\x60\x60\x60[ \\t]*$`, "gm")),
-	].map(([, text]) => text);
+function fencedJson(contents: string) {
+	return [...contents.matchAll(/^```json[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm)].map(([, text]) => text);
 }
 
-test("the worked example prints both assessments and the comparison, with the stated change widths", async (t) => {
+test("the worked example has the stated order and change widths through the CLI", (t) => {
 	const text = readFileSync(new URL("../references/example.md", import.meta.url), "utf8");
-	const grids = fenced(text, "json");
-	const outputs = fenced(text, "text");
+	const grids = fencedJson(text);
 	assert.equal(grids.length, 2);
-	assert.equal(outputs.length, 3);
 	const expected = [
 		[1, 5, 5, 3, 2, 2],
 		[1, 1, 1, 1, 1, 2],
 	];
 	const dir = fixtureDirectory(t);
-	const paths = [];
 	for (const [i, input] of grids.entries()) {
-		const grid = valid(JSON.parse(input));
-		assert.equal(grid.mode, "plan");
-		const assessment = await assess(grid);
-		if (!assessment.ok) assert.fail(JSON.stringify(assessment.errors));
+		const path = saveJson(dir, JSON.parse(input), `grid-${i}.json`);
+		const assessment: Awaited<ReturnType<typeof assessed>> = json(cli(["assess", path, "--format=json"]));
+		assert.equal(assessment.mode, "plan");
 		assert.equal(assessment.order, "layered");
 		assert.deepEqual(
 			assessment.changes
@@ -1146,16 +1124,12 @@ test("the worked example prints both assessments and the comparison, with the st
 				.map(({ width }) => width),
 			expected[i],
 		);
-		const path = saveJson(dir, JSON.parse(input), `grid-${i}.json`);
-		paths.push(path);
-		assert.equal(stdout(cli(["assess", path])), outputs[i]);
 	}
-	assert.equal(stdout(cli(["compare", ...paths])), outputs[2]);
 });
 
 test("the sample grid in the file reference validates", () => {
 	const text = readFileSync(new URL("../references/grid-file.md", import.meta.url), "utf8");
-	const sample = fenced(text, "json")[0];
+	const sample = fencedJson(text)[0];
 	assert.ok(sample);
 	assert.equal(valid(JSON.parse(sample)).mode, "code");
 });

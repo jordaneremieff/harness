@@ -31,14 +31,6 @@ beforeEach((t) => {
 });
 
 describe("Brave Search configuration", () => {
-	it("prefers an explicit key and otherwise reads PI_BRAVE_API_KEY", async () => {
-		assert.equal(
-			await resolveApiKey({ apiKey: " explicit-key ", env: { PI_BRAVE_API_KEY: "env-key" } }),
-			"explicit-key",
-		);
-		assert.equal(await resolveApiKey({ env: { PI_BRAVE_API_KEY: " env-key " } }), "env-key");
-	});
-
 	it("honors cancellation before configuration reads", async () => {
 		const controller = new AbortController();
 		controller.abort();

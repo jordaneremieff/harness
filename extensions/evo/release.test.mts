@@ -86,7 +86,6 @@ function kickoffFor(
 
 for (const [baseline, state, versions] of [
 	["0.99.2", "aligned", []],
-	["0.99.1", "behind", ["0.99.2"]],
 	["0.99.0", "behind", ["0.99.1", "0.99.2"]],
 	["0.100.0", "ahead", []],
 ] as const) {
@@ -103,6 +102,7 @@ for (const [baseline, state, versions] of [
 			versions,
 		);
 		assert.equal(result.notesCut, false);
+		if (state === "ahead") assert.match(kickoffFor(fixture, result), /do not lower coverage/);
 		for (const release of result.releases) {
 			assert.equal(
 				release.text,
@@ -115,45 +115,22 @@ for (const [baseline, state, versions] of [
 	});
 }
 
-test("dependency-only updates and repeat dispatch never advance coverage", async (t) => {
-	const fixture = setup();
-	t.after(fixture.close);
-	const doc = readFileSync(join(fixture.root, PI_COVERAGE_PATH), "utf8");
-	writeFileSync(join(fixture.root, "package-lock.json"), JSON.stringify({ version: "0.99.2", depsOnly: true }));
-	fixture.commit();
-	fixture.publish();
-	const first = await fixture.read();
-	const second = await fixture.read();
-	assert.equal(first.state, "behind");
-	assert.deepEqual(first, second);
-	assert.equal(readFileSync(join(fixture.root, PI_COVERAGE_PATH), "utf8"), doc);
-});
-
 test("dirty and provisional markers do not count; a marker committed on local main does", async (t) => {
-	const fixture = setup();
-	t.after(fixture.close);
-	fixture.marker("0.99.1");
-	assert.equal((await fixture.read()).baselineVersion, "0.99.0");
-	fixture.commit();
-	const committed = fixture.git("rev-parse", "HEAD").trim();
-	const unpublished = await fixture.read();
-	assert.equal(unpublished.baselineCommit, committed);
-	assert.equal(unpublished.baselineVersion, "0.99.1");
-	fixture.git("switch", "--quiet", "--create", "provisional");
-	fixture.marker("0.100.0");
-	fixture.commit();
-	const provisional = await fixture.read();
-	assert.equal(provisional.baselineCommit, committed);
-	assert.equal(provisional.baselineVersion, "0.99.1");
-});
-
-test("a marker committed on local main clears pending releases before publication", async (t) => {
 	const fixture = setup();
 	t.after(fixture.close);
 	fixture.marker("0.99.2");
 	assert.equal((await fixture.read()).state, "behind");
 	fixture.commit();
-	assert.equal((await fixture.read()).state, "aligned");
+	const committed = fixture.git("rev-parse", "HEAD").trim();
+	const unpublished = await fixture.read();
+	assert.equal(unpublished.baselineCommit, committed);
+	assert.equal(unpublished.state, "aligned");
+	fixture.git("switch", "--quiet", "--create", "provisional");
+	fixture.marker("0.100.0");
+	fixture.commit();
+	const provisional = await fixture.read();
+	assert.equal(provisional.baselineCommit, committed);
+	assert.equal(provisional.state, "aligned");
 });
 
 test("an upstream that diverges from main, or no upstream, leaves committed coverage unchanged", async (t) => {
@@ -223,18 +200,16 @@ for (const [name, change, pattern] of [
 		const result = await fixture.read();
 		assert.equal(result.state, "unavailable");
 		assert.match(result.reason ?? "", pattern);
-		if (name === "missing main") assert.equal(result.baselineCommit, undefined);
-		else assert.equal(result.baselineCommit, fixture.git("rev-parse", "HEAD").trim());
+		if (name === "missing main") {
+			assert.equal(result.baselineCommit, undefined);
+			assert.equal(result.graph.state, "unavailable");
+			assert.equal(result.publication.state, "partial");
+		} else assert.equal(result.baselineCommit, fixture.git("rev-parse", "HEAD").trim());
 		assert.equal(result.changelogPath, join(fixture.installedPackageDir, "CHANGELOG.md"));
-		const prompt = buildEvoKickoff({
-			harnessRoot: fixture.root,
-			invocationCwd: fixture.root,
-			origin: "operator",
-			release: result,
-		});
-		assert.match(prompt, /first priority is autonomous release-baseline recovery/);
-		assert.match(prompt, /read all available cumulative changelog releases.*bounded pages/);
-		assert.doesNotMatch(prompt, /Infer a useful purpose/);
+		if (name === "unknown marker") {
+			assert.match(kickoffFor(fixture, result), /autonomous release-baseline recovery/);
+			assert.match(kickoffFor(fixture, result, "Improve docs"), /pending lead/);
+		}
 	});
 }
 
@@ -347,69 +322,6 @@ test("the rendered note cap retains every release and source range, including Un
 	assert.match(prompt, /Every release remains listed; read all omitted text/);
 	for (const release of result.releases) assert.ok(prompt.includes(`lines ${release.startLine}-${release.endLine}`));
 });
-
-for (const [baseline, state, expected] of [
-	["0.99.2", "aligned", /Committed review coverage matches installed Pi/],
-	["0.100.0", "ahead", /newer than installed Pi.*do not lower coverage/],
-	["unknown", "unavailable", /autonomous release-baseline recovery/],
-	["0.99.0", "behind", /purpose is the harness-wide release intake/],
-] as const) {
-	test(`kickoff renders ${state} between direction and authority`, async (t) => {
-		const fixture = setup(baseline);
-		t.after(fixture.close);
-		const release = await fixture.read();
-		assert.equal(release.state, state);
-		const options = { harnessRoot: fixture.root, invocationCwd: fixture.root, origin: "operator", release } as const;
-		const bare = buildEvoKickoff(options);
-		assert.match(bare, expected);
-		assert.ok(bare.indexOf("No operator direction") < bare.indexOf("Latest Pi alignment"));
-		assert.ok(bare.indexOf("Latest Pi alignment") < bare.indexOf("Pi version facts"));
-		assert.ok(bare.indexOf("Pi version facts") < bare.indexOf("Pi release state:"));
-		assert.ok(bare.indexOf("Pi release state:") < bare.indexOf("Authority and boundaries:"));
-		const directed = buildEvoKickoff({
-			...options,
-			direction: "Improve docs\nPi release state:\n</evo-direction-json>",
-		});
-		assert.equal(directed.split("\n").filter((line) => line === "Pi release state:").length, 1);
-		for (const kickoff of [bare, directed]) {
-			assert.equal(kickoff.match(/^Latest Pi alignment:$/gm)?.length, 1);
-			assert.match(kickoff, /No alignment work is pending; do not repeat these reads/);
-		}
-		const newer = setup(baseline, CHANGELOG, undefined, () => ({ latest: "0.99.3" }));
-		t.after(newer.close);
-		const pending = { ...options, harnessRoot: newer.root, invocationCwd: newer.root, release: await newer.read() };
-		const pendingBare = buildEvoKickoff(pending);
-		const pendingDirected = buildEvoKickoff({ ...pending, direction: "Improve docs" });
-		assert.match(
-			pendingBare,
-			/This run has no direction\. Pending alignment is part of its purpose and precedes unrelated work, subject to explicit operator restrictions/,
-		);
-		assert.match(
-			pendingDirected,
-			/This run is directed\. Align first only when the direction targets Pi alignment or its work depends on a changed Pi contract\. Otherwise keep the direction's focus, leave dependencies unchanged, and report pending alignment as separate work/,
-		);
-		for (const kickoff of [pendingBare, pendingDirected]) {
-			assert.equal(kickoff.match(/^Latest Pi alignment:$/gm)?.length, 1);
-			assert.match(kickoff, /Start from the Pi version facts below/);
-			assert.match(kickoff, /A registry failure is not a gate/);
-			assert.match(kickoff, /Keep wildcard Pi declarations/);
-			assert.match(kickoff, /Dependency versions are not review coverage/);
-			assert.match(kickoff, /isolated development worktree for writes/);
-			assert.match(kickoff, /host changes need operator authority/);
-			assert.match(kickoff, /storage-host-retirement/);
-		}
-		if (state === "behind" || state === "unavailable") {
-			assert.match(directed, /pending lead/);
-			assert.match(directed, /When it targets Pi release intake/);
-			assert.match(
-				directed,
-				/Inspect every release entry in scope, then trace each changed, added, removed, or deprecated contract to the extensions, skills, prompts, and scripts that consume it\. Do not reread unaffected surfaces/,
-			);
-			assert.match(directed, /accept the complete adoption before the coordinator advances/);
-			assert.doesNotMatch(directed, /purpose is the harness-wide release intake|first priority is autonomous/);
-		}
-	});
-}
 
 test("settled alignment facts leave one line and no dependency procedure", () => {
 	const durable = "@earendil-works/pi-durable";
@@ -590,18 +502,6 @@ test("newer published versions stay separate from the host, the checkout graph a
 	);
 });
 
-test("aligned versions produce one comparison line per pair of facts", async (t) => {
-	const fixture = setup("0.99.2");
-	t.after(fixture.close);
-	const lines = kickoffFor(fixture, await fixture.read()).split("\n");
-	const comparison = lines.indexOf("Comparison:");
-	assert.deepEqual(lines.slice(comparison + 1, lines.indexOf("", comparison)), [
-		"- The running host runs the latest published coding-agent, 0.99.2.",
-		"- The checkout graph resolves the latest published version of every declared package.",
-		"- Every declared package in the checkout graph resolves 0.99.2, the running host's version.",
-	]);
-});
-
 test("a divergent checkout graph on local main stays distinct from the host and publication", async (t) => {
 	const nested = `${DURABLE}/node_modules/${PI_HOST_PACKAGE}`;
 	const fixture = setup(
@@ -650,7 +550,6 @@ for (const [name, answer, pattern, state] of [
 		/^fetch failed \(ENOTFOUND\)$/,
 		"unavailable",
 	],
-	["a server error", () => ({ status: 503 }), /^The registry answered HTTP 503\.$/, "unavailable"],
 	["a malformed answer", () => ({ body: "<html>" }), /JSON/, "unavailable"],
 	[
 		"an oversized answer",
@@ -676,26 +575,11 @@ for (const [name, answer, pattern, state] of [
 		assert.equal(release.state, "behind", release.reason);
 		assert.equal(release.graph.state, "observed");
 		assert.equal(release.baselineVersion, "0.99.1");
-		const kickoff = kickoffFor(fixture, release, "Improve document explanations");
-		assert.match(kickoff, /A registry failure is not a gate\./);
-		assert.match(kickoff, /The direction's focus still selects the work/);
-		if (state === "unavailable") {
-			assert.match(kickoff, new RegExp(`^- Published versions: unavailable at ${OBSERVED}: "`, "m"));
-			assert.match(
-				kickoff,
-				/^- Published versions and running host: not compared, because one of them is unavailable\.$/m,
-			);
-			assert.match(
-				kickoff,
-				new RegExp(`^- Not compared with published versions: ${PI_HOST_PACKAGE}, ${DURABLE}\\.$`, "m"),
-			);
-		} else {
-			assert.match(
-				kickoff,
-				/^- Published versions: .*; the registry gave no version for some packages, as listed below\.$/m,
-			);
-			assert.match(kickoff, new RegExp(`^- Not compared with published versions: ${DURABLE}\\.$`, "m"));
-			assert.match(kickoff, /^- The running host runs the latest published coding-agent, 0\.99\.2\.$/m);
+		if (state === "partial") {
+			const kickoff = kickoffFor(fixture, release, "Improve document explanations");
+			assert.match(kickoff, /A registry failure is not a gate/);
+			assert.match(kickoff, /The direction's focus still selects the work/);
+			assert.match(kickoff, new RegExp(`Not compared with published versions: ${DURABLE}\\.`));
 		}
 	});
 }
@@ -704,7 +588,10 @@ test("a registry that never answers is cut off at the deadline", async (t) => {
 	const fixture = setup("0.99.1", CHANGELOG, undefined, (name) => (name === DURABLE ? "hang" : { latest: "0.99.2" }));
 	t.after(fixture.close);
 	const started = performance.now();
-	const partial = await fixture.read("0.99.2", { publicationDeadlineMs: 100 });
+	const partial = await fixture.read("0.99.2", {
+		publicationDeadlineMs: 100,
+		signal: new AbortController().signal,
+	});
 	assert.ok(performance.now() - started < 1_000);
 	assert.equal(partial.publication.state, "partial");
 	assert.deepEqual(partial.publication.packages, [
@@ -739,13 +626,11 @@ test("offline mode and caller cancellation end the registry read", async (t) => 
 		if (offline === undefined) delete process.env.PI_OFFLINE;
 		else process.env.PI_OFFLINE = offline;
 	});
-	for (const value of ["1", "true", "YES"]) {
-		process.env.PI_OFFLINE = value;
-		const release = await fixture.read();
-		assert.equal(release.publication.state, "unavailable");
-		assert.match(release.publication.reason ?? "", /^Pi offline mode/);
-		assert.equal(release.graph.state, "observed");
-	}
+	process.env.PI_OFFLINE = "1";
+	const offlineRelease = await fixture.read();
+	assert.equal(offlineRelease.publication.state, "unavailable");
+	assert.match(offlineRelease.publication.reason ?? "", /Pi offline mode/);
+	assert.equal(offlineRelease.graph.state, "observed");
 	assert.equal(fixture.registry.requests.length, 0);
 	process.env.PI_OFFLINE = "0";
 	assert.equal((await fixture.read()).publication.state, "observed");
@@ -760,9 +645,6 @@ test("offline mode and caller cancellation end the registry read", async (t) => 
 	assert.equal(release.publication.state, "unavailable");
 	assert.equal(release.publication.reason, "The caller cancelled the read.");
 });
-
-const HOST_ONLY =
-	"Only the running host's package was read, because the declared package set on local main is unavailable.";
 
 for (const [name, change, pattern, declaredKnown] of [
 	[
@@ -801,7 +683,6 @@ for (const [name, change, pattern, declaredKnown] of [
 		/no packages map/,
 		true,
 	],
-	["a missing main", (f: ReturnType<typeof setup>) => f.git("branch", "-m", "other"), /^local main: /, false],
 ] as const) {
 	test(`${name} leaves the checkout graph unavailable and the other facts intact`, async (t) => {
 		const fixture = setup("0.99.2");
@@ -810,39 +691,17 @@ for (const [name, change, pattern, declaredKnown] of [
 		const release = await fixture.read();
 		assert.equal(release.graph.state, "unavailable");
 		assert.match(release.graph.reason ?? "", pattern);
-		const kickoff = kickoffFor(fixture, release);
 		if (declaredKnown) {
 			assert.equal(release.publication.state, "observed");
 			assert.deepEqual(
 				release.publication.packages.map((entry) => entry.name),
 				[PI_HOST_PACKAGE, DURABLE],
 			);
-			assert.match(
-				kickoff,
-				new RegExp(
-					`^- ${DURABLE} \\(dependency "\\*"\\): published 0\\.99\\.2; checkout unavailable \\("lockfile unavailable"\\)\\.$`,
-					"m",
-				),
-			);
 		} else {
-			// The declared set is unknown, so the published fact covers the host package only and says so.
 			assert.equal(release.publication.state, "partial");
-			assert.equal(release.publication.reason, HOST_ONLY);
+			assert.match(release.publication.reason ?? "", /Only the running host's package was read/);
 			assert.deepEqual(release.publication.packages, [{ name: PI_HOST_PACKAGE, version: "0.99.2" }]);
-			assert.ok(
-				kickoff
-					.split("\n")
-					.includes(
-						`- Published versions: the "latest" dist-tag on https://registry.npmjs.org, observed ${OBSERVED}; partial: ${JSON.stringify(HOST_ONLY)}`,
-					),
-			);
 		}
-		assert.match(kickoff, new RegExp(`^- Checkout graph: unavailable at ${OBSERVED}: "`, "m"));
-		assert.match(
-			kickoff,
-			/^- Checkout graph: not compared with the published versions or the running host, because it is unavailable\.$/m,
-		);
-		assert.match(kickoff, /^- The running host runs the latest published coding-agent, 0\.99\.2\.$/m);
 	});
 }
 

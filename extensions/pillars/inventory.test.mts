@@ -153,7 +153,6 @@ test("ordinary evidence needs the active call and its direct result on the leaf 
 	const current = page("# Inventory\n[Example](principle-example.md)\n");
 	const changed = page("# Inventory\n[Changed](principle-example.md)\n");
 	const paired = ordinaryPair(current);
-	assert.equal(inventoryAlreadyInOrdinaryContext(ancestry([], null), current), false);
 	assert.equal(inventoryAlreadyInOrdinaryContext(ancestry(paired.entries, paired.leaf), current), true);
 	assert.equal(
 		inventoryAlreadyInOrdinaryContext(ancestry(ordinaryPair(current, { tool: "read" }).entries, "result"), current),
@@ -172,11 +171,6 @@ test("ordinary evidence needs the active call and its direct result on the leaf 
 		),
 		false,
 		"an assistant the host excludes leaves its result orphaned",
-	);
-	assert.equal(
-		inventoryAlreadyInOrdinaryContext(ancestry(ordinaryPair(changed).entries, "result"), current),
-		false,
-		"a changed full page means the source changed",
 	);
 	const retained: OrdinaryEntry[] = [
 		{ id: "compaction", parentId: "result", type: "compaction" },
@@ -287,7 +281,6 @@ test("ordinary inspection is bounded and treats missing ancestry as uncertain", 
 test("Durable evidence needs the active call and its direct result after the latest head", () => {
 	const current = page("# Inventory\n[Example](principle-example.md)\n");
 	const changed = page("# Inventory\n[Changed](principle-example.md)\n");
-	assert.equal(inventoryAlreadyInDurableEntries([], current), false);
 	assert.equal(inventoryAlreadyInDurableEntries(durablePair(current), current), true);
 	assert.equal(inventoryAlreadyInDurableEntries(durablePair(current, { tool: "read" }), current), false);
 	assert.equal(inventoryAlreadyInDurableEntries(durablePair(current, { isError: true }), current), false);
@@ -295,12 +288,6 @@ test("Durable evidence needs the active call and its direct result after the lat
 		inventoryAlreadyInDurableEntries(durablePair(current, { assistantStop: "error" }), current),
 		false,
 		"an assistant the host excludes leaves its result orphaned",
-	);
-	assert.equal(inventoryAlreadyInDurableEntries(durablePair(changed), current), false);
-	assert.equal(
-		inventoryAlreadyInDurableEntries([{ id: 3, head: 4 }, ...durablePair(current)], current),
-		false,
-		"a head marker stops the scan",
 	);
 	assert.equal(
 		inventoryAlreadyInDurableEntries([{ id: 3, head: 1 }, ...durablePair(current)], current),

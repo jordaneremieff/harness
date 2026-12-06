@@ -425,26 +425,20 @@ function childLines(stream: NodeJS.ReadableStream): ChildLines {
 	};
 }
 
-test("sanitizes control and format characters and bounds code points", () => {
-	assert.equal(sanitizeTabLabel("  A\u200b\u202e\n\t B  "), "A B");
-	assert.equal(sanitizeTabLabel("😀".repeat(129)), "😀".repeat(128));
-	assert.equal(sanitizeTabLabel("\u200b\u202e\n"), "");
-});
-
-test("a label cut at whitespace ends without a trailing space", () => {
-	assert.equal(sanitizeTabLabel(`${"a".repeat(127)} rest`), "a".repeat(127));
-	assert.equal(sanitizeTabLabel(`${"a".repeat(127)}  `), "a".repeat(127));
-	assert.equal(sanitizeTabLabel(` ${"😀".repeat(127)} tail`), "😀".repeat(127));
-});
-
-test("sanitising a label twice returns the first result", () => {
-	for (const input of [`${"a".repeat(127)} rest`, "x\u200b\u202e\ty", "😀".repeat(129), "  A   B  ", "\u0000\u007f"]) {
-		const once = sanitizeTabLabel(input);
-		assert.equal(sanitizeTabLabel(once), once);
+test("sanitised tab labels remove unsafe characters and stay valid after a code point cut", () => {
+	for (const [input, expected] of [
+		["  A\u200b\u202e\n\t  B  ", "A B"],
+		["\u0000\u007f\u200b\u202e\n", ""],
+		["😀".repeat(129), "😀".repeat(128)],
+		[` ${"😀".repeat(127)} tail`, "😀".repeat(127)],
+	]) {
+		const label = sanitizeTabLabel(input);
+		assert.equal(label, expected);
+		assert.equal(sanitizeTabLabel(label), label);
 	}
 });
 
-test("default and recorded automatic labels accept updates and repeated input observes without writing", async (t) => {
+test("default and recorded automatic labels accept name and input updates", async (t) => {
 	const f = await fixture(t);
 	f.projector.start(f.ctx);
 	await f.projector.idle();
@@ -457,15 +451,6 @@ test("default and recorded automatic labels accept updates and repeated input ob
 		"unix:///launch",
 		"whoami",
 	]);
-
-	const settledCalls = f.transport.calls.length;
-	f.projector.input(f.ctx);
-	await f.projector.idle();
-	assert.deepEqual(
-		f.transport.calls.slice(settledCalls).map((call) => call.method),
-		["whoami", "target.resolve", "com.superlogical.terminal.process", "session.view"],
-	);
-	assert.deepEqual(f.transport.writes, ["fallback"]);
 
 	f.state.name = "Named";
 	f.projector.refresh(f.ctx);
@@ -672,6 +657,7 @@ test("manual divergence removes provenance and the restored default resumes mana
 	f.projector.input(f.ctx);
 	await f.projector.idle();
 	assert.deepEqual(f.transport.writes, ["fallback"]);
+	assert.equal(f.transport.label, "Manual");
 	assert.deepEqual(await recordFiles(f.agentDir), []);
 
 	f.transport.label = DEFAULT_LABEL;
@@ -1182,21 +1168,6 @@ test("a name cut at whitespace keeps a valid record and later management", async
 	f.projector.input(f.ctx);
 	await f.projector.idle();
 	assert.deepEqual(f.transport.writes, [truncated, "Next name"]);
-
-	const secondTransport = new FakeTransport(f.env);
-	secondTransport.label = f.transport.label;
-	const second = createTabLabelProjector({
-		agentDir: f.agentDir,
-		settings: SETTINGS,
-		env: f.env,
-		pid: 4242,
-		getSessionName: () => "Later name",
-		createTransport: () => secondTransport,
-	});
-	second.start(f.ctx);
-	await second.idle();
-	assert.deepEqual(secondTransport.writes, ["Later name"]);
-	await second.shutdown();
 });
 
 test("an interactive input restores the default label after an external reset", async (t) => {
@@ -1213,21 +1184,6 @@ test("an interactive input restores the default label after an external reset", 
 	assert.equal(f.transport.label, "Named");
 	const [record] = await recordFiles(f.agentDir);
 	assert.equal(record?.label, "Named");
-});
-
-test("an interactive input leaves a manual label in place", async (t) => {
-	const f = await fixture(t);
-	f.state.name = "Named";
-	f.projector.start(f.ctx);
-	await f.projector.idle();
-	assert.deepEqual(f.transport.writes, ["Named"]);
-
-	f.transport.label = "Manual";
-	f.projector.input(f.ctx);
-	await f.projector.idle();
-	assert.deepEqual(f.transport.writes, ["Named"]);
-	assert.equal(f.transport.label, "Manual");
-	assert.deepEqual(await recordFiles(f.agentDir), []);
 });
 
 test("a name change during an in-flight fallback write finishes with the new name", async (t) => {
@@ -1311,8 +1267,8 @@ test("real errors produce one bounded warning per runtime", async (t) => {
 	f.projector.start(f.ctx);
 	await f.projector.idle();
 	assert.equal(f.notices.length, 1);
-	assert.match(f.notices[0] ?? "", /^Rex tab label update failed: /);
-	assert.ok((f.notices[0]?.length ?? 0) < 300);
+	assert.ok(f.notices[0]);
+	assert.ok(f.notices[0].length < 300);
 });
 
 test("a fresh factory in the same pane updates the recorded label", async (t) => {

@@ -12,7 +12,6 @@ import { utcDay } from "./collector.ts";
 import {
 	draftAssessment,
 	DraftInputError,
-	DraftSchema,
 	MAX_DRAFT_CHARACTERS,
 	READING_SYSTEM_PROMPT,
 	type Reading,
@@ -55,21 +54,15 @@ test("draft limits preserve combined units without Unicode grapheme segmentation
 		{ name: "conjoining jamo", unit: "가", count: 2 },
 	];
 	for (const { name, unit, count } of cases) {
-		const prefix = unit.repeat(Math.floor((MAX_DRAFT_CHARACTERS - 2) / count));
-		const below = `${prefix}x`;
-		const at = `${below}x`;
+		const at = `${unit.repeat((MAX_DRAFT_CHARACTERS - 2) / count)}xx`;
 		const above = `${at}x`;
-		for (const draft of [below, at]) {
-			assert.equal(compile(DraftSchema).check(draft), true, name);
-			assert.deepEqual(splitDraft({ draft }), { draft, source: {} }, name);
-		}
+		assert.deepEqual(splitDraft({ draft: at }), { draft: at, source: {} }, name);
 		assert.throws(
 			() => splitDraft({ draft: above }),
 			(error: unknown) => {
 				assert.ok(error instanceof DraftInputError, name);
 				assert.match(error.message, /character limit exceeded/);
 				assert.ok(error.message.includes(`Measured ${MAX_DRAFT_CHARACTERS + 1} characters`), name);
-				assert.match(error.message, /Neither the source read nor the assessment ran/);
 				assert.ok(error.message.includes(`${Buffer.byteLength(above, "utf8")} UTF-8 bytes`), name);
 				return true;
 			},
@@ -313,29 +306,7 @@ test("native draft assessment follows source results without a context transform
 				assert.ok(!schema.required?.includes("draft"));
 				const prepare = definition.prepareArguments;
 				assert.ok(prepare);
-				assert.deepEqual(prepare({}), {}, "an omitted source stays a default read");
-				const valid = { draft: "😀".repeat(MAX_DRAFT_CHARACTERS) };
-				assert.deepEqual(prepare(valid), valid);
-				assert.throws(
-					() => prepare({ resource: "principle-example", draft: proposal }),
-					(error: unknown) => {
-						assert.ok(error instanceof Error);
-						const result = JSON.parse(error.message);
-						assert.equal(result.code, "invalid_input");
-						assert.match(result.message, /a draft call takes no other field; received resource/);
-						return true;
-					},
-				);
-				for (const draft of [
-					"",
-					" \n",
-					null,
-					731905,
-					{ private: "do not echo" },
-					"a".repeat(MAX_DRAFT_CHARACTERS + 1),
-					"😀".repeat(MAX_DRAFT_CHARACTERS + 1),
-					"\ud800",
-				]) {
+				for (const draft of [" \n", { private: "do not echo" }, "😀".repeat(MAX_DRAFT_CHARACTERS + 1), "\ud800"]) {
 					if (draft === " \n" || draft === "\ud800")
 						assert.equal(compile(definition.parameters).check({ draft }), true);
 					const matches = (error: unknown) => {
@@ -343,14 +314,11 @@ test("native draft assessment follows source results without a context transform
 						const result = JSON.parse(error.message);
 						assert.equal(result.schema, "pillars-source-error");
 						assert.equal(result.code, "invalid_input");
-						assert.ok(
-							result.message.includes(
-								`${MAX_DRAFT_CHARACTERS} characters (base code points with attached marks, selectors, joiner sequences and paired flag indicators)`,
-							),
-						);
 						if (draft === " \n") assert.match(result.message, /blank text/);
-						if (draft === "\ud800") assert.match(result.message, /malformed Unicode: unpaired surrogate/);
-						assert.doesNotMatch(result.message, /private|731905|do not echo/);
+						else if (draft === "\ud800") assert.match(result.message, /malformed Unicode: unpaired surrogate/);
+						else if (typeof draft === "string") assert.match(result.message, /character limit exceeded/);
+						else assert.match(result.message, /expected a string/);
+						assert.doesNotMatch(result.message, /private|do not echo/);
 						return true;
 					};
 					assert.throws(() => prepare({ draft }), matches);

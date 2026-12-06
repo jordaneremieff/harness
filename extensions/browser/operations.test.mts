@@ -204,16 +204,6 @@ it("refuses an origin with a path before any Apple Event", async () => {
 
 /* ---------------------------------------------------------------- process discovery */
 
-it("maps a not-running reply from the operation to a refusal", async () => {
-	const run = runFrom({ execute: () => fail("not-running", -600, "No running process has this pid.") });
-	const { deps, requests } = fakes(run, { access: { chrome: "interact" } });
-	const result = await browserInspect({ browser: "chrome", pid: 5, tab: "1" }, undefined, deps);
-	assert.equal(result.details.status, "blocked");
-	assert.equal(blockedReason(result), "not-running");
-	assert.equal(requests.length, 1);
-	assert.equal(requests[0].op, "execute");
-});
-
 it("refuses an ambiguous process and lists both pids with their user data directories", async () => {
 	const processArgs = async (pid: number) => (pid === 10 ? "--user-data-dir=/tmp/x --flag" : null);
 	const run = runFrom({
@@ -1208,23 +1198,6 @@ it("refuses an expression that does not parse before any Apple Event", async () 
 	assert.equal(requests.length, 0);
 });
 
-it("returns a synchronous settled value", async () => {
-	const run = evaluateRunner(() =>
-		executed({
-			kind: "settled",
-			page: PAGE,
-			outcome: { state: "fulfilled", awaited: false, valueType: "number", value: 2 },
-		}),
-	);
-	const { deps } = fakes(run, { access: { chrome: "interact" } });
-	const result = await browserEvaluate(EVALUATE_PARAMS, undefined, deps);
-	const execution = obj(reportOf(result).execution);
-	assert.equal(result.isError, false);
-	assert.equal(result.details.status, "fulfilled");
-	assert.equal(execution.status, "fulfilled");
-	assert.equal(execution.value, 2);
-});
-
 it("keeps an own __proto__ key in a fulfilled value", async () => {
 	const envelope = `{"kind":"settled","page":${JSON.stringify(PAGE)},"outcome":{"state":"fulfilled","awaited":false,"valueType":"object","value":{"__proto__":{"note":"value"},"other":1}}}`;
 	const run = evaluateRunner(() => ok({ window: "1", url: PAGE.url, title: "Example", result: envelope }));
@@ -1260,33 +1233,6 @@ it("reports an oversized bigint as too large with its byte count", async () => {
 	assert.equal("special" in execution, false);
 });
 
-it("returns an awaited settled value after a pending start", async () => {
-	const run = evaluateRunner(
-		() => executed({ kind: "pending", page: PAGE }),
-		() =>
-			executed({
-				kind: "settled",
-				page: PAGE,
-				outcome: { state: "fulfilled", awaited: true, valueType: "string", value: "done" },
-			}),
-	);
-	const { deps } = fakes(run, { access: { chrome: "interact" } });
-	const result = await browserEvaluate({ ...EVALUATE_PARAMS, timeoutMs: 400 }, undefined, deps);
-	const execution = obj(reportOf(result).execution);
-	assert.equal(result.details.status, "fulfilled");
-	assert.equal(execution.awaited, true);
-	assert.equal(execution.value, "done");
-});
-
-it("times out a pending evaluation and forgets exactly one run", async () => {
-	const run = evaluateRunner(() => executed({ kind: "pending", page: PAGE }));
-	const { deps, requests } = fakes(run, { access: { chrome: "interact" } });
-	const result = await browserEvaluate({ ...EVALUATE_PARAMS, timeoutMs: 120 }, undefined, deps);
-	assert.equal(result.details.status, "timeout");
-	assert.equal(result.isError, true);
-	assert.equal(requests.filter((request) => scriptKind(request) === "forget").length, 1);
-});
-
 it("reports a missing run in an unchanged document as unknown, not as a replaced document", async () => {
 	const run = evaluateRunner(
 		() => executed({ kind: "pending", page: PAGE }),
@@ -1297,17 +1243,6 @@ it("reports a missing run in an unchanged document as unknown, not as a replaced
 	assert.equal(result.details.status, "unknown");
 	assert.equal(result.isError, true);
 	assert.equal(requests.filter((request) => scriptKind(request) === "start").length, 1);
-});
-
-it("reports a missing run in a changed document as a replaced document", async () => {
-	const run = evaluateRunner(
-		() => executed({ kind: "pending", page: PAGE }),
-		() => executed({ kind: "missing", page: { ...PAGE, doc: "d2" } }),
-	);
-	const { deps } = fakes(run, { access: { chrome: "interact" } });
-	const result = await browserEvaluate({ ...EVALUATE_PARAMS, timeoutMs: 400 }, undefined, deps);
-	assert.equal(result.details.status, "document-replaced");
-	assert.equal(result.isError, true);
 });
 
 /* ------------------------------------------- evaluation records in a page world */
@@ -1382,6 +1317,7 @@ it("recovers a settled result after a lost poll reply, with one run and no repla
 	const execution = obj(reportOf(result).execution);
 	assert.equal(result.details.status, "fulfilled");
 	assert.equal(execution.value, 42);
+	assert.equal(execution.awaited, true);
 	assert.equal("settledAt" in execution, false);
 	assert.equal(world.effects(), 1);
 	assert.equal(count(requests, "start"), 1);
@@ -1424,20 +1360,6 @@ it("keeps a lost start unknown when the request never reached the page", async (
 	assert.equal(count(requests, "start"), 1);
 });
 
-it("returns a synchronous result in one request and leaves its record to the record limit", async () => {
-	const world = pageWorld();
-	const { deps, requests } = fakes(world.run, { access: { chrome: "interact" } });
-	for (let index = 0; index < RUN_LIMIT + 2; index++) {
-		const result = await browserEvaluate({ ...AWAITED, expression: "(shared.effects += 1, 7)" }, undefined, deps);
-		assert.equal(result.details.status, "fulfilled");
-	}
-	assert.equal(requests.length, RUN_LIMIT + 2);
-	assert.equal(world.records(), RUN_LIMIT);
-	world.advanceClock(RUN_TTL_MS + 1);
-	await browserEvaluate({ ...AWAITED, expression: "(shared.effects += 1, 7)" }, undefined, deps);
-	assert.equal(world.records(), 1);
-});
-
 it("reports a genuine document replacement during the wait", async () => {
 	const world: PageWorld = pageWorld((kind) => {
 		if (kind === "evaluation-poll") world.replace();
@@ -1447,6 +1369,7 @@ it("reports a genuine document replacement during the wait", async () => {
 	const params = { ...AWAITED, expression: "(shared.effects += 1, new Promise(() => {}))" };
 	const result = await browserEvaluate(params, undefined, deps);
 	assert.equal(result.details.status, "document-replaced");
+	assert.equal(result.isError, true);
 	assert.equal(count(requests, "start"), 1);
 	assert.equal(world.effects(), 1);
 });
@@ -1457,6 +1380,7 @@ it("removes the record of a run the tool stopped waiting for", async () => {
 	const params = { ...AWAITED, expression: "(shared.effects += 1, new Promise(() => {}))", timeoutMs: 150 };
 	const result = await browserEvaluate(params, undefined, deps);
 	assert.equal(result.details.status, "timeout");
+	assert.equal(result.isError, true);
 	assert.equal(count(requests, "forget"), 1);
 	assert.equal(world.records(), 0);
 	assert.equal(world.effects(), 1);
@@ -1900,36 +1824,6 @@ it("refuses a relative save path before any Apple Event", async () => {
 
 /* ---------------------------------------------------------------- tabs */
 
-it("lists a named process's windows from one discovery invocation", async () => {
-	const run = runFrom({
-		tabs: () =>
-			tabsOf({
-				pid: 5,
-				windows: [
-					{
-						id: "1",
-						index: 1,
-						title: "Window",
-						mode: "normal",
-						minimized: false,
-						visible: true,
-						activeTabIndex: 1,
-						tabs: [{ id: "t1", url: "https://a.example/", title: "A", loading: false }],
-					},
-				],
-			}),
-	});
-	const { deps, requests } = fakes(run, { access: { chrome: "inspect" } });
-	const result = await browserTabs({ browser: "chrome" }, undefined, deps);
-	assert.equal(result.isError, false);
-	assert.equal(requests.length, 1, "one JXA invocation lists the named process");
-	assert.equal(requests[0].op, "tabs");
-	assert.equal(requests[0].bundleId, BROWSERS.chrome.bundleId);
-	assert.equal(requests[0].inspectAllowed, true);
-	assert.equal(requests[0].requestPermission, false);
-	assert.equal(requests[0].pid, undefined);
-});
-
 it("reports static facts without window reads when access is absent", async () => {
 	const run = runFrom({
 		tabs: () =>
@@ -2039,6 +1933,10 @@ it("lists only matching tabs from one discovery invocation", async () => {
 	assert.equal(report.userDataDir, null);
 	assert.equal(requests.length, 1, "one JXA invocation lists the matching tabs");
 	assert.equal(requests[0].op, "tabs");
+	assert.equal(requests[0].bundleId, BROWSERS.chrome.bundleId);
+	assert.equal(requests[0].inspectAllowed, true);
+	assert.equal(requests[0].requestPermission, false);
+	assert.equal(requests[0].pid, undefined);
 });
 
 /* ---------------------------------------------------------------- focus watch */

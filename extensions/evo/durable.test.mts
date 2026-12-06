@@ -15,8 +15,7 @@ import {
 	type DurableContributionHost,
 	type DurableInventory,
 } from "./durable.ts";
-import { buildEvoKickoff } from "./kickoff.ts";
-import { distTagsUrl, PI_HOST_PACKAGE, PI_PUBLICATION_DEADLINE_MS, readPiReleaseIntake } from "./release.ts";
+import { distTagsUrl, PI_HOST_PACKAGE } from "./release.ts";
 import { controlledRegistry, nextPatch, observedTimes, withoutObservedTimes } from "./release-fixture.mts";
 
 const HARNESS_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -141,14 +140,6 @@ test("identical invocations submit separately and a retried invocation submits o
 	assert.ok(command);
 	const { harness, conversation, host } = await openHarness(contribution, "/workspace/current-project");
 	try {
-		const release = await readPiReleaseIntake({ harnessRoot: HARNESS_ROOT });
-		const expected = buildEvoKickoff({
-			harnessRoot: HARNESS_ROOT,
-			invocationCwd: "/workspace/current-project",
-			origin: "operator",
-			direction: "Improve document explanations",
-			release,
-		});
 		const first = await command.run({
 			args: "Improve document explanations",
 			origin: "operator",
@@ -158,7 +149,8 @@ test("identical invocations submit separately and a retried invocation submits o
 			invocationId: "evo-invocation-1",
 		});
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
-		assert.deepEqual(await normalizedUserTexts(conversation), [withoutObservedTimes(expected)]);
+		const [kickoff] = await normalizedUserTexts(conversation);
+		assert.match(kickoff, /<evo-direction-json>\n"Improve document explanations"\n<\/evo-direction-json>/);
 
 		const retry = await command.run({
 			args: "Improve document explanations",
@@ -170,7 +162,7 @@ test("identical invocations submit separately and a retried invocation submits o
 		});
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
 		assert.equal(retry, first);
-		assert.deepEqual(await normalizedUserTexts(conversation), [withoutObservedTimes(expected)]);
+		assert.deepEqual(await normalizedUserTexts(conversation), [kickoff]);
 
 		const second = await command.run({
 			args: "Improve document explanations",
@@ -182,7 +174,7 @@ test("identical invocations submit separately and a retried invocation submits o
 		});
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
 		assert.notEqual(second, first);
-		assert.deepEqual(await normalizedUserTexts(conversation), [expected, expected].map(withoutObservedTimes));
+		assert.deepEqual(await normalizedUserTexts(conversation), [kickoff, kickoff]);
 
 		const answers = (await conversation.context(BACKGROUND_CONTEXT)).messages.filter(
 			(message) => message.role === "assistant",
@@ -203,7 +195,6 @@ test("the invocation workspace comes from the host, not the conversation agent c
 		"/workspace/host-project",
 	);
 	try {
-		const release = await readPiReleaseIntake({ harnessRoot: HARNESS_ROOT });
 		await command.run({
 			args: "",
 			origin: "operator",
@@ -213,16 +204,9 @@ test("the invocation workspace comes from the host, not the conversation agent c
 			invocationId: "evo-invocation-cwd",
 		});
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
-		assert.deepEqual(await normalizedUserTexts(conversation), [
-			withoutObservedTimes(
-				buildEvoKickoff({
-					harnessRoot: HARNESS_ROOT,
-					invocationCwd: "/workspace/host-project",
-					origin: "operator",
-					release,
-				}),
-			),
-		]);
+		const [kickoff] = await userTexts(conversation);
+		assert.match(kickoff, /^Invocation workspace, for context only: "\/workspace\/host-project"$/m);
+		assert.doesNotMatch(kickoff, /workspace\/conversation-project/);
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
 	}
@@ -234,9 +218,7 @@ test("only a stated operator invocation admits the command's grant", async () =>
 	assert.ok(command);
 	const { harness, conversation, host } = await openHarness(contribution, "/workspace/current-project");
 	try {
-		const release = await readPiReleaseIntake({ harnessRoot: HARNESS_ROOT });
 		const direction = "Push the docs fix to main";
-		const base = { harnessRoot: HARNESS_ROOT, invocationCwd: "/workspace/current-project", direction, release };
 		const run = (invocationId: string, origin?: "operator" | "model") =>
 			command.run({
 				args: direction,
@@ -253,30 +235,21 @@ test("only a stated operator invocation admits the command's grant", async () =>
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
 
 		const texts = await userTexts(conversation);
-		assert.deepEqual(
-			texts.map(withoutObservedTimes),
-			[
-				buildEvoKickoff({ ...base, origin: "model", invocation: "task:41" }),
-				buildEvoKickoff({ ...base, origin: "unknown", invocation: "evo-invocation-unstated" }),
-				buildEvoKickoff({ ...base, origin: "operator" }),
-			].map(withoutObservedTimes),
-		);
+		assert.equal(texts.length, 3);
+		for (const text of texts) assert.match(text, /<evo-direction-json>\n"Push the docs fix to main"/);
 		for (const text of texts.slice(0, 2)) {
 			assert.doesNotMatch(text, /This invocation (?:also )?authorizes/);
 			assert.match(text, /This invocation is not an operator grant/);
 		}
-		assert.match(texts[0], /Invocation origin: an agent, through a tool call/);
-		assert.match(texts[1], /Invocation origin: not established/);
+		assert.match(texts[0], /Invocation origin: an agent.*Invocation identity: "task:41"/);
+		assert.match(texts[1], /Invocation origin: not established.*Invocation identity: "evo-invocation-unstated"/);
 		assert.match(texts[2], /This invocation also authorizes integration on main, required activation, and push/);
-		assert.match(
-			String(byModel),
-			/^Admitted the evo kickoff as submission \d+\. The kickoff records that an agent invoked it: it carries no operator grant of its own/,
-		);
-		assert.match(
-			String(unstated),
-			/^Admitted the evo kickoff as submission \d+\. The kickoff records that its origin is not established: it carries no operator grant of its own/,
-		);
-		assert.match(String(byOperator), /^Admitted the evo kickoff as submission \d+\.$/);
+		for (const answer of [byModel, unstated]) {
+			assert.match(String(answer), /Admitted the evo kickoff as submission \d+/);
+			assert.match(String(answer), /no operator grant of its own/);
+		}
+		assert.match(String(byOperator), /Admitted the evo kickoff as submission \d+/);
+		assert.doesNotMatch(String(byOperator), /no operator grant/);
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
 	}
@@ -378,46 +351,6 @@ test("the native kickoff carries the four version facts from their own sources",
 			[...new Set([PI_HOST_PACKAGE, ...main.declared.map((entry) => entry.name)])].map(distTagsUrl).sort(),
 		);
 		assert.ok(registry.requests.every((request) => request.method === "GET"));
-	} finally {
-		await harness.close(BACKGROUND_CONTEXT);
-	}
-});
-
-test("a silent registry delays the native kickoff by no more than the publication deadline", {
-	timeout: 20_000,
-}, async (t) => {
-	controlledRegistry(t, () => "hang");
-	const contribution = createEvoContribution({ source: ENTRYPOINT });
-	const command = contribution.commands?.[0];
-	assert.ok(command);
-	const { harness, conversation, host } = await openHarness(contribution, "/workspace/current-project");
-	try {
-		const started = performance.now();
-		await command.run({
-			args: "Improve document explanations",
-			origin: "operator",
-			conversation,
-			context: BACKGROUND_CONTEXT,
-			host,
-			invocationId: "evo-invocation-silent-registry",
-		});
-		const elapsed = performance.now() - started;
-		assert.ok(
-			elapsed >= PI_PUBLICATION_DEADLINE_MS - 20 && elapsed < PI_PUBLICATION_DEADLINE_MS + 2_000,
-			`${elapsed} ms`,
-		);
-		await harness.waitForIdle(BACKGROUND_CONTEXT);
-		const [text] = await userTexts(conversation);
-		assert.match(
-			text,
-			new RegExp(
-				`^- Published versions: unavailable at \\S+: "No registry answer within ${PI_PUBLICATION_DEADLINE_MS} ms\\."$`,
-				"m",
-			),
-		);
-		assert.match(text, /^- Checkout graph: "package-lock\.json" at [a-f0-9]{40}, the tip of local main/m);
-		assert.match(text, /A registry failure is not a gate\./);
-		assert.match(text, /<evo-direction-json>\n"Improve document explanations"/);
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
 	}

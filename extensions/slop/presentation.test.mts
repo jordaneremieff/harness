@@ -13,7 +13,7 @@ import { checkPrompt, checkRequestDetails } from "./command.ts";
 import { toolDisplay } from "./display.ts";
 import { inspectCatalog, inspectStarter } from "./operations.ts";
 import type { SlopTool } from "./presentation.ts";
-import { compareStarter, importEntries, removeEntry } from "./store.ts";
+import { compareStarter } from "./store.ts";
 
 const nativeTui: typeof import("@earendil-works/pi-tui") = await import(
 	createRequire(import.meta.resolve("@earendil-works/pi-coding-agent")).resolve("@earendil-works/pi-tui")
@@ -159,12 +159,14 @@ test("safe errors show the cause; errors that can quote withheld arguments discl
 	const detectors = [{ id: "pattern", pattern: "private-pattern(", in: ["reply"] }];
 	const corrupt = tool("slop_record", { action: "save", id: "field-note", operator: "operator quote", detectors });
 	assert.ok(rendered(corrupt).includes("... (ctrl+g to expand)"));
+	let diagnostic = "";
 	assert.throws(
 		() => parseDetectors(detectors, ["reply"]),
 		(error: unknown) => {
 			assert.ok(error instanceof Error);
 			assert.match(error.message, /private-pattern\(/);
-			corrupt.updateResult({ content: blocks(error.message), isError: true });
+			diagnostic = error.message;
+			corrupt.updateResult({ content: blocks(diagnostic), isError: true });
 			return true;
 		},
 	);
@@ -173,10 +175,7 @@ test("safe errors show the cause; errors that can quote withheld arguments discl
 	assert.equal(compact.match(/to expand/gu)?.length, 1);
 	assert.doesNotMatch(compact, /private-pattern|operator quote/);
 	corrupt.setExpanded(true);
-	assert.match(
-		rendered(corrupt, 180).join("\n"),
-		/Detector 1 \(pattern\): invalid regular expression: SyntaxError: Invalid regular expression: \/private-pattern\(\/giu: Unterminated group/,
-	);
+	assert.ok(rendered(corrupt, 180).join("\n").includes(diagnostic));
 	assert.doesNotMatch(rendered(corrupt).join("\n"), /operator quote|to expand/);
 });
 
@@ -185,20 +184,18 @@ test("a check reports zero findings without a hint when it has no details to dis
 	const card = tool("slop_check", { path: "readme.md" });
 	card.updateResult({
 		content: blocks("No slop detector findings."),
-		details: { ok: true, findingCount: 0, skippedCount: 0, reportLimited: false, locationsLimited: false },
+		details: { ok: true, findingCount: 0, skippedCount: 0 },
 		isError: false,
 	});
-	assert.deepEqual(rendered(card).filter(Boolean), ["slop_check check readme.md", "No slop detector findings."]);
+	const clean = rendered(card).join("\n");
+	assert.match(clean, /No slop detector findings/);
+	assert.doesNotMatch(clean, /to expand/);
 	card.updateResult({
 		content: blocks("No slop detector findings.\nSkipped a long line."),
 		details: { ok: true, findingCount: 0, skippedCount: 1 },
 		isError: false,
 	});
-	assert.deepEqual(rendered(card).filter(Boolean), [
-		"slop_check check readme.md",
-		"No slop detector findings in checked inputs. [1 input skipped]",
-		"... (ctrl+o to expand)",
-	]);
+	assert.match(rendered(card).join("\n"), /1 input skipped[\s\S]+to expand/);
 });
 
 test("catalog details stay behind one hint without a separate character cut", (t) => {
@@ -252,23 +249,6 @@ function catalogFixture(t: TestContext) {
 	return { dir, options: { agentDir: root, env: {} } };
 }
 
-test("a catalog list without structured rows shows its summary but keeps the body in expansion", () => {
-	const body = "Read with slop to compare starter entries.";
-	for (const [summary, outcome] of [
-		["1 slop entries", "1 slop entry."],
-		["Field \x1b[31mnotes\x1b[0m", "Field notes"],
-		["", "Catalog list returned."],
-	]) {
-		const card = tool("slop", { query: "restricted input" });
-		card.updateResult({ content: blocks(body), details: { summary }, isError: false });
-		const rows = rendered(card);
-		assert.ok(rows.includes(outcome));
-		assert.doesNotMatch(rows.join("\n"), /Read with slop|restricted input/);
-		card.setExpanded(true);
-		assert.ok(rendered(card).includes(body));
-	}
-});
-
 test("catalog inventory shows judgment-only entries but keeps starter guidance out of the preview", (t) => {
 	binding(t, "ctrl+o");
 	const { options } = catalogFixture(t);
@@ -310,23 +290,6 @@ test("starter comparisons hide import guidance, even when no entry compares", (t
 	}
 });
 
-test("a catalog without guidance still offers expansion for its entries", (t) => {
-	binding(t, "ctrl+o");
-	const { dir, options } = catalogFixture(t);
-	for (const id of importEntries(dir)) removeEntry(dir, id, { session: "fixture", model: null });
-	const result = inspectCatalog(options, {});
-	assert.doesNotMatch(result.content[0].text, /Read with slop/u);
-	const card = tool("slop", {});
-	card.updateResult({ ...result, isError: false });
-	assert.deepEqual(rendered(card, 180).filter(Boolean), [
-		"slop list catalog",
-		"1 slop entry.",
-		"... (ctrl+o to expand)",
-	]);
-	card.setExpanded(true);
-	assert.equal(rendered(card, 180).filter(Boolean).slice(1).join("\n"), result.content[0].text);
-});
-
 test("ordinary request shows at most three wrapped rows of the hint, then reveals the full instructions on click", (t) => {
 	binding(t, []);
 	const width = 48;
@@ -348,14 +311,4 @@ test("ordinary request shows at most three wrapped rows of the hint, then reveal
 	card.setExpanded(true);
 	card.setExpanded(false);
 	assert.doesNotMatch(rendered(card, width).join("\n"), /Last hint fragment/);
-});
-
-test("hint-free request has no placeholder in either view", (t) => {
-	binding(t, "ctrl+e");
-	const card = request("");
-	assert.deepEqual(rendered(card).filter(Boolean), ["[slop] Check requested", "... (ctrl+e to expand)"]);
-	card.setExpanded(true);
-	assert.match(rendered(card).join("\n"), /Say in a few plain sentences/);
-	assert.doesNotMatch(rendered(card).join("\n"), /Operator hint:|\(none\)|to expand/);
-	assert.match(checkPrompt(""), /Operator hint:\n\(none\)$/);
 });

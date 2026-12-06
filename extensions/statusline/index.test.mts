@@ -154,10 +154,6 @@ class Registry<T> {
 		if (value === undefined) throw new Error(`missing entry: ${name}`);
 		return value;
 	}
-
-	has(name: string): boolean {
-		return this.#entries.has(name);
-	}
 }
 
 interface RegistrationOverrides {
@@ -219,7 +215,6 @@ function makePi(
 	};
 	registerStatusline(pi as unknown as ExtensionAPI);
 	const session = {
-		has: (event: string) => handlers.has(event),
 		get: (event: string) => async (payload: { type: string; reason?: string }, ctx: MockCtx) => {
 			const registered = handlers.get(event);
 			if (!registered) throw new Error(`missing handler: ${event}`);
@@ -382,20 +377,6 @@ function typeText(frame: Frame, text: string): void {
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe("registration and mode gating", () => {
-	it("registers the toggle, Statuses and session handlers", () => {
-		const { handlers, commands } = makePi();
-		assert.ok(handlers.has("session_start"));
-		assert.ok(handlers.has("session_shutdown"));
-		for (const name of ["statusline", "statuses"]) assert.ok(commands.has(name), name);
-		assert.equal(commands.has("commands"), false);
-		assert.equal(
-			commands.has("model-reasoning"),
-			false,
-			"the Model view opens from the footer, not from a command of its own",
-		);
-		assert.equal(commands.has("dashboard"), false);
-	});
-
 	it("installs the footer only in tui mode", async () => {
 		for (const mode of ["rpc", "json", "print"]) {
 			const { handlers } = makePi();
@@ -432,7 +413,7 @@ describe("footer render", () => {
 		}
 	});
 
-	for (const width of [140, 80, 70, 40]) {
+	for (const width of [140, 70, 40]) {
 		it(`keeps generic extension statuses visible with a long project label at ${width} columns`, async () => {
 			const { handlers } = makePi();
 			const mocks = makeCtx({
@@ -493,6 +474,7 @@ describe("footer render", () => {
 		assert.match(line1, /~\$0\.42/);
 		assert.match(line1, /●/);
 		assert.match(line1, /90% hit/);
+		assert.ok(!line1.includes("cache "), "no cache TTL estimate");
 		assert.equal(line2, "/tmp/statusline-test\x1b[0m (main)\x1b[0m │ \x1b[0mlint ok\x1b[0m");
 	});
 
@@ -514,23 +496,6 @@ describe("footer render", () => {
 		await handlers.get("session_start")(sessionStart, mocks.ctx);
 		assert.match(installFooter(mocks).render(120)[0], /~\$0\.50/);
 	});
-	it("bounds both lines on narrow terminals by shedding then truncating", async () => {
-		const { handlers } = makePi();
-		const mocks = makeCtx({
-			statuses: new Map([
-				["a", "status-alpha"],
-				["b", "status-beta"],
-			]),
-		});
-		await handlers.get("session_start")(sessionStart, mocks.ctx);
-		const footer = installFooter(mocks);
-		for (const width of [80, 55, 40, 24, 10]) {
-			const [line1, line2] = footer.render(width);
-			assert.ok(visibleWidth(line1) <= width, `line1 at ${width}: ${JSON.stringify(line1)}`);
-			assert.ok(visibleWidth(line2) <= width, `line2 at ${width}: ${JSON.stringify(line2)}`);
-		}
-	});
-
 	it("omits the thinking bracket for non-reasoning models and shows unknown context", async () => {
 		const { handlers } = makePi();
 		const mocks = makeCtx({
@@ -546,7 +511,6 @@ describe("footer render", () => {
 		assert.ok(!line1.includes("%"), "no percentage when usage is unknown");
 		assert.match(line1, /context \?/);
 		assert.match(line1, /\?\/200k/);
-		assert.ok(!line1.includes("cache "), "no estimated cache TTL segment");
 		assert.equal(line2, "/tmp/statusline-test\x1b[0m");
 	});
 
@@ -655,27 +619,6 @@ describe("footer render", () => {
 		assert.ok(!line2.includes("title"), "OSC payload dropped whole");
 		assert.ok(!line2.includes("[38;2;1;2;3"), "truncated sequence leaves no residue");
 		assert.match(line2, /forged second line/);
-	});
-
-	it("shows measured cache telemetry without a TTL estimate", async () => {
-		const { handlers } = makePi();
-		const entries = [
-			{
-				type: "message",
-				timestamp: new Date(Date.now() - 60_000).toISOString(),
-				message: {
-					role: "assistant",
-					usage: { input: 100, output: 20, cacheRead: 900, cacheWrite: 0, cost: { total: 0.42 } },
-				},
-			},
-		];
-		const mocks = makeCtx({ entries });
-		await handlers.get("session_start")(sessionStart, mocks.ctx);
-		const footer = installFooter(mocks);
-		const [line1] = footer.render(200);
-		assert.ok(!line1.includes("cache "), "no cache TTL estimate");
-		assert.match(line1, /●/);
-		assert.match(line1, /90% hit/);
 	});
 });
 

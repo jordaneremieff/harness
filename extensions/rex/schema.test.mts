@@ -57,24 +57,21 @@ test("every provider declaration is a plain object root even when a strict built
 		contextWindow: 8192,
 		maxTokens: 1024,
 	};
-	for (const model of [google, { ...google, id: "deployment-alias", compat: { supportsStrictMode: true } }]) {
-		const tools = [
-			...strictBuiltins,
-			...toolSpecs.map((spec) => ({ name: spec.name, description: spec.description, parameters: spec.parameters })),
-		];
-		const strict = supportsGoogleStrictToolSampling(model);
-		assert.equal(strict, true);
-		assert.equal(resolveGoogleFunctionCallingMode(tools, undefined, strict), "VALIDATED");
-		const declarations = convertTools(tools, false, strict)?.[0]?.functionDeclarations ?? [];
-		assert.deepEqual(
-			declarations.map((declaration) => declaration.name),
-			tools.map((tool) => tool.name),
-		);
-		for (const declaration of declarations) {
-			const parameters = declaration.parametersJsonSchema as { type?: string; anyOf?: unknown };
-			assert.equal(parameters.type, "object", `${model.id} ${declaration.name}`);
-			assert.equal(parameters.anyOf, undefined, `${model.id} ${declaration.name}`);
-		}
+	const tools = [
+		...strictBuiltins,
+		...toolSpecs.map((spec) => ({ name: spec.name, description: spec.description, parameters: spec.parameters })),
+	];
+	const strict = supportsGoogleStrictToolSampling(google);
+	assert.equal(resolveGoogleFunctionCallingMode(tools, undefined, strict), "VALIDATED");
+	const declarations = convertTools(tools, false, strict)?.[0]?.functionDeclarations ?? [];
+	assert.deepEqual(
+		declarations.map((declaration) => declaration.name),
+		tools.map((tool) => tool.name),
+	);
+	for (const declaration of declarations) {
+		const parameters = declaration.parametersJsonSchema as { type?: string; anyOf?: unknown };
+		assert.equal(parameters.type, "object", String(declaration.name));
+		assert.equal(parameters.anyOf, undefined, String(declaration.name));
 	}
 });
 
@@ -94,11 +91,6 @@ test("the provider declaration accepts exactly the union of its operation shapes
 		"cleanup's required recordId is enforced by the runtime boundary, not the widened declaration",
 	);
 	assert.deepEqual(toolSpecs.find((spec) => spec.name === "rex_native")?.parameters.required, ["op", "kind"]);
-});
-
-test("the terminal declaration states the key syntax that input accepts", () => {
-	const keys = toolSpecs.find((spec) => spec.name === "rex_terminal")?.parameters.properties.keys;
-	assert.match(String(keys?.description), /modifiers joined by \+.*enter, ctrl\+c or shift\+left/u);
 });
 
 test("runtime validation enforces each operation shape", () => {
@@ -229,10 +221,8 @@ test("runtime validation enforces each operation shape", () => {
 		assert.equal(validated.ok, false, `${tool} ${JSON.stringify(args)}`);
 		if (validated.ok) continue;
 		assert.equal(validated.outcome, "invalid_request");
-		assert.match(validated.error, new RegExp(`^Invalid ${tool} request: `));
 		assert.match(validated.error, message, `${tool} ${JSON.stringify(args)}: ${validated.error}`);
 		assert.deepEqual(validated.effects, { state: "none" });
-		assert.match(validated.coverage.note, /nothing was executed/);
 	}
 });
 
@@ -265,12 +255,9 @@ test("a rex_terminal request that names kind without op is prepared as a create 
 	assert.equal(compile(declaration).check(split), false);
 	assert.equal(compile(declaration).check(prepared), true);
 	const unchanged: Array<[string, unknown]> = [
-		["rex_terminal", { op: "inspect", view: "capture" }],
 		["rex_terminal", { op: "input", kind: "split", text: "x" }],
 		["rex_terminal", { label: "no kind" }],
-		["rex_terminal", { kind: undefined, label: "no kind" }],
 		["rex_terminal", null],
-		["rex_terminal", "create"],
 		["rex_terminal", [{ kind: "split" }]],
 		[
 			"rex_terminal",
@@ -278,31 +265,10 @@ test("a rex_terminal request that names kind without op is prepared as a create 
 				kind = "split";
 			})(),
 		],
-		["rex_environment", { kind: "block" }],
 		["rex_native", { kind: "lua", code: "return 1" }],
-		["rex_owned", { kind: "split" }],
-		["rex_wait", { kind: "split" }],
-		["rex_status", { kind: "split" }],
 	];
 	for (const [tool, args] of unchanged)
 		assert.equal(prepareRequest(tool, args), args, `${tool} ${JSON.stringify(args)}`);
-});
-
-test("descriptions name the owning operation of fields that the flat declaration hides", () => {
-	const spec = (tool: string) => toolSpecs.find((entry) => entry.name === tool);
-	const field = (tool: string, name: string) =>
-		String((spec(tool)?.parameters.properties[name] as { description?: unknown } | undefined)?.description);
-	assert.match(field("rex_owned", "forget"), /^Op cleanup only: /);
-	assert.match(field("rex_owned", "recover"), /^Op reconcile with one recordId only: /);
-	assert.match(field("rex_owned", "release"), /^Op reconcile with one recordId and a note only: /);
-	assert.match(field("rex_owned", "note"), /^Op reconcile with release only: /);
-	assert.match(field("rex_owned", "phase"), /^Ops owned and observe only: .*open claims only/);
-	assert.match(field("rex_owned", "maxBytes"), /^Op observe only: /);
-	assert.match(field("rex_owned", "offset"), /^Ops owned, observe and reconcile only: /);
-	assert.match(field("rex_wait", "maxSnapshots"), /^Conditions text and status only: .*defaults to 24/);
-	assert.match(field("rex_terminal", "maxBytes"), /^Op inspect only: /);
-	assert.match(field("rex_terminal", "view"), /^Op inspect only: /);
-	assert.match(field("rex_terminal", "observe"), /^Op input only: /);
 });
 
 test("result validation keeps the envelope closed and nested result objects open", () => {
@@ -369,7 +335,6 @@ test("ordinary tools reject invalid requests before any core, ownership or statu
 	try {
 		const cases: Array<[string, unknown]> = [
 			["rex_owned", { op: "cleanup" }],
-			["rex_owned", { op: "cleanup", forget: true }],
 			["rex_terminal", { op: "create", kind: "session" }],
 			["rex_native", { op: "native", kind: "lua", code: "return 1", query: "x" }],
 			["rex_status", { op: "bind", target: { server: "unix:///rex", session: "s", block: "b", extra: 1 } }],

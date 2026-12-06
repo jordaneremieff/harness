@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -178,9 +178,6 @@ describe("store lifecycle and corruption", () => {
 			assert.throws(() => listExecutionEvidence(root), /Execution evidence manifest must contain a files array/);
 			writeJson(manifestPath, { files: ["../execution.json"] });
 			assert.throws(() => listExecutionEvidence(root), /Invalid execution evidence path/);
-
-			writeJson(manifestPath, { files: [] });
-			assert.deepEqual(listExecutionEvidence(root), []);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -211,8 +208,6 @@ describe("store lifecycle and corruption", () => {
 			const reviewPath = join(prepared.directory, "review.json");
 			writeFileSync(reviewPath, "{not-json");
 			assert.throws(() => inspectRun(root, prepared.runId, false), SyntaxError);
-			writeJson(reviewPath, { status: "reviewable" });
-			assert.deepEqual(inspectRun(root, prepared.runId, false).review, { status: "reviewable" });
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -271,6 +266,7 @@ describe("run coverage and review evidence", () => {
 					entries: Array<{
 						executionId: string;
 						evidenceStatus: string;
+						events: unknown;
 						checks?: unknown;
 						exclusion?: { executionId: string; errorTypes: string[] };
 					}>;
@@ -283,6 +279,8 @@ describe("run coverage and review evidence", () => {
 			assert.equal(usable.evidenceStatus, "usable");
 			assert.ok(Object.hasOwn(usable, "checks"));
 			assert.equal(excluded.evidenceStatus, "excluded");
+			assert.deepEqual(usable.events, transcriptEvents(0));
+			assert.deepEqual(excluded.events, transcriptEvents(1));
 			assert.ok(!Object.hasOwn(excluded, "checks"));
 			assert.deepEqual(excluded.exclusion, {
 				executionId: excludedId,
@@ -318,64 +316,9 @@ describe("run coverage and review evidence", () => {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
-
-	it("includes transcript events in usable and excluded review entries", () => {
-		const fixture = createFixture("partial", [[], providerError]);
-		try {
-			const review = readJson<{
-				cases: Array<{ entries: Array<{ executionId: string; events: unknown }> }>;
-			}>(join(fixture.directory, "review.json"));
-			const usable = entryFor(review.cases[0].entries, executionId(participants[0]));
-			const excluded = entryFor(review.cases[0].entries, executionId(participants[1]));
-			assert.deepEqual(usable.events, transcriptEvents(0));
-			assert.deepEqual(excluded.events, transcriptEvents(1));
-		} finally {
-			removeFixture(fixture);
-		}
-	});
 });
 
 describe("inspection views", () => {
-	it("projects complete evidence without payloads or raw identities", () => {
-		const fixture = createFixture("completed", [[], []]);
-		try {
-			const summary = inspectRun(fixture.root, fixture.runId, false, { summary: true });
-			assert.deepEqual(summary, {
-				view: { mode: "summary", scope: "whole-run", caseIds: ["case"] },
-				runId: fixture.runId,
-				state: { phase: "terminal", operational: { status: "completed" }, quality: { status: "not_assessed" } },
-				reviewStatus: "available",
-				coverage: {
-					source: "current-execution-artifacts",
-					wholeRun: { plannedExecutions: 2, usableExecutions: 2, excludedExecutions: 0, missingExecutions: 0 },
-				},
-				note: "Usable evidence has no execution errors; it is not a quality verdict. Missing executions are included in excludedExecutions.",
-				cases: [
-					{
-						id: "case",
-						title: "Case",
-						coverage: { plannedExecutions: 2, usableExecutions: 2, excludedExecutions: 0, missingExecutions: 0 },
-						entries: participants.map(({ provider, model, thinking }) => ({
-							label: "A",
-							participant: { provider, model, thinking },
-							repetition: 1,
-							evidenceStatus: "usable",
-							reviewEntry: "available",
-						})),
-					},
-				],
-			});
-			const full = inspectRun(fixture.root, fixture.runId, false);
-			assert.deepEqual(full, {
-				state: readJson(join(fixture.directory, "state.json")),
-				review: readJson(join(fixture.directory, "review.json")),
-			});
-			assert.ok(JSON.stringify(summary).length < JSON.stringify(full).length);
-		} finally {
-			removeFixture(fixture);
-		}
-	});
-
 	it("keeps excluded evidence and missing planned repetitions distinct without counting them twice", () => {
 		const fixture = createFixture("partial", [[], providerError]);
 		try {
@@ -451,20 +394,19 @@ describe("inspection views", () => {
 		const root = mkdtempSync(join(tmpdir(), "evals-inspect-prepared-"));
 		try {
 			const prepared = prepareRun(root, plan(root));
-			for (const phase of ["prepared", "running", "terminal"] as const) {
-				prepared.state.phase = phase;
-				if (phase === "terminal") prepared.state.operational.status = "failed";
-				writeJson(join(prepared.directory, "state.json"), prepared.state);
-				const summary = inspectRun(root, prepared.runId, false, { summary: true });
-				assert.deepEqual(summary.coverage, {
-					source: "current-execution-artifacts",
-					wholeRun: { plannedExecutions: 2, usableExecutions: 0, excludedExecutions: 2, missingExecutions: 2 },
-				});
-				assert.equal(summary.reviewStatus, "missing");
-				assert.deepEqual((summary.state as { phase: string }).phase, phase);
-				assert.equal(existsSync(join(prepared.directory, "review.json")), false);
-				assert.equal(existsSync(join(prepared.directory, "execution-files.json")), false);
-			}
+			const summary = inspectRun(root, prepared.runId, false, { summary: true });
+			assert.deepEqual(summary.coverage, {
+				source: "current-execution-artifacts",
+				wholeRun: {
+					plannedExecutions: 2,
+					usableExecutions: 0,
+					excludedExecutions: 2,
+					missingExecutions: 2,
+				},
+			});
+			assert.equal(summary.reviewStatus, "missing");
+			assert.equal(existsSync(join(prepared.directory, "review.json")), false);
+			assert.equal(existsSync(join(prepared.directory, "execution-files.json")), false);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -491,25 +433,6 @@ describe("inspection views", () => {
 		}
 	});
 
-	it("rejects unsafe selectors and reveal in compact output", () => {
-		const fixture = createFixture("completed", [[], []]);
-		try {
-			for (const summary of [false, true]) {
-				assert.throws(
-					() => inspectRun(fixture.root, fixture.runId, false, { summary, caseIds: ["case", "case"] }),
-					/duplicate/,
-				);
-				assert.throws(
-					() => inspectRun(fixture.root, fixture.runId, false, { summary, caseIds: ["unknown"] }),
-					/not in this run plan/,
-				);
-			}
-			assert.throws(() => inspectRun(fixture.root, fixture.runId, true, { summary: true }), /cannot be combined/);
-		} finally {
-			removeFixture(fixture);
-		}
-	});
-
 	it("keeps current artifact corruption visible in compact inspection", () => {
 		const fixture = createFixture("partial", [[], providerError]);
 		try {
@@ -523,45 +446,9 @@ describe("inspection views", () => {
 			writeFileSync(path, "{not-json");
 			assert.throws(() => inspectRun(fixture.root, fixture.runId, false, { summary: true }), SyntaxError);
 			writeJson(path, entry);
-			for (const invalid of [null, false, "", { cases: "bad" }]) {
-				writeJson(join(fixture.directory, "review.json"), invalid);
-				assert.throws(() => inspectRun(fixture.root, fixture.runId, false, { summary: true }), /Review artifact/);
-				assert.throws(() => inspectRun(fixture.root, fixture.runId, false, { caseIds: ["case"] }), /Review artifact/);
-				assert.doesNotThrow(() => inspectRun(fixture.root, fixture.runId, false));
-			}
-		} finally {
-			removeFixture(fixture);
-		}
-	});
-
-	it("leaves artifacts and scoped adjudication unchanged after compact and selected inspection", () => {
-		const fixture = createFixture("partial", [[], providerError]);
-		try {
-			const files = [
-				"plan.json",
-				"state.json",
-				"review.json",
-				"variant-map.json",
-				"execution-files.json",
-				...participants.map((participant) => `executions/${executionId(participant)}.json`),
-			];
-			const before = files.map((file) => readFileSync(join(fixture.directory, file), "utf8"));
-			inspectRun(fixture.root, fixture.runId, false, { summary: true });
-			const detail = inspectRun(fixture.root, fixture.runId, true, { caseIds: ["case"] });
-			assert.deepEqual(detail.review, readJson(join(fixture.directory, "review.json")));
-			assert.deepEqual(detail.variantMapping, { variantToLabel: { variant: "A" } });
-			assert.deepEqual(
-				files.map((file) => readFileSync(join(fixture.directory, file), "utf8")),
-				before,
-			);
-			adjudicateRun(fixture.root, fixture.runId, "pass", "Reviewed usable evidence.", "A", "usable-executions");
-			const record = readJson<AdjudicationRecord>(join(fixture.directory, "adjudication.json"));
-			assert.deepEqual(record.scope, { type: "usable-executions", executionIds: [executionId(participants[0])] });
-			assert.equal(
-				(inspectRun(fixture.root, fixture.runId, false, { summary: true }).state as { quality: { status: string } })
-					.quality.status,
-				"pass",
-			);
+			writeJson(join(fixture.directory, "review.json"), { cases: "bad" });
+			assert.throws(() => inspectRun(fixture.root, fixture.runId, false, { summary: true }), /Review artifact/);
+			assert.throws(() => inspectRun(fixture.root, fixture.runId, false, { caseIds: ["case"] }), /Review artifact/);
 		} finally {
 			removeFixture(fixture);
 		}

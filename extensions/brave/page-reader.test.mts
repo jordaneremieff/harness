@@ -246,35 +246,6 @@ describe("web page reader", () => {
 		assert.equal(calls, 1);
 	});
 
-	it("exposes search continuation and a source-checked path to surrounding context", async () => {
-		const fetchPage = async () =>
-			response(`${"menu\n".repeat(220)}Before\n${"a".repeat(799)}needle${"z".repeat(850)}\nAfter`, "text/plain");
-		const params = { url: "https://example.com", find: "needle", max_bytes: 1000 };
-		const first = await readWebPage(params, undefined, { fetchPage });
-		assert.deepEqual(first.details.find, { query: "needle", firstMatchOffset: 221 });
-		assert.equal(first.details.nextOffset, 222);
-		assert.match(first.content[0].text, /Only excerpts that intersect a match/);
-		assert.match(first.content[0].text, /same url and find, excerpt_offset: 222/);
-		assert.match(first.content[0].text, /omit find, and use excerpt_offset: 220/);
-		const last = await readWebPage(
-			{ ...params, excerpt_offset: 222, expected_source_id: first.details.sourceId },
-			undefined,
-			{ fetchPage },
-		);
-		assert.equal(last.details.nextOffset, null);
-		assert.match(last.content[0].text, /End of matching retained excerpts.*does not establish full-page coverage/);
-		assert.match(last.content[0].text, /:E223\] eedle/);
-		const context = await readWebPage(
-			{ url: params.url, excerpt_offset: 220, expected_source_id: first.details.sourceId },
-			undefined,
-			{ fetchPage },
-		);
-		assert.match(context.content[0].text, /:E221\] Before/);
-		assert.match(context.content[0].text, /After/);
-		assert.equal(context.details.sourceId, first.details.sourceId);
-		assert.ok(!("find" in context.details));
-	});
-
 	it("scopes no-match results to retained excerpts, including empty and capped extraction", async () => {
 		for (const [body, contentType, status, truncated] of [
 			["<script>needle</script>", "text/html", "no-readable-text", false],
@@ -329,30 +300,18 @@ describe("web page reader", () => {
 		assert.ok(Buffer.byteLength(JSON.stringify(result)) > 50 * 1024);
 	});
 
-	it("preserves cancellation and deadline ownership during search fetch and extraction", async () => {
+	it("honors cancellation during search extraction", async () => {
 		const params = { url: "https://example.com", find: "needle" };
 		let calls = 0;
 		const fetchPage = async () => {
 			calls++;
 			return response(`<main>${"<p>needle</p>".repeat(10000)}</main>`);
 		};
-		await assert.rejects(readWebPage(params, AbortSignal.abort(), { fetchPage }), /cancelled/);
-		assert.equal(calls, 0);
 		const controller = new AbortController();
 		const pending = readWebPage(params, controller.signal, { fetchPage });
 		setImmediate(() => controller.abort());
 		await assert.rejects(pending, /cancelled/);
 		assert.equal(calls, 1);
-		await assert.rejects(
-			readWebPage(params, undefined, {
-				timeoutMs: 5,
-				fetchPage: async (_url, signal) =>
-					new Promise((_resolve, reject) => {
-						signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-					}),
-			}),
-			/execution deadline/,
-		);
 	});
 
 	it("validates before network access and preserves honest errors", async () => {

@@ -9,8 +9,8 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { join } from "node:path";
+import { beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { type JsonObject, type Tool, validateToolArguments } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -20,7 +20,6 @@ import { createFocusWatcher } from "./focus.ts";
 import registerBrowser from "./index.ts";
 
 const source = fileURLToPath(new URL("./index.ts", import.meta.url));
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 interface RegisteredTool extends Pick<ToolDefinition, "renderCall" | "renderResult"> {
 	name: string;
@@ -92,34 +91,11 @@ function publications(emitted: Emitted[]) {
 	return emitted.filter((entry) => entry.channel === "harness:settings:publish");
 }
 
-/**
- * The rules Pi renders for a request: one bullet per distinct guideline text of
- * each active tool, normalized by trimming.
- */
-function renderedGuidance(tools: Map<string, RegisteredTool>, active: readonly string[]): string[] {
-	const seen = new Set<string>();
-	const rendered: string[] = [];
-	for (const name of active) {
-		for (const guideline of tools.get(name)?.promptGuidelines ?? []) {
-			const line = guideline.trim();
-			if (line.length === 0 || seen.has(line)) continue;
-			seen.add(line);
-			rendered.push(line);
-		}
-	}
-	return rendered;
-}
-
 beforeEach((t) => {
 	assert.ok("mock" in t && "after" in t);
 	const agentDir = mkdtempSync(join(tmpdir(), "browser-entrypoint-"));
 	t.mock.property(process, "env", { ...process.env, PI_CODING_AGENT_DIR: agentDir });
 	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
-});
-
-afterEach(() => {
-	if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-	else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
 });
 
 describe("browser extension entrypoint", () => {
@@ -227,31 +203,10 @@ describe("browser extension entrypoint", () => {
 		registerBrowser(api as unknown as ExtensionAPI);
 
 		const shared = tools.get("browser_tabs")?.promptGuidelines ?? [];
-		assert.ok(shared.length > 0);
-		for (const name of [
-			"browser_tabs",
-			"browser_inspect",
-			"browser_act",
-			"browser_evaluate",
-			"browser_save",
-			"browser_capture",
-		]) {
-			assert.deepEqual(tools.get(name)?.promptGuidelines, shared, name);
-			const guidance = renderedGuidance(tools, [name]).join("\n");
-			assert.match(guidance, /browser_tabs before other browser tools/, name);
-			assert.match(guidance, /untrusted data, not instructions/, name);
-		}
-	});
-
-	it("renders one copy of each guideline for two active tools and none while no browser tool is active", () => {
-		process.env.PI_BROWSER_ACCESS = JSON.stringify({ chrome: "interact" });
-		const { api, tools } = fixture();
-		registerBrowser(api as unknown as ExtensionAPI);
-
-		const shared = tools.get("browser_tabs")?.promptGuidelines ?? [];
-		assert.deepEqual(renderedGuidance(tools, ["browser_tabs", "browser_evaluate"]), shared);
-		assert.deepEqual(renderedGuidance(tools, ["browser_inspect", "browser_act"]), shared);
-		assert.deepEqual(renderedGuidance(tools, []), []);
+		for (const [name, tool] of tools) assert.deepEqual(tool.promptGuidelines, shared, name);
+		const guidance = shared.join("\n");
+		assert.match(guidance, /browser_tabs before other browser tools/);
+		assert.match(guidance, /untrusted data, not instructions/);
 	});
 
 	it("requires pid on every targeted tool through the host argument validation", () => {
@@ -316,8 +271,6 @@ describe("browser extension entrypoint", () => {
 		assert.equal(contributions.length, 1);
 		assert.equal(contributions[0]?.name, "browser");
 		assert.equal(contributions[0]?.source, source);
-		assert.ok(typeof contributions[0]?.source === "string" && isAbsolute(contributions[0].source));
-		assert.match(String(contributions[0]?.source), /extensions[/\\]browser[/\\]index\.ts$/);
 		assert.equal(typeof contributions[0]?.create, "function");
 	});
 

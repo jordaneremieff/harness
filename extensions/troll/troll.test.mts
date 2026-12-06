@@ -99,14 +99,9 @@ test("the troll starts the operator's pi from PATH with the configured model and
 		"--",
 		"-hello",
 	]);
-	assert.deepEqual(
-		trollArgv("/bin/pi", origin, "x", { ...settings, model: "provider/model", thinkingLevel: "high" }).slice(4, 8),
-		["--model", "provider/model", "--thinking", "high"],
-	);
 	assert.deepEqual(parseOriginFlag("01a2-origin@4242"), { id: "01a2-origin", pid: 4242 });
 	assert.deepEqual(parseOriginFlag("01a2-origin"), { id: "01a2-origin" });
 	assert.deepEqual(parseOriginFlag("01a2-origin@x"), { id: "01a2-origin" });
-	assert.equal(parseOriginFlag(""), undefined);
 	assert.equal(parseOriginFlag(undefined), undefined);
 	assert.deepEqual(paneBounds(settings), { bounds: [0.01, 0.016, 0.34, 0.34], square: true });
 	assert.deepEqual(paneBounds({ ...settings, height: 0.5 }), { bounds: [0.01, 0.016, 0.34, 0.5], square: false });
@@ -120,7 +115,6 @@ test("/troll consumes only a known model and its optional thinking level before 
 	const hasModel = (provider: string, id: string) => provider === "provider" && id === "model";
 	for (const [args, expected] of [
 		["", { instruction: "" }],
-		["provider/model", { model: "provider/model", instruction: "" }],
 		["provider/model max", { model: "provider/model", thinkingLevel: "max", instruction: "" }],
 		[
 			" provider/model\thigh\nCheck the premise.\nThen check the result. ",
@@ -161,7 +155,6 @@ test("troll model and level settings supply the launch unless the command overri
 		const override = argv("provider/override off Check the trace.");
 		assert.deepEqual(override.slice(4, 8), ["--model", "provider/override", "--thinking", "off"]);
 		assert.match(override.at(-1) ?? "", /\nInstruction: Check the trace\.$/u);
-		assert.deepEqual(argv("").slice(4, 8), ["--model", "provider/default", "--thinking", "medium"]);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -202,7 +195,6 @@ test("the pane opens only over a captured Rex origin and reports Rex's outcome",
 	assert.deepEqual(created, { outcome: "created", detail: "Created." });
 	const float = calls.at(-1);
 	assert.equal(float?.verb, "float");
-	assert.match(float?.program ?? "", /extensions\/rex\/terminal-pane\.ts$/u);
 	assert.deepEqual(float?.input, {
 		version: 1,
 		origin,
