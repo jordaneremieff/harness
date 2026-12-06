@@ -402,7 +402,7 @@ it("retains one own-budget notice at the first crossing of a context episode", (
 				customType: PLANNING_BUDGET_NOTICE,
 				display: true,
 				content:
-					"Context use reached 300000 tokens at 2030-01-01T00:00:00.000Z, at or above the planning budget of 300000 for acme/model-x. The budget is a planning preference, not a limit.",
+					"Context use reached 300000 tokens at 2030-01-01T00:00:00.000Z (planning budget: 300000 for acme/model-x). If work remains, compact before the next large read or tool batch; use agent_compact if available. Otherwise finish.",
 				details: {
 					tokens: 300_000,
 					budget: 300_000,

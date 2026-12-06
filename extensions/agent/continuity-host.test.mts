@@ -554,7 +554,7 @@ it("records one active window report and one budget report for a model-origin ow
 	const entries = await reader.root().entries({}, 60, undefined, context);
 	const notices = entries.items.filter((entry) => entry.kind === PLANNING_BUDGET_NOTICE_KIND);
 	assert.equal(notices.length, 1);
-	assert.match(JSON.stringify(notices[0].model), /at or above the planning budget of 1000/u);
+	assert.match(JSON.stringify(notices[0].model), /planning budget: 1000.*compact before the next large read/u);
 });
 
 it("retains a real task hook failure without changing the conversation's observed state", {

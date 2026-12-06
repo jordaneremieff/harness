@@ -364,10 +364,7 @@ it("retains one own-budget notice per context episode in a real session", { time
 	f.script.push({ text: "CROSSING", tokens: 70000 });
 	await f.prompt("Second input");
 	assert.equal(notices().length, 1);
-	assert.match(
-		notices()[0],
-		/^Context use reached 70000 tokens at \d{4}-\d{2}-\d{2}T[\d:.]+Z, at or above the planning budget of 60000 for agent-test\/model\. The budget is a planning preference, not a limit\.$/u,
-	);
+	assert.match(notices()[0], /planning budget: 60000 for agent-test\/model.*compact before the next large read/u);
 	f.script.push({ tool: ["probe", {}], tokens: 80000 }, { text: "STILL_ABOVE", tokens: 90000 });
 	const run = (await f.prompt("Third input")).map((request) => conversation(request.messages));
 	assert.equal(notices().length, 1, "one episode has one notice");

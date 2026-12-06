@@ -34,5 +34,5 @@ export function planningBudgetSelfId(headId: number, runId: number): string {
 }
 /** The caller retains this text once; it does not replace a per-request suffix. */
 export function planningBudgetSelfBody(tokens: number, budget: number, model: string, observedAt: number): string {
-	return `Context use reached ${tokens} tokens at ${new Date(observedAt).toISOString()}, at or above the planning budget of ${budget} for ${model}. The budget is a planning preference, not a limit.`;
+	return `Context use reached ${tokens} tokens at ${new Date(observedAt).toISOString()} (planning budget: ${budget} for ${model}). If work remains, compact before the next large read or tool batch; use agent_compact if available. Otherwise finish.`;
 }
