@@ -1151,6 +1151,7 @@ export class Workspace {
 			const row = this.#request(thread);
 			if (state === "queued") {
 				if (row?.request_id === requestId || !this.#threadSize(thread)) return false;
+				if (row && activeRequest(row)) throw new EditorError("The first request is still open.", "conflict");
 				const { id, label, kind } = by;
 				this.#sql(`INSERT INTO thread_requests (thread, request_id, state, participant, at) VALUES (?, ?, 'queued', ?, ?)
 					ON CONFLICT (thread) DO UPDATE SET request_id = excluded.request_id, state = excluded.state,

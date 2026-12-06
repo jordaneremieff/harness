@@ -459,10 +459,14 @@ test("only a reply from the selected participant for the active request suppress
 	assert.equal(store.setRequest(id, "first", "queued", recipient), true);
 	assert.equal(requestHeader(peer, id).requestState, "queued");
 	assert.deepEqual(requestHeader(peer, id).requestBy, recipient);
+	assert.throws(() => peer.setRequest(id, "next", "queued", recipient), /first request is still open/);
 	assert.equal(peer.setRequest(id, "first", "working", sameLabel), false);
 	assert.equal(peer.setRequest(id, "first", "working", recipient), true);
 	assert.equal(peer.setRequest(id, "first", "working", recipient), false);
 	assert.equal(store.recordRequestFile(id, "first", "first-file"), true);
+	assert.throws(() => peer.setRequest(id, "next", "queued", recipient), /first request is still open/);
+	assert.deepEqual(requestHeader(peer, id).changedFiles, ["first-file"]);
+	assert.equal(store.finishRequest(id, "first", recipient, "First answer"), true);
 	assert.equal(store.setRequest(id, "next", "queued", recipient), true);
 	assert.equal(requestHeader(peer, id).changedFiles, undefined);
 	assert.equal(store.finishRequest(id, "first", recipient, "Old answer"), false);
@@ -474,6 +478,7 @@ test("only a reply from the selected participant for the active request suppress
 	assert.equal(peer.finishRequest(id, "next", recipient, "Duplicate answer"), false);
 	assert.deepEqual(messages(store, id), [
 		"Question",
+		"First answer",
 		"Old explicit reply",
 		"Someone else with the same label",
 		"Automatic answer",

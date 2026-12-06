@@ -234,6 +234,9 @@ export async function startPaneService(config: PaneConfig) {
 		const id = field(input, "id", 128);
 		const to = field(input, "to", 256);
 		const message = field(input, "message", 8192);
+		await refreshMembers();
+		const recipient = live.find((p) => p.id === to);
+		if (!recipient) throw Error("The selected conversation is no longer connected to this folder.");
 		const thread = store.run({ op: "thread", id }, "You", true);
 		const item: Invitation = {
 			id: randomUUID(),
@@ -242,14 +245,11 @@ export async function startPaneService(config: PaneConfig) {
 			doc: String(thread.doc ?? ""),
 			quote: shorten(String(thread.quote ?? ""), 8192),
 			message,
+			target: thread.target as Invitation["target"],
 		};
-		if (thread.target) item.target = thread.target as Invitation["target"];
+		if (!store.setRequest(id, item.id, "queued", recipient)) throw Error("Editor did not queue the request.");
 		draftContext(store, thread, item);
-		await refreshMembers();
-		const recipient = live.find((p) => p.id === to);
-		if (!recipient) throw Error("The selected conversation is no longer connected to this folder.");
 		const warning = postRequestText(id, thread, message);
-		store.setRequest(id, item.id, "queued", recipient);
 		await publishRequest(id, item.id);
 		try {
 			await invite(store.dir, to, item);
