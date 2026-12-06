@@ -682,10 +682,8 @@ public final class ReaderModel {
         case "readClipboard": return ["text": platform.readText() ?? ""]
         case "openLink":
             if let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                pendingExternalURL = url
-                _ = try? await sendEnvelope(["v": 1, "type": "notice", "tone": "info", "text": "Open \(href) in your browser?", "actions": [["id": "confirmExternal", "label": "Open in Browser"]]])
+                post("The reader did not open this link: \(href)", kind: .info)
             }
-        case "confirmExternal": confirmExternal()
         case "returnFocus": await returnToTerminal()
         case "showRevision": if let n = args["n"] as? Int { await showRevision(n) }
         case "showLatest": await refresh()
@@ -1308,7 +1306,7 @@ public final class ReaderModel {
         case .focused:
             return (result.application == .activated ? "Rex is in front with the terminal pane selected." : "\(front) The terminal pane was selected in Rex.", result.application == .activated ? .info : .warning)
         case .stale(let detail):
-            return ("\(front) The original pane no longer exists: \(detail)", .warning)
+            return ("\(front) The original pane target is stale: \(detail)", .warning)
         case .unavailable(let reason):
             return ("\(front) Pane selection was not available: \(reason)", result.application == .activated ? .info : .warning)
         }

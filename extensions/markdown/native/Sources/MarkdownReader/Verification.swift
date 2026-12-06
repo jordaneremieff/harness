@@ -3040,8 +3040,7 @@ struct Context {
             let rendered = shown && view.count == 7 && view[0] as? String == "none" && view[1] as? String == "Install" && view[2] as? Int == 0
                 && view[3] as? String == "one" && view[4] as? String == "https://example.org/g" && view[5] as? Int == 1 && view[6] as? String == "true"
             _ = await js(model, "document.querySelector('[data-role=\"code-rendered\"] a.ext').click(); return true;")
-            let asked = await wait(seconds: 3) { model.pendingExternalURL?.absoluteString == "https://example.org/g" }
-            model.pendingExternalURL = nil
+            let linkRefused = await externalLinkRefused(model, href: "https://example.org/g")
             CheckRunner.checkPasteboard.clearContents()
             _ = await js(model, "document.querySelectorAll('figure.code')[1].querySelector('[data-role=\"code-copy\"]').click(); return true;")
             let copied = await wait(seconds: 3) { CheckRunner.checkPasteboard.string(forType: .string) == literal }
@@ -3101,11 +3100,21 @@ struct Context {
             await model.sendCommand("escape")
             let backToReading = await wait(seconds: 3) { (await js(model, "return document.getElementById('app').dataset.mode;") as? String) == "reading" }
             let edits = [clickedOpen, menuOpen].allSatisfy { $0.count == 2 && $0[0] as? String == "```markdown" && $0[1] as? Int == 12 } && backToReading
-            let pass = syntax && plain == 0 && switcher == [true, false] && rendered && asked && copied && cleanCopy && label?.count == 0 && found?.count == 1
+            let pass = syntax && plain == 0 && switcher == [true, false] && rendered && linkRefused && copied && cleanCopy && label?.count == 0 && found?.count == 1
                 && revealed && keyed && edits && model.snapshot?.source == source
-            return .init(name: name, pass: pass, detail: "chosen syntax: \(chosen); plain spans: \(plain ?? -1); view switch hidden: \(switcher); rendered: \(view); link asked: \(asked); copy exact: \(copied); selected text \(selected.debugDescription); find of a label: \(label?.count ?? -1); find count: \(found?.count ?? -1); source revealed: \(revealed); menu keys: \(keys); click edit: \(clickedOpen); Edit Here: \(menuOpen); back to Reading: \(backToReading)")
+            return .init(name: name, pass: pass, detail: "chosen syntax: \(chosen); plain spans: \(plain ?? -1); view switch hidden: \(switcher); rendered: \(view); link refused: \(linkRefused); copy exact: \(copied); selected text \(selected.debugDescription); find of a label: \(label?.count ?? -1); find count: \(found?.count ?? -1); source revealed: \(revealed); menu keys: \(keys); click edit: \(clickedOpen); Edit Here: \(menuOpen); back to Reading: \(backToReading)")
         } catch {
             return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
+    private func externalLinkRefused(_ model: ReaderModel, href: String) async -> Bool {
+        await wait(seconds: 3) {
+            guard model.pendingExternalURL == nil else { return false }
+            return await js(model, """
+                return [...document.querySelectorAll('[data-role="notice"]')].some(item =>
+                    item.querySelector('.tx')?.textContent === text && item.querySelectorAll('.acts button').length === 1);
+                """, ["text": "The reader did not open this link: \(href)"]) as? Bool == true
         }
     }
 
@@ -3113,11 +3122,10 @@ struct Context {
         do {
             let model = try await openFile("links.md", "[web](https://example.org/a) [inert](file:///etc/hosts)\n", keep: &keep)
             _ = await js(model, "document.querySelector('a.ext').click(); return true;")
-            let asked = await wait(seconds: 3) { model.pendingExternalURL?.absoluteString == "https://example.org/a" }
+            let refused = await externalLinkRefused(model, href: "https://example.org/a")
             let inertIsLink = await js(model, "return document.querySelector('.inert-link').tagName") as? String
-            model.pendingExternalURL = nil
-            let pass = asked && inertIsLink == "SPAN"
-            return .init(name: "external-link-confirmation", pass: pass, detail: "web link asked for confirmation instead of loading: \(asked); file: link rendered as \(inertIsLink ?? "?")")
+            let pass = refused && inertIsLink == "SPAN"
+            return .init(name: "external-link-confirmation", pass: pass, detail: "bare reader refused the web link without an open action: \(refused); file: link rendered as \(inertIsLink ?? "?")")
         } catch {
             return .init(name: "external-link-confirmation", pass: false, detail: String(describing: error))
         }
