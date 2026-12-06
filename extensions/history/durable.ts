@@ -201,7 +201,6 @@ const SEARCH_PARAMETERS = obj(
 			}),
 		),
 		position: opt(POSITION),
-		slot: opt(int({ minimum: 0, description: "Retired cursor coordinate; restart without slot or offset." })),
 		offset: opt(int({ minimum: 0, description: "UTF-16 offset from next; retain with fromId and position." })),
 		maxVisits: opt(int({ minimum: 1, maximum: LIMITS.visits })),
 		maxScanBytes: opt(int({ minimum: 2048, maximum: LIMITS.scanBytes })),
