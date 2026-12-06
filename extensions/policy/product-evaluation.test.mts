@@ -570,7 +570,7 @@ test("a draft completed before a body read leaves one conditional notice at the 
 		await run.call(pillarsBody, { project: false });
 		const projected = await run.project();
 		assert.equal(projected.length, 1);
-		assert.match(projected[0], /If those entries govern a consequential decision/);
+		assert.match(projected[0], /pillars\(\{draft\}\)/);
 		assert.deepEqual(await run.project(), []);
 		assert.equal(run.guidance.length, 1);
 	} finally {

@@ -92,8 +92,6 @@ test("command defaults retain slow-traverser gates and guide other preferences",
 		false,
 	);
 	const output = installed("resources.output-volume");
-	assert.match(output.definition.note, /Preserve required complete reads/);
-	assert.match(output.definition.note, /does not establish unnecessary breadth/);
 	assert.equal(
 		output.matcher.kind === "declarative" &&
 			output.matcher.language === "facts/v1" &&

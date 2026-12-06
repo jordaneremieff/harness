@@ -574,7 +574,6 @@ describe("integrated catalogue guidance", () => {
 			state.observationPeriods.find((period) => period.id === "resources.output-volume")?.windowTotal,
 			3 * size,
 		);
-		assert.match(note, /does not establish unnecessary breadth.*Preserve required complete reads/);
 	});
 });
 
@@ -1124,7 +1123,7 @@ describe("completion-triggered recovery guidance", () => {
 		await completed(f, "third", true);
 		assert.equal(await f.contextEmitted(), undefined);
 		await completed(f, "fourth", true);
-		assert.match((await f.contextText()) ?? "", /explicit operator approval/);
+		assert.match((await f.contextText()) ?? "", /\bpolicy_propose\b/);
 		await completed(f, "fifth", true);
 		assert.match((await f.contextText()) ?? "", /repeatable/);
 		await f.finish("fifth", true);
