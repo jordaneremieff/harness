@@ -1,14 +1,8 @@
 # Markdown Reader (native Mac app)
 
-The reader displays Markdown responses, published documents, captured file snapshots,
-private drafts and explicitly opened local files. Its interface is one web page inside
-an AppKit window. The native shell owns documents, cmark rendering, recovery, saves,
-publication, terminal placement and system services. The page owns reading, writing,
-selection, Undo, find, outline, menus, comments and overlays.
-
-Captured responses and file snapshots never change. Their first edit creates a private
-copy. Published documents and files explicitly opened for editing retain their destinations.
-The page holds no durable state.
+See the [Markdown extension](../README.md) for document types, editing and live tools.
+The reader uses one web page in AppKit. Native code owns documents, rendering, recovery,
+saving and system services. The page owns the interface and holds no durable state.
 
 ## Runtime and structure
 
@@ -26,63 +20,21 @@ The package's only external dependency is the pinned swift-cmark parser.
 | `MarkdownReader` | application entry, AppKit windows, page-to-mirror integration, live protocol, menus and check modes |
 | `markdown-core` | headless reference inventory |
 
-The page assets live in `web/` and ship at `Contents/Resources/web/`.
-The host uses `WKWebView` directly, not SwiftUI `WebView` or `WebPage`.
-Its non-persistent data store retains no browsing session. Background drawing and
-back/forward gestures are disabled. The native paper colour appears behind the page.
-The page uses the [Catppuccin](https://github.com/catppuccin/catppuccin) palette, with colours
-assigned by its style guide: Latte in the light appearance and, in the dark appearance, the
-flavour chosen under Text and appearance: Frappé (the default), Macchiato or Mocha. The palette
-comes from the harness's shared theme assets (`assets/themes/`): the build copies
-`catppuccin.css` into the page and `catppuccin.json` (the base colours) beside it, and
-`web/styles/tokens.css` maps the page's own tokens to the palette's roles, including the
-legibility-adjusted text colours. The choice of appearance (System, Light or Dark) and of dark
-flavour is the machine's shared pane appearance, one file, `<agentDir>/pane-appearance.json`, that
-[the pane appearance convention](../../../docs/conventions/pane-appearance.md) defines. The install
-records its path as `paneAppearance` in `build.json`; the app watches the file, so a choice made in
-another reader window or another app that follows the convention reaches every open page within
-about a second. Check modes keep the choice in memory. The appearance in force also sets the
-application's appearance, so the web view's colour scheme and the native paper behind the page
-agree with the page's choice; the paper takes the base colour of the flavour in force.
-The chrome shares one scale in `tokens.css`: control heights (`--ctl`, `--ctl-s`), spacing
-(`--sp-*`), nested radii (`--r-s`, `--r`, `--r-l`, `--r-xl`) and one icon line weight
-(`--icon-stroke`, drawn at the same width at every icon size).
-An agent's answer in an Ask card is Markdown rendered with the document's renderer, as text that
-belongs to no file: no raw HTML, and images as placeholders. Expand discussion gives the whole exchange the document's reading measure and keeps the follow-up field in view.
-Code blocks whose language label the page knows, such as TypeScript, Swift, JSON, shell, Python,
-YAML, CSS, HTML, SQL, Rust, Go and diff, take the style guide's syntax colours by role: keywords,
-strings with their escapes and interpolated code, numbers, comments, types, functions, parameters,
-members, builtins, operators and delimiters. An unlabelled block that parses as JSON or reads as a
-shell transcript is coloured as one. `web/app/ui/highlight.ts` wraps the existing text in spans, so
-the visible text and its source offsets stay unchanged; other blocks stay plain.
-The label of a block opens a menu of those syntaxes, kept by `web/app/ui/code-views.ts`. Like the
-context menu, it takes no focus, so an open block keeps its caret; keys reach it while it is open. A
-choice recolours that block in the page only and lasts while the block's text is unchanged. A block
-coloured as Markdown also switches between its source and a rendered view. Native renders that view
-with the document renderer as detached text, which has no folder: its images stay placeholders
-without assets, actions or indexes. The page removes ids from the view, and its fragment links do
-nothing. The controls and the view carry `data-reader-control`, so the text index, find and source
-offsets cover the source alone; a find match in a rendered block shows the source again. The view
-has no source positions, so editing it opens the block at the first character of its code.
-A label that the reader adds to the document, such as a code block's language or an image
-placeholder's state, is a `data-label` attribute that `web/styles/document.css` draws. It is not
-document text, so find, selection, copy and the native text map skip it. Controls inside the
-document cannot be selected, so a selection's copy and its Ask quote carry document text only; the
-rendered view of a code block stays selectable.
-Prose keeps a reading measure. A code block or table whose unwrapped width exceeds that measure
-takes the whole width beside the prose, up to about 120 columns of code, so its lines scroll or
-wrap only where the page runs out. In a window narrower than 1100 points the outline opens as a
-sheet over the page instead of a docked column.
-The first mouse click reaches the page without activating the application.
-A standalone window uses the same page with transparent title-bar chrome.
+The page ships at `Contents/Resources/web/` and runs in a non-persistent WKWebView.
+The same page serves the pane and the standalone window. The first click reaches the page
+without activating the application.
 
-The reader interface never runs in another browser. A platform feature is used when
-this WebKit supports it, verified by check mode on the build machine. A feature that
-this WebKit lacks, such as `EditContext`, interest invokers, `popover="hint"`,
-`requestIdleCallback`, `scheduler.yield` or the HTML Sanitizer API, is not used, or is
-feature-detected with an equivalent fallback. GoogleChrome's
-[modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance) supplies
-pattern guidance; compatibility is checked against this WebKit, not Chrome.
+The native paper and the page use the [shared pane appearance](../../../docs/conventions/pane-appearance.md).
+The app reads the path from `build.json` and follows changes while open. Check modes keep
+appearance in memory.
+
+The page labels and controls do not contribute to source offsets, search, or copied
+passages. The rendered view of a Markdown code block uses the native renderer with no
+folder, assets or targetable fragment links. Find and editing still refer to the block's
+source. Ask replies use the same detached rendering.
+
+The interface targets system WebKit. Features it does not implement are either unused or
+feature-detected with a fallback. The production page is exercised by `--verify`.
 
 ## Bridge and exact source
 
@@ -120,11 +72,9 @@ the web view an Undo selector.
 
 ## Reading, writing and collaboration
 
-One lock selects Reading or Writing. Reading clicks select, navigate or scroll; they never
-edit. An edit open starts in Writing. A retained draft restores its lock, with Writing as the
-default. Every plain document open, including published documents and captured sources,
-starts in Reading. Native stores lock choices only for drafts. Changing the lock alone
-creates no copy.
+The [live collaboration contract](../README.md#live-collaboration) describes opening locks,
+visible buffers and exact edits. The reader persists lock choices only for drafts. Changing
+the lock alone creates no copy.
 
 The page reports the passage the person currently holds. Native refuses an overlapping
 agent apply or claim with `busy`, reason `held`, and a message that names the UTF-16 range.
@@ -143,17 +93,9 @@ first rendered view before it joins the connected inventory. A failed start exit
 nonzero and prints the diagnostic in the terminal. The workspace and live document
 UUID identify the buffer; neither is a stored document ID.
 
-The reported `view` describes the displayed page, not a background editor. It includes
-Reading or Writing, the kind of document, its dirty and conflict flags and the stored
-identity when applicable. `follows` describes eligibility to follow future revisions,
-not confirmation that a particular revision arrived. A dirty editor's stored revision
-is a base, not its current text; a private copy is not its source publication. Read
-returns the visible buffer. Apply validates its
-base generation and digest, then sends `agentApply` to the page. The page returns `edits`
-with the same operation identity. Native answers `applied` only after the mirror and
-recovery contain that change. Replays retain the operation identity and input digest;
-a different edit never reuses an accepted identity. Stale, busy, closed, error and
-uncertain outcomes remain distinct.
+The reported `view` describes the visible page. `follows` means eligibility to follow newer
+revisions, not confirmation that a revision arrived. Native returns `applied` only after
+its mirror and recovery accept the edit.
 
 When a published draft is clean, the reader installs an external revision as a
 complete snapshot, not an agent edit. The page checks the previous presentation
@@ -204,36 +146,14 @@ same passage. A replaced or ambiguous passage keeps its quote and authored revis
 when known, not a highlight on matching words elsewhere. A batch sends the rendered quote
 for a passage it cannot locate. Open review items and pending
 comments can keep marks even after the person dismisses their cards.
-A plain click on a mark in Reading, or the mark's item in the page menu, opens its card
-again; where marks overlap, each further click opens the next card. In a short pane the
-card scrolls its contents without scrolling the composer out of view. If a batch is
-pending, the card stays above the tray so both Send buttons remain accessible.
-A send that does not leave the page always says why. The reason appears in the open card,
-in the batch list when it is open, or in a notice. The text stays where the person wrote it.
-The page names the reason, such as an earlier message that is still on its way, a batch without
-a comment on a passage, a document that has not finished showing, or a batch that changed while the
-reader saved it. A message that never left the page returns to its composer. The Send button of a
-follow-up stays enabled while an earlier message waits, so a click explains the wait.
+The [live collaboration contract](../README.md#live-collaboration) describes mark and batch controls.
+A refusal before dispatch leaves text in the original composer and tells the person why.
 A definite refusal restores the batch with its overall comment. For an unconfirmed request, native returns
 `accepted: false`, `uncertain: true` and a `retryable` boolean. The page shows Retry only
 when `retryable` is true. Retry sends the original request ID and contents so the bridge
 can reconcile the receipt without repeating an accepted submission. A batch follow-up uses
 the single shape and identifies the batch, with its overall comment when it had one, as
 context.
-Only definitely unsent batch comments and their overall comment have private recovery
-when the same stored document reopens in the same conversation. Send and Remove all
-clear active items from recovery and leave parked items intact. Reopening never sends a prompt, restores a delivered batch,
-or treats an uncertain send as new. Recovery does not require a connection token in the
-saved draft. Standalone Ask text and follow-up drafts do not have this reopen guarantee.
-
-Confirmed delivery creates separate review items for the initial question, or for the
-numbered annotations and optional overall comment. Their stable IDs and open or closed
-state belong to the document and conversation across revisions. Closing an item does
-not remove its text or submit a follow-up. A private copy does not inherit its source's
-review items. Agent access is limited to delivered items on an exact handle; it excludes
-pending batches, draft text and follow-up messages. See the [live tool contract](../README.md#live-collaboration)
-for list and item versions.
-
 Each thread keeps its first request identity, while follow-ups receive new request identities.
 Native emits `promptState` with the question and thread identities and the route-reported answer text. A late send receipt cannot hide an answer already in the card. If a running host cannot identify the question, the card does not quote unscoped chat activity as an answer. An agent edit
 names a thread only when one document thread is admitted or active. The page draws the comment
@@ -241,13 +161,15 @@ interface and timeline. The quote is context, not an edit range or instruction.
 
 ### Review comment state
 
-Card visibility, delivery and review status are independent. Closing an unsent annotation or overall comment parks it in its document's private Ask state. Send uses only the active batch. Closing a delivered item removes its mark but never cancels, retries, deletes or interrupts the original thread. Each numbered annotation and the overall comment has its own state.
+Card visibility, delivery and review status are independent. Send uses only the active batch.
+Closing a delivered item removes its mark without changing the original thread.
 
 For a stored document opened from a stable conversation, a separate private recovery file holds the definitely unsent batch, overall text and parked items. It contains no request token, submitted review or reply. Reopening that document from the same conversation restores its pending items without dispatch. Every write checks the previous recovery version. Before first dispatch the reader removes the active batch from that file, retaining only parked items. A definite refusal can return items to the batch; an uncertain delivery cannot restore them as new. Clearing a batch keeps a version marker, not a second copy of its text. Other documents and older hosts without a stable conversation keep pane-only pending state.
 
 After confirmed delivery, the reader retains the submitted comment, quote, authored revision and private passage anchor under `Reviews/` in the reader state directory. It stores no reply transcript, follow-up draft or unconfirmed request there. The stable conversation scope and document identity select one sheet, including across stored revisions and separately launched panes. Local files use their canonical reference. A scratchpad or private copy uses its private draft branch, not the source document's identity. A running host without a stable conversation scope has only the pane's private state. Files and locks have private permissions; sheet writes are atomic. A sheet has a 4 MiB limit and allows up to 16,384 items. A full or unreadable sheet does not evict comments or turn a delivered message into a failed send.
 
-`markdown_live` lists sent items with `comments` and changes an individual item with `setComment` on its exact live handle. Each list continuation checks the same sheet version; each change checks the item's version. A stale write leaves the current state intact. Agents see only the delivered comment and rendered quote, never a private draft or the source anchor used to locate its mark. Status changes notify other reader panes to reload their own matching sheet. The original conversation owns the full reply after a pane closes.
+The [live tool contract](../README.md#live-collaboration) defines list and item versions.
+Status changes notify other panes for the same sheet. The conversation owns the full reply.
 
 ## Recovery, saving and reading state
 
@@ -312,17 +234,10 @@ input has uncommitted or untracked changes (`source`). The editor writer's Node 
 link that resolves to the Node running the build, such as a package manager's stable link,
 so a Node upgrade keeps the writer available.
 
-An install compiles in `build-cache` beside the destination; the checkout keeps no build
-output. The cache serves one checkout at a time: SwiftPM can reuse stale objects when one
-scratch directory serves several package roots, so an install from another checkout first
-empties it. Installs from the same checkout build incrementally. The `test` command still
-builds in the package's own `.build`. An install holds `install.lock` beside the
-destination for its whole run. A second install meanwhile exits with status 75 and changes
-nothing; a lock whose process ended, or that is older than an hour, passes to the next
-install. Under the lock, an install removes staging folders and moved-aside bundles that an
-interrupted install left beside the app. Building does not update a running process. The
-Markdown extension runs this build by itself when the installed app is missing or older than
-the loaded harness; see [Keeping the reader app current](../README.md#keeping-the-reader-app-current).
+Install compilation uses `build-cache` beside the destination; Swift tests use the package's
+`.build`. Concurrent installs refuse with status 75 without replacing the app. The build
+does not update processes that are already running. See
+[Keeping the reader app current](../README.md#keeping-the-reader-app-current).
 
 Check modes use private pasteboard and in-memory reading state:
 
@@ -352,31 +267,20 @@ seconds pass. The offscreen panel is never the system's key window, so the menu 
 validate Command-Option-M against it; the check then sends the menu item's own command and says
 so in its report.
 
-Swift tests cover the bridge and bounds, exact mirror changes, copy-on-first-change,
-lock persistence, live apply retention and claims, page scheme security and menu state.
-The native page fixture tests the bridge, not the production interface. Page tests cover
-history and interaction. A real-pane trial owns composition, VoiceOver,
-first-click, focus return and visible typing latency; an offscreen result does not establish them.
+A real pane trial owns composition, VoiceOver, first click, focus return and visible typing
+latency. An offscreen result does not establish them.
 
 ## Pane mode
 
-The reader runs as the program of its terminal pane and overlays a borderless non-activating
-panel on that pane. Terminal anchoring, stacking, transparent holes, hidden-pane handling,
-terminal loss and bounded shutdown remain native. The pane never activates the reader
-application or claims keyboard focus on load. A person clicks the page to use the keyboard.
-Top-level Escape sends `command returnFocus` and gives focus back to the terminal.
+The [terminal pane convention](../../../docs/conventions/terminal-pane.md) owns placement,
+stacking and focus. The page's top-level Escape returns focus to the terminal.
 
 A pinned open request (`--pane <request path>`) displays its exact revision and digest.
 To open an exact revision without a request file, use
 `--pane --store <store root> <document ID> --revision <n> --digest <sha256:...>`.
-The reader checks the digest before it changes the terminal. `:open <document ID>` is a
-person's terminal control for the current revision. Agents request navigation through
-`markdown_live` on an agent-origin pane in their conversation. The reader checks the
-store and pin, respects a busy or conflicted draft, and waits for the target WebKit page
-to acknowledge its load. Only then does `navigated` identify the new live handle and
-stored revision. An uncertain receipt is not a reason to open a replacement. The placeholder names the displayed
-document, revision and build. A malformed request leaves the current document intact.
-Closing restores the terminal and retains the reading position within the shutdown deadline.
+The reader checks the digest before it changes the terminal. See
+[Reader in a terminal pane](../README.md#reader-in-a-terminal-pane) for navigation,
+refusals, and the separate controls for the person and the agent.
 
 ## Licences
 

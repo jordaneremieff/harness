@@ -1,23 +1,3 @@
-// Builds the Markdown Reader app from this package, signs it ad hoc and installs it at the path
-// of the `markdown.app` setting.
-//
-//   node extensions/markdown/native/build.mts        build, sign and install
-//   node extensions/markdown/native/build.mts test   run the core's Swift test suite
-//
-// The install path is the `markdown.app` setting of the Markdown slice: PI_MARKDOWN_APP, else the
-// `markdown.app` field of <agent dir>/harness.json, else
-// <agent dir>/markdown-reader/Markdown Reader.app. The agent directory is PI_CODING_AGENT_DIR or
-// ~/.pi/agent. The bundle carries build.json, which openers read to tell a
-// missing or incompatible build from a usable one. build.json also records the `markdown.dir`
-// setting as `store`, the store folder that the app's library shows by default,
-// `<agent dir>/pane-appearance.json` as `paneAppearance`, the machine's shared pane appearance
-// (docs/conventions/pane-appearance.md), and the Git commit of the source checkout, which tells an
-// older build from a newer one.
-//
-// An install holds `install.lock` beside the app, so two installs never interleave; a second
-// install exits with status 75 and leaves the app unchanged. Swift build output goes to
-// `build-cache` beside the app; the source checkout keeps none. The cache serves one checkout at
-// a time and starts again empty when an install builds from another checkout.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
