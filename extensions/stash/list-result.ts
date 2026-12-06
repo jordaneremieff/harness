@@ -6,7 +6,7 @@ import { arr, bool, int, lit, nul, obj, opt, str, type Schema, union } from "@ea
 const StringEnum = <T extends readonly string[]>(values: T): Schema<T[number]> => ({ type: "string", enum: values });
 import { STASH_STATES, stateLabel } from "./format.ts";
 import { CHECKPOINT_NOTICE, checkpointMetadata, collectionId, type StashCollection } from "./collection.ts";
-import { SEARCH_LIMITS } from "./search.ts";
+import { SEARCH_LIMITS, SEARCH_SNAPSHOT_CONSISTENCY, type SearchPage } from "./search.ts";
 import type { StashEntry } from "./store.ts";
 import { boundedOutput, MAX_OUTPUT_BYTES, sanitizeTerminalText } from "./text.ts";
 
@@ -99,6 +99,29 @@ export const ListOutputSchema = union([
 	),
 ]);
 
+function searchCoverageText({ coverage, nextCursor }: SearchPage): string {
+	if (coverage.complete) return "complete";
+	const gaps = [];
+	if (nextCursor !== null) gaps.push(`${coverage.next} of ${coverage.candidates} candidates processed`);
+	if (coverage.deferred) gaps.push(`${coverage.deferred} deferred for the output limit`);
+	if (coverage.skippedTotal) gaps.push(`${coverage.skippedTotal} skipped across pages`);
+	const consequence = nextCursor === null ? "skipped records were not searched" : "an empty page is not absence";
+	return `incomplete: ${gaps.join("; ")}; ${consequence}`;
+}
+
+export function searchListText(page: SearchPage): string {
+	return JSON.stringify({
+		collection: page.collection,
+		...(page.provisional ? { provisional: page.provisional } : {}),
+		matches: page.matches,
+		...(page.skipped.length ? { skipped: page.skipped } : {}),
+		coverage: searchCoverageText(page),
+		nextCursor: page.nextCursor,
+		consistency: SEARCH_SNAPSHOT_CONSISTENCY,
+		representation: page.representation,
+	});
+}
+
 export type RecentRecord = {
 	id: string;
 	title: string;
@@ -123,13 +146,14 @@ export function recentListResult(
 	emptyText: string,
 	collection: StashCollection = "handovers",
 ): AgentToolResult<Record<string, unknown>> {
-	const notice = collection === "checkpoints" ? `${CHECKPOINT_NOTICE}\n` : "";
 	if (entries.length === 0)
 		return {
-			content: [{ type: "text", text: `${notice}${emptyText}` }],
+			content: [{ type: "text", text: emptyText }],
 			details: collection === "checkpoints" ? { count: 0, collection, provisional: true } : { count: 0 },
 			structuredContent: recentListContent([], limit, 0, false, collection),
 		};
+	// Keep the same row and truncation boundaries for the structured page.
+	const notice = collection === "checkpoints" ? `${CHECKPOINT_NOTICE}\n` : "";
 	const rows = entries.map((entry) => recentListRow(entry, collection));
 	if (rows[0] && notice) rows[0].text = notice + rows[0].text;
 	const bounded = boundedOutput(
@@ -138,7 +162,7 @@ export function recentListResult(
 	);
 	const page = recentListContent(rows, limit, bounded.outputChars, bounded.truncated, collection);
 	return {
-		content: [{ type: "text", text: bounded.text }],
+		content: [{ type: "text", text: bounded.text.slice(notice.length) }],
 		structuredContent: page,
 		details: {
 			count: entries.length,

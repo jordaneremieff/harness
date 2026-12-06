@@ -25,8 +25,9 @@ export const SEARCH_LIMITS = {
 } as const;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.md$/;
 const DIGEST = /^[a-f0-9]{64}$/;
-const CONSISTENCY =
-	"Membership is checked on each page. Bodies and filters are observations at each read, not a frozen snapshot. Repeat query and filters with nextCursor, even after an empty page. Skipped records prevent complete coverage. Read the selected stash before resuming; search does not activate it.";
+export const SEARCH_SNAPSHOT_CONSISTENCY =
+	"Membership is checked on each page. Bodies and filters are observations at each read, not a frozen snapshot.";
+const CONSISTENCY = `${SEARCH_SNAPSHOT_CONSISTENCY} Repeat query and filters with nextCursor, even after an empty page. Skipped records prevent complete coverage. Read the selected stash before resuming; search does not activate it.`;
 function consistency(collection: StashCollection): string {
 	return collection === "checkpoints" ? `${CHECKPOINT_NOTICE} ${CONSISTENCY}` : CONSISTENCY;
 }

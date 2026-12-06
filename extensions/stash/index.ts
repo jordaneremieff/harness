@@ -61,7 +61,7 @@ import {
 } from "./guidance.ts";
 import { captureHandoverLink, reportHandoverPickup, validThreadId } from "./handover.ts";
 import { captureHint, independentLauncher, launchCreation, readWriterExecution } from "./launch.ts";
-import { emptyListText, ListOutputSchema, recentListResult } from "./list-result.ts";
+import { emptyListText, ListOutputSchema, recentListResult, searchListText } from "./list-result.ts";
 import { loadArchive, loadRecent, loadSelectedPreview } from "./browser-views.ts";
 import type { StashOperations, StashViewState } from "./operator-view.ts";
 import {
@@ -694,22 +694,21 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 					handoverLink,
 				);
 				if (params.checkpoint) {
+					const id = collectionId(record.id, "checkpoints");
 					return {
 						content: [
 							{
 								type: "text" as const,
-								text: `Saved working checkpoint "${safeLine(record.title)}".\n${safeLine(path)}\nDiscover it with stash_list collection checkpoints, then stash_read with that collection and its checkpoint: identifier. It is provisional working material, not a handover pickup.${noticeSuffix(redactions)}`,
+								text: `Saved working checkpoint "${safeLine(record.title)}" as ${id}.${noticeSuffix(redactions)}`,
 							},
 						],
-						details: { id: collectionId(record.id, "checkpoints"), path, checkpoint: true, redactions },
+						details: { id, path, checkpoint: true, redactions },
 					};
 				}
 				reportHandover(pi.events, sessionId, record.id, record.title);
 				const text =
 					[
 						`Stashed "${safeLine(record.title)}" as ${record.id}`,
-						safeLine(path),
-						"",
 						"Resume in a new session:",
 						`  ${resumeCommand(record.id)}`,
 					].join("\n") + noticeSuffix(redactions);
@@ -761,7 +760,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 				if (params.query !== undefined) {
 					const page = await searchStashes(directory, { ...params, query: params.query }, signal);
 					return {
-						content: [{ type: "text" as const, text: JSON.stringify(page) }],
+						content: [{ type: "text" as const, text: searchListText(page) }],
 						details: { ...page },
 						structuredContent: { ...page, matches: page.matches.map((match) => ({ ...match })) },
 					};
@@ -842,7 +841,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 						type: "text" as const,
 						text: [
 							`${result.changed ? "Updated" : "Unchanged"} stash ${result.id}.`,
-							`State: ${result.meta.state} (unchanged).`,
+							`State: ${result.meta.state}.`,
 							`Digest: ${result.digest}`,
 							...(result.redactions.count ? [redactionNotice(result.redactions)] : []),
 						].join("\n"),

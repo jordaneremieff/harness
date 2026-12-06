@@ -538,7 +538,7 @@ describe("stash entrypoint", () => {
 		assert.equal(found.matches[0].source, "checkpoint-owner");
 		assert.equal(found.matches[0].workspace, "/workspace");
 		const read = await tools.get("stash_read").execute("read", { collection: "checkpoints", id: found.matches[0].id });
-		assert.match(read.content[0].text, /Provisional working material/);
+		assert.match(read.content[0].text, /\[Checkpoint checkpoint:/);
 		assert.match(String(read.details.digest), /^[a-f0-9]{64}$/);
 		assert.equal(read.details.provisional, true);
 		assert.equal(await readFile(result.details.path, "utf8"), original);
@@ -1655,8 +1655,8 @@ describe("stash_list content search", () => {
 		assert.equal(page.matches[0].id, record.id);
 		assert.equal(page.matches[0].field, "body");
 		assert.ok(page.matches[0].start > 32 * 1024);
-		assert.deepEqual(result.details, page);
-		assert.deepEqual(result.structuredContent, page);
+		assert.deepEqual(result.details, result.structuredContent);
+		assert.deepEqual(result.details.matches, page.matches);
 		assert.deepEqual(await readFile(path), before);
 		assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 16 * 1024);
 	});

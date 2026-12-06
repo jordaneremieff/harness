@@ -15,7 +15,7 @@ The agent distills an effort into a durable Markdown handover. The extension own
 | `stash_write` | tool | Persist a self-contained handover with project, branch, and session metadata; `checkpoint: true` saves provisional working material in the explicit checkpoints collection. |
 | `stash_preview` | tool | Render the complete redacted Markdown from the same arguments as `stash_write`, without saving a file. |
 | `stash_list` | tool | List recent artifacts or search content in one collection with stateless continuation. Handovers are the default; checkpoints are explicit and provisional. |
-| `stash_read` | tool | Read by exact id or unique prefix in the selected collection without changing lifecycle state. Returns a digest for edits, and for an active handover says that an edit needs `allowActive: true`. Results are capped at 50 KiB or 2000 lines and include the path when truncated. |
+| `stash_read` | tool | Read by exact id or unique prefix in the selected collection without changing lifecycle state. Returns a digest for edits and identifies an active handover beside the digest. Results are capped at 50 KiB or 2000 lines and include the path when truncated. |
 | `stash_edit` | tool | Correct or amend the saved body with revision-checked exact replacements; preserve the title, metadata, and lifecycle. |
 | `stash_complete` | tool | Close an open or active effort with a required concrete outcome. |
 | `stash_rotate` | tool | Archive a stale open or closed effort so it no longer appears in listings or pickup; the file moves to the store's dot-hidden `.trash` directory and remains recoverable. |
@@ -28,7 +28,7 @@ The agent distills an effort into a durable Markdown handover. The extension own
 | `/stash capacity [reset|release]` | command | Inspect capacity, reset request latches, or release the decision and stop gates until compaction. |
 | `/stash budget [<context-tokens> <cost-usd>\|off]` | command | Select, inspect, or disable per-conversation absolute-context and cost notices. |
 
-Pickup is one system action. The command reads the selected artifact and sends it as the next user message through `pi.sendUserMessage()`. The agent does not need to orchestrate a second `stash_read` call. The current working directory is never changed implicitly; the pickup message names both the current workspace and the recorded project, and calls out a mismatch before edits begin. An optional operator note (`/stash get <id> <note…>`, or the browser's `a` key) rides along in the same message as a distinct amendment block placed ahead of the artifact, marked newer than it and authoritative on conflict; the note is trusted operator input, terminal-sanitized, capped at 20,000 characters, and never persisted — the stashed core material stays byte-identical. `stash_write` emits the equivalent fresh-session shortcut:
+Pickup is one system action. The command reads the selected artifact and sends it as the next user message through `pi.sendUserMessage()`. The agent does not need to orchestrate a second `stash_read` call. The current working directory is never changed implicitly; the pickup message names both the current workspace and the recorded project, and calls out a mismatch before edits begin. An optional operator note (`/stash get <id> <note…>`, or the browser's `a` key) rides along in the same message as a distinct amendment block placed ahead of the artifact, marked newer than it and authoritative on conflict; the note is trusted operator input, terminal-sanitized, capped at 20,000 characters, and never persisted — the stashed core material stays byte-identical. `stash_write` reports the saved ID. For a handover it also prints the command to resume it in a new session:
 
 ```bash
 pi "/stash get <id>"
@@ -312,9 +312,12 @@ Search leaves artifact bytes and lifecycle state unchanged.
 
 ## Native structured discovery
 
-`stash_list` declares an explicit `outputSchema` and returns `structuredContent`
-for native codemode callers. Direct calls retain their existing prose and render
-metadata; scripts do not parse that prose.
+`stash_list` returns a structured page to codemode on both the ordinary and
+Durable routes. The model receives prose for recent lists and errors. Search
+pages use compact JSON with matches, skip reasons, a coverage summary, and the
+exact `nextCursor`, including null. Coverage reads `complete` when no candidates
+remain and none were skipped. Scripts receive the full page, not the model's
+text.
 
 Recent results use `kind: "recent"`, `collection`, `provisional`, and `records`
 containing displayed `id`, terminal-safe `title`, and `state` (`open`, `active`,
@@ -332,9 +335,9 @@ reached it, not that another record exists. Recent listing has no cursor and
 measures no store-wide coverage: `nextCursor` and `coverage.complete` are null,
 even for an empty result. Use content search for supported continuation.
 
-Search results expose the existing page object unchanged, with `matches`,
-`skipped`, `coverage`, `nextCursor`, `consistency`, and `representation`. Their
-existing JSON bound, cumulative skips, and empty-page continuation rules apply.
+Structured search pages expose `matches`, `skipped`, `coverage`, `nextCursor`,
+`consistency`, and `representation`. They retain the JSON size limit, cumulative
+skips, and cursors on empty pages.
 Tool-owned validation and store failures return `isError: true` with their error
 text and a structured `{ kind: "error", error, coverage: { complete: false },
 nextCursor: null }` object. Its error string is a bounded terminal-safe prefix.

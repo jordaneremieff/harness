@@ -712,7 +712,7 @@ test("discovers and reads native checkpoints by topic without lifecycle changes"
 	);
 	const read = (await toolResults(h.root)).find((result) => result.name === "stash_read");
 	assert.ok(read && !read.isError);
-	assert.match(read.text, /Provisional working material/);
+	assert.match(read.text, /\[Checkpoint checkpoint:/);
 	assert.match(read.text, /Artifact digest: [a-f0-9]{64}/);
 	assert.equal(await readFile(entry.path, "utf8"), original);
 	assert.equal((await listStashes(h.storeDir)).length, 0);

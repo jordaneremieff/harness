@@ -61,7 +61,7 @@ import {
 	readWriterExecution,
 	type WriterExecution,
 } from "./launch.ts";
-import { emptyListText, ListOutputSchema, recentListResult } from "./list-result.ts";
+import { emptyListText, ListOutputSchema, recentListResult, searchListText } from "./list-result.ts";
 import {
 	CompleteParams,
 	EditParams,
@@ -1024,7 +1024,7 @@ async function searchListResult(
 	const page = await searchStashes(storeDir, params, signal);
 	const data = jsonDetails({ ...page });
 	return {
-		output: [{ type: "text" as const, text: JSON.stringify(page) }],
+		output: [{ type: "text" as const, text: searchListText(page) }],
 		structuredOutput: data,
 		details: data,
 	};
@@ -1203,22 +1203,21 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 				const plan = await publicationPlan(host, storeDir, params, api, context);
 				const { record, path, redactions, archived } = await writeReplayableStash(plan);
 				if (plan.checkpoint) {
+					const id = collectionId(record.id, "checkpoints");
 					return {
 						output: [
 							{
 								type: "text" as const,
-								text: `Saved working checkpoint "${safeLine(record.title)}".\n${safeLine(path)}\nDiscover it with stash_list collection checkpoints, then stash_read with that collection and its checkpoint: identifier. It is provisional working material, not a handover pickup.${redactions.count ? `\n${redactionNotice(redactions)}` : ""}`,
+								text: `Saved working checkpoint "${safeLine(record.title)}" as ${id}.${redactions.count ? `\n${redactionNotice(redactions)}` : ""}`,
 							},
 						],
-						details: { id: collectionId(record.id, "checkpoints"), path, checkpoint: true, redactions },
+						details: { id, path, checkpoint: true, redactions },
 					};
 				}
 				const text = [
 					`Stashed "${safeLine(record.title)}" as ${record.id}`,
-					safeLine(path),
-					"",
 					...(archived
-						? ["The original artifact is archived; its current body and state are preserved."]
+						? [safeLine(path), "", "The original artifact is archived; its current body and state are preserved."]
 						: ["Resume in a new session:", `  ${resumeCommand(record.id)}`]),
 					...(redactions.count ? [redactionNotice(redactions)] : []),
 				].join("\n");
@@ -1302,7 +1301,7 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 						type: "text" as const,
 						text: [
 							`${result.changed ? "Updated" : "Unchanged"} stash ${result.id}.`,
-							`State: ${result.meta.state} (unchanged).`,
+							`State: ${result.meta.state}.`,
 							`Digest: ${result.digest}`,
 							...(result.redactions.count ? [redactionNotice(result.redactions)] : []),
 						].join("\n"),
