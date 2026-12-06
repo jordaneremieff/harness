@@ -19,14 +19,10 @@ identity poisons that lease and refuses the operation. Do not retry, recreate th
 lock or remove shared temporary state after identity loss. Preserve actual partial
 receipts and unpublished batches. A previously published file is not rolled back.
 
-The identity check and namespace syscall are not atomic. An external unlink
-between them still defeats exclusion. This is cooperative exclusion, not fencing
-against another process that removes or replaces the path. Network and remote
-filesystems are unsupported; adapters do not detect filesystem types.
+Exclusion holds only among writers that use this protocol. The identity check
+and namespace syscall are not atomic: an external unlink between them defeats
+exclusion. Network and remote filesystems are unsupported; adapters do not
+check filesystem types.
 
-Exclusion holds only among writers that use this protocol. A writer that does
-not use the protocol is not excluded. Writers never remove the persistent lock
-file.
-
-Pillars, Memory and Policy telemetry each own a slice-local lock adapter and its
-tests. Adapters do not import siblings. There is no shared lock library.
+Pillars, Memory and Policy telemetry each own their lock adapter and tests.
+Adapters do not import siblings. There is no shared lock library.
