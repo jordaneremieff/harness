@@ -152,7 +152,7 @@ it("reads declared open work once for a head, retains it, and keeps the note thr
 	assert.ok(frozen);
 	assert.match(
 		frozen.text,
-		/first request after this context head; each item owes one final report to its replyTo: \n\{"requestId":"request-a","replyTo":"owner","dependsOn":\[\{"sessionId":"worker:2","submissionId":7,"requestId":"task-a"\}\]\}\n\{"requestId":"request-b","replyTo":"owner","dependsOn":\[\]\}\nAn arrived result closes no item/u,
+		/first request after this context head: \n\{"requestId":"request-a","replyTo":"owner","dependsOn":\[\{"sessionId":"worker:2","submissionId":7,"requestId":"task-a"\}\]\}\n\{"requestId":"request-b","replyTo":"owner","dependsOn":\[\]\}/u,
 	);
 	assert.doesNotMatch(frozen.text, /request-closed|state note that stays out/u);
 	assert.deepEqual((await harness.snapshot(ContinuityDoc, conversation.id, context))?.work, {

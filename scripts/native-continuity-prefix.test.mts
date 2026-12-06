@@ -26,7 +26,7 @@ import { checkPromptWindow, windowClock } from "./prompt-window-fixture.mts";
 const extensions = ["agent", "memory", "pillars", "policy", "registry", "slop", "stash"].map((name) =>
 	realpathSync(fileURLToPath(new URL(`../extensions/${name}/index.ts`, import.meta.url))),
 );
-const NOTE = /^Host-held continuity facts from the Agent extension for context head entry (\d+)\./u;
+const NOTE = /^Host-held continuity facts for context head entry (\d+)\./u;
 
 function text(message: Message | undefined): string {
 	if (message === undefined) return "";

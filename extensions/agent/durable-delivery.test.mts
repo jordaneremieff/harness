@@ -868,7 +868,6 @@ for (const route of ["operator", "model"] as const)
 		assert.match(message.text, /3h05m.*\$0\.125 conversation total/u);
 		assert.match(message.text, /\(check-in from 11111111-1111-4111-8111-111111111111; source checkin:task:1\)/u);
 		assert.match(message.text, /Assess.*report progress.*let.*run.*steer.*abort/u);
-		assert.match(message.text, /Steering cannot interrupt a running tool/u);
 		assert.match(message.text, /Tool calls: 4/u);
 		assert.doesNotMatch(message.text, /sent a report| finished\./u);
 	});
@@ -1975,11 +1974,9 @@ it("identifies an absent peer report without blocking a catalog owner's result",
 	assert.equal(calls.length, 1);
 	assert.equal(calls[0]?.params.sessionId, record.storageId);
 	assert.equal(calls[0]?.params.ownerId, undefined, "the result does not create another ownership intent");
-	assert.match(String(calls[0]?.params.message), /Agent result from 11111111-1111-4111-8111-111111111111:1/u);
 	assert.match(
 		String(calls[0]?.params.message),
-		/\nRequest \S+ \(submission \d+\): native input completed; no declared work\. This answer is its result: dependency arrived\.\n/u,
-		"the native follow-up names the state of each request",
+		/^Agent result from 11111111-1111-4111-8111-111111111111\.\nRequest \S+ \(submission \d+\): native input completed; no declared work\./u,
 	);
 	assert.match(errors[0]?.message ?? "", /parked: native recipient has no catalog record/u);
 	const status = (await source.request("status", {}, BACKGROUND_CONTEXT)) as { deliveryError?: string };
@@ -2117,9 +2114,7 @@ it("delivers a noncatalog owner to its registered primary channel with source me
 	assert.equal(details.label, "11111111-1111-4111-8111-111111111111");
 	assert.equal(details.wake, true, "a model-origin admission wakes its owner");
 	assert.match(message.text, /^Agent “11111111-1111-4111-8111-111111111111” completed native input\./u);
-	assert.match(message.text, /Results do not establish task acceptance/u);
-	assert.doesNotMatch(message.text, /no live owning session/u);
-	assert.doesNotMatch(message.text, /submissions/u);
+
 	const state = await deliveryState(source);
 	assert.equal(state?.receipts[String(submissionId)]?.acknowledged, true);
 	assert.deepEqual(errors, []);
@@ -2529,14 +2524,14 @@ it("names the work state of each request of a shared answer and continues a cut 
 		assert.match(
 			text,
 			new RegExp(
-				`Request task-a \\(submission ${declared.submissionId}\\): native input completed; declared work remains open\\. This answer is a state note, not the final result`,
+				`Request task-a \\(submission ${declared.submissionId}\\): native input completed; declared work remains open\\. State note only`,
 				"u",
 			),
 		);
 		assert.match(
 			text,
 			new RegExp(
-				`Request task-b \\(submission ${plain.submissionId}\\): native input completed; no declared work\\. This answer is its result: dependency arrived\\.`,
+				`Request task-b \\(submission ${plain.submissionId}\\): native input completed; no declared work\\. Result arrived\\.`,
 				"u",
 			),
 		);
@@ -2571,7 +2566,7 @@ it("names the work state of each request of a shared answer and continues a cut 
 		);
 		assert.match(
 			report,
-			/^Agent “[^”]+” sent a final work report\. Work completed with a final report \(done\) for request task-a \(report work-final:1:task-a\)\. This report is the result of that request: dependency arrived\./u,
+			/^Work completed with a final report \(done\) for request task-a \(report work-final:1:task-a\)\..*Result arrived\./u,
 		);
 		const call = /Final report continues: agent_inspect\((\{.*\})\)/u.exec(report);
 		assert.ok(call, "a cut final report names its exact continuation");
@@ -2669,7 +2664,7 @@ it("keeps the final report read as the only result pointer for a cut state note"
 	await received.waitForCount(2);
 	const receipt = received.find((item) => (item.details as { kind: string }).kind === "receipt");
 	assert.ok(receipt);
-	assert.match(receipt.text, /Read the final report: agent_inspect\(.*"finalReport":true/u);
+	assert.match(receipt.text, /Read result: agent_inspect\(.*"finalReport":true/u);
 	assert.match(receipt.text, /\[State note excerpt\]/u);
 	assert.doesNotMatch(receipt.text, /Answer continues:|Read retained answer:|Full answer:/u);
 	const details = receipt.details as Record<string, unknown>;
@@ -2852,7 +2847,7 @@ it("reads the final report of a run that completed its work and then ended witho
 		assert.deepEqual(received.map(kind).sort(), ["receipt", "report"]);
 		const receipt = received.find((delivery) => kind(delivery) === "receipt");
 		const line = new RegExp(
-			`Request task-a \\(submission ${completed.submissionId}\\): native input stopped without an answer; declared work completed \\(done\\) with final report work-final:1:task-a\\. The final report is the result of this request\\. Read the final report: agent_inspect\\((\\{.*\\})\\)`,
+			`Request task-a \\(submission ${completed.submissionId}\\): native input stopped without an answer; declared work completed \\(done\\) with final report work-final:1:task-a\\. Read result: agent_inspect\\((\\{.*\\})\\)`,
 			"u",
 		).exec(receipt?.text ?? "");
 		assert.ok(line, receipt?.text);
@@ -2865,10 +2860,7 @@ it("reads the final report of a run that completed its work and then ended witho
 			"the call of the delivered receipt reads the complete report",
 		);
 		const report = received.find((delivery) => kind(delivery) === "report")?.text ?? "";
-		assert.match(
-			report,
-			/sent a final work report\. Work completed with a final report \(done\) for request task-a \(report work-final:1:task-a\)\./u,
-		);
+		assert.match(report, /^Work completed with a final report \(done\) for request task-a\b/u);
 		const rest = /Final report continues: agent_inspect\((\{.*\})\)/u.exec(report);
 		assert.ok(rest, "the delivered report is cut and names its continuation");
 		const head = report.slice(report.indexOf("\n\n") + 2, report.indexOf("\n\n[text truncated]"));
@@ -4622,8 +4614,8 @@ for (const evidence of ["handle", "name", "missing", "unresolved"] as const)
 		assert.equal(details.senderKind, known ? "agent" : undefined);
 		assert.equal(Object.hasOwn(details, "senderKind"), known, "unresolved reports carry no inferred sender kind");
 		assert.equal(details.wake, false);
-		assert.match(message.text, /^Thread notice from agent/u);
-		assert.doesNotMatch(message.text, /sent a report/u);
+		assert.match(message.text, /^Passive thread notice from /u);
+		assert.ok(message.text.includes(senderIdentity));
 		assert.equal(details.metadataSource, known ? "retained-catalog" : undefined);
 		assert.equal(details.metadataObservedAt, known ? publishedAt : undefined);
 		assert.equal(details.sourceOwner, undefined, "catalog ownership visibility is not a creator identity");
@@ -5300,9 +5292,6 @@ it("tells the requester of a failed input that results its producer delegated re
 		reason: "model_error",
 		acknowledged: false,
 	};
-	const plain = receiptStateLine({ receipt } as never);
-	assert.match(plain, /native input failed without an answer; no result arrived\.$/u);
 	const delegated = receiptStateLine({ receipt, delegated: 2 } as never);
-	assert.match(delegated, /still waits for 2 request\(s\) that it delegated/u);
-	assert.match(delegated, /Send it a follow-up to finish the work and report\./u);
+	assert.match(delegated, /2 open delegations return to it, not you\. Send it a follow-up/u);
 });

@@ -34,7 +34,7 @@ import { machineConfig } from "./settings-fixture.mts";
 import { createTestRuntime, testModel } from "./test-runtime.mts";
 import { HOST_CONTRACT } from "./version-contract.ts";
 
-const NOTE = /^Host-held continuity facts from the Agent extension for context head entry ([^.\s]+)\./u;
+const NOTE = /^Host-held continuity facts for context head entry ([^.\s]+)\./u;
 
 export function messageText(message: Message | undefined): string {
 	if (message === undefined) return "";

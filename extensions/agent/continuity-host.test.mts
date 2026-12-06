@@ -44,7 +44,7 @@ import { parseHostMetadata, type HostMetadata } from "./host-protocol.ts";
 import { TASK_HOOK_REPORT_KIND } from "./task-hook-reports.ts";
 import { createTestRuntime, testModel } from "./test-runtime.mts";
 
-const HEADER = /^Host-held continuity facts from the Agent extension for context head entry (\d+)\./u;
+const HEADER = /^Host-held continuity facts for context head entry (\d+)\./u;
 
 function fixtureRoot(t: TestContext): string {
 	const root = mkdtempSync(join(tmpdir(), "continuity-host-"));
@@ -207,7 +207,7 @@ it("keeps one head's note bytes across a host restart and gives a new head a new
 	assert.deepEqual(noteIndexes(before), [s + 1]);
 	assert.match(text(before[s + 1]), /"requestId":"before-restart"/u);
 	assert.ok(
-		recorded.provider[0].includes("Host-held continuity facts from the Agent extension"),
+		recorded.provider[0].includes("Host-held continuity facts for context head entry"),
 		"the provider request carries the note",
 	);
 	await admitted(first, "after-head", 8);
@@ -707,7 +707,7 @@ it("states the declared open work of a context head in its note, unchanged by la
 	assert.equal(
 		work.exec(noteOf(before))?.[0],
 		[
-			"Declared open work of this session at the first request after this context head; each item owes one final report to its replyTo: ",
+			"Declared open work of this session at the first request after this context head: ",
 			JSON.stringify({
 				requestId: "input-1",
 				replyTo: owner,
@@ -717,7 +717,7 @@ it("states the declared open work of a context head in its note, unchanged by la
 	);
 	assert.doesNotMatch(noteOf(before), /waiting for the peer/u, "the item's own note stays in status");
 	assert.ok(
-		noteOf(before).endsWith(`with agent_status(${JSON.stringify({ sessionId: storageId, detail: true })}).`),
+		noteOf(before).endsWith(`agent_status(${JSON.stringify({ sessionId: storageId, detail: true })}).`),
 		"the note names the detailed status call of this exact session",
 	);
 	const selected = (await first.request("status", { sessionId: storageId })) as {
@@ -770,6 +770,6 @@ it("states the declared open work of a context head in its note, unchanged by la
 	assert.ok(noteHead(renewed[noteIndexes(renewed)[0]]) > noteHead(before[s + 1]));
 	assert.equal(
 		work.exec(noteOf(renewed))?.[0],
-		"Declared open work of this session at the first request after this context head; each item owes one final report to its replyTo: none",
+		"Declared open work of this session at the first request after this context head: none",
 	);
 });

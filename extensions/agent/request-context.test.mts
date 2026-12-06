@@ -170,12 +170,17 @@ it("keeps system guidance static across native input order and task text", async
 			agent: await conversation.agent(context),
 			env: undefined,
 			read: harness,
-			shown: {},
+			shown: { "agent-request-context": "Stale requester" },
 		},
 		context,
 	);
-	assert.match(rendered ?? "", /Final answers route automatically/u);
-	assert.doesNotMatch(rendered ?? "", /requester-d|First task|😀/u);
+	assert.match(rendered ?? "", /without replyTo is an event.*needs no answer/u);
+	assert.match(rendered ?? "", /Without a note, read agent_profile; creation does not set the reply route/u);
+	assert.match(
+		rendered ?? "",
+		/steer corrects current work.*followUp adds work in this run.*Cover each answered request/u,
+	);
+	assert.doesNotMatch(rendered ?? "", /requester-d|First task|😀|Stale requester/u);
 });
 
 it("keeps request routes independent of compaction and fork history", async (t) => {
@@ -323,24 +328,6 @@ it("preserves accepted task and native submission routes beyond the new-admissio
 	assert.equal(routes.at(-2)?.requestId, "accepted-task");
 	assert.equal(routes.at(-1)?.requestId, "accepted-input");
 	assert.equal((await readRequestContextPage(harness, conversation.id, context)).omitted, 2);
-});
-
-it("renders stable route guidance across native route changes", async (t) => {
-	const { harness, conversation } = await fixture(t);
-	const agent = await conversation.agent(context);
-
-	const rendered = await requestContextSection(harness).render(
-		{
-			conversationId: conversation.id,
-			agent,
-			env: undefined,
-			read: harness,
-			shown: { "agent-request-context": "Stale requester" },
-		},
-		context,
-	);
-	assert.match(rendered ?? "", /An input without a note has no retained route evidence/u);
-	assert.doesNotMatch(rendered ?? "", /Stale requester/u);
 });
 
 it("notes the first provider input before the delivery link exists and drops its note after native compaction", {

@@ -40,8 +40,8 @@ const frame = {
 	restrictions: "No publication",
 	acceptance: "Review the boundary",
 };
-const NOTE = /^Host-held continuity facts from the Agent extension for context head entry \d+\./u;
-const RAW_PASSIVE = /Passive event fact; no reply or wake is requested\./u;
+const NOTE = /^Host-held continuity facts for context head entry \d+\./u;
+const RAW_PASSIVE = /Passive event; no reply or wake\./u;
 
 /** One storage path with a provider that records the hook chain's final messages; hosts open with the runtime's hook order. */
 async function fixture(t: TestContext, replies: AssistantMessage[] = [], options: Partial<DurableHostOptions> = {}) {
@@ -218,7 +218,7 @@ it("sends three passive thread events as one frozen range after the continuity n
 	);
 	assert.ok(
 		range.endsWith(
-			`Read: agent_collaborate(${JSON.stringify({ action: "read", threadId: peer.threadId, before: 5, limit: 1 })}); follow nextBefore through event 2. Check replyTo for earlier linked message parts.`,
+			`Read: agent_collaborate(${JSON.stringify({ action: "read", threadId: peer.threadId, before: 5, limit: 1 })}); follow nextBefore through event 2.`,
 		),
 		range,
 	);

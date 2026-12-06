@@ -186,7 +186,7 @@ it("spawns a cross-cwd child in an independent storage and delivers its result t
 			assert.equal(found.matches.length, 1, JSON.stringify(found));
 			const excerpt = found.matches[0]?.excerpt ?? "";
 			assert.match(excerpt, /CHILD_RESULT/u);
-			const submission = /\(submissions (\d+)\)/u.exec(excerpt)?.[1];
+			const submission = /\(submission (\d+)\)/u.exec(excerpt)?.[1];
 			assert.ok(submission, excerpt);
 			const result = (await child.request("inspect", { view: "result", submissionId: Number(submission) })) as {
 				answerEntryId: EntryId;

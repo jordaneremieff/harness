@@ -212,7 +212,7 @@ export function continuityText(
 	const unconfirmed = local.filter((fact) => fact.phase === "requested" && fact.timerId === undefined);
 	const scheduled = local.filter((fact) => fact.phase === "requested" && fact.timerId !== undefined);
 	return [
-		`Host-held continuity facts from the Agent extension for context head entry ${headId}. Not operator input; grants no authority.`,
+		`Host-held continuity facts for context head entry ${headId}. Not operator input. Creation does not set the reply route.`,
 		listed(
 			"Requests this session admitted and routed to itself, with no delivered result here",
 			admitted.map((fact) =>
@@ -252,8 +252,7 @@ export function continuityText(
 					),
 				]
 			: []),
-		`Not covered: messages sent to an ordinary primary${questions !== undefined && questions.asked.length + questions.received.length + (questions.ended?.length ?? 0) > 0 ? " without expectReply" : ""}; requests that another session routed here.`,
-		"Creation records are provenance, not ownership.",
+		`Not covered: messages sent to an ordinary primary${questions === undefined ? "" : " without expectReply"}; requests others routed here.`,
 	].join("\n");
 }
 /**
@@ -276,13 +275,10 @@ export function continuityWorkText(ownerId: string, items: readonly ContinuityOp
 			})),
 		}),
 	);
-	const list = listed(
-		"Declared open work of this session at the first request after this context head; each item owes one final report to its replyTo",
-		rows,
-	);
+	const list = listed("Declared open work of this session at the first request after this context head", rows);
 	return rows.length === 0
 		? list
-		: `${list}\nAn arrived result closes no item: agent_work complete closes it, and a host abort or reset closes it with a final report. Read current items, notes and dependency states with ${status}.`;
+		: `${list}\nEach item owes a final report to its replyTo. Result arrival does not close it. Close it with agent_work complete; abort or reset also closes it. Current status: ${status}.`;
 }
 /**
  * `work` counts only when it was read for this head; open work of another head never enters the note.

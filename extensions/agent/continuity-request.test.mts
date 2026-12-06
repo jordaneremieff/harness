@@ -24,7 +24,7 @@ import { continuityRequestHooks, type ContinuityMismatch, type ContinuitySource 
 import { resetConversation } from "./durable-reset.ts";
 
 const OWNER = "owner-storage";
-const HEADER = /^Host-held continuity facts from the Agent extension for context head entry (\d+)\./u;
+const HEADER = /^Host-held continuity facts for context head entry (\d+)\./u;
 type Reply = AssistantMessage | ((request: string) => AssistantMessage);
 type Options = {
 	readonly replies?: Reply[];

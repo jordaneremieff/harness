@@ -159,7 +159,7 @@ it("gives an ordinary session an addressed thread event with its typed read and 
 	await delivered(f.host, 1);
 	const text = f.received[0].text;
 	const call = { action: "read", threadId: thread.threadId, before: 2, limit: 1 };
-	assert.match(text, /^Thread notice from agent/u);
+	assert.match(text, /^Thread notice from /u);
 	assert.ok(text.includes(`Full retained event: agent_collaborate(${JSON.stringify(call)})`), text);
 	assert.doesNotMatch(text, /agent_inspect|\[cut\]|text truncated/u);
 	const page = await readCollaboration(
