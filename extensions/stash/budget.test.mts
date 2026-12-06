@@ -83,9 +83,9 @@ test("notices distinguish estimates, missing cost, recorded cost and budget reac
 	assert.ok(text.startsWith(BUDGET_NOTICE));
 	assert.match(text, /host estimate: 120000 tokens/);
 	assert.match(text, /USD 6\.000000 \/ USD 5 budget \(at or above budget\)/);
-	assert.match(text, /price provenance and coverage are unverified/);
+	assert.match(text, /price provenance and coverage are unverified/i);
 	assert.match(text, /not a billing or quota measurement/);
-	assert.match(text, /an in-flight response is not included/);
+	assert.match(text, /no in-flight response/);
 	assert.match(text, /do not change percentage gates/);
 	const unknown = budgetNotice(budget, { kind: "unavailable" }, ORDINARY_COST);
 	assert.match(unknown, /context tokens: unavailable/);

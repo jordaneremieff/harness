@@ -7,7 +7,6 @@ import { type ExtensionContext, SessionManager, type SessionShutdownEvent } from
 import { CAPACITY_STATE, capacityReset, readCapacityState } from "./capacity.ts";
 import { buildDistillPrompt } from "./distill.ts";
 import { parseFrontmatter, updateFrontmatter } from "./format.ts";
-import { STASH_WRITE_DESCRIPTION } from "./guidance.ts";
 import type { OperatorSource } from "./handover.ts";
 import registerStash from "./index.ts";
 import { type IndependentCommandInput, type IndependentCommandLaunch, readDistillInput } from "./launch.ts";
@@ -39,7 +38,6 @@ function registry(overrides?: Parameters<typeof registerStash>[1]) {
 		return launchReceipt(input);
 	};
 	const tools = new RequiredMap<string, ReturnType<typeof captureTool>>();
-	const guidelines = new Map<string, readonly string[]>();
 	const commands = new RequiredMap<string, ReturnType<typeof captureCommand>>();
 	const shortcuts = new RequiredMap<string, ReturnType<typeof captureShortcut>>();
 	const renderers = new Map<string, unknown>();
@@ -53,7 +51,6 @@ function registry(overrides?: Parameters<typeof registerStash>[1]) {
 		getSettings: () => ({ compaction: { enabled: false } }),
 		registerTool: (tool) => {
 			tools.set(tool.name, captureTool(tool));
-			guidelines.set(tool.name, tool.promptGuidelines ?? []);
 		},
 		registerCommand: (name, command) => {
 			commands.set(name, captureCommand(command));
@@ -96,7 +93,7 @@ function registry(overrides?: Parameters<typeof registerStash>[1]) {
 		},
 	};
 	registerStash(pi, overrides);
-	return { tools, guidelines, commands, shortcuts, renderers, sent, safety, events, pi, launches };
+	return { tools, commands, shortcuts, renderers, sent, safety, events, pi, launches };
 }
 
 it("reports handovers that the session writes, reads, edits or picks up, and never checkpoints", async () => {
@@ -439,14 +436,6 @@ describe("stash entrypoint", () => {
 		assert.ok(commands.has("stash"));
 		assert.deepEqual([...shortcuts.keys()], ["ctrl+alt+s"]);
 		assert.equal(shortcuts.get("ctrl+alt+s").description, "Open the stash browser");
-	});
-
-	it("distinguishes a handover or material context checkpoint from an ordinary turn ending", () => {
-		const { guidelines } = registry();
-		const guidance = guidelines.get("stash_write")?.join("\n") ?? "";
-		assert.match(STASH_WRITE_DESCRIPTION, /handing work to a future session.*when the operator asks to stash/u);
-		assert.match(guidance, /checkpoint: true to preserve working context before material loss/u);
-		assert.match(guidance, /not merely because a turn ends while results are still due/u);
 	});
 
 	it("ignores the shortcut outside TUI without a UI or store access", async () => {

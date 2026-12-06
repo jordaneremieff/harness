@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	parseFrontmatter,
-	resumeCommand,
 	type StashRecord,
 	serializeArtifact,
 	slugify,
@@ -44,12 +43,6 @@ describe("slugify", () => {
 describe("utcTimestamp", () => {
 	it("produces compact sortable UTC", () => {
 		assert.equal(utcTimestamp(new Date("2026-07-24T11:50:30.123Z")), "20260724T115030Z");
-	});
-});
-
-describe("resumeCommand", () => {
-	it("routes a fresh pi session through deterministic /stash get", () => {
-		assert.equal(resumeCommand("20260724T115030Z-test-stash"), 'pi "/stash get 20260724T115030Z-test-stash"');
 	});
 });
 

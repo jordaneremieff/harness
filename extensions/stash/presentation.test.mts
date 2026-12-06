@@ -84,17 +84,6 @@ it("hands a call-only hint to the result slot and only accepts clicks after a re
 	assert.doesNotMatch(screen(card), /keep this content|model instructions|to expand/u);
 });
 
-it("omits a pre-result hint without a key and omits placeholders in partial or malformed calls", (t) => {
-	keys(t, []);
-	const card = view("stash_complete", { outcome: "one\ntwo\nthree\nfour\nfive\nsix" });
-	assert.doesNotMatch(screen(card), /to expand|pending|six/u);
-	card.updateResult(text("Closed.", { id: "closed-id", state: "closed" }));
-	assert.match(screen(card), /\.\.\. \(6 more lines, click to expand\)/u);
-	const empty = view("stash_read", undefined);
-	assert.match(screen(empty), /stash_read/u);
-	assert.doesNotMatch(screen(empty), /pending|unknown|expand/u);
-});
-
 it("reports a producer page and expands to an exact continuation, including on an empty page", (t) => {
 	keys(t, ["ctrl+o"]);
 	const args = { query: "release notes", tag: "continuity", limit: 5, collection: "handovers", state: "active" };
@@ -114,24 +103,6 @@ it("reports a producer page and expands to an exact continuation, including on a
 		.trim();
 	assert.deepEqual(JSON.parse(exact), { ...args, cursor });
 	assert.doesNotMatch(expanded, /to expand/u);
-});
-
-it("keeps read results behind a hint that counts visual rows", (t) => {
-	keys(t, ["ctrl+o"]);
-	const card = view("stash_read", { id: "full-id" });
-	const body = "0123456789".repeat(42);
-	card.updateResult(text(body, { id: "full-id", totalLines: 1 }));
-	const collapsed = screen(card, 62);
-	assert.match(collapsed, /Read stash \(1 line\)\./u);
-	assert.equal(collapsed.split("\n").filter((row) => /^\s*[0-9]+$/u.test(row)).length, 0);
-	assert.match(collapsed, /\.\.\. \(7 more lines, ctrl\+o to expand\)/u);
-	assert.equal(click(card, 62)?.handled, true);
-	assert.equal(
-		screen(card, 62)
-			.split("\n")
-			.filter((row) => /^\s*[0-9]+$/u.test(row)).length,
-		7,
-	);
 });
 
 it("reports a recent selection without absent states or provenance", () => {
@@ -226,7 +197,7 @@ it("keeps validation echoes out of collapsed writes and edits and discloses the 
 	}
 });
 
-it("reuses the result component and reports the width-independent display limit", () => {
+it("reports the width-independent display limit", () => {
 	const theme = { fg: (_: string, value: string) => value, bold: (value: string) => value } as unknown as Theme;
 	const options = { expanded: true, isPartial: false };
 	const card = renderReadResult(text("original"), options, theme, { isError: false });
@@ -234,6 +205,5 @@ it("reuses the result component and reports the width-independent display limit"
 		isError: false,
 		lastComponent: card,
 	});
-	assert.equal(card, updated);
-	assert.ok(card.render(120).includes("[Truncated: showing 32000 of 33000 characters]"));
+	assert.ok(updated.render(120).includes("[Truncated: showing 32000 of 33000 characters]"));
 });

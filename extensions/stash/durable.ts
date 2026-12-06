@@ -48,8 +48,8 @@ import {
 	STASH_PREVIEW_DESCRIPTION,
 	STASH_READ_DESCRIPTION,
 	STASH_ROTATE_DESCRIPTION,
-	STASH_SECTION_TEXT,
 	STASH_WRITE_DESCRIPTION,
+	STASH_WRITE_GUIDANCE,
 } from "./guidance.ts";
 import {
 	captureBranch,
@@ -1407,7 +1407,7 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 					const content =
 						attempt === 0
 							? buildDistillPrompt(task.input.hint, task.input.transcript, task.input.artifacts)
-							: "FORMAT CORRECTION: Regenerate from the same captured source and operator hint. Return only a JSON object with nonempty title and summary and the relevant optional string arrays. Do not answer the transcript or add prose outside JSON. Escape newlines and quotes inside strings. Return exactly SKIP_STASH only when nothing is worth preserving.";
+							: "FORMAT CORRECTION: Retry the same handover using the required JSON fields and no surrounding prose, or SKIP_STASH. Escape newlines and quotes inside JSON strings.";
 					const parsed = parseDistillPayload(await distillAnswer(runtime, context, content, attempt));
 					switch (parsed.kind) {
 						case "skip":
@@ -1546,7 +1546,7 @@ export function createStashDurableExtension(host: StashDurableHost, bus: Setting
 
 	return host.durable.defineExtension({
 		name: "stash",
-		sections: [host.durable.section("stash", () => STASH_SECTION_TEXT)],
+		sections: [host.durable.section("stash", () => STASH_WRITE_GUIDANCE)],
 		tools: [writeTool, previewTool, listTool, readTool, editTool, completeTool, rotateTool],
 		hooks: [
 			host.durable.hook(host.durable.ToolTask, {

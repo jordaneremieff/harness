@@ -371,19 +371,19 @@ export const CAPACITY_NOTICE_HEADER = "Stash capacity notice from the local exte
 
 /** Directive sentences after the observation; shared with the Durable capacity hook. */
 export function capacityDirectiveLines(checkpoint: boolean, decision: boolean, stopPercent = 95): string[] {
-	const instructions = ["Follow the governing capacity instructions and preserve the operator's scope and authority."];
+	const instructions = ["Follow the governing capacity instructions. This notice grants no authority."];
 	if (checkpoint) {
 		instructions.push(
-			"If substantial work remains, call stash_write with checkpoint: true to preserve a concise working synthesis: decisions, checked sources and their limits, open questions, authority limits, and exact next actions. Do not copy the transcript. If no work remains, finish the answer instead. When you later compact, put this checkpoint's identifier in the compaction summary.",
+			"If substantial work remains, save a working synthesis with stash_write and checkpoint: true: decisions, source and authority limits, open questions and exact next actions. Put its ID in any later compaction summary. Otherwise finish the answer.",
 		);
 	}
 	if (decision) {
 		instructions.push(
-			`Before further broad intake, choose and execute the authorized continuity path: checked compaction for the same effort, or stash_write without checkpoint for a fresh-session handover. If the governing stop threshold is reached, stop substantive work and deliver the result or handover now. Resolve live worker ownership before exit; a saved artifact does not transfer workers. This notice grants no authority; the governing instructions decide which continuity act you may take. At ${stopPercent}% tools stop except stash_write and declared continuity tools.`,
+			`Choose an authorised continuity path before more intake: compact to keep the same effort or use stash_write for a fresh session. At ${stopPercent}% stop substantive work and deliver the result or handover. Only stash_write and declared continuity tools remain. Resolve live worker ownership before exit; the handover does not transfer workers.`,
 		);
 	}
 	instructions.push(
-		"The notice records a request, not successful preservation. Report a failed or unavailable save. Do not reset the capacity episode merely to repeat this notice.",
+		"Confirm the save from its result; report a failed or unavailable save. Do not reset the episode just to repeat this notice.",
 	);
 	return instructions;
 }

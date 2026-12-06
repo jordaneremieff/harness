@@ -65,11 +65,14 @@ export function budgetNotice(budget: SessionBudget, context: BudgetContext, cost
 		BUDGET_NOTICE,
 		context.kind === "unavailable"
 			? `Absolute context tokens: unavailable; selected budget ${budget.contextTokens} tokens.`
-			: `Absolute context ${context.kind === "host_estimate" ? "host estimate" : "request estimate"}: ${Math.round(context.tokens)} tokens / ${budget.contextTokens}-token budget (${reached(context.tokens, budget.contextTokens)}). This is not a measured provider payload count.`,
+			: `Absolute context ${context.kind === "host_estimate" ? "host estimate" : "request estimate"}: ${Math.round(context.tokens)} tokens / ${budget.contextTokens}-token budget (${reached(context.tokens, budget.contextTokens)}). Not a provider payload count.`,
 		cost.kind === "unavailable"
 			? `Current-conversation cumulative cost: unavailable (${cost.reason}); selected budget USD ${budget.costUsd}.`
-			: `Current-conversation cumulative recorded cost: USD ${cost.usd.toFixed(6)} / USD ${budget.costUsd} budget (${reached(cost.usd, budget.costUsd)}). Pi uses provider-reported amounts where supported and model-price estimates otherwise; combined price provenance and coverage are unverified. It is not a billing or quota measurement.`,
-		"Cost covers committed responses and tool usage, including compaction attempts; an in-flight response is not included. These notices do not change percentage gates or perform a continuity act.",
+			: `Current-conversation cumulative recorded cost: USD ${cost.usd.toFixed(6)} / USD ${budget.costUsd} budget (${reached(cost.usd, budget.costUsd)}). Price provenance and coverage are unverified; not a billing or quota measurement.`,
+		...(cost.kind === "recorded"
+			? ["Cost includes committed model and tool usage, including compaction, but no in-flight response."]
+			: []),
+		"Notices do not change percentage gates.",
 	].join("\n");
 }
 
