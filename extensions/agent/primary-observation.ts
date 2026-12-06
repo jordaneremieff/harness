@@ -48,10 +48,12 @@ const ExactCursorSchema = obj({
 	byteOffset: int({ minimum: 0 }),
 	offset: int({ minimum: 0 }),
 });
+const PeerKindSchema = union([lit("message"), lit("report"), lit("receipt")]);
 const EntrySchema = obj({
 	...locatorProperties,
 	kind: str(),
 	role: opt(str()),
+	peer: opt(obj({ kind: opt(PeerKindSchema), wake: opt(bool()) })),
 	text: opt(str()),
 	toolNames: opt(arr(str(), { maxItems: 16 })),
 	isError: opt(bool()),
@@ -589,7 +591,20 @@ function project(
 	for (const key of ["targetId", "firstKeptEntryId"] as const) if (id(raw[key])) entry[key] = raw[key];
 	if (raw.type === "branch_summary" && fromId(raw.fromId)) entry.fromId = raw.fromId;
 	if (raw.type === "message" && object(raw.message)) projectMessage(raw.message, entry, result, p);
+	if (raw.type === "custom_message" && raw.customType === "agent.peer") projectPeer(raw, entry, result, p);
 	return entry;
+}
+function projectPeer(raw: Raw, entry: Entry, result: OrdinaryPrimaryObservation, p: Projection): void {
+	const details = object(raw.details) ? raw.details : undefined;
+	const kind = details?.kind;
+	const wake = details?.wake;
+	entry.peer = {
+		...(kind === "message" || kind === "report" || kind === "receipt" ? { kind } : {}),
+		...(typeof wake === "boolean" ? { wake } : {}),
+	};
+	// The Agent sender writes one text string. Raw details and foreign content are not public evidence.
+	const text = safe(raw.content, result, p.textBytes, p.clip, p.scanLimit);
+	if (text) entry.text = text;
 }
 function projectMessage(message: Raw, entry: Entry, result: OrdinaryPrimaryObservation, p: Projection): void {
 	entry.role = String(message.role);
@@ -1225,8 +1240,11 @@ type RenderText = (value: unknown, bytes?: number) => string;
 function formatEntry(entry: Entry, render: RenderText, textBytes: number): string[] {
 	const names = entry.toolNames?.slice(0, 16).map((name) => render(name, 128));
 	const tools = names?.length ? ` tools: ${names.join(", ")}` : "";
+	const peer = entry.peer;
+	const label = peer === undefined ? (entry.role ?? entry.kind) : `peer ${peer.kind ?? "delivery"}`;
+	const wake = peer?.wake === undefined ? "" : ` (wake=${peer.wake})`;
 	const lines = [
-		`${render(entry.timestamp, 64)} ${render(entry.id, 36)} ${render(entry.role ?? entry.kind, 64)}${entry.isError ? " ERROR" : ""}${tools}`,
+		`${render(entry.timestamp, 64)} ${render(entry.id, 36)} ${render(label, 64)}${wake}${entry.isError ? " ERROR" : ""}${tools}`,
 	];
 	if (entry.text) lines.push(render(entry.text, textBytes));
 	if (entry.error) lines.push(render(entry.error, 1024));
