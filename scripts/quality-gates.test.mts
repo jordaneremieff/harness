@@ -82,8 +82,6 @@ test("all quality gates apply throughout the lint scope, including entrypoints a
 		"evals/quality-fixture.mts",
 		"extensions/example/index.ts",
 		"extensions/example/index.test.mts",
-		"prompts/quality-fixture.eval.mts",
-		"prompts/quality-fixture.test.mts",
 		"scripts/quality-fixture.mts",
 		"skills/example/scripts/quality-fixture.mts",
 	];

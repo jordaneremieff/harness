@@ -763,7 +763,7 @@ if (main) {
 		...sourceFiles.map((file) => relative(root, file).replaceAll("\\", "/")),
 	]);
 	for (const file of owned) {
-		if (!/^(extensions|scripts|prompts|transport|evals)\/.*\.(ts|mts)$/.test(file)) continue;
+		if (!/^(extensions|scripts|transport|evals)\/.*\.(ts|mts)$/.test(file)) continue;
 		const path = join(root, file);
 		if (!existsSync(path)) continue;
 		for (const violation of auditSchemaImports(root, path, inventory.analyse(path))) fail(violation);

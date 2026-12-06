@@ -136,7 +136,6 @@ explicit consumers:
   `config/pi/agent/AGENTS.md`. Machines deploy it through the explicit setup
   above; no package manifest entry activates it.
 - `docs/` explains this repository and owns repository conventions.
-- `prompts/` holds maintained evaluation suites and their colocated deterministic tests.
 - `scripts/` contains repository automation.
 
 Run maintained evaluations through the approval-gated
