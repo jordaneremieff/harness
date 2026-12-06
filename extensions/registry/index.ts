@@ -18,12 +18,7 @@ import { settingsReader } from "./configuration.ts";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
-import {
-	REGISTRY_DESCRIPTION,
-	REGISTRY_PROMPT_GUIDELINES,
-	REGISTRY_PROMPT_SNIPPET,
-	RegistryParams,
-} from "./contract.ts";
+import { REGISTRY_DESCRIPTION, RegistryParams } from "./contract.ts";
 import { createRegistryDurableContribution } from "./durable.ts";
 import { lookup, lookupIsError, prepareLookup } from "./lookup.ts";
 import { RegistryOutputSchema } from "./output.ts";
@@ -217,8 +212,6 @@ export default function registerRegistry(pi: ExtensionAPI) {
 		name: "registry",
 		label: "Registry",
 		description: REGISTRY_DESCRIPTION,
-		promptSnippet: REGISTRY_PROMPT_SNIPPET,
-		promptGuidelines: [...REGISTRY_PROMPT_GUIDELINES],
 		exposure: "deferred",
 		parameters: RegistryParams,
 		outputSchema: RegistryOutputSchema,

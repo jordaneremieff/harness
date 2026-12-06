@@ -21,12 +21,7 @@ import { settingsReader } from "./configuration.ts";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { Usage } from "@earendil-works/pi-ai";
 import { calculateContextTokens, type SourceInfo } from "@earendil-works/pi-coding-agent";
-import {
-	REGISTRY_DESCRIPTION,
-	REGISTRY_PROMPT_GUIDELINES,
-	REGISTRY_PROMPT_SNIPPET,
-	RegistryParams,
-} from "./contract.ts";
+import { REGISTRY_DESCRIPTION, RegistryParams } from "./contract.ts";
 import type { ContextSnapshot } from "./host.ts";
 import { type DurableLookupContext, lookup, lookupIsError, type LookupResult, prepareLookup } from "./lookup.ts";
 import { readDurableModels, readSettingsScope, type DurableModelReader } from "./models.ts";
@@ -572,15 +567,9 @@ export function createRegistryDurableContribution(
 				execute: (args, api, context) =>
 					executeLookup(host, configuredSettings, hostEpoch, args as RawParams, api, context),
 			});
-			const guidance = durable.section("registry", (input) =>
-				input.agent.tools.some((candidate) => candidate.name === "registry")
-					? [REGISTRY_PROMPT_SNIPPET, ...REGISTRY_PROMPT_GUIDELINES].join("\n")
-					: undefined,
-			);
 			return durable.defineExtension({
 				name: "registry",
 				tools: [tool],
-				sections: [guidance],
 				hooks: [
 					durable.hook(durable.ToolTask, {
 						afterTool(call, result, api) {

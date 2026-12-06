@@ -118,11 +118,10 @@ describe("Pi adapter", () => {
 		assert.equal(tool.exposure, "deferred");
 		assert.equal(tool.label, "Registry");
 		assert.ok(tool.description.trim().length > 0);
-		assert.ok(tool.promptSnippet?.trim().length);
-		assert.ok(tool.promptGuidelines?.length);
-		assert.ok(tool.promptGuidelines?.every((guideline) => guideline.includes("registry")));
+		assert.equal(tool.promptSnippet, undefined);
+		assert.equal(tool.promptGuidelines, undefined, "the deferred tool's declaration carries its guidance");
 		assert.match(tool.description, /chat model catalog/);
-		assert.match(tool.promptSnippet, /chat models/);
+		assert.match(tool.description, /Use registry when the needed resource/);
 		assert.match(
 			JSON.stringify(RegistryParams.properties.kind),
 			/"description":"Resource kind\. model queries chat models only/,

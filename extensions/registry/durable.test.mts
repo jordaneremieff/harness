@@ -233,16 +233,8 @@ test("durable registry answers model-issued queries from native Durable facts", 
 	for (const listed of extension.tools ?? []) assert.equal(listed.replay, "safe");
 	assert.equal(registration.structuredOutputSchema, RegistryOutputSchema);
 	assert.equal(Object.hasOwn(registration, "outputSchema"), false);
-	const guidance = extension.sections?.[0];
-	assert.ok(guidance);
-	assert.match(
-		(await guidance.render({ agent: { tools: [{ name: "registry" }] } } as never, BACKGROUND_CONTEXT)) as string,
-		/Discover session resources, chat models/,
-	);
-	assert.equal(
-		await guidance.render({ agent: { tools: [{ name: "other" }] } } as never, BACKGROUND_CONTEXT),
-		undefined,
-	);
+	assert.equal(extension.sections, undefined, "the deferred tool's declaration carries its guidance");
+	assert.match(registration.description, /Use registry when the needed resource/);
 
 	const { harness, root } = await open(models, extension);
 	try {

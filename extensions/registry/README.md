@@ -643,7 +643,8 @@ safe default and publish a diagnostic.
 
 A Pi Durable conversation receives the lookup through the native contribution
 the ordinary factory emits on `durable:contribution`. The contribution installs
-the `registry` tool and its prompt section. The tool declares `replay: "safe"`:
+the `registry` tool. The tool is deferred and its description carries its usage
+guidance, so loading it changes no prompt section. The tool declares `replay: "safe"`:
 it only reads host state, so a rerun after process loss repeats no external
 effect and needs no deduplication key.
 
@@ -713,8 +714,7 @@ Documented differences from the ordinary tool:
   failed read leaves it `unavailable`. The estimate adds no trailing entries
   and never reports zero.
 - Durable tool records carry no `promptGuidelines`: the Durable tool registry
-  has no such field, so this contribution renders its guidance as a prompt
-  section instead. Search matches registered names and descriptions only.
+  has no such field. Search matches registered names and descriptions only.
 - Installed Durable tools expose name, description, and parameters. `active`
   reports the resolved `Agent.tools` offered set. `callable` reports membership
   in `Agent.callable`, with `callableEvidence: "durable_agent"`; tools-only and
