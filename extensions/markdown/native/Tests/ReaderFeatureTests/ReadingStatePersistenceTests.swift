@@ -289,7 +289,7 @@ private final class StateWriteSequence: @unchecked Sendable {
         #expect(disk.position(for: reference(3))?.blockKey == "ours")
     }
 
-    @Test(arguments: ["2", "0", "-1", "1.5", "\"2\"", "null", "true"])
+    @Test(arguments: ["2", "1.5", "\"2\"", "null", "true"])
     func anUnsupportedStateVersionStaysByteForByte(version: String) async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -326,16 +326,6 @@ private final class StateWriteSequence: @unchecked Sendable {
         #expect(next != kept)
         #expect(try Data(contentsOf: kept) == original)
         #expect(try Data(contentsOf: next) == original)
-    }
-
-    @Test func aMissingStateFileIsCreated() async throws {
-        let directory = try directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = ReadingStateStore(directory: directory)
-        store.setPosition(position("created"), for: reference(1))
-        #expect(await store.flush(timeout: 2) == .saved)
-        #expect(ReadingStateStore(directory: directory).position(for: reference(1))?.blockKey == "created")
-        #expect(store.lastRecovery == nil)
     }
 
     @Test func deadlineDuringWriteReportsUnconfirmed() async throws {

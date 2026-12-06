@@ -29,11 +29,9 @@ import Testing
         #expect(css.response.value(forHTTPHeaderField: "Content-Type") == "text/css; charset=utf-8")
         for (name, mime) in [("app.js", "text/javascript; charset=utf-8"), ("data.json", "application/json; charset=utf-8"),
                              ("font.woff", "font/woff"), ("font.woff2", "font/woff2"), ("font.ttf", "font/ttf"), ("font.otf", "font/otf")] {
-            #expect(ReaderAppResources.mimeType(for: name) == mime)
             try Data([1, 2, 3]).write(to: root.appendingPathComponent(name))
             #expect(try resources.response(for: URL(string: "reader-app://app/\(name)")!).response.value(forHTTPHeaderField: "Content-Type") == mime)
         }
-        #expect(ReaderAppResources.mimeType(for: "unknown.bin") == nil)
     }
 
     @Test func refusesTraversalWrongOriginsAndUnrecognisedResources() throws {

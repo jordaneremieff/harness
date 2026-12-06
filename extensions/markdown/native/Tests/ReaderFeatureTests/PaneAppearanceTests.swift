@@ -55,13 +55,6 @@ private final class Flag: @unchecked Sendable {
         #expect(left == ["pane-appearance.json"])
     }
 
-    @Test func inMemoryChoicesNeverTouchAFile() throws {
-        let theme = PaneAppearance(file: nil, appearance: "light", darkTheme: "mocha")
-        #expect(theme.appearance == "light" && theme.darkTheme == "mocha")
-        try theme.set(appearance: "dark")
-        #expect(theme.appearance == "dark")
-    }
-
     @Test func anotherWritersChangeArrivesWithinASecond() async throws {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }

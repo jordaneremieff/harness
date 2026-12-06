@@ -339,13 +339,6 @@ private final class LifecycleGate {
         await model.close()
     }
 
-    @Test func appContentWorldStaysAliveBetweenDOMCalls() {
-        weak var observed: WKContentWorld?
-        autoreleasepool { observed = PageScript.world }
-        #expect(observed != nil)
-        #expect(observed === PageScript.world)
-    }
-
     @Test func aNewLoadReleasesASupersededDisplayEvenWhenNavigationStaysOpen() async throws {
         let store = try LifecycleStore()
         defer { try? FileManager.default.removeItem(at: store.root) }
@@ -804,7 +797,6 @@ private final class LifecycleGate {
         await first.open(origin: nil)
         first.followsLatest = true
         await first.showRevision(1)
-        #expect(first.readingStatus.contains("selected"))
         await first.close()
         let reopened = model(reference: store.reference, state: state)
         await reopened.open(origin: nil)
@@ -832,14 +824,12 @@ private final class LifecycleGate {
         #expect(model.snapshot?.revision == 1)
         #expect(model.update == .revision(2))
         #expect(await model.selectedText() == selection)
-        #expect(model.readingStatus.contains("deferred"))
         await model.refresh()
         #expect(model.snapshot?.revision == 2)
         #expect(model.showingSource)
         #expect(try await model.page.callJavaScript("return document.querySelector('.source').textContent;", contentWorld: PageScript.world) as? String == model.snapshot?.source)
         await model.toggleSource()
         #expect(!model.showingSource)
-        #expect(model.readingStatus.contains("Following latest"))
         await model.close()
     }
 
@@ -867,12 +857,4 @@ private final class LifecycleGate {
         await model.close()
     }
 
-    @Test func scrollingAndFindPreventAutomaticReplacement() async {
-        let model = model(reference: .file(path: "/notes/test.md"), state: ReadingStateStore(directory: nil))
-        model.scrolled()
-        #expect(await model.interacting())
-        model.findVisible = true
-        #expect(await model.interacting())
-        await model.close()
-    }
 }

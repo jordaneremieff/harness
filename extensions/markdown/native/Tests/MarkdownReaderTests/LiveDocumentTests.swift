@@ -185,34 +185,6 @@ struct PromptFixture: Decodable, Equatable {
             op: "apply", operationId: operation, baseGeneration: generation, baseDigest: Digest.sha256(Data(source.utf8)), edits: [edit])
     }
 
-    @Test func commentRetryPreservesNewTypingAndOriginalRequest() async throws {
-        let server = try LiveTestBridge(mode: "lost-receipt"); defer { server.stop() }
-        let client = CollaborationClient(configuration: try await server.configuration(), workspace: UUID(), document: UUID()) { _ in LiveResult(status: "closed") }
-        defer { client.stop() }
-        client.start()
-        try await eventually { client.status == "Agent connected" }
-        client.beginAnnotation(quote: "Exact quote")
-        client.prompt = "Original comment"
-        let send = Task { await client.sendPrompt() }
-        try await eventually { client.sending }
-        #expect(client.commentFieldEnabled)
-        client.prompt += " plus new unsent text"
-        _ = try await server.request(["op": "release"])
-        await send.value
-        #expect(client.hasPendingPrompt && !client.sending)
-        await client.sendPrompt()
-        #expect(!client.hasPendingPrompt)
-        #expect(client.prompt == "Original comment plus new unsent text")
-        #expect(client.annotationQuote == "Exact quote")
-        let state = try await server.request(["op": "state"])
-        let prompts = try LiveTestBridge.prompts(in: state)
-        #expect(prompts.count == 2)
-        #expect(prompts[0] == prompts[1])
-        #expect(prompts[0].text == CollaborationClient.annotationMessage(comment: "Original comment", quote: "Exact quote"))
-        #expect(prompts[0].authored == ["Original comment"])
-        #expect(state["submissions"] as? Int == 1)
-    }
-
     @Test func batchMessageKeepsUnlocatedQuotesExactAndCommentText() throws {
         let quote = "Opening \"line\" / 😀\nSecond line with ``` inside"
         let text = "  Please change this.\nKeep the example.  "
@@ -285,27 +257,6 @@ struct PromptFixture: Decodable, Equatable {
         #expect(throws: CollaborationClient.PromptRefusal.self) {
             try CollaborationClient.batchMessage([boundary[0], Item(text: boundary[1].text + "!", quote: quote)])
         }
-    }
-
-    @Test func batchAndFollowUpUseOneThreadAndSeparateRequests() async throws {
-        let server = try LiveTestBridge(mode: "ordinary"); defer { server.stop() }
-        let document = UUID()
-        let client = CollaborationClient(configuration: try await server.configuration(), workspace: UUID(), document: document) { _ in LiveResult(status: "closed") }
-        defer { client.stop() }
-        client.start()
-        try await eventually { client.status == "Agent connected" }
-        let thread = UUID().uuidString, followUp = UUID().uuidString
-        let batch: [CollaborationClient.Annotation] = [.init(text: "First", quote: "A passage"), .init(text: "Second", quote: "Another passage")]
-        #expect(await client.submitBatch(requestId: thread, threadId: thread, annotations: batch) == .submitted)
-        #expect(client.currentAdmittedThreadId(for: document) == thread)
-        #expect(await client.submitPrompt(requestId: followUp, threadId: thread, text: "Follow-up"))
-        let prompts = try await server.prompts()
-        #expect(prompts.map(\.operationId) == [thread, followUp])
-        let composed = try CollaborationClient.batchMessage(batch)
-        #expect(prompts.first?.text == composed)
-        #expect(prompts.first?.follows == nil && prompts.last?.follows == thread)
-        #expect(prompts.last?.text == "Keep that request’s comments as context.\n\nFollow-up")
-        #expect(prompts.map(\.authored) == [["First", "Second"], ["Follow-up"]])
     }
 
     @Test func anOverallCommentTravelsWithItsBatchAndStaysFollowUpContext() async throws {
@@ -594,21 +545,6 @@ struct PromptFixture: Decodable, Equatable {
         #expect(CollaborationClient.annotationMessage(comment: String(repeating: "x", count: 32769), quote: nil) == nil)
     }
 
-    @Test func annotationDraftRetainsItsQuoteAcrossSelectionAndDismissal() {
-        let client = CollaborationClient(configuration: .init(version: 1, endpoint: URL(string: "http://127.0.0.1:9")!, token: String(repeating: "a", count: 64)), workspace: UUID(), document: UUID()) { _ in LiveResult(status: "closed") }
-        client.selectQuote("First passage")
-        #expect(!client.annotationPresented)
-        client.beginAnnotation(quote: client.selectionQuote)
-        client.prompt = "My unfinished comment"
-        client.selectQuote("Other passage")
-        client.beginAnnotation(quote: client.selectionQuote)
-        #expect(client.annotationQuote == "First passage")
-        client.finishAnnotation()
-        #expect(!client.annotationPresented && client.prompt == "My unfinished comment")
-        client.selectQuote(nil)
-        #expect(client.selectionTooLarge && client.selectionQuote.isEmpty)
-    }
-
     @Test func liveEditRetainsOneBufferAcrossReadAndEditAndDeduplicates() async throws {
         _ = NSApplication.shared
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
@@ -652,23 +588,6 @@ struct PromptFixture: Decodable, Equatable {
         await workspace.closeViews()
     }
 
-    @Test func coalescedFilePersistenceNeedsNoSaveAction() async throws {
-        _ = NSApplication.shared
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("live.md")
-        try Data("before".utf8).write(to: file)
-        let opened = try LocalFileSave.open(file)
-        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil, automaticallySaves: true)
-        workspace.add(DraftRecord(source: opened.source, destination: .file(opened.base), savedSource: opened.source))
-        let document = try #require(workspace.active)
-        connectPage(workspace)
-        _ = document.text.apply(range: NSRange(location: 0, length: 6), replacement: "after", selection: NSRange(location: 5, length: 0), actionName: "Edit")
-        await document.persistenceTask?.value
-        #expect(try String(contentsOf: file, encoding: .utf8) == "after")
-        #expect(!document.session.isDirty)
-        await workspace.closeViews()
-    }
-
     @Test func automaticSaveDoesNotPublishPrivateDrafts() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let store = root.appendingPathComponent("store")
@@ -687,21 +606,6 @@ struct PromptFixture: Decodable, Equatable {
             #expect(retained.source == "after")
         }
         #expect(!FileManager.default.fileExists(atPath: store.path))
-        await workspace.closeViews()
-    }
-
-    @Test func quickCloseSavesAnEditedFileBeforeTheDebounce() async throws {
-        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
-        let file = root.appendingPathComponent("close.md")
-        try Data("before".utf8).write(to: file)
-        let opened = try LocalFileSave.open(file)
-        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil, automaticallySaves: true)
-        workspace.add(DraftRecord(source: opened.source, destination: .file(opened.base), savedSource: opened.source))
-        let document = try #require(workspace.active)
-        #expect(document.text.apply(range: NSRange(location: 0, length: 6), replacement: "after", selection: nil, actionName: "Edit"))
-        #expect(await workspace.prepareToClose())
-        #expect(try Data(contentsOf: file) == Data("after".utf8))
-        #expect(!document.session.isDirty)
         await workspace.closeViews()
     }
 

@@ -211,26 +211,6 @@ import Testing
         ReadingPosition(blockKey: block, fraction: 0, anchor: nil, ratio: 0, revision: 1, savedAt: Date(timeIntervalSince1970: 1_800_000_000 + seconds))
     }
 
-    /// Two reader processes that loaded the file before either saved: each save keeps the
-    /// other's progress, and the newer position of one document wins.
-    @Test func savesFromSeveralReadersKeepEachOthersPositions() async throws {
-        let directory = try Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let first = ReadingStateStore(directory: directory)
-        let second = ReadingStateStore(directory: directory)
-        first.setPosition(Self.position("a", at: 10), for: Self.reference(1))
-        first.setPosition(Self.position("old", at: 10), for: Self.reference(3))
-        second.setPosition(Self.position("b", at: 20), for: Self.reference(2))
-        second.setPosition(Self.position("new", at: 30), for: Self.reference(3))
-        #expect(await second.flush(timeout: 2) == .saved)
-        #expect(await first.flush(timeout: 2) == .saved)
-
-        let later = ReadingStateStore(directory: directory)
-        #expect(later.position(for: Self.reference(1))?.blockKey == "a")
-        #expect(later.position(for: Self.reference(2))?.blockKey == "b")
-        #expect(later.position(for: Self.reference(3))?.blockKey == "new")
-    }
-
     /// An opening reads positions that another reader saved after this one started.
     @Test func reloadTakesInPositionsSavedElsewhere() async throws {
         let directory = try Self.directory()

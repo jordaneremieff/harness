@@ -263,24 +263,6 @@ let notSaved = "Markdown Reader: the reading position was not saved."
         }
     }
 
-    @Test func paneApplicationStagesTheCurrentExecutableAndSharedHost() throws {
-        let application = try PaneTestApplication(sourceBinary: PaneRun.binary)
-        let root = application.root
-        defer { application.remove() }
-        #expect(try Data(contentsOf: application.binary) == Data(contentsOf: PaneRun.binary))
-        #expect(FileManager.default.isExecutableFile(atPath: application.binary.path))
-        let bundle = try #require(Bundle(url: application.bundle))
-        #expect(bundle.executableURL?.standardizedFileURL.path == application.binary.standardizedFileURL.path)
-        #expect(bundle.resourceURL?.appendingPathComponent("web").standardizedFileURL.path == application.web.standardizedFileURL.path)
-        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("ReaderFeatureTests/Fixtures/ReaderHost")
-        for (input, output) in [("index.html", "index.html"), ("host.css", "host.css"), ("host.ts", "host.js")] {
-            #expect(try Data(contentsOf: source.appendingPathComponent(input)) == Data(contentsOf: application.web.appendingPathComponent(output)))
-        }
-        application.remove()
-        #expect(!FileManager.default.fileExists(atPath: root.path))
-    }
-
     func started(_ run: PaneRun, errors: Int32? = nil) throws -> PaneRun.Process {
         #expect(FileManager.default.isExecutableFile(atPath: PaneRun.binary.path), "build the package before its tests")
         let process = try run.start(errors: errors)

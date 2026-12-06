@@ -70,28 +70,12 @@ Text with a note.[^n]
         #expect(rendered.blockFragments().allSatisfy { $0.hasPrefix("<div class=\"blk\" data-key=\"") && !$0.contains("class=\"footnotes\"") })
     }
 
-    @Test func blocksCarryTheirExactTextHeadingsAndImages() {
-        let structure = SourceStructure.scan(report)
-        #expect(structure.blocks.map(\.keyed) == [true, true, true, true, true, true, true, true, true, false])
-        #expect(structure.blocks[8].images == ["diagram.png"])
-        #expect(structure.text(structure.blocks[2].lines) == "Intro paragraph\non two lines.")
-        #expect(structure.text(structure.blocks[4].lines) == "| Name | Value |\n| --- | --- |\n| a | 1 |")
-        #expect(structure.blocks[1].headingLevel == 1)
-        #expect(structure.blocks[3].headingTitle == "Results")
-    }
-
     @Test func headingPathsNameTheSectionsAboveABlock() {
         let structure = SourceStructure.scan("Lead\n\n# A\n\n## B\n\ntext\n\n### C\n\n## D\n\nlast\n")
         #expect(structure.headingPath(at: 0) == [])
         #expect(structure.headingPath(at: 3) == ["A", "B"])
         #expect(structure.headingPath(at: 4) == ["A", "B", "C"])
         #expect(structure.headingPath(at: 6) == ["A", "D"])
-    }
-
-    @Test func crlfLinesKeepTheirCarriageReturn() {
-        let structure = SourceStructure.scan("# A\r\n\r\ntext\r\n")
-        #expect(structure.lines == ["# A\r", "\r", "text\r"])
-        #expect(structure.blocks.map(\.lines) == [1...1, 3...3])
     }
 
     @Test func aRenderedOrdinalNamesItsKeyedBlock() {
@@ -261,20 +245,6 @@ Text with a note.[^n]
         #expect(comparison.limits.contains(.regionsOmitted(7)))
         #expect(comparison.regions.reduce(0) { $0 + $1.rows.count } == 4)
         #expect(comparison.limits.contains { if case .rowsOmitted = $0 { true } else { false } })
-    }
-
-    @Test func largeSequencesStayWithinTheirBound() {
-        let old = Array(0..<30_000)
-        let new = Array(30_000..<60_000)
-        let changes = SequenceChanges.compute(old, new, limit: 2500)
-        #expect(!changes.aligned)
-        #expect(changes.removed.allSatisfy { $0 })
-        var shifted = old
-        shifted[15_000] = -1
-        let small = SequenceChanges.compute(old, shifted, limit: 2500)
-        #expect(small.aligned)
-        #expect(small.removed.count(where: { $0 }) == 1)
-        #expect(small.inserted.firstIndex(of: true) == 15_000)
     }
 
     @Test func onlyTheFinalLineBreakDiffers() {

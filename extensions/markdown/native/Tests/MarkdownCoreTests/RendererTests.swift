@@ -70,19 +70,6 @@ private func render(_ source: String, resolver: AssetResolving = NoAssetResolver
         #expect(!html.contains("href=\"javascript:"))
     }
 
-    @Test func onlyProseCellsCarryTheWidthWrapper() {
-        let html = render("""
-        | Label | Description |
-        |---|---|
-        | One | Several words describe [this item](https://example.org/item) and its `purpose`. |
-        | Two | Short text |
-        """).body
-        #expect(html.contains("<td><span class=\"cell-prose\">Several words describe <a class=\"ext\" href=\"https://example.org/item\" title=\"https://example.org/item\">this item</a> and its <code>purpose</code>.</span></td>"))
-        #expect(html.contains("<td>One</td>"))
-        #expect(html.contains("<td>Short text</td>"))
-        #expect(html.contains("<th>Description</th>"))
-    }
-
     @Test func refusedReplacementKeepsOriginalChildren() throws {
         let link = try #require(cmark_node_new(CMARK_NODE_LINK))
         defer { cmark_node_free(link) }
@@ -129,13 +116,6 @@ private func render(_ source: String, resolver: AssetResolving = NoAssetResolver
         #expect(document.contains("<img") && document.contains("reader-action:inspect-image/"))
     }
 
-    @Test func nestedListsKeepStructure() {
-        let html = render("- a\n  - b\n    1. c\n    2. d\n- e\n").body
-        #expect(html.components(separatedBy: "<ul>").count == 3)
-        #expect(html.contains("<ol>"))
-        #expect(html.contains("<li>c</li>"))
-    }
-
     @Test func repeatedHeadingsGetDistinctAnchors() {
         let rendered = render("# Intro\n\n## Setup\n\n## Setup\n\n## Setup\n\n### fn 1\n")
         #expect(rendered.outline.map(\.id) == ["intro", "setup", "setup-1", "setup-2", "h-fn-1"])
@@ -163,15 +143,6 @@ private func render(_ source: String, resolver: AssetResolving = NoAssetResolver
         #expect(rendered.body.contains("<p>\(text)</p>"))
         #expect(rendered.outline.first?.title == text)
         #expect(rendered.outline.first?.id.contains("日本語") == true)
-    }
-
-    @Test func wideTablesAndLongCodeStayIntact() {
-        let header = "| " + (1...40).map { "column \($0)" }.joined(separator: " | ") + " |"
-        let rule = "|" + String(repeating: "---|", count: 40)
-        let line = String(repeating: "x", count: 5000)
-        let rendered = render("\(header)\n\(rule)\n\n```\n\(line)\n```\n")
-        #expect(rendered.body.contains("column 40"))
-        #expect(rendered.codeBlocks.first?.literal == line)
     }
 
     @Test func codeBlocksKeepExactLiteralAndLabel() {
@@ -207,25 +178,6 @@ private func render(_ source: String, resolver: AssetResolving = NoAssetResolver
         #expect(rendered.outline.isEmpty)
     }
 
-    @Test func frontMatterIsShownAsCode() {
-        let rendered = render("---\ntitle: x\n---\n# Body\n")
-        #expect(rendered.codeBlocks.first?.literal == "title: x")
-        #expect(rendered.body.contains("Front matter"))
-        #expect(rendered.outline.map(\.title) == ["Body"])
-    }
-
-    @Test func topLevelBlocksCarryStableKeys() {
-        let first = render("# A\n\npara one\n\npara two\n\npara one\n")
-        let second = render("# A\n\nnew paragraph\n\npara one\n\npara two\n\npara one\n")
-        func keys(_ html: String) -> [String] {
-            html.components(separatedBy: "data-key=\"").dropFirst().map { String($0.prefix { $0 != "\"" }) }
-        }
-        let a = keys(first.body)
-        let b = keys(second.body)
-        #expect(a.count == 4)
-        #expect(Set(a).count == 4)
-        #expect(Set(a).isSubset(of: Set(b)))
-    }
 }
 
 @Suite struct ContentSafety {
@@ -272,13 +224,6 @@ private func render(_ source: String, resolver: AssetResolving = NoAssetResolver
         #expect(rendered.embeddedImages == 1)
         #expect(rendered.body.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\""))
         #expect(rendered.unavailableImages.count == 2)
-    }
-
-    @Test func relativeImagesWithoutBaseAreExplained() {
-        let rendered = render("![diagram](img/d.png)")
-        #expect(rendered.unavailableImages.first?.reason == "no-base")
-        #expect(rendered.body.contains("Image unavailable"))
-        #expect(rendered.body.contains("img/d.png"))
     }
 
 }

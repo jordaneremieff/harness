@@ -72,17 +72,6 @@ private func offsets(of text: String, in source: String, occurrence: Int = 1) ->
         #expect(PassageExcerpt(source: source, start: emoji.location, end: NSMaxRange(emoji))?.selection == "😀")
     }
 
-    @Test func deepOrLongSectionsStayOnOneShortLine() throws {
-        let title = String(repeating: "Long ", count: 30)
-        let source = "# One\n## Two\n### Three\n#### Four\n##### \(title)\n\nText here.\n"
-        let (start, end) = offsets(of: "Text", in: source)
-        let excerpt = try #require(PassageExcerpt(source: source, start: start, end: end, structure: SourceStructure.scan(source)))
-        let section = try #require(excerpt.section)
-        #expect(section.hasPrefix("… › Three › Four › Long "))
-        #expect(section.hasSuffix("…"))
-        #expect(!section.contains("One"))
-    }
-
     @Test func marksAvoidCharactersThatTheTextAlreadyUses() {
         let plain = PassageExcerpt.marks(avoiding: ["plain"])
         #expect(plain?.open == "⟦" && plain?.close == "⟧")

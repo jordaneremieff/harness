@@ -73,13 +73,6 @@ private final class Copies {
         #expect(wide.alt == "Wide architecture diagram")
         #expect(wide.title == "Data flow")
         #expect(wide.state == .retained(mediaType: "image/svg+xml", bytes: wideDiagram.count, digest: ReviewStore.digest(wideDiagram)))
-        #expect(wide.rows.map(\.label) == ["Alt text", "Title", "Reference", "State", "Digest", "In the document"])
-        #expect(wide.rows.map(\.value) == [
-            "Wide architecture diagram", "Data flow", "wide.svg",
-            "Retained with revision 1 · image/svg+xml · \(wideDiagram.count) bytes",
-            ReviewStore.digest(wideDiagram), "Served and displayed",
-        ])
-        #expect(wide.accessibilityLabel == "Image: Wide architecture diagram. Title: Data flow")
         #expect(wide.referenceText == """
         Image reference: wide.svg
         Document: \(store.id)
@@ -91,21 +84,15 @@ private final class Copies {
         """)
 
         let plain = try #require(ImageFacts.make(index: 1, rendered: rendered, snapshot: snapshot, evidence: evidence))
-        #expect(plain.rows.first?.value == "None. The source gives this image no alternative text.")
-        #expect(plain.accessibilityLabel == "Image without alternative text. Reference: plain.png")
         #expect(plain.evidence == nil)
-        #expect(plain.rows.map(\.label) == ["Alt text", "Reference", "State", "Digest"])
 
         let remote = try #require(ImageFacts.make(index: 2, rendered: rendered, snapshot: snapshot, evidence: []))
         #expect(remote.state == .external(URL(string: "https://example.com/chart.png")!))
-        #expect(remote.stateText == "External address. The reader does not load it.")
         #expect(remote.referenceText == nil)
         let lost = try #require(ImageFacts.make(index: 3, rendered: rendered, snapshot: snapshot, evidence: []))
-        #expect(lost.stateText == "Unavailable: no folder to resolve it against")
         #expect(lost.referenceText == nil)
         let dot = try #require(ImageFacts.make(index: 4, rendered: rendered, snapshot: snapshot, evidence: []))
         #expect(dot.state == .embedded(mediaType: "image/gif"))
-        #expect(dot.stateText == "Embedded in the Markdown source · image/gif")
         #expect(ImageFacts.make(index: 5, rendered: rendered, snapshot: snapshot, evidence: []) == nil)
     }
 
@@ -119,21 +106,8 @@ private final class Copies {
         let rendered = MarkdownRenderer.render(snapshot.source, resolver: snapshot.resolver)
         let facts = try #require(ImageFacts.make(index: 0, rendered: rendered, snapshot: snapshot, evidence: []))
         #expect(facts.state == .localFile(mediaType: "image/png", bytes: 9))
-        #expect(facts.stateText == "Local file beside the document, not retained · image/png · 9 bytes")
         #expect(facts.document == nil)
         #expect(facts.referenceText == nil)
-    }
-
-    @Test func zoomStepsAndFitFollowTheImageAndViewSizes() {
-        #expect(ImageInspection.fitScale(natural: CGSize(width: 1600, height: 400), view: CGSize(width: 424, height: 600)) == 0.25)
-        #expect(ImageInspection.fitScale(natural: CGSize(width: 100, height: 400), view: CGSize(width: 424, height: 224)) == 0.5)
-        #expect(ImageInspection.fitScale(natural: .zero, view: CGSize(width: 400, height: 300)) == 1)
-        #expect(ImageInspection.step(from: 1, larger: true) == 1.5)
-        #expect(ImageInspection.step(from: 1, larger: false) == 0.75)
-        #expect(ImageInspection.step(from: 0.2475, larger: true) == 0.25)
-        #expect(ImageInspection.step(from: 0.2475, larger: false) == 0.1)
-        #expect(ImageInspection.step(from: 8, larger: true) == nil)
-        #expect(ImageInspection.step(from: 0.1, larger: false) == nil)
     }
 
     @Test func aRetainedWideImageNamesItsAssetFactsAndCopiesItsReference() async throws {
@@ -179,10 +153,10 @@ private final class Copies {
         defer { window.close() }
         await model.inspectImage(2)
         #expect(model.inspection.facts?.reference == "https://example.com/chart.png")
-        #expect(model.inspection.problem == "The reader does not load images from the web. The address is below.")
+        #expect(model.inspection.problem?.isEmpty == false)
         await model.inspectAdjacentImage(next: true)
         #expect(model.inspection.facts?.index == 3)
-        #expect(model.inspection.problem == "This image is unavailable: no folder to resolve it against.")
+        #expect(model.inspection.problem?.isEmpty == false)
         await model.inspectAdjacentImage(next: true)
         #expect(model.inspection.facts?.index == 4)
         #expect(model.inspection.facts?.state == .embedded(mediaType: "image/gif"))

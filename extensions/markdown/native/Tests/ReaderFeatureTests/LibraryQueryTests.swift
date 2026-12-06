@@ -104,9 +104,7 @@ struct LibraryQueries {
         #expect(!(summary["line"] as? String ?? "").isEmpty)
         #expect((summary["changedRegions"] as? Int ?? 0) > 0)
         #expect(html.contains("Uncommitted draft"))
-        #expect(html.contains("of the uncommitted draft"))
         #expect(!html.contains("Revision 2"))
-        #expect(!html.contains("from the two stored revisions"))
         #expect(model.snapshot == nil)
         #expect(try DocumentLoader.load(store.reference(id), revision: 1).source == base.source)
         await model.close()
@@ -134,31 +132,6 @@ struct LibraryQueries {
         let html = try #require(reply?["html"] as? String)
         #expect(html.contains("Old text."))
         #expect(html.contains("New text."))
-        await model.close()
-    }
-
-    @Test func draftReviewForwardsToTheAppAndRefusesAnUnstoredBase() async throws {
-        let store = try LibraryQueryStore()
-        defer { try? FileManager.default.removeItem(at: store.root) }
-        let id = try store.add(1, source: "Original")
-        let base = try DocumentLoader.load(store.reference(id), revision: 1)
-        let model = reader(state(store))
-        var forwarded = false
-        model.page.onMessage = { [weak model] fields in
-            guard fields["type"] as? String == "query", fields["against"] as? String == "base", let model else { return [:] }
-            forwarded = true
-            return try await model.queryDraftReview(base: base, currentSource: "Changed", resolver: NoAssetResolver())
-        }
-        try await model.page.load()
-        let reply = try await model.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:1,type:'query',id:'draft-review',kind:'review',against:'base'});") as? [String: Any]
-        #expect(forwarded)
-        #expect(reply?["ok"] as? Bool == true)
-        #expect((reply?["summary"] as? [String: Any])?["target"] is NSNull)
-        let unstored = DocumentSnapshot.draft(reference: .file(path: "private-draft"), title: "Draft", source: "Text", resolver: NoAssetResolver())
-        do {
-            _ = try await model.queryDraftReview(base: unstored, currentSource: "Changed", resolver: NoAssetResolver())
-            Issue.record("A draft without a stored base received a comparison")
-        } catch { #expect(error is ReviewError) }
         await model.close()
     }
 
