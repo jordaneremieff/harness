@@ -64,7 +64,7 @@ import {
 } from "./panel-protocol.ts";
 
 /** Structural copy of the package-level Durable contribution contract. */
-export interface DurableContribution {
+interface DurableContribution {
 	readonly name: string;
 	readonly source: string;
 	readonly display: { readonly version: 1; readonly entry: "./display.ts"; readonly export: "toolDisplay" };
@@ -164,7 +164,7 @@ const jobProperties = {
 	timeoutSeconds: opt(num()),
 };
 const JobSchema = obj(jobProperties, { open: true });
-export const JobResultSchema = obj({ job: JobSchema }, { open: true });
+const JobResultSchema = obj({ job: JobSchema }, { open: true });
 const JobsParameters = obj(
 	{
 		action: StringEnum(["list", "status", "logs", "match", "cancel"] as const),

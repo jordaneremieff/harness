@@ -3,7 +3,7 @@ import type { Truth } from "./data.ts";
 import { redactCommand } from "./redact.ts";
 import type { Stage, Statement } from "./shell.ts";
 
-export interface RuleContext {
+interface RuleContext {
 	statement: Statement;
 	stage: Stage;
 	index: number;
@@ -17,7 +17,7 @@ interface PredicateRule {
 	matches: CodeMatcher;
 }
 
-export interface ShellRule extends PredicateRule {
+interface ShellRule extends PredicateRule {
 	key: string;
 }
 
@@ -60,7 +60,7 @@ function commandName(stage: Stage): string {
 	return command;
 }
 
-export function flags(stage: Stage): string[] {
+function flags(stage: Stage): string[] {
 	const present: string[] = [];
 	for (const arg of stage.args) {
 		if (arg === "--") break;
@@ -95,7 +95,7 @@ function longOptionConsumesNext(arg: string, flagsWithValue: Set<string>): boole
 }
 
 /** Operands that are neither flags nor values consumed by named flags. */
-export function operands(stage: Stage, flagsWithValue: Set<string> = new Set()): string[] {
+function operands(stage: Stage, flagsWithValue: Set<string> = new Set()): string[] {
 	const result: string[] = [];
 	let skipNext = false;
 	let literal = false;

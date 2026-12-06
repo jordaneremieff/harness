@@ -27,12 +27,12 @@ type HttpConfig = Extract<McpServerConfig, { url: string }>;
 type OAuthSettings = NonNullable<HttpConfig["oauth"]>;
 
 /** Reported ownership only; the lock heartbeat does not detect loss immediately. */
-export interface RefreshLease {
+interface RefreshLease {
 	readonly valid: boolean;
 }
 
 /** Per-server refresh ownership, scoped to agentDir. An omitted lease from an injected lock is valid. */
-export interface RefreshLock {
+interface RefreshLock {
 	withRefreshLock<T>(key: string, fn: (lease?: RefreshLease) => Promise<T>): Promise<T>;
 }
 

@@ -41,14 +41,14 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { PrimaryRepositoryState } from "./primary-channel.ts";
 
-export interface PrimaryLocation {
+interface PrimaryLocation {
 	readonly cwd: string;
 	readonly repositoryState: PrimaryRepositoryState;
 	readonly repository?: string;
 }
 
 /** Locations of one batch by the caller's cwd strings; `unresolved` directories wait for a later batch. */
-export interface PrimaryLocationBatch {
+interface PrimaryLocationBatch {
 	readonly locations: ReadonlyMap<string, PrimaryLocation>;
 	readonly unresolved: number;
 }

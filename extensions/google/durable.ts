@@ -11,7 +11,7 @@ import { slidesTools } from "./slides.ts";
 import { tasksTools } from "./tasks.ts";
 import { invoke, toolDescription } from "./tools.ts";
 
-export interface DurableContributionHost {
+interface DurableContributionHost {
 	readonly durable: typeof Durable;
 	readonly agentDir: string;
 	onClose(dispose: () => void | Promise<void>): void;

@@ -162,7 +162,7 @@ export interface NativeTargetFailure {
 	readonly availability: string;
 }
 
-export interface DurableDeliveryOptions {
+interface DurableDeliveryOptions {
 	readonly host: DurableHost;
 	/** Source host metadata; `storageId` names this storage in routed request IDs. */
 	readonly metadata: HostMetadata;
@@ -199,7 +199,7 @@ export interface DurableDeliveryOptions {
 	readonly recipients?: ReadonlySet<string>;
 }
 
-export interface DeliverySummary {
+interface DeliverySummary {
 	readonly pendingCount: number;
 	readonly active: boolean;
 	readonly complete: boolean;
@@ -973,12 +973,12 @@ function asError(error: unknown): Error {
 	return error instanceof Error ? error : new Error(String(error));
 }
 
-export type DeliveryEligibility = {
+type DeliveryEligibility = {
 	readonly state: "active" | "parked" | "terminal";
 	readonly reason: string;
 };
 
-export interface DeliveryFacts {
+interface DeliveryFacts {
 	readonly ownerId: string;
 	readonly terminalReason?: string;
 	readonly originValid: boolean;
@@ -999,7 +999,7 @@ export interface DeliveryFacts {
 }
 
 /** Eligibility depends on retained facts and current reachability, never elapsed time. */
-export function classifyDelivery(facts: DeliveryFacts): DeliveryEligibility {
+function classifyDelivery(facts: DeliveryFacts): DeliveryEligibility {
 	if (facts.terminalReason !== undefined) return { state: "terminal", reason: facts.terminalReason };
 	try {
 		storageIdOf(facts.ownerId);
@@ -1072,7 +1072,7 @@ interface EligibilityOptions {
 }
 
 /** A primary's refusal; it holds while the owner's facts equal `facts`, the facts of the refused attempt. */
-export interface PrimaryRefusalRecord {
+interface PrimaryRefusalRecord {
 	readonly reason: string;
 	readonly facts: string;
 }
@@ -1256,7 +1256,7 @@ async function retainEligibility(harness: Harness, rows: readonly EligibilityRow
 	}, BACKGROUND_CONTEXT);
 }
 
-export function deliveryEligibilityError(rows: readonly EligibilityRow[]): Error | undefined {
+function deliveryEligibilityError(rows: readonly EligibilityRow[]): Error | undefined {
 	const row =
 		rows.find((item) => item.eligibility.state === "terminal") ??
 		rows.find((item) => item.eligibility.state === "parked");

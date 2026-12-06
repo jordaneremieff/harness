@@ -20,7 +20,7 @@ export const ORDINARY_YIELD_TOOL = "agent_yield";
 
 export const ORDINARY_NOTE_CHARS = 1200;
 
-export const ORDINARY_WORK_DESCRIPTION =
+const ORDINARY_WORK_DESCRIPTION =
 	"End an interactive turn when work that this session sent to agents is still open and no independent work remains. The note is one transcript card, not a task result or saved state. Describe the work, not internal IDs. In the last batch call only turn-ending tools; include the appropriate tool for any other open work. Write no chat text. Agent results, messages and operator input start the next turn.";
 
 const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[number]> => ({
@@ -56,8 +56,8 @@ export const OrdinaryWorkOutputSchema = obj({
 	waiting: opt(arr(WaitingRowSchema, { maxItems: ORDINARY_WAITING_ROWS })),
 	waitingOmitted: opt(int({ minimum: 1 })),
 });
-export type OrdinaryWorkDetails = Static<typeof OrdinaryWorkOutputSchema>;
-export type OrdinaryWaitingRow = Static<typeof WaitingRowSchema>;
+type OrdinaryWorkDetails = Static<typeof OrdinaryWorkOutputSchema>;
+type OrdinaryWaitingRow = Static<typeof WaitingRowSchema>;
 
 export interface OrdinaryWorkOptions {
 	readonly assertAvailable?: () => void;
@@ -114,7 +114,7 @@ export const ORDINARY_TEXT_ANSWER =
 	"This run has no operator view and prints only its last text message. Do not call agent_yield: end the turn with one text message, with no tool call, that states your complete final answer, including results that you already wrote earlier in this run.";
 
 /** Requests for a text answer that one input admits before a further call stops the run. */
-export const ORDINARY_TEXT_REQUESTS = 2;
+const ORDINARY_TEXT_REQUESTS = 2;
 
 export const ORDINARY_TEXT_REFUSED = `agent_yield was called again after ${ORDINARY_TEXT_REQUESTS} requests for a text answer, so this run stops without an answer.`;
 
@@ -145,7 +145,7 @@ function hasText(content: unknown): boolean {
  * such as notes that tools leave for the model, without the loop, so they are not inputs. Only a message that
  * this extension delivers from another session asks for the complete answer again after the run answered.
  */
-export class PrintAnswer {
+class PrintAnswer {
 	private reminders = 0;
 	private answered = false;
 	private laterInput = false;

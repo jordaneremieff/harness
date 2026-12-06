@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { AgentConversationEntry } from "./dashboard-types.ts";
-import { contextTokens, usageFacts, compactTokens, ordinaryReportedUsage } from "./agent-usage.ts";
+import { contextTokens, compactTokens, ordinaryReportedUsage } from "./agent-usage.ts";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 const usage = {
@@ -87,15 +87,4 @@ it("context uses the newest assistant usage and becomes unknown after compaction
 		]),
 		0,
 	);
-});
-it("usage facts keep unknown values and total model and tool usage once", () => {
-	assert.deepEqual(usageFacts(160, 1000, { models: { "test/model": usage }, tools: { read: usage } }), {
-		context: 160,
-		window: 1000,
-		input: 280,
-		output: 40,
-	});
-	assert.deepEqual(usageFacts(undefined, 1000), { context: undefined, window: 1000 });
-	for (const window of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])
-		assert.deepEqual(usageFacts(160, window), { context: 160, window: undefined });
 });

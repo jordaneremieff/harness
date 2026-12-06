@@ -394,7 +394,7 @@ const dashboardHealth = obj({
 });
 
 /** One dashboard roster row, including host startup and unavailable storage. */
-export const AgentConversationSummaryProperties = {
+const AgentConversationSummaryProperties = {
 	id: string,
 	storageId: string,
 	name: opt(string),
@@ -435,7 +435,7 @@ export const AgentConversationSummaryProperties = {
 export const AgentConversationSummarySchema = obj(AgentConversationSummaryProperties);
 
 /** The overview can omit the tool argument independently of its name; native publications keep both. */
-export const ToolOverviewRowSchema = obj({
+const ToolOverviewRowSchema = obj({
 	...AgentConversationSummaryProperties,
 	currentTool: opt(obj({ name: string, argument: opt(string) })),
 	attention: opt(union([lit("provider-blocked"), lit("task-blocked"), lit("failed-turn")])),
@@ -519,7 +519,7 @@ export const ListOutputProperties = {
 	observedAt: string,
 	authority: string,
 };
-export const ListOutputSchema = obj(ListOutputProperties);
+const ListOutputSchema = obj(ListOutputProperties);
 
 const catalogPriorityCoverage = obj({
 	candidates: count,
@@ -709,7 +709,7 @@ const toolSelected = all([
 	]),
 ]);
 const ToolStatusSchema = all([partial(awarenessProperties), union([toolOverview, toolSelected])]);
-export const StatusDetailCallSchema = obj({ tool: lit("agent_status"), sessionId: string, detail: lit(true) });
+const StatusDetailCallSchema = obj({ tool: lit("agent_status"), sessionId: string, detail: lit(true) });
 export const CompactConversationSchema = obj({
 	identity: string,
 	conversationId: opt(id),
@@ -740,7 +740,7 @@ export const CompactConversationSchema = obj({
 	omitted: arr(string),
 	detail: StatusDetailCallSchema,
 });
-export const PresentationRefusalSchema = obj({
+const PresentationRefusalSchema = obj({
 	format: lit("refused"),
 	cause: union([lit("byte-limit"), lit("source")]),
 	reason: string,
@@ -792,7 +792,7 @@ const rawEntryRow = obj({
 	nextOffset: nullableCount,
 });
 /** Explicit compact semantics, including text-only entries. */
-export const CompactEntryRowSchema = obj({
+const CompactEntryRowSchema = obj({
 	...entryRowFields,
 	communication: CommunicationViewSchema,
 	format: lit("compact"),
@@ -825,7 +825,7 @@ const historyFields = {
 	detail: string,
 };
 /** Compact history has a page discriminator even when no entries exist; branch stays raw. */
-export const HistoryOutputSchema = union([
+const HistoryOutputSchema = union([
 	obj({ ...historyFields, view: lit("history"), format: lit("compact"), entries: arr(CompactEntryRowSchema) }),
 	obj({ ...historyFields, view: lit("branch"), entries: arr(rawEntryRow) }),
 ]);
@@ -840,7 +840,7 @@ const searchMatch = obj({
 	truncated: boolean,
 });
 const searchCursor = obj({ cursor: nullable(cursorSchema), skip: count, scannedBytes: count });
-export const SearchOutputSchema = obj({
+const SearchOutputSchema = obj({
 	view: lit("search"),
 	sessionId: string,
 	conversationId: id,
@@ -850,7 +850,7 @@ export const SearchOutputSchema = obj({
 	detail: string,
 });
 
-export const ExactOutputSchema = obj({
+const ExactOutputSchema = obj({
 	view: lit("exact"),
 	sessionId: string,
 	conversationId: id,
@@ -920,14 +920,13 @@ export const ReceiptContinuationSchema = obj({
 	requestId: opt(string),
 	receiptCursor: str({ minLength: 1, maxLength: 2048 }),
 });
-export const ReceiptGroupSchema = obj({
+const ReceiptGroupSchema = obj({
 	recipient: string,
 	results: arr(ResultReferenceSchema, { maxItems: 16 }),
 	complete: boolean,
 	next: nullable(ReceiptContinuationSchema),
 });
 export type AnswerContinuation = Static<typeof AnswerContinuationSchema>;
-export type ReceiptContinuation = Static<typeof ReceiptContinuationSchema>;
 export type ReceiptGroup = Static<typeof ReceiptGroupSchema>;
 
 const retainedResultProperties = {
@@ -1044,7 +1043,7 @@ function diagnosticScore(schema: DiagnosticBranch, record: Record<string, unknow
 }
 
 /** The variant a failed observation was compared against, and its JSON Pointer mismatches. */
-export interface ObservationDiagnostic {
+interface ObservationDiagnostic {
 	readonly variant: string;
 	readonly errors: readonly string[];
 }

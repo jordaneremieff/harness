@@ -542,7 +542,7 @@ export function yieldClock(at: number, now = Date.now()): string {
 	return `${day} ${time}`;
 }
 
-export function yieldSummary(jobs: readonly { state: string }[], omitted: number): string[] {
+function yieldSummary(jobs: readonly { state: string }[], omitted: number): string[] {
 	if (omitted > 0) return [count(jobs.length + omitted, "job open", "jobs open")];
 	const running = jobs.filter((job) => job.state === "running").length;
 	const settled = jobs.length - running;

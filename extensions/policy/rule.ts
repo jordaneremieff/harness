@@ -6,16 +6,16 @@ import type { Condition, FactsProgram, ProgramAction } from "./program.ts";
 export type RuleAuthority = "exact" | "steer-or-block";
 export type RuleEffect = "steer" | "block";
 export type DefinitionEffect = RuleEffect | "correct" | "observe";
-export type RuleDefinitionState = "active" | "retired";
+type RuleDefinitionState = "active" | "retired";
 
-export interface OperandShape {
+interface OperandShape {
 	min?: number;
 	max?: number;
 	any?: string[];
 	at?: Record<string, string[]>;
 }
 
-export interface PipeShape {
+interface PipeShape {
 	from?: boolean;
 	to?: boolean;
 	fromRedirect?: boolean;
@@ -77,7 +77,7 @@ export type RuleMatcher =
 	  }
 	| { kind: "declarative"; language: "facts/v1"; spec: FactsProgram };
 
-export interface RuleDefinition {
+interface RuleDefinition {
 	/** Positive outcome this policy protects. */
 	purpose: string;
 	/** Exact actions never acquire correction authority through an effect override. */
@@ -142,7 +142,7 @@ export function effectiveState(record: Pick<RuleRecord, "definition" | "override
 	return record.definition.state === "retired" ? "retired" : (record.override?.state ?? "active");
 }
 
-export interface RuleBehavior {
+interface RuleBehavior {
 	matcher: RuleMatcher;
 	definition: Pick<RuleDefinition, "authority" | "note"> & Partial<Pick<RuleDefinition, "effect" | "suggestion">>;
 }
@@ -192,7 +192,7 @@ function canonical(value: unknown): unknown {
 	);
 }
 
-export interface RevisionInput {
+interface RevisionInput {
 	id: string;
 	purpose: string;
 	authority: RuleAuthority;

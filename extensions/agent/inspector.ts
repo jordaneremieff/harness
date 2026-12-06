@@ -22,7 +22,7 @@ import { keyInput, keyMatches, keyText, MORE_CHORD, MORE_KEY } from "./view-keys
 import type { Action, KeyHint, Notice, NoticeKind, View, ViewHost, ViewTarget } from "./view-model.ts";
 import { fitCells, plainLine, wrap } from "./view-text.ts";
 
-export interface InspectorOptions {
+interface InspectorOptions {
 	readonly theme: Theme;
 	readonly target: ViewTarget;
 	/** The title row's label: the action, form or owner view the inspector shows. */

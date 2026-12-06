@@ -42,7 +42,7 @@ import {
 import { publishSettings, type SettingsBus } from "./settings.ts";
 
 /** Everything the host installs, complete before the first `create()` call. */
-export interface DurableInventory {
+interface DurableInventory {
 	readonly contributions: readonly {
 		readonly name: string;
 		readonly source: string;
@@ -68,7 +68,7 @@ export interface DurableContributionHost {
 	readonly inventory: DurableInventory;
 }
 
-export interface DurableContribution {
+interface DurableContribution {
 	/** Durable extension name; unique across contributions. */
 	readonly name: string;
 	/** Absolute path of the emitting extension entrypoint. */

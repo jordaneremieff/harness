@@ -48,7 +48,7 @@ type PassiveThreadNotice = CommunicationPassive & {
 		metadata: { event: number; frameRevision: number; eventKind: string };
 	};
 };
-export interface ThreadNoticeAssociation {
+interface ThreadNoticeAssociation {
 	/** Exact index in the supplied provider-facing messages. */
 	index: number;
 	/** Stable retained entry/source identity, not a message-text digest. */
@@ -71,7 +71,7 @@ export interface ThreadNoticeSource<T> {
 	message: T;
 	passive: unknown;
 }
-export interface ThreadNoticeAssociations {
+interface ThreadNoticeAssociations {
 	items: ThreadNoticeAssociation[];
 	coverage: "complete" | "partial";
 }
@@ -166,7 +166,7 @@ export interface ThreadRangeSnapshot {
 	/** Frozen provider text; later facts never change this range. */
 	text: string;
 }
-export interface ThreadNoticeProjection<T> {
+interface ThreadNoticeProjection<T> {
 	messages: T[];
 	snapshots: ThreadRangeSnapshot[];
 	coverage: "complete" | "partial";

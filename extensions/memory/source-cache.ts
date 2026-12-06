@@ -34,7 +34,7 @@ export type ParsedMemoryHeader = {
 	pointer(key: string): string | undefined;
 };
 
-export interface MemorySourceCache {
+interface MemorySourceCache {
 	read(root: string, file: string, source: Readonly<{ text: string; truncated: boolean }>): ParsedMemoryHeader;
 	invalidate(root: string, file: string): void;
 	clear(): void;
@@ -103,7 +103,7 @@ export function boundedIssue(text: string): string {
 }
 
 /** Find a closing delimiter line without interpreting YAML. */
-export function findFrontmatterClose(text: string): { start: number; end: number } | undefined {
+function findFrontmatterClose(text: string): { start: number; end: number } | undefined {
 	const match = /(?:^|\n)---[ \t]*(?=\r?\n|$)/.exec(text);
 	if (match === null) return undefined;
 	const start = match.index + (match[0].startsWith("\n") ? 1 : 0);

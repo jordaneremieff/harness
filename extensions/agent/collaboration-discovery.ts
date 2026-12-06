@@ -13,7 +13,7 @@ type UnconfirmedLiveness = "unknown" | "incompatible";
  * A thread hint; `effort` names the session whose storages hold the thread, or else the one whose claim names
  * it, and `effortLiveness` marks an effort that is not confirmed live.
  */
-export type RecentThreadHint = CollaborationSummary & { effort?: string; effortLiveness?: UnconfirmedLiveness };
+type RecentThreadHint = CollaborationSummary & { effort?: string; effortLiveness?: UnconfirmedLiveness };
 export interface RecentCollaborationPage {
 	items: RecentThreadHint[];
 	coverage: {

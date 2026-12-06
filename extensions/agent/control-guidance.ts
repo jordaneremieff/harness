@@ -65,7 +65,7 @@ export const AGENT_CONTROL_EXPOSURE: Readonly<Record<AgentControlToolName, Agent
 	agent_steer: "direct",
 };
 
-export interface AgentToolGuidance {
+interface AgentToolGuidance {
 	/** Standing model-facing instructions that the tool's description and schema do not state. */
 	readonly guidelines?: readonly string[];
 }

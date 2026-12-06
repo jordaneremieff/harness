@@ -15,7 +15,7 @@ import { canonicalIdentity } from "./native-identity.ts";
 import { readRequestContextPage } from "./request-context.ts";
 import { profileText, type AgentProfile, type ProfileHints } from "./profile-schema.ts";
 
-export type ProfileState = {
+type ProfileState = {
 	identity: string | null;
 	handle: string | null;
 	role: string;
@@ -46,7 +46,7 @@ export const ProfileDoc = defineDoc<ProfileState>({
 });
 export type ProfileSeed = { handle: string; role: string };
 
-export function profileRevision(state: ProfileState): string {
+function profileRevision(state: ProfileState): string {
 	return createHash("sha256")
 		.update(JSON.stringify([state.identity, state.handle, state.role, state.expertise, state.revision]))
 		.digest("hex");
@@ -177,7 +177,7 @@ export async function readProfile(
 		live,
 	};
 }
-export interface ProfileUpdate {
+interface ProfileUpdate {
 	expectedRevision: string;
 	role?: string;
 	expertise?: string;

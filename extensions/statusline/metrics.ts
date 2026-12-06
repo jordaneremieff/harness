@@ -77,7 +77,7 @@ export function scanSession(entries: Iterable<SessionEntryLike>): SessionMetrics
 	return m;
 }
 
-export interface MetricsSource {
+interface MetricsSource {
 	getEntries(): SessionEntryLike[];
 	getLeafId(): string | null;
 	getEntry(id: string): (SessionEntryLike & { parentId: string | null }) | undefined;

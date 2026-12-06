@@ -59,7 +59,7 @@ function rowState(job: JobSnapshot): RowState {
 }
 
 /** Elapsed time in at most two units: `8s`, `2m 05s`, `1h 04m`. */
-export function elapsedText(ms: number): string {
+function elapsedText(ms: number): string {
 	const seconds = Math.max(0, Math.floor(ms / 1000));
 	if (seconds < 60) return `${seconds}s`;
 	const minutes = Math.floor(seconds / 60);
@@ -121,7 +121,7 @@ function countsText(rows: readonly JobRow[], started: number, onAgents = 0): str
 }
 
 /** What the view says when it has no job to show. */
-export function emptyText(earlier: number): string {
+function emptyText(earlier: number): string {
 	return earlier > 0
 		? "No background jobs since Pi started. Earlier jobs of this session ended with their Pi process."
 		: "No background jobs in this session.";
@@ -187,7 +187,7 @@ function fitLine(text: string, width: number): string {
 }
 
 /** Rows the view takes: 60% of the window, with transcript rows kept above it. */
-export function viewRows(terminalRows: number): number {
+function viewRows(terminalRows: number): number {
 	const rows = Math.max(8, Math.floor(terminalRows));
 	return Math.max(8, Math.min(rows - 6, Math.round(rows * 0.6)));
 }

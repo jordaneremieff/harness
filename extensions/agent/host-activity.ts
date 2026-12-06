@@ -10,7 +10,7 @@ import { basename, dirname, join } from "node:path";
 const FORMAT = "pi.agent.host-activity/1";
 const ACTIVITY_BYTES = 4096;
 
-export interface HostActivity {
+interface HostActivity {
 	readonly pid: number;
 	readonly runnable: boolean;
 	/** ISO time since which `runnable` holds. */

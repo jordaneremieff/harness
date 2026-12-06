@@ -88,7 +88,7 @@ const DEFERRED_START_MS = 60_000;
  */
 type Start = { readonly sourceId: string; readonly generation: number; readonly at: number; started: boolean };
 
-export interface PrimaryInboxOptions {
+interface PrimaryInboxOptions {
 	/** Whether the session runs nothing now; while a waking send is outstanding, only an idle session can show it failed. */
 	readonly idle?: () => boolean;
 	/** A waking send never started its run, as when Pi's run preparation threw; the caller delivers the rows again. */

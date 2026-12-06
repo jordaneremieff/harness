@@ -25,7 +25,7 @@ export interface ObservationPump {
 	dispose(): void;
 }
 
-export interface ObservationPumpOptions {
+interface ObservationPumpOptions {
 	/** Minimum time between pass starts. */
 	readonly intervalMs: number;
 	readonly run: () => void | Promise<void>;

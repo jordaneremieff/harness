@@ -10,7 +10,7 @@ import { HostError, startGatePath, writerLeasePaths, type HostMetadata } from ".
 import { tryNativeWriterLeases, waitNativeWriterLease } from "./native-lease.ts";
 import type { stopBeforeResume } from "./durable-host.ts";
 
-export type ColdStopResult = Awaited<ReturnType<typeof stopBeforeResume>>;
+type ColdStopResult = Awaited<ReturnType<typeof stopBeforeResume>>;
 type Reply<T = ColdStopResult> = { busy: true } | { result: T };
 /** The writer's own answer when its caller did not confirm the passed gate in time; it changed nothing. */
 type Unconfirmed = { unconfirmed: true };

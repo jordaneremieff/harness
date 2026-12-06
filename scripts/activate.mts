@@ -30,7 +30,7 @@ import { pathToFileURL } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 
-export interface SwitchOptions {
+interface SwitchOptions {
 	settingsPath: string;
 	expect: string;
 	to: string;
@@ -344,7 +344,7 @@ function readActivations(logPath: string): ActivationRecord[] | undefined {
 }
 
 /** One running process: its start, command line and working directory where known. */
-export interface ProcessInfo {
+interface ProcessInfo {
 	pid: number;
 	startedAt: number;
 	command: string;
@@ -393,7 +393,7 @@ function addProcDirectories(processes: Map<number, ProcessInfo>): void {
 }
 
 /** This machine's processes with `ps`, and their working directories with `lsof` or `/proc`; throws without them. */
-export function localProcesses(): ProcessInfo[] {
+function localProcesses(): ProcessInfo[] {
 	const env = { ...process.env, TZ: "UTC0", LC_ALL: "C" };
 	const ps = spawnSync("ps", ["-axww", "-o", "pid=,lstart=,command="], { encoding: "utf8", env, maxBuffer: 64 << 20 });
 	if (ps.status !== 0) throw new Error(`ps failed: ${ps.stderr.trim() || ps.status}`);
@@ -413,7 +413,7 @@ function isPiProcess(command: string): boolean {
 	return trimmed === "pi" || trimmed.startsWith("pi ") || trimmed.includes("pi-coding-agent");
 }
 
-export interface PruneOptions {
+interface PruneOptions {
 	/** The directory that holds the snapshots: the parent of the new one. */
 	releasesDir: string;
 	active: string;
@@ -423,7 +423,7 @@ export interface PruneOptions {
 	now?: () => number;
 }
 
-export interface PruneResult {
+interface PruneResult {
 	removed: string[];
 	kept: { path: string; reasons: string[] }[];
 	freedBytes: number;
@@ -586,7 +586,7 @@ export function pruneSnapshots(options: PruneOptions): PruneResult {
 }
 
 /** One line for the operator: what was removed and freed, and what stayed and why. */
-export function describePrune(result: PruneResult): string {
+function describePrune(result: PruneResult): string {
 	if (result.skipped !== undefined) return `Removed no snapshots: ${result.skipped}`;
 	const megabytes = Math.round(result.freedBytes / (1024 * 1024));
 	const kept = result.kept.map((item) => `${basename(item.path)} (${item.reasons.join("; ")})`).join(", ");

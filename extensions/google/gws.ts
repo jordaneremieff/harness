@@ -9,7 +9,6 @@ import { GWS_VERSION } from "./release.ts";
 import { errorResult, GoogleError, ok, type Result } from "./result.ts";
 import { type Environment, readSettings, type Snapshot } from "./settings.ts";
 
-export { GWS_VERSION };
 export const STDOUT_LIMITS = {
 	metadata: 2 * 1024 * 1024,
 	message: 16 * 1024 * 1024,
@@ -67,7 +66,7 @@ export class BackendError extends GoogleError {
 }
 
 type ProcessResult = { stdout: string; stderr: string; code: number | null; pid?: number };
-export type CallOptions = {
+type CallOptions = {
 	params?: Record<string, unknown>;
 	body?: Record<string, unknown>;
 	upload?: string;
@@ -78,7 +77,7 @@ export type CallOptions = {
 	allowEmpty?: boolean;
 };
 
-export type Auth = { account: string; scopes: string[] };
+type Auth = { account: string; scopes: string[] };
 export type Operation = {
 	settings: Snapshot["values"];
 	stateDir: string;
@@ -556,7 +555,7 @@ export function gwsEnvironment(env: Environment, configDir: string, stateDir: st
 export const ACCOUNT_FILE = "account.json";
 
 /** The account that /google setup signed in, used when google.expectedAccount is unset. */
-export async function recordedAccount(stateDir: string): Promise<string | undefined> {
+async function recordedAccount(stateDir: string): Promise<string | undefined> {
 	const value: unknown = await readFile(join(stateDir, ACCOUNT_FILE), "utf8")
 		.then((text) => JSON.parse(text) as unknown)
 		.catch(() => undefined);

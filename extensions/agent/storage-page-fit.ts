@@ -1,7 +1,7 @@
 /** Fit one storage status page to its presentation byte limit through smaller scans of the same position. */
 import { projectStorageStatus } from "./status-overview.ts";
 
-export interface FittedStoragePage<Page, Projected> {
+interface FittedStoragePage<Page, Projected> {
 	/** The scan page behind the projection; its continuation and counts are the ones to return. */
 	readonly page: Page;
 	readonly projected: Projected;
@@ -13,7 +13,7 @@ export interface FittedStoragePage<Page, Projected> {
  * and receives only a limit. Any other projection result ends the search after the scan that produced it,
  * and a one-row overflow is returned as the projection made it.
  */
-export async function fitStoragePage<Page, Projected>(
+async function fitStoragePage<Page, Projected>(
 	limit: number,
 	scan: (limit: number) => Promise<Page>,
 	project: (page: Page) => Projected,

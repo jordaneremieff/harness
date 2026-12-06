@@ -122,7 +122,7 @@ export function searchListText(page: SearchPage): string {
 	});
 }
 
-export type RecentRecord = {
+type RecentRecord = {
 	id: string;
 	title: string;
 	state: "open" | "active" | "closed" | "unknown" | "provisional";

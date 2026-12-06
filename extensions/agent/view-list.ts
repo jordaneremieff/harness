@@ -8,7 +8,7 @@ import { fitCells, plainLine } from "./view-text.ts";
 /** Below this width the detail moves to its own view, opened with Enter or Right. */
 const SPLIT_MIN_WIDTH = 90;
 
-export interface ListBrowserOptions<T> {
+interface ListBrowserOptions<T> {
 	readonly title: string;
 	/** The first row when it says more than the title, re-read at every render. */
 	heading?(): string;

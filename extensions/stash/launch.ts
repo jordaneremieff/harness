@@ -21,7 +21,7 @@ export interface IndependentCommandInput {
 	command: { name: string; args?: string; data?: JsonValue };
 }
 
-export interface IndependentCommandReceipt {
+interface IndependentCommandReceipt {
 	sessionId: string;
 	cwd: string;
 	admission: { name: string; conversationId: number; identity: string; text: string };

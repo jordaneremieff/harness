@@ -84,12 +84,12 @@ function errorMessage(error: unknown): string {
 }
 
 /** One projected model-context contribution; only its messages are read. */
-export interface DistillMessageEntry {
+interface DistillMessageEntry {
 	readonly messages: readonly ProjectedMessage[];
 }
 
 /** The message contributions a distillation source is captured from. */
-export interface DistillProjection {
+interface DistillProjection {
 	readonly entries: readonly DistillMessageEntry[];
 }
 
@@ -263,7 +263,7 @@ const CONTROL_ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\t"
  * parsed value keeps the literal character the model wrote. Whitespace between
  * tokens and existing backslash escapes are left untouched.
  */
-export function escapeRawControlChars(text: string): string {
+function escapeRawControlChars(text: string): string {
 	let out = "";
 	let start = 0;
 	let inString = false;

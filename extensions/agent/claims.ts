@@ -17,7 +17,7 @@ export interface ClaimIdentity {
 }
 
 /** A claim file's parsed content and the file identity it was read from. */
-export interface ClaimFile {
+interface ClaimFile {
 	/** Undefined for an empty file, which holds no writer record. */
 	claim: unknown;
 	dev: number;

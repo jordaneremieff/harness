@@ -25,11 +25,11 @@ export const settings = {
 	},
 } as const;
 
-export type ReadOptions = {
+type ReadOptions = {
 	agentDir: string;
 	env?: Readonly<Record<string, string | undefined>>;
 };
-export type Snapshot = {
+type Snapshot = {
 	version: 2;
 	slice: "registry";
 	source: Source;

@@ -19,23 +19,23 @@ const DOCUMENT_MAX_BYTES = 131072;
 export const SETTINGS_PUBLISH = "harness:settings:publish";
 export const SETTINGS_REQUEST = "harness:settings:request";
 export type Environment = Readonly<Record<string, string | undefined>>;
-export type Origin = "env" | "file" | "default";
-export type ReadOptions = { agentDir: string; env?: Environment };
+type Origin = "env" | "file" | "default";
+type ReadOptions = { agentDir: string; env?: Environment };
 type Key = "apiKey";
 type Values = { apiKey: string | undefined };
-export type Diagnostic = {
+type Diagnostic = {
 	field: string;
 	source: Origin;
 	code: "document" | "unknown" | "secret" | "invalid" | "coverage" | "relation";
 	message: string;
 };
-export type Source = {
+type Source = {
 	path: string;
 	status: "loaded" | "missing" | "invalid" | "unavailable";
 	digest: string | null;
 	observedAt: string;
 };
-export type SettingRecord = {
+type SettingRecord = {
 	name: string;
 	key: string;
 	type: "string";
@@ -56,7 +56,7 @@ export type SettingsPublication = {
 	diagnostics: Diagnostic[];
 };
 
-export type Snapshot = Omit<SettingsPublication, "declaration"> & { values: Values };
+type Snapshot = Omit<SettingsPublication, "declaration"> & { values: Values };
 function textValid(value: unknown): value is string {
 	return typeof value === "string" && !/[\p{Cc}\p{Cf}\ud800-\udfff]/u.test(value);
 }

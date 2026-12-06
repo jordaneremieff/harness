@@ -46,7 +46,7 @@ const threadId = textSchema(128);
 const limit = opt(int({ minimum: 1, maximum: 20 }));
 const sequence = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const notify = opt(arr(textSchema(256), { maxItems: 16, uniqueItems: true }));
-export const CollaborationActionParams = union([
+const CollaborationActionParams = union([
 	obj({ action: lit("create"), sessionId: opt(textSchema(256)), ...frameFields, participation, notify }),
 	obj({
 		action: lit("list"),
@@ -244,7 +244,7 @@ function validateActionText(input: Record<string, unknown>): void {
 		collaborationText(input, "source", 2000);
 }
 
-export type CollaborationMember = { identity: string; contribution: string; joinedAt: number };
+type CollaborationMember = { identity: string; contribution: string; joinedAt: number };
 export type CollaborationFrame = { title: string; integrator?: string } & Partial<
 	Record<keyof typeof COLLABORATION_CHARTER_FIELDS, string>
 >;

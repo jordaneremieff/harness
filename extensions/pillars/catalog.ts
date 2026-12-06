@@ -7,8 +7,8 @@ import { readSettings, type ReadOptions } from "./settings.ts";
 export { defaultCorpusRoot } from "./settings.ts";
 
 export const BODY_BYTES = 1024 * 1024;
-export const CATALOG_TARGETS = 128;
-export type ResourceClass = "inventory" | "governance" | "entry";
+const CATALOG_TARGETS = 128;
+type ResourceClass = "inventory" | "governance" | "entry";
 export interface Resource {
 	resourceClass: ResourceClass;
 	resourceId: string;

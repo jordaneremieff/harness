@@ -56,7 +56,7 @@ export const titleOf = (row: AgentConversationSummary) =>
 			(row.firstMessage?.trim() ? `“${oneLine(row.firstMessage)}”` : "") ||
 			row.id,
 	);
-export function elapsed(ms: number): string {
+function elapsed(ms: number): string {
 	const seconds = Math.max(0, Math.floor(ms / 1000));
 	return seconds < 60
 		? `${seconds}s`
@@ -82,7 +82,7 @@ function stateLabel(row: AgentConversationSummary): string {
 	return `${sessionAppearance[row.state].label}${owner}`;
 }
 /** Catalog rank orders observed rows; a just-created startup row uses its source time until the next catalog refresh. */
-export function compareRosterRows(left: AgentConversationSummary, right: AgentConversationSummary): number {
+function compareRosterRows(left: AgentConversationSummary, right: AgentConversationSummary): number {
 	return (
 		Number(right.rosterOrder?.priority ?? false) - Number(left.rosterOrder?.priority ?? false) ||
 		(right.rosterOrder?.modifiedAt ?? right.modifiedAt) - (left.rosterOrder?.modifiedAt ?? left.modifiedAt) ||
@@ -205,7 +205,7 @@ export function listedRow(row: AgentConversationSummary): AgentConversationSumma
 }
 
 /** The list's sections: agents at work, agents active in the last day, and the rest. */
-export type RosterGroup = "working" | "recent" | "earlier";
+type RosterGroup = "working" | "recent" | "earlier";
 const RECENT_MS = 24 * 60 * 60 * 1000;
 const GROUP_LABEL: Record<RosterGroup, string> = { working: "Working", recent: "Recent", earlier: "Earlier" };
 export function rosterGroup(row: AgentConversationSummary, now = Date.now()): RosterGroup {
@@ -219,14 +219,14 @@ export function groupRows(rows: readonly AgentConversationSummary[], now = Date.
 }
 
 /** Rows per agent in the list: the state mark and the name, then the model and its thinking level. */
-export const ROSTER_ROWS = 2;
+const ROSTER_ROWS = 2;
 
 /**
  * Rows one agent takes: the name and the model, and a third row while the agent works (what it is
  * doing now) or while it has an error reason (the reason). A compact list, such as the narrow strip
  * above the pane, keeps every agent to the first two rows.
  */
-export function rosterRowCount(row: AgentConversationSummary): number {
+function rosterRowCount(row: AgentConversationSummary): number {
 	const active = row.state === "working" || row.state === "starting";
 	return (active || listReason(row) ? ROSTER_ROWS + 1 : ROSTER_ROWS) + activityRowCount(row);
 }
@@ -238,7 +238,7 @@ function activityRowCount(row: Pick<AgentConversationSummary, "activity">): numb
 }
 
 /** How long running work has run, in whole minutes; the list repaints its times once a minute. */
-export function runningFor(startedAt: number, now = Date.now()): string {
+function runningFor(startedAt: number, now = Date.now()): string {
 	const minutes = Math.floor(Math.max(0, now - startedAt) / 60000);
 	if (minutes < 1) return "<1m";
 	if (minutes < 60) return `${minutes}m`;
@@ -329,7 +329,7 @@ function rosterNameRow(
 }
 
 /** An agent's recorded cost estimate as the status line writes it, or nothing below half a cent. */
-export function rosterCost(row: Pick<AgentConversationSummary, "cost" | "partial">): string {
+function rosterCost(row: Pick<AgentConversationSummary, "cost" | "partial">): string {
 	return Number.isFinite(row.cost) && row.cost >= 0.005 ? `~${formatCost(row.cost, row.partial)}` : "";
 }
 

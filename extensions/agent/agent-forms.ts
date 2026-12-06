@@ -24,7 +24,7 @@ import { ProfileUpdateSchema, type AgentProfile } from "./profile-schema.ts";
 export type ActionResult = string | AgentActionOutcome | undefined;
 
 /** One selectable model: the exact `provider/model` identity and an optional human name. */
-export interface ModelOption {
+interface ModelOption {
 	identity: string;
 	name?: string;
 }

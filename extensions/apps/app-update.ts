@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXECUTABLE, INSTALL_BUSY, INSTALL_NOT_RETRIED, INSTALL_UNCHANGED } from "./native/build.mts";
 
-export interface Observer {
+interface Observer {
 	notify(text: string, level: "info" | "warning" | "error"): void;
 	status(text?: string): void;
 }

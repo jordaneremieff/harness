@@ -46,24 +46,24 @@ export const settings = {
 const DOCUMENT_MAX_BYTES = 131072;
 export const SETTINGS_PUBLISH = "harness:settings:publish";
 export const SETTINGS_REQUEST = "harness:settings:request";
-export type Environment = Readonly<Record<string, string | undefined>>;
-export type Origin = "env" | "file" | "default";
-export type ReadOptions = { agentDir: string; env?: Environment };
+type Environment = Readonly<Record<string, string | undefined>>;
+type Origin = "env" | "file" | "default";
+type ReadOptions = { agentDir: string; env?: Environment };
 type Key = "dir" | "mode" | "telemetryMaxBytes" | "telemetryMaxAgeDays";
 type Values = { dir: string; mode: PolicyMode; telemetryMaxBytes: number; telemetryMaxAgeDays: number };
-export type Diagnostic = {
+type Diagnostic = {
 	field: string;
 	source: Origin;
 	code: "document" | "unknown" | "secret" | "invalid" | "coverage" | "relation";
 	message: string;
 };
-export type Source = {
+type Source = {
 	path: string;
 	status: "loaded" | "missing" | "invalid" | "unavailable";
 	digest: string | null;
 	observedAt: string;
 };
-export type SettingRecord = {
+type SettingRecord = {
 	name: string;
 	key: string;
 	type: "path" | "enum" | "integer";
@@ -83,7 +83,7 @@ export type SettingsPublication = {
 	diagnostics: Diagnostic[];
 };
 
-export type Snapshot = Omit<SettingsPublication, "declaration"> & { values: Values };
+type Snapshot = Omit<SettingsPublication, "declaration"> & { values: Values };
 function textValid(value: unknown): value is string {
 	return typeof value === "string" && !/[\p{Cc}\p{Cf}\ud800-\udfff]/u.test(value);
 }
@@ -265,7 +265,7 @@ export function readSettings(options: ReadOptions): Snapshot {
 	}
 	return { version: 2, slice: settings.slice, source, values, records, diagnostics };
 }
-export type SettingsBus = {
+type SettingsBus = {
 	emit: (channel: string, data: unknown) => void;
 	on: (channel: string, handler: (data: unknown) => void) => () => void;
 };

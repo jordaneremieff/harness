@@ -27,7 +27,7 @@ export type PreparedAttachment = Snapshot & {
 	/** An attached message from `attachableMessage`; its bytes are written unencoded. */
 	rfc822?: boolean;
 };
-export type ReplyContext = {
+type ReplyContext = {
 	gmailId: string;
 	rfcMessageId: string;
 	references?: string;

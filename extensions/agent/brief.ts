@@ -106,7 +106,7 @@ export function briefParameters<const P extends Properties, C extends Properties
 	});
 }
 
-export function recordBriefInput(value: unknown): Record<string, unknown> {
+function recordBriefInput(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");

@@ -15,14 +15,14 @@ export type PolicyPanelRequest =
 	| { op: "inspect"; view: "state" | "explain"; id?: string }
 	| { op: "data"; args: string };
 
-export interface SerializedSnapshot {
+interface SerializedSnapshot {
 	records: Array<[string, RuleRecord]>;
 	pending: PendingProposal[];
 	data: Array<[string, NamedData]>;
 	health: RuleStoreHealth;
 }
 
-export interface SerializedFireSummary {
+interface SerializedFireSummary {
 	fires: Array<[string, number]>;
 	firesByModel: Array<[string, Array<[string | null, number]>]>;
 	partial: boolean;

@@ -33,7 +33,7 @@ import {
 	threadPage,
 } from "./thread-data.ts";
 
-export interface ThreadsViewOptions {
+interface ThreadsViewOptions {
 	tui: TUI;
 	theme: Theme;
 	keys: KeybindingsManager;

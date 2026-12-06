@@ -47,7 +47,7 @@ import { TIMER_TASK_NAME } from "./firing-timer.ts";
 
 export { TIMER_TASK_NAME };
 /** Stored preview length of one scheduled message. The task input keeps the full text. */
-export const TIMER_MESSAGE_PREVIEW_LIMIT = 512;
+const TIMER_MESSAGE_PREVIEW_LIMIT = 512;
 /** Settled records kept for listing after pruning; pending records are always kept. */
 export const TIMER_SETTLED_RECORD_LIMIT = 32;
 
@@ -55,7 +55,7 @@ export const TIMER_SETTLED_RECORD_LIMIT = 32;
 export type TimerMode = "followUp" | "steer";
 
 /** Durable state of one timer as recorded beside its task. */
-export type TimerStatus = "pending" | "fired" | "cancelled";
+type TimerStatus = "pending" | "fired" | "cancelled";
 
 /** Original task input of one scheduled input. */
 export type TimerInput = {
@@ -121,7 +121,7 @@ export type TimerRecord = {
 };
 
 /** Session-scoped timer mirror used by the list control; the task is authoritative. */
-export type AgentTimerState = {
+type AgentTimerState = {
 	timers: TimerRecord[];
 };
 
@@ -134,7 +134,7 @@ export const AgentTimerDoc = defineDoc<AgentTimerState>({
 });
 
 /** Message preview retained for listing. */
-export function timerPreview(message: string): string {
+function timerPreview(message: string): string {
 	return message.length > TIMER_MESSAGE_PREVIEW_LIMIT ? message.slice(0, TIMER_MESSAGE_PREVIEW_LIMIT) : message;
 }
 
@@ -272,7 +272,7 @@ export const TimerTask = defineTask<TimerInput, TimerState, TimerResult>({
 	},
 });
 
-export interface ScheduleTimerParams {
+interface ScheduleTimerParams {
 	/** Caller-supplied schedule key retained independently of the bounded listing. */
 	readonly scheduleId: string;
 	readonly deadline: number;
@@ -483,10 +483,10 @@ export type TimerListRow = Omit<TimerRecord, "status"> & {
 };
 
 /** Largest number of pending timers one status reading reports. */
-export const TIMER_STATUS_LIMIT = 20;
+const TIMER_STATUS_LIMIT = 20;
 
 /** One pending scheduled input in a status reading, ordered by deadline. */
-export type TimerStatusRow = {
+type TimerStatusRow = {
 	/** Native task ID; `agent_abort` accepts it to cancel only this input. */
 	readonly id: number;
 	/** External identity of the target conversation. */
@@ -532,7 +532,7 @@ export async function timerStatusRows(
 		}));
 }
 
-export interface TimerListResult {
+interface TimerListResult {
 	readonly timers: TimerListRow[];
 }
 
@@ -559,7 +559,7 @@ export async function listTimers(harness: Harness, context: Context): Promise<Ti
 	return { timers };
 }
 
-export type CancelTimerStatus = TimerStatus | "faulted" | "orphaned";
+type CancelTimerStatus = TimerStatus | "faulted" | "orphaned";
 
 export interface CancelTimerResult {
 	readonly timerId: number;

@@ -13,7 +13,7 @@ export const CAPACITY_STATE = "stash-capacity-state";
 export const CAPACITY_REQUEST = "stash-capacity-request";
 const MAX_ANCESTORS = 4096;
 
-export interface CapacityConfig {
+interface CapacityConfig {
 	enabled: boolean;
 	checkpointPercent: number;
 	decisionPercent: number;
@@ -22,16 +22,16 @@ export interface CapacityConfig {
 }
 
 export type Measure = { kind: "unknown" } | { kind: "known"; tokens: number; contextWindow: number; percent: number };
-export type Band = "normal" | "decision" | "stop";
-export type GateDecision = { kind: "allow" } | { kind: "block"; reason: string; terminate: boolean };
-export type ContinuityTool = {
+type Band = "normal" | "decision" | "stop";
+type GateDecision = { kind: "allow" } | { kind: "block"; reason: string; terminate: boolean };
+type ContinuityTool = {
 	name: string;
 	act: "compaction" | "worker-resolution" | "work-completion";
 	accepts?: (input: unknown) => boolean;
 };
-export type Declared = ReadonlyMap<string, Omit<ContinuityTool, "name">>;
-export const STOP_ROUNDS_BEFORE_TERMINATE = 2;
-export const CONTINUITY_TOOLS = "harness:continuity-tools";
+type Declared = ReadonlyMap<string, Omit<ContinuityTool, "name">>;
+const STOP_ROUNDS_BEFORE_TERMINATE = 2;
+const CONTINUITY_TOOLS = "harness:continuity-tools";
 
 /** Collect only declarations made synchronously during this evaluation. */
 export function continuityTools(bus: { emit(channel: string, data: unknown): void }): Declared {
@@ -189,7 +189,7 @@ export function gateStatus(state: GateState, config: CapacityConfig, declared: D
 
 type Usage = { kind: "unknown" } | { kind: "host_estimate"; tokens: number; contextWindow: number; percent: number };
 
-export interface CapacityState {
+interface CapacityState {
 	sessionId: string;
 	turnEntryId: string | null;
 	checkpointRequested: boolean;

@@ -16,7 +16,7 @@ export const JUDGMENT_REQUEST_MESSAGE = "pillars-request";
 /** Entry type of the command output that `/pillars` shows in the transcript without model context. */
 export const VIEW_ENTRY = "pillars-view";
 /** Collapsed request cards show at most this many visual body lines under the header. */
-export const REQUEST_PREVIEW_LINES = 3;
+const REQUEST_PREVIEW_LINES = 3;
 
 /** A `pillars-view` entry: the Markdown body and what the command showed. */
 export interface ViewEntryData {

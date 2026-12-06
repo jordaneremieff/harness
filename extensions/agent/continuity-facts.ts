@@ -23,9 +23,9 @@ export type ContinuityFact = {
 };
 export type ContinuityEvent = ContinuityFact & { readonly afterHead: number };
 /** One declared open item: the request that owes a final report, its reply recipient, and the exact results it waits for. */
-export type ContinuityOpenWork = { requestId: string; replyTo: string; results: ResultReference[] };
+type ContinuityOpenWork = { requestId: string; replyTo: string; results: ResultReference[] };
 /** Questions a conversation asked, read with its open work: still open, and closed by that read because the asked session ended. */
-export type ContinuityQuestion = { id: string; peer: string; at: number; excerpt: string };
+type ContinuityQuestion = { id: string; peer: string; at: number; excerpt: string };
 export type ContinuityQuestions = { open: ContinuityQuestion[]; ended: ContinuityQuestion[] };
 /**
  * Declared open work of a conversation, read once at the first request of one context head, with the

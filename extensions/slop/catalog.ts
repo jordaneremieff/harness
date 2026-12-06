@@ -1,8 +1,8 @@
 import { domains, idPattern, scopes } from "./vocabulary.ts";
 
 export type Scope = (typeof scopes)[number];
-export type Domain = (typeof domains)[number];
-export type Example = { kind: string; verdict: "slop" | "better"; text: string };
+type Domain = (typeof domains)[number];
+type Example = { kind: string; verdict: "slop" | "better"; text: string };
 export type Detector = {
 	id: string;
 	in: Scope[];

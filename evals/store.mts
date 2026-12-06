@@ -30,7 +30,7 @@ function createRunId(now = new Date()): string {
 		.replace(/\.\d{3}Z$/, "Z")}-${randomBytes(4).toString("hex")}`;
 }
 
-export function runDirectory(evidenceRoot: string, runId: string): string {
+function runDirectory(evidenceRoot: string, runId: string): string {
 	if (!RUN_ID_PATTERN.test(runId)) throw new Error(`Invalid run id: ${runId}`);
 	return join(resolve(evidenceRoot), runId);
 }

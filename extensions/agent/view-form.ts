@@ -49,13 +49,13 @@ export type FieldSpec =
 			readonly value: string | ((values: Readonly<Record<string, string>>) => string);
 	  };
 
-export interface FormResult {
+interface FormResult {
 	/** Leave the form after success. */
 	readonly close?: boolean;
 	readonly notice?: Notice;
 }
 
-export interface FormOptions {
+interface FormOptions {
 	readonly title: string;
 	/** First line, naming the effect and its target. */
 	readonly heading: string;

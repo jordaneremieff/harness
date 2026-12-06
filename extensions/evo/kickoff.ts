@@ -20,9 +20,9 @@ import {
  * Who invoked the command. `operator`: a direct command surface. `model`: an agent tool call.
  * `unknown`: the caller did not say. Only an operator invocation carries the command's own grant.
  */
-export type EvoInvocationOrigin = "operator" | "model" | "unknown";
+type EvoInvocationOrigin = "operator" | "model" | "unknown";
 
-export interface EvoKickoffOptions {
+interface EvoKickoffOptions {
 	harnessRoot: string;
 	invocationCwd: string;
 	origin: EvoInvocationOrigin;

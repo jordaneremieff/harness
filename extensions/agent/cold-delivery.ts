@@ -17,7 +17,7 @@ export interface ColdDeliveryResult {
 
 type Reply<T> = { readonly busy: true } | { readonly result: T };
 
-export interface ColdWriterOptions {
+interface ColdWriterOptions {
 	readonly signal?: AbortSignal;
 	readonly gateWaitMs?: number;
 	/** Runner entry path. Defaults to the sibling `durable-runner.ts`. */

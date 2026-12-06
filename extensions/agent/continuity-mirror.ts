@@ -12,7 +12,7 @@ import { ContinuityDoc, freezeContinuityWork } from "./continuity-native.ts";
 import { canonicalIdentity } from "./native-identity.ts";
 import { endQuestionDeliveries, NativeQuestionsDoc, reconcileNativeQuestions } from "./native-questions.ts";
 
-export const CONTINUITY_LOAD_TIMEOUT_MS = 10_000;
+const CONTINUITY_LOAD_TIMEOUT_MS = 10_000;
 interface MirroredConversation {
 	events: readonly ContinuityEvent[];
 	head?: EntryRecord;

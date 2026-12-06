@@ -28,10 +28,10 @@ export interface FloatedPane {
  * - `arranged`: it was moved, resized, minimized, tiled or taken to another window, so it stays where it is;
  * - `missing`: it no longer exists.
  */
-export type PaneState = { kind: "covering"; share: number } | { kind: "focused" | "clear" | "arranged" | "missing" };
+type PaneState = { kind: "covering"; share: number } | { kind: "focused" | "clear" | "arranged" | "missing" };
 
 /** The conversation's window as one view shows it, while the window's arrangement allows a move. */
-export interface ConversationWindow {
+interface ConversationWindow {
 	/** The block with the focus of the window, when the view names one. */
 	focus?: string;
 	/** The conversation's rectangle in window fractions. */
@@ -43,7 +43,7 @@ export interface ConversationWindow {
 	floating: ReadonlyMap<string, string>;
 }
 
-export interface ConversationKeeper {
+interface ConversationKeeper {
 	start(ctx: ExtensionContext): void;
 	/** Floating panes that this conversation created; each waits for a moment that needs the operator. */
 	floated(panes: readonly FloatedPane[]): void;
@@ -139,7 +139,7 @@ export function conversationWindow(view: unknown, conversationBlockId: string): 
  * Whether the window's layers that are not tiled are as before a move, apart from the pane that the move took
  * out of them. Another change means that somebody arranges the window, and the decision stops.
  */
-export function floatingUnchanged(before: ConversationWindow, after: ConversationWindow, moved: string): boolean {
+function floatingUnchanged(before: ConversationWindow, after: ConversationWindow, moved: string): boolean {
 	for (const [blockId, layer] of after.floating) if (before.floating.get(blockId) !== layer) return false;
 	for (const blockId of before.floating.keys()) if (blockId !== moved && !after.floating.has(blockId)) return false;
 	return true;

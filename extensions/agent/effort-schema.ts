@@ -74,7 +74,7 @@ export function validateIntentInput(input: unknown): void {
 	if (!matchesSchema(actionOnly, input))
 		throw new Error(`${fields.action === "read" ? "Read" : "Clear"} intent takes only action; omit all publish fields`);
 }
-export const IntentClaimSchema = obj({ ...intentFields, updatedAt: text });
+const IntentClaimSchema = obj({ ...intentFields, updatedAt: text });
 export const NativeIntentMetadataSchema = obj({
 	claim: union([IntentClaimSchema, nul()]),
 	cwd: text,
@@ -84,9 +84,9 @@ export const NativeIntentMetadataSchema = obj({
 	startedAt: text,
 	taskId: int({ minimum: 1 }),
 });
-export const ObservedPurposeSchema = obj({ source: union([lit("session-name"), lit("interactive-input")]), text });
+const ObservedPurposeSchema = obj({ source: union([lit("session-name"), lit("interactive-input")]), text });
 const WorkReferenceSchema = obj({ kind: text, id: text, title: opt(text) });
-export const RelatedEffortSchema = obj({
+const RelatedEffortSchema = obj({
 	id: text,
 	cwd: text,
 	name: opt(text),
@@ -106,7 +106,7 @@ export const RelatedEffortSchema = obj({
 	sharedWork: opt(arr(WorkReferenceSchema)),
 	sharedTopics: opt(arr(text)),
 });
-export const EffortSelfSchema = obj({
+const EffortSelfSchema = obj({
 	id: text,
 	cwd: text,
 	repository: opt(text),
@@ -116,7 +116,7 @@ export const EffortSelfSchema = obj({
 	workRefs: opt(arr(WorkReferenceSchema)),
 	omitted: opt(bool()),
 });
-export const RecentCollaborationSchema = obj({
+const RecentCollaborationSchema = obj({
 	items: arr(
 		obj({
 			id: text,
@@ -145,7 +145,7 @@ export const RecentCollaborationSchema = obj({
 	}),
 	limits: obj({ visits: count, results: count, bytes: count, hintsPerRecord: count }),
 });
-export const EffortPresenceSchema = obj({
+const EffortPresenceSchema = obj({
 	efforts: arr(RelatedEffortSchema),
 	coverage: obj({
 		visited: count,

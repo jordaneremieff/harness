@@ -15,7 +15,7 @@ export interface ProjectTrustDecision {
 	readonly remember?: boolean;
 }
 
-export interface ProjectTrustResolverOptions {
+interface ProjectTrustResolverOptions {
 	/** Working directory whose trust is resolved. */
 	readonly cwd: string;
 	/** cwd-bound settings manager; the default is read at each unresolved attempt. */

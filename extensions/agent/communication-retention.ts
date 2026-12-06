@@ -70,7 +70,7 @@ export function retainCommunicationIntent(value: unknown, now: () => number): Re
 	}
 }
 /** A repeated request never replaces the first retained value or re-admits input. */
-export function mergeCommunicationIntent(
+function mergeCommunicationIntent(
 	prior: RetainedCommunicationIntent | undefined,
 	incoming: RetainedCommunicationIntent | undefined,
 ): RetainedCommunicationIntent | undefined {

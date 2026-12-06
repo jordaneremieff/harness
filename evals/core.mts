@@ -207,7 +207,7 @@ export function validateSuite(suite: unknown): asserts suite is EvaluationSuite 
 	assertJsonData(suite, "suite");
 }
 
-export function stableJson(value: unknown): string {
+function stableJson(value: unknown): string {
 	if (value === null || typeof value !== "object") return JSON.stringify(value);
 	if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(",")}]`;
 	const record = value as Record<string, unknown>;
@@ -217,11 +217,11 @@ export function stableJson(value: unknown): string {
 		.join(",")}}`;
 }
 
-export function digest(value: string | Buffer): string {
+function digest(value: string | Buffer): string {
 	return `sha256:${createHash("sha256").update(value).digest("hex")}`;
 }
 
-export function planDigest(body: EvaluationPlanBody): string {
+function planDigest(body: EvaluationPlanBody): string {
 	return digest(stableJson(body));
 }
 

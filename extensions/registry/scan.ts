@@ -17,7 +17,7 @@ import type { FileStamp } from "./query.ts";
 import { isFileBacked, type ResourceRecord } from "./records.ts";
 
 export const SCAN_MAX_BYTES = 256 * 1024;
-export const SCAN_CONTEXT_LINES = 1;
+const SCAN_CONTEXT_LINES = 1;
 
 export interface ScanMatch {
 	line: number;
@@ -26,9 +26,9 @@ export interface ScanMatch {
 	after?: string;
 }
 
-export type ScanOutcome = "ok" | "partial" | "cancelled" | "io_error" | "unavailable";
+type ScanOutcome = "ok" | "partial" | "cancelled" | "io_error" | "unavailable";
 
-export interface FrontmatterEvidence {
+interface FrontmatterEvidence {
 	state: "absent" | "incomplete" | "invalid" | "non_object" | "valid";
 	disableModelInvocation?: boolean;
 }
@@ -61,7 +61,7 @@ export interface ScanResult {
 	error?: string;
 }
 
-export type Resolution =
+type Resolution =
 	| { kind: "resolved"; record: ResourceRecord }
 	| { kind: "ambiguous"; candidates: ResourceRecord[] }
 	| { kind: "missing" }
@@ -122,7 +122,7 @@ export function findLiteral(text: string, needle: string): ScanMatch[] {
 	return matches;
 }
 
-export interface ScanHandle {
+interface ScanHandle {
 	stat(): Promise<Stats>;
 	read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
 	close(): Promise<void>;

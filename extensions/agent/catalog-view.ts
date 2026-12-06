@@ -82,7 +82,7 @@ export interface CatalogView {
 }
 
 /** Producer input for one bounded view. */
-export interface CatalogViewSource<Row extends CatalogViewRow = CatalogViewRow> {
+interface CatalogViewSource<Row extends CatalogViewRow = CatalogViewRow> {
 	readonly updatedAt: string;
 	/** Rows in producer order. The row matching `rootId` is emitted first. */
 	readonly rows: readonly Row[];

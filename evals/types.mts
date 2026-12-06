@@ -134,7 +134,7 @@ export interface SubjectExecution {
 	blindLabel: string;
 }
 
-export interface SubjectOutput {
+interface SubjectOutput {
 	value: JsonValue;
 	effective: JsonValue;
 	checks: CheckResult[];
@@ -175,7 +175,7 @@ export interface SubjectAdapter {
 export type OperationalStatus = "completed" | "partial" | "blocked" | "cancelled" | "timed_out" | "failed";
 export type QualityStatus = "pass" | "fail" | "inconclusive" | "not_assessed";
 
-export interface ExecutionExclusion {
+interface ExecutionExclusion {
 	executionId: string;
 	errorTypes: string[];
 }

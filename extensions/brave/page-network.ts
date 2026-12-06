@@ -35,7 +35,7 @@ export interface PageNetworkDependencies {
 	request(options: RequestOptions, onResponse: (response: IncomingMessage) => void): ClientRequest;
 }
 
-export interface PageNetworkOptions {
+interface PageNetworkOptions {
 	/** Tests and callers may shorten, but never extend, the total deadline. */
 	timeoutMs?: number;
 	dependencies?: PageNetworkDependencies;

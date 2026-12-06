@@ -17,14 +17,14 @@ const WITHHELD_KEYS = new Set(["summary", "details", "sources", "reason", "title
 type CardDisclosure = { hasResult: boolean; hidesArgs: (width: number) => boolean };
 type MemoryRenderState = { disclosure?: CardDisclosure };
 
-export interface CallContext extends Partial<KeybindingHints> {
+interface CallContext extends Partial<KeybindingHints> {
 	expanded?: boolean;
 	argsComplete?: boolean;
 	lastComponent?: Component;
 	state?: MemoryRenderState;
 }
 
-export interface ResultContext extends Partial<KeybindingHints> {
+interface ResultContext extends Partial<KeybindingHints> {
 	isError: boolean;
 	lastComponent?: Component;
 	state?: MemoryRenderState;

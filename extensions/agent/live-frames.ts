@@ -78,9 +78,9 @@ export interface TasksFrame {
 export type ObservationFrame = ConversationFrame | TasksFrame;
 
 /** ID of the synthetic entry that carries the in-flight assistant answer. */
-export const LIVE_GENERATION_ID = "live:generation";
+const LIVE_GENERATION_ID = "live:generation";
 /** Prefix of the synthetic entry that carries one running tool call's output. */
-export const LIVE_TOOL_PREFIX = "live:tool:";
+const LIVE_TOOL_PREFIX = "live:tool:";
 
 function isAssistantPartial(message: AssistantMessage | undefined): message is AssistantMessage {
 	// The native generation mount owns liveness. Responses final-answer deltas

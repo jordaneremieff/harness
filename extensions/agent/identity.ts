@@ -8,7 +8,7 @@ const REAL_ROOT_LIMIT = 64;
  * distinct owners hashes none of them again; a root keeps at most twice this number of addresses
  * (about 130 bytes each), and only a process that saw that many owners holds them.
  */
-export const THREAD_ID_GENERATION = 65_536;
+const THREAD_ID_GENERATION = 65_536;
 const realRoots = new Map<string, string>();
 
 /**

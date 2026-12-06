@@ -6,7 +6,7 @@ export const AGENT_INPUT_KIND = "agent.input";
  * What one admitted input is. The class tells the recipient how to treat the
  * input; it never selects the time at which the input is placed.
  */
-export const INPUT_CLASSES = [
+const INPUT_CLASSES = [
 	"operator",
 	"steer",
 	"followUp",

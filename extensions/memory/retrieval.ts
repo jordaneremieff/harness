@@ -1934,7 +1934,7 @@ export async function memoryIndex(
 	}
 }
 
-export const MEMORY_UNAVAILABLE =
+const MEMORY_UNAVAILABLE =
 	"Memory is unavailable, not empty. Configure memory.dir or PI_MEMORY_DIR with a readable corpus.";
 
 export type RecallSource = {
@@ -1945,7 +1945,7 @@ export type RecallSource = {
 	summaryClipped?: true;
 	freshness: ReturnType<typeof sourceFreshness>;
 };
-export type RecallScan = { root: string; notes: RecallSource[]; complete: boolean };
+type RecallScan = { root: string; notes: RecallSource[]; complete: boolean };
 type DiscoverySummary = Pick<RecallSource, "summary" | "summaryClipped">;
 
 function plainSummaryProse(text: string): boolean {

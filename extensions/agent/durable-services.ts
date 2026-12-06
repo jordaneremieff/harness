@@ -252,7 +252,7 @@ export interface CreateDurableServicesOptions {
 }
 
 /** Native built-in extensions plus the release for the resources they hold. */
-export interface DurableBuiltinExecution {
+interface DurableBuiltinExecution {
 	readonly extensions: Durable.Extension | readonly Durable.Extension[];
 	/** Bounded initial capability readiness; settled before any generation resumes. */
 	readonly ready?: Promise<void>;
@@ -760,7 +760,7 @@ function matchContributions(
 export const LOAD_FAILURE_MAX_CHARS = 240;
 
 /** Collapse one loader failure into a single bounded line for inventory and prompt use. */
-export function boundedLoadFailure(text: string): string {
+function boundedLoadFailure(text: string): string {
 	const collapsed = text
 		.replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ")
 		.replace(/\s+/gu, " ")

@@ -2,11 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
 export const REVIEW_KEYS = ["review_policy", "review_after", "review_flag", "last_review", "retirement"] as const;
-export const MAX_REVIEW_BYTES = 4 * 1024;
+const MAX_REVIEW_BYTES = 4 * 1024;
 export const MAX_HEADER_BYTES = 8 * 1024;
 export type ReviewPolicy = "on-change" | "before-use";
-export type Concern = { date: string; reason: string; sources: string };
-export type ReviewRecord = { date: string; digest: string; sources: string };
+type Concern = { date: string; reason: string; sources: string };
+type ReviewRecord = { date: string; digest: string; sources: string };
 export type Freshness = {
 	evaluatedOn: string;
 	verified: boolean | null;

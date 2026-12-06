@@ -43,9 +43,9 @@ function retainedNote(data: unknown, sessionId: string): { headId: string; text:
 		: undefined;
 }
 
-export type ContinuityRecorder = (fact: ContinuityFact) => void;
+type ContinuityRecorder = (fact: ContinuityFact) => void;
 export type DeliveredResult = ResultReference & { requestId: string };
-export interface AdmissionTarget {
+interface AdmissionTarget {
 	/** The session that sends the request. It receives the answer unless `replyTo` names another identity. */
 	readonly ownerId: string;
 	readonly sessionId: string;
@@ -100,7 +100,7 @@ export function deliveredResults(details: unknown): readonly DeliveredResult[] {
 	return carrier;
 }
 
-export interface OrdinaryContinuityOptions {
+interface OrdinaryContinuityOptions {
 	/** Retain one fact as a session entry of kind `ORDINARY_CONTINUITY_ENTRY`. */
 	readonly append: ContinuityRecorder;
 	/** Exact-model planning budget in tokens; undefined when none is configured. */

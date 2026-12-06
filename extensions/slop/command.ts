@@ -21,7 +21,7 @@ export function checkPrompt(hint: string): string {
 	return `${checkInstructions}\n\nOperator hint:\n${hint || "(none)"}`;
 }
 
-export type CheckRequestDetails = { hint: string } | { instructionsEnd: number };
+type CheckRequestDetails = { hint: string } | { instructionsEnd: number };
 
 export function checkRequestDetails(hint: string): CheckRequestDetails {
 	return hint ? { hint } : { instructionsEnd: checkInstructions.length };

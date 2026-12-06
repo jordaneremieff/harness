@@ -25,7 +25,7 @@ import { tryNativeWriterLease } from "./native-lease.ts";
 const FORMAT = "pi.agent.catalog-observer/1";
 const NOTICE_FORMAT = "pi.agent.catalog-changed/1";
 const NOTICE_BYTES = 4096;
-export const MAX_CHANGED_STORAGE_IDS = 64;
+const MAX_CHANGED_STORAGE_IDS = 64;
 /** Undefined means the whole namespace is dirty, including unknown or overflowing notices. */
 export type CatalogChange = readonly string[] | undefined;
 

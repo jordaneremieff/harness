@@ -35,7 +35,7 @@ import { safeProviderError } from "./primary-observation.ts";
 import { RequestContextDoc } from "./request-context.ts";
 import type { ResultReference } from "./result-schema.ts";
 
-export const CHILD_CAPACITY_REPORT_PERCENT = 90;
+const CHILD_CAPACITY_REPORT_PERCENT = 90;
 /** Entry kind of the notice a conversation receives when it crosses its own planning budget. */
 export const PLANNING_BUDGET_NOTICE_KIND = "agent.planning-budget";
 const PREDECESSOR_SCAN_ENTRIES = 64;
@@ -60,7 +60,7 @@ export function runIdentity(run: { readonly inputs: readonly number[] }): number
 /** Exact-model planning budget in tokens; undefined when the operator configured none. */
 export type PlanningBudgetLookup = (provider: string, modelId: string) => number | undefined;
 
-export type ChildContinuityFact = {
+type ChildContinuityFact = {
 	tokens?: number;
 	window?: number;
 	compactionFailure?: { trigger: string; error: string };

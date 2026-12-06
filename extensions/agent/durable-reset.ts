@@ -72,14 +72,14 @@ export async function reconcileResetClosures(
 	}
 }
 
-export interface ResetRequest {
+interface ResetRequest {
 	/** Operator-authored handoff text; absent starts the new context without a message. */
 	readonly handoff?: string;
 	/** Stable request ID: a repeated request returns the retained reset. */
 	readonly requestId: string;
 }
 
-export type ResetStatus = "queued" | "placed" | "unanswered";
+type ResetStatus = "queued" | "placed" | "unanswered";
 
 export interface ResetResult {
 	readonly conversationId: ConversationId;

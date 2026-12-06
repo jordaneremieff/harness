@@ -43,9 +43,9 @@ export const settings = {
 	},
 } as const;
 
-export type Environment = Readonly<Record<string, string | undefined>>;
+type Environment = Readonly<Record<string, string | undefined>>;
 type Origin = "env" | "file" | "default";
-export type Source = {
+type Source = {
 	path: string;
 	status: "loaded" | "missing" | "invalid" | "unavailable";
 	digest: string | null;
@@ -68,7 +68,7 @@ type SettingRecord = {
 	status: "valid" | "invalid";
 	value: unknown;
 };
-export type SettingsPublication = {
+type SettingsPublication = {
 	version: 2;
 	declaration: typeof settings;
 	slice: "browser";
@@ -77,8 +77,8 @@ export type SettingsPublication = {
 	diagnostics: Diagnostic[];
 };
 type SettingsValues = { access: AccessMap };
-export type Snapshot = Omit<SettingsPublication, "declaration"> & { values: SettingsValues };
-export type ReadOptions = { agentDir: string; env?: Environment };
+type Snapshot = Omit<SettingsPublication, "declaration"> & { values: SettingsValues };
+type ReadOptions = { agentDir: string; env?: Environment };
 export type SettingsBus = {
 	emit: (channel: string, data: unknown) => void;
 	on: (channel: string, handler: (data: unknown) => void) => () => void;

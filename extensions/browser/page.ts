@@ -25,7 +25,7 @@ export const ACTION_TYPES = [
 	"scroll",
 	"navigate",
 ] as const;
-export type ActionType = (typeof ACTION_TYPES)[number];
+type ActionType = (typeof ACTION_TYPES)[number];
 export type ElementAction = Exclude<ActionType, "navigate">;
 
 export interface Condition {
@@ -201,7 +201,7 @@ function script(expectOrigin: string | null, body: string, helpers = true): stri
 	return `(() => {\n${prelude(expectOrigin)}\n${helpers ? HELPERS : ""}\n${body}\n})()`;
 }
 
-export interface InspectOptions {
+interface InspectOptions {
 	view: InspectView;
 	selector: string | null;
 	offset: number;

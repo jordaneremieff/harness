@@ -253,7 +253,7 @@ export interface FocusProcess {
 	stop(): void;
 }
 
-export interface FocusOptions {
+interface FocusOptions {
 	/** How long a program keeps watching after the last operation on its browser process. */
 	idleMs: number;
 	/** Longest wait for a new program before the operation proceeds unwatched. */

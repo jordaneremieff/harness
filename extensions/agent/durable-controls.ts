@@ -205,7 +205,7 @@ export async function projectConversationIntents(
 }
 
 /** JSON-safe stored form of one user input. */
-export type DeliveryMessagePart = {
+type DeliveryMessagePart = {
 	readonly type: string;
 	/** Text content; empty for an image part. */
 	readonly text: string;
@@ -323,7 +323,7 @@ export const ThreadDeliveryDoc = defineDocFamily<{ pending: number }, null>({
 });
 
 /** Session-scoped fork markers: request key to the conversation it created. */
-export type AgentForkState = {
+type AgentForkState = {
 	readonly forks: Record<string, ConversationId>;
 };
 
@@ -337,7 +337,7 @@ export const AgentForkDoc = defineDoc<AgentForkState>({
 });
 
 /** One conversation cannot accept a configuration change while it is running. */
-export class DurableConversationBusyError extends Error {
+class DurableConversationBusyError extends Error {
 	readonly conversationId: ConversationId;
 	constructor(conversationId: ConversationId, sessionId: string) {
 		super(
@@ -393,7 +393,7 @@ export interface DurableSubmitParams {
 	};
 }
 
-export interface RichSubmitParams {
+interface RichSubmitParams {
 	readonly communication?: DurableSubmitParams["communication"];
 	readonly message: UserInput;
 	readonly requestId: string;
@@ -447,7 +447,7 @@ async function inputPlacement(tx: Tx, submissionId: SubmissionId): Promise<Place
 }
 
 /** One admission's delivery identity, written in the commit that admits the submission it describes or before it. */
-export interface DeliveryAdmission {
+interface DeliveryAdmission {
 	readonly requestId: string;
 	readonly ownerId: string;
 	readonly message: UserInput;
@@ -460,7 +460,7 @@ export interface DeliveryAdmission {
 }
 
 /** What the admission intent lookup found: no record, an unlinked record, or a retained submission. */
-export type DeliveryIntentState =
+type DeliveryIntentState =
 	| { readonly kind: "new" }
 	| { readonly kind: "unlinked" }
 	| { readonly kind: "linked"; readonly submissionId: SubmissionId };
@@ -1110,7 +1110,7 @@ async function readNativeOutcome(
 }
 
 /** True when the conversation has no live ordinary task and no admitted input waiting to run. */
-export function conversationIsIdle(inspection: HarnessInspection, conversationId: ConversationId): boolean {
+function conversationIsIdle(inspection: HarnessInspection, conversationId: ConversationId): boolean {
 	const liveTask = inspection.tasks.some(
 		(task) =>
 			task.record.conversationId === conversationId &&
@@ -1125,7 +1125,7 @@ export function conversationIsIdle(inspection: HarnessInspection, conversationId
 	return !liveTask && !waiting;
 }
 
-export async function assertConversationIdle(
+async function assertConversationIdle(
 	harness: Harness,
 	conversationId: ConversationId,
 	context: Context,
@@ -1136,7 +1136,7 @@ export async function assertConversationIdle(
 		throw new DurableConversationBusyError(conversationId, sessionId);
 }
 
-export interface DurableForkOptions {
+interface DurableForkOptions {
 	readonly name?: string;
 	/** External identity of the creating agent. */
 	readonly owner?: string;
@@ -1212,7 +1212,7 @@ export async function forkConversation(
 	}
 }
 
-export interface DurableRewindParams {
+interface DurableRewindParams {
 	readonly entryId: EntryId;
 	readonly correction: string;
 	readonly requestId?: string;
@@ -1225,7 +1225,7 @@ export interface DurableRewindParams {
 	readonly origin?: DeliveryOrigin;
 }
 
-export interface DurableRewindResult {
+interface DurableRewindResult {
 	readonly conversation: Conversation;
 	readonly predecessorEntryId: EntryId;
 	readonly submissionId: SubmissionId;
@@ -1337,9 +1337,9 @@ function seededCompactionInstructions(instructions: string | undefined): string 
 const compactionTokens = { CompactionTask, CompactionEntry, LiveDoc, InboxDoc };
 
 /** A second request while one compaction runs or awaits placement starts nothing; the first one still applies. */
-export const COMPACTION_IN_PROGRESS =
+const COMPACTION_IN_PROGRESS =
 	"This conversation already has a compaction in progress. Do not request another: its summary applies at a later boundary. Continue the work; agent_status shows the compaction state.";
-export const COMPACTION_AWAITS_PLACEMENT =
+const COMPACTION_AWAITS_PLACEMENT =
 	"A compaction summary already awaits placement in this conversation. Do not request another: it applies at the next tool or answer boundary. Continue the work.";
 
 /** A completed conversation-owned summary can still await placement at a tool or answer boundary. */
@@ -1436,7 +1436,7 @@ export interface DurableConfigureParams {
 }
 
 /** Runtime inputs the caller supplies for one native configuration attempt. */
-export interface DurableConfigureOptions {
+interface DurableConfigureOptions {
 	/** External identity returned in the result. */
 	readonly sessionId: string;
 	/** The host's model catalog, for resolving and clamping the selected model. */
@@ -1632,11 +1632,7 @@ export async function writeConversationName(
 }
 
 /** Delivery rows the owner has not acknowledged, after settling every known receipt. */
-export async function undeliveredReceipts(
-	harness: Harness,
-	ownerId: string,
-	context: Context,
-): Promise<DeliveryReceipt[]> {
+async function undeliveredReceipts(harness: Harness, ownerId: string, context: Context): Promise<DeliveryReceipt[]> {
 	await settleDeliveries(harness, context);
 	const state = await deliveryState(harness, context);
 	if (!state) return [];
@@ -1663,7 +1659,7 @@ export async function undeliveredReports(
 	}, context);
 }
 
-export interface OwnerDeliveries {
+interface OwnerDeliveries {
 	readonly receipts: DeliveryReceipt[];
 	readonly reports: DeliveryReport[];
 }
@@ -1685,7 +1681,7 @@ export async function undeliveredForOwner(
  * repeated request ID returns the retained report unchanged, including its
  * acknowledgement, so a retry never reopens a delivered report.
  */
-export type RecordReportParams = {
+type RecordReportParams = {
 	readonly ownerId: string;
 	readonly senderIdentity: string;
 	readonly message: string;

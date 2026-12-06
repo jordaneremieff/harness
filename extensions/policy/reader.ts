@@ -17,12 +17,12 @@ export function clip(text: string, width: number): string {
 	return truncateToWidth(text, Math.max(1, Math.floor(width)));
 }
 
-export function wrap(text: string, width: number): string[] {
+function wrap(text: string, width: number): string[] {
 	const columns = Math.max(1, Math.floor(width));
 	return text.split("\n").flatMap((line) => (line === "" ? [""] : wrapTextWithAnsi(line, columns)));
 }
 
-export function readerColumns(width: number): number {
+function readerColumns(width: number): number {
 	return Math.max(1, width > 8 ? width - 1 : width);
 }
 

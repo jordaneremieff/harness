@@ -67,7 +67,7 @@ import type { ActionResult, AgentFormHost } from "./agent-forms.ts";
 import type { ProfileDraft } from "./profile-dialog.ts";
 
 /** The placement that a receipt states: whether the input is in the recipient's context. Empty when the receipt states none. */
-export function placementText(receipt: unknown): string {
+function placementText(receipt: unknown): string {
 	const placement = (receipt as { placement?: unknown } | null)?.placement;
 	return placement === "placed"
 		? "placed"
@@ -88,7 +88,7 @@ export type TerminalManager = Pick<
 	"resolveTarget" | "control" | "snapshot" | "dashboardPage" | "observeLive" | "subscribeRoster" | "close"
 > &
 	Partial<Pick<AgentManager, "collaborate" | "spawn">>;
-export interface UnconfirmedTerminalInput {
+interface UnconfirmedTerminalInput {
 	readonly text: string;
 	readonly mode: "steer" | "followUp";
 }
@@ -102,7 +102,7 @@ export interface TerminalCreation {
 	readonly agentDir: string;
 }
 
-export interface TerminalControllerOptions {
+interface TerminalControllerOptions {
 	manager: TerminalManager;
 	caller: AgentCaller;
 	state?: DashboardState;

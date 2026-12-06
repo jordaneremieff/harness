@@ -27,7 +27,7 @@ import { inputLabel } from "./input-entry.ts";
 
 const CONVERSATION_PAGE = 50;
 
-export interface WithdrawnStorageWork {
+interface WithdrawnStorageWork {
 	readonly scope: readonly ConversationId[];
 	/** Open declared work at the stop, by conversation; the caller closes it as stopped. */
 	readonly work: StoppedWork;

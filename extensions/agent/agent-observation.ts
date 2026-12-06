@@ -5,7 +5,7 @@ import type { ConversationFrame, ObservationFrame, TasksFrame } from "./live-fra
 import { storageIdOf } from "./catalog.ts";
 
 /** A roster read; `activity` asks for the running work that linked hosts report for `ownerId`. */
-export interface AgentRosterInput {
+interface AgentRosterInput {
 	cursor?: string;
 	ownerId?: string;
 	activity?: boolean;

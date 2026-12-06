@@ -5,15 +5,15 @@ const VALUE_MAX_BYTES = 131072;
 const VALUE_MAX_DEPTH = 32;
 const VALUE_MAX_NODES = 10000;
 const SCHEMA_MAX_BYTES = 32768;
-export const PUBLICATION_MAX_BYTES = 262144;
-export const SETTINGS_MAX_FIELDS = 128;
-export const SETTINGS_MAX_SLICES = 64;
+const PUBLICATION_MAX_BYTES = 262144;
+const SETTINGS_MAX_FIELDS = 128;
+const SETTINGS_MAX_SLICES = 64;
 export const SETTINGS_PUBLISH = "harness:settings:publish";
 export const SETTINGS_REQUEST = "harness:settings:request";
 
-export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Origin = "env" | "file" | "default";
-export type SettingType = "string" | "path" | "integer" | "number" | "boolean" | "enum" | "json";
+type SettingType = "string" | "path" | "integer" | "number" | "boolean" | "enum" | "json";
 
 const settingTypes = ["string", "path", "integer", "number", "boolean", "enum", "json"] as const;
 export const applicationTimings = ["use", "reload", "restart"] as const;
@@ -416,7 +416,7 @@ export function parseSettingsPublication(value: unknown): SettingsPublication | 
 	}
 }
 
-export type SettingsCoverage = {
+type SettingsCoverage = {
 	status: "available" | "unavailable" | "disposed";
 	slices: string[];
 	malformed: number;

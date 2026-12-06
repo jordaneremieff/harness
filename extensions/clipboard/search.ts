@@ -58,7 +58,7 @@ interface Archive {
 	size: number;
 	stamp: string;
 }
-export interface SearchMatch {
+interface SearchMatch {
 	id: string;
 	date: string;
 	timestamp: string;

@@ -50,7 +50,6 @@ import type {
 	McpServerConfig,
 	McpServerEntry,
 } from "@earendil-works/pi-coding-agent";
-export type { LoadedMcpConfig, McpExposure, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import { obj, opt, str, type Schema } from "@earendil-works/pi-schema";
@@ -107,7 +106,7 @@ export interface DurableExecution {
 }
 
 /** Options of `createDurableExecution`. */
-export interface DurableExecutionOptions {
+interface DurableExecutionOptions {
 	/** Deadline for `ready`; default 10000 ms, the ordinary first-prompt wait for direct servers. */
 	readonly readyTimeoutMs?: number;
 }
@@ -279,7 +278,7 @@ export function loadMcpConfig(options: { agentDir: string; cwd: string; projectT
 }
 
 /** The effective exposure of one server tool, honoring exact overrides and then `*` patterns. */
-export function getToolExposure(config: McpServerConfig, toolName: string): McpExposure {
+function getToolExposure(config: McpServerConfig, toolName: string): McpExposure {
 	const overrides = config.toolExposure;
 	if (overrides !== undefined) {
 		if (Object.hasOwn(overrides, toolName)) return overrides[toolName];

@@ -2,7 +2,7 @@ import type { SessionManager, SessionStartEvent } from "@earendil-works/pi-codin
 
 /** Host projection of the first interactive input, independent of declared intent. */
 export const EFFORT_PURPOSE_ENTRY = "agent.effort-purpose";
-export interface RetainedPurpose {
+interface RetainedPurpose {
 	readonly text?: string;
 	readonly complete: boolean;
 	readonly canCapture: boolean;

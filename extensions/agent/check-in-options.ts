@@ -2,7 +2,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { DeliveryOrigin } from "./durable-controls.ts";
 import { readSettings, type Environment } from "./settings.ts";
 
-export const CHECK_IN_MAX_MINUTES = 35791;
+const CHECK_IN_MAX_MINUTES = 35791;
 /** Only model tool admissions apply the configured default. */
 export function checkInMinutes(
 	value: unknown,

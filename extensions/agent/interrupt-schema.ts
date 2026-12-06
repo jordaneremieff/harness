@@ -8,7 +8,7 @@ export const InterruptSelection = obj(
 	{},
 );
 export type Selection = Static<typeof InterruptSelection>;
-export function interruptConflict(input: {
+function interruptConflict(input: {
 	interrupt?: Selection;
 	timerId?: number;
 	release?: boolean;

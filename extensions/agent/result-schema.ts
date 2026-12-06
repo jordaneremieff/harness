@@ -17,7 +17,7 @@ export const ReceiptContinuationSchema = obj({
 	receiptCursor: str({ minLength: 1, maxLength: 2048 }),
 });
 export type ReceiptContinuation = Static<typeof ReceiptContinuationSchema>;
-export const ReceiptReferencePageSchema = obj({
+const ReceiptReferencePageSchema = obj({
 	recipient: str({ minLength: 1, maxLength: 256 }),
 	results: arr(ResultReferenceSchema, { maxItems: 16 }),
 	complete: bool(),

@@ -12,7 +12,7 @@ export interface EffortPromptRow {
 	readonly label: EffortRowLabel;
 	readonly value: { readonly id: string } & Record<string, unknown>;
 }
-export type EffortRowLabel = "Related effort" | "Active thread";
+type EffortRowLabel = "Related effort" | "Active thread";
 
 /** Row key to the digest of the row value as the model last saw it. */
 export type EffortSeen = Readonly<Record<string, string>>;
@@ -31,7 +31,7 @@ export const EFFORT_UPDATE_BUDGET = 16 * 1024;
 export const EFFORT_UPDATE_TAG = "agent-efforts-update";
 
 /** Closing notice of a window whose change no longer fits an update. */
-export const EFFORT_STALE_NOTICE =
+const EFFORT_STALE_NOTICE =
 	"agent-efforts is out of date. Updates stopped. Use agent_intent read for current awareness.";
 const STALE_TEXT = [`<${EFFORT_UPDATE_TAG}>`, EFFORT_STALE_NOTICE, `</${EFFORT_UPDATE_TAG}>`].join("\n");
 /** Bytes reserved in the window budget so the closing notice always fits inside it. */
@@ -64,7 +64,7 @@ export function applyChanges(base: EffortSeen, changes: readonly EffortChange[])
 }
 
 /** Rows to add or replace and keys to remove; undefined when the model already has the current rows. */
-export interface EffortDelta {
+interface EffortDelta {
 	readonly rows: readonly EffortPromptRow[];
 	readonly removed: readonly { readonly key: string; readonly label: EffortRowLabel; readonly id: string }[];
 }

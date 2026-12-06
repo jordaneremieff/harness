@@ -218,14 +218,14 @@ export interface PolicyDurableContribution {
 	readonly create: (host: PolicyDurableHost) => Durable.Extension | Promise<Durable.Extension>;
 }
 
-export interface PolicyDurableCommand {
+interface PolicyDurableCommand {
 	readonly name: string;
 	readonly description: string;
 	run(call: PolicyDurableCommandCall): Promise<string | { text: string; data?: JsonValue }>;
 }
 
 /** One command invocation as the agent host dispatches it; this slice reads these members. */
-export interface PolicyDurableCommandCall {
+interface PolicyDurableCommandCall {
 	readonly args: string;
 	readonly data?: JsonValue;
 	readonly origin?: "operator" | "model";
@@ -260,7 +260,7 @@ function panelAnswerText(request: PolicyPanelRequest, answer: PolicyPanelAnswer)
 }
 
 /** What the agent session host installs, complete before the first `create()`. */
-export interface PolicyDurableInventory {
+interface PolicyDurableInventory {
 	readonly contributions: readonly {
 		readonly name: string;
 		readonly source: string;
@@ -421,7 +421,7 @@ function collectProgramNames(policy: PreparedPolicy, names: Set<string>): boolea
  * directory and mode use the local settings reader with the host's agent
  * directory. Ordinary session flags do not apply.
  */
-export interface PolicyDurableOptions {
+interface PolicyDurableOptions {
 	/** Replace the telemetry persistence boundary that receives queued records. */
 	readonly append?: AppendTelemetry;
 }

@@ -4,7 +4,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { CompactionEntry } from "@earendil-works/pi-coding-agent";
 
-export interface ContinuityProjection<T> {
+interface ContinuityProjection<T> {
 	readonly messages: T[];
 	readonly mismatch?: "head-message" | "head-shape" | "missing-summary";
 }

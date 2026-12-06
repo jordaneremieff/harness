@@ -181,7 +181,7 @@ function sameItems(left: readonly DisplayItem[], right: readonly DisplayItem[]):
 }
 
 /** One observed item with its source and storage-local conversation, for a reader that lists an owner's items. */
-export interface ObservedActivity {
+interface ObservedActivity {
 	readonly storageId: string;
 	readonly conversationId: number;
 	readonly source: string;

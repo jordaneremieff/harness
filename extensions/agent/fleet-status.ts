@@ -112,7 +112,7 @@ function selectionKind(selection: FleetSelection): "model" | "provider" | "model
 	return selection.provider === undefined ? "model" : "model-and-provider";
 }
 
-export interface FleetEffortScope {
+interface FleetEffortScope {
 	readonly callerId: string;
 	readonly created?: readonly string[];
 	readonly omitted?: number;

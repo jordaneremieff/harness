@@ -15,9 +15,9 @@ export const STATE_LIMITS = {
 } as const;
 
 /** JSON-safe persistence form of one window sample. */
-export type StoredEventSample = { at: number; turn: number; total: number | null };
+type StoredEventSample = { at: number; turn: number; total: number | null };
 /** JSON-safe persistence form of one turn counter entry. */
-export type StoredTurnCounters = { turn: number; count: number; total: number | null };
+type StoredTurnCounters = { turn: number; count: number; total: number | null };
 type StoredObservationCounters = {
 	count: number;
 	total: number | null;

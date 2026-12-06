@@ -12,13 +12,13 @@ import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tu
 import type { TaskGraphRow, TaskLabel, TasksFrame } from "./live-frames.ts";
 
 /** Live task source the view consumes; frames arrive from the agent observation source. */
-export interface AgentTasksSource {
+interface AgentTasksSource {
 	tasks(id: string): Promise<TasksFrame>;
 	refreshTasks(id: string): void;
 	subscribe?(listener: () => void): () => void;
 }
 
-export interface AgentTasksOptions {
+interface AgentTasksOptions {
 	theme: Theme;
 	source: AgentTasksSource;
 	/** Agent identity whose storage graph is read and re-read on subscription changes. */
@@ -35,7 +35,7 @@ interface OrderedRow {
 }
 
 /** Root-first depth ordering; a task whose owner is not live shows as a root. */
-export function orderTaskRows(rows: readonly TaskGraphRow[]): OrderedRow[] {
+function orderTaskRows(rows: readonly TaskGraphRow[]): OrderedRow[] {
 	const byId = new Map(rows.map((row) => [row.id, row]));
 	const children = new Map<number | undefined, TaskGraphRow[]>();
 	for (const row of rows) {

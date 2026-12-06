@@ -5,7 +5,7 @@ import { createBoundedFileSink, type BoundedFileResult, type BoundedFileSink } f
 
 type CancellationReason = "watchdog" | "parent_signal" | "io_error";
 
-export interface ManagedChildOutcome {
+interface ManagedChildOutcome {
 	pid?: number;
 	exitCode: number | null;
 	signal: NodeJS.Signals | null;

@@ -156,7 +156,7 @@ export function controlResult(value: unknown, limit = 48 * 1024) {
 }
 
 /** Readable report text for the model, with the structured page as details and structured content. */
-export function telemetryResult(summary: TelemetrySummary) {
+function telemetryResult(summary: TelemetrySummary) {
 	return {
 		content: [{ type: "text" as const, text: formatTelemetry(summary) }],
 		details: summary,
@@ -222,7 +222,7 @@ async function inspectTarget(deps: ToolDeps, id: string, ctx: PolicyToolContext)
 		: { proposal: pending, proposalRevision: pending ? proposalRevision(pending) : null };
 }
 
-export async function previewControl(deps: ToolDeps, params: Input, ctx: PolicyToolContext): Promise<unknown> {
+async function previewControl(deps: ToolDeps, params: Input, ctx: PolicyToolContext): Promise<unknown> {
 	if (params.operation === "actions" || params.operation === "action-inspect") {
 		if (!deps.actionControl) throw new Error("Exact-action controls are unavailable in this host");
 		return deps.actionControl(params, ctx);
@@ -246,7 +246,7 @@ export async function previewControl(deps: ToolDeps, params: Input, ctx: PolicyT
 	throw new Error("Unknown policy inspection operation");
 }
 
-export async function applyControl(
+async function applyControl(
 	deps: ToolDeps,
 	params: Input & { authorization: string; revision: string },
 	ctx: PolicyToolContext,

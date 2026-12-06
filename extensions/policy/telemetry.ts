@@ -69,7 +69,7 @@ const PHASES: readonly string[] = PROGRAM_PHASES;
 const ACTIONS: readonly string[] = PROGRAM_ACTIONS;
 type OutcomeCounts = Record<CallOutcome | "unavailable", number>;
 type CoverageStatus = "complete" | "partial" | "unavailable";
-export type TelemetryDayIssue =
+type TelemetryDayIssue =
 	| "missing"
 	| "nonregular"
 	| "symlink"
@@ -88,11 +88,11 @@ const PAGE_LIMIT_ISSUES: readonly TelemetryDayIssue[] = ["total-byte-limit", "li
 export type TelemetryRequest = ({ from: string; to: string } | { since: string; until: string }) & {
 	cursor?: string;
 };
-export interface TelemetryReadOptions {
+interface TelemetryReadOptions {
 	/** This process's telemetry writer health, joined to the recording evidence. */
 	health?: TelemetryHealth;
 }
-export type TelemetrySelection =
+type TelemetrySelection =
 	| { kind: "dates"; from: string; to: string; calendar: "writer-local-day-files" }
 	| {
 			kind: "instants";
@@ -107,7 +107,7 @@ export type TelemetrySelection =
 			/** Segments last modified before since cannot hold a matching record unless the wall clock stepped back. */
 			segmentsModifiedBeforeSince: "excluded";
 	  };
-export interface TelemetrySegmentRead {
+interface TelemetrySegmentRead {
 	name: string;
 	ordinal: number;
 	status: "complete" | "partial" | "missing" | "unavailable" | "excluded" | "skipped";
@@ -122,7 +122,7 @@ export interface TelemetrySegmentRead {
 	bytesNotRead: number | null;
 	issues: TelemetryDayIssue[];
 }
-export interface TelemetryDay {
+interface TelemetryDay {
 	day: string;
 	status: "complete" | "partial" | "missing" | "unavailable" | "skipped";
 	/** Segments this page visited, newest first. */
@@ -132,7 +132,7 @@ export interface TelemetryDay {
 	bytesRead: number;
 	issues: TelemetryDayIssue[];
 }
-export interface TelemetryTool {
+interface TelemetryTool {
 	name: string;
 	records: number;
 	errors: number;
@@ -141,7 +141,7 @@ export interface TelemetryTool {
 	/** Null means the sum exceeds exact JavaScript integer arithmetic. */
 	outputBytes: number | null;
 }
-export interface TelemetryRule {
+interface TelemetryRule {
 	id: string;
 	matchedCalls: number;
 	evaluations: number;
@@ -158,11 +158,11 @@ export interface TelemetryRule {
 	/** Unknown calls by recorded evidence reason, most frequent first; a call can count under several reasons. */
 	unknownReasons: TelemetryReason[];
 }
-export interface TelemetryReason {
+interface TelemetryReason {
 	reason: string;
 	calls: number;
 }
-export interface TelemetryContinuation {
+interface TelemetryContinuation {
 	page: "first" | "resumed";
 	/** Whether the cursor's segment still had the identity and size the cursor named. */
 	position: "start" | "resumed" | "vanished" | "changed";
@@ -171,7 +171,7 @@ export interface TelemetryContinuation {
 	/** Repeat the same selection with this cursor for the next older page; null when the selection is exhausted. */
 	nextCursor: string | null;
 }
-export interface TelemetryRecording {
+interface TelemetryRecording {
 	/** Never complete: other writers and earlier processes report no losses to this reader. */
 	status: "incomplete" | "unknown";
 	writer: { scope: "this-process-since-start"; health: TelemetryHealth } | { scope: "unavailable" };

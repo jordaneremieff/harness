@@ -7,7 +7,7 @@ const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_CHARS = 128 * 1024;
 const MAX_ELEMENTS = 50_000;
 const MAX_DEPTH = 256;
-export const MAX_EXCERPT_BYTES = 24_000;
+const MAX_EXCERPT_BYTES = 24_000;
 const EXCLUDED = new Set([
 	"head",
 	"script",

@@ -133,7 +133,7 @@ type SettingsValues = {
 };
 type Snapshot = Omit<SettingsPublication, "declaration"> & { values: SettingsValues };
 type ReadOptions = { agentDir: string; env?: Environment };
-export type SettingsBus = {
+type SettingsBus = {
 	emit: (channel: string, data: unknown) => void;
 	on: (channel: string, handler: (data: unknown) => void) => () => void;
 };

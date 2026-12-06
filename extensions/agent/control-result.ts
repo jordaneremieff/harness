@@ -128,7 +128,7 @@ function readableResult(value: Record<string, unknown>): string {
 	].join("\n\n");
 }
 
-export const REPORT_RECEIPT_BYTE_LIMIT = 16 * 1024;
+const REPORT_RECEIPT_BYTE_LIMIT = 16 * 1024;
 export const REPORT_RECEIPT_BOUNDARY =
 	"Retention or acknowledgement does not establish model consumption or task acceptance.";
 const REPORT_RECEIPT_KEYS = [
@@ -402,7 +402,7 @@ function dispatchStatusLines(status: Record<string, unknown> | undefined): strin
 	];
 }
 
-export type DispatchReceiptKind = "spawn" | "dispatch";
+type DispatchReceiptKind = "spawn" | "dispatch";
 
 /**
  * A spawn, brief or dispatch receipt keeps identity, reuse and availability, work state, placement,

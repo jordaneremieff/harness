@@ -13,7 +13,7 @@ import type { Static } from "@earendil-works/pi-schema";
 import { matchesSchema } from "./schema-check.ts";
 import { safeFactText } from "./primary-observation.ts";
 
-export interface StatusOverviewPrimary {
+interface StatusOverviewPrimary {
 	readonly sessionId: string;
 	readonly cwd: string;
 	readonly name?: string;
@@ -21,7 +21,7 @@ export interface StatusOverviewPrimary {
 	readonly thinkingLevel?: string;
 }
 
-export interface StatusOverviewFailure {
+interface StatusOverviewFailure {
 	readonly storageId: string;
 	readonly error: string;
 }
@@ -40,7 +40,7 @@ export interface HostSupervisionSummary {
 	}[];
 }
 
-export interface StatusOverviewCoverage {
+interface StatusOverviewCoverage {
 	/** Complete source inventory for this page, with no additional byte omissions of rows or descriptions. */
 	readonly complete: boolean;
 	readonly storagesVisited: number;
@@ -90,7 +90,7 @@ export interface StatusOverview {
 }
 
 export const STATUS_OVERVIEW_BYTE_LIMIT = 16 * 1024;
-export const STATUS_OVERVIEW_DISCOVERY =
+const STATUS_OVERVIEW_DISCOVERY =
 	"Counts cover the supplied page, not unseen storage. Older terminal attention, unavailable and quiet sessions, primaries, and failures include bounded samples. Unavailable observations are unknown, not healthy. Call agent_list without a cursor, then repeat its nextCursor to see more. Use agent_status with sessionId and detail:true for full status; agent_inspect retains full text.";
 const EXCERPT_CHARACTERS = 160;
 const QUIET_SAMPLE = 5;
@@ -602,7 +602,7 @@ const SELECTED_STATUS_BYTE_LIMIT = 8 * 1024;
 type CompactConversation = Static<typeof CompactConversationSchema>;
 type CompactSelected = Static<typeof CompactSelectedStatusSchema>;
 type CompactStorage = Static<typeof CompactStorageStatusSchema>;
-export interface PresentationRefusal {
+interface PresentationRefusal {
 	format: "refused";
 	cause: "byte-limit" | "source";
 	reason: string;

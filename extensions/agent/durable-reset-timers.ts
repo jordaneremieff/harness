@@ -34,7 +34,7 @@ export interface ResetTimerDeps {
 }
 
 /** One operator-facing outcome: display text plus the agent it acted on. */
-export type ResetTimerOutcome = ActionOutcome;
+type ResetTimerOutcome = ActionOutcome;
 
 function requireSession(sessionId: string): string {
 	if (sessionId.trim() === "") throw new Error("An agent session is required");
@@ -176,7 +176,7 @@ export async function readAgentTimerRows(deps: ResetTimerDeps, sessionId: string
 	return result.timers;
 }
 
-export async function listAgentTimers(
+async function listAgentTimers(
 	deps: ResetTimerDeps,
 	input: { readonly sessionId: string },
 ): Promise<ResetTimerOutcome> {

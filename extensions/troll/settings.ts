@@ -74,7 +74,7 @@ export interface TrollSettings {
 }
 type Origin = "env" | "file" | "default";
 type Diagnostic = { field: string; source: Origin; code: string; message: string };
-export interface SettingsBus {
+interface SettingsBus {
 	on(name: string, listener: (payload: unknown) => void): () => void;
 	emit(name: string, payload: unknown): void;
 }
@@ -90,7 +90,7 @@ type SettingRecord = {
 	status: "valid" | "unset" | "invalid";
 	value?: string | number;
 };
-export interface SettingsSnapshot {
+interface SettingsSnapshot {
 	version: 2;
 	slice: "troll";
 	source: {

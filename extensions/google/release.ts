@@ -1,7 +1,7 @@
 /** The gws release this extension is built and tested against, with SHA-256 digests of the published macOS archives. */
 export const GWS_VERSION = "0.22.5";
 
-export type ReleaseAsset = { name: string; sha256: string };
+type ReleaseAsset = { name: string; sha256: string };
 export type Release = { version: string; assets: Readonly<Record<string, ReleaseAsset>> };
 
 export const GWS_RELEASE: Release = {

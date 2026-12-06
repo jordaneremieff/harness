@@ -179,7 +179,7 @@ export interface BraveWebSearchDetails {
 	outputTruncated: boolean;
 }
 
-export interface BraveWebSearchExecution {
+interface BraveWebSearchExecution {
 	content: { type: "text"; text: string }[];
 	details: BraveWebSearchDetails;
 }

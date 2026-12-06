@@ -123,7 +123,7 @@ export interface StashDurableHost {
 	readonly inventory: StashDurableInventory;
 }
 
-export interface StashDurableInventory {
+interface StashDurableInventory {
 	readonly contributions: readonly {
 		readonly name: string;
 		readonly source: string;
@@ -132,13 +132,13 @@ export interface StashDurableInventory {
 	readonly ordinaryOnly: readonly string[];
 }
 
-export interface StashDurableCommand {
+interface StashDurableCommand {
 	readonly name: string;
 	readonly description: string;
 	run(call: StashDurableCommandCall): Promise<string | { text: string; data?: JsonValue }>;
 }
 
-export interface StashDurableCommandCall {
+interface StashDurableCommandCall {
 	readonly args: string;
 	readonly data?: JsonValue;
 	readonly conversation: Durable.Conversation;
@@ -1127,7 +1127,7 @@ async function publicationPlan(
 }
 
 /** Build the native Durable extension for one session host. */
-export function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): Durable.Extension {
+function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): Durable.Extension {
 	let capacityErrorReported = false;
 	const readCapacityConfig = (report = false) => {
 		const values = readSettings({ agentDir: host.agentDir }).values;

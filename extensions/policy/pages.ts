@@ -17,7 +17,7 @@ export interface PageRequest {
 	budget: number;
 }
 
-export interface Page<T> {
+interface Page<T> {
 	entries: T[];
 	/** Zero-based index of the first entry of this page. */
 	start: number;

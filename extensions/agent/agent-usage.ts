@@ -1,5 +1,4 @@
 import { calculateContextTokens, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { UsageState } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import type { AgentConversationEntry } from "./dashboard-types.ts";
 
@@ -50,29 +49,4 @@ export function ordinaryReportedUsage(entries: readonly SessionEntry[]): { repor
 		else reportedCost += cost;
 	}
 	return { reportedCost, partial };
-}
-
-export interface AgentUsageFacts {
-	context?: number;
-	window?: number;
-	input?: number;
-	output?: number;
-}
-export function usageFacts(
-	context: number | undefined,
-	window: number | undefined,
-	usage?: UsageState,
-): AgentUsageFacts {
-	const facts: AgentUsageFacts = {
-		context,
-		window: window !== undefined && window > 0 && Number.isFinite(window) ? window : undefined,
-	};
-	if (!usage) return facts;
-	let input = 0;
-	let output = 0;
-	for (const value of [...Object.values(usage.models), ...Object.values(usage.tools)]) {
-		input += value.input + value.cacheRead + value.cacheWrite;
-		output += value.output;
-	}
-	return { ...facts, input, output };
 }

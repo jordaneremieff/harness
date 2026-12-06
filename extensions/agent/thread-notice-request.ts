@@ -19,7 +19,7 @@ import {
 
 export const THREAD_NOTICE_ENTRY_KIND = "agent.thread-notice";
 /** Bounds of one history read at a request boundary. */
-export const THREAD_NOTICE_READ_RECORDS = 128;
+const THREAD_NOTICE_READ_RECORDS = 128;
 export const THREAD_NOTICE_READ_BYTES = 256 * 1024;
 const READ_PAGE = 32;
 /** One association pass accepts this many sources. */
@@ -27,7 +27,7 @@ const SOURCE_LIMIT = 128;
 const RANGE_MEMO = "agent:thread-ranges";
 const RANGE_MEMO_BYTES = 32 * 1024;
 
-export interface ThreadNoticeScope {
+interface ThreadNoticeScope {
 	readonly storageId: string;
 	/** Canonical external identity of one conversation, the actual recipient of its notices. */
 	identity(conversationId: ConversationId): string;

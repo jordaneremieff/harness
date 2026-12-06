@@ -71,7 +71,7 @@ export const NO_AGENT_ROWS: readonly AgentConversationSummary[] = [];
 const noRows: AgentCardLookup = () => NO_AGENT_ROWS;
 
 /** Maximum UTF-16 code units retained for a displayed message body. */
-export const SOURCE_DISPLAY_LIMIT = 32_000;
+const SOURCE_DISPLAY_LIMIT = 32_000;
 const NOTICE_PREVIEW_LINES = 3;
 
 /**
@@ -164,7 +164,7 @@ interface CardLayoutOptions {
  * Where one card keeps its pointer disclosure between renderer instances. `get` answers the choice made
  * under the given global expansion, or undefined when none applies; a deliberate global change wins.
  */
-export interface CardDisclosure {
+interface CardDisclosure {
 	get(global: boolean): boolean | undefined;
 	set(expanded: boolean, global: boolean): void;
 }
@@ -390,7 +390,7 @@ function targetLabel(identity: string, context: AgentCardContext): string {
 	return `${displayText(label)}${duplicate ? ` [${displayIdentity(row.id)}]` : ""}`;
 }
 
-export function record(value: unknown): Record<string, unknown> {
+function record(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 

@@ -17,7 +17,7 @@ import { actionEffect, declaredAction, ruleDefinitionRevision, type RuleRecord }
 import { PolicyRuntime, relevantEvaluations } from "./runtime.ts";
 import { hasCodeMatcher } from "./shell-rules.ts";
 
-export const AUTHORING_LIMITS = {
+const AUTHORING_LIMITS = {
 	cases: 16,
 	steps: 64,
 	milliseconds: 86400000,
@@ -102,7 +102,7 @@ export interface ParsedDraft {
 	reason: string;
 	expectedRevision?: string;
 }
-export type ParseDraft = (value: unknown) => ParsedDraft;
+type ParseDraft = (value: unknown) => ParsedDraft;
 const casesValidator = compile(DraftCasesSchema);
 
 function validateCaseSequence(entry: DraftCase): void {

@@ -11,12 +11,12 @@
 import type { SourceInfo, ToolInfo } from "@earendil-works/pi-coding-agent";
 
 export const RESOURCE_KINDS = ["tool", "command", "skill", "prompt"] as const;
-export type ResourceKind = (typeof RESOURCE_KINDS)[number];
+type ResourceKind = (typeof RESOURCE_KINDS)[number];
 
 /** Where a field's value came from. Never inferred from an unrelated path. */
-export type Evidence = "registration" | "observation" | "file_content";
+type Evidence = "registration" | "observation" | "file_content";
 
-export const SKILL_COMMAND_PREFIX = "skill:";
+const SKILL_COMMAND_PREFIX = "skill:";
 
 /** Selected system-prompt inputs copied by the observer, never the event object. */
 export interface ObservedSkill {
@@ -50,7 +50,7 @@ export interface ObservationSnapshot {
  * the name, aliases, description, and the fact that instructions exist, so neither
  * the snapshot, the records, nor any result carries the text.
  */
-export interface ToolNamespace {
+interface ToolNamespace {
 	name: string;
 	aliases?: string[];
 	description?: string;
@@ -69,7 +69,7 @@ export function projectNamespace(namespace: NonNullable<ToolInfo["namespace"]>):
 }
 
 /** Tri-state for a fact the tool can only know from an observation or a file read. */
-export interface Attested<T> {
+interface Attested<T> {
 	value: T;
 	evidence: Evidence;
 	at: number;

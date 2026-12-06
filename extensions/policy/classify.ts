@@ -41,7 +41,7 @@ function commandSegment(stage: Stage): string {
 	return excerpt;
 }
 
-export type CodeMatcherResolver = (key: string) => CodeMatcher | undefined;
+type CodeMatcherResolver = (key: string) => CodeMatcher | undefined;
 
 /** Command text from the declared argument field, or undefined. */
 export function captureFor(tool: string, input: Record<string, unknown>): string | undefined {
@@ -397,15 +397,4 @@ export function classify(tool: string, input: Record<string, unknown>): string[]
 	const captured = captureFor(tool, input);
 	if (captured === undefined) return [];
 	return matchRuleRecords(tool, captured, installedRecords(), { cwd: process.cwd() }).map((record) => record.id);
-}
-
-/** Installed package guidance retained for callers that only have historical ids. */
-export function notesFor(tool: string, ruleIds: readonly string[]): string[] {
-	if (tool !== "bash") return [];
-	const notes: string[] = [];
-	for (const id of ruleIds) {
-		const note = PACKAGE_CATALOG.find((row) => row.id === id)?.note;
-		if (note !== undefined && !notes.includes(note)) notes.push(note);
-	}
-	return notes;
 }

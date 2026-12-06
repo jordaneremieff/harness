@@ -3,24 +3,24 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
 export const SETTINGS_PUBLISH = "harness:settings:publish";
-export const SETTINGS_REQUEST = "harness:settings:request";
+const SETTINGS_REQUEST = "harness:settings:request";
 const DOCUMENT_MAX_BYTES = 131072;
 export type Environment = Readonly<Record<string, string | undefined>>;
 export type ReadOptions = { agentDir: string; env?: Environment };
-export type Origin = "env" | "file" | "default";
-export type Diagnostic = {
+type Origin = "env" | "file" | "default";
+type Diagnostic = {
 	field: string;
 	source: Origin;
 	code: "document" | "unknown" | "invalid" | "coverage" | "relation";
 	message: string;
 };
-export type Source = {
+type Source = {
 	path: string;
 	status: "loaded" | "missing" | "invalid" | "unavailable";
 	digest: string | null;
 	observedAt: string;
 };
-export type SettingRecord = {
+type SettingRecord = {
 	name: string;
 	key: string;
 	type: Field["type"];
@@ -131,7 +131,7 @@ export type StashSettings = {
 	writerModel?: string;
 	writerThinkingLevel?: (typeof writerThinkingLevels)[number];
 };
-export type Snapshot = Omit<SettingsPublication, "declaration"> & { values: StashSettings };
+type Snapshot = Omit<SettingsPublication, "declaration"> & { values: StashSettings };
 type Field = {
 	type: "path" | "boolean" | "number" | "integer" | "string" | "enum";
 	env: string;

@@ -18,7 +18,7 @@ export const STASH_MESSAGES = Object.freeze({
 	budgetStatus: "stash-budget-status",
 	capacity: CAPACITY_REQUEST,
 });
-export const MESSAGE_PREVIEW_LINES = 3;
+const MESSAGE_PREVIEW_LINES = 3;
 
 type CardFacts = { label: string; facts?: string[]; body?: string; expandedOnly?: string; alternateBody?: string };
 

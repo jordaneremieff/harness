@@ -22,13 +22,13 @@ import { boundedText, fullId } from "./ownership.ts";
  * launch context, so the panes it opens appear on that session's tab. The pane is its block: a block keeps its ID when
  * its tab moves to another Rex session, so the session that holds it is looked up when it is needed.
  */
-export interface SessionPane {
+interface SessionPane {
 	/** The `REX_SERVER` launch value of the session's process, when it had one. */
 	readonly server?: string;
 	readonly block: string;
 }
 
-export type SessionPaneLookup =
+type SessionPaneLookup =
 	| { readonly ok: true; readonly pane: SessionPane }
 	/** `unregistered`: no valid record names the session. `ended`: the recorded process no longer runs. */
 	| { readonly ok: false; readonly reason: "unregistered" | "ended" };
@@ -138,7 +138,7 @@ export function readSessionPane(
 	};
 }
 
-export interface SessionPaneRegistrar {
+interface SessionPaneRegistrar {
 	/** Record the pane of an interactive session that runs in a Rex pane; other modes and terminals record nothing. */
 	start(ctx: Pick<ExtensionContext, "mode" | "sessionManager">): void;
 	/** Remove the record that `start` made. */

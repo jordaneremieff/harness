@@ -2,8 +2,8 @@ import type { CommitPublication, ConversationId } from "@earendil-works/pi-durab
 
 export type RouteNote = { digest: string; text: string; entryId: number };
 export type UserPrefix = { count: number; hash: string };
-export type RouteState = { notes: RouteNote[]; prefix: UserPrefix };
-export const REQUEST_NOTES_HOST_BYTES = 16 * 1024 * 1024;
+type RouteState = { notes: RouteNote[]; prefix: UserPrefix };
+const REQUEST_NOTES_HOST_BYTES = 16 * 1024 * 1024;
 
 /** Whole-conversation eviction bounds host memory without changing a generation task's memo. */
 export class RequestRouteState {

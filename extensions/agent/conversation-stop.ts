@@ -35,7 +35,7 @@ import {
 import { inputLabel, type InputClass, type InputLabel } from "./input-entry.ts";
 
 /** How long an abort request waits for the scope it marked to settle before it answers. */
-export const ABORT_ANSWER_MS = 15_000;
+const ABORT_ANSWER_MS = 15_000;
 /** Unended task IDs that one abort answer names. */
 export const PENDING_TASKS_LIMIT = 64;
 const LIVE_STATUSES: readonly TaskState<unknown, unknown>["status"][] = [
@@ -243,7 +243,7 @@ export function quietInputEntry(
 	};
 }
 
-export type StopOutcome =
+type StopOutcome =
 	| { readonly settled: true }
 	| {
 			readonly settled: false;

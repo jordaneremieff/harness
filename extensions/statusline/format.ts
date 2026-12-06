@@ -255,7 +255,7 @@ export function composeLine1(
 	}
 }
 
-export interface Line2Project {
+interface Line2Project {
 	folder: string;
 	branch?: string;
 }
@@ -291,7 +291,7 @@ function fitProject(project: Line2Project, width: number, visibleWidth: (s: stri
 }
 
 /** A visible column span inside the composed line. */
-export interface LineSpan {
+interface LineSpan {
 	x: number;
 	width: number;
 }

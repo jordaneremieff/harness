@@ -13,12 +13,12 @@ function loadProviderBlock(): Promise<typeof import("./provider-block.ts")> {
 const identity = str({ minLength: 1, maxLength: 512 });
 /** Why no registered definition can take a live task; restart-limited work ends instead of blocking. */
 const taskReason = oneOf(["missing_task", "task_too_old", "migration_failed"]);
-export const CatalogAttentionHintSchema = union([
+const CatalogAttentionHintSchema = union([
 	obj({ identity, kind: lit("provider-blocked"), blockId: str({ minLength: 1, maxLength: 128 }) }),
 	obj({ identity, kind: lit("task-blocked"), taskId: int({ minimum: 1 }), reason: taskReason }),
 	obj({ identity, kind: lit("failed-turn") }),
 ]);
-export const CatalogAttentionHintsSchema = obj({
+const CatalogAttentionHintsSchema = obj({
 	rows: arr(CatalogAttentionHintSchema),
 	/** Publication coverage only, never completeness of human-question detection. */
 	coverage: obj({ complete: bool(), omitted: int({ minimum: 0 }) }),
@@ -26,11 +26,11 @@ export const CatalogAttentionHintsSchema = obj({
 const attentionHints = compile(CatalogAttentionHintsSchema);
 /** Whether `value` is a complete attention projection. */
 export const isCatalogAttentionHints = attentionHints.check;
-export type CatalogAttentionHint = Static<typeof CatalogAttentionHintSchema>;
+type CatalogAttentionHint = Static<typeof CatalogAttentionHintSchema>;
 export type CatalogAttentionHints = Static<typeof CatalogAttentionHintsSchema>;
 
 /** The native summary state supplies turn failure, never its display text. */
-export interface CatalogAttentionSource {
+interface CatalogAttentionSource {
 	readonly identity: string;
 	readonly conversationId: ConversationId;
 	readonly state: string;

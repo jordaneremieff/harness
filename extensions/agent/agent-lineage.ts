@@ -47,15 +47,3 @@ export async function readCreatedAgents<T extends JsonObject & { children: Linea
 		}));
 	return { agents: rows, omitted: children.length - rows.length };
 }
-
-export function renderCreatedAgents(created: CreatedAgents): string {
-	const rows = created.agents.map((child) => {
-		const kind = child.kind === "conversation" ? "conversation in this storage" : "storage with own host";
-		return `- ${child.identity}${child.name === undefined ? "" : ` ${JSON.stringify(child.name)}`}: ${kind}`;
-	});
-	return [
-		"Created agents (newest first; retained creation labels):",
-		...rows,
-		...(created.omitted > 0 ? [`${created.omitted} more omitted.`] : []),
-	].join("\n");
-}

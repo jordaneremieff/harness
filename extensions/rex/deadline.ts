@@ -1,4 +1,4 @@
-export type StopReason = "timeout" | "cancelled";
+type StopReason = "timeout" | "cancelled";
 export type BudgetPhase = "resolve" | "observe" | "effect" | "finalise";
 export interface RexBudget {
 	readonly effectiveMs: number;

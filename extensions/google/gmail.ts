@@ -93,7 +93,7 @@ function summary(message: Record<string, unknown>, budget: TextBudget): Record<s
 	};
 }
 
-export function parseCursor(value: string | undefined, max: number, label: string): number {
+function parseCursor(value: string | undefined, max: number, label: string): number {
 	const raw = value ?? "0";
 	const cursor = Number.parseInt(raw, 10);
 	if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > max || String(cursor) !== raw)

@@ -63,7 +63,7 @@ type ReadOptions = {
 	agentDir: string;
 	env?: Readonly<Record<string, string | undefined>>;
 };
-export interface SettingsSnapshot {
+interface SettingsSnapshot {
 	version: 2;
 	slice: "rex";
 	source: {

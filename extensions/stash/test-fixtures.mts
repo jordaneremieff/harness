@@ -22,7 +22,7 @@ import type {
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { compile } from "@earendil-works/pi-schema";
 
-export function testModel(overrides: Partial<Model<Api>> = {}): Model<Api> {
+function testModel(overrides: Partial<Model<Api>> = {}): Model<Api> {
 	return {
 		id: "test-model",
 		name: "test-model",
@@ -67,13 +67,13 @@ export class RequiredMap<K, V> extends Map<K, V> {
 }
 
 /** The component factory Pi passes to a custom view; the browser frame is one such component. */
-export type PanelFactory = (
+type PanelFactory = (
 	tui: { terminal: { rows: number; columns?: number }; requestRender(): void },
 	theme: never,
 	keybindings: object,
 	done: (result: unknown) => void,
 ) => unknown;
-export type CustomOptions = Parameters<ExtensionUIContext["custom"]>[1];
+type CustomOptions = Parameters<ExtensionUIContext["custom"]>[1];
 export type TestUi = Partial<Omit<ExtensionUIContext, "custom">> & {
 	custom?: (factory: PanelFactory, options?: CustomOptions) => Promise<unknown>;
 };

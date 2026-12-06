@@ -4,7 +4,7 @@ import { ResultReferenceSchema, type ResultReference } from "./result-schema.ts"
 import { matchesSchema } from "./schema-check.ts";
 import { communicationIdentity } from "./communication.ts";
 
-export const ReportInterventionSchema = obj({
+const ReportInterventionSchema = obj({
 	producerRunId: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 	producerResults: arr(ResultReferenceSchema, { minItems: 1, uniqueItems: true }),
 });

@@ -8,7 +8,7 @@ import { ResultReferenceSchema } from "./result-schema.ts";
 import { matchesSchema } from "./schema-check.ts";
 
 export const WORK_DEPENDENCY_LIMIT = 16;
-export const WORK_NOTE_CHARS = 1200;
+const WORK_NOTE_CHARS = 1200;
 export const WORK_MESSAGE_CHARS = 100_000;
 /** Marks of one delivery, and retained marks that no retained item names. */
 export const DEPENDENCY_MARK_LIMIT = 64;
@@ -101,7 +101,7 @@ export type DependencyMark = {
 	state: "state-note" | "arrived";
 };
 
-export const DependencyMarksSchema = arr(
+const DependencyMarksSchema = arr(
 	obj({
 		sessionId: str({ minLength: 1, maxLength: 256 }),
 		submissionId: submissionNumber,
@@ -117,7 +117,7 @@ export function parseDependencyMarks(value: unknown): DependencyMark[] {
 	return value.map(({ sessionId, submissionId, requestId, state }) => ({ sessionId, submissionId, requestId, state }));
 }
 
-export const OpenWorkDependencySchema = obj({
+const OpenWorkDependencySchema = obj({
 	sessionId: str({ minLength: 1, maxLength: 256 }),
 	submissionId: submissionNumber,
 	requestId: opt(requestText),

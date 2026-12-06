@@ -75,10 +75,10 @@ export interface RelatedEffort {
 	readonly sharedTopics?: string[];
 }
 /** Prompt rows that a shared topic alone adds, strongest first; shared items and location add more. */
-export const PROMPT_TOPIC_ROWS = 4;
+const PROMPT_TOPIC_ROWS = 4;
 /** Shared work items an observation shows per related effort, newest first for the other session. */
 const SHARED_WORK_SHOWN = 8;
-export interface EffortPresenceCoverage {
+interface EffortPresenceCoverage {
 	/** Producers or document rows without native intent support are not omitted claims. */
 	unsupported?: number;
 	outOfScope?: number;
@@ -98,7 +98,7 @@ export interface EffortPresencePage {
 type CollectedEffort = RelatedEffort & { readonly fullGate?: true };
 type CollectedPresence = Omit<EffortPresencePage, "efforts"> & { readonly efforts: CollectedEffort[] };
 
-export const EFFORT_PRESENCE_LIMITS = { visits: 256, results: 20, bytes: 16 * 1024 } as const;
+const EFFORT_PRESENCE_LIMITS = { visits: 256, results: 20, bytes: 16 * 1024 } as const;
 
 export interface EffortProjectScope {
 	readonly prompt: boolean;
@@ -188,7 +188,7 @@ function sharedSubstrates(
 /** Memoised by text, so unchanged descriptors are not tokenized again on later reads. */
 const TOPIC_CACHE_ENTRIES = 1024;
 const topicCache = new Map<string, ReadonlySet<string>>();
-export function effortTopics(value: {
+function effortTopics(value: {
 	name?: string;
 	intentClaim?: { purpose: string };
 	purposeClaim?: string;

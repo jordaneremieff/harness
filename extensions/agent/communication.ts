@@ -4,7 +4,7 @@ import { ReceiptContinuationSchema } from "./result-schema.ts";
 
 export const COMMUNICATION_BODY_BYTES = 16_384;
 export const COMMUNICATION_VALUE_BYTES = 24_576;
-export const COMMUNICATION_READY_BYTES = 32_768;
+const COMMUNICATION_READY_BYTES = 32_768;
 /** Every view of one page; a page of passive notices at the default snapshot size fits with their display excerpts. */
 export const COMMUNICATION_PAGE_BYTES = 98_304;
 export const COMMUNICATION_PAGE_ENTRIES = 200;
@@ -12,23 +12,23 @@ export const COMMUNICATION_PAGE_ENTRIES = 200;
 const positive = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const count = int({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const bounded = (maximum: number, minimum = 1) => str({ minLength: minimum, maxLength: maximum });
-export const STORAGE_ID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
+const STORAGE_ID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
 const identityPattern = `${STORAGE_ID_PATTERN.slice(0, -1)}(?::[1-9][0-9]*)?$`;
 const identity = str({ minLength: 1, maxLength: 256, pattern: identityPattern });
 const storageId = str({ minLength: 36, maxLength: 36, pattern: STORAGE_ID_PATTERN });
 const entryId = str({ minLength: 1, maxLength: 16, pattern: "^[1-9][0-9]*$" });
 const sourceId = bounded(1_024);
-export const CommunicationBodySchema = obj({
+const CommunicationBodySchema = obj({
 	text: bounded(COMMUNICATION_BODY_BYTES, 0),
 	complete: bool(),
 	redacted: bool(),
 });
-export const CommunicationSenderSchema = obj({
+const CommunicationSenderSchema = obj({
 	identity,
 	name: opt(bounded(160, 0)),
 	kind: opt(union([lit("agent"), lit("session")])),
 });
-export const CommunicationReferenceSchema = obj({
+const CommunicationReferenceSchema = obj({
 	submissionId: positive,
 	requestId: opt(sourceId),
 	entryId: opt(entryId),
@@ -40,7 +40,7 @@ const common = {
 	body: CommunicationBodySchema,
 	recordedAt: count,
 };
-export const CommunicationSchema = union([
+const CommunicationSchema = union([
 	obj({
 		...common,
 		kind: lit("notice"),
@@ -81,7 +81,7 @@ export const CommunicationSchema = union([
 	}),
 ]);
 export type Communication = Static<typeof CommunicationSchema>;
-export const CommunicationInputLinkSchema = obj({
+const CommunicationInputLinkSchema = obj({
 	mode: lit("input"),
 	storageId,
 	conversationId: positive,
@@ -89,29 +89,29 @@ export const CommunicationInputLinkSchema = obj({
 	submissionId: positive,
 	requestId: sourceId,
 });
-export const CommunicationPassiveLinkSchema = obj({
+const CommunicationPassiveLinkSchema = obj({
 	mode: lit("passive"),
 	storageId,
 	conversationId: positive,
 	entryId,
 	requestId: sourceId,
 });
-export const CommunicationLinkSchema = union([CommunicationInputLinkSchema, CommunicationPassiveLinkSchema]);
+const CommunicationLinkSchema = union([CommunicationInputLinkSchema, CommunicationPassiveLinkSchema]);
 export type CommunicationInputLink = Static<typeof CommunicationInputLinkSchema>;
-export type CommunicationLink = Static<typeof CommunicationLinkSchema>;
+type CommunicationLink = Static<typeof CommunicationLinkSchema>;
 export const CommunicationViewSchema = union([
 	obj({ state: lit("ready"), recordEntryId: entryId, target: CommunicationLinkSchema, value: CommunicationSchema }),
 	obj({ state: lit("unresolved") }),
 	obj({ state: lit("unavailable"), reason: union([lit("limit"), lit("invalid")]) }),
 ]);
 export type CommunicationView = Static<typeof CommunicationViewSchema>;
-export const CommunicationCompanionSchema = obj({
+const CommunicationCompanionSchema = obj({
 	format: lit("agent.communication-link/1"),
 	target: CommunicationInputLinkSchema,
 	value: CommunicationSchema,
 });
-export type CommunicationCompanion = Static<typeof CommunicationCompanionSchema>;
-export const CommunicationPassiveSchema = obj({
+type CommunicationCompanion = Static<typeof CommunicationCompanionSchema>;
+const CommunicationPassiveSchema = obj({
 	format: lit("agent.communication-passive/1"),
 	requestId: sourceId,
 	value: CommunicationSchema,

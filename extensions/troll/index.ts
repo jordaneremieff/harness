@@ -45,7 +45,7 @@ import { renderReply, renderSubmitCall } from "./presentation.ts";
 import { publishSettings, readSettings } from "./settings.ts";
 
 const doctrine = readFileSync(new URL("./doctrine.md", import.meta.url), "utf8");
-export interface Timing {
+interface Timing {
 	/** How long a target waits for the run of a troll message to start before it reports the message as waiting. */
 	startWaitMs: number;
 	/** How long a target keeps a waiting message before it reports that the run never started. */

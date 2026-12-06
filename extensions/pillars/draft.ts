@@ -155,7 +155,7 @@ export const READING_SYSTEM_PROMPT = `You are a second reader of another agent's
 
 Each inventory line pairs a recognition with a move. Find the entries whose recognition the draft, or the way it answers the request, shows, and whose move the draft does not visibly make. Name an entry only when making its move could change what the draft concludes or recommends; many drafts need none. Name at most six, most consequential first, one line each: the entry identifier, which is its file name without .md, and what in the draft calls for that move. Write "none" when no such entry exists. Do not grade, summarise or rewrite the draft.`;
 
-export interface ReadingInput {
+interface ReadingInput {
 	readonly request: RequestText;
 	readonly draft: string;
 	readonly inventory: string;
@@ -198,7 +198,7 @@ export function isReading(value: unknown): value is Reading {
 	);
 }
 
-export type ReadingCompletion = (
+type ReadingCompletion = (
 	context: ModelContext,
 	options: SimpleStreamOptions,
 ) => Promise<{ readonly message: AssistantMessage; readonly notDispatched?: boolean }>;
@@ -238,7 +238,7 @@ export function readingAccounting<T extends object>(details: T, result: ReadingR
 	};
 }
 
-export const READING_TIMEOUT_MS = 90_000;
+const READING_TIMEOUT_MS = 90_000;
 const READING_MAX_TOKENS = 4096;
 const LEAD_CODE_POINTS = 4000;
 const REASON_CODE_POINTS = 200;
@@ -351,7 +351,7 @@ function reportedUsage(usage: Usage): JsonRepresentation<Usage> | undefined {
 }
 
 /** Where the draft stands: in the transcript as a model-issued call's argument, or only in a nested call. */
-export type DraftCall = "model" | "nested";
+type DraftCall = "model" | "nested";
 
 /**
  * A model-issued call keeps its draft and its inventory in the transcript, so its task names that call

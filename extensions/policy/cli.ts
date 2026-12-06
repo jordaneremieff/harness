@@ -1,7 +1,7 @@
 /** Closed Git option grammar. This reader neither resolves aliases nor executes commands. */
 import type { Stage } from "./shell.ts";
 
-export interface OptionOccurrence {
+interface OptionOccurrence {
 	spelling: string;
 	canonical: string;
 	value?: string;

@@ -6,10 +6,10 @@ export interface SessionBudget {
 	costUsd: number;
 }
 
-export type BudgetAction = { kind: "status" } | { kind: "off" } | { kind: "set"; budget: SessionBudget };
-export type BudgetContext = { kind: "unavailable" } | { kind: "host_estimate" | "request_estimate"; tokens: number };
+type BudgetAction = { kind: "status" } | { kind: "off" } | { kind: "set"; budget: SessionBudget };
+type BudgetContext = { kind: "unavailable" } | { kind: "host_estimate" | "request_estimate"; tokens: number };
 export type BudgetCost = { kind: "unavailable"; reason: string } | { kind: "recorded"; usd: number };
-export const BUDGET_USAGE = "Usage: /stash budget [<context-tokens> <cost-usd>|off]";
+const BUDGET_USAGE = "Usage: /stash budget [<context-tokens> <cost-usd>|off]";
 export const BUDGET_NOTICE = "[stash-budget] Local budget notice, not a new operator request.";
 export const ORDINARY_COST: BudgetCost = {
 	kind: "unavailable",

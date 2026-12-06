@@ -1,6 +1,6 @@
 /** Input provenance of native admissions and the provider-retry notices that a requester already received. */
 import { providerRetryRevision, sameRetryResult, olderProviderRetry } from "./await-retry-policy.ts";
-export { referenceKey, providerRetryRevision, sameRetryResult, olderProviderRetry } from "./await-retry-policy.ts";
+export { providerRetryRevision } from "./await-retry-policy.ts";
 import type { ReportIntervention } from "./report-intervention.ts";
 import {
 	defineDoc,

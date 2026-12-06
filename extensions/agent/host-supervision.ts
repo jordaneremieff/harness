@@ -50,7 +50,7 @@ export interface ProcessSource {
 	row(pid: number): Promise<ProcessRow | undefined>;
 }
 
-export type SupervisionActKind = "ended" | "killed" | "handed-over" | "kept";
+type SupervisionActKind = "ended" | "killed" | "handed-over" | "kept";
 
 /** One act of the check, reported once. */
 export interface SupervisionAct {
@@ -62,7 +62,7 @@ export interface SupervisionAct {
 }
 
 /** The result of one check. */
-export interface SupervisionRun {
+interface SupervisionRun {
 	readonly checkedAt: string;
 	/** Durable host processes of this user that the check saw. */
 	readonly hosts: number;

@@ -10,7 +10,7 @@ const paneProgram = fileURLToPath(new URL("../rex/terminal-pane.ts", import.meta
 export const OPENING_LIMIT = 8192;
 export const TROLL_FLAG = "troll";
 
-export interface Origin {
+interface Origin {
 	id: string;
 	pid: number;
 	name?: string;
@@ -24,7 +24,7 @@ export function parseOriginFlag(value: unknown): { id: string; pid?: number } | 
 	const pid = at < 0 ? undefined : Number(value.slice(at + 1));
 	return { id, ...(pid !== undefined && Number.isSafeInteger(pid) && pid > 0 ? { pid } : {}) };
 }
-export type PaneOutcome = "created" | "stale" | "unavailable" | "uncertain";
+type PaneOutcome = "created" | "stale" | "unavailable" | "uncertain";
 
 const object = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);

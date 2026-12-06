@@ -11,7 +11,7 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 const HIDDEN = /(?:\p{Cf}|\u{E0000}|[\uFE00-\uFE0F]|[\u{E0100}-\u{E01EF}]|[\u1160\u2800\u3164\uFFA0])/gu;
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-export type EvoInvocation = { ok: true; direction: string | undefined } | { ok: false; error: string; notice: string };
+type EvoInvocation = { ok: true; direction: string | undefined } | { ok: false; error: string; notice: string };
 
 /** The complete argument contract is one optional, variable-length direction. */
 export function parseEvoInvocation(raw: string): EvoInvocation {

@@ -38,7 +38,7 @@ const reviewPolicyOrNull: Schema<"on-change" | "before-use" | null> = {
 	enum: ["on-change", "before-use", null],
 };
 
-export const memorySearchParameters = obj(
+const memorySearchParameters = obj(
 	{
 		query: opt(queryOrList),
 		includeRetired: opt(bool()),
@@ -61,7 +61,7 @@ export const memorySearchParameters = obj(
 	{ open: true },
 );
 
-export const memoryReadParameters = obj(
+const memoryReadParameters = obj(
 	{
 		slug: str({ minLength: 1, maxLength: 120, description: "Note slug, or README for the corpus contract." }),
 		digest: opt(digest()),
@@ -83,7 +83,7 @@ export const memoryReadParameters = obj(
 	{ open: true },
 );
 
-export const memoryHistoryParameters = obj(
+const memoryHistoryParameters = obj(
 	{
 		slug: slug(),
 		cursor: opt(str({ minLength: 1, maxLength: 1024 })),
@@ -92,7 +92,7 @@ export const memoryHistoryParameters = obj(
 	{ open: true },
 );
 
-export const memoryWriteParameters = obj(
+const memoryWriteParameters = obj(
 	{
 		slug: slug(),
 		title: str({ minLength: 1, maxLength: 160 }),
@@ -113,7 +113,7 @@ export const memoryWriteParameters = obj(
 	{ open: true },
 );
 
-export const memoryEditParameters = obj(
+const memoryEditParameters = obj(
 	{
 		slug: slug(),
 		expectedDigest: digest(),
@@ -135,7 +135,7 @@ export const memoryEditParameters = obj(
 	{ open: true },
 );
 
-export const memoryReviewParameters = obj(
+const memoryReviewParameters = obj(
 	{
 		slug: slug(),
 		expectedDigest: digest(),
@@ -149,7 +149,7 @@ export const memoryReviewParameters = obj(
 	{ open: true },
 );
 
-export const memoryRetireParameters = obj(
+const memoryRetireParameters = obj(
 	{
 		slug: slug(),
 		expectedDigest: digest(),

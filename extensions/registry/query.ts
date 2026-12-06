@@ -22,7 +22,7 @@ export const CURSOR_MAX_BYTES = 16 * 1024;
 
 type MatchMode = "exact" | "substring";
 export const QUERY_KINDS = [...RESOURCE_KINDS, "model", "context_file", "setting"] as const;
-export type QueryKind = (typeof QUERY_KINDS)[number];
+type QueryKind = (typeof QUERY_KINDS)[number];
 
 export interface Query {
 	name?: string;

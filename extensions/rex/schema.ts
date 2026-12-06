@@ -24,7 +24,7 @@ const choice = <T extends string>(...values: T[]): Schema<T> => ({ type: "string
 /** A field description names its owning operation where the flat provider declaration hides it. */
 const described = <T>(schema: Schema<T>, description: string): Schema<T> => ({ ...schema, description });
 const jsonObject = obj({}, { open: true, description: "JSON object passed to Rex unchanged." });
-export const TargetSchema = obj({
+const TargetSchema = obj({
 	server: opt(text()),
 	session: opt(text()),
 	window: opt(text()),
@@ -339,7 +339,7 @@ function misplacedField(
 	return undefined;
 }
 
-export interface InvalidRequest {
+interface InvalidRequest {
 	ok: false;
 	outcome: "invalid_request";
 	error: string;

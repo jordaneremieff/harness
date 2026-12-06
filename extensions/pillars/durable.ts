@@ -69,7 +69,7 @@ const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[numb
 	enum: [...values],
 });
 
-export interface DurableContribution {
+interface DurableContribution {
 	readonly name: string;
 	readonly source: string;
 	/** Presentation-only module the standalone Agent terminal imports locally; see docs/conventions/tool-display.md. */
@@ -97,7 +97,7 @@ export interface DurableContributionHost {
 	readonly inventory: DurableInventory;
 }
 
-export interface DurableInventory {
+interface DurableInventory {
 	readonly contributions: readonly {
 		readonly name: string;
 		readonly source: string;
@@ -106,7 +106,7 @@ export interface DurableInventory {
 	readonly ordinaryOnly: readonly string[];
 }
 
-export interface DurableCommand {
+interface DurableCommand {
 	readonly name: string;
 	readonly description: string;
 	run(call: DurableCommandCall): Promise<string | { text: string; data?: JsonValue }>;
@@ -193,7 +193,7 @@ function assessmentDiagnostics(
 const READING_MEMO = "pillars.reading";
 const NO_READING: Reading = { status: "unavailable", reason: "the call recorded no reading" };
 
-export const PILLARS_COMMAND_DESCRIPTION =
+const PILLARS_COMMAND_DESCRIPTION =
 	"Ask the conversation to check Pillars alignment, derive candidates, or review guidance. Accepts an optional hint.";
 
 /** Catalogs loaded by `create()`, keyed by host; a reader request on an unknown host loads its own. */

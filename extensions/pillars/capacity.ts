@@ -31,9 +31,9 @@ export const HEALTH_COUNTERS = [
 ] as const;
 export type Counters = Record<(typeof COUNTERS)[number], number>;
 export type HealthDelta = Partial<Record<(typeof HEALTH_COUNTERS)[number], number>>;
-export type Health = Required<HealthDelta> & { cellsOverflowedEvents: number; receiptQuotaReached: boolean };
+type Health = Required<HealthDelta> & { cellsOverflowedEvents: number; receiptQuotaReached: boolean };
 export type Stage = "tool_request" | "tool_result";
-export type ResourceClass = "entry" | "inventory" | "governance" | "overflow";
+type ResourceClass = "entry" | "inventory" | "governance" | "overflow";
 export type Reasoning = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "unknown";
 export interface Cell {
 	day: string;
@@ -47,7 +47,7 @@ export interface Cell {
 	piVersion: string;
 	counters: Counters;
 }
-export interface Receipt {
+interface Receipt {
 	owner: string;
 	seq: number;
 }
@@ -80,7 +80,7 @@ export type CommitStatus =
 	| "revision_saturated"
 	| "byte_quota"
 	| "publication_failed";
-export interface Plan {
+interface Plan {
 	status: CommitStatus;
 	candidate?: Shard;
 	slot?: string;
@@ -156,7 +156,7 @@ export function zero(): Counters {
 		bodyUnverifiable: 0,
 	};
 }
-export function zeroHealth(): Health {
+function zeroHealth(): Health {
 	return {
 		writeFailures: 0,
 		unresolvedAccessEvents: 0,
@@ -293,7 +293,7 @@ export function validateCell(value: unknown, day: string): asserts value is Cell
 	validateCounterPartitions(value.counters, value.observationStage, value.referenceBodyDigest);
 	if (bytes(value) > LIMITS.cellBytes) fail();
 }
-export function validateHealthDelta(value: unknown): asserts value is HealthDelta {
+function validateHealthDelta(value: unknown): asserts value is HealthDelta {
 	fields(value, [], HEALTH_COUNTERS);
 	for (const item of Object.values(value)) count(item);
 }

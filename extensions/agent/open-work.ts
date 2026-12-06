@@ -46,7 +46,20 @@ import {
 } from "./open-work-schema.ts";
 import type { ResultReference } from "./result-schema.ts";
 
-export * from "./open-work-schema.ts";
+export {
+	AGENT_WORK_DESCRIPTION,
+	AgentWorkOutputSchema,
+	AgentWorkParams,
+	DEPENDENCY_MARK_LIMIT,
+	parseAgentWorkInput,
+	parseDependencyMarks,
+	WORK_DEPENDENCY_LIMIT,
+	type DependencyMark,
+	type FinalReportRead,
+	type OpenWorkDependencyView,
+	type OpenWorkDetails,
+	type OpenWorkView,
+} from "./open-work-schema.ts";
 
 /** New declarations refuse at this bound; retained open items never do. */
 export const OPEN_WORK_LIMIT = 32;
@@ -54,8 +67,8 @@ export const OPEN_WORK_LIMIT = 32;
 export const CLOSED_WORK_LIMIT = 16;
 const CLOSE_EXCERPT_CHARS = 600;
 
-export type WorkCloseStatus = "done" | "failed" | "stopped" | "reset";
-export type OpenWorkClose = { status: WorkCloseStatus; at: number; message: string; reportRequestId: string };
+type WorkCloseStatus = "done" | "failed" | "stopped" | "reset";
+type OpenWorkClose = { status: WorkCloseStatus; at: number; message: string; reportRequestId: string };
 /** The route is the request's own, copied while its input was placed; later routes never replace it. */
 export type OpenWorkItem = {
 	recovered?: boolean;
@@ -71,7 +84,7 @@ export type OpenWorkItem = {
 	close?: OpenWorkClose;
 };
 /** `arrivals` holds the marks of admitted deliveries; a dependency of another storage reads its state there. */
-export type OpenWorkState = { items: OpenWorkItem[]; arrivals?: DependencyMark[] };
+type OpenWorkState = { items: OpenWorkItem[]; arrivals?: DependencyMark[] };
 
 /** A fork starts without items: declared work stays with the conversation that owes its final report. */
 export const OpenWorkDoc = defineDoc<OpenWorkState>({
@@ -87,7 +100,7 @@ export const OpenWorkDoc = defineDoc<OpenWorkState>({
 // ─── Rules over the document ────────────────────────────────────────────────
 
 type Rejection = { readonly error: string };
-export type InputStatus = SubmissionRecord["status"];
+type InputStatus = SubmissionRecord["status"];
 
 function excerpt(text: string, limit: number): string {
 	if (text.length <= limit) return text;
@@ -100,7 +113,7 @@ function isOpen(item: OpenWorkItem): boolean {
 	return item.close === undefined;
 }
 
-export function dependencyKey(reference: Pick<ResultReference, "sessionId" | "submissionId">): string {
+function dependencyKey(reference: Pick<ResultReference, "sessionId" | "submissionId">): string {
 	return JSON.stringify([reference.sessionId, reference.submissionId]);
 }
 
@@ -176,7 +189,7 @@ export function boundClosedItems(items: readonly OpenWorkItem[]): OpenWorkItem[]
 export type WorkRoute = Pick<RequestContext, "requestId" | "requester" | "replyTo" | "origin"> & {
 	readonly submissionId: number;
 };
-export type ContinueWork = {
+type ContinueWork = {
 	readonly requestId: string;
 	/** The request's retained route and input; present only while that input is placed. */
 	readonly route?: WorkRoute;
@@ -189,7 +202,7 @@ export type ContinueWork = {
 	/** Request IDs of the routed inputs placed in the current run, named when the requested route is absent. */
 	readonly placed?: readonly string[];
 };
-export type ContinueOutcome = {
+type ContinueOutcome = {
 	readonly items: OpenWorkItem[];
 	readonly item: OpenWorkItem;
 	readonly change: "declared" | "replaced";
@@ -248,14 +261,14 @@ export function continueWork(items: readonly OpenWorkItem[], input: ContinueWork
 	return { items: [...items, item], item, change: "declared" };
 }
 
-export type CompleteWork = {
+type CompleteWork = {
 	readonly requestId: string;
 	readonly status: WorkCloseStatus;
 	readonly message: string;
 	readonly conversationId: number;
 	readonly now: number;
 };
-export type CompleteOutcome = {
+type CompleteOutcome = {
 	readonly items: OpenWorkItem[];
 	readonly item: OpenWorkItem;
 	readonly deduped: boolean;
@@ -302,7 +315,7 @@ const HOST_CLOSE_TEXT: Record<"stopped" | "reset", string> = {
 };
 
 /** Fixed text of a final report that the host writes; it names the dependencies and stops none. */
-export function hostCloseMessage(item: OpenWorkItem, reason: "stopped" | "reset"): string {
+function hostCloseMessage(item: OpenWorkItem, reason: "stopped" | "reset"): string {
 	const lines = [HOST_CLOSE_TEXT[reason], "No producer was stopped."];
 	if (item.results.length > 0)
 		lines.push(
@@ -333,7 +346,7 @@ export function closeWork(
 }
 
 /** `unavailable` marks a fact that was not read from the producer's committed state. */
-export type DependencyFact = {
+type DependencyFact = {
 	readonly input: "pending" | "settled";
 	readonly work: "none" | "open" | "closed";
 	readonly unavailable?: string;
@@ -406,8 +419,8 @@ export function reportDelivery(
  * when it is absent, which is a committed change; a read that must commit nothing, such as a status
  * read, uses the snapshot reader.
  */
-export type SnapshotReader = { readonly harness: Harness; readonly context: Context };
-export type OpenWorkReader = Tx | SnapshotReader;
+type SnapshotReader = { readonly harness: Harness; readonly context: Context };
+type OpenWorkReader = Tx | SnapshotReader;
 
 function isTx(reader: OpenWorkReader): reader is Tx {
 	return !("harness" in reader);
@@ -504,7 +517,7 @@ async function localInput(
  * Committed fact of one dependency whose producer is in this storage; undefined for another storage.
  * A producer host evaluates it for its own references.
  */
-export async function dependencyFact(
+async function dependencyFact(
 	reader: OpenWorkReader,
 	storageId: string,
 	reference: ResultReference,
@@ -785,7 +798,7 @@ async function defaultRequest(
 	};
 }
 
-export type DeclareWorkInput = {
+type DeclareWorkInput = {
 	readonly request?: string;
 	readonly results: readonly ResultReference[];
 	readonly note: string;
@@ -858,12 +871,12 @@ async function finalReport(
 	return storeDeliveryRow(tx, "report", { ...report, acknowledged: true });
 }
 
-export type CompleteWorkInput = {
+type CompleteWorkInput = {
 	readonly request: string;
 	readonly status: "done" | "failed";
 	readonly message: string;
 };
-export type CompletedWork = { item: OpenWorkView; deduped: boolean; report?: DeliveryReport };
+type CompletedWork = { item: OpenWorkView; deduped: boolean; report?: DeliveryReport };
 
 /**
  * Refusal without a retained item. For an input of this conversation it names the read call of a final
@@ -1043,7 +1056,7 @@ export async function recordDependencyMarks(
 // ─── Tool execution ─────────────────────────────────────────────────────────
 
 /** A Harness or a tool invocation; both commit on the calling storage. */
-export type AgentWorkHost = {
+type AgentWorkHost = {
 	readonly harness: { commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T> };
 	readonly storageId: string;
 	readonly conversationId: ConversationId;

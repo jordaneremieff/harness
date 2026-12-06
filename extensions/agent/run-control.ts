@@ -21,7 +21,7 @@ export type RunScope = {
 	delegations: Delegation[];
 	coverage: { complete: boolean; omitted: number };
 };
-export type Delegation = {
+type Delegation = {
 	sessionId: string;
 	createdBy: number;
 	result?: ResultReference;
@@ -29,7 +29,7 @@ export type Delegation = {
 	anchorTaskId?: number;
 	ownership: "created" | "reused";
 };
-export type StoppedDelegation = {
+type StoppedDelegation = {
 	sessionId: string;
 	runId?: number;
 	state: "stopped" | "settled" | "cancelled" | "protected" | "unavailable";

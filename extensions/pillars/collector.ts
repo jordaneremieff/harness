@@ -15,19 +15,19 @@ import {
 
 import { StoreBusyError, StoreCorruptError, StoreLockIdentityError, StorePlatformError } from "./store.ts";
 
-export interface Publisher {
+interface Publisher {
 	commit(batch: Batch, today: string, signal?: AbortSignal): Promise<CommitStatus>;
 }
 export interface DiagnosticNotice {
 	text: string;
 	level?: "warning" | "error";
 }
-export interface CollectorOptions {
+interface CollectorOptions {
 	now?: () => number;
 	diagnostic?: (message: string, notice?: DiagnosticNotice) => void;
 }
 export const utcDay = (now = Date.now()): string => new Date(now).toISOString().slice(0, 10);
-export function folded(cell: Cell): Cell {
+function folded(cell: Cell): Cell {
 	return {
 		...cell,
 		resourceClass: "overflow",

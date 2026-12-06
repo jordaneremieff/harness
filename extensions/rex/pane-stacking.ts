@@ -2,7 +2,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type PaneRect = [number, number, number, number];
+type PaneRect = [number, number, number, number];
 export type PaneStackingReport = { version: 1; pane: null } | { version: 1; pane: PaneRect; above: PaneRect[] };
 
 function object(value: unknown): Record<string, unknown> {

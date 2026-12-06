@@ -2,13 +2,13 @@ import { digest, type AccessPage } from "./access.ts";
 import { type Cell, type Counters, type Reasoning, type Stage, validateCell, zero } from "./capacity.ts";
 import { BODY_BYTES, type Resource } from "./catalog.ts";
 
-export type Extent = "full" | "partial" | "unknown";
+type Extent = "full" | "partial" | "unknown";
 export interface ResultEvidence {
 	extent: Extent;
 	returned?: Buffer;
 	isError?: boolean;
 }
-export interface Observation {
+interface Observation {
 	stage: Stage;
 	day: string;
 	resource: Resource;
@@ -70,7 +70,7 @@ export function extract(input: Observation): Cell {
 	return cell;
 }
 
-export function textResult(content: unknown): string | undefined {
+function textResult(content: unknown): string | undefined {
 	if (!Array.isArray(content) || content.length !== 1) return undefined;
 	const block = content[0];
 	return block?.type === "text" &&

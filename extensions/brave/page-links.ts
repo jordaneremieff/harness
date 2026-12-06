@@ -7,7 +7,7 @@ import { PAGE_LINK_LIMITS } from "./page-link-limits.ts";
 type Region = Exclude<PageText["method"], "plain-text">;
 type LabelSource = "text" | "aria-label" | "title" | "none";
 
-export interface PageLink {
+interface PageLink {
 	label: string;
 	labelSource: LabelSource;
 	labelTruncated: boolean;
@@ -259,7 +259,7 @@ export function validateLinkOptions(options: PageLinkOptions): void {
 	}
 }
 
-export function formatPageLink(record: PageLink, reference: string): string {
+function formatPageLink(record: PageLink, reference: string): string {
 	return `[${reference}] ${JSON.stringify(record)}\n`;
 }
 

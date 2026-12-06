@@ -12,7 +12,7 @@ import { proseKinds } from "./vocabulary.ts";
 
 export type ProseKind = "reply" | "document" | "commit";
 export type ScopedLine = { scope: Scope; path?: string; line: number; text: string; commit?: string; part?: number };
-export type Input = { kind: ProseKind; text: string; path?: string } | { kind: "file"; text: string; path: string };
+type Input = { kind: ProseKind; text: string; path?: string } | { kind: "file"; text: string; path: string };
 
 const cFamily = new Set(
 	"c h cc cpp cxx hpp cs java js jsx mjs cjs ts tsx mts cts go rs swift kt kts scala css scss less dart php vue svelte".split(
@@ -238,7 +238,7 @@ export function segment(input: Input): ScopedLine[] {
 	return scoped.map((line) => ({ ...line, path: input.path }));
 }
 
-export type Location = { commit?: string; path?: string; line: number; match: string; excerpt: string };
+type Location = { commit?: string; path?: string; line: number; match: string; excerpt: string };
 export type Finding = {
 	id: string;
 	title: string;

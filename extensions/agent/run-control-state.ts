@@ -2,7 +2,7 @@ import type * as Native from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ResultReference } from "./result-schema.ts";
 
-export type RunControlState = {
+type RunControlState = {
 	recorded: boolean;
 	inputs: number[];
 	complete: boolean;

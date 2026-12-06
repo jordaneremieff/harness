@@ -14,7 +14,7 @@ import { invoke } from "./tools.ts";
 export const ACCOUNT = "person@example.com";
 
 /** A canned gws reply. `sentCopy` answers with the Sent copy of the last uploaded message. */
-export type FakeResponse = {
+type FakeResponse = {
 	stdout?: unknown;
 	stderr?: string;
 	exit?: number;
@@ -23,7 +23,7 @@ export type FakeResponse = {
 	sentCopy?: boolean;
 };
 
-export type Scenario = {
+type Scenario = {
 	version?: string;
 	user?: string;
 	scopes?: string[];
@@ -119,7 +119,7 @@ if (response.sleepMs) setTimeout(finish, response.sleepMs);
 else finish();
 `;
 
-export type Fake = {
+type Fake = {
 	root: string;
 	agentDir: string;
 	configDir: string;
@@ -132,7 +132,7 @@ export type Fake = {
 	cleanup(): Promise<void>;
 };
 
-export const ALL_SCOPES = Object.values(SCOPES);
+const ALL_SCOPES = Object.values(SCOPES);
 const TOOLS = [
 	...gmailTools,
 	...driveTools,

@@ -22,7 +22,7 @@ const SOCKET_NAME = /^(.+)\.([1-9][0-9]{0,9})\.sock$/u;
 
 export const isSessionId = (value: unknown): value is string => typeof value === "string" && SESSION_ID.test(value);
 
-export interface SubmitRequest {
+interface SubmitRequest {
 	version: 1;
 	op: "submit";
 	target: string;
@@ -30,24 +30,24 @@ export interface SubmitRequest {
 	round: number;
 	text: string;
 }
-export const STATUS_OUTCOMES = ["submitted", "waiting", "busy", "refused"] as const;
+const STATUS_OUTCOMES = ["submitted", "waiting", "busy", "refused"] as const;
 export type StatusOutcome = (typeof STATUS_OUTCOMES)[number];
 /** The target's first answer. Only submitted and waiting keep the connection open for the reply. */
-export interface Status {
+interface Status {
 	version: 1;
 	type: "status";
 	outcome: StatusOutcome;
 	detail: string;
 }
-export const REPLY_OUTCOMES = ["answered", "aborted", "unanswered", "not-run", "not-started", "closed"] as const;
-export type ReplyOutcome = (typeof REPLY_OUTCOMES)[number];
+const REPLY_OUTCOMES = ["answered", "aborted", "unanswered", "not-run", "not-started", "closed"] as const;
+type ReplyOutcome = (typeof REPLY_OUTCOMES)[number];
 export interface ReplyFields {
 	outcome: ReplyOutcome;
 	text: string;
 	truncated: boolean;
 	otherInputs: number;
 }
-export interface Reply extends ReplyFields {
+interface Reply extends ReplyFields {
 	version: 1;
 	type: "reply";
 }
@@ -182,7 +182,7 @@ export interface Exchange {
 	/** Sends the reply and closes the connection; false when the troll no longer holds it. */
 	reply(fields: ReplyFields): boolean;
 }
-export type Handler = (exchange: Exchange) => void | Promise<void>;
+type Handler = (exchange: Exchange) => void | Promise<void>;
 export interface Endpoint {
 	readonly path: string;
 	close(): void;
@@ -394,7 +394,7 @@ export class EndpointError extends Error {
 }
 
 /** An accepted submission, from the troll's side. */
-export interface Submission {
+interface Submission {
 	status: Status;
 	/** Settles with the reply, or with undefined when the connection closes before one arrives. */
 	reply: Promise<Reply | undefined>;

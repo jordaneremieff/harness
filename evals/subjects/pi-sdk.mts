@@ -92,7 +92,7 @@ function parseVariant(variant: SubjectVariant): PiVariantConfig {
 	return config;
 }
 
-export function resolvePiCwd(variant: SubjectVariant, suitePath: string): string | undefined {
+function resolvePiCwd(variant: SubjectVariant, suitePath: string): string | undefined {
 	const { cwd } = parseVariant(variant);
 	if (cwd === undefined) return undefined;
 	const path = resourcePath(cwd, suitePath);
@@ -606,7 +606,7 @@ export function limitModelOutput<TApi extends Api>(model: Model<TApi>, maximum: 
 	return { ...model, maxTokens: Math.min(model.maxTokens, maximum) };
 }
 
-export function isAssistantFailureStopReason(stopReason: StopReason): boolean {
+function isAssistantFailureStopReason(stopReason: StopReason): boolean {
 	return stopReason === "length" || stopReason === "error" || stopReason === "aborted";
 }
 

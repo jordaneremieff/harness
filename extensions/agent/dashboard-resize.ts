@@ -2,8 +2,8 @@ import { matchesKey, type TuiMouseEvent, type TuiMouseEventResult } from "@earen
 import { clamp, dashboardGeometry } from "./dashboard-layout.ts";
 import type { DashboardLayout } from "./dashboard-state.ts";
 
-export type Divider = "roster" | "composer";
-export interface ResizeHandle {
+type Divider = "roster" | "composer";
+interface ResizeHandle {
 	kind: Divider;
 	x: number;
 	y: number;

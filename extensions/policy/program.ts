@@ -36,8 +36,6 @@ import type { PolicyMode } from "./mode.ts";
 import type { RuleMatchContext } from "./rule.ts";
 import type { ObservationState, StateView } from "./state.ts";
 
-export type { Truth } from "./data.ts";
-export { UNKNOWN } from "./data.ts";
 export const RULE_CAPACITY = { catalog: 1280, active: 1280 } as const;
 export const GUIDANCE_BYTES = 2048;
 export const GUIDANCE_PREFIX = "[policy]";
@@ -108,7 +106,7 @@ const ACTION_PHASES: Readonly<Record<ProgramAction["kind"], readonly ProgramPhas
 export const PROGRAM_ACTIONS: readonly ProgramAction["kind"][] = Object.freeze(
 	Object.keys(ACTION_PHASES) as ProgramAction["kind"][],
 );
-export interface ArgumentCodec {
+interface ArgumentCodec {
 	argumentsPath: string[];
 	operationPath?: string[];
 }
@@ -198,7 +196,7 @@ const conditionDefinitions = {
 		]),
 	},
 };
-export const ConditionSchema: Schema<Condition> = { ...conditionReference, ...conditionDefinitions };
+const ConditionSchema: Schema<Condition> = { ...conditionReference, ...conditionDefinitions };
 
 export const PROPOSAL_CONDITION_GRAMMAR = `Conditions use exactly one of {all:[conditions]}, {any:[conditions]}, {not:condition}, or {op,path,value?,table?}. Nested conditions use the same leaf operators and field types. All/any arrays have 1-${PROGRAM_LIMITS.children} children. Conditions share a ${PROGRAM_LIMITS.nodes}-node budget across applicability, when, observe, and resetWhen; maximum nesting depth is ${PROGRAM_LIMITS.depth} from each root. Every nested object receives strict local validation. Read policy_rules view=authoring for operator semantics.`;
 
@@ -297,7 +295,7 @@ function programShape<C extends Schema>(condition: C) {
 	);
 }
 export const ProposalProgramSchema = programShape(ProposalConditionSchema);
-export const FactsProgramSchema: Schema<FactsProgram> = {
+const FactsProgramSchema: Schema<FactsProgram> = {
 	...programShape(conditionReference),
 	...conditionDefinitions,
 };
@@ -665,10 +663,10 @@ function decoded(input: unknown, codec: ArgumentCodec | undefined): unknown {
 	}
 }
 
-export type ProgramFacts = Record<string, unknown>;
+type ProgramFacts = Record<string, unknown>;
 
 /** Facts, schema truth, and applicability reused across one evaluation phase. */
-export interface EvaluationFrame {
+interface EvaluationFrame {
 	readonly now: number;
 	readonly turn: number;
 	/** Input before any correction in this frame. */

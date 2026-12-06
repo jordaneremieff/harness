@@ -4,7 +4,7 @@ import { AgentDoc, LiveDoc, type ConversationId, type SubmissionId, type Tx } fr
 import { ResultReferenceSchema, type ResultReference } from "./result-schema.ts";
 import { safeFactText } from "./primary-observation.ts";
 
-export const ProducerRetrySchema = obj({
+const ProducerRetrySchema = obj({
 	state: lit("provider-retry"),
 	runId: int({ minimum: 1 }),
 	results: arr(ResultReferenceSchema, { minItems: 1, maxItems: 16 }),

@@ -42,7 +42,7 @@ export type ObservationScope =
 	| { readonly scope: "conversation"; readonly conversationId: ConversationId }
 	| { readonly scope: "tasks" };
 
-export interface LiveObservationOptions {
+interface LiveObservationOptions {
 	readonly storageId: string;
 	/** Clock override for tests. */
 	readonly now?: () => number;
@@ -71,7 +71,7 @@ interface TokenState {
 }
 
 /** Label bound for one task-graph frame; conversation labels beyond it stay absent. */
-export const TASK_LABEL_LIMIT = 64;
+const TASK_LABEL_LIMIT = 64;
 
 /** One host's live observation state over an already-open Harness. */
 export class LiveObservationService {

@@ -19,7 +19,7 @@ import {
 	type RelatedEffort,
 } from "./effort-presence.ts";
 
-export type EffortSelf = EffortPresenceSelf & { omitted?: boolean };
+type EffortSelf = EffortPresenceSelf & { omitted?: boolean };
 
 /** Native identity comes from the invoking conversation, never from an intent argument. */
 export function nativeIntentSelf(

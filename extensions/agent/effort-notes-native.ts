@@ -62,7 +62,7 @@ interface Conversation {
 	hooked?: boolean;
 }
 
-export const NATIVE_EFFORT_CONVERSATIONS = 256;
+const NATIVE_EFFORT_CONVERSATIONS = 256;
 const SECTION = "agent-efforts";
 
 function messageDigest(message: Message): string {
@@ -257,7 +257,7 @@ export class NativeEffortNotes {
  * Process-global key shared by the agent contribution, which keeps each conversation's notes, and the
  * host's request hook, which inserts them. The two can load as separate module instances.
  */
-export const EFFORT_NOTES_KEY = Symbol.for("pi.agent.effort-notes");
+const EFFORT_NOTES_KEY = Symbol.for("pi.agent.effort-notes");
 type PublishedNotes = Pick<NativeEffortNotes, "request">;
 
 function publishedNotes(): Map<string, PublishedNotes> | undefined {

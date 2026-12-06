@@ -17,7 +17,7 @@ const INDEX_ROOTS = 4;
  */
 export const CATALOG_INDEX_STAMP_MARGIN_MS = 2000;
 /** The catalog directory's identity and modification time, or undefined when it cannot be read. */
-export interface CatalogDirectoryStamp {
+interface CatalogDirectoryStamp {
 	readonly stamp: string;
 	readonly modifiedMs: number;
 }

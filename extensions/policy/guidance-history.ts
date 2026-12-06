@@ -60,7 +60,7 @@ export interface GuidanceHistory {
 	readonly retainedBytes: number;
 }
 
-export interface PreparedGuidance {
+interface PreparedGuidance {
 	readonly text: string;
 	readonly pins: readonly StatePin[];
 }
@@ -71,13 +71,13 @@ export interface PreparedGuidanceSelection extends PreparedGuidance {
 }
 
 /** The frozen message a record projects. */
-export interface GuidanceMessage {
+interface GuidanceMessage {
 	role: "user";
 	content: Array<{ type: "text"; text: string }>;
 	timestamp: number;
 }
 
-export interface GuidanceProjection<M> {
+interface GuidanceProjection<M> {
 	readonly messages: Array<M | GuidanceMessage>;
 	/** Records whose anchor still names the same message. */
 	readonly retained: GuidanceRecord[];
@@ -156,16 +156,6 @@ export function prepareGuidanceSelection(
 		ids.push(entry.id);
 	}
 	return { text, pins, ids };
-}
-
-/** Select guidance text and the pins that identify its source observations. */
-export function prepareGuidance(
-	evaluations: readonly ProgramEvaluation[],
-	state: ObservationState,
-	now: number,
-	turn: number,
-): PreparedGuidance | undefined {
-	return prepareGuidanceSelection(evaluations, state, now, turn);
 }
 
 /** SHA-256 of one message's canonical JSON. */
@@ -378,12 +368,7 @@ export function guidanceMessage(record: GuidanceRecord, text = record.text): Gui
 }
 
 /** Deterministic identity for one record at one anchor. */
-export function guidanceRecordId(
-	epoch: string,
-	anchor: GuidanceAnchor,
-	pins: readonly StatePin[],
-	text: string,
-): string {
+function guidanceRecordId(epoch: string, anchor: GuidanceAnchor, pins: readonly StatePin[], text: string): string {
 	return createHash("sha256")
 		.update(
 			JSON.stringify(
@@ -414,7 +399,7 @@ export function guidanceRecord(anchor: GuidanceAnchor, timestamp: number, prepar
 }
 
 /** Serialized size of one record, including its metadata. */
-export function guidanceRecordBytes(record: GuidanceRecord): number {
+function guidanceRecordBytes(record: GuidanceRecord): number {
 	return Buffer.byteLength(JSON.stringify(record), "utf8");
 }
 

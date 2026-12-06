@@ -13,13 +13,13 @@ interface CardState {
 	stashCallDisclosure?: (width: number) => { hidden: number; other: boolean };
 	stashCallLimit?: string;
 }
-export interface CallContext extends Partial<KeybindingHints> {
+interface CallContext extends Partial<KeybindingHints> {
 	expanded?: boolean;
 	argsComplete?: boolean;
 	state?: CardState;
 	lastComponent?: Component;
 }
-export interface ResultContext extends Partial<KeybindingHints> {
+interface ResultContext extends Partial<KeybindingHints> {
 	isError: boolean;
 	args?: unknown;
 	state?: CardState;
@@ -411,10 +411,6 @@ export const renderListResult = renderer({
 	},
 });
 
-export interface ReadDisplayArgs {
-	collection?: string;
-	id: string;
-}
 export function renderReadCall(input: unknown, theme: Theme, context: CallContext): Component {
 	const args = record(input);
 	return callCard(

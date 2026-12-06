@@ -18,7 +18,7 @@ export const PROVIDER_BLOCK_SECTION_BYTES = 4096;
 /** The largest time that a JavaScript Date represents. */
 const MAX_TIME_MS = 8.64e15;
 
-export interface ProviderBlockNote {
+interface ProviderBlockNote {
 	readonly provider: string;
 	readonly modelId: string;
 	readonly timestamp: number;

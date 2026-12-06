@@ -43,7 +43,7 @@ export type UnplacedInput = {
 	noticed: boolean;
 };
 
-export type UnplacedInputsState = {
+type UnplacedInputsState = {
 	/** External identity of the conversation that holds these inputs, when an admission supplied it. */
 	recipient?: string;
 	/** The live `agent.unplaced-watch` task of the conversation. */
@@ -51,7 +51,7 @@ export type UnplacedInputsState = {
 	inputs: UnplacedInput[];
 };
 
-export interface UnplacedAdmission {
+interface UnplacedAdmission {
 	readonly submissionId: number;
 	readonly class: InputClass;
 	readonly sender: string;
@@ -75,7 +75,7 @@ export function placementOf(record: SubmissionRecord | undefined, conversationId
 	return record.status === "unanswered" && record.entry === undefined ? "withdrawn" : "placed";
 }
 
-export interface UnplacedSummary {
+interface UnplacedSummary {
 	readonly unplaced: number;
 	/** Admission time of the oldest queued input; absent when none is queued. */
 	readonly oldestAdmittedAt?: number;
@@ -145,7 +145,7 @@ export async function recordUnplacedInput(
 }
 
 /** Row fields of one queued input that its admission supplies; a repair without them reads its native entry. */
-export interface QueuedInputRow {
+interface QueuedInputRow {
 	readonly submissionId: number;
 	readonly requestId: string;
 	readonly admittedAt: number;
@@ -527,11 +527,7 @@ export const UnplacedWatchTask = defineTask<{ conversationId: number }, { phase:
  * End the watch of a conversation when no queued row waits for its notice any more. Returns true when a
  * watch was ended. The next queued admission starts a new watch.
  */
-export async function endSettledWatch(
-	harness: Harness,
-	conversationId: ConversationId,
-	context: Context,
-): Promise<boolean> {
+async function endSettledWatch(harness: Harness, conversationId: ConversationId, context: Context): Promise<boolean> {
 	if ((await harness.snapshot(UnplacedInputsDoc, conversationId, context))?.watch === undefined) return false;
 	let watch: TaskId | undefined;
 	await harness.commit(async (tx) => {

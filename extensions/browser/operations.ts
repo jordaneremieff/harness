@@ -77,7 +77,7 @@ type Content = { type: "text"; text: string } | { type: "image"; data: string; m
 type Facts = Record<string, unknown>;
 
 /** `report` holds the model-facing JSON; `status` summarises the outcome for renderers. */
-export interface BrowserDetails {
+interface BrowserDetails {
 	tool: string;
 	status: string;
 	report: Facts;
@@ -456,7 +456,7 @@ export async function browserTabs(
 
 /* ---------------------------------------------------------------- shared targeting */
 
-export interface TargetParams {
+interface TargetParams {
 	browser: BrowserKey;
 	pid: number;
 	tab: string;
@@ -643,7 +643,7 @@ export async function browserInspect(
 
 /* ---------------------------------------------------------------- act */
 
-export interface WaitFor extends Condition {
+interface WaitFor extends Condition {
 	timeoutMs?: number;
 }
 
@@ -1309,7 +1309,7 @@ export interface EvaluateParams extends TargetParams {
 	maxBytes?: number;
 }
 
-export function syntaxError(expression: string): string | null {
+function syntaxError(expression: string): string | null {
 	try {
 		new Script(`(\n${expression}\n)`, { filename: "expression.js" });
 		return null;
@@ -1845,7 +1845,7 @@ interface ServerWindow {
 }
 
 /** Window facts from Apple Events plus the window server's windows of the same process. */
-export interface WindowFacts {
+interface WindowFacts {
 	window: string;
 	title: string | null;
 	bounds: unknown;
@@ -1864,7 +1864,7 @@ function sameRect(a: Rect | null, b: Rect | null): boolean {
 }
 
 /** Window-server windows of the browser process whose frame equals the scripting window's bounds, narrowed by title when several match. */
-export function matchWindows(facts: WindowFacts): ServerWindow[] {
+function matchWindows(facts: WindowFacts): ServerWindow[] {
 	const bounds = decodeRect(facts.bounds);
 	const framed = facts.windows.filter((item) => sameRect(item.bounds, bounds));
 	return framed.length > 1 && facts.title ? framed.filter((item) => item.name === facts.title) : framed;

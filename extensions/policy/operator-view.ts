@@ -19,7 +19,7 @@ import {
 } from "./panel.ts";
 import { effectiveEffect, effectiveState, type RuleMatchContext, type RuleRecord } from "./rule.ts";
 
-export interface PolicyLoad {
+interface PolicyLoad {
 	readonly snapshot: RuleSnapshot;
 	readonly fireSummary: RuleFireSummary;
 	readonly activity: ActivityReadResult;

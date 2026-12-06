@@ -118,7 +118,7 @@ export function branchAwareness(session: Session): BranchAwareness | undefined {
 	return undefined;
 }
 
-export interface OrdinaryEffortRun {
+interface OrdinaryEffortRun {
 	/** The section text for this run. */
 	readonly section: string;
 	/** A new baseline entry to append before the run, when the section changed. */

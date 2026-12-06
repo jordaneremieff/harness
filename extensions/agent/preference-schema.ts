@@ -68,7 +68,7 @@ export const presetProperties = {
 		}),
 	),
 };
-export const presetSchema = obj(presetProperties, { title: "Preset" });
+const presetSchema = obj(presetProperties, { title: "Preset" });
 export const preferenceSchema = obj({
 	defaultPreset: opt(
 		str({

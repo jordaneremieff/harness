@@ -85,7 +85,7 @@ export function matchesListRow(
  * - `settled`: its record proves that no row matches, so the scan never observes it;
  * - `remainder`: its publication has no match, but the record cannot prove that the publication is current.
  */
-export type ListStorageClass = "candidate" | "settled" | "remainder";
+type ListStorageClass = "candidate" | "settled" | "remainder";
 export type ListPass = "candidates" | "remainder";
 
 /** The record's own text for every field that `matchesListRow` reads from an observed row. */

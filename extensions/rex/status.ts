@@ -31,7 +31,7 @@ export interface HostActivity {
 	omittedTasks?: number;
 	note: string;
 }
-export const NATIVE_PROJECTION_LIMIT =
+const NATIVE_PROJECTION_LIMIT =
 	"The installed Rex API exposes program_status readback but no terminal-output or status setter. Terminal write sends application input. A detached native host has no verified attached PTY output route; it does not emit or clear terminal status records.";
 export function validateStatusBinding(value: unknown, ownerId: string): StatusBinding | undefined {
 	if (value === undefined || value === null) return undefined;

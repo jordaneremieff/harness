@@ -18,7 +18,7 @@ export interface ToolCardGrammarContext
 	};
 }
 
-export interface ToolCallPresentation {
+interface ToolCallPresentation {
 	name: string;
 	subject?: string;
 	facts?: readonly string[];

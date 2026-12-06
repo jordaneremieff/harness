@@ -29,7 +29,7 @@ import { openWorkCheckInLines, requestHasOpenWork } from "./open-work.ts";
 import { recoveryAwaitsReceipt } from "./delegated-recovery.ts";
 import { CapturedStopTaskDoc } from "./conversation-stop.ts";
 
-export type CheckInInput = {
+type CheckInInput = {
 	conversationId: number;
 	requestId: string;
 	ownerId: string;

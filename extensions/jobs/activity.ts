@@ -67,7 +67,7 @@ export function formatStatusRecord(record: StatusRecord): string {
 }
 
 /** Whole minutes between the record's own start and end times. */
-export function elapsedText(startedAt: number, endedAt: number): string {
+function elapsedText(startedAt: number, endedAt: number): string {
 	const minutes = Math.floor(Math.max(0, endedAt - startedAt) / 60_000);
 	return minutes < 1 ? "< 1 min" : `${minutes} min`;
 }

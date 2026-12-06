@@ -5,12 +5,12 @@ type Paint = Pick<Theme, "fg" | "bg" | "bold">;
 export const MIN_ROSTER_COLUMNS = 32;
 export const MAX_ROSTER_COLUMNS = 60;
 /** The list's share of the window width before a saved divider position applies. */
-export const ROSTER_SHARE = 0.3;
+const ROSTER_SHARE = 0.3;
 export const MIN_DETAIL_COLUMNS = 60;
 export const MIN_COMPOSER_ROWS = 5;
-export const MIN_TRANSCRIPT_ROWS = 6;
+const MIN_TRANSCRIPT_ROWS = 6;
 /** Widest readable text column in the agent views. */
-export const READING_TEXT_MAX_COLUMNS = 100;
+const READING_TEXT_MAX_COLUMNS = 100;
 /**
  * Body text column of a pane: two plain margin columns, then text up to the readable maximum.
  * The pane's last column stays free for the scrollbar; unused space stays on the right.
@@ -96,7 +96,7 @@ export function listBlock(item: ListItem, width: number, theme: Paint): string[]
 	].map((line) => (item.selected && line ? highlightRow(line, width, 4, theme) : fitLine(line, width)));
 }
 
-export function dashboardPaneGeometry(paneHeight: number, headerRows: number, editorRows: number) {
+function dashboardPaneGeometry(paneHeight: number, headerRows: number, editorRows: number) {
 	return {
 		composerMaxRows: Math.max(0, paneHeight - headerRows - 2 - MIN_TRANSCRIPT_ROWS),
 		bodyHeight: Math.max(0, paneHeight - headerRows - editorRows),

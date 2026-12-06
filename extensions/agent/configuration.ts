@@ -10,7 +10,7 @@ export const THINKING_LEVELS = [
 	"max",
 ] as const satisfies readonly ThinkingLevel[];
 export const CONFIGURATION_LIMITS = { name: 256, model: 512, sessionId: 256 } as const;
-export const CONFIGURATION_SYNTAX =
+const CONFIGURATION_SYNTAX =
 	"/agent configure <session> name [text] | model <provider/model> [level] | thinking <level>";
 
 export interface ConfigurationPatch {
@@ -18,11 +18,11 @@ export interface ConfigurationPatch {
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
 }
-export interface ConfigurationModel {
+interface ConfigurationModel {
 	provider: string;
 	modelId: string;
 }
-export interface ConfigurationCommand {
+interface ConfigurationCommand {
 	sessionId: string;
 	patch: ConfigurationPatch;
 }

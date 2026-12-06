@@ -6,7 +6,7 @@
  */
 
 /** Distinct shared terms that make two sessions related by topic. */
-export const MIN_SHARED_TOPICS = 2;
+const MIN_SHARED_TOPICS = 2;
 /** Shared terms that one comparison reports, in alphabetical order. */
 export const SHARED_TOPICS_SHOWN = 8;
 /** Terms kept from one effort's text; later text adds nothing once the set is full. */

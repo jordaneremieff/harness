@@ -171,7 +171,7 @@ const CLI_REQUEST_MS = 15000;
  * Content that reaches `total` ends with the most recent output, which is what readiness
  * and completion checks need.
  */
-export interface Capture {
+interface Capture {
 	content: string;
 	total: number;
 	start: number;

@@ -34,26 +34,26 @@ export const settings = {
 } as const;
 
 const DOCUMENT_MAX_BYTES = 131072;
-export const SETTINGS_PUBLISH = "harness:settings:publish";
-export const SETTINGS_REQUEST = "harness:settings:request";
+const SETTINGS_PUBLISH = "harness:settings:publish";
+const SETTINGS_REQUEST = "harness:settings:request";
 export type Environment = Readonly<Record<string, string | undefined>>;
-export type Origin = "env" | "file" | "default";
-export type ReadOptions = { agentDir: string; env?: Environment };
+type Origin = "env" | "file" | "default";
+type ReadOptions = { agentDir: string; env?: Environment };
 type Key = keyof typeof settings.fields;
 type Values = { executable: string | undefined; configDir: string; expectedAccount: string | undefined };
-export type Diagnostic = {
+type Diagnostic = {
 	field: string;
 	source: Origin;
 	code: "document" | "unknown" | "secret" | "invalid" | "coverage" | "relation";
 	message: string;
 };
-export type Source = {
+type Source = {
 	path: string;
 	status: "loaded" | "missing" | "invalid" | "unavailable";
 	digest: string | null;
 	observedAt: string;
 };
-export type SettingRecord = {
+type SettingRecord = {
 	name: string;
 	key: string;
 	type: "path" | "string";
@@ -64,7 +64,7 @@ export type SettingRecord = {
 	status: "valid" | "unset" | "invalid";
 	value?: string;
 };
-export type SettingsPublication = {
+type SettingsPublication = {
 	version: 2;
 	declaration: typeof settings;
 	slice: string;

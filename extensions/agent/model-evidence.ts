@@ -9,7 +9,7 @@ export const USAGE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const count = int({ minimum: 0 });
 const text = str({ minLength: 1 });
 const cost = num({ minimum: 0 });
-export const ModelCostEvidenceSchema = obj({ model: text, reportedCost: cost, lastResponseAt: opt(cost) });
+const ModelCostEvidenceSchema = obj({ model: text, reportedCost: cost, lastResponseAt: opt(cost) });
 export const ModelFailureSchema = obj({
 	provider: text,
 	modelId: text,
@@ -25,8 +25,8 @@ export const ModelWarningSchema = obj({
 	kind: union([lit("error"), lit("lastError"), lit("autoRetry")]),
 	message: text,
 });
-export const UsageSampleSchema = obj({ model: text, at: cost, tokens: cost, reportedCost: cost });
-export const UsageSamplingSchema = obj({
+const UsageSampleSchema = obj({ model: text, at: cost, tokens: cost, reportedCost: cost });
+const UsageSamplingSchema = obj({
 	observedAt: text,
 	samples: arr(UsageSampleSchema, { maxItems: USAGE_SAMPLE_LIMIT }),
 	entriesVisited: count,

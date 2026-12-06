@@ -35,7 +35,7 @@ export interface Block {
 	detail: Record<string, unknown>;
 }
 
-export interface PageFacts {
+interface PageFacts {
 	pageTruncated: boolean;
 	continuationStatus: "available" | "complete" | "unavailable" | "blocked";
 	continuationReason?: string;

@@ -30,7 +30,7 @@ import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
 import { readSessionPane, processAlive } from "./session-pane.ts";
 import { rexStatus, validateStatusBinding, type HostActivity, type RexExecutor, type StatusStore } from "./status.ts";
 
-export interface DurableContributionHost {
+interface DurableContributionHost {
 	readonly durable: typeof Durable;
 	readonly cwd: string;
 	readonly agentDir: string;
@@ -41,7 +41,7 @@ export interface DurableContributionHost {
 	/** The ordinary Pi session at the top of this storage's chain of creating owners. */
 	ordinarySession(): string | undefined;
 }
-export interface DurableContribution {
+interface DurableContribution {
 	readonly name: string;
 	readonly source: string;
 	/** Presentation-only module the standalone Agent terminal imports locally; see docs/conventions/tool-display.md. */
@@ -126,7 +126,7 @@ export function nativeStatusStore(
 }
 
 /** The inherited launch context of a native tool call, and what it names. */
-export interface DurableLaunch {
+interface DurableLaunch {
 	readonly env: Record<string, string | undefined>;
 	readonly launch: { readonly description: string; readonly unavailable?: string };
 }

@@ -41,7 +41,7 @@ export interface DurableCommandCall {
 	readonly invocationId: string;
 }
 
-export interface DurableCommand {
+interface DurableCommand {
 	readonly name: string;
 	readonly description: string;
 	run(call: DurableCommandCall): Promise<string | { text: string; data?: JsonValue }>;

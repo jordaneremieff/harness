@@ -45,14 +45,14 @@ export interface DurableInventory {
 }
 
 /** One command that agent controls invoke by name. */
-export interface DurableCommand {
+interface DurableCommand {
 	readonly name: string;
 	readonly description: string;
 	run(call: DurableCommandCall): Promise<string>;
 }
 
 /** One invocation of a contribution command. */
-export interface DurableCommandCall {
+interface DurableCommandCall {
 	readonly args: string;
 	/** Who stated the invocation, when the caller said so. */
 	readonly origin?: "operator" | "model";
@@ -63,7 +63,7 @@ export interface DurableCommandCall {
 	readonly invocationId: string;
 }
 
-export interface EvoContributionOptions {
+interface EvoContributionOptions {
 	/** Absolute path of the entrypoint that emits this contribution. */
 	readonly source: string;
 }

@@ -181,10 +181,10 @@ interface PrimaryEndpoint extends PrimaryInfo {
 type RecordedPrimaryEndpoint = Omit<PrimaryEndpoint, "version"> & { readonly version: unknown };
 
 /** Cheap owner classification; `unknown` covers unverified ownership, `incompatible` a live local owner with another contract. */
-export type PrimaryEndpointOwnerState = "absent" | "dead" | "live" | "unknown" | "incompatible";
+type PrimaryEndpointOwnerState = "absent" | "dead" | "live" | "unknown" | "incompatible";
 
 /** Owner classification plus the observed endpoint version when the record is readable. */
-export interface PrimaryEndpointStatus {
+interface PrimaryEndpointStatus {
 	readonly state: PrimaryEndpointOwnerState;
 	readonly version?: string;
 }
@@ -202,10 +202,10 @@ export class PrimaryChannelUnavailableError extends Error {
  * saved transcript yet, `no-transcript` keeps none, `not-held` is a registration whose process no longer holds the
  * session. A refusal never establishes acceptance; the source keeps the row.
  */
-export type PrimaryRefusalKind = "misaddressed" | "unsaved" | "no-transcript" | "not-held";
+type PrimaryRefusalKind = "misaddressed" | "unsaved" | "no-transcript" | "not-held";
 
 /** Error code of a recipient refusal on the primary channel; the kind travels in its details. */
-export const PRIMARY_REFUSAL_CODE = "primary_refused";
+const PRIMARY_REFUSAL_CODE = "primary_refused";
 const PRIMARY_REFUSAL_KINDS: ReadonlySet<string> = new Set(["misaddressed", "unsaved", "no-transcript", "not-held"]);
 
 export function primaryRefusal(kind: PrimaryRefusalKind, message: string): PluginError {
@@ -449,7 +449,7 @@ function optionalString(record: Record<string, unknown>, key: string): string | 
 }
 
 /** Validate bounded session declarations independently from the delivery contract. */
-export function validatePrimaryIntentClaim(value: unknown): PrimaryIntentClaim {
+function validatePrimaryIntentClaim(value: unknown): PrimaryIntentClaim {
 	if (value === null || typeof value !== "object" || Array.isArray(value))
 		throw new TypeError("intentClaim must be an object");
 	const record = value as Record<string, unknown>;
@@ -1205,7 +1205,7 @@ export function primaryEndpointStatus(sessionsRoot: string, id: string): Primary
 /** Whether the session file that a live primary publishes exists; the primary's own check decides retention. */
 export type PrimaryTranscript = "saved" | "unsaved" | "none";
 
-export interface PrimaryRecipientStatus extends PrimaryEndpointStatus {
+interface PrimaryRecipientStatus extends PrimaryEndpointStatus {
 	/** Present for a live owner: `none` when the session keeps no transcript. */
 	readonly transcript?: PrimaryTranscript;
 	/** The announced server of a live owner; a new registration announces another. */

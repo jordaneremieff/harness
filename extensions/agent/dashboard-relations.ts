@@ -84,7 +84,7 @@ export function relationSeeds(
 ): Set<string> {
 	return relationSeedEvidence(rows, caller, targets, lineage).identities;
 }
-export interface RelatedWork {
+interface RelatedWork {
 	identities: Set<string>;
 	threads: CollaborationSummary[];
 	partial: boolean;

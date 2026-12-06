@@ -29,7 +29,7 @@ export type AgentConversationState =
  * readable and claimable later; `unavailable` is unreadable or claim-conflicted.
  * An absent or dead claim leaves the row `unknown`.
  */
-export type AgentConversationOwner = "here" | "unavailable" | "unknown";
+type AgentConversationOwner = "here" | "unavailable" | "unknown";
 
 /** One failed native compaction retained in the host-published view. */
 export interface DashboardCompactionFailure {

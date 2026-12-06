@@ -9,9 +9,9 @@ import { GWS_RELEASE, type Release, releaseUrl } from "./release.ts";
 import { GoogleError } from "./result.ts";
 import { type Environment, managedExecutable, readSettings } from "./settings.ts";
 
-export const SERVICES = ["gmail", "drive", "sheets", "calendar", "docs", "slides", "tasks"] as const;
-export type Service = (typeof SERVICES)[number];
-export type Access = "read" | "write";
+const SERVICES = ["gmail", "drive", "sheets", "calendar", "docs", "slides", "tasks"] as const;
+type Service = (typeof SERVICES)[number];
+type Access = "read" | "write";
 
 const READ_SCOPES: Record<Service, string[]> = {
 	gmail: [SCOPES.gmailRead],
@@ -254,7 +254,7 @@ async function authStatus(executable: string, env: NodeJS.ProcessEnv, stateDir: 
 	};
 }
 
-export type SetupOptions = {
+type SetupOptions = {
 	agentDir: string;
 	env: Environment;
 	client?: string;
@@ -263,7 +263,7 @@ export type SetupOptions = {
 	access: Access;
 };
 
-export type SetupReport = { executable: string; installed: boolean; account: string; scopes: string[] };
+type SetupReport = { executable: string; installed: boolean; account: string; scopes: string[] };
 
 /**
  * Install gws when the managed copy is used, import the OAuth client, sign in with the scopes for the chosen

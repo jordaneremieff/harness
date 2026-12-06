@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import type { ResultReference } from "./result-schema.ts";
 import type { ProducerRetry } from "./await-facts.ts";
-export function referenceKey(reference: ResultReference): string {
+function referenceKey(reference: ResultReference): string {
 	return `${reference.sessionId}/${reference.submissionId}`;
 }
 export function providerRetryRevision(retry: ProducerRetry): string {

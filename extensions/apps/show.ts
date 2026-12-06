@@ -2,10 +2,10 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { obj, opt, type Static, str } from "@earendil-works/pi-schema";
 
-export const EXECUTABLE = "Contents/MacOS/AppPane";
+const EXECUTABLE = "Contents/MacOS/AppPane";
 
 export type AppEntry = { name: string; path: string; bundleIdentifier?: string; running: boolean; browser: boolean };
-export type Resolution = { app?: AppEntry; candidates?: AppEntry[] };
+type Resolution = { app?: AppEntry; candidates?: AppEntry[] };
 
 export const ShowParameters = obj(
 	{

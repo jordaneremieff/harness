@@ -37,7 +37,7 @@ class ComposerEditor extends Editor {
 		return "";
 	}
 }
-export interface AgentComposerOptions {
+interface AgentComposerOptions {
 	tui: TUI;
 	theme: Theme;
 	keys: KeybindingsManager;
@@ -50,7 +50,7 @@ export interface AgentComposerOptions {
 }
 
 /** Column span of one border control, relative to the composer's own first column. */
-export interface ComposerSpan {
+interface ComposerSpan {
 	readonly x: number;
 	readonly width: number;
 }

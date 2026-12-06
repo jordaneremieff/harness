@@ -47,7 +47,7 @@ const metadata = {
 	capturedAt: num({ minimum: 0 }),
 	maxAgeMs: opt(int({ minimum: 1, maximum: 2592000000 })),
 };
-export const NamedDataSchema = obj({
+const NamedDataSchema = obj({
 	...metadata,
 	kind: lit("table"),
 	collation: opt(oneOf(["exact", "ascii-case-insensitive"])),
@@ -63,7 +63,7 @@ export interface DataSnapshot {
 	ageMs?: number;
 	data?: NamedData;
 }
-export type LookupResult = { status: "unique"; value: Scalar } | { status: "missing" | "ambiguous" | "unavailable" };
+type LookupResult = { status: "unique"; value: Scalar } | { status: "missing" | "ambiguous" | "unavailable" };
 const dataValidator = compile(NamedDataSchema);
 const unsafeKeys = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -181,7 +181,7 @@ export function readPath(value: unknown, path: readonly string[]): { exists: boo
 	return { exists: true, value: current };
 }
 
-export const SCHEMA_CACHE_LIMIT = 64;
+const SCHEMA_CACHE_LIMIT = 64;
 const schemaValidators = new Map<string, ReturnType<typeof compile>>();
 
 function validatorFor(copied: JsonSchema): { revision: string; validator: ReturnType<typeof compile> } | undefined {

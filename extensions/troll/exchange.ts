@@ -26,7 +26,7 @@ const object = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 const role = (entry: BranchEntry, name: string) => entry.type === "message" && entry.message?.role === name;
 
-export function messageText(content: unknown): string {
+function messageText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content

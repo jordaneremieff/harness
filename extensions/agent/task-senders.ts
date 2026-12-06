@@ -13,7 +13,7 @@ export type RetainedTaskSender = {
 	readonly sender: TaskInputSender;
 	readonly recordedAt: number;
 };
-export type TaskSenderRecord = RetainedTaskSender & {
+type TaskSenderRecord = RetainedTaskSender & {
 	readonly format: "agent.task-sender/1";
 	readonly target: CommunicationInputLink;
 };

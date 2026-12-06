@@ -162,7 +162,7 @@ export interface DurableModelReader {
 }
 
 /** The agent's model choice, independent of the process-wide catalog. */
-export interface DurableAgentModel {
+interface DurableAgentModel {
 	readonly model?: { readonly provider: string; readonly modelId: string };
 	readonly thinkingLevel?: string;
 }

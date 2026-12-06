@@ -5,7 +5,7 @@ import { cloneJson, type NamedData, validateNamedData } from "./data.ts";
 import { namedDataRevision } from "./local-rules.ts";
 
 export const MAX_DATA_SOURCE_BYTES = 512 * 1024;
-export interface DataArtifact {
+interface DataArtifact {
 	data: NamedData;
 	expectedRevision: string | null;
 }

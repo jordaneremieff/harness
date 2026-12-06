@@ -4,7 +4,7 @@ import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui"
  * What a click handler returns: `false` declines the click so Pi keeps it; a result object is
  * merged into the handled result; anything else marks the click handled.
  */
-export type ClickResult = unknown;
+type ClickResult = unknown;
 
 export interface HitRegion {
 	readonly x: number;

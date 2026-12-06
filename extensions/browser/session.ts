@@ -32,13 +32,13 @@ export class Blocked extends Error {
 	}
 }
 
-export interface Instance {
+interface Instance {
 	pid: number;
 	hidden: boolean;
 	active: boolean;
 }
 
-export interface Inventory {
+interface Inventory {
 	installed: { path: string; version: string | null } | null;
 	instances: Instance[];
 }
@@ -134,13 +134,13 @@ export async function call(
 	return deps.run(request, { signal, timeoutMs });
 }
 
-export interface AvailabilityQuery {
+interface AvailabilityQuery {
 	browser: BrowserKey;
 	bundleId: string;
 	checkAutomation: boolean;
 }
 
-export interface AvailabilityEntry {
+interface AvailabilityEntry {
 	browser: BrowserKey;
 	installed: { path: string; version: string | null } | null;
 	instances: Instance[];
@@ -174,7 +174,7 @@ export interface WindowRow {
 	tabs: { id: string; url: string | null; title: string | null; loading: boolean }[];
 }
 
-export type TabsDiscoveryRequest = {
+type TabsDiscoveryRequest = {
 	op: "tabs";
 	bundleId: string;
 	pid?: number;

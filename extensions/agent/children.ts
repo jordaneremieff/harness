@@ -13,7 +13,7 @@ export type AgentChild = {
 	readonly createdBy: Durable.TaskId;
 	readonly reported?: Durable.EntryId[];
 };
-export type AgentChildrenState = { children: AgentChild[]; reporters: Record<string, number> };
+type AgentChildrenState = { children: AgentChild[]; reporters: Record<string, number> };
 
 /** Native creation and reporter records remain the authority for delegated-work lineage. */
 export function agentChildrenDoc(durable: typeof Durable) {

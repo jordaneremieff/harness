@@ -102,7 +102,7 @@ export interface ContentLike {
 	text?: string;
 }
 
-export interface ResultFacts {
+interface ResultFacts {
 	content?: ContentLike[];
 	isError?: boolean;
 	truncated?: boolean;

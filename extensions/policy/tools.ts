@@ -343,7 +343,7 @@ const approvalValidator = compile(PolicyApproveParams);
 export type PolicyInspectionView = "capabilities" | "state" | "health" | "explain" | "preview" | "data";
 
 /** One configured tool as the capabilities view lists it; the fields mirror the `context.tools` facts. */
-export interface CapabilityTool {
+interface CapabilityTool {
 	name: string;
 	active: boolean;
 	configured: boolean;
@@ -371,7 +371,7 @@ const TOOL_PAGE_BYTES = 40 * 1024;
 export const COMMAND_PAGE_BYTES = 24 * 1024;
 
 /** A paged view's text and the page facts that tool details repeat. */
-export interface PagedOutput {
+interface PagedOutput {
 	text: string;
 	page: PageSummary;
 }
@@ -682,7 +682,7 @@ function validateViewParams(view: string, params: Record<string, unknown>): void
  * Pretty JSON for inspection. JSON.stringify already escapes C0 controls; DEL and C1 controls take JSON
  * escapes here, so the text stays both valid JSON and safe for a terminal.
  */
-export function inspectionJson(value: unknown): string {
+function inspectionJson(value: unknown): string {
 	return (JSON.stringify(value, null, 2) ?? "(none)").replace(
 		/[\u007f-\u009f]/g,
 		(character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
@@ -914,7 +914,7 @@ export async function submitProposal(
 }
 
 /** The event byte bound owns this compact artifact, not the all-rules display cap. */
-export function pendingProposalOutput(proposal: ProposalEvent): string {
+function pendingProposalOutput(proposal: ProposalEvent): string {
 	const result = safeJson({ proposalRevision: proposalRevision(proposal), proposal });
 	// Lossless control-character escaping expands a stored byte by at most six.
 	if (Buffer.byteLength(result, "utf8") > 6 * MAX_RULE_EVENT_BYTES + 256)

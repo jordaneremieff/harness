@@ -25,7 +25,7 @@ export const defaults = {
 	groups: 20,
 	refs: 3,
 };
-export type Limits = typeof defaults;
+type Limits = typeof defaults;
 export type StoreKind = "primary" | "durable" | "native";
 const storeKinds: StoreKind[] = ["primary", "durable", "native"];
 export type Filters = { stores: StoreKind[]; sources: string[]; tools: string[]; models: string[] };
@@ -43,7 +43,7 @@ type Tokens = Record<(typeof fields)[number], number>;
 function blankTokens(): Tokens {
 	return Object.fromEntries(fields.map((key) => [key, 0])) as Tokens;
 }
-export function usageSum() {
+function usageSum() {
 	return {
 		records: 0,
 		missing: 0,
@@ -54,9 +54,9 @@ export function usageSum() {
 		cost: 0,
 	};
 }
-export type UsageSum = ReturnType<typeof usageSum>;
+type UsageSum = ReturnType<typeof usageSum>;
 /** Adds one usage carrier; an empty or absent object is unknown usage, never zero. */
-export function addUsage(sum: UsageSum, value: unknown) {
+function addUsage(sum: UsageSum, value: unknown) {
 	const usage = object(value);
 	if (Object.keys(usage).length === 0) {
 		sum.missing++;
@@ -84,7 +84,7 @@ function mergeUsage(into: UsageSum, from: UsageSum) {
 		for (const key of fields) target[key] += source[key];
 	}
 }
-export function units() {
+function units() {
 	return {
 		topLevelToolCalls: 0,
 		responseToolCalls: 0,
@@ -356,7 +356,7 @@ function canonical(value: unknown): unknown {
 	);
 }
 /** Fingerprint of a tool name and its canonical arguments. Arguments themselves never leave this function. */
-export function fingerprint(name: string, args: unknown) {
+function fingerprint(name: string, args: unknown) {
 	return createHash("sha256")
 		.update(name)
 		.update("\0")
@@ -1418,7 +1418,7 @@ const reviver = (_key: string, value: unknown) => {
 		? new Map(row.$map as Array<[unknown, unknown]>)
 		: value;
 };
-export function encode(state: State) {
+function encode(state: State) {
 	return `v3.${deflateRawSync(JSON.stringify(state, replacer)).toString("base64url")}`;
 }
 export function decode(token: string): State {

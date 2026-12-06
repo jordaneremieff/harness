@@ -20,13 +20,13 @@ export function record(value: unknown): Record<string, unknown> {
 	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-export function safeText(text: string): string {
+function safeText(text: string): string {
 	return stripTerminalSequences(text)
 		.replace(/\r\n/g, "\n")
 		.replace(/[\p{Cc}\p{Cf}]/gu, (char) => (char === "\n" || char === "\t" ? char : ""));
 }
 
-export function oneLine(text: string): string {
+function oneLine(text: string): string {
 	return safeText(text).replace(/\s+/gu, " ").trim();
 }
 
@@ -40,7 +40,7 @@ export function count(values: Record<string, unknown>, name: string): number | u
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-export function wordCount(n: number, noun: string): string {
+function wordCount(n: number, noun: string): string {
 	return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
 

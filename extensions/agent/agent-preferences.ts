@@ -15,7 +15,6 @@ import {
 	type AgentPreferences,
 	type ExecutionPreset,
 } from "./preference-schema.ts";
-export type { AgentPreferences } from "./preference-schema.ts";
 export function presetParameter(snapshot: PreferenceSnapshot) {
 	return opt({
 		...name,
@@ -40,8 +39,8 @@ export type PreferenceCatalog = {
 	getModel(provider: string, modelId: string): Model<Api> | undefined;
 	getModels?(): readonly Model<Api>[];
 };
-export type PreferenceDiagnostic = { field: string; message: string };
-export type PreferenceSource = Source;
+type PreferenceDiagnostic = { field: string; message: string };
+type PreferenceSource = Source;
 export type PreferenceSnapshot = {
 	source: PreferenceSource;
 	document?: AgentPreferences;
@@ -49,7 +48,7 @@ export type PreferenceSnapshot = {
 };
 export type ExecutionFields = { model?: string; thinkingLevel?: string; role?: string; checkInMinutes?: number };
 type SelectionInput = ExecutionFields & { preset?: string; rosterOverride?: string };
-export type ExecutionOrigin = "explicit" | "preset" | "defaultPreset" | "retained" | "default";
+type ExecutionOrigin = "explicit" | "preset" | "defaultPreset" | "retained" | "default";
 export type ExecutionSelection = {
 	inputDigest: string;
 	source: PreferenceSource;
@@ -281,7 +280,7 @@ export function executionInputDigest(input: SelectionInput): string {
 
 type ResolutionOptions = { creation?: boolean; role?: boolean; checkIn?: boolean; reused?: boolean };
 
-export function presetNames(snapshot: PreferenceSnapshot): string[] {
+function presetNames(snapshot: PreferenceSnapshot): string[] {
 	return Object.keys(snapshot.document?.presets ?? {}).sort();
 }
 

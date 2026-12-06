@@ -29,7 +29,7 @@ export const ProfileParams = obj({
 	expertise: opt(str({ maxLength: 16384 })),
 });
 export const HandleSchema = str({ pattern: HANDLE_PATTERN, maxLength: 64 });
-export const ProfileHintSchema = obj({
+const ProfileHintSchema = obj({
 	identity: str(),
 	handle: nullableText,
 	role: str(),

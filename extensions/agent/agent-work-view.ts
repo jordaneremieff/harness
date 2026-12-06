@@ -24,7 +24,7 @@ import {
 import { matchesSchema } from "./schema-check.ts";
 
 /** Selectors of one exact `agent_inspect` result call, without its tool name. */
-export interface ResultCall {
+interface ResultCall {
 	readonly sessionId: string;
 	readonly view: "result";
 	readonly submissionId: number;
@@ -47,7 +47,7 @@ type ResultPage = Static<typeof ResultOutputSchema>;
 type Close = NonNullable<OpenWorkView["close"]>;
 
 /** One row of the Work list: a request, one of its dependencies, or its final report. */
-export type WorkRow =
+type WorkRow =
 	| { readonly kind: "request"; readonly key: string; readonly item: OpenWorkView }
 	| {
 			readonly kind: "dependency";
@@ -58,7 +58,7 @@ export type WorkRow =
 	| { readonly kind: "report"; readonly key: string; readonly item: OpenWorkView; readonly close: Close };
 
 /** Answer and report pages followed in one read; a longer text stops with its exact continuation. */
-export const WORK_READ_PAGES = 64;
+const WORK_READ_PAGES = 64;
 
 /** Declared work items of one conversation status; an item that does not match the public shape is counted, not shown. */
 export function readWork(status: unknown): { items: OpenWorkView[]; unreadable: number } {
@@ -93,7 +93,7 @@ export function workRows(items: readonly OpenWorkView[]): WorkRow[] {
 }
 
 /** The exact call text a model would use; the view issues the same selectors. */
-export function callText(call: { readonly tool?: string } & ResultCall): string {
+function callText(call: { readonly tool?: string } & ResultCall): string {
 	const { tool: _tool, ...selectors } = call;
 	return `agent_inspect(${JSON.stringify(selectors)})`;
 }
@@ -104,7 +104,7 @@ function exactCall(call: { readonly tool?: string } & ResultCall): ResultCall {
 }
 
 /** One dependency's state in plain words; an arrived result is never task acceptance. */
-export function dependencyWords(dependency: OpenWorkDependencyView): {
+function dependencyWords(dependency: OpenWorkDependencyView): {
 	label: string;
 	meaning: string;
 	color: "success" | "accent" | "warning" | "muted";
@@ -141,7 +141,7 @@ const DELIVERY_LABEL: Record<FinalReportDelivery, string> = {
 };
 
 /** Delivery of a final report in plain words; delivery is not task acceptance. */
-export function deliveryWords(delivery: FinalReportDelivery | undefined, ownerId: string): string {
+function deliveryWords(delivery: FinalReportDelivery | undefined, ownerId: string): string {
 	switch (delivery) {
 		case "retained":
 			return "Kept here for reading: the reply recipient is this conversation, so the report never enters it as an input.";
@@ -181,7 +181,7 @@ function arrivedCount(item: OpenWorkView): string {
 }
 
 /** One list line; the detail holds the full identities. */
-export function workLine(row: WorkRow, theme: Theme): string {
+function workLine(row: WorkRow, theme: Theme): string {
 	const dot = theme.fg("muted", " · ");
 	if (row.kind === "request") {
 		const { item } = row;
@@ -244,7 +244,7 @@ function reportFacts(item: OpenWorkView, close: Close): string[] {
 }
 
 /** The detail of one row: full identities, states in plain words and the exact read call. */
-export function workDetail(row: WorkRow, target: string): string {
+function workDetail(row: WorkRow, target: string): string {
 	if (row.kind === "request") return requestDetail(row.item, target).join("\n");
 	if (row.kind === "dependency") {
 		const { dependency } = row;
