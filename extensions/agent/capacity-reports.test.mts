@@ -276,15 +276,13 @@ function noticeText(entry: EntryRecord): string {
 	assert.equal(typeof message.content, "string");
 	return message.content as string;
 }
-/** One answered input; returns its submission, the first input of its run. */
-async function turn(f: Fixture, requestId: string): Promise<number> {
+async function turn(f: Fixture, requestId: string): Promise<void> {
 	const admitted = await f.root.submit({ type: "input", content: `work for ${requestId}`, requestId }, context);
 	await admitted.wait(context);
 	await f.reports.flush();
-	return admitted.id;
 }
-async function noticeWrite(f: Fixture, headId: number, runId: number) {
-	return f.harness.commit((tx) => tx.submissionByRequest(f.root.id, planningBudgetSelfId(headId, runId)), context);
+async function noticeWrite(f: Fixture, headId: number) {
+	return f.harness.commit((tx) => tx.submissionByRequest(f.root.id, planningBudgetSelfId(headId)), context);
 }
 
 it("derives one report identity per recipient, producer and run", () => {
@@ -625,11 +623,9 @@ it("records one planning-budget report at the first same-run crossing and none f
 	assert.equal(crossed.length, 1);
 	assert.equal(crossed[0].requestId, planningBudgetSourceId(ownerA, storageId, a1.submissionId));
 	assert.equal(crossed[0].message, planningBudgetBody(storageId, 260_000, 250_000, `${provider}/${mid.id}`));
-	assert.notEqual(crossed[0].passive, true);
-	assert.deepEqual(crossed[0].intervention, {
-		producerRunId: run.taskId,
-		producerResults: [{ sessionId: storageId, submissionId: a1.submissionId, requestId: "a-1" }],
-	});
+	assert.equal(crossed[0].passive, true);
+	assert.equal(crossed[0].replyTo, ownerA);
+	assert.equal(crossed[0].intervention, undefined);
 	assert.ok(run.inputs.includes(op.submissionId), "the operator-origin input is in the run");
 	assert.equal(
 		(await undeliveredReports(f.harness, operatorReply, context)).length,
@@ -683,7 +679,6 @@ it("reads the sample before its start from the transcript, so a crossing that be
 	f.reports = f.observer();
 	f.gate.release(0);
 	await f.gate.entered(1);
-	const run = await liveRun(f);
 	await f.reports.flush();
 	const crossed = await reportsFor(f, ownerA, "child-budget:");
 	assert.equal(
@@ -702,10 +697,8 @@ it("reads the sample before its start from the transcript, so a crossing that be
 		planningBudgetSelfBody(260_000, 250_000, `${provider}/${mid.id}`, 1_700_000_000_000),
 	);
 	assert.equal(crossed[0].requestId, planningBudgetSourceId(ownerA, storageId, a1.submissionId));
-	assert.deepEqual(crossed[0].intervention, {
-		producerRunId: run.taskId,
-		producerResults: [{ sessionId: storageId, submissionId: a1.submissionId, requestId: "a-1" }],
-	});
+	assert.equal(crossed[0].passive, true);
+	assert.equal(crossed[0].intervention, undefined);
 	assert.deepEqual(f.errors, []);
 });
 
@@ -763,7 +756,7 @@ it("keeps one run identity when the first entry of the run appears after its fir
 		runIdentity(started),
 		"the run identity does not change with its first entry or its task",
 	);
-	const a1 = await send(f, "a-1", ownerA, "model", "steer");
+	await send(f, "a-1", ownerA, "model", "steer");
 	await f.reports.flush();
 	assert.equal(
 		(await undeliveredReports(f.harness, ownerA, context)).length,
@@ -774,16 +767,13 @@ it("keeps one run identity when the first entry of the run appears after its fir
 
 	f.gate.release(0);
 	await f.gate.entered(1);
-	const crossing = await liveRun(f);
 	await f.reports.flush();
 	const crossed = await reportsFor(f, ownerA, "child-budget:");
 	assert.equal(crossed.length, 1);
 	assert.equal(crossed[0].requestId, planningBudgetSourceId(ownerA, storageId, continued.id));
 	assert.equal(crossed[0].message, planningBudgetBody(storageId, 260_000, 250_000, `${provider}/${mid.id}`));
-	assert.deepEqual(crossed[0].intervention, {
-		producerRunId: crossing.taskId,
-		producerResults: [{ sessionId: storageId, submissionId: a1.submissionId, requestId: "a-1" }],
-	});
+	assert.equal(crossed[0].passive, true);
+	assert.equal(crossed[0].intervention, undefined);
 	await f.reports.close();
 
 	const restarted = f.observer();
@@ -804,7 +794,7 @@ it("keeps one run identity when the first entry of the run appears after its fir
 		noticeText(notices[0]),
 		planningBudgetSelfBody(260_000, 250_000, `${provider}/${mid.id}`, 1_700_000_000_000),
 	);
-	assert.equal((await noticeWrite(f, 0, continued.id))?.entry, notices[0].id);
+	assert.equal((await noticeWrite(f, 0))?.entry, notices[0].id);
 	assert.equal(f.provider.requests(), 6);
 	assert.deepEqual(f.errors, []);
 });
@@ -837,7 +827,7 @@ it("assigns the sample before an observer restart to a run that a continue start
 		answer(mid, 280_000),
 	]);
 	const continued = await continueRun(f);
-	const a1 = await send(f, "a-1", ownerA, "model", "steer");
+	await send(f, "a-1", ownerA, "model", "steer");
 	await f.reports.close();
 	assert.equal(
 		(await undeliveredReports(f.harness, ownerA, context)).length,
@@ -859,10 +849,8 @@ it("assigns the sample before an observer restart to a run that a continue start
 	);
 	assert.equal(crossed[0].requestId, planningBudgetSourceId(ownerA, storageId, continued.id));
 	assert.equal(crossed[0].message, planningBudgetBody(storageId, 260_000, 250_000, `${provider}/${mid.id}`));
-	assert.deepEqual(crossed[0].intervention, {
-		producerRunId: crossing.taskId,
-		producerResults: [{ sessionId: storageId, submissionId: a1.submissionId, requestId: "a-1" }],
-	});
+	assert.equal(crossed[0].passive, true);
+	assert.equal(crossed[0].intervention, undefined);
 
 	f.gate.release(1);
 	await f.gate.entered(2);
@@ -901,11 +889,11 @@ it("retains one own-budget notice per context episode and starts no run for it",
 	await turn(f, "below");
 	assert.equal((await entriesOfKind(f, PLANNING_BUDGET_NOTICE_KIND)).length, 0, "a first sample is no crossing");
 
-	const firstRun = await turn(f, "crossing");
+	await turn(f, "crossing");
 	const first = await entriesOfKind(f, PLANNING_BUDGET_NOTICE_KIND);
 	assert.equal(first.length, 1);
-	const firstWrite = await noticeWrite(f, 0, firstRun);
-	assert.equal(firstWrite?.type, "write", "the notice is a write submission keyed by the context head and the run");
+	const firstWrite = await noticeWrite(f, 0);
+	assert.equal(firstWrite?.type, "write", "the notice is a write submission keyed by the context head");
 	assert.equal(firstWrite?.status, "done");
 	assert.equal(firstWrite?.entry, first[0].id);
 	assert.equal(
@@ -938,7 +926,7 @@ it("retains one own-budget notice per context episode and starts no run for it",
 		1,
 		"the first sample of a new episode is no crossing",
 	);
-	const secondRun = await turn(f, "second-crossing");
+	await turn(f, "second-crossing");
 	const second = await entriesOfKind(f, PLANNING_BUDGET_NOTICE_KIND);
 	assert.equal(second.length, 2, "a new crossing after a compaction retains another notice");
 	assert.equal(
@@ -951,7 +939,7 @@ it("retains one own-budget notice per context episode and starts no run for it",
 
 	const head = await f.harness.commit((tx) => tx.latestHeadMarker(f.root.id), context);
 	assert.ok(head, "the compaction wrote a head entry");
-	const secondWrite = await noticeWrite(f, head.id, secondRun);
+	const secondWrite = await noticeWrite(f, head.id);
 	assert.equal(secondWrite?.type, "write", "the second notice names the new context head");
 	assert.equal(secondWrite?.entry, second[1].id);
 	await f.reports.close();

@@ -18,5 +18,5 @@ it("uses the exact explicit recipient/producer/run tuple for report deduplicatio
 	assert.equal(planningBudgetSourceId("owner", "worker:2", 4), expected);
 	assert.notEqual(planningBudgetSourceId("other", "worker:2", 4), expected);
 	assert.notEqual(planningBudgetSourceId("owner", "worker:2", 5), expected);
-	assert.equal(planningBudgetSelfId(10, 3), "agent.budget:10:3");
+	assert.equal(planningBudgetSelfId(10), "agent.budget:10");
 });

@@ -24,6 +24,9 @@ import { onStoredCommit } from "./commit-observation.ts";
 import {
 	planningBudgetBody,
 	planningBudgetCrossed,
+	planningBudgetEscalationBody,
+	planningBudgetEscalationId,
+	planningBudgetOverrun,
 	planningBudgetSelfBody,
 	planningBudgetSelfId,
 	planningBudgetSourceId,
@@ -147,32 +150,29 @@ export function continuityLines(fact: ChildContinuityFact, unusable = false): st
 type RunRef = { taskId: TaskId; id?: number };
 type Usage = { tokens: number; runId?: number };
 /** `seeded` means the predecessor of the next sample is known in memory, also when there is none. */
-type Track = { run?: RunRef; headId?: EntryId; last?: Usage; seeded: boolean; noticed: boolean };
+type Track = { run?: RunRef; last?: Usage; seeded: boolean };
 type Sample = {
 	entryId: EntryId;
-	generationId?: TaskId;
 	tokens: number;
 	model: string;
 	window?: number;
 	budget?: number;
 	runId?: number;
 };
-type CapacityReport = { runId: number; tokens: number; window: number };
-type BudgetReport = { runId: number; tokens: number; budget: number; model: string };
-type SelfNotice = {
-	headId?: EntryId;
-	runId: number;
-	tokens: number;
-	budget: number;
-	model: string;
-	observedAt: number;
-};
-/** The first sample after host open; its predecessor is read from the retained transcript. */
-type Seed = Sample & { budget: number; headId?: EntryId; observedAt: number };
+type CapacityReport = Sample & { runId: number; window: number };
+type BudgetReport = Sample & { runId: number; budget: number };
+type SelfNotice = Sample & { budget: number; observedAt: number };
 /** One slot per report kind: a newer run replaces an ended one, whose report can no longer name a live run. */
-type Pending = { capacity?: CapacityReport; budget?: BudgetReport; self?: SelfNotice; seed?: Seed };
+type Pending = {
+	capacity?: CapacityReport;
+	budget?: BudgetReport;
+	overrun?: BudgetReport;
+	self?: SelfNotice;
+	seed?: SelfNotice;
+};
 type Changes = { live?: LiveState; retired?: true; entries: EntryRecord[] };
-type ReportDraft = { requestId: (ownerId: string) => string; message: string };
+type ReportKey = (ownerId: string) => string;
+type ReportDraft = { key: ReportKey; message: string; passive?: true; supersededBy?: ReportKey };
 
 /** A run that answered keeps its task and loses its inputs; it stays the run observed before. */
 function runRef(live: LiveState, before: RunRef | undefined): RunRef | undefined {
@@ -282,30 +282,77 @@ async function runRecipients(
 	return owners;
 }
 
-function reportDrafts(sender: string, runId: number, pending: Pending): ReportDraft[] {
+function currentSample<T extends Sample>(sample: T | undefined, runId: number, headId: number): T | undefined {
+	return sample?.runId === runId && sample.entryId > headId ? sample : undefined;
+}
+
+async function selfNoticePrecedes(
+	tx: Tx,
+	conversationId: ConversationId,
+	headId: number,
+	sample: Sample,
+): Promise<boolean> {
+	const notice = await tx.submissionByRequest(conversationId, planningBudgetSelfId(headId));
+	// Admission can queue a write. Only its placed entry proves it precedes the sampled response.
+	return (
+		notice?.type === "write" &&
+		notice.status === "done" &&
+		notice.entry !== undefined &&
+		notice.entry > headId &&
+		notice.entry < sample.entryId
+	);
+}
+
+async function reportDrafts(
+	tx: Tx,
+	conversationId: ConversationId,
+	sender: string,
+	runId: number,
+	pending: Pending,
+): Promise<ReportDraft[]> {
+	const headId = (await tx.latestHeadMarker(conversationId))?.id ?? 0;
 	const drafts: ReportDraft[] = [];
-	const capacity = pending.capacity;
-	if (capacity?.runId === runId)
+	const budget = currentSample(pending.budget, runId, headId);
+	if (budget !== undefined)
 		drafts.push({
-			requestId: (ownerId) => childCapacityRequestId(ownerId, sender, runId),
+			key: (ownerId) => planningBudgetSourceId(ownerId, sender, runId),
+			message: planningBudgetBody(sender, budget.tokens, budget.budget, budget.model),
+			passive: true,
+		});
+	const windowKey: ReportKey = (ownerId) => childCapacityRequestId(ownerId, sender, runId);
+	const capacity = currentSample(pending.capacity, runId, headId);
+	if (capacity !== undefined) {
+		drafts.push({
+			key: windowKey,
 			message: `Child ${sender} reported context use of ${usedPercent(capacity.tokens, capacity.window)}% (${capacity.tokens} of ${capacity.window} tokens, newest assistant usage) in its current run. This report does not stop or change the child. If it needs room, agent_compact with instructions or agent_reset with a handoff can provide it.`,
 		});
-	const budget = pending.budget;
-	if (budget?.runId === runId)
-		drafts.push({
-			requestId: (ownerId) => planningBudgetSourceId(ownerId, sender, runId),
-			message: planningBudgetBody(sender, budget.tokens, budget.budget, budget.model),
-		});
+	} else {
+		const overrun = currentSample(pending.overrun, runId, headId);
+		if (overrun !== undefined && (await selfNoticePrecedes(tx, conversationId, headId, overrun)))
+			drafts.push({
+				key: (ownerId) => planningBudgetEscalationId(ownerId, sender, runId, headId),
+				message: planningBudgetEscalationBody(sender, overrun.tokens, overrun.budget, overrun.model),
+				supersededBy: windowKey,
+			});
+	}
 	return drafts;
 }
 
+async function newReportKey(tx: Tx, ownerId: string, draft: ReportDraft): Promise<string | undefined> {
+	const requestId = draft.key(ownerId);
+	// A later round of the same run names another current task; it must not rewrite the retained report.
+	if ((await retainedReportRequest(tx, ownerId, requestId)) !== undefined) return undefined;
+	const supersedingId = draft.supersededBy?.(ownerId);
+	if (supersedingId !== undefined && (await retainedReportRequest(tx, ownerId, supersedingId)) !== undefined)
+		return undefined;
+	return requestId;
+}
+
 /**
- * Observes stored assistant usage. A run at or above 90% of its model window, or one that crosses its
- * planning budget, sends one active report per model-origin reply recipient; a conversation that crosses
- * its own planning budget receives one retained notice per context episode. Nothing here stops, refuses
- * or compacts work. A report names a live run, so usage first observed in a run's final answer sends none;
- * the continuity lines of that result carry the fact. A failed observation reports once and ends
- * observation for this host.
+ * A planning-budget crossing sends a passive report to the live run's model-origin reply recipients.
+ * The run sends an active alert at 90% of the window, or on a budget overrun measured after its own
+ * notice was placed in this context episode. A final answer instead carries continuity facts. This
+ * observer does not stop or compact a run; a failed observation reports once and ends for this host.
  */
 export class ChildCapacityReports {
 	private readonly harness: Harness;
@@ -356,27 +403,17 @@ export class ChildCapacityReports {
 			this.pending.delete(conversationId);
 			return;
 		}
-		const track: Track = this.tracks.get(conversationId) ?? { seeded: false, noticed: false };
+		const track: Track = this.tracks.get(conversationId) ?? { seeded: false };
 		this.tracks.set(conversationId, track);
 		const after = changes.live === undefined ? track.run : runRef(changes.live, track.run);
 		for (const entry of changes.entries.sort((left, right) => left.id - right.id)) {
-			if (entry.head !== undefined) this.startEpisode(conversationId, track, entry.id);
-			else this.observeEntry(conversationId, track, entry, owningRun(entry, after, track.run));
+			if (entry.head !== undefined) {
+				track.last = undefined;
+				track.seeded = true;
+				this.pending.delete(conversationId);
+			} else this.observeEntry(conversationId, track, entry, owningRun(entry, after, track.run));
 		}
 		track.run = after;
-	}
-
-	/** A compaction or reset starts a context episode: no usage is known, and the own-budget notice can fire again. */
-	private startEpisode(conversationId: ConversationId, track: Track, headId: EntryId): void {
-		track.headId = headId;
-		track.last = undefined;
-		track.seeded = true;
-		track.noticed = false;
-		const pending = this.pending.get(conversationId);
-		if (pending === undefined) return;
-		delete pending.self;
-		delete pending.seed;
-		if (pending.capacity === undefined && pending.budget === undefined) this.pending.delete(conversationId);
 	}
 
 	private sample(entry: EntryRecord, run: RunRef | undefined): Sample | undefined {
@@ -389,7 +426,6 @@ export class ChildCapacityReports {
 			entryId: entry.id,
 			tokens: usage.tokens,
 			model: `${provider}/${model}`,
-			...(entry.byTaskId === undefined ? {} : { generationId: entry.byTaskId }),
 			...(window === undefined ? {} : { window }),
 			...(budget === undefined ? {} : { budget }),
 			...(run?.id === undefined ? {} : { runId: run.id }),
@@ -417,8 +453,8 @@ export class ChildCapacityReports {
 		track.last = { tokens: sample.tokens, ...(sample.runId === undefined ? {} : { runId: sample.runId }) };
 		track.seeded = true;
 		this.queueCapacity(conversationId, sample);
-		if (!seeded) this.queueSeed(conversationId, track, sample);
-		else if (previous !== undefined) this.queueCrossing(conversationId, track, sample, previous);
+		if (!seeded) this.queueSeed(conversationId, sample);
+		else if (previous !== undefined) this.queueCrossing(conversationId, sample, previous);
 	}
 
 	private slot(conversationId: ConversationId): Pending {
@@ -428,17 +464,17 @@ export class ChildCapacityReports {
 	}
 
 	private queueCapacity(conversationId: ConversationId, sample: Sample): void {
-		if (
-			sample.runId === undefined ||
-			sample.window === undefined ||
-			(sample.tokens / sample.window) * 100 < CHILD_CAPACITY_REPORT_PERCENT
-		)
-			return;
-		this.slot(conversationId).capacity = { runId: sample.runId, tokens: sample.tokens, window: sample.window };
+		const { runId, budget, window, tokens } = sample;
+		if (runId === undefined || window === undefined) return;
+		if (tokens * 100 >= window * CHILD_CAPACITY_REPORT_PERCENT) {
+			this.slot(conversationId).capacity = { ...sample, runId, window };
+		} else if (budget !== undefined && planningBudgetOverrun(tokens, budget, window)) {
+			this.slot(conversationId).overrun = { ...sample, runId, budget };
+		}
 	}
 
 	/** Only a sample at or above a budget below its window can end a crossing that began before host open. */
-	private queueSeed(conversationId: ConversationId, track: Track, sample: Sample): void {
+	private queueSeed(conversationId: ConversationId, sample: Sample): void {
 		if (
 			sample.budget === undefined ||
 			sample.window === undefined ||
@@ -446,15 +482,10 @@ export class ChildCapacityReports {
 			sample.tokens < sample.budget
 		)
 			return;
-		this.slot(conversationId).seed = {
-			...sample,
-			budget: sample.budget,
-			...(track.headId === undefined ? {} : { headId: track.headId }),
-			observedAt: this.now(),
-		};
+		this.slot(conversationId).seed = { ...sample, budget: sample.budget, observedAt: this.now() };
 	}
 
-	private queueCrossing(conversationId: ConversationId, track: Track, sample: Sample, previous: Usage): void {
+	private queueCrossing(conversationId: ConversationId, sample: Sample, previous: Usage): void {
 		if (
 			sample.budget === undefined ||
 			!planningBudgetCrossed(previous.tokens, sample.tokens, sample.budget, sample.window)
@@ -463,10 +494,8 @@ export class ChildCapacityReports {
 		const pending = this.slot(conversationId);
 		// The first crossing of a run keeps its measurement; a later sample of that run does not replace it.
 		if (sample.runId !== undefined && previous.runId === sample.runId && pending.budget?.runId !== sample.runId)
-			pending.budget = { runId: sample.runId, tokens: sample.tokens, budget: sample.budget, model: sample.model };
-		if (track.noticed) return;
-		track.noticed = true;
-		pending.self = selfNotice(sample, sample.budget, track.headId, this.now());
+			pending.budget = { ...sample, runId: sample.runId, budget: sample.budget };
+		pending.self ??= { ...sample, budget: sample.budget, observedAt: this.now() };
 	}
 
 	private schedule(): void {
@@ -513,21 +542,18 @@ export class ChildCapacityReports {
 		const seed = pending.seed;
 		if (seed !== undefined)
 			await this.harness.commit((tx) => this.resolveSeed(tx, conversationId, pending, seed), BACKGROUND_CONTEXT);
-		if (pending.capacity !== undefined || pending.budget !== undefined)
+		if (pending.capacity !== undefined || pending.budget !== undefined || pending.overrun !== undefined)
 			await this.harness.commit((tx) => this.retainChildReports(tx, conversationId, pending), BACKGROUND_CONTEXT);
 		if (pending.self !== undefined) await this.retainSelfNotice(conversation, pending.self);
 	}
 
-	private async resolveSeed(tx: Tx, conversationId: ConversationId, pending: Pending, seed: Seed): Promise<void> {
+	private async resolveSeed(tx: Tx, conversationId: ConversationId, pending: Pending, seed: SelfNotice): Promise<void> {
 		const previous = await previousUsage(tx, conversationId, seed.entryId);
 		if (previous === undefined || !planningBudgetCrossed(previous.tokens, seed.tokens, seed.budget, seed.window))
 			return;
 		if (seed.runId !== undefined && (await inRun(tx, seed.runId, previous.entryId)))
-			pending.budget ??= { runId: seed.runId, tokens: seed.tokens, budget: seed.budget, model: seed.model };
-		const track = this.tracks.get(conversationId);
-		if (track === undefined || track.noticed || track.headId !== seed.headId) return;
-		track.noticed = true;
-		pending.self = selfNotice(seed, seed.budget, seed.headId, seed.observedAt);
+			pending.budget ??= { ...seed, runId: seed.runId };
+		pending.self = seed;
 	}
 
 	/** The association names the run's current task and inputs, so it is written only while that run is live. */
@@ -536,20 +562,21 @@ export class ChildCapacityReports {
 		const runId = run === undefined ? undefined : runIdentity(run);
 		if (run === undefined || runId === undefined) return;
 		const sender = canonicalIdentity(this.storageId, conversationId);
-		const drafts = reportDrafts(sender, runId, pending);
+		const drafts = await reportDrafts(tx, conversationId, sender, runId, pending);
 		if (drafts.length === 0) return;
 		for (const [ownerId, producerResults] of await runRecipients(tx, conversationId, sender, run.inputs)) {
 			for (const draft of drafts) {
-				const requestId = draft.requestId(ownerId);
-				// One row per recipient and run: a later round of the run names another current task.
-				if ((await retainedReportRequest(tx, ownerId, requestId)) !== undefined) continue;
+				const requestId = await newReportKey(tx, ownerId, draft);
+				if (requestId === undefined) continue;
 				await recordReportInTransaction(tx, {
 					storageId: this.storageId,
 					ownerId,
 					senderIdentity: sender,
 					requestId,
 					replyTo: ownerId,
-					intervention: { producerRunId: run.taskId, producerResults },
+					...(draft.passive === true
+						? { passive: true }
+						: { intervention: { producerRunId: run.taskId, producerResults } }),
 					message: draft.message,
 				});
 			}
@@ -564,14 +591,16 @@ export class ChildCapacityReports {
 	private async retainSelfNotice(conversation: Conversation, notice: SelfNotice): Promise<void> {
 		const conversationId = conversation.id;
 		await this.harness.commit(async (tx) => {
-			if (this.tracks.get(conversationId)?.headId !== notice.headId) return;
+			const headId = (await tx.latestHeadMarker(conversationId))?.id ?? 0;
+			if (notice.entryId <= headId) return;
 			const live = await tx.doc(LiveDoc, conversationId);
-			if (live.run === undefined && (await tx.doc(InboxDoc, conversationId)).items.length > 0) return;
-			const head = await tx.latestHeadMarker(conversationId);
+			const { items } = await tx.doc(InboxDoc, conversationId);
+			if (live.run === undefined && items.length > 0) return;
+			if (items.some((item) => item.mode === "write" && item.entry.head !== undefined)) return;
 			const text = planningBudgetSelfBody(notice.tokens, notice.budget, notice.model, notice.observedAt);
 			await conversation.admit(tx, {
 				type: "write",
-				requestId: planningBudgetSelfId(head?.id ?? 0, notice.runId),
+				requestId: planningBudgetSelfId(headId),
 				entry: {
 					kind: PLANNING_BUDGET_NOTICE_KIND,
 					model: [{ role: "user", content: text, timestamp: notice.observedAt }],
@@ -597,15 +626,4 @@ export class ChildCapacityReports {
 			this.fail(error);
 		}
 	}
-}
-
-function selfNotice(sample: Sample, budget: number, headId: EntryId | undefined, observedAt: number): SelfNotice {
-	return {
-		...(headId === undefined ? {} : { headId }),
-		runId: sample.runId ?? sample.generationId ?? 0,
-		tokens: sample.tokens,
-		budget,
-		model: sample.model,
-		observedAt,
-	};
 }

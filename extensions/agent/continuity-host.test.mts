@@ -486,7 +486,7 @@ function withUsage(message: AssistantMessage, tokens: number): AssistantMessage 
 	return { ...message, usage: { ...message.usage, input: tokens, output: 0, totalTokens: tokens } };
 }
 
-it("records one active window report and one budget report for a model-origin owner, and one own-budget notice", {
+it("records one active window report and one passive budget report for a model-origin owner, and one own-budget notice", {
 	timeout: 30000,
 }, async (t) => {
 	const recorded = await recorder([
@@ -527,12 +527,14 @@ it("records one active window report and one budget report for a model-origin ow
 	assert.equal(budget.length, 1);
 	for (const report of [...window, ...budget]) {
 		assert.equal(report.ownerId, owner);
-		assert.notEqual(report.passive, true);
-		assert.deepEqual(report.intervention?.producerResults, [
-			{ sessionId: host.storageId, submissionId: produced.submissionId, requestId: "capacity-request" },
-		]);
 		assert.doesNotMatch(report.message, /done|Stash/u);
 	}
+	assert.notEqual(window[0].passive, true);
+	assert.deepEqual(window[0].intervention?.producerResults, [
+		{ sessionId: host.storageId, submissionId: produced.submissionId, requestId: "capacity-request" },
+	]);
+	assert.equal(budget[0].passive, true);
+	assert.equal(budget[0].intervention, undefined);
 	assert.match(window[0].message, /reported context use of 93% \(120000 of 128000 tokens, newest assistant usage\)/u);
 	assert.match(budget[0].message, /at or above its planning budget of 1000/u);
 	const entries = await reader.root().entries({}, 60, undefined, context);
