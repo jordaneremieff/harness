@@ -12,7 +12,7 @@ import {
 import { ConfigUpdater, readConfigBuild } from "./app-update.ts";
 import { ConfigBridge } from "./bridge.ts";
 import type { ConfigHost } from "./catalogue.ts";
-import { commandInput, completions, openConfig, showCommandHelp } from "./command.ts";
+import { commandInput, completions, openConfig } from "./command.ts";
 import { EDIT_TOOL_NAME, toolDisplay } from "./display.ts";
 import { configContribution } from "./durable.ts";
 import { ConfigBackend } from "./operations.ts";
@@ -130,7 +130,6 @@ export default function configExtension(pi: ExtensionAPI): void {
 		async handler(args, ctx) {
 			context = ctx;
 			const input = commandInput(args);
-			if (input.mode === "help") return showCommandHelp(ctx);
 			const app = readSettings({ agentDir }).values.app;
 			if (ctx.mode !== "tui") {
 				ctx.ui.notify("Config needs interactive Pi to open or update its app; use the config_* tools here.", "warning");

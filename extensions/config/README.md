@@ -4,7 +4,6 @@ Config is one place to find, understand, create and change the settings that Pi 
 
 - `/config [words]` opens Config in a split to the right of the conversation, searching for the words. When this conversation already has a connected pane, that pane comes to the front instead.
 - `/config update` builds and installs the app from the loaded checkout in the background. See [native app updates](../../docs/conventions/native-app-updates.md). A pane that is already open keeps the build it started with and says so when a newer build is installed.
-- `/config help` lists these forms.
 
 ## What it manages
 
@@ -64,7 +63,7 @@ The machine document follows the [owner writer rules](../../docs/conventions/ext
 - `config_edit` previews or commits a batch of changes. A commit requires the document revision or each change's `base`.
 - `config_tools` shows the configured tools, the active ones and the resolved `defaultTools`, and changes the current session's active tools where the host allows it.
 
-Tool cards follow the [emission grammar](../../docs/conventions/emissions.md). Search pages give the exact next call on expansion. Secret entries show set state only, and edit cards withhold supplied values and bases. An oversized edit receipt preserves the known outcome and directs the reader to read the settings before another edit. In interactive Pi, `/config help` opens a local view without adding a conversation message.
+Tool cards follow the [emission grammar](../../docs/conventions/emissions.md). Search pages give the exact next call on expansion. Secret entries show set state only, and edit cards withhold supplied values and bases. An oversized edit receipt preserves the known outcome and directs the reader to read the settings before another edit.
 
 Tool results never include complete files or secret values.
 

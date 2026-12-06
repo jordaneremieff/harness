@@ -3,8 +3,6 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ExtensionContext, truncateToVisualLines } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import type { ConfigBridge } from "./bridge.ts";
 import { isObject } from "./json.ts";
 
@@ -14,65 +12,15 @@ const adapters = {
 	split: fileURLToPath(new URL("extensions/rex/terminal-pane.ts", packageRoot)),
 };
 
-const help = {
-	open: {
-		usage: "/config [words]",
-		description: "Open Config beside this conversation, searching for the words.",
-	},
-	update: {
-		usage: "/config update",
-		description: "Build and install the Config app from the loaded checkout.",
-	},
-	help: { usage: "/config help", description: "Show these forms." },
-} as const;
-export function commandHelp(): string {
-	return Object.values(help)
-		.map(({ usage, description }) => `${usage}  ${description}`)
-		.join("\n");
-}
-export async function showCommandHelp(ctx: Pick<ExtensionContext, "mode" | "ui">): Promise<void> {
-	if (ctx.mode !== "tui") return ctx.ui.notify(commandHelp(), "info");
-	await ctx.ui.custom<void>((tui, theme, _keys, done) => {
-		const text = Object.values(help)
-			.map(({ usage, description }) => `${usage}\n  ${description}`)
-			.join("\n");
-		let offset = 0;
-		let lastOffset = 0;
-		return {
-			invalidate() {},
-			render(width) {
-				const rows = truncateToVisualLines(text, Number.POSITIVE_INFINITY, width).visualLines;
-				const height = Math.max(1, Math.min(8, tui.terminal.rows - 3));
-				lastOffset = Math.max(0, rows.length - height);
-				offset = Math.min(offset, lastOffset);
-				return [
-					theme.bold(truncateToWidth("Config help", width)),
-					...rows.slice(offset, offset + height),
-					theme.fg("muted", truncateToWidth(lastOffset ? "↑/↓ scroll · esc close" : "esc close", width)),
-				];
-			},
-			handleInput(data) {
-				if (matchesKey(data, "escape")) done();
-				else if (matchesKey(data, "up")) offset = Math.max(0, offset - 1);
-				else if (matchesKey(data, "down")) offset = Math.min(lastOffset, offset + 1);
-				else return;
-				tui.requestRender();
-			},
-		};
-	});
-}
-
-export function commandInput(args: string): { mode: "open" | "update" | "help"; query?: string } {
+export function commandInput(args: string): { mode: "open" | "update"; query?: string } {
 	const text = args.trim().replace(/[\p{Cc}\p{Cf}]/gu, " ");
-	if (text === "update" || text === "help") return { mode: text };
+	if (text === "update") return { mode: "update" };
 	return { mode: "open", ...(text ? { query: text.slice(0, 200) } : {}) };
 }
 export function completions(prefix: string) {
-	const options = [
-		["update", help.update.description],
-		["help", help.help.description],
-	].filter(([value]) => value.startsWith(prefix.trim()));
-	return options.length ? options.map(([value, description]) => ({ value, label: value, description })) : null;
+	return "update".startsWith(prefix.trim())
+		? [{ value: "update", label: "update", description: "Build and install the Config app from the loaded checkout." }]
+		: null;
 }
 
 function adapter(action: keyof typeof adapters, signal: AbortSignal, input?: unknown): Promise<unknown> {

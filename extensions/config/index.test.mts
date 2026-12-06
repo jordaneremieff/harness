@@ -3,9 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createEventBus, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
-import type { TUI } from "@earendil-works/pi-tui";
-import { commandHelp } from "./command.ts";
+import { createEventBus, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { toolDisplay } from "./display.ts";
 import configExtension from "./index.ts";
 
@@ -100,30 +98,10 @@ test("ordinary tools run the shared backend with the session's own controls", { 
 		assert.ok(command);
 		const notices: [string, string][] = [];
 		const ui = { notify: (text: string, level: string) => notices.push([text, level]) };
-		await command("help", { ...ctx, ui } as never);
-		assert.deepEqual(notices.splice(0), [[commandHelp(), "info"]]);
 		await command("update", { ...ctx, ui } as never);
 		assert.deepEqual(notices.splice(0), [
 			["Config needs interactive Pi to open or update its app; use the config_* tools here.", "warning"],
 		]);
-		const theme = { bold: (text: string) => text, fg: (_role: string, text: string) => text } as Theme;
-		const tui = { terminal: { rows: 6 }, requestRender() {} } as TUI;
-		let opened = false;
-		await command("help", {
-			...ctx,
-			mode: "tui",
-			ui: {
-				...ui,
-				async custom(create: Parameters<ExtensionCommandContext["ui"]["custom"]>[0]) {
-					const view = await create(tui, theme, {} as never, () => {
-						opened = true;
-					});
-					view.handleInput?.("\x1b");
-				},
-			},
-		} as never);
-		assert.equal(opened, true);
-		assert.deepEqual(notices, []);
 	} finally {
 		for (const handler of handlers.get("session_shutdown") ?? []) await handler({ reason: "quit" }, ctx);
 		const displayCount = displays.length;
