@@ -275,7 +275,7 @@ test("drives one model-issued call per memory tool in a real Harness over Memory
 		});
 
 		const sections = sectionsOf(requests[0]?.messages ?? []);
-		assert.match(sections.memory ?? "", /^<memory>\n- Consult memory before/);
+		assert.match(sections.memory ?? "", /^<memory>\n- Consult memory.*operator preferences/);
 		assert.match(sections.memory_index ?? "", /editor-choice: Editor choice/);
 
 		const results = await toolResults(conversation);
@@ -661,7 +661,7 @@ test("native codemode receives memory pages and errors through nested tool tasks
 		assert.ok(calls.every((call) => call.parent.length > 0));
 		for (const request of requests) {
 			const sections = sectionsOf(request.messages);
-			assert.match(sections.memory ?? "", /Consult memory before/);
+			assert.match(sections.memory ?? "", /Consult memory.*operator preferences/);
 			assert.match(sections.memory_index ?? "", /editor-choice: Editor choice/);
 		}
 		assert.equal(new Set(requests.map((request) => sectionsOf(request.messages).memory_index)).size, 1);

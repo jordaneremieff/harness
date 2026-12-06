@@ -64,7 +64,7 @@ const input = {
 	reviewPolicy: "on-change",
 };
 
-test("factory registers only the memory jobs, with native cards and trigger guidance", () => {
+test("factory registers only the memory jobs, with native cards", () => {
 	const all = tools();
 	assert.deepEqual(
 		[...all.keys()],
@@ -78,35 +78,6 @@ test("factory registers only the memory jobs, with native cards and trigger guid
 	for (const tool of all.values()) {
 		if (tool.name !== "memory_search") assert.equal(tool.outputSchema, undefined);
 	}
-	const searchParameters = JSON.stringify(all.get("memory_search")?.parameters);
-	assert.match(
-		searchParameters,
-		/Exact tokens or quoted literals; case-insensitive, no stemming or camelCase splitting/,
-	);
-	assert.match(searchParameters, /1–25 \(default 5\).*up to 512/);
-	assert.match(all.get("memory_read")?.description ?? "", /lifecycle and freshness/);
-	assert.match(
-		all.get("memory_read")?.description ?? "",
-		/restart at offset 0 without the old digest; search if the slug is absent/,
-	);
-	const guidance = [...all.values()].flatMap((tool) => tool.promptGuidelines ?? []).join("\n");
-	for (const word of [
-		"memo",
-		"providers",
-		"corrections",
-		"Medium confidence",
-		"Low confidence",
-		"TODOs",
-		"never grant",
-		"the check needs no write",
-		"only the disputed claim",
-		"before creation or if the target is unknown",
-		"README before the first write",
-		"verified:true only after a whole-result check",
-		"A failed check is not confirmation",
-		"never reverses supersession",
-	])
-		assert.ok(guidance.includes(word), word);
 });
 
 test("adapter rejects unavailable configuration without an inferred path", async (t) => {

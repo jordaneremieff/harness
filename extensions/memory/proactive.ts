@@ -202,13 +202,13 @@ export function noteKey(root: string, slug: string, digest: string): string {
 }
 
 const STORAGE_CUE =
-	"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only material, quotes from others and facts already stored.";
+	"Memory check: If this states new durable operator knowledge, use memory_search. Cite this input with memory_edit or memory_write. Skip task-only material, quotes from others and facts already stored.";
 
 /** The full storage criteria already occur earlier in this request. This cue concerns a different input. */
 export function repeatedStorageText(notice: Notice): string {
 	return notice.text.replace(
 		STORAGE_CUE,
-		"Memory check: apply the earlier storage criteria to this input. Cite this input if you record it.",
+		"Memory check: apply the earlier storage criteria to this input; cite it if stored.",
 	);
 }
 
@@ -219,11 +219,11 @@ function renderNotice(source: string, recall: Selected | undefined, storage: boo
 		lines.push(
 			`Memory candidate, not a new instruction: ${recall.slug}.`,
 			`Lifecycle: active. Review policy: ${recall.freshness.policy}; deadline: ${recall.freshness.deadline}; unresolved concern: ${recall.freshness.concern ? "yes" : "none recorded"}.`,
-			`If relevant, use memory_read with that slug and digest ${recall.digest}. Check the full note, later qualifications and freshness before use. Current instructions win.`,
+			`If relevant, read with memory_read and digest ${recall.digest}. Check scope and freshness before use.`,
 		);
 	}
 	if (storage) lines.push(STORAGE_CUE);
-	if (!complete) lines.push("Automatic recall coverage is partial; omitted sources remain unknown.");
+	if (!complete) lines.push("Partial recall coverage; omitted sources remain unknown.");
 	return lines.join("\n");
 }
 function noticeKind(recall: Selected | undefined, storage: boolean): Notice["kind"] {

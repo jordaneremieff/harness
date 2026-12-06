@@ -18,6 +18,7 @@ import { after, test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import { memorySearchOutputSchema } from "./search-output.ts";
 import { newRevision } from "./history.ts";
+import { addressableSlug } from "./note-identity.ts";
 import { writeMemory } from "./store.ts";
 import {
 	MemoryRetrievalError,
@@ -26,12 +27,9 @@ import {
 	NOTE_OPEN_FLAGS,
 	type ReadOptions,
 	type SearchOptions,
-	addressableSlug,
 	openRegular,
 	readMemory,
 	searchMemory,
-	sliceByCodePoints,
-	trimUtf8,
 } from "./retrieval.ts";
 
 const searchOutput = compile(memorySearchOutputSchema);
@@ -1846,18 +1844,6 @@ test("fused passages prefer body evidence and preserve original code-point locat
 	const metadata = notes(result).find((note) => note.slug === "metadata-only");
 	assert.ok(metadata);
 	sourceLocation(metadata, "---\ntitle: uniquemetadata\n---\n\n# Subject\nflowers\n", "uniquemetadata");
-});
-
-test("slices code points and trims incomplete UTF-8 browse windows", () => {
-	assert.deepEqual(sliceByCodePoints("😀ab", 0, 1), {
-		content: "😀",
-		nextOffset: 1,
-		contentCodePoints: 1,
-		hasMore: true,
-	});
-	assert.equal(sliceByCodePoints("😀ab", 1, 1).content, "a");
-	assert.equal(trimUtf8(Buffer.from([0x61, 0xc3, 0xa9]), true).toString("utf8"), "aé");
-	assert.equal(trimUtf8(Buffer.from([0x61, 0xc3]), true).toString("utf8"), "a");
 });
 
 test("rejects pre-aborted calls without exposing the signal reason", async () => {

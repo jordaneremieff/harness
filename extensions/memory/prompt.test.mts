@@ -305,7 +305,7 @@ test("byte cap retains a deterministic slug prefix with exact omissions and cove
 	for (const [index, line] of lines.entries()) assert.ok(line.startsWith(`subject-${String(index).padStart(3, "0")}-`));
 	assert.equal(await memoryIndex(root), text);
 	assert.ok(lines.every((line) => line.length === 120));
-	assert.match(text, /1 with unknown status; 1 unavailable\./);
+	assert.match(text, /1 with unknown status; 1 unavailable;/);
 	assert.match(text, /memory_search/);
 });
 

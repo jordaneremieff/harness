@@ -43,7 +43,7 @@ import {
  * result. The model inspects the corpus before retrying.
  */
 
-export interface MemoryDurableInventory {
+interface MemoryDurableInventory {
 	readonly contributions: readonly {
 		readonly name: string;
 		readonly source: string;

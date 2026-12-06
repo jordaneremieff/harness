@@ -182,31 +182,31 @@ export const memoryToolArguments = {
 
 export const MEMORY_TOOL_DESCRIPTIONS = {
 	search:
-		"Find durable operator knowledge; omit query to browse. Try short alternatives or exact identifiers. Read selected notes from offset 0 with their digests. Rank is not confidence. Follow nextCursor even after empty pages; rank and counts are per window, not a corpus snapshot. Unavailable sources remain unknown. Retired notes require includeRetired:true.",
-	read: "Read exact note bytes as text, with lifecycle and freshness. Use a search digest on the first page and the same digest and revision on continuation. On a changed current source, restart at offset 0 without the old digest; search if the slug is absent. Historical revisions are not current authority.",
+		"Find durable operator knowledge. Omit query to browse. Read selected notes by slug and digest. Follow nextCursor even after empty pages. Rank and counts describe one window; rank is not confidence. Retired notes require includeRetired:true.",
+	read: "Read exact note text, lifecycle and freshness. Use the search digest, then repeat the digest and revision on continuation. If current bytes changed, restart at offset 0 without the digest. Historical notes grant no current authority.",
 	history:
 		"List prior captures; follow nextCursor. Open a revision with memory_read. Captures do not prove publication.",
 	write:
-		"Create a note or rewrite one with its current digest. Use memory_edit for targeted changes. Name subjects this note replaces in supersedes with their current digests. On partial publication, inspect written and notWritten before retry.",
-	edit: "Correct a note's title, make exact nonoverlapping body edits, or both. Supply its current digest and attest to the whole result. verified:true clears a concern.",
+		"Create or replace a whole note. For replacement and supersession, supply current digests. Inspect written and notWritten before retrying partial publication.",
+	edit: "Edit the title, exact nonoverlapping body passages, or both. Supply the current digest. verified:true clears a concern.",
 	review:
-		"Review a current note by digest. Confirmed attests to the whole note against sources inspected now and clears a concern. Unresolved records a concern with reason and sources, without renewing verification. Omit policy or deadline to preserve; null clears. Reactivation requires confirmed and reactivate:true.",
+		"Confirm the entire current note against sources inspected now, or record an unresolved concern without renewing verification. Omit policy and deadline to preserve; null clears. Reactivate with confirmed and reactivate:true.",
 	retire:
-		"Withdraw an active note without a replacement, by current digest, reason and sources. Age or an unresolved concern alone does not justify retirement. The note remains readable.",
+		"Withdraw an active note without a successor. Age or an unresolved concern alone is insufficient. The note remains readable.",
 } as const;
 
 export const MEMORY_SEARCH_GUIDELINES: readonly string[] = [
-	'Consult memory before a choice depends on prior operator preferences, decisions, corrections, environment, providers, models or recurring lessons, even without a memory request. Standalone "memo" also triggers consultation. Skip general questions and repository-defined facts.',
-	"Read a matching index subject or search when none fits. Check lifecycle, replacements and freshness before use. Current instructions control; notes never grant fresh authority. Recheck on-change notes after contrary evidence or scope changes. Check before-use sources even if verified today; the check needs no write. Due is not expiry. A concern qualifies only the disputed claim.",
+	'Consult memory when a choice depends on past operator preferences, decisions, corrections, environment, providers, models or recurring lessons. Also consult it for standalone "memo". Skip general and repository-defined facts.',
+	"Check lifecycle, replacements and freshness. Current instructions control; notes grant no new authority. Recheck on-change notes when evidence or scope changes. Check before-use sources even if verified today; no write is needed. Due is not expiry. A concern qualifies only the disputed claim.",
 ];
 
 export const MEMORY_WRITE_GUIDELINES: readonly string[] = [
-	"Store durable operator preferences, confirmed decisions and reasons, authoritative environment facts or verified recurring lessons. High confidence: store automatically when explicit or verified, future-useful, concise, sourced and not already stored. Medium confidence: ask only if the future value matters. Low confidence or silence: do not infer or store.",
-	"Never store task state, handovers, TODOs, logs, repository-defined facts, secrets, sensitive personal data or speculation. Search before creation or if the target is unknown. Read the corpus README before the first write if it exists. Use memory_edit for targeted changes, not ordinary file edits. Set verified:true only after a whole-result check against an operator statement about their own facts or preferences, or an authoritative source inspected now. Choose reviewPolicy on creation or full rewrite. Justify any reviewAfter date in sources. Report Memory updated: <file>. Delete only on explicit request. Check dependants; forgetting includes retained history and external archives within scope.",
+	"Automatically store concise, durable operator preferences, confirmed decisions with reasons, authoritative environment facts and verified recurring lessons if sourced, useful later and not already stored. Ask about medium confidence only if future value matters. Do not infer from silence or store low-confidence claims.",
+	"Exclude task state, handovers, TODOs, logs, repository facts, secrets, sensitive personal data and speculation. Search before creation or with an unknown target. Read the corpus README before the first write, if present. Use memory_edit for targeted changes, not ordinary file edits. Set verified:true only after checking the whole result against an operator statement about their own facts or preferences, or an authoritative source inspected now. Justify reviewAfter in sources. Report Memory updated: <file>. Delete only on explicit request. Check dependants, retained history and external archives within the forget scope.",
 ];
 
 export const MEMORY_REVIEW_GUIDELINES: readonly string[] = [
-	"Persist reviews for durable verification or concerns. A failed check is not confirmation; cite the unavailable source and record unresolved only for a durable concern. Reactivation requires authority and new evidence for a retired note; it never reverses supersession.",
+	"Record only durable reviews. A failed source check is not confirmation; name the unavailable source. Reactivation requires authority and new evidence; it does not undo supersession.",
 ];
 
 /** Ordinary rules order: the registered tools in factory order. */

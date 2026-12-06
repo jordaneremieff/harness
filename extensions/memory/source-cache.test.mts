@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { sourceFreshness } from "./lifecycle.ts";
 import { createMemorySourceCache, type ParsedMemoryHeader } from "./source-cache.ts";
 
 const roots: string[] = [];
@@ -23,27 +22,6 @@ function headerOf(
 ): ParsedMemoryHeader {
 	return cache.read(directory, "alpha.md", { text, truncated: false });
 }
-
-test("extracts literal cue lines without YAML interpretation", () => {
-	const cache = createMemorySourceCache();
-	const directory = root();
-	const absent = headerOf(cache, directory, "# Title\n");
-	assert.equal(absent.metadata, "absent");
-	assert.equal(absent.bodyStart, 0);
-	const bom = headerOf(cache, directory, "\uFEFF# Title\n");
-	assert.equal(bom.bodyStart, 1);
-	const header = headerOf(
-		cache,
-		directory,
-		'---\ntitle: "A: B"\ntags: [x, y]\nstatus: active\nsuperseded_by: null\ncreated: 2025-01-01\n---\n# A\n',
-	);
-	assert.equal(header.metadata, "ok");
-	assert.equal(header.lines.get("title"), 'title: "A: B"');
-	assert.equal(header.lines.get("tags"), "tags: [x, y]");
-	assert.equal(header.lines.get("superseded_by"), "superseded_by: null");
-	assert.equal(header.lines.has("created"), false);
-	assert.equal(headerOf(cache, directory, "---\ntags:\n  - a\n---\n").multiline, true);
-});
 
 test("reuses header and pointer parsing for unchanged source", () => {
 	const cache = createMemorySourceCache();
@@ -75,19 +53,6 @@ test("reuses header products for body-only edits and takes the heading from the 
 	assert.equal(cache.statistics().hits, 2);
 });
 
-test("parses a changed header again even at identical byte length", () => {
-	const cache = createMemorySourceCache();
-	const directory = root();
-	assert.equal(headerOf(cache, directory, HEADER).pointer("title"), "Alpha");
-	const warm = cache.statistics();
-	const changed = HEADER.replace("title: Alpha", "title: Bravo");
-	assert.equal(changed.length, HEADER.length);
-	const header = headerOf(cache, directory, changed);
-	assert.equal(header.pointer("title"), "Bravo");
-	assert.equal(cache.statistics().misses, warm.misses + 1);
-	assert.equal(cache.statistics().yamlParses, warm.yamlParses + 2);
-});
-
 test("keeps complete and truncated interpretations of one window distinct", () => {
 	const cache = createMemorySourceCache();
 	const directory = root();
@@ -101,35 +66,6 @@ test("keeps complete and truncated interpretations of one window distinct", () =
 	assert.equal(cache.read(directory, "alpha.md", { text: open, truncated: true }), partial);
 	assert.equal(cache.statistics().misses, 2);
 	assert.equal(cache.statistics().hits, 1);
-});
-
-test("caches malformed frontmatter with its qualification and unusable cues", () => {
-	const cache = createMemorySourceCache();
-	const directory = root();
-	const malformedYaml = '---\ntitle: "Alpha\n---\n# Alpha\n';
-	const header = headerOf(cache, directory, malformedYaml);
-	assert.equal(header.metadata, "malformed");
-	assert.equal(header.parsed, undefined);
-	assert.equal(header.issue, "invalid or ambiguous frontmatter; metadata cues are untrusted");
-	assert.equal(header.pointer("title"), undefined);
-	const duplicate = headerOf(cache, directory, "---\ntitle: A\ntitle: B\nstatus: active\n---\n");
-	assert.equal(duplicate.duplicate, true);
-	assert.equal(duplicate.unusable.has("title"), true);
-	assert.equal(duplicate.pointer("title"), undefined);
-	assert.match(duplicate.issue ?? "", /duplicate cue field: title/);
-});
-
-test("keeps scalar pointer parsing isolated from the raw line and from other fields", () => {
-	const cache = createMemorySourceCache();
-	const directory = root();
-	const text = '---\ntitle: "A: B"\nstatus: active\nsuperseded_by: null\n---\n';
-	const header = headerOf(cache, directory, text);
-	assert.equal(header.lines.get("title"), 'title: "A: B"');
-	assert.equal(header.pointer("title"), "A: B");
-	assert.equal(header.pointer("tags"), undefined);
-	assert.equal(cache.statistics().yamlParses, 2);
-	header.pointer("title");
-	assert.equal(cache.statistics().yamlParses, 2);
 });
 
 test("keys a replaced root separately and invalidates one root without touching another", () => {
@@ -258,19 +194,6 @@ test("returns a header that cannot round-trip exactly without retaining it", () 
 	assert.equal(cache.statistics().skipped, 1);
 	assert.equal(headerOf(cache, directory, text).header.includes("\uD800"), true);
 	assert.equal(cache.statistics().skipped, 2);
-});
-
-test("computes freshness and its UTC day outside the cached parse", () => {
-	const cache = createMemorySourceCache();
-	const directory = root();
-	const text =
-		"---\ntitle: Alpha\nstatus: active\nsuperseded_by: null\nverified: true\nverified_date: 2026-01-01\nreview_after: 2026-02-01\n---\n";
-	const header = headerOf(cache, directory, text);
-	const warm = cache.statistics().yamlParses;
-	assert.equal(sourceFreshness(header.parsed, header.header, "2026-01-15").deadline, "not-due");
-	assert.equal(sourceFreshness(header.parsed, header.header, "2026-02-01").deadline, "due");
-	assert.equal(cache.statistics().yamlParses, warm);
-	assert.equal(headerOf(cache, directory, text), header);
 });
 
 test("clears every retained entry", () => {

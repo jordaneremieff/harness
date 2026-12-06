@@ -32,7 +32,8 @@ import {
 	type Lifecycle,
 } from "./note-identity.ts";
 import { scanStaleReferences } from "./references.ts";
-import { memoryRoot, redactCredentials } from "./store.ts";
+import { redactCredentials } from "./credentials.ts";
+import { memoryRoot } from "./store.ts";
 import { historyDirectory, revisionIdentity } from "./history.ts";
 import { isDate, sourceFreshness, type Freshness } from "./lifecycle.ts";
 
@@ -138,7 +139,7 @@ export type SearchOptions = {
 	detail?: boolean;
 };
 export type ReadOptions = { slug: string; offset?: number; digest?: string; revision?: string };
-export type HistoryOptions = { slug: string; cursor?: string; limit?: number };
+type HistoryOptions = { slug: string; cursor?: string; limit?: number };
 
 export class MemoryRetrievalError extends Error {
 	readonly code: "input" | "corpus" | "changed" | "aborted";
@@ -2097,4 +2098,4 @@ export async function recallSource(
 	};
 }
 
-export { NOTE_OPEN_FLAGS, addressableSlug, openRegular, sliceByCodePoints, trimUtf8 };
+export { NOTE_OPEN_FLAGS, openRegular };

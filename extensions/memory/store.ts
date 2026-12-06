@@ -213,8 +213,6 @@ function checkCredentials(payload: string, location = "resulting note"): void {
 		);
 }
 
-export { redactCredentials } from "./credentials.ts";
-
 /** Validation occurs before corpus access, so its refusal always has zero publications. */
 function preflight(subject: unknown, validate: () => void): void {
 	try {

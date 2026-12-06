@@ -28,7 +28,7 @@ test("scorer preserves strong, length, summary-only and one-note gates", async (
 	assert.equal(notice.kind, "recall");
 	assert.equal((notice.text.match(/Memory candidate/g) ?? []).length, 1);
 	assert.match(notice.text, /deadline: due/);
-	assert.match(notice.text, /full note, later qualifications/);
+	assert.match(notice.text, /memory_read.*digest.*scope and freshness/);
 	assert.ok(Buffer.byteLength(notice.text) <= 2048);
 	assert.equal(
 		await memoryNotice(
@@ -230,10 +230,7 @@ test("storage cues give concrete conditional actions, including task-local phras
 		const notice = await memoryNotice(corpus, input, "direct rpc input", true, new Set());
 		assert.ok(notice);
 		assert.equal(notice.slug, null);
-		assert.equal(
-			notice.text.split("\n").at(-1),
-			"Memory check: preference or future-use wording. For a standing operator preference, decision, correction or environment fact, use memory_search now. Update with memory_edit or create with memory_write; cite this input. Skip task-only material, quotes from others and facts already stored.",
-		);
+		assert.match(notice.text, /new durable operator knowledge.*memory_search.*memory_edit.*memory_write/);
 	}
 	for (const text of [
 		"> I prefer green",
@@ -288,11 +285,7 @@ test("unknown lifecycle qualifies delivered recall while retired and superseded 
 		assert.equal(notice.kind, "recall");
 		assert.equal(notice.slug, "portable-amber-cobalt-quartz-violet-cedar");
 		assert.match(notice.text, /Memory candidate, not a new instruction: portable-amber-cobalt-quartz-violet-cedar/);
-		assert.equal(
-			notice.text.includes("Automatic recall coverage is partial; omitted sources remain unknown."),
-			partial,
-			header,
-		);
+		assert.equal(notice.text.includes("Partial recall coverage; omitted sources remain unknown."), partial, header);
 	}
 });
 

@@ -14,7 +14,7 @@ const DEFAULT_MAX_ENTRIES = 2048;
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 256 * 1024;
 
-export type MemoryHeaderState = "ok" | "absent" | "partial" | "malformed";
+type MemoryHeaderState = "ok" | "absent" | "partial" | "malformed";
 
 /** Parse products of one complete bounded header, reused only for identical verified source text. */
 export type ParsedMemoryHeader = {
@@ -40,7 +40,7 @@ export interface MemorySourceCache {
 	clear(): void;
 }
 
-export type MemorySourceCacheStatistics = {
+type MemorySourceCacheStatistics = {
 	entries: number;
 	bytes: number;
 	hits: number;
@@ -50,7 +50,7 @@ export type MemorySourceCacheStatistics = {
 	skipped: number;
 };
 
-export type MemorySourceCacheLimits = {
+type MemorySourceCacheLimits = {
 	maxEntries?: number;
 	maxBytes?: number;
 	maxEntryBytes?: number;
