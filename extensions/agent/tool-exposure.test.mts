@@ -225,8 +225,13 @@ it("offers tool_search by configuration while deferred controls stay undeclared 
 		"tool_search declares the loaded control",
 	);
 	assert.ok(
-		getCurrentSystemPrompt(requests[1].messages).includes("Configure a session without starting work"),
-		"the loaded control carries its guidance",
+		getCurrentTools(requests[1].messages).find((tool) => tool.name === "agent_configure")?.description,
+		"the loaded control carries its guidance in its declaration",
+	);
+	assert.equal(
+		getCurrentSystemPrompt(requests[1].messages),
+		getCurrentSystemPrompt(requests[0].messages),
+		"loading the control leaves the system prompt unchanged",
 	);
 	assert.ok(session.getActiveToolNames().includes("agent_configure"));
 	const configured = session.messages.find(
