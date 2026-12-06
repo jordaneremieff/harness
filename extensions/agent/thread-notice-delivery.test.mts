@@ -228,7 +228,7 @@ it("cuts an oversized thread body at a word boundary and names only the typed th
 		.map((entry) => entry.model?.[0]?.content)
 		.filter((content): content is string => typeof content === "string");
 	assert.equal(stored.length, 1);
-	assert.match(stored[0], /^Thread notice from /u);
+	assert.match(stored[0], /^Passive thread notice from /u);
 	assert.ok(stored[0].endsWith(`evidence [cut]\n\n${withEvent}`), stored[0].slice(-260));
 	assert.doesNotMatch(stored[0], /agent_inspect|text truncated/u);
 	assert.deepEqual(f.errors, []);

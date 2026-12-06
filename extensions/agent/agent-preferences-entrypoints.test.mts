@@ -392,13 +392,11 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		);
 		assert.equal(otherProvider.state.callCount, 0);
 		const nativePrompt = getCurrentSystemPrompt(requests[0]);
-		for (const prompt of [first.systemPromptOptions.sections["agent-preferences"], nativePrompt]) {
-			assert.ok(prompt.includes("Operator machine configuration for agent delegation."));
-			assert.match(prompt, /Excluded provider preference: "acme"/u);
-			assert.match(prompt, /Quota substitution order: \["alternate","review"\]/u);
-			assert.match(prompt, /other\/model-y/u);
-			assert.match(prompt, /never automatic fallback/u);
-		}
+		const preferences = first.systemPromptOptions.sections["agent-preferences"];
+		assert.ok(nativePrompt.includes(preferences), "both callers receive the same staffing preferences");
+		assert.match(preferences, /Excluded providers:\n"acme"/u);
+		assert.match(preferences, /not automatic.*\["alternate","review"\]/u);
+		assert.match(preferences, /other\/model-y/u);
 		writeFileSync(
 			join(directory, "harness.json"),
 			JSON.stringify(machineConfig({ presets: { review: { model: "other/model-y" } } })),
@@ -435,7 +433,7 @@ it("ordinary and native callers share machine preferences and receive advisory s
 	writeFileSync(join(directory, "harness.json"), "malformed");
 	const next: StartEvent = { systemPromptOptions: { sections: {} } };
 	await beforeStart(next, ctx);
-	assert.match(next.systemPromptOptions.sections["agent-preferences"], /Machine document is invalid/u);
+	assert.match(next.systemPromptOptions.sections["agent-preferences"], /Diagnostic "document":.*invalid/u);
 	assert.doesNotMatch(next.systemPromptOptions.sections["agent-preferences"], /Current note/u);
 });
 

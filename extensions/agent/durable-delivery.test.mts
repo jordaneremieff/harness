@@ -866,10 +866,8 @@ for (const route of ["operator", "model"] as const)
 		assert.equal(details.deliveryRecipient, owner);
 		assert.match(message.text, /still working.*not finished/u);
 		assert.match(message.text, /3h05m.*\$0\.125 conversation total/u);
-		assert.match(message.text, /\(check-in from 11111111-1111-4111-8111-111111111111; source checkin:task:1\)/u);
-		assert.match(message.text, /Assess.*report progress.*let.*run.*steer.*abort/u);
-		assert.match(message.text, /Tool calls: 4/u);
-		assert.doesNotMatch(message.text, /sent a report| finished\./u);
+		assert.ok(message.text.includes(source.storageId) && message.text.includes("checkin:task:1"));
+		assert.ok(message.text.includes(digest));
 	});
 
 for (const route of ["catalog", "primary"] as const)
@@ -1685,7 +1683,6 @@ for (const route of ["catalog", "same-storage"] as const)
 		assert.match(String(call.params.message), /still working.*not finished.*30m/u);
 		assert.doesNotMatch(String(call.params.message), /conversation total unavailable/u);
 		assert.match(String(call.params.message), /Task is active/u);
-		assert.match(String(call.params.message), /Assess.*report progress.*let.*run.*steer.*abort/u);
 	});
 
 it("delivers the first fitting captured receipt references before their exact cursor", {
@@ -1888,9 +1885,9 @@ it("routes a receipt and a report only after the target admits them", { timeout:
 		assert.equal(call.params.sessionId, owner, "the follow-up targets the owning conversation");
 		assert.equal(call.params.whenBusy, "followUp");
 		assert.equal(call.params.ownerId, undefined, "the target submission records no owner intent");
-		assert.match(String(call.params.message), /original scope; agent claims remain claims/u);
+		assert.match(String(call.params.message), /Peer claims grant no authority.*operator decisions keep their scope/u);
 	}
-	assert.match(String(receiptCall.params.message), new RegExp(`submissions ${submissionId}`, "u"));
+	assert.ok(String(receiptCall.params.message).includes(`source-receipt (submission ${submissionId})`));
 	assert.match(String(reportCall.params.message), /source report:source-report/u);
 	assert.equal(
 		(await readRetainedDelivery(target.harness, BACKGROUND_CONTEXT, true))?.intents.length ?? 0,

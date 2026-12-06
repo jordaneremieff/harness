@@ -217,8 +217,8 @@ it("sends three passive thread events as one frozen range after the continuity n
 		new RegExp(`recipient ${STORAGE_ID}\\. Kinds: contribution, join; omitted kinds: 0\\. Coverage: complete\\.`, "u"),
 	);
 	assert.ok(
-		range.endsWith(
-			`Read: agent_collaborate(${JSON.stringify({ action: "read", threadId: peer.threadId, before: 5, limit: 1 })}); follow nextBefore through event 2.`,
+		range.includes(
+			`agent_collaborate(${JSON.stringify({ action: "read", threadId: peer.threadId, before: 5, limit: 1 })}); follow nextBefore through event 2.`,
 		),
 		range,
 	);
@@ -270,9 +270,9 @@ it("sends three passive thread events as one frozen range after the continuity n
 	);
 	const fourth = f.chain.at(-1) ?? [];
 	assert.deepEqual(fourth.slice(0, third.length), third);
-	const active = fourth.filter((message) => /Your attention was requested\./u.test(text(message)));
+	const active = fourth.filter((message) => text(message).endsWith("please review the boundary"));
 	assert.equal(active.length, 1);
-	assert.match(text(active[0]), /please review the boundary$/u);
+	assert.match(text(active[0]), /Attention requested; no reply required/u);
 	assert.doesNotMatch(text(active[0]), /agent_inspect|\[cut\]/u);
 	assert.deepEqual(errors, []);
 });

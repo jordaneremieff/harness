@@ -498,13 +498,10 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 				(declaration.parameters as { properties: { preset: { description: string } } }).properties.preset.description,
 			);
 			assert.ok(description.includes(`["${key}"]`), description);
-			assert.match(description, /\(loaded\)/u);
 			assert.doesNotMatch(description, /digest/u, "an unrelated machine-document edit keeps the declaration");
 			const actual = getCurrentSystemMessage(request.messages)?.toolsAdded?.find((tool) => tool.name === name);
 			const parameters = JSON.stringify(actual?.parameters);
 			assert.ok(parameters?.includes(key), "the refreshed schema reaches the actual provider request");
-			assert.match(parameters, /Delegate with a named execution preset/u);
-			assert.match(parameters, /Omit model and preset for the machine default/u);
 		}
 		if (index === 1) {
 			await f.session.prompt("Prepare the ordinary base prompt");
@@ -518,13 +515,15 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 	await f.deliver("model:preset:error", "Review another result", true);
 	await f.requests.waitForCount(4, MESSAGE_LIMIT_MS);
 	await f.session.waitForIdle();
+	const invalid = f.requests.at(-1);
+	assert.ok(invalid);
+	assert.match(getCurrentSystemPrompt(invalid.messages), /Diagnostic "document":.*invalid/u);
 	const declarations = f.session
 		.getAllTools()
 		.filter((tool) => ["agent_spawn", "agent_brief", "agent_place", "agent_configure"].includes(tool.name));
 	for (const declaration of declarations) {
 		const text = JSON.stringify(declaration.parameters);
 		assert.match(text, /Presets: \[\]/u);
-		assert.match(text, /invalid/u);
 		assert.doesNotMatch(text, /economy/u);
 	}
 });

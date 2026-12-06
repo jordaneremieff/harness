@@ -126,7 +126,7 @@ it("projects three verified passive messages into one range at the earliest posi
 	assert.deepEqual(result.messages[0], messages[0]);
 	assert.deepEqual(result.messages[2], messages[4]);
 	assert.ok(result.messages[1].content.includes("passive event range 2..6"));
-	assert.ok(result.messages[1].content.includes("not a claim that every sequence was passive"));
+	assert.ok(result.messages[1].content.includes("Range may include other events"));
 	assert.deepEqual(result.snapshots[0].read, {
 		tool: "agent_collaborate",
 		action: "read",

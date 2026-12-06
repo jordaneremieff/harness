@@ -216,10 +216,11 @@ it("reads declared open work once for a head, retains it, and keeps the note thr
 	);
 	await reopened.prepare(conversation.id, context);
 	const next = reopened.current(conversation.id);
-	assert.equal(next?.head.id, second.id);
-	assert.match(
-		next?.text ?? "",
-		/replyTo: \n\{"requestId":"request-b","replyTo":"owner","dependsOn":\[\]\}\n\{"requestId":"request-c","replyTo":"owner","dependsOn":\[\]\}\nAn arrived result/u,
+	assert.ok(next);
+	assert.equal(next.head.id, second.id);
+	assert.deepEqual(
+		next.text.split("\n").filter((line) => line.startsWith('{"requestId":')),
+		["request-b", "request-c"].map((requestId) => JSON.stringify({ requestId, replyTo: "owner", dependsOn: [] })),
 		"a new head reads the open items of its own first request",
 	);
 });

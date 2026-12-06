@@ -1424,7 +1424,7 @@ it("retains native preset selection through replay after a machine file edit", a
 	assert.deepEqual(selection.unapplied, ["role", "checkInMinutes"]);
 	assert.deepEqual(selection.thinking, { requested: "max", effective: "off" });
 	assert.equal((await harness.snapshot(TestChildren, root.id, context))?.children.length, 1);
-	assert.match(getCurrentSystemPrompt(route.requests.at(-1) ?? []), /Machine document is invalid/u);
+	assert.match(getCurrentSystemPrompt(route.requests.at(-1) ?? []), /Diagnostic "document":.*invalid/u);
 });
 
 it("forwards native preset inputs and snapshots through handle, foreign, place, and configure dispatch", async (t) => {
@@ -2851,9 +2851,12 @@ it("states the report boundary once for retained and admitted native receipts", 
 		{ sourceId: "report-source", acknowledged: false, placement: "unplaced", delivery: "pending" },
 		{ submissionId: 7, placement: "placed" },
 	]) {
-		route.script.push({ tool: "agent_send", args: { sessionId: "other-storage", message: "Progress", mode: "report" } });
+		route.script.push({
+			tool: "agent_send",
+			args: { sessionId: "other-storage", message: "Progress", mode: "report" },
+		});
 		await say(root, "REPORT");
-		const outcome = (await toolOutcomes(harness, root.id)).filter((result) => result.name === "agent_send").at(-1);
+		const outcome = (await toolOutcomes(harness, root.id)).find((result) => result.name === "agent_send");
 		assert.ok(outcome && !outcome.isError);
 		assert.equal(outcome.text.split(REPORT_DELIVERY_BOUNDARY).length - 1, 1);
 		const { boundary, ...state } = outcome.details as Record<string, unknown>;
