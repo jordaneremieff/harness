@@ -49,6 +49,7 @@ import { compileRule } from "./compiler.ts";
 import { ObservationState, type StoredObservationPeriod } from "./state.ts";
 
 const context = BACKGROUND_CONTEXT;
+const MODEL = { provider: "faux", modelId: "faux-1" } as const;
 
 test("host diagnostics distinguish rejected calls from uncertain execution and tool errors", () => {
 	for (const [code, outcome, executed] of [

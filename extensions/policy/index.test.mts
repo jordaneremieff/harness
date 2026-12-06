@@ -279,6 +279,12 @@ async function until(frame: Frame, pattern: RegExp): Promise<string> {
 }
 
 /** Run one labelled action of the view the operator reads, as its control would. */
+function filterTo(frame: Frame, text: string): void {
+	frame.handleInput("/");
+	for (const character of text) frame.handleInput(character);
+	frame.handleInput("\r");
+}
+
 function scopeRight(frame: Frame, steps: number): void {
 	frame.handleInput("\u001b[Z");
 	for (let step = 0; step < steps; step++) frame.handleInput("\u001b[C");
