@@ -26,6 +26,7 @@ import { receiptDeliveryRequestId } from "./delivery-store.ts";
 import { hostPaths } from "./host-protocol.ts";
 import { acquireHost, connectHost, waitForHostRelease, type HostConnection } from "./host-client.ts";
 import { AgentManager } from "./manager.ts";
+import { attentionReason } from "./dashboard-roster.ts";
 import { createColdObservationCache } from "./cold-observation.ts";
 import {
 	childCatalogRecord,
@@ -651,12 +652,25 @@ for (const steerDuringRun of [false, true])
 			resolveRecovered = resolve;
 		});
 		const mode = steerDuringRun ? "effect" : "request";
+		let markRecoveryPending: () => void = () => {};
+		const recoveryPending = new Promise<void>((resolve) => {
+			markRecoveryPending = resolve;
+		});
+		let releaseRecovery: () => void = () => {};
+		const recoveryGate = new Promise<void>((resolve) => {
+			releaseRecovery = resolve;
+		});
 		const manager = new AgentManager({
 			root: f.root,
 			agentDir: f.agentDir,
 			packageDir: f.metadata.packageDir,
 			acquire: async (metadata, options) => {
 				assert.equal(options?.retryAttempts, 0, "the manager owns every automatic relaunch");
+				if (pids.length > 0) {
+					markRecoveryPending();
+					await recoveryGate;
+					controller.signal.throwIfAborted();
+				}
 				const client = await acquireHost(metadata, { ...options, env: f.env(pids.length === 0 ? mode : "answer") });
 				pids.push(client.pid);
 				if (pids.length === 2) resolveRecovered();
@@ -710,6 +724,16 @@ for (const steerDuringRun of [false, true])
 			assert.equal(manager.catalog.read(f.metadata.storageId).recoveryDue, true);
 			const before = lstatSync(hostPaths(f.metadata).claim);
 			killHost(pids[0] as number);
+			await within(recoveryPending, 10000, "the owned exit did not queue recovery");
+			const cause = "Host process ended with signal SIGKILL.";
+			const status = (await manager.status()) as { failures: Array<{ storageId: string; error: string }> };
+			assert.deepEqual(status.failures, [{ storageId: f.metadata.storageId, error: cause }]);
+			const page = await manager.dashboardPage({ ownerId });
+			const row = page.rows.find((agent) => agent.storageId === f.metadata.storageId);
+			assert.ok(row);
+			assert.equal(attentionReason(row), `Host error: ${cause}`);
+			assert.equal(receipts.length, 0);
+			releaseRecovery();
 			await within(delivered, 15000, "the original primary received no recovered result");
 			await within(recovered, 10000, "the replacement connection did not become ready");
 			assert.equal(controller.signal.aborted, false);
@@ -728,6 +752,7 @@ for (const steerDuringRun of [false, true])
 			assert.match(String(receipt?.answer), /durable runtime answer/u);
 			await waitForHostRelease(f.metadata, { signal: AbortSignal.timeout(10000) });
 			assert.equal(receipts.length, 1, "the host retires after one notice and acknowledgement of every input");
+			assert.deepEqual(((await manager.status()) as { failures: unknown[] }).failures, []);
 			assert.equal(manager.catalog.read(f.metadata.storageId).recoveryDue, false);
 			const history = (await manager.control(
 				"inspect",
@@ -741,6 +766,7 @@ for (const steerDuringRun of [false, true])
 			);
 		} finally {
 			controller.abort();
+			releaseRecovery();
 			await manager.close();
 		}
 	});

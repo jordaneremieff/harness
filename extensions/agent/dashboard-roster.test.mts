@@ -305,15 +305,21 @@ it("roster errors colour the state mark and reason without an error-count footer
 	assert.match(lines[3] ?? "", /\x1b\[33m429 Usage limit reached/);
 	assert.equal(visibleWidth(lines.at(-1) ?? ""), 0);
 	const fault = rosterLines(
-		[row("host", { state: "idle", health: { lastError: "Host fault sentinel" } })],
+		[
+			row("host", {
+				state: "unavailable",
+				ownerLabel: "Host metadata is unavailable",
+				health: { lastError: "Host process ended with exit code 47." },
+			}),
+		],
 		undefined,
 		80,
 		10,
 		0,
 		colored,
 	);
-	assert.ok(fault[1]?.includes("\x1b[31m○"));
-	assert.match(fault[3] ?? "", /\x1b\[31mHost error: Host fault sentinel/);
+	assert.ok(fault[1]?.includes("\x1b[31m?"));
+	assert.match(fault[3] ?? "", /\x1b\[31mHost error: Host process ended with exit code 47\./u);
 });
 it("grouped agents appear once with their activity or error", () => {
 	const now = 2 * 86400000;

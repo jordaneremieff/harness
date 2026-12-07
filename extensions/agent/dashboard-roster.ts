@@ -113,9 +113,9 @@ export function attentionReason(row: AgentConversationSummary): string | undefin
 		return row.error ? `Provider blocked: ${readableError(row.error)}` : "Provider blocked";
 	if (row.attention === "task-blocked")
 		return row.health?.lastError ? `Blocked task: ${readableError(row.health.lastError)}` : "Blocked task";
+	if (row.health?.lastError) return `Host error: ${readableError(row.health.lastError)}`;
 	if (row.owner === "unavailable" || row.state === "unavailable")
 		return `Unavailable: ${oneLine(row.error || row.ownerLabel || "Storage cannot be read")}`;
-	if (row.health?.lastError) return `Host error: ${readableError(row.health.lastError)}`;
 	const failure = row.health?.compactionFailure;
 	if (failure)
 		return `Compaction failed (${failure.trigger}): ${readableError(failure.errorMessage || "No error text")}`;

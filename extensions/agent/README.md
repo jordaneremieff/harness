@@ -404,6 +404,9 @@ notes are staffing guidance for callers that can use staffing controls.
 Observation alone does not start an agent host. `agent_attach` and other acquiring
 controls resume through the storage owner after the previous writer releases its
 lease. A primary restart reconnects; it does not stop independent native work.
+While an owner awaits automatic recovery of unfinished work, Agent status and
+Work view report the failed host's exit code or signal when this process launched
+that host. They do not report the host's error output.
 `/restart` passes the terminal's OSC 7577 token to the replacement process when
 the macOS initial environment still supplies it; without the token the session
 opens, but terminal resume does not register.

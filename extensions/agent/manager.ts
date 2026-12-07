@@ -113,6 +113,7 @@ import {
 	HostEndpointUnavailableError,
 	type HostConnection,
 	type HostObservationListener,
+	type OwnedHostExit,
 } from "./host-client.ts";
 import { HostError, hostPaths, hostRequestVersionError, type HostMetadata } from "./host-protocol.ts";
 import { observeClaim, type ClaimObservation } from "./claims.ts";
@@ -563,6 +564,13 @@ function primaryInspectView(input: Record<string, unknown>): unknown {
 			`This cursor continues a ${String(cursorView)} read of the ordinary session. Omit view or pass view "${String(cursorView)}" with it.`,
 		);
 	return view;
+}
+
+/** Name a launched host's exit without its error output. */
+function hostExitCause(outcome: OwnedHostExit): string {
+	if (outcome.signal !== null) return `Host process ended with signal ${outcome.signal}.`;
+	if (outcome.code !== null) return `Host process ended with exit code ${outcome.code}.`;
+	return "Host process failed after readiness.";
 }
 
 export class AgentManager {
@@ -3313,7 +3321,7 @@ export class AgentManager {
 			);
 			return;
 		}
-		const recover = () => {
+		const recover = (outcome: OwnedHostExit) => {
 			if (this.recoveryHolds.get(storageId) !== loss || this.shuttingDown || client.ownerReleased) return;
 			const primary = [...this.primaries.values(), ...this.recoveryParties.values()].find(
 				(candidate) => !this.stopping(candidate),
@@ -3328,13 +3336,15 @@ export class AgentManager {
 				times.push(now);
 				const stopped = times.length > MAX_AUTOMATIC_RESTARTS;
 				this.crashes.set(storageId, { times, stopped });
+				const cause = hostExitCause(outcome);
 				if (stopped) {
 					this.recordRecoveryError(
 						storageId,
-						"Automatic recovery stopped after repeated host losses within 60 seconds. A running host's error output is not retained; use agent_attach to retry, and a host that fails before readiness returns its error output in that refusal.",
+						`Automatic recovery stopped after repeated host losses within 60 seconds. ${cause} A running host's error output is not retained; use agent_attach to retry, and a host that fails before readiness returns its error output in that refusal.`,
 					);
 					return;
 				}
+				this.recordRecoveryError(storageId, cause);
 				this.recoveryHolds.delete(storageId);
 				this.queuedRecovery.add(storageId);
 				const order = this.recoveryOrder.begin();
@@ -3364,7 +3374,7 @@ export class AgentManager {
 		}
 		void client.ownedExit.then(
 			(outcome) => {
-				if (outcome.failed && !client.ownerReleased) recover();
+				if (outcome.failed) recover(outcome);
 			},
 			(error: unknown) => {
 				if (!this.shuttingDown && this.recoveryHolds.get(storageId) === loss)
