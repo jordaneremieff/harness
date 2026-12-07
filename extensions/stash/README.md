@@ -27,6 +27,8 @@ Stash saves a self-contained Markdown handover for a fresh session. It keeps the
 
 Use a full ID or a unique prefix. For pickup in a fresh session, run `pi "/stash get <id>"`. A write does not supersede, close, or otherwise change an earlier handover.
 
+On an explicit request for fresh pickup, the agent verifies the project directory recorded by `stash_read` and uses it as `cwd` for its own `rex_terminal` split with `shell: "none"` and `command: ["pi", "/stash get <full-id>"]`. It verifies pickup there and never sends input to an existing pane.
+
 Pickup changes `open` to `active` and sends the full handover as one user message. On an already active handover it reports the prior activation and supersedes the prior session's claim. Activity is not a lock. Pickup leaves the working directory unchanged and reports a mismatch with the recorded project. A supplied note precedes the artifact, takes precedence on conflict and is not saved to the artifact. Closure records the outcome without deleting the artifact or overwriting an earlier outcome. Reopen deliberately before pickup or edits of a closed handover. Release removes the activation timestamp; reopen removes the closure fields. Unknown state refuses every lifecycle change.
 
 ### Operator source reference

@@ -1578,7 +1578,9 @@ describe("stash command grammar", () => {
 			hasUI: true,
 			ui: { notify: (message: string) => notifications.push(message) },
 		});
-		assert.match(notifications.join("\n"), /\/stash new <hint>[\s\S]*\/stash get[\s\S]*stash_edit/u);
+		const usage = notifications.join("\n");
+		assert.match(usage, /\/stash new <hint>[\s\S]*\/stash get[\s\S]*stash_edit/u);
+		assert.match(usage, /On request.*\/stash get <full-id>.*rex_terminal split.*recorded project directory/u);
 	});
 
 	it("requires an id for /stash get", async () => {

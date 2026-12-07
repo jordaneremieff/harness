@@ -368,6 +368,7 @@ const STASH_USAGE = [
 	"  /stash help                 show this usage",
 	"",
 	"  <id> may be a full stash id or a unique prefix.",
+	'  On request, launch ["pi", "/stash get <full-id>"] in an owned rex_terminal split at the recorded project directory; verify pickup there.',
 	"",
 	"Agent tools: stash_write, stash_preview, stash_list, stash_read, stash_edit, stash_complete, stash_rotate.",
 ].join("\n");
