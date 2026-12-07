@@ -8,8 +8,8 @@ import { docsTools } from "./docs.ts";
 import { driveTools } from "./drive.ts";
 import { googleContribution } from "./durable.ts";
 import { gmailTools } from "./gmail.ts";
-import { GoogleRuntime } from "./gws.ts";
 import { publishSettings } from "./settings.ts";
+import { googleToolRuntime } from "./setup.ts";
 import { sheetsTools } from "./sheets.ts";
 import { slidesTools } from "./slides.ts";
 import { tasksTools } from "./tasks.ts";
@@ -27,7 +27,7 @@ export const googleTools = [
 
 export default function (pi: ExtensionAPI) {
 	const agentDir = getAgentDir();
-	const runtime = new GoogleRuntime(agentDir);
+	const runtime = googleToolRuntime(agentDir);
 	const stopSettings = publishSettings(pi.events, { agentDir });
 	const display = toolDisplay();
 	const renderers = new Map(display.tools.map(({ name, ...presentation }) => [name, presentation]));

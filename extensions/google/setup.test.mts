@@ -1,14 +1,24 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { ACCOUNT, createFake, errorCode, methodCalls } from "./fake-gws.test-support.mts";
 import { sha256 } from "./files.ts";
 import { ACCOUNT_FILE, GoogleRuntime, SCOPES } from "./gws.ts";
+import { ok } from "./result.ts";
 import { managedExecutable } from "./settings.ts";
-import { importClient, installGws, parseSetupArgs, type SetupDeps, scopesFor, setup, update } from "./setup.ts";
+import {
+	googleToolRuntime,
+	importClient,
+	installGws,
+	parseSetupArgs,
+	type SetupDeps,
+	scopesFor,
+	setup,
+	update,
+} from "./setup.ts";
 
 const DESKTOP_CLIENT = {
 	installed: {
@@ -82,6 +92,100 @@ test("installGws installs a verified archive once and refuses a digest mismatch"
 		await assert.rejects(stat(other));
 	} finally {
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("an authorised tool use repairs a missing or replaced managed build with the pinned archive", async () => {
+	const fake = await createFake({
+		scopes: [SCOPES.gmailRead],
+		responses: { "gmail users labels list": { stdout: { labels: [] } } },
+	});
+	try {
+		const source = join(fake.root, "source");
+		await mkdir(source);
+		await copyFile(fake.executable, join(source, "gws"));
+		const archivePath = join(fake.root, "gws.tar.gz");
+		assert.equal(spawnSync("/usr/bin/tar", ["-czf", archivePath, "-C", source, "./gws"]).status, 0);
+		const archive = await readFile(archivePath);
+		const { PI_GOOGLE_EXECUTABLE: _override, ...env } = fake.env;
+		const executable = managedExecutable(fake.agentDir);
+		const requests: string[] = [];
+		const runtime = googleToolRuntime(
+			fake.agentDir,
+			env,
+			deps({
+				release: { version: "0.22.5", assets: { test: { name: "gws.tar.gz", sha256: sha256(archive) } } },
+				fetch: async (url) => {
+					requests.push(String(url));
+					return new Response(archive);
+				},
+			}),
+		);
+		const run = () =>
+			runtime.run({ scopes: [SCOPES.gmailRead] }, undefined, async ({ call }) =>
+				ok(await call("gmail", ["users", "labels", "list"])),
+			);
+		assert.equal((await runtime.status()).data?.ready, false);
+		assert.equal((await runtime.run({ local: true }, undefined, async () => ok(undefined))).status, "ok");
+		await assert.rejects(stat(executable), { code: "ENOENT" });
+		assert.deepEqual(requests, []);
+		assert.equal((await run()).status, "ok");
+		assert.equal((await run()).status, "ok");
+		assert.equal(requests.length, 1);
+		await writeFile(executable, '#!/bin/sh\necho "gws 0.23.0"\n');
+		assert.equal((await runtime.status()).data?.ready, false);
+		assert.equal(requests.length, 1);
+		assert.equal((await run()).status, "ok");
+		assert.deepEqual(
+			requests,
+			Array(2).fill("https://github.com/googleworkspace/cli/releases/download/v0.22.5/gws.tar.gz"),
+		);
+		assert.equal(methodCalls(await fake.calls(), "gmail users labels list").length, 3);
+		const write = await runtime.run({ scopes: [SCOPES.gmailModify] }, undefined, async () =>
+			assert.fail("unexpected dispatch"),
+		);
+		assert.equal(errorCode(write), "SCOPE_REQUIRED");
+	} finally {
+		await fake.cleanup();
+	}
+});
+
+test("automatic repair never downloads for custom paths, redirected paths, unproven versions or missing credentials", async () => {
+	const fake = await createFake({ version: "gws 0.23.0\n" });
+	try {
+		const { PI_GOOGLE_EXECUTABLE: _override, ...env } = fake.env;
+		let downloads = 0;
+		const installer = deps({
+			release: { version: "0.22.5", assets: { test: { name: "fake.tar.gz", sha256: "0".repeat(64) } } },
+			fetch: async () => {
+				downloads++;
+				return new Response("unexpected fetch");
+			},
+		});
+		const run = (runtime: GoogleRuntime) => runtime.run({}, undefined, async () => assert.fail("unexpected dispatch"));
+		const original = await readFile(fake.executable, "utf8");
+		assert.equal(
+			errorCode(await run(googleToolRuntime(fake.agentDir, fake.env, installer))),
+			"BACKEND_VERSION_MISMATCH",
+		);
+		assert.equal(await readFile(fake.executable, "utf8"), original);
+
+		const runtime = googleToolRuntime(fake.agentDir, env, installer);
+		const executable = managedExecutable(fake.agentDir);
+		await mkdir(dirname(executable), { recursive: true });
+		await symlink(fake.executable, executable);
+		assert.equal(errorCode(await run(runtime)), "CONFIG_ERROR");
+		await rm(executable);
+		await writeFile(executable, "#!/bin/sh\nexit 5\n", { mode: 0o755 });
+		assert.equal(errorCode(await run(runtime)), "BACKEND_ERROR");
+		await writeFile(executable, '#!/bin/sh\necho "unknown build"\n');
+		assert.equal(errorCode(await run(runtime)), "BACKEND_ERROR");
+		await rm(executable);
+		await rm(join(fake.configDir, "credentials.enc"));
+		assert.equal(errorCode(await run(runtime)), "AUTH_REQUIRED");
+		assert.equal(downloads, 0);
+	} finally {
+		await fake.cleanup();
 	}
 });
 

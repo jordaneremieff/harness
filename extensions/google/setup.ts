@@ -4,8 +4,8 @@ import { arch, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { ensurePrivateDir, readSnapshot, replacePrivateFile, sha256 } from "./files.ts";
-import { ACCOUNT_FILE, gwsEnvironment, SCOPES } from "./gws.ts";
-import { GWS_RELEASE, type Release, releaseUrl } from "./release.ts";
+import { ACCOUNT_FILE, GoogleRuntime, gwsEnvironment, managedBuild, SCOPES } from "./gws.ts";
+import { GWS_RELEASE, type Release, releaseUrl, reportsGwsVersion } from "./release.ts";
 import { GoogleError } from "./result.ts";
 import { type Environment, managedExecutable, readSettings } from "./settings.ts";
 
@@ -136,7 +136,7 @@ async function reportsVersion(executable: string, version: string): Promise<bool
 		env: { PATH: "/usr/bin:/bin", HOME: "/" },
 		timeoutMs: COMMAND_TIMEOUT_MS,
 	}).catch(() => undefined);
-	return result?.code === 0 && new RegExp(`(?:^|\\s)${version.replaceAll(".", "\\.")}(?:\\s|$)`).test(result.stdout);
+	return result?.code === 0 && reportsGwsVersion(result.stdout, version);
 }
 
 async function downloadBytes(
@@ -145,8 +145,10 @@ async function downloadBytes(
 	maxBytes: number,
 	label: string,
 	headers?: HeadersInit,
+	signal?: AbortSignal,
 ): Promise<Buffer> {
-	const response = await fetch(url, { headers, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+	const deadline = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+	const response = await fetch(url, { headers, signal: signal ? AbortSignal.any([deadline, signal]) : deadline });
 	const reader = response.body?.getReader();
 	const overLimit = () => new GoogleError("DOWNLOAD_FAILED", `${label} exceeds the size limit.`);
 	try {
@@ -173,8 +175,15 @@ async function downloadBytes(
 }
 
 /** Install the pinned gws release at `executable` unless it already reports the pinned version. */
-export async function installGws(executable: string, deps: SetupDeps): Promise<{ installed: boolean }> {
+export async function installGws(
+	executable: string,
+	deps: SetupDeps,
+	options: { signal?: AbortSignal; checkDestination?: () => Promise<unknown> } = {},
+): Promise<{ installed: boolean }> {
 	const { release } = deps;
+	const { signal, checkDestination } = options;
+	signal?.throwIfAborted();
+	await checkDestination?.();
 	if (await reportsVersion(executable, release.version)) return { installed: false };
 	const asset = release.assets[deps.platformKey];
 	if (!asset)
@@ -188,9 +197,13 @@ export async function installGws(executable: string, deps: SetupDeps): Promise<{
 		releaseUrl(release.version, asset.name),
 		ARCHIVE_MAX_BYTES,
 		"The gws download",
+		undefined,
+		signal,
 	);
 	if (sha256(archive) !== asset.sha256)
 		throw new GoogleError("CHECKSUM_MISMATCH", "The gws archive does not match its pinned SHA-256 digest.");
+	await checkDestination?.();
+	signal?.throwIfAborted();
 	await mkdir(dirname(executable), { recursive: true, mode: 0o755 });
 	const staging = await mkdtemp(join(dirname(executable), ".install-"));
 	try {
@@ -204,12 +217,24 @@ export async function installGws(executable: string, deps: SetupDeps): Promise<{
 			throw new GoogleError("INSTALL_FAILED", `tar could not extract gws: ${extracted.stderr.trim()}`);
 		if (!(await reportsVersion(join(staging, "gws"), release.version)))
 			throw new GoogleError("INSTALL_FAILED", `The extracted gws does not report version ${release.version}.`);
+		await checkDestination?.();
+		signal?.throwIfAborted();
 		await rename(join(staging, "gws"), executable);
 	} finally {
 		await rm(staging, { recursive: true, force: true });
 	}
 	deps.log(`Installed gws ${release.version}.`);
 	return { installed: true };
+}
+
+export function googleToolRuntime(
+	agentDir: string,
+	env: Environment = process.env,
+	deps: SetupDeps = productionDeps(() => undefined),
+): GoogleRuntime {
+	return new GoogleRuntime(agentDir, env, async (executable, signal) => {
+		await installGws(executable, deps, { signal, checkDestination: () => managedBuild(agentDir) });
+	});
 }
 
 /** Copy a Google Cloud Desktop app OAuth client into the gws configuration directory. */

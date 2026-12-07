@@ -3,9 +3,9 @@ import { calendarTools } from "./calendar.ts";
 import { docsTools } from "./docs.ts";
 import { driveTools } from "./drive.ts";
 import { gmailTools } from "./gmail.ts";
-import { GoogleRuntime } from "./gws.ts";
 import { RESULT_MAX_BYTES } from "./result.ts";
 import { publishSettings, type SettingsBus } from "./settings.ts";
+import { googleToolRuntime } from "./setup.ts";
 import { sheetsTools } from "./sheets.ts";
 import { slidesTools } from "./slides.ts";
 import { tasksTools } from "./tasks.ts";
@@ -34,7 +34,7 @@ export function googleContribution(source: string, bus: SettingsBus, stopFactory
 		create(host: DurableContributionHost): Durable.Extension {
 			stopFactoryPublisher();
 			host.onClose(publishSettings(bus, { agentDir: host.agentDir }));
-			const runtime = new GoogleRuntime(host.agentDir);
+			const runtime = googleToolRuntime(host.agentDir);
 			const durable = host.durable;
 			return durable.defineExtension({
 				name: "google",

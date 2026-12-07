@@ -18,6 +18,10 @@ export const GWS_RELEASE: Release = {
 	},
 };
 
+export function reportsGwsVersion(output: string, version: string): boolean {
+	return output.split(/\s+/).includes(version);
+}
+
 export function releaseUrl(version: string, asset: string): string {
 	return `https://github.com/googleworkspace/cli/releases/download/v${version}/${asset}`;
 }

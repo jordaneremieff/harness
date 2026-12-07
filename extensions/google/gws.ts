@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, open, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { ensureEmptyDotEnv, ensurePrivateDir } from "./files.ts";
-import { GWS_VERSION } from "./release.ts";
+import { GWS_VERSION, reportsGwsVersion } from "./release.ts";
 import { errorResult, GoogleError, ok, type Result } from "./result.ts";
-import { type Environment, readSettings, type Snapshot } from "./settings.ts";
+import { type Environment, managedExecutable, readSettings, type Snapshot } from "./settings.ts";
 
 export const STDOUT_LIMITS = {
 	metadata: 2 * 1024 * 1024,
@@ -84,7 +84,8 @@ export type Operation = {
 	auth: Auth;
 	call: <T = Record<string, unknown>>(service: string, path: string[], options?: CallOptions) => Promise<T>;
 };
-type RunOptions = { scopes?: string[]; profile?: boolean; local?: boolean };
+type RunOptions = { scopes?: string[]; profile?: boolean; local?: boolean; inspect?: boolean };
+type RepairManaged = (executable: string, signal?: AbortSignal) => Promise<void>;
 
 function object(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -297,6 +298,28 @@ function authFields(value: Record<string, unknown>): Auth {
 	return { account: value.user, scopes: value.scopes };
 }
 
+/** A managed install must not traverse a redirected path below the agent directory. */
+export async function managedBuild(agentDir: string) {
+	let path = agentDir;
+	const parts = relative(agentDir, managedExecutable(agentDir)).split(sep);
+	for (const [index, part] of parts.entries()) {
+		path = join(path, part);
+		const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === "ENOENT") return undefined;
+			throw error;
+		});
+		if (!info) return undefined;
+		const target = index === parts.length - 1;
+		if (!(target ? info.isFile() : info.isDirectory()))
+			throw new GoogleError("CONFIG_ERROR", `The managed gws path contains an unexpected file type: ${path}`);
+		if (target) return info;
+	}
+}
+
+function buildKey(info: NonNullable<Awaited<ReturnType<typeof managedBuild>>>): string {
+	return JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
+}
+
 export class GoogleRuntime {
 	private versionPromise: Promise<string> | undefined;
 	private versionContext: string | undefined;
@@ -305,9 +328,12 @@ export class GoogleRuntime {
 
 	readonly agentDir: string;
 	readonly env: Environment;
-	constructor(agentDir: string, env: Environment = process.env) {
+	private readonly repairManaged?: RepairManaged;
+
+	constructor(agentDir: string, env: Environment = process.env, repairManaged?: RepairManaged) {
 		this.agentDir = agentDir;
 		this.env = env;
+		this.repairManaged = repairManaged;
 	}
 
 	private settings(): Snapshot {
@@ -329,7 +355,12 @@ export class GoogleRuntime {
 		const lockTarget = join(stateDir, "lock-target");
 		const handle = await open(lockTarget, constants.O_WRONLY | constants.O_CREAT, 0o600);
 		await handle.close();
-		return { executable, configDir, expectedAccount, stateDir, workDir, lockTarget, environment };
+		const managed =
+			executable === managedExecutable(this.agentDir) &&
+			snapshot.records.some(
+				(record) => record.key === "executable" && record.status === "valid" && record.origin === "default",
+			);
+		return { executable, configDir, expectedAccount, stateDir, workDir, lockTarget, environment, managed };
 	}
 
 	private async version(
@@ -337,8 +368,9 @@ export class GoogleRuntime {
 		workDir: string,
 		environment: NodeJS.ProcessEnv,
 		signal?: AbortSignal,
+		generation?: string,
 	): Promise<string> {
-		const context = JSON.stringify([executable, environment]);
+		const context = JSON.stringify([executable, environment, generation]);
 		if (this.versionContext !== context) {
 			this.versionContext = context;
 			this.versionPromise = undefined;
@@ -351,12 +383,15 @@ export class GoogleRuntime {
 			signal,
 		}).then((result) => {
 			if (result.code !== 0) throw apiError(result);
-			const match = result.stdout.trim().match(/(?:^|\s)0\.22\.5(?:\s|$)/);
-			if (!match)
+			if (!reportsGwsVersion(result.stdout, GWS_VERSION)) {
+				const reported = result.stdout.trim();
+				if (generation !== undefined && !/^gws[ \t]+\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(reported))
+					throw new GoogleError("BACKEND_ERROR", "The managed gws executable did not report a version.");
 				throw new GoogleError(
 					"BACKEND_VERSION_MISMATCH",
-					`gws ${GWS_VERSION} is required; the configured executable reported: ${result.stdout.trim()}`,
+					`gws ${GWS_VERSION} is required; the configured executable reported: ${reported}`,
 				);
+			}
 			return GWS_VERSION;
 		});
 		try {
@@ -443,12 +478,45 @@ export class GoogleRuntime {
 		this.profileKey = profileKey;
 	}
 
+	private async checkVersion(prepared: Prepared, inspect: boolean, signal?: AbortSignal): Promise<void> {
+		const { executable, workDir } = prepared;
+		if (!prepared.managed) {
+			await this.version(executable, workDir, prepared.environment, signal);
+			return;
+		}
+		const versionEnv = { PATH: "/usr/bin:/bin", HOME: "/" };
+		const repair = inspect ? undefined : this.repairManaged;
+		const info = await managedBuild(this.agentDir);
+		if (info) {
+			try {
+				await this.version(executable, workDir, versionEnv, signal, buildKey(info));
+				return;
+			} catch (error) {
+				if (!repair || !(error instanceof GoogleError) || error.code !== "BACKEND_VERSION_MISMATCH") throw error;
+			}
+		}
+		if (!repair) throw new GoogleError("SETUP_REQUIRED", `The managed gws ${GWS_VERSION} executable is absent.`);
+		// A configured account without credentials still needs consent, not an unattended download.
+		await this.checkCredentialFiles(prepared.configDir);
+		try {
+			await repair(executable, signal);
+		} catch (error) {
+			if (signal?.aborted) throw abortError();
+			throw error;
+		}
+		this.authCache = undefined;
+		this.profileKey = undefined;
+		const installed = await managedBuild(this.agentDir);
+		if (!installed) throw new GoogleError("INSTALL_FAILED", "The managed gws executable is absent after repair.");
+		await this.version(executable, workDir, versionEnv, signal, buildKey(installed));
+	}
+
 	private async connect(
 		prepared: Prepared,
 		options: RunOptions,
 		signal?: AbortSignal,
 	): Promise<Pick<Operation, "auth" | "call">> {
-		await this.version(prepared.executable, prepared.workDir, prepared.environment, signal);
+		await this.checkVersion(prepared, options.inspect ?? false, signal);
 		const { auth, key } = await this.authenticate(prepared, signal);
 		if (options.scopes?.length && !options.scopes.some((scope) => auth.scopes.includes(scope))) {
 			throw new GoogleError(
@@ -499,7 +567,7 @@ export class GoogleRuntime {
 			configDir: snapshot.values.configDir,
 		};
 		try {
-			const result = await this.run<Record<string, unknown>>({}, signal, async ({ auth }) =>
+			const result = await this.run<Record<string, unknown>>({ inspect: true }, signal, async ({ auth }) =>
 				ok({
 					...base,
 					ready: true,

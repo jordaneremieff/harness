@@ -226,9 +226,13 @@ Escape closes the view without cancelling setup. The shell prints JSON status an
 streams setup output.
 
 The managed macOS archive is selected for the running architecture and checked
-against the pinned SHA-256 in [`release.ts`](release.ts). Release requests time out
-after one minute; the archive and metadata caps are 64 MiB and 256 KiB. A custom
-executable must report the same pinned version.
+against the pinned SHA-256 in [`release.ts`](release.ts). If the default managed
+copy is absent or reports the wrong release, the next authorised Google tool use
+with a configured account and encrypted credentials repairs it before API access.
+Status and local-only operations never install it. Release requests time out after
+one minute; the archive and metadata caps are 64 MiB and 256 KiB. Automatic repair
+never replaces a configured executable. A custom executable must report the same
+pinned version.
 
 ## Configuration
 
