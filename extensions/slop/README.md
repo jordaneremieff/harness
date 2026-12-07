@@ -201,17 +201,25 @@ node /path/to/harness/extensions/slop/cli.ts check src/example.ts README.md
 The CLI uses the same settings, rules, and report as the tools. With
 `--text-file`, path filters use the file's path relative to the working directory.
 Text inputs that contain NUL characters are rejected. The exit
-status is `0` for no findings, `1` for findings, and `2` for an error. To opt in,
-call it from an existing Git hook (adjust the path to the harness):
+status is `0` for no findings, `1` for findings, and `2` for an error.
+
+In this harness, the committing agent checks the staged diff for its own paths
+with `slop_check` (`{"diff":{"staged":true,"paths":["<changed-path>"]}}`). Check
+the exact message with `node extensions/slop/cli.ts check --commit-file <message-file>`.
+These checks run during commit preparation without installing a hook.
+
+The snippets below are for explicit opt-in in other repositories (adjust the
+path to the harness). Keep any unrelated steps in an existing hook and add only
+the step you intend:
 
 ```sh
 # pre-commit
-exec node /path/to/harness/extensions/slop/cli.ts check --staged
+node /path/to/harness/extensions/slop/cli.ts check --staged || exit $?
 ```
 
 ```sh
 # commit-msg
-exec node /path/to/harness/extensions/slop/cli.ts check --commit-file "$1"
+node /path/to/harness/extensions/slop/cli.ts check --commit-file "$1" || exit $?
 ```
 
 The extension does not install hooks.
