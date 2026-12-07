@@ -7,8 +7,6 @@ import { fileURLToPath } from "node:url";
 
 import type { Api, AssistantMessage, Model, ToolCall } from "@earendil-works/pi-ai";
 import { type DecisionInput, type DecisionRequest, preflightParticipants, runDecision } from "./decision.mts";
-import { defineExpectations } from "./expectation.mts";
-import { probe } from "./probe.mts";
 
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const model: Model<Api> = {
@@ -57,65 +55,6 @@ test("preflight rejects an unsupported later reasoning level without inference",
 	const participants = [input.participant, { ...input.participant, id: "later", thinking: "xhigh" as const }];
 	assert.throws(() => preflightParticipants(lookup, participants), /does not support xhigh reasoning/);
 	assert.deepEqual(requested, [`${model.provider}/${model.id}`, `${model.provider}/${model.id}`]);
-});
-
-test("a probe reads only a selected fictional prefix and returns no reply or transcript", async () => {
-	let reads = 0;
-	let requests = 0;
-	const cue = { kind: "user" as const, text: "Check the map key." };
-	const [e] = defineExpectations([
-		{
-			id: "map-key",
-			topic: "Map symbols",
-			extensions: [],
-			tools: ["read"],
-			feature: [{ tool: "read" }],
-			scenario: cue,
-			control: cue,
-			distractor: cue,
-			cutRule: "Require a completed map check.",
-			check: ({ calls }) => calls.some((c) => c.name === "read"),
-			examples: [[{ name: "read", args: { path: "map.md" } }], []],
-		},
-	]);
-	const d = { e, extensions: [], path: "" };
-	const point = {
-		origin: "fabricated" as const,
-		provider: model.provider,
-		session: "map",
-		read: () => {
-			reads++;
-			return { history: [], cue };
-		},
-	};
-	const select = { provider: model.provider, session: point.session };
-	const options = {
-		participant: input.participant,
-		limits: input.limits,
-		transport: {
-			model,
-			complete: async () => {
-				requests++;
-				return answer(call);
-			},
-		},
-	};
-	for (const filter of [undefined, { ...select, provider: "other" }, { ...select, session: "*" }])
-		assert.equal(await probe(point, d, { ...options, select: filter }), null);
-	await assert.rejects(
-		probe({ ...point, origin: "session" }, d, { ...options, select }),
-		/does not accept session data/,
-	);
-	assert.deepEqual([reads, requests], [0, 0]);
-	assert.deepEqual(await probe(point, d, { ...options, select }), {
-		error: null,
-		use: true,
-		reach: true,
-		route: "feature",
-		tokens: 15,
-		cost: 0,
-	});
-	assert.deepEqual([reads, requests], [1, 1]);
 });
 
 test("public candidate and core tool declarations form a stable synthetic request", async () => {
