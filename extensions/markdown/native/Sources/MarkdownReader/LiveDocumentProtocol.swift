@@ -128,6 +128,7 @@ extension EditorWorkspace {
         guard collaboration == nil else { return }
         let client = CollaborationClient(configuration: configuration, workspace: id, document: liveDocumentID,
             documentKey: { [weak self] in self?.logicalDocumentKey }, view: { [weak self] in self?.livePaneView ?? .loading },
+            recoverableView: { [weak self] in self?.replyViewIdentity }, onRecoveryNotice: { [weak self] in self?.notice = $0 },
             requiresRenderedStart: requiresRenderedStart) { [weak self] command in
             guard let self else { return LiveResult(status: "closed", message: "The workspace closed.") }
             guard self.webHostModel != nil else { return LiveResult(status: "busy", message: "The reader page has not opened yet.") }
@@ -276,6 +277,15 @@ extension EditorWorkspace {
         for (claim, value) in liveClaims where value.document == document {
             liveClaims[claim] = nil; webRelease?(claim)
         }
+    }
+
+    /// A reply must still address the presentation and source generation that sent the question.
+    private var replyViewIdentity: String? {
+        guard !pageChangeInProgress, bindingMatchesPage, !closing, let model = webHostModel,
+              let presentation = model.page.presentation, presentation == model.displayedPresentation,
+              let generation = reading?.sourceGeneration ?? active?.text.generation,
+              generation == model.sourceGeneration else { return nil }
+        return "\(presentation):\(generation)"
     }
 
     /// Never describe a selected model as a visible page before WebKit accepts it.

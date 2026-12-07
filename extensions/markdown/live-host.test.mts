@@ -383,6 +383,13 @@ test("an ordinary reload requires both the original manager and its unchanged se
 		replaced = ordinaryLive(replacement.pi);
 	const previous = await live.connection(old.ctx);
 	try {
+		const binding = pane();
+		await post(previous, "/connect", binding);
+		await post(previous, "/prompt", {
+			...binding,
+			operationId: randomUUID(),
+			text: "Question in the original session.",
+		});
 		await old.event("session_shutdown", { reason: "reload" });
 		await fresh.event("session_start", { reason: "reload" });
 		assert.equal(
@@ -399,6 +406,9 @@ test("an ordinary reload requires both the original manager and its unchanged se
 			"changed ID on the original manager is not the same session",
 		);
 		assert.notEqual((await replaced.connection(replacement.ctx)).token, previous.token);
+		assert.equal(old.sent.length, 1);
+		assert.deepEqual(fresh.sent, []);
+		assert.deepEqual(replacement.sent, []);
 		await assert.rejects(
 			fetch(`${previous.endpoint}/reserve`, { method: "POST", signal: AbortSignal.timeout(1000) }),
 			TypeError,
@@ -408,7 +418,52 @@ test("an ordinary reload requires both the original manager and its unchanged se
 		await replacement.event("session_shutdown", { reason: "quit" });
 	}
 });
-test("ordinary Pi keeps pane receipts and settled answers across reload and sends new Asks directly", {
+test("reload sends one notice for an Ask without exact retained input or native destination proof", async (t) => {
+	for (const gap of ["missing entry", "changed message", "duplicate key", "missing destination"] as const) {
+		await t.test(gap, async () => {
+			const old = ordinaryMock();
+			const fresh = ordinaryMock(old.manager);
+			const live = ordinaryLive(old.pi);
+			const resumed = ordinaryLive(fresh.pi);
+			const config = await live.connection(old.ctx);
+			const binding = pane();
+			const operationId = randomUUID();
+			const destination = gap === "missing destination" ? undefined : `0:${randomUUID()}:10`;
+			const prompt = { ...binding, operationId, destination, text: "Question awaiting a reply." };
+			try {
+				await post(config, "/connect", binding);
+				assert.equal((await post(config, "/prompt", prompt)).status, "requested");
+				const [{ content, customType, display, details }] = old.sent.map(([message]) => message);
+				if (gap !== "missing entry") {
+					old.manager.appendCustomMessageEntry(
+						customType,
+						gap === "changed message" ? "Different text" : content,
+						display,
+						details,
+					);
+					if (gap === "duplicate key") old.manager.appendCustomMessageEntry(customType, content, display, details);
+				}
+				await old.event("session_shutdown", { reason: "reload" });
+				await fresh.event("session_start", { reason: "reload" });
+				assert.equal((await resumed.connection(fresh.ctx)).token, config.token);
+				const notice = (await post(config, "/poll", { ...binding, destination, after: 0 })).state;
+				assert.equal(notice.operationId, operationId);
+				assert.equal(notice.status, "error");
+				assert.match(notice.text, /original Pi conversation/);
+				assert.deepEqual(notice.recovery, { notice: notice.text });
+				assert.equal((await post(config, "/prompt", prompt)).status, "requested");
+				assert.deepEqual((await post(config, "/poll", { ...binding, destination, after: 0 })).state, notice);
+				assert.equal(old.sent.length, 1);
+				assert.deepEqual(fresh.sent, []);
+			} finally {
+				await old.event("session_shutdown", { reason: "quit" });
+				await fresh.event("session_shutdown", { reason: "quit" });
+			}
+		});
+	}
+});
+
+test("ordinary Pi reconnects an exact retained Ask across reload without another submission", {
 	timeout: 15000,
 }, async () => {
 	const root = await mkdtemp(join(tmpdir(), "markdown-ask-"));
@@ -472,6 +527,7 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		await session.bindExtensions({ mode: "tui" });
 		const settled = pane();
 		const pending = pane();
+		const destination = `0:${randomUUID()}:4`;
 		const settledPrompt = {
 			...settled,
 			operationId: randomUUID(),
@@ -480,6 +536,7 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		};
 		const pendingPrompt = {
 			...pending,
+			destination,
 			operationId: randomUUID(),
 			text: "Explain the passage.",
 			authored: [" Explain the passage. "],
@@ -578,12 +635,41 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		const restored = (await post(config, "/poll", { ...settled, after: 0 })).state;
 		assertPaneReply(restored, settledPrompt.operationId, "answer", "Settled before reload.");
 		assertPaneReply(
-			(await post(config, "/poll", { ...pending, after: 0 })).state,
+			(await post(config, "/poll", { ...pending, destination, after: 0 })).state,
 			pendingPrompt.operationId,
-			"error",
-			"Pi reloaded. Check the conversation for the reply.",
+			"queued",
+			"",
 		);
 		assert.deepEqual(askIds(), [settledPrompt.operationId, pendingPrompt.operationId]);
+		faux.setResponses([
+			({ messages }) => {
+				assert.ok(messages.some((message) => messageText(message).endsWith(pendingPrompt.text)));
+				return fauxAssistantMessage("Reply to the retained passage.");
+			},
+		]);
+		await session.prompt("Continue the conversation.");
+		const exact = (await post(config, "/poll", { ...pending, destination, after: 0 })).state;
+		const ref = pendingPrompt.operationId.slice(0, 8);
+		assertPaneReply(
+			exact,
+			pendingPrompt.operationId,
+			"answer",
+			`Shared reply for #${ref} and 1 other message:\n\nReply to the retained passage.`,
+		);
+		assert.equal(exact.recovery?.destination, destination);
+		for (const proof of [undefined, `${destination}1`]) {
+			const ambiguous = (await post(config, "/poll", { ...pending, destination: proof, after: 0 })).state;
+			assertPaneReply(ambiguous, pendingPrompt.operationId, "error", exact.recovery?.notice ?? "");
+			assert.equal(ambiguous.recovery?.destination, undefined);
+			assert.match(ambiguous.text, new RegExp(`#${ref}.*original Pi conversation`));
+			assert.equal(ambiguous.sequence, exact.sequence);
+		}
+		const otherDocument = { ...pending, document: randomUUID().toUpperCase() };
+		await post(config, "/connect", otherDocument);
+		const changed = (await post(config, "/poll", { ...otherDocument, destination, after: 0 })).state;
+		assert.equal(changed.status, "error");
+		assert.equal(changed.text, exact.recovery?.notice);
+		assert.equal(restored.operationId, settledPrompt.operationId);
 		const next = {
 			...settled,
 			operationId: randomUUID(),
@@ -595,12 +681,6 @@ test("ordinary Pi keeps pane receipts and settled answers across reload and send
 		await session.waitForIdle();
 		const { state } = await post(config, "/poll", { ...settled, after: restored.sequence });
 		assertPaneReply(state, next.operationId, "answer", "Answered after reload.");
-		assertPaneReply(
-			(await post(config, "/poll", { ...pending, after: 0 })).state,
-			pendingPrompt.operationId,
-			"error",
-			"Pi reloaded. Check the conversation for the reply.",
-		);
 		assert.deepEqual(askIds(), [settledPrompt.operationId, pendingPrompt.operationId, next.operationId]);
 		assert.deepEqual(marks, [expectedMark(settledPrompt), expectedMark(pendingPrompt), expectedMark(next)]);
 	} finally {

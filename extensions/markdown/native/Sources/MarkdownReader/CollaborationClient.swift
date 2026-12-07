@@ -106,7 +106,11 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
 }
 
 @MainActor @Observable final class CollaborationClient {
-    struct AgentState: Decodable { var sequence: Int; var status: String; var text: String; var truncated: Bool; var operationId: String?; var document: String? }
+    struct AgentState: Decodable {
+        struct Recovery: Decodable { var notice: String; var destination: String? }
+        var sequence: Int; var status: String; var text: String; var truncated: Bool; var operationId: String?; var document: String?
+        var recovery: Recovery?
+    }
     private struct Poll: Decodable { var ok: Bool; var command: LiveCommand?; var state: AgentState }
     private struct PromptReceipt: Decodable { var ok: Bool; var status: String; var message: String?; var retryable: Bool? }
     private struct Acknowledgement: Decodable { var ok: Bool; var accepted: Bool? }
@@ -119,6 +123,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     private var task: Task<Void, Never>?
     private let documentKey: () -> UUID?
     private let view: () -> LivePaneView
+    private let recoverableView: () -> String?
+    private let onRecoveryNotice: (String) -> Void
+    private var recoveredRequests: Set<String> = []
     private var logicalDocument: UUID
     private var connectedDocument: UUID?
     private(set) var connectedOnce = false
@@ -144,6 +151,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         var binding: UUID
         var thread: String
         let message: PromptMessage
+        let destination: String?
         var comment: String
         var quote: String?
         var retryable = true
@@ -355,7 +363,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         bridgePromptInputs[key] = (input, message)
         if pendingPrompt == nil {
             prompt = text; annotationQuote = quote
-            pendingPrompt = PendingPrompt(operation: requestId, binding: document, thread: threadId, message: message, comment: text, quote: quote)
+            pendingPrompt = PendingPrompt(operation: requestId, binding: document, thread: threadId, message: message,
+                                          destination: replyDestination, comment: text, quote: quote)
         }
         registerThread(request: requestId, thread: threadId, quote: quote, batch: batch, overall: overall != nil)
         if let pending = pendingPrompt { await postPrompt(pending, logical: beginSend(pending)) }
@@ -373,6 +382,19 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         guard let origin = origins[request],
               state.document.map({ UUID(uuidString: $0) == origin.binding }) ?? (origin.binding == document) else { return }
         let logical = origin.logical
+        if let recovery = state.recovery {
+            guard recoveredRequests.insert(request).inserted else { return }
+            // The selected document or its presentation can change after the poll was sent.
+            guard let destination = recovery.destination, document == origin.binding, destination == replyDestination else {
+                if bridgePromptResults[threadKey(request, document: logical)] == true {
+                    emitPromptState("unanswered", detail: "The reply stays in the original Pi conversation.", request: request, logical: logical)
+                }
+                // This request has no reply path here, so the next send must be a new request.
+                if let pending = pending(for: logical), pending.operation == request { updatePending(nil, logical: logical) }
+                onRecoveryNotice(recovery.notice)
+                return
+            }
+        }
         if state.status == "working" { emitPromptState("working", request: request, logical: logical); return }
         guard ["answer", "error"].contains(state.status) else { return }
         if let pending = pending(for: logical), pending.operation == request { confirm(pending, logical: logical) }
@@ -562,13 +584,16 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     var conversation: String? { configuration.conversation }
+    private var replyDestination: String? { recoverableView().map { "\(admissionGeneration):\($0)" } }
 
     init(configuration: CollaborationConfiguration, workspace: UUID, document: UUID,
          documentKey: @escaping () -> UUID? = { nil }, view: @escaping () -> LivePaneView = { .loading },
+         recoverableView: @escaping () -> String? = { nil }, onRecoveryNotice: @escaping (String) -> Void = { _ in },
          requiresRenderedStart: Bool = false, handle: @escaping (LiveCommand) async -> LiveResult) {
         self.configuration = configuration; self.workspace = workspace; self.document = document; self.handle = handle
         self.requiresRenderedStart = requiresRenderedStart
         self.documentKey = documentKey; self.view = view; self.logicalDocument = documentKey() ?? document
+        self.recoverableView = recoverableView; self.onRecoveryNotice = onRecoveryNotice
         connectionStatus = "Connecting to \(configuration.target)…"
         session = Self.transport()
     }
@@ -659,6 +684,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
                         }
                     }
                     var body = self.identity(selected); body["after"] = sequence
+                    body["destination"] = self.replyDestination
                     let poll: Poll = try await self.post("poll", body: body)
                     guard self.epoch == token, !Task.isCancelled, !self.closed else { return }
                     guard poll.ok else { throw Failure.response }
@@ -789,7 +815,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
                 promptIssue = "Shorten the comment or select a smaller passage."; return
             }
             let message = PromptMessage(text: text, follows: nil, authored: authored)
-            pendingPrompt = PendingPrompt(operation: UUID().uuidString, binding: document, thread: "", message: message, comment: prompt, quote: annotationQuote)
+            pendingPrompt = PendingPrompt(operation: UUID().uuidString, binding: document, thread: "", message: message,
+                                          destination: replyDestination, comment: prompt, quote: annotationQuote)
         }
         if pendingPrompt?.thread.isEmpty == true, let operation = pendingPrompt?.operation {
             pendingPrompt?.thread = operation
@@ -820,6 +847,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             var body = identity(pending.binding); body["operationId"] = pending.operation; body["text"] = pending.message.text
             body["follows"] = pending.message.follows
             body["authored"] = pending.message.authored
+            body["destination"] = pending.destination
             let receipt: PromptReceipt = try await post("prompt", body: body)
             guard bridgePromptResults[key] == nil, self.pending(for: logical)?.operation == pending.operation else { return }
             guard receipt.ok else { throw Failure.response }

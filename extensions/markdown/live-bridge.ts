@@ -14,6 +14,7 @@ import {
 	readLiveAction,
 	readLiveBinding,
 	readLiveResult,
+	replyDestination,
 	type LiveAction,
 	type LiveBinding,
 	type LiveCommand,
@@ -113,7 +114,7 @@ interface Reader {
 	navigation?: { command: Extract<LiveCommand, { op: "navigate" }>; result?: LiveResult; rejected?: true };
 }
 type SavedEdit = Omit<EditReceipt, "pending"> & Pick<Pending, "command" | "delivered" | "result" | "rejected">;
-type SavedPrompt = { handle: string; fingerprint: string; result: LivePromptReceipt };
+type SavedPrompt = { handle: string; fingerprint: string; result: LivePromptReceipt; destination?: string };
 interface SavedState {
 	version: 1;
 	panes: LivePane[];
@@ -238,7 +239,7 @@ export class LiveBridge {
 	private readonly edits = new Map<string, EditReceipt>();
 	private readonly prompts = new Map<
 		string,
-		{ handle: string; fingerprint: string; promise: Promise<LivePromptReceipt>; result?: LivePromptReceipt }
+		Omit<SavedPrompt, "result"> & { promise: Promise<LivePromptReceipt>; result?: LivePromptReceipt }
 	>();
 	private readonly wakes = new Map<string, () => void>();
 	private readonly states = new Map<string, Map<string, LiveState>>();
@@ -328,16 +329,38 @@ export class LiveBridge {
 		}
 		return this.config;
 	}
-	publish(status: LiveState["status"], text: string, operationId: string): void {
+	resumeAsk(operationId: string, retained: boolean): PromptReply | undefined {
+		const prompt = this.prompts.get(operationId);
+		const notice = `Pi reloaded and could not confirm Ask #${operationId.slice(0, 8).toLowerCase()} against the original Pi conversation. Your question was not sent again, and no reply appears in this pane. Send the question again for an answer here.`;
+		const fallback = () => this.publish("error", notice, operationId, { notice });
+		if (!retained || prompt?.result?.status !== "requested" || !prompt.destination) {
+			fallback();
+			return;
+		}
+		const destination = prompt.destination;
+		return (status, text) => {
+			if (status === "answer") this.publish(status, text, operationId, { destination, notice });
+			else if (status === "error") fallback();
+		};
+	}
+	publish(status: LiveState["status"], text: string, operationId: string, recovery?: LiveState["recovery"]): void {
 		if (this.closed) return;
 		const handle = this.prompts.get(operationId)?.handle ?? this.fencedPrompts.get(operationId);
 		if (!handle) return;
 		const [workspace, document] = handle.split(":");
 		const states = this.states.get(workspace) ?? new Map<string, LiveState>();
-		if (states.get(operationId)?.status === "answer") return;
+		const previous = states.get(operationId);
+		if (previous?.status === "answer" || previous?.recovery) return;
 		// Coalesce progress for one question, never replace a different question's answer.
 		states.delete(operationId);
-		states.set(operationId, { sequence: ++this.sequence, status, ...boundedText(text), operationId, document });
+		states.set(operationId, {
+			sequence: ++this.sequence,
+			status,
+			...boundedText(text),
+			operationId,
+			document,
+			...(recovery && { recovery }),
+		});
 		this.states.set(workspace, states);
 		const selected = this.bindings.get(workspace);
 		if (selected) this.wakes.get(selected.handle)?.();
@@ -687,11 +710,12 @@ export class LiveBridge {
 				retired: [...this.retired],
 				documents: [...this.documents],
 				sequence: this.sequence,
-				prompts: [...this.prompts].map(([id, { handle, fingerprint, result }]) => [
+				prompts: [...this.prompts].map(([id, { handle, fingerprint, result, destination }]) => [
 					id,
 					{
 						handle,
 						fingerprint,
+						destination,
 						result: result ?? {
 							status: "uncertain",
 							retryable: false,
@@ -951,7 +975,8 @@ export class LiveBridge {
 		}
 		return { ok: true };
 	}
-	private async poll(binding: LiveBinding, after: unknown, response: ServerResponse): Promise<object> {
+	private async poll(binding: LiveBinding, body: Record<string, unknown>, response: ServerResponse): Promise<object> {
+		const { after, destination } = body;
 		const handle = liveHandle(binding);
 		if (!Number.isSafeInteger(after) || Number(after) < 0 || this.wakes.has(handle))
 			throw new Error("Invalid or duplicate live poll.");
@@ -981,7 +1006,15 @@ export class LiveBridge {
 			const reader = this.readers.get(binding.workspace);
 			if (pending.command.op === "navigate" && reader) reader.navigation = { command: pending.command };
 		}
-		return { ok: true, command: pending?.command ?? null, state: this.stateAfter(binding.workspace, Number(after)) };
+		let state = this.stateAfter(binding.workspace, Number(after));
+		if (
+			state.recovery?.destination &&
+			(binding.document !== state.document || replyDestination(destination) !== state.recovery.destination)
+		) {
+			const { notice } = state.recovery;
+			state = { ...state, status: "error", text: notice, truncated: false, recovery: { notice } };
+		}
+		return { ok: true, command: pending?.command ?? null, state };
 	}
 	private navigationResult(
 		reader: Reader,
@@ -1046,6 +1079,7 @@ export class LiveBridge {
 	}
 	private async prompt(binding: LiveBinding, body: Record<string, unknown>): Promise<object> {
 		const rejected = (message: string) => ({ ok: true, status: "rejected", message });
+		const destination = replyDestination(body.destination);
 		if (!isPromptBody(body)) return rejected("Invalid live Markdown prompt; this request was not submitted.");
 		const handle = liveHandle(binding);
 		const { operationId: suppliedId, text, follows, authored } = body;
@@ -1092,7 +1126,12 @@ export class LiveBridge {
 						: "Admission is unconfirmed and this route cannot safely resubmit. Check the conversation before another request.",
 				}),
 			);
-		const entry: NonNullable<typeof prior> = { handle, fingerprint, promise };
+		const entry: NonNullable<typeof prior> = {
+			handle,
+			fingerprint,
+			promise,
+			destination,
+		};
 		this.prompts.set(operationId, entry);
 		this.publish("queued", "", operationId);
 		void promise.then((result) => {
@@ -1153,7 +1192,7 @@ export class LiveBridge {
 				return this.prompt(binding, body);
 		}
 		this.binding(binding);
-		return path === "/state" ? this.updateView(binding, body) : this.poll(binding, body.after, response);
+		return path === "/state" ? this.updateView(binding, body) : this.poll(binding, body, response);
 	}
 	private async serve(request: IncomingMessage, response: ServerResponse): Promise<void> {
 		try {

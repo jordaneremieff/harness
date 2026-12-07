@@ -12,7 +12,42 @@ interface OpenAsk {
 	message: ReturnType<typeof makeAskMessage>;
 	reply: PromptReply;
 	onPlaced?: () => void;
-	phase: "starting" | "queued" | "restored" | "working";
+	phase: "starting" | "queued" | "restored" | "recovered" | "working";
+}
+
+type AskMessage = OpenAsk["message"];
+export type SuspendedAsk = { message: AskMessage; entryId?: string };
+type Manager = ExtensionContext["sessionManager"];
+
+function sameAsk(record: Parameters<typeof applicationKey>[0] & { content: unknown }, ask: AskMessage) {
+	return (
+		record.content === ask.content &&
+		applicationKey(record, true) === applicationKey(ask, true) &&
+		Object.entries(ask.details).every(([key, value]) => (record.details as Record<string, unknown>)[key] === value) &&
+		(record.details as AskMessage["details"]).follows === ask.details.follows
+	);
+}
+
+function retainedPending(manager: Manager, asks: AskMessage[]) {
+	const entries = manager.buildSessionProjection().entries.map(({ sourceEntry }) => sourceEntry);
+	const lastAnswer = entries.findLastIndex(
+		(entry) =>
+			entry.type === "message" &&
+			entry.message.role === "assistant" &&
+			(entry.message.stopReason === "stop" || entry.message.stopReason === "length") &&
+			!entry.message.content.some((part) => part.type === "toolCall"),
+	);
+	const pending = new Map<AskMessage, string>();
+	for (const ask of asks) {
+		const key = applicationKey(ask, true);
+		const positions = entries.flatMap((entry, index) =>
+			entry.type === "custom_message" && applicationKey(entry, true) === key ? [index] : [],
+		);
+		if (positions.length !== 1 || positions[0] <= lastAnswer) continue;
+		const entry = entries[positions[0]];
+		if (entry.type === "custom_message" && sameAsk(entry, ask)) pending.set(ask, entry.id);
+	}
+	return pending;
 }
 
 function cardAnswer(id: string, text: string, others: number): string {
@@ -107,7 +142,18 @@ export function markdownMessages(pi: ExtensionAPI) {
 	}
 	pi.on("turn_end", boundary);
 	pi.on("agent_before_settle", boundary);
-	pi.on("context_with_system", ({ messages }) => projectAskContext(messages));
+	pi.on("context_with_system", ({ messages }) => {
+		for (const [key, ask] of open) {
+			if (ask.phase !== "recovered") continue;
+			const matches = messages.filter((message) => message.role === "custom" && applicationKey(message, true) === key);
+			if (matches.length === 1 && matches[0].role === "custom" && sameAsk(matches[0], ask.message)) work(key);
+			else {
+				open.delete(key);
+				ask.reply("error", "");
+			}
+		}
+		return projectAskContext(messages);
+	});
 	pi.on("before_agent_start", (event) => {
 		// isIdle() is also false during manual compaction, even when the Ask itself starts the run.
 		if (event.messageType !== "custom") return;
@@ -123,7 +169,7 @@ export function markdownMessages(pi: ExtensionAPI) {
 		}
 		if (message.role !== "custom") return;
 		const key = applicationKey(message, true);
-		if (!key) return;
+		if (!key || open.get(key)?.phase === "recovered") return;
 		placed(key, message.content);
 		if (ctx.signal?.aborted) {
 			// Pi can place input on the stopped turn after an interrupted tool batch. It is no longer queued.
@@ -138,7 +184,7 @@ export function markdownMessages(pi: ExtensionAPI) {
 		const key = applicationKey(message, true);
 		if (!key) return;
 		const ask = open.get(key);
-		if (!ask || message.content === ask.message.content) {
+		if (ask?.phase !== "recovered" && (!ask || message.content === ask.message.content)) {
 			placed(key, message.content);
 			work(key);
 		}
@@ -178,6 +224,29 @@ export function markdownMessages(pi: ExtensionAPI) {
 				return { status: "rejected", message: "Pi refused the application message." };
 			}
 			return { status: "requested" };
+		},
+		suspend(manager: Manager): SuspendedAsk[] {
+			const asks = [...open.values()].map(({ message }) => message);
+			open.clear();
+			if (!asks.length) return [];
+			const pending = retainedPending(manager, asks);
+			return asks.map((message) => ({ message, entryId: pending.get(message) }));
+		},
+		resume(
+			asks: SuspendedAsk[],
+			manager: Manager,
+			replyFor: (id: string, retained: boolean) => PromptReply | undefined,
+		) {
+			if (!asks.length) return;
+			const pending = retainedPending(
+				manager,
+				asks.map(({ message }) => message),
+			);
+			for (const { message, entryId } of asks) {
+				const reply = replyFor(message.details.id, entryId !== undefined && pending.get(message) === entryId);
+				const key = applicationKey(message, true);
+				if (reply && key) open.set(key, { message, reply, phase: "recovered" });
+			}
 		},
 		end(reason: string) {
 			for (const ask of open.values()) ask.reply("error", reason);

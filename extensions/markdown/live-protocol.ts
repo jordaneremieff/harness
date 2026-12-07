@@ -89,7 +89,10 @@ export interface LiveState {
 	truncated: boolean;
 	operationId?: string;
 	document?: string;
+	recovery?: { notice: string; destination?: string };
 }
+export const replyDestination = (value: unknown): string | undefined =>
+	typeof value === "string" && /^[a-zA-Z0-9:_-]{1,128}$/u.test(value) ? value : undefined;
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 export const liveId = (value: unknown): value is string =>

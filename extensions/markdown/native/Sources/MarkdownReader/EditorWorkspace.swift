@@ -202,7 +202,7 @@ final class EditorWorkspace {
     private let readingState = ReadingStateStore(directory: nil)
     private var navigationGeneration: UInt64 = 0
     private var installingReading: (navigation: UInt64, previousPresentation: String?)?
-    private var bindingMatchesPage: Bool {
+    var bindingMatchesPage: Bool {
         guard let installingReading else { return true }
         return installingReading.previousPresentation != nil && webHostModel?.page.presentation == installingReading.previousPresentation
     }

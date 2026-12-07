@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-wor
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import { MARKDOWN_ASK_GUIDANCE } from "./application-message-content.ts";
-import { markdownMessages } from "./application-messages.ts";
+import { markdownMessages, type SuspendedAsk } from "./application-messages.ts";
 import type { MarkdownCommandCall, MarkdownHost } from "./durable.ts";
 import {
 	discardLiveHandoff,
@@ -125,6 +125,7 @@ type Manager = ExtensionContext["sessionManager"];
 interface ReloadRecord {
 	id: string;
 	handoff: LiveBridgeHandoff;
+	asks?: SuspendedAsk[];
 	expires: number;
 	timer: NodeJS.Timeout;
 }
@@ -162,6 +163,8 @@ export function ordinaryLive(pi: ExtensionAPI, paneGraceMs?: number) {
 			record?.handoff,
 		);
 		if (!active()) throw new Error("The invoking Markdown conversation changed.");
+		if (record?.asks)
+			messages.resume(record.asks, manager, (operationId, retained) => bridge.resumeAsk(operationId, retained));
 		return bridge.start();
 	};
 	pi.on("session_tree", () => {
@@ -172,16 +175,15 @@ export function ordinaryLive(pi: ExtensionAPI, paneGraceMs?: number) {
 	});
 	pi.on("session_shutdown", async (event) => {
 		stopped = true;
-		messages.end(
-			event.reason === "reload"
-				? "Pi reloaded. Check the conversation for the reply."
-				: "The session closed before Pi answered this request.",
-		);
 		const bound = current;
 		current = undefined;
 		try {
-			if (event.reason !== "reload" || !bound || bound.manager.getSessionId() !== bound.id) return;
+			if (event.reason !== "reload" || !bound || bound.manager.getSessionId() !== bound.id) {
+				messages.end("The session closed before Pi answered this request.");
+				return;
+			}
 			const { manager, id } = bound;
+			const asks = messages.suspend(manager);
 			const handoff = await bridges.release(id);
 			if (!handoff) return;
 			const prior = takeReload(manager);
@@ -190,7 +192,7 @@ export function ordinaryLive(pi: ExtensionAPI, paneGraceMs?: number) {
 				reloads.delete(manager);
 				discardLiveHandoff(handoff);
 			}, reclaimMs).unref();
-			reloads.set(manager, { id, handoff, expires: Date.now() + reclaimMs, timer });
+			reloads.set(manager, { id, handoff, asks, expires: Date.now() + reclaimMs, timer });
 		} finally {
 			bridges.close();
 		}
