@@ -33,6 +33,15 @@ function cliArgs(): Args | undefined {
 	}
 }
 
+/** Pi reports a tool's source by its configured path, which can reach the same file through a symlink. */
+function realPath(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return path;
+	}
+}
+
 /** A fresh ordinary CLI session defaults discovery without changing its tool configuration. */
 export function registerDefaultToolSearch(
 	pi: Pick<ExtensionAPI, "on" | "getSettings" | "getActiveTools" | "getAllTools" | "setActiveTools">,
@@ -40,6 +49,7 @@ export function registerDefaultToolSearch(
 	args: Args | undefined = cliArgs(),
 ): void {
 	if (args === undefined || args.noTools || args.noBuiltinTools || !allowsImplicitSelection(args.tools)) return;
+	const root = realPath(extensionsRoot);
 	pi.on("session_start", (event) => {
 		// Pi restores existing loadouts. Do not reverse a prior selection on resume, fork, or reload.
 		if (
@@ -62,7 +72,7 @@ export function registerDefaultToolSearch(
 			return;
 		const servingDeferredTools = tools.some((tool) => {
 			if (tool.exposure !== "deferred" || active.includes(tool.name) || !isAbsolute(tool.sourceInfo.path)) return false;
-			const source = relative(extensionsRoot, tool.sourceInfo.path);
+			const source = relative(root, realPath(tool.sourceInfo.path));
 			return source !== "" && source !== ".." && !source.startsWith(`..${sep}`) && !isAbsolute(source);
 		});
 		if (servingDeferredTools) pi.setActiveTools([...active, TOOL_SEARCH_TOOL_NAME]);

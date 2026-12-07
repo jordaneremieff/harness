@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { parseArgs } from "@earendil-works/pi-coding-agent";
@@ -41,11 +43,25 @@ function host(options: { settings?: object; active?: string[]; tools?: object[] 
 	};
 }
 
-it("a fresh CLI session with deferred harness tools gains the built-in search", () => {
+it("a fresh CLI session with deferred harness tools gains the built-in search", (t) => {
 	const h = host();
 	registerDefaultToolSearch(h.pi, root, parseArgs([]));
 	h.start("startup");
 	assert.deepEqual(h.state.active, ["read", "tool_search"]);
+
+	const store = mkdtempSync(join(tmpdir(), "tool-discovery-"));
+	t.after(() => rmSync(store, { recursive: true, force: true }));
+	mkdirSync(join(store, "extensions", "google"), { recursive: true });
+	writeFileSync(join(store, "extensions", "google", "index.ts"), "");
+	symlinkSync(join(store, "extensions"), join(store, "configured"));
+	const linked = host({ tools: [search, deferred("gmail_search", join(store, "configured", "google", "index.ts"))] });
+	registerDefaultToolSearch(linked.pi, join(store, "extensions"), parseArgs([]));
+	linked.start("startup");
+	assert.deepEqual(
+		linked.state.active,
+		["read", "tool_search"],
+		"a symlinked configured path names the same extension",
+	);
 });
 
 it("explicit exclusions, restored loadouts and foreign deferred tools leave the selection alone", () => {
