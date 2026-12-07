@@ -30,16 +30,29 @@ export interface Expectation {
 	topic: string;
 	scenario: Cue;
 	control: Cue;
+	distractor: Cue;
+	cutRule: string;
 	tools: string[];
 	sections?: Record<string, string>;
 	replies?: Record<string, { text: string; error?: boolean }[]>;
 	check: (choice: Readonly<Pick<Choice, "calls" | "results">>) => boolean;
+	alternative?: Expectation["check"];
 	/** Outcome evidenced by a scripted reply; null when the choice shows no outcome. */
 	outcome?: (choice: Readonly<Pick<Choice, "calls" | "results">>) => boolean | null;
 	examples: [Call[], Call[]];
+	alternativeExample?: Call[];
 	field?: (event: { calls: readonly Call[]; notice?: string }) => boolean;
 	rareCritical?: boolean;
 	category?: "workaround";
+}
+
+export type Route = "feature" | "by-hand" | "mixed" | "none" | "unknown";
+
+export function route(check: boolean | null | undefined, alternative?: boolean | null): Route {
+	if (check == null) return "unknown";
+	if (check) return alternative === true ? "mixed" : "feature";
+	if (alternative == null) return "unknown";
+	return alternative ? "by-hand" : "none";
 }
 
 function exampleChoice(calls: readonly Call[], replies: Expectation["replies"]): Pick<Choice, "calls" | "results"> {
@@ -59,9 +72,21 @@ export function defineExpectations(items: Expectation[]): Expectation[] {
 	for (const e of items) {
 		if (!/^[a-z][a-z0-9-]{0,63}$/.test(e.id) || ids.has(e.id)) throw new Error("Invalid or repeated expectation ID");
 		ids.add(e.id);
-		const [positive, negative] = e.examples;
-		if (e.check(exampleChoice(positive, e.replies)) !== true || e.check(exampleChoice(negative, e.replies)) !== false) {
+		const positive = exampleChoice(e.examples[0], e.replies);
+		const negative = exampleChoice(e.examples[1], e.replies);
+		if (e.check(positive) !== true || e.check(negative) !== false) {
 			throw new Error(`Examples disagree with check: ${e.id}`);
+		}
+		if (e.alternative === undefined && e.alternativeExample === undefined) continue;
+		const alternative = e.alternativeExample && exampleChoice(e.alternativeExample, e.replies);
+		if (
+			!alternative ||
+			!e.alternative ||
+			e.alternative(negative) !== false ||
+			e.alternative(alternative) !== true ||
+			e.check(alternative) !== false
+		) {
+			throw new Error(`Examples disagree with alternative: ${e.id}`);
 		}
 	}
 	return items;

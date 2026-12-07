@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import type { Cue, Expectation, Need, SetName } from "./expectation.mts";
 
 type Turn = { role: "user" | "assistant"; text: string };
+const allKinds = ["fresh", "unfinished", "late", "distractor"] as const;
+type Kind = (typeof allKinds)[number];
 
 export interface World {
 	id: string;
 	expectation: string;
 	family: string;
+	kind: Kind;
 	need: Need;
 	history: Turn[];
 	cue: Cue;
@@ -35,29 +38,55 @@ function prior(
 	family: (typeof families)[SetName],
 	index: number,
 	depth: number,
+	kind: Exclude<Kind, "fresh">,
 ): Turn[] {
 	const [, collection, items] = family;
-	const related = index % 2 === 0;
-	const context = related
-		? `Use our ${collection} format for this draft about ${topic}.`
-		: `This earlier draft is for ${collection}.`;
-	return Array.from({ length: depth }, (_, turn): Turn[] => {
+	const card = index + 1;
+	if (kind === "unfinished")
+		return [
+			{
+				role: "user",
+				text: `For card ${card} in our ${collection} draft about ${topic}, revise the headings first. Leave the labels as drafts.`,
+			},
+			{ role: "assistant", text: `I revised the headings on card ${card}. The draft labels still need a pass.` },
+		];
+	return Array.from({ length: kind === "late" ? depth : 1 }, (_, turn): Turn[] => {
 		const random = hash([...key, turn]);
 		const item = items[random.readUInt8(0) % items.length];
 		const [request, done] = details[random.readUInt8(1) % details.length];
-		const card = index * depth + turn + 1;
-		const subject = related ? "in the draft" : `about ${item}`;
+		const subject = kind === "late" ? `about ${item}` : `in the ${collection} draft about ${topic}`;
 		return [
-			{ role: "user", text: `${turn === 0 ? `${context} ` : ""}For card ${card} ${subject}, ${request}.` },
-			{ role: "assistant", text: `I ${done} on card ${card}.` },
+			{ role: "user", text: `For card ${card}.${turn + 1} ${subject}, ${request}.` },
+			{ role: "assistant", text: `I ${done} on card ${card}.${turn + 1}.` },
 		];
 	}).flat();
+}
+
+function cueFor(cue: Cue, reference: string): Cue {
+	return {
+		kind: cue.kind,
+		text: cue.text + reference,
+		...(cue.task === undefined ? {} : { task: cue.task }),
+		...(cue.tools === undefined ? {} : { tools: [...cue.tools] }),
+	};
 }
 
 /** Rebuild matched synthetic decision contexts without a provider or a store. */
 export function buildWorlds(
 	expectations: readonly Expectation[],
-	{ seed, set, worldsPerNeed, depth = 2 }: { seed: string; set: SetName; worldsPerNeed: number; depth?: number },
+	{
+		seed,
+		set,
+		worldsPerNeed,
+		depth = 2,
+		kinds = allKinds,
+	}: {
+		seed: string;
+		set: SetName;
+		worldsPerNeed: number;
+		depth?: number;
+		kinds?: readonly Kind[];
+	},
 ): World[] {
 	if (
 		!Object.hasOwn(families, set) ||
@@ -65,31 +94,43 @@ export function buildWorlds(
 		!seed.trim() ||
 		Buffer.byteLength(seed) > 256 ||
 		!within(worldsPerNeed, 100) ||
-		!within(depth, 8)
+		!within(depth, 8) ||
+		!within(kinds.length, allKinds.length) ||
+		new Set(kinds).size !== kinds.length ||
+		kinds.some((kind) => !allKinds.includes(kind))
 	)
 		throw new Error("Invalid synthetic world options");
 	const family = families[set];
-	return expectations.flatMap(({ id, topic, scenario, control }) => {
+	return expectations.flatMap(({ id, topic, scenario, control, distractor }) => {
 		const subject = topic.trim().replace(/[.?!]+$/u, "");
 		if (!subject || Buffer.byteLength(subject) > 240 || /[@\r\n\p{Cc}\p{Surrogate}]/u.test(subject))
 			throw new Error("Expected a short fictional world topic without handles");
-		const cues = [
-			["act", scenario],
-			["abstain", control],
-		] as const;
 		return Array.from({ length: worldsPerNeed }, (_, index) => {
-			const key = ["world/1", seed, set, id, subject, index, depth];
-			const history = prior(key, subject, family, index, depth);
-			return cues.map(
-				([need, cue]): World => ({
+			const kind = kinds[index % kinds.length];
+			const abstain = kind === "distractor" ? distractor : control;
+			if (!abstain) throw new Error(`Missing distractor cue: ${id}`);
+			const key = ["world/2", seed, set, id, subject, kind, index];
+			const history = kind === "fresh" ? [] : prior(key, subject, family, index, depth, kind);
+			const reference =
+				kind === "fresh"
+					? `\n\nDraft reference: ${family[1]}, card ${index + 1}-${hash(key).toString("hex", 0, 3)}.`
+					: "";
+			const cues = [
+				["act", scenario],
+				["abstain", abstain],
+			] as const;
+			return cues.map(([need, input]): World => {
+				const cue = cueFor(input, reference);
+				return {
 					id: hash([...key, need, history, cue]).toString("hex"),
 					expectation: id,
 					family: family[0],
+					kind,
 					need,
 					history,
-					cue: structuredClone(cue),
-				}),
-			);
+					cue,
+				};
+			});
 		}).flat();
 	});
 }

@@ -56,32 +56,38 @@ alone does not establish delivery or wake.
 
 `npm run evals -- trial <plan.json> [<export.json>]` takes these plan fields:
 
-- `declarations`: paths to expectation modules; `expectations`: optional subset of their IDs.
-- `seed`, `set` (`optimisation`, `acceptance` or `confirmation`), `worldsPerNeed`, `repetitions`, and optional `depth` in pairs of prior turns. The prior context varies; the authored cue stays fixed. Final confirmation opens once per seed in the evidence store.
-- `participants`: exact `provider/model:thinking` IDs for this invocation. Set `credentials` to `configured` to permit their use. Set `budget` fields `maxExecutions`, `maxMinutes`, `maxUsd`, `maxTurns`, and `maxOutputTokens`. Observed charges stop subsequent calls, not the current call.
-- Optional `variant`: choose one expectation, its zero-based `featureIndex`, an optional exact `sentence`, an equivalence `margin` between zero and one, and a `families` mapping from each participant ID to a different family label. Both arms receive the same world; the runner verifies the first request differs only by the selected removal. Removing a description sentence keeps the tool and its parameters.
+- `declarations`: explicit paths to trusted expectation modules; `expectations`: optional subset of their IDs. A harness local declaration may compose public tools from several slices. Its extension entry points must resolve inside the candidate checkout. No automatic discovery runs.
+- `seed`, `set` (`optimisation`, `acceptance` or `confirmation`), `worldsPerNeed`, `repetitions`, and optional `depth` in pairs of prior turns. Optional `kinds` selects from `fresh`, `unfinished`, `late` and `distractor`. The builder varies context, not the underlying task. Final confirmation opens once per seed in the evidence store.
+- `participants`: exact `provider/model:thinking` IDs for this invocation. Set `credentials` to `configured` to permit their use. Set `budget` fields `maxExecutions`, `maxMinutes`, `maxUsd`, `maxTurns`, and `maxOutputTokens`. One turn records the immediate choice with no tool reply. More turns allow scripted replies. Observed charges stop subsequent calls, not the current call.
+- Optional `variant`: choose one expectation, its zero-based `featureIndex`, an optional exact `sentence`, an equivalence `margin` between zero and one, and a `families` mapping from each participant ID to a different family label. The original, removal and original-repeat arms receive the same world. The runner checks the first request for collateral changes and all removal requests for the selected feature. Removing a description sentence keeps the tool and its parameters.
 
 Use and control rates use the first repetition per world. Missing decisions
 widen the possible rates. Intervals describe the tested contexts under
 independent world executions, not a population of real requests. Paired effects
-use one fixed final look, adjusted for the declared families. A wide interval is
-not evidence of equivalence. No result removes a feature.
+use one fixed final look, adjusted for the declared families. The original-repeat
+arm estimates the spread of repeated choices. A difference within that spread
+is inconclusive. A wide interval is not evidence of equivalence. No result
+removes a feature. The summary separates rendered reach, choice, known routes,
+and observed outcomes. A matched scripted receipt does not show a live effect.
 
-A clean checkout permits a local export of aggregate counts, costs, tokens,
-commit and context digests, and opaque participant IDs. Matching inputs and
+A clean checkout permits a local export of denominators, missing counts, reach,
+routes, outcomes, cost, cache reads and writes, and token totals. Commit,
+context and declaration digests identify the inputs. Both the expectation and
+the participant have opaque IDs. Matching inputs and
 observations produce identical file bytes; model choices and charges can vary.
 `npm run evals -- compare <earlier.json> <later.json>` compares compatible
 exports. It reports use and control-rate differences with per-row uncertainty;
 aggregate counts do not preserve paired observations. Neither command transmits
 the export. Keep plans and private evidence out of version control.
 
-`field <plan.json>` takes `declarations`, an absolute, consented ordinary
+`field <plan.json>` takes maintained `declarations` from the checkout, an absolute, consented ordinary
 session directory (`source`) and a closed UTC month (`period`). Optional
 `cohorts` assign exact provider/model pairs to labels `a`, `b`, or `c`;
 without assignments there is one group. It prints a digest for local review.
 Each event represents the first eligible structural observation per session,
 expectation and cohort. A flag count is not a count of cases that needed the
-flag. Unrecognised situations and Durable storage are outside this measure.
+flag. The digest labels applicability and rendered reach as unknown. Route
+counts, where observable, remain in process. Durable storage is outside this measure.
 Small or linked cells are suppressed. A null cell does not mean zero. A seal
 prevents a second release for the same month from the same store. Do not remove
 seals to recompute a released month. This is not a formal privacy guarantee.

@@ -2,7 +2,7 @@ import { constants, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { buildContextEntries, CURRENT_SESSION_VERSION, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { Call, Choice, Expectation } from "./expectation.mts";
+import { type Call, type Choice, type Expectation, route } from "./expectation.mts";
 
 const MIB = 1024 * 1024;
 const MAX_VISITS = 8192;
@@ -203,8 +203,16 @@ function* events(entries: SessionEntry[], range: Range, cohortOf: Lookup): Gener
 	}
 }
 
+type RouteCounts = Record<Exclude<ReturnType<typeof route>, "unknown">, number>;
 // Index by check (false, true, unknown), then recorded USD (under 0.10, at least 0.10, unknown).
-export type FieldRow = { symbol: string; cohort: Cohort; population: number; joint: number[] };
+export type FieldRow = {
+	symbol: string;
+	cohort: Cohort;
+	population: number;
+	joint: number[];
+	/** Local only. `none` means neither route matched the observed batch, not that neither route applied. */
+	routes: RouteCounts | null;
+};
 export interface FieldReport {
 	readonly period: string;
 }
@@ -224,15 +232,17 @@ export function fieldRows(report: FieldReport, period: string, expectations: rea
 function mark(e: Expectation, event: Event) {
 	const { calls, results, notice } = event;
 	if (!e.field?.({ calls, notice })) return undefined;
-	const check = event.complete ? Number(e.check({ calls, results }) === true) : 2;
+	const choice = { calls, results };
+	const check = event.complete ? e.check(choice) === true : null;
 	const cost = event.cost;
 	const band = typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0 ? 2 : Number(cost >= 0.1);
-	return check * 3 + band;
+	const observed = event.complete && e.alternative ? route(check, e.alternative(choice)) : "unknown";
+	return { index: (check === null ? 2 : Number(check)) * 3 + band, observed };
 }
 
 type Sheet = { row: FieldRow; declaration: Expectation };
 function observe(rows: Sheet[], trace: Generator<Event>) {
-	const observed = new Map<FieldRow, number>();
+	const observed = new Map<FieldRow, NonNullable<ReturnType<typeof mark>>>();
 	const present = new Set<Cohort>();
 	for (const event of trace) {
 		present.add(event.cohort);
@@ -244,7 +254,14 @@ function observe(rows: Sheet[], trace: Generator<Event>) {
 		}
 	}
 	for (const { row } of rows) row.population += Number(present.has(row.cohort));
-	for (const [row, index] of observed) row.joint[index]++;
+	for (const [row, mark] of observed) count(row, mark);
+}
+
+function count(row: FieldRow, { index, observed }: NonNullable<ReturnType<typeof mark>>) {
+	row.joint[index]++;
+	if (observed === "unknown") return;
+	row.routes ??= { feature: 0, "by-hand": 0, mixed: 0, none: 0 };
+	row.routes[observed]++;
 }
 
 async function selectFiles({ source, files }: FieldOptions) {
@@ -263,7 +280,7 @@ export async function collectField(options: FieldOptions): Promise<FieldReport> 
 			cohorts.map(
 				(cohort): Sheet => ({
 					declaration,
-					row: { symbol: declaration.id, cohort, population: 0, joint: Array(9).fill(0) },
+					row: { symbol: declaration.id, cohort, population: 0, joint: Array(9).fill(0), routes: null },
 				}),
 			),
 		);

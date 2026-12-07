@@ -28,7 +28,7 @@ async function field(path: string, checkout: string) {
 		)
 			throw new Error();
 		const { source, period } = p;
-		const expectations = (await declarations(checkout, strings(p.declarations, "declarations"))).map((d) => d.e);
+		const expectations = (await declarations(checkout, strings(p.declarations, "declarations"), true)).map((d) => d.e);
 		const output = await sealDigest(
 			{ evidenceRoot: fixedEvidenceRoot(checkout), commit: candidateRevision(checkout), period, expectations },
 			() => collectField({ source, period, expectations, cohorts: p.cohorts as FieldOptions["cohorts"] }),
@@ -84,8 +84,10 @@ export async function runInstrument(
 			set: summary.setDigest,
 			split: summary.set,
 			variant: summary.variantDigest,
+			versions: summary.versions,
 			baseline: summary.baseline,
 			removed: summary.removed,
+			noise: summary.noise,
 		});
 	}
 	return { output: JSON.stringify(summary, null, 2), ok: summary.complete };

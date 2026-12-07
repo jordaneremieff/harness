@@ -10,25 +10,46 @@ interface Count {
 	used: number;
 	missing: number;
 }
-export interface Group {
+const routeKeys = ["feature", "by-hand", "mixed", "none", "unknown"] as const;
+type Routes = Record<(typeof routeKeys)[number], number>;
+interface Reach {
+	observed: number;
+	present: number;
+}
+
+interface Totals {
+	attempted: number;
+	scheduled: number;
+	observedOutcomes: number;
+	passes: number;
+	costPerSuccess: number | null;
+	tokens: number | null;
+	cost: number | null;
+	cacheRead: number | null;
+	cacheWrite: number | null;
+	reach: Reach;
+	routes: Routes;
+}
+
+export interface Group extends Totals {
 	expectation: string;
 	participant: string;
 	uptake: { required: Count; control: Count };
-	tokens: number | null;
-	cost: number | null;
 }
 export interface ExportInput {
 	commit: string;
 	set: string;
 	split: SetName;
 	variant: string | null;
+	versions: Record<string, string>;
 	baseline: readonly Group[];
 	removed?: readonly Group[];
+	noise?: readonly Group[];
 }
 
-type Arm = "baseline" | "removed";
-type Row = Group & { arm: Arm };
-type TrialExport = Pick<ExportInput, "commit" | "set" | "split" | "variant"> & { version: 1; rows: Row[] };
+type Arm = "baseline" | "removed" | "noise";
+type Row = Group & { arm: Arm; expectationVersion: string };
+type TrialExport = Pick<ExportInput, "commit" | "set" | "split" | "variant"> & { version: 2; rows: Row[] };
 type Interval = [number, number];
 const sha256 = /^[a-f0-9]{64}$/u;
 
@@ -51,33 +72,103 @@ function nonnegative(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : invalid();
 }
 
+function integer(value: unknown): number {
+	const number = nonnegative(value);
+	return Number.isSafeInteger(number) ? number : invalid();
+}
+
+function nullable(value: unknown, check: (v: unknown) => number): number | null {
+	return value === null ? null : check(value);
+}
+
 function count(value: unknown): Count {
 	const raw = fields(value, ["worlds", "used", "missing"]);
-	const worlds = nonnegative(raw.worlds);
-	const used = nonnegative(raw.used);
-	const missing = nonnegative(raw.missing);
-	if (![worlds, used, missing].every(Number.isSafeInteger) || used > worlds - missing) return invalid();
+	const worlds = integer(raw.worlds);
+	const used = integer(raw.used);
+	const missing = integer(raw.missing);
+	if (used > worlds - missing) return invalid();
 	return { worlds, used, missing };
 }
 
+const totalKeys = [
+	"attempted",
+	"scheduled",
+	"observedOutcomes",
+	"passes",
+	"costPerSuccess",
+	"tokens",
+	"cost",
+	"cacheRead",
+	"cacheWrite",
+	"reach",
+	"routes",
+] as const satisfies readonly (keyof Totals)[];
+
+function projectRoutes(routes: Routes): Routes {
+	return {
+		feature: integer(routes.feature),
+		"by-hand": integer(routes["by-hand"]),
+		mixed: integer(routes.mixed),
+		none: integer(routes.none),
+		unknown: integer(routes.unknown),
+	};
+}
+
+function projectTotals(group: Totals): Totals {
+	const { observed, present } = group.reach;
+	return {
+		attempted: integer(group.attempted),
+		scheduled: integer(group.scheduled),
+		observedOutcomes: integer(group.observedOutcomes),
+		passes: integer(group.passes),
+		costPerSuccess: nullable(group.costPerSuccess, nonnegative),
+		cost: nullable(group.cost, nonnegative),
+		tokens: nullable(group.tokens, integer),
+		cacheRead: nullable(group.cacheRead, integer),
+		cacheWrite: nullable(group.cacheWrite, integer),
+		reach: { observed: integer(observed), present: integer(present) },
+		routes: projectRoutes(group.routes),
+	};
+}
+
+function checkDenominators(t: Totals, required: Count, control: Count): void {
+	if (
+		t.attempted > t.scheduled ||
+		t.observedOutcomes > t.attempted ||
+		t.passes > t.observedOutcomes ||
+		(t.passes === 0 && t.costPerSuccess !== null) ||
+		required.worlds > t.scheduled - control.worlds ||
+		required.worlds - required.missing > t.attempted - (control.worlds - control.missing)
+	)
+		invalid();
+	const worlds = required.worlds + control.worlds;
+	if (t.reach.present > t.reach.observed || t.reach.observed > Math.min(worlds, t.attempted)) invalid();
+	if (routeKeys.reduce((n, key) => n + t.routes[key], 0) !== worlds) invalid();
+}
+
 function row(value: unknown): Row {
-	const { arm, expectation, participant, uptake, tokens, cost } = fields(value, [
+	const { arm, expectation, expectationVersion, participant, uptake, ...rest } = fields(value, [
 		"arm",
 		"expectation",
+		"expectationVersion",
 		"participant",
 		"uptake",
-		"tokens",
-		"cost",
+		...totalKeys,
 	]);
-	if (arm !== "baseline" && arm !== "removed") return invalid();
+	if (arm !== "baseline" && arm !== "removed" && arm !== "noise") return invalid();
 	const { required, control } = fields(uptake, ["required", "control"]);
+	const counts = { required: count(required), control: count(control) };
+	fields(rest.reach, ["observed", "present"]);
+	fields(rest.routes, routeKeys);
+	const totals = projectTotals(rest as unknown as Totals);
+	checkDenominators(totals, counts.required, counts.control);
 	return {
 		arm,
-		expectation: checkedString(expectation, /^[a-z][a-z0-9-]{0,63}$/u),
+		expectation: checkedString(expectation, sha256),
+		expectationVersion: checkedString(expectationVersion, sha256),
 		participant: checkedString(participant, sha256),
-		uptake: { required: count(required), control: count(control) },
-		tokens: tokens === null ? null : nonnegative(tokens),
-		cost: cost === null ? null : nonnegative(cost),
+		uptake: counts,
+		...totals,
 	};
 }
 
@@ -98,11 +189,16 @@ function parse(value: unknown): TrialExport {
 		"version",
 		"rows",
 	]);
-	if (version !== 1 || !Array.isArray(rows)) return invalid();
+	if (version !== 2 || !Array.isArray(rows)) return invalid();
 	if (split !== "optimisation" && split !== "acceptance" && split !== "confirmation") return invalid();
 	const sorted = rows.map(row).sort((a, b) => (key(a) < key(b) ? -1 : Number(key(a) !== key(b))));
-	if (sorted.some((r, i) => (r.arm === "removed" && variant === null) || (i > 0 && key(r) === key(sorted[i - 1]))))
+	if (sorted.some((r, i) => (r.arm !== "baseline" && variant === null) || (i > 0 && key(r) === key(sorted[i - 1]))))
 		return invalid();
+	const versions = new Map<string, string>();
+	for (const r of sorted) {
+		if ((versions.get(r.expectation) ?? r.expectationVersion) !== r.expectationVersion) return invalid();
+		versions.set(r.expectation, r.expectationVersion);
+	}
 	return {
 		version,
 		split,
@@ -117,23 +213,31 @@ function projectCount({ worlds, used, missing }: Count): Count {
 	return { worlds, used, missing };
 }
 
+function digest(value: string): string {
+	return createHash("sha256").update(value).digest("hex");
+}
+
 function participantDigest(id: string): string {
 	try {
-		return createHash("sha256").update(parseParticipant(id).id).digest("hex");
+		return digest(parseParticipant(id).id);
 	} catch {
 		return invalid();
 	}
 }
 
-function project(groups: readonly Group[], arm: Arm) {
-	return groups.map(({ expectation, participant, uptake, tokens, cost }) => ({
-		arm,
-		expectation,
-		tokens,
-		cost,
-		participant: participantDigest(participant),
-		uptake: { required: projectCount(uptake.required), control: projectCount(uptake.control) },
-	}));
+function project(groups: readonly Group[], arm: Arm, versions: Record<string, string>): Row[] {
+	return groups.map((group) => {
+		const { expectation, participant, uptake } = group;
+		if (!Object.hasOwn(versions, expectation)) return invalid();
+		return {
+			arm,
+			expectation: digest(checkedString(expectation, /^[a-z][a-z0-9-]{0,63}$/u)),
+			expectationVersion: checkedString(versions[expectation], sha256),
+			participant: participantDigest(participant),
+			uptake: { required: projectCount(uptake.required), control: projectCount(uptake.control) },
+			...projectTotals(group),
+		};
+	});
 }
 
 function canonical(value: unknown): string {
@@ -149,15 +253,20 @@ function canonical(value: unknown): string {
 }
 
 /** The trial caller must verify it measured the clean checkout named by commit. */
-export function writeExport(path: string, { commit, set, split, variant, baseline, removed = [] }: ExportInput): void {
+export function writeExport(path: string, input: ExportInput): void {
+	const { commit, set, split, variant, versions, baseline, removed = [], noise = [] } = input;
 	const data = canonical(
 		parse({
 			commit,
 			set,
 			split,
 			variant,
-			version: 1,
-			rows: [...project(baseline, "baseline"), ...project(removed, "removed")],
+			version: 2,
+			rows: [
+				...project(baseline, "baseline", versions),
+				...project(removed, "removed", versions),
+				...project(noise, "noise", versions),
+			],
 		}),
 	);
 	const parent = dirname(path);
@@ -213,6 +322,10 @@ function difference(left: Count, right: Count) {
 	};
 }
 
+function measures({ expectationVersion, uptake, ...row }: Row) {
+	return { expectationVersion, uptake, ...projectTotals(row) };
+}
+
 /** Compare aggregate rates, not per-world paired observations. Intervals are per row. */
 export function compareExports(leftPath: string, rightPath: string) {
 	const left = read(leftPath);
@@ -226,16 +339,16 @@ export function compareExports(leftPath: string, rightPath: string) {
 	const rows = keys.map((id) => {
 		const a = earlier.get(id);
 		const b = later.get(id);
-		if (!a && b) return { ...label(b), status: "right-only" as const };
-		if (!b && a) return { ...label(a), status: "left-only" as const };
+		if (!a && b) return { ...label(b), status: "right-only" as const, right: measures(b) };
+		if (!b && a) return { ...label(a), status: "left-only" as const, left: measures(a) };
 		if (!a || !b) return invalid();
+		const raw = { ...label(a), left: measures(a), right: measures(b) };
+		if (a.expectationVersion !== b.expectationVersion) return { ...raw, status: "version-changed" as const };
 		return {
-			...label(a),
+			...raw,
 			status: "matched" as const,
 			use: difference(a.uptake.required, b.uptake.required),
 			overuse: difference(a.uptake.control, b.uptake.control),
-			cost: { left: a.cost, right: b.cost },
-			tokens: { left: a.tokens, right: b.tokens },
 		};
 	});
 	return {

@@ -48,10 +48,16 @@ supplies a verdict.
 
 Put a declaration beside its feature when the question is whether a model
 chooses to use it. Stage a scenario that calls for the feature and a control
-that does not. Name the candidate tools, public guidance and scripted replies.
-Check structured calls and results. Provide matching and non-matching examples.
-Use a separate outcome check only for a result the trial observes. A workaround
-match nominates a case for review; it does not establish failure.
+that does not. Add a distractor that makes the wrong choice plausible. Name
+the candidate tools, public guidance and scripted replies. Check structured
+calls and results. Provide matching and non-matching examples. Identify an
+alternative route when the trace distinguishes one. State the rule for a
+removal proposal before the run.
+
+For a claim about a change to the world, check the end state separately from
+the choice and allow valid alternative paths to succeed. A flag is observable;
+its delivery effect is unknown without separate evidence. A workaround match
+nominates a case for review; it does not establish failure.
 
 An optional field predicate selects a structural event. The event does not
 establish that the situation called for the feature. Keep participant and

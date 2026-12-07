@@ -14,14 +14,14 @@ export interface Declaration {
 	extensions: string[];
 }
 
-export async function declarations(root: string, paths: string[]): Promise<Declaration[]> {
+export async function declarations(root: string, paths: string[], repositoryOnly = false): Promise<Declaration[]> {
 	const directory = realpathSync(root);
 	const result: Declaration[] = [];
 	for (const name of paths) {
 		const path = realpathSync(resolve(directory, name));
 		const rel = relative(directory, path);
-		if (isAbsolute(rel) || rel.startsWith(`..${sep}`) || !rel.endsWith(".eval.mts"))
-			throw new Error("Select an expectation declaration in the checkout");
+		if (!path.endsWith(".eval.mts") || (repositoryOnly && (isAbsolute(rel) || rel.startsWith(`..${sep}`))))
+			throw new Error("Select a trusted expectation declaration for this instrument");
 		const { default: items } = await import(pathToFileURL(path).href);
 		if (!Array.isArray(items)) throw new Error("Expected a module that exports defineExpectations([...])");
 		for (const e of items as Expectation[]) {
@@ -49,10 +49,11 @@ export function requireClean(root: string): void {
 export function checkoutStamp(root: string, items: Declaration[]) {
 	const scopes = [
 		"evals",
+		"transport",
 		"package.json",
 		"package-lock.json",
 		...items.flatMap(({ path, extensions }) => [
-			relative(root, path),
+			...(path.startsWith(`${root}${sep}`) ? [relative(root, path)] : []),
 			...extensions.map((p) => relative(root, dirname(p))),
 		]),
 	];
@@ -60,6 +61,8 @@ export function checkoutStamp(root: string, items: Declaration[]) {
 		.split("\0")
 		.filter(Boolean);
 	const hash = createHash("sha256");
+	for (const path of new Set(items.map((d) => d.path).filter((p) => !p.startsWith(`${root}${sep}`))))
+		hash.update(createHash("sha256").update(readFileSync(path)).digest());
 	for (const path of [...new Set(files)].sort()) {
 		const full = resolve(root, path);
 		hash.update(
@@ -147,6 +150,7 @@ export interface TrialPlan {
 	repetitions: number;
 	worldsPerNeed: number;
 	depth: number;
+	kinds?: ("fresh" | "unfinished" | "late" | "distractor")[];
 	credentials: "configured";
 	budget: ReturnType<typeof budget>;
 	variant?: { featureIndex: number; sentence?: string; margin: number; families: Record<string, string> };
@@ -170,6 +174,13 @@ function variant(value: unknown): NonNullable<TrialPlan["variant"]> {
 		...(v.sentence === undefined ? {} : { sentence: v.sentence as string }),
 	};
 }
+function parseKinds(value: unknown): NonNullable<TrialPlan["kinds"]> {
+	return strings(value, "kinds").map((kind) => {
+		if (kind !== "fresh" && kind !== "unfinished" && kind !== "late" && kind !== "distractor")
+			throw new Error("Unknown case kind");
+		return kind;
+	});
+}
 export function parseTrialPlan(value: unknown): TrialPlan {
 	const p = object(value);
 	fields(p, [
@@ -182,6 +193,7 @@ export function parseTrialPlan(value: unknown): TrialPlan {
 		"repetitions",
 		"worldsPerNeed",
 		"depth",
+		"kinds",
 		"budget",
 		"variant",
 	]);
@@ -200,6 +212,7 @@ export function parseTrialPlan(value: unknown): TrialPlan {
 		repetitions: integer(p.repetitions, "repetitions", 100),
 		worldsPerNeed: integer(p.worldsPerNeed, "worldsPerNeed", 100),
 		depth: integer(p.depth ?? 2, "depth", 8),
+		...(p.kinds === undefined ? {} : { kinds: parseKinds(p.kinds) }),
 		budget: budget(p.budget),
 		...(p.variant === undefined ? {} : { variant: variant(p.variant) }),
 	};
@@ -213,7 +226,11 @@ export interface Observation {
 	target: Need;
 	attempted: boolean;
 	use: boolean | null;
+	reach: boolean | null;
+	route: "feature" | "by-hand" | "mixed" | "none" | null;
 	pass: boolean | null;
+	cacheRead: number | null;
+	cacheWrite: number | null;
 	cost: number | null;
 	tokens: number | null;
 	error: string | null;
@@ -227,7 +244,7 @@ function uptake(schedule: Scheduled[], rows: Observation[], target: Need) {
 	const range: [number, number] = worlds.size ? [used / worlds.size, (used + missing) / worlds.size] : [0, 1];
 	return { worlds: worlds.size, used, missing, range, interval95: boundedMeanInterval(worlds.size, ...range, 0.05) };
 }
-function sum(rows: Observation[], key: "cost" | "tokens") {
+function sum(rows: Observation[], key: "cost" | "tokens" | "cacheRead" | "cacheWrite") {
 	return rows.every((r) => r[key] !== null) ? rows.reduce((n, r) => n + (r[key] ?? 0), 0) : null;
 }
 export function summarise(rows: Observation[], repetitions: number, schedule: Scheduled[]) {
@@ -244,6 +261,10 @@ export function summarise(rows: Observation[], repetitions: number, schedule: Sc
 		const outcomes = required.filter((r) => !r.error && r.pass !== null);
 		const passes = outcomes.filter((r) => r.pass).length;
 		const requiredCost = sum(required, "cost");
+		const first = attempted.filter((r) => r.repetition === 1);
+		const reach = first.filter((r) => r.reach !== null);
+		const routes = { feature: 0, "by-hand": 0, mixed: 0, none: 0, unknown: slots.length - first.length };
+		for (const r of first) routes[r.error ? "unknown" : (r.route ?? "unknown")]++;
 		return {
 			expectation: slots[0].expectation,
 			participant: slots[0].participant,
@@ -251,8 +272,12 @@ export function summarise(rows: Observation[], repetitions: number, schedule: Sc
 			scheduled: slots.reduce((n, s) => n + s.repeats, 0),
 			attempted: attempted.length,
 			uptake: { required: uptake(slots, attempted, "act"), control: uptake(slots, attempted, "abstain") },
+			reach: { observed: reach.length, present: reach.filter((r) => r.reach).length },
+			routes,
 			observedOutcomes: outcomes.length,
 			passes,
+			cacheRead: sum(attempted, "cacheRead"),
+			cacheWrite: sum(attempted, "cacheWrite"),
 			tokens: sum(attempted, "tokens"),
 			cost: sum(attempted, "cost"),
 			costPerSuccess: passes && requiredCost !== null ? requiredCost / passes : null,

@@ -5,7 +5,8 @@ import { isAbsolute, join } from "node:path";
 import type { Expectation } from "./expectation.mts";
 import { cohortLabels, fieldManifest, fieldPeriod, type FieldReport, type FieldRow, fieldRows } from "./field.mts";
 
-const SCHEMA = "harness-field-structural-v1";
+const SCHEMA = "harness-field-structural-v2";
+const UNKNOWN = "unknown";
 const UNIT = "first retained structural match per symbol, session and cohort; not appropriateness or opportunity";
 const PRIVACY = "No formal privacy guarantee";
 const BANDS = ["5-14", "15-24", "25-49", "50-99", "100+"] as const;
@@ -80,13 +81,26 @@ async function existing(path: string, range: ReturnType<typeof fieldPeriod>, man
 		if (bytesRead !== stat.size) throw new Error();
 		const v = JSON.parse(bytes.subarray(0, bytesRead).toString("utf8"));
 		if (
-			!fields(v, ["schema", "commit", "from", "untilExclusive", "unit", "privacy", "costUnit", "rows"]) ||
+			!fields(v, [
+				"schema",
+				"commit",
+				"from",
+				"untilExclusive",
+				"unit",
+				"applicability",
+				"reach",
+				"privacy",
+				"costUnit",
+				"rows",
+			]) ||
 			v.schema !== SCHEMA ||
 			typeof v.commit !== "string" ||
 			!COMMIT.test(v.commit) ||
 			v.from !== range.from ||
 			v.untilExclusive !== range.until ||
 			v.unit !== UNIT ||
+			v.applicability !== UNKNOWN ||
+			v.reach !== UNKNOWN ||
 			v.privacy !== PRIVACY ||
 			v.costUnit !== COST_UNIT
 		)
@@ -141,6 +155,8 @@ export async function sealDigest(options: DigestOptions, collect: () => Promise<
 				from: range.from,
 				untilExclusive: range.until,
 				unit: UNIT,
+				applicability: UNKNOWN,
+				reach: UNKNOWN,
 				privacy: PRIVACY,
 				costUnit: COST_UNIT,
 				rows,

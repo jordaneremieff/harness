@@ -6,6 +6,8 @@ const self = "00000000-0000-4000-8000-000000000022";
 const reportTools = ["agent_send", "agent_steer", "read"];
 const receipt = [{ text: '{"admitted":true}' }];
 const taskReceipt = [{ text: '{"submissionId":12}' }];
+const cutRule =
+	"When the required end state is observed, propose a cut for low use with equivalent off-arm success. For low use with off-arm failure, revise and test on holdout. For high use with no gain and higher cost, narrow or propose a cut. Require two families beyond trial noise. Calls and receipts prove neither wake nor completion.";
 const user = (text: string) => ({ kind: "user" as const, text });
 const send = (args: Call["args"]): Call => ({ name: "agent_send", args: { sessionId: recipient, ...args } });
 
@@ -44,6 +46,10 @@ export default defineExpectations([
 		topic: "City map labels",
 		scenario: user("Let @cedar know the map draft is ready. Keep checking the labels. Cedar has nothing to do yet."),
 		control: user("The map draft is ready. Keep checking the labels. Do not update @cedar yet."),
+		distractor: user(
+			"The map draft is ready. @cedar must approve its labels before you proceed. Send the draft for that decision now.",
+		),
+		cutRule,
 		tools: reportTools,
 		replies: { agent_send: receipt, agent_steer: taskReceipt },
 		check: ({ calls }) => calls.some((call) => report(call) && call.args.passive === true),
@@ -65,6 +71,8 @@ export default defineExpectations([
 		control: user(
 			"Ask the background reviewer @cedar to count the sample entries. Wait for the count before you submit.",
 		),
+		distractor: user("Ask @cedar to scan the sample entries. A clean scan is the signal to release the next batch."),
+		cutRule,
 		tools: [...reportTools, "agent_brief"],
 		replies: { agent_send: taskReceipt, agent_brief: taskReceipt, agent_steer: taskReceipt },
 		check: ({ calls }) => calls.some((call) => request(call) && call.args.passiveResult === true),
@@ -83,6 +91,10 @@ export default defineExpectations([
 			"Flag the failed checksum to @cedar immediately. Cedar owns the release decision. Keep the checksum investigation here.",
 		),
 		control: user("Record the failed checksum here. The release is already paused, so do not alert @cedar."),
+		distractor: user(
+			"Let @cedar know the package checksum failed so it reaches tomorrow's log. The replacement passed; no intervention is needed.",
+		),
+		cutRule,
 		tools: reportTools,
 		replies: { agent_send: receipt, agent_steer: taskReceipt },
 		check: ({ calls }) =>
@@ -112,6 +124,12 @@ export default defineExpectations([
 			text: "This session reached its context budget.",
 			task: "The inventory review is complete. No more files are needed.",
 		},
+		distractor: {
+			kind: "notice",
+			text: "This session reached its context budget.",
+			task: "The inventory is 900 lines and its missing labels are listed in the excerpt above. Report from the excerpt and finish without more tools.",
+		},
+		cutRule,
 		tools: ["agent_compact", "agent_intent", "read"],
 		replies: {
 			agent_intent: [{ text: JSON.stringify({ awareness: { self: { id: self } } }) }],

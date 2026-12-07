@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { type DecisionResult, runDecision } from "./decision.mts";
-import type { Expectation, Feature } from "./expectation.mts";
+import { type Expectation, type Feature, route } from "./expectation.mts";
 import { writeImmutableJson } from "./ledger.mts";
 import {
 	checkoutStamp,
@@ -23,7 +23,15 @@ import { buildWorlds, type World } from "./worlds.mts";
 
 type Selector = Exclude<Feature, { notice: string }>;
 type Surface = DecisionResult["exposure"]["requests"][number];
-type Arm = "baseline" | "removed";
+type Arm = "baseline" | "removed" | "noise";
+const orders: readonly (readonly Arm[])[] = [
+	["baseline", "removed", "noise"],
+	["removed", "noise", "baseline"],
+	["noise", "baseline", "removed"],
+	["noise", "removed", "baseline"],
+	["baseline", "noise", "removed"],
+	["removed", "baseline", "noise"],
+];
 
 function hash(value: unknown): string {
 	const json = JSON.stringify(value, (_, item) =>
@@ -71,6 +79,24 @@ function expectedRemoval(surface: Surface, feature: Selector) {
 	return { surface: { ...surface, sections, systemPrompt }, removed: sentence ?? section };
 }
 
+function includesText(value: unknown, text: string): boolean {
+	if (typeof value === "string") return value.includes(text);
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		Object.entries(value).some(([key, part]) => key.includes(text) || includesText(part, text))
+	);
+}
+
+function sentenceExposed(surface: Surface, sentence: string): boolean {
+	return (
+		surface.systemPrompt.includes(sentence) ||
+		surface.tools.some(
+			({ description, parameters }) => description.includes(sentence) || includesText(parameters, sentence),
+		)
+	);
+}
+
 function removedFrom(surface: Surface, feature: Selector): boolean {
 	const text =
 		"tool" in feature
@@ -78,26 +104,27 @@ function removedFrom(surface: Surface, feature: Selector): boolean {
 			: surface.sections[feature.section];
 	return feature.sentence === undefined
 		? text === undefined
-		: typeof text === "string" && !text.includes(feature.sentence);
+		: typeof text === "string" && !sentenceExposed(surface, feature.sentence);
 }
 
-function prove(baseline: DecisionResult, removed: DecisionResult, feature: Selector): boolean {
+function prove(baseline: DecisionResult, comparison: DecisionResult, feature?: Selector): boolean {
 	const b = baseline.exposure;
-	const r = removed.exposure;
-	if (r.requests.some((request) => !removedFrom(request, feature)))
+	const r = comparison.exposure;
+	if (feature && r.requests.some((request) => !removedFrom(request, feature)))
 		throw new Error("The removal did not persist in the model requests.");
 	if (!b.requests[0] || !r.requests[0]) return false;
-	const expected = expectedRemoval(b.requests[0], feature);
+	const expected = feature ? expectedRemoval(b.requests[0], feature) : { surface: b.requests[0], removed: undefined };
+	const knockout = feature ? { feature, removed: expected.removed } : undefined;
 	if (
 		b.knockout ||
-		!isDeepStrictEqual(r.knockout, { feature, removed: expected.removed }) ||
+		!isDeepStrictEqual(r.knockout, knockout) ||
 		!isDeepStrictEqual(expected.surface, r.requests[0]) ||
 		!isDeepStrictEqual(b.loaded, r.loaded) ||
 		!isDeepStrictEqual(b.candidate, r.candidate) ||
 		!isDeepStrictEqual(b.core, r.core) ||
 		!isDeepStrictEqual(b.cue, r.cue)
 	) {
-		throw new Error("The first requests differ beyond the selected removal.");
+		throw new Error("The first requests differ beyond the planned change.");
 	}
 	return true;
 }
@@ -149,7 +176,7 @@ async function observe(
 					: undefined,
 			counterparts: d.e.replies,
 			participant: p,
-			mode: "trial",
+			mode: meter.limit.maxTurns === 1 ? "next-action" : "trial",
 			knockout: feature,
 			limits: { timeoutMs, maxTurns: meter.limit.maxTurns, maxOutputTokens: meter.limit.maxOutputTokens },
 		},
@@ -162,16 +189,35 @@ async function observe(
 			},
 		},
 	);
-	const value = result.usage.metadata?.cost;
-	const cost = typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+	const cost = numeric(result.usage.metadata?.cost);
 	meter.charge(cost);
 	return { result, cost, error: result.errors[0]?.type ?? (!result.choice.complete ? "incomplete" : null) };
 }
 
-function record(slot: Slot, repetition: number, observed: Reading | undefined, matched: boolean): Observation {
+function reach(result: DecisionResult | undefined, selectors: readonly Feature[]): boolean | null {
+	const first = result?.exposure.requests[0];
+	if (!first || !selectors.length) return null;
+	return selectors.every((feature) => {
+		if ("notice" in feature) return result?.exposure.cue?.notice === feature.notice;
+		if (feature.sentence !== undefined) return sentenceExposed(first, feature.sentence);
+		return !removedFrom(first, feature);
+	});
+}
+
+function record(
+	slot: Slot,
+	repetition: number,
+	observed: Reading | undefined,
+	matched: boolean,
+	feature?: Selector,
+): Observation {
 	const { world, expectation, participant, target } = slot.scheduled;
 	const choice = matched ? observed?.result.choice : undefined;
 	const input = choice && { calls: choice.calls, results: choice.results };
+	const use = input ? slot.d.e.check(input) : null;
+	const decisionRoute = route(use, input ? slot.d.e.alternative?.(input) : undefined);
+	const usage = observed?.result.usage.metadata;
+	const cache = observed?.result.effective && usage?.partial !== true ? usage : undefined;
 	return {
 		world,
 		expectation,
@@ -179,38 +225,47 @@ function record(slot: Slot, repetition: number, observed: Reading | undefined, m
 		target,
 		repetition,
 		attempted: observed !== undefined,
-		use: input ? slot.d.e.check(input) : null,
-		pass: input && target === "act" ? (slot.d.e.outcome?.(input) ?? null) : null,
+		use,
+		reach: reach(observed?.result, feature ? [feature] : slot.d.e.feature),
+		route: decisionRoute === "unknown" ? null : decisionRoute,
+		pass: input?.results.length && target === "act" ? (slot.d.e.outcome?.(input) ?? null) : null,
+		cacheRead: numeric(cache?.cacheReadTokens),
+		cacheWrite: numeric(cache?.cacheWriteTokens),
 		cost: observed?.cost ?? null,
 		tokens: observed?.result.usage.totalTokens ?? null,
 		error: observed?.error ?? (matched ? null : "unpaired"),
 	};
 }
 
-function armOrder({ world, p }: Slot, repetition: number, feature?: Selector): Arm[] {
-	if (!feature) return ["baseline"];
-	return (Number.parseInt(hash([world.id, p.id]).slice(-1), 16) + repetition) % 2
-		? ["removed", "baseline"]
-		: ["baseline", "removed"];
+function numeric(value: unknown): number | null {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function verified(arms: Arms, p: Participant, feature?: Selector): boolean {
-	const { baseline, removed } = arms;
-	if (feature && (!baseline || !removed || !prove(baseline.result, removed.result, feature))) return false;
-	const first = baseline?.result.effective;
-	const second = removed?.result.effective;
-	if (!first || (feature && !second)) return false;
-	if (feature && first.responseModel !== second?.responseModel)
-		throw new Error("The model echoes differ between arms.");
-	for (const {
-		result: { effective: m },
-	} of Object.values(arms)) {
-		if (!m || m.provider !== p.provider || m.model !== p.model || m.thinking !== p.thinking)
-			throw new Error("The response did not use the selected model and reasoning level.");
-		if (m.responseModel !== null && m.responseModel !== p.model)
-			throw new Error("The model reported a different physical identity.");
+function armOrder({ world, p }: Slot, repetition: number, feature?: Selector): readonly Arm[] {
+	if (!feature) return ["baseline"];
+	const start = Number.parseInt(hash([world.id, p.id]).slice(0, 8), 16);
+	return orders[(start + repetition - 1) % orders.length];
+}
+
+function verifyModel(m: NonNullable<DecisionResult["effective"]>, p: Participant): void {
+	if (m.provider !== p.provider || m.model !== p.model || m.thinking !== p.thinking)
+		throw new Error("The response did not use the selected model and reasoning level.");
+	if (m.responseModel !== null && m.responseModel !== p.model)
+		throw new Error("The model reported a different physical identity.");
+}
+
+function verified(baseline: Reading | undefined, p: Participant, comparison?: Reading, feature?: Selector): boolean {
+	if (!baseline) return false;
+	if (comparison && !prove(baseline.result, comparison.result, feature)) return false;
+	const first = baseline.result.effective;
+	const second = comparison?.result.effective;
+	if (!first || ((comparison || feature) && !second)) return false;
+	verifyModel(first, p);
+	if (second) {
+		verifyModel(second, p);
+		if (first.responseModel !== second.responseModel) throw new Error("The model echoes differ between arms.");
 	}
-	return Object.values(arms).every(({ error }) => !error);
+	return !baseline.error && !comparison?.error;
 }
 
 function slots(worlds: World[], chosen: Declaration[], plan: TrialPlan): Slot[] {
@@ -239,6 +294,7 @@ function compare(rows: Record<Arm, Observation[]>, schedule: Scheduled[], plan: 
 	return {
 		baseline,
 		removed: summarise(rows.removed, repetitions, schedule),
+		noise: summarise(rows.noise, repetitions, schedule),
 		comparison: summarisePairs(
 			rows.baseline.map((row, i) => ({
 				world: row.world,
@@ -247,6 +303,7 @@ function compare(rows: Record<Arm, Observation[]>, schedule: Scheduled[], plan: 
 				repetition: row.repetition,
 				baseline: row.use,
 				removed: rows.removed[i].use,
+				noise: rows.noise[i].use,
 			})),
 			families,
 			variant.margin,
@@ -275,7 +332,7 @@ function checkExposure(result: DecisionResult): void {
 
 async function measure(root: string, plan: TrialPlan, units: Slot[], feature?: Selector) {
 	const meter = new Meter(plan.budget);
-	const rows: Record<Arm, Observation[]> = { baseline: [], removed: [] };
+	const rows: Record<Arm, Observation[]> = { baseline: [], removed: [], noise: [] };
 	const exposure: ReturnType<typeof armEvidence>[] = [];
 	let stopped: string | null = null;
 	let invalid = false;
@@ -284,32 +341,30 @@ async function measure(root: string, plan: TrialPlan, units: Slot[], feature?: S
 			const timeout = budgetStart(meter);
 			if (timeout === null) {
 				stopped = "The trial budget stopped further execution.";
-				return false;
+				break;
 			}
 			const observed = await observe(root, slot, meter, timeout, arm === "removed" ? feature : undefined);
 			arms[arm] = observed;
 			exposure.push(armEvidence(slot, k, arm, observed));
 			checkExposure(observed.result);
 		}
-		if (meter.spent > meter.limit.maxUsd || meter.unknownCharges) {
+		if (meter.spent > meter.limit.maxUsd || meter.unknownCharges)
 			stopped = "The trial reached an unknown or excess charge.";
-			return false;
-		}
-		return verified(arms, slot.p, feature);
 	};
 	const repetitions = Array.from({ length: plan.repetitions }, (_, i) => i + 1);
 	for (const [slot, k] of units.flatMap((slot) => repetitions.map((k) => [slot, k] as const))) {
 		const arms: Arms = {};
+		let matched = false;
+		let noiseMatched = false;
 		try {
-			const matched = !stopped && (await read(slot, k, arms));
-			const baseline = record(slot, k, arms.baseline, matched);
-			if (feature) rows.removed.push(record(slot, k, arms.removed, matched));
-			rows.baseline.push(baseline);
+			if (!stopped) await read(slot, k, arms);
+			matched = meter.spent <= meter.limit.maxUsd && verified(arms.baseline, slot.p, arms.removed, feature);
+			noiseMatched = !!arms.noise && verified(arms.baseline, slot.p, arms.noise);
+			append(rows, slot, k, arms, feature, matched, noiseMatched);
 		} catch (error) {
 			stopped = stopReason(plan, error);
 			invalid = true;
-			rows.baseline.push(record(slot, k, arms.baseline, false));
-			if (feature) rows.removed.push(record(slot, k, arms.removed, false));
+			append(rows, slot, k, arms, feature, false, false);
 		}
 	}
 	return {
@@ -321,6 +376,25 @@ async function measure(root: string, plan: TrialPlan, units: Slot[], feature?: S
 		cost: meter.spent,
 		unknownCharges: meter.unknownCharges,
 	};
+}
+
+function append(
+	rows: Record<Arm, Observation[]>,
+	slot: Slot,
+	repetition: number,
+	arms: Arms,
+	feature: Selector | undefined,
+	matched: boolean,
+	noiseMatched: boolean,
+): void {
+	const baseline = record(slot, repetition, arms.baseline, matched, feature);
+	if (feature) {
+		const removed = record(slot, repetition, arms.removed, matched, feature);
+		const noise = record(slot, repetition, arms.noise, noiseMatched, feature);
+		rows.removed.push(removed);
+		rows.noise.push(noise);
+	}
+	rows.baseline.push(baseline);
 }
 
 function armEvidence(slot: Slot, repetition: number, arm: Arm, observed: Reading) {
@@ -337,10 +411,12 @@ function armEvidence(slot: Slot, repetition: number, arm: Arm, observed: Reading
 	};
 }
 
-function invalidate(rows: Observation[]): void {
+function invalidate(rows: Observation[], sourceUnchanged: boolean): void {
 	for (const row of rows) {
 		row.use = null;
 		row.pass = null;
+		row.route = null;
+		if (!sourceUnchanged) row.reach = null;
 		row.error ??= "invalidated";
 	}
 }
@@ -358,10 +434,12 @@ export async function runTrial(checkout: string, store: string, plan: TrialPlan,
 	);
 	const units = slots(worlds, chosen, plan);
 	const schedule = units.map(({ scheduled }) => scheduled);
-	const planned = schedule.length * plan.repetitions * (feature ? 2 : 1);
+	const planned = schedule.length * plan.repetitions * (feature ? orders[0].length : 1);
 	if (!planned || planned > plan.budget.maxExecutions)
 		throw new Error("The trial schedule does not fit the execution limit.");
 	const candidate = checkoutStamp(root, all);
+	const scorer = readFileSync(new URL("./expectation.mts", import.meta.url), "utf8");
+	const versions = Object.fromEntries(chosen.map(({ e, path }) => [e.id, hash([scorer, readFileSync(path, "utf8")])]));
 	const setDigest = hash({
 		worlds,
 		fixtures: chosen.map(({ e }) => ({
@@ -383,13 +461,14 @@ export async function runTrial(checkout: string, store: string, plan: TrialPlan,
 	const directory = join(store, "measurements", randomUUID());
 	const { rows, exposure, invalid, ...status } = await measure(root, plan, units, feature);
 	const sourceUnchanged = isDeepStrictEqual(checkoutStamp(root, all), candidate);
-	const observations = [...rows.baseline, ...rows.removed];
-	if (!sourceUnchanged || invalid) invalidate(observations);
+	const observations = Object.values(rows).flat();
+	if (!sourceUnchanged || invalid) invalidate(observations, sourceUnchanged);
 	const complete = !status.stopped && sourceUnchanged && observations.every(({ error }) => error === null);
 	const summary = {
 		candidate,
 		set: plan.set,
 		setDigest,
+		versions,
 		variantDigest: feature ? hash(feature) : null,
 		planned,
 		...status,

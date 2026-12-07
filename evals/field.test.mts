@@ -22,20 +22,31 @@ const spec: Expectation = {
 	topic: "Test marker",
 	tools: [],
 	examples: [[], []],
-	scenario: { kind: "user", text: "Sample" },
-	control: { kind: "user", text: "Sample" },
+	scenario: { kind: "user", text: "Use the marker." },
+	control: { kind: "user", text: "Leave the marker unchanged." },
+	distractor: { kind: "user", text: "Count the markers." },
+	cutRule: "Compare marker calls with and without the rule.",
 	field: ({ calls, notice }) => notice === "example.marker" && calls.some((call) => call.name === "mark"),
 	check: ({ calls, results }) =>
 		calls.some((c) => c.args.flag === true && results.some((r) => r.callId === c.id && !r.error)),
 };
 
-function batch(flag: boolean, cost = 0.01, receipt = true) {
-	const call = { type: "toolCall", name: "mark", id: randomUUID(), arguments: { flag } };
+const withRoutes: Expectation = { ...spec, alternative: ({ calls }) => calls.some((call) => call.name === "manual") };
+function batch(flag: boolean, cost = 0.01, receipt = true, manual = false) {
+	const calls = [{ type: "toolCall", name: "mark", id: randomUUID(), arguments: { flag } }];
+	if (manual) calls.push({ type: "toolCall", name: "manual", id: randomUUID(), arguments: { flag: false } });
 	return [
 		{ type: "custom_message", customType: "example.marker", content: "Private fixture", display: true },
-		message("assistant", { provider, model, content: [call], stopReason: "toolUse", usage: { cost: { total: cost } } }),
+		message("assistant", { provider, model, content: calls, stopReason: "toolUse", usage: { cost: { total: cost } } }),
 		...(receipt
-			? [message("toolResult", { toolName: call.name, toolCallId: call.id, content: text(), isError: false })]
+			? calls.map((call) =>
+					message("toolResult", {
+						toolName: call.name,
+						toolCallId: call.id,
+						content: text(),
+						isError: false,
+					}),
+				)
 			: []),
 	];
 }
@@ -81,10 +92,21 @@ test("use first eligible retained event, with notice provenance, cohort assignme
 		],
 	);
 	assert.deepEqual(rows[0].joint, [1, 0, 0, 0, 0, 0, 1, 0, 0]);
+	assert.equal(rows[0].routes, null);
 	assert.equal(
 		fieldRows(await collectField({ ...opts, cohorts: [] }), period, expectations).every((r) => r.population === 0),
 		true,
 	);
+	for (const [feature, manual] of [
+		[true, false],
+		[false, true],
+		[true, true],
+	]) {
+		await fixture(dir, batch(feature, 0.01, true, manual));
+	}
+	const local = [withRoutes];
+	const routes = await collectField({ ...opts, expectations: local });
+	assert.deepEqual(fieldRows(routes, period, local)[0].routes, { feature: 1, "by-hand": 1, mixed: 1, none: 1 });
 });
 
 test("suppress complements and cost intersections; seal one result despite neighbour, race or manifest change", async (t) => {
@@ -95,7 +117,7 @@ test("suppress complements and cost intersections; seal one result despite neigh
 			fixture(dir, i < 6 ? batch(true, i === 0 ? 0.2 : 0.01) : i < 16 ? batch(false, 0.2) : [reply()]),
 		),
 	);
-	const expectations = [spec];
+	const expectations = [withRoutes];
 	const opts = { evidenceRoot: join(dir, "sealed"), period, expectations, commit: "a".repeat(40) };
 	const seal = (name: string, selected: string[]) =>
 		sealDigest({ ...opts, evidenceRoot: join(dir, name) }, () =>
@@ -103,12 +125,18 @@ test("suppress complements and cost intersections; seal one result despite neigh
 		);
 	const row = (released: string) => JSON.parse(released).rows[0];
 	const first = await seal("sealed", files);
+	assert.equal(JSON.parse(first).applicability, "unknown");
+	assert.equal(JSON.parse(first).reach, "unknown");
 	assert.deepEqual(row(first), { symbol: "marker", cohort: "all", events: "15-24", passes: "5-14", costUsd: null });
 	assert.equal(row(await seal("no-complement", files.slice(0, -1))).events, null);
-	assert.deepEqual(row(await seal("supported-costs", files.slice(1))).costUsd, ["5-14", "5-14"]);
-	const neighbour = files.slice(2);
+	const supported = files.slice(1);
+	const supportedSeal = await seal("supported-costs", supported);
+	assert.equal(row(supportedSeal).passes, "5-14");
+	assert.deepEqual(row(supportedSeal).costUsd, ["5-14", "5-14"]);
+	const neighbour = supported.slice(1);
 	assert.equal(row(await seal("neighbour", neighbour)).passes, null);
-	const [a, b] = await Promise.all([seal("race", files), seal("race", neighbour)]);
+	assert.equal(await seal("supported-costs", neighbour), supportedSeal);
+	const [a, b] = await Promise.all([seal("race", supported), seal("race", neighbour)]);
 	assert.equal(a, b);
 	let rescans = 0;
 	const forbidden = async () => {
@@ -119,5 +147,11 @@ test("suppress complements and cost intersections; seal one result despite neigh
 	assert.ok(!first.includes(provider) && !first.includes(model) && !first.includes("Private fixture"));
 	await assert.rejects(sealDigest({ ...opts, expectations: [] }, forbidden), /No field digest released/);
 	await assert.rejects(sealDigest({ ...opts, period: "2099-01" }, forbidden), /No field digest released/);
+	const { applicability: _, reach: _reach, ...previous } = JSON.parse(first);
+	await writeFile(
+		join(opts.evidenceRoot, "field-digests", `${period}.json`),
+		JSON.stringify({ ...previous, schema: "harness-field-structural-v1" }),
+	);
+	await assert.rejects(sealDigest(opts, forbidden), /No field digest released/);
 	assert.equal(rescans, 0);
 });
