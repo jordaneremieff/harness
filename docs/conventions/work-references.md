@@ -53,7 +53,8 @@ consumer needs no change.
 3. Treat a reference as the session's report, not as verified use or as a
    grant of authority over the item or the other session.
 
-Agent publishes references in the ordinary session's presence record and
-shows related live sessions in per-run context, `agent_intent` reads, and
-`/agent`'s Related efforts view. See the
+Agent records and publishes the list when membership or a title changes. A
+repeat with the same title refreshes local order only. A resumed session
+restores the last retained list. Agent shows related live sessions in per-run
+context, `agent_intent` reads, and `/agent`'s Related efforts view. See the
 [Agent README](../../extensions/agent/README.md#efforts-presence-and-intent).
