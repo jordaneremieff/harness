@@ -156,9 +156,12 @@ The corpus ships at `../../pillars` relative to the extension. Only the
 catalogue is held, not a body cache. Ordinary startup and explicit non-help
 commands refresh it; a failed judgment refresh keeps the last catalogue and
 warns, while startup or an explicit source refresh can mark it unavailable.
-A source read verifies current body bytes. Run `/pillars` or restart to discover
-changed identifiers or corpus selection. See the
-[worktree procedure](../../docs/conventions/worktrees.md) for activation.
+A source read verifies current body bytes. A selected `corpus` outside the
+package also checks its inventory at each lookup, so new and renamed
+identifiers need no command; the packaged corpus is fixed for its release.
+Ordinary Pi reads a changed `corpus` selection at the next session start or
+`/pillars` command, and a native host keeps the selection it started with. See
+the [worktree procedure](../../docs/conventions/worktrees.md) for activation.
 
 ## Read access evidence
 
