@@ -108,15 +108,13 @@ and its immediate subdirectories. It does not search other storage roots. Option
 `cohorts` assign exact provider/model pairs to labels `a`, `b`, or `c`;
 without assignments there is one group. It prints a digest for local review.
 
-Each event represents the first eligible structural observation per session,
-expectation and cohort. Ordinary sessions enter the month by their file header;
-Durable conversations use the first timestamped message in raw stored history
-because Pi exposes no conversation creation time. The ordinary and Durable
-month boundaries therefore refer to different lifecycle events. Both count
-from the latest retained branch or context and exclude forks. Durable collection
-deduplicates copies by Pi's persisted provider session identity. The measure
-covers direct model calls, not nested calls. It does not derive notice
-provenance from message text.
+Ordinary sessions enter the month by their file header; Durable conversations
+use the first timestamped message in raw stored history because Pi exposes no
+conversation creation time. The ordinary and Durable month boundaries therefore
+refer to different lifecycle events. Both count from the latest retained branch
+or context and exclude forks. Durable collection deduplicates copies by Pi's
+persisted provider session identity. The measure covers direct model calls, not
+nested calls. It does not derive notice provenance from message text.
 
 For Durable sources, collection checks the database and recovery files for
 changes around capture. SQLite validates and opens only the private disposable

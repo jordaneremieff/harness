@@ -284,15 +284,13 @@ test("refuse an unreadable Durable source instead of releasing an empty count", 
 	const harness = await nativeHarness(path);
 	await harness.root(context);
 	await harness.close(context);
-	await writeFile(`${path}-wal`, "Unreadable WAL fixture");
-	const badWal = await filesBefore(dir);
-	await assert.rejects(collectField(options), { message: "Local field collection did not complete" });
-	assert.deepEqual(await filesBefore(dir), badWal);
-	await rm(`${path}-wal`);
-	await writeFile(`${path}-journal`, "Incomplete fixture");
-	const before = await filesBefore(dir);
-	await assert.rejects(collectField(options), { message: "Local field collection did not complete" });
-	assert.deepEqual(await filesBefore(dir), before);
+	for (const suffix of ["-wal", "-journal"]) {
+		await writeFile(`${path}${suffix}`, "Unreadable recovery fixture");
+		const before = await filesBefore(dir);
+		await assert.rejects(collectField(options), { message: "Local field collection did not complete" });
+		assert.deepEqual(await filesBefore(dir), before);
+		await rm(`${path}${suffix}`);
+	}
 });
 
 test("suppress complements and cost intersections; seal one result despite neighbour, race or manifest change", async (t) => {

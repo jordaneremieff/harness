@@ -165,6 +165,21 @@ async function observe(
 	return { result, cost, error: result.errors[0]?.type ?? (!result.choice.complete ? "incomplete" : null) };
 }
 
+function structuralReading(
+	slot: Slot,
+	repetition: number,
+	observed: Reading | undefined,
+	choice: DecisionResult["choice"] | undefined,
+) {
+	if (repetition !== 1 || !choice || !observed || observed.error) return null;
+	return firstStructuralMatch(
+		slot.d.e,
+		choice,
+		observed.result.exposure.requests.length,
+		observed.result.exposure.cue?.notice,
+	);
+}
+
 function record(
 	slot: Slot,
 	repetition: number,
@@ -190,15 +205,7 @@ function record(
 		reach: reach(observed?.result, feature ? [feature] : slot.d.e.feature),
 		route: decisionRoute === "unknown" ? null : decisionRoute,
 		pass: input?.results.length && target === "act" ? (slot.d.e.outcome?.(input) ?? null) : null,
-		structural:
-			repetition === 1 && choice && observed && !observed.error
-				? firstStructuralMatch(
-						slot.d.e,
-						choice,
-						observed.result.exposure.requests.length,
-						observed.result.exposure.cue?.notice,
-					)
-				: null,
+		structural: structuralReading(slot, repetition, observed, choice),
 		cacheRead: numeric(cache?.cacheReadTokens),
 		cacheWrite: numeric(cache?.cacheWriteTokens),
 		cost: observed?.cost ?? null,

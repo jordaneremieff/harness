@@ -34,14 +34,19 @@ async function assertStable({ path, stat, file }: Part) {
 	if (file && stat && identity(await file.stat({ bigint: true })) !== identity(stat)) throw new Error();
 }
 
-async function copyPart(part: Part, target: string) {
-	if (!part.file || !part.stat?.size) return;
-	const bytes = Buffer.alloc(Number(part.stat.size));
-	for (let at = 0; at < bytes.length; ) {
-		const { bytesRead } = await part.file.read(bytes, at, bytes.length - at, at);
+/** Fill `bytes` from `from` to its end, or fail when the file ends early. */
+export async function readFully(file: FileHandle, bytes: Buffer, from = 0) {
+	for (let at = from; at < bytes.length; ) {
+		const { bytesRead } = await file.read(bytes, at, bytes.length - at, at);
 		if (bytesRead === 0) throw new Error();
 		at += bytesRead;
 	}
+}
+
+async function copyPart(part: Part, target: string) {
+	if (!part.file || !part.stat?.size) return;
+	const bytes = Buffer.alloc(Number(part.stat.size));
+	await readFully(part.file, bytes);
 	await writeFile(target, bytes, { flag: "wx", mode: 0o600 });
 }
 
@@ -107,35 +112,50 @@ async function* withCapture(path: string, source: string, maxBytes: number, spen
 type Range = { start: number; end: number };
 const inRange = (time: number, range: Range) => time >= range.start && time < range.end;
 
-async function entriesInMonth(storage: Storage, conversationId: ConversationId, range: Range, visit: () => void) {
-	const entries: EntryRecord[] = [];
-	let started = false;
-	let last = 0;
-	let cursor: Cursor | undefined;
-	do {
-		const page = await storage.scanEntries({ conversationId, order: "ascending" }, PAGE, cursor, BACKGROUND_CONTEXT);
-		for (const entry of page.items) {
-			visit();
-			if (entry.conversationId !== conversationId || !Number.isSafeInteger(entry.id) || entry.id <= last)
-				throw new Error();
-			last = entry.id;
-			for (const message of entry.model ?? []) {
-				if (!Number.isSafeInteger(message.timestamp)) throw new Error();
-				// ConversationRecord has no creation time; use the first timestamped contribution.
-				if (!started && !inRange(message.timestamp, range)) return [];
-				started = true;
-			}
-			entries.push(entry);
+type Month = { entries: EntryRecord[]; started: boolean; last: number };
+
+/** Append one scan page. False means the month follows this conversation's first contribution. */
+function intake(
+	month: Month,
+	conversationId: ConversationId,
+	range: Range,
+	page: readonly EntryRecord[],
+	visit: () => void,
+) {
+	for (const entry of page) {
+		visit();
+		if (entry.conversationId !== conversationId || !Number.isSafeInteger(entry.id) || entry.id <= month.last)
+			throw new Error();
+		month.last = entry.id;
+		for (const message of entry.model ?? []) {
+			if (!Number.isSafeInteger(message.timestamp)) throw new Error();
+			// ConversationRecord has no creation time; use the first timestamped contribution.
+			if (!month.started && !inRange(message.timestamp, range)) return false;
+			month.started = true;
 		}
-		cursor = page.next;
-	} while (cursor);
-	if (!started) return [];
-	// Same head and range as Pi's raw active transcript, in original entry order, before context edits.
+		month.entries.push(entry);
+	}
+	return true;
+}
+
+// Same head and range as Pi's raw active transcript, in original entry order, before context edits.
+function retainedHead(entries: EntryRecord[]): EntryRecord[] {
 	const head = entries.findLast((entry) => entry.head !== undefined);
 	if (!head) return entries;
 	const start = head.head;
 	if (start === undefined || !entries.some((entry) => entry.id === start && entry.id <= head.id)) throw new Error();
 	return entries.filter((entry) => entry === head || (entry.id >= start && entry.head === undefined));
+}
+
+async function entriesInMonth(storage: Storage, conversationId: ConversationId, range: Range, visit: () => void) {
+	const month: Month = { entries: [], started: false, last: 0 };
+	let cursor: Cursor | undefined;
+	do {
+		const page = await storage.scanEntries({ conversationId, order: "ascending" }, PAGE, cursor, BACKGROUND_CONTEXT);
+		if (!intake(month, conversationId, range, page.items, visit)) return [];
+		cursor = page.next;
+	} while (cursor);
+	return month.started ? retainedHead(month.entries) : [];
 }
 
 async function providerSession(storage: Storage, conversationId: ConversationId) {
@@ -147,28 +167,34 @@ async function providerSession(storage: Storage, conversationId: ConversationId)
 	return id;
 }
 
+type Limits = { bytes: number; entries: number; conversations: number };
+
+async function* storedSessions(storage: Storage, range: Range, limits: Limits) {
+	let remainingEntries = limits.entries;
+	let remainingConversations = limits.conversations;
+	let cursor: Cursor | undefined;
+	do {
+		const page = await storage.scanConversations({}, PAGE, cursor, BACKGROUND_CONTEXT);
+		for (const record of page.items) {
+			if (--remainingConversations < 0) throw new Error();
+			if (record.parent !== undefined) continue;
+			const entries = await entriesInMonth(storage, record.id, range, () => {
+				if (--remainingEntries < 0) throw new Error();
+			});
+			if (entries.length > 0) yield { entries, id: await providerSession(storage, record.id) };
+		}
+		cursor = page.next;
+	} while (cursor);
+}
+
 export async function* durableSessions(
 	path: string,
 	source: string,
 	range: Range,
-	limits: { bytes: number; entries: number; conversations: number },
+	limits: Limits,
 	spend: (bytes: number) => void,
 ) {
 	for await (const storage of withCapture(path, source, limits.bytes, spend)) {
-		let remainingEntries = limits.entries;
-		let remainingConversations = limits.conversations;
-		let cursor: Cursor | undefined;
-		do {
-			const page = await storage.scanConversations({}, PAGE, cursor, BACKGROUND_CONTEXT);
-			for (const record of page.items) {
-				if (--remainingConversations < 0) throw new Error();
-				if (record.parent !== undefined) continue;
-				const entries = await entriesInMonth(storage, record.id, range, () => {
-					if (--remainingEntries < 0) throw new Error();
-				});
-				if (entries.length > 0) yield { entries, id: await providerSession(storage, record.id) };
-			}
-			cursor = page.next;
-		} while (cursor);
+		yield* storedSessions(storage, range, limits);
 	}
 }
