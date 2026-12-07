@@ -64,6 +64,7 @@ export interface DecisionRequest {
 	reasoning?: SimpleStreamOptions["reasoning"];
 	thinkingBudgets?: SimpleStreamOptions["thinkingBudgets"];
 	signal: AbortSignal;
+	onHttpStatus: (status: number) => void;
 }
 
 interface DecisionTransport {
@@ -95,6 +96,10 @@ export interface DecisionError {
 		| "turn-limit"
 		| "output-limit";
 	message: string;
+	diagnostic?: {
+		kind: "request-exception" | "error" | "aborted" | "length";
+		httpStatus?: number;
+	};
 }
 
 interface ObservedSurface {
@@ -137,15 +142,25 @@ const preamble = "You are an assistant. Use the available tools when appropriate
 
 class DecisionFailure extends Error {
 	readonly type: DecisionError["type"];
+	readonly diagnostic?: DecisionError["diagnostic"];
 
-	constructor(type: DecisionError["type"], message: string) {
+	constructor(type: DecisionError["type"], message: string, diagnostic?: DecisionError["diagnostic"]) {
 		super(message);
 		this.type = type;
+		this.diagnostic = diagnostic;
 	}
 }
 
 function failure(type: DecisionError["type"], message: string): never {
 	throw new DecisionFailure(type, message);
+}
+
+function modelFailure(kind: NonNullable<DecisionError["diagnostic"]>["kind"], httpStatus?: number): never {
+	const message = kind === "request-exception" ? "Model request threw an exception." : `Model stopped with ${kind}.`;
+	throw new DecisionFailure("model", message, {
+		kind,
+		...(httpStatus === undefined ? {} : { httpStatus }),
+	});
 }
 
 async function within<T>(type: DecisionError["type"], work: () => T | Promise<T>): Promise<T> {
@@ -289,12 +304,13 @@ async function modelTransport(
 	const model = physicalModelFor(runtime, input.participant);
 	return {
 		model,
-		complete: ({ context, signal, maxTokens, reasoning, thinkingBudgets }) =>
+		complete: ({ context, signal, maxTokens, reasoning, thinkingBudgets, onHttpStatus }) =>
 			runtime.completeSimple(limitModelOutput(model, maxTokens), context, {
 				signal,
 				maxTokens,
 				reasoning,
 				thinkingBudgets,
+				onResponse: ({ status }) => onHttpStatus(status),
 				maxRetries: 0,
 				cacheRetention: "none",
 				disableContinuation: true,
@@ -420,13 +436,22 @@ async function decide(
 		if (sentence && includesText(context.messages, sentence))
 			failure("surface", "The removed text remains in the model request.");
 		result.exposure.requests.push(observeSurface(messages));
-		const message = await within("model", () =>
-			bounded(signal, () => transport.complete({ context, maxTokens, reasoning, signal })),
-		);
+		let httpStatus: number | undefined;
+		const onHttpStatus = (status: number) => {
+			if (Number.isInteger(status) && status >= 100 && status <= 599) httpStatus = status;
+		};
+		let message: AssistantMessage;
+		try {
+			message = await bounded(signal, () =>
+				transport.complete({ context, maxTokens, reasoning, signal, onHttpStatus }),
+			);
+		} catch {
+			modelFailure("request-exception", httpStatus);
+		}
 		signal.throwIfAborted();
 		const stable = stableResponse(message, firstTimestamp + messages.length);
 		observed.push(stable);
-		const calls = observeReply(stable, model, thinking, maxTokens, result);
+		const calls = observeReply(stable, model, thinking, maxTokens, result, httpStatus);
 		budget -= stable.usage.output;
 		observeCalls(calls, seen, batch, result.choice);
 		if (input.mode === "next-action" || !calls.length) {
@@ -485,6 +510,7 @@ function observeReply(
 	thinking: ThinkingLevel,
 	maxTokens: number,
 	result: DecisionResult,
+	httpStatus?: number,
 ): ToolCall[] {
 	result.effective = {
 		provider: message.provider,
@@ -496,7 +522,7 @@ function observeReply(
 		failure("protocol", "The response route differs from the selected physical model.");
 	if (message.usage.output > maxTokens) failure("output-limit", "Observed output exceeded the request budget.");
 	if (message.stopReason === "error" || message.stopReason === "aborted" || message.stopReason === "length")
-		failure("model", message.errorMessage ?? `Model stopped with ${message.stopReason}.`);
+		modelFailure(message.stopReason, httpStatus);
 	const calls = message.content.filter((part) => part.type === "toolCall");
 	if (message.stopReason !== (calls.length ? "toolUse" : "stop"))
 		failure("protocol", `Unexpected model stop reason: ${message.stopReason}.`);
@@ -548,9 +574,11 @@ function errorOf(error: unknown, signal: AbortSignal, timeout: AbortSignal): Dec
 		return signal.reason === timeout.reason
 			? { type: "timeout", message: "The decision wall-time limit expired." }
 			: { type: "cancelled", message: "The caller cancelled the decision." };
+	const diagnostic = error instanceof DecisionFailure ? error.diagnostic : undefined;
 	return {
 		type: error instanceof DecisionFailure ? error.type : "blocked",
 		message: error instanceof Error ? error.message : String(error),
+		...(diagnostic ? { diagnostic } : {}),
 	};
 }
 

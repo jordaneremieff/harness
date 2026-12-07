@@ -363,6 +363,7 @@ function append(
 
 function armEvidence(slot: Slot, repetition: number, arm: Arm, observed: Reading) {
 	const { requests, knockout } = observed.result.exposure;
+	const diagnostic = observed.result.errors[0]?.diagnostic;
 	return {
 		world: slot.world.id,
 		participant: slot.p.id,
@@ -372,6 +373,7 @@ function armEvidence(slot: Slot, repetition: number, arm: Arm, observed: Reading
 		removal: knockout ? hash(knockout) : null,
 		model: observed.result.effective,
 		error: observed.error,
+		...(diagnostic ? { diagnostic } : {}),
 	};
 }
 

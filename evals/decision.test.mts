@@ -181,3 +181,32 @@ test("scripts alone return results, with correlated IDs, request budgets and exp
 	assert.equal(timed.usage.metadata?.cost, null);
 	assert.deepEqual(timed.choice.results, []);
 });
+
+test("model failures retain HTTP status or stop reason without transport text", async () => {
+	for (const [status, kind, unknownCost] of [
+		[429, "error", true],
+		[200, "length", false],
+		[Number.NaN, "aborted", true],
+		[undefined, "request-exception", true],
+	] as const) {
+		const privateText = "unretained fixture text";
+		const result = await runDecision(input, {
+			transport: {
+				model,
+				async complete({ onHttpStatus }) {
+					if (status !== undefined) onHttpStatus(status);
+					if (kind === "request-exception") throw new Error(privateText);
+					return { ...answer(), content: [], stopReason: kind, errorMessage: privateText };
+				},
+			},
+		});
+		assert.equal(result.errors[0]?.type, "model");
+		assert.deepEqual(result.errors[0]?.diagnostic, {
+			kind,
+			...(Number.isInteger(status) ? { httpStatus: status } : {}),
+		});
+		assert.equal(result.usage.metadata?.cost, unknownCost ? null : 0);
+		assert.equal(result.choice.complete, false);
+		assert.doesNotMatch(JSON.stringify(result), new RegExp(privateText));
+	}
+});
