@@ -29,7 +29,8 @@ valid environment path override before it accesses a corpus.
 The first valid write creates a missing root with mode `0700` and writes a
 minimal `README.md` contract. An existing contract stays unchanged. Search,
 reads, history and prompt projection never initialise or modify the corpus.
-An uninitialised default is normal and produces no readiness notice.
+An uninitialised default is normal and produces no readiness notice: search
+reports an empty corpus, and read and history report that no note exists yet.
 
 ## Tools
 

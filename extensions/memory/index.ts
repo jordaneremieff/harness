@@ -37,6 +37,11 @@ async function mutation(root: string, signal: AbortSignal | undefined, operation
 export default function memory(pi: ExtensionAPI): void {
 	const configuration = () => readMemoryConfiguration({ agentDir: getAgentDir() });
 	const configuredRoot = () => requireMemoryRoot(configuration());
+	/** The private default reads as an empty corpus until a write creates it. */
+	const readableRoot = (): [string, boolean] => {
+		const config = configuration();
+		return [requireMemoryRoot(config), config.mode === "private"];
+	};
 	registerProactive(pi, () => {
 		const { dir, proactive } = configuration();
 		return { dir, proactive: dir !== undefined && proactive };
@@ -79,7 +84,8 @@ export default function memory(pi: ExtensionAPI): void {
 		...memoryToolArguments.search,
 		outputSchema: memorySearchOutputSchema,
 		async execute(_id, args: Static<typeof memoryToolArguments.search.parameters>, signal) {
-			const details = await searchMemory(configuredRoot(), args, signal);
+			const [root, empty] = readableRoot();
+			const details = await searchMemory(root, args, signal, empty);
 			return {
 				content: [{ type: "text", text: memorySearchText(details) }],
 				details,
@@ -93,7 +99,8 @@ export default function memory(pi: ExtensionAPI): void {
 		description: MEMORY_TOOL_DESCRIPTIONS.read,
 		...memoryToolArguments.read,
 		async execute(_id, args: Static<typeof memoryToolArguments.read.parameters>, signal) {
-			const details = await readMemory(configuredRoot(), args, signal);
+			const [root, empty] = readableRoot();
+			const details = await readMemory(root, args, signal, empty);
 			return { content: [{ type: "text", text: memoryReadText(details) }], details };
 		},
 	});
@@ -103,7 +110,8 @@ export default function memory(pi: ExtensionAPI): void {
 		description: MEMORY_TOOL_DESCRIPTIONS.history,
 		...memoryToolArguments.history,
 		async execute(_id, args: Static<typeof memoryToolArguments.history.parameters>, signal) {
-			const details = await historyMemory(configuredRoot(), args, signal);
+			const [root, empty] = readableRoot();
+			const details = await historyMemory(root, args, signal, empty);
 			return { content: [{ type: "text", text: memoryHistoryText(details) }], details };
 		},
 	});

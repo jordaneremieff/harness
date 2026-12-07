@@ -89,6 +89,11 @@ export function createMemoryContribution(
 			const { defineExtension, defineTool, section } = host.durable;
 			const configuration = () => readMemoryConfiguration({ agentDir: host.agentDir });
 			const configuredRoot = () => requireMemoryRoot(configuration());
+			/** The private default reads as an empty corpus until a write creates it. */
+			const readableRoot = (): [string, boolean] => {
+				const config = configuration();
+				return [requireMemoryRoot(config), config.mode === "private"];
+			};
 			const recallConfiguration = () => {
 				const { dir, proactive } = configuration();
 				return { dir, proactive: dir !== undefined && proactive };
@@ -185,7 +190,8 @@ export function createMemoryContribution(
 				structuredOutputSchema: memorySearchOutputSchema,
 				replay: "safe",
 				execute: async (args, _api, context) => {
-					const details = await searchMemory(configuredRoot(), args, context.abortSignal);
+					const [root, empty] = readableRoot();
+					const details = await searchMemory(root, args, context.abortSignal, empty);
 					return searchResult(details);
 				},
 			});
@@ -213,7 +219,8 @@ export function createMemoryContribution(
 						...memoryToolArguments.read,
 						replay: "safe",
 						execute: async (args, _api, context) => {
-							const details = await readMemory(configuredRoot(), args, context.abortSignal);
+							const [root, empty] = readableRoot();
+							const details = await readMemory(root, args, context.abortSignal, empty);
 							return plainResult(memoryReadText(details), details);
 						},
 					}),
@@ -223,7 +230,8 @@ export function createMemoryContribution(
 						...memoryToolArguments.history,
 						replay: "safe",
 						execute: async (args, _api, context) => {
-							const details = await historyMemory(configuredRoot(), args, context.abortSignal);
+							const [root, empty] = readableRoot();
+							const details = await historyMemory(root, args, context.abortSignal, empty);
 							return plainResult(memoryHistoryText(details), details);
 						},
 					}),

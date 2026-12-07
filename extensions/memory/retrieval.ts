@@ -1345,10 +1345,11 @@ async function runIndex(
 	root: string,
 	args: { query: string | string[] | null; cursor?: string; limit: number; includeRetired: boolean; detail: boolean },
 	signal?: AbortSignal,
+	supplied?: Inventory,
 ): Promise<Record<string, unknown>> {
 	const texts = args.query === null ? [] : [args.query].flat();
 	const queries = texts.map(parseQuery);
-	const inventory = await inventoryDirectory(root, signal);
+	const inventory = supplied ?? (await inventoryDirectory(root, signal));
 	const request = sha256(
 		Buffer.from(
 			JSON.stringify([root, args.query === null ? "search" : "grouped-search", args.query, args.includeRetired]),
@@ -1576,6 +1577,14 @@ function runNote(root: string, args: NoteRequest, signal?: AbortSignal): Record<
 	return result;
 }
 
+/** A default corpus that no write has created yet. Reads report it as empty, not as unavailable. */
+function uninitialised(root: string, allowed: boolean): boolean {
+	return allowed && lstatSync(root, { throwIfNoEntry: false }) === undefined;
+}
+
+const UNINITIALISED = "The memory corpus is empty: no note exists yet. The first valid memory_write creates it.";
+const emptyInventory = (): Inventory => ({ entries: [], digest: sha256(Buffer.from("[]")), visited: 0 });
+
 function validateRoot(raw: string): string {
 	if (typeof raw !== "string" || raw.trim() === "") {
 		throw new CorpusError("Memory unavailable: provide an absolute corpus path");
@@ -1632,6 +1641,7 @@ export async function searchMemory(
 	root: string,
 	options: SearchOptions = {},
 	signal?: AbortSignal,
+	allowUninitialised = false,
 ): Promise<Record<string, unknown>> {
 	try {
 		checkAbort(signal);
@@ -1647,8 +1657,9 @@ export async function searchMemory(
 			1,
 			query === null ? BROWSE_PAGE_CAP : MAX_PAGE_SIZE,
 		);
-		const resolved = validateRoot(root);
-		requireReadme(resolved);
+		const empty = uninitialised(root, allowUninitialised);
+		const resolved = empty ? resolve(root) : validateRoot(root);
+		if (!empty) requireReadme(resolved);
 		const result = await runIndex(
 			resolved,
 			{
@@ -1659,6 +1670,7 @@ export async function searchMemory(
 				detail: options.detail ?? false,
 			},
 			signal,
+			empty ? emptyInventory() : undefined,
 		);
 		checkAbort(signal);
 		return result;
@@ -1672,6 +1684,7 @@ export async function readMemory(
 	root: string,
 	options: ReadOptions,
 	signal?: AbortSignal,
+	allowUninitialised = false,
 ): Promise<Record<string, unknown>> {
 	try {
 		checkAbort(signal);
@@ -1694,6 +1707,7 @@ export async function readMemory(
 		if (options.digest !== undefined && typeof options.digest !== "string")
 			throw new UsageError("digest must be a string");
 		const digest = options.digest === undefined ? null : normalizeDigest(options.digest);
+		if (uninitialised(root, allowUninitialised)) throw new CorpusError(UNINITIALISED);
 		const resolved = validateRoot(root);
 		requireReadme(resolved);
 		await setImmediate();
@@ -1746,19 +1760,18 @@ export async function historyMemory(
 	root: string,
 	options: HistoryOptions,
 	signal?: AbortSignal,
+	allowUninitialised = false,
 ): Promise<Record<string, unknown>> {
 	try {
 		checkAbort(signal);
 		preflightRetrievalArguments("history", options);
 		validateHistorySlug(options.slug);
 		const limit = boundedInt("limit", options.limit === undefined ? 25 : options.limit, 1, 100);
+		if (uninitialised(root, allowUninitialised)) throw new CorpusError(UNINITIALISED);
 		const resolved = validateRoot(root);
 		requireReadme(resolved);
 		const directory = historyDirectory(resolved, options.slug);
-		const inventory =
-			directory === undefined
-				? { entries: [], digest: sha256(Buffer.from("[]")), visited: 0 }
-				: await inventoryDirectory(directory, signal);
+		const inventory = directory === undefined ? emptyInventory() : await inventoryDirectory(directory, signal);
 		const candidates = inventory.entries
 			.flatMap((entry) => {
 				if (!entry.name.endsWith(".md")) return [];
@@ -1920,7 +1933,7 @@ export async function memoryIndex(
 	try {
 		checkAbort(signal);
 		if (root === undefined) return proactive ? MEMORY_UNAVAILABLE : undefined;
-		if (allowUninitialised && lstatSync(root, { throwIfNoEntry: false }) === undefined) return undefined;
+		if (uninitialised(root, allowUninitialised)) return undefined;
 		const resolved = validateRoot(memoryRoot(root));
 		requireReadme(resolved);
 		const topLevel = cwd === undefined ? undefined : await gitTopLevel(cwd, signal);

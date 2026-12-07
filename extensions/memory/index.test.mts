@@ -133,7 +133,8 @@ test("the ordinary default stays absent until a valid first write and creates a 
 	const all = tools();
 	const writer = all.get("memory_write") as Registered;
 	const searcher = all.get("memory_search") as Registered;
-	await assert.rejects(call(searcher, {}), /Memory unavailable/);
+	assert.equal((await call(searcher, {})).details.corpusEmpty, true);
+	await assert.rejects(call(all.get("memory_read") as Registered, { slug: "README" }), /no note exists yet/);
 	assert.equal(existsSync(root), false);
 	const invalid = await call(writer, { ...input, title: " " });
 	assert.equal(invalid.isError, true);

@@ -216,7 +216,7 @@ test("native tools use their host directory rather than the ordinary agent direc
 	rmSync(join(nativeAgentDir, "harness.json"));
 	await assert.rejects(
 		reader.execute({ slug: "README" }, {} as never, { abortSignal: signal } as never),
-		/Memory unavailable/,
+		/no note exists yet/,
 	);
 	assert.deepEqual(readdirSync(nativeAgentDir), []);
 	for (const dispose of closers) await dispose();
