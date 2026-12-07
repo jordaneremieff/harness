@@ -137,12 +137,34 @@ original returns `SIZE_LIMIT`.
 
 ## Approval rules
 
-Before `/google setup --access write`, install an exact approval rule in Policy's
-`enforce` mode. Without a gate, the tool runs within the granted scopes when called.
-The following `policy_propose` input covers every remote write tool in the
-[Tools table](#tools). An operator must approve the proposal before the rule applies;
-see [Policy](../policy/README.md#approve-one-exact-action) for how to approve each
-call. Add names separately to gate local downloads or other reads.
+Resolve protection when a task first needs Google write access. The setup command
+requests write scopes but does not check Policy, and a write tool without an effective
+gate runs within the granted scopes. Do not request write consent or make a write call
+without evidence of a gate on the actual tool path.
+
+1. Resolve the account, the minimum service set and the exact physical write tools the
+   task needs. Inspect the intended session's effective mode with `policy_control`
+   (`mode`) or `/policy mode` in ordinary Pi. A saved setting is not proof of `enforce`.
+2. Inspect the effective rule and its revision. If it needs an authorised change,
+   prepare the full proposal for that task. Validate it with `policy_rules` (`check`),
+   show the complete proposal for approval, and use the returned proposal and revision
+   with `policy_approve` (`exact`). Read back the rule and mode. A preview or a saved
+   rule does not prove that the actual call reaches the gate.
+3. In the intended host and route, exercise a valid controlled call with fake credentials
+   and a fake backend. Observe an exact-action denial before dispatch and inspect the
+   action for the complete target and arguments. Do not use a live write as a gate probe.
+   In Durable, check the named wrapper for the physical tool: newly selected names need
+   a Policy reload, and an absent wrapper does not gate a write. A preview, an ordinary
+   host result, or a test on a different tool does not establish that Durable boundary.
+4. If the effective mode, target and gate evidence apply to the intended call, use the
+   existing setup route for the authorised Google consent. Inspect and obtain approval
+   of each real action through [Policy](../policy/README.md#approve-one-exact-action)
+   before its unchanged retry. If the intended host or route cannot establish the gate,
+   keep the task read-only. The extension cannot attest the gate or revoke a grant.
+
+The following `policy_propose` input is a reference for the complete set of remote write
+names in the [Tools table](#tools), not blanket access or approval. Limit a task-specific
+proposal to the tools it needs. Add names separately to gate local downloads or other reads.
 
 ```json
 {
@@ -204,10 +226,21 @@ It is not a sandbox: it also matches unrelated commands containing those literal
 
 ## Setup
 
-In Google Cloud, configure a Desktop app OAuth client, an External consent screen
-with your account as a test user, and the APIs for the services you will use. Supply
-the client JSON as a regular non-symlink file of at most 64 KiB. If testing-mode
-refresh credentials expire, run setup again. Request only the services you need.
+When an authorised task first needs Google access, select the account and pass the
+minimum `--services` list with `--access read`. Prepare that exact command instead
+of using the all-services default. Supply `--client` only if there is no imported
+client or an authorised replacement is needed. In Google Cloud, the client must be
+a Desktop app OAuth client, with the appropriate consent screen, test user where
+required, and only the service APIs needed. Supply client JSON as a regular
+non-symlink file of at most 64 KiB. Keep its contents out of chat and tool inputs.
+The account owner grants the selected access on Google's consent page.
+
+If testing-mode refresh credentials expire, use the same setup route with the same
+account, complete service set and access level. Setup does not remember the service
+selection or access level, so recover them from the authorised setup or active task;
+if the prior selection is not known, resolve only the scope needed now. The imported
+client can be reused. A new account, wider scope, or write re-consent without applicable
+gate evidence is not an automatic renewal.
 
 Run `/google <verb>` in ordinary Pi or `node extensions/google/cli.ts <verb>`:
 
