@@ -6,6 +6,7 @@ import { access } from "./access.ts";
 import {
 	BODY_BYTES,
 	corpusRoot,
+	createCatalogLookup,
 	defaultCorpusRoot,
 	loadCatalog,
 	readBody,
@@ -62,6 +63,26 @@ test("default resolution loads the shipped worktree corpus without a skill resou
 	assert.ok(ids.includes("governance"));
 	assert.ok(catalog.resources.some((resource) => resource.resourceClass === "entry"));
 	assert.ok(!ids.includes("skill"));
+});
+
+test("lookup updates declared live IDs without rediscovering an immutable snapshot", async () => {
+	await using f = await corpus();
+	const live = createCatalogLookup(f.corpusDir);
+	const packaged = createCatalogLookup(f.corpusDir, false);
+	const listed = await live.load();
+	const fixed = await packaged.load();
+	const inventory = join(f.corpusDir, "README.md");
+	const renamed = "# Inventory\n[Renamed](principle-renamed.md)\n";
+	await writeFile(inventory, renamed);
+	assert.equal(await live.lookup(), undefined, "an incomplete declaration does not publish an ID list");
+	await rename(join(f.corpusDir, "principle-example.md"), join(f.corpusDir, "principle-renamed.md"));
+	const current = await live.load();
+	assert.notEqual(current, listed);
+	assert.equal(resourceById(current, "principle-example"), undefined);
+	assert.equal(resourceById(current, "principle-renamed")?.resourceId, "principle-renamed");
+	assert.equal(await live.load(), current);
+	assert.equal(await packaged.load(), fixed);
+	assert.equal(resourceById(fixed, "principle-renamed"), undefined);
 });
 
 test("env override follows canonical inventory targets and resolves resource paths", async () => {

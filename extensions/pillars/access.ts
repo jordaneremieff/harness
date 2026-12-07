@@ -62,13 +62,14 @@ function resourceError(value: unknown, catalog: Catalog | undefined, reason: str
 export function parseAccess(
 	input: unknown,
 	catalog?: Catalog,
+	{ checkMembership = true } = {},
 ): Required<Pick<AccessRequest, "resource" | "offset">> & AccessRequest {
 	const args = inputObject(input, ["resource", "offset", "referenceBodyDigest"]);
 	const resource = args.resource === undefined ? "inventory" : args.resource;
 	const offset = args.offset === undefined ? 0 : args.offset;
 	if (typeof resource !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(resource))
 		throw resourceError(resource, catalog, "Invalid identifier format; filenames are not identifiers.");
-	if (catalog && !resourceById(catalog, resource))
+	if (checkMembership && catalog && !resourceById(catalog, resource))
 		throw resourceError(resource, catalog, "The resource is an unknown identifier in this inventory.");
 	if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > BODY_BYTES)
 		throw new InputError("offset", offset, `Use an integer from 0 through ${BODY_BYTES}. ${CONTINUATION_FORM}`);

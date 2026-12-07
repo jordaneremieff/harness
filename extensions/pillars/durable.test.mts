@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -302,6 +302,46 @@ test("native settings replace the factory snapshot with the host agent directory
 		await opened.harness.close(BACKGROUND_CONTEXT);
 		stopFactory();
 		collected.dispose();
+	}
+});
+
+test("native lookups refresh the selected corpus; a replacement host uses the new selection", async (t) => {
+	const original = await makeFixture(t);
+	useFixtureEnvironment(t, original);
+	const replacement = await makeFixture(t);
+	const first = await openContribution(original);
+	async function source(opened: typeof first, resource: string) {
+		opened.faux.setResponses([
+			fauxAssistantMessage([fauxToolCall("pillars", { resource })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Consulted."),
+		]);
+		const run = await opened.root.submit({ type: "input", content: `Consult ${resource}.` }, BACKGROUND_CONTEXT);
+		assert.equal((await run.wait(BACKGROUND_CONTEXT)).status, "done");
+		const result = toolResults((await opened.root.context(BACKGROUND_CONTEXT)).messages).at(-1);
+		assert.ok(result);
+		return JSON.parse(textOf(result));
+	}
+	async function close(opened: typeof first) {
+		await opened.closeAll();
+		opened.controller.abort();
+		await opened.harness.close(BACKGROUND_CONTEXT);
+	}
+	try {
+		assert.equal((await source(first, "principle-one")).resource, "principle-one");
+		await rename(join(original.corpus, "principle-one.md"), join(original.corpus, "principle-two.md"));
+		await writeFile(join(original.corpus, "README.md"), "# Inventory\n[Principle two](principle-two.md)\n");
+		process.env.PI_PILLARS_CORPUS = replacement.corpus;
+		assert.equal((await source(first, "principle-two")).resource, "principle-two");
+		assert.equal((await source(first, "principle-one")).code, "invalid_input");
+	} finally {
+		await close(first);
+	}
+	const second = await openContribution(replacement);
+	try {
+		assert.equal((await source(second, "principle-one")).resource, "principle-one");
+		assert.equal((await source(second, "principle-two")).code, "invalid_input");
+	} finally {
+		await close(second);
 	}
 });
 

@@ -23,7 +23,7 @@ import {
 } from "./inventory-repeat.ts";
 import type { PillarsViewState } from "./operator-view.ts";
 import { InputError } from "./input.ts";
-import { type Catalog, loadCatalog, readBody, type Resource, resourceById, resourceByPath } from "./catalog.ts";
+import { createCatalogLookup, readBody, type Resource, resourceById, resourceByPath } from "./catalog.ts";
 import { Collector, utcDay, type DiagnosticNotice } from "./collector.ts";
 import { COMMAND_HELP, commandCompletions, judgmentPrompt, parseJudgmentRequest } from "./commands.ts";
 import {
@@ -105,9 +105,9 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 	const displayPublisher = toolDisplayPublisher(pi);
 	// One record set: the registrations spread the same renderer records the pure display module returns.
 	const displayRecords = new Map(toolDisplay().tools.map((record) => [record.name, record]));
-	let catalog: Catalog | undefined;
 	let collector: Collector | undefined;
 	const snapshot = readSettings(options);
+	let catalogSource = createCatalogLookup(snapshot.values.corpus);
 	let enabled =
 		snapshot.values.collect && snapshot.records.find((record) => record.key === "collect")?.status !== "invalid";
 	const store = new PillarsStore(snapshot.values.dir);
@@ -125,15 +125,10 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		else process.stderr.write(`${text}\n`);
 	}
 	async function discover(signal?: AbortSignal, retainCatalog = false): Promise<boolean> {
-		try {
-			const current = await loadCatalog(signal, options);
-			signal?.throwIfAborted();
-			catalog = current;
-			return true;
-		} catch {
-			if (!retainCatalog && !signal?.aborted) catalog = undefined;
-			return false;
-		}
+		const selected = createCatalogLookup(readSettings(options).values.corpus);
+		const found = await selected.lookup(signal);
+		if (!signal?.aborted && (found || !retainCatalog)) catalogSource = selected;
+		return found !== undefined;
 	}
 	pi.on("session_start", async (event, ctx) => {
 		const current = readSettings(options);
@@ -155,8 +150,8 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		dedup.newTurn();
 		sourceWarned = false;
 		if (enabled && event.reason === "fork") collector.incident("forkResets");
-		await discover(ctx.signal);
-		if (!catalog && !sourceWarned) {
+		const found = await discover(ctx.signal);
+		if (!found && !sourceWarned) {
 			sourceWarned = true;
 			diagnostic(ctx, "The loaded Pillars source is unavailable. Access attribution remains unavailable.", {
 				text: "Pillars cannot attribute access because the source is unavailable.",
@@ -180,7 +175,6 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		if (enabled) await collector?.shutdown();
 		reader.clear();
 		delivered.clear();
-		catalog = undefined;
 	});
 	interface ObservedToolEvent {
 		toolName: string;
@@ -195,9 +189,6 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		const source = pi.getAllTools().find((tool) => tool.name === "pillars")?.sourceInfo;
 		if (!source) return false;
 		return resolve(source.path) === fileURLToPath(import.meta.url);
-	}
-	function ownedResource(event: ObservedToolEvent, source: Catalog): Resource | undefined {
-		return ownsPillarsTool(event) ? resourceById(source, event.input.resource ?? "inventory") : undefined;
 	}
 	function observedResult(
 		event: ObservedToolEvent,
@@ -248,18 +239,26 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			result,
 		});
 	}
+	/** One event's corpus resource from the current catalogue, by name for pillars and by path for read. */
+	async function observedResource(event: ObservedToolEvent, ctx: ExtensionContext): Promise<Resource | undefined> {
+		const catalog = await catalogSource.lookup(ctx.signal);
+		if (!catalog) return undefined;
+		return event.toolName === "pillars"
+			? resourceById(catalog, event.input.resource ?? "inventory")
+			: resourceByPath(catalog, event.input.path, ctx.cwd);
+	}
 	async function observe(
 		event: ObservedToolEvent,
 		ctx: ExtensionContext,
 		stage: "tool_request" | "tool_result",
 	): Promise<void> {
-		if (!enabled || !collector || !catalog || !["read", "pillars"].includes(event.toolName)) return;
+		if (!enabled || !collector || !["read", "pillars"].includes(event.toolName)) return;
 		try {
-			const resource =
-				event.toolName === "pillars"
-					? ownedResource(event, catalog)
-					: await resourceByPath(catalog, event.input.path, ctx.cwd);
-			if (!resource || !admitObservation(event, stage, ctx)) return;
+			if (!ownsPillarsTool(event)) return;
+			// Admit before the catalogue lookup and the body read, so a repeated callback during either is dropped.
+			if (!admitObservation(event, stage, ctx)) return;
+			const resource = await observedResource(event, ctx);
+			if (!resource) return;
 			let reference: Buffer | undefined;
 			try {
 				reference = await readBody(resource.path, ctx.signal);
@@ -363,7 +362,8 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			try {
 				const { source, draft } = splitDraft(input);
 				if (draft !== undefined) return { draft };
-				parseAccess(source, catalog);
+				// Live identifiers are checked at execution, after the asynchronous catalogue lookup.
+				parseAccess(source, catalogSource.current, { checkMembership: !catalogSource.live });
 				// Keep the caller's explicit fields: only an omitted source is a default inventory read.
 				return source as Record<string, unknown>;
 			} catch (error) {
@@ -383,7 +383,7 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 					JSON.stringify({ schema: "pillars-source-error", code: "invalid_input", message: error.message }),
 				);
 			}
-			const result = await access(catalog, input.source, signal);
+			const result = await access(await catalogSource.lookup(signal), input.source, signal);
 			if (result.schema === "pillars-source-error")
 				return {
 					content: [{ type: "text" as const, text: JSON.stringify(result) }],
@@ -454,7 +454,7 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		const match = explicit ? READ_PATTERN.exec(input) : null;
 		if (explicit && !match) throw new CommandSyntaxError();
 		const result = await access(
-			catalog,
+			catalogSource.current,
 			{ resource: match?.[1], offset: Number(match?.[2] ?? 0), referenceBodyDigest: match?.[3] },
 			ctx.signal,
 		);
@@ -510,26 +510,24 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			ctx,
 		);
 	}
-	/** Corpus reads behind the browser; the catalogue is discovered on first use. */
 	const browserOperations = {
 		inventory: async (signal: AbortSignal) => {
-			await discover(signal, true);
+			const current = await catalogSource.lookup(signal);
 			signal.throwIfAborted();
-			const current = catalog;
 			if (!current) throw new Error("The Pillars catalogue is unavailable");
 			return browserEntries(current, (request, readSignal) => access(current, request, readSignal), signal);
 		},
 		read: async (request: Parameters<typeof access>[1], signal: AbortSignal) => {
-			await discover(signal, true);
+			const current = await catalogSource.lookup(signal);
 			signal.throwIfAborted();
-			return access(catalog, request, signal);
+			return access(current, request, signal);
 		},
 	};
 	const viewStates = new Map<string, PillarsViewState>();
 	let opening = false;
 	/** Return false when only the text route applies. */
 	async function openBrowser(ctx: ExtensionContext): Promise<boolean> {
-		if (ctx.mode !== "tui" || !catalog) return false;
+		if (ctx.mode !== "tui" || !catalogSource.current) return false;
 		if (opening || closed) return true;
 		opening = true;
 		try {
@@ -568,11 +566,11 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		if (await discover(ctx.signal, true)) return;
 		diagnostic(
 			ctx,
-			catalog
+			catalogSource.current
 				? "Pillars catalogue refresh failed. The judgment uses the last available catalogue; source reads still verify current body bytes."
 				: "Pillars catalogue refresh failed. No catalogue is available; check the configured corpus and retry.",
 			{
-				text: catalog
+				text: catalogSource.current
 					? "Pillars could not refresh the catalogue and will use the last one for judgment while source reads still verify current bytes."
 					: "Pillars could not load a catalogue; check the configured corpus and retry.",
 			},
@@ -581,7 +579,10 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 	pi.registerCommand("pillars", {
 		description:
 			"Check alignment and continue the corrected work, derive candidates, review guidance, or browse Pillars. Use /pillars for help; judgment actions accept an optional hint.",
-		getArgumentCompletions: (prefix) => commandCompletions(prefix, catalog),
+		getArgumentCompletions: (prefix) =>
+			/^read\s+[^\s]*$/.test(prefix) && catalogSource.live
+				? catalogSource.lookup().then((catalog) => commandCompletions(prefix, catalog))
+				: commandCompletions(prefix, catalogSource.current),
 		handler: async (args, ctx) => {
 			const request = parseJudgmentRequest(args);
 			if (request) {

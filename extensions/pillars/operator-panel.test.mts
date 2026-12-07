@@ -1,12 +1,13 @@
 /** The attached-terminal reader: a pure module over the shared browser, every page read through the host. */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { test } from "node:test";
 import { pillarsDurableContribution, type DurableCommandCall, type DurableContributionHost } from "./durable.ts";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
+import * as Durable from "@earendil-works/pi-durable";
 import type { JsonValue, PanelHost } from "./frame.ts";
 import { operatorPanel } from "./operator-panel.ts";
 import { readPanelAnswer, readPanelRequest } from "./panel-protocol.ts";
@@ -46,16 +47,24 @@ async function corpus(t: { after(fn: () => void | Promise<void>): void }) {
 	);
 	await writeFile(join(dir, "GOVERNANCE.md"), "# Governance\n\nRead the matching body.\n");
 	await writeFile(join(dir, "principle-one.md"), "# Principle one\n\nChecked evidence.\n");
-	const previous = process.env.PI_PILLARS_CORPUS;
-	process.env.PI_PILLARS_CORPUS = dir;
-	t.after(() => {
-		if (previous === undefined) delete process.env.PI_PILLARS_CORPUS;
-		else process.env.PI_PILLARS_CORPUS = previous;
-	});
+	const overrides = {
+		PI_HARNESS_FILE: join(root, "fixture.json"),
+		PI_PILLARS_DIR: join(root, "store"),
+		PI_PILLARS_CORPUS: dir,
+		PI_PILLARS_COLLECT: "0",
+	};
+	for (const [key, value] of Object.entries(overrides)) {
+		const previous = process.env[key];
+		process.env[key] = value;
+		t.after(() => {
+			if (previous === undefined) delete process.env[key];
+			else process.env[key] = previous;
+		});
+	}
 	return { root, dir };
 }
 
-function command(agentDir: string) {
+async function command(agentDir: string, t: { after(fn: () => void | Promise<void>): void }) {
 	const contribution = pillarsDurableContribution("/owner/index.ts", {
 		bus: { emit() {}, on: () => () => {} } as never,
 		stopFactory() {},
@@ -68,7 +77,13 @@ function command(agentDir: string) {
 	});
 	const run = contribution.commands?.[0].run;
 	assert.ok(run);
-	const host = { agentDir } as DurableContributionHost;
+	const host = {
+		agentDir,
+		durable: Durable,
+		signal: new AbortController().signal,
+		onClose: (fn: () => void | Promise<void>) => t.after(fn),
+	} as DurableContributionHost;
+	await contribution.create(host);
 	return (data?: JsonValue) =>
 		run({
 			args: "",
@@ -85,8 +100,8 @@ function command(agentDir: string) {
 }
 
 test("the reader route answers inventory and exact source pages without starting a judgment action", async (t) => {
-	const { root } = await corpus(t);
-	const run = command(join(root, "agent"));
+	const { root, dir } = await corpus(t);
+	const run = await command(join(root, "agent"), t);
 	const inventory = (await run({ op: "inventory" })) as { text: string; data: unknown };
 	const answer = readPanelAnswer({ op: "inventory" }, inventory.data);
 	assert.ok(answer.op === "inventory");
@@ -107,6 +122,12 @@ test("the reader route answers inventory and exact source pages without starting
 	})) as { data: unknown };
 	const refused = readPanelAnswer({ op: "read", resource: "principle-one" }, stale.data);
 	assert.ok(refused.op === "read" && refused.page.schema === "pillars-source-error");
+	await rename(join(dir, "principle-one.md"), join(dir, "principle-two.md"));
+	await writeFile(join(dir, "README.md"), "# Inventory\n\n[Principle two](principle-two.md)\n");
+	const renamed = (await run({ op: "read", resource: "principle-two" })) as { data: unknown };
+	const renamedPage = readPanelAnswer({ op: "read", resource: "principle-two" }, renamed.data);
+	assert.ok(renamedPage.op === "read" && renamedPage.page.schema === "pillars-source");
+	assert.equal(renamedPage.page.resource, "principle-two");
 	await assert.rejects(run({ op: "check" }), /not supported/);
 	assert.throws(() => readPanelRequest({ op: "read", resource: "../x" }), /resource identifier/);
 	assert.throws(() => readPanelRequest({ op: "read", resource: "inventory", referenceBodyDigest: "nope" }), /digest/);
@@ -116,7 +137,7 @@ test("the reader route answers inventory and exact source pages without starting
 
 test("the reader module lists the inventory and reads a selected source through the host", async (t) => {
 	const { root } = await corpus(t);
-	const run = command(join(root, "agent"));
+	const run = await command(join(root, "agent"), t);
 	const requests: JsonValue[] = [];
 	const module = operatorPanel();
 	assert.equal(module.title, "Pillars");

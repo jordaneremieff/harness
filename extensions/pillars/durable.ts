@@ -27,7 +27,7 @@ import {
 	parseAccess,
 } from "./access.ts";
 import type { Stage } from "./capacity.ts";
-import { type Catalog, loadCatalog, type Resource, readBody, resourceById, resourceByPath } from "./catalog.ts";
+import { createCatalogLookup, type Resource, readBody, resourceById, resourceByPath } from "./catalog.ts";
 import { Collector, utcDay } from "./collector.ts";
 import { judgmentPrompt, parseJudgmentRequest } from "./commands.ts";
 import {
@@ -196,20 +196,14 @@ const NO_READING: Reading = { status: "unavailable", reason: "the call recorded 
 const PILLARS_COMMAND_DESCRIPTION =
 	"Ask the conversation to check Pillars alignment, derive candidates, or review guidance. Accepts an optional hint.";
 
-/** Catalogs loaded by `create()`, keyed by host; a reader request on an unknown host loads its own. */
-const catalogs = new WeakMap<DurableContributionHost, Catalog | undefined>();
-
-async function hostCatalog(host: DurableContributionHost, signal: AbortSignal | undefined): Promise<Catalog> {
-	let catalog = catalogs.get(host);
-	if (catalog === undefined) catalog = await loadCatalog(signal, { agentDir: host.agentDir });
-	return catalog;
-}
-
+/** The native host binds the source selection once; tool and panel lookups share it. */
+const catalogs = new WeakMap<DurableContributionHost, ReturnType<typeof createCatalogLookup>>();
 /** The reader's requests: an inventory listing and bounded source pages with exact digests. No judgment action starts here. */
 async function readerAnswer(call: DurableCommandCall): Promise<{ text: string; data: JsonValue }> {
 	const request = readPanelRequest(call.data);
 	const signal = call.context.abortSignal;
-	const catalog = await hostCatalog(call.host, signal);
+	const catalog = await catalogs.get(call.host)?.lookup(signal);
+	if (!catalog) throw new Error("The Pillars catalogue is unavailable");
 	const read = (input: Parameters<typeof access>[1], readSignal?: AbortSignal) => access(catalog, input, readSignal);
 	let answer: PillarsPanelAnswer;
 	if (request.op === "inventory") answer = { op: "inventory", entries: await browserEntries(catalog, read, signal) };
@@ -300,14 +294,10 @@ export function pillarsDurableContribution(
 				}
 				return reader;
 			}
-			let catalog: Catalog | undefined;
-			try {
-				catalog = await loadCatalog(host.signal, { agentDir: host.agentDir });
-			} catch {
-				catalog = undefined;
-			}
-			catalogs.set(host, catalog);
-			if (!catalog)
+			const catalogSource = createCatalogLookup(snapshot.values.corpus);
+			catalogs.set(host, catalogSource);
+			host.onClose(() => void catalogs.delete(host));
+			if (!(await catalogSource.lookup(host.signal)))
 				process.stderr.write("The loaded Pillars source is unavailable. Access attribution remains unavailable.\n");
 			let closing = false;
 			let flushChain: Promise<void> = Promise.resolve();
@@ -420,7 +410,9 @@ export function pillarsDurableContribution(
 			}
 
 			/** Resolve one observed call's corpus resource, by name for pillars and by path for read. */
-			async function resourceFor(call: ToolCall, cwd: string): Promise<Resource | undefined> {
+			async function resourceFor(call: ToolCall, cwd: string, signal?: AbortSignal): Promise<Resource | undefined> {
+				if (call.name !== "pillars" && call.name !== "read") return undefined;
+				const catalog = await catalogSource.lookup(signal);
 				if (catalog === undefined) return undefined;
 				if (call.name === "pillars") return resourceById(catalog, call.arguments.resource ?? "inventory");
 				if (call.name === "read") return resourceByPath(catalog, call.arguments.path, cwd);
@@ -494,7 +486,7 @@ export function pillarsDurableContribution(
 			async function observeRequest(call: ToolCall, api: Durable.HookApi, context: Context): Promise<void> {
 				if (closing || collector === undefined) return;
 				const agent = await resolvedAgent(api, context);
-				const resource = await resourceFor(call, agent?.cwd ?? host.cwd);
+				const resource = await resourceFor(call, agent?.cwd ?? host.cwd, context.abortSignal);
 				if (resource === undefined) return;
 				if (!(await admitted("pillars.observed.request", api, context))) return;
 				await admit(resource, "tool_request", agent, () => undefined, context);
@@ -508,7 +500,7 @@ export function pillarsDurableContribution(
 			): Promise<void> {
 				if (closing || collector === undefined) return;
 				const agent = await resolvedAgent(api, context);
-				const resource = await resourceFor(call, agent?.cwd ?? host.cwd);
+				const resource = await resourceFor(call, agent?.cwd ?? host.cwd, context.abortSignal);
 				if (resource === undefined) return;
 				if (!(await admitted("pillars.observed.result", api, context))) return;
 				const delivered =
@@ -617,7 +609,8 @@ export function pillarsDurableContribution(
 								try {
 									const { source, draft } = splitDraft(input);
 									if (draft !== undefined) return { draft };
-									parseAccess(source, catalog);
+									// Live identifiers are checked at execution, after the asynchronous catalogue lookup.
+									parseAccess(source, catalogSource.current, { checkMembership: !catalogSource.live });
 									// Keep the caller's explicit fields: only an omitted source is a default inventory read.
 									return source as Record<string, unknown>;
 								} catch (error) {
@@ -629,7 +622,11 @@ export function pillarsDurableContribution(
 							},
 							async execute(args, api, context) {
 								const input = parsedInput(args);
-								const result = await access(catalog, input.source, context.abortSignal);
+								const result = await access(
+									await catalogSource.lookup(context.abortSignal),
+									input.source,
+									context.abortSignal,
+								);
 								if (result.schema === "pillars-source-error") {
 									const prior = input.draft === undefined ? undefined : await storedReading(api, context);
 									const accounting = readingAccounting(result, prior);

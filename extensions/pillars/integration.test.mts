@@ -149,18 +149,16 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 		assert.equal(resolve(pillarsTool.sourceInfo.path), entry);
 		const command = session.extensionRunner.getRegisteredCommands().find((command) => command.name === "pillars");
 		assert.ok(command?.getArgumentCompletions);
-		const completions = (prefix: string) => {
+		const completions = async (prefix: string) => {
 			const toolsBefore = activeSession.getActiveToolNames();
-			const result = command.getArgumentCompletions?.(prefix);
+			const result = await command.getArgumentCompletions?.(prefix);
 			assert.deepEqual(activeSession.getActiveToolNames(), toolsBefore);
 			assert.notEqual(result, undefined);
-			if (result === null) return null;
-			assert.ok(Array.isArray(result), "completion returns synchronously");
 			return result;
 		};
-		assert.equal(completions("de")?.[0].value, "derive");
-		assert.equal(completions("read p")?.[0].value, "read principle-example");
-		assert.equal(completions("check a hint"), null);
+		assert.equal((await completions("de"))?.[0].value, "derive");
+		assert.equal((await completions("read p"))?.[0].value, "read principle-example");
+		assert.equal(await completions("check a hint"), null);
 		const callUsageTool = async (name: string, args: import("@earendil-works/pi-ai").ToolCall["arguments"]) => {
 			faux.setResponses([
 				ai.fauxAssistantMessage(ai.fauxToolCall(name, args)),
@@ -226,11 +224,9 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 				.flatMap((shard) => shard.cells)
 				.some((cell) => cell.observationStage === "tool_request"),
 		);
-		const assertSource = async (expected: string) => {
+		const assertSource = async (expected: string, resource = "principle-example") => {
 			faux.setResponses([
-				ai.fauxAssistantMessage(
-					ai.fauxToolCall("pillars", { resource: "principle-example" }, { id: "refresh-source" }),
-				),
+				ai.fauxAssistantMessage(ai.fauxToolCall("pillars", { resource }, { id: "refresh-source" })),
 				ai.fauxAssistantMessage("Synthetic source checked."),
 			]);
 			await activeSession.prompt("Read the configured synthetic source.");
@@ -240,7 +236,7 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 			assert.ok(block?.type === "text");
 			const source: unknown = JSON.parse(block.text);
 			assert.ok(source && typeof source === "object");
-			if (expected === "source_unavailable") {
+			if (expected === "source_unavailable" || expected === "invalid_input") {
 				assert.equal(message.isError, true);
 				assert.ok("code" in source);
 				assert.equal(source.code, expected);
@@ -254,24 +250,20 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 		const assertCatalogueRefresh = async () => {
 			const inventory = "# Inventory\n[Example](principle-example.md)\n";
 			const updated = "# Current synthetic principle\nRead the current bytes.\n";
-			await writeFile(join(corpusDir, "README.md"), `${inventory}[Missing](principle-missing.md)\n`);
 			await writeFile(join(corpusDir, "principle-example.md"), updated);
-			assert.equal(completions("read p")?.[0].value, "read principle-example");
 			await assertSource(updated);
-			await activeSession.prompt("/pillars browse");
-			assert.equal(completions("read "), null);
+			await writeFile(join(corpusDir, "README.md"), `${inventory}[Missing](principle-missing.md)\n`);
+			assert.equal(await completions("read "), null);
 			await assertSource("source_unavailable");
+			const added = "# Added synthetic principle\n";
+			await writeFile(join(corpusDir, "principle-added.md"), added);
+			await writeFile(join(corpusDir, "README.md"), "# Inventory\n[Added](principle-added.md)\n");
+			await assertSource(added, "principle-added");
+			await assertSource("invalid_input");
+			assert.equal((await completions("read principle-a"))?.[0].value, "read principle-added");
+			assert.equal(await completions("read principle-e"), null);
 			await writeFile(join(corpusDir, "README.md"), inventory);
 			await writeFile(join(corpusDir, "principle-example.md"), entryBody);
-			await activeSession.prompt("/pillars browse");
-			assert.equal(completions("read p")?.[0].value, "read principle-example");
-			await writeFile(join(corpusDir, "principle-added.md"), "# Added synthetic principle\n");
-			await writeFile(join(corpusDir, "README.md"), `${inventory}[Added](principle-added.md)\n`);
-			assert.equal(completions("read principle-a"), null);
-			await activeSession.prompt("/pillars browse");
-			assert.equal(completions("read principle-a")?.[0].value, "read principle-added");
-			await writeFile(join(corpusDir, "README.md"), inventory);
-			await activeSession.prompt("/pillars browse");
 		};
 		await assertCatalogueRefresh();
 		const assertOperatorCommands = async () => {
@@ -303,16 +295,16 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 				await activeSession.prompt("/pillars help");
 				const help = activeSession.sessionManager.getLeafEntry();
 				assert.ok(help?.type === "custom" && (help.data as { text: string }).text.includes("# Pillars commands"));
-				assert.equal(completions("read p")?.[0].value, "read principle-example");
-				assert.equal(completions("ch")?.[0].value, "check");
+				assert.equal((await completions("read p"))?.[0].value, "read principle-example");
+				assert.equal((await completions("ch"))?.[0].value, "check");
 				await activeSession.prompt("/pillars browse");
-				assert.equal(completions("read "), null);
+				assert.equal(await completions("read "), null);
 			} finally {
 				process.env.PI_PILLARS_CORPUS = corpusDir;
 			}
-			assert.equal(completions("read "), null);
+			assert.equal(await completions("read "), null);
 			await activeSession.prompt("/pillars browse");
-			assert.equal(completions("read p")?.[0].value, "read principle-example");
+			assert.equal((await completions("read p"))?.[0].value, "read principle-example");
 		};
 		await assertOperatorCommands();
 		const assertJudgmentRefresh = async () => {
@@ -322,7 +314,7 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 				return true;
 			});
 			try {
-				const before = completions("read ");
+				const before = await completions("read ");
 				assert.ok(before?.length);
 				process.env.PI_PILLARS_CORPUS = join(root, "absent-corpus");
 				faux.setResponses([
@@ -331,7 +323,7 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 				]);
 				await activeSession.prompt("/pillars check inspect the configured corpus");
 				await activeSession.waitForIdle();
-				assert.deepEqual(completions("read "), before);
+				assert.deepEqual(await completions("read "), before);
 				assert.match(warnings.join(""), /last available catalogue/);
 				const result = activeSession.messages.findLast((message) => message.role === "toolResult");
 				assert.ok(result?.role === "toolResult");
@@ -445,15 +437,15 @@ test("Pi discovery, source delivery, callbacks, commands and awaited shutdown us
 		const cells = Object.values(captured.shards).flatMap((shard) => shard.cells);
 		assert.equal(
 			cells.reduce((n, cell) => n + cell.counters.readRequests, 0),
-			5,
+			6,
 		);
 		assert.equal(
 			cells.reduce((n, cell) => n + cell.counters.readResults, 0),
-			5,
+			6,
 		);
 		assert.equal(
 			cells.reduce((n, cell) => n + cell.counters.bodyVerifiedAtObservation, 0),
-			4,
+			5,
 		);
 		assert.equal(
 			cells.reduce((n, cell) => n + cell.counters.resultError, 0),

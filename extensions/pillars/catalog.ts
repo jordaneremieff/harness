@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { readSettings, type ReadOptions } from "./settings.ts";
+import { defaultCorpusRoot, readSettings, type ReadOptions } from "./settings.ts";
 export { defaultCorpusRoot } from "./settings.ts";
 
 export const BODY_BYTES = 1024 * 1024;
@@ -78,12 +79,9 @@ async function registerEntry(
 	resources.push({ resourceClass: "entry", resourceId: id, path });
 }
 
-export async function loadCatalog(signal?: AbortSignal, options?: ReadOptions): Promise<Catalog> {
-	const root = await realpath(corpusRoot(options));
-	const inventoryPath = await realpath(resolve(root, "README.md"));
+async function buildCatalog(root: string, inventoryPath: string, inventory: Buffer, signal?: AbortSignal) {
 	const governancePath = await realpath(resolve(root, "GOVERNANCE.md"));
-	if (dirname(inventoryPath) !== root || dirname(governancePath) !== root) throw new Error("source_unavailable");
-	const inventory = await readBody(inventoryPath, signal);
+	if (dirname(governancePath) !== root) throw new Error("source_unavailable");
 	const governance = await readBody(governancePath, signal);
 	if (inventory.length + governance.length > BODY_BYTES) throw new Error("source_unavailable");
 	decodeBody(governance);
@@ -99,6 +97,48 @@ export async function loadCatalog(signal?: AbortSignal, options?: ReadOptions): 
 	}
 	if (resources.length === 2) throw new Error("source_unavailable");
 	return { resources: Object.freeze(resources.map((resource) => Object.freeze(resource))) };
+}
+
+/** A selected live root checks its bounded inventory at lookup; the package catalogue stays fixed. */
+export function createCatalogLookup(selected: string, live = selected !== defaultCorpusRoot()) {
+	let canonicalRoot: string | undefined;
+	let cached: { path: string; digest: string; catalog: Catalog } | undefined;
+	async function load(signal?: AbortSignal): Promise<Catalog> {
+		signal?.throwIfAborted();
+		if (!live && cached) return cached.catalog;
+		if (canonicalRoot === undefined) {
+			const resolved = await realpath(selected);
+			canonicalRoot ??= resolved;
+		}
+		const root = canonicalRoot;
+		const path = await realpath(resolve(root, "README.md"));
+		if (dirname(path) !== root) throw new Error("source_unavailable");
+		const bytes = await readBody(path, signal);
+		const digest = createHash("sha256").update(bytes).digest("hex");
+		if (cached?.path === path && cached.digest === digest) return cached.catalog;
+		const catalog = await buildCatalog(root, path, bytes, signal);
+		signal?.throwIfAborted();
+		cached = { path, digest, catalog };
+		return catalog;
+	}
+	return {
+		live,
+		get current() {
+			return cached?.catalog;
+		},
+		load,
+		async lookup(signal?: AbortSignal) {
+			try {
+				return await load(signal);
+			} catch {
+				return undefined;
+			}
+		},
+	};
+}
+
+export function loadCatalog(signal?: AbortSignal, options?: ReadOptions): Promise<Catalog> {
+	return createCatalogLookup(corpusRoot(options)).load(signal);
 }
 
 export function resourceById(catalog: Catalog, id: unknown): Resource | undefined {
