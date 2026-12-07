@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
-import { invalidCheckField } from "./check-rules.ts";
+import { describeRules, invalidCheckField } from "./check-rules.ts";
 import { checkWriting, describeFindings, MAX_EXAMPLES } from "./checks.ts";
 import { readSettings, settings } from "./settings.ts";
 import { loadLexicon, loadReader, writingOptions } from "./writing-config.ts";
@@ -26,6 +26,7 @@ test("the checksRules schema agrees with the owner's structural checks", () => {
 				labelLines: {},
 				opening: {},
 				negations: {},
+				mermaid: { enabled: false },
 			},
 		},
 		{
@@ -59,6 +60,7 @@ test("the checksRules schema agrees with the owner's structural checks", () => {
 		{ rules: { codeSpans: { perHundred: -1 } } },
 		{ rules: { processNarration: { limit: 0 } } },
 		{ rules: { processNarration: { share: 1.1 } } },
+		{ rules: { mermaid: { perHundred: 1 } } },
 	]) {
 		assert.notEqual(invalidCheckField(value), undefined, JSON.stringify(value));
 		assert.equal(schema.check(value), false, JSON.stringify(value));
@@ -364,6 +366,30 @@ test("contrast frames count distinct sentences, ordinary negations pass", () => 
 		"The roof is not grey, but green. This isn't paint, it's tile. It is not damp; it is dry. Rather than spend more, take the bus.";
 	assert.deepEqual(rules(text, { rules: { negations: { limit: 2 } } }), ["negations"]);
 	assert.deepEqual(rules("The roof is not damp. We did not need a probe. Leave it shut rather than open it."), []);
+});
+
+test("mermaid fences are flagged with the supported diagram route", () => {
+	const source = ["# Roof", "", "```mermaid", "graph TD;", "```", "", "The roof is dry.", ""].join("\n");
+	const [finding] = checkWriting(source);
+	assert.equal(finding.rule, "mermaid");
+	assert.equal(finding.count, 1);
+	assert.equal(finding.limit, 0);
+	assert.deepEqual(
+		finding.examples.map((example) => example.line),
+		[3],
+	);
+	assert.match(describeFindings([finding], true).join(" "), /SVG or PNG/u);
+	assert.deepEqual(rules("~~~Mermaid\ngraph TD;\n~~~"), ["mermaid"]);
+	assert.deepEqual(rules("``` MERMAID\ngraph TD;\n```"), ["mermaid"]);
+	assert.deepEqual(rules("The roof is dry.\n\n```ts\nconst roof = 1;\n```"), []);
+	assert.deepEqual(rules("```text\n```mermaid\ngraph TD;\n```"), []);
+	assert.deepEqual(rules("~~~text\n~~~mermaid\n~~~"), []);
+	assert.deepEqual(rules(source, { rules: { mermaid: { enabled: false } } }), []);
+	assert.deepEqual(rules("```mermaid\ngraph TD;\n```", { rules: { mermaid: { limit: 1 } } }), []);
+	assert.ok(
+		describeRules("block", {}).some((line) => line.startsWith("Do not put a mermaid fence")),
+		"the brief names the mermaid rule",
+	);
 });
 
 test("bold lead-ins that end with a period count as label lines", () => {

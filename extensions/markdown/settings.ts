@@ -15,6 +15,7 @@ const ruleTitles: Record<Rule, string> = {
 	processNarration: "Work notes",
 	opening: "Opening",
 	negations: "Definitions by negation",
+	mermaid: "Mermaid fences",
 };
 const nonblankText = { type: "string", minLength: 1, pattern: "^(?=[\\s\\S]*\\S)[^\\p{Cc}\\p{Cf}\\ud800-\\udfff]+$" };
 const count = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };

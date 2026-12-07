@@ -67,7 +67,7 @@ Markdown uses the same [emission grammar](../../docs/conventions/emissions.md) i
 
 ## Publication tool
 
-`markdown_publish` requires `title` and exactly one of `text` or `file`, or `response: "previous"` alone. A file path is explicit, absolute or relative to the working directory; the operation never modifies that file. Images that a file links by relative path are retained with the revision, so an agent explains something visually by writing an SVG or PNG diagram beside a Markdown file and publishing the file. Updates supply `document` and `expectedRevision` together. A text publication reads no image files. In a text update, an image reference that the revision named by `expectedRevision` retained keeps that revision's retained bytes, after their digest and size check; reference coverage then carries `kept` (that revision and the number of images), and the text result says that a file publication changes an image. Other local image references of a text publication stay unavailable with reason `no-base`. Optional `reuseKey` requests explicit reuse. Separate identical creates without a key remain separate documents.
+`markdown_publish` requires `title` and exactly one of `text` or `file`, or `response: "previous"` alone. A file path is explicit, absolute or relative to the working directory; the operation never modifies that file. Images that a file links by relative path are retained with the revision, so an agent explains something visually by writing an SVG or PNG diagram beside a Markdown file and publishing the file. The `mermaid` check flags a mermaid fence, because the reader shows that block as source code. Updates supply `document` and `expectedRevision` together. A text publication reads no image files. In a text update, an image reference that the revision named by `expectedRevision` retained keeps that revision's retained bytes, after their digest and size check; reference coverage then carries `kept` (that revision and the number of images), and the text result says that a file publication changes an image. Other local image references of a text publication stay unavailable with reason `no-base`. Optional `reuseKey` requests explicit reuse. Separate identical creates without a key remain separate documents.
 
 New text and file publications and full draft replacements run deterministic writing checks before reference inspection or a write. Operator edits, requested live changes, Undo, recovery, exact captures and saved replays bypass checks. If a publication fails, revise the submission rather than replacing the entire live buffer to bypass the refusal.
 
@@ -88,7 +88,7 @@ Set overrides as JSON in `markdown.checksRules` in `harness.json` or in `PI_MARK
 
 All rules accept `enabled` and `limit`. The defaults are:
 
-- `dashes`, `escapedBreaks`, `phrases`, `opening`: zero.
+- `dashes`, `escapedBreaks`, `phrases`, `opening`, `mermaid`: zero.
 - `labelLines` and `identifiers`: eight each; `coinages`: 11 distinct terms; `negations`: four.
 - `codeSpans`: `perHundred` of 12 from `minWords` of 150. Set `perHundred` or `limit`, not both.
 - `processNarration`: minimum `limit` of two with a `share` of at least 0.1.

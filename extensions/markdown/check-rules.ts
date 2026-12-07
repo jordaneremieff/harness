@@ -28,6 +28,7 @@ export const RULES = {
 	processNarration: { limit: 2, share: 0.1 },
 	opening: { limit: 0 },
 	negations: { limit: 4 },
+	mermaid: { limit: 0 },
 } as const;
 export type Rule = keyof typeof RULES;
 export const RULE_IDS = Object.keys(RULES) as Rule[];
@@ -128,6 +129,7 @@ export function effectiveRules(config: CheckOverrides = {}) {
 		},
 		opening: basic("opening"),
 		negations: basic("negations"),
+		mermaid: basic("mermaid"),
 	};
 }
 
@@ -150,6 +152,8 @@ export function describeRules(mode: "off" | "warn" | "block", config: CheckOverr
 		opening:
 			"Open with the answer, the result or the decision, not with a description of the document or of your work.",
 		negations: "Say what a thing is instead of defining it by what it is not.",
+		mermaid:
+			"Do not put a mermaid fence in the document, because the reader shows it as source code. Draw the diagram as an SVG or PNG image file beside the Markdown file, and reference that image with a link.",
 	};
 	const intro =
 		mode === "block"

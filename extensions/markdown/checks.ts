@@ -115,6 +115,37 @@ const negation =
 const words = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu;
 const sentence = /\S(?:[^.!?]|[.!?](?![\s\p{Pe}\p{Pf}"']|$))*(?:[.!?]+[\p{Pe}\p{Pf}"']*)?/gu;
 const leadingMarks = /^[*_~]+/u;
+const fenceOpen = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
+const fenceClose = /^ {0,3}(`{3,}|~{3,})[ \t]*$/u;
+
+/**
+ * Finds each fenced code block whose info string selects mermaid. A fence inside another fenced block is
+ * content, so only a line that closes the open fence ends it.
+ */
+function mermaidFences(source: string): { line: number; text: string }[] {
+	const found: { line: number; text: string }[] = [];
+	const lines = source.replace(/^\uFEFF/u, "").split(/\r\n?|\n/u);
+	let fence = "";
+	for (const [index, raw] of lines.entries()) {
+		if (fence) {
+			const close = fenceClose.exec(raw)?.[1];
+			if (close?.startsWith(fence[0]) && close.length >= fence.length) fence = "";
+			continue;
+		}
+		const opener = fenceOpen.exec(raw);
+		if (!opener) continue;
+		const [mark, info] = [opener[1], opener[2]];
+		// A backtick fence cannot carry a backtick in its info string, so such a line is not an opener.
+		if (mark[0] === "`" && info.includes("`")) continue;
+		fence = mark;
+		const language = info
+			.trim()
+			.split(/[ \t]+/u)[0]
+			?.toLowerCase();
+		if (language === "mermaid") found.push({ line: index + 1, text: raw });
+	}
+	return found;
+}
 
 const repair: Record<Rule, string> = {
 	dashes:
@@ -132,6 +163,8 @@ const repair: Record<Rule, string> = {
 		"Say what you found and why it matters. Include a check only if the reader needs it to trust or act on the result.",
 	opening: "Start with the answer, the result or the decision.",
 	negations: "Say what the thing is.",
+	mermaid:
+		"Draw the diagram as an SVG or PNG image file beside the Markdown file, and reference that image with a link. The reader shows a mermaid fence as source code.",
 };
 function excerpt(text: string): string {
 	return [...text.slice(0, 240).replace(/[\p{Cc}\p{Cf}]/gu, " ")].slice(0, 120).join("");
@@ -331,6 +364,7 @@ export function checkWriting(source: string, config: CheckOverrides = {}, lexico
 		}
 	}
 	for (const [key, { line, text }] of coins) if (!names.has(key)) add("coinages", line, text);
+	for (const { line, text } of mermaidFences(source)) add("mermaid", line, text);
 	for (const finding of flags.values())
 		if (finding.count > finding.examples.length) finding.unlisted = finding.count - finding.examples.length;
 	const spans = flags.get("codeSpans");
@@ -360,6 +394,7 @@ const findingLabel: Record<Rule, string> = {
 	processNarration: "Work notes and check results",
 	opening: "Opening",
 	negations: "Contrasts that start with what it is not",
+	mermaid: "Mermaid fences",
 };
 
 function listed(examples: CheckExample[]): string {
