@@ -35,11 +35,13 @@ import {
 	type GateState,
 } from "./capacity.ts";
 import {
+	BUDGET_SELECTION,
 	budgetAction,
 	budgetContext,
 	budgetNotice,
 	budgetStatus,
 	ORDINARY_COST,
+	readBudgetSelection,
 	type SessionBudget,
 } from "./budget.ts";
 import { prepareDistillSource } from "./distill.ts";
@@ -573,7 +575,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 	const disposeSettings = publishSettings(pi.events, publicationOptions);
 	const creationStatus = new CreationStatus();
 	const gates = new Map<string, GateState>();
-	const budgets = new Map<string, SessionBudget>();
+	const budgets = new Map<string, SessionBudget | undefined>();
 	pi.registerMessageRenderer(STASH_MESSAGES.redaction, renderRedactionMessage);
 	pi.registerMessageRenderer(STASH_MESSAGES.budget, renderBudgetMessage);
 	pi.registerMessageRenderer(STASH_MESSAGES.budgetStatus, renderBudgetStatusMessage);
@@ -645,7 +647,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 		}
 	});
 	pi.on("turn_end", (event, ctx) => {
-		const budget = budgets.get(ctx.sessionManager.getSessionId());
+		const budget = currentBudget(budgets, ctx.sessionManager);
 		if (
 			!budget ||
 			event.entries.some((entry) => entry.type === "custom_message" && entry.customType === STASH_MESSAGES.budget)
@@ -953,7 +955,7 @@ async function handleStashCommand(
 	openBrowser: (ctx: ExtensionContext) => Promise<void>,
 	creationStatus: CreationStatus,
 	gates: Map<string, GateState>,
-	budgets: Map<string, SessionBudget>,
+	budgets: Map<string, SessionBudget | undefined>,
 ): Promise<void> {
 	const raw = args.trim();
 	const parts = raw.split(/\s+/).filter(Boolean);
@@ -999,12 +1001,21 @@ async function handleStashCommand(
 
 type CommandFailure = (message: string) => void;
 
+function currentBudget(
+	cache: Map<string, SessionBudget | undefined>,
+	manager: ExtensionContext["sessionManager"],
+): SessionBudget | undefined {
+	const id = manager.getSessionId();
+	if (!cache.has(id)) cache.set(id, readBudgetSelection(manager));
+	return cache.get(id);
+}
+
 function budgetCommand(
 	pi: StashExtensionApi,
 	ctx: ExtensionCommandContext,
 	parts: string[],
 	fail: CommandFailure,
-	budgets: Map<string, SessionBudget>,
+	budgets: Map<string, SessionBudget | undefined>,
 ): void {
 	let action: ReturnType<typeof budgetAction>;
 	try {
@@ -1013,10 +1024,13 @@ function budgetCommand(
 		fail(error instanceof Error ? error.message : String(error));
 		return;
 	}
-	const id = ctx.sessionManager.getSessionId();
-	if (action.kind === "set") budgets.set(id, action.budget);
-	else if (action.kind === "off") budgets.delete(id);
-	const budget = budgets.get(id);
+	if (action.kind !== "status") {
+		const sessionId = ctx.sessionManager.getSessionId();
+		const budget = action.kind === "set" ? action.budget : null;
+		pi.appendEntry(BUDGET_SELECTION, { sessionId, budget });
+		budgets.set(sessionId, budget ?? undefined);
+	}
+	const budget = currentBudget(budgets, ctx.sessionManager);
 	const message = budgetStatus(budget);
 	pi.sendMessage(
 		{

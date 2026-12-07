@@ -32,7 +32,7 @@ const config = { enabled: true, checkpointPercent: 60, decisionPercent: 70, stop
 
 async function runtime(
 	t: TestContext,
-	options: { stash?: boolean; abortAtBoundary?: boolean; gate?: boolean; codemode?: boolean } = {},
+	options: { stash?: boolean; abortAtBoundary?: boolean; gate?: boolean; codemode?: boolean; persist?: boolean } = {},
 ) {
 	const root = await mkdtemp(join(tmpdir(), "stash-capacity-runtime-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
@@ -157,15 +157,14 @@ async function runtime(
 	});
 	await loader.reload();
 	assert.deepEqual(loader.getExtensions().errors, []);
-	({ session } = await createAgentSession({
+	const sessionOptions = {
 		cwd: root,
 		agentDir: join(root, "agent"),
 		modelRuntime,
 		model: faux.getModel(),
-		thinkingLevel: "off",
+		thinkingLevel: "off" as const,
 		settingsManager,
 		resourceLoader: loader,
-		sessionManager: SessionManager.inMemory(root),
 		tools: options.gate
 			? [
 					"stash_write",
@@ -184,17 +183,30 @@ async function runtime(
 			: options.stash
 				? ["stash_write"]
 				: [],
-	}));
+	};
+	async function start(sessionManager: SessionManager) {
+		({ session } = await createAgentSession({ ...sessionOptions, sessionManager }));
+		await session.bindExtensions({
+			mode: "print",
+			onError: (error) => {
+				errors.push(error.error);
+			},
+		});
+	}
+	await start(options.persist ? SessionManager.create(root, join(root, "sessions")) : SessionManager.inMemory(root));
 	t.after(() => session.dispose());
-	await session.bindExtensions({
-		mode: "print",
-		onError: (error) => {
-			errors.push(error.error);
-		},
-	});
 	return {
 		root,
-		session,
+		get session() {
+			return session;
+		},
+		async restart(manager: SessionManager) {
+			await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+			session.dispose();
+			await loader.reload();
+			assert.deepEqual(loader.getExtensions().errors, []);
+			await start(manager);
+		},
 		faux,
 		errors,
 		executed,
@@ -253,6 +265,74 @@ test("ordinary budget notices retain exact request prefixes without a continuati
 		assert.deepEqual((JSON.parse(requests[index]) as Message[]).slice(0, previous.length), previous);
 	}
 	assert.equal(host.faux.state.callCount, 4);
+});
+
+test("ordinary budget follows its retained session through reload and restart, not a fork", {
+	timeout: 20000,
+}, async (t) => {
+	t.mock.method(console, "error", () => {});
+	const savedCapacity = process.env.PI_STASH_CAPACITY;
+	process.env.PI_STASH_CAPACITY = "0";
+	t.after(() => {
+		if (savedCapacity === undefined) delete process.env.PI_STASH_CAPACITY;
+		else process.env.PI_STASH_CAPACITY = savedCapacity;
+	});
+	const host = await runtime(t, { stash: true, persist: true });
+	const run = async (args: string) => {
+		const runner = host.session.extensionRunner;
+		const command = runner?.getCommand("stash");
+		assert.ok(runner && command);
+		const before = host.faux.state.callCount;
+		await command.handler(args, runner.createCommandContext());
+		assert.equal(host.faux.state.callCount, before, "budget commands do not start generation");
+		const entry = host.session.sessionManager.getLeafEntry();
+		assert.ok(entry?.type === "custom_message" && entry.customType === "stash-budget-status");
+		return String(entry.content);
+	};
+	const countNotices = () =>
+		host.session.sessionManager
+			.getEntries()
+			.filter((entry) => entry.type === "custom_message" && entry.customType === "stash-budget").length;
+	const prompt = async (increment: number) => {
+		const before = countNotices();
+		const calls = host.faux.state.callCount;
+		await host.prompt([fauxAssistantMessage("One response.")]);
+		assert.equal(host.faux.state.callCount, calls + 1, "budget notices do not start another generation");
+		assert.equal(countNotices(), before + increment);
+	};
+	assert.match(await run("budget 120000 5"), /120000 tokens/);
+	await prompt(1);
+	const original = host.session.sessionManager;
+	const path = original.getSessionFile();
+	assert.ok(path);
+	const dir = original.getSessionDir();
+	const id = original.getSessionId();
+	await host.session.reload();
+	await prompt(1);
+	await host.restart(SessionManager.open(path, dir));
+	assert.equal(host.session.sessionManager.getSessionId(), id);
+	await prompt(1);
+	assert.match(await run("budget"), /120000 tokens/);
+
+	const fork = SessionManager.open(path, dir);
+	const leaf = fork.getLeafId();
+	assert.ok(leaf);
+	fork.createBranchedSession(leaf);
+	assert.notEqual(fork.getSessionId(), id);
+	await host.restart(fork);
+	assert.equal(countNotices(), 3, "fork retains the source history");
+	assert.match(await run("budget"), /disabled/);
+	await prompt(0);
+	await host.restart(SessionManager.create(host.root, dir));
+	assert.match(await run("budget"), /disabled/);
+	await prompt(0);
+
+	await host.restart(SessionManager.open(path, dir));
+	assert.match(await run("budget"), /120000 tokens/);
+	assert.match(await run("budget off"), /disabled/);
+	await host.restart(SessionManager.open(path, dir));
+	await prompt(0);
+	assert.match(await run("budget"), /disabled/);
 });
 
 const reply = () => fauxAssistantMessage("Synthetic response.");

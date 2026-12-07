@@ -81,7 +81,7 @@ One tool round at the decision threshold and subsequent rounds at the stop thres
 
 ### Optional absolute-context and cost notices
 
-`/stash budget <context-tokens> <cost-usd>` selects two positive budgets for the current conversation; `/stash budget off` clears them. Reset and compaction retain the selection. Reload, restart or session replacement clears it. `/stash budget` shows the selection in ordinary Pi and reports a usage snapshot in Durable.
+`/stash budget <context-tokens> <cost-usd>` selects two positive budgets for the current conversation; `/stash budget off` clears them. The same conversation retains the selection through reload, restart, reset and compaction. New sessions and forks start without a selection. Ordinary Pi saves the selection with the session history. It does not create a session file before the first user or assistant message. `/stash budget` shows the selection in ordinary Pi and reports a usage snapshot in Durable.
 
 While selected, ordinary Pi retains one notice per completed model round without forcing a generation. Ordinary cumulative cost is unavailable through the maintained extension-context surface. Durable does not append a retained notice after every model round. Its command reads committed model and tool usage for that conversation, including compaction, and excludes in-flight usage. A nonempty zero-cost or invalid bucket makes cost unavailable. Recorded cost is not billing or quota usage; context estimates are not exact payload sizes. Budgets do not change the percentage gates.
 

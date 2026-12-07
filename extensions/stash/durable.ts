@@ -559,7 +559,7 @@ async function capacityRead<T>(parent: Context, read: (context: Context) => Prom
 interface StashBinding {
 	readonly storeDir: string;
 	readonly gates: Map<string, GateState>;
-	readonly budgets: Map<string, SessionBudget>;
+	readonly budgetDoc: Durable.ConversationDocToken<{ budget: SessionBudget | null }>;
 	readonly releaseObservers: WeakSet<Durable.Harness>;
 	readonly bus: SettingsBus;
 	readonly capacityDoc: Durable.ConversationDocToken<CapacityDocState>;
@@ -620,10 +620,15 @@ async function runStashCommand(call: StashDurableCommandCall): Promise<string | 
 			return await capacityCommand(binding, call.conversation, call.context, call.host, call.harness, parts);
 		case "budget": {
 			const action = budgetAction(parts.slice(1));
-			const id = String(call.conversation.id);
-			if (action.kind === "set") binding.budgets.set(id, action.budget);
-			else if (action.kind === "off") binding.budgets.delete(id);
-			const budget = binding.budgets.get(id);
+			const id = call.conversation.id;
+			const budget =
+				action.kind === "status"
+					? (await call.harness.snapshot(binding.budgetDoc, id, call.context))?.budget
+					: await call.conversation.commit(async (tx) => {
+							const value = action.kind === "set" ? action.budget : null;
+							(await tx.doc(binding.budgetDoc, id)).budget = value;
+							return value;
+						}, call.context);
 			if (!budget) return budgetStatus(undefined, "command");
 			const observation = await capacityRead(call.context, async (context) => {
 				const view = await call.conversation.context(context);
@@ -1142,18 +1147,25 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 		}
 	};
 	const gates = new Map<string, GateState>();
-	const budgets = new Map<string, SessionBudget>();
 	const gateReads = new Map<string, NativeGateRead>();
 	const currentGate = (api: Durable.HookApi) =>
 		gates.get(String(api.conversationId)) ?? gateState(gates, String(api.conversationId), null);
 	host.onClose(() => {
 		gates.clear();
-		budgets.clear();
 		gateReads.clear();
 		bindings.delete(host);
 	});
 	const storeDir = resolveStoreDir(process.env, host.agentDir);
 
+	const budgetDoc = host.durable.defineDoc<{ budget: SessionBudget | null }>({
+		kind: "stash.budget",
+		version: 1,
+		checkpointWhen: () => true,
+		scope: "conversation",
+		history: "latest",
+		fork: "initial",
+		initial: () => ({ budget: null }),
+	});
 	const capacityDoc = host.durable.defineDoc<CapacityDocState>({
 		kind: "stash.capacity",
 		version: 1,
@@ -1534,7 +1546,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 	bindings.set(host, {
 		storeDir,
 		gates,
-		budgets,
+		budgetDoc,
 		releaseObservers: new WeakSet(),
 		bus,
 		capacityDoc,
