@@ -26,6 +26,17 @@ Select, design, change, and verify Pi harness surfaces through one entry point. 
 - Follow the owning repository's rules in `AGENTS.md` for provenance, privacy, worktree, testing, release, scope, and dependency approval.
 - Keep common decisions here and lane-specific detail in one-level references. Read only the references that the selected lane requires.
 
+## Harness and harness-local
+
+Two homes hold harness capabilities. Classify the home before the surface.
+
+- **Harness**: this repository, the shared and published surface that every installation loads at its latest version. Slice isolation, the new-surface gate below, provenance and privacy rules, and repository verification apply.
+- **Harness-local**: one installation's own Pi setup in its agent directory (`<agentDir>`, the Pi agent directory): local skills, extensions, prompt templates, packages, settings and machine configuration. It consumes the harness's public surface and may compose tools, commands and skills from several slices in one workflow; slice isolation does not bind it. It is never committed to this repository, and no harness surface depends on a particular harness-local item.
+
+Choose the harness for a capability that serves any installation without machine-specific facts. Choose harness-local for a personal workflow, a composition of several slices for one person's work, a machine-specific or credential-bound integration, or an adaptation to one installation. Harness-local work needs no repository gate, worktree or promotion; it goes straight into the agent directory. When a harness change alters a public surface (a tool name or schema, a command, a setting) that a harness-local item on this installation uses, adapt that item or report the change to its owner; the harness carries no compatibility for harness-local items.
+
+A harness-local skill lives in a skills directory that Pi loads for the installation, such as `<agentDir>/skills/<name>/SKILL.md`, and may name the tools of any loaded extension. Validate its structure with this skill's validator when that helps, then load it with `/reload` or a new session.
+
 ## New surfaces require authority
 
 A change adds a **new surface** when it introduces any of the following that do not already exist in the repository:

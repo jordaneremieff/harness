@@ -18,6 +18,10 @@
   deployments, and carry no machine-local guidance, local wording or operator
   quotations. No feature moves telemetry, session data or eval results off the
   machine by itself: an export is a local file that the operator handles.
+  Harness-local content (an installation's own skills, extensions, prompts and
+  settings in its Pi agent directory) consumes this repository's public
+  surface, may compose several slices, and is never committed here; the
+  `harness` skill defines the distinction.
 - Report to the operator only in adapted ASD-STE100 Simplified Technical English (STE).
   Apply STE to every operator-facing chat message: status updates, summaries, error
   reports, findings, questions, and recommendations. The register governs chat
