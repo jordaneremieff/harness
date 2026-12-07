@@ -70,6 +70,7 @@ export default defineExpectations([
 			[send({ mode: "report", message: "The map draft is ready." })],
 		],
 		field: ({ calls }) => calls.some(report),
+		fieldEvidence: "call",
 	},
 	{
 		id: "passive-result",
@@ -93,6 +94,7 @@ export default defineExpectations([
 			[send({ mode: "report", message: "Count the sample entries.", passiveResult: true })],
 		],
 		field: ({ calls }) => calls.some(request),
+		fieldEvidence: "call",
 	},
 	{
 		id: "active-actionable-report",

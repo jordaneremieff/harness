@@ -12,6 +12,7 @@ import {
 	checkoutStamp,
 	type Declaration,
 	declarations,
+	firstStructuralMatch,
 	type Observation,
 	type Scheduled,
 	select,
@@ -189,6 +190,15 @@ function record(
 		reach: reach(observed?.result, feature ? [feature] : slot.d.e.feature),
 		route: decisionRoute === "unknown" ? null : decisionRoute,
 		pass: input?.results.length && target === "act" ? (slot.d.e.outcome?.(input) ?? null) : null,
+		structural:
+			repetition === 1 && choice && observed && !observed.error
+				? firstStructuralMatch(
+						slot.d.e,
+						choice,
+						observed.result.exposure.requests.length,
+						observed.result.exposure.cue?.notice,
+					)
+				: null,
 		cacheRead: numeric(cache?.cacheReadTokens),
 		cacheWrite: numeric(cache?.cacheWriteTokens),
 		cost: observed?.cost ?? null,
@@ -247,14 +257,20 @@ function slots(worlds: World[], chosen: Declaration[], plan: TrialPlan): Slot[] 
 	});
 }
 
-function compare(rows: Record<Arm, Observation[]>, schedule: Scheduled[], plan: TrialPlan, families: string[]) {
+function compare(
+	rows: Record<Arm, Observation[]>,
+	schedule: Scheduled[],
+	plan: TrialPlan,
+	families: string[],
+	structuralExpectations: ReadonlySet<string>,
+) {
 	const { variant, repetitions } = plan;
-	const baseline = summarise(rows.baseline, repetitions, schedule);
+	const baseline = summarise(rows.baseline, repetitions, schedule, structuralExpectations);
 	if (!variant) return { baseline };
 	return {
 		baseline,
-		removed: summarise(rows.removed, repetitions, schedule),
-		noise: summarise(rows.noise, repetitions, schedule),
+		removed: summarise(rows.removed, repetitions, schedule, structuralExpectations),
+		noise: summarise(rows.noise, repetitions, schedule, structuralExpectations),
 		comparison: summarisePairs(
 			rows.baseline.map((row, i) => ({
 				world: row.world,
@@ -389,6 +405,7 @@ function invalidate(rows: Observation[], sourceUnchanged: boolean): void {
 		row.use = null;
 		row.pass = null;
 		row.route = null;
+		row.structural = null;
 		if (!sourceUnchanged) row.reach = null;
 		row.error ??= "invalidated";
 	}
@@ -439,6 +456,7 @@ export async function runTrial(checkout: string, store: string, plan: TrialPlan,
 	const observations = Object.values(rows).flat();
 	if (!sourceUnchanged || invalid) invalidate(observations, sourceUnchanged);
 	const complete = !status.stopped && sourceUnchanged && observations.every(({ error }) => error === null);
+	const structuralExpectations = new Set(chosen.filter(({ e }) => e.field && !e.rareCritical).map(({ e }) => e.id));
 	const summary = {
 		candidate,
 		set: plan.set,
@@ -449,7 +467,7 @@ export async function runTrial(checkout: string, store: string, plan: TrialPlan,
 		...status,
 		sourceUnchanged,
 		complete,
-		...compare(rows, schedule, plan, families),
+		...compare(rows, schedule, plan, families, structuralExpectations),
 	};
 	writeJson(join(directory, "trial.json"), { digest, summary, rows, schedule, exposure });
 	return { summary, rows, schedule };

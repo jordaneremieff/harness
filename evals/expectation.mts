@@ -44,8 +44,38 @@ export interface Expectation {
 	examples: [Call[], Call[]];
 	alternativeExample?: Call[];
 	field?: (event: { calls: readonly Call[]; notice?: string }) => boolean;
+	/** A structural mark depends on the calls, not their receipts. */
+	fieldEvidence?: "call";
 	rareCritical?: boolean;
 	category?: "workaround";
+}
+
+export type StructuralMatch = "unmatched" | "marked" | "unmarked" | "unknown";
+
+type StructuralEvent = Readonly<Pick<Choice, "calls" | "results" | "complete">> & { notice?: string };
+
+function correlated(calls: Choice["calls"], results: Choice["results"]): boolean {
+	if (calls.length !== results.length) return false;
+	const pending = new Map<string, string>();
+	for (const { id, name } of calls) {
+		if (!id || pending.has(id)) return false;
+		pending.set(id, name);
+	}
+	for (const { callId, name } of results) {
+		if (!callId || pending.get(callId) !== name) return false;
+		pending.delete(callId);
+	}
+	return pending.size === 0;
+}
+
+export function structuralMatch(
+	e: Expectation,
+	{ calls, results, complete, notice }: StructuralEvent,
+): StructuralMatch {
+	if (e.rareCritical || (!calls.length && !notice) || !e.field?.({ calls, notice })) return "unmatched";
+	if (e.fieldEvidence === "call") return e.check({ calls, results: [] }) === true ? "marked" : "unmarked";
+	if (!complete || !correlated(calls, results)) return "unknown";
+	return e.check({ calls, results }) === true ? "marked" : "unmarked";
 }
 
 export type Route = "feature" | "by-hand" | "mixed" | "none" | "unknown";

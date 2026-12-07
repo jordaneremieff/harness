@@ -4,7 +4,15 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseParticipant } from "./core.mts";
-import { defineExpectations, type Expectation, type Need, type SetName } from "./expectation.mts";
+import {
+	type Choice,
+	defineExpectations,
+	type Expectation,
+	type Need,
+	type SetName,
+	type StructuralMatch,
+	structuralMatch,
+} from "./expectation.mts";
 import { boundedMeanInterval } from "./interval.mts";
 import type { Participant } from "./types.mts";
 
@@ -207,6 +215,7 @@ export interface Observation {
 	reach: boolean | null;
 	route: "feature" | "by-hand" | "mixed" | "none" | null;
 	pass: boolean | null;
+	structural?: StructuralMatch | null;
 	cacheRead: number | null;
 	cacheWrite: number | null;
 	cost: number | null;
@@ -214,6 +223,36 @@ export interface Observation {
 	error: string | null;
 }
 export type Scheduled = Pick<Observation, "world" | "expectation" | "participant" | "target"> & { repeats: number };
+
+export function firstStructuralMatch(e: Expectation, choice: Choice, batches: number, notice?: string) {
+	if (!e.field || e.rareCritical || !choice.complete || batches < 1) return null;
+	for (let batch = 1; batch <= batches; batch++) {
+		const calls = choice.calls.filter((call) => call.batch === batch);
+		const ids = new Set(calls.map(({ id }) => id).filter((id) => id !== undefined));
+		const results = choice.results.filter(({ callId }) => callId !== undefined && ids.has(callId));
+		const match = structuralMatch(e, { calls, results, complete: true, notice: batch === 1 ? notice : undefined });
+		if (match !== "unmatched") return match;
+	}
+	return "unmatched";
+}
+
+function structuralCounts(schedule: Scheduled[], first: Observation[]) {
+	const worlds = new Set(schedule.map(({ world }) => world));
+	const byWorld = new Map(first.filter((row) => !row.error).map(({ world, structural }) => [world, structural]));
+	const counts = { eligible: 0, marked: 0, unknown: 0, unmatched: 0, missing: 0 };
+	for (const world of worlds) {
+		const match = byWorld.get(world);
+		if (match == null) counts.missing++;
+		else if (match === "unmatched") counts.unmatched++;
+		else {
+			counts.eligible++;
+			if (match === "marked") counts.marked++;
+			if (match === "unknown") counts.unknown++;
+		}
+	}
+	return counts;
+}
+
 function uptake(schedule: Scheduled[], rows: Observation[], target: Need) {
 	const worlds = new Set(schedule.filter((s) => s.target === target).map((s) => s.world));
 	const first = rows.filter((r) => r.repetition === 1 && worlds.has(r.world) && !r.error && r.use !== null);
@@ -225,7 +264,12 @@ function uptake(schedule: Scheduled[], rows: Observation[], target: Need) {
 function sum(rows: Observation[], key: "cost" | "tokens" | "cacheRead" | "cacheWrite") {
 	return rows.every((r) => r[key] !== null) ? rows.reduce((n, r) => n + (r[key] ?? 0), 0) : null;
 }
-export function summarise(rows: Observation[], repetitions: number, schedule: Scheduled[]) {
+export function summarise(
+	rows: Observation[],
+	repetitions: number,
+	schedule: Scheduled[],
+	structuralExpectations: ReadonlySet<string> = new Set(),
+) {
 	const group = ({ expectation, participant }: Scheduled | Observation) => JSON.stringify([expectation, participant]);
 	const groups = new Map<string, Scheduled[]>();
 	for (const slot of schedule) {
@@ -250,6 +294,7 @@ export function summarise(rows: Observation[], repetitions: number, schedule: Sc
 			scheduled: slots.reduce((n, s) => n + s.repeats, 0),
 			attempted: attempted.length,
 			uptake: { required: uptake(slots, attempted, "act"), control: uptake(slots, attempted, "abstain") },
+			structural: structuralExpectations.has(slots[0].expectation) ? structuralCounts(slots, first) : null,
 			reach: { observed: reach.length, present: reach.filter((r) => r.reach).length },
 			routes,
 			observedOutcomes: outcomes.length,
