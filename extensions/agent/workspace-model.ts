@@ -14,8 +14,8 @@ type Candidate = ReturnType<ModelServices["modelRuntime"]["getAvailableSnapshot"
 
 async function permittedModels({ settingsManager, modelRuntime }: ModelServices, resolveScope: ResolveScope) {
 	const patterns = settingsManager.getEnabledModels();
-	if (!patterns?.length)
-		return { models: patterns === undefined ? modelRuntime.getAvailableSnapshot() : [], clean: true };
+	// Pi reads an empty list as no scope.
+	if (!patterns?.length) return { models: modelRuntime.getAvailableSnapshot(), clean: true };
 	const scope = await resolveScope(patterns, modelRuntime);
 	return {
 		models: scope.scopedModels.map(({ model }) => model) as Candidate[],

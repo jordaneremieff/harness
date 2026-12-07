@@ -35,6 +35,7 @@ const scope = (models: Model[], diagnostics: unknown[] = []) =>
 
 it("uses the exact saved model only inside the enabled scope", async () => {
 	assert.deepEqual(await resolveWorkspaceWorkerModel(services({ provider: "acme", id: "b" })), b);
+	assert.deepEqual(await resolveWorkspaceWorkerModel(services({ provider: "acme", id: "b", enabled: [] })), b);
 	assert.deepEqual(
 		await resolveWorkspaceWorkerModel(services({ provider: "acme", id: "b", enabled: ["acme/*"] }), scope([a, b])),
 		b,
