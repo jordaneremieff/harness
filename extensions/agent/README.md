@@ -160,7 +160,10 @@ Ordinary-to-ordinary delivery also labels peer origin, sender and class for the
 model while the card displays the authored body. Reports ask for no answer;
 explicit questions and their replies keep their own text. Ordinary sessions
 receive immediate delivery, not native timers. `deliverAt` schedules Durable
-input; cancel it by its timer ID.
+input. A pending timer keeps the live storage host from retiring. It cannot
+start an exited host. A host opened later admits a past deadline late and
+records the lateness. Cancel an input by its timer ID. For dependency
+completion, use the result event instead of scheduling a check.
 
 For progress, use `agent_send` with `mode: "report", passive: true`. Ordinary
 and native recipients retain the report without starting a model turn. An idle

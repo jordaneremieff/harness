@@ -39,6 +39,7 @@ import { checkInMinutes } from "./check-in-options.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
 import { createAgentCommand, type AgentCommandAction } from "./command.ts";
 import { THINKING_LEVELS, isThinkingLevel, missingModelMessage, parseConfigurationArguments } from "./configuration.ts";
+import { TIMER_DEADLINE_DESCRIPTION, TIMER_HOST_BOUNDARY } from "./timer-input.ts";
 import {
 	ABORT_BACKGROUND_DESCRIPTION,
 	ABORT_DESCRIPTION,
@@ -245,7 +246,7 @@ const send = obj(
 		deliverAt: opt(
 			str({
 				minLength: 1,
-				description: "Absolute ISO 8601 time. The host must run at that time.",
+				description: TIMER_DEADLINE_DESCRIPTION,
 			}),
 		),
 		mode: opt(StringEnum(["followUp", "steer", "report"], { description: "Defaults to followUp." })),
@@ -369,6 +370,8 @@ function modelVisibleText(
 	if (name === "agent_spawn") return dispatchReceiptText(value);
 	if (name === "agent_brief") return dispatchReceiptText(value, input.sessionId === undefined ? "spawn" : "dispatch");
 	if (name === "agent_list") return listReceiptText(value);
+	if (name === "agent_send" && (value as { disposition?: unknown } | null)?.disposition === "scheduled")
+		return `${controlText(value)}\n${TIMER_HOST_BOUNDARY}`;
 	if (name === "agent_status" || name === "agent_intent") return controlText(value);
 	if (name === "agent_inspect" && (value as { view?: unknown } | null)?.view !== "result") return controlText(value);
 	return undefined;

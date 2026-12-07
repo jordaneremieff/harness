@@ -22,7 +22,7 @@ import type { AgentCommandAction } from "./command.ts";
 import type { ActionOutcome } from "./action-outcome.ts";
 import { AGENT_CONTROL_EXPOSURE, RESET_HANDOFF_GUIDANCE } from "./control-guidance.ts";
 import type { CancelTimerResult, ScheduleTimerResult, TimerListRow, TimerMode } from "./durable-timers.ts";
-import { parseDeliverAt } from "./timer-input.ts";
+import { parseDeliverAt, TIMER_HOST_BOUNDARY } from "./timer-input.ts";
 import type { ResetResult } from "./durable-reset.ts";
 import { createAgentToolCards, type AgentToolCard } from "./tool-cards.ts";
 
@@ -136,7 +136,7 @@ export async function scheduleAgentInput(
 			kind: "info",
 		};
 	return {
-		text: `Scheduled timer #${result.timerId} for “${label}” at ${localTime(result.deadline)} (${kind}); the storage host must run at the deadline.`,
+		text: `Scheduled timer #${result.timerId} for “${label}” at ${localTime(result.deadline)} (${kind}). ${TIMER_HOST_BOUNDARY}`,
 		sessionId,
 		kind: "success",
 	};

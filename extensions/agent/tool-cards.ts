@@ -35,7 +35,7 @@ import { profileUpdateReceipt } from "./profile-schema.ts";
 import { FinalReportReadSchema } from "./open-work-schema.ts";
 import { THREAD_NOTICE_DISPLAY_UNITS, threadEventTitle } from "./thread-notice-display.ts";
 import { threadRecoveryText, utcTime } from "./thread-notice-projection.ts";
-import { parseDeliverAt } from "./timer-input.ts";
+import { parseDeliverAt, TIMER_HOST_BOUNDARY } from "./timer-input.ts";
 import { renderBrief } from "./brief.ts";
 import {
 	toolCallCard,
@@ -946,8 +946,9 @@ function timerLines(details: Record<string, unknown>, theme: Theme, context: Age
 		return [
 			muted(
 				theme,
-				`Scheduled${text(details.identity) ? targetSuffix(text(details.identity), context) : ""} · timer ${timer} · ${when}`,
+				`${details.disposition === "retained" ? "Retained" : "Scheduled"}${text(details.identity) ? targetSuffix(text(details.identity), context) : ""} · timer ${timer} · ${when}`,
 			),
+			...(details.disposition === "scheduled" ? [muted(theme, TIMER_HOST_BOUNDARY)] : []),
 		];
 	}
 	const status = text(details.status);
@@ -1823,7 +1824,14 @@ function scheduleSendOutcome(details: Record<string, unknown>, recipient: string
 	if (timer === undefined) return undefined;
 	const deadline = count(details.deadline);
 	const when = deadline === undefined ? "" : dashboardClock(deadline);
-	return [`Scheduled${recipient}`, `timer ${timer}`, when].filter(Boolean).join(" · ");
+	return [
+		`${details.disposition === "retained" ? "Retained" : "Scheduled"}${recipient}`,
+		`timer ${timer}`,
+		when,
+		...(details.disposition === "scheduled" ? [TIMER_HOST_BOUNDARY] : []),
+	]
+		.filter(Boolean)
+		.join(" · ");
 }
 
 function admissionSendOutcome(

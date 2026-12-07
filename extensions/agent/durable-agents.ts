@@ -175,7 +175,7 @@ import {
 import { abortScopeContains } from "./abort-scope.ts";
 import { noteExplicitInput } from "./conversation-stop.ts";
 import { TimerTask, type TimerMode } from "./durable-timers.ts";
-import { parseDeliverAt } from "./timer-input.ts";
+import { parseDeliverAt, TIMER_DEADLINE_DESCRIPTION, TIMER_HOST_BOUNDARY } from "./timer-input.ts";
 import { CheckInTask, createCheckIn } from "./durable-checkins.ts";
 import { checkInMinutes } from "./check-in-options.ts";
 import type { DurableCommand } from "./durable-services.ts";
@@ -597,7 +597,7 @@ const SendParams = obj(
 		deliverAt: opt(
 			str({
 				minLength: 1,
-				description: "ISO 8601 deadline. The target storage host must run at that time.",
+				description: TIMER_DEADLINE_DESCRIPTION,
 			}),
 		),
 		mode: opt(
@@ -2286,7 +2286,9 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 			context,
 		);
 		await scheduledFact(api, context, scheduled, `${scheduleId}:delivery`);
-		return scheduled;
+		return scheduled.details?.disposition === "scheduled"
+			? { ...scheduled, output: [...(scheduled.output ?? []), { type: "text", text: TIMER_HOST_BOUNDARY }] }
+			: scheduled;
 	};
 
 	const sendTool = durable.defineTool<typeof SendParams, ControlDetails>({
