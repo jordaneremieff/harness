@@ -72,6 +72,7 @@ import {
 	WriteParams,
 } from "./params.ts";
 import { buildPickupMessage } from "./pickup.ts";
+import { leaveReceipt } from "./receipt.ts";
 import { PreviewOutputSchema, previewResult } from "./preview.ts";
 import { readStashResult } from "./read-result.ts";
 import {
@@ -1423,7 +1424,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 					const parsed = parseDistillPayload(await distillAnswer(runtime, context, content, attempt));
 					switch (parsed.kind) {
 						case "skip":
-							await finishDistill(runtime, context, {
+							await finishDistill(task, runtime, context, {
 								status: "skipped",
 								message: "No content to preserve.",
 								redactions: task.input.redactions,
@@ -1436,7 +1437,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 									context,
 								);
 							} else {
-								await finishDistill(runtime, context, {
+								await finishDistill(task, runtime, context, {
 									status: "invalid",
 									message: parsed.error,
 									redactions: task.input.redactions,
@@ -1479,7 +1480,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 					}
 				} catch (error) {
 					if (runtime.signal.aborted) throw error;
-					await finishDistill(runtime, context, {
+					await finishDistill(task, runtime, context, {
 						status: "failed",
 						message: error instanceof Error ? error.message : String(error),
 						redactions: task.input.redactions,
@@ -1495,7 +1496,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 							`Unsupported pending distillation publication at ${task.input.storeDir} (${state.createdAtMs}). This resumed attempt made no new publication. The earlier outcome and artifact identity are unknown. Inspect the retained result, captured destination ${task.input.storeDir} and its .trash archive before creating a new write. Reuse an existing artifact when its identity is established. This refusal settles the task; switching source does not resume it.`,
 						);
 					const { record, path, redactions: published } = await writeReplayableStash(state.plan);
-					await finishDistill(runtime, context, {
+					await finishDistill(task, runtime, context, {
 						status: "completed",
 						id: record.id,
 						path,
@@ -1504,7 +1505,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 					});
 				} catch (error) {
 					if (runtime.signal.aborted) throw error;
-					await finishDistill(runtime, context, {
+					await finishDistill(task, runtime, context, {
 						status: "failed",
 						message: `Stash publication failed: ${error instanceof Error ? error.message : String(error)}`,
 						redactions,
@@ -1514,7 +1515,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 		},
 		abort: async (task, runtime, context) => {
 			const checkpoint = task.state.checkpoint;
-			await finishDistill(runtime, context, {
+			await finishDistill(task, runtime, context, {
 				status: "aborted",
 				redactions: checkpoint.phase === "write" ? checkpoint.redactions : task.input.redactions,
 			});
@@ -1522,6 +1523,7 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 	});
 
 	async function finishDistill(
+		task: { readonly input: DistillInput },
 		runtime: Durable.TaskRuntime<DistillInput, DistillTaskState, DistillReceipt, object>,
 		context: Context,
 		receipt: DistillReceipt,
@@ -1529,8 +1531,14 @@ function createStashDurableExtension(host: StashDurableHost, bus: SettingsBus): 
 		const { message, redactions } = creationDiagnostic(receipt.message ?? "", receipt.redactions);
 		receipt = { ...receipt, redactions, ...(message ? { message } : {}) };
 		await runtime.commit(async (tx) => {
-			(await tx.doc(receiptDoc, runtime.conversationId)).last = receipt;
+			const admitted = await tx.doc(receiptDoc, runtime.conversationId);
+			admitted.last = receipt;
 			await tx.appendEntry(runtime.conversationId, { kind: "stash.creation", data: jsonDetails(receipt) });
+			// The calling session shows this copy. A failed copy leaves the entry above as the only record.
+			if (admitted.invocationId !== undefined)
+				await leaveReceipt(task.input.storeDir, admitted.invocationId, receipt).catch((error: unknown) =>
+					runtime.report(error),
+				);
 			return {
 				status: "terminal",
 				outcome:

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it, mock } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { type ExtensionContext, SessionManager, type SessionShutdownEvent } from "@earendil-works/pi-coding-agent";
 import { CAPACITY_STATE, capacityReset, readCapacityState } from "./capacity.ts";
 import { buildDistillPrompt } from "./distill.ts";
@@ -10,6 +11,7 @@ import { parseFrontmatter, updateFrontmatter } from "./format.ts";
 import type { OperatorSource } from "./handover.ts";
 import registerStash from "./index.ts";
 import { type IndependentCommandInput, type IndependentCommandLaunch, readDistillInput } from "./launch.ts";
+import { leaveReceipt, readReceipt } from "./receipt.ts";
 import { listStashes, readStash, transitionStash, writeStash } from "./store.ts";
 import {
 	captureCommand,
@@ -1545,10 +1547,20 @@ describe("stash command grammar", () => {
 		assert.match(notifications.join("\n"), /Usage: \/stash help/);
 	});
 
-	it("creates through /stash new and preserves an action-shaped hint", async () => {
+	it("creates through /stash new, preserves an action-shaped hint and shows the writer's receipt once", async () => {
 		const { commands, launches } = registry();
-		await commands.get("stash").handler("new abort the plan", creationCtx());
-		assert.equal(readDistillInput(launches[0].command.data).hint, "abort the plan");
+		const notices: string[] = [];
+		await commands
+			.get("stash")
+			.handler("new abort the plan", creationCtx({ notify: (message: string) => notices.push(message) }));
+		const { hint, storeDir } = readDistillInput(launches[0].command.data);
+		assert.equal(hint, "abort the plan");
+		const { invocationId } = launches[0];
+		await leaveReceipt(storeDir, invocationId, { status: "completed", id: "plan-id", title: "Plan" });
+		for (let waits = 0; notices.length === 0 && waits < 100; waits++) await delay(20);
+		assert.deepEqual(notices, ['Stashed "Plan" as plan-id']);
+		for (let waits = 0; (await readReceipt(storeDir, invocationId)) && waits < 100; waits++) await delay(20);
+		assert.equal(await readReceipt(storeDir, invocationId), undefined);
 	});
 
 	it("requires a non-empty hint for /stash new", async () => {

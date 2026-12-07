@@ -3,6 +3,7 @@
 import type { Static } from "@earendil-works/pi-schema";
 import { toolDisplayPublisher } from "./tool-display.ts";
 import { randomUUID } from "node:crypto";
+import { accessSync, constants, mkdirSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,6 +73,7 @@ import {
 	RotateParams,
 } from "./params.ts";
 import { buildPickupMessage } from "./pickup.ts";
+import { dropReceipt, RECEIPT_RETENTION_MS, readReceipt, receiptNotice } from "./receipt.ts";
 import {
 	renderCompleteCall,
 	renderCompleteResult,
@@ -246,11 +248,110 @@ class CreationStatus {
 	}
 }
 
+const CREATION_ENTRY = "stash-creation";
+/** The first wait for a writer's receipt. Each later wait doubles, up to the limit. */
+const RECEIPT_POLL_MS = 250;
+const RECEIPT_POLL_LIMIT_MS = 2000;
+
+type CreationWait = { sessionId: string; storeDir: string; since: number };
+
+/** Shows the receipt of each `/stash new` writer once, in the session that ran the command. */
+class CreationReceipts {
+	private readonly waits = new Map<string, CreationWait>();
+	private readonly pi: Pick<ExtensionAPI, "appendEntry">;
+	private ctx: ExtensionContext | undefined;
+	private timer: ReturnType<typeof setTimeout> | undefined;
+	private delay = RECEIPT_POLL_MS;
+	private closed = false;
+
+	constructor(pi: Pick<ExtensionAPI, "appendEntry">) {
+		this.pi = pi;
+	}
+
+	/** Wait again for the receipts that this session recorded and did not show. */
+	resume(ctx: ExtensionContext): void {
+		const sessionId = currentSessionId(ctx);
+		if (!sessionId) return;
+		for (const entry of ctx.sessionManager.getEntries()) {
+			if (entry.type !== "custom" || entry.customType !== CREATION_ENTRY) continue;
+			const data: unknown = entry.data;
+			if (data === null || typeof data !== "object" || !("sessionId" in data) || data.sessionId !== sessionId) continue;
+			if (!("invocationId" in data) || typeof data.invocationId !== "string") continue;
+			if ("storeDir" in data && typeof data.storeDir === "string")
+				this.waits.set(data.invocationId, { sessionId, storeDir: data.storeDir, since: Date.parse(entry.timestamp) });
+			else this.waits.delete(data.invocationId);
+		}
+		this.watch(ctx);
+	}
+
+	/** Record an admitted writer in its session, then wait for its receipt. */
+	expect(ctx: ExtensionContext, sessionId: string, invocationId: string, storeDir: string): void {
+		this.pi.appendEntry(CREATION_ENTRY, { sessionId, invocationId, storeDir });
+		this.waits.set(invocationId, { sessionId, storeDir, since: Date.now() });
+		this.watch(ctx);
+	}
+
+	close(): void {
+		this.closed = true;
+		clearTimeout(this.timer);
+		this.waits.clear();
+		this.ctx = undefined;
+	}
+
+	private watch(ctx: ExtensionContext): void {
+		if (this.closed || !ctx.hasUI) return;
+		this.ctx = ctx;
+		this.delay = RECEIPT_POLL_MS;
+		this.schedule();
+	}
+
+	private schedule(): void {
+		clearTimeout(this.timer);
+		if (this.closed || this.waits.size === 0) return;
+		// A check that fails ends the waits; it never rejects unhandled in the session's process.
+		this.timer = setTimeout(() => void this.poll().catch(() => this.close()), this.delay);
+		this.timer.unref();
+		this.delay = Math.min(this.delay * 2, RECEIPT_POLL_LIMIT_MS);
+	}
+
+	/** The notice for a receipt that arrived or that cannot be read. Undefined while the writer has left none. */
+	private async outcome(storeDir: string, invocationId: string): Promise<ReturnType<typeof receiptNotice> | undefined> {
+		try {
+			const receipt = await readReceipt(storeDir, invocationId);
+			return receipt && receiptNotice(receipt);
+		} catch (error) {
+			return {
+				text: `The stash creation outcome is unreadable: ${safeLine(error instanceof Error ? error.message : String(error))}`,
+				level: "error",
+			};
+		}
+	}
+
+	private async poll(): Promise<void> {
+		for (const [invocationId, wait] of [...this.waits]) {
+			const notice = await this.outcome(wait.storeDir, invocationId);
+			if (this.closed) return;
+			if (!notice) {
+				// A wait of this age ends: the writer removes receipts that old unshown.
+				if (Date.now() - wait.since > RECEIPT_RETENTION_MS) this.waits.delete(invocationId);
+				continue;
+			}
+			this.waits.delete(invocationId);
+			// The record of the showing precedes the removal, so a restart between them shows nothing twice.
+			this.pi.appendEntry(CREATION_ENTRY, { sessionId: wait.sessionId, invocationId });
+			this.ctx?.ui.notify(notice.text, notice.level);
+			await dropReceipt(wait.storeDir, invocationId).catch(() => undefined);
+		}
+		this.schedule();
+	}
+}
+
 async function startCreation(
 	pi: StashExtensionApi,
 	ctx: ExtensionCommandContext,
 	hint: string,
 	status: CreationStatus,
+	receipts: CreationReceipts,
 	threadId?: string,
 ): Promise<void> {
 	const finishStatus = status.begin(ctx);
@@ -268,6 +369,9 @@ async function startCreation(
 		const launch = independentLauncher(pi.events);
 		const execution = readWriterExecution({ agentDir: getAgentDir() });
 		const invocationId = randomUUID();
+		// The writer leaves its receipt in this store, so a store that cannot hold one fails the command here.
+		mkdirSync(destination, { recursive: true, mode: 0o700 });
+		accessSync(destination, constants.W_OK | constants.X_OK);
 		const branch = await currentBranch(pi, project);
 		await launchCreation(
 			launch,
@@ -284,6 +388,7 @@ async function startCreation(
 			invocationId,
 			execution,
 		);
+		receipts.expect(ctx, sessionId, invocationId, destination);
 	} catch (error) {
 		if (status.closed && ctx.hasUI) return;
 		const scanned = redactSecretsWithReport(error instanceof Error ? error.message : String(error));
@@ -574,6 +679,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 	};
 	const disposeSettings = publishSettings(pi.events, publicationOptions);
 	const creationStatus = new CreationStatus();
+	const receipts = new CreationReceipts(pi);
 	const gates = new Map<string, GateState>();
 	const budgets = new Map<string, SessionBudget | undefined>();
 	pi.registerMessageRenderer(STASH_MESSAGES.redaction, renderRedactionMessage);
@@ -587,8 +693,10 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 		gates.clear();
 		budgets.clear();
 		creationStatus.close();
+		receipts.close();
 		disposeSettings();
 	});
+	pi.on("session_start", (_event, ctx) => receipts.resume(ctx));
 	pi.events.emit(
 		"durable:contribution",
 		stashDurableContribution(fileURLToPath(import.meta.url), pi.events, disposeSettings),
@@ -936,7 +1044,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 	pi.registerCommand("stash", {
 		description: "Create, browse, get, complete, release, reopen, or rotate stashed efforts",
 		getArgumentCompletions: stashArgumentCompletions,
-		handler: (args, ctx) => handleStashCommand(pi, args, ctx, openBrowser, creationStatus, gates, budgets),
+		handler: (args, ctx) => handleStashCommand(pi, args, ctx, openBrowser, creationStatus, receipts, gates, budgets),
 	});
 	pi.registerShortcut("ctrl+alt+s", {
 		description: "Open the stash browser",
@@ -954,6 +1062,7 @@ async function handleStashCommand(
 	ctx: ExtensionCommandContext,
 	openBrowser: (ctx: ExtensionContext) => Promise<void>,
 	creationStatus: CreationStatus,
+	receipts: CreationReceipts,
 	gates: Map<string, GateState>,
 	budgets: Map<string, SessionBudget | undefined>,
 ): Promise<void> {
@@ -975,7 +1084,7 @@ async function handleStashCommand(
 
 	switch (verb) {
 		case "new":
-			return createCommand(pi, ctx, parts, fail, creationStatus);
+			return createCommand(pi, ctx, parts, fail, creationStatus, receipts);
 		case "help":
 			return helpCommand(ctx, parts, fail);
 		case "capacity":
@@ -1095,13 +1204,14 @@ async function createCommand(
 	parts: string[],
 	fail: CommandFailure,
 	status: CreationStatus,
+	receipts: CreationReceipts,
 ): Promise<void> {
 	const selectsThread = parts[1] === "--thread";
 	const threadId = selectsThread ? parts[2] : undefined;
 	if (selectsThread && !validThreadId(threadId)) return fail("Usage: /stash new --thread <thread-id> <hint>");
 	const hint = parts.slice(selectsThread ? 3 : 1).join(" ");
 	if (!hint) return fail("Usage: /stash new <hint> or /stash new --thread <thread-id> <hint>");
-	await startCreation(pi, ctx, hint, status, threadId);
+	await startCreation(pi, ctx, hint, status, receipts, threadId);
 }
 
 async function helpCommand(ctx: ExtensionCommandContext, parts: string[], fail: CommandFailure): Promise<void> {

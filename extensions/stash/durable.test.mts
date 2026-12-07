@@ -25,6 +25,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { DISTILL_SYSTEM_PROMPT } from "./distill.ts";
 import { type StashDurableContribution, type StashDurableHost, stashDurableContribution } from "./durable.ts";
 import { captureHint, type DistillInput, type IndependentCommandInput, readDistillInput } from "./launch.ts";
+import { readReceipt } from "./receipt.ts";
 import { mergeRedactionReports, redactSecretsWithReport } from "./redact.ts";
 import {
 	editStash,
@@ -2143,6 +2144,12 @@ test("native creation uses tool-free generation and captured publication metadat
 	assert.equal(entries[0].meta.branch, "source-branch");
 	assert.equal(entries[0].meta.state, "open");
 	assert.equal((await creationReceipt(h.root)).id, entries[0].meta.id);
+	assert.deepEqual(await readReceipt(h.storeDir, "creation-1"), {
+		status: "completed",
+		id: entries[0].meta.id,
+		title: "Distilled focus",
+		message: undefined,
+	});
 	assert.equal(await admitCreation(h), taskId, "completed admission stays idempotent");
 	assert.equal(h.faux.state.callCount, 1);
 	assert.equal((await h.root.agent(context)).thinkingLevel, "off");
