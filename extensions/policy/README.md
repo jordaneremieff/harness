@@ -21,7 +21,7 @@ defaults and report the rejected source. See the
 | Key | Environment | Type | Default | Applies | Constraints | Description |
 |---|---|---|---|---|---|---|
 | dir | `PI_POLICY_DIR` | path | &lt;agentDir&gt;/policy | reload | none | Private directory for rules, approved data, and telemetry. |
-| mode | `PI_POLICY_MODE` | enum | "observe" | reload | observe, notice, annotate, enforce | Machine mode. observe records facts and candidate effects only; notice adds operator notices; annotate adds model guidance; enforce also applies approved denials and corrections. No mode unloads the extension. An ordinary --policy-mode flag overrides it for that session. |
+| mode | `PI_POLICY_MODE` | enum | "annotate" | reload | observe, notice, annotate, enforce | Machine mode. observe records facts and candidate effects only; notice adds operator notices; annotate adds model guidance; enforce also applies approved denials and corrections. No mode unloads the extension. An ordinary --policy-mode flag overrides it for that session. |
 | telemetryMaxBytes | `PI_POLICY_TELEMETRY_MAX_BYTES` | integer | 1073741824 | reload | min 33554432 | Byte budget for retained telemetry segments. A write removes the oldest segments to stay within it. A rotated segment needs at least one segment of room. |
 | telemetryMaxAgeDays | `PI_POLICY_TELEMETRY_MAX_AGE_DAYS` | integer | 30 | reload | min 1 | Retention age for telemetry segments, in writer-local calendar days. A write removes older segments. |
 <!-- harness:settings:end -->
@@ -40,6 +40,11 @@ settings again. A telemetry writer keeps its startup budgets until it closes.
 | `notice` | Records observations and shows eligible notices in the ordinary terminal. |
 | `annotate` | Supplies eligible model guidance. Does not block calls, require exact approval, or change arguments or error flags. |
 | `enforce` | Supplies guidance and applies approved denials, exact approval gates, argument corrections and result error assertions. |
+
+`annotate` is the default. Without a selection, a new installation gives the model the
+guidance of the [starter catalogue](#starter-catalogue) and blocks no call. An invalid
+selected value has the same result. Select `enforce` to apply the denials, approval gates
+and corrections, or `observe` to apply nothing.
 
 `policy_control` with `operation:"mode"` reads the startup-selected mode. Use
 `policy_rules` with `view:"capabilities"` to check `effectiveMode`: degraded rule authority

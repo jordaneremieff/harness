@@ -96,7 +96,7 @@ test("policy settings use safe defaults after invalid environment overrides", as
 	const defaults = readSettings({ agentDir, env: {} });
 	assert.deepEqual(
 		{ ...defaults.values },
-		{ dir: join(agentDir, "policy"), mode: "observe", telemetryMaxBytes: 1073741824, telemetryMaxAgeDays: 30 },
+		{ dir: join(agentDir, "policy"), mode: "annotate", telemetryMaxBytes: 1073741824, telemetryMaxAgeDays: 30 },
 	);
 	await writeFile(path, JSON.stringify({ version: 1, policy: { dir: "file-store", mode: "enforce" } }));
 	assert.equal(readSettings({ agentDir, env: {} }).values.dir, join(agentDir, "file-store"));

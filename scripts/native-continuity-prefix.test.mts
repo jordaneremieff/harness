@@ -89,7 +89,7 @@ async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = f
 		PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
 		PI_PILLARS_DIR: join(root, "pillars"),
 		PI_POLICY_DIR: join(root, "policy"),
-		PI_POLICY_MODE: "observe",
+		PI_POLICY_MODE: "annotate",
 		PI_SLOP_DIR: join(root, "slop"),
 		PI_STASH_DIR: join(root, "stash"),
 		PI_STASH_CHECKPOINT_DIR: join(root, "stash-checkpoints"),

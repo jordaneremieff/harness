@@ -443,7 +443,7 @@ test("native tools use host-relative document settings and environment precedenc
 			const results = await toolResults(fixture.root, "policy_control");
 			assert.equal(
 				detailsOf(results.at(-1))?.mode,
-				override === undefined ? "enforce" : override === "notice" ? "notice" : "observe",
+				override === undefined ? "enforce" : override === "notice" ? "notice" : "annotate",
 			);
 			assert.equal((await fixture.policy.snapshot()).health.status, "ok");
 			await assert.rejects(readFile(join(fixture.directory, "policy", "rules.jsonl")), /ENOENT/);
@@ -560,7 +560,7 @@ catch (error) { text(String(error)); }
 		assert.match(textOf(result), /"rules":\s*\d+/);
 		assert.match(textOf(result), /"pending":\s*"pending"/);
 		assert.match(textOf(result), /"approved":\s*"approved"/);
-		assert.match(textOf(result), /"mode":\s*"observe"/);
+		assert.match(textOf(result), /"mode":\s*"annotate"/);
 		assert.match(
 			textOf(result),
 			/"kind":\s*"instants",\s*"sinceUtc":\s*"2025-12-31T22:00:00.000Z",\s*"writer":\s*"this-process-since-start",\s*"next":\s*null/,

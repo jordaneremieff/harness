@@ -71,7 +71,7 @@ it("keeps the ordinary provider prefix across idle inputs, tool discovery, and a
 			PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
 			PI_PILLARS_DIR: join(store, "pillars"),
 			PI_POLICY_DIR: join(store, "policy"),
-			PI_POLICY_MODE: "observe",
+			PI_POLICY_MODE: "annotate",
 			PI_SLOP_DIR: join(store, "slop"),
 			PI_STASH_DIR: join(store, "stash"),
 			PI_STASH_CHECKPOINT_DIR: join(store, "checkpoints"),
