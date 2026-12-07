@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -64,6 +64,8 @@ export interface DecisionRequest {
 	reasoning?: SimpleStreamOptions["reasoning"];
 	thinkingBudgets?: SimpleStreamOptions["thinkingBudgets"];
 	signal: AbortSignal;
+	/** A fresh identity per decision; some providers refuse or misroute requests without one. */
+	sessionId: string;
 	onHttpStatus: (status: number) => void;
 }
 
@@ -304,12 +306,13 @@ async function modelTransport(
 	const model = physicalModelFor(runtime, input.participant);
 	return {
 		model,
-		complete: ({ context, signal, maxTokens, reasoning, thinkingBudgets, onHttpStatus }) =>
+		complete: ({ context, signal, maxTokens, reasoning, thinkingBudgets, sessionId, onHttpStatus }) =>
 			runtime.completeSimple(limitModelOutput(model, maxTokens), context, {
 				signal,
 				maxTokens,
 				reasoning,
 				thinkingBudgets,
+				sessionId,
 				onResponse: ({ status }) => onHttpStatus(status),
 				maxRetries: 0,
 				cacheRetention: "none",
@@ -426,6 +429,7 @@ async function decide(
 	const respond = counterpart(input, getCurrentTools(messages));
 	const seen = new Set(messages.flatMap((message) => (message.role === "toolResult" ? [message.toolCallId] : [])));
 	let budget = input.limits.maxOutputTokens;
+	const sessionId = randomUUID();
 	for (let batch = 1; batch <= input.limits.maxTurns; batch++) {
 		signal.throwIfAborted();
 		const maxTokens = Math.min(model.maxTokens, budget);
@@ -443,7 +447,7 @@ async function decide(
 		let message: AssistantMessage;
 		try {
 			message = await bounded(signal, () =>
-				transport.complete({ context, maxTokens, reasoning, signal, onHttpStatus }),
+				transport.complete({ context, maxTokens, reasoning, signal, sessionId, onHttpStatus }),
 			);
 		} catch {
 			modelFailure("request-exception", httpStatus);

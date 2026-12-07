@@ -91,6 +91,8 @@ test("public candidate and core tool declarations form a stable synthetic reques
 	}
 	assert.equal(requests[0].reasoning, "high");
 	assert.deepEqual(requests[0].context, requests[1].context);
+	assert.match(requests[0].sessionId, /^[0-9a-f-]{36}$/u);
+	assert.notEqual(requests[0].sessionId, requests[1].sessionId, "each decision has its own request identity");
 });
 
 test("knockouts change only the selected declaration or public section", async () => {
