@@ -77,21 +77,60 @@ context and declaration digests identify the inputs. Both the expectation and
 the participant have opaque IDs. Matching inputs and observations produce
 identical file bytes; model choices and charges can vary.
 `npm run evals -- compare <earlier.json> <later.json>` compares compatible
-exports. It reports use and control-rate differences with per-row uncertainty;
-aggregate counts do not preserve paired observations. Neither command transmits
-the export. Keep plans and private evidence out of version control.
+trial exports. It reports use and control-rate differences with per-row
+uncertainty; aggregate counts do not preserve paired observations.
 
-`field <plan.json>` takes maintained `declarations` from the checkout, an absolute, consented ordinary
-session directory (`source`) and a closed UTC month (`period`). Optional
+For a field comparison, pass one trial export and one canonical monthly seal
+from the repository's evidence store (`.evals/field-digests/YYYY-MM.json`).
+Either input order works. `compare` does not find seals, reopen sessions,
+collect new field data, or transmit either input. Matched rows use the same
+maintained declaration and clean analysis commit, not just the same name.
+The seal's commit identifies the analysis code, not the revision used by the
+observed sessions. Seals that lack a declaration identity remain immutable
+and return no comparison evidence.
+
+For each trial participant and arm, the structural unit is the first eligible
+assistant batch in the first repetition of each world. Counts distinguish
+eligible batches, marked checks, unresolved checks within eligible batches,
+observed worlds without a match, and unclassified worlds. The field unit is
+the first eligible retained batch per session, expectation and cohort in the
+closed UTC month. The comparison shows the released event and check bands
+alongside the synthetic counts. Suppressed bands and field check missingness
+remain unknown. Opaque participants and cohorts do not form pairs. The
+comparison does not estimate uptake differences, opportunities, appropriateness,
+delivery, or individual session behaviour. Keep plans and private evidence
+out of version control.
+
+`field <plan.json>` takes maintained `declarations` from the checkout, an absolute,
+consented session directory (`source`) and a closed UTC month (`period`). It
+collects ordinary `.jsonl` and Pi Durable `.sqlite` files within that directory
+and its immediate subdirectories. It does not search other storage roots. Optional
 `cohorts` assign exact provider/model pairs to labels `a`, `b`, or `c`;
 without assignments there is one group. It prints a digest for local review.
+
 Each event represents the first eligible structural observation per session,
-expectation and cohort. A flag count is not a count of cases that needed the
-flag. The digest labels applicability and rendered reach as unknown. Route
-counts, where observable, remain in process. Durable storage is outside this measure.
-Small or linked cells are suppressed. A null cell does not mean zero. A seal
-prevents a second release for the same month from the same store. Do not remove
-seals to recompute a released month. This is not a formal privacy guarantee.
+expectation and cohort. Ordinary sessions enter the month by their file header;
+Durable conversations use the first timestamped message in raw stored history
+because Pi exposes no conversation creation time. The ordinary and Durable
+month boundaries therefore refer to different lifecycle events. Both count
+from the latest retained branch or context and exclude forks. Durable collection
+deduplicates copies by Pi's persisted provider session identity. The measure
+covers direct model calls, not nested calls. It does not derive notice
+provenance from message text.
+
+For Durable sources, collection checks the database and recovery files for
+changes around capture. SQLite validates and opens only the private disposable
+copy. The runner rejects a non-empty WAL if SQLite finds no committed frames
+in it. It also rejects changed, unreadable or oversized selected inputs instead
+of releasing partial counts. No session payload goes to a model or into the
+digest.
+
+A flag count is not a count of cases that needed the flag. The digest labels
+applicability and rendered reach as unknown. Route counts, where observable,
+remain in process. Small or linked cells are suppressed. A null cell does not
+mean zero. A seal prevents a second release for the same month from the same
+store. Do not remove seals to recompute a released month. This is not a formal
+privacy guarantee.
 
 `ledger <plan.json>` records a private prediction (`action: "predict"`, `id`,
 `rationale`, `prediction`, `baseline`, `candidate`, `scope`), its observation

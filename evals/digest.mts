@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, mkdir, open, unlink } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Expectation } from "./expectation.mts";
 import { cohortLabels, fieldManifest, fieldPeriod, type FieldReport, type FieldRow, fieldRows } from "./field.mts";
 
-const SCHEMA = "harness-field-structural-v2";
+const SCHEMA = "harness-field-structural-v3";
+const UNBOUND = "harness-field-structural-v2";
 const UNKNOWN = "unknown";
 const UNIT = "first retained structural match per symbol, session and cohort; not appropriateness or opportunity";
 const PRIVACY = "No formal privacy guarantee";
 const BANDS = ["5-14", "15-24", "25-49", "50-99", "100+"] as const;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const SYMBOL = /^[a-z][a-z0-9-]{0,63}$/;
+const IDENTITY = /^[a-f0-9]{64}$/;
+const COST_UNIT = "session counts by recorded response USD: (0, 0.10) and [0.10, infinity)";
 const enough = (n: number) => n >= 5;
 const supported = (n: number) => n === 0 || enough(n);
 const sum = (n: number[]) => n.reduce((a, b) => a + b, 0);
@@ -39,35 +43,85 @@ export interface DigestOptions {
 	period: string;
 	commit: string;
 	expectations: readonly Expectation[];
+	declarations: Readonly<Record<string, string>>;
 }
+
+type Range = ReturnType<typeof fieldPeriod>;
+type IdentityMap = Readonly<Record<string, string>>;
+type Band = (typeof BANDS)[number] | null;
+type DigestRow = { symbol: string; cohort: "all" | (typeof cohortLabels)[number]; events: Band } & (
+	| { passes: Band; costUsd: [Band, Band] | null }
+	| { candidates: Band }
+);
+type ReleasedDigest = {
+	schema: typeof SCHEMA;
+	commit: string;
+	from: string;
+	untilExclusive: string;
+	unit: string;
+	applicability: typeof UNKNOWN;
+	reach: typeof UNKNOWN;
+	privacy: string;
+	costUnit: string;
+	declarations: IdentityMap;
+	rows: DigestRow[];
+};
+type Seal = ReleasedDigest | typeof UNBOUND | null;
 
 const code = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code;
 const isBucket = (v: unknown) => v === null || BANDS.some((b) => b === v);
-function fields(o: object, keys: string[]) {
+function record(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function fields(o: Record<string, unknown>, keys: string[]) {
 	return Object.keys(o).length === keys.length && keys.every((key) => Object.hasOwn(o, key));
 }
-function validRow(row: Record<string, unknown>, manifest: readonly Expectation[], seen: Set<string>) {
-	const declaration = manifest.find((e) => e.id === row.symbol);
-	if (!declaration || !["all", ...cohortLabels].some((cohort) => cohort === row.cohort) || !isBucket(row.events))
-		return false;
-	const key = `${declaration.id}:${row.cohort}`;
-	if (seen.has(key)) return false;
-	seen.add(key);
+function identities(value: unknown): value is IdentityMap {
+	return (
+		record(value) &&
+		Object.entries(value).every(([id, hash]) => SYMBOL.test(id) && typeof hash === "string" && IDENTITY.test(hash))
+	);
+}
+function validBands(row: Record<string, unknown>, workaround: boolean): boolean {
 	const base = ["symbol", "cohort", "events"];
-	if (declaration.category === "workaround") {
-		return (
-			fields(row, [...base, "candidates"]) &&
-			isBucket(row.candidates) &&
-			(row.events !== null || row.candidates === null)
-		);
-	}
-	if (!fields(row, [...base, "passes", "costUsd"]) || !isBucket(row.passes)) return false;
-	if (row.events === null) return row.passes === null && row.costUsd === null;
-	const cost = row.costUsd;
-	return cost === null || (Array.isArray(cost) && cost.length === 2 && cost.every((v) => v !== null && isBucket(v)));
+	const { events, candidates, passes, costUsd } = row;
+	if (!isBucket(events)) return false;
+	if (workaround)
+		return fields(row, [...base, "candidates"]) && isBucket(candidates) && (events !== null || candidates === null);
+	if (!fields(row, [...base, "passes", "costUsd"]) || !isBucket(passes)) return false;
+	if (events === null) return passes === null && costUsd === null;
+	return (
+		costUsd === null ||
+		(Array.isArray(costUsd) && costUsd.length === 2 && costUsd.every((v) => v !== null && isBucket(v)))
+	);
 }
 
-async function existing(path: string, range: ReturnType<typeof fieldPeriod>, manifest: readonly Expectation[]) {
+function validRows(rows: unknown, declarations: IdentityMap): rows is DigestRow[] {
+	if (!Array.isArray(rows)) return false;
+	const cohorts = rows.some((row) => record(row) && row.cohort === "all") ? ["all"] : cohortLabels;
+	if (rows.length !== Object.keys(declarations).length * cohorts.length) return false;
+	const seen = new Set<string>();
+	const categories = new Map<string, boolean>();
+	return rows.every((row: unknown) => {
+		if (!record(row)) return false;
+		const { symbol, cohort } = row;
+		if (
+			typeof symbol !== "string" ||
+			!Object.hasOwn(declarations, symbol) ||
+			!cohorts.some((label) => cohort === label)
+		)
+			return false;
+		const key = `${symbol}:${cohort}`;
+		if (seen.has(key)) return false;
+		seen.add(key);
+		const workaround = Object.hasOwn(row, "candidates");
+		if ((categories.get(symbol) ?? workaround) !== workaround) return false;
+		categories.set(symbol, workaround);
+		return validBands(row, workaround);
+	});
+}
+
+async function existing(path: string, range: Range): Promise<Seal> {
 	const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW).catch((e) => {
 		if (code(e) === "ENOENT") return null;
 		throw e;
@@ -79,7 +133,9 @@ async function existing(path: string, range: ReturnType<typeof fieldPeriod>, man
 		const bytes = Buffer.alloc(stat.size + 1);
 		const { bytesRead } = await file.read(bytes);
 		if (bytesRead !== stat.size) throw new Error();
-		const v = JSON.parse(bytes.subarray(0, bytesRead).toString("utf8"));
+		const v: unknown = JSON.parse(bytes.subarray(0, bytesRead).toString("utf8"));
+		if (!record(v) || v.from !== range.from || v.untilExclusive !== range.until) throw new Error();
+		if (v.schema === UNBOUND) return UNBOUND;
 		if (
 			!fields(v, [
 				"schema",
@@ -91,25 +147,22 @@ async function existing(path: string, range: ReturnType<typeof fieldPeriod>, man
 				"reach",
 				"privacy",
 				"costUnit",
+				"declarations",
 				"rows",
 			]) ||
 			v.schema !== SCHEMA ||
 			typeof v.commit !== "string" ||
 			!COMMIT.test(v.commit) ||
-			v.from !== range.from ||
-			v.untilExclusive !== range.until ||
 			v.unit !== UNIT ||
 			v.applicability !== UNKNOWN ||
 			v.reach !== UNKNOWN ||
 			v.privacy !== PRIVACY ||
-			v.costUnit !== COST_UNIT
+			v.costUnit !== COST_UNIT ||
+			!identities(v.declarations) ||
+			!validRows(v.rows, v.declarations)
 		)
 			throw new Error();
-		const seen = new Set<string>();
-		if (!Array.isArray(v.rows) || !v.rows.every((r: Record<string, unknown>) => validRow(r, manifest, seen))) {
-			throw new Error();
-		}
-		return `${JSON.stringify(v, null, 2)}\n`;
+		return v as ReleasedDigest;
 	} finally {
 		await file.close();
 	}
@@ -133,19 +186,60 @@ async function publish(directory: string, path: string, text: string) {
 	}
 }
 
-const COST_UNIT = "session counts by recorded response USD: (0, 0.10) and [0.10, infinity)";
+/** Recognise the field path without discovery or opening either compare operand. */
+export function sealMonth(path: string): string | undefined {
+	const file = resolve(path);
+	return basename(dirname(file)) === "field-digests"
+		? /^((?:20\d{2})-(?:0[1-9]|1[0-2]))\.json$/.exec(basename(file))?.[1]
+		: undefined;
+}
+
+export async function readSealedDigest(path: string, evidenceRoot: string) {
+	const month = sealMonth(path);
+	if (month === undefined || resolve(path) !== join(evidenceRoot, "field-digests", `${month}.json`))
+		throw new Error("Field comparison requires the canonical monthly seal path");
+	const range = fieldPeriod(month);
+	if (Date.now() < range.end) throw new Error("Field comparison requires a closed UTC month");
+	try {
+		const stat = await lstat(dirname(resolve(path))).catch((e) => {
+			if (code(e) === "ENOENT") return null;
+			throw e;
+		});
+		if (stat && (!stat.isDirectory() || (stat.mode & 0o077) !== 0)) throw new Error();
+		const seal = stat ? await existing(resolve(path), range) : null;
+		return {
+			period: { from: range.from, untilExclusive: range.until },
+			seal: typeof seal === "object" ? seal : null,
+			reason: seal === UNBOUND ? ("unbound-seal" as const) : seal === null ? ("unreleased" as const) : null,
+		};
+	} catch {
+		throw new Error("Invalid or non-private field seal");
+	}
+}
+
 /** A prior seal, including one from another schema or manifest, always blocks replacement. */
 export async function sealDigest(options: DigestOptions, collect: () => Promise<FieldReport>): Promise<string> {
 	try {
 		const range = fieldPeriod(options.period);
 		const manifest = fieldManifest(options.expectations);
-		if (Date.now() < range.end || !isAbsolute(options.evidenceRoot) || !COMMIT.test(options.commit)) throw new Error();
+		const { declarations } = options;
+		if (
+			Date.now() < range.end ||
+			!isAbsolute(options.evidenceRoot) ||
+			!COMMIT.test(options.commit) ||
+			!identities(declarations) ||
+			!fields(
+				declarations,
+				manifest.map(({ id }) => id),
+			)
+		)
+			throw new Error();
 		const dir = join(options.evidenceRoot, "field-digests");
 		const path = join(dir, `${options.period}.json`);
 		await mkdir(dir, { recursive: true, mode: 0o700 });
 		const stat = await lstat(dir);
 		if (!stat.isDirectory() || (stat.mode & 0o077) !== 0) throw new Error();
-		if ((await existing(path, range, manifest)) === null) {
+		if ((await existing(path, range)) === null) {
 			const rows = fieldRows(await collect(), options.period, options.expectations).map((row) =>
 				release(row, manifest.find((e) => e.id === row.symbol)?.category),
 			);
@@ -159,19 +253,29 @@ export async function sealDigest(options: DigestOptions, collect: () => Promise<
 				reach: UNKNOWN,
 				privacy: PRIVACY,
 				costUnit: COST_UNIT,
+				declarations,
 				rows,
 			};
 			await publish(dir, path, `${JSON.stringify(digest, null, 2)}\n`);
 		}
-		const sealed = await existing(path, range, manifest);
-		if (sealed === null) throw new Error();
+		const sealed = await existing(path, range);
+		if (
+			!sealed ||
+			sealed === UNBOUND ||
+			!fields(sealed.declarations, Object.keys(declarations)) ||
+			manifest.some(({ id }) => sealed.declarations[id] !== declarations[id]) ||
+			sealed.rows.some(
+				(row) => (manifest.find(({ id }) => id === row.symbol)?.category === "workaround") !== "candidates" in row,
+			)
+		)
+			throw new Error();
 		const handle = await open(dir, constants.O_RDONLY | constants.O_DIRECTORY);
 		try {
 			await handle.sync();
 		} finally {
 			await handle.close();
 		}
-		return sealed;
+		return `${JSON.stringify(sealed, null, 2)}\n`;
 	} catch {
 		throw new Error("No field digest released; check the closed month, source and existing seal locally");
 	}

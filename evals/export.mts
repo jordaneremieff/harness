@@ -31,10 +31,19 @@ interface Totals {
 	routes: Routes;
 }
 
+interface Structural {
+	eligible: number;
+	marked: number;
+	unknown: number;
+	unmatched: number;
+	missing: number;
+}
+
 export interface Group extends Totals {
 	expectation: string;
 	participant: string;
 	uptake: { required: Count; control: Count };
+	structural?: Structural | null;
 }
 export interface ExportInput {
 	commit: string;
@@ -42,13 +51,14 @@ export interface ExportInput {
 	split: SetName;
 	variant: string | null;
 	versions: Record<string, string>;
+	structuralSources?: Readonly<Record<string, string>>;
 	baseline: readonly Group[];
 	removed?: readonly Group[];
 	noise?: readonly Group[];
 }
 
 type Arm = "baseline" | "removed" | "noise";
-type Row = Group & { arm: Arm; expectationVersion: string };
+type Row = Group & { arm: Arm; expectationVersion: string; structuralSource?: string };
 type TrialExport = Pick<ExportInput, "commit" | "set" | "split" | "variant"> & { version: 2; rows: Row[] };
 type Interval = [number, number];
 const sha256 = /^[a-f0-9]{64}$/u;
@@ -146,15 +156,29 @@ function checkDenominators(t: Totals, required: Count, control: Count): void {
 	if (routeKeys.reduce((n, key) => n + t.routes[key], 0) !== worlds) invalid();
 }
 
+const structuralKeys = ["eligible", "marked", "unknown", "unmatched", "missing"] as const;
+
+function structuralCount(value: unknown, worlds: number, attempted: number): Structural | null {
+	if (value === null) return null;
+	const raw = fields(value, structuralKeys);
+	const eligible = integer(raw.eligible);
+	const marked = integer(raw.marked);
+	const unknown = integer(raw.unknown);
+	const unmatched = integer(raw.unmatched);
+	const missing = integer(raw.missing);
+	if (marked > eligible - unknown || eligible + unmatched !== worlds - missing || worlds - missing > attempted)
+		return invalid();
+	return { eligible, marked, unknown, unmatched, missing };
+}
+
 function row(value: unknown): Row {
-	const { arm, expectation, expectationVersion, participant, uptake, ...rest } = fields(value, [
-		"arm",
-		"expectation",
-		"expectationVersion",
-		"participant",
-		"uptake",
-		...totalKeys,
-	]);
+	const optional = ["structural", "structuralSource"].filter(
+		(key) => value && typeof value === "object" && Object.hasOwn(value, key),
+	);
+	const { arm, expectation, expectationVersion, participant, uptake, structural, structuralSource, ...rest } = fields(
+		value,
+		["arm", "expectation", "expectationVersion", "participant", "uptake", ...totalKeys, ...optional],
+	);
 	if (arm !== "baseline" && arm !== "removed" && arm !== "noise") return invalid();
 	const { required, control } = fields(uptake, ["required", "control"]);
 	const counts = { required: count(required), control: count(control) };
@@ -162,12 +186,17 @@ function row(value: unknown): Row {
 	fields(rest.routes, routeKeys);
 	const totals = projectTotals(rest as unknown as Totals);
 	checkDenominators(totals, counts.required, counts.control);
+	if (structuralSource !== undefined && structural == null) return invalid();
 	return {
 		arm,
 		expectation: checkedString(expectation, sha256),
 		expectationVersion: checkedString(expectationVersion, sha256),
 		participant: checkedString(participant, sha256),
 		uptake: counts,
+		...(structural === undefined
+			? {}
+			: { structural: structuralCount(structural, counts.required.worlds + counts.control.worlds, totals.attempted) }),
+		...(structuralSource === undefined ? {} : { structuralSource: checkedString(structuralSource, sha256) }),
 		...totals,
 	};
 }
@@ -194,11 +223,8 @@ function parse(value: unknown): TrialExport {
 	const sorted = rows.map(row).sort((a, b) => (key(a) < key(b) ? -1 : Number(key(a) !== key(b))));
 	if (sorted.some((r, i) => (r.arm !== "baseline" && variant === null) || (i > 0 && key(r) === key(sorted[i - 1]))))
 		return invalid();
-	const versions = new Map<string, string>();
-	for (const r of sorted) {
-		if ((versions.get(r.expectation) ?? r.expectationVersion) !== r.expectationVersion) return invalid();
-		versions.set(r.expectation, r.expectationVersion);
-	}
+	checkIdentities(sorted, "expectationVersion");
+	checkIdentities(sorted, "structuralSource");
 	return {
 		version,
 		split,
@@ -209,12 +235,25 @@ function parse(value: unknown): TrialExport {
 	};
 }
 
+function checkIdentities(rows: Row[], field: "expectationVersion" | "structuralSource"): void {
+	const known = new Map<string, string>();
+	for (const { expectation, [field]: id } of rows) {
+		if (id !== undefined) known.set(expectation, (known.get(expectation) ?? id) === id ? id : invalid());
+	}
+}
+
 function projectCount({ worlds, used, missing }: Count): Count {
 	return { worlds, used, missing };
 }
 
 function digest(value: string): string {
 	return createHash("sha256").update(value).digest("hex");
+}
+
+function projectStructural(value: Structural | null): Structural | null {
+	if (value === null) return null;
+	const { eligible, marked, unknown, unmatched, missing } = value;
+	return { eligible, marked, unknown, unmatched, missing };
 }
 
 function participantDigest(id: string): string {
@@ -225,16 +264,24 @@ function participantDigest(id: string): string {
 	}
 }
 
-function project(groups: readonly Group[], arm: Arm, versions: Record<string, string>): Row[] {
+export function expectationDigest(id: string): string {
+	return digest(checkedString(id, /^[a-z][a-z0-9-]{0,63}$/u));
+}
+
+function project(groups: readonly Group[], arm: Arm, input: ExportInput): Row[] {
 	return groups.map((group) => {
-		const { expectation, participant, uptake } = group;
+		const { expectation, participant, uptake, structural } = group;
+		const { versions, structuralSources } = input;
 		if (!Object.hasOwn(versions, expectation)) return invalid();
+		const trusted = structural != null && structuralSources && Object.hasOwn(structuralSources, expectation);
 		return {
 			arm,
-			expectation: digest(checkedString(expectation, /^[a-z][a-z0-9-]{0,63}$/u)),
+			expectation: expectationDigest(expectation),
 			expectationVersion: checkedString(versions[expectation], sha256),
 			participant: participantDigest(participant),
 			uptake: { required: projectCount(uptake.required), control: projectCount(uptake.control) },
+			...(structural === undefined ? {} : { structural: projectStructural(structural) }),
+			...(trusted ? { structuralSource: structuralSources[expectation] } : {}),
 			...projectTotals(group),
 		};
 	});
@@ -254,7 +301,7 @@ function canonical(value: unknown): string {
 
 /** The trial caller must verify it measured the clean checkout named by commit. */
 export function writeExport(path: string, input: ExportInput): void {
-	const { commit, set, split, variant, versions, baseline, removed = [], noise = [] } = input;
+	const { commit, set, split, variant, baseline, removed = [], noise = [] } = input;
 	const data = canonical(
 		parse({
 			commit,
@@ -263,9 +310,9 @@ export function writeExport(path: string, input: ExportInput): void {
 			variant,
 			version: 2,
 			rows: [
-				...project(baseline, "baseline", versions),
-				...project(removed, "removed", versions),
-				...project(noise, "noise", versions),
+				...project(baseline, "baseline", input),
+				...project(removed, "removed", input),
+				...project(noise, "noise", input),
 			],
 		}),
 	);
@@ -288,7 +335,7 @@ export function writeExport(path: string, input: ExportInput): void {
 	}
 }
 
-function read(path: string): TrialExport {
+export function readTrialExport(path: string): TrialExport {
 	try {
 		return parse(JSON.parse(readFileSync(path, "utf8")));
 	} catch {
@@ -328,8 +375,8 @@ function measures({ expectationVersion, uptake, ...row }: Row) {
 
 /** Compare aggregate rates, not per-world paired observations. Intervals are per row. */
 export function compareExports(leftPath: string, rightPath: string) {
-	const left = read(leftPath);
-	const right = read(rightPath);
+	const left = readTrialExport(leftPath);
+	const right = readTrialExport(rightPath);
 	if (left.set !== right.set || left.split !== right.split || left.variant !== right.variant) {
 		throw new Error("Trial export contexts differ");
 	}

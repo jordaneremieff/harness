@@ -6,7 +6,7 @@ import https from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type ExportInput, type Group, compareExports, writeExport } from "./export.mts";
+import { compareExports, type ExportInput, type Group, readTrialExport, writeExport } from "./export.mts";
 import { boundedMeanInterval } from "./interval.mts";
 
 const participant = "fixture/private-alias:off";
@@ -58,6 +58,32 @@ test("exports are canonical, private by projection, and never clobber different 
 	assert.doesNotMatch(bytes, /private-alias|reply-when-needed|record-receipt|secret|arbitrary|path/);
 	assert.throws(() => writeExport(a, { ...plan, commit: "d".repeat(40) }), /Refusing/);
 	assert.equal(readFileSync(a, "utf8"), bytes);
+});
+
+test("exports project and validate optional structural counts without changing synthetic comparisons", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "trial-structural-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const [legacy, current, broken] = ["plain", "structural", "broken"].map((name) => join(root, name));
+	const structural = { eligible: 20, marked: 6, unknown: 3, unmatched: 18, missing: 2 };
+	const withCounts = { ...group, structural: { ...structural, text: "private fixture" } };
+	writeExport(legacy, { ...plan, baseline: [group] });
+	writeExport(current, { ...plan, baseline: [withCounts] });
+	const bytes = readFileSync(current, "utf8");
+	assert.doesNotMatch(bytes, /private fixture/);
+	assert.deepEqual(readTrialExport(current).rows[0].structural, structural);
+	assert.deepEqual(compareExports(legacy, current), compareExports(legacy, legacy));
+	const valid = JSON.parse(bytes);
+	assert.equal(valid.version, 2);
+	for (const corrupt of [
+		{ ...structural, marked: 18 },
+		{ ...structural, unmatched: 0 },
+		{ ...structural, unmatched: -1 },
+		{ ...structural, missing: 2.5 },
+		{ ...structural, extra: true },
+	]) {
+		writeFileSync(broken, JSON.stringify({ ...valid, rows: [{ ...valid.rows[0], structural: corrupt }] }));
+		assert.throws(() => readTrialExport(broken), /Invalid synthetic trial export/);
+	}
 });
 
 test("comparison validates context and schema and reports unpaired, missingness-aware differences", (t) => {

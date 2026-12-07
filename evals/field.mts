@@ -1,13 +1,19 @@
 import { constants, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, opendir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { buildContextEntries, CURRENT_SESSION_VERSION, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import { type Call, type Choice, type Expectation, route } from "./expectation.mts";
+import { AssistantEntry, type EntryRecord, ToolResultEntry, UserEntry } from "@earendil-works/pi-durable";
+import { durableSessions } from "./durable-field.mts";
+import { type Call, type Choice, type Expectation, route, structuralMatch } from "./expectation.mts";
 
 const MIB = 1024 * 1024;
 const MAX_VISITS = 8192;
 const MAX_FILES = 512;
 const MAX_ENTRIES = 20000;
+const MAX_FILE_BYTES = 16 * MIB;
+const isFieldFile = (path: string) => path.endsWith(".jsonl") || path.endsWith(".sqlite");
+const hasRecoveryData = (path: string) => path.endsWith(".sqlite-wal") || path.endsWith(".sqlite-journal");
 export const cohortLabels = ["a", "b", "c"] as const;
 type Label = (typeof cohortLabels)[number];
 type Cohort = "all" | Label;
@@ -36,18 +42,25 @@ export function fieldManifest(expectations: readonly Expectation[]) {
 
 async function discover(source: string) {
 	const directories = [source];
-	const files: string[] = [];
+	const files = new Set<string>();
+	const companions: string[] = [];
 	let visits = 0;
 	for (const directory of directories) {
 		if (!(await lstat(directory)).isDirectory()) throw new Error();
 		for await (const entry of await opendir(directory)) {
 			if (++visits > MAX_VISITS) throw new Error();
 			const path = join(directory, entry.name);
-			if (directory === source && entry.isDirectory()) directories.push(path);
-			if (entry.isFile()) files.push(path);
+			if (isFieldFile(path) || hasRecoveryData(path)) {
+				if (!entry.isFile()) throw new Error();
+				if (isFieldFile(path)) files.add(path);
+				else companions.push(path);
+			} else if (directory === source && entry.isDirectory()) {
+				directories.push(path);
+			}
 		}
 	}
-	return files.filter((path) => path.endsWith(".jsonl")).sort();
+	if (companions.some((path) => !files.has(path.slice(0, path.lastIndexOf("-"))))) throw new Error();
+	return [...files].sort();
 }
 
 type Range = ReturnType<typeof fieldPeriod>;
@@ -95,7 +108,7 @@ async function snapshot(file: FileHandle, before: Stats, range: Range, budget: B
 	if (created < range.start || created >= range.end) return null;
 	budget.files++;
 	budget.bytes -= before.size - lead.length;
-	if (budget.files > MAX_FILES || before.size > 16 * MIB || budget.bytes < 0) throw new Error();
+	if (budget.files > MAX_FILES || before.size > MAX_FILE_BYTES || budget.bytes < 0) throw new Error();
 	const bytes = Buffer.alloc(before.size);
 	lead.copy(bytes);
 	await read(file, bytes, lead.length, bytes.length);
@@ -148,20 +161,24 @@ type Event = Pick<Choice, "calls" | "results"> & {
 	complete: boolean;
 };
 type Lookup = ReturnType<typeof cohortLookup>;
+function addResult(pending: Map<string | undefined, string>, results: Choice["results"], msg: ToolResultMessage) {
+	if (pending.get(msg.toolCallId) !== msg.toolName || typeof msg.isError !== "boolean") return false;
+	pending.delete(msg.toolCallId);
+	const text = msg.content
+		.filter((part) => part.type === "text")
+		.map((part) => part.text)
+		.join("\n");
+	results.push({ name: msg.toolName, callId: msg.toolCallId, error: msg.isError, text });
+	return true;
+}
+
 function paired(entries: SessionEntry[], start: number, calls: Call[], end: number): Choice["results"] {
 	const pending = new Map(calls.map((call) => [call.id, call.name]));
 	const results: Choice["results"] = [];
 	for (let i = start; i < entries.length && pending.size; i++) {
 		const entry = entries[i];
 		if (entry.type !== "message" || entry.message.role !== "toolResult" || Date.parse(entry.timestamp) >= end) break;
-		const msg = entry.message;
-		if (pending.get(msg.toolCallId) !== msg.toolName || typeof msg.isError !== "boolean") break;
-		pending.delete(msg.toolCallId);
-		const text = msg.content
-			.filter((part) => part.type === "text")
-			.map((part) => part.text)
-			.join("\n");
-		results.push({ name: msg.toolName, callId: msg.toolCallId, error: msg.isError, text });
+		if (!addResult(pending, results, entry.message)) break;
 	}
 	return results;
 }
@@ -203,6 +220,50 @@ function* events(entries: SessionEntry[], range: Range, cohortOf: Lookup): Gener
 	}
 }
 
+function durableResults(entries: EntryRecord[], start: number, calls: Call[], range: Range): Choice["results"] {
+	const pending = new Map(calls.map((call) => [call.id, call.name]));
+	const results: Choice["results"] = [];
+	for (let i = start; i < entries.length && pending.size; i++) {
+		const entry = entries[i];
+		if (entry.head !== undefined) break;
+		if (!ToolResultEntry.is(entry)) {
+			// Passive application entries can commit while a native tool runs.
+			if (entry.model?.length) break;
+			continue;
+		}
+		const msg = entry.model?.[0];
+		if (msg?.role !== "toolResult" || entry.model?.length !== 1) throw new Error();
+		if (msg.timestamp < range.start || msg.timestamp >= range.end || !addResult(pending, results, msg)) break;
+	}
+	return results;
+}
+
+function* durableEvents(entries: EntryRecord[], range: Range, cohortOf: Lookup): Generator<Event> {
+	let notice: string | undefined;
+	for (const [i, entry] of entries.entries()) {
+		if (entry.head !== undefined) {
+			notice = undefined;
+			continue;
+		}
+		const msg = entry.model?.[0];
+		if (AssistantEntry.is(entry)) {
+			if (msg?.role !== "assistant" || entry.model?.length !== 1) throw new Error();
+			if (msg.timestamp >= range.start && msg.timestamp < range.end) {
+				const batch = decision(msg, cohortOf);
+				if (batch) {
+					const results = durableResults(entries, i + 1, batch.calls, range);
+					yield { ...batch, notice, results, complete: results.length === batch.calls.length };
+				}
+			}
+			notice = undefined;
+		} else if (msg?.role === "user") {
+			// Native application notices have their own entry kind; ordinary user prose is not a notice.
+			notice =
+				!UserEntry.is(entry) && msg.timestamp >= range.start && msg.timestamp < range.end ? entry.kind : undefined;
+		}
+	}
+}
+
 type RouteCounts = Record<Exclude<ReturnType<typeof route>, "unknown">, number>;
 // Index by check (false, true, unknown), then recorded USD (under 0.10, at least 0.10, unknown).
 export type FieldRow = {
@@ -230,14 +291,13 @@ export function fieldRows(report: FieldReport, period: string, expectations: rea
 }
 
 function mark(e: Expectation, event: Event) {
-	const { calls, results, notice } = event;
-	if (!e.field?.({ calls, notice })) return undefined;
-	const choice = { calls, results };
-	const check = event.complete ? e.check(choice) === true : null;
+	const match = structuralMatch(e, event);
+	if (match === "unmatched") return undefined;
+	const choice = { calls: event.calls, results: e.fieldEvidence === "call" ? [] : event.results };
 	const cost = event.cost;
 	const band = typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0 ? 2 : Number(cost >= 0.1);
-	const observed = event.complete && e.alternative ? route(check, e.alternative(choice)) : "unknown";
-	return { index: (check === null ? 2 : Number(check)) * 3 + band, observed };
+	const observed = match !== "unknown" && e.alternative ? route(match === "marked", e.alternative(choice)) : "unknown";
+	return { index: (match === "unknown" ? 2 : Number(match === "marked")) * 3 + band, observed };
 }
 
 type Sheet = { row: FieldRow; declaration: Expectation };
@@ -284,13 +344,26 @@ export async function collectField(options: FieldOptions): Promise<FieldReport> 
 				}),
 			),
 		);
-		const seen = new Set<string>();
+		const seen = { ordinary: new Set<string>(), durable: new Set<string>() };
 		const budget = { bytes: 256 * MIB, files: 0 };
 		for (const path of sheet.length ? await selectFiles(options) : []) {
-			const session = await ordinary(path, range, budget);
-			if (!session || seen.has(session.id)) continue;
-			seen.add(session.id);
-			observe(sheet, events(session.entries, range, cohortOf));
+			if (path.endsWith(".sqlite")) {
+				if (++budget.files > MAX_FILES) throw new Error();
+				const limits = { bytes: MAX_FILE_BYTES, entries: MAX_ENTRIES, conversations: MAX_FILES };
+				const sessions = durableSessions(path, options.source ?? dirname(path), range, limits, (bytes) => {
+					if ((budget.bytes -= bytes) < 0) throw new Error();
+				});
+				for await (const session of sessions) {
+					if (seen.durable.has(session.id)) continue;
+					seen.durable.add(session.id);
+					observe(sheet, durableEvents(session.entries, range, cohortOf));
+				}
+			} else {
+				const session = await ordinary(path, range, budget);
+				if (!session || seen.ordinary.has(session.id)) continue;
+				seen.ordinary.add(session.id);
+				observe(sheet, events(session.entries, range, cohortOf));
+			}
 		}
 		const report = Object.freeze({ period: options.period });
 		reports.set(report, { expectations: [...options.expectations], rows: sheet.map(({ row }) => row) });

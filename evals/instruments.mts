@@ -1,10 +1,15 @@
-import { isAbsolute } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
+import { compareEvidence } from "./comparison.mts";
 import { sealDigest } from "./digest.mts";
-import { compareExports, writeExport } from "./export.mts";
-import { collectField, type FieldOptions } from "./field.mts";
+import { writeExport } from "./export.mts";
+import { collectField, fieldManifest, type FieldOptions } from "./field.mts";
 import { type Edit, type EditObservation, readEdits, recordEdit, recordEditObservation } from "./ledger.mts";
 import {
 	candidateRevision,
+	type Declaration,
 	declarations,
 	fields,
 	fixedEvidenceRoot,
@@ -15,6 +20,36 @@ import {
 	strings,
 } from "./measurement.mts";
 import { runTrial } from "./trial.mts";
+
+function structuralSources(checkout: string, commit: string, items: readonly Declaration[]) {
+	const root = realpathSync(checkout);
+	const manifest = new Set(fieldManifest(items.map(({ e }) => e)));
+	const paths = items
+		.filter(({ e }) => manifest.has(e))
+		.map(({ e, path }) => [e.id, relative(root, path)] as const)
+		.filter(([, path]) => !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
+	if (!paths.length) return {};
+	const tracked = new Set(
+		execFileSync(
+			"git",
+			["--literal-pathspecs", "ls-tree", "-rz", "--name-only", commit, "--", ...new Set(paths.map(([, path]) => path))],
+			{
+				cwd: root,
+				encoding: "utf8",
+			},
+		).split("\0"),
+	);
+	return Object.fromEntries(
+		paths
+			.filter(([, path]) => tracked.has(path))
+			.map(([id, path]) => [
+				id,
+				createHash("sha256")
+					.update(JSON.stringify([id, path]))
+					.digest("hex"),
+			]),
+	);
+}
 
 async function field(path: string, checkout: string) {
 	try {
@@ -28,10 +63,29 @@ async function field(path: string, checkout: string) {
 		)
 			throw new Error();
 		const { source, period } = p;
-		const expectations = (await declarations(checkout, strings(p.declarations, "declarations"), true)).map((d) => d.e);
+		requireClean(checkout);
+		const commit = candidateRevision(checkout);
+		const items = await declarations(checkout, strings(p.declarations, "declarations"), true);
+		const expectations = items.map(({ e }) => e);
 		const output = await sealDigest(
-			{ evidenceRoot: fixedEvidenceRoot(checkout), commit: candidateRevision(checkout), period, expectations },
-			() => collectField({ source, period, expectations, cohorts: p.cohorts as FieldOptions["cohorts"] }),
+			{
+				evidenceRoot: fixedEvidenceRoot(checkout),
+				commit,
+				period,
+				expectations,
+				declarations: structuralSources(checkout, commit, items),
+			},
+			async () => {
+				const report = await collectField({
+					source,
+					period,
+					expectations,
+					cohorts: p.cohorts as FieldOptions["cohorts"],
+				});
+				requireClean(checkout);
+				if (candidateRevision(checkout) !== commit) throw new Error();
+				return report;
+			},
 		);
 		return { output, ok: true };
 	} catch {
@@ -64,8 +118,10 @@ export async function runInstrument(
 ): Promise<{ output: string; ok: boolean }> {
 	const [path, destination] = args;
 	if (command === "compare") {
-		if (args.length !== 2) throw new Error("compare requires two local export files");
-		return { output: JSON.stringify(compareExports(path, destination), null, 2), ok: true };
+		if (args.length !== 2)
+			throw new Error("compare requires two trial exports or one trial export and one monthly field seal");
+		const result = await compareEvidence(path, destination, () => fixedEvidenceRoot(checkout));
+		return { output: JSON.stringify(result, null, 2), ok: true };
 	}
 	if (!path || args.length > (command === "trial" ? 2 : 1)) throw new Error(`Invalid arguments for ${command}`);
 	if (command === "field") return field(path, checkout);
@@ -76,6 +132,8 @@ export async function runInstrument(
 	if (destination) requireClean(checkout);
 	const { summary } = await runTrial(checkout, store, plan, digest);
 	if (destination) {
+		const items = await declarations(checkout, plan.declarations);
+		const sources = structuralSources(checkout, summary.candidate.commit, items);
 		requireClean(checkout);
 		if (!summary.sourceUnchanged || candidateRevision(checkout) !== summary.candidate.commit)
 			throw new Error("The source changed during this trial");
@@ -85,6 +143,7 @@ export async function runInstrument(
 			split: summary.set,
 			variant: summary.variantDigest,
 			versions: summary.versions,
+			structuralSources: sources,
 			baseline: summary.baseline,
 			removed: summary.removed,
 			noise: summary.noise,

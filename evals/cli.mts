@@ -161,7 +161,7 @@ Commands:
   adjudicate <run-id> --verdict <pass|fail|inconclusive> --notes <text> [--preferred <label>] [--scope usable-executions]
   delete     <run-id> --approve <run-id>
   trial      <private-plan.json> [<export.json>]  Measure choices on seeded synthetic contexts.
-  compare    <earlier.json> <later.json>          Compare two local trial exports.
+  compare    <a.json> <b.json>                    Compare two trial exports, or one trial export and one sealed field month.
   field      <private-plan.json>  Print one reviewable digest for a closed UTC month.
   ledger     <private-plan.json>  Record a prediction, observe its effect, or read the private ledger.
 
