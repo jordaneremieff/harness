@@ -46,16 +46,13 @@ supplies a verdict.
 
 ## Feature expectations
 
-Put an expectation beside the feature when the question is whether the model
-chooses to use it. The declaration selects real candidate extension entrypoints,
-the model-visible feature, a synthetic situation, and controlled counterpart
-replies. Its `opportunity` predicate reads only the information available before
-the decision. It returns `act`, `abstain`, or `null` (not recognised). `expect`
-reads the chosen action. An optional `outcome` checks a distinct observable
-result; leave it null when the source does not show that result.
+Put a declaration beside its feature when the question is whether a model
+chooses to use it. Stage a scenario that calls for the feature and a control
+that does not. Name the candidate tools, public guidance and scripted replies.
+Check structured calls and results. Provide matching and non-matching examples.
+Use a separate outcome check only for a result the trial observes. A workaround
+match nominates a case for review; it does not establish failure.
 
-Provide a reference success, a known failure, a valid alternative, and a
-no-feature control. The loader checks each against the same scorer used in a
-run. A workaround match nominates a trace for review; it does not establish a
-failure. See the [agent declarations](../../extensions/agent/coordination.eval.mts)
-and the [measurement commands](../../evals/README.md#feature-measurements).
+An optional field predicate selects a structural event. The event does not
+establish that the situation called for the feature. Keep participant and
+cohort choices in the private invocation. See the [measurement commands](../../evals/README.md#feature-measurements).

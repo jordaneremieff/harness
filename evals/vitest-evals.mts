@@ -5,7 +5,7 @@ const runtime = process.env.HARNESS_EVAL_PLAN_PATH ? await import("./vitest-runt
 
 export type { EvaluationCheck, EvaluationSuite } from "./types.mts";
 export { defineExpectations } from "./expectation.mts";
-export type { Call, Choice, Cue, Expectation, Feature, Need, Witness } from "./expectation.mts";
+export type { Call, Choice, Cue, Expectation, Feature, Need, SetName } from "./expectation.mts";
 
 export function defineSuite<T extends EvaluationSuite>(suite: T): T {
 	validateSuite(suite);

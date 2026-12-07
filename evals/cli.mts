@@ -159,9 +159,8 @@ Commands:
   inspect    <run-id> [--summary | --reveal] [--case <case-id> ...]
   adjudicate <run-id> --verdict <pass|fail|inconclusive> --notes <text> [--preferred <label>] [--scope usable-executions]
   delete     <run-id> --approve <run-id>
-  worlds     <private-plan.json>  Generate and freeze a synthetic set.
-  trial      <private-plan.json>  Measure subject choices and verified outcomes.
-  calibrate  <private-plan.json>  Compare blind labels with predicates on synthetic decisions.
+  trial      <private-plan.json> [<export.json>]  Measure choices on seeded synthetic contexts.
+  compare    <earlier.json> <later.json>          Compare two local trial exports.
   field      <private-plan.json>  Print one reviewable digest for a closed UTC month.
   ledger     <private-plan.json>  Record a prediction, observe its effect, or read the private ledger.
 
@@ -271,19 +270,13 @@ export async function runCli(args = process.argv.slice(2), evidenceRoot = EVIDEN
 			case "--help":
 				process.stdout.write(help());
 				return 0;
-			case "worlds":
 			case "trial":
-			case "calibrate":
+			case "compare":
 			case "field":
 			case "ledger": {
 				assertAllowed(parsed, [], []);
 				const { runInstrument } = await import("./instruments.mts");
-				const result = await runInstrument(
-					parsed.command,
-					positional(parsed, "private plan"),
-					REPOSITORY_ROOT,
-					evidenceRoot,
-				);
+				const result = await runInstrument(parsed.command, parsed.positionals, REPOSITORY_ROOT, evidenceRoot);
 				process.stdout.write(`${result.output}\n`);
 				return result.ok ? 0 : 1;
 			}

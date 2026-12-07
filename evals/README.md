@@ -8,15 +8,13 @@ for the import contract.
 
 ## Commands
 
-Run all commands from the repository root. The participant
-`anthropic/claude-model:high` below is a placeholder; replace it with the selected
-provider, model ID, and thinking level before planning or execution.
+Run from the repository root. Set `participant` to the exact provider, model ID and thinking level for this invocation.
 
 ```bash
 npm run evals -- validate extensions/pillars/reader-comprehension.eval.mts
 
 args=(extensions/pillars/reader-comprehension.eval.mts
-  --participant anthropic/claude-model:high --repetitions 1
+  --participant "$participant" --repetitions 1
   --allow-home-credentials
   --grant-effect paid-model-inference
   --grant-effect credential-command-execution
@@ -47,87 +45,51 @@ recomputes the plan and requires its exact digest.
 
 ## Feature measurements
 
-An expectation measures a model's choice at a known decision point. It is not
-a Vitest suite. Use `npm run evals -- <command> <private-plan.json>` from the
-checkout under test. The plan itself selects the effects and limits. Keep plans,
-generated worlds, labels, and results out of Git.
+Use a private trial plan to ask whether a model chooses a feature in an authored
+scenario and whether it also chooses it on a control. The declaration lives
+beside the feature. The runner builds matched histories from a seed without
+model calls. It sends only the synthetic history, cue, selected tool declarations
+and declared public prompt sections to the selected model. This is not a full
+Pi session. The host never executes a model-selected tool. Replies are fixtures.
+An optional outcome check measures a separate observable result; a passive flag
+alone does not establish delivery or wake.
 
-`worlds` creates the named set; `trial` measures the selected expectations and
-creates missing worlds under the same budget. Both take the following plan.
-Replace the model placeholders with exact configured provider/model IDs.
+`npm run evals -- trial <plan.json> [<export.json>]` takes these plan fields:
 
-```json
-{
-  "declarations": ["extensions/agent/coordination.eval.mts"],
-  "expectations": ["passive-progress", "passive-result"],
-  "series": "coordination",
-  "set": "optimisation",
-  "generator": "provider/generator:off",
-  "participants": ["provider/subject:low"],
-  "credentials": "configured",
-  "repetitions": 1,
-  "worldsPerNeed": 2,
-  "budget": {"maxExecutions": 20, "maxMinutes": 10, "maxUsd": 0.5, "maxTurns": 3, "maxOutputTokens": 4096}
-}
-```
+- `declarations`: paths to expectation modules; `expectations`: optional subset of their IDs.
+- `seed`, `set` (`optimisation`, `acceptance` or `confirmation`), `worldsPerNeed`, `repetitions`, and optional `depth` in pairs of prior turns. The prior context varies; the authored cue stays fixed. Final confirmation opens once per seed in the evidence store.
+- `participants`: exact `provider/model:thinking` IDs for this invocation. Set `credentials` to `configured` to permit their use. Set `budget` fields `maxExecutions`, `maxMinutes`, `maxUsd`, `maxTurns`, and `maxOutputTokens`. Observed charges stop subsequent calls, not the current call.
+- Optional `variant`: choose one expectation, its zero-based `featureIndex`, an optional exact `sentence`, an equivalence `margin` between zero and one, and a `families` mapping from each participant ID to a different family label. Both arms receive the same world; the runner verifies the first request differs only by the selected removal. Removing a description sentence keeps the tool and its parameters.
 
-The generator writes prior dialogue, not the decision cue or its label. Each
-series fixes the recipes and authored action/abstention cues before the first
-model call. `optimisation`, `acceptance`, and `confirmation` use different
-context recipes. `worldsPerNeed` selects contexts before the subject acts.
-`trial` writes full synthetic choices for optimisation, aggregate results for
-held-out sets, and a record of each holdout exposure. Use acceptance to test a
-candidate. Reserve confirmation for the final candidate; the store permits one
-opening per series. This tests new context, not new cue wording. Store access is
-not a security boundary between an optimiser and its evaluator.
+Use and control rates use the first repetition per world. Missing decisions
+widen the possible rates. Intervals describe the tested contexts under
+independent world executions, not a population of real requests. Paired effects
+use one fixed final look, adjusted for the declared families. A wide interval is
+not evidence of equivalence. No result removes a feature.
 
-The current trial host requires macOS. The selected candidate extensions load
-in a new ordinary Pi SDK session with a disposable Git repository and isolated
-home. A separate process calls the selected model. Tool replies in the decision
-window are scripted: no subject-selected operation runs against a real service.
-For supported coordination choices a separate scripted peer replays the call
-through the registered Agent tools. The report distinguishes the subject's use,
-the synthetic receipt, the peer's retained result, and observed recipient model
-requests. Zero requests means none during the observation window. A missing
-outcome does not mean failure. The observed cost limit is not a hard spend cap.
+A clean checkout permits a local export of aggregate counts, costs, tokens,
+commit and context digests, and opaque participant IDs. Matching inputs and
+observations produce identical file bytes; model choices and charges can vary.
+`npm run evals -- compare <earlier.json> <later.json>` compares compatible
+exports. It reports use and control-rate differences with per-row uncertainty;
+aggregate counts do not preserve paired observations. Neither command transmits
+the export. Keep plans and private evidence out of version control.
 
-Read `uses` against `observedOpportunities`, not all scheduled cases. Unresolved
-opportunities have unknown outcomes. Control uses refer to cases where the
-feature is not required. `allOfK` refers only to complete repeat groups. Use
-`repeatFrom` to select a prior completed optimisation trial of the same candidate
-and worlds. Only consistent passes qualify for fewer repetitions. Failures and
-rare-critical expectations keep their repetitions. Optimisation summaries group
-failed expectations, alternative routes, and workaround leads for local review.
+`field <plan.json>` takes `declarations`, an absolute, consented ordinary
+session directory (`source`) and a closed UTC month (`period`). Optional
+`cohorts` assign exact provider/model pairs to labels `a`, `b`, or `c`;
+without assignments there is one group. It prints a digest for local review.
+Each event represents the first eligible structural observation per session,
+expectation and cohort. A flag count is not a count of cases that needed the
+flag. Unrecognised situations and Durable storage are outside this measure.
+Small or linked cells are suppressed. A null cell does not mean zero. A seal
+prevents a second release for the same month from the same store. Do not remove
+seals to recompute a released month. This is not a formal privacy guarantee.
 
-`calibrate` accepts a preparation plan with `action: "prepare"`, `runs` (local
-optimisation trial IDs) and `labelSet` (a local name). Label the returned **local
-packet** without the join key, model names or automatic scores. Each row names
-the behaviour to label because one cue can test two different behaviours.
-Preserve observed calls and flags. The label file is a JSON array of `{reviewId, need, use, pass}`;
-use `null` for unknown. A comparison plan supplies `action: "compare"`, the same
-`labelSet`, and `labels` (the absolute path to the private file). The result counts
-false positives, false negatives, missing labels and unscorable observations.
-It does not turn synthetic labels into field estimates.
-
-`field` needs only `declarations`, a consented ordinary Pi session directory as
-`source`, and a closed UTC month as `period` (`YYYY-MM`). It does not call a
-model or transmit the result. The printed digest is for review before release.
-Keep raw counts, sessions, prefixes and labels on their source machine. Each
-cell counts distinct sessions at the first matching decision for its expectation
-and model family. It is **not** a per-opportunity rate. At least five sessions
-and sufficient counts in linked groups are required for a disclosed band. A
-null cell means suppressed or unknown, not zero. Rare-critical symbols are
-omitted. The commit identifies the analysis code, not the harness a session
-used. One canonical seal per closed UTC month prevents a different selection
-from producing another release. Do not erase seals to recompute published
-months. This is not a formal privacy guarantee. The field reader does not
-support Durable SQLite stores.
-
-`ledger` records a prediction (`action: "predict"`, `id`, `rationale`,
-`prediction`, `baseline`, `candidate`, `scope`) and an observation (`action:
-"observe"`, `id`, `observed`, `scope`, `metrics`). `action: "list"` reads the
-local ledger. A measured difference is evidence under its stated conditions,
-not an instruction to change the harness.
+`ledger <plan.json>` records a private prediction (`action: "predict"`, `id`,
+`rationale`, `prediction`, `baseline`, `candidate`, `scope`), its observation
+(`action: "observe"`, `id`, `observed`, `scope`, optional `metrics`), or lists
+entries (`action: "list"`). Record the prediction before collecting results.
 
 ## Limits and states
 
