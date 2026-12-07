@@ -1,4 +1,4 @@
-// Bounded, read-only lexical retrieval over an explicitly supplied memory corpus.
+// Bounded, read-only lexical retrieval over a supplied memory corpus.
 // Search pages rescan current sources; source pages bind continuations to a digest.
 
 import { execFile } from "node:child_process";
@@ -1915,10 +1915,12 @@ export async function memoryIndex(
 	signal?: AbortSignal,
 	proactive = false,
 	cwd?: string,
+	allowUninitialised = false,
 ): Promise<string | undefined> {
 	try {
 		checkAbort(signal);
 		if (root === undefined) return proactive ? MEMORY_UNAVAILABLE : undefined;
+		if (allowUninitialised && lstatSync(root, { throwIfNoEntry: false }) === undefined) return undefined;
 		const resolved = validateRoot(memoryRoot(root));
 		requireReadme(resolved);
 		const topLevel = cwd === undefined ? undefined : await gitTopLevel(cwd, signal);

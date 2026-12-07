@@ -83,8 +83,9 @@ function read(tool: ToolDefinition) {
 	return tool.execute("fixture", { slug: "README" }, signal, () => {}, {} as never);
 }
 
-test("dir selects file or environment and rejects invalid selected input without a fallback corpus", (t) => {
+test("dir selects explicit input and derives the default without redirecting invalid input", (t) => {
 	const { root, agentDir } = fixture(t);
+	const derived = join(agentDir, "memory");
 	const fromFile = join(root, "file");
 	document(agentDir, fromFile);
 	const file = readSettings({ agentDir, env: {} });
@@ -95,7 +96,7 @@ test("dir selects file or environment and rejects invalid selected input without
 	assert.equal(override.values.dir, join(root, "env"));
 	for (const value of ["", "relative", "/bad\nroot", "/bad\u200broot", "/bad\ud800root", `/${"a".repeat(1024)}`]) {
 		const result = readSettings({ agentDir, env: { PI_MEMORY_DIR: value } });
-		assert.equal(result.values.dir, undefined);
+		assert.equal(result.values.dir, derived);
 		assert.equal(result.records[0].status, "invalid");
 		assert.equal(result.records[0].origin, "default");
 		assert.deepEqual(
@@ -106,13 +107,14 @@ test("dir selects file or environment and rejects invalid selected input without
 	for (const value of [null, 17, "", "relative"]) {
 		document(agentDir, value);
 		const result = readSettings({ agentDir, env: {} });
-		assert.equal(result.values.dir, undefined);
+		assert.equal(result.values.dir, derived);
 		assert.equal(result.records[0].status, "invalid");
 	}
 	rmSync(join(agentDir, "harness.json"));
 	const missing = readSettings({ agentDir, env: {} });
-	assert.equal(missing.values.dir, undefined);
-	assert.equal(missing.records[0].status, "unset");
+	assert.equal(missing.values.dir, derived);
+	assert.equal(missing.records[0].origin, "default");
+	assert.equal(missing.records[0].status, "valid");
 	assert.deepEqual(readdirSync(agentDir), []);
 });
 
@@ -148,6 +150,17 @@ test("ordinary tools and prompt read the current file on each invocation and pub
 	owner.handlers.get("session_shutdown")?.();
 	collector.refresh();
 	assert.deepEqual(collector.snapshots(), []);
+});
+
+test("an uninitialised default gives no prompt section and creates no directory", async (t) => {
+	const { agentDir } = fixture(t);
+	environment(t, agentDir);
+	const owner = ordinary();
+	const event = { systemPromptOptions: { sections: { memory_index: "old" } } };
+	await owner.handlers.get("before_agent_start")?.(event as never, { signal, cwd: agentDir } as never);
+	assert.equal(event.systemPromptOptions.sections.memory_index, undefined);
+	assert.equal(existsSync(join(agentDir, "memory")), false);
+	assert.deepEqual(readdirSync(agentDir), []);
 });
 
 test("native tools use their host directory rather than the ordinary agent directory", async (t) => {

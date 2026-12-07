@@ -1,14 +1,27 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import {
+	getCurrentSystemMessage,
+	getSystemMessageText,
+	type ToolCall,
+	type TranscriptContext,
+} from "@earendil-works/pi-ai";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import {
+	createEventBus,
+	DefaultResourceLoader,
+	parseFrontmatter,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
-import { createMemoryContribution } from "./durable.ts";
+import { createMemoryContribution, type MemoryDurableContribution } from "./durable.ts";
 import { failSelectedReads, proactiveCorpus, recallText, writeRecall } from "./proactive-fixture.mts";
 import { isolateMachineSettings } from "./settings-fixture.mts";
 
@@ -28,7 +41,37 @@ function notices(request: TranscriptContext): string[] {
 type BeforeRequest = Durable.GenerationHooks["beforeRequest"];
 type WrapRequest = (hook: BeforeRequest, fresh: BeforeRequest) => BeforeRequest;
 
-async function fixture(t: TestContext, wrapRequest?: WrapRequest) {
+async function loadContribution(root: string): Promise<MemoryDurableContribution> {
+	const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
+	const bus = createEventBus();
+	const contributions: MemoryDurableContribution[] = [];
+	const unsubscribe = bus.on("durable:contribution", (contribution) => {
+		contributions.push(contribution as MemoryDurableContribution);
+	});
+	const loader = new DefaultResourceLoader({
+		cwd: root,
+		agentDir: root,
+		settingsManager: SettingsManager.inMemory(),
+		eventBus: bus,
+		noSkills: true,
+		noPromptTemplates: true,
+		noContextFiles: true,
+		additionalExtensionPaths: [entry],
+	});
+	try {
+		await loader.reload();
+	} finally {
+		unsubscribe();
+	}
+	assert.deepEqual(loader.getExtensions().errors, []);
+	assert.equal(contributions.length, 1);
+	const [contribution] = contributions;
+	assert.equal(contribution.name, "memory");
+	assert.equal(contribution.source, entry);
+	return contribution;
+}
+
+async function fixture(t: TestContext, options: { loadEntry?: boolean; wrapRequest?: WrapRequest } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "memory-durable-boundaries-"));
 	const corpus = proactiveCorpus(root);
 	const previous = { PI_MEMORY_DIR: process.env.PI_MEMORY_DIR, PI_MEMORY_PROACTIVE: process.env.PI_MEMORY_PROACTIVE };
@@ -43,15 +86,24 @@ async function fixture(t: TestContext, wrapRequest?: WrapRequest) {
 		{ models, registry, settings: { steeringMode: "all", followUpMode: "all" } },
 		BACKGROUND_CONTEXT,
 	);
+	const closers: Array<() => void | Promise<void>> = [];
+	const controller = new AbortController();
 	t.after(async () => {
-		await harness.close(BACKGROUND_CONTEXT);
-		for (const [key, value] of Object.entries(previous)) {
-			if (value === undefined) delete process.env[key];
-			else process.env[key] = value;
+		try {
+			controller.abort();
+			for (const close of closers.reverse()) await close();
+			await harness.close(BACKGROUND_CONTEXT);
+		} finally {
+			for (const [key, value] of Object.entries(previous)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+			rmSync(root, { recursive: true, force: true });
 		}
-		rmSync(root, { recursive: true, force: true });
 	});
-	const contribution = createMemoryContribution("memory-fixture", { emit: () => {}, on: () => () => {} }, () => {});
+	const contribution = options.loadEntry
+		? await loadContribution(root)
+		: createMemoryContribution("memory-fixture", { emit: () => {}, on: () => () => {} }, () => {});
 	const host = {
 		durable: Durable,
 		services: {} as never,
@@ -59,11 +111,15 @@ async function fixture(t: TestContext, wrapRequest?: WrapRequest) {
 		agentDir: root,
 		storageId: "memory-boundary-fixture",
 		harness,
-		signal: new AbortController().signal,
-		onClose: () => {},
-		inventory: { contributions: [], ordinaryOnly: [] },
+		signal: controller.signal,
+		onClose: (close: () => void | Promise<void>) => closers.push(close),
+		inventory: {
+			contributions: [{ name: contribution.name, source: contribution.source, commands: [] }],
+			ordinaryOnly: [],
+		},
 	};
 	const extension = await contribution.create(host);
+	const { wrapRequest } = options;
 	if (wrapRequest) {
 		const hook = extension.hooks?.[0];
 		const fresh = (await contribution.create(host)).hooks?.[0];
@@ -88,13 +144,13 @@ async function fixture(t: TestContext, wrapRequest?: WrapRequest) {
 	const agent = { model: { provider: "faux", modelId: "faux-1" } };
 	const requests: TranscriptContext[] = [];
 	const create = () => harness.createConversation({ ownership: { kind: "ownerless" }, agent }, BACKGROUND_CONTEXT);
-	const drive = async (conversation: Durable.Conversation, content: string) => {
-		faux.setResponses([
-			(request) => {
+	const drive = async (conversation: Durable.Conversation, content: string, ...calls: ToolCall[]) => {
+		faux.setResponses(
+			[...calls, undefined].map((call) => (request: TranscriptContext) => {
 				requests.push(structuredClone(request));
-				return fauxAssistantMessage("done");
-			},
-		]);
+				return call ? fauxAssistantMessage(call, { stopReason: "toolUse" }) : fauxAssistantMessage("done");
+			}),
+		);
 		const result = await (await conversation.submit({ type: "input", content }, BACKGROUND_CONTEXT)).wait(
 			BACKGROUND_CONTEXT,
 		);
@@ -103,6 +159,90 @@ async function fixture(t: TestContext, wrapRequest?: WrapRequest) {
 	};
 	return { harness, corpus, faux, agent, requests, create, drive };
 }
+
+test("Durable prompts expose Memory guidance and results from scripted recall and storage calls", {
+	timeout: 15000,
+}, async (t) => {
+	const { corpus, requests, create, drive } = await fixture(t, { loadEntry: true });
+	const conversation = await create();
+	const sourceSlug = recallText.replaceAll(" ", "-");
+	const source = readFileSync(join(corpus, `${sourceSlug}.md`), "utf8");
+	const sourceDigest = createHash("sha256").update(source).digest("hex");
+	const toolText = (request: TranscriptContext, id: string, name: string): string => {
+		const result = request.messages.find((message) => message.role === "toolResult" && message.toolCallId === id);
+		assert.ok(result?.role === "toolResult", `No provider-visible result for ${name}`);
+		const text = result.content.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n");
+		assert.equal(result.toolName, name);
+		assert.equal(result.isError, false, text);
+		return text;
+	};
+	const recallInput = `What do we know about ${recallText}?`;
+	const recallResult = await drive(
+		conversation,
+		recallInput,
+		fauxToolCall("memory_read", { slug: sourceSlug, digest: sourceDigest }, { id: "recall-source" }),
+	);
+	assert.equal(requests.length, 2);
+	const [recallRequest] = requests;
+	const recallSystem = getCurrentSystemMessage(recallRequest.messages);
+	assert.ok(recallSystem);
+	assert.match(
+		recallSystem.sections?.memory_index ?? "",
+		/portable-amber-cobalt-quartz-violet-cedar: Portable amber cobalt quartz violet cedar/,
+	);
+	assert.match(getSystemMessageText(recallSystem), /<memory_index>/);
+	assert.doesNotMatch(JSON.stringify(recallRequest), /Later qualifications belong here/);
+	const recallIndex = recallRequest.messages.findIndex((message) => textOf(message) === recallInput);
+	assert.ok(recallIndex >= 0);
+	const recallNotice = textOf(recallRequest.messages[recallIndex + 1]);
+	assert.match(recallNotice, /^Memory notice\. Source class: unknown admitted task input[\s\S]*Memory candidate/);
+	assert.ok(recallNotice.includes(sourceSlug) && recallNotice.includes(sourceDigest));
+	const read = JSON.parse(toolText(recallResult, "recall-source", "memory_read"));
+	assert.equal(read.content, source);
+	assert.equal(read.digest, sourceDigest);
+
+	const statement = "From now on I prefer specimen labels in sentence case.";
+	const note = {
+		slug: "specimen-labels",
+		title: "Specimen labels",
+		tags: ["specimen"],
+		summary: "Use sentence case on specimen labels.",
+		details: statement,
+		sources: `Synthetic admitted input: ${statement}`,
+		verified: true,
+		reviewPolicy: "on-change",
+	};
+	const notePath = join(corpus, `${note.slug}.md`);
+	assert.equal(existsSync(notePath), false);
+	const storeStart = requests.length;
+	const storageResult = await drive(
+		conversation,
+		statement,
+		fauxToolCall("memory_write", note, { id: "store-fact" }),
+		fauxToolCall("memory_read", { slug: note.slug }, { id: "read-fact" }),
+	);
+	assert.equal(requests.length, storeStart + 3);
+	const storageRequest = requests[storeStart];
+	assert.ok(storageRequest.messages.some((message) => textOf(message) === statement));
+	assert.ok(notices(storageRequest).every((notice) => !notice.includes("Memory check:")));
+	const guidance = getCurrentSystemMessage(storageRequest.messages)?.sections?.memory ?? "";
+	assert.match(guidance, /Automatically store concise, durable operator preferences/);
+	assert.match(guidance, /Set verified:true only after checking the whole result against an operator statement/);
+	const write = toolText(requests[storeStart + 1], "store-fact", "memory_write");
+	assert.match(write, /^Memory updated: specimen-labels\.md\n/);
+	const saved = readFileSync(notePath, "utf8");
+	const { frontmatter, body } = parseFrontmatter(saved);
+	assert.equal(frontmatter.verified, true);
+	assert.equal(frontmatter.review_policy, note.reviewPolicy);
+	assert.equal(frontmatter.status, "active");
+	assert.equal(
+		body,
+		`# ${note.title}\n\n## Summary\n\n${note.summary}\n\n## Details\n\n${note.details}\n\n## Sources\n\n${note.sources}`,
+	);
+	const readback = JSON.parse(toolText(storageResult, "read-fact", "memory_read"));
+	assert.equal(readback.content, saved);
+	assert.equal(readback.digest, createHash("sha256").update(saved).digest("hex"));
+});
 
 test("identical queued Durable inputs at one boundary receive one occurrence-bound notice", {
 	timeout: 15000,
@@ -192,16 +332,18 @@ test("a failed notice memo retries without loss or a duplicate audit entry", { t
 	for (const cold of [false, true]) {
 		await t.test(cold ? "fresh hook cache" : "same hook cache", async (t) => {
 			let faults = 0;
-			const { create, drive } = await fixture(t, (hook, fresh) => async (request, api, context) => {
-				const memo = ((...args: unknown[]) => {
-					if (args.length === 3) {
-						faults++;
-						throw new Error("memo commit interrupted");
-					}
-					return Reflect.apply(api.memo, api, args);
-				}) as typeof api.memo;
-				await hook(request, { ...api, memo }, context);
-				return await (cold ? fresh : hook)(request, api, context);
+			const { create, drive } = await fixture(t, {
+				wrapRequest: (hook, fresh) => async (request, api, context) => {
+					const memo = ((...args: unknown[]) => {
+						if (args.length === 3) {
+							faults++;
+							throw new Error("memo commit interrupted");
+						}
+						return Reflect.apply(api.memo, api, args);
+					}) as typeof api.memo;
+					await hook(request, { ...api, memo }, context);
+					return await (cold ? fresh : hook)(request, api, context);
+				},
 			});
 			const conversation = await create();
 			const found = notices(await drive(conversation, recallText));

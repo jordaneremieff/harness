@@ -6,23 +6,30 @@ index, scheduled scan, model request or corpus Git operation.
 
 ## Configuration
 
-Set `memory.dir` in `<agentDir>/harness.json` or `PI_MEMORY_DIR`. The environment
-value takes precedence even when invalid. An invalid or unset value leaves the
-corpus unavailable; the extension does not infer a directory. Use a trusted
-corpus on a local filesystem. Ordinary Pi uses its agent directory; Durable uses
-the host's agent directory. Tools read current settings. A prompt index uses the
-settings at its last refresh. See [extension configuration](../../docs/conventions/extension-config.md).
+With no path set, Memory uses `<agentDir>/memory`. Ordinary Pi uses its agent
+directory; Durable uses the host's agent directory. An explicit `memory.dir`
+or `PI_MEMORY_DIR` still selects that corpus in place; Memory does not search
+for or move corpora. Use a trusted local filesystem. The environment value
+takes precedence, even when invalid. An invalid selected path leaves Memory
+unavailable instead of redirecting access to the default. A missing machine
+document is normal and leaves the default usable. If the machine document is
+invalid or unavailable, or its Memory section is invalid, Memory requires a
+valid environment path override before it accesses a corpus.
+
+`memory.proactive: false` turns off notices only. See
+[extension configuration](../../docs/conventions/extension-config.md).
 
 <!-- harness:settings:start -->
 | Key | Environment | Type | Default | Applies | Constraints | Description |
 |---|---|---|---|---|---|---|
-| dir | `PI_MEMORY_DIR` | path | unset | next use | maxLength 1024; absolute input | Absolute directory of the external Markdown memory corpus. |
+| dir | `PI_MEMORY_DIR` | path | &lt;agentDir&gt;/memory | next use | maxLength 1024; absolute input | Absolute directory of the Markdown memory corpus. |
 | proactive | `PI_MEMORY_PROACTIVE` | boolean | true | next use | none | Automatic recall candidates, storage cues, and the unavailable-state line for admitted input. false turns off only these notices; memory tools, guidance, and pointer indexes stay available. |
 <!-- harness:settings:end -->
 
-A first valid write creates a missing root and a minimal `README.md` contract.
-An existing contract stays unchanged. Search, reads, history and prompt
-projection never initialise or modify the corpus.
+The first valid write creates a missing root with mode `0700` and writes a
+minimal `README.md` contract. An existing contract stays unchanged. Search,
+reads, history and prompt projection never initialise or modify the corpus.
+An uninitialised default is normal and produces no readiness notice.
 
 ## Tools
 
@@ -167,19 +174,20 @@ Ordinary Pi refreshes on first use, session start and completed compaction.
 Durable keeps a bounded conversation cache and refreshes after committed
 compaction, eviction or host restart. Reuse keeps the same section bytes between
 refreshes. Search always reads current disk sources. With proactive notices
-enabled, an unavailable corpus produces a short state line instead of pointers.
+on, an unavailable corpus produces a short state line instead of pointers.
 That line does not block generation. An empty readable corpus retains the cue
 and no pointers.
 
 ## Proactive notices
 
-When enabled, input admission can trigger one lexical recall candidate and,
-where the source permits it, a storage cue. Recall uses strong overlap with
-active slug, title and summary cues, with bounded scans and input extraction.
-The candidate must still match the selected source on reread. The notice
-supplies a digest, lifecycle, freshness and incomplete-coverage qualifiers. It
-never injects note prose or confers authority. The model decides whether to read
-it. Raw input and note content do not enter notice audit records.
+When proactive notices are on, input admission can trigger one lexical recall
+candidate and, where the source permits it, a storage cue. Recall uses strong
+overlap with active slug, title and summary cues, with bounded scans and input
+extraction. The candidate must still match the selected source on reread. The
+notice supplies a digest, lifecycle, freshness and incomplete-coverage
+qualifiers. It never injects note prose or confers authority. The model decides
+whether to read it. Raw input and note content do not enter notice audit
+records.
 
 The ordinary storage cue recognises short preference or future-use wording
 outside fences and blockquotes. It requires an interactive or RPC capture that

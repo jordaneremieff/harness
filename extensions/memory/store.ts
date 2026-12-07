@@ -964,8 +964,12 @@ export function writeMemory(
 		checkAbort(signal);
 	});
 	try {
+		if (!exists(rootValue)) {
+			preflight(input.slug, () => validatePublications(planWrites(rootValue, input, signal), `${input.slug}.md`));
+		}
 		mkdirSync(rootValue, { recursive: true, mode: 0o700 });
 	} catch (error) {
+		if (error instanceof MemoryWriteError) throw error;
 		throw new Error(`Memory unavailable: corpus directory cannot be created (${errorCode(error)})`);
 	}
 	return mutate(rootValue, input.slug, (root) => planWrites(root, input, signal), signal, hooks);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,12 +9,16 @@ import { obj } from "@earendil-works/pi-schema";
 import {
 	type AssistantMessage,
 	createAssistantMessageEventStream,
+	getCurrentSystemMessage,
+	getSystemMessageText,
+	type ToolCall,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
 	ModelRuntime,
+	parseFrontmatter,
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -39,6 +44,8 @@ test("ordinary requests splice notices at admitted inputs and preserve system an
 	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
 	const requests: TranscriptContext[] = [];
 	const errors: string[] = [];
+	const memoryCalls: ToolCall[] = [];
+	const toolNames = ["fixture_step", "memory_read", "memory_write"];
 	const manager = SessionManager.inMemory(root);
 	try {
 		const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
@@ -92,17 +99,18 @@ test("ordinary requests splice notices at admitted inputs and preserve system an
 						],
 						streamSimple(model, context) {
 							requests.push(structuredClone(context));
-							const first = requests.length === 1;
+							const call: ToolCall | undefined =
+								requests.length === 1
+									? { type: "toolCall", id: "fixture-call", name: "fixture_step", arguments: {} }
+									: memoryCalls.shift();
 							const message: AssistantMessage = {
 								role: "assistant",
 								api: model.api,
 								provider: model.provider,
 								model: model.id,
 								timestamp: Date.now(),
-								content: first
-									? [{ type: "toolCall", id: "fixture-call", name: "fixture_step", arguments: {} }]
-									: [{ type: "text", text: "Controlled reply." }],
-								stopReason: first ? "toolUse" : "stop",
+								content: call ? [call] : [{ type: "text", text: "Controlled reply." }],
+								stopReason: call ? "toolUse" : "stop",
 								usage: {
 									input: 0,
 									output: 0,
@@ -113,7 +121,7 @@ test("ordinary requests splice notices at admitted inputs and preserve system an
 								},
 							};
 							const stream = createAssistantMessageEventStream();
-							stream.push({ type: "done", reason: first ? "toolUse" : "stop", message });
+							stream.push({ type: "done", reason: call ? "toolUse" : "stop", message });
 							stream.end();
 							return stream;
 						},
@@ -130,13 +138,13 @@ test("ordinary requests splice notices at admitted inputs and preserve system an
 			settingsManager,
 			resourceLoader: loader,
 			sessionManager: manager,
-			tools: ["fixture_step"],
+			tools: toolNames,
 		}));
 		await session.bindExtensions({ mode: "print", onError: (error) => errors.push(error.error) });
 		const model = modelRuntime.getModel("memory-proactive-fixture", "controlled");
 		assert.ok(model);
 		await session.setModel(model);
-		session.setActiveToolsByName(["fixture_step"]);
+		session.setActiveToolsByName(toolNames);
 		await session.prompt(recallText);
 		const textOf = (message: TranscriptContext["messages"][number]) =>
 			"content" in message
@@ -217,6 +225,92 @@ test("ordinary requests splice notices at admitted inputs and preserve system an
 		assert.ok(briefIndex >= 0);
 		assert.match(textOf(briefRequest.messages[briefIndex + 1]), /^Memory notice\.[\s\S]*Memory candidate/);
 		assert.doesNotMatch(textOf(briefRequest.messages[briefIndex + 1]), /Memory check/);
+
+		const sourceSlug = recallText.replaceAll(" ", "-");
+		const sourceDetail = "The fixture uses a second calibration point at dusk.";
+		writeRecall(corpus, sourceDetail);
+		const source = readFileSync(join(corpus, `${sourceSlug}.md`), "utf8");
+		const sourceDigest = createHash("sha256").update(source).digest("hex");
+		const toolText = (request: TranscriptContext, id: string, name: string): string => {
+			const result = request.messages.find((message) => message.role === "toolResult" && message.toolCallId === id);
+			assert.ok(result?.role === "toolResult", `No provider-visible result for ${name}`);
+			assert.equal(result.toolName, name);
+			assert.equal(result.isError, false, textOf(result));
+			return textOf(result);
+		};
+		const recallInput = `What do we know about ${recallText}?`;
+		const recallStart = requests.length;
+		memoryCalls.push({
+			type: "toolCall",
+			id: "recall-source",
+			name: "memory_read",
+			arguments: { slug: sourceSlug, digest: sourceDigest },
+		});
+		await session.prompt(recallInput, { source: "rpc" });
+		assert.equal(requests.length, recallStart + 2);
+		const recallRequest = requests[recallStart];
+		const recallSystem = getCurrentSystemMessage(recallRequest.messages);
+		assert.ok(recallSystem);
+		assert.match(
+			recallSystem.sections?.memory_index ?? "",
+			/portable-amber-cobalt-quartz-violet-cedar: Portable amber cobalt quartz violet cedar/,
+		);
+		assert.match(getSystemMessageText(recallSystem), /<memory_index>/);
+		assert.doesNotMatch(JSON.stringify(recallRequest), /second calibration point at dusk/);
+		const recallIndex = recallRequest.messages.findIndex(
+			(message) => message.role === "user" && textOf(message) === recallInput,
+		);
+		assert.ok(recallIndex >= 0);
+		const recallNotice = textOf(recallRequest.messages[recallIndex + 1]);
+		assert.match(recallNotice, /^Memory notice\.[\s\S]*Memory candidate/);
+		assert.ok(recallNotice.includes(sourceSlug) && recallNotice.includes(sourceDigest));
+		const read = JSON.parse(toolText(requests[recallStart + 1], "recall-source", "memory_read"));
+		assert.equal(read.content, source);
+		assert.equal(read.digest, sourceDigest);
+
+		const statement = "From now on I prefer specimen labels in sentence case.";
+		const note = {
+			slug: "specimen-labels",
+			title: "Specimen labels",
+			tags: ["specimen"],
+			summary: "Use sentence case on specimen labels.",
+			details: statement,
+			sources: `Synthetic RPC input: ${statement}`,
+			verified: true,
+			reviewPolicy: "on-change",
+		};
+		const notePath = join(corpus, `${note.slug}.md`);
+		assert.equal(existsSync(notePath), false);
+		const storeStart = requests.length;
+		memoryCalls.push(
+			{ type: "toolCall", id: "store-fact", name: "memory_write", arguments: note },
+			{ type: "toolCall", id: "read-fact", name: "memory_read", arguments: { slug: note.slug } },
+		);
+		await session.prompt(statement, { source: "rpc" });
+		assert.equal(requests.length, storeStart + 3);
+		const storageRequest = requests[storeStart];
+		const statementIndex = storageRequest.messages.findIndex(
+			(message) => message.role === "user" && textOf(message) === statement,
+		);
+		assert.ok(statementIndex >= 0);
+		const storageNotice = textOf(storageRequest.messages[statementIndex + 1]);
+		assert.match(storageNotice, /^Memory notice\. Source class: direct rpc input\./);
+		assert.match(storageNotice, /Memory check:/);
+		const write = toolText(requests[storeStart + 1], "store-fact", "memory_write");
+		assert.match(write, /^Memory updated: specimen-labels\.md\n/);
+		const saved = readFileSync(notePath, "utf8");
+		const { frontmatter, body } = parseFrontmatter(saved);
+		assert.equal(frontmatter.verified, true);
+		assert.equal(frontmatter.review_policy, note.reviewPolicy);
+		assert.equal(frontmatter.status, "active");
+		assert.equal(
+			body,
+			`# ${note.title}\n\n## Summary\n\n${note.summary}\n\n## Details\n\n${note.details}\n\n## Sources\n\n${note.sources}`,
+		);
+		const readback = JSON.parse(toolText(requests[storeStart + 2], "read-fact", "memory_read"));
+		assert.equal(readback.content, saved);
+		assert.equal(readback.digest, createHash("sha256").update(saved).digest("hex"));
+
 		process.env.PI_MEMORY_PROACTIVE = "false";
 		delete process.env.PI_MEMORY_DIR;
 		await session.prompt("I prefer no notices here");

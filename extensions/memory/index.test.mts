@@ -1,6 +1,6 @@
 import { isolateMachineSettings } from "./settings-fixture.mts";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -80,47 +80,72 @@ test("factory registers only the memory jobs, with native cards", () => {
 	}
 });
 
-test("adapter rejects unavailable configuration without an inferred path", async (t) => {
-	const old = process.env.PI_MEMORY_DIR;
+test("adapter refuses all corpus operations on invalid configuration", async (t) => {
+	const document = process.env.PI_HARNESS_FILE as string;
+	const root = join(process.env.PI_CODING_AGENT_DIR as string, "memory");
 	t.after(() => {
-		if (old === undefined) delete process.env.PI_MEMORY_DIR;
-		else process.env.PI_MEMORY_DIR = old;
+		delete process.env.PI_MEMORY_DIR;
+		rmSync(document, { force: true });
+		rmSync(root, { recursive: true, force: true });
 	});
 	const all = tools();
-	for (const value of [undefined, "", "relative"]) {
-		if (value === undefined) delete process.env.PI_MEMORY_DIR;
-		else process.env.PI_MEMORY_DIR = value;
-		await assert.rejects(call(all.get("memory_search") as Registered, {}), /Memory unavailable/);
-		await assert.rejects(call(all.get("memory_read") as Registered, { slug: "README" }), /Memory unavailable/);
-		await assert.rejects(call(all.get("memory_write") as Registered, input), /Memory unavailable/);
-		await assert.rejects(
-			call(all.get("memory_review") as Registered, {
-				slug: input.slug,
-				expectedDigest: "a".repeat(64),
-				outcome: "confirmed",
-				sources: "Current source.",
-			}),
-			/Memory unavailable/,
-		);
-		await assert.rejects(
-			call(all.get("memory_retire") as Registered, {
-				slug: input.slug,
-				expectedDigest: "a".repeat(64),
-				reason: "Withdrawn.",
-				sources: "Operator statement.",
-			}),
-			/Memory unavailable/,
-		);
-		await assert.rejects(
-			call(all.get("memory_edit") as Registered, {
-				slug: input.slug,
-				expectedDigest: "a".repeat(64),
-				verified: false,
-				edits: [{ oldText: "old", newText: "new" }],
-			}),
-			/Memory unavailable/,
-		);
+	const subject = { slug: input.slug, expectedDigest: "a".repeat(64) };
+	const cases: Record<string, JsonObject> = {
+		memory_search: {},
+		memory_read: { slug: "README" },
+		memory_history: { slug: input.slug },
+		memory_write: input,
+		memory_review: { ...subject, outcome: "confirmed", sources: "Current source." },
+		memory_retire: { ...subject, reason: "Withdrawn.", sources: "Operator statement." },
+		memory_edit: { ...subject, verified: false, edits: [{ oldText: "old", newText: "new" }] },
+	};
+	assert.deepEqual(Object.keys(cases).sort(), [...all.keys()].sort());
+	const refuses = async (reason: RegExp) => {
+		for (const [name, args] of Object.entries(cases))
+			await assert.rejects(call(all.get(name) as Registered, args), reason);
+		assert.equal(existsSync(root), false);
+	};
+	for (const value of ["", "relative"]) {
+		process.env.PI_MEMORY_DIR = value;
+		await refuses(/selected memory\.dir or PI_MEMORY_DIR is invalid/);
 	}
+	delete process.env.PI_MEMORY_DIR;
+	writeFileSync(document, "{");
+	await refuses(/machine settings document is invalid or unavailable/);
+	writeFileSync(document, JSON.stringify({ version: 1, memory: "invalid" }));
+	await refuses(/memory section of the machine settings document is invalid/);
+	writeFileSync(document, JSON.stringify({ version: 1, memory: { dir: "relative" } }));
+	await refuses(/selected memory\.dir or PI_MEMORY_DIR is invalid/);
+	mkdirSync(root);
+	writeFileSync(join(root, "README.md"), "# Memory corpus\n");
+	process.env.PI_MEMORY_DIR = root;
+	writeFileSync(document, JSON.stringify({ version: 1, memory: "invalid" }));
+	assert.match(
+		(await call(all.get("memory_read") as Registered, { slug: "README" })).content[0].text,
+		/# Memory corpus/,
+	);
+	assert.equal(existsSync(join(root, "editor-choice.md")), false);
+});
+
+test("the ordinary default stays absent until a valid first write and creates a private corpus", async (t) => {
+	const root = join(process.env.PI_CODING_AGENT_DIR as string, "memory");
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const all = tools();
+	const writer = all.get("memory_write") as Registered;
+	const searcher = all.get("memory_search") as Registered;
+	await assert.rejects(call(searcher, {}), /Memory unavailable/);
+	assert.equal(existsSync(root), false);
+	const invalid = await call(writer, { ...input, title: " " });
+	assert.equal(invalid.isError, true);
+	assert.equal(existsSync(root), false);
+	const update = await call(writer, { ...input, expectedDigest: "a".repeat(64) });
+	assert.equal(update.isError, true);
+	assert.match(String(update.details.error), /Update target does not exist/);
+	assert.equal(existsSync(root), false);
+	const written = await call(writer, input);
+	assert.deepEqual(written.details.written, ["README.md", "editor-choice.md"]);
+	assert.equal(statSync(root).mode & 0o777, 0o700);
+	assert.equal((await call(searcher, {})).details.totalNotes, 1);
 });
 
 test("registered jobs round-trip source evidence and serialize concurrent updates", async (t) => {

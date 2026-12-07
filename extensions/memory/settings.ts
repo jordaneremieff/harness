@@ -11,7 +11,8 @@ export const settings = {
 			env: "PI_MEMORY_DIR",
 			absolute: true,
 			maxLength: 1024,
-			description: "Absolute directory of the external Markdown memory corpus.",
+			defaultText: "<agentDir>/memory",
+			description: "Absolute directory of the Markdown memory corpus.",
 		},
 		proactive: {
 			apply: "use",
@@ -30,8 +31,8 @@ const SETTINGS_REQUEST = "harness:settings:request";
 type Environment = Readonly<Record<string, string | undefined>>;
 type Origin = "env" | "file" | "default";
 type ReadOptions = { agentDir: string; env?: Environment };
-type Key = "dir" | "proactive";
-type Values = { dir: string | undefined; proactive: boolean };
+type Key = keyof typeof settings.fields;
+type Values = { dir: string; proactive: boolean };
 type Diagnostic = {
 	field: string;
 	source: Origin;
@@ -156,7 +157,14 @@ function checkedBoolean(input: unknown, origin: Origin): boolean {
 	if (origin === "file" && typeof input === "boolean") return input;
 	throw new Error("Invalid boolean");
 }
-type Selection = { value: string | boolean | undefined; origin: Origin; invalid: boolean };
+type Selection = { value: string | boolean; origin: Origin; invalid: boolean };
+function defaultDir(agentDir: string): string {
+	try {
+		return checked(resolve(agentDir, "memory"), agentDir);
+	} catch {
+		throw new Error("Invalid default for memory.dir");
+	}
+}
 function readSection(options: ReadOptions) {
 	const { source, document, diagnostics } = readDocument(options);
 	const sectionValue = document && Object.hasOwn(document, settings.slice) ? document[settings.slice] : undefined;
@@ -177,7 +185,7 @@ function readSection(options: ReadOptions) {
 }
 function selectField(
 	key: Key,
-	fallback: Selection["value"],
+	fallback: Selection["value"] | (() => string),
 	section: Record<string, unknown>,
 	options: ReadOptions,
 	add: (fact: Diagnostic) => void,
@@ -185,22 +193,22 @@ function selectField(
 	const field = settings.fields[key];
 	const name = `${settings.slice}.${key}`;
 	const env = options.env ?? process.env;
-	const invalid = false;
-
 	const origin = env[field.env] !== undefined ? "env" : Object.hasOwn(section, key) ? "file" : undefined;
-	if (origin === undefined) return { value: fallback, origin: "default", invalid };
-	try {
-		const input = origin === "env" ? env[field.env] : section[key];
-		const value = key === "proactive" ? checkedBoolean(input, origin) : checked(input, options.agentDir);
-		return { value, origin, invalid };
-	} catch {
-		add(diagnostic(name, origin, "invalid"));
-		return { value: fallback, origin: "default", invalid: true };
+	if (origin !== undefined) {
+		try {
+			const input = origin === "env" ? env[field.env] : section[key];
+			const value = field.type === "boolean" ? checkedBoolean(input, origin) : checked(input, options.agentDir);
+			return { value, origin, invalid: false };
+		} catch {
+			add(diagnostic(name, origin, "invalid"));
+		}
 	}
+	const value = typeof fallback === "function" ? fallback() : fallback;
+	return { value, origin: "default", invalid: origin !== undefined };
 }
 function settingRecord(key: Key, selected: Selection): SettingRecord {
 	const field = settings.fields[key];
-	const record: SettingRecord = {
+	return {
 		name: `${settings.slice}.${key}`,
 		key,
 		type: field.type,
@@ -208,23 +216,48 @@ function settingRecord(key: Key, selected: Selection): SettingRecord {
 		env: field.env,
 		secret: false,
 		origin: selected.origin,
-		status: selected.invalid ? "invalid" : selected.value === undefined ? "unset" : "valid",
+		status: selected.invalid ? "invalid" : "valid",
+		value: selected.value,
 	};
-	if (selected.value !== undefined) record.value = selected.value;
-	return record;
 }
 export function readSettings(options: ReadOptions): Snapshot {
 	const { source, section, diagnostics, add } = readSection(options);
-	const values = Object.create(null) as Values;
-	const records: SettingRecord[] = [];
-	for (const key of ["dir", "proactive"] as const) {
-		const fallback = key === "proactive" ? true : undefined;
-		const selected = selectField(key, fallback, section, options, add);
-		if (key === "dir") values.dir = selected.value as string | undefined;
-		else values.proactive = selected.value as boolean;
-		records.push(settingRecord(key, selected));
-	}
+	const dir = selectField("dir", () => defaultDir(options.agentDir), section, options, add);
+	const proactive = selectField("proactive", settings.fields.proactive.default, section, options, add);
+	const values = { dir: dir.value as string, proactive: proactive.value as boolean };
+	const records = [settingRecord("dir", dir), settingRecord("proactive", proactive)];
 	return { version: 2, slice: settings.slice, source, values, records, diagnostics };
+}
+
+type MemoryConfiguration =
+	| { mode: "private" | "configured"; dir: string; proactive: boolean }
+	| { mode: "unavailable"; dir?: undefined; proactive: boolean; refusal: string };
+
+export function readMemoryConfiguration(options: ReadOptions): MemoryConfiguration {
+	const {
+		values,
+		source,
+		records: [dir],
+		diagnostics,
+	} = readSettings(options);
+	const unavailable = (reason: string): MemoryConfiguration => ({
+		mode: "unavailable",
+		proactive: values.proactive,
+		refusal: `Memory unavailable: ${reason}`,
+	});
+	if (dir.status === "invalid") return unavailable("the selected memory.dir or PI_MEMORY_DIR is invalid.");
+	if (dir.origin === "default") {
+		if (source.status === "invalid" || source.status === "unavailable")
+			return unavailable("the machine settings document is invalid or unavailable.");
+		if (diagnostics.some((item) => item.field === settings.slice && item.code === "invalid"))
+			return unavailable("the memory section of the machine settings document is invalid.");
+	}
+	return { mode: dir.origin === "default" ? "private" : "configured", dir: values.dir, proactive: values.proactive };
+}
+
+export function requireMemoryRoot(config: MemoryConfiguration): string {
+	if ("refusal" in config) throw new Error(config.refusal);
+	return config.dir;
 }
 export type SettingsBus = {
 	emit: (channel: string, data: unknown) => void;

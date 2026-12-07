@@ -3,20 +3,12 @@ import type { Context } from "@earendil-works/chord/context";
 import type * as Durable from "@earendil-works/pi-durable";
 import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
-import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
+import { publishSettings, readMemoryConfiguration, requireMemoryRoot, type SettingsBus } from "./settings.ts";
 import { durableRecall } from "./proactive-durable.ts";
 import { historyMemory, memoryIndex, readMemory, searchMemory } from "./retrieval.ts";
 import { memorySourceCache } from "./source-cache.ts";
 import { memorySearchOutputSchema } from "./search-output.ts";
-import {
-	editMemory,
-	memoryRoot,
-	MemoryWriteError,
-	retireMemory,
-	reviewMemory,
-	type WriteReceipt,
-	writeMemory,
-} from "./store.ts";
+import { editMemory, MemoryWriteError, retireMemory, reviewMemory, type WriteReceipt, writeMemory } from "./store.ts";
 import {
 	MEMORY_GUIDELINES,
 	MEMORY_TOOL_DESCRIPTIONS,
@@ -30,7 +22,7 @@ import {
 /**
  * Native Pi Durable form of the memory extension.
  *
- * The corpus and its revision history stay external, as in the ordinary form.
+ * The corpus and its revision history stay outside the conversation store.
  * Task memos retain bounded discovery notices for request retries. Every tool keeps
  * the ordinary name, parameter schema, details, and execution against the configured corpus; the
  * ordinary same-process mutation queue serializes corpus writes.
@@ -95,7 +87,12 @@ export function createMemoryContribution(
 			host.onClose(publishSettings(bus, { agentDir: host.agentDir }));
 			host.onClose(() => memorySourceCache.clear());
 			const { defineExtension, defineTool, section } = host.durable;
-			const configuration = () => readSettings({ agentDir: host.agentDir }).values;
+			const configuration = () => readMemoryConfiguration({ agentDir: host.agentDir });
+			const configuredRoot = () => requireMemoryRoot(configuration());
+			const recallConfiguration = () => {
+				const { dir, proactive } = configuration();
+				return { dir, proactive: dir !== undefined && proactive };
+			};
 			const noticeAudit = host.durable.defineDoc<{ recorded: Record<string, true> }>({
 				kind: "memory.notice-audit",
 				version: 1,
@@ -106,8 +103,10 @@ export function createMemoryContribution(
 			const indexes = new Map<Durable.ConversationId, Promise<string | undefined>>();
 			let observation: Durable.CommitObservation | undefined;
 			host.onClose(() => observation?.detach());
-			const indexSection = async (input: Durable.PromptInput, context: Context) => {
-				// Invalidate on the committed compaction marker, not when compaction starts.
+			const retryIndex = (text: string | undefined, signal: AbortSignal | undefined) =>
+				text === undefined || signal?.aborted === true;
+			// Invalidate on the committed compaction marker, not when compaction starts.
+			const observeCompaction = () => {
 				observation ??= host.harness.observeCommits({
 					advance({ changes }) {
 						for (const change of changes) {
@@ -118,6 +117,9 @@ export function createMemoryContribution(
 					},
 					end() {},
 				});
+			};
+			const indexSection = async (input: Durable.PromptInput, context: Context) => {
+				observeCompaction();
 				const id = input.conversationId;
 				const existing = indexes.get(id);
 				if (existing !== undefined) {
@@ -126,17 +128,22 @@ export function createMemoryContribution(
 					return existing;
 				}
 				const config = configuration();
-				const pending = memoryIndex(config.dir, context.abortSignal, config.proactive, input.agent.cwd ?? host.cwd);
+				const pending = memoryIndex(
+					config.dir,
+					context.abortSignal,
+					config.proactive,
+					input.agent.cwd ?? host.cwd,
+					config.mode === "private",
+				);
 				indexes.set(id, pending);
 				if (indexes.size > INDEX_CONVERSATION_LIMIT) {
 					const oldest = indexes.keys().next().value;
 					if (oldest !== undefined) indexes.delete(oldest);
 				}
 				const text = await pending;
-				if (context.abortSignal?.aborted && indexes.get(id) === pending) indexes.delete(id);
+				if (retryIndex(text, context.abortSignal) && indexes.get(id) === pending) indexes.delete(id);
 				return text;
 			};
-			const configuredDir = () => configuration().dir;
 			// The ordinary memory_search returns the page as both details and structuredContent.
 			const searchResult = (details: Record<string, unknown>) => {
 				const structured = details as Durable.JsonObject;
@@ -178,7 +185,7 @@ export function createMemoryContribution(
 				structuredOutputSchema: memorySearchOutputSchema,
 				replay: "safe",
 				execute: async (args, _api, context) => {
-					const details = await searchMemory(memoryRoot(configuredDir()), args, context.abortSignal);
+					const details = await searchMemory(configuredRoot(), args, context.abortSignal);
 					return searchResult(details);
 				},
 			});
@@ -187,7 +194,7 @@ export function createMemoryContribution(
 				hooks: [
 					host.durable.hook(
 						host.durable.GenerationTask,
-						durableRecall(configuration, async (occurrence, data, api, context) => {
+						durableRecall(recallConfiguration, async (occurrence, data, api, context) => {
 							await host.harness.commit(async (tx) => {
 								const audit = await tx.doc(noticeAudit, api.taskId);
 								if (Object.hasOwn(audit.recorded, occurrence)) return;
@@ -206,7 +213,7 @@ export function createMemoryContribution(
 						...memoryToolArguments.read,
 						replay: "safe",
 						execute: async (args, _api, context) => {
-							const details = await readMemory(memoryRoot(configuredDir()), args, context.abortSignal);
+							const details = await readMemory(configuredRoot(), args, context.abortSignal);
 							return plainResult(memoryReadText(details), details);
 						},
 					}),
@@ -216,7 +223,7 @@ export function createMemoryContribution(
 						...memoryToolArguments.history,
 						replay: "safe",
 						execute: async (args, _api, context) => {
-							const details = await historyMemory(memoryRoot(configuredDir()), args, context.abortSignal);
+							const details = await historyMemory(configuredRoot(), args, context.abortSignal);
 							return plainResult(memoryHistoryText(details), details);
 						},
 					}),
@@ -226,7 +233,7 @@ export function createMemoryContribution(
 						...memoryToolArguments.write,
 						replay: "unsafe",
 						execute: async (args, api, context) => {
-							const root = memoryRoot(configuredDir());
+							const root = configuredRoot();
 							return mutation(root, api, context, () => writeMemory(root, args, context.abortSignal));
 						},
 					}),
@@ -236,7 +243,7 @@ export function createMemoryContribution(
 						...memoryToolArguments.edit,
 						replay: "unsafe",
 						execute: async (args, api, context) => {
-							const root = memoryRoot(configuredDir());
+							const root = configuredRoot();
 							return mutation(root, api, context, () => editMemory(root, args, context.abortSignal));
 						},
 					}),
@@ -246,7 +253,7 @@ export function createMemoryContribution(
 						...memoryToolArguments.review,
 						replay: "unsafe",
 						execute: async (args, api, context) => {
-							const root = memoryRoot(configuredDir());
+							const root = configuredRoot();
 							return mutation(root, api, context, () => reviewMemory(root, args, context.abortSignal));
 						},
 					}),
@@ -256,7 +263,7 @@ export function createMemoryContribution(
 						...memoryToolArguments.retire,
 						replay: "unsafe",
 						execute: async (args, api, context) => {
-							const root = memoryRoot(configuredDir());
+							const root = configuredRoot();
 							return mutation(root, api, context, () => retireMemory(root, args, context.abortSignal));
 						},
 					}),

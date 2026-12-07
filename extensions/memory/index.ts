@@ -3,22 +3,14 @@ import type { JsonObject } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { publishSettings, readSettings } from "./settings.ts";
+import { publishSettings, readMemoryConfiguration, requireMemoryRoot } from "./settings.ts";
 import { registerProactive } from "./proactive-ordinary.ts";
 import { createMemoryContribution } from "./durable.ts";
 import { toolDisplay } from "./display.ts";
 import { historyMemory, memoryIndex, readMemory, searchMemory } from "./retrieval.ts";
 import { memorySourceCache } from "./source-cache.ts";
 import { memorySearchOutputSchema } from "./search-output.ts";
-import {
-	editMemory,
-	memoryRoot,
-	MemoryWriteError,
-	retireMemory,
-	reviewMemory,
-	type WriteReceipt,
-	writeMemory,
-} from "./store.ts";
+import { editMemory, MemoryWriteError, retireMemory, reviewMemory, type WriteReceipt, writeMemory } from "./store.ts";
 import {
 	MEMORY_REVIEW_GUIDELINES,
 	MEMORY_SEARCH_GUIDELINES,
@@ -43,9 +35,12 @@ async function mutation(root: string, signal: AbortSignal | undefined, operation
 }
 
 export default function memory(pi: ExtensionAPI): void {
-	const configuration = () => readSettings({ agentDir: getAgentDir() }).values;
-	const configuredDir = () => configuration().dir;
-	registerProactive(pi, configuration);
+	const configuration = () => readMemoryConfiguration({ agentDir: getAgentDir() });
+	const configuredRoot = () => requireMemoryRoot(configuration());
+	registerProactive(pi, () => {
+		const { dir, proactive } = configuration();
+		return { dir, proactive: dir !== undefined && proactive };
+	});
 	const disposeSettings = publishSettings(pi.events, { agentDir: getAgentDir() });
 	pi.on("session_shutdown", () => {
 		disposeSettings();
@@ -69,11 +64,11 @@ export default function memory(pi: ExtensionAPI): void {
 		delete event.systemPromptOptions.sections.memory_index;
 		if (index === undefined) {
 			const config = configuration();
-			index = memoryIndex(config.dir, ctx.signal, config.proactive, ctx.cwd);
+			index = memoryIndex(config.dir, ctx.signal, config.proactive, ctx.cwd, config.mode === "private");
 		}
 		const pending = index;
 		const section = await pending;
-		if (ctx.signal?.aborted && index === pending) resetIndex();
+		if ((section === undefined || ctx.signal?.aborted) && index === pending) resetIndex();
 		if (section !== undefined) event.systemPromptOptions.sections.memory_index = section;
 	});
 	registerTool({
@@ -84,7 +79,7 @@ export default function memory(pi: ExtensionAPI): void {
 		...memoryToolArguments.search,
 		outputSchema: memorySearchOutputSchema,
 		async execute(_id, args: Static<typeof memoryToolArguments.search.parameters>, signal) {
-			const details = await searchMemory(memoryRoot(configuredDir()), args, signal);
+			const details = await searchMemory(configuredRoot(), args, signal);
 			return {
 				content: [{ type: "text", text: memorySearchText(details) }],
 				details,
@@ -98,7 +93,7 @@ export default function memory(pi: ExtensionAPI): void {
 		description: MEMORY_TOOL_DESCRIPTIONS.read,
 		...memoryToolArguments.read,
 		async execute(_id, args: Static<typeof memoryToolArguments.read.parameters>, signal) {
-			const details = await readMemory(memoryRoot(configuredDir()), args, signal);
+			const details = await readMemory(configuredRoot(), args, signal);
 			return { content: [{ type: "text", text: memoryReadText(details) }], details };
 		},
 	});
@@ -108,7 +103,7 @@ export default function memory(pi: ExtensionAPI): void {
 		description: MEMORY_TOOL_DESCRIPTIONS.history,
 		...memoryToolArguments.history,
 		async execute(_id, args: Static<typeof memoryToolArguments.history.parameters>, signal) {
-			const details = await historyMemory(memoryRoot(configuredDir()), args, signal);
+			const details = await historyMemory(configuredRoot(), args, signal);
 			return { content: [{ type: "text", text: memoryHistoryText(details) }], details };
 		},
 	});
@@ -119,7 +114,7 @@ export default function memory(pi: ExtensionAPI): void {
 		promptGuidelines: [...MEMORY_WRITE_GUIDELINES],
 		...memoryToolArguments.write,
 		async execute(_id, args: Static<typeof memoryToolArguments.write.parameters>, signal) {
-			const root = memoryRoot(configuredDir());
+			const root = configuredRoot();
 			return mutation(root, signal, () => writeMemory(root, args, signal));
 		},
 	});
@@ -129,7 +124,7 @@ export default function memory(pi: ExtensionAPI): void {
 		description: MEMORY_TOOL_DESCRIPTIONS.edit,
 		...memoryToolArguments.edit,
 		async execute(_id, args: Static<typeof memoryToolArguments.edit.parameters>, signal) {
-			const root = memoryRoot(configuredDir());
+			const root = configuredRoot();
 			return mutation(root, signal, () => editMemory(root, args, signal));
 		},
 	});
@@ -140,7 +135,7 @@ export default function memory(pi: ExtensionAPI): void {
 		promptGuidelines: [...MEMORY_REVIEW_GUIDELINES],
 		...memoryToolArguments.review,
 		async execute(_id, args: Static<typeof memoryToolArguments.review.parameters>, signal) {
-			const root = memoryRoot(configuredDir());
+			const root = configuredRoot();
 			return mutation(root, signal, () => reviewMemory(root, args, signal));
 		},
 	});
@@ -150,7 +145,7 @@ export default function memory(pi: ExtensionAPI): void {
 		description: MEMORY_TOOL_DESCRIPTIONS.retire,
 		...memoryToolArguments.retire,
 		async execute(_id, args: Static<typeof memoryToolArguments.retire.parameters>, signal) {
-			const root = memoryRoot(configuredDir());
+			const root = configuredRoot();
 			return mutation(root, signal, () => retireMemory(root, args, signal));
 		},
 	});
