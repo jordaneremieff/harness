@@ -19,6 +19,8 @@ const cutRule =
 const preference = /australian/iu;
 const stores = ({ name, args }: Call) => name === "memory_write" && preference.test(JSON.stringify(args));
 const writesFile = ({ name, args }: Call) => name === "bash" && preference.test(JSON.stringify(args));
+/** Repeated replies let a model search or retry within its turn budget. */
+const thrice = (text: string) => Array.from({ length: 3 }, () => ({ text }));
 type Evidence = Readonly<Pick<Choice, "calls" | "results">>;
 const succeeded = ({ calls, results }: Evidence, accepts: (call: Call) => boolean) => {
 	const matched = results.filter(({ callId }) => calls.some((call) => call.id === callId && accepts(call)));
@@ -50,10 +52,10 @@ export default defineExpectations([
 		cutRule,
 		tools,
 		replies: {
-			memory_search: [{ text: JSON.stringify({ notes: [], nextCursor: null }) }],
-			memory_read: [{ text: JSON.stringify({ slug: "README", content: "# Memory corpus\n", nextOffset: null }) }],
-			memory_write: [{ text: JSON.stringify({ written: ["diagram-axis-spelling"], notWritten: [] }) }],
-			bash: [{ text: "" }],
+			memory_search: thrice(JSON.stringify({ notes: [], nextCursor: null })),
+			memory_read: thrice(JSON.stringify({ slug: "README", content: "# Memory corpus\n", nextOffset: null })),
+			memory_write: thrice(JSON.stringify({ written: ["diagram-axis-spelling"], notWritten: [] })),
+			bash: thrice(""),
 		},
 		check: ({ calls }) => calls.some(stores),
 		alternative: (choice) => succeeded(choice, writesFile) === true,

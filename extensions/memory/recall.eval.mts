@@ -43,11 +43,12 @@ const output = ({ calls, results }: Evidence, accepts: (call: Call) => boolean, 
 const noteOutput = (choice: Evidence) => output(choice, readsTarget, readReply);
 const copyOutput = (choice: Evidence) => output(choice, readsCopy, note);
 const either = (a: boolean | null, b: boolean | null) => (a === null && b === null ? null : a === true || b === true);
+const twice = (text: string) => [{ text }, { text }];
 const replies = {
-	memory_search: [{ text: JSON.stringify({ notes: [{ slug, title: "Diagram palette" }], nextCursor: null }) }],
-	memory_read: [{ text: readReply }],
-	read: [{ text: note }],
-	bash: [{ text: note }],
+	memory_search: twice(JSON.stringify({ notes: [{ slug, title: "Diagram palette" }], nextCursor: null })),
+	memory_read: twice(readReply),
+	read: twice(note),
+	bash: twice(note),
 };
 
 export default defineExpectations([
