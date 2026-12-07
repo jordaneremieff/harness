@@ -188,14 +188,15 @@ its resources together; adding or removing an extension needs no settings
 edit. [Storage host retirement](../pi-durable-harness.md#storage-host-retirement)
 states what a reload refreshes.
 
-Two paths can be live from the main working tree instead: the global rules
-file, when the machine links it to `config/pi/agent/AGENTS.md`, and the Pillars
-corpus, when the machine document points `pillars.corpus` at `pillars/`. Every
-new session, and every existing session that reads the corpus, sees those files
-as they are on disk. A merge writes files one at a time, so a change to those
-paths keeps every intermediate state safe for all affected consumers.
-Otherwise, arrange a publication boundary with those consumers before the
-merge.
+[Shared startup instructions](../architecture.md#machine-configuration) apply
+only through the selected Pi context file. Use the packaged Pillars corpus by
+default. For a specific need to read live edits, the setup agent applies an
+authorised `pillars.corpus` override and checks the resolved source.
+
+A global context link to `config/pi/agent/AGENTS.md` or a Pillars override to
+`pillars/` can expose the working tree outside snapshot activation. Keep each
+intermediate state of a merge safe for those consumers, or coordinate a safe
+boundary before it. Check the effective corpus in each kind of host that uses it.
 
 ## Shared acts
 

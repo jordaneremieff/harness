@@ -5,62 +5,61 @@ govern changes.
 
 ## Setup
 
-Review the source before installation: Pi packages execute code and supply
-instructions with access to the local system.
+The installing agent reviews the source before installation: Pi packages
+execute code and supply instructions with access to the local system. Obtain
+source trust and permission to register the selected package if the request
+does not already cover them. Do not replace a registration as a first install.
 
 ### Development checkout
 
-Keep a working clone for edits and install its development dependencies with
-`npm ci`. Pi does not load the working clone. Pi settings hold one local package
-entry for a detached snapshot of an accepted `main` commit, which carries its
-own installed dependencies:
-
-```bash
-git worktree add --detach ../harness.releases/<name> main
-npm --prefix ../harness.releases/<name> ci
-pi install /absolute/path/to/harness.releases/<name>
-```
-
-Pi uses the local path directly, without copying it. The entry loads the
-snapshot's extensions and skills together. After the first
-install, the [development workflow](conventions/worktrees.md) owns trial,
-activation, recovery, and publication. Follow
-[storage host retirement](pi-durable-harness.md#storage-host-retirement)
-before switching a route that running processes load.
+Install development dependencies with `npm ci` in the checkout used for edits.
+Prepare and check a detached snapshot of an accepted `main` commit as in
+[Activate](conventions/worktrees.md#activate). For the first registration,
+use `pi install /absolute/path/to/harness.releases/<name>` in place of the
+expected-entry switch. Pi uses that path directly without copying it or
+installing its dependencies. Never register the working clone on this route.
+The installing agent confirms the resource source and exercises the intended
+behaviour in a fresh process on the configured route. The
+[development workflow](conventions/worktrees.md) owns later switches.
 
 ### Install from Git
 
-Install the Git repository through SSH without a ref. Repository access is
-required; replace `OWNER` with the repository owner:
+Register the authorised Git source without a ref to start from its default
+branch. Use the approved SSH or HTTPS route and existing access. For example,
+with an authorised SSH source:
 
 ```bash
 pi install git:git@github.com:OWNER/harness
 ```
 
-The default branch is the release channel. Run `pi update --extensions` to
-update packages.
-When the target commit changes, Pi resets and cleans the installed clone and
-reinstalls its dependencies. Keep edits in the development checkout, not the
-installed clone.
+The maintenance agent checks `pi list`, resolves the managed clone and verifies
+its remote and tracked branch. Inspect tracked changes with `git status` and
+clean targets with `git clean -ndx`. Pi matches package identity across user and
+project scopes, so check every match before `pi update <source>`. When the
+commit changes, Pi resets the clone, cleans untracked and ignored files and
+reinstalls dependencies. Preserve independent work and settle processes that
+still use the clone before an in-place update. Hold an uncovered overwrite for
+an exact decision. Confirm the loaded source and commit in a fresh process.
+Do not change transport or credential access without authority for that change.
+Do not update at startup or include unrelated packages.
 
 ### Machine configuration
 
-The Pi package manifest does not activate application configuration. Use the
-development checkout. A global Git install places the clone
-under `~/.pi/agent/git/github.com/OWNER/harness`.
+Package installation does not activate shared startup instructions. If the
+request includes them, the installing agent reads
+[`config/pi/agent/AGENTS.md`](../config/pi/agent/AGENTS.md) and the effective
+global context file in the selected Pi agent directory. Check existing files,
+links and higher-priority context filenames before proposing a change. With
+no existing instructions to preserve, recommend a link from the agent
+directory's `AGENTS.md` to the inspected file in the development checkout.
+If global instructions already exist, recommend a merge that preserves them.
+Show the exact source and destination or the merged text. Obtain approval once
+for the exact edit if no prior grant covers it. The installing agent applies
+the approved edit and verifies discovery in a fresh process. Otherwise leave
+global context untouched.
 
-To load the shared global Pi rules, point `~/.pi/agent/AGENTS.md` at
-[`config/pi/agent/AGENTS.md`](../config/pi/agent/AGENTS.md). Check any existing
-file before replacing it. Create a symbolic link only after the operator
-explicitly approves that link. For an approved link with no existing destination:
-
-```bash
-ln -s /absolute/path/to/harness/config/pi/agent/AGENTS.md ~/.pi/agent/AGENTS.md
-```
-
-Keep machine-local rules outside the repository, in `~/AGENTS.md` or workspace
-and project `AGENTS.md` files. Pi loads the global rules and the ancestor
-context files for the session directory.
+Keep machine-local rules outside the repository. Pi loads the selected global
+context and the ancestor context files for the session directory.
 
 Read [which files stay live from the working tree](conventions/worktrees.md#pi-configuration).
 Configure extensions through [the machine document](conventions/extension-config.md),
