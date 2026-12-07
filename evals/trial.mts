@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { type DecisionResult, preflightParticipants, runDecision } from "./decision.mts";
+import { type DecisionInput, type DecisionResult, preflightParticipants, runDecision } from "./decision.mts";
 import { dispatch } from "./dispatch.mts";
 import { route } from "./expectation.mts";
 import { reach, removedFrom, type Selector, selector } from "./feature.mts";
@@ -120,39 +120,46 @@ type Slot = { world: World; d: Declaration; p: Participant; scheduled: Scheduled
 type Reading = { result: DecisionResult; cost: number | null; error: string | null };
 type Arms = Partial<Record<Arm, Reading>>;
 
+export function trialDecisionInput(
+	{ d, world, p }: Pick<Slot, "d" | "world" | "p">,
+	{ maxTurns, maxOutputTokens }: Pick<TrialPlan["budget"], "maxTurns" | "maxOutputTokens">,
+	timeoutMs: number,
+	feature?: Selector,
+): DecisionInput {
+	const turns = d.e.nextActionOnly ? 1 : maxTurns;
+	return {
+		extensions: d.extensions,
+		tools: d.e.tools,
+		sections: d.e.sections,
+		history: world.cue.task ? [...world.history, { role: "user", text: world.cue.task }] : world.history,
+		cue: world.cue,
+		cueSource:
+			world.cue.kind === "notice"
+				? { notice: d.e.feature.find((part) => "notice" in part)?.notice ?? "synthetic.notice" }
+				: undefined,
+		counterparts: d.e.replies,
+		participant: p,
+		mode: turns === 1 ? "next-action" : "trial",
+		knockout: feature,
+		limits: { timeoutMs, maxTurns: turns, maxOutputTokens },
+	};
+}
+
 async function observe(
 	root: string,
-	{ d, world, p }: Slot,
-	{ maxTurns, maxOutputTokens }: TrialPlan["budget"],
+	slot: Slot,
+	budget: TrialPlan["budget"],
 	timeoutMs: number,
 	feature?: Selector,
 ): Promise<Reading> {
-	const result = await runDecision(
-		{
-			extensions: d.extensions,
-			tools: d.e.tools,
-			sections: d.e.sections,
-			history: world.cue.task ? [...world.history, { role: "user", text: world.cue.task }] : world.history,
-			cue: world.cue,
-			cueSource:
-				world.cue.kind === "notice"
-					? { notice: d.e.feature.find((part) => "notice" in part)?.notice ?? "synthetic.notice" }
-					: undefined,
-			counterparts: d.e.replies,
-			participant: p,
-			mode: maxTurns === 1 ? "next-action" : "trial",
-			knockout: feature,
-			limits: { timeoutMs, maxTurns, maxOutputTokens },
+	const result = await runDecision(trialDecisionInput(slot, budget, timeoutMs, feature), {
+		candidateRoot: root,
+		grant: {
+			providerNetwork: "approved-effects-only",
+			credentialSources: { home: true, environment: [] },
+			grantedEffects: ["read-approved-model-credentials", `provider:${slot.p.provider}`],
 		},
-		{
-			candidateRoot: root,
-			grant: {
-				providerNetwork: "approved-effects-only",
-				credentialSources: { home: true, environment: [] },
-				grantedEffects: ["read-approved-model-credentials", `provider:${p.provider}`],
-			},
-		},
-	);
+	});
 	const cost = numeric(result.usage.metadata?.cost);
 	return { result, cost, error: result.errors[0]?.type ?? (!result.choice.complete ? "incomplete" : null) };
 }

@@ -33,6 +33,8 @@ export interface Expectation {
 	distractor: Cue;
 	cutRule: string;
 	tools: string[];
+	/** Score the first reply without delivering tool results, even in a multi-turn plan. */
+	nextActionOnly?: true;
 	sections?: Record<string, string>;
 	replies?: Record<string, { text: string; error?: boolean }[]>;
 	check: (choice: Readonly<Pick<Choice, "calls" | "results">>) => boolean;

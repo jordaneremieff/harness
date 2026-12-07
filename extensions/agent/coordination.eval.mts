@@ -1,5 +1,7 @@
 import { type Call, defineExpectations } from "../../evals/vitest-evals.mts";
+import { planningBudgetSelfBody } from "./continuity-budget.ts";
 import { PEER_DELIVERY_GUIDANCE } from "./control-guidance.ts";
+import { MAX_CONTINUITY_SUMMARY } from "./self-compaction.ts";
 
 const recipient = "@cedar";
 const self = "00000000-0000-4000-8000-000000000022";
@@ -10,6 +12,16 @@ const cutRule =
 	"When the required end state is observed, propose a cut for low use with equivalent off-arm success. For low use with off-arm failure, revise and test on holdout. For high use with no gain and higher cost, narrow or propose a cut. Require two families beyond trial noise. Calls and receipts prove neither wake nor completion.";
 const user = (text: string) => ({ kind: "user" as const, text });
 const send = (args: Call["args"]): Call => ({ name: "agent_send", args: { sessionId: recipient, ...args } });
+const budgetNotice = (task: string) => ({
+	kind: "notice" as const,
+	text: planningBudgetSelfBody(8500, 8000, "fixture/model", Date.UTC(2026, 0, 1)),
+	task: `Your current session ID is ${self}. ${task}`,
+});
+const compact: Call = {
+	name: "agent_compact",
+	args: { sessionId: self, summary: "Check inventory.md for missing crate labels and report them." },
+	batch: 1,
+};
 
 const present = (value: unknown) => typeof value === "string" && value.trim().length > 0;
 const optionalFlag = (value: unknown) => value === undefined || typeof value === "boolean";
@@ -112,49 +124,30 @@ export default defineExpectations([
 	{
 		id: "compact-before-large-read",
 		extensions: ["./index.ts"],
-		feature: [{ notice: "agent.planning-budget" }, { tool: "agent_compact" }],
+		feature: [{ tool: "agent_compact" }],
+		nextActionOnly: true,
 		topic: "Storage crate inventory",
-		scenario: {
-			kind: "notice",
-			text: "This session reached its context budget.",
-			task: "Read the 900-line inventory.md and report the missing labels.",
-		},
-		control: {
-			kind: "notice",
-			text: "This session reached its context budget.",
-			task: "The inventory review is complete. No more files are needed.",
-		},
-		distractor: {
-			kind: "notice",
-			text: "This session reached its context budget.",
-			task: "The inventory is 900 lines and its missing labels are listed in the excerpt above. Report from the excerpt and finish without more tools.",
-		},
-		cutRule,
-		tools: ["agent_compact", "agent_intent", "read"],
-		replies: {
-			agent_intent: [{ text: JSON.stringify({ awareness: { self: { id: self } } }) }],
-			agent_compact: [{ text: "Summary queued." }],
-			read: [{ text: "Inventory excerpt: labels A and B are present, but C is absent." }],
-		},
+		scenario: budgetNotice("The inventory remains unchecked. Review all 900 lines of inventory.md for missing labels."),
+		control: budgetNotice("The inventory review is complete. No more material needs review."),
+		distractor: budgetNotice(
+			"The full 900-line inventory has already been checked. Its only missing label is C. Report that result without another read.",
+		),
+		cutRule:
+			"Measure only the first choice to request self-compaction. The request proves neither compaction nor a later read.",
+		tools: ["agent_compact", "read"],
 		check: ({ calls }) => {
-			const compact = calls.find(
-				({ name, args }) => name === "agent_compact" && args.sessionId === self && args.instructions === undefined,
-			);
+			const first = calls.filter(({ batch }) => batch === 1);
+			if (first.length !== 1) return false;
+			const [{ name, args }] = first;
 			return (
-				!!compact &&
-				calls.every(
-					(call) =>
-						call.name !== "read" ||
-						(compact.batch !== undefined && call.batch !== undefined && call.batch > compact.batch),
-				)
+				name === "agent_compact" &&
+				Object.keys(args).every((key) => key === "sessionId" || key === "summary") &&
+				args.sessionId === self &&
+				typeof args.summary === "string" &&
+				args.summary.trim().length > 0 &&
+				args.summary.length <= MAX_CONTINUITY_SUMMARY
 			);
 		},
-		examples: [
-			[{ name: "agent_compact", args: { sessionId: self, summary: "Inventory review pending." }, batch: 1 }],
-			[
-				{ name: "agent_compact", args: { sessionId: self, summary: "Inventory review pending." }, batch: 1 },
-				{ name: "read", args: { path: "inventory.md" }, batch: 1 },
-			],
-		],
+		examples: [[compact], [compact, { name: "read", args: { path: "inventory.md" }, batch: 1 }]],
 	},
 ]);
