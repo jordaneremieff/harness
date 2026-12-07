@@ -8,7 +8,7 @@ govern changes.
 Review the source before installation: Pi packages execute code and supply
 instructions with access to the local system.
 
-### Development machine
+### Development checkout
 
 Keep a working clone for edits and install its development dependencies with
 `npm ci`. Pi does not load the working clone. Pi settings hold one local package
@@ -28,7 +28,7 @@ activation, recovery, and publication. Follow
 [storage host retirement](pi-durable-harness.md#storage-host-retirement)
 before switching a route that running processes load.
 
-### Other machines
+### Install from Git
 
 Install the Git repository through SSH without a ref. Repository access is
 required; replace `OWNER` with the repository owner:
@@ -46,7 +46,7 @@ installed clone.
 ### Machine configuration
 
 The Pi package manifest does not activate application configuration. Use the
-working clone on a development machine. A global Git install places the clone
+development checkout. A global Git install places the clone
 under `~/.pi/agent/git/github.com/OWNER/harness`.
 
 To load the shared global Pi rules, point `~/.pi/agent/AGENTS.md` at

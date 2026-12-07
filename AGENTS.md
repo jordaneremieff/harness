@@ -13,6 +13,11 @@
   environment overrides, each documented in its extension README. Each extension
   reads its own section with its own code. See
   `docs/conventions/extension-config.md`.
+- The harness knows only the installation it runs in. Source, docs, tests,
+  evals and commit messages never name, describe or address other machines or
+  deployments, and carry no machine-local guidance, local wording or operator
+  quotations. No feature moves telemetry, session data or eval results off the
+  machine by itself: an export is a local file that the operator handles.
 - Report to the operator only in adapted ASD-STE100 Simplified Technical English (STE).
   Apply STE to every operator-facing chat message: status updates, summaries, error
   reports, findings, questions, and recommendations. The register governs chat
