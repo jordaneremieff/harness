@@ -369,7 +369,8 @@ turns, compaction, reset and host restart. New conversations and forks receive a
 new one. Request IDs deduplicate admission; interrupted unsafe tools are not
 generally replay-safe. `providerProgressIdleMs` limits silence after the first
 provider event when nonzero, independently of the first-event deadline or HTTP
-idle timeout. A stall after partial content keeps that content without automatic
+idle timeout. It defaults to zero: safe gaps between provider events differ
+across providers. First-event, transport and stuck-host recovery are separate. A stall after partial content keeps that content without automatic
 retry. `toolCallMaxMinutes` limits one native tool call. Content refusals and
 exhausted retryable provider limits settle the exact submission as unanswered,
 with retained details and recovery guidance where recognised. Correct input,
@@ -446,7 +447,7 @@ an explicit spawn role applies to either creation form.
 
 | `agent.preferences` key | Meaning |
 |---|---|
-| `defaultPreset` | Used for new spawn or place when both `model` and `preset` are omitted. No implicit default. |
+| `defaultPreset` | Takes priority for new spawn or place when both `model` and `preset` are omitted. |
 | `enforceRoster` | Default `false`. When true, creation refuses off-preset or excluded models/providers unless the caller supplies explicit `model` and `rosterOverride` citing operator direction. It does not govern configure or reuse. |
 | `excludedModels`, `excludedProviders` | Exact exclusions. Advisory unless roster enforcement is on. |
 | `contextBudgetTokens` | Positive integer planning budget by exact model identity. |
@@ -455,8 +456,14 @@ an explicit spawn role applies to either creation form.
 
 For creation, explicit field values beat the selected preset, then operation
 defaults. A new agent does not inherit model, thinking, role or check-ins from its
-caller. Without a selected model, creation refuses; missing thinking defaults to
-`off` before model clamping. The cwd defaults to the caller's directory.
+caller. On an unrostered installation, a creation with no model or preset uses
+the target workspace's exact saved Pi model when available and permitted by Pi's
+`enabledModels`, if set. Without a saved model it uses `enabledModels` only when
+the list resolves to exactly one available model without warnings. If a saved or
+named model is unavailable, or no safe default resolves, creation refuses rather
+than substitutes. Configured Agent presets, roster enforcement and exclusions
+rule out this implicit workspace choice. Missing thinking defaults to `off`
+before model clamping. The cwd defaults to the caller's directory.
 `checkInMinutes` applies when work starts; operator admissions have no default
 check-in. Keep or change retained configuration explicitly: handle or place reuse
 reports unapplied creation fields; idle configure overlays the selected preset

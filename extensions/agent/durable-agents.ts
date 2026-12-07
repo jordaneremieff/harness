@@ -60,6 +60,7 @@ import {
 	readAgentPreferences,
 	readPreferenceViews,
 	resolveExecutionPreset,
+	usesWorkspaceWorkerModel,
 	effectiveExecutionSelection,
 	renderAgentPreferences,
 	renderPlanningBudget,
@@ -151,6 +152,8 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/conte
 import type { Api, Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import type * as Durable from "@earendil-works/pi-durable";
+import { SettingsManager, type AgentSessionServices } from "@earendil-works/pi-coding-agent";
+import { resolveWorkspaceWorkerModel } from "./workspace-model.ts";
 import { inputEntry, sentInputClass } from "./input-entry.ts";
 import { str, num, int, bool, unknown, opt, obj, map, type Static, type Schema } from "@earendil-works/pi-schema";
 import { CONTROL_BINDING_CONTRACT } from "./version-contract.ts";
@@ -247,11 +250,23 @@ function controlGlobals(): Record<PropertyKey, unknown> {
 	return globalThis as unknown as Record<PropertyKey, unknown>;
 }
 
+/** The host workspace's safely resolved Pi model, as provider/model. */
+async function hostWorkspaceModel(host: AgentContributionHost): Promise<string | undefined> {
+	const current = host.services.settingsManager;
+	if (current === undefined) return undefined;
+	const selected = await resolveWorkspaceWorkerModel({
+		settingsManager: SettingsManager.create(host.cwd, host.agentDir, { projectTrusted: current.isProjectTrusted() }),
+		modelRuntime: host.services.modelRuntime,
+	});
+	return `${selected.provider}/${selected.id}`;
+}
+
 /**
  * Publish one runtime dispatch under a versioned envelope. The returned restore
  * function clears the publication only while it is still current, so a later
  * runtime in the same process keeps its own binding.
  */
+
 export function publishAgentControlDispatch(dispatch: AgentControlDispatch): () => void {
 	const globals = controlGlobals();
 	const previous = globals[AGENT_CONTROL_BINDING_KEY];
@@ -308,14 +323,16 @@ export interface AgentContributionHost {
 	/** The host's open Harness. A contribution that needs committed transcript state reads it here. */
 	readonly harness: Durable.Harness;
 	/** Pi's model runtime, read-only; used to clamp a requested thinking level. */
-	readonly services: {
-		readonly modelRuntime: {
-			getModel(provider: string, modelId: string): Model<Api> | undefined;
-			getModels?(): readonly Model<Api>[];
-			/** The load error of the configured models.json, when the catalogue has one. */
-			getError?(): string | undefined;
-		};
-	};
+	readonly services:
+		| Pick<AgentSessionServices, "settingsManager" | "modelRuntime">
+		| {
+				readonly settingsManager?: undefined;
+				readonly modelRuntime: {
+					getModel(provider: string, modelId: string): Model<Api> | undefined;
+					getModels?(): readonly Model<Api>[];
+					getError?(): string | undefined;
+				};
+		  };
 }
 
 /** Native Durable form of this extension, installed by the agent-session host. */
@@ -1795,29 +1812,44 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		return reporter as Durable.TaskId;
 	};
 
+	/** A repeat of the same call returns the child it already created. */
+	const retainedLocalSpawn = async (
+		api: Durable.ToolExecutionApi<ControlDetails>,
+		context: Context,
+	): Promise<Awaited<ReturnType<typeof spawnLocalInCommit>> | undefined> => {
+		const retained = (await api.snapshot(Children, api.conversationId, context))?.children.find(
+			(child) => child.createdBy === api.taskId,
+		);
+		if (retained === undefined) return undefined;
+		if (retained.conversationId === undefined || retained.anchorTaskId === undefined)
+			return { kind: "error", message: "This call already created an agent in another storage." };
+		return {
+			kind: "local",
+			child: { ...retained, conversationId: retained.conversationId, anchorTaskId: retained.anchorTaskId },
+			deduped: true,
+		};
+	};
+
 	const localSpawn = async (
 		api: Durable.ToolExecutionApi<ControlDetails>,
 		context: Context,
 		args: SpawnInput,
 		cwd: string | undefined,
 	): Promise<Awaited<ReturnType<typeof spawnLocalInCommit>>> => {
-		const retained = (await api.snapshot(Children, api.conversationId, context))?.children.find(
-			(child) => child.createdBy === api.taskId,
-		);
-		if (retained !== undefined) {
-			if (retained.conversationId === undefined || retained.anchorTaskId === undefined)
-				return { kind: "error", message: "This call already created an agent in another storage." };
-			return {
-				kind: "local",
-				child: { ...retained, conversationId: retained.conversationId, anchorTaskId: retained.anchorTaskId },
-				deduped: true,
-			};
-		}
+		const retained = await retainedLocalSpawn(api, context);
+		if (retained !== undefined) return retained;
+		const snapshot = await preferenceSnapshot(api, context);
+		const workspaceModel = usesWorkspaceWorkerModel(snapshot, args) ? await hostWorkspaceModel(host) : undefined;
 		const selection = resolveExecutionPreset(
-			await preferenceSnapshot(api, context),
+			snapshot,
 			args,
 			{},
-			{ creation: true, role: args.role !== undefined, checkIn: args.prompt !== undefined },
+			{
+				creation: true,
+				role: args.role !== undefined,
+				checkIn: args.prompt !== undefined,
+				workspaceModel,
+			},
 		);
 		if (args.prompt !== undefined && selection.values.checkInMinutes === undefined) {
 			selection.values.checkInMinutes = checkInMinutes(undefined, "model", host.agentDir);

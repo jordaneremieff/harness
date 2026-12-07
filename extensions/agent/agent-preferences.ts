@@ -15,16 +15,12 @@ import {
 	type AgentPreferences,
 	type ExecutionPreset,
 } from "./preference-schema.ts";
+const presetSelectionGuidance =
+	"Explicit fields override. Omit preset and model to use the machine preset, or the workspace's configured model on an unrostered installation.";
 export function presetParameter(snapshot: PreferenceSnapshot) {
-	return opt({
-		...name,
-		description: `${presetDeclaration(snapshot)} Explicit fields override. Omit preset and model to use defaultPreset on creation.`,
-	});
+	return opt({ ...name, description: `${presetDeclaration(snapshot)} ${presetSelectionGuidance}` });
 }
-export const PresetParameter = opt({
-	...name,
-	description: "Explicit fields override. Omit preset and model to use defaultPreset on creation.",
-});
+export const PresetParameter = opt({ ...name, description: presetSelectionGuidance });
 const rosterCitation = str({
 	minLength: 1,
 	maxLength: 512,
@@ -278,7 +274,32 @@ export function executionInputDigest(input: SelectionInput): string {
 	);
 }
 
-type ResolutionOptions = { creation?: boolean; role?: boolean; checkIn?: boolean; reused?: boolean };
+type ResolutionOptions = {
+	creation?: boolean;
+	role?: boolean;
+	checkIn?: boolean;
+	reused?: boolean;
+	workspaceModel?: string;
+};
+
+/** Only an unrostered creation may take a workspace default. */
+export function usesWorkspaceWorkerModel(snapshot: PreferenceSnapshot, input: SelectionInput): boolean {
+	const { document, diagnostics, source } = snapshot;
+	const preferences = document?.preferences;
+	return (
+		input.model === undefined &&
+		input.preset === undefined &&
+		input.rosterOverride === undefined &&
+		document !== undefined &&
+		Object.keys(document.presets).length === 0 &&
+		preferences?.defaultPreset === undefined &&
+		!preferences?.enforceRoster &&
+		!preferences?.excludedModels?.length &&
+		!preferences?.excludedProviders?.length &&
+		(source.status === "loaded" || source.status === "missing") &&
+		!diagnostics.some(({ field }) => ["agent", "agent.presets", "agent.preferences", "coverage"].includes(field))
+	);
+}
 
 function presetNames(snapshot: PreferenceSnapshot): string[] {
 	return Object.keys(snapshot.document?.presets ?? {}).sort();
@@ -361,7 +382,13 @@ function resolveField(
 	}
 	const retained: ExecutionFields = { model: defaults.model, thinkingLevel: defaults.thinkingLevel };
 	const fallback =
-		options.creation && !options.reused ? (field === "thinkingLevel" ? "off" : undefined) : defaults[field];
+		options.creation && !options.reused
+			? field === "thinkingLevel"
+				? "off"
+				: field === "model"
+					? options.workspaceModel
+					: undefined
+			: defaults[field];
 	const value = supported ? (proposed ?? fallback) : retained[field];
 	if (value === undefined) return;
 	Object.assign(result.values, { [field]: value });
@@ -379,7 +406,7 @@ function presetSelector(
 ): { selector?: string; useDefault: boolean } {
 	const useDefault = creationSelection(options) && input.model === undefined && input.preset === undefined;
 	const selector = input.preset ?? (useDefault ? snapshot.document?.preferences?.defaultPreset : undefined);
-	if (useDefault && selector === undefined)
+	if (useDefault && selector === undefined && options.workspaceModel === undefined)
 		throw new Error(
 			`Creation requires model, preset, or preferences.defaultPreset in ${snapshot.source.path}. ${presetInventory(snapshot)} ${snapshot.diagnostics.find((fact) => fact.field === "file")?.message ?? "No defaultPreset is configured."}`,
 		);
@@ -451,6 +478,11 @@ export function resolveExecutionPreset(
 		throw new Error(
 			"rosterOverride requires an explicit model and a nonblank operator citation of at most 512 characters.",
 		);
+	if (
+		options.workspaceModel !== undefined &&
+		(!creationSelection(options) || !usesWorkspaceWorkerModel(snapshot, input))
+	)
+		throw new Error("Workspace model selection requires an unrostered creation without a model or preset.");
 	const { selector, useDefault } = presetSelector(snapshot, input, options);
 	const preset = selectedPreset(snapshot, selector);
 	const result: ExecutionSelection = {
@@ -469,6 +501,9 @@ export function resolveExecutionPreset(
 	}
 	result.diagnostics = boundedDiagnostics([
 		...modelSelectionDiagnostics(snapshot, input, result, options),
+		...(options.workspaceModel === undefined
+			? []
+			: [{ field: "selection.model", message: "Selected the workspace's configured Pi model." }]),
 		...snapshot.diagnostics.map((fact) => ({ ...fact })),
 	]);
 	return result;

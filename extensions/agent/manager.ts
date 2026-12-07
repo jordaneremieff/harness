@@ -141,12 +141,15 @@ import {
 	validateCollaborationAction,
 } from "./collaboration-contract.ts";
 import { blankPrompt } from "./creation-prompt.ts";
+import { isThinkingLevel } from "./configuration.ts";
+import { WORKSPACE_MODEL_REFUSAL, workspaceModelRefusal } from "./workspace-model.ts";
 import { PASSIVE_RESULT_TARGET_REFUSAL, passiveResultFields } from "./passive-result.ts";
 import { discoverCollaboration } from "./collaboration-discovery.ts";
 
 import {
 	readAgentPreferences,
 	resolveExecutionPreset,
+	usesWorkspaceWorkerModel,
 	effectiveExecutionSelection,
 	parseExecutionSelection,
 	parsePreferenceSnapshot,
@@ -987,11 +990,12 @@ export class AgentManager {
 		return id;
 	}
 
-	private executionInput(
+	private async executionInput(
 		input: AgentSpawnInput,
 		caller: AgentCaller,
 		retained?: ExecutionFields,
-	): AgentSpawnInput & { selection: ExecutionSelection } {
+		prior?: CatalogRecord,
+	): Promise<AgentSpawnInput & { selection: ExecutionSelection }> {
 		if (input.selection !== undefined) {
 			const selection = parseExecutionSelection(input.selection);
 			if (selection.inputDigest !== executionInputDigest(input))
@@ -1002,12 +1006,18 @@ export class AgentManager {
 			input.preferenceSnapshot === undefined
 				? readAgentPreferences(this.options.agentDir, caller.preferenceCatalog)
 				: parsePreferenceSnapshot(input.preferenceSnapshot);
+		const workspace =
+			!retained && usesWorkspaceWorkerModel(preferenceSnapshot, input)
+				? (prior ?? (await this.workspaceWorker(input, caller)))
+				: undefined;
 		let selection = resolveExecutionPreset(preferenceSnapshot, input, retained ?? {}, {
 			creation: !retained,
 			reused: !!retained,
 			role: !!input.handle || input.role !== undefined,
 			checkIn: input.prompt !== undefined,
+			...(workspace === undefined ? {} : { workspaceModel: `${workspace.model.provider}/${workspace.model.modelId}` }),
 		});
+		if (workspace !== undefined) selection = effectiveExecutionSelection(selection, workspace.thinkingLevel);
 		if (input.prompt !== undefined && selection.values.checkInMinutes === undefined) {
 			selection.values.checkInMinutes = checkInMinutes(undefined, input.origin ?? "operator", this.options.agentDir);
 			selection.origins.checkInMinutes = "default";
@@ -1037,7 +1047,7 @@ export class AgentManager {
 		} catch (error) {
 			unavailable = errorText(error).slice(0, 512);
 		}
-		const selected = this.executionInput(input, caller, fields);
+		const selected = await this.executionInput(input, caller, fields);
 		if (unavailable)
 			selected.selection.diagnostics.push({
 				field: "retained",
@@ -1074,7 +1084,7 @@ export class AgentManager {
 			const selected = await this.reuseExecutionInput(input, caller, previous);
 			return { selected, retained: previous, created: false };
 		}
-		const selected = this.executionInput(input, caller);
+		const selected = await this.executionInput(input, caller);
 		const metadata = await this.creationMetadata(selected, caller);
 		const { record: retained, created } = this.catalog.createHandled(metadata, handle, selected.role ?? "");
 		if (!created) {
@@ -1147,9 +1157,10 @@ export class AgentManager {
 				: undefined;
 		if (!model?.modelId) throw new Error("Creation requires a resolved exact provider/model");
 		const thinkingLevel = input.thinkingLevel ?? "off";
-		const validate = caller.validateModel ?? this.options.validateModel;
-		if (!validate) throw new Error("Spawn requires the caller's configured model catalog");
-		const effective = await validate(model, thinkingLevel);
+		const effective =
+			input.selection?.origins.model === "default"
+				? input.selection.thinking?.effective
+				: await this.validateCreationModel(caller, model, thinkingLevel);
 		return {
 			cwd,
 			model,
@@ -1160,6 +1171,33 @@ export class AgentManager {
 			agentDir: this.options.agentDir,
 			packageDir: this.options.packageDir,
 		};
+	}
+
+	/** Resolve the target workspace's Pi model for an unrostered creation, or refuse with both remedies. */
+	private async workspaceWorker(
+		input: AgentSpawnInput,
+		caller: AgentCaller,
+	): Promise<Pick<CatalogRecord, "model" | "thinkingLevel">> {
+		const thinkingLevel = input.thinkingLevel ?? "off";
+		if (!isThinkingLevel(thinkingLevel)) throw new Error("Unknown reasoning level");
+		try {
+			const { resolveConfiguredAgent } = await import("./durable-services.ts");
+			return await resolveConfiguredAgent({
+				cwd: canonicalAgentCwd(caller.cwd, input.cwd),
+				agentDir: this.options.agentDir,
+				packageDir: this.options.packageDir,
+				worker: { thinkingLevel, trusted: input.trust },
+			});
+		} catch (error) {
+			const text = errorText(error);
+			throw new Error(text.includes(WORKSPACE_MODEL_REFUSAL) ? text : workspaceModelRefusal(`${text}.`));
+		}
+	}
+
+	private async validateCreationModel(caller: AgentCaller, model: CatalogRecord["model"], thinkingLevel: string) {
+		const validate = caller.validateModel ?? this.options.validateModel;
+		if (validate === undefined) throw new Error("Spawn requires the caller's configured model catalog");
+		return validate(model, thinkingLevel);
 	}
 
 	/** Admit independent contributed work without adopting its link or subscribing the primary. */
@@ -1203,7 +1241,7 @@ export class AgentManager {
 				input.name !== previous.name)
 		)
 			throw new Error("Spawn request ID already belongs to different agent configuration");
-		const selected = this.executionInput(input, caller);
+		const selected = await this.executionInput(input, caller, undefined, previous);
 		input = selected;
 		const metadata = previous ?? (await this.creationMetadata(input, caller));
 		const { cwd, model, thinkingLevel } = metadata;

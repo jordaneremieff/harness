@@ -72,7 +72,7 @@ interface AgentToolGuidance {
 
 /** Selection is a current task decision, not a fixed provider roster. */
 export const EXECUTION_PRESET_GUIDANCE =
-	"Creation uses defaultPreset unless selected; explicit fields win. No parent inheritance; absent thinking is off. Exclusions advise unless enforceRoster is on. Under enforcement, pass model and rosterOverride only on clear operator direction. Preset role applies only to handle creation.";
+	"Creation uses defaultPreset unless selected; explicit fields win. An unrostered creation with no model or preset uses a safely resolved Pi workspace model. No parent inheritance; absent thinking is off. Exclusions advise unless enforceRoster is on. Under enforcement, pass model and rosterOverride only on clear operator direction. Preset role applies only to handle creation.";
 export const MODEL_SELECTION_GUIDANCE =
 	"Override only for the task or operator's direction. Respect route, budget and role; verify exact provider/model and supported thinking. Otherwise use preset resolution. Access and past use do not establish preference.";
 

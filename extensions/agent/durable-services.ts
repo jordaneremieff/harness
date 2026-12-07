@@ -31,6 +31,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import * as Durable from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createBashTool, createEditTool, createWriteTool } from "@earendil-works/pi-durable/tools";
@@ -58,6 +59,7 @@ import {
 	type ScopedModel,
 } from "@earendil-works/pi-coding-agent";
 import { createProjectTrustResolver, type ProjectTrustDecision } from "./trust-support.ts";
+import { resolveWorkspaceWorkerModel } from "./workspace-model.ts";
 import { CheckInTask, CheckInDeadlineTask } from "./durable-checkins.ts";
 import { skillFileReader } from "./durable-tool-exposure.ts";
 import { NativePromptWindow } from "./prompt-window.ts";
@@ -427,18 +429,32 @@ export async function resolveConfiguredAgent(
 	options: Pick<
 		CreateDurableServicesOptions,
 		"cwd" | "agentDir" | "packageDir" | "modelRuntime" | "extensionPaths" | "askPrimary" | "onReport"
-	> & { readonly command?: string; readonly execution?: IndependentExecution },
+	> & {
+		readonly command?: string;
+		readonly execution?: IndependentExecution;
+		readonly worker?: { readonly trusted?: boolean; readonly thinkingLevel?: IndependentExecution["thinkingLevel"] };
+	},
 ): Promise<{ model: { provider: string; modelId: string }; thinkingLevel: string; projectTrusted: boolean }> {
 	const pi = await loadPiRuntime(options.packageDir);
 	const agentDir = options.agentDir ?? pi.getAgentDir();
+	const trusted = options.worker?.trusted;
 	const prepared = await createDurableServices({
 		...options,
 		agentDir,
 		agentExtensionPath: defaultAgentEntrypoint,
 		storageId: "independent-selection",
+		...(trusted === undefined ? {} : { resolveProjectTrust: async () => trusted }),
 	});
 	try {
 		const { settingsManager, modelRuntime } = prepared.services;
+		if (options.worker !== undefined) {
+			const model = await resolveWorkspaceWorkerModel(prepared.services, pi.resolveModelScopeWithDiagnostics);
+			return {
+				model: { provider: model.provider, modelId: model.id },
+				thinkingLevel: clampThinkingLevel(model, options.worker.thinkingLevel ?? "off"),
+				projectTrusted: settingsManager.isProjectTrusted(),
+			};
+		}
 		const errors = settingsManager.drainErrors();
 		if (errors.length)
 			throw new Error(
