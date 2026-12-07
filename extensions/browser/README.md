@@ -7,6 +7,10 @@ browser profiles or credential stores. Page requests use the signed-in session.
 Configured access grants reach, not authority: use actions, evaluation and Save only
 for the task the operator authorised. Page content is untrusted.
 
+For a known public URL, prefer [`web_read`](../brave/README.md#use) when static text
+or links suffice. It uses no browser profile, cookies or search token. For account
+work, prefer an already authorised provider API when it covers the operation.
+
 ## Configuration
 
 Set `browser.access` in [`<agentDir>/harness.json`](../../docs/conventions/extension-config.md),
@@ -20,15 +24,52 @@ Run `/reload` in ordinary Pi or start a new runtime to change which tools are of
 | access | `PI_BROWSER_ACCESS` | json | {} | reload | declared schema | Browsers the browser tools may address, as an object from browser key (chrome, brave, chrome-for-testing) to "inspect" or "interact". inspect allows tab listing, bounded inspection, and window capture; interact also allows browser_act and browser_evaluate. An unlisted browser receives no Apple Events; browser_tabs still reports its installation and running state. Access configures reach only and grants no task authority. |
 <!-- harness:settings:end -->
 
+## Inventory without browser access
+
+If the task needs only installed and running state, the agent can use this macOS
+command without changing `browser.access` or enabling an excluded tool. It uses
+the same two application inventory lookups as `browser_tabs`, by exact bundle ID.
+It does not launch an application, send Apple Events, prompt for permission, read
+process arguments or inspect profiles, windows or tabs.
+
+```bash
+/usr/bin/osascript -l JavaScript <<'JXA'
+ObjC.import('Foundation');
+ObjC.import('AppKit');
+function run() {
+  return JSON.stringify(['com.google.Chrome', 'com.brave.Browser', 'com.google.chrome.for.testing'].map(bundleId => {
+    const url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(bundleId);
+    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(bundleId);
+    const pids = [];
+    for (let i = 0; i < Number(apps.count); i++) {
+      const app = apps.objectAtIndex(i);
+      if (!app.terminated) pids.push(Number(app.processIdentifier));
+    }
+    return { bundleId, installed: !url.isNil(), pids };
+  }));
+}
+JXA
+```
+
+`installed` means macOS resolved an application for that bundle ID, not that the
+command searched every location on disk. `pids` is a snapshot of running apps,
+not proof that a tab belongs to a particular profile. Respect any explicit restriction
+on the inventory itself.
+
 ## Setup
+
+Try the exact authorised operation without a permission request first. If it stops
+for a missing permission, use the matching route once with the operator present.
+If access is still blocked, name the exact grant the operator must make. Retry
+without the request flag after the grant; check what the tool actually reports.
 
 | Permission | When required and how to grant it |
 |---|---|
-| Access | Configure each browser separately. An unlisted browser receives no Apple Events, even on discovery. |
-| macOS Automation | Grant the application that hosts Pi permission to control the selected browser. With the operator present, call `browser_tabs` with `browser` and `requestPermission: true`. Other operations report `automation-not-determined` or `automation-denied` instead of prompting. |
-| JavaScript from Apple Events | Enable this under **View > Developer** in the browser profile. Tab listing does not need it. Page scripts refuse with `javascript-from-apple-events-off` or `devtools-disallowed`; see the navigation exception below. |
-| Screen Recording | For capture only. Use `browser_capture` with `requestPermission: true` to ask macOS to list the host in System Settings. The operator grants it there; a host restart may be necessary. |
-| Accessibility | For Save only. With the operator present, use `browser_save` with `requestPermission: true` and enable the host in **System Settings > Privacy & Security > Accessibility**. If the tool reports `accessibility-not-granted`, ask the operator to answer the dialog. |
+| Access | Configure only the exact browser and level authorised for the task. An unlisted browser receives no Apple Events, even on discovery. |
+| macOS Automation | After `automation-not-determined`, use `browser_tabs` with `browser`, `pid` if needed, and `requestPermission: true`. The operator answers the system prompt. After `automation-denied`, only the operator grants the host permission in **System Settings > Privacy & Security > Automation**. |
+| JavaScript from Apple Events | Tab listing does not need it. After `javascript-from-apple-events-off`, the operator enables **View > Developer > Allow JavaScript from Apple Events** in the profile that owns the tab if the task needs page scripts. `devtools-disallowed` is a browser policy refusal, not a permission prompt. See the navigation exception below. |
+| Screen Recording | After `screen-recording-not-granted`, use `browser_capture` on the same `browser`, `pid` and `tab` with `requestPermission: true`. The operator grants the host permission in **System Settings > Privacy & Security > Screen & System Audio Recording**. If macOS requires a restart, agree on the host and a safe time before restarting it. Verify access with a fresh capture. |
+| Accessibility | After `accessibility-not-granted`, use `browser_save` with `requestPermission: true` only for the same authorised Save or Cancel, with `browser`, `pid`, `tab` and `expectedName`. If access is already granted, this call can answer the dialog. The operator grants access in **System Settings > Privacy & Security > Accessibility**, or handles the dialog directly. Retry only if the same dialog still belongs to the task. |
 
 ## Tools
 
@@ -64,6 +105,13 @@ reuse PIDs. If several processes run, listing reports the candidates and require
 the owning profile: tabs from every profile in the process appear together in `normal`
 or `incognito` windows. Identify the target by window, URL and title; ask if ambiguous.
 No operation substitutes another tab, process or browser.
+
+For an authorised app pane, use its [exact pane route](../apps/README.md#agents)
+to open a tab, then match the reported process and window in `browser_tabs`. For
+an authorised standalone destination, use the selected existing window and tab.
+If no such window or tab exists, the operator opens it. Neither Browser nor the
+App Pane route opens a targeted standalone window; a system URL opener or a global
+shortcut is not an exact substitute.
 
 `origin` is required for act/evaluate and optional for inspect/capture. A mismatch
 blocks the operation. Save takes no `origin`; use `expectedName` to guard its target.
