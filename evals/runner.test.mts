@@ -1,110 +1,105 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
-
-import type { EvaluationPlan } from "./types.mts";
-import { validateVitestReport, writeVitestConfig } from "./runner.mts";
+import { test, type TestContext } from "node:test";
 import { createBoundedFileSink } from "./bounded-file.mts";
+import { createPlan } from "./core.mts";
+import { writePiSuite } from "./fixture.mts";
+import { inspectSuiteReceipts, runSuiteChild, suiteExecution } from "./runner.mts";
+import { listExecutionEvidence, plannedEvidenceSlots, prepareRun, readJson, writeJson } from "./store.mts";
+import { piSdkAdapter } from "./subjects/pi-sdk.mts";
 
-const plan = (suitePath: string): EvaluationPlan => ({
-	schemaVersion: 1,
-	suite: { id: "suite", title: "Suite", path: suitePath, digest: `sha256:${"1".repeat(64)}` },
-	cases: [{ id: "case", title: "Case", input: {}, checks: [{ id: "check", type: "check", config: {} }] }],
-	variants: [{ id: "variant", description: "Variant", config: {} }],
-	participants: [{ id: "test/model:off", provider: "test", model: "model", thinking: "off" }],
-	invocation: {
-		participantRoster: [{ id: "test/model:off", provider: "test", model: "model", thinking: "off" }],
-		repetitions: 1,
-		grant: {
-			providerNetwork: "approved-effects-only",
-			credentialSources: { home: true, environment: [] },
-			grantedEffects: [],
-		},
-	},
-	limits: {
-		wall: { runTimeoutMs: 10_000, executionTimeoutMs: 1_000 },
-		execution: { maxTotal: 1, maxTurnsEach: 1, maxOutputTokensEach: 10 },
-		cost: { currency: "USD", maxObserved: 0, enforcement: "observed-after-each-execution", hardCap: false },
-	},
-	authority: { requestedEffects: { providerNetwork: [], credentials: [], subject: [] } },
-	subjectResolution: { adapter: "test", kind: "adhoc", config: {}, variants: [{ id: "variant", resolution: {} }] },
-	digest: `sha256:${"2".repeat(64)}`,
+function fixture(t: TestContext) {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "eval-suite-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const {
+		path: suitePath,
+		suite,
+		text,
+	} = writePiSuite(root, {
+		id: "case",
+		title: "Case",
+		input: { seed: [], prompt: "Do nothing." },
+		checks: [{ id: "length", type: "max-characters", config: { maximum: 10 } }],
+	});
+	const participant = { id: "fixture/missing:off", provider: "fixture", model: "missing", thinking: "off" } as const;
+	const plan = createPlan(suite, suitePath, [participant], 1, piSdkAdapter, {
+		providerNetwork: "approved-effects-only",
+		credentialSources: { home: false, environment: [] },
+		grantedEffects: [],
+	});
+	return { root, plan, suitePath, text, ...prepareRun(join(root, "runs"), plan) };
+}
+
+test("the controlled child checks approval before import and records an SDK refusal without inference", async (t) => {
+	const { root, suitePath, text, plan, directory } = fixture(t);
+	const marker = join(root, "not-approved");
+	writeFileSync(
+		suitePath,
+		`import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'ran');\n${text}`,
+	);
+	const refused = await runSuiteChild(directory, plan);
+	assert.equal(refused.status, "blocked");
+	assert.throws(() => readFileSync(marker), { code: "ENOENT" });
+	assert.match(readFileSync(join(directory, "suite.stderr.log"), "utf8"), /Suite source differs/);
+
+	writeFileSync(suitePath, text);
+	const changedPlan = prepareRun(join(root, "runs"), plan).directory;
+	writeFileSync(join(changedPlan, "plan.json"), `${JSON.stringify(plan)}\n`);
+	assert.equal((await runSuiteChild(changedPlan, plan)).status, "blocked");
+	assert.match(readFileSync(join(changedPlan, "suite.stderr.log"), "utf8"), /Prepared plan bytes differ/);
+
+	const next = prepareRun(join(root, "runs"), plan);
+	const outcome = await runSuiteChild(next.directory, plan);
+	assert.equal(outcome.status, "failed");
+	assert.equal(outcome.receiptError, undefined);
+	assert.deepEqual(outcome.receipts, listExecutionEvidence(next.directory));
+	assert.match(JSON.stringify(listExecutionEvidence(next.directory)[0].result), /BlockedError/);
 });
 
-describe("Vitest child boundary", () => {
-	it("writes a pinned isolated config with no positional test filter", () => {
-		const directory = mkdtempSync(join(tmpdir(), "eval-runner-"));
-		try {
-			const suitePath = join(directory, "suite.eval.mts");
-			writeFileSync(suitePath, "export default {};\n");
-			const { configPath } = writeVitestConfig(directory, plan(suitePath));
-			const config = readFileSync(configPath, "utf8");
-			for (const expected of [
-				"envDir: false",
-				"exclude: []",
-				'pool: "forks"',
-				"fileParallelism: false",
-				"maxConcurrency: 1",
-			]) {
-				assert.match(config, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-			}
-			assert.equal(statSync(configPath).mode & 0o777, 0o600);
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
-	});
+test("receipt checks bind the file, run, approved slot, checks and labels", (t) => {
+	const { plan, directory, runId } = fixture(t);
+	const [slot] = plannedEvidenceSlots(plan);
+	const collision = ["a/b", "a_b"].map((model) => ({ ...slot.participant, model, id: `fixture/${model}:off` }));
+	assert.throws(() => plannedEvidenceSlots({ ...plan, participants: collision }), /distinct receipt IDs/);
+	const name = `${slot.executionId}.json`;
+	const labels = readJson<{ variantToLabel: Record<string, string> }>(join(directory, "variant-map.json"));
+	const receipt = {
+		planDigest: plan.digest,
+		runId,
+		execution: suiteExecution(slot, labels.variantToLabel[slot.variantId]),
+		case: { id: slot.caseId, title: "Case" },
+		participant: slot.participant,
+		result: {
+			errors: [],
+			events: [],
+			usage: { provider: slot.participant.provider, model: slot.participant.model },
+			output: { value: {}, effective: {}, checks: [{ checkId: "length", type: "max-characters", passed: true }] },
+		},
+	};
+	const manifest = join(directory, "execution-files.json");
+	const path = join(directory, "executions", name);
+	writeJson(manifest, { files: [name] });
+	assert.throws(() => inspectSuiteReceipts(directory, plan, true), /Missing or malformed listed/);
+	writeJson(path, receipt);
+	assert.deepEqual(inspectSuiteReceipts(directory, plan, true), { planned: 1, receipts: [receipt] });
+	assert.equal(statSync(path).mode & 0o777, 0o600);
+	writeJson(path, { ...receipt, execution: { ...receipt.execution, blindLabel: "V9" } });
+	assert.throws(() => inspectSuiteReceipts(directory, plan, true), /approved slot/);
+	writeJson(manifest, { files: [name, name] });
+	assert.throws(() => inspectSuiteReceipts(directory, plan, true), /manifest/);
+	writeJson(manifest, { files: ["unexpected.json"] });
+	assert.throws(() => inspectSuiteReceipts(directory, plan, true), /Unexpected execution/);
+});
 
-	it("binds JSON success to the exact file, test count, and exit code", () => {
-		const directory = mkdtempSync(join(tmpdir(), "eval-report-"));
-		try {
-			const suitePath = join(directory, "suite.eval.mts");
-			const otherPath = join(directory, "other.eval.mts");
-			const reportPath = join(directory, "report.json");
-			writeFileSync(suitePath, "export default {};\n");
-			writeFileSync(otherPath, "export default {};\n");
-			const writeReport = (name: string, total: number, assertions: unknown[]): void => {
-				writeFileSync(
-					reportPath,
-					JSON.stringify({
-						success: true,
-						numTotalTests: total,
-						testResults: [{ name, assertionResults: assertions }],
-					}),
-				);
-			};
-
-			writeReport(suitePath, 1, [{}]);
-			assert.equal(validateVitestReport(reportPath, suitePath, 1, 0).status, "completed");
-			assert.match(validateVitestReport(reportPath, suitePath, 1, 1).error ?? "", /exited with code 1/);
-
-			writeReport(otherPath, 1, [{}]);
-			assert.match(validateVitestReport(reportPath, suitePath, 1, 0).error ?? "", /unexpected file set/);
-
-			writeReport(suitePath, 2, [{}]);
-			assert.match(validateVitestReport(reportPath, suitePath, 1, 0).error ?? "", /reported 2\/1 tests; expected 1/);
-			writeReport(suitePath, 1, []);
-			assert.match(validateVitestReport(reportPath, suitePath, 1, 0).error ?? "", /reported 1\/0 tests; expected 1/);
-
-			writeFileSync(reportPath, "null");
-			assert.match(validateVitestReport(reportPath, suitePath, 1, 0).error ?? "", /must be a JSON object/);
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
-	});
-
-	it("bounds private child output files", () => {
-		const directory = mkdtempSync(join(tmpdir(), "eval-output-"));
-		try {
-			const path = join(directory, "output.log");
-			const sink = createBoundedFileSink(path, 128);
-			sink.accept(Buffer.alloc(1_024, 65));
-			const result = sink.close();
-			assert.deepEqual({ bytes: result.bytes, truncated: result.truncated }, { bytes: 128, truncated: true });
-			assert.equal(statSync(path).mode & 0o777, 0o600);
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
-	});
+test("bounds private child output files", (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "eval-output-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const path = join(directory, "output.log");
+	const sink = createBoundedFileSink(path, 128);
+	sink.accept(Buffer.alloc(1_024, 65));
+	const result = sink.close();
+	assert.deepEqual({ bytes: result.bytes, truncated: result.truncated }, { bytes: 128, truncated: true });
+	assert.equal(statSync(path).mode & 0o777, 0o600);
 });

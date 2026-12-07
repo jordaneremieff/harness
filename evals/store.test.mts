@@ -142,12 +142,13 @@ function createFixture(status: OperationalStatus, errorSets: Array<Array<{ type:
 		files.push(file);
 	}
 	writeJson(join(prepared.directory, "execution-files.json"), { files });
-	const coverage = buildRunCoverage(prepared.directory, evaluationPlan);
+	const evidence = listExecutionEvidence(prepared.directory);
+	const coverage = buildRunCoverage(evidence, evaluationPlan);
 	prepared.state.phase = "terminal";
 	prepared.state.operational = { status, exitCode: status === "completed" ? 0 : 1 };
 	prepared.state.coverage = coverage;
 	writeJson(join(prepared.directory, "state.json"), prepared.state);
-	writeJson(join(prepared.directory, "review.json"), buildReviewArtifact(prepared.directory, suite, prepared.state));
+	writeJson(join(prepared.directory, "review.json"), buildReviewArtifact(evidence, suite, prepared.state));
 	return { root, directory: prepared.directory, runId: prepared.runId, coverage };
 }
 
@@ -181,6 +182,19 @@ describe("store lifecycle and corruption", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
+	});
+
+	it("withholds all evidence and verdicts after receipt rejection", (t) => {
+		const root = mkdtempSync(join(tmpdir(), "evals-rejected-"));
+		t.after(() => rmSync(root, { recursive: true, force: true }));
+		const { directory, runId, state } = prepareRun(root, plan(root));
+		state.phase = "terminal";
+		state.operational = { status: "failed", receiptError: true };
+		writeJson(join(directory, "state.json"), state);
+		writeFileSync(join(directory, "execution-files.json"), "{not-json");
+		assert.deepEqual(inspectRun(root, runId, false), { state });
+		assert.throws(() => inspectRun(root, runId, false, { summary: true }), /no evidence inventory/);
+		assert.throws(() => adjudicateRun(root, runId, "inconclusive", "No usable receipts."), /invalid receipts/);
 	});
 
 	it("requires a readable state file when inspecting a run", () => {
@@ -305,7 +319,7 @@ describe("run coverage and review evidence", () => {
 			});
 			writeJson(join(prepared.directory, "execution-files.json"), { files: [file] });
 
-			assert.deepEqual(buildRunCoverage(prepared.directory, evaluationPlan), {
+			assert.deepEqual(buildRunCoverage(listExecutionEvidence(prepared.directory), evaluationPlan), {
 				plannedExecutions: 2,
 				usableExecutions: 1,
 				excludedExecutions: 1,

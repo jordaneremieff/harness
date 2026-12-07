@@ -1,4 +1,20 @@
-import type { JsonValue, TranscriptEvent, UsageSummary } from "vitest-evals";
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+export type TranscriptEvent =
+	| { type: "message"; role: "system" | "user" | "assistant"; content: string; metadata?: Record<string, JsonValue> }
+	| { type: "tool_call"; id: string; name: string; arguments: Record<string, JsonValue> }
+	| { type: "tool_result"; toolCallId: string; name: string; content: string; error?: { message: string } };
+
+export interface UsageSummary {
+	provider: string;
+	model: string;
+	inputTokens?: number;
+	outputTokens?: number;
+	reasoningTokens?: number;
+	totalTokens?: number;
+	toolCalls?: number;
+	metadata?: Record<string, JsonValue>;
+}
 
 export const EVALUATION_SCHEMA_VERSION = 1 as const;
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -147,6 +163,15 @@ export interface SubjectRunResult {
 	errors: Array<Record<string, JsonValue>>;
 }
 
+export interface ExecutionReceipt {
+	planDigest: string;
+	runId: string;
+	execution: SubjectExecution;
+	case: Pick<EvaluationCase, "id" | "title" | "reviewMetadata">;
+	participant: Participant;
+	result: SubjectRunResult;
+}
+
 export interface SubjectAdapter {
 	id: string;
 	validate?(args: { suitePath: string; subjectKind: string; subjectConfig: JsonValue; cases: EvaluationCase[] }): void;
@@ -210,6 +235,7 @@ export interface RunState {
 		finishedAt?: string;
 		exitCode?: number | null;
 		error?: string;
+		receiptError?: true;
 	};
 	coverage?: RunCoverage;
 	quality: {

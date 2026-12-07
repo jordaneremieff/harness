@@ -1,5 +1,4 @@
-import type { JsonValue } from "vitest-evals";
-import { defineSuite, type EvaluationCheck, type EvaluationSuite } from "../../evals/vitest-evals.mts";
+import { defineSuite, type EvaluationCheck, type EvaluationSuite, type JsonValue } from "../../evals/vitest-evals.mts";
 
 export type FixtureStep = {
 	name: string;

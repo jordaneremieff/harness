@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { type DecisionResult, preflightParticipants, runDecision } from "./decision.mts";
+import { dispatch } from "./dispatch.mts";
 import { route } from "./expectation.mts";
 import { reach, removedFrom, type Selector, selector } from "./feature.mts";
 import { writeImmutableJson } from "./ledger.mts";
@@ -11,7 +12,6 @@ import {
 	checkoutStamp,
 	type Declaration,
 	declarations,
-	Meter,
 	type Observation,
 	type Scheduled,
 	select,
@@ -123,7 +123,7 @@ type Arms = Partial<Record<Arm, Reading>>;
 async function observe(
 	root: string,
 	{ d, world, p }: Slot,
-	meter: Meter,
+	{ maxTurns, maxOutputTokens }: TrialPlan["budget"],
 	timeoutMs: number,
 	feature?: Selector,
 ): Promise<Reading> {
@@ -140,9 +140,9 @@ async function observe(
 					: undefined,
 			counterparts: d.e.replies,
 			participant: p,
-			mode: meter.limit.maxTurns === 1 ? "next-action" : "trial",
+			mode: maxTurns === 1 ? "next-action" : "trial",
 			knockout: feature,
-			limits: { timeoutMs, maxTurns: meter.limit.maxTurns, maxOutputTokens: meter.limit.maxOutputTokens },
+			limits: { timeoutMs, maxTurns, maxOutputTokens },
 		},
 		{
 			candidateRoot: root,
@@ -154,7 +154,6 @@ async function observe(
 		},
 	);
 	const cost = numeric(result.usage.metadata?.cost);
-	meter.charge(cost);
 	return { result, cost, error: result.errors[0]?.type ?? (!result.choice.complete ? "incomplete" : null) };
 }
 
@@ -267,16 +266,10 @@ function compare(rows: Record<Arm, Observation[]>, schedule: Scheduled[], plan: 
 	};
 }
 
-function budgetStart(meter: Meter): number | null {
-	try {
-		return meter.begin();
-	} catch {
-		return null;
-	}
-}
-
 function stopReason(plan: TrialPlan, error: unknown): string {
-	return plan.set === "optimisation" && error instanceof Error ? error.message : "Trial did not complete.";
+	return plan.set === "optimisation" && error instanceof Error && error.message
+		? error.message
+		: "Trial did not complete.";
 }
 
 function checkExposure(result: DecisionResult): void {
@@ -285,51 +278,68 @@ function checkExposure(result: DecisionResult): void {
 }
 
 async function measure(root: string, plan: TrialPlan, units: Slot[], feature?: Selector) {
-	const meter = new Meter(plan.budget);
+	const { budget } = plan;
 	const rows: Record<Arm, Observation[]> = { baseline: [], removed: [], noise: [] };
 	const exposure: ReturnType<typeof armEvidence>[] = [];
-	let stopped: string | null = null;
-	let invalid = false;
-	const read = async (slot: Slot, k: number, arms: Arms) => {
-		for (const arm of armOrder(slot, k, feature)) {
-			const timeout = budgetStart(meter);
-			if (timeout === null) {
-				stopped = "The trial budget stopped further execution.";
-				break;
-			}
-			const observed = await observe(root, slot, meter, timeout, arm === "removed" ? feature : undefined);
-			arms[arm] = observed;
-			exposure.push(armEvidence(slot, k, arm, observed));
-			checkExposure(observed.result);
-		}
-		if (meter.spent > meter.limit.maxUsd || meter.unknownCharges)
-			stopped = "The trial reached an unknown or excess charge.";
-	};
 	const repetitions = Array.from({ length: plan.repetitions }, (_, i) => i + 1);
-	for (const [slot, k] of units.flatMap((slot) => repetitions.map((k) => [slot, k] as const))) {
-		const arms: Arms = {};
-		let matched = false;
-		let noiseMatched = false;
+	const groups = units.flatMap((slot) => repetitions.map((k) => ({ slot, k })));
+	const items = groups.flatMap(({ slot, k }) =>
+		armOrder(slot, k, feature).map((arm, i, order) => ({ slot, k, arm, last: i === order.length - 1 })),
+	);
+	let arms: Arms = {};
+	let failure: string | null = null;
+	const finish = (slot: Slot, k: number, spent: number) => {
+		const matched = spent <= budget.maxUsd && verified(arms.baseline, slot.p, arms.removed, feature);
+		const noiseMatched = !!arms.noise && verified(arms.baseline, slot.p, arms.noise);
+		append(rows, slot, k, arms, feature, matched, noiseMatched);
+		arms = {};
+	};
+	const status = await dispatch(
+		items,
+		{
+			maxExecutions: budget.maxExecutions,
+			maxUsd: budget.maxUsd,
+			timeoutMs: budget.maxMinutes * 60_000,
+			unknownCost: "stop",
+		},
+		async ({ slot, k, arm, last }, remainingMs, { cost: spent }) => {
+			let cost: number | null = null;
+			try {
+				const observed = await observe(
+					root,
+					slot,
+					budget,
+					Math.min(remainingMs, 300_000),
+					arm === "removed" ? feature : undefined,
+				);
+				cost = observed.cost;
+				arms[arm] = observed;
+				exposure.push(armEvidence(slot, k, arm, observed));
+				checkExposure(observed.result);
+				if (last) finish(slot, k, spent + (cost ?? 0));
+				return { cost };
+			} catch (error) {
+				failure = stopReason(plan, error);
+				return { cost, stop: failure };
+			}
+		},
+	);
+	// A budget stop can leave one partial group. Every later group contributes missing rows only.
+	for (const { slot, k } of groups.slice(rows.baseline.length)) {
 		try {
-			if (!stopped) await read(slot, k, arms);
-			matched = meter.spent <= meter.limit.maxUsd && verified(arms.baseline, slot.p, arms.removed, feature);
-			noiseMatched = !!arms.noise && verified(arms.baseline, slot.p, arms.noise);
-			append(rows, slot, k, arms, feature, matched, noiseMatched);
+			if (!failure) finish(slot, k, status.cost);
+			else append(rows, slot, k, arms, feature, false, false);
 		} catch (error) {
-			stopped = stopReason(plan, error);
-			invalid = true;
+			failure = stopReason(plan, error);
 			append(rows, slot, k, arms, feature, false, false);
 		}
+		arms = {};
 	}
-	return {
-		rows,
-		exposure,
-		invalid,
-		stopped,
-		executions: meter.executions,
-		cost: meter.spent,
-		unknownCharges: meter.unknownCharges,
-	};
+	const stopped =
+		status.unknownCharges || status.cost > budget.maxUsd
+			? "The trial reached an unknown or excess charge."
+			: status.stopped && "The trial budget stopped further execution.";
+	return { rows, exposure, ...status, stopped: failure ?? stopped, invalid: failure !== null };
 }
 
 function append(

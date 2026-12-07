@@ -119,28 +119,6 @@ function budget(value: unknown) {
 		maxTurns: integer(b.maxTurns, "maxTurns", 32),
 	};
 }
-export class Meter {
-	readonly deadline: number;
-	readonly limit: ReturnType<typeof budget>;
-	spent = 0;
-	executions = 0;
-	unknownCharges = 0;
-	constructor(limit: ReturnType<typeof budget>) {
-		this.limit = limit;
-		this.deadline = Date.now() + limit.maxMinutes * 60_000;
-	}
-	begin(): number {
-		const ms = Math.floor(this.deadline - Date.now());
-		if (ms < 1 || this.spent >= this.limit.maxUsd || this.executions >= this.limit.maxExecutions || this.unknownCharges)
-			throw new Error("The budget stopped further inference");
-		this.executions++;
-		return Math.min(ms, 300_000);
-	}
-	charge(cost: number | null): void {
-		if (cost === null || !Number.isFinite(cost) || cost < 0) this.unknownCharges++;
-		else this.spent += cost;
-	}
-}
 export interface TrialPlan {
 	declarations: string[];
 	expectations?: string[];

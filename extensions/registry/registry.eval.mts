@@ -1,5 +1,4 @@
-import type { JsonValue } from "vitest-evals";
-import { defineSuite, type EvaluationSuite, type EvaluationCheck } from "../../evals/vitest-evals.mts";
+import { defineSuite, type EvaluationCheck, type EvaluationSuite, type JsonValue } from "../../evals/vitest-evals.mts";
 
 const noCall = (name: string): EvaluationCheck => ({
 	id: `no-${name.replaceAll("_", "-")}`,

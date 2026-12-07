@@ -15,18 +15,21 @@ import {
 	SettingsManager,
 	type PromptTemplate,
 } from "@earendil-works/pi-coding-agent";
-import type { JsonValue, TranscriptEvent, UsageSummary } from "vitest-evals";
-
 import type {
 	CheckResult,
 	EvaluationCase,
 	EvaluationCheck,
 	EvaluationLimits,
+	JsonValue,
 	Participant,
 	SubjectAdapter,
 	SubjectVariant,
 	ThinkingLevel,
+	TranscriptEvent,
+	UsageSummary,
 } from "../types.mts";
+
+export type { JsonValue, TranscriptEvent, UsageSummary } from "../types.mts";
 
 interface PiPromptResource {
 	name: string;

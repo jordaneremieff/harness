@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,10 +7,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { getSubjectAdapter } from "./adapters.mts";
-import { refineOperationalStatus, runCli, runExitCode } from "./cli.mts";
+import { refineOperationalStatus as classify, runCli, runExitCode } from "./cli.mts";
 import { createPlan, loadSuite, parseParticipant } from "./core.mts";
-import { buildReviewArtifact, buildRunCoverage, prepareRun, writeJson } from "./store.mts";
-import type { EvaluationSuite, OperationalStatus, RunState } from "./types.mts";
+import { writePiSuite } from "./fixture.mts";
+import { buildReviewArtifact, buildRunCoverage, listExecutionEvidence, prepareRun, writeJson } from "./store.mts";
+import type { OperationalStatus, RunState } from "./types.mts";
 
 async function captureCli(
 	args: string[],
@@ -36,61 +37,6 @@ async function captureCli(
 	}
 }
 
-function writePiSuite(
-	directory: string,
-	evaluationCase: EvaluationSuite["cases"][number],
-	extraCases: EvaluationSuite["cases"] = [],
-): string {
-	const path = join(directory, "fixture.eval.mts");
-	const suite: EvaluationSuite = {
-		schemaVersion: 1,
-		id: "preflight-fixture",
-		title: "Preflight fixture",
-		subject: {
-			adapter: "pi-sdk",
-			kind: "adhoc",
-			description: "Preflight fixture",
-			config: {},
-			variants: [{ id: "baseline", description: "Baseline", config: {} }],
-		},
-		cases: [evaluationCase, ...extraCases],
-		limits: {
-			wall: { runTimeoutMs: 10_000, executionTimeoutMs: 1_000 },
-			execution: { maxTotal: 8, maxTurnsEach: 1, maxOutputTokensEach: 32 },
-			cost: { currency: "USD", maxObserved: 0, enforcement: "observed-after-each-execution", hardCap: false },
-		},
-		authority: { requestedEffects: { providerNetwork: [], credentials: [], subject: [] } },
-		adjudication: { policy: "deterministic-only", criteria: [] },
-	};
-	writeFileSync(path, `export default ${JSON.stringify(suite)};\n`);
-	return path;
-}
-
-function evidenceDirectory(errors: Array<Array<{ type: string; message: string }>>): string {
-	const directory = mkdtempSync(join(tmpdir(), "evals-cli-test-"));
-	mkdirSync(join(directory, "executions"), { recursive: true });
-	const files: string[] = [];
-	for (const [index, executionErrors] of errors.entries()) {
-		const file = `execution-${index}.json`;
-		writeFileSync(join(directory, "executions", file), `${JSON.stringify({ result: { errors: executionErrors } })}\n`);
-		files.push(file);
-	}
-	writeFileSync(join(directory, "execution-files.json"), `${JSON.stringify({ files })}\n`);
-	return directory;
-}
-
-function classify(
-	errors: Array<Array<{ type: string; message: string }>>,
-	status: OperationalStatus = "failed",
-): OperationalStatus | undefined {
-	const directory = evidenceDirectory(errors);
-	try {
-		return refineOperationalStatus(directory, status);
-	} finally {
-		rmSync(directory, { recursive: true, force: true });
-	}
-}
-
 describe("CLI argument grammar", () => {
 	it("keeps suite paths and run IDs positional", async () => {
 		const suite = spawnSync(
@@ -109,7 +55,7 @@ describe("CLI argument grammar", () => {
 	it("rejects adapter-invalid checks during validate with case and check ids", async () => {
 		const directory = mkdtempSync(join(tmpdir(), "evals-cli-validation-"));
 		try {
-			const suitePath = writePiSuite(directory, {
+			const { path: suitePath } = writePiSuite(directory, {
 				id: "bad-case",
 				title: "Bad case",
 				input: { seed: [], prompt: "prompt" },
@@ -135,7 +81,7 @@ describe("CLI evidence navigation", () => {
 				input: { seed: [], prompt: "fixture-input-canary" },
 				checks: [{ id: "check", type: "contains-exact", config: { values: ["ok"] } }],
 			});
-			const suitePath = writePiSuite(root, caseFor("case-a"), [caseFor("case-b"), caseFor("not-planned")]);
+			const { path: suitePath } = writePiSuite(root, caseFor("case-a"), caseFor("case-b"), caseFor("not-planned"));
 			const { suite } = await loadSuite(suitePath);
 			const participant = parseParticipant("fixture/model:off");
 			const plan = createPlan(
@@ -176,12 +122,10 @@ describe("CLI evidence navigation", () => {
 			writeJson(join(prepared.directory, "execution-files.json"), { files });
 			prepared.state.phase = "terminal";
 			prepared.state.operational = { status: "partial", error: "operational-error-canary" };
-			prepared.state.coverage = buildRunCoverage(prepared.directory, plan);
+			const evidence = listExecutionEvidence(prepared.directory);
+			prepared.state.coverage = buildRunCoverage(evidence, plan);
 			writeJson(join(prepared.directory, "state.json"), prepared.state);
-			writeJson(
-				join(prepared.directory, "review.json"),
-				buildReviewArtifact(prepared.directory, suite, prepared.state),
-			);
+			writeJson(join(prepared.directory, "review.json"), buildReviewArtifact(evidence, suite, prepared.state));
 			const artifactFiles = [
 				"plan.json",
 				"state.json",
@@ -323,13 +267,8 @@ describe("refineOperationalStatus", () => {
 	});
 
 	it("keeps failed when no execution evidence exists", () => {
-		const directory = mkdtempSync(join(tmpdir(), "evals-cli-empty-"));
-		try {
-			assert.equal(refineOperationalStatus(directory, "failed"), "failed");
-			assert.equal(refineOperationalStatus(directory, "completed"), "completed");
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
-		}
+		assert.equal(classify([], "failed"), "failed");
+		assert.equal(classify([], "completed"), "completed");
 	});
 });
 

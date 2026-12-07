@@ -5,9 +5,8 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 
 import type { Message, Model } from "@earendil-works/pi-ai";
-import type { TranscriptEvent } from "vitest-evals";
 import { obj, str } from "@earendil-works/pi-schema";
-import type { EvaluationCase } from "../types.mts";
+import type { EvaluationCase, TranscriptEvent } from "../types.mts";
 import {
 	collectPiExecutionErrors,
 	limitModelOutput,

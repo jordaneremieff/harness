@@ -2,8 +2,9 @@
 
 This application plans, runs, and records maintained evaluations. Each suite
 names its adapter, subject, cases, checks, limits, requested effects and review
-policy. The CLI uses the explicitly named suite and loads Vitest only in the
-approved child process. See the [evaluation suite convention](../docs/conventions/evaluation-suites.md)
+policy. A suite runs in a controlled SDK child. A feature trial records choices
+without executing tools. Both hosts dispatch one approved execution at a time.
+See the [evaluation suite convention](../docs/conventions/evaluation-suites.md)
 for the import contract.
 
 ## Commands
@@ -117,13 +118,13 @@ entries (`action: "list"`). Record the prediction before collecting results.
 
 A plan records wall-time limits, execution limits, and an observed cost limit. For each execution, the Pi adapter gives the session a shallow copy of the resolved model whose `maxTokens` is the lower of the model ceiling and `maxOutputTokensEach`. Provider-reported output usage is still checked after execution as a backstop, and a provider `length` stop is recorded as limit exhaustion. Cost enforcement occurs after each execution. It is not a hard spend cap because one execution can cross the observed limit.
 
-Operational terminal states are `completed`, `partial`, `blocked`, `cancelled`, `timed_out`, and `failed`. A run is `partial` only when its child outcome is not clean and its recorded evidence contains both an execution with no errors and an execution with errors. When every recorded execution errors, the existing cause classification remains `blocked`, `cancelled`, `timed_out`, or `failed`. A `partial` run is operationally incomplete, and `run` exits nonzero for it.
+Operational terminal states are `completed`, `partial`, `blocked`, `cancelled`, `timed_out`, and `failed`. A run is `partial` when its child outcome is not clean and its receipts include both usable and errored executions. A cost stop after a usable execution is also `partial` when it leaves planned slots unstarted. Those slots have no receipts. When every recorded execution errors, the existing cause classification remains `blocked`, `cancelled`, `timed_out`, or `failed`. A `partial` run is operationally incomplete, and `run` exits nonzero for it.
 
 Quality states are `pass`, `fail`, `inconclusive`, and `not_assessed`. Operational success does not imply quality success. Human-required suites remain `not_assessed` until `adjudicate` records an immutable verdict. A `partial` run permits a human `pass` or `fail` only with `--scope usable-executions`; the adjudication records the exact usable execution identifiers covered by that verdict. An unscoped partial adjudication and any conclusive adjudication of a `blocked`, `cancelled`, `timed_out`, or `failed` run are rejected. Deterministic quality assignment remains limited to `completed` runs.
 
 ## Evidence and review
 
-Each run writes private evidence under `.evals/<run-id>/`, excluded from Git and npm install archives. Evidence includes the exact plan, state, generated Vitest config, bounded child logs, Vitest JSON, normalized executions, usage, errors, effective model data, and a review artifact. Terminal state and `review.json` both record coverage as `plannedExecutions`, `usableExecutions`, `excludedExecutions`, `usableExecutionIds`, and `exclusions`. Every exclusion carries its `executionId` and `errorTypes`; missing planned evidence is identified as `MissingExecutionEvidence`.
+Each run writes private evidence under `.evals/<run-id>/`, excluded from Git and npm install archives. Evidence includes the exact plan, state, bounded child logs, an execution manifest, receipts and a review artifact. Each receipt identifies its approved plan and execution, with the transcript, usage, errors and effective model data. If the receipts do not match the plan, the CLI records a failure and withholds coverage, review and adjudication. Otherwise terminal state and `review.json` both record coverage as `plannedExecutions`, `usableExecutions`, `excludedExecutions`, `usableExecutionIds`, and `exclusions`. Every exclusion carries its `executionId` and `errorTypes`; missing planned evidence is identified as `MissingExecutionEvidence`.
 
 `review.json` uses variant display labels and includes full synthetic fixture context. Entries with errors remain visible as `excluded`, including their outputs, normalized transcript events, usage, errors, and exclusion reason, but omit `checks` so those results cannot be treated as scored evidence. `variant-map.json` remains separate and appears in output only through `inspect --reveal`. Withholding that map does not make full inspection anonymous: execution identifiers include variant identifiers, state coverage repeats them, and evidence payloads can identify the variant.
 

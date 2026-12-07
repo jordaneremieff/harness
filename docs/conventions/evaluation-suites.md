@@ -11,7 +11,7 @@ Files directly under `extensions/<name>/` may use these exact package interfaces
 | Consumer | Producer | Supported use |
 |---|---|---|
 | `*.eval.mts` | `evals/vitest-evals.mts` | `defineSuite` defines a maintained suite. `defineExpectations` defines feature-local decision predicates. Import their types from the same interface. |
-| `*.test.mts` | `evals/subjects/pi-sdk.mts` | `piSdkAdapter.validate`, `piSdkAdapter.resolve`, and `runDeterministicChecks` validate suite resources and deterministic checks without model execution. |
+| `*.test.mts` | `evals/subjects/pi-sdk.mts` | `piSdkAdapter.validate`, `piSdkAdapter.resolve`, and `runDeterministicChecks` validate resources and checks without model execution. Import transcript event types for synthetic evidence from the same interface. |
 
 Use explicit relative imports. The slice checker matches the consumer and the
 resolved producer path. The allowance does not cover runtime modules, fixture

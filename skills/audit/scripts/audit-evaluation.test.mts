@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import type { JsonValue, TranscriptEvent } from "vitest-evals";
-import { piSdkAdapter, runDeterministicChecks } from "../../../evals/subjects/pi-sdk.mts";
+import {
+	piSdkAdapter,
+	runDeterministicChecks,
+	type JsonValue,
+	type TranscriptEvent,
+} from "../../../evals/subjects/pi-sdk.mts";
 import triggerSuite from "../audit-trigger.eval.mts";
 import outputSuite from "../audit-output.eval.mts";
 import baselineSuite from "../audit-baseline.eval.mts";

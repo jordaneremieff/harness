@@ -1,203 +1,230 @@
-import {
-	closeSync,
-	constants,
-	fstatSync,
-	mkdirSync,
-	openSync,
-	readFileSync,
-	realpathSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
+import { isDeepStrictEqual } from "node:util";
 import { runManagedChild } from "./process-boundary.mts";
-import type { EvaluationPlan, OperationalStatus } from "./types.mts";
+import { blindVariantLabels, plannedEvidenceSlots } from "./store.mts";
+import type {
+	EvaluationPlan,
+	ExecutionReceipt,
+	OperationalStatus,
+	SubjectExecution,
+	SubjectRunResult,
+} from "./types.mts";
 
 export const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
-const MAX_REPORT_BYTES = 64 * 1024 * 1024;
+export const MAX_RECEIPT_BYTES = 64 * 1024 * 1024;
+const maxOutputBytes = 8 * 1024 * 1024;
 
-function pinnedInstall(): { vitestEntry: string; reporterPath: string } {
-	const versions = [
-		[resolve(REPOSITORY_ROOT, "node_modules/vitest/package.json"), "4.1.12"],
-		[resolve(REPOSITORY_ROOT, "node_modules/vitest-evals/package.json"), "0.16.1"],
-	] as const;
-	for (const [path, expected] of versions) {
-		const version = (JSON.parse(readFileSync(path, "utf8")) as { version?: unknown }).version;
-		if (version !== expected)
-			throw new Error(`blocked: expected package version ${expected} at ${path}, found ${String(version)}`);
-	}
-	return {
-		vitestEntry: realpathSync(resolve(REPOSITORY_ROOT, "node_modules/vitest/vitest.mjs")),
-		reporterPath: realpathSync(resolve(REPOSITORY_ROOT, "node_modules/vitest-evals/dist/reporter.mjs")),
-	};
+export interface SuiteSummary {
+	planDigest: string;
+	executions: number;
+	stopped: string | null;
 }
 
 interface ChildOutcome {
 	status: OperationalStatus;
 	exitCode: number | null;
 	error?: string;
+	receiptError?: true;
+	receipts?: ExecutionReceipt[];
 }
 
-export function writeVitestConfig(directory: string, plan: EvaluationPlan): { configPath: string; reportPath: string } {
-	const reportPath = resolve(directory, "vitest.json");
-	const configPath = resolve(directory, "vitest.config.mts");
-	const runtimeDirectory = resolve(directory, "runtime");
-	mkdirSync(runtimeDirectory, { recursive: true, mode: 0o700 });
-	const { reporterPath } = pinnedInstall();
-	const source = `import { defineConfig } from "vitest/config";
-
-export default defineConfig({
-  root: ${JSON.stringify(REPOSITORY_ROOT)},
-  envDir: false,
-  cacheDir: ${JSON.stringify(resolve(runtimeDirectory, "cache"))},
-  test: {
-    include: [${JSON.stringify(realpathSync(plan.suite.path))}],
-    exclude: [],
-    environment: "node",
-    globals: false,
-    update: "none",
-    cache: false,
-    attachmentsDir: ${JSON.stringify(resolve(runtimeDirectory, "attachments"))},
-    isolate: true,
-    pool: "forks",
-    fileParallelism: false,
-    maxWorkers: 1,
-    maxConcurrency: 1,
-    retry: 0,
-    bail: 0,
-    allowOnly: false,
-    passWithNoTests: false,
-    dangerouslyIgnoreUnhandledErrors: false,
-    testTimeout: ${plan.limits.wall.executionTimeoutMs + 5_000},
-    reporters: [[${JSON.stringify(reporterPath)}, { reportLevel: "normal", isTTY: false }], "json"],
-    outputFile: { json: ${JSON.stringify(reportPath)} },
-  },
-});
-`;
-	writeFileSync(configPath, source, { mode: 0o600, flag: "wx" });
-	return { configPath, reportPath };
-}
-
-function buildChildEnvironment(plan: EvaluationPlan, parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	const environment: NodeJS.ProcessEnv = {};
-	for (const name of ["PATH", "TMPDIR", "LANG", "LC_ALL", "TERM", "NO_COLOR", "FORCE_COLOR"]) {
-		if (parent[name] !== undefined) environment[name] = parent[name];
-	}
-	if (plan.invocation.grant.credentialSources.home && parent.HOME !== undefined) environment.HOME = parent.HOME;
-	for (const name of plan.invocation.grant.credentialSources.environment) {
-		if (parent[name] === undefined) throw new Error(`Approved credential environment variable is not set: ${name}`);
-		environment[name] = parent[name];
-	}
-	environment.VITEST_EVALS_REPLAY_MODE = "off";
-	return environment;
-}
-
-interface VitestReport {
-	success?: boolean;
-	numTotalTests?: number;
-	testResults?: Array<{ name?: string; assertionResults?: unknown[] }>;
-}
-
-function errorMessage(error: unknown): string {
+function message(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-function readVitestReport(reportPath: string): { report: VitestReport } | { error: string } {
+export function readSuiteFile(path: string): Buffer {
+	const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 	try {
-		const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-		const descriptor = openSync(reportPath, constants.O_RDONLY | noFollow);
-		try {
-			const metadata = fstatSync(descriptor);
-			if (!metadata.isFile()) throw new Error("Vitest report must be a regular file");
-			if (metadata.size > MAX_REPORT_BYTES) throw new Error(`Vitest report exceeds ${MAX_REPORT_BYTES} bytes`);
-			const parsed: unknown = JSON.parse(readFileSync(descriptor, "utf8"));
-			if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-				throw new Error("Vitest report must be a JSON object");
-			}
-			return { report: parsed as VitestReport };
-		} finally {
-			closeSync(descriptor);
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > MAX_RECEIPT_BYTES) throw new Error("Invalid size or kind of suite evidence file");
+		const bytes = Buffer.allocUnsafe(stat.size + 1);
+		let offset = 0;
+		while (offset < bytes.length) {
+			const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+			if (!count) break;
+			offset += count;
+		}
+		if (offset !== stat.size) throw new Error("Suite evidence file changed size during the read");
+		return bytes.subarray(0, offset);
+	} finally {
+		closeSync(fd);
+	}
+}
+
+function optionalJson<T>(path: string): T | undefined {
+	try {
+		return JSON.parse(readSuiteFile(path).toString("utf8")) as T;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
+export function bytesDigest(bytes: string | Buffer): string {
+	return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function suiteLabels(directory: string, plan: EvaluationPlan): Record<string, string> {
+	const labels = blindVariantLabels(plan, basename(directory));
+	if (!isDeepStrictEqual(optionalJson(join(directory, "variant-map.json")), { variantToLabel: labels })) {
+		throw new Error("Blinded labels do not match the approved run");
+	}
+	return labels;
+}
+
+export function suiteExecution(
+	slot: ReturnType<typeof plannedEvidenceSlots>[number],
+	blindLabel: string,
+): SubjectExecution {
+	const { executionId, caseId, variantId, participant, repetition } = slot;
+	return { executionId, caseId, variantId, participantId: participant.id, repetition, blindLabel };
+}
+
+function environmentFor(plan: EvaluationPlan): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = Object.create(null);
+	for (const name of ["PATH", "TMPDIR", "LANG", "LC_ALL", "TERM", "NO_COLOR", "FORCE_COLOR"]) {
+		if (process.env[name] !== undefined) env[name] = process.env[name];
+	}
+	const { home, environment } = plan.invocation.grant.credentialSources;
+	if (home && process.env.HOME !== undefined) env.HOME = process.env.HOME;
+	for (const name of environment) {
+		if (process.env[name] === undefined)
+			throw new Error(`Approved credential environment variable is not set: ${name}`);
+		env[name] = process.env[name];
+	}
+	return env;
+}
+
+type Slot = ReturnType<typeof plannedEvidenceSlots>[number];
+
+function checkReceipt(r: ExecutionReceipt, slot: Slot, plan: EvaluationPlan, runId: string, label: string): void {
+	if (
+		r.planDigest !== plan.digest ||
+		r.runId !== runId ||
+		r.case?.id !== slot.caseId ||
+		!isDeepStrictEqual(r.execution, suiteExecution(slot, label)) ||
+		!isDeepStrictEqual(r.participant, slot.participant)
+	) {
+		throw new Error("Execution receipt does not match its approved slot");
+	}
+	const result = r.result;
+	if (
+		!Array.isArray(result?.errors) ||
+		!Array.isArray(result.events) ||
+		!Array.isArray(result.output?.checks) ||
+		typeof result.usage?.provider !== "string" ||
+		typeof result.usage.model !== "string" ||
+		!Object.hasOwn(result.output, "value") ||
+		!Object.hasOwn(result.output, "effective")
+	) {
+		throw new Error("Malformed execution result");
+	}
+	const checks = plan.cases.find(({ id }) => id === slot.caseId)?.checks ?? [];
+	if (!result.errors.length && !validChecks(result.output.checks, checks))
+		throw new Error("Execution checks do not match the plan");
+	if (result.errors.some((error) => !error || typeof error.type !== "string" || !error.type)) {
+		throw new Error("Malformed execution error");
+	}
+}
+
+function validChecks(
+	actual: SubjectRunResult["output"]["checks"],
+	expected: EvaluationPlan["cases"][number]["checks"],
+): boolean {
+	return (
+		actual.length === expected.length &&
+		expected.every(
+			(check, i) =>
+				actual[i]?.checkId === check.id && actual[i]?.type === check.type && typeof actual[i]?.passed === "boolean",
+		)
+	);
+}
+
+export function inspectSuiteReceipts(directory: string, plan: EvaluationPlan, settled: boolean) {
+	const slots = plannedEvidenceSlots(plan);
+	const labels = suiteLabels(directory, plan);
+	const manifest = optionalJson<{ files: string[] }>(join(directory, "execution-files.json"));
+	const files = manifest === undefined ? [] : manifest?.files;
+	if (!Array.isArray(files) || files.length > slots.length || new Set(files).size !== files.length)
+		throw new Error("Invalid execution receipt manifest");
+	const expected = new Map(slots.slice(0, files.length).map((slot) => [`${slot.executionId}.json`, slot]));
+	const receipts = files.map((file) => {
+		const slot = expected.get(file);
+		if (!slot) throw new Error("Unexpected execution receipt");
+		const receipt = optionalJson<ExecutionReceipt>(join(directory, "executions", file));
+		if (!receipt) throw new Error("Missing or malformed listed execution receipt");
+		checkReceipt(receipt, slot, plan, basename(directory), labels[slot.variantId]);
+		return receipt;
+	});
+	if (settled) checkReceiptFiles(directory, files);
+	return { planned: slots.length, receipts };
+}
+
+function checkReceiptFiles(directory: string, files: string[]): void {
+	const expected = new Set(files);
+	try {
+		const entries = readdirSync(join(directory, "executions"));
+		if (entries.length !== expected.size || entries.some((name) => !expected.has(name))) {
+			throw new Error("Execution files do not match the receipt manifest");
 		}
 	} catch (error) {
-		return { error: `Vitest JSON is invalid: ${errorMessage(error)}` };
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT" || expected.size) throw error;
 	}
 }
 
-function resolveReportedFiles(
-	testResults: Array<{ name?: string }>,
-	expectedFile: string,
-): { requested: string; reported: string[] } | { error: string } {
-	try {
-		return {
-			requested: realpathSync(expectedFile),
-			reported: testResults.map((result) => {
-				if (typeof result.name !== "string") throw new Error("Vitest JSON contains a result without a file name.");
-				return realpathSync(result.name);
-			}),
-		};
-	} catch (error) {
-		return { error: `Vitest file-set validation failed: ${errorMessage(error)}` };
-	}
-}
-
-function classifyVitestExit(exitCode: number | null, success: boolean): ChildOutcome {
-	if (exitCode === 0 && success) return { status: "completed", exitCode };
-	if (exitCode === 1 && !success)
-		return { status: "failed", exitCode, error: "One or more operational eval executions failed." };
-	if (exitCode === 1 && success) {
-		return { status: "failed", exitCode, error: "Vitest exited with code 1 despite a successful JSON report." };
-	}
-	return {
-		status: "failed",
-		exitCode,
-		error: `Vitest and its JSON report disagree (exit ${exitCode}, success ${success}).`,
-	};
-}
-
-export function validateVitestReport(
-	reportPath: string,
-	expectedFile: string,
-	expectedExecutions: number,
-	exitCode: number | null,
+function terminalStatus(
+	directory: string,
+	plan: EvaluationPlan,
+	child: ManagedChild,
+	inventory: Inventory,
 ): ChildOutcome {
-	const read = readVitestReport(reportPath);
-	if ("error" in read) return { status: "failed", exitCode, error: read.error };
-	const report = read.report;
-	if (typeof report.success !== "boolean" || !Array.isArray(report.testResults)) {
-		return { status: "failed", exitCode, error: "Vitest JSON is missing required result fields." };
-	}
-	const files = resolveReportedFiles(report.testResults, expectedFile);
-	if ("error" in files) return { status: "failed", exitCode, error: files.error };
-	if (files.reported.length !== 1 || files.reported[0] !== files.requested) {
-		return {
-			status: "failed",
-			exitCode,
-			error: `Vitest reported an unexpected file set: ${JSON.stringify(files.reported)}`,
-		};
-	}
-	const assertionCount = report.testResults.reduce(
-		(total, result) => total + (result.assertionResults?.length ?? 0),
-		0,
-	);
-	if (report.numTotalTests !== expectedExecutions || assertionCount !== expectedExecutions) {
-		return {
-			status: "failed",
-			exitCode,
-			error: `Vitest reported ${report.numTotalTests}/${assertionCount} tests; expected ${expectedExecutions}.`,
-		};
-	}
-	return classifyVitestExit(exitCode, report.success);
+	const { exitCode, cancellation, signal, spawnError } = child;
+	const { receipts, planned } = inventory;
+	const end = (status: OperationalStatus, error?: string) => ({ status, exitCode, receipts, error });
+	if (cancellation === "watchdog") return end("timed_out", "The parent run watchdog expired.");
+	if (cancellation === "parent_signal") return end("cancelled", "The caller cancelled the suite process group.");
+	if (spawnError || cancellation === "io_error" || (signal && signal !== "SIGKILL"))
+		return end("failed", spawnError ?? `The suite child ended with signal ${signal}.`);
+	const summary = optionalJson<SuiteSummary>(join(directory, "suite-result.json"));
+	if (exitCode === 2 && summary === undefined && !receipts.length)
+		return end("blocked", "Child refused the approved suite plan; see suite.stderr.log.");
+	if (!summary || summary.planDigest !== plan.digest || summary.executions !== receipts.length)
+		throw new Error("Child termination record does not match the receipts; see suite.stderr.log.");
+	if (summary.stopped === "execution-timeout" && (exitCode === 0 || exitCode === 124 || signal === "SIGKILL"))
+		return end("timed_out", "An execution exceeded its wall-time limit.");
+	if (exitCode !== 0) return end("failed", "The suite child did not exit normally.");
+	return { ...dispatchOutcome(summary.stopped, receipts, planned), exitCode, receipts };
 }
 
-async function runChildProcess(args: {
-	directory: string;
-	plan: EvaluationPlan;
-	environment: NodeJS.ProcessEnv;
-	vitestEntry: string;
-	configPath: string;
-}): Promise<{ child: Awaited<ReturnType<typeof runManagedChild>> } | ChildOutcome> {
+function dispatchOutcome(
+	stopped: string | null,
+	receipts: ExecutionReceipt[],
+	planned: number,
+): Pick<ChildOutcome, "status" | "error"> {
+	if (stopped === "deadline") return { status: "timed_out", error: "The dispatch deadline expired." };
+	const usable = receipts.filter(({ result }) => !result.errors.length).length;
+	if (receipts.length < planned && stopped === "cost")
+		return { status: usable ? "partial" : "blocked", error: "The observed cost limit stopped further executions." };
+	if (receipts.length !== planned || (stopped !== null && stopped !== "cost"))
+		throw new Error("The suite did not account for the approved execution slots.");
+	return usable === planned ? { status: "completed" } : { status: "failed", error: "One or more executions failed." };
+}
+
+type ManagedChild = Awaited<ReturnType<typeof runManagedChild>>;
+type Inventory = ReturnType<typeof inspectSuiteReceipts>;
+
+export async function runSuiteChild(directory: string, plan: EvaluationPlan): Promise<ChildOutcome> {
+	const path = resolve(directory);
+	let environment: NodeJS.ProcessEnv;
+	try {
+		environment = environmentFor(plan);
+		plannedEvidenceSlots(plan);
+	} catch (error) {
+		return { status: "blocked", exitCode: null, error: message(error) };
+	}
 	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	process.once("SIGINT", cancel);
@@ -205,73 +232,32 @@ async function runChildProcess(args: {
 	try {
 		const child = await runManagedChild({
 			executable: process.execPath,
-			args: [args.vitestEntry, "run", "--config", args.configPath, "--root", REPOSITORY_ROOT, "--no-color"],
+			args: [
+				fileURLToPath(new URL("./suite-child.mts", import.meta.url)),
+				path,
+				bytesDigest(`${JSON.stringify(plan, null, 2)}\n`),
+			],
 			cwd: REPOSITORY_ROOT,
-			env: args.environment,
-			stdoutPath: resolve(args.directory, "vitest.stdout.log"),
-			stderrPath: resolve(args.directory, "vitest.stderr.log"),
-			maxOutputBytes: MAX_OUTPUT_BYTES,
-			watchdogMs: args.plan.limits.wall.runTimeoutMs,
+			env: environment,
+			stdoutPath: join(path, "suite.stdout.log"),
+			stderrPath: join(path, "suite.stderr.log"),
+			maxOutputBytes,
+			watchdogMs: plan.limits.wall.runTimeoutMs,
 			terminationGraceMs: 5_000,
 			killWaitMs: 2_000,
 			signal: controller.signal,
 		});
-		return { child };
+		try {
+			const settled =
+				!child.cancellation && (child.exitCode === 0 || child.exitCode === 124 || child.signal === "SIGKILL");
+			return terminalStatus(path, plan, child, inspectSuiteReceipts(path, plan, settled));
+		} catch (error) {
+			return { status: "failed", exitCode: child.exitCode, error: message(error), receiptError: true };
+		}
 	} catch (error) {
-		return { status: "failed", exitCode: null, error: errorMessage(error) };
+		return { status: "failed", exitCode: null, error: message(error) };
 	} finally {
 		process.removeListener("SIGINT", cancel);
 		process.removeListener("SIGTERM", cancel);
 	}
-}
-
-export async function runVitestChild(
-	directory: string,
-	plan: EvaluationPlan,
-	labelsPath: string,
-): Promise<ChildOutcome> {
-	let launch: { vitestEntry: string; configPath: string; reportPath: string };
-	try {
-		const install = pinnedInstall();
-		const config = writeVitestConfig(directory, plan);
-		launch = { vitestEntry: install.vitestEntry, configPath: config.configPath, reportPath: config.reportPath };
-	} catch (error) {
-		const message = errorMessage(error);
-		return { status: message.startsWith("blocked:") ? "blocked" : "failed", exitCode: null, error: message };
-	}
-	let environment: NodeJS.ProcessEnv;
-	try {
-		environment = buildChildEnvironment(plan);
-	} catch (error) {
-		return { status: "blocked", exitCode: null, error: errorMessage(error) };
-	}
-	environment.HARNESS_EVAL_PLAN_PATH = join(directory, "plan.json");
-	environment.HARNESS_EVAL_RUN_DIRECTORY = directory;
-	environment.HARNESS_EVAL_LABELS_PATH = labelsPath;
-	const result = await runChildProcess({
-		directory,
-		plan,
-		environment,
-		vitestEntry: launch.vitestEntry,
-		configPath: launch.configPath,
-	});
-	if (!("child" in result)) return result;
-	const child = result.child;
-	if (child.cancellation === "watchdog")
-		return { status: "timed_out", exitCode: child.exitCode, error: "The parent run watchdog expired." };
-	if (child.cancellation === "parent_signal")
-		return { status: "cancelled", exitCode: child.exitCode, error: "The caller cancelled the Vitest process group." };
-	if (child.cancellation === "io_error" || child.spawnError || child.signal) {
-		return {
-			status: "failed",
-			exitCode: child.exitCode,
-			error: child.spawnError ?? `Vitest ended with signal ${child.signal}`,
-		};
-	}
-	return validateVitestReport(
-		launch.reportPath,
-		plan.suite.path,
-		plan.cases.length * plan.variants.length * plan.participants.length * plan.invocation.repetitions,
-		child.exitCode,
-	);
 }

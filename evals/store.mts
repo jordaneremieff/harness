@@ -15,6 +15,7 @@ import type {
 	AdjudicationRecord,
 	EvaluationPlan,
 	EvaluationSuite,
+	ExecutionReceipt,
 	Participant,
 	QualityStatus,
 	RunCoverage,
@@ -35,10 +36,12 @@ function runDirectory(evidenceRoot: string, runId: string): string {
 	return join(resolve(evidenceRoot), runId);
 }
 
-export function writeJson(path: string, value: unknown): void {
-	mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+export function writeJson(path: string, value: unknown, maxBytes = Infinity): void {
+	const text = `${JSON.stringify(value, null, 2)}\n`;
+	if (Buffer.byteLength(text) > maxBytes) throw new Error("Evaluation evidence exceeds its byte limit");
+	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
 	const temporary = `${path}.${process.pid}.tmp`;
-	writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+	writeFileSync(temporary, text, { mode: 0o600 });
 	renameSync(temporary, path);
 	chmodSync(path, 0o600);
 }
@@ -81,7 +84,9 @@ export function prepareRun(
 	return { runId, directory, state };
 }
 
-export function listExecutionEvidence(directory: string): Array<Record<string, unknown>> {
+type StoredExecutionEvidence = Pick<ExecutionReceipt, "execution" | "participant" | "result">;
+
+export function listExecutionEvidence(directory: string): StoredExecutionEvidence[] {
 	const manifestPath = join(directory, "execution-files.json");
 	if (!existsSync(manifestPath)) return [];
 	const manifest = readJson<unknown>(manifestPath);
@@ -97,20 +102,8 @@ export function listExecutionEvidence(directory: string): Array<Record<string, u
 		if (typeof file !== "string" || basename(file) !== file || !file.endsWith(".json")) {
 			throw new Error(`Invalid execution evidence path: ${String(file)}`);
 		}
-		return readJson<Record<string, unknown>>(join(directory, "executions", file));
+		return readJson<StoredExecutionEvidence>(join(directory, "executions", file));
 	});
-}
-
-interface StoredExecutionEvidence {
-	execution: { executionId: string; caseId: string; blindLabel: string; repetition: number };
-	case: { id: string; title: string; reviewMetadata?: unknown };
-	participant: unknown;
-	result: {
-		output: { value: unknown; effective: unknown; checks: unknown };
-		events: unknown;
-		usage: unknown;
-		errors: unknown;
-	};
 }
 
 function executionErrorTypes(errors: unknown): string[] {
@@ -134,37 +127,26 @@ interface PlannedEvidenceSlot {
 	repetition: number;
 }
 
-function plannedEvidenceSlots(plan: EvaluationPlan): PlannedEvidenceSlot[] {
+export function plannedEvidenceSlots(plan: EvaluationPlan): PlannedEvidenceSlot[] {
 	const slots: PlannedEvidenceSlot[] = [];
-	for (const evaluationCase of plan.cases) {
+	for (const { id: caseId } of plan.cases) {
 		for (const participant of plan.participants) {
+			const { provider, model, thinking } = participant;
 			for (let repetition = 1; repetition <= plan.invocation.repetitions; repetition += 1) {
-				for (const variant of plan.variants) {
-					slots.push({
-						executionId: [
-							evaluationCase.id,
-							participant.provider,
-							participant.model,
-							participant.thinking,
-							repetition,
-							variant.id,
-						]
-							.join("--")
-							.replace(/[^a-zA-Z0-9._-]/g, "_"),
-						caseId: evaluationCase.id,
-						variantId: variant.id,
-						participant,
-						repetition,
-					});
+				for (const { id: variantId } of plan.variants) {
+					const parts = [caseId, provider, model, thinking, repetition, variantId];
+					const executionId = parts.join("--").replace(/[^a-zA-Z0-9._-]/g, "_");
+					slots.push({ executionId, caseId, variantId, participant, repetition });
 				}
 			}
 		}
 	}
+	if (new Set(slots.map((slot) => slot.executionId)).size !== slots.length)
+		throw new Error("Approved executions must have distinct receipt IDs");
 	return slots;
 }
 
-function executionEvidenceById(directory: string): Map<string, StoredExecutionEvidence> {
-	const evidence = listExecutionEvidence(directory) as unknown as StoredExecutionEvidence[];
+function executionEvidenceById(evidence: StoredExecutionEvidence[]) {
 	return new Map(
 		evidence
 			.filter((entry) => typeof entry.execution?.executionId === "string")
@@ -197,16 +179,15 @@ function coverageForSlots(
 	};
 }
 
-export function buildRunCoverage(directory: string, plan: EvaluationPlan): RunCoverage {
-	return coverageForSlots(plannedEvidenceSlots(plan), executionEvidenceById(directory));
+export function buildRunCoverage(evidence: StoredExecutionEvidence[], plan: EvaluationPlan): RunCoverage {
+	return coverageForSlots(plannedEvidenceSlots(plan), executionEvidenceById(evidence));
 }
 
 export function buildReviewArtifact(
-	directory: string,
+	evidence: StoredExecutionEvidence[],
 	suite: EvaluationSuite,
 	state: RunState,
 ): Record<string, unknown> {
-	const evidence = listExecutionEvidence(directory) as unknown as StoredExecutionEvidence[];
 	const usableExecutionIds = state.coverage ? new Set(state.coverage.usableExecutionIds) : undefined;
 	const exclusions = new Map(state.coverage?.exclusions.map((value) => [value.executionId, value]) ?? []);
 	return {
@@ -327,7 +308,7 @@ function inspectEvidenceView(
 	if (review !== undefined) assertInspectionReview(review);
 	const cases = plan.cases.filter((value) => selected.size === 0 || selected.has(value.id));
 	const slots = plannedEvidenceSlots(plan);
-	const evidenceById = executionEvidenceById(directory);
+	const evidenceById = executionEvidenceById(listExecutionEvidence(directory));
 	const missing = new Set(slots.filter((slot) => !evidenceById.has(slot.executionId)).map((slot) => slot.executionId));
 	const coverage = coverageForSlots(slots, evidenceById);
 	const exclusions = new Map(coverage.exclusions.map((entry) => [entry.executionId, entry.errorTypes]));
@@ -399,6 +380,11 @@ export function inspectRun(
 		throw new Error("--summary cannot be combined with --reveal; use full inspection to reveal variants");
 	const directory = runDirectory(evidenceRoot, runId);
 	const state = readJson<RunState>(join(directory, "state.json"));
+	if (state.operational.receiptError) {
+		if (options.summary || options.caseIds?.length)
+			throw new Error("Invalid receipts: no evidence inventory is available");
+		return { state };
+	}
 	const review = existsSync(join(directory, "review.json"))
 		? readJson<InspectionReview>(join(directory, "review.json"))
 		: undefined;
@@ -461,6 +447,7 @@ export function adjudicateRun(
 	const directory = runDirectory(evidenceRoot, runId);
 	const state = readJson<RunState>(join(directory, "state.json"));
 	if (state.phase !== "terminal") throw new Error("Only a terminal run can be adjudicated");
+	if (state.operational.receiptError) throw new Error("A run with invalid receipts cannot be adjudicated");
 	const coveredExecutionIds = resolveAdjudicationScope(state, verdict, scope);
 	if (state.quality.adjudicationFile || existsSync(join(directory, "adjudication.json"))) {
 		throw new Error("This run already has an adjudication; adjudication records are immutable");

@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import type { TranscriptEvent } from "vitest-evals";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { piSdkAdapter, runDeterministicChecks } from "../../evals/subjects/pi-sdk.mts";
+import { piSdkAdapter, runDeterministicChecks, type TranscriptEvent } from "../../evals/subjects/pi-sdk.mts";
 import suite from "./commands.eval.mts";
 import evaluationExtension, { evaluationSource } from "./evaluation.ts";
 

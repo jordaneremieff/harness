@@ -4,18 +4,18 @@ import { pathToFileURL } from "node:url";
 
 import { getSubjectAdapter } from "./adapters.mts";
 import { createPlan, loadSuite, parseParticipant } from "./core.mts";
-import { REPOSITORY_ROOT, runVitestChild } from "./runner.mts";
+import { REPOSITORY_ROOT, runSuiteChild } from "./runner.mts";
 import {
 	adjudicateRun,
 	buildReviewArtifact,
 	buildRunCoverage,
 	deleteRun,
 	inspectRun,
-	listExecutionEvidence,
+	plannedEvidenceSlots,
 	prepareRun,
 	writeJson,
 } from "./store.mts";
-import type { EvaluationPlan, InvocationGrant, QualityStatus, RunState } from "./types.mts";
+import type { EvaluationPlan, InvocationGrant, OperationalStatus, QualityStatus, RunState } from "./types.mts";
 
 interface ParsedArguments {
 	command: string;
@@ -146,6 +146,7 @@ async function planned(
 		caseIds: values(parsed, "case"),
 		variantIds: values(parsed, "variant"),
 	});
+	plannedEvidenceSlots(plan);
 	return { plan, suite: loaded.suite };
 }
 
@@ -175,37 +176,23 @@ Inspect --summary omits evidence payloads. Inspect --case selects planned cases 
 }
 
 export function refineOperationalStatus(
-	directory: string,
-	status: RunState["operational"]["status"],
-): RunState["operational"]["status"] {
-	if (!status || status === "completed") return status;
-	const evidence = listExecutionEvidence(directory) as Array<{
-		result?: { errors?: Array<{ type?: string }> };
-	}>;
-	const hasUsableExecution = evidence.some(
-		(entry) => Array.isArray(entry.result?.errors) && entry.result.errors.length === 0,
-	);
-	const hasErroredExecution = evidence.some(
-		(entry) => Array.isArray(entry.result?.errors) && entry.result.errors.length > 0,
-	);
-	if (hasUsableExecution && hasErroredExecution) return "partial";
-	if (status !== "failed") return status;
-	const types = evidence.flatMap((entry) => entry.result?.errors?.map((error) => error.type ?? "Error") ?? []);
-	if (types.length === 0) return "failed";
-	const groups = new Set(
-		types.map((type) => {
+	errors: Record<string, unknown>[][],
+	status: OperationalStatus = "failed",
+): OperationalStatus {
+	if (status === "completed") return status;
+	const all = errors.flat();
+	if (all.length && errors.some((group) => !group.length)) return "partial";
+	if (status !== "failed" || !all.length) return status;
+	const causes = new Set(
+		all.map(({ type }): OperationalStatus => {
 			if (type === "Timeout") return "timed_out";
 			if (type === "Cancelled" || type === "CancellationError") return "cancelled";
-			// A provider rejection is an external refusal of an approved request:
-			// the harness machinery itself did not fail.
-			if (type === "AssistantError" || type === "AssistantStopReason") return "blocked";
-			if (type === "Blocked" || type === "BlockedError") return "blocked";
+			if (type === "AssistantError" || type === "AssistantStopReason" || type === "Blocked" || type === "BlockedError")
+				return "blocked";
 			return "failed";
 		}),
 	);
-	if (groups.has("failed")) return "failed";
-	if (groups.size === 1) return [...groups][0] as RunState["operational"]["status"];
-	return "failed";
+	return causes.size === 1 ? [...causes][0] : "failed";
 }
 
 async function executeRun(parsed: ParsedArguments, evidenceRoot: string): Promise<Record<string, unknown>> {
@@ -217,44 +204,28 @@ async function executeRun(parsed: ParsedArguments, evidenceRoot: string): Promis
 	state.phase = "running";
 	state.operational.startedAt = new Date().toISOString();
 	writeJson(join(prepared.directory, "state.json"), state);
-	let outcome: Awaited<ReturnType<typeof runVitestChild>>;
-	try {
-		outcome = await runVitestChild(prepared.directory, plan, join(prepared.directory, "variant-map.json"));
-	} catch (error) {
-		outcome = {
-			status: "failed",
-			exitCode: null,
-			error: error instanceof Error ? error.message : String(error),
-		};
-	}
+	const { receipts = [], ...outcome } = await runSuiteChild(prepared.directory, plan);
 	state.phase = "terminal";
-	const coverage = buildRunCoverage(prepared.directory, plan);
-	state.coverage = coverage;
-	const operationalStatus = refineOperationalStatus(prepared.directory, outcome.status);
-	state.operational = {
-		...state.operational,
-		status: operationalStatus,
-		finishedAt: new Date().toISOString(),
-		exitCode: outcome.exitCode,
-		...(outcome.error ? { error: outcome.error } : {}),
-	};
-	if (suite.adjudication.policy === "deterministic-only" && outcome.status === "completed") {
-		const evidence = listExecutionEvidence(prepared.directory) as Array<{
-			execution?: { executionId?: string };
-			result?: { output?: { checks?: Array<{ passed?: boolean }> } };
-		}>;
-		const usableIds = new Set(coverage.usableExecutionIds);
-		const usableEvidence = evidence.filter(
-			(entry) => entry.execution?.executionId !== undefined && usableIds.has(entry.execution.executionId),
-		);
-		const passed =
-			coverage.usableExecutions === coverage.plannedExecutions &&
-			usableEvidence.length === coverage.usableExecutions &&
-			usableEvidence.every((entry) => entry.result?.output?.checks?.every((check) => check.passed) === true);
-		state.quality.status = passed ? "pass" : "fail";
+	state.operational = { ...state.operational, ...outcome, finishedAt: new Date().toISOString() };
+	try {
+		if (!outcome.receiptError) {
+			state.coverage = buildRunCoverage(receipts, plan);
+			state.operational.status = refineOperationalStatus(
+				receipts.map(({ result }) => result.errors),
+				outcome.status,
+			);
+			if (suite.adjudication.policy === "deterministic-only" && state.operational.status === "completed") {
+				const passed = receipts.every(({ result }) => result.output.checks.every((check) => check.passed));
+				state.quality.status = passed ? "pass" : "fail";
+			}
+			writeJson(join(prepared.directory, "review.json"), buildReviewArtifact(receipts, suite, state));
+		}
+	} catch (error) {
+		delete state.coverage;
+		state.quality = { status: "not_assessed" };
+		state.operational = { ...state.operational, status: "failed", receiptError: true, error: String(error) };
 	}
 	writeJson(join(prepared.directory, "state.json"), state);
-	writeJson(join(prepared.directory, "review.json"), buildReviewArtifact(prepared.directory, suite, state));
 	return { runId: prepared.runId, directory: prepared.directory, planDigest: plan.digest, state };
 }
 

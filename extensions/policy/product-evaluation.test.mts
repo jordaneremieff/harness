@@ -10,8 +10,7 @@ import {
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { compile } from "@earendil-works/pi-schema";
-import type { TranscriptEvent } from "vitest-evals";
-import { piSdkAdapter, runDeterministicChecks } from "../../evals/subjects/pi-sdk.mts";
+import { piSdkAdapter, runDeterministicChecks, type TranscriptEvent } from "../../evals/subjects/pi-sdk.mts";
 import { DEFAULT_LIMITS, PACKAGE_CATALOG } from "./catalog.ts";
 import { proposalRevision, RuleRegistry } from "./local-rules.ts";
 import { packageRowRevision } from "./rule.ts";
