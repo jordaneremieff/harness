@@ -22,9 +22,12 @@ Investigate directly or involve other agents where they improve the evidence.
 
 ## 1. Frame the question
 
-Extract these from the request and the current conversation. Ask the operator
-only when the target is missing or a permission has competing consequential
-readings.
+Extract these from the request and the current conversation. If the target is
+unclear, inspect the closest authorised sources first: for example, a named
+record, a repository, or a retained decision. Bound the read to the clues that
+separate the plausible targets. Ask one focused question only if materially
+different targets remain or the next step needs an input or grant only the
+operator can give. Continue any authorised work that does not depend on it.
 
 - **Question:** the exact thing to answer, and the decision it supports.
 - **Done when:** two to four checkable success criteria, such as "root cause

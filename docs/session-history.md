@@ -29,7 +29,9 @@ path in the stored role under the harness package root.
 
 Send new work to `@session-history` with `agent_send` and `mode: "followUp"`.
 Subsequent requests supply their purpose, source window, restrictions, and
-result consumer, not the corpus brief again. A standing expert means retained
+result consumer, not the corpus brief again. If the session is not named, send
+the expert the available clues and a bounded starting window instead of asking
+the operator for a session ID. A standing expert means retained
 identity and knowledge, not continuous execution: add no polling, timer, fixed
 roster, or background miner. Do not reuse the expert when the request requires
 independent judgment or its current work conflicts with the request.
@@ -38,6 +40,13 @@ independent judgment or its current work conflicts with the request.
 
 Select the smallest source set that answers the question. For activity audits
 and counts, use the [audit skill](../skills/audit/SKILL.md).
+
+For an unclear historical reference, use a bounded search of the relevant
+public reader or authorised local index. Narrow by the available clues, such
+as a phrase, date, project, or branch, then read only the records necessary to
+distinguish the matches. Ask one focused question only if the remaining matches
+would materially change the answer or the operator alone can supply a required
+fact or grant. Report any useful findings that do not depend on that answer.
 
 ### Primary session JSONL
 

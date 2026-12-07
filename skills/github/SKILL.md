@@ -34,15 +34,17 @@ Identify these values from the request or current context:
 - desired fields or code region;
 - whether the result must be complete or only representative.
 
-Use an explicit `HOST/OWNER/REPO`, `OWNER/REPO`, or URL when available. In a repository, resolve the target once:
+Use an explicit `HOST/OWNER/REPO`, `OWNER/REPO`, or URL when available. For an unclear single-repository request, compare the host and repository path in the current checkout's local Git remotes with the request's links and names. Stop once these clues identify the target. If the target is still unknown or materially different targets remain, ask one focused question before fetching from any candidate. Do not let `gh` choose between a fork and an upstream repository.
+
+Set the retrieval bound in section 3 before the first remote read. If the task needs authorised private or organisation data, check `gh auth status --active --hostname HOST` once for the resolved host. If authentication fails, report the access boundary. Ask only for the specific input or grant the operator alone can supply. Do not present an empty result as proof of absence.
+
+Set `repository` to the resolved `HOST/OWNER/REPO`. Verify the selected repository and default branch explicitly:
 
 ```bash
-gh repo view --json nameWithOwner,url,defaultBranchRef --jq '{repo:.nameWithOwner,url,defaultBranch:.defaultBranchRef.name}'
+gh repo view "$repository" --json nameWithOwner,url,defaultBranchRef --jq '{repo:.nameWithOwner,url,defaultBranch:.defaultBranchRef.name}'
 ```
 
-After resolution, pass `--repo OWNER/REPO` to domain commands. For API placeholders, set `GH_REPO=OWNER/REPO` for the command. If two repositories remain plausible, ask before retrieval.
-
-Check `gh auth status --active` once when the task needs private or organization data. If authentication fails, report the access boundary. Do not present an empty result as proof of absence.
+Pass the verified target to domain commands with `--repo HOST/OWNER/REPO`. For repository API calls, pass `--hostname HOST` to `gh api`. Set `GH_REPO` to the verified target if the endpoint uses repository placeholders.
 
 ## 2. Select the least-cost source
 
@@ -94,7 +96,7 @@ For each load-bearing code claim:
 1. Resolve the mutable ref to a commit SHA.
 2. Fetch the exact file or object at that SHA.
 3. Record the file path and exact line range.
-4. Link to `https://github.com/OWNER/REPO/blob/SHA/PATH#Lx-Ly`.
+4. Append `/blob/SHA/PATH#Lx-Ly` to the verified repository URL.
 5. If versions differ, compare the exact SHAs rather than branch labels.
 
 For lists and streams, record:
