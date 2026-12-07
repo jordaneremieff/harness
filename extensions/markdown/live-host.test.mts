@@ -29,8 +29,8 @@ import {
 	type LiveConfig,
 	type LivePane,
 	type LiveState,
-	readLiveConfig,
 	PANE_PROTOCOL,
+	readLiveConfig,
 } from "./live-protocol.ts";
 import { responseDigest } from "./responses.ts";
 import { connectTestPane } from "./test-live-pane.mts";
@@ -418,8 +418,8 @@ test("an ordinary reload requires both the original manager and its unchanged se
 		await replacement.event("session_shutdown", { reason: "quit" });
 	}
 });
-test("reload sends one notice for an Ask without exact retained input or native destination proof", async (t) => {
-	for (const gap of ["missing entry", "changed message", "duplicate key", "missing destination"] as const) {
+test("reload sends one notice for an Ask with an inexact entry or without native destination proof", async (t) => {
+	for (const gap of ["changed message", "duplicate key", "missing destination"] as const) {
 		await t.test(gap, async () => {
 			const old = ordinaryMock();
 			const fresh = ordinaryMock(old.manager);
@@ -434,15 +434,13 @@ test("reload sends one notice for an Ask without exact retained input or native 
 				await post(config, "/connect", binding);
 				assert.equal((await post(config, "/prompt", prompt)).status, "requested");
 				const [{ content, customType, display, details }] = old.sent.map(([message]) => message);
-				if (gap !== "missing entry") {
-					old.manager.appendCustomMessageEntry(
-						customType,
-						gap === "changed message" ? "Different text" : content,
-						display,
-						details,
-					);
-					if (gap === "duplicate key") old.manager.appendCustomMessageEntry(customType, content, display, details);
-				}
+				old.manager.appendCustomMessageEntry(
+					customType,
+					gap === "changed message" ? "Different text" : content,
+					display,
+					details,
+				);
+				if (gap === "duplicate key") old.manager.appendCustomMessageEntry(customType, content, display, details);
 				await old.event("session_shutdown", { reason: "reload" });
 				await fresh.event("session_start", { reason: "reload" });
 				assert.equal((await resumed.connection(fresh.ctx)).token, config.token);
@@ -691,6 +689,130 @@ test("ordinary Pi reconnects an exact retained Ask across reload without another
 		await rm(root, { recursive: true, force: true });
 	}
 });
+for (const queue of ["kept", "cleared"] as const)
+	test(
+		`an unplaced Ask answers in its pane after reload once, without another submission (Pi queue ${queue})`,
+		{
+			timeout: 15000,
+		},
+		() => queuedAskAcrossReload(queue),
+	);
+async function queuedAskAcrossReload(queue: "kept" | "cleared") {
+	const root = await mkdtemp(join(tmpdir(), "markdown-queued-ask-"));
+	const faux = fauxProvider({ tokensPerSecond: 0 });
+	const settings = SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } });
+	const runtime = await ModelRuntime.create({
+		credentials: new InMemoryCredentialStore(),
+		modelsStore: new InMemoryModelsStore(),
+		modelsPath: null,
+		refreshOnCreate: false,
+	});
+	runtime.registerNativeProvider(faux.provider);
+	let config!: LiveConfig, close: (() => void) | undefined;
+	let markStarted!: () => void, release!: () => void;
+	const started = new Promise<void>((resolve) => {
+		markStarted = resolve;
+	});
+	const released = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const loader = new DefaultResourceLoader({
+		cwd: root,
+		agentDir: root,
+		settingsManager: settings,
+		noContextFiles: true,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: [
+			(pi) => {
+				const live = ordinaryLive(pi);
+				pi.on("session_start", async (_event, ctx) => {
+					config = await live.connection(ctx);
+					const bridge = await live.find(ctx);
+					close = () => bridge?.close();
+				});
+			},
+		],
+	});
+	const manager = SessionManager.inMemory(root);
+	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+	try {
+		await loader.reload();
+		({ session } = await createAgentSession({
+			cwd: root,
+			agentDir: root,
+			modelRuntime: runtime,
+			model: faux.getModel(),
+			sessionManager: manager,
+			settingsManager: settings,
+			resourceLoader: loader,
+			tools: [],
+		}));
+		await session.bindExtensions({ mode: "tui" });
+		const binding = pane();
+		const destination = `0:${randomUUID()}:4`;
+		const prompt = {
+			...binding,
+			destination,
+			operationId: randomUUID(),
+			text: "Explain the queued passage.",
+			authored: ["Explain the queued passage."],
+		};
+		const askIds = () =>
+			manager
+				.getBranch()
+				.flatMap((entry) =>
+					entry.type === "custom_message" && entry.customType === "application-message"
+						? [(entry.details as { id: string }).id]
+						: [],
+				);
+		faux.setResponses([
+			async () => {
+				markStarted();
+				await released;
+				return fauxAssistantMessage("The stopped turn does not answer the queued Ask.");
+			},
+		]);
+		await post(config, "/connect", binding);
+		const run = session.prompt("Start a run before the Ask.");
+		await Promise.race([started, run]);
+		assert.equal((await post(config, "/prompt", prompt)).status, "requested");
+		// A stop from a tool, command or another agent leaves Pi's own queue in place.
+		const abort = session.abort();
+		release();
+		await Promise.all([abort, run]);
+		assert.deepEqual(askIds(), [], "no entry carries the stopped run's queued Ask");
+		if (queue === "cleared") session.clearQueue();
+		await session.reload();
+		assertPaneReply(
+			(await post(config, "/poll", { ...binding, destination, after: 0 })).state,
+			prompt.operationId,
+			"queued",
+			"",
+		);
+		faux.setResponses([
+			fauxAssistantMessage("Answer to the next request."),
+			({ messages }) => {
+				assert.ok(messages.some((message) => messageText(message).endsWith(prompt.text)));
+				return fauxAssistantMessage("Reply to the queued passage.");
+			},
+		]);
+		await session.prompt("Continue the conversation.");
+		await session.waitForIdle();
+		const reply = (await post(config, "/poll", { ...binding, destination, after: 0 })).state;
+		assertPaneReply(reply, prompt.operationId, "answer", "Reply to the queued passage.");
+		assert.equal(reply.recovery?.destination, destination);
+		assert.deepEqual(askIds(), [prompt.operationId], "the Ask reached the conversation once");
+	} finally {
+		release();
+		await session?.abort();
+		close?.();
+		session?.dispose();
+		await rm(root, { recursive: true, force: true });
+	}
+}
 const messageText = (message: Message) =>
 	typeof message.content === "string"
 		? message.content

@@ -164,7 +164,7 @@ export function ordinaryLive(pi: ExtensionAPI, paneGraceMs?: number) {
 		);
 		if (!active()) throw new Error("The invoking Markdown conversation changed.");
 		if (record?.asks)
-			messages.resume(record.asks, manager, (operationId, retained) => bridge.resumeAsk(operationId, retained));
+			messages.resume(record.asks, manager, (operationId, recovery) => bridge.resumeAsk(operationId, recovery));
 		return bridge.start();
 	};
 	pi.on("session_tree", () => {

@@ -1,20 +1,11 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { LaunchLedger, type LaunchFailure, type LiveLaunch, type SuspendedLaunch } from "./launch-ledger.ts";
+import { type LaunchFailure, LaunchLedger, type LiveLaunch, type SuspendedLaunch } from "./launch-ledger.ts";
 import {
 	isRecord,
-	PANE_PROTOCOL,
-	livePid,
-	readLiveView,
 	LIVE_LIFETIME,
 	LIVE_PROMPT_BYTES,
 	LIVE_WIRE_BYTES,
-	liveHandle,
-	liveId,
-	readLiveAction,
-	readLiveBinding,
-	readLiveResult,
-	replyDestination,
 	type LiveAction,
 	type LiveBinding,
 	type LiveCommand,
@@ -24,6 +15,15 @@ import {
 	type LivePromptReceipt,
 	type LiveResult,
 	type LiveState,
+	liveHandle,
+	liveId,
+	livePid,
+	PANE_PROTOCOL,
+	readLiveAction,
+	readLiveBinding,
+	readLiveResult,
+	readLiveView,
+	replyDestination,
 } from "./live-protocol.ts";
 import { validUnicode } from "./responses.ts";
 
@@ -77,6 +77,8 @@ function isPromptBody(
 	);
 }
 export type PromptReply = (status: "working" | "answer" | "error", text: string) => void;
+/** How a reload found an open Ask: its exact pending entry, no entry at all, or anything else. */
+export type AskRecovery = "retained" | "queued" | "unconfirmed";
 export interface LiveRoute {
 	checkAdmission?(): void;
 	submit(prompt: LivePrompt, reply: PromptReply): Promise<LivePromptReceipt>;
@@ -329,11 +331,12 @@ export class LiveBridge {
 		}
 		return this.config;
 	}
-	resumeAsk(operationId: string, retained: boolean): PromptReply | undefined {
+	/** A queued Ask keeps its queued state; the conversation delivers it with the next run. */
+	resumeAsk(operationId: string, recovery: AskRecovery): PromptReply | undefined {
 		const prompt = this.prompts.get(operationId);
 		const notice = `Pi reloaded and could not confirm Ask #${operationId.slice(0, 8).toLowerCase()} against the original Pi conversation. Your question was not sent again, and no reply appears in this pane. Send the question again for an answer here.`;
 		const fallback = () => this.publish("error", notice, operationId, { notice });
-		if (!retained || prompt?.result?.status !== "requested" || !prompt.destination) {
+		if (recovery === "unconfirmed" || prompt?.result?.status !== "requested" || !prompt.destination) {
 			fallback();
 			return;
 		}

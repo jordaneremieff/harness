@@ -5,7 +5,7 @@ import type {
 	TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { applicationKey, makeAskMessage, projectAskContext } from "./application-message-content.ts";
-import type { LivePrompt, PromptReply } from "./live-bridge.ts";
+import type { AskRecovery, LivePrompt, PromptReply } from "./live-bridge.ts";
 import type { LivePromptReceipt } from "./live-protocol.ts";
 
 interface OpenAsk {
@@ -48,6 +48,28 @@ function retainedPending(manager: Manager, asks: AskMessage[]) {
 		if (entry.type === "custom_message" && sameAsk(entry, ask)) pending.set(ask, entry.id);
 	}
 	return pending;
+}
+
+/**
+ * An Ask that no entry carries is still in Pi's queue or lost from it. Either way the next boundary
+ * delivers it once: Pi drains its own copy, or the boundary restores it to an empty queue.
+ */
+function askRecoveries(manager: Manager, asks: SuspendedAsk[]) {
+	const pending = retainedPending(
+		manager,
+		asks.map(({ message }) => message),
+	);
+	const placed = new Set(
+		manager.getEntries().flatMap((entry) => (entry.type === "custom_message" ? [applicationKey(entry)] : [])),
+	);
+	const recoveries = new Map<SuspendedAsk, AskRecovery>();
+	for (const ask of asks) {
+		const key = applicationKey(ask.message, true);
+		if (ask.entryId !== undefined)
+			recoveries.set(ask, pending.get(ask.message) === ask.entryId ? "retained" : "unconfirmed");
+		else recoveries.set(ask, key && !placed.has(key) ? "queued" : "unconfirmed");
+	}
+	return recoveries;
 }
 
 function cardAnswer(id: string, text: string, others: number): string {
@@ -235,17 +257,16 @@ export function markdownMessages(pi: ExtensionAPI) {
 		resume(
 			asks: SuspendedAsk[],
 			manager: Manager,
-			replyFor: (id: string, retained: boolean) => PromptReply | undefined,
+			replyFor: (id: string, recovery: AskRecovery) => PromptReply | undefined,
 		) {
 			if (!asks.length) return;
-			const pending = retainedPending(
-				manager,
-				asks.map(({ message }) => message),
-			);
-			for (const { message, entryId } of asks) {
-				const reply = replyFor(message.details.id, entryId !== undefined && pending.get(message) === entryId);
+			const recoveries = askRecoveries(manager, asks);
+			for (const ask of asks) {
+				const { message } = ask;
+				const recovery = recoveries.get(ask) ?? "unconfirmed";
+				const reply = replyFor(message.details.id, recovery);
 				const key = applicationKey(message, true);
-				if (reply && key) open.set(key, { message, reply, phase: "recovered" });
+				if (reply && key) open.set(key, { message, reply, phase: recovery === "queued" ? "queued" : "recovered" });
 			}
 		},
 		end(reason: string) {
