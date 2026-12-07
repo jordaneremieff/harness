@@ -74,6 +74,7 @@ import {
 import { guardStdio, McpGuardian } from "./mcp-guardian.ts";
 import { NativeMcpAuth } from "./mcp-auth.ts";
 import { scriptDiscoveryServers } from "./mcp-discovery.ts";
+import { allowsDefaultToolSearch, TOOL_SEARCH_BUILTIN } from "./tool-discovery.ts";
 
 // ─── Public contract ────────────────────────────────────────────────────────
 
@@ -82,7 +83,7 @@ export interface DurableExecutionHost {
 	/** The host's pi-durable module. Every runtime value comes from here. */
 	readonly durable: typeof Durable;
 	/** Pi's cwd-bound services: settings, model access, and the host diagnostics. Read-only use. */
-	readonly services: Pick<AgentSessionServices, "settingsManager" | "modelRuntime" | "diagnostics">;
+	readonly services: Pick<AgentSessionServices, "settingsManager" | "modelRuntime" | "diagnostics" | "resourceLoader">;
 	readonly cwd: string;
 	readonly agentDir: string;
 	readonly storageId: string;
@@ -96,6 +97,10 @@ export interface DurableExecutionHost {
 /** Native extensions to install plus the cleanup for everything they keep alive. */
 export interface DurableExecution {
 	readonly extensions: readonly Durable.Extension[];
+	afterContributions(
+		contributed: readonly Durable.Extension[],
+		registry: Durable.RegistrySnapshot,
+	): Durable.Extension | undefined;
 	/**
 	 * Settles when the initially configured servers with direct exposure connected or failed, or
 	 * after `readyTimeoutMs`. Servers with only indirect exposure are not awaited, and a late server
@@ -919,8 +924,9 @@ interface Activation {
 }
 
 function computeActivation(host: DurableExecutionHost): Activation {
-	const settings = host.services.settingsManager.getSettings();
-	const defaultTools = host.services.settingsManager.getDefaultTools();
+	const { settingsManager } = host.services;
+	const settings = settingsManager.getSettings();
+	const defaultTools = settingsManager.getDefaultTools();
 	const selectors = Array.isArray(settings.defaultTools) ? settings.defaultTools : [];
 	const disabled = new Set(
 		(settings.extensions ?? []).filter((entry) => entry.startsWith("-builtin:")).map((entry) => entry.slice(9)),
@@ -941,10 +947,22 @@ function computeActivation(host: DurableExecutionHost): Activation {
 			(auto && selectors.findLast((entry) => entry === `-${name}` || entry === `+${name}`) !== `-${name}`));
 	return {
 		codemode: enabled(CODEMODE_TOOL_NAME, config.autoEnableCodemode !== false && uses("codemode")),
-		toolSearch: enabled(TOOL_SEARCH_TOOL_NAME, uses("deferred")),
+		toolSearch: toolSearchConfigured(host) && enabled(TOOL_SEARCH_TOOL_NAME, uses("deferred")),
 		servers,
 		indirect: servers.some((server) => hasIndirectTools(server.config)),
 	};
+}
+
+function toolSearchConfigured({ services: { resourceLoader, settingsManager } }: DurableExecutionHost): boolean {
+	// The native host also recognises its tool-name spelling of the existing exclusion.
+	const excluded = (settings: ReturnType<typeof settingsManager.getSettings>) =>
+		settings.extensions?.includes(`-builtin:${TOOL_SEARCH_TOOL_NAME}`) === true;
+	return (
+		!excluded(settingsManager.getGlobalSettings()) &&
+		!excluded(settingsManager.getProjectSettings()) &&
+		!excluded(settingsManager.getSettings()) &&
+		resourceLoader.getExtensions().extensions.some((extension) => extension.resolvedPath === TOOL_SEARCH_BUILTIN)
+	);
 }
 
 type CodemodeRefusal = { readonly code: CodemodeAdmissionFailureCode; readonly message: string };
@@ -1085,23 +1103,7 @@ class DurableExecutionRuntime implements DurableExecution {
 				],
 			});
 		}
-		if (activation.toolSearch) {
-			const native = createToolSearchExtension();
-			result.push({
-				...native,
-				tools: (native.tools ?? []).map((tool) => ({
-					...tool,
-					execute: async (
-						args: Parameters<typeof tool.execute>[0],
-						api: Durable.ToolExecutionApi,
-						context: Context,
-					) => {
-						await this.waitForAllServers(context);
-						return tool.execute(args, this.catalogApi(api), context);
-					},
-				})),
-			});
-		}
+		if (activation.toolSearch) result.push(this.toolSearchExtension());
 		if (!this.host.signal.aborted)
 			for (const entry of activation.servers) result.push(this.defineServerExtension(entry));
 		// Resource capabilities are unknown until use. Keep declarations independent of connection progress.
@@ -1121,6 +1123,39 @@ class DurableExecutionRuntime implements DurableExecution {
 			}),
 		);
 		return result;
+	}
+
+	readonly afterContributions = (
+		contributed: readonly Durable.Extension[],
+		registry: Durable.RegistrySnapshot,
+	): Durable.Extension | undefined => {
+		if (
+			!toolSearchConfigured(this.host) ||
+			!allowsDefaultToolSearch(this.host.services.settingsManager.getSettings()) ||
+			registry.extension("tool-search") !== undefined ||
+			registry.tools().some(({ tool }) => tool.name === TOOL_SEARCH_TOOL_NAME) ||
+			!contributed.some((extension) =>
+				extension.tools?.some(
+					(tool) => tool.deferred && (tool.callers === undefined || tool.callers.includes("model")),
+				),
+			)
+		)
+			return undefined;
+		return this.toolSearchExtension();
+	};
+
+	private toolSearchExtension(): Durable.Extension {
+		const native = createToolSearchExtension();
+		return {
+			...native,
+			tools: (native.tools ?? []).map((tool) => ({
+				...tool,
+				execute: async (args: Parameters<typeof tool.execute>[0], api, context) => {
+					await this.waitForAllServers(context);
+					return tool.execute(args, this.catalogApi(api), context);
+				},
+			})),
+		};
 	}
 
 	/** Run one native script inside its persisted execution budget and queued worker admission. */

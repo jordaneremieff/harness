@@ -14,7 +14,12 @@ they do not parse terminal prose. Each extension owns its results and bounds.
 
 Keep the existing `defaultTools` selection and add `+codemode` and
 `+tool_search`. Both built-ins register inactive by default. Leave `tool_search`
-active so the model finds inactive and deferred tools even without MCP. Use
+active so the model finds inactive and deferred tools even without MCP. When
+harness extensions register deferred tools, Agent activates `tool_search` in a
+new ordinary CLI session and in each Durable host unless `--tools`,
+`--no-tools`, a `-tool_search` modifier, an explicit `defaultTools` list or
+codemode-only mode excludes it. A resumed session and an SDK host keep their
+own selection. Use
 `registry` with `kind: "tool"` and `name: "codemode"` to distinguish configured
 presence from active access. Pi's `docs/cli.md` owns reload, `--tools` modifiers,
 and tool filters. For one run, `pi --tools +codemode` adds only codemode to the

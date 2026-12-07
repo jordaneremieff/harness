@@ -41,8 +41,8 @@ Use the exact returned identity or `@handle`, not the display name.
 
 `agent_attach`, `agent_place`, `agent_fork`, `agent_rewind`, `agent_reset`,
 `agent_configure`, and `agent_command` are deferred. Load one with `tool_search`
-before the first direct model call. Enable discovery without replacing other
-Pi tools with `"defaultTools": ["+tool_search"]`; it needs no MCP server.
+before the first direct model call. Agent activates `tool_search` for these
+tools unless the session excludes it; see [Codemode](../../docs/codemode.md#enable-the-native-tool).
 For SDK setup and explicit tool exclusions, see the [Pi discovery contract](../../docs/pi-durable-harness.md#mcp-and-deferred-tool-discovery).
 `agent_compact` and `agent_yield` are model-only. Other supported controls are
 callable from scripts; see [Codemode recipes](codemode.md).

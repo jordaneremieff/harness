@@ -904,6 +904,27 @@ it("activates tool_search for a deferred server and loads matching tools for the
 	);
 });
 
+it("offers the built-in search for an admitted deferred contribution unless settings exclude it", {
+	timeout: 60000,
+}, async (t) => {
+	const reached = await executionFixture(t, { settings: { defaultTools: null }, withDeferredTool: true });
+	await reached.submit("find the deferred tool");
+	assert.ok(declaredTools(reached.requests[0]).includes("tool_search"), "a deferred contribution adds discovery");
+	assert.ok(!declaredTools(reached.requests[0]).includes("fixture_deferred"), "the deferred tool stays deferred");
+
+	const excluded = await executionFixture(t, {
+		settings: { defaultTools: null },
+		projectSettings: { defaultTools: ["-tool_search"] },
+		withDeferredTool: true,
+	});
+	await excluded.submit("find the deferred tool");
+	assert.ok(!declaredTools(excluded.requests[0]).includes("tool_search"), "an explicit exclusion holds");
+
+	const none = await executionFixture(t, { settings: { defaultTools: null } });
+	await none.submit("answer directly");
+	assert.ok(!declaredTools(none.requests[0]).includes("tool_search"), "no deferred tool means no added search");
+});
+
 it("hides direct tool declarations in codemode only mode while scripts still reach them", {
 	timeout: 30000,
 }, async (t) => {

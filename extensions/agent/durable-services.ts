@@ -69,6 +69,7 @@ import type { IndependentCommandLaunch, IndependentExecution } from "./independe
 import { createNativeAgentEntry } from "./native-entry.ts";
 import { readSettings } from "./settings.ts";
 import { limitExtensionToolTime } from "./tool-time-limit.ts";
+import { TOOL_SEARCH_BUILTIN } from "./tool-discovery.ts";
 import type { CatalogView } from "./catalog-view.ts";
 import { withLiveActivity, type ChangesView, type LiveActivityItem } from "./live-activity.ts";
 import {
@@ -256,6 +257,11 @@ export interface CreateDurableServicesOptions {
 /** Native built-in extensions plus the release for the resources they hold. */
 interface DurableBuiltinExecution {
 	readonly extensions: Durable.Extension | readonly Durable.Extension[];
+	/** Discovery depends on the admitted registrations, not the resource inventory. */
+	afterContributions?(
+		contributed: readonly Durable.Extension[],
+		registry: Durable.RegistrySnapshot,
+	): Durable.Extension | undefined;
 	/** Bounded initial capability readiness; settled before any generation resumes. */
 	readonly ready?: Promise<void>;
 	close?(): void | Promise<void>;
@@ -829,7 +835,8 @@ async function installContributions(
 	host: DurableContributionHost,
 	installed: Set<string>,
 	toolLimitMs: number,
-): Promise<void> {
+): Promise<readonly Durable.Extension[]> {
+	const contributed: Durable.Extension[] = [];
 	for (const contribution of contributions) {
 		let extension: Durable.Extension;
 		try {
@@ -843,7 +850,9 @@ async function installContributions(
 		validateExtension(extension, installed, `durable contribution "${contribution.name}"`);
 		installed.add(extension.name);
 		registry.install(limitExtensionToolTime(extension, toolLimitMs));
+		contributed.push(extension);
 	}
+	return contributed;
 }
 
 /** Install the extensions a native built-in hook returned, before every contribution. */
@@ -874,7 +883,7 @@ async function installBuiltinHook(
 	host: DurableContributionHost,
 	installed: Set<string>,
 	toolLimitMs: number,
-): Promise<void> {
+): Promise<DurableBuiltinExecution | undefined> {
 	const built = await hook(host);
 	if (!isBuiltinExecution(built)) {
 		installBuiltins(registry, built, installed, toolLimitMs);
@@ -883,6 +892,7 @@ async function installBuiltinHook(
 	if (built.close !== undefined) host.onClose(built.close.bind(built));
 	installBuiltins(registry, built.extensions, installed, toolLimitMs);
 	await built.ready;
+	return built;
 }
 
 /** Await every registered close callback in reverse order; report and collect every failure. */
@@ -1248,6 +1258,23 @@ function activityProjection(
 }
 
 /**
+ * Add the built-in search as a resource source so Pi resolves its selectors and trust. Only the native factory
+ * supplies the tool.
+ */
+function withToolSearchSource(options: CreateDurableServicesOptions) {
+	const extensionFactories = [...(options.extensionFactories ?? [])];
+	const addToolSearchSource =
+		options.buildBuiltin !== undefined &&
+		!extensionFactories.some(
+			(factory) =>
+				typeof factory !== "function" && factory.builtin === true && `builtin:${factory.name}` === TOOL_SEARCH_BUILTIN,
+		);
+	if (addToolSearchSource)
+		extensionFactories.push({ name: TOOL_SEARCH_BUILTIN.slice("builtin:".length), builtin: true, factory: () => {} });
+	return { extensionFactories, addToolSearchSource };
+}
+
+/**
  * Create cwd-bound Pi services, collect native Durable contributions from the
  * loaded configured extensions, and install the Durable registry.
  */
@@ -1303,6 +1330,7 @@ export async function createDurableServices(options: CreateDurableServicesOption
 	else options.signal?.addEventListener("abort", forwardAbort, { once: true });
 
 	const resolveTrust = projectTrustResolver(pi, options, cwd, settingsManager, agentDir, report);
+	const { extensionFactories, addToolSearchSource } = withToolSearchSource(options);
 	let services: AgentSessionServices;
 	try {
 		services = await pi.createAgentSessionServices({
@@ -1314,7 +1342,7 @@ export async function createDurableServices(options: CreateDurableServicesOption
 				eventBus: bus,
 				...(extensionPaths === undefined ? {} : { additionalExtensionPaths: [...extensionPaths] }),
 				...(options.skillPaths === undefined ? {} : { additionalSkillPaths: [...options.skillPaths] }),
-				...(options.extensionFactories === undefined ? {} : { extensionFactories: [...options.extensionFactories] }),
+				extensionFactories,
 			},
 			resourceLoaderReloadOptions: { resolveProjectTrust: resolveTrust },
 		});
@@ -1384,7 +1412,9 @@ export async function createDurableServices(options: CreateDurableServicesOption
 	try {
 		const loaded = services.resourceLoader.getExtensions();
 		reportIssues(report, collectionErrors, services, loaded, contributions);
-		const loadedPaths = loaded.extensions.map((extension) => extension.resolvedPath);
+		const loadedPaths = loaded.extensions
+			.map((extension) => extension.resolvedPath)
+			.filter((path) => !addToolSearchSource || path !== TOOL_SEARCH_BUILTIN);
 		const matched = admitDisplays(matchContributions(contributions, loadedPaths), report);
 		requireSelectedAgent(selectedAgent, matched, selectionError);
 		const inventory = buildInventory(matched, loadedPaths, loaded.errors);
@@ -1423,9 +1453,13 @@ export async function createDurableServices(options: CreateDurableServicesOption
 			harnessValue = harness;
 			try {
 				const installedNames = new Set([builtin.name]);
-				if (options.buildBuiltin !== undefined)
-					await installBuiltinHook(registry, options.buildBuiltin, host, installedNames, toolLimitMs);
-				await installContributions(registry, matched, host, installedNames, toolLimitMs);
+				const built =
+					options.buildBuiltin === undefined
+						? undefined
+						: await installBuiltinHook(registry, options.buildBuiltin, host, installedNames, toolLimitMs);
+				const contributed = await installContributions(registry, matched, host, installedNames, toolLimitMs);
+				const discovery = built?.afterContributions?.(contributed, registry.snapshot());
+				if (discovery !== undefined) installBuiltins(registry, discovery, installedNames, toolLimitMs);
 			} catch (error) {
 				try {
 					await closeNow();

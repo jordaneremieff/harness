@@ -39,7 +39,7 @@ const USAGE = {
  * `structured` returns `structuredOutput` with a declared output schema, and
  * `slow-effect` records an effect and optionally blocks until the process dies.
  */
-export function executionExtensionSource(): string {
+export function executionExtensionSource(withDeferredTool = false): string {
 	return `import { appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { str, opt, obj } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@earendil-works/pi-schema")))};
@@ -119,7 +119,15 @@ export default function (pi) {
 					return result;
 				},
 			});
-			return durable.defineExtension({ name: "fixture.execution", tools: [guarded, structured, slow, hanging], hooks: [policy] });
+			const tools = [guarded, structured, slow, hanging];
+			if (${withDeferredTool}) tools.push(durable.defineTool({
+				name: "fixture_deferred",
+				description: "Return a deferred answer.",
+				deferred: true,
+				parameters: obj({}),
+				async execute() { return { output: [{ type: "text", text: "deferred answer" }] }; },
+			}));
+			return durable.defineExtension({ name: "fixture.execution", tools, hooks: [policy] });
 		},
 	});
 }
@@ -127,10 +135,10 @@ export default function (pi) {
 }
 
 /** Write the fixture contribution into `dir` and return its absolute path. */
-export function writeExecutionExtension(dir: string): string {
+export function writeExecutionExtension(dir: string, withDeferredTool = false): string {
 	mkdirSync(dir, { recursive: true });
 	const path = join(dir, "execution-extension.ts");
-	writeFileSync(path, executionExtensionSource());
+	writeFileSync(path, executionExtensionSource(withDeferredTool));
 	return path;
 }
 
@@ -258,7 +266,7 @@ export async function answerRuntime(): Promise<Awaited<ReturnType<typeof createT
 }
 
 export interface FixtureSettings {
-	readonly defaultTools?: readonly string[];
+	readonly defaultTools?: readonly string[] | null;
 	readonly extensions?: readonly string[];
 	readonly autoEnableCodemode?: boolean;
 	readonly codemode?: { readonly mode?: "on" | "only"; readonly inlineBudget?: number };
@@ -268,6 +276,8 @@ export interface ExecutionFixtureOptions {
 	readonly code?: string;
 	readonly stream?: FixtureStream;
 	readonly settings?: FixtureSettings;
+	readonly projectSettings?: FixtureSettings;
+	readonly withDeferredTool?: boolean;
 	readonly mcpServers?: Record<string, unknown>;
 	readonly projectMcpServers?: Record<string, unknown>;
 	readonly trusted?: boolean;
@@ -301,6 +311,15 @@ export interface ExecutionFixture {
 	close(): Promise<void>;
 }
 
+function writeProjectFiles(cwd: string, options: ExecutionFixtureOptions): void {
+	if (options.projectSettings === undefined && options.projectMcpServers === undefined) return;
+	mkdirSync(join(cwd, ".pi"));
+	if (options.projectSettings !== undefined)
+		writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify(options.projectSettings));
+	if (options.projectMcpServers !== undefined)
+		writeFileSync(join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: options.projectMcpServers }));
+}
+
 /** Isolated services, registry, and Harness with the fixture contribution installed. */
 export async function executionFixture(
 	t: { after(fn: () => void | Promise<void>): void },
@@ -316,7 +335,9 @@ export async function executionFixture(
 		JSON.stringify({
 			cacheWarming: "off",
 			retry: { enabled: false },
-			defaultTools: options.settings?.defaultTools ?? ["+codemode", "+tool_search"],
+			...(options.settings?.defaultTools === null
+				? {}
+				: { defaultTools: options.settings?.defaultTools ?? ["+codemode", "+tool_search"] }),
 			...(options.settings?.extensions === undefined ? {} : { extensions: options.settings.extensions }),
 			...(options.settings?.codemode === undefined ? {} : { codemode: options.settings.codemode }),
 		}),
@@ -330,13 +351,10 @@ export async function executionFixture(
 			}),
 		);
 	}
-	if (options.projectMcpServers !== undefined) {
-		mkdirSync(join(cwd, ".pi"));
-		writeFileSync(join(cwd, ".pi", "mcp.json"), JSON.stringify({ mcpServers: options.projectMcpServers }));
-	}
+	writeProjectFiles(cwd, options);
 	if (options.mcpAuth !== undefined)
 		writeFileSync(join(agentDir, "mcp-auth.json"), JSON.stringify(options.mcpAuth, null, 2));
-	const extensionPath = writeExecutionExtension(join(root, "extension"));
+	const extensionPath = writeExecutionExtension(join(root, "extension"), options.withDeferredTool);
 	const skillDir = join(agentDir, "skills", "fixture-reader");
 	if (options.skill === true) {
 		mkdirSync(skillDir, { recursive: true });
@@ -360,7 +378,11 @@ export async function executionFixture(
 				host,
 				options.readyTimeoutMs === undefined ? undefined : { readyTimeoutMs: options.readyTimeoutMs },
 			);
-			return { ...execution, extensions: [...execution.extensions, ...(options.builtinExtensions?.(host) ?? [])] };
+			return {
+				...execution,
+				extensions: [...execution.extensions, ...(options.builtinExtensions?.(host) ?? [])],
+				close: () => execution?.close(),
+			};
 		},
 		modelRuntime: runtime,
 		onReport: (error) => errors.push(error),

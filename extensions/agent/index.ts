@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { AGENT_ENTRY_CHANNEL, type AgentEntryRequest } from "./entry-binding.ts";
 import { declareContinuityTools } from "./continuity-tools.ts";
+import { registerDefaultToolSearch } from "./tool-discovery.ts";
 
 const ownerKey = Symbol.for("pi.extension.agent.owners");
 const processState = globalThis as typeof globalThis & {
@@ -31,4 +32,5 @@ export default async function registerAgentExtension(pi: ExtensionAPI): Promise<
 	const { registerOrdinaryAgentExtension } = await loadOrdinaryEntry();
 	registerOrdinaryAgentExtension(pi, source);
 	declareContinuityTools(pi, "ordinary");
+	registerDefaultToolSearch(pi, fileURLToPath(new URL("../", import.meta.url)));
 }
