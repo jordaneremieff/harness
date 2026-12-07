@@ -18,7 +18,7 @@
   deployments, and carry no machine-local guidance, local wording or operator
   quotations. No feature moves telemetry, session data or eval results off the
   machine by itself: an export is a local file that the operator handles.
-  Harness-local content (an installation's own skills, extensions, prompts and
+  Harness local content (an installation's own skills, extensions, prompts and
   settings in its Pi agent directory) consumes this repository's public
   surface, may compose several slices, and is never committed here; the
   `harness` skill defines the distinction.
