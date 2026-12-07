@@ -1,6 +1,12 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { getPackageDir, parseArgs, type Args, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	getPackageDir,
+	parseArgs,
+	type Args,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { TOOL_SEARCH_TOOL_NAME } from "./durable-tool-exposure.ts";
 
 export const TOOL_SEARCH_BUILTIN = "builtin:tool-search";
@@ -42,6 +48,14 @@ function realPath(path: string): string {
 	}
 }
 
+/**
+ * Pi records a session's tools in its system messages. `--continue` and `--session-id` also start
+ * a session that has none yet.
+ */
+function recordsLoadout(session: ExtensionContext["sessionManager"]): boolean {
+	return session.getBranch().some((entry) => entry.type === "message" && entry.message.role === "system");
+}
+
 /** A fresh ordinary CLI session defaults discovery without changing its tool configuration. */
 export function registerDefaultToolSearch(
 	pi: Pick<ExtensionAPI, "on" | "getSettings" | "getActiveTools" | "getAllTools" | "setActiveTools">,
@@ -50,13 +64,9 @@ export function registerDefaultToolSearch(
 ): void {
 	if (args === undefined || args.noTools || args.noBuiltinTools || !allowsImplicitSelection(args.tools)) return;
 	const root = realPath(extensionsRoot);
-	pi.on("session_start", (event) => {
-		// Pi restores existing loadouts. Do not reverse a prior selection on resume, fork, or reload.
-		if (
-			event.reason !== "new" &&
-			(event.reason !== "startup" || args.continue || args.resume || args.session || args.sessionId || args.fork)
-		)
-			return;
+	pi.on("session_start", (event, ctx) => {
+		// Pi restores a recorded loadout. Do not reverse a prior selection on resume, fork, or reload.
+		if (event.reason !== "new" && (event.reason !== "startup" || recordsLoadout(ctx.sessionManager))) return;
 		if (!allowsDefaultToolSearch(pi.getSettings())) return;
 		const active = pi.getActiveTools();
 		if (active.includes(TOOL_SEARCH_TOOL_NAME)) return;

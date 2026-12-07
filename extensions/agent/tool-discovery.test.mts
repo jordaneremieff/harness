@@ -19,11 +19,13 @@ const deferred = (name: string, path = join(root, "google", "index.ts")) => ({
 	sourceInfo: { path },
 });
 
-function host(options: { settings?: object; active?: string[]; tools?: object[] } = {}) {
-	const handlers: ((event: { reason: string }) => void)[] = [];
+const recorded = [{ type: "message", message: { role: "system" } }];
+
+function host(options: { settings?: object; active?: string[]; tools?: object[]; branch?: object[] } = {}) {
+	const handlers: ((event: { reason: string }, ctx: object) => void)[] = [];
 	const state = { active: options.active ?? ["read"], set: 0 };
 	const pi = {
-		on: (name: string, handler: (event: { reason: string }) => void) => {
+		on: (name: string, handler: (event: { reason: string }, ctx: object) => void) => {
 			if (name === "session_start") handlers.push(handler);
 		},
 		getSettings: () => options.settings ?? {},
@@ -38,16 +40,19 @@ function host(options: { settings?: object; active?: string[]; tools?: object[] 
 		pi: pi as unknown as Parameters<typeof registerDefaultToolSearch>[0],
 		state,
 		start: (reason: string) => {
-			for (const handler of handlers) handler({ reason });
+			for (const handler of handlers)
+				handler({ reason }, { sessionManager: { getBranch: () => options.branch ?? [] } });
 		},
 	};
 }
 
 it("a fresh CLI session with deferred harness tools gains the built-in search", (t) => {
-	const h = host();
-	registerDefaultToolSearch(h.pi, root, parseArgs([]));
-	h.start("startup");
-	assert.deepEqual(h.state.active, ["read", "tool_search"]);
+	for (const argv of [[], ["--continue"], ["--session-id", "first"]]) {
+		const h = host();
+		registerDefaultToolSearch(h.pi, root, parseArgs(argv));
+		h.start("startup");
+		assert.deepEqual(h.state.active, ["read", "tool_search"], argv.join(" "));
+	}
 
 	const store = mkdtempSync(join(tmpdir(), "tool-discovery-"));
 	t.after(() => rmSync(store, { recursive: true, force: true }));
@@ -69,7 +74,7 @@ it("explicit exclusions, restored loadouts and foreign deferred tools leave the 
 		[["--no-tools"], "startup"],
 		[["--tools", "read"], "startup"],
 		[["--tools", "-tool_search"], "startup"],
-		[["--continue"], "startup"],
+		[["--continue"], "startup", { branch: recorded }],
 		[[], "resume"],
 		[[], "reload"],
 		[[], "startup", { settings: { codemode: { mode: "only" } } }],
