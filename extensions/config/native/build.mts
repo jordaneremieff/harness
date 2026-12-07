@@ -19,6 +19,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
@@ -35,6 +36,11 @@ const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 type GitSource = { commit: string; modified: boolean };
 export type ConfigBuild = { contract: 1; config: 1; sourceDigest: string; source: string; git?: GitSource };
 type Log = (text: string) => void;
+type Execute = (
+	command: string,
+	args: string[],
+	options: { cwd: string; timeout: number; killSignal: "SIGKILL"; maxBuffer: number },
+) => Promise<{ stdout: string; stderr: string }>;
 const stderr: Log = (text) => {
 	process.stderr.write(text);
 };
@@ -141,9 +147,16 @@ async function keepInstalled(installed: ConfigBuild | undefined, current: GitSou
 	return (await git(["merge-base", "--is-ancestor", current.commit, newer.commit])) !== undefined;
 }
 
-async function run(command: string, args: string[], cwd = directory, timeout = 180_000, log = stderr): Promise<string> {
+async function run(
+	command: string,
+	args: string[],
+	cwd = directory,
+	timeout = 180_000,
+	log = stderr,
+	execute: Execute = exec,
+): Promise<string> {
 	try {
-		const result = await exec(command, args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+		const result = await execute(command, args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
 		if (result.stderr) log(result.stderr);
 		return result.stdout.trim();
 	} catch (error) {
@@ -151,6 +164,24 @@ async function run(command: string, args: string[], cwd = directory, timeout = 1
 		if (error && typeof error === "object" && "stderr" in error) log(String(error.stderr));
 		throw error;
 	}
+}
+
+function retryBuildSpawn(execute: Execute, log: Log): Execute {
+	let used = false;
+	return async (command, args, options) => {
+		try {
+			return await execute(command, args, options);
+		} catch (error) {
+			const failure = error as (NodeJS.ErrnoException & { path?: string }) | undefined;
+			// Node's spawn error identifies a command that never started.
+			if (used || failure?.code !== "EAGAIN" || failure.syscall !== `spawn ${command}` || failure.path !== command)
+				throw error;
+			used = true;
+			log(`Could not start ${command} (EAGAIN); retrying the command once.\n`);
+			await delay(250);
+			return execute(command, args, options);
+		}
+	};
 }
 
 async function test(): Promise<void> {
@@ -206,12 +237,12 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 `;
 const plistTool = "/usr/libexec/PlistBuddy";
-async function stage(app: string, scratch: string, build: ConfigBuild, log?: Log): Promise<void> {
+async function stage(app: string, scratch: string, build: ConfigBuild, execute: Execute, log?: Log): Promise<void> {
 	const flags = ["build", "-c", "release", "--product", "Config", "--scratch-path", scratch];
-	const output = await run("swift", flags, directory, 180_000, log);
+	const output = await run("swift", flags, directory, 180_000, log, execute);
 	if (log) log(`${output}\n`);
 	else console.log(output);
-	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000, log), "Config");
+	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000, log, execute), "Config");
 	const resources = join(app, "Contents/Resources");
 	mkdirSync(dirname(join(app, executable)), { recursive: true });
 	copyFileSync(binary, join(app, executable));
@@ -219,9 +250,9 @@ async function stage(app: string, scratch: string, build: ConfigBuild, log?: Log
 	if (build.sourceDigest !== sourceDigest()) throw new Error("Config sources changed during the build.");
 	writeFileSync(join(resources, "build.json"), `${JSON.stringify(build)}\n`);
 	writeFileSync(join(app, "Contents/Info.plist"), plist);
-	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000, log);
+	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000, log, execute);
 }
-async function verifyDestination(app: string, log?: Log): Promise<void> {
+async function verifyDestination(app: string, execute: Execute, log: Log): Promise<void> {
 	if (!existsSync(app)) return;
 	const identity = await run(
 		plistTool,
@@ -229,6 +260,7 @@ async function verifyDestination(app: string, log?: Log): Promise<void> {
 		directory,
 		5_000,
 		log,
+		execute,
 	);
 	if (identity !== bundleId) throw new Error(`Refusing to replace another app: ${app}`);
 }
@@ -309,11 +341,12 @@ async function buildUnderLock(
 	build: ConfigBuild,
 	background: boolean,
 	failure: string | null | undefined,
+	execute: Execute,
 ) {
 	const parent = dirname(app);
 	const staged = join(parent, `.config-stage-${randomUUID()}.app`);
 	const failurePath = `${app}.update.failed`;
-	const fd = background ? openLog(app) : undefined;
+	let fd: number | undefined;
 	const log: Log = (text) => {
 		if (fd === undefined) stderr(text);
 		else {
@@ -326,11 +359,19 @@ async function buildUnderLock(
 	};
 	try {
 		if (background) {
+			fd = openLog(app);
 			report({ kind: "started" });
 			log(`Config build for ${build.sourceDigest}\n`);
 		}
-		await verifyDestination(app, log);
-		await stage(staged, join(parent, `.${app.slice(parent.length + 1)}-swift`), build, background ? log : undefined);
+		const buildExecute = background ? retryBuildSpawn(execute, log) : execute;
+		await verifyDestination(app, buildExecute, log);
+		await stage(
+			staged,
+			join(parent, `.${app.slice(parent.length + 1)}-swift`),
+			build,
+			buildExecute,
+			background ? log : undefined,
+		);
 		swap(staged, app, log);
 		if (typeof failure === "string")
 			bestEffort(() => rmSync(failurePath, { force: true }), "Could not clear the Config failure record", log);
@@ -350,11 +391,12 @@ async function buildUnderLock(
 		throw error;
 	} finally {
 		bestEffort(() => rmSync(staged, { recursive: true, force: true }), "Could not remove the staged Config app", log);
-		if (fd !== undefined) bestEffort(() => closeSync(fd), "Could not close the Config build log", stderr);
+		const logFile = fd;
+		if (logFile !== undefined) bestEffort(() => closeSync(logFile), "Could not close the Config build log", stderr);
 	}
 }
 
-async function install(app: string, mode?: "auto" | "explicit"): Promise<number> {
+export async function installConfig(app: string, mode?: "auto" | "explicit", execute: Execute = exec): Promise<number> {
 	if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("Use an absolute path ending in .app.");
 	mkdirSync(dirname(app), { recursive: true, mode: 0o700 });
 	let release: () => Promise<void>;
@@ -379,7 +421,7 @@ async function install(app: string, mode?: "auto" | "explicit"): Promise<number>
 			source: checkout,
 			...(git ? { git } : {}),
 		};
-		await buildUnderLock(app, build, mode !== undefined, failure);
+		await buildUnderLock(app, build, mode !== undefined, failure, execute);
 		return 0;
 	} finally {
 		await release().catch((error) => stderr(`Could not release the Config install lock: ${String(error)}\n`));
@@ -391,7 +433,7 @@ async function backgroundInstall(args: string[]): Promise<number> {
 	try {
 		if (!app || args.length !== 2 || (mode !== "auto" && mode !== "explicit"))
 			throw new Error("Invalid Config update request.");
-		return await install(app, mode);
+		return await installConfig(app, mode);
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		report({ kind: "failure", reason: reason.replace(/\s+/gu, " ").slice(0, 512) });
@@ -412,8 +454,9 @@ async function main(args: string[]): Promise<number> {
 		await test();
 		return 0;
 	}
-	if (args[0] === "build" && args.length === 1) return install(app);
-	if (args[0] === "install" && args.length <= 2) return install(args[1] ?? join(agentDir, "config-app", "Config.app"));
+	if (args[0] === "build" && args.length === 1) return installConfig(app);
+	if (args[0] === "install" && args.length <= 2)
+		return installConfig(args[1] ?? join(agentDir, "config-app", "Config.app"));
 	throw new Error("usage: node build.mts build | install [absolute app path] | test");
 }
 

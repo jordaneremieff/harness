@@ -3,7 +3,7 @@
 Config is one place to find, understand, create and change the settings that Pi and the harness read. `/config` opens the native Config app beside the conversation on macOS in Rex. The `config_*` tools give agents the same operations without the app. Pi's own `/settings` command stays available.
 
 - `/config [words]` opens Config in a split to the right of the conversation, searching for the words. When this conversation already has a connected pane, that pane comes to the front instead.
-- `/config update` builds and installs the app from the loaded checkout in the background. On interactive starts and reloads, Config follows the [native app update rules](../../docs/conventions/native-app-updates.md). A pane that is already open keeps its current build until it closes.
+- `/config update` builds and installs the app from the loaded checkout in the background. On interactive starts and reloads, Config follows the [native app update rules](../../docs/conventions/native-app-updates.md). If Node reports `EAGAIN` when it cannot start a build command, Config retries that command once per update under the install lock. After a terminal build failure, Config does not retry automatically with the same build inputs. The notice gives the available build log and assigns repair to the delivery owner. A pane that is already open keeps its current build until it closes.
 
 ## What it manages
 

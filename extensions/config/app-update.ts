@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INSTALL_BUSY, INSTALL_NOT_RETRIED, INSTALL_UNCHANGED, readConfigBuild } from "./native/build.mts";
@@ -15,9 +17,12 @@ function reportBusy(ui: Observer): void {
 	ui.notify("Config app update is already running; the installed app stays until it ends.", "info");
 }
 
-function reportFailure(app: string, ui: Observer, failure: string): void {
+async function reportFailure(app: string, ui: Observer, failure: string): Promise<void> {
+	const log = `${app}.update.log`;
+	const hasLog = (await lstat(log).catch(() => undefined))?.isFile();
+	const previous = existsSync(app) ? "; the previous app stays installed" : "";
 	ui.notify(
-		`Config app update ${failure}; the previous app stays installed. See ${app}.update.log and run /config update to try again.`,
+		`Config app update ${failure}${previous}. The delivery owner must repair the update.${hasLog ? ` Build log: ${log}.` : ""}`,
 		"error",
 	);
 }
@@ -54,11 +59,11 @@ async function install(app: string, ui: Observer, explicit: boolean): Promise<vo
 		if (code === INSTALL_BUSY) {
 			if (explicit) reportBusy(ui);
 		} else if (code === INSTALL_NOT_RETRIED) {
-			reportFailure(app, ui, "failed earlier for these sources and was not retried");
+			await reportFailure(app, ui, "failed earlier for these sources and was not retried");
 		} else if (code === 0 && (await readConfigBuild(app))) {
 			ui.notify("Config app is up to date; open a new pane to use it.", "info");
 		} else {
-			reportFailure(app, ui, `failed: ${reason}`);
+			await reportFailure(app, ui, `failed: ${reason}`);
 		}
 	} finally {
 		if (started) ui.status();
@@ -81,7 +86,7 @@ export class ConfigUpdater {
 		try {
 			await install(app, ui, explicit);
 		} catch (error) {
-			reportFailure(app, ui, `failed: ${error instanceof Error ? error.message : String(error)}`);
+			await reportFailure(app, ui, `failed: ${error instanceof Error ? error.message : String(error)}`);
 		} finally {
 			this.launching = false;
 		}
