@@ -110,6 +110,19 @@ section "Publication content review", to outgoing material; signature scans alon
 Update required documentation in the same change. Keep disposable reproductions
 and evaluation outputs outside tracked paths.
 
+## Release checks
+
+The delivery agent runs the procedure in repository-root path
+`docs/conventions/worktrees.md`, from checkout preparation through confirmation
+of the configured route. Install
+the locked dependencies in each new checkout or snapshot and after its lockfile
+changes. Resolve store paths before a trial, copy only stores the trial reaches,
+and redirect every effective override for those stores. Supply the candidate
+explicitly for an isolated trial; omit the candidate override when confirming
+what the configured route loads. Reuse checks on matching execution conditions
+and run the snapshot entrypoint check. Use the actual interactive or retained
+host boundary when a load check cannot reach the claim.
+
 ## Completion report
 
 State the strongest bounded conclusion that applicable evidence supports. Separate

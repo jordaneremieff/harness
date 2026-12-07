@@ -78,8 +78,9 @@ reason to repeat a check.
 
 ## Trial
 
-Start one Pi process on the candidate checkout. Nothing in Pi settings changes
-and no snapshot is needed:
+The delivery agent runs the trial. Install the checkout's locked dependencies
+with `npm ci` if it is new or its installed graph does not match the lockfile.
+Start a Pi process on the candidate checkout without changing Pi settings:
 
 ```bash
 pi -ne -ns -np -e <checkout> [-e builtin:<name>]
@@ -92,9 +93,10 @@ harness. Add a built-in extension by name when the trial needs it.
 Choose the state by what the exercised paths can reach, not by which files
 changed; startup hooks and tool logic can reach writers too. Resolve each store
 path from the machine document and from the environment overrides in force.
-Use the live stores only where the paths the trial exercises leave them intact.
-Otherwise give the process its own state: point `PI_CODING_AGENT_DIR` and every
-store override in force at copies.
+Use live stores only if the trial leaves them intact. For a trial that writes,
+use an isolated `PI_CODING_AGENT_DIR`. Copy only the stores whose existing state
+is needed, and redirect every override that would otherwise reach a live store.
+Use empty state where no retained data is needed.
 
 Trials need no completed README or expanded test suite; necessary safety checks
 and the harness skill's authority boundaries still apply. For behaviour a person
@@ -103,10 +105,14 @@ will judge by use, the trial comes before test expansion; see
 
 ## Activate
 
-The session that needs `main` live activates it. It asks no other session and
-waits for none, apart from the [shared acts](#shared-acts).
+The delivery agent owns the switch and its fresh-process check. A grant for
+activation covers both. The agent asks no other session and waits for none,
+apart from the [shared-act checks](#shared-acts). The grant does not extend to
+unrelated restarts or store conversion.
 
-1. **Snapshot.** `git worktree add --detach ../harness.releases/<name> main`,
+1. **Snapshot.** Use a prepared snapshot if it is the detached, unchanged
+   worktree of the accepted `main` commit with the locked dependencies installed.
+   Otherwise run `git worktree add --detach ../harness.releases/<name> main`,
    then `npm ci` there. Name the directory after the commit.
 2. **Check.** Select checks by what the range from the active commit can break
    and by which results still apply. Activation alone is not a reason to repeat
@@ -159,27 +165,37 @@ waits for none, apart from the [shared acts](#shared-acts).
    not reach back to that start, it keeps every snapshot made after it and the
    newest one made before it. Without process evidence it removes nothing. It
    prints the count, the space freed, and each kept snapshot with its reasons.
-5. **Confirm.** Start a fresh Pi process on the configured route and exercise
-   the changed behaviour. This step checks the configured route under the
-   running Pi.
+5. **Confirm.** Start a fresh Pi process on the configured route without a
+   candidate package override. Check the actual loaded source and exercise the
+   changed behaviour. Use isolated state where the check would otherwise write
+   to a live store without authority.
 
 An existing Pi process keeps its snapshot until restart. Hosts it starts
 load that snapshot, even after the switch; the process can also wake an older
 host against storage newer code wrote. Settle these combinations in step 3.
-Keep snapshots while a process or host uses them.
+Use the [Agent restart path](../../extensions/agent/README.md#recovery-and-delivery)
+only for an exact idle session whose restart the current grant covers. Idle
+alone is not permission to restart. `/restart` reuses the installed Pi CLI
+of that process; when Pi itself changes, launch from the upgraded installation.
+Keep snapshots while a process or host uses them. Report activation and
+retained older processes separately.
 
 ### Recover
 
-A failed check before the switch changes nothing. After a fault,
-`node scripts/activate.mts --rollback --expect <current> <earlier>` selects an
-earlier snapshot: it keeps the expected-entry check and the requirement that
-the earlier snapshot holds a commit of `main`, and drops the descent check.
-The snapshot it leaves needs no commit of `main`. Start a fresh process
-afterwards.
+A failed check before the switch leaves the activation route unchanged. For a
+source-only fault, the delivery agent runs
+`node scripts/activate.mts --rollback --expect <current> <earlier>` when
+rollback is covered. It keeps the expected-entry check and the requirement
+that the earlier snapshot holds a commit of `main`, and drops the descent
+check. Confirm the rollback in a fresh process before reporting recovery.
 
-If the new code wrote to a store, stop the processes that write it, then keep
-or explicitly dispose of the valid writes made since the copy, before any
-restoration. A backup alone does not protect later work.
+A source rollback does not undo retained writes. If the new writer changed the
+store, identify affected stores and consumers, settle writers at an authorised
+boundary, and preserve a consistent copy with later writes. Recover or export
+from an isolated copy with a matching release where possible. Before any
+uncovered conversion, restoration or discard, show the affected stores,
+consumers, backup and exact treatment of later writes for one decision. Keep
+the original untouched by recovery until that act is authorised.
 
 ## Pi configuration
 
@@ -227,13 +243,12 @@ Push `main` with `git push origin main` when the operator's current direction
 permits publication. A push can carry many commits, and no other act waits for
 it.
 
-The pre-push hook refuses recognised credential, private-key, personal-path
-and session-envelope signatures. [The scanner](../../scripts/publication-scan.mts)
-defines the signatures. Install the hook for the selected worktree:
-
-```bash
-npm run hooks
-```
+Before an authorised push, the publishing agent locates the effective hook
+with `git rev-parse --path-format=absolute --git-path hooks/pre-push` from the
+worktree root. If absent or managed without independent edits, run
+`npm run hooks` there to install or refresh it. The hook refuses recognised
+credential, private-key, personal-path and session-envelope signatures.
+[The scanner](../../scripts/publication-scan.mts) defines the signatures.
 
 The hook refuses the push if it cannot read `scripts/publication-scan.mts`.
 It scans commit messages and changed file contents. An update uses the old
@@ -253,10 +268,13 @@ text. The scanner also redacts paths that contain a signature. Review the
 outgoing diff for private context, task records, operator quotations, and
 generated reports. A signature scan does not decide what is private.
 
-The installer asks Git for the effective `pre-push` path, including
-`core.hooksPath` and worktree configuration, and reports that path. Relative
-hook paths resolve from the worktree root. The installer replaces only a hook
-that carries its own marker; it refuses an unmanaged shared hook. Repeat
-installation after a managed hook update or when the effective hook location
-changes. Scan a range by hand with
-`node scripts/publication-scan.mts origin/main..HEAD`.
+The installer uses Git's effective path, including `core.hooksPath` and
+worktree configuration. Keep an unmanaged or independently edited hook intact.
+In that case run the scanner separately on the exact outgoing range, and leave
+the existing hook enabled on the push. For an existing ref, use
+`node scripts/publication-scan.mts <remote-oid>..<local-oid>` with the old object
+advertised by the actual push location and the exact local object to push. For
+a new ref, use the scanner's `--pre-push <remote> <location>` mode with the exact
+Git ref record on standard input. Do not substitute a cached tracking ref or
+bypass an existing hook. If the exact outgoing range is unavailable, hold the
+push. If a ref changes after the check, check the new range before retrying.

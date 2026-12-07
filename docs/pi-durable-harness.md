@@ -241,8 +241,10 @@ owns execution, use a fresh host that loads the candidate. Sources:
 Before a switch that changes storage or wire contracts, settle old writers and
 consumers and take a consistent copy. Do not reopen an operator store with a
 writer that converts it unless the operator's authority covers that conversion.
-A read-only request does not authorise it. Restoring a pre-conversion copy does
-not preserve later writes. See [store versions](#store-format-and-retained-task-versions).
+A read-only request does not authorise it. Use a matching release against an
+isolated copy for read or export. The [recovery procedure](conventions/worktrees.md#recover)
+protects later writes before any live restoration. See
+[store versions](#store-format-and-retained-task-versions).
 
 ### Store format and retained task versions
 
