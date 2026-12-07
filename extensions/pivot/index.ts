@@ -26,6 +26,7 @@ export default function pivot(pi: ExtensionAPI, copy = copyToClipboard): void {
 	async function copyLaunch(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI) return;
 		const file = ctx.sessionManager.getSessionFile();
+		const cwd = ctx.cwd;
 		if (!file || !(await stat(file).catch(() => undefined))?.isFile()) {
 			ctx.ui.notify("There is no saved session to pivot from.", "warning");
 			return;
@@ -35,9 +36,13 @@ export default function pivot(pi: ExtensionAPI, copy = copyToClipboard): void {
 			const native = ctx.sessionManager as ExtensionContext["sessionManager"] &
 				Pick<SessionManager, "getCustomSessionDir">;
 			const dir = native.getCustomSessionDir();
-			const storage = dir === undefined ? "" : ` --session-dir ${shellWord(dir)}`;
-			await copy(`cd -- ${shellWord(ctx.cwd)} && pi --fork ${shellWord(file)}${storage} --pivot`);
-			ctx.ui.notify("Paste the pivot command into a new terminal.", "info");
+			const args = ["--fork", file, ...(dir === undefined ? [] : ["--session-dir", dir]), "--pivot"];
+			await copy(`cd -- ${shellWord(cwd)} && pi ${args.map(shellWord).join(" ")}`);
+			const launch = JSON.stringify({ cwd, command: ["pi", ...args], shell: "none" });
+			ctx.ui.notify(
+				`Pivot command copied. On request, use a new rex_terminal split with ${launch}; verify Pi starts.`,
+				"info",
+			);
 		} catch (error) {
 			ctx.ui.notify(`Could not copy the pivot command: ${String(error)}`, "error");
 		}

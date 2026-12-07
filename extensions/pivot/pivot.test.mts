@@ -155,7 +155,9 @@ for (const storage of ["default", "custom", "explicit default"] as const) {
 		assert.equal(dirname(target), expectedCustom ?? defaultDir);
 		assert.deepEqual(fork.getEntries(), original.getEntries());
 		assert.equal(await readFile(file, "utf8"), saved);
-		assert.match(harness.notifications.at(-1) ?? "", /Paste the pivot command/);
+		const launch = harness.notifications.at(-1)?.match(/new rex_terminal split with (\{.*\}); verify Pi starts/u);
+		assert.ok(launch);
+		assert.deepEqual(JSON.parse(launch[1]), { cwd: targetCwd, command: ["pi", ...args], shell: "none" });
 		if (storage === "custom") {
 			harness.state.copyError = new Error("clipboard unavailable");
 			await harness.command();
