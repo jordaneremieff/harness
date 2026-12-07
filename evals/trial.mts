@@ -2,8 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type DecisionResult, runDecision } from "./decision.mts";
-import { type Expectation, type Feature, route } from "./expectation.mts";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { type DecisionResult, preflightParticipants, runDecision } from "./decision.mts";
+import { route } from "./expectation.mts";
+import { reach, removedFrom, type Selector, selector } from "./feature.mts";
 import { writeImmutableJson } from "./ledger.mts";
 import {
 	checkoutStamp,
@@ -21,7 +23,6 @@ import { writeJson } from "./store.mts";
 import type { Participant } from "./types.mts";
 import { buildWorlds, type World } from "./worlds.mts";
 
-type Selector = Exclude<Feature, { notice: string }>;
 type Surface = DecisionResult["exposure"]["requests"][number];
 type Arm = "baseline" | "removed" | "noise";
 const orders: readonly (readonly Arm[])[] = [
@@ -79,34 +80,6 @@ function expectedRemoval(surface: Surface, feature: Selector) {
 	return { surface: { ...surface, sections, systemPrompt }, removed: sentence ?? section };
 }
 
-function includesText(value: unknown, text: string): boolean {
-	if (typeof value === "string") return value.includes(text);
-	return (
-		value !== null &&
-		typeof value === "object" &&
-		Object.entries(value).some(([key, part]) => key.includes(text) || includesText(part, text))
-	);
-}
-
-function sentenceExposed(surface: Surface, sentence: string): boolean {
-	return (
-		surface.systemPrompt.includes(sentence) ||
-		surface.tools.some(
-			({ description, parameters }) => description.includes(sentence) || includesText(parameters, sentence),
-		)
-	);
-}
-
-function removedFrom(surface: Surface, feature: Selector): boolean {
-	const text =
-		"tool" in feature
-			? surface.tools.find(({ name }) => name === feature.tool)?.description
-			: surface.sections[feature.section];
-	return feature.sentence === undefined
-		? text === undefined
-		: typeof text === "string" && !sentenceExposed(surface, feature.sentence);
-}
-
 function prove(baseline: DecisionResult, comparison: DecisionResult, feature?: Selector): boolean {
 	const b = baseline.exposure;
 	const r = comparison.exposure;
@@ -127,15 +100,6 @@ function prove(baseline: DecisionResult, comparison: DecisionResult, feature?: S
 		throw new Error("The first requests differ beyond the planned change.");
 	}
 	return true;
-}
-
-function selector(e: Expectation, variant: NonNullable<TrialPlan["variant"]>): Selector {
-	const feature = e.feature[variant.featureIndex];
-	if (!feature || "notice" in feature) throw new Error("Select a declared tool or section.");
-	if (variant.sentence === undefined) return feature;
-	if (feature.sentence !== undefined && feature.sentence !== variant.sentence)
-		throw new Error("The plan cannot replace a declared exact sentence.");
-	return { ...feature, sentence: variant.sentence };
 }
 
 function variantFamilies(plan: TrialPlan): string[] {
@@ -192,16 +156,6 @@ async function observe(
 	const cost = numeric(result.usage.metadata?.cost);
 	meter.charge(cost);
 	return { result, cost, error: result.errors[0]?.type ?? (!result.choice.complete ? "incomplete" : null) };
-}
-
-function reach(result: DecisionResult | undefined, selectors: readonly Feature[]): boolean | null {
-	const first = result?.exposure.requests[0];
-	if (!first || !selectors.length) return null;
-	return selectors.every((feature) => {
-		if ("notice" in feature) return result?.exposure.cue?.notice === feature.notice;
-		if (feature.sentence !== undefined) return sentenceExposed(first, feature.sentence);
-		return !removedFrom(first, feature);
-	});
 }
 
 function record(
@@ -437,6 +391,8 @@ export async function runTrial(checkout: string, store: string, plan: TrialPlan,
 	const planned = schedule.length * plan.repetitions * (feature ? orders[0].length : 1);
 	if (!planned || planned > plan.budget.maxExecutions)
 		throw new Error("The trial schedule does not fit the execution limit.");
+	const runtime = await ModelRuntime.create({ allowModelNetwork: false });
+	preflightParticipants(runtime, plan.participants);
 	const candidate = checkoutStamp(root, all);
 	const scorer = readFileSync(new URL("./expectation.mts", import.meta.url), "utf8");
 	const versions = Object.fromEntries(chosen.map(({ e, path }) => [e.id, hash([scorer, readFileSync(path, "utf8")])]));

@@ -1,5 +1,56 @@
 import type { SystemMessage, Tool } from "@earendil-works/pi-ai";
-import type { Feature } from "./expectation.mts";
+import type { DecisionResult } from "./decision.mts";
+import type { Expectation, Feature } from "./expectation.mts";
+
+export type Selector = Exclude<Feature, { notice: string }>;
+type Surface = DecisionResult["exposure"]["requests"][number];
+
+export function selector(e: Expectation, variant: { featureIndex: number; sentence?: string }): Selector {
+	const feature = e.feature[variant.featureIndex];
+	if (!feature || "notice" in feature) throw new Error("Select a declared tool or section.");
+	if (variant.sentence === undefined) return feature;
+	if (!variant.sentence.trim() || (feature.sentence !== undefined && feature.sentence !== variant.sentence))
+		throw new Error("Select the exact public sentence at the declared site.");
+	return { ...feature, sentence: variant.sentence };
+}
+
+export function includesText(value: unknown, text: string): boolean {
+	if (typeof value === "string") return value.includes(text);
+	return (
+		value !== null &&
+		typeof value === "object" &&
+		Object.entries(value).some(([key, part]) => key.includes(text) || includesText(part, text))
+	);
+}
+
+function sentenceExposed(surface: Surface, sentence: string): boolean {
+	return (
+		surface.systemPrompt.includes(sentence) ||
+		surface.tools.some(
+			({ description, parameters }) => description.includes(sentence) || includesText(parameters, sentence),
+		)
+	);
+}
+
+export function removedFrom(surface: Surface, feature: Selector): boolean {
+	const text =
+		"tool" in feature
+			? surface.tools.find(({ name }) => name === feature.tool)?.description
+			: surface.sections[feature.section];
+	return feature.sentence === undefined
+		? text === undefined
+		: typeof text === "string" && !sentenceExposed(surface, feature.sentence);
+}
+
+export function reach(result: DecisionResult | undefined, features: readonly Feature[]): boolean | null {
+	const first = result?.exposure.requests[0];
+	if (!first || !features.length) return null;
+	return features.every((feature) => {
+		if ("notice" in feature) return result?.exposure.cue?.notice === feature.notice;
+		if (feature.sentence !== undefined) return sentenceExposed(first, feature.sentence);
+		return !removedFrom(first, feature);
+	});
+}
 
 function without(text: string, sentence: string): string {
 	const start = text.indexOf(sentence);

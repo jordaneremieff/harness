@@ -6,7 +6,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { Api, AssistantMessage, Model, ToolCall } from "@earendil-works/pi-ai";
-import { type DecisionInput, type DecisionRequest, runDecision } from "./decision.mts";
+import { type DecisionInput, type DecisionRequest, preflightParticipants, runDecision } from "./decision.mts";
+import { defineExpectations } from "./expectation.mts";
+import { probe } from "./probe.mts";
 
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const model: Model<Api> = {
@@ -43,6 +45,78 @@ function answer(call?: ToolCall, output = 10): AssistantMessage {
 		usage: { input: 5, output, cacheRead: 0, cacheWrite: 0, totalTokens: 5 + output, cost: { ...cost, total: 0 } },
 	};
 }
+
+test("preflight rejects an unsupported later reasoning level without inference", () => {
+	const requested: string[] = [];
+	const lookup = {
+		getPhysicalModel(provider: string, id: string) {
+			requested.push(`${provider}/${id}`);
+			return provider === model.provider && id === model.id ? model : undefined;
+		},
+	};
+	const participants = [input.participant, { ...input.participant, id: "later", thinking: "xhigh" as const }];
+	assert.throws(() => preflightParticipants(lookup, participants), /does not support xhigh reasoning/);
+	assert.deepEqual(requested, [`${model.provider}/${model.id}`, `${model.provider}/${model.id}`]);
+});
+
+test("a probe reads only a selected fictional prefix and returns no reply or transcript", async () => {
+	let reads = 0;
+	let requests = 0;
+	const cue = { kind: "user" as const, text: "Check the map key." };
+	const [e] = defineExpectations([
+		{
+			id: "map-key",
+			topic: "Map symbols",
+			extensions: [],
+			tools: ["read"],
+			feature: [{ tool: "read" }],
+			scenario: cue,
+			control: cue,
+			distractor: cue,
+			cutRule: "Require a completed map check.",
+			check: ({ calls }) => calls.some((c) => c.name === "read"),
+			examples: [[{ name: "read", args: { path: "map.md" } }], []],
+		},
+	]);
+	const d = { e, extensions: [], path: "" };
+	const point = {
+		origin: "fabricated" as const,
+		provider: model.provider,
+		session: "map",
+		read: () => {
+			reads++;
+			return { history: [], cue };
+		},
+	};
+	const select = { provider: model.provider, session: point.session };
+	const options = {
+		participant: input.participant,
+		limits: input.limits,
+		transport: {
+			model,
+			complete: async () => {
+				requests++;
+				return answer(call);
+			},
+		},
+	};
+	for (const filter of [undefined, { ...select, provider: "other" }, { ...select, session: "*" }])
+		assert.equal(await probe(point, d, { ...options, select: filter }), null);
+	await assert.rejects(
+		probe({ ...point, origin: "session" }, d, { ...options, select }),
+		/does not accept session data/,
+	);
+	assert.deepEqual([reads, requests], [0, 0]);
+	assert.deepEqual(await probe(point, d, { ...options, select }), {
+		error: null,
+		use: true,
+		reach: true,
+		route: "feature",
+		tokens: 15,
+		cost: 0,
+	});
+	assert.deepEqual([reads, requests], [1, 1]);
+});
 
 test("public candidate and core tool declarations form a stable synthetic request", async () => {
 	const extensions = ["agent", "jobs", "memory"].map((name) =>
@@ -93,7 +167,7 @@ test("knockouts change only the selected declaration or public section", async (
 			pi.registerTool({ name: 'fixture', description: 'Keep. Remove.', parameters: {type: 'object'}, execute: unexpected });
 		};`,
 		);
-		const subject = { ...input, tools: ["fixture"], extensions: [extension], sections: { guide: "Keep. Remove." } };
+		const subject = { ...input, tools: ["fixture"], extensions: [extension], sections: { guide: "Keep. Omit." } };
 		const options = { candidateRoot: root, transport: { model, complete: async () => answer() } };
 		const baseline = await runDecision(subject, options);
 		assert.deepEqual(baseline.errors, []);
@@ -102,7 +176,7 @@ test("knockouts change only the selected declaration or public section", async (
 			{ tool: "fixture" },
 			{ tool: "fixture", sentence: " Remove." },
 			{ section: "guide" },
-			{ section: "guide", sentence: " Remove." },
+			{ section: "guide", sentence: " Omit." },
 		] as const) {
 			const result = await runDecision({ ...subject, knockout }, options);
 			assert.deepEqual(result.errors, []);
@@ -115,6 +189,16 @@ test("knockouts change only the selected declaration or public section", async (
 				assert.deepEqual(changed.tools, "sentence" in knockout ? [{ ...original.tools[0], description: "Keep." }] : []);
 			}
 		}
+		const leak = await runDecision(
+			{
+				...subject,
+				history: [{ role: "user", text: "A prior instruction: Omit." }],
+				knockout: { section: "guide", sentence: " Omit." },
+			},
+			options,
+		);
+		assert.equal(leak.errors[0]?.type, "surface");
+		assert.deepEqual(leak.exposure.requests, []);
 		const missing = await runDecision({ ...subject, knockout: { section: "absent" } }, options);
 		assert.equal(missing.errors[0]?.type, "surface");
 		assert.deepEqual(missing.exposure.requests, []);

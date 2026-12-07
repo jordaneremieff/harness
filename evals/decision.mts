@@ -28,7 +28,7 @@ import {
 import { createBashToolDefinition, createReadToolDefinition, ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import type { Choice, Cue, Feature } from "./expectation.mts";
-import { removeFeature } from "./feature.mts";
+import { includesText, removeFeature } from "./feature.mts";
 import { limitModelOutput, normalizePiTranscript, summarizeUsage } from "./subjects/pi-sdk.mts";
 import type { InvocationGrant, Participant, ThinkingLevel } from "./types.mts";
 
@@ -245,6 +245,25 @@ async function loadDeclarations(paths: string[], signal: AbortSignal): Promise<I
 	}
 }
 
+interface PhysicalModelLookup {
+	getPhysicalModel(provider: string, id: string): Model<Api> | undefined;
+}
+
+function physicalModelFor(lookup: PhysicalModelLookup, participant: Participant): Model<Api> {
+	const { provider, model: id } = participant;
+	const model = lookup.getPhysicalModel(provider, id);
+	if (!model || model.id !== id || model.provider !== provider)
+		failure("unsupported", "Select an exact physical chat model.");
+	if (model.compat && "allowedFallbackModels" in model.compat && model.compat.allowedFallbackModels?.length)
+		failure("unsupported", "Select a physical model without configured fallbacks.");
+	return model;
+}
+
+/** Validate the whole roster without completing a model request. */
+export function preflightParticipants(lookup: PhysicalModelLookup, participants: readonly Participant[]): void {
+	for (const participant of participants) reasoningFor(physicalModelFor(lookup, participant), participant.thinking);
+}
+
 async function modelTransport(
 	input: DecisionInput,
 	options: DecisionOptions,
@@ -267,11 +286,7 @@ async function modelTransport(
 	)
 		failure("blocked", `A live decision requires the home credential grant and provider:${provider} effect.`);
 	const runtime = await ModelRuntime.create({ allowModelNetwork: false, signal });
-	const model = runtime.getPhysicalModel(provider, id);
-	if (!model || model.id !== id || model.provider !== provider)
-		failure("unsupported", "Select an exact physical chat model.");
-	if (model.compat && "allowedFallbackModels" in model.compat && model.compat.allowedFallbackModels?.length)
-		failure("unsupported", "Select a physical model without configured fallbacks.");
+	const model = physicalModelFor(runtime, input.participant);
 	return {
 		model,
 		complete: ({ context, signal, maxTokens, reasoning, thinkingBudgets }) =>
@@ -401,6 +416,9 @@ async function decide(
 		if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0)
 			failure("output-limit", "The output budget ended before settlement.");
 		const context = { messages: structuredClone(messages) };
+		const sentence = input.knockout && "sentence" in input.knockout && input.knockout.sentence;
+		if (sentence && includesText(context.messages, sentence))
+			failure("surface", "The removed text remains in the model request.");
 		result.exposure.requests.push(observeSurface(messages));
 		const message = await within("model", () =>
 			bounded(signal, () => transport.complete({ context, maxTokens, reasoning, signal })),

@@ -73,12 +73,28 @@ and observed outcomes. A matched scripted receipt does not show a live effect.
 A clean checkout permits a local export of denominators, missing counts, reach,
 routes, outcomes, cost, cache reads and writes, and token totals. Commit,
 context and declaration digests identify the inputs. Both the expectation and
-the participant have opaque IDs. Matching inputs and
-observations produce identical file bytes; model choices and charges can vary.
+the participant have opaque IDs. Matching inputs and observations produce
+identical file bytes; model choices and charges can vary.
 `npm run evals -- compare <earlier.json> <later.json>` compares compatible
 exports. It reports use and control-rate differences with per-row uncertainty;
 aggregate counts do not preserve paired observations. Neither command transmits
 the export. Keep plans and private evidence out of version control.
+
+For one decision from an existing fictional history, call
+`probe(point, declaration, options)` from `evals/probe.mts`. `point.read()`
+returns the prior user and assistant turns and the new cue. Without an exact
+`options.select` match on both `provider` and `session`, the function returns
+`null` before it reads the prefix. The participant must use that provider.
+The caller supplies the point's provenance. The built-in host accepts only
+`origin: "fabricated"` and does not open session stores.
+
+Supply the same transport or credential grant as for a synthetic decision,
+an explicit participant, and limits for time and output tokens. Optional
+`variant: {featureIndex, sentence, remove}` measures the selected text with
+or without its removal. The result contains reach, use, route, charge, token
+count and an error class, without the input or reply text. The function does
+not run tools, write a report or observe an eventual outcome. A single choice
+is not an estimate of a guidance effect.
 
 `field <plan.json>` takes maintained `declarations` from the checkout, an absolute, consented ordinary
 session directory (`source`) and a closed UTC month (`period`). Optional
