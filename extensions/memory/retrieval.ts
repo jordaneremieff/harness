@@ -1949,8 +1949,7 @@ export async function memoryIndex(
 	}
 }
 
-const MEMORY_UNAVAILABLE =
-	"Memory is unavailable, not empty. Configure memory.dir or PI_MEMORY_DIR with a readable corpus.";
+const MEMORY_UNAVAILABLE = "Memory is unavailable, not empty. A memory tool call reports the reason.";
 
 export type RecallSource = {
 	slug: string;

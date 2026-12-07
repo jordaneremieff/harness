@@ -245,7 +245,7 @@ test("retired sources, unavailable roots and readable empty corpora stay distinc
 	);
 	assert.equal(await memoryNotice(corpus, recallText, "direct input", true, new Set()), undefined);
 	assert.match((await memoryIndex(undefined, undefined, true)) as string, /unavailable, not empty/);
-	assert.match((await memoryIndex(join(root, "missing"), undefined, true)) as string, /memory.dir or PI_MEMORY_DIR/);
+	assert.match((await memoryIndex(join(root, "missing"), undefined, true)) as string, /tool call reports the reason/);
 	const empty = join(root, "empty");
 	mkdirSync(empty);
 	writeFileSync(join(empty, "README.md"), "contract");
