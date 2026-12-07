@@ -407,33 +407,48 @@ Rex trust rule matches it; otherwise it returns as a shell. Pi reports only with
 passes the token to its replacement when available; see
 [restart and continuity](../agent/README.md#recovery-and-delivery).
 
-For plain Pi sessions in the session directory, the Rex rule is
+When resume is requested, the setup agent checks `rex server status` and runs
+`rex config check [PATH]` with the binary for the server version in question.
+This checks what that binary loads from the file, not the rules in effect on a
+running server. For a target pane on a server that supports resume, inspect
+`rex block call -b <block> program_resume_records` for the reported command,
+`trusted`, `chosen`, `rule` and `untrusted_reason`. This method is not an exempt
+read-only method in this extension.
+
+Reuse a matching built-in or configured rule. If none matches, propose one
+rule for the actual command words in order. For a plain Pi session in the
+session directory, the narrow pattern is
 `rex.set("resume.trust.pi", { command = { "pi", "--session", rex.match.uuid } })`.
-A session outside that directory reports `--session <path>` and does not match
-that rule. Custom directories and launch flags require matching command words in
-order. If the configuration also loads on a server without `rex.match`, guard
-the rule with `if rex.match and rex.match.uuid`. Use `rex config check [PATH]`
-to list the rules loaded by that binary. Use `rex block call -b <block> program_resume_records`
-to see `trusted`, `chosen`, `rule`, command and `untrusted_reason`. The latter is
-not an exempt read-only method in this extension.
+A session outside that directory reports `--session <path>`; custom directories
+and launch flags also need exact matches. Use `if rex.match and rex.match.uuid`
+when older binaries must load the same config. Do not use wildcard trust. Obtain
+approval once for any new or changed trust effect not already covered. The
+setup agent applies the authorised edit and checks the rule without restarting
+a live server unless that restart is separately covered.
 
 This extension does not write trust rules or issue resume commands for created panes.
 Resume does not grant a new server instance access to existing ownership claims.
 
 ## Review a Rex upgrade
 
-Run `node extensions/rex/upgrade-review.mts [--baseline PATH]` on the Rex Mac;
-`--help` gives usage. The default baseline is `reviewed-rex.json` (`server` and
-`mac`). The report inventories running and installed builds, including staged
+The agent responsible for an authorised upgrade runs
+`node extensions/rex/upgrade-review.mts [--baseline PATH]` on the Rex Mac before
+and after the upgrade; `--help` gives usage. The default baseline is
+`reviewed-rex.json` (`server` and `mac`). Capture the running, installed and
+reviewed identities and the comparison evidence while the current binary still
+exists. The report inventories running and installed builds, including staged
 updates, and compares releases, terminal environment, API catalogue and CLI
-agent guide. If the reviewed server binary is absent, it reports the older
-available comparison or missing baseline. Keep the old binary until review ends.
+agent guide. If the reviewed server binary is absent, the report names the
+older available comparison or the missing baseline.
 
-The helper makes only read-only calls to the running server and never starts it.
-Terminal probes use isolated servers with private sockets, empty configuration
-and temporary state; the helper stops them and removes their files. Exit status
-1 means incomplete evidence or failure, not an upgrade verdict. Review changes
-and exercise affected flows before advancing the baseline.
+The helper's live calls to the running server are read-only and it never starts
+that server. Its terminal and API probes use isolated servers with private
+sockets, empty configuration and temporary state; the helper stops them and
+removes their files. Exit status 1 means incomplete evidence or failure, not an
+upgrade verdict. Match the reported candidate and comparison baseline to the
+builds under review. Verify the version in use after the upgrade; an installed
+or staged build need not be running. Exercise affected flows before advancing
+`reviewed-rex.json` to the reviewed versions.
 
 ## Configuration and loading
 

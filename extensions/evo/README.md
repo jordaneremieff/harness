@@ -54,14 +54,16 @@ separate. If all declared packages agree with published and running versions
 and use `*`, do not change dependencies. Otherwise a bare run repairs a stale
 checkout graph first. A directed run aligns it first only if the direction
 calls for alignment or depends on a changed Pi contract. Other directed runs
-report pending alignment without abandoning their focus. Keep wildcard ranges
-and record resolutions in the lockfile. Repair incompatible consumers rather
-than selecting an older target.
+keep their focus. Report pending or unverified alignment as a fact, not an
+operator task. Keep wildcard ranges and record resolutions in the lockfile.
+Repair incompatible consumers rather than selecting an older target.
 
 Follow the [worktree convention](../../docs/conventions/worktrees.md). Run
 `npm ci` in affected development worktrees after dependency changes. Do not
 edit a loaded release checkout. Alignment can proceed ahead of the running
-host, but a Pi upgrade or fresh process requires its own authority. Follow
+host. A Pi upgrade outside the current grant needs authority; the agent starts
+its own fresh process for a covered upgrade. Restart another live process only
+with authority for that target. Follow
 [storage host retirement](../../docs/pi-durable-harness.md#storage-host-retirement)
 before an incompatible activation. A new session inside an old Pi process
 keeps that process's runtime.
@@ -90,15 +92,18 @@ not fetch Git, install packages, write a marker, activate, or upgrade Pi.
 
 ### Release review
 
-After an upgrade, start a fresh Pi process and run bare `/evo`. The command
-compares its installed cumulative `CHANGELOG.md` with committed
+The agent responsible for an authorised Pi upgrade starts a fresh process from
+the upgraded installation and runs bare `/evo` there as part of that delivery.
+Use the agent command route with model origin and carry the upgrade grant;
+the new invocation does not add authority. The command compares its installed
+cumulative `CHANGELOG.md` with committed
 [review coverage](../../docs/pi-durable-harness.md#release-review-coverage).
 The local `main` commit counts before push; dirty or provisional markers do not.
 
 | State | Outcome |
 | --- | --- |
 | Aligned | If the boundary exists in the changelog, do not repeat intake. |
-| Behind | Review the installed interval oldest first. Bare or release-directed runs take it as work; other directed runs report it as pending. |
+| Behind | Review the installed interval oldest first. Bare and release-directed runs own intake; other directed runs report the boundary and continue their own task. |
 | Ahead | Report that the host is older than the committed coverage. Do not lower coverage. |
 | Unavailable | Recover committed evidence first in bare or release-directed runs. Other directed runs report the gap and keep their focus. If no committed baseline exists, review the cumulative history through the running version in bounded pages. |
 

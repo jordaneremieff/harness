@@ -25,7 +25,8 @@ file at the immutable tip of local main (`extensions/evo/release.ts`), not the
 working file, installed version or lockfile. Review coverage and push state are
 separate. Missing, invalid or unknown coverage requires baseline recovery.
 
-The coordinator advances coverage only with accepted cumulative intake on main.
+The agent responsible for a Pi upgrade owns intake in a fresh process. The
+coordinator advances coverage only with accepted cumulative intake on main.
 Review all entries after the prior declaration through the running release,
 including separately published dependencies that affect consumers. Resolve
 findings, complete useful adoption and run the applicable repository checks.
