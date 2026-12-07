@@ -19,8 +19,7 @@
     "format": "biome format --write .",
     "typecheck": "tsc -p .",
     "check": "node scripts/check-slices.mts",
-    "hooks": "node scripts/publication-scan.mts --install",
-    "warmup:jiti": "node scripts/extension-load-check.mts extensions/*/index.ts"
+    "hooks": "node scripts/publication-scan.mts --install"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",

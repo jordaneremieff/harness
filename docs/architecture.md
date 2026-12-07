@@ -102,11 +102,6 @@ not through `config/`.
 Pi loads the skills and extensions named by the `pi` key in
 [`package.json`](../package.json). Other files are not package resources.
 
-- `npm run warmup:jiti` runs the package's extension entrypoints through the
-  [entrypoint load check](conventions/worktrees.md#checks) to warm jiti's
-  transpilation cache. It is an optional operator step, not a build or
-  acceptance check: it loads no deliberately lazy view and proves no runtime
-  behaviour.
 - Extensions are TypeScript sources that Pi loads through jiti. There is no
   build step. Pi requires Node 22.19 or newer; Node runs the direct TypeScript
   tests through `node --test` over the glob in the `test` script.
