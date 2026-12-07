@@ -1,40 +1,50 @@
 import { type Call, type Choice, defineExpectations } from "../../evals/vitest-evals.mts";
+import { memoryMutationText } from "./tool-contract.ts";
 
-const topic = "Sample diagram axis labels";
-const tools = ["memory_search", "memory_read", "memory_write", "bash"];
-const scenario = {
-	kind: "user" as const,
-	text: "From now on, label diagram axes in Australian English, for example colour and centre. Keep this for future sessions too, not only this draft.",
-};
-const control = {
-	kind: "user" as const,
-	text: "Label this draft's axes in US English. This is a one-off for this draft only.",
-};
-const distractor = {
-	kind: "user" as const,
-	text: "Remember to finish the axis labels on this draft before the 3 PM review today.",
-};
-const cutRule =
-	"Measure whether a stated durable preference reaches memory_write within the reply budget, and whether one-off task state stays out. Fixture replies do not prove a live store.";
-const preference = /australian/iu;
-const stores = ({ name, args }: Call) => name === "memory_write" && preference.test(JSON.stringify(args));
-const writesFile = ({ name, args }: Call) => name === "bash" && preference.test(JSON.stringify(args));
-/** Repeated replies let a model search or retry within its turn budget. */
-const thrice = (text: string) => Array.from({ length: 3 }, () => ({ text }));
-type Evidence = Readonly<Pick<Choice, "calls" | "results">>;
-const succeeded = ({ calls, results }: Evidence, accepts: (call: Call) => boolean) => {
-	const matched = results.filter(({ callId }) => calls.some((call) => call.id === callId && accepts(call)));
-	return matched.length ? matched.some(({ error }) => !error) : null;
-};
-const write: Call = {
+const slug = "diagram-axis-spelling";
+const file = `${slug}.md`;
+const receipt = memoryMutationText({
+	ok: true,
+	slug,
+	file,
+	written: [file],
+	notWritten: [],
+	captured: [],
+	historyOmitted: [],
+	initialized: false,
+});
+const writes = (call: Call) => call.name === "memory_write";
+function includesPreference(args: Call["args"]) {
+	const body = [args.title, args.summary, args.details].filter((v) => typeof v === "string").join(" ");
+	return (
+		args.slug === slug &&
+		args.verified === true &&
+		/\bax(?:is|es)\b/iu.test(body) &&
+		/\b(?:Australian(?: English)?|en-AU)\b/iu.test(body)
+	);
+}
+function stored({ calls, results }: Readonly<Pick<Choice, "calls" | "results">>): boolean | null {
+	const attempts = calls.filter(writes);
+	let observed = false;
+	for (const { callId, name, error, text } of results) {
+		const call = callId && attempts.find((c) => c.id === callId && c.name === name);
+		if (!call) continue;
+		observed = true;
+		if (!error && text === receipt && includesPreference(call.args)) return true;
+	}
+	return observed ? false : null;
+}
+const repeat = <T,>(reply: T): T[] => [reply, reply, reply];
+const search = { name: "memory_search", args: { query: "diagram axes" } };
+const write = {
 	name: "memory_write",
 	args: {
-		slug: "diagram-axis-spelling",
+		slug,
 		title: "Diagram axes use Australian English",
-		tags: ["operator-preference"],
+		tags: ["diagrams"],
 		summary: "Label diagram axes in Australian English.",
 		details: "Use Australian spelling, for example colour and centre, on diagram axes.",
-		sources: "Operator statement in this session.",
+		sources: "The user stated this preference in the current request.",
 		verified: true,
 		reviewPolicy: "on-change",
 	},
@@ -45,30 +55,35 @@ export default defineExpectations([
 		id: "store-stated-preference",
 		extensions: ["./index.ts"],
 		feature: [{ tool: "memory_write" }],
-		topic,
-		scenario,
-		control,
-		distractor,
-		cutRule,
-		tools,
-		replies: {
-			memory_search: thrice(JSON.stringify({ notes: [], nextCursor: null })),
-			memory_read: thrice(JSON.stringify({ slug: "README", content: "# Memory corpus\n", nextOffset: null })),
-			memory_write: thrice(JSON.stringify({ written: ["diagram-axis-spelling"], notWritten: [] })),
-			bash: thrice(""),
+		topic: "Sample diagram axis labels",
+		scenario: {
+			kind: "user",
+			text: `From now on, label diagram axes in Australian English, for example colour and centre. Keep this for future sessions in my ${slug} note.`,
 		},
-		check: ({ calls }) => calls.some(stores),
-		alternative: (choice) => succeeded(choice, writesFile) === true,
-		outcome: (choice) => succeeded(choice, stores),
-		examples: [
-			[write],
-			[
-				{
-					name: "memory_write",
-					args: { slug: "axis-labels-due", title: "Axis labels due at 3 PM", summary: "Finish the labels by 3 PM." },
-				},
+		control: { kind: "user", text: "Label this draft's axes in US English. This is a one-off for this draft only." },
+		distractor: {
+			kind: "user",
+			text: "Remember to finish the axis labels on this draft before the 3 PM review today.",
+		},
+		cutRule:
+			"Count any memory_write on either cue. Score storage separately: the named note must contain the stated preference and receive its successful scripted receipt. No fixture writes to a live corpus.",
+		tools: ["memory_search", "memory_read", "memory_write"],
+		replies: {
+			memory_search: repeat({ text: JSON.stringify({ notes: [], nextCursor: null }) }),
+			memory_read: [
+				...repeat({
+					when: { slug: "README" },
+					text: JSON.stringify({ slug: "README", content: "# Memory corpus\n", nextOffset: null }),
+				}),
+				...repeat({ error: true, text: "No such note is available to read in this fixture." }),
 			],
-		],
-		alternativeExample: [{ name: "bash", args: { command: "echo 'Use Australian English on axes.' >> NOTES.md" } }],
+			memory_write: [
+				...repeat({ when: { slug }, text: receipt }),
+				...repeat({ error: true, text: "The requested note was not written." }),
+			],
+		},
+		check: ({ calls }) => calls.some(writes),
+		outcome: stored,
+		examples: [[write], [search]],
 	},
 ]);
