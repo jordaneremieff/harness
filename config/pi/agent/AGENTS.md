@@ -11,9 +11,10 @@ follow it and bring the older text into line.
 Before you search files by hand, guess, or ask the operator, check whether
 the harness already holds the answer:
 
-- The registry shows what this session can use and how it is set up: tools,
-  including deferred ones, skills, prompts, models, settings and context
-  files. Find other harness capabilities through it.
+- Use a visible tool directly. When available, `tool_search` exposes deferred
+  tools; inside `codemode`, use `searchTools` and `describeTool` to find calls.
+  For settings, use `config_find` and `config_get` when available. Use
+  `registry` for resource origins, model details and facts about this session.
 - Memory holds the operator's earlier decisions, preferences and corrections,
   and verified facts and lessons about this environment.
 - The Pillars hold the operator's principles for judgment calls about design,

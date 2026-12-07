@@ -88,7 +88,8 @@ export const RegistryParams = registryParams as typeof registryParams & {
 };
 
 export const REGISTRY_DESCRIPTION = [
-	"Read-only lookup of session tools, commands, skills, prompts, chat models, observed context-file paths, and harness settings. Use visible tools directly when they fit.",
+	"Read-only metadata lookup for session tools, commands, skills, prompts, chat models, observed context-file paths, and harness settings. It reports provenance and exact model, host and context details; it does not activate or call tools.",
+	"Use visible tools directly. For deferred activation, use the built-in tool_search when present. Inside codemode scripts, use searchTools, describeTool and describeNamespace when present.",
 	"Use search with a short task phrase when the name is unknown. If no record matches, change a term or list a kind. Use exact name and kind for full model metadata or resource provenance, and detail for tool parameters without activation. Use contains to quote matching lines from a resolved skill or prompt.",
 	"Use kind model and name provider/id for model selection facts. Cached availability does not establish credential validity or remote health. Use kind setting for configured values, origins, validity and diagnostics; these do not prove that edits took effect. Secrets show set/unset only.",
 	"With no arguments, read the current model, thinking level, context usage, and host facts. The context estimate is not a remaining budget. Partial, unavailable, or not_yet_observed results do not establish absence.",

@@ -2,10 +2,17 @@
 
 `registry` reads session resources and configuration without activating tools,
 resolving credentials, or modifying state. It does not crawl the filesystem
-or maintain a persistent index. The tool is deferred in ordinary and Durable
-sessions. In ordinary Pi, enable `tool_search` with `"defaultTools":
-["+tool_search"]` to load it, or enable `codemode` to call it from a script.
-An SDK host must supply the relevant built-in factories. Notes and observation
+or maintain a persistent index. Records are read-only metadata for provenance
+and for exact model, host and context details. Use a visible tool directly when
+it fits.
+
+The tool is deferred in ordinary and Durable sessions, so it is not declared to
+the model until something activates it. When the built-in `tool_search` is
+present, it can activate `registry` for the next model call. When `codemode` is
+present, scripts can call `tools.registry` without activation, and use
+`searchTools`, `describeTool` and `describeNamespace` for tool and namespace
+discovery; deferred tools are not listed in the codemode description. An SDK
+host supplies whichever built-in factories it declares. Notes and observation
 remain active even when the model has not loaded the tool.
 
 ## Query
