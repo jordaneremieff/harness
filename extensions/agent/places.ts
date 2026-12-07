@@ -520,7 +520,7 @@ export class PlaceBook {
 				throw new PlaceLockedError(`${this.file}.lock`, attempt.claim, attempt.detail);
 			await lockChange(
 				dirname(this.file),
-				basename(this.file) + ".lock",
+				`${basename(this.file)}.lock`,
 				Math.max(1, Math.min(remaining, LOCK_RECHECK_MS)),
 			);
 		}

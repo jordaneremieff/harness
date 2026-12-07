@@ -288,7 +288,7 @@ it("previews the complete publication without touching the store or reporting a 
 	const credential = "sk-abcdefgh" + "ijklmnop1234";
 	const args = {
 		title: "Restart procedure",
-		summary: `Use ${credential} for the fixture.\n` + "Progress.\n".repeat(6500),
+		summary: `Use ${credential} for the fixture.\n${"Progress.\n".repeat(6500)}`,
 		decisions: ["Keep both files."],
 		openLoops: ["Which file comes first?"],
 		nextActions: ["Inspect the result."],
