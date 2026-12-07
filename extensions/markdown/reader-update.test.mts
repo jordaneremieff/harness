@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { watch } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { EDITOR_WRITER_SOURCES, INSTALL_BUSY, runningReaders } from "./native/build.mts";
+import { EDITOR_WRITER_SOURCES, INSTALL_BUSY, installRunner, runningReaders } from "./native/build.mts";
 import {
 	type Ancestry,
 	checkReader,
@@ -143,14 +143,15 @@ test("Pi reports and records an update worker that did not start", async (t) => 
 	assert.equal(failedDigest(f.app), f.options.digest);
 });
 
-function childFixture(t: TestContext, source: string) {
-	const app = appFixture(t);
+function childFixture(t: TestContext, source: string, target?: Pick<UpdateOptions, "app" | "digest">) {
+	const app = target?.app ?? appFixture(t);
+	const digest = target?.digest ?? "sha256:fixture";
 	const nativeDir = dirname(app);
 	mkdirSync(nativeDir, { recursive: true });
 	writeFileSync(join(nativeDir, "build.mts"), source);
 	const module = new URL("./reader-update.ts", import.meta.url).href;
 	const store = join(nativeDir, "fixture-store");
-	const script = `import { runUpdate } from ${JSON.stringify(module)}; const run = runUpdate({ ...${JSON.stringify({ app, store, nativeDir, digest: "sha256:fixture", busy: INSTALL_BUSY })}, running: () => 2 });`;
+	const script = `import { runUpdate } from ${JSON.stringify(module)}; const run = runUpdate({ ...${JSON.stringify({ app, store, nativeDir, digest, busy: INSTALL_BUSY })}, running: () => 2 });`;
 	const invoke = (code: string) =>
 		execFileSync(process.execPath, ["--input-type=module", "-e", script + code], {
 			encoding: "utf8",
@@ -209,6 +210,75 @@ test("a failed update is recorded against its digest until an update succeeds", 
 	writeFileSync(join(f.nativeDir, "build.mts"), "process.exitCode = 0;");
 	assert.deepEqual(f.outcome(), { status: "installed", running: 2 });
 	assert.equal(failedDigest(f.app), undefined);
+});
+
+const runnerImport = `import { installRunner } from ${JSON.stringify(new URL("./native/build.mts", import.meta.url).href)};`;
+const spawnError = `Object.assign(new Error("process start failed"), { code: "EAGAIN", syscall: "spawnSync swift", pid: 0 })`;
+
+test("the detached installer retries a proven process-start failure and clears the failure record on success", (t) => {
+	const f = childFixture(
+		t,
+		`${runnerImport}
+		let releaseAttempt = 0;
+		const run = installRunner((command, args) => {
+			console.log('attempt:', command, ...args);
+			if (args[0] === 'build' && releaseAttempt++ === 0) throw ${spawnError};
+			return 'ok';
+		});
+		await run('swift', ['--version']);
+		if (await run('swift', ['build']) !== 'ok') process.exit(99);
+		await run('codesign', ['--sign']);`,
+	);
+	const files = updateFiles(f.app);
+	writeFileSync(files.failure, JSON.stringify({ digest: "sha256:previous" }));
+	assert.deepEqual(f.outcome(), { status: "installed", running: 2 });
+	assert.equal(failedDigest(f.app), undefined);
+	assert.deepEqual(readFileSync(files.log, "utf8").trim().split("\n"), [
+		"attempt: swift --version",
+		"attempt: swift build",
+		"Retrying swift once after a transient process-start failure (EAGAIN).",
+		"attempt: swift build",
+		"attempt: codesign --sign",
+	]);
+});
+
+test("the detached installer gives a repeated process-start failure one retry for the whole install", (t) => {
+	for (const goesBeyondRetry of [false, true]) {
+		const f = childFixture(
+			t,
+			`${runnerImport}
+			let calls = 0;
+			const run = installRunner((command, args) => {
+				console.log('attempt:', command, ...args);
+				if (++calls !== ${goesBeyondRetry ? 2 : 0}) throw ${spawnError};
+				return 'ok';
+			});
+			await run('swift', ['--version']);
+			await run('swift', ['build']);`,
+		);
+		assert.equal(f.outcome().status, "failed");
+		assert.equal(failedDigest(f.app), "sha256:fixture");
+		const log = readFileSync(updateFiles(f.app).log, "utf8");
+		assert.equal([...log.matchAll(/^Retrying /gmu)].length, 1);
+		assert.equal([...log.matchAll(/^attempt: /gmu)].length, goesBeyondRetry ? 3 : 2);
+	}
+});
+
+test("installer retry ignores a wrong syscall, an already-started command and a permission error", async () => {
+	for (const fields of [
+		{ code: "EAGAIN", syscall: "read", pid: 0 },
+		{ code: "EAGAIN", syscall: "spawnSync swift", pid: 4321 },
+		{ code: "EACCES", syscall: "spawnSync swift", pid: 0 },
+	]) {
+		const failure = Object.assign(new Error("spawnSync swift EAGAIN"), fields);
+		let calls = 0;
+		const run = installRunner(() => {
+			calls++;
+			throw failure;
+		});
+		await assert.rejects(run("swift", ["build"]), (error) => error === failure);
+		assert.equal(calls, 1);
+	}
 });
 
 test("a build failure and a failure-record error both reach Pi without crashing it", async (t) => {
@@ -275,7 +345,7 @@ test("failures are errors, a busy outcome reaches only an explicit request, and 
 	);
 	await flush();
 	assert.deepEqual(failed.notices[1], [
-		"Markdown reader app update failed: the build exited with status 1; the previous app stays installed. See /apps/update.log and run /markdown update to try again.",
+		"Markdown reader app update failed: the build exited with status 1. The delivery owner handles repair.",
 		true,
 	]);
 	const automatic = reporterFixture();
@@ -369,6 +439,21 @@ test("at startup a build from an earlier commit is replaced and a newer one is k
 	assert.equal(ahead.runs.length + ahead.notices.length, 0);
 });
 
+test("at startup a custom executable and a linked app stay in place without an update", async (t) => {
+	const f = checkoutFixture(t);
+	const executable = startup(t, f.native);
+	mkdirSync(dirname(executable.app), { recursive: true });
+	writeFileSync(executable.app, "#!/bin/sh\n", { mode: 0o755 });
+	assert.deepEqual(await executable.check(), { state: "keep", reason: "custom" });
+	assert.equal(executable.runs.length + executable.notices.length, 0);
+	const linked = startup(t, f.native);
+	const bundle = appFixture(t, {});
+	mkdirSync(dirname(linked.app), { recursive: true });
+	symlinkSync(bundle, linked.app);
+	assert.deepEqual(await linked.check(), { state: "keep", reason: "custom" });
+	assert.equal(linked.runs.length + linked.notices.length, 0);
+});
+
 test("at startup uncommitted reader changes and an unknown commit start an update without a manual step", async (t) => {
 	const f = checkoutFixture(t);
 	const unknown = startup(t, f.native, { sourceDigest: "sha256:other", source: { commit: C, modified: false } });
@@ -394,17 +479,32 @@ test("at startup a running install and a failure for the same inputs start nothi
 	assert.deepEqual(await locked.check(), { state: "busy" });
 	assert.equal(locked.runs.length + locked.notices.length, 0);
 	const repeated = startup(t, f.native);
-	const first = await repeated.check();
-	assert.deepEqual(first, { state: "update", reason: "missing" });
-	mkdirSync(join(repeated.app, ".."), { recursive: true });
-	writeFileSync(updateFiles(repeated.app).failure, JSON.stringify({ digest: repeated.runs[0].digest }));
+	assert.deepEqual(await repeated.check(), { state: "update", reason: "missing" });
+	const failed = childFixture(
+		t,
+		`console.log('EAGAIN'); console.error('spawnSync swift EAGAIN'); process.exitCode = 42;`,
+		repeated.runs[0],
+	);
+	const { log } = updateFiles(repeated.app);
+	assert.deepEqual(failed.outcome(), { status: "failed", detail: "the build exited with status 42", log });
+	assert.equal(readFileSync(log, "utf8"), "EAGAIN\nspawnSync swift EAGAIN\n");
 	assert.deepEqual(await repeated.check(), { state: "failed" });
 	assert.equal(repeated.runs.length, 1);
-	assert.match(
-		repeated.notices.at(-1)?.[0] ?? "",
-		/^Markdown reader app update failed earlier for these sources and was not retried;/u,
-	);
-	assert.equal(repeated.notices.at(-1)?.[1], true);
+	assert.deepEqual(repeated.notices.at(-1), [
+		`Markdown reader app update failed earlier for these sources and was not retried. Log: ${log}. The delivery owner handles repair.`,
+		true,
+	]);
+	await updateNow({
+		app: repeated.app,
+		store: "/store",
+		reporter: repeated.reporter,
+		nativeDir: f.native,
+		run: (options) => {
+			repeated.runs.push(options);
+			return settled({ status: "installed", running: 0 });
+		},
+	});
+	assert.equal(repeated.runs.length, 2, "an explicit update is not subject to automatic failure suppression");
 });
 
 test("/markdown update installs whatever is installed, unless an install is running", async (t) => {

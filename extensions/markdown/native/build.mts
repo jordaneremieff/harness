@@ -17,6 +17,7 @@ import {
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { EDITOR_OPEN, PANE_MODE, PANE_PROTOCOL, PANE_REVISION } from "../pane-command.ts";
 import { readSettings } from "../settings.ts";
@@ -522,6 +523,24 @@ function run(command: string, args: string[]): string {
 	return execFileSync(command, args, { cwd: packageDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 }
 
+/** One retry across the install, only when Node confirms the command did not start. */
+export function installRunner(execute: typeof run = run) {
+	let retryAvailable = true;
+	return async (command: string, args: string[]): Promise<string> => {
+		try {
+			return execute(command, args);
+		} catch (error) {
+			const failure = error as (NodeJS.ErrnoException & { pid?: number }) | undefined | null;
+			if (!retryAvailable || failure?.code !== "EAGAIN" || failure.syscall !== `spawnSync ${command}` || failure.pid !== 0)
+				throw error;
+			retryAvailable = false;
+			console.log(`Retrying ${command} once after a transient process-start failure (EAGAIN).`);
+			await delay(250);
+			return execute(command, args);
+		}
+	};
+}
+
 /**
  * Runs the core's swift-testing suite. Under the Command Line Tools (no Xcode) the Testing
  * framework sits outside the default search paths, so the run names its directory. The Command
@@ -591,7 +610,7 @@ export function installBundle(
 	if (previous) rmSync(previous, { recursive: true, force: true });
 }
 
-function main(): void {
+async function main(): Promise<void> {
 	if (process.argv[2] === "test") {
 		test();
 		return;
@@ -616,17 +635,18 @@ function main(): void {
 	try {
 		for (const name of removeAbandoned(parent, destination))
 			console.log(`Removed ${name}, left by an interrupted install.`);
-		install(destination, store, paneAppearance, webSourceDir);
+		await install(destination, store, paneAppearance, webSourceDir);
 	} finally {
 		release();
 	}
 }
 
-function install(destination: string, store: string, paneAppearance: string, webSourceDir: string): void {
+async function install(destination: string, store: string, paneAppearance: string, webSourceDir: string): Promise<void> {
 	const digest = sourceDigest();
 	const source = sourceRecord();
+	const execute = installRunner();
 	const swiftVersion =
-		run("swift", ["--version"])
+		(await execute("swift", ["--version"]))
 			.split("\n")
 			.find((line) => line.includes("Swift version"))
 			?.trim() ?? "unknown";
@@ -636,9 +656,9 @@ function install(destination: string, store: string, paneAppearance: string, web
 		? `, commit ${source.commit.slice(0, 12)}${source.modified ? " with local changes" : ""}`
 		: "";
 	console.log(`Building Markdown Reader (${digest.slice(0, 19)}${described}) with ${swiftVersion}`);
-	run("swift", ["build", "-c", "release", "--product", "MarkdownReader", "--scratch-path", cache]);
-	run("swift", ["build", "-c", "release", "--product", "markdown-core", "--scratch-path", cache]);
-	const binPath = run("swift", ["build", "-c", "release", "--show-bin-path", "--scratch-path", cache]).trim();
+	await execute("swift", ["build", "-c", "release", "--product", "MarkdownReader", "--scratch-path", cache]);
+	await execute("swift", ["build", "-c", "release", "--product", "markdown-core", "--scratch-path", cache]);
+	const binPath = (await execute("swift", ["build", "-c", "release", "--show-bin-path", "--scratch-path", cache])).trim();
 
 	const parent = dirname(destination);
 	const staging = join(parent, `.tmp-${randomBytes(6).toString("hex")}`);
@@ -676,8 +696,8 @@ function install(destination: string, store: string, paneAppearance: string, web
 			...(terminalOrigin ? { terminalOrigin } : {}),
 		};
 		writeFileSync(join(contents, "Resources", "build.json"), `${JSON.stringify(build, null, 2)}\n`);
-		run("codesign", ["--force", "--sign", "-", "--timestamp=none", join(contents, "MacOS", "markdown-core")]);
-		run("codesign", ["--force", "--sign", "-", "--timestamp=none", bundle]);
+		await execute("codesign", ["--force", "--sign", "-", "--timestamp=none", join(contents, "MacOS", "markdown-core")]);
+		await execute("codesign", ["--force", "--sign", "-", "--timestamp=none", bundle]);
 
 		installBundle(bundle, destination);
 	} finally {
@@ -701,4 +721,9 @@ export function runningReaders(destination: string): number {
 	return running.status === 0 ? running.stdout.split("\n").filter((line) => /^\d+$/u.test(line.trim())).length : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+	void main().catch((error: unknown) => {
+		console.error(error);
+		process.exitCode = 1;
+	});
+}

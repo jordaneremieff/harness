@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SourceRecord } from "./native/build.mts";
@@ -22,13 +22,13 @@ export interface LoadedBuild {
  * How the installed app relates to the loaded build inputs
  * (see docs/conventions/native-app-updates.md):
  * - current: built from these inputs.
- * - keep: built from a later commit of the same history, with neither side modified; an older
- *   process never replaces a newer install.
+ * - keep: a custom executable or symlink, or a build from a later commit of the same history
+ *   with neither side modified.
  * - update: every other difference; replace it without asking.
  */
 export type ReaderState =
 	| { state: "current" }
-	| { state: "keep"; reason: "newer" }
+	| { state: "keep"; reason: "newer" | "custom" }
 	| {
 			state: "update";
 			reason: "missing" | "unreadable" | "unrecorded" | "older" | "unordered" | "modified" | "untracked";
@@ -109,7 +109,7 @@ type RecordedOutcome = BuildOutcome & { recordIssue?: string };
 export type UpdateOutcome =
 	| { status: "installed"; running: number; recordIssue?: string }
 	| { status: "busy" }
-	| { status: "failed"; detail: string; log: string; recordIssue?: string };
+	| { status: "failed"; detail: string; log: string; previousApp?: true; recordIssue?: string };
 
 export interface UpdateRun {
 	pid?: number;
@@ -176,6 +176,26 @@ function updateWorker(nativeDir: string, digest: string, busy: number): void {
 		});
 }
 
+function isFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+function hasReader(app: string): boolean {
+	return isFile(app) || isFile(join(app, "Contents", "MacOS", "MarkdownReader"));
+}
+
+function isCustomApp(app: string): boolean {
+	try {
+		return !lstatSync(app).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
 /** The detached updater reports outcomes independently of the installer lock in build.mts. */
 export function runUpdate(options: UpdateOptions): UpdateRun {
 	const nativeDir = options.nativeDir ?? NATIVE_DIR;
@@ -203,7 +223,8 @@ export function runUpdate(options: UpdateOptions): UpdateRun {
 			if (settled) return;
 			settled = true;
 			if (outcome.status === "installed") resolve({ ...outcome, running: options.running(options.app) });
-			else if (outcome.status === "failed") resolve({ ...outcome, log: files.log });
+			else if (outcome.status === "failed")
+				resolve({ ...outcome, log: files.log, ...(hasReader(options.app) && { previousApp: true }) });
 			else resolve({ status: "busy" });
 		};
 		const failed = (detail: string) => {
@@ -247,6 +268,12 @@ function reportInstalled(
 	);
 }
 
+function reportFailure(reason: string, log: string, previousApp: boolean, reporter: UpdateReporter): void {
+	const installed = previousApp ? "; the previous app stays installed" : "";
+	const evidence = isFile(log) ? ` Log: ${log}.` : "";
+	reporter.notify(`Markdown reader app update ${reason}${installed}.${evidence} The delivery owner handles repair.`, true);
+}
+
 /** Reports a started update and its outcome. A busy outcome is reported only to an explicit request. */
 export function reportUpdate(run: UpdateRun, reporter: UpdateReporter, explicit: boolean): void {
 	reporter.status(STATUS);
@@ -262,9 +289,11 @@ export function reportUpdate(run: UpdateRun, reporter: UpdateReporter, explicit:
 		const record = outcome.recordIssue ? `; ${outcome.recordIssue.replace(/\.$/u, "")}` : "";
 		if (outcome.status === "installed") reportInstalled(outcome, record, reporter);
 		else
-			reporter.notify(
-				`Markdown reader app update failed: ${outcome.detail.replace(/\.$/u, "")}${record}; the previous app stays installed. See ${outcome.log} and run /markdown update to try again.`,
-				true,
+			reportFailure(
+				`failed: ${outcome.detail.replace(/\.$/u, "")}${record}`,
+				outcome.log,
+				outcome.previousApp === true,
+				reporter,
 			);
 	});
 }
@@ -280,12 +309,13 @@ export interface StartupOptions {
 
 /**
  * Compares the installed app with the loaded build inputs and starts an update unless the app is
- * current or built from a later commit. A running install starts nothing. An update that already
- * failed for these inputs is not retried automatically.
+ * current, a custom executable or symlink, or built from a later commit. A running install starts
+ * nothing. An update that already failed for these inputs is not retried automatically.
  */
 export async function checkReader(
 	options: StartupOptions,
 ): Promise<ReaderState | { state: "busy" } | { state: "failed" }> {
+	if (isCustomApp(options.app)) return { state: "keep", reason: "custom" };
 	const nativeDir = options.nativeDir ?? NATIVE_DIR;
 	const build = await import("./native/build.mts");
 	const loaded: LoadedBuild = { digest: build.sourceDigest(nativeDir), source: build.sourceRecord(nativeDir) };
@@ -293,9 +323,11 @@ export async function checkReader(
 	if (state.state === "current" || state.state === "keep") return state;
 	if (build.lockHolder(dirname(options.app))) return { state: "busy" };
 	if (failedDigest(options.app) === loaded.digest) {
-		options.reporter.notify(
-			`Markdown reader app update failed earlier for these sources and was not retried; the previous app stays installed. See ${updateFiles(options.app).log} and run /markdown update to try again.`,
-			true,
+		reportFailure(
+			"failed earlier for these sources and was not retried",
+			updateFiles(options.app).log,
+			hasReader(options.app),
+			options.reporter,
 		);
 		return { state: "failed" };
 	}
