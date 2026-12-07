@@ -544,7 +544,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     private func search(delay: Bool) {
         let text = query.stringValue
         guard !text.isEmpty else {
-            _ = reset(.search); count.stringValue = kind.selectedSegment == 1 ? "Enter text to search saved files" : "Enter part of a file name"
+            _ = reset(.search); count.stringValue = kind.selectedSegment == 1 ? "Enter text to search files and drafts" : "Enter part of a file name"
             refreshChrome(); return
         }
         fetch("search", ["kind": kind.selectedSegment == 1 ? "text" : "paths", "query": text], mode: .search, delay: delay) { [weak self] data in
@@ -1474,7 +1474,7 @@ final class ProjectNavigator: NSObject, NSOutlineViewDataSource, NSOutlineViewDe
     }
 
     @objc private func switchQuery() {
-        query.placeholderString = kind.selectedSegment == 1 ? "Find literal text in saved files" : "Find files by name"
+        query.placeholderString = kind.selectedSegment == 1 ? "Find literal text in files and drafts" : "Find files by name"
         search(delay: false)
     }
 
