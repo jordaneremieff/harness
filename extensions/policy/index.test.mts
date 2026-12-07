@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, it, mock, test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { PACKAGE_CATALOG } from "./catalog.ts";
@@ -9,6 +9,7 @@ import registerPolicy from "./index.ts";
 import { namedDataRevision, RULES_FILE, type RuleEvent, RuleRegistry, validateRuleEvent } from "./local-rules.ts";
 import { fileURLToPath } from "node:url";
 import type { Frame } from "./frame.ts";
+import { packageRowRevision } from "./rule.ts";
 import { PolicyProposeParams } from "./tools.ts";
 
 /** The policy entrypoint; the command and shortcut open its ordinary view. */
@@ -373,6 +374,76 @@ describe("registration and lazy catalog use", () => {
 			);
 		}
 	});
+
+	for (const mode of ["annotate", "observe"] as const) {
+		it(`updates one bundled guide by exact import without changing ${mode} mode`, async (t) => {
+			const { dir, pi, ctx } = await setup(mode);
+			t.after(async () => {
+				await pi.emit("session_shutdown", {}, ctx);
+				await rm(dirname(dir), { recursive: true, force: true });
+			});
+			const rules = pi.tool("policy_rules");
+			const control = pi.tool("policy_control");
+			const report = async () => (await callTool(control, { operation: "mode" }, ctx)).details as { mode: string };
+			assert.equal((await report()).mode, mode);
+			await assert.rejects(stat(dir), /ENOENT/);
+
+			const id = "routing.cat-read";
+			const bundled = PACKAGE_CATALOG.find((row) => row.id === id);
+			const denial = PACKAGE_CATALOG.find((row) => row.id === "form.find-discovery");
+			assert.ok(bundled && denial);
+			const { revision: bundledRevision, ...definition } = bundled;
+			const older = { ...definition, note: "Use the stored reader note." };
+			const registry = new RuleRegistry(dir, { catalog: [{ ...older, revision: packageRowRevision(older) }, denial] });
+			await registry.snapshot();
+			const before = await readFile(registry.path, "utf8");
+			const lookup = await callTool(rules, { view: "catalog", id }, ctx);
+			const [{ text }] = lookup.content as Array<{ text: string }>;
+			assert.equal(JSON.parse(text).row.revision, bundledRevision);
+
+			const startCtx = {
+				...ctx,
+				sessionManager: { ...ctx.sessionManager, buildSessionProjection: () => ({ messages: [] }) },
+			};
+			const note = async () => {
+				const event = (await pi.emit("before_agent_start", {}, startCtx)) as
+					| { message: { content: string } }
+					| undefined;
+				return event?.message.content;
+			};
+			const earlier = await note();
+			if (mode === "annotate") assert.ok(earlier?.includes(older.note));
+			else assert.equal(earlier, undefined);
+			const preview = await callTool(control, { operation: "import-preview", selection: id }, ctx);
+			assert.equal(await readFile(registry.path, "utf8"), before);
+			await callTool(
+				control,
+				{
+					operation: "import",
+					selection: id,
+					revision: (preview.details as { revision: string }).revision,
+					authorization: "Apply exactly the reader guidance in the inspected plan.",
+				},
+				ctx,
+			);
+			const current = await registry.snapshot();
+			assert.equal(current.records.get(id)?.definition.revision, bundledRevision);
+			assert.equal(current.records.get(denial.id)?.definition.revision, denial.revision);
+			assert.equal(current.records.size, 2);
+			assert.equal((await report()).mode, mode);
+			const capabilities = await callTool(rules, { view: "capabilities" }, ctx);
+			const [capabilityPage] = capabilities.content as Array<{ text: string }>;
+			assert.equal(JSON.parse(capabilityPage.text).effectiveMode, mode);
+			const updated = await note();
+			if (mode === "annotate") {
+				assert.ok(updated?.includes(bundled.note));
+				assert.ok(!updated?.includes(older.note));
+			} else assert.equal(updated, undefined);
+			const input = { command: "find src -type f | head -n 10" };
+			assert.equal(await pi.emit("tool_call", { toolName: "bash", toolCallId: "deny", input }, ctx), undefined);
+			assert.deepEqual(input, { command: "find src -type f | head -n 10" });
+		});
+	}
 });
 
 describe("panel command and shortcut", () => {

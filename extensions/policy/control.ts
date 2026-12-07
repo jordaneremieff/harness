@@ -230,7 +230,8 @@ async function previewControl(deps: ToolDeps, params: Input, ctx: PolicyToolCont
 	if (params.operation === "mode")
 		return {
 			mode: deps.getMode?.() ?? "unavailable",
-			boundary: "Session mode comes from startup configuration; controls do not change it.",
+			boundary:
+				"This is the startup mode. Observe projects no guidance. Annotate supplies guidance without enforcement. Enforce is required for denials, exact approval gates and corrections. Check policy_rules view=capabilities for effectiveMode. Controls do not change mode.",
 		};
 	if (params.operation === "import-preview") return deps.registry.planImport(params.selection);
 	if (params.operation === "data-preview") return previewData(deps, params, ctx);

@@ -19,15 +19,18 @@ tool's failure contract or a private identifier.
    change, or when automatic policy diagnostics identify a verified repeatable
    recovery that warrants a narrowly scoped candidate. Do not propose an
    unverified recovery.
-6. Present the complete pending proposal for operator review. After clear
-   contextual approval, call `policy_approve` with its `proposalId`,
-   `proposalRevision`, authorized `effect`, and an `authorization` explanation.
-   Use `steer` or `block` for selectable actions and `exact` for exact actions,
-   retire, or disable. Resolve IDs and revisions yourself; the operator need not
-   type a command, ID, fixed phrase, or extra confirmation. Inspect `policy_rules`
-   with the rule ID or proposal ID when the artifact is not fully in context.
-7. Verify the returned state and mode. Approval does not change session mode;
-   denial and correction require `enforce`. A replacement preserves overrides.
+6. Resolve authority for the complete pending proposal and selected effect. Use
+   `policy_rules` with the rule ID or proposal ID if the artifact is not fully in
+   context. Reuse a clear operator decision that covers that proposal and effect.
+   Otherwise present the complete proposal and ask only for the uncovered decision.
+   Call `policy_approve` with `proposalId`, `proposalRevision`, the approved `effect`,
+   and an `authorization` explanation. Use `steer` or `block` for selectable actions
+   and `exact` for exact actions, retire, or disable. Resolve IDs and revisions
+   yourself; no command, fixed phrase, or extra confirmation is required.
+7. Verify the returned state. Approval preserves the mode and a replacement
+   preserves overrides. If the request requires protection, confirm `effectiveMode`
+   with `policy_rules` `view:"capabilities"` and verify a matching case without
+   performing the protected effect. Report guidance as advice, not enforcement.
 
 See the README for the [mode matrix](README.md#modes-and-guidance) and complete
 [operator-control reference](README.md#tools-and-operator-controls).

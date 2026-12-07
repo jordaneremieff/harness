@@ -36,14 +36,18 @@ settings again. A telemetry writer keeps its startup budgets until it closes.
 
 | Mode | Applies |
 | --- | --- |
-| `observe` | Records observations and candidate effects. |
-| `notice` | Also shows operator notices in the ordinary terminal. |
-| `annotate` | Also supplies model guidance. |
-| `enforce` | Also applies approved denials and corrections. |
+| `observe` | Records observations and candidate effects. No notices, model guidance or enforcement. |
+| `notice` | Records observations and shows eligible notices in the ordinary terminal. |
+| `annotate` | Supplies eligible model guidance. Does not block calls, require exact approval, or change arguments or error flags. |
+| `enforce` | Supplies guidance and applies approved denials, exact approval gates, argument corrections and result error assertions. |
 
-Live downstream checks use what the runtime actually did, not a correction or denial
-suppressed by the mode. Proposal approval and other controls never change mode. Degraded
-rule authority caps effects at notice; observe still applies no effects.
+`policy_control` with `operation:"mode"` reads the startup-selected mode. Use
+`policy_rules` with `view:"capabilities"` to check `effectiveMode`: degraded rule authority
+caps effects at `notice`, and `observe` still applies no effects. Neither proposal approval
+nor import changes the mode. Do not report a protection as active from a receipt or a draft
+check. Verify the effective mode and a matching call at the appropriate execution boundary
+without performing the protected effect. Do not switch modes for advice alone, or widen
+live enforcement to every active rule unless that change is covered by operator authority.
 
 ## Tools and operator controls
 
@@ -235,9 +239,18 @@ bound upstream traversal or sorting.
 
 ### Starter catalogue
 
-The [bundled catalogue](catalog.ts) seeds a missing registry once. The runtime never
-overlays bundled definitions on an existing store, even an intentionally empty one.
-Inspect or explicitly import a newer definition with the controls above.
+The [bundled catalogue](catalog.ts) seeds a missing registry once. A package update makes
+new definitions available in `policy_rules` with `view:"catalog"`, but never installs
+those definitions over an existing store. An intentionally empty store stays empty;
+local replacements, overrides and retired rules stay as they are.
+
+Use the packaged guidance as advice when it is enough for the task. For a requested
+stored update, use `import-preview` for the one rule, inspect its current and resulting
+state and effect, then use `import` with that revision under exact authority. Do not import
+the whole catalogue to obtain one guidance update. The import preserves overrides, but
+replaces the selected definition and can restore a retired rule. Treat a resulting denial,
+exact approval gate or correction as a control, not a guidance update. After import, read
+back the rule and verify the intended effect in the effective mode.
 
 | Built-in rules | Initial behaviour |
 | --- | --- |

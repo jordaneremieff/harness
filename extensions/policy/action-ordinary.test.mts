@@ -297,13 +297,32 @@ for (const boundary of ["reload", "tree"] as const)
 		}
 	});
 
-test("ordinary RPC-mode chat approval requires no UI confirmation", { timeout: 30000 }, async () => {
+test("ordinary RPC approval accepts an existing exact decision without another confirmation", {
+	timeout: 30000,
+}, async () => {
 	const f = await fixture({ hostMode: "rpc" });
 	try {
-		await f.invoke(SEND, args, plainRequest);
-		await f.approve();
-		await f.invoke(SEND, args);
-		assert.equal(f.writes.length, 1);
+		const refused = await f.invoke(
+			SEND,
+			args,
+			`Use the messaging tool to send exactly “${args.text}” to ${args.room} once.`,
+		);
+		assert.equal(refused.isError, true);
+		assert.equal(f.writes.length, 0);
+		const [entry] = await f.pending();
+		assert.ok(entry);
+		const inspected = await f.control({ operation: "action-inspect", actionId: entry.actionId });
+		assert.deepEqual(inspected.arguments, args);
+		assert.equal(inspected.revision, entry.revision);
+		await f.control({
+			operation: "action-approve",
+			...entry,
+			authorization:
+				"The original operator request named the exact messaging tool, room and text, and approved one send.",
+		});
+		assert.equal((await f.invoke(SEND, args)).isError, false);
+		assert.equal((await f.invoke(SEND, args)).isError, true);
+		assert.deepEqual(f.writes, [{ tool: SEND, arguments: args }]);
 	} finally {
 		await f.close();
 	}
