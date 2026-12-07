@@ -10,7 +10,7 @@ Files directly under `extensions/<name>/` may use these exact package interfaces
 
 | Consumer | Producer | Supported use |
 |---|---|---|
-| `*.eval.mts` | `evals/vitest-evals.mts` | `defineSuite`, `EvaluationSuite`, and `EvaluationCheck` define a maintained suite. |
+| `*.eval.mts` | `evals/vitest-evals.mts` | `defineSuite` defines a maintained suite. `defineExpectations` defines feature-local decision predicates. Import their types from the same interface. |
 | `*.test.mts` | `evals/subjects/pi-sdk.mts` | `piSdkAdapter.validate`, `piSdkAdapter.resolve`, and `runDeterministicChecks` validate suite resources and deterministic checks without model execution. |
 
 Use explicit relative imports. The slice checker matches the consumer and the
@@ -43,3 +43,19 @@ output store. A suite definition, deterministic check, model run, and human
 verdict establish different facts; see [verification by claim](../../skills/harness/references/verification.md).
 For `human-required` suites, keep quality at `not_assessed` until the operator
 supplies a verdict.
+
+## Feature expectations
+
+Put an expectation beside the feature when the question is whether the model
+chooses to use it. The declaration selects real candidate extension entrypoints,
+the model-visible feature, a synthetic situation, and controlled counterpart
+replies. Its `opportunity` predicate reads only the information available before
+the decision. It returns `act`, `abstain`, or `null` (not recognised). `expect`
+reads the chosen action. An optional `outcome` checks a distinct observable
+result; leave it null when the source does not show that result.
+
+Provide a reference success, a known failure, a valid alternative, and a
+no-feature control. The loader checks each against the same scorer used in a
+run. A workaround match nominates a trace for review; it does not establish a
+failure. See the [agent declarations](../../extensions/agent/coordination.eval.mts)
+and the [measurement commands](../../evals/README.md#feature-measurements).

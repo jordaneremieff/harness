@@ -45,6 +45,90 @@ recomputes the plan and requires its exact digest.
 
 `--allow-home-credentials` explicitly exposes `HOME` to the controlled child. `--credential-env NAME` exposes only that named variable. The child receives no general copy of the parent environment. The approved digest covers the participant roster, repetition count, credential sources, granted effects, cases, selected variants and their complete configuration, subject resolution, and limits. This includes extension flag values declared by a variant.
 
+## Feature measurements
+
+An expectation measures a model's choice at a known decision point. It is not
+a Vitest suite. Use `npm run evals -- <command> <private-plan.json>` from the
+checkout under test. The plan itself selects the effects and limits. Keep plans,
+generated worlds, labels, and results out of Git.
+
+`worlds` creates the named set; `trial` measures the selected expectations and
+creates missing worlds under the same budget. Both take the following plan.
+Replace the model placeholders with exact configured provider/model IDs.
+
+```json
+{
+  "declarations": ["extensions/agent/coordination.eval.mts"],
+  "expectations": ["passive-progress", "passive-result"],
+  "series": "coordination",
+  "set": "optimisation",
+  "generator": "provider/generator:off",
+  "participants": ["provider/subject:low"],
+  "credentials": "configured",
+  "repetitions": 1,
+  "worldsPerNeed": 2,
+  "budget": {"maxExecutions": 20, "maxMinutes": 10, "maxUsd": 0.5, "maxTurns": 3, "maxOutputTokens": 4096}
+}
+```
+
+The generator writes prior dialogue, not the decision cue or its label. Each
+series fixes the recipes and authored action/abstention cues before the first
+model call. `optimisation`, `acceptance`, and `confirmation` use different
+context recipes. `worldsPerNeed` selects contexts before the subject acts.
+`trial` writes full synthetic choices for optimisation, aggregate results for
+held-out sets, and a record of each holdout exposure. Use acceptance to test a
+candidate. Reserve confirmation for the final candidate; the store permits one
+opening per series. This tests new context, not new cue wording. Store access is
+not a security boundary between an optimiser and its evaluator.
+
+The current trial host requires macOS. The selected candidate extensions load
+in a new ordinary Pi SDK session with a disposable Git repository and isolated
+home. A separate process calls the selected model. Tool replies in the decision
+window are scripted: no subject-selected operation runs against a real service.
+For supported coordination choices a separate scripted peer replays the call
+through the registered Agent tools. The report distinguishes the subject's use,
+the synthetic receipt, the peer's retained result, and observed recipient model
+requests. Zero requests means none during the observation window. A missing
+outcome does not mean failure. The observed cost limit is not a hard spend cap.
+
+Read `uses` against `observedOpportunities`, not all scheduled cases. Unresolved
+opportunities have unknown outcomes. Control uses refer to cases where the
+feature is not required. `allOfK` refers only to complete repeat groups. Use
+`repeatFrom` to select a prior completed optimisation trial of the same candidate
+and worlds. Only consistent passes qualify for fewer repetitions. Failures and
+rare-critical expectations keep their repetitions. Optimisation summaries group
+failed expectations, alternative routes, and workaround leads for local review.
+
+`calibrate` accepts a preparation plan with `action: "prepare"`, `runs` (local
+optimisation trial IDs) and `labelSet` (a local name). Label the returned **local
+packet** without the join key, model names or automatic scores. Each row names
+the behaviour to label because one cue can test two different behaviours.
+Preserve observed calls and flags. The label file is a JSON array of `{reviewId, need, use, pass}`;
+use `null` for unknown. A comparison plan supplies `action: "compare"`, the same
+`labelSet`, and `labels` (the absolute path to the private file). The result counts
+false positives, false negatives, missing labels and unscorable observations.
+It does not turn synthetic labels into field estimates.
+
+`field` needs only `declarations`, a consented ordinary Pi session directory as
+`source`, and a closed UTC month as `period` (`YYYY-MM`). It does not call a
+model or transmit the result. The printed digest is for review before release.
+Keep raw counts, sessions, prefixes and labels on their source machine. Each
+cell counts distinct sessions at the first matching decision for its expectation
+and model family. It is **not** a per-opportunity rate. At least five sessions
+and sufficient counts in linked groups are required for a disclosed band. A
+null cell means suppressed or unknown, not zero. Rare-critical symbols are
+omitted. The commit identifies the analysis code, not the harness a session
+used. One canonical seal per closed UTC month prevents a different selection
+from producing another release. Do not erase seals to recompute published
+months. This is not a formal privacy guarantee. The field reader does not
+support Durable SQLite stores.
+
+`ledger` records a prediction (`action: "predict"`, `id`, `rationale`,
+`prediction`, `baseline`, `candidate`, `scope`) and an observation (`action:
+"observe"`, `id`, `observed`, `scope`, `metrics`). `action: "list"` reads the
+local ledger. A measured difference is evidence under its stated conditions,
+not an instruction to change the harness.
+
 ## Limits and states
 
 A plan records wall-time limits, execution limits, and an observed cost limit. For each execution, the Pi adapter gives the session a shallow copy of the resolved model whose `maxTokens` is the lower of the model ceiling and `maxOutputTokensEach`. Provider-reported output usage is still checked after execution as a backstop, and a provider `length` stop is recorded as limit exhaustion. Cost enforcement occurs after each execution. It is not a hard spend cap because one execution can cross the observed limit.

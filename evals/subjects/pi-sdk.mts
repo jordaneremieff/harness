@@ -675,13 +675,13 @@ function throwIfCancelled(signal: AbortSignal | undefined): void {
 	throw error;
 }
 
-async function resolveExactModel(services: AgentServices, participant: Participant) {
-	const resolvedModel = services.modelRuntime.getModel(participant.provider, participant.model);
+export async function resolveExactModel(modelRuntime: ModelRuntime, participant: Participant, signal?: AbortSignal) {
+	const resolvedModel = modelRuntime.getModel(participant.provider, participant.model);
 	if (!resolvedModel || resolvedModel.provider !== participant.provider || resolvedModel.id !== participant.model) {
 		throw blocked(`ModelRuntime did not resolve exact model ${participant.provider}/${participant.model}`);
 	}
 	try {
-		const auth = await services.modelRuntime.getAuth(resolvedModel);
+		const auth = await modelRuntime.getAuth(resolvedModel, { signal });
 		if (!auth) throw blocked(`No approved credential resolved for ${participant.provider}/${participant.model}`);
 	} catch (error) {
 		if (error instanceof Error && error.name === "BlockedError") throw error;
@@ -845,7 +845,7 @@ async function startAgentRuntime(context: PiRunContext, state: PiRunState): Prom
 				appendSystemPromptOverride: () => config.appendSystemPrompt ?? [],
 			},
 		});
-		const resolvedModel = await resolveExactModel(services, participant);
+		const resolvedModel = await resolveExactModel(services.modelRuntime, participant);
 		const model = limitModelOutput(resolvedModel, limits.execution.maxOutputTokensEach);
 		state.resourceEvidence = buildResourceEvidence({
 			services,
