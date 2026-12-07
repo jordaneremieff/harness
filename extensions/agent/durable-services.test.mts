@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -20,7 +20,7 @@ import {
 	hasTrustRequiringProjectResources,
 	type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { createDurableServices, LOAD_FAILURE_MAX_CHARS } from "./durable-services.ts";
+import { createDurableServices, LOAD_DIAGNOSTIC_MAX_CHARS } from "./durable-services.ts";
 import { answerMessage, scriptedRuntime, toolCallMessage } from "./durable-host-fixture.mts";
 import { StatusOutputSchema, structuredObservation } from "./observation-schema.ts";
 import { promptProjectTrust } from "./trust-support.ts";
@@ -1170,6 +1170,70 @@ it("rejects a packageDir that is not the coding agent package", async (t) => {
 	);
 });
 
+it("installs contributions in emission order and reports conflicts without dropping loaded extensions", async (t) => {
+	const f = fixture(t);
+	const userPath = join(f.agentDir, "extensions", "user.ts");
+	const projectPath = join(f.cwd, ".pi", "extensions", "project.ts");
+	for (const [path, name] of [
+		[userPath, "fixture.user"],
+		[projectPath, "fixture.project"],
+	] as const) {
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(
+			path,
+			`import { fileURLToPath } from "node:url";
+export default function (pi) {
+	pi.registerFlag("fixture-conflict", { type: "boolean", description: "Fixture flag" });
+	const name = ${JSON.stringify(name)};
+	pi.events.emit("durable:contribution", {
+		name,
+		source: fileURLToPath(import.meta.url),
+		create(host) { return host.durable.defineExtension({ name }); },
+	});
+}
+`,
+		);
+	}
+	const services = await createDurableServices({
+		cwd: f.cwd,
+		agentDir: f.agentDir,
+		storageId: "fixture-emission-order",
+		trusted: true,
+		packageDir: getPackageDir(),
+	});
+	const installed = await installedHarness(services);
+	try {
+		const finalOrder = services.services.resourceLoader
+			.getExtensions()
+			.extensions.filter(({ flags }) => flags.has("fixture-conflict"))
+			.map(({ resolvedPath }) => realpathSync(resolvedPath));
+		assert.deepEqual(finalOrder, [realpathSync(projectPath), realpathSync(userPath)]);
+		assert.deepEqual(
+			services.inventory.contributions.map(({ name }) => name),
+			["fixture.user", "fixture.project"],
+		);
+		assert.deepEqual(
+			services.registry
+				.snapshot()
+				.installed()
+				.map(({ name }) => name),
+			["pi.host", "fixture.user", "fixture.project"],
+		);
+		assert.ok(
+			services.inventory.failed?.some(({ path, error }) => path === userPath && error.includes("fixture-conflict")),
+		);
+		const section = services.registry
+			.snapshot()
+			.sections()
+			.find(({ section }) => section.key === "ordinary_only");
+		const limits = await section?.section.render({} as never, BACKGROUND_CONTEXT);
+		assert.match(limits ?? "", /Pi extension loader diagnostics:[\s\S]*fixture-conflict/u);
+		assert.doesNotMatch(limits ?? "", /failed to load/u);
+	} finally {
+		await installed.close();
+	}
+});
+
 it("names configured extensions that failed to load in the inventory, status, and prompt limits", async (t) => {
 	const f = fixture(t);
 	const brokenPath = join(f.root, "broken-extension.ts");
@@ -1192,7 +1256,7 @@ it("names configured extensions that failed to load in the inventory, status, an
 		const failure = services.inventory.failed?.[0];
 		assert.ok(failure);
 		assert.match(failure.error, /configured extension import failure detail/u);
-		assert.ok(failure.error.length <= LOAD_FAILURE_MAX_CHARS, "the error line is bounded");
+		assert.ok(failure.error.length <= LOAD_DIAGNOSTIC_MAX_CHARS, "the error line is bounded");
 		assert.ok(!failure.error.includes("\n"), "the error line stays one line");
 		assert.deepEqual(services.inventory.ordinaryOnly, [f.silentPath], "a failed extension is not ordinary-only");
 		const sections = new Map(
@@ -1203,7 +1267,7 @@ it("names configured extensions that failed to load in the inventory, status, an
 		);
 		const limits = await sections.get("ordinary_only")?.render({} as never, BACKGROUND_CONTEXT);
 		assert.ok(limits?.includes(brokenPath), "the prompt limits name the failed extension");
-		assert.match(limits ?? "", /failed to load/u);
+		assert.match(limits ?? "", /Pi extension loader diagnostics:[\s\S]*configured extension import failure detail/u);
 		structuredObservation(StatusOutputSchema, {
 			conversations: [],
 			inventory: services.inventory,

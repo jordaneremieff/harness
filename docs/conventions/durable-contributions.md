@@ -16,12 +16,15 @@ shared module.
    `pi.events.emit("durable:contribution", contribution)` once, synchronously.
    An ordinary session has no listener and the emission has no effect.
 3. The host matches `source` against resolved loaded extension paths and installs
-   the matches. It reports a refused `display` entry without dropping the
-   contribution; the entry must resolve to a file inside the source's directory.
+   the matches in the order the factories emitted them, after the host built-ins.
+   Pi's final list of loaded extensions does not determine installation order.
+   A refused `display` entry does not drop the contribution; the entry must
+   resolve to a file inside the source's directory.
    Loaded extensions without a contribution appear in agent status and the
    prompt as ordinary-only. The host does not run their ordinary lifecycle.
-   Loader failures are a separate `inventory.failed` list, not ordinary-only
-   extensions.
+   `inventory.failed` lists diagnostics from the Pi loader's `errors` list.
+   A failed load does not appear as ordinary-only. A registration conflict can
+   appear in `failed` even when the extension loads.
 
 Native reload replaces the contribution runtime in the same host process.
 It calls `create()` again for each contribution it installs.
@@ -109,7 +112,7 @@ interface DurableContributionHost {
    * it closes storage. A failure is reported and does not stop the others.
    */
   onClose(dispose: () => void | Promise<void>): void;
-  /** Everything the host installs. Complete before the first `create()` call. */
+  /** Native contributions and loader results. Complete before the first `create()` call. */
   readonly inventory: DurableInventory;
   /** Commit independent contributed work without an answer route to this host. */
   readonly launchIndependent: IndependentCommandLaunch;
@@ -145,7 +148,7 @@ interface DurableInventory {
   }[];
   /** Resolved paths of loaded extensions that emitted no contribution. */
   readonly ordinaryOnly: readonly string[];
-  /** Configured extensions that failed to load; absent when none failed. */
+  /** Bounded loader errors, including conflicts on loaded extensions; absent when empty. */
   readonly failed?: readonly { readonly path: string; readonly error: string }[];
 }
 
@@ -425,9 +428,8 @@ surface. A model answer or an idle root does not prove publication succeeded.
   A `beforeCompact` decision has `kind: "decline"` or `kind: "summary"` with
   `summary`. Returning `undefined` leaves either decision to the runtime or
   the next hook.
-- The host installs its built-in extensions first and contributions after them,
-  in load order. A contribution tool with a built-in tool's name replaces the
-  built-in where both are selected.
+- A contribution tool with a built-in tool's name replaces the built-in where
+  both are selected.
 - A colocated `durable.test.mts` runs the contribution in a real Harness over
   `MemoryStorage` with pi-ai's faux provider. It drives at least one
   model-issued call per tool and checks the declared replay behavior.

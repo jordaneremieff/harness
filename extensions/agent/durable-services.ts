@@ -163,9 +163,9 @@ export interface DurableContributionHost {
 	ordinarySession(): string | undefined;
 }
 
-/** What the host installs, complete before the first contribution `create()` call. */
+/** Native contributions and Pi's loader results, complete before the first contribution `create()` call. */
 export interface DurableInventory {
-	/** Contributions in load order, with their command metadata. */
+	/** Contributions in emission order, with their command metadata. */
 	readonly contributions: readonly {
 		readonly name: string;
 		readonly source: string;
@@ -175,9 +175,9 @@ export interface DurableInventory {
 		/** Present only when the panel entry resolved inside its owner directory and its command belongs to this contribution. */
 		readonly panel?: PanelDescriptor;
 	}[];
-	/** Resolved paths of configured extensions that emitted no contribution. */
+	/** Resolved paths of loaded extensions that emitted no contribution. */
 	readonly ordinaryOnly: readonly string[];
-	/** Configured extensions the resource loader could not load, present only when at least one failed. */
+	/** Bounded Pi loader errors, including conflicts on loaded extensions; absent when empty. */
 	readonly failed?: readonly { readonly path: string; readonly error: string }[];
 }
 
@@ -727,7 +727,7 @@ function buildBuiltin(
 				}
 				if ((inventory.failed?.length ?? 0) > 0) {
 					lines.push(
-						"Configured extensions that failed to load in this conversation:",
+						"Pi extension loader diagnostics:",
 						...(inventory.failed ?? []).map((item) => `- ${item.path}: ${item.error}`),
 					);
 				}
@@ -756,26 +756,28 @@ function matchContributions(
 	return contributions.filter((contribution) => loaded.has(realpathOrExact(contribution.source)));
 }
 
-/** Longest load-failure line the inventory and its prompt section retain. */
-export const LOAD_FAILURE_MAX_CHARS = 240;
+/** Longest loader diagnostic the inventory and its prompt section retain. */
+export const LOAD_DIAGNOSTIC_MAX_CHARS = 240;
 
-/** Collapse one loader failure into a single bounded line for inventory and prompt use. */
-function boundedLoadFailure(text: string): string {
+/** Collapse one loader diagnostic into a single bounded line for inventory and prompt use. */
+function boundedLoadDiagnostic(text: string): string {
 	const collapsed = text
 		.replace(/[\u0000-\u001f\u007f-\u009f]+/gu, " ")
 		.replace(/\s+/gu, " ")
 		.trim();
-	return collapsed.length > LOAD_FAILURE_MAX_CHARS ? `${collapsed.slice(0, LOAD_FAILURE_MAX_CHARS - 3)}...` : collapsed;
+	return collapsed.length > LOAD_DIAGNOSTIC_MAX_CHARS
+		? `${collapsed.slice(0, LOAD_DIAGNOSTIC_MAX_CHARS - 3)}...`
+		: collapsed;
 }
 
-/** Build the inventory from emitted contributions, loaded extension paths, and loader failures. */
+/** Build the inventory from emitted contributions, loaded extension paths, and loader errors. */
 function buildInventory(
 	contributions: readonly DurableContribution[],
 	loadedPaths: readonly string[],
 	loadErrors: LoadExtensionsResult["errors"],
 ): DurableInventory {
 	const emitted = new Set(contributions.map((contribution) => realpathOrExact(contribution.source)));
-	const failed = loadErrors.map((item) => ({ path: item.path, error: boundedLoadFailure(item.error) }));
+	const failed = loadErrors.map((item) => ({ path: item.path, error: boundedLoadDiagnostic(item.error) }));
 	return {
 		contributions: contributions.map((contribution) => ({
 			name: contribution.name,
@@ -788,7 +790,6 @@ function buildInventory(
 			...(contribution.panel === undefined ? {} : { panel: contribution.panel }),
 		})),
 		ordinaryOnly: loadedPaths.filter((path) => !emitted.has(realpathOrExact(path))),
-		// The member appears only when something failed, like `timers` appears only when one waits.
 		...(failed.length === 0 ? {} : { failed }),
 	};
 }
@@ -805,7 +806,7 @@ function buildCommands(contributions: readonly DurableContribution[]): Map<strin
 	return commands;
 }
 
-/** Install each contribution's native extension after the built-ins, in load order. */
+/** Install each contribution's native extension after the built-ins, in emission order. */
 async function installContributions(
 	registry: Durable.Registry,
 	contributions: readonly DurableContribution[],
