@@ -6,6 +6,7 @@ import {
 	buildSnapshot,
 	type ConfigHost,
 	documentSpecs,
+	fieldResolution,
 	piEntries,
 	piManager,
 	SCOPE_DOCUMENT,
@@ -25,6 +26,7 @@ import { validateValue } from "./json-schema.ts";
 import { type Diagnostic, type Field, type Judgement, judgeCandidate, type Publication } from "./owners.ts";
 import type { PiLeaf } from "./pi-schema.ts";
 import type {
+	ApplyState,
 	Catalogue,
 	Change,
 	ChangeResult,
@@ -404,20 +406,13 @@ function predictedResolution(snapshot: Snapshot, item: Planned, name: string, ca
 	const field = snapshot.collection.publications.get(item.slice)?.declaration.fields[item.valuePath[1]];
 	if (field && snapshot.host.env[field.env] !== undefined) {
 		const live = snapshot.collection.publications.get(item.slice)?.records.find((record) => record.name === name);
-		const note = `${field.env} is set in this process, so this process keeps the environment value.`;
+		const note = `${field.env} is set in this process, so the owner does not select the saved value here.`;
 		if (!item.result.notes.includes(note)) item.result.notes.push(note);
-		item.result.resolved = {
-			...(live?.value !== undefined && !live.secret ? { value: live.value } : {}),
-			source: "env",
-		};
+		item.result.resolved = fieldResolution(live);
 		return;
 	}
 	const record = candidate.records.find((value) => value.name === name);
-	if (!record) return;
-	item.result.resolved = {
-		...(record.value !== undefined && !record.secret ? { value: record.value } : {}),
-		source: record.origin === "file" ? "machine" : record.value === undefined ? "unset" : "default",
-	};
+	if (record) item.result.resolved = fieldResolution(record);
 }
 
 function applyFieldDiagnostics(
@@ -772,6 +767,14 @@ function selectTools(
 	return { wanted, rejected };
 }
 
+/** Masking describes the edited scope; the loaded-value comparison describes the resolved setting. */
+function applyForEdit(item: Planned, entry: Entry, host: ConfigHost): ApplyState {
+	const before = item.entry?.resolved.source;
+	if (item.scope === "global" && entry.resolved.source === "project" && before !== "global" && before !== "combined")
+		return { state: "masked", text: "The project file overrides the global value here." };
+	return applyFor(entry, host);
+}
+
 /** The one implementation of settings operations for tools, commands and the native bridge. */
 export class ConfigBackend {
 	private readonly listeners = new Set<() => void>();
@@ -940,16 +943,16 @@ export class ConfigBackend {
 		return committed;
 	}
 
-	/** Refreshes resolutions from the written files and notifies listeners. */
-	private afterCommit(items: Planned[]): void {
+	/** Reports the resolution and session effect after a successful save or no-op. */
+	private readBack(items: Planned[]): void {
+		if (!items.length) return;
 		const after = this.snapshot();
 		for (const item of items) {
 			const entry = after.entries.get(item.change.id);
 			if (!entry) continue;
 			item.result.resolved = entry.resolved;
-			item.result.apply = applyFor(entry, after.host);
+			item.result.apply = applyForEdit(item, entry, after.host);
 		}
-		this.notifyChange();
 	}
 
 	private notifyChange(): void {
@@ -998,7 +1001,9 @@ export class ConfigBackend {
 		if (rejected || request.mode === "preview")
 			return this.earlyResult(request, snapshot, byDocument, rejected, results);
 		const committed = await this.commitDocuments(snapshot, byDocument, results, request.revisions);
-		if (committed) this.afterCommit(items);
+		const saved = results.filter(({ outcome }) => outcome === "committed" || outcome === "unchanged");
+		this.readBack(saved.flatMap(({ document }) => byDocument.get(document) ?? []));
+		if (committed) this.notifyChange();
 		const result: EditResult = {
 			...(request.requestId ? { requestId: request.requestId } : {}),
 			mode: "commit",
@@ -1090,7 +1095,7 @@ export class ConfigBackend {
 				const entry = byId.get(item.change.id);
 				if (!entry) continue;
 				item.result.resolved = entry.resolved;
-				item.result.apply = applyFor(entry, snapshot.host);
+				item.result.apply = applyForEdit(item, entry, snapshot.host);
 			}
 	}
 

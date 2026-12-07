@@ -188,11 +188,9 @@ export function applyFor(entry: Entry, host: ConfigHost): ApplyState {
 	if (entry.env?.set)
 		return {
 			state: "masked",
-			text: `${entry.env.name} is set in this process, so it keeps the environment value here. The saved value applies where ${entry.env.name} is unset.`,
+			text: `${entry.env.name} is set here, so the owner does not select the saved value when it reads settings. Invalid environment input uses the default.`,
 		};
 	if (entry.group === "pi") {
-		if (entry.resolved.source === "project" && !entry.saved.project?.present)
-			return { state: "masked", text: "The project file overrides this setting here." };
 		if (!entry.session) return { state: "unknown", text: "This host does not expose its loaded Pi settings." };
 		if (entry.session.differs)
 			return host.kind === "ordinary"
@@ -213,9 +211,15 @@ export function applyFor(entry: Entry, host: ConfigHost): ApplyState {
 		case "use":
 			return { state: "next-use", text: APPLY_TEXT.use };
 		case "reload":
-			return { state: "pending-reload", text: APPLY_TEXT.reload };
+			return {
+				state: "unknown",
+				text: `The owner reads this setting ${host.kind === "ordinary" ? "after /reload or in a new ordinary session" : "in a new Durable host"}. Config does not know which value is in use.`,
+			};
 		case "restart":
-			return { state: "pending-restart", text: APPLY_TEXT.restart };
+			return {
+				state: "unknown",
+				text: "The owner reads this setting when the reading process next starts. Config does not know which value is in use.",
+			};
 		default:
 			return { state: "unknown", text: "No owner declares when this value applies." };
 	}
@@ -261,19 +265,31 @@ function savedScopeProblems(
 	return problems;
 }
 
+function storedSource(
+	value: Json,
+	saved: Partial<Record<Scope, Saved>>,
+	trusted: boolean,
+): Resolution["source"] | undefined {
+	if (trusted && saved.project?.present)
+		return saved.global?.present && !jsonEqual(value, saved.project.value) ? "combined" : "project";
+	return saved.global?.present ? "global" : undefined;
+}
+
+function isDefaultTools(path: readonly string[]): boolean {
+	return path.length === 1 && path[0] === "defaultTools";
+}
+
 function defaultToolsResolution(
 	snapshot: Pick<Snapshot, "host" | "builtinTools">,
 	manager: PiManager,
+	merged: unknown,
 	saved: Partial<Record<Scope, Saved>>,
 ): Resolution {
-	const trusted = snapshot.host.projectTrusted;
 	const tools = manager.getDefaultTools();
-	return tools
-		? {
-				value: tools,
-				source: saved.project?.present && trusted ? (saved.global?.present ? "combined" : "project") : "global",
-			}
-		: { value: snapshot.builtinTools, source: "default" };
+	if (!tools) return { value: snapshot.builtinTools, source: "default" };
+	const selection = getAt(merged, ["defaultTools"]);
+	const source = selection.present ? storedSource(selection.value, saved, snapshot.host.projectTrusted) : undefined;
+	return { value: tools, source: source ?? "global" };
 }
 
 function globalOnlyResolution(
@@ -311,7 +327,7 @@ function storedResolution(
 	trusted: boolean,
 ): Resolution {
 	const value = getAt(merged, leaf.path);
-	const source = trusted && saved.project?.present ? "project" : saved.global?.present ? "global" : undefined;
+	const source = value.present ? storedSource(value.value, saved, trusted) : undefined;
 	if (leaf.deprecated && (saved.global?.present || saved.project?.present) && !value.present)
 		return { source: "unset", note: "Pi migrates this legacy setting to its replacement when it loads settings." };
 	return value.present && source ? { value: value.value, source } : defaultResolution(leaf);
@@ -327,8 +343,7 @@ function leafResolution(
 	problems: string[],
 ): Resolution {
 	const trusted = snapshot.host.projectTrusted;
-	if (leaf.path.length === 1 && leaf.path[0] === "defaultTools")
-		return defaultToolsResolution(snapshot, manager, saved);
+	if (isDefaultTools(leaf.path)) return defaultToolsResolution(snapshot, manager, merged, saved);
 	if (leaf.globalOnly) return globalOnlyResolution(migrated.global, leaf, saved, problems);
 	if (leaf.combined) return combinedResolution(leaf, migrated);
 	return storedResolution(merged, leaf, saved, trusted);
@@ -347,8 +362,23 @@ function sessionState(resolved: Resolution, sessionValue: { present: boolean; va
 	};
 }
 
+function loadedPiValue(
+	snapshot: Pick<Snapshot, "host" | "builtinTools">,
+	leaf: PiLeaf,
+	session: unknown,
+): Saved | undefined {
+	// The merged session settings do not identify the inputs to the resource loader.
+	if (session === undefined || leaf.combined) return;
+	const value = getAt(session, leaf.path);
+	if (!isDefaultTools(leaf.path)) return value;
+	if (!value.present) return { present: true, value: snapshot.builtinTools };
+	// Pi exposes the merged modifiers in getSettings(), not the final tool names.
+	const manager: PiManager = snapshot.host.pi.SettingsManager.inMemory({ defaultTools: value.value });
+	return { present: true, value: manager.getDefaultTools() ?? snapshot.builtinTools };
+}
+
 function leafEntry(
-	snapshot: Pick<Snapshot, "host" | "schema">,
+	snapshot: Pick<Snapshot, "host" | "schema" | "builtinTools">,
 	leaf: PiLeaf,
 	saved: Partial<Record<Scope, Saved>>,
 	resolved: Resolution,
@@ -356,8 +386,7 @@ function leafEntry(
 	session: unknown,
 ): Entry {
 	const visible = leaf.documented || !snapshot.schema.docs.available;
-	// The merged session settings do not identify the inputs to the resource loader.
-	const sessionValue = session === undefined || leaf.combined ? undefined : getAt(session, leaf.path);
+	const sessionValue = loadedPiValue(snapshot, leaf, session);
 	const entry: Entry = {
 		id: entryId("pi", leaf.path),
 		group: "pi",
@@ -421,7 +450,7 @@ function unregisteredPiEntry(
 		schema: snapshot.schema.digest,
 		saved,
 		resolved: merged.present
-			? { value: merged.value, source: trusted && saved.project.present ? "project" : "global" }
+			? { value: merged.value, source: storedSource(merged.value, saved, trusted) ?? "global" }
 			: { source: "unset" },
 		apply: { timing: "pi", text: APPLY_TEXT.pi },
 		diagnostics: [],
@@ -524,7 +553,7 @@ function plainRecordResolution(record: SettingRecord): Resolution {
 	};
 }
 
-function fieldResolution(record: SettingRecord | undefined): Resolution {
+export function fieldResolution(record: SettingRecord | undefined): Resolution {
 	const resolved: Resolution = !record
 		? { source: "unset" }
 		: record.secret

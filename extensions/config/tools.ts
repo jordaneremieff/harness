@@ -83,9 +83,9 @@ export type EditInput = Static<typeof EditParameters>;
 export type ToolsInput = Static<typeof ToolsParameters>;
 
 export const DESCRIPTIONS = {
-	find: "Search the settings of Pi and of loaded harness extensions. Returns ids with the current value and its source. Use config_get for detail before an edit.",
-	get: "Read settings in full by id: saved value in each scope, the value in force and its source, environment masking, the session's loaded value, defaults, owner state, when a change applies, and document revisions for config_edit.",
-	edit: "Preview or commit a batch of setting changes: set, unset (reset to normal resolution), create or delete. Owners validate harness values; Pi values are checked against the installed schema. A commit needs revisions from config_get or each change's base, and reports what was saved and when it applies.",
+	find: "Search the settings of Pi and of loaded harness extensions. Returns ids with the resolved value and its source. Use config_get for detail before an edit.",
+	get: "Read settings by id: saved values by scope, resolved value and source, environment masking, defaults, owner state, declared timing, and the loaded session value where the host exposes it. Returns document revisions for config_edit.",
+	edit: "Preview or commit a batch of setting changes: set, unset (reset to normal resolution), create or delete. Owners validate harness values; Pi values are checked against the installed schema. A commit needs revisions from config_get or each change's base. It reports what was saved and distinguishes declared timing from known session effects.",
 	tools:
 		"Show the configured tools, which are active in this session, and the resolved defaultTools setting; activate or deactivate tools for this session only.",
 } as const;

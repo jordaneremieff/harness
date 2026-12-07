@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { CONFIG_DIR_NAME, getPackageDir, SettingsManager, VERSION } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
@@ -153,7 +153,14 @@ const roots: string[] = [];
 after(() => {
 	for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
-function fixture(options: { trusted?: boolean; env?: Record<string, string | undefined> } = {}) {
+function fixture(
+	options: {
+		trusted?: boolean;
+		env?: Record<string, string | undefined>;
+		kind?: ConfigHost["kind"];
+		session?: unknown;
+	} = {},
+) {
 	const root = mkdtempSync(join(tmpdir(), "config-backend-"));
 	roots.push(root);
 	const agentDir = join(root, "agent");
@@ -171,14 +178,14 @@ function fixture(options: { trusted?: boolean; env?: Record<string, string | und
 		{ name: "secret_tool", exposure: "hidden" },
 	];
 	const host = (): ConfigHost => ({
-		kind: "ordinary",
+		kind: options.kind ?? "ordinary",
 		agentDir,
 		cwd,
 		projectTrusted: options.trusted ?? true,
 		bus,
 		env,
 		pi: { version: VERSION, packageDir: getPackageDir(), configDir: CONFIG_DIR_NAME, SettingsManager },
-		sessionSettings: () => ({}),
+		sessionSettings: () => options.session ?? {},
 		tools: {
 			all: () => toolList,
 			active: () => [...active],
@@ -296,6 +303,136 @@ describe("Pi settings", () => {
 		]);
 		assert.equal(global.outcome, "rejected");
 		assert.match(global.documents[0].changes[0].problems.join(" "), /agent-directory/);
+	});
+
+	it("reports the project mask only on edits of the fully overridden global scope", async () => {
+		const { backend, globalPath, projectPath } = fixture({ session: { theme: "light" } });
+		mkdirSync(dirname(projectPath));
+		writeFileSync(globalPath, JSON.stringify({ theme: "dark", defaultTools: ["bash"] }));
+		writeFileSync(projectPath, JSON.stringify({ theme: "light", defaultTools: ["read"] }));
+		const id = "pi:/theme";
+		const change: Change = {
+			id,
+			scope: "global",
+			action: "set",
+			value: "solar",
+			base: { present: true, value: "dark" },
+		};
+		for (const [mode, outcome] of [
+			["preview", "previewed"],
+			["commit", "committed"],
+			["commit", "unchanged"],
+		] as const) {
+			const result = await backend.edit({ mode, changes: [change] });
+			assert.equal(result.outcome, outcome);
+			const receipt = result.documents[0].changes[0];
+			assert.deepEqual(receipt.resolved, { value: "light", source: "project" });
+			assert.equal(receipt.apply?.state, "masked");
+		}
+		assert.equal(json(globalPath).theme, "solar");
+		assert.equal(backend.get([id]).entries[0].applyState.state, "applied");
+		for (const mode of ["preview", "commit"] as const) {
+			const project = await backend.edit({
+				mode,
+				changes: [{ ...change, scope: "project", base: { present: true, value: "light" } }],
+			});
+			assert.equal(project.documents[0].changes[0].apply?.state, "pending-reload");
+		}
+		const tools = await backend.edit({
+			mode: "preview",
+			changes: [{ id: "pi:/defaultTools", scope: "global", action: "set", value: ["write"] }],
+		});
+		assert.deepEqual(tools.documents[0].changes[0].resolved, { value: ["read"], source: "project" });
+		assert.equal(tools.documents[0].changes[0].apply?.state, "masked");
+	});
+
+	it("does not report a complete project mask on changes to combined or merged settings", async () => {
+		const { backend, globalPath, projectPath, revision } = fixture({
+			session: { modelThinkingLevels: { "one/model": "off", "two/model": "low" } },
+		});
+		mkdirSync(dirname(projectPath));
+		writeFileSync(
+			globalPath,
+			JSON.stringify({ modelThinkingLevels: { "one/model": "off" }, extensions: ["one"], defaultTools: ["read"] }),
+		);
+		writeFileSync(
+			projectPath,
+			JSON.stringify({ modelThinkingLevels: { "two/model": "low" }, extensions: ["two"], defaultTools: ["+edit"] }),
+		);
+		const mapId = "pi:/modelThinkingLevels";
+		assert.deepEqual(backend.get([mapId]).entries[0].resolved, {
+			value: { "one/model": "off", "two/model": "low" },
+			source: "combined",
+		});
+		const changes: Change[] = [
+			{ id: mapId, scope: "global", action: "unset" },
+			{ id: "pi:/extensions", scope: "global", action: "set", value: ["new"] },
+			{ id: "pi:/defaultTools", scope: "global", action: "set", value: ["write"] },
+		];
+		const revisions = { "pi-global": revision("pi-global") };
+		for (const mode of ["preview", "commit"] as const) {
+			const result = await backend.edit({ mode, changes, revisions });
+			const [merged, combined, modified] = result.documents[0].changes;
+			assert.equal(merged.apply?.state, "pending-reload");
+			assert.deepEqual(merged.resolved, { value: { "two/model": "low" }, source: "project" });
+			assert.equal(combined.resolved?.source, "combined");
+			assert.equal(combined.apply?.state, "unknown");
+			assert.deepEqual(modified.resolved, { value: ["write", "edit"], source: "combined" });
+			assert.equal(modified.apply?.state, "pending-reload");
+		}
+	});
+
+	it("masks global map edits only while the project supplies every key", async () => {
+		const mapId = "pi:/modelThinkingLevels";
+		const { backend, globalPath, projectPath, revision } = fixture({
+			session: { modelThinkingLevels: { "one/model": "low" } },
+		});
+		mkdirSync(dirname(projectPath));
+		writeFileSync(
+			globalPath,
+			JSON.stringify({ modelThinkingLevels: { "one/model": "off" }, extra: { nested: { a: 1 } } }),
+		);
+		writeFileSync(
+			projectPath,
+			JSON.stringify({ modelThinkingLevels: { "one/model": "low" }, extra: { nested: { b: 2 } } }),
+		);
+		assert.deepEqual(backend.get(["pi:/extra"]).entries[0].resolved, {
+			value: { nested: { a: 1, b: 2 } },
+			source: "combined",
+		});
+		const change: Change = { id: mapId, scope: "global", action: "set", value: { "one/model": "high" } };
+		const revisions = { "pi-global": revision("pi-global") };
+		for (const mode of ["preview", "commit"] as const) {
+			const result = await backend.edit({ mode, changes: [change], revisions });
+			const receipt = result.documents[0].changes[0];
+			assert.deepEqual(receipt.resolved, { value: { "one/model": "low" }, source: "project" });
+			assert.equal(receipt.apply?.state, "masked");
+		}
+		const result = await backend.edit({ mode: "preview", changes: [{ ...change, value: { "two/model": "off" } }] });
+		const receipt = result.documents[0].changes[0];
+		assert.deepEqual(receipt.resolved, { value: { "one/model": "low", "two/model": "off" }, source: "combined" });
+		assert.equal(receipt.apply?.state, "pending-reload");
+	});
+
+	it("compares loaded defaultTools modifiers with the names Pi resolves from them", async () => {
+		const id = "pi:/defaultTools";
+		const raw = ["-bash", "+grep"];
+		const manager = SettingsManager.inMemory({ defaultTools: raw });
+		const session = manager.getSettings();
+		const names = manager.getDefaultTools();
+		assert.deepEqual(session.defaultTools, raw);
+		assert.deepEqual(names, ["read", "edit", "write", "grep"]);
+		const { backend, globalPath } = fixture({ session });
+		writeFileSync(globalPath, JSON.stringify({ defaultTools: raw }));
+		const entry = backend.get([id]).entries[0];
+		assert.deepEqual(entry.session, { value: names, differs: false });
+		assert.equal(entry.applyState.state, "applied");
+		const preview = await backend.edit({
+			mode: "preview",
+			changes: [{ id, scope: "global", action: "set", value: ["-write", "+grep"] }],
+		});
+		assert.equal(preview.documents[0].changes[0].apply?.state, "pending-reload");
+		assert.deepEqual(backend.tools().active, ["read", "bash"]);
 	});
 
 	it("reports a conflict for a competing change and keeps unrelated external changes", async () => {
@@ -510,6 +647,67 @@ describe("harness settings", () => {
 		relation: (values: Record<string, unknown>) => ((values.low as number) >= (values.limit as number) ? ["low"] : []),
 	};
 
+	it("reports declared harness timing without inferring a loaded or pending value", async () => {
+		for (const kind of ["ordinary", "durable"] as const) {
+			const { backend, bus, agentDir, harnessPath, env } = fixture({ kind });
+			writeFileSync(harnessPath, JSON.stringify({ version: 1, sample: { limit: 8, low: 2, port: 80 } }));
+			syntheticOwner(
+				bus,
+				agentDir,
+				{
+					...declaration,
+					fields: {
+						...declaration.fields,
+						port: { type: "integer", env: "PI_SAMPLE_PORT", description: "Port.", default: 80, apply: "restart" },
+					},
+				},
+				{ env },
+			);
+			const reload = "harness:/sample/low";
+			const restart = "harness:/sample/port";
+			const change = (id: string, value: number, previous: number): Change => ({
+				id,
+				value,
+				action: "set",
+				base: { present: true, value: previous },
+			});
+			const changes = [change(reload, 3, 2), change(restart, 8080, 80)];
+			const before = backend.get([reload, restart]).entries;
+			const preview = await backend.edit({ mode: "preview", changes });
+			const saved = await commit(backend, changes);
+			const after = backend.get([reload, restart]).entries;
+			assert.equal(preview.outcome, "previewed");
+			assert.equal(saved.outcome, "committed");
+			assert.deepEqual(
+				before.map((entry) => entry.resolved.value),
+				[2, 80],
+			);
+			assert.deepEqual(
+				after.map((entry) => entry.resolved.value),
+				[3, 8080],
+			);
+			for (const [read, write] of [
+				[before[0], after[0]],
+				[before[1], after[1]],
+			]) {
+				assert.equal(read.applyState.state, "unknown");
+				assert.deepEqual(write.applyState, read.applyState);
+				assert.equal(write.session, undefined);
+			}
+			assert.match(
+				after[0].applyState.text,
+				kind === "ordinary" ? /\/reload.*new ordinary session/ : /new Durable host/,
+			);
+			assert.match(after[1].applyState.text, /reading process next starts/);
+			for (const result of [preview, saved]) {
+				assert.deepEqual(
+					result.documents[0].changes.map((item) => item.apply),
+					after.map((entry) => entry.applyState),
+				);
+			}
+		}
+	});
+
 	it("refuses an oversized preview using the document's existing indentation", async () => {
 		const { backend, harnessPath } = fixture();
 		const next = { version: 1, sample: { padding: "", newValue: "light" } };
@@ -588,6 +786,24 @@ describe("harness settings", () => {
 		const applied = valid.documents[0].changes[0];
 		assert.equal(applied.apply?.state, "masked");
 		assert.equal(applied.notes.filter((note) => note.includes("PI_SAMPLE_LIMIT is set")).length, 1);
+	});
+
+	it("reports a mask without claiming invalid environment input supplies the resolved value", async () => {
+		const { backend, bus, agentDir, harnessPath, env } = fixture({ env: { PI_SAMPLE_LOW: "99" } });
+		writeFileSync(harnessPath, JSON.stringify({ version: 1, sample: { low: 2 } }));
+		syntheticOwner(bus, agentDir, declaration, { ...rules, env });
+		const id = "harness:/sample/low";
+		const read = backend.get([id]).entries[0];
+		assert.deepEqual(read.resolved, { value: 1, source: "default" });
+		assert.equal(read.applyState.state, "masked");
+		assert.match(read.applyState.text, /Invalid environment input uses the default/);
+		const change: Change = { id, action: "set", value: 3, base: { present: true, value: 2 } };
+		for (const mode of ["preview", "commit"] as const) {
+			const result = await backend.edit({ mode, changes: [change] });
+			const receipt = result.documents[0].changes[0];
+			assert.deepEqual(receipt.resolved, read.resolved);
+			assert.deepEqual(receipt.apply, read.applyState);
+		}
 	});
 
 	it("shapes a structured value from its declared schema and keeps member order", async () => {

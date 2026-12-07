@@ -52,14 +52,14 @@ The machine document follows the [owner writer rules](../../docs/conventions/ext
 
 ### When a change applies
 
-- Harness settings apply as their owner declares: at the next use, after a reload or new session, or after a restart of the reading process. An environment value masks a saved value in the processes where it is set.
-- Pi reads its settings files at startup and at `/reload`. Config compares the running session's settings with the saved result and reports a pending reload where they differ. Some Pi settings are read only at process start; Pi does not declare which, so Config says that a new process may be needed.
+- Harness owners declare when they read saved changes: at the next use, after `/reload` or in a new ordinary session, in a new Durable host, or when the reading process restarts. A fresh publication shows what the settings resolve to now, not what an owner already loaded, so Config reports the session effect as unknown for reload and restart settings. An environment override masks the saved value even if invalid input makes the owner use its default.
+- Pi reads its settings files at startup and at `/reload`. Config compares the running session's settings with the saved result and reports a pending reload where they differ. An edit to a global value that the trusted project fully overrides reports that mask instead. Some Pi settings are read only at process start; Pi does not declare which, so Config says that a new process may be needed.
 - The current session's active tools change at once through Pi's public tool controls. That change is not saved; `defaultTools` is.
 
 ## Tools
 
 - `config_find` searches the catalogue and returns bounded rows.
-- `config_get` returns entries in full: scopes, saved values, resolution and source, masking, the session value, defaults, owner state and application timing, with document revisions.
+- `config_get` returns scopes, saved values, resolution and source, masking, defaults, owner state, declared timing, and the loaded session value where the host exposes it, with document revisions.
 - `config_edit` previews or commits a batch of changes. A commit requires the document revision or each change's `base`.
 - `config_tools` shows the configured tools, the active ones and the resolved `defaultTools`, and changes the current session's active tools where the host allows it.
 
