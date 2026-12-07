@@ -30,6 +30,22 @@ acceptance. Vary the conditions that matter; same-condition repetition measures
 stability, not independent truth. State the observed scope and reliability limits.
 One success does not establish general reliability; neither does a fixed quota.
 
+## Run a local evaluation
+
+Use the harness package's `evals/README.md` for the commands and plan format.
+Choose the instrument for the claim:
+
+- For declared cases with tool effects, deterministic checks or a human verdict,
+  validate the suite, plan the run and execute the exact approved digest.
+- For a model's choice, use `npm run evals -- trial <plan.json>` with seeded
+  scenarios and controls. A trial records choices without executing tools.
+- To compare synthetic results, supply a local export path after the trial
+  plan, then use `npm run evals -- compare <earlier.json> <later.json>`.
+
+Set the participant, budget and credential scope before inference. An observed
+cost limit stops subsequent requests, not a request already in flight. Keep
+plans and evidence out of version control. No command transmits an export.
+
 ## Activation
 
 Write realistic positive and adjacent near-miss cases for the changed selection
