@@ -59,6 +59,13 @@ the choice and allow valid alternative paths to succeed. A flag is observable;
 its delivery effect is unknown without separate evidence. A workaround match
 nominates a case for review; it does not establish failure.
 
+When a promotion or removal rests on a knockout, the evaluation includes a
+case where the reference succeeds, a known failure, a valid alternative route
+and controls without the feature. Freeze the expectation family, seed and
+stop rule before any held-out run, and report use and outcome separately with
+their uncertainty. A prior grant of the exact effect and budget covers the run.
+Add a failure signature only when it can change a named repair.
+
 An optional field predicate selects a structural event. The event does not
 establish that the situation called for the feature. Keep participant and
 cohort choices in the private invocation. See the [measurement commands](../../evals/README.md#feature-measurements).

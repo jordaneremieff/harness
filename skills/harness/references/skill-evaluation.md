@@ -76,6 +76,11 @@ bear on the claimed benefit. An assertion passing in both arms does not prove
 added value. If the baseline already meets the outcome, retain a benefit claim
 only when evidence supports its stated cost or reliability advantage.
 
+When a knockout decides promotion or removal, include a reference success, a
+known failure, a valid alternative and controls without the feature. Freeze the
+family before any held-out run. A prior grant of the exact effect and budget
+covers the run; it needs no further approval step.
+
 Do not manufacture a failure with a weak model or distorted request. Do not
 retrofit the acceptance rationale to a benefit noticed only after comparison.
 A useful new observation can motivate a different proposal, not prove the original
