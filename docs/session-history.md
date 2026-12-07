@@ -87,12 +87,14 @@ applicable public reader or narrow the claim.
 
 ### Memory and prior research
 
-Use [Memory's public reader](../extensions/memory/README.md). Inspect lifecycle,
-freshness, qualifications, and replacement links. Notes, working
-[checkpoints](../extensions/stash/README.md), and prior reports are leads, not
-permission or coverage from the current read. Check their origin, columns,
-cutoff, source locators, and limitations. The expert's retained findings remain
-leads to eligible originals, not new historical authority.
+Use [Memory's public tools](../extensions/memory/README.md). Search or read an
+exact file when you know the subject or identity. Use `memory_recall` with a
+specific situation when earlier experiences may connect across sessions.
+Follow the cited sources and check the conditions, contrary observations, and
+changes that qualify an account. A quotation or a session locator does not
+establish authorship or current permission. Memory, working
+[checkpoints](../extensions/stash/README.md), and prior reports offer leads to
+eligible originals, not coverage from the current read.
 
 ## Retain useful expertise
 

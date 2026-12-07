@@ -12,13 +12,11 @@ type ToolDisplayPublication = {
 };
 
 const tools: ToolDisplayPublication["tools"] = [
+	"memory_recall",
+	"memory_add",
 	"memory_search",
 	"memory_read",
 	"memory_history",
-	"memory_write",
-	"memory_edit",
-	"memory_review",
-	"memory_retire",
 ].map((name) => ({
 	name,
 	renderCall: (args, theme, context) => renderCall(name, args, theme, context),

@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 
 export const HISTORY_DIRECTORY = ".memory-history";
@@ -15,33 +14,22 @@ export function revisionIdentity(revision: string): { capturedAt: string; digest
 	return { capturedAt, digest: revision.slice(-64) };
 }
 
-export function newRevision(digest: string): string {
-	return `${new Date().toISOString().replace(/[-:.]/g, "")}-${randomUUID()}-${digest}`;
-}
-
-function requireDirectory(path: string, create: boolean): boolean {
-	if (create) {
-		try {
-			mkdirSync(path, { mode: 0o700 });
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-		}
-	}
+function requireDirectory(path: string): boolean {
 	try {
 		if (!lstatSync(path).isDirectory()) throw new Error("Memory history requires real directories");
 	} catch (error) {
-		if (!create && (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
 		throw error;
 	}
 	return true;
 }
 
 /** History ancestors are real directories, never symbolic links. Reads never create them. */
-export function historyDirectory(root: string, slug: string, create = false): string | undefined {
+export function historyDirectory(root: string, slug: string): string | undefined {
 	let path = root;
 	for (const part of [HISTORY_DIRECTORY, slug]) {
 		path = join(path, part);
-		if (!requireDirectory(path, create)) return undefined;
+		if (!requireDirectory(path)) return undefined;
 	}
 	return path;
 }

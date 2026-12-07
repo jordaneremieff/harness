@@ -1,57 +1,23 @@
 import assert from "node:assert/strict";
-import fs, {
-	closeSync,
-	constants,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	mkdtempSync,
-	openSync,
-	readFileSync,
-	readdirSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { historyDirectory, newRevision, revisionIdentity } from "./history.ts";
 import { historyMemory, readMemory, searchMemory } from "./retrieval.ts";
-import { editMemory, type MemoryWrite, MemoryWriteError, sourceDigest, writeMemory } from "./store.ts";
+import { capturedSource, digestOf } from "./source-fixture.mts";
+
+const CURRENT = "---\ntitle: Subject\nstatus: active\nsuperseded_by: null\n---\n# Subject\n\nChanged summary.\n";
+const ORIGINAL = `\uFEFF${CURRENT.replace("Changed summary.", "Original summary.").replaceAll("\n", "\r\n")}`;
+const ARCHIVE_ID = "20260928T000000000Z-00000000-0000-0000-0000-000000000001";
 
 function corpus(t: { after(fn: () => void): void }): string {
 	const root = mkdtempSync(join(tmpdir(), "memory-history-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	writeFileSync(join(root, "README.md"), "# Corpus contract\n");
 	return root;
 }
-function note(slug = "subject"): MemoryWrite {
-	return {
-		slug,
-		title: "Subject",
-		tags: [],
-		summary: "Original summary.",
-		details: "Qualified original detail.",
-		sources: "Synthetic evidence.",
-		verified: true,
-		reviewPolicy: "on-change",
-	};
-}
-function failure(fn: () => unknown): MemoryWriteError {
-	try {
-		fn();
-		assert.fail("Expected refusal");
-	} catch (error) {
-		assert.ok(error instanceof MemoryWriteError);
-		return error;
-	}
-}
-function assertWriterReleased(root: string): void {
-	const lock = join(root, ".memory-write.lock");
-	assert.equal(existsSync(lock), true);
-	const held = openSync(lock, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW | 0x20);
-	closeSync(held);
-}
+
 function revisions(
 	page: Record<string, unknown>,
 ): Array<{ revision: string; capturedAt: string; digest: string; bytes: number }> {
@@ -61,15 +27,10 @@ function revisions(
 
 test("history continues after empty metadata pages without source reads or writes", async (t) => {
 	const root = corpus(t);
-	writeFileSync(join(root, "README.md"), "Contract");
-	const directory = historyDirectory(root, "subject", true) as string;
-	const source = "Available older capture.";
-	const digest = sourceDigest(source);
-	const unavailable = `20260929T000000000Z-00000000-0000-0000-0000-000000000001-${digest}`;
-	const available = `20260928T000000000Z-00000000-0000-0000-0000-000000000001-${digest}`;
-	mkdirSync(join(directory, `${unavailable}.md`));
-	writeFileSync(join(directory, `${available}.md`), source);
-	const names = readdirSync(directory).sort();
+	const available = capturedSource(root, "subject", ARCHIVE_ID, ORIGINAL);
+	const unavailable = `20260929T000000000Z-00000000-0000-0000-0000-000000000001-${available.digest}`;
+	mkdirSync(join(available.directory, `${unavailable}.md`));
+	const names = readdirSync(available.directory).sort();
 	t.mock.method(fs, "readSync", () => {
 		throw new Error("History must not open historical bodies");
 	});
@@ -83,286 +44,118 @@ test("history continues after empty metadata pages without source reads or write
 		assert.equal((first.coverage as Record<string, unknown>).unavailable, 1);
 		assert.equal((first.coverage as Record<string, unknown>).bodiesRead, false);
 		const last = await historyMemory(root, { slug: "subject", cursor: first.nextCursor as string });
-		const item = (last.revisions as Array<Record<string, unknown>>)[0];
-		assert.equal(item.revision, available);
-		assert.equal(item.bytes, Buffer.byteLength(source));
+		assert.deepEqual(revisions(last), [
+			{
+				revision: available.revision,
+				capturedAt: "2026-09-28T00:00:00.000Z",
+				digest: available.digest,
+				bytes: Buffer.byteLength(ORIGINAL),
+			},
+		]);
 		assert.equal(last.nextCursor, null);
 	} finally {
 		t.mock.restoreAll();
 		syncBuiltinESMExports();
 	}
-	assert.deepEqual(readdirSync(directory).sort(), names);
-	assert.equal(readFileSync(join(directory, `${available}.md`), "utf8"), source);
+	assert.deepEqual(readdirSync(available.directory).sort(), names);
+	assert.equal(readFileSync(available.path, "utf8"), ORIGINAL);
 });
 
-test("historical pages expose captured retirement and freshness without claiming current lifecycle", async (t) => {
+test("historical pages retain captured lifecycle and source provenance, not the current note's status", async (t) => {
 	const root = corpus(t);
-	writeFileSync(join(root, "README.md"), "Contract");
-	const directory = historyDirectory(root, "subject", true) as string;
 	const retirement = { date: "2026-09-01", reason: "Withdrawal", sources: "Synthetic instruction." };
 	const prior = `---\nstatus: retired\nsuperseded_by: null\nverified: true\nverified_date: 2025-01-01\nreview_policy: on-change\nretirement: ${JSON.stringify(retirement)}\n---\n# Subject\n${"Historical source.\n".repeat(1500)}`;
-	const digest = sourceDigest(prior);
-	const revision = `20260902T000000000Z-00000000-0000-0000-0000-000000000001-${digest}`;
-	writeFileSync(join(directory, `${revision}.md`), prior);
-	writeFileSync(join(root, "subject.md"), "---\nstatus: active\nsuperseded_by: null\n---\n# Current subject");
+	const { revision, digest } = capturedSource(root, "subject", ARCHIVE_ID, prior);
+	writeFileSync(join(root, "subject.md"), CURRENT);
 	let offset = 0;
 	let reconstructed = "";
 	let pages = 0;
 	for (let guard = 0; guard < 10; guard++) {
 		const page = await readMemory(root, { slug: "subject", revision, digest, offset });
 		assert.equal(page.source, "history");
-		assert.equal((page.lifecycle as Record<string, unknown>).status, "retired");
+		assert.equal(page.revision, revision);
+		assert.equal(page.digest, digest);
+		assert.equal(page.capturedAt, "2026-09-28T00:00:00.000Z");
+		assert.deepEqual(page.lifecycle, { status: "retired", supersededBy: null });
 		assert.deepEqual((page.freshness as Record<string, unknown>).retirement, retirement);
 		assert.equal((page.freshness as Record<string, unknown>).verifiedDate, "2025-01-01");
-		assert.match(page.authority as string, /Lifecycle describes this prior source, not the current note/);
 		reconstructed += page.content as string;
 		pages++;
-		if (!page.hasMore) break;
+		if (!page.hasMore) {
+			assert.equal(page.nextOffset, null);
+			break;
+		}
+		assert.ok((page.nextOffset as number) > offset);
 		offset = page.nextOffset as number;
 	}
 	assert.ok(pages > 1);
 	assert.equal(reconstructed, prior);
-	assert.equal(((await readMemory(root, { slug: "subject" })).lifecycle as Record<string, unknown>).status, "active");
+	const current = await readMemory(root, { slug: "subject" });
+	assert.deepEqual(current.lifecycle, { status: "active", supersededBy: null });
+	assert.equal(current.source, "note");
+	assert.equal(current.content, CURRENT);
 });
 
-test("new notes and read-only history calls create no archives; overwrites capture separate exact prior inodes", async (t) => {
+test("history does not create archives or include captured sources in current search", async (t) => {
 	const root = corpus(t);
-	const first = writeMemory(root, note());
-	assert.deepEqual(first.captured, []);
-	assert.equal(existsSync(join(root, ".memory-history")), false);
+	writeFileSync(join(root, "subject.md"), CURRENT);
 	assert.deepEqual(revisions(await historyMemory(root, { slug: "subject" })), []);
 	assert.equal(existsSync(join(root, ".memory-history")), false);
-	const path = join(root, "subject.md");
-	const prior = `\uFEFF${readFileSync(path, "utf8")}`;
-	writeFileSync(path, prior);
-	const receipt = writeMemory(root, { ...note(), summary: "New summary.", expectedDigest: sourceDigest(prior) });
-	assert.equal(receipt.captured.length, 1);
-	assert.deepEqual(receipt.historyOmitted, []);
-	const capture = receipt.captured[0];
-	const archive = join(root, ".memory-history", "subject", `${capture.revision}.md`);
-	assert.equal(readFileSync(archive, "utf8"), prior);
-	assert.equal(capture.digest, sourceDigest(Buffer.from(prior)));
-	assert.equal(capture.bytes, Buffer.byteLength(prior));
-	assert.equal(lstatSync(archive).nlink, 1);
-	assert.notEqual(lstatSync(archive).ino, lstatSync(path).ino);
-	const page = await readMemory(root, { slug: "subject", revision: capture.revision, digest: capture.digest });
-	assert.equal(page.content, prior);
+	const { revision, digest } = capturedSource(root, "subject", ARCHIVE_ID, ORIGINAL);
+	const page = await readMemory(root, { slug: "subject", revision, digest });
 	assert.equal(page.source, "history");
-	assert.equal(page.revision, capture.revision);
-	assert.match(page.authority as string, /not current authority/);
-	assert.equal(revisions(await historyMemory(root, { slug: "subject" }))[0].revision, capture.revision);
+	assert.equal(page.revision, revision);
+	assert.equal(page.content, ORIGINAL);
+	assert.equal(page.digest, digest);
+	assert.equal(page.sourceBytes, Buffer.byteLength(ORIGINAL));
+	assert.equal(revisions(await historyMemory(root, { slug: "subject" }))[0].revision, revision);
 	assert.equal((await searchMemory(root, { query: '"Original summary"' })).totalMatches, 0);
+	assert.equal((await searchMemory(root, { query: '"Changed summary"' })).totalMatches, 1);
 	assert.equal((await searchMemory(root)).totalNotes, 1);
 });
 
-test("all reciprocal prior captures precede any live publication, and failed writes keep separate receipts", (t) => {
+test("history lists distinct same-millisecond captures by revision identity, not source dates or mtime", async (t) => {
 	const root = corpus(t);
-	const destination = writeMemory(root, note("destination"));
-	const a = writeMemory(root, note("a"));
-	const b = writeMemory(root, note("b"));
-	const originalA = readFileSync(join(root, "a.md"), "utf8");
-	const originalB = readFileSync(join(root, "b.md"), "utf8");
-	const result = failure(() =>
-		writeMemory(
-			root,
-			{
-				...note("destination"),
-				expectedDigest: destination.digest,
-				supersedes: [
-					{ slug: "a", digest: a.digest as string },
-					{ slug: "b", digest: b.digest as string },
-				],
-			},
-			undefined,
-			{
-				beforePublish(file) {
-					for (const slug of ["destination", "a", "b"])
-						assert.equal(readdirSync(join(root, ".memory-history", slug)).length, 1);
-					if (file === "b.md") throw new Error("Controlled live publication refusal");
-				},
-			},
-		),
+	const source = CURRENT.replace("status: active", "status: active\nupdated: 2026-06-01");
+	const latest = [1, 2, 3].map((id) =>
+		capturedSource(root, "subject", `20260101T120000000Z-00000000-0000-0000-0000-00000000000${id}`, source),
 	);
-	assert.deepEqual(
-		result.receipt.captured.map((capture) => capture.slug),
-		["destination", "a", "b"],
-	);
-	assert.deepEqual(result.receipt.written, ["destination.md", "a.md"]);
-	assert.deepEqual(result.receipt.notWritten, ["b.md"]);
-	assert.equal(readFileSync(join(root, "b.md"), "utf8"), originalB);
-	assert.notEqual(readFileSync(join(root, "a.md"), "utf8"), originalA);
-	assertWriterReleased(root);
-});
-
-for (const phase of ["write", "sync", "close", "directory-sync", "directory-close", "publish"] as const) {
-	test(`archive ${phase} failure refuses every live publication and retains truthful captures`, (t) => {
-		const root = corpus(t);
-		const created = writeMemory(root, note());
-		const before = readFileSync(join(root, "subject.md"), "utf8");
-		const descriptors = new Map<number, string>();
-		const open = fs.openSync;
-		const close = fs.closeSync;
-		const sync = fs.fsyncSync;
-		const write = fs.writeFileSync;
-		const link = fs.linkSync;
-		let failed = false;
-		const refuse = () => {
-			failed = true;
-			throw Object.assign(new Error("Controlled archive failure"), { code: "EIO" });
-		};
-		t.mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
-			const fd = open(...args);
-			descriptors.set(fd, String(args[0]));
-			return fd;
-		});
-		t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
-			if (
-				!failed &&
-				phase === "write" &&
-				typeof args[0] === "number" &&
-				descriptors.get(args[0])?.includes(".memory-history")
-			)
-				refuse();
-			return write(...args);
-		});
-		t.mock.method(fs, "fsyncSync", (fd: number) => {
-			const path = descriptors.get(fd) ?? "";
-			if (
-				!failed &&
-				path.includes(".memory-history") &&
-				((phase === "sync" && path.endsWith(".tmp")) || (phase === "directory-sync" && !path.endsWith(".tmp")))
-			)
-				refuse();
-			return sync(fd);
-		});
-		t.mock.method(fs, "closeSync", (fd: number) => {
-			const path = descriptors.get(fd) ?? "";
-			descriptors.delete(fd);
-			close(fd);
-			if (
-				!failed &&
-				path.includes(".memory-history") &&
-				((phase === "close" && path.endsWith(".tmp")) || (phase === "directory-close" && !path.endsWith(".tmp")))
-			)
-				refuse();
-		});
-		t.mock.method(fs, "linkSync", (...args: Parameters<typeof fs.linkSync>) => {
-			if (!failed && phase === "publish" && String(args[1]).includes(".memory-history")) refuse();
-			return link(...args);
-		});
-		syncBuiltinESMExports();
-		try {
-			const result = failure(() =>
-				writeMemory(root, { ...note(), summary: "Changed summary.", expectedDigest: created.digest }),
-			);
-			assert.equal(failed, true);
-			assert.deepEqual(result.receipt.written, []);
-			assert.deepEqual(result.receipt.notWritten, ["subject.md"]);
-			assert.equal(result.receipt.captured.length, phase.startsWith("directory-") ? 1 : 0);
-			assert.equal(readFileSync(join(root, "subject.md"), "utf8"), before);
-			assertWriterReleased(root);
-			assert.ok(readdirSync(join(root, ".memory-history", "subject")).every((name) => !name.endsWith(".tmp")));
-		} finally {
-			t.mock.restoreAll();
-			syncBuiltinESMExports();
-		}
-	});
-}
-
-test("cancellation before a later capture leaves live files untouched", (t) => {
-	const root = corpus(t);
-	const a = writeMemory(root, note("a"));
-	const b = writeMemory(root, note("b"));
-	const controller = new AbortController();
-	const cancelled = failure(() =>
-		writeMemory(
-			root,
-			{
-				...note("new"),
-				supersedes: [
-					{ slug: "a", digest: a.digest as string },
-					{ slug: "b", digest: b.digest as string },
-				],
-			},
-			controller.signal,
-			{
-				beforeCapture(file) {
-					if (file === "b.md") controller.abort();
-				},
-			},
-		),
-	);
-	assert.deepEqual(cancelled.receipt.written, []);
-	assert.deepEqual(
-		cancelled.receipt.captured.map((capture) => capture.slug),
-		["a"],
-	);
-	assert.equal(existsSync(join(root, "new.md")), false);
-});
-
-test("credential removal succeeds without archiving or reporting forbidden prior bytes", async (t) => {
-	const root = corpus(t);
-	writeMemory(root, note());
-	const path = join(root, "subject.md");
-	const token = `ghp_${"x".repeat(24)}`;
-	const source = readFileSync(path, "utf8").replace("Qualified original detail.", token);
-	writeFileSync(path, source);
-	const result = editMemory(root, {
-		slug: "subject",
-		expectedDigest: sourceDigest(source),
-		verified: false,
-		edits: [{ oldText: token, newText: "Credential removed." }],
-	});
-	assert.deepEqual(result.historyOmitted, [{ file: "subject.md", reason: "credential-policy" }]);
-	assert.deepEqual(result.captured, []);
-	assert.equal(JSON.stringify(result).includes(token), false);
-	assert.equal(existsSync(join(root, ".memory-history")), false);
-	assert.equal(readFileSync(path, "utf8").includes(token), false);
-	assert.deepEqual(revisions(await historyMemory(root, { slug: "subject" })), []);
-});
-
-test("capture IDs retain distinct same-millisecond versions, and lists use capture time rather than source dates or mtime", async (t) => {
-	const root = corpus(t);
-	writeMemory(root, note());
-	const source = readFileSync(join(root, "subject.md"), "utf8");
-	const digest = sourceDigest(source);
-	const directory = historyDirectory(root, "subject", true) as string;
-	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-01T12:00:00.000Z") });
-	const ids = Array.from({ length: 3 }, () => newRevision(digest));
-	assert.ok(ids.every((id) => id.startsWith("20260101T120000000Z-")));
-	assert.equal(new Set(ids).size, 3);
-	const earliest = `20200101T000000000Z-00000000-0000-0000-0000-000000000001-${digest}`;
-	for (const id of [...ids, earliest]) writeFileSync(join(directory, `${id}.md`), source);
-	writeFileSync(join(directory, "bad.md"), "Not a captured revision");
-	const listed: string[] = [];
+	const earliest = capturedSource(root, "subject", "20200101T000000000Z-00000000-0000-0000-0000-000000000001", source);
+	writeFileSync(join(earliest.directory, "bad.md"), "Not a captured revision");
+	const listed: ReturnType<typeof revisions> = [];
 	let cursor: string | undefined;
 	for (let guard = 0; guard < 6; guard++) {
 		const page = await historyMemory(root, { slug: "subject", cursor, limit: 1 });
-		listed.push(...revisions(page).map((item) => item.revision));
+		listed.push(...revisions(page));
 		if (!page.nextCursor) break;
 		cursor = page.nextCursor as string;
 	}
-	assert.deepEqual(listed, [...ids, earliest].sort().reverse());
-	assert.equal(revisionIdentity(earliest).capturedAt, "2020-01-01T00:00:00.000Z");
+	assert.deepEqual(
+		listed.map((item) => item.revision),
+		[...latest.toReversed().map((item) => item.revision), earliest.revision],
+	);
+	assert.deepEqual(
+		listed.map((item) => item.capturedAt),
+		["2026-01-01T12:00:00.000Z", "2026-01-01T12:00:00.000Z", "2026-01-01T12:00:00.000Z", "2020-01-01T00:00:00.000Z"],
+	);
 	const first = await historyMemory(root, { slug: "subject", limit: 1 });
-	writeFileSync(join(directory, `${newRevision(digest)}.md`), source);
+	capturedSource(root, "subject", "20260102T120000000Z-00000000-0000-0000-0000-000000000001", source);
 	await assert.rejects(
 		historyMemory(root, { slug: "subject", cursor: first.nextCursor as string }),
 		/inventory changed/,
 	);
-	await assert.rejects(readMemory(root, { slug: "README", revision: earliest }), /lowercase subject/);
+	await assert.rejects(readMemory(root, { slug: "README", revision: earliest.revision }), /lowercase subject/);
 	await assert.rejects(readMemory(root, { slug: "subject", revision: "bad" }), /revision ID/);
-	writeFileSync(join(directory, `${earliest}.md`), "Corrupt capture");
-	await assert.rejects(readMemory(root, { slug: "subject", revision: earliest }), /digest mismatch/);
+	writeFileSync(earliest.path, "Corrupt capture");
+	await assert.rejects(readMemory(root, { slug: "subject", revision: earliest.revision }), /digest mismatch/);
 });
 
 test("historical digest and availability refusals recover through the exact revision, never current search", async (t) => {
 	const root = corpus(t);
-	const first = writeMemory(root, note());
-	const changed = writeMemory(root, { ...note(), summary: "Changed summary.", expectedDigest: first.digest });
-	const capture = changed.captured[0];
+	writeFileSync(join(root, "subject.md"), CURRENT);
+	const capture = capturedSource(root, "subject", ARCHIVE_ID, ORIGINAL);
 	await assert.rejects(
-		readMemory(root, { slug: "subject", revision: capture.revision, digest: changed.digest }),
+		readMemory(root, { slug: "subject", revision: capture.revision, digest: digestOf(CURRENT) }),
 		(error: Error) => {
 			assert.match(error.message, /memory_history.*same revision.*listed digest/);
 			assert.doesNotMatch(error.message, /memory_search/);
@@ -371,22 +164,12 @@ test("historical digest and availability refusals recover through the exact revi
 	);
 	const listed = revisions(await historyMemory(root, { slug: "subject" }))[0];
 	const prior = await readMemory(root, { slug: "subject", revision: listed.revision, digest: listed.digest });
-	assert.match(prior.content as string, /Original summary/);
-	rmSync(join(root, ".memory-history", "subject", `${capture.revision}.md`));
+	assert.equal(prior.content, ORIGINAL);
+	rmSync(capture.path);
 	await assert.rejects(readMemory(root, { slug: "subject", revision: capture.revision }), (error: Error) => {
 		assert.match(error.message, /Historical revision unavailable.*memory_history.*do not substitute the current note/);
 		assert.doesNotMatch(error.message, /memory_search/);
 		return true;
 	});
-	assert.match((await readMemory(root, { slug: "subject" })).content as string, /Changed summary/);
-});
-
-test("history directory obstruction blocks overwrites without blocking new-note creation", (t) => {
-	const root = corpus(t);
-	const first = writeMemory(root, note());
-	writeFileSync(join(root, ".memory-history"), "Not a directory");
-	const result = failure(() => writeMemory(root, { ...note(), expectedDigest: first.digest }));
-	assert.deepEqual(result.receipt.written, []);
-	assert.match(result.message, /real directories|ENOTDIR/);
-	assert.equal(writeMemory(root, note("another")).ok, true);
+	assert.equal((await readMemory(root, { slug: "subject" })).content, CURRENT);
 });

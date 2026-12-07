@@ -366,10 +366,10 @@ store, as Stash does for `/stash new`; the host supplies no result route.
   `kind: "section"` and targets a section key. Use `wrapTool()` for a known tool
   registration and `wrapSection()` for a section.
 - Conversation state that must survive process loss lives in Durable documents.
-  Prefix each document kind with the contribution name, for example
-  `memory.index`. A hook decision that must not change on replay uses
-  `api.memo()`. Process-level maps hold caches only. Hooks receive only the
-  public `HookApi`: committed reads and memos. A hook that must write durable
+  Prefix each document kind with the contribution name. A hook decision that
+  must not change on replay uses `api.memo()`. Process-level maps hold caches
+  only. Hooks receive only the public `HookApi`: committed reads and memos.
+  A hook that must write durable
   state commits through `host.harness.commit()` with an update keyed by the
   task or call identity, so a replayed hook applies it once; a hook that needs
   the resolved agent reads `host.harness.conversation(id)` and its `agent()`.

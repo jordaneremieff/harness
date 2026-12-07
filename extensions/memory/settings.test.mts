@@ -39,12 +39,10 @@ function environment(t: { after(fn: () => void): void }, agentDir: string): void
 	const old = {
 		PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
 		PI_MEMORY_DIR: process.env.PI_MEMORY_DIR,
-		PI_MEMORY_PROACTIVE: process.env.PI_MEMORY_PROACTIVE,
 		PI_HARNESS_FILE: process.env.PI_HARNESS_FILE,
 	};
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	delete process.env.PI_MEMORY_DIR;
-	delete process.env.PI_MEMORY_PROACTIVE;
 	delete process.env.PI_HARNESS_FILE;
 	t.after(() => {
 		for (const [key, value] of Object.entries(old)) {
@@ -90,7 +88,10 @@ test("dir selects explicit input and derives the default without redirecting inv
 	document(agentDir, fromFile);
 	const file = readSettings({ agentDir, env: {} });
 	assert.equal(file.values.dir, fromFile);
-	assert.equal(file.records[0].origin, "file");
+	assert.deepEqual(
+		file.records.map(({ name, origin }) => ({ name, origin })),
+		[{ name: "memory.dir", origin: "file" }],
+	);
 	const override = readSettings({ agentDir, env: { PI_MEMORY_DIR: join(root, "env") } });
 	assert.equal(override.records[0].origin, "env");
 	assert.equal(override.values.dir, join(root, "env"));
@@ -118,7 +119,7 @@ test("dir selects explicit input and derives the default without redirecting inv
 	assert.deepEqual(readdirSync(agentDir), []);
 });
 
-test("ordinary tools and prompt read the current file on each invocation and publish fresh snapshots", async (t) => {
+test("ordinary tools use the current directory and publish fresh settings snapshots", async (t) => {
 	const { root, agentDir } = fixture(t);
 	environment(t, agentDir);
 	const first = corpus(root, "first");
@@ -138,13 +139,12 @@ test("ordinary tools and prompt read the current file on each invocation and pub
 	assert.equal(content((await read(reader)).details), "# first\n");
 	process.env.PI_MEMORY_DIR = "";
 	await assert.rejects(read(reader), /Memory unavailable/);
-	const event = { systemPromptOptions: { sections: { memory_index: "old" } } };
-	await owner.handlers.get("before_agent_start")?.(event as never, { signal } as never);
-	assert.match(event.systemPromptOptions.sections.memory_index, /Memory is unavailable, not empty/);
+	collector.refresh();
+	assert.equal(collector.snapshots()[0].records[0].status, "invalid");
 	delete process.env.PI_MEMORY_DIR;
 	const absent = join(root, "absent");
 	document(agentDir, absent);
-	await assert.rejects(read(reader));
+	await assert.rejects(read(reader), /Memory unavailable/);
 	assert.equal(existsSync(absent), false);
 	assert.deepEqual(readdirSync(agentDir), ["harness.json"]);
 	owner.handlers.get("session_shutdown")?.();
@@ -152,14 +152,13 @@ test("ordinary tools and prompt read the current file on each invocation and pub
 	assert.deepEqual(collector.snapshots(), []);
 });
 
-test("an uninitialised default gives no prompt section and creates no directory", async (t) => {
+test("an ordinary read from an uninitialised default creates no directory", async (t) => {
 	const { agentDir } = fixture(t);
 	environment(t, agentDir);
 	const owner = ordinary();
-	const event = { systemPromptOptions: { sections: { memory_index: "old" } } };
-	await owner.handlers.get("before_agent_start")?.(event as never, { signal, cwd: agentDir } as never);
-	assert.equal(event.systemPromptOptions.sections.memory_index, undefined);
-	assert.equal(existsSync(join(agentDir, "memory")), false);
+	const reader = owner.tools.get("memory_read");
+	assert.ok(reader);
+	await assert.rejects(read(reader), /memory corpus is empty/);
 	assert.deepEqual(readdirSync(agentDir), []);
 });
 
@@ -216,7 +215,7 @@ test("native tools use their host directory rather than the ordinary agent direc
 	rmSync(join(nativeAgentDir, "harness.json"));
 	await assert.rejects(
 		reader.execute({ slug: "README" }, {} as never, { abortSignal: signal } as never),
-		/no note exists yet/,
+		/memory corpus is empty/,
 	);
 	assert.deepEqual(readdirSync(nativeAgentDir), []);
 	for (const dispose of closers) await dispose();

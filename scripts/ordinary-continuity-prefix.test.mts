@@ -4,13 +4,13 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { Message } from "@earendil-works/pi-ai";
-import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import {
 	createCodemodeExtension,
 	createToolSearchExtension,
@@ -28,7 +28,6 @@ import { checkPromptWindow, windowClock } from "./prompt-window-fixture.mts";
 import { registerOrdinary as editor } from "../extensions/editor/ordinary.ts";
 import { markdownMessages } from "../extensions/markdown/application-messages.ts";
 import memory from "../extensions/memory/index.ts";
-import { proactiveCorpus, recallText, writeRecall } from "../extensions/memory/proactive-fixture.mts";
 import pillars from "../extensions/pillars/index.ts";
 import policy from "../extensions/policy/index.ts";
 import registry from "../extensions/registry/index.ts";
@@ -94,7 +93,17 @@ it("keeps the ordinary provider prefix across idle inputs, tool discovery, and a
 	assertPrefix(first[2], second, "next input after idle");
 	assertPrefix(second, found, "request after discovery");
 	const initial = getCurrentTools(second);
-	for (const name of ["agent_send", "read", "codemode", "tool_search", "memory_search", "pillars", "stash_write"])
+	for (const name of [
+		"agent_send",
+		"read",
+		"codemode",
+		"tool_search",
+		"memory_search",
+		"memory_recall",
+		"memory_add",
+		"pillars",
+		"stash_write",
+	])
 		assert.ok(
 			initial.some((tool) => tool.name === name),
 			`${name} is offered`,
@@ -200,23 +209,33 @@ for (const memoryFirst of [false, true]) {
 	}, async (t) => {
 		const store = realpathSync(mkdtempSync(join(tmpdir(), "ocp-")));
 		t.after(() => rmSync(store, { recursive: true, force: true }));
-		const corpus = proactiveCorpus(store);
+		const corpus = join(store, "memory");
+		mkdirSync(corpus);
+		const subjectText = "portable amber cobalt quartz violet cedar";
+		const noteName = "portable-amber-cobalt-quartz-violet-cedar.md";
+		const account = `---\nstatus: active\nsuperseded_by: null\ntitle: ${subjectText}\n---\n## Summary\nAmber and cobalt differed under reflected light.\n`;
+		const notePath = join(corpus, noteName);
+		writeFileSync(notePath, account);
+		writeFileSync(join(corpus, "README.md"), "# Fixture corpus\n");
 		const f = await ordinarySession(t, {
 			after: memoryFirst ? [memory, editor, markdown] : [markdown, editor, memory],
-			env: { PI_MEMORY_DIR: corpus, PI_MEMORY_PROACTIVE: "true" },
+			env: { PI_MEMORY_DIR: corpus },
 		});
+		const assertNoAutomaticMemory = (messages: Message[]) => {
+			assert.doesNotMatch(getCurrentSystemPrompt(messages), /<memory_index>|portable-amber-cobalt-quartz-violet-cedar/);
+			assert.ok(messages.every((message) => !messageText(message).includes("Memory notice.")));
+		};
 		for (const [source, application] of [
 			["markdown", "Markdown reader"],
 			["editor", "Editor"],
 		]) {
-			writeRecall(corpus, `Evidence for ${source}.`);
 			const id = randomUUID(),
 				subject = `Question from ${application}`;
 			const header = `[${application}] #${id.slice(0, 8)} · ${subject} · reply in your final message`;
 			const message = {
 				customType: "application-message",
 				display: true,
-				content: `${header}\n\n${recallText}`,
+				content: `${header}\n\n${subjectText}`,
 				details: { version: 1, source, application, id, subject, reply: "final" },
 			};
 			await f.session.sendCustomMessage(message, { triggerTurn: true });
@@ -225,18 +244,16 @@ for (const memoryFirst of [false, true]) {
 			const index = projected.findIndex((row) => row.role === "user" && messageText(row).includes(header));
 			assert.ok(index >= 0, `Pi projects the ${application} task`);
 			assert.ok(messageText(projected[index]).includes(`${application} guidance:`));
-			assert.equal(
-				messageText(projected[index + 1]).includes("Memory notice."),
-				memoryFirst,
-				"a rewritten task without a source ID is not a match",
-			);
+			assertNoAutomaticMemory(projected);
 		}
-		writeRecall(corpus, "Evidence for the direct user.");
+		const statement = `From now on, I prefer ${subjectText} for diagrams.`;
 		f.script.push({ tool: ["probe", {}] }, { text: "checked" });
-		const [request, continuation] = await f.prompt(recallText);
-		const task = request.messages.findLastIndex((row) => row.role === "user" && messageText(row).includes(recallText));
-		assert.ok(task >= 0);
-		assert.ok(messageText(request.messages[task + 1]).includes("Memory notice."));
+		const [request, continuation] = await f.prompt(statement);
+		assert.ok(request.messages.some((row) => row.role === "user" && messageText(row).includes(statement)));
+		assertNoAutomaticMemory(request.messages);
+		assertNoAutomaticMemory(continuation.messages);
+		assert.deepEqual(readdirSync(corpus, { recursive: true }).sort(), ["README.md", noteName]);
+		assert.equal(readFileSync(notePath, "utf8"), account);
 		assertPrefix(request.messages, continuation.messages, "tool continuation after the direct input");
 		assert.ok(
 			f.sessionManager

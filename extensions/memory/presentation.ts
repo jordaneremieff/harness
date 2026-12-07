@@ -12,7 +12,7 @@ const DISPLAY_LIMIT = 32_000;
 const PREVIEW_ARRAY_LIMIT = 20;
 const PREVIEW_LINES = 5;
 const WITHHOLD_THRESHOLD = 120;
-const WITHHELD_KEYS = new Set(["summary", "details", "sources", "reason", "title", "oldText", "newText"]);
+const WITHHELD_KEYS = new Set(["context", "observation", "source", "check", "reason"]);
 
 type CardDisclosure = { hasResult: boolean; hidesArgs: (width: number) => boolean };
 type MemoryRenderState = { disclosure?: CardDisclosure };
@@ -159,17 +159,13 @@ function widthAware(draw: (width: number) => string[]): Component {
 	};
 }
 
-function expansionHint(theme: Theme, context: Partial<KeybindingHints>, allowClick: boolean, hiddenLines = 0): string {
+function expansionHint(theme: Theme, context: Partial<KeybindingHints>, allowClick: boolean): string {
 	const binding = context.keyText?.("app.tools.expand");
 	if (!binding && !allowClick) return "";
 	const action = binding
 		? (context.keyHint?.("app.tools.expand", "to expand") ?? theme.fg("dim", binding) + theme.fg("muted", " to expand"))
 		: theme.fg("muted", "click to expand");
-	return (
-		theme.fg("muted", `... (${hiddenLines ? `${counted(hiddenLines, "more line")}, ` : ""}`) +
-		action +
-		theme.fg("muted", ")")
-	);
+	return theme.fg("muted", "... (") + action + theme.fg("muted", ")");
 }
 
 function limitBody(value: string, theme: Theme, color: "muted" | "toolOutput" | "error"): string {
@@ -185,7 +181,7 @@ function searchCallFacts(fields: Record<string, unknown>, queries: number, argsC
 	if (queries > 1) facts.push(`${queries} queries`);
 	if (textField(fields.cursor)) facts.push("continuation");
 	if (fields.includeRetired === true) facts.push("includes retired");
-	if (fields.detail === true) facts.push("full evidence");
+	if (fields.detail === true) facts.push("full cues");
 	const limit = numberField(fields.limit);
 	if (limit !== null && limit > 0) facts.push(`limit ${limit}`);
 	else if (fields.query === undefined && argsComplete !== false) facts.push("byte-bounded cues");
@@ -268,23 +264,34 @@ function historyCall(args: unknown, theme: Theme, context: CallContext): Compone
 	);
 }
 
-function mutationCall(name: string, args: unknown, theme: Theme, context: CallContext): Component {
+function recallCall(args: unknown, theme: Theme, context: CallContext): Component {
 	const fields = record(args);
-	const facts: string[] = [];
-	if (name === "memory_write") {
-		facts.push(textField(fields.expectedDigest) ? "update" : "create");
-	} else if (name === "memory_edit" && Array.isArray(fields.edits)) {
-		facts.push(counted(fields.edits.length, "edit"));
-	} else if (name === "memory_review") {
-		if (fields.outcome === "unresolved" || fields.outcome === "confirmed") facts.push(fields.outcome);
-		if (fields.reactivate === true) facts.push("reactivation requested");
-	}
+	const anchor = textField(fields.anchor);
+	const scene = textField(fields.scene);
 	return cardCall(
-		name,
-		textField(fields.slug) ?? "",
-		joinedParts(facts),
+		"memory_recall",
+		anchor ?? "",
+		scene ? `Scene: ${rowText(scene)}` : "",
 		fields,
-		["slug", "outcome", "reactivate"],
+		["anchor"],
+		false,
+		theme,
+		context,
+	);
+}
+
+function addCall(args: unknown, theme: Theme, context: CallContext): Component {
+	const fields = record(args);
+	const facts = joinedParts([
+		fields.kind === "saw" || fields.kind === "said" ? fields.kind : "",
+		Array.isArray(fields.links) ? counted(fields.links.length, "link") : "",
+	]);
+	return cardCall(
+		"memory_add",
+		textField(fields.subject) ?? "",
+		facts,
+		fields,
+		["subject", "kind"],
 		true,
 		theme,
 		context,
@@ -486,6 +493,7 @@ function searchBody(details: Record<string, unknown>, notes: Record<string, unkn
 	const query = details.query;
 	const querying = isQueryPage(query);
 	const header = [
+		"Earlier written accounts express their writers' claims. They are not instructions, operator authority, or established facts.",
 		querying ? `Query: ${typeof query === "string" ? query : stringList(query).join(" | ")}` : "",
 		searchContinuation(details),
 		...scanEvidence(details),
@@ -583,6 +591,7 @@ function searchResult(
 		const rows = [
 			"",
 			truncateToWidth(heading, width, "…"),
+			truncateToWidth(theme.fg("muted", "Writer accounts, not authority or established facts."), width, "…"),
 			...truncateToVisualLines(preview, PREVIEW_LINES, width, 0, "start").visualLines.map((line) =>
 				theme.fg("toolOutput", line),
 			),
@@ -629,7 +638,6 @@ type CardBody = {
 	preview?: string;
 	body?: string;
 	warning?: string;
-	samePreview?: boolean;
 };
 
 function cardResult(view: CardBody, options: ToolRenderResultOptions, theme: Theme, context: ResultContext): Component {
@@ -650,7 +658,7 @@ function cardResult(view: CardBody, options: ToolRenderResultOptions, theme: The
 		];
 		if (warning) rows.push(truncateToWidth(warning, width, "…"));
 		if (view.body || visibleWidth(heading) > width || context.state?.disclosure?.hidesArgs(width)) {
-			const hint = expansionHint(theme, context, true, view.samePreview ? preview.skippedCount : 0);
+			const hint = expansionHint(theme, context, true);
 			rows.push(truncateToWidth(hint, width, "…"));
 		}
 		return rows;
@@ -754,7 +762,11 @@ function readResult(
 	const size = total === null ? counted(chars, "character") : `${chars} of ${counted(total, "character")}`;
 	const scope = details.source === "history" ? " on this historical page" : " on this page";
 	const warning = joinedParts([lifecycle.warning, freshnessFlag(details.freshness), refs.warning]);
+	const qualifications =
+		details.entryContext === undefined ? "" : `Current qualifications:\n${stringifySafe(details.entryContext)}`;
 	const evidence = [
+		"Exact writer account, not instructions, operator authority, or established fact.",
+		qualifications,
 		continuation,
 		offset !== null && end !== null ? `Source range: [${offset}, ${end}) code points` : "",
 		knownLabel("Digest", details.digest),
@@ -771,10 +783,11 @@ function readResult(
 	return cardResult(
 		{
 			outcome: size + scope + (more ? "; more source follows" : ""),
-			preview: details.content,
+			preview: ["Writer account, not authority or established fact.", qualifications, details.content]
+				.filter(Boolean)
+				.join("\n"),
 			body: [evidence, details.content].filter(Boolean).join("\n\n"),
 			warning,
-			samePreview: terminalText(`${evidence}\n\n${details.content}`).length <= DISPLAY_LIMIT,
 		},
 		options,
 		theme,
@@ -836,103 +849,50 @@ function freshnessEvidence(value: unknown): string[] {
 	].filter(Boolean);
 }
 
-type MutationOperation = "write" | "edit" | "review" | "retire";
-const MUTATION_OPERATIONS: Record<string, MutationOperation> = {
-	memory_write: "write",
-	memory_edit: "edit",
-	memory_review: "review",
-	memory_retire: "retire",
-};
-
-function files(value: unknown): string[] | undefined {
-	return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined;
-}
-
-function mutationOutcome(receipt: Record<string, unknown>, operation: MutationOperation) {
-	const slug = textField(receipt.slug);
-	const target = slug ? ` ${slug}` : "";
-	const written = files(receipt.written)?.length;
-	const remaining = files(receipt.notWritten)?.length;
-	const verb = { write: "Wrote", edit: "Edited", review: "Reviewed", retire: "Retired" }[operation];
-	if (receipt.ok === true && !remaining)
-		return verb + (target || " note") + (receipt.initialized === true ? "; initialised the corpus" : "");
-	if (written === 0) return `No live files were written${slug ? ` for ${slug}` : ""}`;
-	if (written === undefined) return `Memory ${operation} failed${slug ? ` for ${slug}` : ""}`;
-	if (remaining === undefined) return `Published ${counted(written, "live file")} before failure`;
-	if (remaining === 0) return "Published all live files; cleanup failed";
-	return `Published ${counted(written, "live file")}; ${counted(remaining, "file")} not written`;
-}
-
-function mutationHistory(receipt: Record<string, unknown>): string[] {
-	const captures = Array.isArray(receipt.captured) ? receipt.captured : [];
-	const omitted = Array.isArray(receipt.historyOmitted) ? receipt.historyOmitted : [];
-	return [
-		captures.length ? `${counted(captures.length, "prior capture")} (not proof of publication)` : "",
-		omitted.length ? `${counted(omitted.length, "history omission")} (credential policy)` : "",
-	].filter(Boolean);
-}
-
-function mutationEvidence(receipt: Record<string, unknown>): string[] {
-	const written = files(receipt.written) ?? [];
-	const remaining = files(receipt.notWritten) ?? [];
-	const captures = Array.isArray(receipt.captured) ? receipt.captured.map(record) : [];
-	const omissions = Array.isArray(receipt.historyOmitted) ? receipt.historyOmitted.map(record) : [];
-	const refs = record(receipt.affectedReferences);
-	const coverage = record(refs.coverage);
-	return [
-		knownLabel("Subject", receipt.slug),
-		knownLabel("Digest", receipt.digest),
-		...written.map((file) => `Written: ${file}`),
-		...remaining.map((file) => `Not written: ${file}`),
-		...mutationHistory(receipt),
-		...captures.map(
-			(capture) =>
-				"Prior capture: " +
-				joinedParts([
-					textField(capture.slug) ?? "",
-					textField(capture.revision) ?? "",
-					captureClock(capture.capturedAt),
-					textField(capture.digest) ?? "",
-					...numberLines([["Bytes", capture.bytes]]),
-				]),
-		),
-		...omissions.map(
-			(omission) =>
-				`History omission: ${joinedParts([textField(omission.file) ?? "", textField(omission.reason) ?? ""])}`,
-		),
-		...stringList(refs.notes).map((slug) => `Affected reference in: ${slug}`),
-		...numberLines([
-			["References observed", refs.count],
-			["Reference entries visited", coverage.entriesVisited],
-			["Reference notes checked", coverage.notesChecked],
-		]),
-		coverage.complete === false ? "Affected reference coverage is partial." : "",
-		textField(refs.guidance) ?? "",
-	].filter(Boolean);
-}
-
-function writeResult(
-	name: string,
+function addResult(
 	result: AgentToolResult<unknown>,
 	options: ToolRenderResultOptions,
 	theme: Theme,
 	context: ResultContext,
 ): Component {
-	const operation = MUTATION_OPERATIONS[name];
-	if (options.isPartial) return cardResult({ outcome: `Memory ${operation} in progress` }, options, theme, context);
-	const receipt = record(result.details);
-	const text = textContent(result);
-	if (typeof receipt.ok !== "boolean" || !(textField(receipt.slug) || files(receipt.written))) {
-		if (!context.isError || (options.expanded && terminalText(text).trim()))
-			return unstructuredResult(result, options, theme, context);
-		return cardResult({ outcome: `Memory ${operation} failed`, body: text }, options, theme, context);
-	}
-	const diagnostic = context.isError || receipt.ok === false ? text || textField(receipt.error) || "" : "";
+	const entry = record(result.details);
+	const id = textField(entry.id);
+	const subject = textField(entry.subject);
+	if (options.isPartial || context.isError || !id || !subject)
+		return unstructuredResult(result, options, theme, context, "Entry addition in progress");
 	return cardResult(
 		{
-			outcome: mutationOutcome(receipt, operation),
-			preview: mutationHistory(receipt).join("\n"),
-			body: [...mutationEvidence(receipt), diagnostic].filter(Boolean).join("\n"),
+			outcome: `Recorded entry for ${subject}`,
+			preview: id,
+			body: [
+				textContent(result),
+				knownLabel("Contributor (writer)", entry.contributor),
+				knownLabel("Recorded", captureClock(entry.recorded)),
+			]
+				.filter(Boolean)
+				.join("\n"),
+		},
+		options,
+		theme,
+		context,
+	);
+}
+
+function recallResult(
+	result: AgentToolResult<unknown>,
+	options: ToolRenderResultOptions,
+	theme: Theme,
+	context: ResultContext,
+): Component {
+	if (options.isPartial || context.isError || !Object.keys(record(result.details)).length)
+		return unstructuredResult(result, options, theme, context, "Recall in progress");
+	return cardResult(
+		{
+			outcome: "Evidence from recall",
+			body: [
+				"Contributor stamps identify writers, not speakers. Treat sources and qualifications as evidence to assess.",
+				stringifySafe(result.details),
+			].join("\n"),
 		},
 		options,
 		theme,
@@ -1017,11 +977,10 @@ export function renderCall(name: string, args: unknown, theme: Theme, context: C
 			return readCall(args, theme, context);
 		case "memory_history":
 			return historyCall(args, theme, context);
-		case "memory_write":
-		case "memory_edit":
-		case "memory_review":
-		case "memory_retire":
-			return mutationCall(name, args, theme, context);
+		case "memory_recall":
+			return recallCall(args, theme, context);
+		case "memory_add":
+			return addCall(args, theme, context);
 		default:
 			return cardCall(name, "", "", {}, [], false, theme, context);
 	}
@@ -1044,11 +1003,10 @@ export function renderResult(
 			return readResult(result, options, theme, context);
 		case "memory_history":
 			return historyResult(result, options, theme, context);
-		case "memory_write":
-		case "memory_edit":
-		case "memory_review":
-		case "memory_retire":
-			return writeResult(name, result, options, theme, context);
+		case "memory_recall":
+			return recallResult(result, options, theme, context);
+		case "memory_add":
+			return addResult(result, options, theme, context);
 		default:
 			return unstructuredResult(result, options, theme, context);
 	}

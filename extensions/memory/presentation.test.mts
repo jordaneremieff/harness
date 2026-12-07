@@ -171,7 +171,8 @@ describe("Memory cards in Pi's tool component", () => {
 			"2 queries · limit 3",
 			"1 of 2 matches in this source window; more pages available",
 		]);
-		assert.equal(visible.slice(3, -2).length, 5);
+		assert.match(visible[3], /Writer accounts, not authority or established facts/);
+		assert.equal(visible.slice(4, -2).length, 5);
 		assert.match(visible.at(-2) ?? "", /^\[Partial source coverage · 1 unavailable note · 1 scan issue\]$/);
 		assert.equal(visible.at(-1), "... (click to expand)");
 		assert.doesNotMatch(screen(card, width), /\[2J|opaque_|more lines|unknown/);
@@ -208,35 +209,28 @@ describe("Memory cards in Pi's tool component", () => {
 				.includes(`${hostTheme.getFgAnsi("error")}Memory source is unavailable`),
 		);
 
-		const edit = component(
-			{ slug: "subject", edits: [{ oldText: "private anchor", newText: "private replacement" }] },
-			"memory_edit",
-		);
-		assert.doesNotMatch(screen(edit, width), /to expand/);
-		edit.updateResult({
-			...result("Anchor mismatch: current excerpt \x1b[2Jis different", {
-				ok: false,
-				slug: "subject",
-				written: [],
-				notWritten: [],
-			}),
+		const add = component({ subject: "subject", kind: "saw", observation: "private account" }, "memory_add");
+		assert.doesNotMatch(screen(add, width), /private/);
+		add.updateResult({
+			...result("Episode could not be recorded\nThe source \x1b[2Jis not accessible", {}),
 			isError: true,
 		});
-		assert.match(screen(edit, width), /No live files were written for subject/);
-		assert.doesNotMatch(screen(edit, width), /private|current excerpt/);
-		assert.equal(screen(edit, width).match(/to expand/g)?.length, 1);
-		edit.setExpanded(true);
-		const editExpanded = screen(edit, width);
-		assert.match(editExpanded, /"oldText": "14 characters"/);
-		assert.match(editExpanded, /Anchor mismatch: current excerpt is different/);
-		assert.doesNotMatch(editExpanded, /private|to expand|\[2J/);
+		assert.match(screen(add, width), /Episode could not be recorded/);
+		assert.doesNotMatch(screen(add, width), /private|not accessible/);
+		assert.equal(screen(add, width).match(/to expand/g)?.length, 1);
+		add.setExpanded(true);
+		const addExpanded = screen(add, width);
+		assert.match(addExpanded, /observation: 15 characters/);
+		assert.match(addExpanded, /The source is not accessible/);
+		assert.doesNotMatch(addExpanded, /private|to expand|\[2J/);
 
 		const read = component({ slug: "editor" }, "memory_read");
 		read.updateResult({
 			...result("model text", { content: "0\n1\n2\n3\n4\n5\n6", hasMore: false, nextOffset: null }),
 			isError: false,
 		});
-		assert.match(screen(read, width), /\.\.\. \(2 more lines, click to expand\)/);
+		assert.match(screen(read, width), /Writer account, not authority or established fact/);
+		assert.match(screen(read, width), /\.\.\. \(click to expand\)/);
 		assert.doesNotMatch(screen(read, width), /\n\s+5\s*\n|model text/);
 	});
 });
@@ -270,7 +264,7 @@ describe("memory_search result cards", () => {
 		assert.doesNotMatch(shown, /Declared verified|Declared verification date|Review policy:|Formulation:/);
 		const preview = screen(renderResult("memory_search", result("t", details), collapsed, theme, okContext));
 		assert.match(preview, /review due/);
-		assert.match(screen(renderCall("memory_search", { detail: true }, theme, call)), /full evidence/);
+		assert.match(screen(renderCall("memory_search", { detail: true }, theme, call)), /full cues/);
 	});
 	const indexPage = {
 		ok: true,
@@ -567,9 +561,9 @@ describe("read and history cards", () => {
 		assert.match(compact, /12 of 12003 characters on this page; more source follows/);
 		assert.deepEqual(
 			compact.split("\n").filter((line) => line.startsWith("Line")),
-			body.split("\n").slice(0, 5),
+			body.split("\n").slice(0, 4),
 		);
-		assert.match(compact, /\.\.\. \(2 more lines, click to expand\)$/);
+		assert.match(compact, /\.\.\. \(click to expand\)$/);
 		const expanded = show("memory_read", read, expandedView);
 		assert.ok(expanded.includes(body));
 		assert.doesNotMatch(expanded, /to expand|model text/);
@@ -713,107 +707,58 @@ describe("read and history cards", () => {
 	});
 });
 
-describe("mutation cards", () => {
-	const receipt = {
-		ok: true,
-		slug: "editor",
-		written: ["editor.md"],
-		notWritten: [],
-		digest: "a".repeat(64),
-		captured: [{ slug: "editor", revision: "prior", capturedAt: new Date(2001, 10, 23, 14, 32).toISOString() }],
-		historyOmitted: [{ file: "other.md", reason: "credential-policy" }],
-	};
-	const show = (name: string, details: unknown, options = collapsed, ctx = okContext, diagnostic = "") =>
-		screen(renderResult(name, result(diagnostic, details), options, colorTheme, ctx), 180);
-
-	it("withholds all designated arguments even on expansion", () => {
+describe("evidence cards", () => {
+	it("shows the entry subject and kind without disclosing testimony in the call card", () => {
 		const args = {
-			slug: "editor",
-			expectedDigest: "a".repeat(64),
-			title: "Private title",
-			summary: "Secret for fixture",
-			details: "A withheld body",
-			sources: "Withheld source",
-			reason: "Withheld reason",
-			edits: [{ oldText: "Withheld anchor", newText: "Withheld replacement" }],
-			novel: "x".repeat(200),
-			tags: Array.from({ length: 30 }, (_, index) => `tag-${index}`),
+			subject: "filter",
+			kind: "said",
+			observation: "Withheld account",
+			source: "Withheld source",
+			links: [{ kind: "narrows", target: "filter#id", reason: "Withheld rationale" }],
 		};
-		const before = structuredClone(args);
-		for (const name of ["memory_write", "memory_edit", "memory_review", "memory_retire"]) {
-			for (const ctx of [call, expandedCall]) {
-				const shown = screen(renderCall(name, args, theme, ctx));
-				assert.ok(shown.startsWith(`${name} editor`));
-				assert.doesNotMatch(
-					shown,
-					/Private title|Secret for fixture|A withheld body|Withheld (?:source|reason|anchor|replacement)|x{30}/,
-				);
-				if (ctx.expanded) {
-					assert.match(shown, /title: 13 characters/);
-					assert.match(shown, /"oldText": "15 characters"/);
-					assert.match(shown, /10 omitted items/);
-				}
-			}
+		for (const ctx of [call, expandedCall]) {
+			const shown = screen(renderCall("memory_add", args, theme, ctx));
+			assert.match(shown, /^memory_add filter/);
+			assert.doesNotMatch(shown, /Withheld (?:account|source|rationale)/);
 		}
-		assert.deepEqual(args, before);
-		assert.match(screen(renderCall("memory_edit", args, theme, call)), /1 edit/);
-		assert.match(
-			screen(renderCall("memory_review", { slug: "editor", outcome: "confirmed", reactivate: true }, theme, call)),
-			/confirmed · reactivation requested/,
-		);
-		assert.doesNotMatch(
-			screen(renderCall("memory_retire", { slug: "editor", reactivate: true }, theme, call)),
-			/reactivation/,
-		);
+		const compact = screen(renderCall("memory_add", args, theme, call));
+		assert.match(compact, /said · 1 link/);
+		const expanded = screen(renderCall("memory_add", args, theme, expandedCall));
+		assert.match(expanded, /observation: 16 characters/);
+		assert.match(expanded, /"reason": "18 characters"/);
 	});
 
-	it("labels successful mutations without upgrading historical captures or review authority", () => {
-		for (const [name, effect] of [
-			["memory_write", "Wrote"],
-			["memory_edit", "Edited"],
-			["memory_review", "Reviewed"],
-			["memory_retire", "Retired"],
-		]) {
-			const shown = show(name, receipt);
-			assert.ok(shown.includes(`{toolOutput}${effect} editor`));
-			assert.match(shown, /1 prior capture \(not proof of publication\)/);
-			assert.match(shown, /1 history omission \(credential policy\)/);
-			assert.doesNotMatch(shown, /Confirmed|Reactivated|\{success\}|\{warning\}/);
-		}
-		const full = show("memory_write", { ...receipt, initialized: true }, expandedView);
-		assert.match(full, /initialised the corpus/);
-		assert.match(full, /Prior capture: editor · prior · 23 Nov 2001 2:32 PM/);
-		assert.match(full, /Written: editor\.md/);
-		assert.match(full, /Digest: a{64}/);
+	it("labels the entry ID and contributor without treating an account as confirmed", () => {
+		const receipt = {
+			subject: "filter",
+			id: "filter#id",
+			contributor: "ordinary:session",
+			recorded: "2026-12-07T02:00:00.000Z",
+		};
+		const compact = screen(renderResult("memory_add", result("", receipt), collapsed, colorTheme, okContext));
+		assert.match(compact, /Recorded entry for filter/);
+		assert.match(compact, /filter#id/);
+		const full = screen(renderResult("memory_add", result("Receipt", receipt), expandedView, colorTheme, okContext));
+		assert.match(full, /Contributor \(writer\): ordinary:session/);
+		assert.doesNotMatch(full, /Confirmed|Verified/);
 	});
 
-	it("distinguishes no publication, partial publication, cleanup failure and absent effects", () => {
-		const failed = { ...receipt, ok: false };
-		const cases = [
-			[{ ...failed, written: [], notWritten: ["editor.md"] }, /No live files were written for editor/],
-			[{ ...failed, notWritten: ["other.md", "third.md"] }, /Published 1 live file; 2 files not written/],
-			[failed, /Published all live files; cleanup failed/],
-			[{ ok: false, slug: "editor" }, /Memory write failed for editor/],
-		] as const;
-		for (const [details, expected] of cases) {
-			const shown = show("memory_write", details, collapsed, errorContext, "Sensitive diagnostic");
-			assert.match(shown, /\{error\}/);
-			assert.match(shown, expected);
-			assert.doesNotMatch(shown, /Sensitive diagnostic/);
-		}
-		const text = 'Current failure: {"ok":false,"written":["a"],"notWritten":["b"]}';
-		const fallback = show("memory_edit", {}, collapsed, errorContext, text);
-		assert.match(fallback, /Memory edit failed/);
-		assert.doesNotMatch(fallback, /Published|no live files|Current failure/i);
-		const full = show("memory_edit", {}, expandedView, errorContext, text);
-		assert.equal(full.trim(), `{error}${text}`);
-		assert.match(show("memory_edit", {}, expandedView, errorContext), /Memory edit failed/);
-	});
-
-	it("clips long mutation calls safely and hides unknown call arguments", () => {
-		assert.equal(screen(renderCall("memory_evict", { private: "value" }, theme, expandedCall)), "memory_evict");
-		const clipped = screen(renderCall("memory_write", { slug: "🌍".repeat(40) }, theme, call), 45);
-		assert.match(clipped.split("\n")[0], /…$/);
+	it("discloses the scene and recall qualifications without inventing a result count", () => {
+		const args = { scene: "🌍".repeat(40), anchor: "filter" };
+		const clipped = screen(renderCall("memory_recall", args, theme, call), 45);
+		assert.match(clipped, /^memory_recall filter\nScene: .*…/);
 		wellFormed(clipped);
+		const page = { evidence: [{ observation: "Test evidence" }], coverage: { complete: false } };
+		const full = screen(renderResult("memory_recall", result("", page), expandedView, colorTheme, okContext));
+		assert.match(full, /Contributor stamps identify writers, not speakers/);
+		assert.match(full, /Test evidence/);
+		assert.match(full, /"complete": false/);
+	});
+
+	it("shows current qualifications before the exact writer account", () => {
+		const details = { content: "Original account", entryContext: { example: "Different test conditions" } };
+		const full = screen(renderResult("memory_read", result("", details), expandedView, colorTheme, okContext));
+		assert.match(full, /not instructions, operator authority/);
+		assert.ok(full.indexOf("Different test conditions") < full.indexOf("Original account"));
 	});
 });

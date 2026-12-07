@@ -10,60 +10,25 @@ import type { MemoryDurableContribution, MemoryDurableContributionHost } from ".
 import memory from "./index.ts";
 import { historyMemory, MemoryRetrievalError, readMemory, searchMemory } from "./retrieval.ts";
 import { isolateMachineSettings } from "./settings-fixture.mts";
-import { editMemory, MemoryWriteError, retireMemory, reviewMemory, writeMemory } from "./store.ts";
 
 isolateMachineSettings();
 
 type PreparedTool = { name: string; prepareArguments?: (args: unknown) => unknown };
 const slug = "editor-choice";
-const digest = "a".repeat(64);
 const value = `ghp_${"x".repeat(24)}`;
 const cases = [
-	["memory_search", { include_retired: value }, "include_retired", "includeRetired"],
-	["memory_read", { slg: value }, "slg", "slug"],
-	["memory_history", { slug, limt: value }, "limt", "limit"],
-	["memory_write", { slug, titel: value }, "titel", "title"],
-	[
-		"memory_write",
-		{ slug, supersedes: [{ slug: "old", digset: value }] },
-		"supersedes[0].digset",
-		"supersedes[0].digest",
-	],
-	["memory_edit", { slug, expected_digest: value, verified: true }, "expected_digest", "expectedDigest"],
-	[
-		"memory_edit",
-		{ slug, expectedDigest: digest, edits: [{ old_text: value, newText: "new" }] },
-		"edits[0].old_text",
-		"edits[0].oldText",
-	],
-	["memory_review", { slug, expect_digest: value, outcome: "confirmed" }, "expect_digest", "expectedDigest"],
-	["memory_retire", { slug, expected_digest: value }, "expected_digest", "expectedDigest"],
+	["memory_search", { include_retired: value }, "include_retired", "includeRetired", { includeRetired: true }],
+	["memory_read", { slg: value }, "slg", "slug", { slug, offset: 0, digest: "a".repeat(64) }],
+	["memory_history", { slug, limt: value }, "limt", "limit", { slug, limit: 1 }],
 ] as const;
 
-function refused(error: unknown, key: string, suggestion: string, mutation: boolean): true {
-	assert.ok(error instanceof Error);
-	const diagnostic = error instanceof MemoryWriteError ? error.receipt.error : error.message;
-	assert.ok(diagnostic);
-	assert.ok(diagnostic.includes(JSON.stringify(key)), diagnostic);
-	assert.ok(diagnostic.includes(`Did you mean ${JSON.stringify(suggestion)}?`), diagnostic);
+function refused(error: unknown, key: string, suggestion: string): true {
+	assert.ok(error instanceof MemoryRetrievalError);
+	assert.equal(error.code, "input");
+	assert.ok(error.message.includes(JSON.stringify(key)), error.message);
+	assert.ok(error.message.includes(`Did you mean ${JSON.stringify(suggestion)}?`), error.message);
 	assert.ok(!error.message.includes(value));
-	if (mutation) {
-		assert.ok(error instanceof MemoryWriteError);
-		assert.equal(error.receipt.ok, false);
-		assert.equal(error.receipt.initialized, false);
-		assert.deepEqual(error.receipt.written, []);
-		assert.deepEqual(error.receipt.notWritten, []);
-		assert.deepEqual(error.receipt.captured, []);
-		assert.deepEqual(error.receipt.historyOmitted, []);
-	} else {
-		assert.ok(error instanceof MemoryRetrievalError);
-		assert.equal(error.code, "input");
-	}
 	return true;
-}
-
-function isMutation(name: string): boolean {
-	return ["memory_write", "memory_edit", "memory_review", "memory_retire"].includes(name);
 }
 
 test("ordinary and Durable tool preparation refuse unknown keys before schema validation", async () => {
@@ -90,16 +55,15 @@ test("ordinary and Durable tool preparation refuse unknown keys before schema va
 	} as unknown as MemoryDurableContributionHost);
 	const durable = new Map((native.tools ?? []).map((tool) => [tool.name, tool]));
 	for (const tools of [ordinary, durable]) {
-		for (const [name, args, key, suggestion] of cases) {
+		for (const [name, args, key, suggestion, valid] of cases) {
 			const prepare = tools.get(name)?.prepareArguments;
 			assert.ok(prepare, name);
 			assert.throws(
 				() => prepare(args),
-				(error) => refused(error, key, suggestion, isMutation(name)),
+				(error) => refused(error, key, suggestion),
 			);
+			assert.equal(prepare(Object.freeze(valid)), valid);
 		}
-		const args = Object.freeze({ slug, expectedDigest: digest, title: "New title", verified: false });
-		assert.equal(tools.get("memory_edit")?.prepareArguments?.(args), args);
 	}
 });
 
@@ -111,27 +75,13 @@ test("direct memory calls refuse unknown keys before corpus access", async (t) =
 		memory_search: searchMemory,
 		memory_read: readMemory,
 		memory_history: historyMemory,
-		memory_write: writeMemory,
-		memory_edit: editMemory,
-		memory_review: reviewMemory,
-		memory_retire: retireMemory,
 	};
 	for (const [name, args, key, suggestion] of cases) {
 		await assert.rejects(
 			async () => calls[name](root, args as never),
-			(error) => refused(error, key, suggestion, isMutation(name)),
+			(error) => refused(error, key, suggestion),
 		);
 	}
-	assert.throws(
-		() => writeMemory(root, { slug: "unsafe/subject", [value]: "arbitrary argument value" } as never),
-		(error) => {
-			assert.ok(error instanceof MemoryWriteError);
-			assert.equal(error.receipt.slug, "[invalid subject]");
-			assert.match(error.message, /\[redacted\]/);
-			assert.doesNotMatch(error.message, /unsafe\/subject|ghp_|arbitrary argument value/);
-			return true;
-		},
-	);
 	await assert.rejects(searchMemory(root, JSON.parse('{"__proto__":{}}')), /unknown option: "__proto__"/);
 	assert.equal(existsSync(root), false);
 });

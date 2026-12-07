@@ -1,44 +1,41 @@
 // Bounded, read-only lexical retrieval over a supplied memory corpus.
 // Search pages rescan current sources; source pages bind continuations to a digest.
 
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-	type Dirent,
-	type Stats,
 	closeSync,
 	constants,
+	type Dirent,
 	fstatSync,
-	openSync,
-	opendirSync,
 	lstatSync,
+	opendirSync,
+	openSync,
 	readSync,
+	type Stats,
 	statSync,
 } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { promisify } from "node:util";
 import { assertKnownArgumentKeys } from "./argument-keys.ts";
+import { credentialFamily, redactCredentials } from "./credentials.ts";
+import type { Account, SourceSet } from "./episode.ts";
 import { findMarkdownHeading, markdownHeadings } from "./headings.ts";
-import { memorySourceCache, type ParsedMemoryHeader } from "./source-cache.ts";
+import { historyDirectory, revisionIdentity } from "./history.ts";
+import { type Freshness, sourceFreshness } from "./lifecycle.ts";
 import {
 	addressableSlug,
+	type Lifecycle,
+	type LinkedSubject,
 	MAX_SLUG_CHARS,
 	SLUG,
 	SLUG_PATTERN,
 	sourceLifecycle,
 	verifiedReplacement,
-	type LinkedSubject,
-	type Lifecycle,
 } from "./note-identity.ts";
 import { scanStaleReferences } from "./references.ts";
-import { redactCredentials } from "./credentials.ts";
-import { memoryRoot } from "./store.ts";
-import { historyDirectory, revisionIdentity } from "./history.ts";
-import { isDate, sourceFreshness, type Freshness } from "./lifecycle.ts";
+import { memorySourceCache, type ParsedMemoryHeader } from "./source-cache.ts";
 
 const INVENTORY_CAP = 16384;
-const PROMPT_NOTE_CAP = 2048;
 const WINDOW_NOTE_CAP = 4096;
 const WINDOW_SOURCE_BYTES = 32 * 1024 * 1024;
 const BROWSE_PAGE_CAP = 512;
@@ -808,10 +805,11 @@ function readIndexWindow(path: string, signal?: AbortSignal, meter?: Meter): Ind
 	}
 }
 
-function readNoteSource(path: string, signal?: AbortSignal, meter?: Meter): SourceResult {
+function readNoteSource(path: string, signal?: AbortSignal, meter?: Meter, singleLink = false): SourceResult {
 	const opened = openRegular(path);
 	if (!opened.ok) return opened;
 	try {
+		if (singleLink && fstatSync(opened.fd).nlink !== 1) return { ok: false, reason: "Refused multiply linked account" };
 		const buffer = readDescriptor(opened.fd, SOURCE_READ_BYTES + 1, signal, meter);
 		if (buffer.length > SOURCE_READ_BYTES) {
 			return {
@@ -1515,9 +1513,7 @@ function noteReviewFields(args: NoteRequest, lifecycle: Lifecycle | null, freshn
 	];
 	if (due) guidance.push("Review is due; the note does not expire.");
 	if (disputed) guidance.push("The concern qualifies only the disputed claim.");
-	guidance.push(
-		"A routine check needs no write. Use memory_edit for a durable correction. Use memory_review for whole-note confirmation or a durable unresolved concern. An unavailable source is not confirmation.",
-	);
+	guidance.push("A missing source does not confirm the author's account. A routine check need not create a memory.");
 	return { reviewGuidance: guidance.join(" ") };
 }
 
@@ -1542,7 +1538,7 @@ function runNote(root: string, args: NoteRequest, signal?: AbortSignal): Record<
 					revision: args.revision,
 					capturedAt: identity.capturedAt,
 					authority:
-						"Historical evidence only, not current authority. Lifecycle describes this prior source, not the current note. Read the current note and replacement links before any correction; use its current digest and explicit whole-note verification.",
+						"Earlier account, not current authority. Lifecycle describes these prior bytes. Read the current source and its qualifications before use.",
 				}
 			: {}),
 		lifecycle,
@@ -1582,7 +1578,7 @@ function uninitialised(root: string, allowed: boolean): boolean {
 	return allowed && lstatSync(root, { throwIfNoEntry: false }) === undefined;
 }
 
-const UNINITIALISED = "The memory corpus is empty: no note exists yet. The first valid memory_write creates it.";
+const UNINITIALISED = "The memory corpus is empty: no source exists yet. The first valid memory_add creates it.";
 const emptyInventory = (): Inventory => ({ entries: [], digest: sha256(Buffer.from("[]")), visited: 0 });
 
 function validateRoot(raw: string): string {
@@ -1813,7 +1809,7 @@ export async function historyMemory(
 				bodiesRead: false,
 			},
 			authority:
-				"Historical evidence, not current authority. Capture time follows the local clock; order does not prove causality or mutation success. Read a revision and the current note before correction. Use the current digest and explicit whole-note verification. No automatic restore or lifecycle reversal.",
+				"Earlier accounts, not current authority. Capture order does not prove causality or successful publication. Read the current source and its qualifications before use.",
 		};
 		if (serializedSize(result) > MAX_RESULT_BYTES) throw new CorpusError("History page exceeds output bound");
 		return result;
@@ -1822,294 +1818,99 @@ export async function historyMemory(
 	}
 }
 
-export const MEMORY_INDEX_BYTES = 12 * 1024;
-const INDEX_WRAPPER_BYTES = Buffer.byteLength("<memory_index>\n\n</memory_index>");
-const INDEX_FRAME =
-	"Active note cues, not evidence. Read the slug with memory_read before use. If no cue fits, use memory_search.";
-
-function pointerTitle(note: NoteCue): string {
-	const raw = note.header.pointer("title");
-	if (raw === undefined || /[\uD800-\uDFFF]/u.test(raw)) return note.slug;
-	return (
-		raw
-			.replace(/[\p{Cc}\p{Cf}]/gu, " ")
-			.replace(/\s+/gu, " ")
-			.trim()
-			.replace(/</g, "‹")
-			.replace(/>/g, "›") || note.slug
-	);
-}
-
-function indexTitle(title: string, limit: number): string {
-	let result = "";
-	let last = "";
-	let count = 0;
-	for (const point of title) {
-		if (count === limit) return `${result.slice(0, -last.length)}…`;
-		result += point;
-		last = point;
-		count++;
-	}
-	return result;
-}
-
-const execFileAsync = promisify(execFile);
-
-async function gitTopLevel(cwd: string, signal?: AbortSignal): Promise<string | undefined> {
-	try {
-		const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], {
-			cwd,
-			signal,
-			timeout: 1000,
-			maxBuffer: 16 * 1024,
-		});
-		return stdout.replace(/\n$/, "") || undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function projectTokens(value: string): string[] {
-	return value
-		.toLowerCase()
-		.split(/[^\p{L}\p{N}]+/u)
-		.filter((token) => [...token].length >= 3);
-}
-
-function renderMemoryIndex(scan: Scan, project: string, repository?: string): string {
-	const tokens = new Set(projectTokens(project));
-	const pointers = scan.notes
-		.filter((note) => note.lifecycle.status === "active" && SLUG.test(note.slug) && note.slug !== "readme")
-		.map((note) => {
-			const metadata = note.header.parsed;
-			const tags = Array.isArray(metadata?.tags)
-				? metadata.tags.filter((tag): tag is string => typeof tag === "string")
-				: [];
-			const match =
-				[note.slug, note.header.pointer("title") ?? note.title, ...tags].some((cue) =>
-					projectTokens(cue).some((token) => tokens.has(token)),
-				) ||
-				(repository !== undefined && tags.some((tag) => tag.toLowerCase() === repository));
-			const updated = metadata?.updated;
-			const verified = metadata?.verified_date;
-			const date = isDate(updated) ? updated : isDate(verified) ? verified : "";
-			return { slug: note.slug, title: indexTitle(pointerTitle(note), 160), match, date };
-		})
-		.sort((a, b) => Number(b.match) - Number(a.match) || b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug));
-	const unknown = scan.notes.filter((note) => note.lifecycle.status === "unknown").length;
-	const uninspected = scan.candidates - scan.end;
-	const gaps = [
-		uninspected ? `${uninspected} subjects uninspected` : "",
-		unknown ? `${unknown} with unknown status` : "",
-		scan.unavailable ? `${scan.unavailable} unavailable` : "",
-	].filter(Boolean);
-	const footer = (kept: number) => {
-		const omitted = pointers.length - kept;
-		const limits = omitted ? [...gaps, `${omitted} active cues omitted (byte limit)`] : gaps;
-		return limits.length ? `\n${limits.join("; ")}.` : "";
-	};
-	for (const limit of [160, 64]) {
-		const full = [INDEX_FRAME, ...pointers.map(({ slug, title }) => `${slug}: ${indexTitle(title, limit)}`)].join("\n");
-		const section = full + footer(pointers.length);
-		if (Buffer.byteLength(section) + INDEX_WRAPPER_BYTES <= MEMORY_INDEX_BYTES) return section;
-	}
-	const lines = pointers.map(({ slug }) => slug);
-	const prefixBytes = [0];
-	for (const line of lines) prefixBytes.push(prefixBytes[prefixBytes.length - 1] + Buffer.byteLength(line) + 1);
-	const fixedBytes = INDEX_WRAPPER_BYTES + Buffer.byteLength(INDEX_FRAME);
-	let kept = lines.length;
-	while (fixedBytes + prefixBytes[kept] + Buffer.byteLength(footer(kept)) > MEMORY_INDEX_BYTES) kept--;
-	return [INDEX_FRAME, ...lines.slice(0, kept)].join("\n") + footer(kept);
-}
-
-/** Pointer-only prompt context; an unavailable corpus never blocks an agent run. */
-export async function memoryIndex(
-	root: string | undefined,
-	signal?: AbortSignal,
-	proactive = false,
-	cwd?: string,
-	allowUninitialised = false,
-): Promise<string | undefined> {
-	try {
-		checkAbort(signal);
-		if (root === undefined) return proactive ? MEMORY_UNAVAILABLE : undefined;
-		if (uninitialised(root, allowUninitialised)) return undefined;
-		const resolved = validateRoot(memoryRoot(root));
-		requireReadme(resolved);
-		const topLevel = cwd === undefined ? undefined : await gitTopLevel(cwd, signal);
-		const repository = topLevel === undefined ? undefined : basename(topLevel).toLowerCase();
-		const project = repository ?? (cwd === undefined ? "" : basename(cwd));
-		const scan = await scanCorpus(resolved, null, signal, undefined, 0, PROMPT_NOTE_CAP);
-		checkAbort(signal);
-		return renderMemoryIndex(scan, project, repository);
-	} catch (error) {
-		if (error instanceof InventoryLimitError)
-			return `${error.message}. Subject count and lifecycle coverage are unknown; no pointers are included.`;
-		return proactive && !signal?.aborted ? MEMORY_UNAVAILABLE : undefined;
-	}
-}
-
-const MEMORY_UNAVAILABLE = "Memory is unavailable, not empty. A memory tool call reports the reason.";
-
-export type RecallSource = {
-	slug: string;
-	title: string;
-	exactTitle?: string;
-	summary: string;
-	summaryClipped?: true;
-	freshness: ReturnType<typeof sourceFreshness>;
-};
-type RecallScan = { root: string; notes: RecallSource[]; complete: boolean };
-type DiscoverySummary = Pick<RecallSource, "summary" | "summaryClipped">;
-
-function plainSummaryProse(text: string): boolean {
-	// Do not infer continuation through Markdown blocks or unbalanced inline markup.
-	if (/^(?: *\t| {4}| {0,3}(?:[#>]|[-+*](?:\s|$)|\d+[.)]\s|[-=]{2,}\s*$))/m.test(text)) return false;
-	const prose = text.replace(/(?<!`)`[^`\r\n]+`(?!`)/g, "");
-	return /\p{L}/u.test(prose) && !/[`<>[\]*~\\]|(?:^|\s)_|_(?=\s|$)/u.test(prose);
-}
-
-const summarySentences = new Intl.Segmenter("en", { granularity: "sentence" });
-function clippedSummaryProse(text: string): string | undefined {
-	const gaps = [...text.matchAll(/(?:\r\n|\n|\r(?!\n))(?:[ \t]*(?:\r\n|\n|\r(?!\n)))+/g)];
-	let end = 0;
-	for (const gap of gaps) {
-		if (!plainSummaryProse(text.slice(end, gap.index))) break;
-		end = gap.index + gap[0].length;
-	}
-	if (end > 0) return text.slice(0, end).trimEnd();
-
-	const opening = text.slice(0, gaps[0]?.index);
-	let boundary: number | undefined;
-	for (const { index } of summarySentences.segment(opening)) {
-		if (index === 0) continue;
-		const sentence = opening.slice(0, index).trimEnd();
-		if (/[.!?]$/u.test(sentence) && /^\p{Lu}/u.test(opening.slice(index)) && plainSummaryProse(sentence))
-			boundary = index;
-	}
-	return boundary === undefined ? undefined : opening.slice(0, boundary).trimEnd();
-}
-
-function discoverySummary(text: string, truncated: boolean, bodyStart: number): DiscoverySummary | undefined {
-	// A last partial line can look like a heading or fence closure without being one.
-	const headingText = truncated ? text.slice(0, Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r")) + 1) : text;
-	const headings = [...markdownHeadings(headingText.slice(bodyStart))];
-	const start = headings.findIndex((heading) => heading.title === "Summary" && heading.level === 2);
-	if (start < 0) return undefined;
-	const heading = headings[start];
-	const end = headings.slice(start + 1).find((next) => next.level <= 2)?.start;
-	const section = text.slice(bodyStart + heading.end, end === undefined ? undefined : bodyStart + end);
-	// The ATX scanner does not resolve HTML block scope in a partial source.
-	if (truncated && /<[A-Za-z!/?]/.test(text.slice(bodyStart, bodyStart + heading.start))) return undefined;
-	if (end !== undefined || !truncated) return { summary: section.trim() };
-	const clip = clippedSummaryProse(section.replace(/^(?:[ \t]*(?:\r\n|\n|\r(?!\n)))+/, ""));
-	return clip === undefined ? undefined : { summary: clip, summaryClipped: true };
-}
-
-function exactRecallTitle(cue: NoteCue, text: string, truncated: boolean): string | undefined {
-	const declared = cue.header.pointer("title");
-	const heading = declared === undefined ? findMarkdownHeading(text.slice(cue.header.bodyStart), 1) : undefined;
-	if (truncated && heading && !/[\r\n]$/.test(heading.text)) return undefined;
-	const title = declared ?? heading?.title;
-	return title && !/[\p{Cc}\p{Cf}\uD800-\uDFFF]/u.test(title) ? title : undefined;
-}
-
-function eligibleRecallSummary(summary: DiscoverySummary | undefined, cue: NoteCue): summary is DiscoverySummary {
-	return summary !== undefined && cue.header.metadata === "ok" && cue.size <= SOURCE_READ_BYTES;
-}
-
-/** The proactive channel shares discovery safety and lifecycle parsing with explicit retrieval. */
-export async function recallSources(root: string | undefined, signal?: AbortSignal): Promise<RecallScan | undefined> {
-	try {
-		checkAbort(signal);
-		if (root === undefined) return undefined;
-		const resolved = validateRoot(memoryRoot(root));
-		requireReadme(resolved);
-		const inventory = await inventoryDirectory(resolved, signal);
-		const entries = noteEntries(inventory);
-		const notes: RecallSource[] = [];
-		let complete = entries.length <= 512;
-		for (const entry of entries.slice(0, 512)) {
-			checkAbort(signal);
-			if (!entry.isFile()) {
-				complete = false;
-				continue;
-			}
-			const slug = addressableSlug(entry.name);
-			if (slug === undefined) {
-				complete = false;
-				continue;
-			}
-			const window = readIndexWindow(join(resolved, entry.name), signal);
-			if (!window.ok) {
-				complete = false;
-				continue;
-			}
-			const cue = buildNoteCue(resolved, entry.name, slug, window.text, window.truncated, window.size);
-			complete &&= cue.lifecycle.status !== "unknown";
-			if (cue.lifecycle.status !== "active") continue;
-			const summary = discoverySummary(window.text, window.truncated, cue.header.bodyStart);
-			if (!eligibleRecallSummary(summary, cue)) {
-				complete = false;
-				continue;
-			}
-			notes.push({
-				slug,
-				title: pointerTitle(cue),
-				exactTitle: exactRecallTitle(cue, window.text, window.truncated),
-				...summary,
-				freshness: sourceFreshness(cue.header.parsed, cue.header.header),
-			});
-			await setImmediate();
+function accountSections(body: string): Map<string, string> {
+	const sections = new Map<string, string>();
+	const headings = [...markdownHeadings(body)].filter((heading) => heading.level <= 2);
+	for (let i = 0; i < headings.length; i++) {
+		const heading = headings[i];
+		if (heading.level === 2 && !sections.has(heading.title)) {
+			sections.set(heading.title, body.slice(heading.end, headings[i + 1]?.start).trim());
 		}
-		checkAbort(signal);
-		return { root: resolved, notes, complete };
-	} catch (error) {
-		if (signal?.aborted) throw error;
-		return undefined;
 	}
+	return sections;
 }
 
-function matchesRecallSummary(buffer: Buffer, text: string, bodyStart: number, expected: RecallSource): boolean {
-	const section = discoverySummary(text, false, bodyStart);
-	if (!section) return false;
-	if (!expected.summaryClipped) return section.summary === expected.summary;
-	if (buffer.length <= INDEX_READ_BYTES || !section.summary.startsWith(expected.summary)) return false;
-	const prefix = decodeUtf8(trimUtf8(buffer.subarray(0, INDEX_READ_BYTES), true));
-	const clip = prefix === undefined ? undefined : discoverySummary(prefix, true, bodyStart);
-	return clip?.summaryClipped === true && clip.summary === expected.summary;
-}
+type AccountRead = { item?: Account; complete: boolean };
 
-export async function recallSource(
-	scan: RecallScan,
-	expected: RecallSource,
-	signal?: AbortSignal,
-): Promise<(RecallSource & { digest: string }) | undefined> {
-	checkAbort(signal);
-	let source: SourceResult;
-	try {
-		source = readNoteSource(join(scan.root, `${expected.slug}.md`), signal);
-	} catch (error) {
-		if (signal?.aborted) throw error;
-		return undefined;
-	}
-	if (!source.ok) return undefined;
-	const text = decodeUtf8(source.buffer);
-	if (text === undefined) return undefined;
-	const cue = buildNoteCue(scan.root, `${expected.slug}.md`, expected.slug, text, false, source.buffer.length);
-	if (
-		cue.lifecycle.status !== "active" ||
-		pointerTitle(cue) !== expected.title ||
-		(expected.exactTitle !== undefined && exactRecallTitle(cue, text, false) !== expected.exactTitle) ||
-		!matchesRecallSummary(source.buffer, text, cue.header.bodyStart, expected)
-	)
-		return undefined;
-	checkAbort(signal);
+function accountExcerpt(
+	subject: string,
+	file: string,
+	digest: string,
+	body: string,
+	header: ParsedMemoryHeader,
+): AccountRead {
+	const sections = accountSections(body);
+	const claim = [sections.get("Summary"), sections.get("Details")].filter(Boolean).join("\n\n") || body.trim();
+	const citations = sections.get("Sources");
+	const title = header.pointer("title") || findHeading(body) || subject;
+	const { concern } = sourceFreshness(header.parsed, header.header);
 	return {
-		...expected,
-		digest: sha256(source.buffer),
-		freshness: sourceFreshness(cue.header.parsed, cue.header.header),
+		item: {
+			id: `${subject}@${digest}`,
+			subject,
+			digest,
+			kind: "account",
+			context: concern ? `Disputed in this account: ${concern.reason} (${concern.sources}). ${title}` : title,
+			observation: bounded(claim, 2500),
+			source: citations
+				? `Cited by the account: ${bounded(citations, 950)}`
+				: `Source: ${file}. No separate citation in this account.`,
+		},
+		complete: claim.length <= 2500 && (citations?.length ?? 0) <= 950,
 	};
+}
+
+function readAccount(root: string, entry: Dirent, meter: Meter, signal?: AbortSignal): AccountRead {
+	const subject = addressableSlug(entry.name);
+	if (!subject || !entry.isFile()) return { complete: false };
+	const path = join(root, entry.name);
+	const before = fileEvidence(path);
+	const source = readNoteSource(path, signal, meter, true);
+	if (!source.ok || before !== fileEvidence(path)) return { complete: false };
+	const text = decodeUtf8(source.buffer);
+	if (text === undefined || credentialFamily(text)) return { complete: false };
+	const header = memorySourceCache.read(root, entry.name, { text, truncated: false });
+	const lifecycle = sourceLifecycle(header, subject);
+	if (lifecycle.status === "unknown" || lifecycle.problem) return { complete: false };
+	if (lifecycle.status !== "active") return { complete: true };
+	return accountExcerpt(subject, entry.name, sha256(source.buffer), text.slice(header.bodyStart), header);
+}
+
+/** Ordinary notes enter recollection as excerpts from an author's account, never as witnessed events. */
+export async function readAccounts(
+	root: string,
+	signal?: AbortSignal,
+	allowUninitialised = false,
+): Promise<SourceSet<Account>> {
+	checkAbort(signal);
+	if (uninitialised(root, allowUninitialised)) return { items: [], complete: true };
+	const resolved = validateRoot(root);
+	requireReadme(resolved);
+	let inventory: Inventory;
+	try {
+		inventory = await inventoryDirectory(resolved, signal);
+	} catch (error) {
+		if (error instanceof InventoryLimitError) return { items: [], complete: false };
+		throw error;
+	}
+	const entries = noteEntries(inventory).filter((entry) => !entry.name.toLowerCase().endsWith(".entries.md"));
+	const items: Account[] = [];
+	const meter = { sourceBytes: 0 };
+	const maxAccounts = 512;
+	let complete = entries.length <= maxAccounts;
+	for (const entry of entries.slice(0, maxAccounts)) {
+		checkAbort(signal);
+		if (meter.sourceBytes + SOURCE_READ_BYTES + 1 > WINDOW_SOURCE_BYTES) {
+			complete = false;
+			break;
+		}
+		await setImmediate();
+		const result = readAccount(resolved, entry, meter, signal);
+		if (result.item) items.push(result.item);
+		if (!result.complete) complete = false;
+	}
+	checkAbort(signal);
+	return { items, complete };
 }
 
 export { NOTE_OPEN_FLAGS, openRegular };

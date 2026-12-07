@@ -14,14 +14,6 @@ export const settings = {
 			defaultText: "<agentDir>/memory",
 			description: "Absolute directory of the Markdown memory corpus.",
 		},
-		proactive: {
-			apply: "use",
-			type: "boolean",
-			env: "PI_MEMORY_PROACTIVE",
-			default: true,
-			description:
-				"Automatic recall candidates, storage cues, and the unavailable-state line for admitted input. false turns off only these notices; memory tools, guidance, and pointer indexes stay available.",
-		},
 	},
 } as const;
 
@@ -31,8 +23,7 @@ const SETTINGS_REQUEST = "harness:settings:request";
 type Environment = Readonly<Record<string, string | undefined>>;
 type Origin = "env" | "file" | "default";
 type ReadOptions = { agentDir: string; env?: Environment };
-type Key = keyof typeof settings.fields;
-type Values = { dir: string; proactive: boolean };
+type Values = { dir: string };
 type Diagnostic = {
 	field: string;
 	source: Origin;
@@ -48,13 +39,13 @@ type Source = {
 type SettingRecord = {
 	name: string;
 	key: string;
-	type: "path" | "boolean";
+	type: "path";
 	description: string;
 	env: string;
 	secret: boolean;
 	origin: Origin;
 	status: "valid" | "unset" | "invalid";
-	value?: string | boolean;
+	value?: string;
 };
 export type SettingsPublication = {
 	version: 2;
@@ -152,12 +143,7 @@ function checked(value: unknown, agentDir: string): string {
 	if (path.length > settings.fields.dir.maxLength) throw new Error("Resolved path exceeds length bound");
 	return path;
 }
-function checkedBoolean(input: unknown, origin: Origin): boolean {
-	if (origin === "env" && ["true", "false", "0", "1"].includes(String(input))) return input === "true" || input === "1";
-	if (origin === "file" && typeof input === "boolean") return input;
-	throw new Error("Invalid boolean");
-}
-type Selection = { value: string | boolean; origin: Origin; invalid: boolean };
+type Selection = { value: string; origin: Origin; invalid: boolean };
 function defaultDir(agentDir: string): string {
 	try {
 		return checked(resolve(agentDir, "memory"), agentDir);
@@ -183,55 +169,50 @@ function readSection(options: ReadOptions) {
 	}
 	return { source, section, diagnostics, add };
 }
-function selectField(
-	key: Key,
-	fallback: Selection["value"] | (() => string),
+function selectDir(
 	section: Record<string, unknown>,
-	options: ReadOptions,
+	{ agentDir, env = process.env }: ReadOptions,
 	add: (fact: Diagnostic) => void,
 ): Selection {
-	const field = settings.fields[key];
-	const name = `${settings.slice}.${key}`;
-	const env = options.env ?? process.env;
-	const origin = env[field.env] !== undefined ? "env" : Object.hasOwn(section, key) ? "file" : undefined;
+	const override = env[settings.fields.dir.env];
+	const origin = override !== undefined ? "env" : Object.hasOwn(section, "dir") ? "file" : undefined;
 	if (origin !== undefined) {
 		try {
-			const input = origin === "env" ? env[field.env] : section[key];
-			const value = field.type === "boolean" ? checkedBoolean(input, origin) : checked(input, options.agentDir);
-			return { value, origin, invalid: false };
+			return { value: checked(origin === "env" ? override : section.dir, agentDir), origin, invalid: false };
 		} catch {
-			add(diagnostic(name, origin, "invalid"));
+			add(diagnostic("memory.dir", origin, "invalid"));
 		}
 	}
-	const value = typeof fallback === "function" ? fallback() : fallback;
-	return { value, origin: "default", invalid: origin !== undefined };
-}
-function settingRecord(key: Key, selected: Selection): SettingRecord {
-	const field = settings.fields[key];
-	return {
-		name: `${settings.slice}.${key}`,
-		key,
-		type: field.type,
-		description: field.description,
-		env: field.env,
-		secret: false,
-		origin: selected.origin,
-		status: selected.invalid ? "invalid" : "valid",
-		value: selected.value,
-	};
+	return { value: defaultDir(agentDir), origin: "default", invalid: origin !== undefined };
 }
 export function readSettings(options: ReadOptions): Snapshot {
 	const { source, section, diagnostics, add } = readSection(options);
-	const dir = selectField("dir", () => defaultDir(options.agentDir), section, options, add);
-	const proactive = selectField("proactive", settings.fields.proactive.default, section, options, add);
-	const values = { dir: dir.value as string, proactive: proactive.value as boolean };
-	const records = [settingRecord("dir", dir), settingRecord("proactive", proactive)];
-	return { version: 2, slice: settings.slice, source, values, records, diagnostics };
+	const dir = selectDir(section, options, add);
+	const { type, description, env } = settings.fields.dir;
+	const record: SettingRecord = {
+		name: "memory.dir",
+		key: "dir",
+		type,
+		description,
+		env,
+		secret: false,
+		origin: dir.origin,
+		status: dir.invalid ? "invalid" : "valid",
+		value: dir.value,
+	};
+	return {
+		version: 2,
+		slice: settings.slice,
+		source,
+		values: { dir: dir.value },
+		records: [record],
+		diagnostics,
+	};
 }
 
 type MemoryConfiguration =
-	| { mode: "private" | "configured"; dir: string; proactive: boolean }
-	| { mode: "unavailable"; dir?: undefined; proactive: boolean; refusal: string };
+	| { mode: "private" | "configured"; dir: string }
+	| { mode: "unavailable"; dir?: undefined; refusal: string };
 
 export function readMemoryConfiguration(options: ReadOptions): MemoryConfiguration {
 	const {
@@ -242,7 +223,6 @@ export function readMemoryConfiguration(options: ReadOptions): MemoryConfigurati
 	} = readSettings(options);
 	const unavailable = (reason: string): MemoryConfiguration => ({
 		mode: "unavailable",
-		proactive: values.proactive,
 		refusal: `Memory unavailable: ${reason}`,
 	});
 	if (dir.status === "invalid") return unavailable("the selected memory.dir or PI_MEMORY_DIR is invalid.");
@@ -252,7 +232,7 @@ export function readMemoryConfiguration(options: ReadOptions): MemoryConfigurati
 		if (diagnostics.some((item) => item.field === settings.slice && item.code === "invalid"))
 			return unavailable("the memory section of the machine settings document is invalid.");
 	}
-	return { mode: dir.origin === "default" ? "private" : "configured", dir: values.dir, proactive: values.proactive };
+	return { mode: dir.origin === "default" ? "private" : "configured", dir: values.dir };
 }
 
 export function requireMemoryRoot(config: MemoryConfiguration): string {

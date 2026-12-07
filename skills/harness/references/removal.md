@@ -30,15 +30,14 @@ Work in the main checkout or your own worktree under the development workflow
    reference that states a fact about another slice stays, reworded when it
    named the removed extension as a consumer.
 3. Find retained guidance outside the repository that still directs agents to
-   the removed tools, commands, or stores: search operator memory with
-   `memory_search` for the extension, tool, and command names, and read the
+   the removed tools, commands, or stores. If Memory remains available, search
+   with `memory_search` for the extension, tool, and command names. Read the
    profiles of standing agents whose role covers the extension with
-   `agent_profile`. Correct each finding at its owner. With `memory_edit`, keep
-   the operator's preference or decision and replace the retired mechanism with
-   the current route, or state that no route replaces it; cite the removal
-   commit. Update a profile with `expectedRevision`. Do not delete a note or
-   restate an operator decision as new. Name each corrected note and profile in
-   the result.
+   `agent_profile`. Correct guidance at its owner. When an earlier Memory account
+   risks misdirecting later work, use `memory_add` to record the scope of the
+   removal, the current route if there is one, and the removal commit. Leave the
+   earlier account intact. Update a profile with `expectedRevision`. Report
+   the corrections and any guidance that still needs a change from its owner.
 4. Add no aliases, tombstones, fallback readers, migrations, or compatibility
    shims.
 5. Run the checks the removal can break: `npm run check`, `npm run typecheck`,
@@ -71,7 +70,8 @@ Use [verification by claim](verification.md). Confirm these postconditions:
 - the selected checks pass, and the new snapshot loads every remaining
   entrypoint;
 - documentation links that pointed into the removed slice resolve or are gone;
-- retained memory notes and agent profiles that directed agents to the removed
-  surface are corrected, or each one is named with the reason it stays;
+- retained guidance about the removed surface has a correction at its owner or
+  a linked Memory observation where applicable; name unresolved guidance and
+  its owner;
 - the result names the retained data locations and the running-session
   boundary.

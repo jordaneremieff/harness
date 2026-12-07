@@ -205,12 +205,6 @@ function scanHeader(raw: string, truncated: boolean): HeaderSkeleton {
 	return { header, bodyStart, metadata: "ok", block: afterOpen.slice(0, close.start) };
 }
 
-/** Locate the body of a complete source without parsing YAML. */
-export function completeBodyStart(text: string): number | undefined {
-	const frame = scanHeader(text, false);
-	return frame.metadata === "malformed" ? undefined : frame.bodyStart;
-}
-
 function buildHeader(skeleton: HeaderSkeleton, parse: () => void): HeaderRecord {
 	const base = {
 		header: skeleton.header,

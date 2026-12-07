@@ -3,7 +3,7 @@
  * The provider records the full message array after every request hook in an isolated Durable runtime.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
@@ -11,7 +11,11 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message, TranscriptContext } from "@earendil-works/pi-ai";
-import { getCurrentSystemMessage, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import {
+	getCurrentSystemMessage,
+	getCurrentSystemPrompt,
+	getCurrentTools,
+} from "@earendil-works/pi-ai/utils/transcript";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import type { SubmissionId } from "@earendil-works/pi-durable";
 import { AgentCatalog, hostMetadata } from "../extensions/agent/catalog.ts";
@@ -27,6 +31,9 @@ const extensions = ["agent", "memory", "pillars", "policy", "registry", "slop", 
 	realpathSync(fileURLToPath(new URL(`../extensions/${name}/index.ts`, import.meta.url))),
 );
 const NOTE = /^Host-held continuity facts for context head entry (\d+)\./u;
+const memorySubject = "portable amber cobalt quartz violet cedar";
+const memoryNote = "portable-amber-cobalt-quartz-violet-cedar.md";
+const memoryAccount = `---\nstatus: active\nsuperseded_by: null\ntitle: ${memorySubject}\n---\n## Summary\nAmber and cobalt differed under reflected light.\n`;
 
 function text(message: Message | undefined): string {
 	if (message === undefined) return "";
@@ -67,6 +74,10 @@ async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = f
 		cwd = join(root, "work");
 	mkdirSync(agentDir);
 	mkdirSync(cwd);
+	const memoryDir = join(root, "memory");
+	mkdirSync(memoryDir);
+	writeFileSync(join(memoryDir, "README.md"), "# Fixture corpus\n");
+	writeFileSync(join(memoryDir, memoryNote), memoryAccount);
 	writeFileSync(
 		join(agentDir, "settings.json"),
 		JSON.stringify({
@@ -85,7 +96,7 @@ async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = f
 	const env = {
 		PI_CODING_AGENT_DIR: agentDir,
 		PI_HARNESS_FILE: join(agentDir, "harness.json"),
-		PI_MEMORY_DIR: join(root, "memory"),
+		PI_MEMORY_DIR: memoryDir,
 		PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
 		PI_PILLARS_DIR: join(root, "pillars"),
 		PI_POLICY_DIR: join(root, "policy"),
@@ -149,6 +160,7 @@ async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = f
 			return runtime;
 		},
 		harnessFile: env.PI_HARNESS_FILE,
+		memoryDir,
 		slopDir: env.PI_SLOP_DIR,
 		async reopen() {
 			await runtime.close();
@@ -218,7 +230,13 @@ for (const mode of ["on", "only"] as const) {
 			toolCallMessage("tool_search", { query: "registry", limit: 1 }),
 			toolCallMessage("registry", { kind: "tool", name: "agent_compact" }),
 		);
-		const [idle] = await fixture.ask("next idle input");
+		const statement = `From now on, I prefer ${memorySubject} for diagrams.`;
+		const [idle] = await fixture.ask(statement);
+		assert.ok(idle.some((message) => message.role === "user" && text(message).includes(statement)));
+		assert.doesNotMatch(getCurrentSystemPrompt(idle), /<memory_index>|portable-amber-cobalt-quartz-violet-cedar/);
+		assert.ok(idle.every((message) => !text(message).includes("Memory notice.")));
+		assert.deepEqual(readdirSync(fixture.memoryDir, { recursive: true }).sort(), ["README.md", memoryNote]);
+		assert.equal(readFileSync(join(fixture.memoryDir, memoryNote), "utf8"), memoryAccount);
 		assertPrefix(first, search, "input after idle");
 		assertPrefix(search, found, "request after discovery");
 		assertPrefix(found, used, "request after use of the discovered tool");
@@ -236,7 +254,7 @@ for (const mode of ["on", "only"] as const) {
 				initial.some((tool) => tool.name === name),
 				`${name} is offered`,
 			);
-		for (const name of ["agent_send", "read", "memory_search", "pillars", "stash_write"])
+		for (const name of ["agent_send", "read", "memory_search", "memory_recall", "memory_add", "pillars", "stash_write"])
 			assert.equal(
 				initial.some((tool) => tool.name === name),
 				mode === "on",

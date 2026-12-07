@@ -111,7 +111,7 @@ results. A calldiff invocation does not independently create a test obligation.
 
 Derive the requested outcome, acceptance, and granted permissions from the request and established sources. Separate operator directions and binding rules from agent interpretations, including inherited plans. Record only the fixed decisions, open choices, target, and release constraints that affect execution. An operator decision in a handover or delegated task contract keeps its authority within its source and scope; the agent interpretations around it stay revisable.
 
-Before designing a capability, search operator memory and read matching notes for standing operator decisions about that capability. Apply those decisions within their original scope under the current request and instructions.
+Before designing a capability, check for earlier decisions and relevant experience. Use `memory_search` and `memory_read` for a known subject or record; use `memory_recall` when the current situation could connect work from separate sessions. Read accounts with their sources and conditions. Establish current authority from the operator's instructions and their defining sources, not from a remembered account.
 
 Use the Pillars consultation procedure for corrections: Corrected-Assumption Leakage governs a corrected factual premise; Frame Abandonment governs a rejected interpretation. Carry the resulting changes into affected work rather than asking the operator to specify the outcome again.
 
@@ -204,8 +204,8 @@ Retain a lesson only in the layer that applies it on a later relevant task:
 
 - a deterministic implementation fault: the code fix and proportionate regression protection;
 - a reusable operating method: its owning skill or reference, replacing contradicted text instead of adding an opposite rule;
-- a durable operator fact or preference: Memory, under its own rules;
+- a useful observation from a specific episode or a scarce reference that would otherwise be lost: `memory_add`, with its circumstances, limits, and source where available;
 - sourced concern-specific expertise: the standing agent's profile through `agent_profile`;
 - temporary unresolved work: the current context or a handover.
 
-Keep the source, applicability, and material uncertainty with the lesson. Do not store repository facts in operator Memory, turn every error into a lesson, or record an agent interpretation as operator authority. A written note is not learning: the lesson counts when a later relevant task applies it. When a source or condition changes, revalidate the lesson where it lives, and correct or supersede it there.
+Keep the source, applicability, and material uncertainty with the lesson. Do not copy repository facts that have an owning source, turn every error into a lesson, or record an agent interpretation as operator authority. When a source or condition changes, check the lesson where it lives. In Memory, relate the new evidence to the earlier account and state which conditions it changes.

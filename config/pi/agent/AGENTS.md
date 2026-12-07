@@ -15,8 +15,8 @@ the harness already holds the answer:
   tools; inside `codemode`, use `searchTools` and `describeTool` to find calls.
   For settings, use `config_find` and `config_get` when available. Use
   `registry` for resource origins, model details and facts about this session.
-- Memory holds the operator's earlier decisions, preferences and corrections,
-  and verified facts and lessons about this environment.
+- Use memory to find earlier accounts that bear on the present situation,
+  then check their sources and limits.
 - The Pillars hold the operator's principles for judgment calls about design,
   tradeoffs, verification and prose. Consult them before you make one.
 - The slop catalog holds the writing, code and interface habits that the

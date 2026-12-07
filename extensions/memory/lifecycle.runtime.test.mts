@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import {
 	type AssistantMessage,
 	createAssistantMessageEventStream,
-	getCurrentSystemMessage,
 	type JsonObject,
 	type ToolCall,
 	type ToolResultMessage,
@@ -18,12 +17,12 @@ import {
 	createCodemodeExtension,
 	DefaultResourceLoader,
 	ModelRuntime,
-	parseFrontmatter,
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { compile } from "@earendil-works/pi-schema";
 import { memorySearchOutputSchema } from "./search-output.ts";
+import { capturedSource, digestOf } from "./source-fixture.mts";
 
 const searchOutput = compile(memorySearchOutputSchema);
 
@@ -56,17 +55,16 @@ async function readPages(invoke: Invoke, slug: string, digest: string, revision?
 	let offset = 0;
 	let collected = "";
 	for (let pageNumber = 1; pageNumber <= 8; pageNumber++) {
-		const page = details(await invoke("memory_read", { slug, digest, offset, ...(revision ? { revision } : {}) }));
+		const result = await invoke("memory_read", { slug, digest, offset, ...(revision ? { revision } : {}) });
+		const page = details(result);
+		assert.equal(JSON.parse(text(result)).content, page.content);
 		assert.equal(page.offset, offset);
 		assert.equal(page.digest, digest);
 		assert.deepEqual(page.lifecycle, { status: "active", supersededBy: null });
 		assert.ok(Buffer.byteLength(JSON.stringify(page)) + 1 <= 48 * 1024);
 		assert.equal(typeof page.content, "string");
-		if (revision) {
-			assert.equal(page.source, "history");
-			assert.equal(page.revision, revision);
-			assert.match(page.authority as string, /Historical evidence only, not current authority/);
-		} else if (pageNumber === 1) assert.match(String(page.reviewGuidance), /defining source before use.*Review is due/);
+		assert.equal(page.source, revision ? "history" : "note");
+		if (revision) assert.equal(page.revision, revision);
 		collected += page.content;
 		if (pageNumber === 1) assert.equal(page.contentCodePoints, 12000);
 		if (!page.hasMore) {
@@ -92,7 +90,7 @@ async function listCaptures(invoke: Invoke, slug: string): Promise<string[]> {
 	throw new Error("History continuation exceeded fixture bound");
 }
 
-test("loaded tools preserve a note through correction, review, retirement, reactivation and supersession", {
+test("loaded tools search and read exact current and captured accounts", {
 	timeout: 40000,
 }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "memory-lifecycle-runtime-"));
@@ -102,7 +100,6 @@ test("loaded tools preserve a note through correction, review, retirement, react
 	const previousRoot = process.env.PI_MEMORY_DIR;
 	process.env.PI_MEMORY_DIR = corpus;
 	const errors: string[] = [];
-	const sections: Array<string | undefined> = [];
 	let pending: ToolCall | undefined;
 	let sequence = 0;
 	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
@@ -156,8 +153,7 @@ test("loaded tools preserve a note through correction, review, retirement, react
 								maxTokens: 1024,
 							},
 						],
-						streamSimple(model, context) {
-							sections.push(getCurrentSystemMessage(context.messages)?.sections?.memory_index ?? undefined);
+						streamSimple(model) {
 							const call = pending;
 							pending = undefined;
 							const reason = call ? "toolUse" : "stop";
@@ -196,16 +192,7 @@ test("loaded tools preserve a note through correction, review, retirement, react
 			settingsManager,
 			resourceLoader,
 			sessionManager: SessionManager.inMemory(root),
-			tools: [
-				"codemode",
-				"memory_search",
-				"memory_read",
-				"memory_history",
-				"memory_write",
-				"memory_edit",
-				"memory_review",
-				"memory_retire",
-			],
+			tools: ["codemode", "memory_search", "memory_read", "memory_history"],
 		}));
 		await session.bindExtensions({ mode: "print", onError: (error) => errors.push(error.error) });
 		const model = modelRuntime.getModel("memory-lifecycle-fixture", "controlled");
@@ -213,13 +200,9 @@ test("loaded tools preserve a note through correction, review, retirement, react
 		await session.setModel(model);
 		assert.deepEqual(session.getActiveToolNames().sort(), [
 			"codemode",
-			"memory_edit",
 			"memory_history",
 			"memory_read",
-			"memory_retire",
-			"memory_review",
 			"memory_search",
-			"memory_write",
 		]);
 		const active = session;
 		const invoke = async (name: string, args: JsonObject): Promise<ToolResultMessage> => {
@@ -234,34 +217,55 @@ test("loaded tools preserve a note through correction, review, retirement, react
 		const unavailable = await invoke("memory_search", {});
 		assert.equal(unavailable.isError, true);
 		assert.equal(existsSync(corpus), false);
-		const input = {
-			slug: "configuration-notes",
-			title: "Configuration notes",
-			tags: ["configuration"],
-			summary: "Use environment references in technical examples.",
-			details: `Introductory qualification.\n\n\`api_key=api_key\`\n\n\`\`\`js\npassword=process.env.PASSWORD\n# Fenced example\n\`\`\`\n\n${"Unicode 😀 context. ".repeat(900)}\nTAIL qualification.`,
-			sources: "Synthetic operator statement, 2026-01-01.",
-			verified: true,
-			reviewPolicy: "before-use",
-			reviewAfter: "2000-01-01",
-		};
-		const { reviewPolicy: _policy, ...unclassified } = input;
-		const missingPolicy = await invoke("memory_write", unclassified);
-		assert.equal(missingPolicy.isError, true);
-		assert.match(text(missingPolicy), /reviewPolicy is required.*on-change.*before-use/);
-		assert.equal(existsSync(corpus), false);
-		const created = details(await invoke("memory_write", input));
-		assert.equal(created.initialized, true);
-		assert.equal(sections.at(-1), sections[0]);
-		await active.reload();
-		const firstDigest = digest(created.digest);
-		assert.equal(details(await invoke("memory_read", { slug: "README" })).source, "contract");
+		mkdirSync(corpus);
+		writeFileSync(join(corpus, "README.md"), "# Corpus contract\n");
+		const slug = "configuration-notes";
+		const path = join(corpus, `${slug}.md`);
+		const firstSource = `---
+title: Configuration notes
+tags: [configuration]
+status: active
+superseded_by: null
+review_policy: before-use
+review_after: 2000-01-01
+verified: true
+verified_date: 2000-01-01
+---
+# Configuration notes
+
+## Summary
+
+Use environment references in technical examples.
+
+## Details
+
+Introductory qualification.
+
+\`api_key=api_key\`
+
+\`\`\`js
+password=process.env.PASSWORD
+# Fenced example
+\`\`\`
+
+${"Unicode 😀 context. ".repeat(900)}
+TAIL qualification.
+
+## Sources
+
+Synthetic operator statement for this example only.
+`;
+		writeFileSync(path, firstSource);
+		const firstDigest = digestOf(firstSource);
+		const contract = details(await invoke("memory_read", { slug: "README" }));
+		assert.equal(contract.source, "contract");
+		assert.equal(contract.content, "# Corpus contract\n");
 		const found = details(
 			await invoke("memory_search", { query: ["api_key configuration", "environment references"] }),
 		);
 		assert.ok(Array.isArray(found.notes));
 		const hit = found.notes[0] as JsonObject;
-		assert.equal(hit.slug, input.slug);
+		assert.equal(hit.slug, slug);
 		assert.equal(hit.digest, firstDigest);
 		const composed = scriptValue(
 			await invoke("codemode", {
@@ -291,7 +295,7 @@ return {
 		);
 		assert.deepEqual(composed, {
 			type: "object",
-			selected: [{ slug: input.slug, digest: firstDigest, deadline: "due", rank: 1, hasCompactMatches: false }],
+			selected: [{ slug, digest: firstDigest, deadline: "due", rank: 1, hasCompactMatches: false }],
 			detailed: { policy: "before-use", formulations: 2, matched: ["api_key", "configuration"] },
 			browseHasDigest: false,
 			scope: "source-window",
@@ -300,220 +304,60 @@ return {
 			declared: true,
 			refused: true,
 		});
-		const collected = await readPages(invoke, input.slug, firstDigest);
-		const path = join(corpus, `${input.slug}.md`);
-		assert.equal(collected, readFileSync(path, "utf8"));
-		assert.ok(collected.includes(input.details));
-		const edit = {
-			slug: input.slug,
-			expectedDigest: firstDigest,
-			verified: false,
-			edits: [{ oldText: "api_key=api_key", newText: "api_key=process.env.API_KEY" }],
+		assert.equal(await readPages(invoke, slug, firstDigest), firstSource);
+		const earlier = capturedSource(
+			corpus,
+			slug,
+			"20261001T000000000Z-00000000-0000-0000-0000-000000000001",
+			firstSource,
+		);
+		const retirement = {
+			date: "2026-10-02",
+			reason: "The example does not apply to these settings.",
+			sources: "Synthetic withdrawal for this example.",
 		};
-		const edited = details(await invoke("memory_edit", edit));
-		let currentDigest = digest(edited.digest);
-		let current = readFileSync(path, "utf8");
-		assert.ok(current.includes("`api_key=process.env.API_KEY`"));
-		assert.ok(current.includes("TAIL qualification."));
-		assert.equal(parseFrontmatter(current).frontmatter.verified_date, null);
-		const stale = await invoke("memory_edit", edit);
-		assert.equal(stale.isError, true);
-		const refusalPrefix = "Memory write stopped; no live files were written: ";
-		assert.match(text(stale), /digest changed/);
-		const receipt = stale.details as JsonObject;
-		assert.equal(receipt.ok, false);
-		assert.equal(text(stale), `${refusalPrefix}${JSON.stringify(receipt)}`);
-		assert.deepEqual(receipt.written, []);
-		assert.deepEqual(receipt.captured, []);
-		assert.equal(readFileSync(path, "utf8"), current);
-		const staleRead = await invoke("memory_read", { slug: input.slug, digest: firstDigest, offset: 4000 });
+		const retired = firstSource.replace("status: active", `status: retired\nretirement: ${JSON.stringify(retirement)}`);
+		const later = capturedSource(corpus, slug, "20261003T000000000Z-00000000-0000-0000-0000-000000000001", retired);
+		writeFileSync(path, retired);
+		const staleRead = await invoke("memory_read", { slug, digest: firstDigest, offset: 4000 });
 		assert.equal(staleRead.isError, true);
-		assert.equal(
+		assert.match(
 			text(staleRead),
-			`note source changed since the supplied digest: ${input.slug}.md. Restart memory_read with {"slug":"${input.slug}","offset":0} without digest for the current note and digest. If the slug is absent, use memory_search; do not continue the previous page`,
+			/source changed.*Restart memory_read.*without digest.*do not continue the previous page/,
 		);
-
-		const history = details(await invoke("memory_history", { slug: input.slug, limit: 1 }));
-		assert.ok(Array.isArray(history.revisions));
-		const prior = history.revisions[0] as JsonObject;
-		assert.equal(prior.digest, firstDigest);
-		assert.equal(typeof prior.revision, "string");
-		const historical = await readPages(invoke, input.slug, firstDigest, prior.revision as string);
-		assert.equal(historical, collected);
-		assert.equal(readFileSync(path, "utf8"), current);
-		assert.equal(
-			(await invoke("memory_edit", { slug: input.slug, expectedDigest: currentDigest, edits: edit.edits })).isError,
-			true,
-		);
-		const currentRead = details(await invoke("memory_read", { slug: input.slug }));
-		const corrected = details(
-			await invoke("memory_edit", {
-				slug: input.slug,
-				expectedDigest: currentRead.digest,
-				verified: false,
-				edits: [{ oldText: "api_key=process.env.API_KEY", newText: "api_key=api_key" }],
-			}),
-		);
-		currentDigest = digest(corrected.digest);
-		current = readFileSync(path, "utf8");
-		assert.equal(parseFrontmatter(current).body, parseFrontmatter(historical).body);
-		assert.equal(parseFrontmatter(current).frontmatter.verified_date, null);
-		assert.equal(parseFrontmatter(current).frontmatter.status, "active");
-		const captures = await listCaptures(invoke, input.slug);
-		assert.equal(captures.length, 2);
-		assert.equal(new Set(captures).size, 2);
-
-		const unresolved = details(
-			await invoke("memory_review", {
-				slug: input.slug,
-				expectedDigest: currentDigest,
-				outcome: "unresolved",
-				reason: "The current example needs a source check.",
-				sources: "Synthetic current-source comparison.",
-			}),
-		);
-		const unresolvedDigest = digest(unresolved.digest);
-		assert.equal(parseFrontmatter(readFileSync(path, "utf8")).body, parseFrontmatter(current).body);
-		const flagged = details(await invoke("memory_read", { slug: input.slug, digest: unresolvedDigest }));
-		const flaggedFreshness = flagged.freshness as JsonObject;
-		assert.equal(flaggedFreshness.policy, "before-use");
-		assert.equal(flaggedFreshness.deadline, "due");
-		assert.equal(flaggedFreshness.verified, false);
-		assert.equal(flaggedFreshness.verifiedDate, null);
-		assert.equal((flaggedFreshness.concern as JsonObject).reason, "The current example needs a source check.");
-		assert.match(sections.at(-1) ?? "", /configuration-notes: Configuration notes/);
-		const confirmed = details(
-			await invoke("memory_review", {
-				slug: input.slug,
-				expectedDigest: unresolvedDigest,
-				outcome: "confirmed",
-				sources: "Whole synthetic note checked against the current fixture.",
-			}),
-		);
-		currentDigest = digest(confirmed.digest);
-		const confirmedRead = details(await invoke("memory_read", { slug: input.slug, digest: currentDigest }));
-		const confirmedFreshness = confirmedRead.freshness as JsonObject;
-		assert.equal(confirmedFreshness.verified, true);
-		assert.equal(confirmedFreshness.verifiedDate, new Date().toISOString().slice(0, 10));
-		assert.equal(confirmedFreshness.policy, "before-use");
-		assert.equal(confirmedFreshness.reviewAfter, "2000-01-01");
-		assert.equal(confirmedFreshness.deadline, "due");
-		assert.equal(confirmedFreshness.concern, null);
-		assert.equal((confirmedFreshness.lastReview as JsonObject).digest, unresolvedDigest);
-		current = readFileSync(path, "utf8");
-		const withdrawal = details(
-			await invoke("memory_retire", {
-				slug: input.slug,
-				expectedDigest: currentDigest,
-				reason: "The operator withdrew this subject.",
-				sources: "Synthetic operator withdrawal.",
-			}),
-		);
-		const withdrawnDigest = digest(withdrawal.digest);
-		const withdrawn = details(await invoke("memory_read", { slug: input.slug, digest: withdrawnDigest }));
-		assert.deepEqual(withdrawn.lifecycle, { status: "retired", supersededBy: null });
-		assert.equal((withdrawn.freshness as JsonObject).verified, true);
-		assert.equal(parseFrontmatter(readFileSync(path, "utf8")).body, parseFrontmatter(current).body);
-		assert.match(sections.at(-1) ?? "", /configuration-notes: Configuration notes/);
-		await active.reload();
 		const withoutRetired = details(await invoke("memory_search", { query: "configuration" }));
-		assert.doesNotMatch(sections.at(-1) ?? "", /configuration-notes:/);
 		assert.deepEqual(withoutRetired.notes, []);
 		assert.equal(withoutRetired.excludedRetired, 1);
 		const withRetired = details(await invoke("memory_search", { query: "configuration", includeRetired: true }));
-		assert.equal(((withRetired.notes as JsonObject[])[0].lifecycle as JsonObject).status, "retired");
-		const ordinaryReview = await invoke("memory_review", {
-			slug: input.slug,
-			expectedDigest: withdrawnDigest,
-			outcome: "confirmed",
-			sources: "Synthetic evidence.",
-		});
-		assert.equal(ordinaryReview.isError, true);
-		assert.equal((await invoke("memory_write", { ...input, expectedDigest: withdrawnDigest })).isError, true);
-		assert.equal((await invoke("memory_edit", { ...edit, expectedDigest: withdrawnDigest })).isError, true);
-		const restored = details(
-			await invoke("memory_review", {
-				slug: input.slug,
-				expectedDigest: withdrawnDigest,
-				outcome: "confirmed",
-				reactivate: true,
-				sources: "Synthetic operator restoration and complete source check.",
-				reviewPolicy: "on-change",
-				reviewAfter: null,
-			}),
+		assert.deepEqual((withRetired.notes as JsonObject[])[0].lifecycle, { status: "retired", supersededBy: null });
+		assert.deepEqual(((withRetired.notes as JsonObject[])[0].freshness as JsonObject).retirement, retirement);
+
+		assert.deepEqual(await listCaptures(invoke, slug), [later.revision, earlier.revision]);
+		const history = details(await invoke("memory_history", { slug, limit: 1 }));
+		const latest = (history.revisions as JsonObject[])[0];
+		assert.equal(latest.digest, later.digest);
+		assert.equal(latest.revision, later.revision);
+		assert.equal(await readPages(invoke, slug, firstDigest, earlier.revision), firstSource);
+		const historical = details(await invoke("memory_read", { slug, revision: later.revision, digest: later.digest }));
+		assert.equal(historical.source, "history");
+		assert.deepEqual(historical.lifecycle, { status: "retired", supersededBy: null });
+		assert.deepEqual((historical.freshness as JsonObject).retirement, retirement);
+
+		const superseded = firstSource
+			.replace("status: active", "status: superseded")
+			.replace("superseded_by: null", "superseded_by: configuration-choice");
+		writeFileSync(path, superseded);
+		writeFileSync(
+			join(corpus, "configuration-choice.md"),
+			"---\nstatus: active\nsupersedes: [configuration-notes]\nsuperseded_by: null\n---\n# Configuration choice\n",
 		);
-		await active.reload();
-		const restoredRead = details(await invoke("memory_read", { slug: input.slug, digest: restored.digest }));
-		assert.deepEqual(restoredRead.lifecycle, { status: "active", supersededBy: null });
-		assert.equal((restoredRead.freshness as JsonObject).retirement, null);
-		assert.equal((restoredRead.freshness as JsonObject).policy, "on-change");
-		assert.equal((restoredRead.freshness as JsonObject).deadline, "unscheduled");
-		assert.match(sections.at(-1) ?? "", /configuration-notes: Configuration notes/);
-		const retiredAgain = details(
-			await invoke("memory_retire", {
-				slug: input.slug,
-				expectedDigest: restored.digest,
-				reason: "The subject is withdrawn before its replacement.",
-				sources: "Synthetic operator instruction.",
-			}),
-		);
-		currentDigest = digest(retiredAgain.digest);
-		current = readFileSync(path, "utf8");
-		const token = `ghp_${"x".repeat(24)}`;
-		const refused = await invoke("memory_write", { ...input, slug: "refused", details: `\`\`\`\n${token}\n\`\`\`` });
-		assert.equal(refused.isError, true);
-		assert.match(text(refused), /details \(recognized token prefix\)/);
-		assert.ok(!text(refused).includes(token));
-		assert.equal(existsSync(join(corpus, "refused.md")), false);
-		const replacement = details(
-			await invoke("memory_write", {
-				...input,
-				slug: "configuration-choice",
-				title: "Configuration choice",
-				supersedes: [{ slug: input.slug, digest: currentDigest }],
-			}),
-		);
-		assert.deepEqual(replacement.written, ["configuration-choice.md", "configuration-notes.md"]);
-		const old = parseFrontmatter(current);
-		const superseded = parseFrontmatter(readFileSync(path, "utf8"));
-		assert.equal(superseded.body, old.body);
-		assert.equal(superseded.frontmatter.status, "superseded");
-		assert.equal(superseded.frontmatter.superseded_by, "configuration-choice");
-		assert.equal(superseded.frontmatter.verified, old.frontmatter.verified);
-		assert.equal(superseded.frontmatter.verified_date, old.frontmatter.verified_date);
-		assert.equal(superseded.frontmatter.retirement, undefined);
-		const oldPage = details(await invoke("memory_read", { slug: input.slug }));
+		const oldPage = details(await invoke("memory_read", { slug }));
 		assert.deepEqual(oldPage.lifecycle, { status: "superseded", supersededBy: "configuration-choice" });
 		const oldContinuation = details(
-			await invoke("memory_read", {
-				slug: input.slug,
-				digest: digest(oldPage.digest),
-				offset: oldPage.nextOffset,
-			}),
+			await invoke("memory_read", { slug, digest: digest(oldPage.digest), offset: oldPage.nextOffset }),
 		);
 		assert.deepEqual(oldContinuation.lifecycle, oldPage.lifecycle);
-		const archivedActive = details(
-			await invoke("memory_read", { slug: input.slug, revision: prior.revision, digest: firstDigest }),
-		);
-		assert.deepEqual(archivedActive.lifecycle, { status: "active", supersededBy: null });
-		assert.equal((await invoke("memory_edit", { ...edit, expectedDigest: oldPage.digest })).isError, true);
-		assert.equal(
-			(
-				await invoke("memory_review", {
-					slug: input.slug,
-					expectedDigest: oldPage.digest,
-					outcome: "confirmed",
-					reactivate: true,
-					sources: "Synthetic evidence.",
-				})
-			).isError,
-			true,
-		);
-		await active.reload();
-		await invoke("memory_search", {});
-		const section = sections.at(-1);
-		assert.match(section ?? "", /configuration-choice: Configuration choice/);
-		assert.doesNotMatch(section ?? "", /configuration-notes:/);
+		assert.equal(readFileSync(path, "utf8"), superseded);
 
 		for (let index = 0; index < 4096; index++)
 			writeFileSync(join(corpus, `filler-${String(index).padStart(4, "0")}.md`), "# Ordinary subject\n");

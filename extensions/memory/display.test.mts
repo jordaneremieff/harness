@@ -47,7 +47,7 @@ function assertPublication(publication: Publication, registered: Map<string, Too
 	assert.deepEqual(Object.keys(publication).sort(), ["tools", "version"]);
 	assert.deepEqual(
 		publication.tools.map((tool) => tool.name),
-		["memory_search", "memory_read", "memory_history", "memory_write", "memory_edit", "memory_review", "memory_retire"],
+		["memory_recall", "memory_add", "memory_search", "memory_read", "memory_history"],
 	);
 	assert.deepEqual(
 		[...registered.keys()],

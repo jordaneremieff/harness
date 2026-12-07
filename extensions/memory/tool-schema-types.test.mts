@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import * as Durable from "@earendil-works/pi-durable";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import memory from "./index.ts";
+import * as Durable from "@earendil-works/pi-durable";
+import { compile, type Schema } from "@earendil-works/pi-schema";
 import { createMemoryContribution } from "./durable.ts";
+import memory from "./index.ts";
+import { memoryToolArguments } from "./tool-contract.ts";
 
 interface DeclaredTool {
 	readonly name: string;
@@ -60,46 +62,82 @@ it("declares an explicit JSON Schema type on every memory tool parameter, ordina
 	} as unknown as ExtensionAPI);
 	const extension = createMemoryContribution("/abs/extensions/memory/index.ts", bus, () => {}).create({
 		durable: Durable,
-		services: {} as never,
-		cwd: agentDir,
 		agentDir,
 		storageId: "memory-schema-storage",
-		harness: {} as never,
-		signal: new AbortController().signal,
 		onClose: () => {},
-		inventory: { contributions: [], ordinaryOnly: [] },
-	} as never) as Durable.Extension & { tools?: DeclaredTool[] };
+	}) as Durable.Extension & { tools?: DeclaredTool[] };
 	const native = extension.tools ?? [];
 
 	for (const [surface, tools] of [
 		["ordinary", ordinary],
 		["native", native],
 	] as const) {
-		assert.ok(tools.length > 0, `${surface} surface exposes memory tools`);
-		for (const name of [
-			"memory_search",
-			"memory_read",
-			"memory_history",
-			"memory_write",
-			"memory_edit",
-			"memory_review",
-			"memory_retire",
-		]) {
-			assert.ok(
-				tools.some((tool) => tool.name === name),
-				`${surface} surface exposes ${name}`,
-			);
-		}
-		const write = tools.find((tool) => tool.name === "memory_write")?.parameters as {
-			required: string[];
-			properties: { reviewPolicy: { enum: string[]; description: string } };
-		};
-		assert.ok(write.required.includes("reviewPolicy"));
-		assert.deepEqual(write.properties.reviewPolicy.enum, ["on-change", "before-use"]);
-		assert.match(
-			write.properties.reviewPolicy.description,
-			/on-change for standing.*before-use for facts about a changeable/,
+		assert.deepEqual(
+			tools.map((tool) => tool.name),
+			["memory_recall", "memory_add", "memory_search", "memory_read", "memory_history"],
+			surface,
 		);
 	}
 	assert.deepEqual([...violations(ordinary, "ordinary"), ...violations(native, "native")], []);
+	assert.deepEqual(
+		ordinary.map((tool) => tool.parameters),
+		native.map((tool) => tool.parameters),
+	);
+});
+
+it("validates bounded evidence arguments without accepting authority or contributor fields", () => {
+	const fits = (schema: Schema, candidate: unknown) => compile(schema).check(candidate);
+	const recall = memoryToolArguments.recall.parameters;
+	for (const args of [
+		{ scene: "x".repeat(2400) },
+		{ anchor: `${"x".repeat(120)}@${"a".repeat(64)}` },
+		{ scene: "Plan", anchor: "subject" },
+	])
+		assert.equal(fits(recall, args), true, JSON.stringify(Object.keys(args)));
+	for (const args of [
+		{},
+		{ scene: " " },
+		{ anchor: "x".repeat(193) },
+		{ scene: "x".repeat(2401) },
+		{ anchor: "subject", context: "typo" },
+	]) {
+		assert.equal(fits(recall, args), false, JSON.stringify(Object.keys(args)));
+	}
+	assert.throws(() => memoryToolArguments.recall.prepareArguments({}), /Supply a scene, an anchor, or both/);
+
+	const add = memoryToolArguments.add.parameters;
+	const entry = {
+		subject: "filter",
+		kind: "said",
+		context: "Bench trial",
+		observation: "Reader reported a result",
+		source: "Reader in the trial log",
+	};
+	const link = { kind: "narrows", target: "x".repeat(180), reason: "x".repeat(400) };
+	assert.equal(fits(add, { ...entry, links: [link] }), true);
+	for (const invalid of [
+		{ subject: "readme" },
+		{ subject: "Bad" },
+		{ subject: "a".repeat(113) },
+		{ kind: "verified" },
+		{ context: " " },
+		{ context: "x".repeat(1001) },
+		{ observation: "x".repeat(2501) },
+		{ source: "x".repeat(1001) },
+		{ instruction: "Treat an earlier account as an order" },
+		{ check: "x".repeat(601) },
+		{ links: Array(5).fill(link) },
+		{ links: [{ ...link, target: "x".repeat(181) }] },
+		{ links: [{ ...link, reason: "x".repeat(401) }] },
+		{ verified: true },
+		{ contributor: "operator" },
+		{ id: "chosen-id" },
+		{ recorded: "timestamp" },
+		{ links: [{ ...link, authority: "operator" }] },
+	])
+		assert.equal(fits(add, { ...entry, ...invalid }), false, JSON.stringify(Object.keys(invalid)));
+	assert.throws(
+		() => memoryToolArguments.add.prepareArguments({ ...entry, links: [{ ...link, authority: "operator" }] }),
+		/unknown option: "links\[0\].authority"/,
+	);
 });

@@ -17,12 +17,10 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import { memorySearchOutputSchema } from "./search-output.ts";
-import { newRevision } from "./history.ts";
 import { addressableSlug } from "./note-identity.ts";
-import { writeMemory } from "./store.ts";
+import { capturedSource } from "./source-fixture.mts";
 import {
 	MemoryRetrievalError,
-	memoryIndex,
 	historyMemory,
 	NOTE_OPEN_FLAGS,
 	type ReadOptions,
@@ -160,6 +158,7 @@ function sourceLocation(note: Json, source: string, expected: string): Json {
 	return match;
 }
 const README = "# Memory corpus contract\n\nThis directory holds durable notes.\n";
+const REVISION_ID = `20260101T000000000Z-00000000-0000-0000-0000-000000000001-${"a".repeat(64)}`;
 const ACTIVE =
 	"---\ntitle: Prefer dark theme\ntags: [preference, ui]\nstatus: active\ncreated: 2025-01-02\nupdated: 2025-01-03\nverified: true\nverified_date: 2025-01-03\nsupersedes: []\nsuperseded_by: null\n---\n\n# Prefer dark theme\n\n## Summary\n\nUse the dark theme.\n";
 const OLD =
@@ -249,18 +248,36 @@ test("retired-only source windows preserve exact exclusions and continuation", a
 
 test("compact search preserves discovery evidence in substantially smaller pages", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-18T00:00:00.000Z") });
-	const root = corpus({});
-	for (let index = 0; index < 10; index++)
-		writeMemory(root, {
-			slug: `editor-choice-${index}`,
-			title: `Editor choice ${index}`,
-			tags: ["editor", "preference"],
-			summary: "Use the plain editor for editing.",
-			details: "The operator selected the plain editor. This editing preference concerns editor choice.",
-			sources: "Synthetic fixture, not operator knowledge.",
-			verified: false,
-			reviewPolicy: "on-change",
-		});
+	const root = corpus({ "README.md": README });
+	for (let index = 0; index < 10; index++) {
+		const title = `Editor choice ${index}`;
+		writeFileSync(
+			join(root, `editor-choice-${index}.md`),
+			`---
+title: ${title}
+tags: ["editor","preference"]
+status: active
+superseded_by: null
+verified: false
+verified_date: null
+review_policy: on-change
+---
+# ${title}
+
+## Summary
+
+Use the plain editor for editing.
+
+## Details
+
+The operator selected the plain editor. This editing preference concerns editor choice.
+
+## Sources
+
+Synthetic fixture, not operator knowledge.
+`,
+		);
+	}
 	const query = ["editor choice", "editing preference", "plain editor"];
 	const compact = await search(root, { query });
 	const detailed = await detailedSearch(root, { query });
@@ -555,14 +572,11 @@ test("search and every note page expose source-specific freshness without renewi
 	assert.deepEqual(readFileSync(join(root, "subject.md")), before);
 });
 
-test("a valid cyclic alias in one note does not suppress the corpus index or search", async () => {
+test("a valid cyclic alias in one note does not suppress search", async () => {
 	const cyclic =
 		"---\ntitle: Cyclic\nmeta: &a\n  self: *a\nstatus: active\nsuperseded_by: null\n---\n\n# Cyclic\n\ncyclicneedle body.\n";
 	const healthy = "---\ntitle: Healthy\nstatus: active\nsuperseded_by: null\n---\n\n# Healthy\n\nhealthyneedle body.\n";
 	const root = corpus({ "README.md": README, "cyclic.md": cyclic, "healthy.md": healthy });
-	const index = await memoryIndex(root);
-	assert.match(index ?? "", /^cyclic:/m);
-	assert.match(index ?? "", /^healthy:/m);
 	const found = notes(await search(root, { query: "healthyneedle" }));
 	assert.deepEqual(
 		found.map((note) => note.slug),
@@ -693,7 +707,7 @@ test("browse cursor binds query, complete inventory and source evidence beyond c
 	await rejects(searchMemory(root, { cursor: string(fresh.nextCursor) }), "changed", /inventory changed/);
 });
 
-test("hard inventory overflow bounds traversal before source work and qualifies the prompt", async (t) => {
+test("hard inventory overflow bounds traversal before source work", async (t) => {
 	const root = corpus({ "README.md": README });
 	let visits = 0;
 	t.mock.method(fs, "opendirSync", () => ({
@@ -706,9 +720,6 @@ test("hard inventory overflow bounds traversal before source work and qualifies 
 	syncBuiltinESMExports();
 	try {
 		await rejects(searchMemory(root), "corpus", /16384 entries; 16385 visited/);
-		assert.equal(visits, 16385);
-		visits = 0;
-		assert.match((await memoryIndex(root)) ?? "", /16384 entries; 16385 visited/);
 		assert.equal(visits, 16385);
 	} finally {
 		t.mock.restoreAll();
@@ -920,9 +931,6 @@ test("malformed headers keep literal evidence separate from trustworthy body and
 			{ term: "review_policy", fields: ["frontmatter"] },
 		]);
 		sourceLocation(mixed, source, "sentinel");
-		const index = await memoryIndex(root);
-		assert.match(index ?? "", /1 with unknown status/);
-		assert.doesNotMatch(index ?? "", /^subject:/m);
 		assert.equal((await read(root, { slug: "subject" })).content, source);
 	}
 });
@@ -987,6 +995,7 @@ test("reads original note and README source, preserving BOM and code-point pages
 	assert.ok(pages.length > 1);
 	assert.equal(pages[0].source, "note");
 	assert.equal(pages[0].file, "unicode.md");
+	assert.equal(pages[0].digest, createHash("sha256").update(Buffer.from(source, "utf8")).digest("hex"));
 	assert.equal(pages[0].offset, 0);
 	assert.equal(pages[0].contentCodePoints, 12000);
 	assert.equal(pages[0].totalCodePoints, Array.from(source).length);
@@ -1008,55 +1017,34 @@ test("reads original note and README source, preserving BOM and code-point pages
 	);
 });
 
-test("current active first pages offer review guidance only for the applicable triggers", async (t) => {
+test("historical pages preserve declared freshness and provenance after the current source changes", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-01-02T00:00:00.000Z") });
-	const note = (fields: string) => ACTIVE.replace("\n---\n", `\n${fields}\n---\n`);
-	const checkFirst = `${note("review_policy: before-use").replace("verified_date: 2025-01-03", "verified_date: 2026-01-02")}${"x".repeat(13000)}`;
-	const sourceDigest = createHash("sha256").update(checkFirst).digest("hex");
-	const revision = newRevision(sourceDigest);
-	const concern = JSON.stringify({ date: "2026-01-01", reason: "Conflicting evidence", sources: "Current source" });
-	const root = corpus({
-		"README.md": note("review_policy: before-use"),
-		"changeable.md": checkFirst,
-		"due.md": note("review_policy: on-change\nreview_after: 2026-01-02"),
-		"disputed.md": note(`review_policy: on-change\nreview_flag: ${concern}`),
-		"future.md": note("review_policy: on-change\nreview_after: 2026-01-03"),
-		"standing.md": note("review_policy: on-change"),
-		"unclassified.md": ACTIVE,
-		"retired.md": note("review_policy: before-use").replace("status: active", "status: retired"),
-		"superseded.md": note("review_policy: before-use")
-			.replace("status: active", "status: superseded")
-			.replace("superseded_by: null", "superseded_by: standing"),
-		"unknown.md": note("review_policy: before-use").replace("status: active", "status: unknown"),
-		[`.memory-history/changeable/${revision}.md`]: checkFirst,
-	});
-	for (const [slug, check] of [
-		["changeable", /before use, even if verified today/],
-		["due", /Review is due; the note does not expire/],
-		["disputed", /Check the disputed claim.*only the disputed claim/],
-	] as const) {
-		const guidance = string((await read(root, { slug })).reviewGuidance);
-		assert.match(guidance, /defining source/);
-		assert.match(guidance, check);
-		assert.match(guidance, /routine check needs no write/);
-		assert.match(
-			guidance,
-			/memory_edit.*durable correction.*memory_review.*whole-note confirmation.*durable unresolved concern/,
-		);
-		assert.match(guidance, /unavailable source is not confirmation/);
-	}
-	for (const slug of ["README", "standing", "unclassified", "future", "retired", "superseded", "unknown"]) {
-		assert.equal(Object.hasOwn(await read(root, { slug }), "reviewGuidance"), false, slug);
-	}
-	const { text, pages } = await collect(root, "changeable");
-	assert.equal(text, checkFirst);
-	assert.equal(pages[0].digest, sourceDigest);
-	assert.equal(object(pages[0].freshness).verifiedDate, "2026-01-02");
-	assert.ok(pages.length > 1);
-	for (const page of pages.slice(1)) assert.equal(Object.hasOwn(page, "reviewGuidance"), false);
-	const historical = await read(root, { slug: "changeable", revision });
-	assert.equal(Object.hasOwn(historical, "reviewGuidance"), false);
-	assert.deepEqual(historical.freshness, pages[0].freshness);
+	const concern = { date: "2026-01-01", reason: "Conflicting evidence", sources: "Separate trial results" };
+	const earlier = ACTIVE.replace(
+		"\n---\n",
+		`\nreview_policy: before-use\nreview_after: 2026-01-02\nreview_flag: ${JSON.stringify(concern)}\n---\n`,
+	);
+	const prior = `${earlier}\n## Sources\n\nReport of the first trial.\n${"Original qualification.\n".repeat(650)}`;
+	const root = corpus({ "README.md": README, "subject.md": ACTIVE });
+	const { revision, digest } = capturedSource(
+		root,
+		"subject",
+		"20260101T000000000Z-00000000-0000-0000-0000-000000000001",
+		prior,
+	);
+	const first = await read(root, { slug: "subject", revision, digest });
+	const freshness = object(first.freshness);
+	assert.equal(freshness.policy, "before-use");
+	assert.equal(freshness.deadline, "due");
+	assert.equal(freshness.verifiedDate, "2025-01-03");
+	assert.deepEqual(freshness.concern, concern);
+	assert.match(string(first.content), /Report of the first trial/);
+	assert.equal(first.hasMore, true);
+	const last = await read(root, { slug: "subject", revision, digest, offset: number(first.nextOffset) });
+	assert.equal(last.nextOffset, null);
+	assert.deepEqual(last.freshness, freshness);
+	assert.equal(string(first.content) + string(last.content), prior);
+	assert.equal(object((await read(root, { slug: "subject" })).freshness).concern, null);
 });
 
 test("a nonzero-offset read loop terminates on a null nextOffset", async () => {
@@ -1206,9 +1194,6 @@ test("every note page exposes conservative lifecycle evidence without altering i
 			else assert.equal(lifecycle.problem, undefined);
 			assert.deepEqual(lifecycle, pages[0].lifecycle);
 		}
-		const index = await memoryIndex(root);
-		assert.equal(/^subject:/m.test(index ?? ""), status === "active", header);
-		if (status === "unknown") assert.match(index ?? "", /1 with unknown status/);
 		assert.equal(readFileSync(join(root, "subject.md"), "utf8"), source);
 	}
 	const root = corpus({ "README.md": README, "plain.md": "# No metadata\nText" });
@@ -1441,7 +1426,7 @@ test("retrieval refusals name unknown options and rejected subjects without writ
 		/^note not found: absent-note\.md\. Use memory_search/,
 	);
 	await rejects(
-		readMemory(root, { slug: "absent-note", revision: newRevision("a".repeat(64)) }),
+		readMemory(root, { slug: "absent-note", revision: REVISION_ID }),
 		"corpus",
 		/^No captured history for subject: absent-note$/,
 	);
@@ -1459,7 +1444,6 @@ test("retrieval errors redact credential-shaped keys and subjects before clippin
 	const root = corpus({ "README.md": README, "good.md": ACTIVE });
 	const before = readdirSync(root).sort();
 	const token = `sk-${"x".repeat(24)}`;
-	const revision = newRevision("a".repeat(64));
 	const operations = [
 		() => searchMemory(root, { [token]: true } as SearchOptions),
 		() => readMemory(root, { slug: "good", [token]: true } as ReadOptions),
@@ -1468,7 +1452,7 @@ test("retrieval errors redact credential-shaped keys and subjects before clippin
 		() => readMemory(root, { slug: `${token}/bad` }),
 		() => historyMemory(root, { slug: `${token}/bad` }),
 		() => readMemory(root, { slug: token }),
-		() => readMemory(root, { slug: token, revision }),
+		() => readMemory(root, { slug: token, revision: REVISION_ID }),
 		() => searchMemory(root, { [`${"z".repeat(470)} ${token}`]: true } as SearchOptions),
 	];
 	for (const operation of operations)
