@@ -450,7 +450,7 @@ async function deliverPickup(
 		else pi.sendUserMessage(message);
 		reportHandoverPickup(pi.events, sessionId, activated.id, handoverLink);
 		reportHandover(pi.events, sessionId, activated.id, activated.meta.title);
-		if (busy && ctx.hasUI) ctx.ui.notify(`Queued stash ${activated.id} for pickup after the current turn.`, "info");
+		if (busy && ctx.hasUI) ctx.ui.notify(`Stash ${activated.id} is active. Pickup delivery is not confirmed.`, "info");
 	} catch (error) {
 		fail(
 			`Stash ${activated.id} is active, but pickup delivery failed: ${safeLine(error instanceof Error ? error.message : String(error))}`,
@@ -483,7 +483,7 @@ async function selectAndPickup(
 
 /**
  * Store operations behind the ordinary browser. Pickup closes the browser first, so the handover
- * arrives in the restored conversation; deliverPickup reports queueing and failures itself.
+ * arrives in the restored conversation; deliverPickup reports unconfirmed delivery and failures.
  */
 function ordinaryOperations(
 	pi: StashMessageApi,

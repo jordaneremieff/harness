@@ -805,6 +805,23 @@ describe("stash entrypoint", () => {
 		assert.ok(stringArray(listed.details.states).every((state) => state === "active"));
 	});
 
+	it("does not confirm a busy pickup without a placement receipt", async () => {
+		const { commands, sent } = registry();
+		const { record } = await writeStash(dir, { title: "Busy pickup target", summary: "Resume this work." });
+		const notifications: string[] = [];
+		await commands.get("stash").handler(`get ${record.id}`, {
+			mode: "rpc",
+			hasUI: true,
+			cwd: "/workspace",
+			isIdle: () => false,
+			ui: { notify: (message: string) => notifications.push(message) },
+		});
+		assert.equal(sent.length, 1);
+		assert.deepEqual(sent[0].options, { deliverAs: "followUp" });
+		assert.deepEqual(notifications, [`Stash ${record.id} is active. Pickup delivery is not confirmed.`]);
+		assert.ok((await listStashes(dir, { state: "active" })).some((entry) => entry.meta.id === record.id));
+	});
+
 	it("keeps activation committed and reports it when pickup delivery fails", async () => {
 		const { record } = await writeStash(
 			dir,
