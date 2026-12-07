@@ -11,6 +11,7 @@ import {
 	opendirSync,
 	openSync,
 	readSync,
+	realpathSync,
 	type Stats,
 	statSync,
 } from "node:fs";
@@ -18,11 +19,13 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { assertKnownArgumentKeys } from "./argument-keys.ts";
 import { credentialFamily, redactCredentials } from "./credentials.ts";
-import type { Account, SourceSet } from "./episode.ts";
+import type { Account, Episode, SourceSet } from "./episode.ts";
+import { qualificationFile, readQualifications } from "./episodes.ts";
 import { findMarkdownHeading, markdownHeadings } from "./headings.ts";
 import { historyDirectory, revisionIdentity } from "./history.ts";
 import { type Freshness, sourceFreshness } from "./lifecycle.ts";
 import {
+	accountIdentity,
 	addressableSlug,
 	type Lifecycle,
 	type LinkedSubject,
@@ -1517,6 +1520,81 @@ function noteReviewFields(args: NoteRequest, lifecycle: Lifecycle | null, freshn
 	return { reviewGuidance: guidance.join(" ") };
 }
 
+const NOTE_QUALIFICATION_COUNT = 10;
+const NOTE_QUALIFICATION_BYTES = 8 * 1024;
+
+/** Exact reads keep each qualification and its link reasons intact or report that the record was omitted. */
+function qualificationPanel(target: string, { items, complete }: SourceSet<Episode>) {
+	const historical = new Set(
+		items.flatMap((item) =>
+			(item.links ?? []).filter(({ kind }) => kind === "replaces" || kind === "withdraws").map(({ target }) => target),
+		),
+	);
+	const ordered = [...items].sort(
+		(a, b) =>
+			Number(historical.has(a.id)) - Number(historical.has(b.id)) ||
+			b.recorded.localeCompare(a.recorded) ||
+			a.id.localeCompare(b.id),
+	);
+	const entries: (Episode & { use?: "historical-for-linked-scope" })[] = [];
+	let bytes = 2;
+	for (const item of ordered.slice(0, NOTE_QUALIFICATION_COUNT)) {
+		const row = historical.has(item.id) ? { ...item, use: "historical-for-linked-scope" as const } : item;
+		bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+		if (bytes > NOTE_QUALIFICATION_BYTES) break;
+		entries.push(row);
+	}
+	const omitted = items.length - entries.length;
+	complete &&= omitted === 0;
+	return {
+		target,
+		file: qualificationFile(target),
+		complete,
+		...(omitted ? { omitted } : {}),
+		...(!complete
+			? {
+					notice:
+						"Some qualification records were unavailable or exceeded bounds. Inspect the named corpus file if available.",
+				}
+			: {}),
+		entries,
+	};
+}
+
+function noteQualifications(
+	root: string,
+	slug: string,
+	digest: string,
+	file: string,
+	directory: string,
+	lifecycle: Lifecycle | null,
+	historical: boolean,
+	signal?: AbortSignal,
+) {
+	const id = `${slug}@${digest}`;
+	if (!accountIdentity(id)) return {};
+	try {
+		const canonical = historical
+			? basename(realpathSync.native(directory))
+			: basename(realpathSync.native(join(directory, file)));
+		if (canonical !== (historical ? slug : file)) return {};
+		if (lifecycle?.status !== "active" || lifecycle.problem) return { accountId: id };
+		const records = readQualifications(root, [id], signal);
+		if (records.items.length === 0 && records.complete) return { accountId: id };
+		return { accountId: id, accountQualifications: qualificationPanel(id, records) };
+	} catch {
+		checkAbort(signal);
+		return {
+			accountQualifications: {
+				target: id,
+				file: qualificationFile(id),
+				complete: false,
+				notice: "Some qualification evidence was unavailable.",
+			},
+		};
+	}
+}
+
 function runNote(root: string, args: NoteRequest, signal?: AbortSignal): Record<string, unknown> {
 	const { identity, directory, file, source, digest, text } = selectedSource(root, args, signal);
 	const totalCodePoints = codePointCount(text);
@@ -1545,6 +1623,7 @@ function runNote(root: string, args: NoteRequest, signal?: AbortSignal): Record<
 		freshness,
 		...noteReviewFields(args, lifecycle, freshness),
 		...noteReferenceFields(root, args, file, text, header, signal),
+		...noteQualifications(root, args.slug, digest, file, directory, lifecycle, Boolean(identity), signal),
 		sourceBytes: source.buffer.length,
 		maxSourceBytes: SOURCE_READ_BYTES,
 		digest,

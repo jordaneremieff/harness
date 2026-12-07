@@ -14,6 +14,21 @@ export function addressableSlug(name: string): string | undefined {
 	return slug;
 }
 
+export function accountIdentity(id: string): { slug: string; digest: string } | undefined {
+	const split = id.length - 65;
+	if (split < 1 || split > MAX_SLUG_CHARS || id[split] !== "@") return undefined;
+	const slug = id.slice(0, split);
+	const digest = id.slice(split + 1);
+	if (
+		addressableSlug(`${slug}.md`) !== slug ||
+		slug.toLowerCase() === "readme" ||
+		slug.toLowerCase().endsWith(".entries") ||
+		!/^[0-9a-f]{64}$/u.test(digest)
+	)
+		return undefined;
+	return { slug, digest };
+}
+
 export type Lifecycle = {
 	status: "active" | "superseded" | "retired" | "unknown";
 	supersededBy: string | null;

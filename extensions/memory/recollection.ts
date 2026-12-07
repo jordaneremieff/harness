@@ -1,4 +1,4 @@
-import type { LinkKind, RecollectionSource } from "./episode.ts";
+import { accountTarget, type LinkKind, type RecollectionSource } from "./episode.ts";
 
 export type SceneQuery = { scene?: string; anchor?: string };
 
@@ -289,7 +289,7 @@ function resolveAnchor(sources: readonly RecollectionSource[], unique: Recollect
 	for (const item of unique) if (item.subject === anchor) anchorIds.add(item.id);
 	if (anchorIds.size) return { anchorKind: "subject" as const, anchorIds };
 	// A missing or conflicting internal identity does not fall back to citation text.
-	if (/^[\p{L}\p{N}][\p{L}\p{N}._-]*[#@]/u.test(anchor) || sources.some((item) => item.id === anchor)) {
+	if (/^[\p{L}\p{N}][\p{L}\p{N}._-]*[!#@]/u.test(anchor) || sources.some((item) => item.id === anchor)) {
 		return { anchorKind, anchorIds };
 	}
 	if (citationOffset(anchor, anchor) === undefined) return { anchorKind, anchorIds };
@@ -305,7 +305,16 @@ function prepare(sources: readonly RecollectionSource[], anchor: string | undefi
 	const { anchorKind, anchorIds } = resolveAnchor(sources, unique, anchor);
 	const isAnchor = (item: RecollectionSource) => anchorIds.has(item.id);
 	if (unique.length > LIMITS.sources && anchorKind !== "not-found") {
-		unique.sort((a, b) => Number(isAnchor(b)) - Number(isAnchor(a)) || compare(a.id, b.id));
+		const anchoredAccounts = new Set(anchorIds);
+		for (const item of unique) {
+			const target = item.kind === "account" ? undefined : accountTarget(item);
+			if (target !== undefined && isAnchor(item)) anchoredAccounts.add(target);
+		}
+		const priority = (item: RecollectionSource) => {
+			const target = item.kind === "account" ? undefined : accountTarget(item);
+			return isAnchor(item) ? 2 : Number(anchoredAccounts.has(item.id) || anchoredAccounts.has(target ?? ""));
+		};
+		unique.sort((a, b) => priority(b) - priority(a) || compare(a.id, b.id));
 	}
 	let clippedClueInputs = 0;
 	const nodes = new Map<string, Node>();
@@ -353,8 +362,13 @@ function wireRelations(nodes: Map<string, Node>): void {
 		}
 	}
 	for (const node of nodes.values()) {
+		const historical = (relation: Relation) => {
+			const source = node.item.kind === "account" ? nodes.get(relation.from) : undefined;
+			return Number(source !== undefined && isHistorical(source));
+		};
 		node.relations.sort(
 			(a, b) =>
+				historical(a) - historical(b) ||
 				QUALIFICATION_ORDER[a.kind] - QUALIFICATION_ORDER[b.kind] ||
 				compare(a.from, b.from) ||
 				compare(a.to, b.to) ||
@@ -501,7 +515,7 @@ function counterpart(node: Node, relation: Relation): string {
 	return relation.from === node.item.id ? relation.to : relation.from;
 }
 
-function format(node: Node, clue?: SharedClue, citationAt?: number): Excerpt {
+function format(node: Node, nodes: Map<string, Node>, clue?: SharedClue, citationAt?: number): Excerpt {
 	const item = node.item;
 	let excerptClipped = false;
 	const quote = (field: Exclude<Field, "scene">, max: number) => {
@@ -511,9 +525,15 @@ function format(node: Node, clue?: SharedClue, citationAt?: number): Excerpt {
 		const anchorAt = field === "source" ? citationAt : undefined;
 		return excerpt(raw, max, anchorAt ?? (at < 0 ? undefined : at));
 	};
+	const qualified = node.relations.some((relation) => {
+		if (QUALIFICATION_ORDER[relation.kind] > QUALIFICATION_ORDER.narrows) return false;
+		if (item.kind !== "account") return true;
+		const contributor = nodes.get(relation.from);
+		return contributor !== undefined && !isHistorical(contributor);
+	});
 	const use = isHistorical(node)
 		? "historical-for-linked-scope"
-		: node.relations.some((r) => QUALIFICATION_ORDER[r.kind] <= QUALIFICATION_ORDER.narrows)
+		: qualified
 			? "qualified"
 			: item.kind === "account"
 				? "earlier-account"
@@ -585,7 +605,8 @@ function traverse(prepared: ReturnType<typeof prepare>, sceneClues: Clue[], anch
 			const id = node.item.id;
 			const step: Step =
 				citation === undefined ? { kind: "anchor", to: id } : { kind: "citation", to: id, label: citation };
-			return { node, score: 120, path: [step], visited: new Set([id]), used: new Set() };
+			const score = prepared.anchorKind === "subject" && node.item.kind === "account" ? 121 : 120;
+			return { node, score, path: [step], visited: new Set([id]), used: new Set() };
 		});
 	for (const candidate of match(sceneClues)) improve(candidate);
 	if (citation === undefined) for (const candidate of anchored) improve(candidate);
@@ -605,7 +626,7 @@ function traverse(prepared: ReturnType<typeof prepare>, sceneClues: Clue[], anch
 	};
 }
 
-function selectEvidence(ranked: Candidate[], exactAnchorId?: string) {
+function selectEvidence(ranked: Candidate[], nodes: Map<string, Node>, exactAnchorId?: string) {
 	// A duplicate locator and statement supply no extra evidence. Preserve distinct links and an exact anchor.
 	const seenCopies = new Set(
 		ranked
@@ -622,13 +643,20 @@ function selectEvidence(ranked: Candidate[], exactAnchorId?: string) {
 		const last = path.at(-1);
 		const clue = last && "clues" in last ? last.clues[0] : undefined;
 		const citationAt = last?.kind === "citation" ? citationOffset(node.item.source, last.label) : undefined;
-		return { ...format(node, clue, citationAt), path };
+		return { ...format(node, nodes, clue, citationAt), path };
 	});
 	return {
 		evidence,
 		sameSourceCopiesCollapsed: ranked.length - candidates.length,
 		evidenceOmitted: candidates.length - evidence.length,
 	};
+}
+
+function accountCounterparts(node: Node | undefined, relations: Relation[]): string[] {
+	if (!node) return [];
+	if (node.item.kind === "account") return relations.map((relation) => counterpart(node, relation));
+	const target = accountTarget(node.item);
+	return target === undefined ? [] : [target];
 }
 
 function selectRelated(evidence: Recollection["evidence"], nodes: Map<string, Node>) {
@@ -645,9 +673,10 @@ function selectRelated(evidence: Recollection["evidence"], nodes: Map<string, No
 		else {
 			included.add(id);
 			queue.push(id);
-			related.push(format(node));
+			related.push(format(node, nodes));
 		}
 	};
+	for (const row of evidence) accountCounterparts(nodes.get(row.id), row.qualifications).forEach(addRelated);
 	for (const row of evidence) for (const step of row.path) addRelated(step.to);
 	for (const id of queue) {
 		const node = nodes.get(id);
@@ -700,6 +729,7 @@ export function recollect(sources: readonly RecollectionSource[], query: SceneQu
 	const { ranked, frontierOmitted, commonCluesSkipped } = traverse(prepared, scene.clues, query.anchor);
 	const { evidence, sameSourceCopiesCollapsed, evidenceOmitted } = selectEvidence(
 		ranked,
+		nodes,
 		prepared.anchorKind === "source" ? query.anchor : undefined,
 	);
 	const { related, relatedOmitted, unavailableLinkTargets } = selectRelated(evidence, nodes);

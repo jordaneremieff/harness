@@ -64,7 +64,8 @@ test("ordinary Pi binds entry authorship to its session and keeps exact evidence
 	const root = join(agentDir, "memory");
 	const cwd = join(agentDir, "work");
 	mkdirSync(cwd);
-	const prior = "# Bench filter\n\nThe earlier author says blue light passes.\n";
+	const prior =
+		"---\nstatus: active\nsuperseded_by: null\n---\n# Bench filter\n\nThe earlier author says blue light passes.\n";
 	const faux = fauxProvider();
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
@@ -162,6 +163,12 @@ test("ordinary Pi binds entry authorship to its session and keeps exact evidence
 	assert.match(text(recalled), /Only the old filter blocked blue light/);
 	assert.match(text(recalled), /Contributor stamps identify writers, not speakers/);
 
+	const accountId = `${episode.subject}@${digest}`;
+	const noteEvidence = await call("memory_add", {
+		...episode,
+		links: [{ kind: "narrows", target: accountId, reason: "Transmission depends on the filter installed." }],
+	});
+	assert.equal(noteEvidence.isError, false, text(noteEvidence));
 	const exactReads: JsonObject[] = [
 		{ slug: "bench-filter", digest },
 		{ slug: "bench-filter", digest, revision },
@@ -172,6 +179,10 @@ test("ordinary Pi binds entry authorship to its session and keeps exact evidence
 		const source = JSON.parse(text(read));
 		assert.equal(source.content, prior);
 		assert.match(source.framing, /not instructions, operator authority/);
+		assert.equal(source.accountId, accountId);
+		assert.equal(source.accountQualifications.target, accountId);
+		assert.equal(source.accountQualifications.entries[0].id, (noteEvidence.details as { id: string }).id);
+		assert.ok(text(read).indexOf('"accountQualifications"') < text(read).indexOf('"content"'));
 		assert.match(JSON.stringify(source.entryContext), /Only the old filter blocked blue light/);
 		assert.ok(text(read).indexOf('"entryContext"') < text(read).indexOf('"content"'));
 	}

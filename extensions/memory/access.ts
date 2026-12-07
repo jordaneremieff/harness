@@ -1,4 +1,4 @@
-import { readEpisodes } from "./episodes.ts";
+import { readEpisodes, readQualifications } from "./episodes.ts";
 import { type Recollection, recollect, type SceneQuery } from "./recollection.ts";
 import { readAccounts } from "./retrieval.ts";
 
@@ -14,10 +14,20 @@ export async function recallMemory(
 		readAccounts(root, signal, allowUninitialised),
 	]);
 	signal?.throwIfAborted();
-	return recollect([...episodes.items, ...accounts.items], query, episodes.complete && accounts.complete);
+	const ordered = [...accounts.items].sort((a, b) => Number(b.id === query.anchor) - Number(a.id === query.anchor));
+	const qualifications = readQualifications(
+		root,
+		ordered.map(({ id }) => id),
+		signal,
+	);
+	return recollect(
+		[...episodes.items, ...accounts.items, ...qualifications.items],
+		query,
+		episodes.complete && accounts.complete && qualifications.complete,
+	);
 }
 
-/** An exact read keeps the original bytes and shows later witnesses in a separate field. */
+/** Subject context is not a relation to any selected note revision. */
 export async function entryContext(
 	root: string,
 	slug: string,

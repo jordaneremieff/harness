@@ -20,7 +20,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { EpisodeInput } from "./episode.ts";
 import { addEpisode, readEpisodes } from "./episodes.ts";
-import { acquire } from "./files.ts";
+import { acquire, sourceDigest } from "./files.ts";
+import { readMemory } from "./retrieval.ts";
 
 const witnessed = {
 	subject: "proof-stock",
@@ -173,6 +174,42 @@ test("foreign, malformed, and noncanonical reserved files are refused, not reint
 	assert.deepEqual(await readEpisodes(root), { items: [], complete: false });
 	if (existsSync(file)) await assert.rejects(addEpisode(root, witnessed, "writer"), /canonical spelling/);
 	assert.equal(readFileSync(wrongCase, "utf8"), original);
+});
+
+test("a qualification cannot adopt a foreign companion or publish against a note changed during staging", async (t) => {
+	const root = fixture(t);
+	const first = await addEpisode(root, witnessed, "writer");
+	const oldWitness = readFileSync(subjectFile(root));
+	const source = "---\nstatus: active\nsuperseded_by: null\n---\n# Earlier account\n";
+	const note = join(root, `${witnessed.subject}.md`);
+	writeFileSync(note, source);
+	const target = `${witnessed.subject}@${sourceDigest(source)}`;
+	const file = join(root, `.memory-qualification-${target}`);
+	const input = {
+		...witnessed,
+		links: [{ kind: "contradicts" as const, target, reason: "Rub evidence bears on the earlier claim." }],
+	};
+
+	const foreign = "# Unrelated file\n";
+	writeFileSync(file, foreign);
+	await assert.rejects(addEpisode(root, input, "writer"), /foreign/);
+	assert.equal(readFileSync(file, "utf8"), foreign);
+	const read = await readMemory(root, { slug: witnessed.subject });
+	assert.equal(read.content, source);
+	assert.equal((read.accountQualifications as { complete: boolean }).complete, false);
+	assert.deepEqual(await readEpisodes(root), { items: [first], complete: true });
+	unlinkSync(file);
+
+	const edited = `${source}Changed by a writer outside the lock.\n`;
+	const restore = beforePublication(t, () => writeFileSync(note, edited));
+	try {
+		await assert.rejects(addEpisode(root, input, "writer"), /bytes changed/);
+	} finally {
+		restore();
+	}
+	assert.equal(readFileSync(note, "utf8"), edited);
+	assert.equal(existsSync(file), false);
+	assert.deepEqual(readFileSync(subjectFile(root)), oldWitness);
 });
 
 test("links cannot alias another file or the root, and unsafe lock names are refused", async (t) => {

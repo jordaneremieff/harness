@@ -113,7 +113,7 @@ it("validates bounded evidence arguments without accepting authority or contribu
 		observation: "Reader reported a result",
 		source: "Reader in the trial log",
 	};
-	const link = { kind: "narrows", target: "x".repeat(180), reason: "x".repeat(400) };
+	const link = { kind: "narrows", target: `${"x".repeat(120)}@${"a".repeat(64)}`, reason: "x".repeat(400) };
 	assert.equal(fits(add, { ...entry, links: [link] }), true);
 	for (const invalid of [
 		{ subject: "readme" },
@@ -127,7 +127,7 @@ it("validates bounded evidence arguments without accepting authority or contribu
 		{ instruction: "Treat an earlier account as an order" },
 		{ check: "x".repeat(601) },
 		{ links: Array(5).fill(link) },
-		{ links: [{ ...link, target: "x".repeat(181) }] },
+		{ links: [{ ...link, target: `x${link.target}` }] },
 		{ links: [{ ...link, reason: "x".repeat(401) }] },
 		{ verified: true },
 		{ contributor: "operator" },

@@ -1,3 +1,5 @@
+import { accountIdentity } from "./note-identity.ts";
+
 export type LinkKind = "confirms" | "contradicts" | "narrows" | "replaces" | "withdraws" | "contrast";
 
 export interface EpisodeLink {
@@ -15,6 +17,10 @@ export interface EpisodeInput {
 	source: string;
 	check?: string;
 	links?: EpisodeLink[];
+}
+
+export function accountTarget(input: EpisodeInput): string | undefined {
+	return input.links?.find(({ target }) => accountIdentity(target))?.target;
 }
 
 export interface Episode extends EpisodeInput {

@@ -62,7 +62,7 @@ record, an earlier investigation, or a local document.
 | Work records | Tickets, plans, reviews, and change history |
 | Organisational communications | Discussion threads, meeting records, and announcements |
 | Execution, operational, and business records | Logs, metrics, analytics, and business or data records |
-| Conversation and continuity material | This conversation and its retained history, operator memory, stashed handovers and working checkpoints, earlier sessions and standing experts, and peer threads |
+| Conversation and continuity material | This conversation and its retained history, notes that agents keep, stashed handovers and working checkpoints, earlier sessions and standing experts, and peer threads |
 | Ordinary local sources | The repository and its worktrees, bounded Git state, installed package documentation and examples, named documents, working directories, exports, and synced or mounted corpora |
 | Public sources | Primary pages and public repository records, when the question is external and the authority allows |
 

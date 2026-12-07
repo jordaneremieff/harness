@@ -221,6 +221,28 @@ test("real Durable tool intents preserve replay class and the calling conversati
 	const companion = await drive(second, "memory_read", { slug: "editor-choice.entries" });
 	assert.equal(companion.isError, false, messageText(companion));
 	assert.match(JSON.parse(messageText(companion)).content, /preserved the columns/);
+
+	const accountId = JSON.parse(messageText(read)).accountId;
+	const qualified = await drive(root, "memory_add", {
+		...episode,
+		context: "Only the 12-column export path.",
+		links: [{ kind: "narrows", target: accountId, reason: "The editor choice depends on the export path." }],
+	});
+	assert.equal(qualified.isError, false, messageText(qualified));
+	const qualification = nativeDetails(qualified);
+	assert.equal(qualification.contributor, `durable:memory-durable-test:${root.id}`);
+	const recalled = JSON.parse(messageText(await drive(second, "memory_recall", { anchor: accountId })));
+	assert.equal(recalled.evidence[0].id, accountId);
+	assert.equal(recalled.related[0].id, qualification.id);
+	const qualifiedRead = JSON.parse(messageText(await drive(second, "memory_read", { slug: "editor-choice" })));
+	assert.equal(qualifiedRead.content, source);
+	assert.equal(qualifiedRead.accountQualifications.target, accountId);
+	assert.equal(qualifiedRead.accountQualifications.entries[0].id, qualification.id);
+	assert.deepEqual(intents.slice(-3), [
+		["memory_add", "unsafe"],
+		["memory_recall", "safe"],
+		["memory_read", "safe"],
+	]);
 });
 
 test("native codemode receives memory pages and errors through nested tool tasks and hooks", async () => {
