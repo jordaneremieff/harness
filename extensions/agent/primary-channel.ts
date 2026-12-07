@@ -197,10 +197,10 @@ export class PrimaryChannelUnavailableError extends Error {
 }
 
 /**
- * Why a primary refuses one retained delivery. Row refusals describe the message: `misaddressed` names another
- * recipient, `copy` carries an informational-copy marker. Session refusals describe the receiver: `unsaved` has no
- * saved transcript yet, `no-transcript` keeps none, `not-held` is a registration whose process no longer holds the
- * session. A refusal never establishes acceptance; the source keeps the row.
+ * Why a primary refuses one retained delivery. `misaddressed` means either recipient field is missing or does not
+ * match the receiver. Session refusals describe the receiver: `unsaved` has no saved transcript yet,
+ * `no-transcript` keeps none, `not-held` is a registration whose process no longer holds the session.
+ * A refusal never establishes acceptance; the source keeps the row.
  */
 type PrimaryRefusalKind = "misaddressed" | "unsaved" | "no-transcript" | "not-held";
 

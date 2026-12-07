@@ -1929,11 +1929,10 @@ export function startDurableDelivery(options: DurableDeliveryOptions): DurableDe
 			: receiptRefusalKey({ ...row.receipt, ownerId: owner });
 
 	/**
-	 * A refusal of the row's content (`copy`, `misaddressed`) parks that row only. A refusal about the session
-	 * (`no-transcript`, `not-held`) parks all the owner's rows. Each holds while the owner's facts equal those of the
-	 * refused attempt, so the owner's next registration, or an explicit refresh, tries again. A refusal for a file
-	 * that the owner had not written yet parks only while the file is still absent: a file written since is a reason
-	 * to try again.
+	 * A refusal for a misaddressed row parks only that row. A refusal about the session (`no-transcript`,
+	 * `not-held`) parks all the owner's rows. Each holds while the owner's facts equal those of the refused attempt,
+	 * so the owner's next registration, or an explicit refresh, tries again. A refusal for a file that the owner
+	 * had not written yet parks only while the file is still absent: a file written since is a reason to try again.
 	 */
 	const notePrimaryRefusal = (row: DeliveryRow, owner: string, error: unknown, facts: string): void => {
 		const kind = primaryRefusalKind(error);

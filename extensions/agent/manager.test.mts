@@ -1693,7 +1693,7 @@ it("dedups primary channel deliveries by source ID within the bounded memory", a
 	}
 });
 
-it("refuses another owner's delivery and an informational copy before the replay memory", async (t) => {
+it("checks both recipient fields before accepting a retained delivery or its replay", async (t) => {
 	const root = fixtureRoot(t);
 	const factory = primaryFactory();
 	const manager = new AgentManager(managerOptions(root, { createPrimary: factory.factory }));
@@ -1722,14 +1722,21 @@ it("refuses another owner's delivery and an informational copy before the replay
 		);
 		const refusal = (kind: string) => (error: unknown) => primaryRefusalKind(error) === kind;
 		assert.throws(() => secondChannel.options.deliver(delivery), refusal("misaddressed"));
-		assert.throws(
-			() => secondChannel.options.deliver(addressedTo("owner-1", "wrong-owner", "wrong owner")),
-			refusal("misaddressed"),
-		);
 		assert.throws(() => secondChannel.options.deliver({ sourceId: "bare", text: "bare" }), refusal("misaddressed"));
+		const ownDelivery = addressedTo("owner-2", "report:owned", "same source for its own owner");
+		const refuseEitherField = () => {
+			for (const field of ["deliveryRecipient", "originalOwnerId"] as const) {
+				const misaddressed = { ...ownDelivery, details: { ...ownDelivery.details, [field]: "owner-1" } };
+				assert.throws(() => secondChannel.options.deliver(misaddressed), refusal("misaddressed"), field);
+			}
+		};
+		refuseEitherField();
 		assert.equal(second.sent.length, 0, "no refused delivery reaches the session");
+		await secondChannel.options.deliver(ownDelivery);
+		refuseEitherField();
 		assert.equal(replays.length, 0, "no refused delivery reaches the replay path");
-		await secondChannel.options.deliver(addressedTo("owner-2", "report:owned", "same source for its own owner"));
+		await secondChannel.options.deliver(ownDelivery);
+		assert.deepEqual(replays, [ownDelivery.details]);
 		// A source ID carries a request ID of any text.
 		await secondChannel.options.deliver(addressedTo("owner-2", "report:quarter:informational:totals", "totals"));
 		assert.deepEqual(

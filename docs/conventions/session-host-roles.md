@@ -62,14 +62,15 @@ primary receives only its rows through its registered channel. The watcher
 acknowledges each accepted route independently. Admission is not model
 consumption or task acceptance.
 
-A primary's row waits at the source, with no substitute recipient, if the
-endpoint is absent, dead, unverified or incompatible, or if its session file
-is unpublished or missing. The receiver refuses misaddressed rows and copies
-before they affect the session. It refuses fresh delivery without a valid
-saved transcript. A content refusal parks that row; a session refusal parks
-all the owner's rows. Both holds last only while the owner's facts match the
-refused attempt. An explicit refresh lifts the hold. A transient transport
-failure retries; it does not prove death.
+A primary's row waits at the source if the endpoint is absent, dead, unverified
+or incompatible, or if its session file is unpublished or missing. The source
+sends no copies to other sessions. The receiver refuses a row unless both
+`deliveryRecipient` and `originalOwnerId` match its session, including on
+replay. It refuses fresh delivery without a valid saved transcript. A content
+refusal parks that row; a session refusal parks all the owner's rows. Both holds
+last only while the owner's facts match the refused attempt. An explicit
+refresh lifts the hold. A transient transport failure retries; it does not
+prove death.
 
 Pending delivery and active delivery differ. Parked and terminal rows remain
 durable without a delivery retry timer. Those rows neither retain the recovery
