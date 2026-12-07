@@ -527,9 +527,83 @@ async function stashArgumentCompletions(argumentText: string): Promise<StashComp
 	return null;
 }
 
+/** The wait between checks for an idle session while a pickup is held. */
+const PICKUP_POLL_MS = 100;
+
+type WaitingPickup = { id: string; message: string; sent: boolean };
+
+/**
+ * Sends pickup messages. Pi returns no receipt for a message that it queues, and it refuses a message
+ * during a manual compaction. A pickup for a busy session therefore queues behind the running agent, or
+ * waits here and goes to Pi once when the session is idle. The start of its message in the conversation
+ * confirms the placement.
+ */
+class Pickups {
+	private readonly pi: StashMessageApi;
+	private readonly waiting: WaitingPickup[] = [];
+	private timer: ReturnType<typeof setInterval> | undefined;
+
+	constructor(pi: StashMessageApi) {
+		this.pi = pi;
+	}
+
+	get events(): StashMessageApi["events"] {
+		return this.pi.events;
+	}
+
+	/** Returns true when the session was busy, so the message waits. */
+	send(ctx: ExtensionContext, id: string, message: string): boolean {
+		if (ctx.isIdle()) {
+			this.pi.sendUserMessage(message);
+			return false;
+		}
+		const held = this.waiting.find((pickup) => pickup.id === id && !pickup.sent);
+		// A repeated request for a held stash replaces the message, so its newer note is the one sent.
+		if (held) held.message = message;
+		else if (ctx.signal && !ctx.signal.aborted) {
+			this.waiting.push({ id, message, sent: true });
+			this.pi.sendUserMessage(message, { deliverAs: "followUp" });
+		} else {
+			this.waiting.push({ id, message, sent: false });
+			this.timer ??= setInterval(() => this.release(ctx), PICKUP_POLL_MS);
+			this.timer.unref();
+		}
+		return true;
+	}
+
+	/** The stash whose waiting message started in the conversation. */
+	placed(text: string): string | undefined {
+		const index = this.waiting.findIndex((pickup) => pickup.sent && pickup.message === text);
+		return index < 0 ? undefined : this.waiting.splice(index, 1)[0].id;
+	}
+
+	close(): void {
+		clearInterval(this.timer);
+		this.timer = undefined;
+		this.waiting.length = 0;
+	}
+
+	private release(ctx: ExtensionContext): void {
+		try {
+			if (!ctx.isIdle()) return;
+			clearInterval(this.timer);
+			this.timer = undefined;
+			for (const pickup of this.waiting) {
+				if (pickup.sent) continue;
+				pickup.sent = true;
+				// A follow-up joins a run that another prompt starts at the same moment.
+				this.pi.sendUserMessage(pickup.message, { deliverAs: "followUp" });
+			}
+		} catch {
+			// The session of this context ended; its pickups end with it.
+			this.close();
+		}
+	}
+}
+
 /** Activate a stash and inject its handover as the next user message. Shared by `get` and the browser. */
 async function deliverPickup(
-	pi: StashMessageApi,
+	pickups: Pickups,
 	ctx: ExtensionContext,
 	id: string,
 	fail: (message: string) => void,
@@ -553,12 +627,14 @@ async function deliverPickup(
 			activatedAt: activated.changed ? undefined : activated.meta.activatedAt,
 		});
 		const sessionId = currentSessionId(ctx);
-		const busy = !ctx.isIdle();
-		if (busy) pi.sendUserMessage(message, { deliverAs: "followUp" });
-		else pi.sendUserMessage(message);
-		reportHandoverPickup(pi.events, sessionId, activated.id, handoverLink);
-		reportHandover(pi.events, sessionId, activated.id, activated.meta.title);
-		if (busy && ctx.hasUI) ctx.ui.notify(`Stash ${activated.id} is active. Pickup delivery is not confirmed.`, "info");
+		const busy = pickups.send(ctx, activated.id, message);
+		reportHandoverPickup(pickups.events, sessionId, activated.id, handoverLink);
+		reportHandover(pickups.events, sessionId, activated.id, activated.meta.title);
+		if (busy && ctx.hasUI)
+			ctx.ui.notify(
+				`Stash ${activated.id} is active. Its pickup goes to the model when the current work ends.`,
+				"info",
+			);
 	} catch (error) {
 		fail(
 			`Stash ${activated.id} is active, but pickup delivery failed: ${safeLine(error instanceof Error ? error.message : String(error))}`,
@@ -567,7 +643,7 @@ async function deliverPickup(
 }
 
 async function selectAndPickup(
-	pi: StashMessageApi,
+	pickups: Pickups,
 	ctx: ExtensionContext,
 	entries: Awaited<ReturnType<typeof listStashes>>,
 	hasMore: boolean,
@@ -586,15 +662,15 @@ async function selectAndPickup(
 	});
 	const selected = await ctx.ui.select(hasMore ? "Stashes (newest 200)" : "Stashes", choices);
 	const entry = selected === undefined ? undefined : entries[choices.indexOf(selected)];
-	if (entry) await deliverPickup(pi, ctx, entry.meta.id, fail);
+	if (entry) await deliverPickup(pickups, ctx, entry.meta.id, fail);
 }
 
 /**
  * Store operations behind the ordinary browser. Pickup closes the browser first, so the handover
- * arrives in the restored conversation; deliverPickup reports unconfirmed delivery and failures.
+ * arrives in the restored conversation; deliverPickup reports a waiting delivery and failures.
  */
 function ordinaryOperations(
-	pi: StashMessageApi,
+	pickups: Pickups,
 	ctx: ExtensionContext,
 	fail: (message: string) => void,
 	copyText?: (text: string) => Promise<void>,
@@ -604,7 +680,7 @@ function ordinaryOperations(
 		archive: (query, cursor, prior, signal) => loadArchive(storeDir(), query, cursor, prior, signal),
 		preview: (entry, signal) => loadSelectedPreview(storeDir(), entry, signal),
 		pickup: async (id, note, leave) => {
-			leave(() => deliverPickup(pi, ctx, id, fail, note));
+			leave(() => deliverPickup(pickups, ctx, id, fail, note));
 			return "";
 		},
 		close: async (id, outcome) => {
@@ -620,7 +696,7 @@ function ordinaryOperations(
 
 /** Without the interactive terminal a UI picks from the newest records; without any UI the browser refuses. */
 async function pickWithoutTerminal(
-	pi: StashMessageApi,
+	pickups: Pickups,
 	ctx: ExtensionContext,
 	fail: (message: string) => void,
 ): Promise<void> {
@@ -631,7 +707,7 @@ async function pickWithoutTerminal(
 	}
 	try {
 		const recent = await listStashes(storeDir(), { limit: 201 });
-		await selectAndPickup(pi, ctx, recent.slice(0, 200), recent.length > 200, fail);
+		await selectAndPickup(pickups, ctx, recent.slice(0, 200), recent.length > 200, fail);
 	} catch (error) {
 		fail(`Could not open stash store: ${safeLine(error instanceof Error ? error.message : String(error))}`);
 	}
@@ -680,6 +756,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 	const disposeSettings = publishSettings(pi.events, publicationOptions);
 	const creationStatus = new CreationStatus();
 	const receipts = new CreationReceipts(pi);
+	const pickups = new Pickups(pi);
 	const gates = new Map<string, GateState>();
 	const budgets = new Map<string, SessionBudget | undefined>();
 	pi.registerMessageRenderer(STASH_MESSAGES.redaction, renderRedactionMessage);
@@ -694,9 +771,19 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 		budgets.clear();
 		creationStatus.close();
 		receipts.close();
+		pickups.close();
 		disposeSettings();
 	});
 	pi.on("session_start", (_event, ctx) => receipts.resume(ctx));
+	pi.on("message_start", ({ message }, ctx) => {
+		if (message.role !== "user") return;
+		const text =
+			typeof message.content === "string"
+				? message.content
+				: message.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		const id = pickups.placed(text);
+		if (id !== undefined && ctx.hasUI) ctx.ui.notify(`Stash ${id} pickup was delivered.`, "info");
+	});
 	pi.events.emit(
 		"durable:contribution",
 		stashDurableContribution(fileURLToPath(import.meta.url), pi.events, disposeSettings),
@@ -1021,7 +1108,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 	// Opening is a harmless read; pickup and lifecycle changes are labelled actions inside
 	// (docs/conventions/operator-panels.md).
 	async function openBrowser(ctx: ExtensionContext): Promise<void> {
-		if (ctx.mode !== "tui") return pickWithoutTerminal(pi, ctx, failFor(ctx));
+		if (ctx.mode !== "tui") return pickWithoutTerminal(pickups, ctx, failFor(ctx));
 		if (opening) return;
 		opening = true;
 		try {
@@ -1031,7 +1118,7 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 				const id = ctx.sessionManager.getSessionId();
 				const state = viewStates.get(id) ?? module.createStashViewState();
 				viewStates.set(id, state);
-				return module.stashView(host, ordinaryOperations(pi, ctx, failFor(ctx), overrides?.copyText), state);
+				return module.stashView(host, ordinaryOperations(pickups, ctx, failFor(ctx), overrides?.copyText), state);
 			};
 			await openFrame(ctx, view, (frame) => {
 				browser = frame;
@@ -1044,7 +1131,8 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 	pi.registerCommand("stash", {
 		description: "Create, browse, get, complete, release, reopen, or rotate stashed efforts",
 		getArgumentCompletions: stashArgumentCompletions,
-		handler: (args, ctx) => handleStashCommand(pi, args, ctx, openBrowser, creationStatus, receipts, gates, budgets),
+		handler: (args, ctx) =>
+			handleStashCommand(pi, args, ctx, openBrowser, creationStatus, receipts, pickups, gates, budgets),
 	});
 	pi.registerShortcut("ctrl+alt+s", {
 		description: "Open the stash browser",
@@ -1063,6 +1151,7 @@ async function handleStashCommand(
 	openBrowser: (ctx: ExtensionContext) => Promise<void>,
 	creationStatus: CreationStatus,
 	receipts: CreationReceipts,
+	pickups: Pickups,
 	gates: Map<string, GateState>,
 	budgets: Map<string, SessionBudget | undefined>,
 ): Promise<void> {
@@ -1092,7 +1181,7 @@ async function handleStashCommand(
 		case "budget":
 			return budgetCommand(pi, ctx, parts, fail, budgets);
 		case "get":
-			return getCommand(pi, ctx, parts, fail);
+			return getCommand(pickups, ctx, parts, fail);
 		case "complete":
 			return completeCommand(pi, ctx, parts, fail);
 		case "release":
@@ -1223,7 +1312,7 @@ async function helpCommand(ctx: ExtensionCommandContext, parts: string[], fail: 
 }
 
 async function getCommand(
-	pi: StashMessageApi,
+	pickups: Pickups,
 	ctx: ExtensionCommandContext,
 	parts: string[],
 	fail: CommandFailure,
@@ -1236,7 +1325,7 @@ async function getCommand(
 	// Every token after the id is the operator note: material the operator
 	// recalls after the artifact was written, delivered ahead of it.
 	const note = parts.slice(2).join(" ").trim() || undefined;
-	await deliverPickup(pi, ctx, id, fail, note);
+	await deliverPickup(pickups, ctx, id, fail, note);
 }
 
 async function completeCommand(

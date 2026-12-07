@@ -112,6 +112,8 @@ function context(script: (frame: Frame) => Promise<void>, patch: { idle?: boolea
 		hasUI: true,
 		cwd: "/workspace",
 		isIdle: () => patch.idle ?? true,
+		// Pi exposes the abort signal of a running agent; a busy session here has one.
+		signal: patch.idle === false ? new AbortController().signal : undefined,
 		sessionManager: { getSessionId: () => patch.session ?? `browser-session-${++sessions}` },
 		ui: {
 			notify: (message: string) => run.notices.push(message),

@@ -40,7 +40,7 @@ At publication, Stash authenticates the actual handover ID, source session ID, s
 
 An ordinary pickup presents verified references outside the editable summary. It states that operator decisions in the recorded inputs retain their original scope and that statements in the summary remain an agent's claims. For exact text, call `agent_inspect` with `view: "operator"`, the `sessionId` and `snapshotId` from the reference, and optionally `limit` (1–32). Follow each returned `nextCursor` as `cursor`. Join fragments for the same entry in offset order; offsets count UTF-16 units and never split a code point. A page holds up to 16 KiB of escaped text plus metadata. The response gives selection and omission counts, source and timestamp, and the IDs of retained records unavailable at read time. This path reads the frozen snapshot, not the ordinary transcript's header and tail. It needs the same Agent store, not a running source process. A read grants no rights.
 
-After Stash activates the selected artifact, verifies its references and dispatches its pickup message, it emits `harness:handover-pickup`:
+After Stash activates the selected artifact and verifies its references, it dispatches its pickup message, or holds it for an idle session, and emits `harness:handover-pickup`:
 
 ```ts
 type Pickup = {
@@ -52,6 +52,6 @@ type Pickup = {
 };
 ```
 
-This is the ordinary `/stash get` or browser pickup action. Pi's ordinary send method returns no placement receipt. The busy pickup notice confirms artifact activation only. For example, during compaction Pi reports the slash command as handled in RPC, but rejects the follow-up submission separately. Stash retains the active artifact and does not resubmit its content. The event does not promise that the model received, read or accepted the handover. Reading, previewing, a checkpoint, or a missing or invalid binding emits no such event. Missing provenance never promotes a handover's summary to verified source text.
+This is the ordinary `/stash get` or browser pickup action. Pi's ordinary send method returns no placement receipt, and Pi refuses a message during a manual compaction. In a busy session the pickup message therefore queues behind the running agent, or Stash holds it and sends it once when the session is idle. Stash confirms the pickup when the message starts in the conversation. The event does not promise that the model received, read or accepted the handover. Reading, previewing, a checkpoint, or a missing or invalid binding emits no such event. Missing provenance never promotes a handover's summary to verified source text.
 
 Agent checks that the stored snapshot binds the same thread. If the address is absent, pickup affects no thread. Otherwise the writer for that thread checks that the predecessor is its creator, named integrator or an accepted successor. For the same handover it accepts an exact replay and refuses a different binding. The verified successor gains the right to revise or close this thread without joining. The creator, integrator, membership, existing right of a member to close, and all request and reply routes remain unchanged. A join, pasted address, edited artifact or posted claim does not grant revision rights.

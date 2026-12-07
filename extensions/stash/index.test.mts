@@ -807,21 +807,29 @@ describe("stash entrypoint", () => {
 		assert.ok(stringArray(listed.details.states).every((state) => state === "active"));
 	});
 
-	it("does not confirm a busy pickup without a placement receipt", async () => {
+	it("holds a pickup while Pi refuses submissions and sends it once when the session is idle", async () => {
 		const { commands, sent } = registry();
 		const { record } = await writeStash(dir, { title: "Busy pickup target", summary: "Resume this work." });
 		const notifications: string[] = [];
+		let idle = false;
 		await commands.get("stash").handler(`get ${record.id}`, {
 			mode: "rpc",
 			hasUI: true,
 			cwd: "/workspace",
-			isIdle: () => false,
+			isIdle: () => idle,
 			ui: { notify: (message: string) => notifications.push(message) },
 		});
+		assert.equal(sent.length, 0);
+		assert.deepEqual(notifications, [
+			`Stash ${record.id} is active. Its pickup goes to the model when the current work ends.`,
+		]);
+		assert.ok((await listStashes(dir, { state: "active" })).some((entry) => entry.meta.id === record.id));
+		idle = true;
+		for (let waits = 0; sent.length === 0 && waits < 100; waits++) await delay(20);
+		await delay(250);
 		assert.equal(sent.length, 1);
 		assert.deepEqual(sent[0].options, { deliverAs: "followUp" });
-		assert.deepEqual(notifications, [`Stash ${record.id} is active. Pickup delivery is not confirmed.`]);
-		assert.ok((await listStashes(dir, { state: "active" })).some((entry) => entry.meta.id === record.id));
+		assert.match(sent[0].content, /Resume this work/);
 	});
 
 	it("keeps activation committed and reports it when pickup delivery fails", async () => {
