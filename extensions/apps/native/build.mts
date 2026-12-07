@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
 	closeSync,
@@ -18,6 +18,7 @@ import {
 import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
@@ -29,6 +30,7 @@ export const INSTALL_BUSY = 75;
 export const INSTALL_UNCHANGED = 76;
 export const INSTALL_NOT_RETRIED = 77;
 const lockOptions = { realpath: false, stale: 30_000 };
+const transientRetryDelay = 250;
 const digestPattern = /^sha256:[a-f0-9]{64}$/u;
 const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const sharedInputs = [`${shared}/Package.swift`, `${shared}/Sources`];
@@ -132,9 +134,29 @@ async function keepInstalled(root: string, app: string, current: AppPaneBuild): 
 	return (await git(root, ["merge-base", "--is-ancestor", old.commit, newer.commit])) !== undefined;
 }
 
-async function run(command: string, args: string[], cwd = directory, timeout = 300_000, log = stderr): Promise<string> {
+type Execute = (
+	command: string,
+	args: string[],
+	options: ExecFileOptionsWithStringEncoding,
+) => Promise<{ stdout: string; stderr: string }>;
+type Run = (command: string, args: string[], timeout: number) => Promise<string>;
+
+async function run(
+	command: string,
+	args: string[],
+	cwd = directory,
+	timeout = 300_000,
+	log = stderr,
+	execute: Execute = exec,
+): Promise<string> {
 	try {
-		const result = await exec(command, args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+		const result = await execute(command, args, {
+			cwd,
+			timeout,
+			killSignal: "SIGKILL",
+			maxBuffer: 4 * 1024 * 1024,
+			encoding: "utf8",
+		});
 		if (result.stderr) log(result.stderr);
 		return result.stdout.trim();
 	} catch (error) {
@@ -184,29 +206,30 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
 `;
 const plistTool = "/usr/libexec/PlistBuddy";
 
-async function stage(app: string, scratch: string, build: AppPaneBuild, log: Log): Promise<void> {
+async function stage(
+	app: string,
+	scratch: string,
+	root: string,
+	build: AppPaneBuild,
+	run: Run,
+	log: Log,
+): Promise<void> {
 	const flags = ["build", "-c", "release", "--product", "AppPane", "--scratch-path", scratch];
-	log(`${await run("swift", flags, directory, 300_000, log)}\n`);
-	const binary = join(await run("swift", [...flags, "--show-bin-path"], directory, 15_000, log), "AppPane");
+	log(`${await run("swift", flags, 300_000)}\n`);
+	const binary = join(await run("swift", [...flags, "--show-bin-path"], 15_000), "AppPane");
 	const resources = join(app, "Contents/Resources");
 	mkdirSync(dirname(join(app, EXECUTABLE)), { recursive: true });
 	mkdirSync(resources, { recursive: true });
 	copyFileSync(binary, join(app, EXECUTABLE));
-	if (build.sourceDigest !== sourceDigest()) throw new Error("App Pane sources changed during the build.");
+	if (build.sourceDigest !== sourceDigest(root)) throw new Error("App Pane sources changed during the build.");
 	writeFileSync(join(resources, "build.json"), `${JSON.stringify(build)}\n`);
 	writeFileSync(join(app, "Contents/Info.plist"), plist);
-	await run("codesign", ["--force", "--sign", "-", app], directory, 20_000, log);
+	await run("codesign", ["--force", "--sign", "-", app], 20_000);
 }
 
-async function verifyDestination(app: string, log: Log): Promise<void> {
+async function verifyDestination(app: string, run: Run): Promise<void> {
 	if (!existsSync(app)) return;
-	const identity = await run(
-		plistTool,
-		["-c", "Print CFBundleIdentifier", join(app, "Contents/Info.plist")],
-		directory,
-		5_000,
-		log,
-	);
+	const identity = await run(plistTool, ["-c", "Print CFBundleIdentifier", join(app, "Contents/Info.plist")], 5_000);
 	if (identity !== bundleId) throw new Error(`Refusing to replace another app: ${app}`);
 }
 
@@ -270,10 +293,20 @@ function openLog(app: string): number {
 	throw new Error("The App Pane build log must be a regular file.");
 }
 
-type Prepare = (app: string, staged: string, build: AppPaneBuild, log: Log) => Promise<void>;
-async function prepare(app: string, staged: string, build: AppPaneBuild, log: Log): Promise<void> {
-	await verifyDestination(app, log);
-	await stage(staged, scratchPath(app), build, log);
+function installRunner(cwd: string, log: Log, retryAvailable: boolean, execute?: Execute): Run {
+	return async (command, args, timeout) => {
+		const attempt = () => run(command, args, cwd, timeout, log, execute);
+		try {
+			return await attempt();
+		} catch (error) {
+			const failure = error as NodeJS.ErrnoException | undefined | null;
+			if (!retryAvailable || failure?.code !== "EAGAIN" || failure.syscall !== `spawn ${command}`) throw error;
+			retryAvailable = false;
+			log(`Retrying ${command} once after a transient process-start failure.\n`);
+			await delay(transientRetryDelay);
+			return attempt();
+		}
+	};
 }
 
 function reason(error: unknown): string {
@@ -284,7 +317,7 @@ function warn(error: unknown, log: Log): void {
 	log(`${reason(error)}\n`);
 }
 
-type Update = { explicit: boolean; background?: boolean; started?(): void; root?: string; prepare?: Prepare };
+type Update = { explicit: boolean; background?: boolean; started?(): void; root?: string; execute?: Execute };
 
 async function loadedBuild(root: string): Promise<AppPaneBuild> {
 	const digest = sourceDigest(root);
@@ -297,7 +330,7 @@ async function skipInstall(root: string, app: string, build: AppPaneBuild): Prom
 	if (failedDigest(`${app}.update.failed`) === build.sourceDigest) return INSTALL_NOT_RETRIED;
 }
 
-async function buildUnderLock(app: string, build: AppPaneBuild, options: Update): Promise<number> {
+async function buildUnderLock(app: string, root: string, build: AppPaneBuild, options: Update): Promise<number> {
 	const failure = `${app}.update.failed`;
 	const staged = join(dirname(app), `.app-pane-stage-${randomUUID()}.app`);
 	let fd: number | undefined;
@@ -315,7 +348,9 @@ async function buildUnderLock(app: string, build: AppPaneBuild, options: Update)
 		if (options.background) fd = openLog(app);
 		options.started?.();
 		log(`App Pane build for ${build.sourceDigest}\n`);
-		await (options.prepare ?? prepare)(app, staged, build, log);
+		const run = installRunner(root, log, options.background === true, options.execute);
+		await verifyDestination(app, run);
+		await stage(staged, scratchPath(app), root, build, run, log);
 		swap(staged, app, log);
 	} catch (error) {
 		warn(error, log);
@@ -363,7 +398,7 @@ export async function updateAppPane(app: string, options: Update): Promise<numbe
 			const skip = await skipInstall(root, app, build);
 			if (skip !== undefined) return skip;
 		}
-		return await buildUnderLock(app, build, options);
+		return await buildUnderLock(app, root, build, options);
 	} finally {
 		await release().catch((error) => warn(error, stderr));
 	}

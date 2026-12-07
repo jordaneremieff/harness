@@ -26,8 +26,8 @@ function failureNotice(ui: Observer, reason: string, app: string, earlier = fals
 	const failure = earlier ? "failed earlier for these sources and was not retried" : `failed: ${reason}`;
 	const installed = regularFile(join(app, EXECUTABLE)) ? "; the previous app stays installed" : "";
 	const log = `${app}.update.log`;
-	const retry = regularFile(log) ? `See ${log} and run` : "Run";
-	ui.notify(`App Pane app update ${failure}${installed}. ${retry} /apps update to try again.`, "error");
+	const evidence = regularFile(log) ? ` Log: ${log}.` : "";
+	ui.notify(`App Pane app update ${failure}${installed}.${evidence} The delivery owner handles the repair.`, "error");
 }
 
 async function install(app: string, ui: Observer, start: typeof spawn, explicit: boolean): Promise<void> {
