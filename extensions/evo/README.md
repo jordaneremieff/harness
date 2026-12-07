@@ -170,7 +170,13 @@ The invocation alone does not authorise:
 - New runtime dependencies.
 - Credential access or disclosure.
 - Destructive acts on others' work, history or data.
-- Operator-store migration.
+- Migration of records the operator owns, such as moving the authoritative copy
+  of their work or converting it to a different format. Establish ownership
+  from the responsibility for the affected records, not the location of a
+  directory, who configured it, or whom the records describe. Maintaining
+  agents' own working records within the task's grant does not need a separate
+  migration decision. Other reservations, including the protection of others'
+  work and history, still apply.
 - Unrelated work.
 - External changes beyond the repository and its remote, except required
   activation of accepted resources.

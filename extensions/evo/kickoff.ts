@@ -379,7 +379,7 @@ function releaseBlock(release: PiReleaseIntake | undefined, directed: boolean): 
 }
 
 const RESERVED_ACTS =
-	"Reserved acts require an operator decision covering them: pillar corpus promotion, new runtime dependencies, credential access or disclosure, destructive acts on others' work, history, or data, operator-store migration, unrelated work, and external changes beyond the harness repository and its remote other than required activation of accepted resources.";
+	"Reserved acts require an operator decision covering them: pillar corpus promotion, new runtime dependencies, credential access or disclosure, destructive acts on others' work, history, or data, migration of records the operator owns, unrelated work, and external changes beyond the harness repository and its remote other than required activation of accepted resources. Establish who owns the affected records and what the change does. A configured storage location does not make an agent's working records the operator's.";
 const HOST_AUTHORIZATION =
 	"- Ordinary configured model execution follows the host's existing authorization and trust contract; this command grants no credential or project-trust bypass. Apply binding safeguards, required checks, and review to every authorized act.";
 
