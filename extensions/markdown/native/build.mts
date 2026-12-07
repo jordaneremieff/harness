@@ -531,7 +531,12 @@ export function installRunner(execute: typeof run = run) {
 			return execute(command, args);
 		} catch (error) {
 			const failure = error as (NodeJS.ErrnoException & { pid?: number }) | undefined | null;
-			if (!retryAvailable || failure?.code !== "EAGAIN" || failure.syscall !== `spawnSync ${command}` || failure.pid !== 0)
+			if (
+				!retryAvailable ||
+				failure?.code !== "EAGAIN" ||
+				failure.syscall !== `spawnSync ${command}` ||
+				failure.pid !== 0
+			)
 				throw error;
 			retryAvailable = false;
 			console.log(`Retrying ${command} once after a transient process-start failure (EAGAIN).`);
@@ -641,7 +646,12 @@ async function main(): Promise<void> {
 	}
 }
 
-async function install(destination: string, store: string, paneAppearance: string, webSourceDir: string): Promise<void> {
+async function install(
+	destination: string,
+	store: string,
+	paneAppearance: string,
+	webSourceDir: string,
+): Promise<void> {
 	const digest = sourceDigest();
 	const source = sourceRecord();
 	const execute = installRunner();
@@ -658,7 +668,9 @@ async function install(destination: string, store: string, paneAppearance: strin
 	console.log(`Building Markdown Reader (${digest.slice(0, 19)}${described}) with ${swiftVersion}`);
 	await execute("swift", ["build", "-c", "release", "--product", "MarkdownReader", "--scratch-path", cache]);
 	await execute("swift", ["build", "-c", "release", "--product", "markdown-core", "--scratch-path", cache]);
-	const binPath = (await execute("swift", ["build", "-c", "release", "--show-bin-path", "--scratch-path", cache])).trim();
+	const binPath = (
+		await execute("swift", ["build", "-c", "release", "--show-bin-path", "--scratch-path", cache])
+	).trim();
 
 	const parent = dirname(destination);
 	const staging = join(parent, `.tmp-${randomBytes(6).toString("hex")}`);

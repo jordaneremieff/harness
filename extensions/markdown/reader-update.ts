@@ -271,7 +271,10 @@ function reportInstalled(
 function reportFailure(reason: string, log: string, previousApp: boolean, reporter: UpdateReporter): void {
 	const installed = previousApp ? "; the previous app stays installed" : "";
 	const evidence = isFile(log) ? ` Log: ${log}.` : "";
-	reporter.notify(`Markdown reader app update ${reason}${installed}.${evidence} The delivery owner handles repair.`, true);
+	reporter.notify(
+		`Markdown reader app update ${reason}${installed}.${evidence} The delivery owner handles repair.`,
+		true,
+	);
 }
 
 /** Reports a started update and its outcome. A busy outcome is reported only to an explicit request. */
