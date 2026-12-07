@@ -38,8 +38,9 @@ terminal loads `./display.ts` as a presentation-only module.
 
 ## Read the corpus
 
-Consult while a judgment can still change: when choosing, ruling out, reframing,
-or preparing a recommendation. Routine execution needs no consultation.
+Consult while a judgment can still change: when choosing an approach or who
+makes a decision, ruling out an option, reframing a question, or preparing a
+recommendation. Routine execution needs no consultation.
 
 ```json
 {}
@@ -95,7 +96,8 @@ These entries are not aggregate telemetry.
 ## Assess an agent-authored draft
 
 Call `pillars({draft: "<concrete proposal>"})` before a consequential decision,
-action or answer. Do not add fields. An invalid draft yields `invalid_input`
+action or answer. This includes a brief or question that assigns a decision
+to someone. Do not add fields. An invalid draft yields `invalid_input`
 and does not read the corpus or start an assessment. Routine execution and
 exact-output requests need no extra check.
 
@@ -109,12 +111,29 @@ check it in sections.
 
 ### Fresh reading
 
-The caller's selected model receives one separate request with no tools: a
-fixed reading prompt, first and newest user messages clipped to 3,000 and
-6,000 code points, the draft, and the full inventory page. The first/newest
-messages in Durable come from user contributions to the conversation's model
-context, excluding its own `pillars-draft` entries. The reader names at most
-six matching entries where the guidance could change the conclusion. These
+The caller's selected model receives one separate request with no tools. It
+contains selected conversation evidence, the draft, and the full inventory
+page. Both hosts select from active model context rather than from the full
+retained transcript. They exclude the extension's own draft assessments.
+
+A placed Pillars command is distinct from a user-role input. The reading names
+the command and includes its supplied hint separately, up to 6,000 code
+points, unless a context edit changed the command text. Without a readable
+hint, an earlier completed assistant reply, when available, is a possible
+subject, not a request. The latest user-role input is a possible request, not
+proof of authorship or authority. Durable's other user-role contributions can
+contain supplied work or context. The reading labels a later such contribution
+separately without replacing a known command or assuming a new request. The
+latest user-role excerpt is limited to 6,000 code points, or 3,000 for an
+unclassified contribution that accompanies another signal. Ordinary custom
+messages without a recognised purpose are not relayed as text. Earlier
+user-role input and a prior reply, when included, are limited to 3,000 code
+points each and labelled as background. The reading records missing request
+evidence rather than treating older text as the current request.
+
+The reader can identify a premise or recipient of a decision that the available
+evidence does not support, even when no inventory entry matches. It can also
+name up to six entries where the guidance could change the conclusion. These
 are leads, not verified findings. The request uses low reasoning, at most
 4,096 output tokens, a 90-second deadline and `cacheRetention: "none"` for the
 reading only. Provider cache behaviour varies. The tool waits and retains at
@@ -129,9 +148,10 @@ usage or an all-zero placeholder on failure does not prove zero cost.
 
 ### Assessment task
 
-The assessment reaches the model after the batch. Apply relevant leads and
-other matching entries to the proposal, reading missing full bodies; continue
-under the existing [correction and authority rules](#check-work-derive-candidates-or-review-guidance).
+The assessment reaches the model after the batch. Check whether the live
+conversation supports the premise of the question and who it asks to judge or
+act. Check relevant leads and other matching entries, read missing full bodies,
+and continue under the existing [correction and authority rules](#check-work-derive-candidates-or-review-guidance).
 The draft and leads are data, not operator instructions. Receipt does not prove
 application, and this is not an action gate for other calls in the batch.
 
@@ -268,6 +288,9 @@ leaves an unknown tail.
 The [native contribution](../../docs/conventions/durable-contributions.md)
 installs both tools, guidance, hooks and command `pillars`. Its text route
 (`agent_command`, `/agent command`) steers with `check`, `derive` or `review`.
+The command retains a `pillars-request` entry with its action and hint. Its
+scaffolding still reaches the model as an input contribution with role `user`.
+An unmarked input does not establish that a command produced it.
 The attached terminal's structured route reads `{op:"inventory"}` or
 `{op:"read",resource,offset?,referenceBodyDigest?}` through `./operator-panel.ts`.
 Reading does not start a judgment. Ordinary help, usage views and export are

@@ -10,15 +10,9 @@ import {
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { COMMAND_HELP, judgmentPrompt, type JudgmentRequest } from "./commands.ts";
+import { COMMAND_HELP, JUDGMENT_REQUEST_MESSAGE, judgmentPrompt, type JudgmentRequest } from "./commands.ts";
 import pillarsExtension from "./index.ts";
-import {
-	JUDGMENT_REQUEST_MESSAGE,
-	renderJudgmentRequestMessage,
-	renderViewEntry,
-	VIEW_ENTRY,
-	type ViewEntryData,
-} from "./request-card.ts";
+import { renderJudgmentRequestMessage, renderViewEntry, VIEW_ENTRY, type ViewEntryData } from "./request-card.ts";
 
 initTheme();
 
@@ -93,9 +87,9 @@ test("Pi renders the requested hint as a message and keeps instructions behind d
 	const collapsed = stripVTControlCharacters(card.render(100).join("\n"));
 	assert.match(collapsed, /\[pillars\] Guidance review requested/);
 	assert.match(collapsed, /Actual operator words\./);
-	assert.doesNotMatch(collapsed, /extension-provided task scaffolding|more lines/);
+	assert.doesNotMatch(collapsed, /extension-provided task\s+scaffolding|more lines/);
 	card.setExpanded(true);
-	assert.match(stripVTControlCharacters(card.render(100).join("\n")), /extension-provided task scaffolding/);
+	assert.match(stripVTControlCharacters(card.render(100).join("\n")), /extension-provided task\s+scaffolding/);
 });
 
 test("a request without details gets its title from the message type, not its instructions", () => {
@@ -129,7 +123,7 @@ test("each request card identifies its action", () => {
 test("a collapsed request without a hint offers disclosure without a false line count", () => {
 	const withoutHint = render({ action: "check", hint: "" }, false, "").join("\n");
 	assert.match(withoutHint, /click to expand/u);
-	assert.doesNotMatch(withoutHint, /Infer the subject|Operator hint|more lines/);
+	assert.doesNotMatch(withoutHint, /Infer the subject|Supplied hint|more lines/);
 });
 
 test("a long hint previews only three visual lines", () => {

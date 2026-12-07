@@ -24,6 +24,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { compile, obj } from "@earendil-works/pi-schema";
 import { type Cell, zero } from "./capacity.ts";
 import { Collector, utcDay } from "./collector.ts";
+import { FRAME_CHECK, JUDGMENT_REQUEST_MESSAGE } from "./commands.ts";
 import { draftAssessment, MAX_DRAFT_CHARACTERS, READING_SYSTEM_PROMPT, type Reading } from "./draft.ts";
 import { type DurableContributionHost, pillarsDurableContribution } from "./durable.ts";
 import { PAGE_ROWS } from "./readback.ts";
@@ -44,7 +45,7 @@ function plainText(content: unknown): string {
 }
 
 /** The fresh reading: one request whose leading system message is the reading prompt and holds no conversation. */
-function readingStep(draft: string, request: string) {
+function readingStep(draft: string, request: string | ((body: string) => void)) {
 	return (context: { messages: readonly { role: string; content: unknown; toolsAdded?: readonly unknown[] }[] }) => {
 		assert.deepEqual(
 			context.messages.map((message) => message.role),
@@ -53,7 +54,14 @@ function readingStep(draft: string, request: string) {
 		assert.equal(plainText(context.messages[0].content), READING_SYSTEM_PROMPT);
 		assert.ok(!context.messages[0].toolsAdded?.length, "the reading offers no tools");
 		const body = plainText(context.messages[1].content);
-		assert.ok(body.includes(`Newest user message:\n\n${request}`), body.slice(0, 400));
+		if (typeof request === "string") {
+			assert.ok(
+				body.includes(
+					`Most recent user-role input (possible request; authorship unverified):\n\n${JSON.stringify(request)}`,
+				),
+				body.slice(0, 400),
+			);
+		} else request(body);
 		assert.ok(body.includes(`Draft (agent-authored):\n\n${draft}`));
 		assert.ok(body.includes("Pillars inventory:\n\n# Inventory"));
 		return fauxAssistantMessage(LEAD_TEXT);
@@ -828,16 +836,35 @@ test("the pillars command steers the judgment prompt and reuses one invocation",
 			host,
 			invocationId: "judgment-invocation",
 		};
-		faux.setResponses([fauxAssistantMessage("Checked.")]);
+		const draft = "Ship the fix after the reproduction passes.";
+		let captured = false;
+		faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("pillars", { draft }), { stopReason: "toolUse" }),
+			(context) => {
+				const response = readingStep(draft, (body) => {
+					assert.match(body, /Placed command: \/pillars check/u);
+					assert.ok(body.includes('Hint supplied with the command (text data):\n\n"the proposed error handling"'));
+					assert.doesNotMatch(body, /Most recent user-role input|extension-provided task scaffolding/u);
+				})(context);
+				captured = true;
+				return response;
+			},
+			fauxAssistantMessage("Checked."),
+		]);
 		const result = await command.run(call);
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
 		assert.match(String(result), /\bsubmission \d+\b/u);
-		const users = (await root.context(BACKGROUND_CONTEXT)).messages.filter((message) => message.role === "user");
+		assert.equal(captured, true);
+		const view = await root.context(BACKGROUND_CONTEXT);
+		const placed = view.entries.find((entry) => entry.kind === JUDGMENT_REQUEST_MESSAGE);
+		assert.deepEqual(placed?.data, { action: "check", hint: "the proposed error handling" });
+		const users = view.messages.filter((message) => message.role === "user");
 		assert.equal(users.length, 1);
 		const prompt = users[0];
 		assert.ok(typeof prompt.content === "string");
-		assert.match(prompt.content, /operator invoked \/pillars check/u);
+		assert.match(prompt.content, /The \/pillars check command started this task/u);
 		assert.match(prompt.content, /proposed error handling/u);
+		assert.ok(prompt.content.includes(FRAME_CHECK));
 		const again = await command.run(call);
 		assert.equal(again, result, "the same invocation reuses its submission");
 		assert.equal(
@@ -847,6 +874,51 @@ test("the pillars command steers the judgment prompt and reuses one invocation",
 		);
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
+	}
+});
+
+test("Durable separates supplied work and a later correction from earlier user-role input", async (t) => {
+	const fixture = await makeFixture(t);
+	useFixtureEnvironment(t, fixture);
+	const { faux, harness, root, closeAll } = await openContribution(fixture);
+	try {
+		const prior = "Recommend an inspection process for this workshop.";
+		const assigned = "Here is a draft from another crew: have an inspector approve the workshop budget.";
+		const correction = "Inspectors report condition. Budget approval remains with the board.";
+		const draft = "The inspector prepares a condition report for the board.";
+		faux.setResponses([fauxAssistantMessage("Draft recommendations prepared.")]);
+		await (await root.submit({ type: "input", content: prior }, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+		const bodies: string[] = [];
+		const draftResponse = () => fauxAssistantMessage(fauxToolCall("pillars", { draft }), { stopReason: "toolUse" });
+		const reading = (context: Parameters<ReturnType<typeof readingStep>>[0]) =>
+			readingStep(draft, (body) => bodies.push(body))(context);
+		for (const submission of [
+			{ type: "input", content: assigned, entry: { kind: "fixture-supplied-work" } },
+			{ type: "input", content: correction },
+		] as const) {
+			faux.setResponses([draftResponse(), reading, fauxAssistantMessage("Assessment received.")]);
+			await (await root.submit(submission, BACKGROUND_CONTEXT)).wait(BACKGROUND_CONTEXT);
+		}
+		assert.equal(bodies.length, 2);
+		assert.ok(
+			bodies[0].includes(
+				`Later user-role contribution (source does not establish a request or its author):\n\n${JSON.stringify(assigned)}`,
+			),
+		);
+		assert.ok(
+			bodies[0].includes(
+				`Earlier user-role input (possible request; authorship unverified):\n\n${JSON.stringify(prior)}`,
+			),
+		);
+		assert.ok(
+			bodies[1].includes(
+				`Most recent user-role input (possible request; authorship unverified):\n\n${JSON.stringify(correction)}`,
+			),
+		);
+		assert.doesNotMatch(bodies[1], /fixture-supplied-work|Pillars extension assessment task/u);
+	} finally {
+		await harness.close(BACKGROUND_CONTEXT);
+		await closeAll();
 	}
 });
 
@@ -893,6 +965,10 @@ test("the pillars command joins an active run as a steer", async (t) => {
 		await active.wait(BACKGROUND_CONTEXT);
 		await harness.waitForIdle(BACKGROUND_CONTEXT);
 		assert.equal(steered, true);
+		const commandEntry = (await root.context(BACKGROUND_CONTEXT)).entries.find(
+			(entry) => entry.kind === JUDGMENT_REQUEST_MESSAGE,
+		);
+		assert.deepEqual(commandEntry?.data, { action: "derive", hint: "busy hint" });
 	} finally {
 		await harness.close(BACKGROUND_CONTEXT);
 	}

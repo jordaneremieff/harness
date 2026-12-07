@@ -13,7 +13,7 @@
 
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { ToolCall } from "@earendil-works/pi-ai";
+import type { Message, ToolCall } from "@earendil-works/pi-ai";
 import type { AgentSessionServices } from "@earendil-works/pi-coding-agent";
 import { VERSION } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
@@ -29,8 +29,9 @@ import {
 import type { Stage } from "./capacity.ts";
 import { createCatalogLookup, type Resource, readBody, resourceById, resourceByPath } from "./catalog.ts";
 import { Collector, utcDay } from "./collector.ts";
-import { judgmentPrompt, parseJudgmentRequest } from "./commands.ts";
+import { JUDGMENT_REQUEST_MESSAGE, judgmentPrompt, parseJudgmentRequest } from "./commands.ts";
 import {
+	commandReadingTurn,
 	DRAFT_GUIDANCE,
 	DraftInputError,
 	DraftSchema,
@@ -41,8 +42,9 @@ import {
 	readingAccounting,
 	type ReadingResult,
 	type ReadingRoute,
-	type RequestText,
-	requestText,
+	type ReadingTurn,
+	type RequestEvidence,
+	requestEvidence,
 	splitDraft,
 } from "./draft.ts";
 import { InputError } from "./input.ts";
@@ -224,6 +226,22 @@ async function readerAnswer(call: DurableCommandCall): Promise<{ text: string; d
 	return { text, data: JSON.parse(JSON.stringify(answer)) as JsonValue };
 }
 
+function nativeReadingTurns(entry: Durable.EntryRecord, messages: readonly Message[]): ReadingTurn[] {
+	if (entry.kind === "pillars-draft" || entry.kind === "pi.compaction") return [];
+	return messages.flatMap((message): ReadingTurn[] => {
+		if (message.role === "assistant" && entry.kind === "pi.assistant" && message.stopReason === "stop")
+			return [{ kind: "reply", content: message.content }];
+		if (message.role !== "user") return [];
+		if (entry.kind === "pi.user") return [{ kind: "input", content: message.content }];
+		if (entry.kind === JUDGMENT_REQUEST_MESSAGE) {
+			const original = entry.model?.[0];
+			const command = commandReadingTurn(entry.data, original?.role === "user" && original.content === message.content);
+			if (command !== undefined) return [command];
+		}
+		return [{ kind: "unclassified", content: message.content }];
+	});
+}
+
 const pillarsCommand: DurableCommand = {
 	name: "pillars",
 	description: PILLARS_COMMAND_DESCRIPTION,
@@ -237,6 +255,7 @@ const pillarsCommand: DurableCommand = {
 				content: judgmentPrompt(request),
 				requestId: `pillars:${call.invocationId}`,
 				whenBusy: "steer",
+				entry: { kind: JUDGMENT_REQUEST_MESSAGE, data: request },
 			},
 			call.context,
 		);
@@ -330,15 +349,12 @@ export function pillarsDurableContribution(
 				);
 			}
 
-			/** The conversation's user messages, without this extension's own assessment entries. */
-			async function conversationRequest(api: Durable.ToolExecutionApi, context: Context): Promise<RequestText> {
+			async function conversationRequest(api: Durable.ToolExecutionApi, context: Context): Promise<RequestEvidence> {
 				const conversation = await host.harness.conversation(api.conversationId, context);
 				if (conversation === undefined) return {};
 				const view = await conversation.context(context);
-				return requestText(
-					view.entries.flatMap((entry, index) =>
-						entry.kind === "pillars-draft" ? [] : (view.contributions[index] ?? []),
-					),
+				return requestEvidence(
+					view.entries.flatMap((entry, index) => nativeReadingTurns(entry, view.contributions[index] ?? [])),
 				);
 			}
 

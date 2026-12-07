@@ -68,6 +68,13 @@ export function commandCompletions(prefix: string, catalog?: Catalog): Autocompl
 }
 
 export type JudgmentRequest = { action: "check" | "derive" | "review"; hint: string };
+export const JUDGMENT_REQUEST_MESSAGE = "pillars-request";
+
+export function isJudgmentRequest(value: unknown): value is JudgmentRequest {
+	if (typeof value !== "object" || value === null) return false;
+	const { action, hint } = value as Partial<JudgmentRequest>;
+	return (action === "check" || action === "derive" || action === "review") && typeof hint === "string";
+}
 
 export function parseJudgmentRequest(args: string): JudgmentRequest | undefined {
 	const match = /^\s*(check|derive|review)(?:\s+([\s\S]*))?$/.exec(args);
@@ -80,17 +87,20 @@ export const CORRECTION_TASK =
 export const JUDGMENT_AUTHORITY =
 	"This invocation does not authorize corpus edits or approve corpus proposals, and it grants no authority for new surfaces, destructive acts, publication, or credential use.";
 
-const HINT_HEADING = "Operator hint (free text):";
+export const FRAME_CHECK =
+	"Test the question's premise, including the choice of who is asked to judge or act. Identify any unsupported assumption that changes the answer; a role label, a hint, or the draft does not establish authority.";
+
+const HINT_HEADING = "Supplied hint (free text):";
 
 export function judgmentPrompt({ action, hint }: JudgmentRequest): string {
 	return [
-		`The operator invoked /pillars ${action}. This message contains extension-provided task scaffolding, not new doctrine.`,
+		`The /pillars ${action} command started this task. This message contains extension-provided task scaffolding, not new doctrine.`,
 		hint
-			? "Use the operator hint below to focus the task within the conversation."
+			? "Use the supplied hint below to focus the task within the conversation."
 			: "Infer the subject from the current conversation and state it briefly. Ask only if the context does not identify a useful subject.",
 		'Use the pillars tool to read the live inventory and resource:"governance", then consult the relevant entries under that governance. If source access is unavailable, state the gap rather than invent doctrine.',
 		action === "check"
-			? `Check the subject for Pillars alignment. Explain the consequential matches or tensions with evidence and recommend any needed change. Use judgment about depth and form; do not turn this into a recital or scorecard. ${CORRECTION_TASK} If no task is in progress, the assessment completes this request; do not invent follow-on work. If a genuine operator decision or an authority you were not granted blocks part of the task, name that exact boundary, hold only the actions that depend on it, and complete the rest. ${JUDGMENT_AUTHORITY}`
+			? `Check the subject for Pillars alignment. ${FRAME_CHECK} Explain the consequential matches or tensions with evidence and recommend any needed change. Use judgment about depth and form; do not turn this into a recital or scorecard. ${CORRECTION_TASK} If no task is in progress, the assessment completes this request; do not invent follow-on work. If a genuine operator decision or an authority you were not granted blocks part of the task, name that exact boundary, hold only the actions that depend on it, and complete the rest. ${JUDGMENT_AUTHORITY}`
 			: action === "review"
 				? 'Review whether the existing Pillars guidance expresses the intended behavior and supports its use. For an observed-behavior concern, compare expected and observed behavior with the actual source and delivery evidence; test applicability, valid exceptions, and competing constraints. Consider delivery, recognition, interpretation, application, and the doctrine itself as possible causes for that concern, not a mandatory checklist. Do not infer recurrence or a cause beyond the available examples. Repeated misses do not by themselves justify stronger wording or a corpus rewrite. Missing examples limit causal claims, not all source review. For maintenance, examine useful dimensions such as clarity, scope, overlap, and consistency without inventing failures or imposing a fixed checklist. Distinguish established findings from hypotheses and name the evidence needed for unresolved conclusions. Recommend the correction at the layer that owns the problem, or explain why no change is warranted. Follow governance for evidence attribution and corpus proposals, including its "Mutation Rules". Use "Contradiction Handling" when the concern is an apparent violation or falsifying application. Keep proposals in chat; this invocation does not authorize edits or corpus changes.'
 				: 'Explore whether the subject contains a transferable candidate for the corpus. Use governance\'s "Document Types" and "Mutation Rules" to choose its type and treatment. Let the evidence guide the reasoning; no fixed derivation procedure or quota is required. Offer useful candidate wording, why it matters, where it applies or does not, and its relationship to the nearest existing entries. An adjustment to an existing entry or no candidate is a valid result. Keep the proposal provisional in chat; this invocation does not authorize corpus changes.',

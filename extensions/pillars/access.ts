@@ -6,7 +6,7 @@ export const ACCESS_DESCRIPTION =
 	'Read the live Pillars corpus or check a draft. Use {} for the inventory, resource for an entry, or draft alone for an assessment. Also use it for explicit requests to apply, derive, review, or revise Pillars. After an unchanged receipt, use {"resource":"inventory"} for the full page. For more source text, pass nextOffset and referenceBodyDigest; restart if the source changed. Use pillars_usage for access counts.';
 /** The system prompt names the moments in the agent's own work; the corpus supplies what each moment needs. */
 export const CONSULT_GUIDANCE =
-	"Use pillars while a judgment can still change: when you frame a task, choose an approach, rule out options, weigh scope or verification, recommend, or repair prose. Match the moment to the inventory and read only relevant entries. Skip routine execution.";
+	"Use pillars while a judgment can still change: when you frame a task, assign a decision, choose an approach, rule out options, weigh scope or verification, recommend, or repair prose. Match the moment to the inventory and read only relevant entries. Skip routine execution.";
 export const GOVERNANCE_GUIDANCE = 'Read resource:"governance" before applying any corpus entry.';
 export const digest = (body: Buffer): string => createHash("sha256").update(body).digest("hex");
 export interface AccessRequest {

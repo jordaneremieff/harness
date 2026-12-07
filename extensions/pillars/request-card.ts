@@ -11,8 +11,6 @@ import type { JudgmentRequest } from "./commands.ts";
 import type { ExportResult } from "./export.ts";
 import { clipRow, disclosureHint, displayText, exportMarkdown, oneLine } from "./presentation.ts";
 
-/** Message type of the task that `/pillars check`, `derive` or `review` sends to the model. */
-export const JUDGMENT_REQUEST_MESSAGE = "pillars-request";
 /** Entry type of the command output that `/pillars` shows in the transcript without model context. */
 export const VIEW_ENTRY = "pillars-view";
 /** Collapsed request cards show at most this many visual body lines under the header. */
@@ -188,7 +186,7 @@ function messageBox(theme: Theme, padding: number, child: Component): Box {
 	return box;
 }
 
-/** The `pillars-request` card: `[pillars] Alignment check requested`, then `/pillars check`, then the operator hint. */
+/** The `pillars-request` card: `[pillars] Alignment check requested`, then `/pillars check`, then the supplied hint. */
 export const renderJudgmentRequestMessage: MessageRenderer = (message, options, theme) => {
 	const content = contentText(message.content);
 	const { label, facts, preview } = requestSummary(message.details);

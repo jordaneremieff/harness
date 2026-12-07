@@ -3,7 +3,13 @@ import { writeSync } from "node:fs";
 import { resolve } from "node:path";
 import { publishSettings, readSettings, type ReadOptions } from "./settings.ts";
 import { fileURLToPath } from "node:url";
-import { type ExtensionAPI, type ExtensionContext, getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	type ExtensionContext,
+	getAgentDir,
+	type ProjectedSessionEntry,
+	VERSION,
+} from "@earendil-works/pi-coding-agent";
 import { int, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
 import {
 	ACCESS_DESCRIPTION,
@@ -25,8 +31,15 @@ import type { PillarsViewState } from "./operator-view.ts";
 import { InputError } from "./input.ts";
 import { createCatalogLookup, readBody, type Resource, resourceById, resourceByPath } from "./catalog.ts";
 import { Collector, utcDay, type DiagnosticNotice } from "./collector.ts";
-import { COMMAND_HELP, commandCompletions, judgmentPrompt, parseJudgmentRequest } from "./commands.ts";
 import {
+	COMMAND_HELP,
+	commandCompletions,
+	JUDGMENT_REQUEST_MESSAGE,
+	judgmentPrompt,
+	parseJudgmentRequest,
+} from "./commands.ts";
+import {
+	commandReadingTurn,
 	DRAFT_GUIDANCE,
 	DraftInputError,
 	draftAssessment,
@@ -34,18 +47,13 @@ import {
 	freshReading,
 	readingAccounting,
 	type ReadingResult,
-	requestText,
+	type ReadingTurn,
+	requestEvidence,
 	splitDraft,
 } from "./draft.ts";
 import { toolDisplay } from "./display.ts";
 import { pillarsDurableContribution } from "./durable.ts";
-import {
-	JUDGMENT_REQUEST_MESSAGE,
-	renderJudgmentRequestMessage,
-	renderViewEntry,
-	VIEW_ENTRY,
-	type ViewEntryData,
-} from "./request-card.ts";
+import { renderJudgmentRequestMessage, renderViewEntry, VIEW_ENTRY, type ViewEntryData } from "./request-card.ts";
 import { CommandSyntaxError, exportLocal, parseCommand } from "./export.ts";
 import {
 	accessEvidence,
@@ -100,6 +108,25 @@ const PillarsUsageParameters = obj(
 	},
 	{ open: false },
 );
+
+function ordinaryReadingTurns({ sourceEntry, messages }: ProjectedSessionEntry): ReadingTurn[] {
+	if (sourceEntry.type === "custom_message") {
+		const message = messages.find((message) => message.role === "custom");
+		if (message === undefined || sourceEntry.customType === "pillars-draft") return [];
+		const command =
+			sourceEntry.customType === JUDGMENT_REQUEST_MESSAGE
+				? commandReadingTurn(sourceEntry.details, message.content === sourceEntry.content)
+				: undefined;
+		return [command ?? { kind: "custom" }];
+	}
+	if (sourceEntry.type !== "message") return [];
+	return messages.flatMap((message): ReadingTurn[] => {
+		if (message.role === "user") return [{ kind: "input", content: message.content }];
+		if (message.role === "assistant" && message.stopReason === "stop")
+			return [{ kind: "reply", content: message.content }];
+		return [];
+	});
+}
 
 export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions = { agentDir: getAgentDir() }): void {
 	const displayPublisher = toolDisplayPublisher(pi);
@@ -297,7 +324,7 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			{ triggerTurn: false },
 		);
 	}
-	/** The session's own model reads the request, the draft and the inventory without this conversation. */
+	/** The session's own model receives a bounded selection from the active projection. */
 	function readDraft(
 		ctx: ExtensionContext,
 		draft: string,
@@ -305,9 +332,7 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		signal: AbortSignal | undefined,
 	): Promise<ReadingResult> {
 		const model = ctx.model;
-		const messages = ctx.sessionManager
-			.getBranch()
-			.flatMap((entry) => (entry.type === "message" && entry.message.role === "user" ? [entry.message] : []));
+		const turns = ctx.sessionManager.buildSessionProjection().entries.flatMap(ordinaryReadingTurns);
 		return freshReading(
 			model === undefined
 				? { reason: "the session has no selected model" }
@@ -317,7 +342,7 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 							message: await ctx.modelRegistry.streamSimple(model, context, streamOptions).result(),
 						}),
 					},
-			{ request: requestText(messages), draft, inventory },
+			{ request: requestEvidence(turns), draft, inventory },
 			signal,
 		);
 	}

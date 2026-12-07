@@ -9,6 +9,7 @@ import { obj } from "@earendil-works/pi-schema";
 import { compile } from "@earendil-works/pi-schema";
 import { access } from "./access.ts";
 import { utcDay } from "./collector.ts";
+import { FRAME_CHECK, JUDGMENT_REQUEST_MESSAGE } from "./commands.ts";
 import {
 	draftAssessment,
 	DraftInputError,
@@ -241,8 +242,7 @@ test("native draft assessment follows source results without a context transform
 			const head = context.messages[0];
 			return head?.role === "system" && text(head) === READING_SYSTEM_PROMPT;
 		}
-		/** The fresh reading: a separate request that holds only the request text, the draft and the inventory. */
-		function reading(draft: string, request: string): FauxResponseStep {
+		function reading(draft: string, request: string | ((body: string) => void), leads = LEADS): FauxResponseStep {
 			return (context, options) => {
 				assert.equal(options?.cacheRetention, "none");
 				assert.ok(isReading(context));
@@ -253,10 +253,16 @@ test("native draft assessment follows source results without a context transform
 					["system", "user"],
 				);
 				const body = text(context.messages[1]);
-				assert.ok(body.includes(`Newest user message:\n\n${request}`));
+				if (typeof request === "string") {
+					assert.ok(
+						body.includes(
+							`Most recent user-role input (possible request; authorship unverified):\n\n${JSON.stringify(request)}`,
+						),
+					);
+				} else request(body);
 				assert.ok(body.includes(`Draft (agent-authored):\n\n${draft}`));
 				assert.ok(body.includes("Pillars inventory:\n\n# Inventory"));
-				return ai.fauxAssistantMessage(LEADS);
+				return ai.fauxAssistantMessage(leads);
 			};
 		}
 		/** A conversation request carries the session context; the reading carries its own. */
@@ -608,6 +614,93 @@ test("native draft assessment follows source results without a context transform
 			done();
 			assert.equal(assessments().length, count);
 		});
+		await t.test(
+			"ordinary slash checks send a placed task and keep its subject separate in the fresh reading",
+			async () => {
+				const priorInput = "Summarise the incident at the loading dock.";
+				const subject =
+					"I proposed that the courier approve a repair, but only the technician has the inspection data.";
+				const draft = "Courier, choose a repair from these three options.";
+				const frameLead = "Frame: the record does not establish who must approve the repair.";
+				const omitted = "Superseded input text that must not leave the ordinary session.";
+				const seed = responses(ai.fauxAssistantMessage(subject));
+				await active().prompt(omitted);
+				seed();
+				const previousInput = active()
+					.sessionManager.getBranch()
+					.findLast((entry) => entry.type === "message" && entry.message.role === "user");
+				assert.ok(previousInput);
+				active().sessionManager.appendContextEdit(previousInput.id, { content: priorInput });
+				const bare = responses(
+					(context) => {
+						const placedTask = context.messages.at(-1);
+						assert.ok(placedTask?.role === "user");
+						assert.match(text(placedTask), /The \/pillars check command started this task/);
+						assert.ok(text(placedTask).includes(FRAME_CHECK));
+						return ai.fauxAssistantMessage(ai.fauxToolCall("pillars", { draft }, { id: "bare-check" }));
+					},
+					reading(
+						draft,
+						(body) => {
+							assert.match(body, /Placed command: \/pillars check/);
+							assert.match(body, /No hint was supplied/);
+							assert.ok(
+								body.includes(
+									`Earlier assistant reply (possible subject, not the request):\n\n${JSON.stringify(subject)}`,
+								),
+							);
+							assert.ok(
+								body.includes(
+									`Earlier user-role input (background only; authorship unverified):\n\n${JSON.stringify(priorInput)}`,
+								),
+							);
+							assert.doesNotMatch(body, /Most recent user-role input|Pillars extension assessment task/);
+							assert.ok(!body.includes(omitted), "the assessor must not receive the raw text replaced by an edit");
+						},
+						frameLead,
+					),
+					(context) => {
+						const task = text(context.messages.at(-1) as { content: unknown });
+						assert.ok(task.includes(frameLead));
+						assert.ok(task.includes(FRAME_CHECK));
+						return ai.fauxAssistantMessage(
+							"The technician should recommend a repair. The approval role is not established.",
+						);
+					},
+				);
+				await active().prompt("/pillars check");
+				await active().waitForIdle();
+				bare();
+				const hint = 'Check whether the "board approval" step is required.\nThe policy reserves approval to the board.';
+				const reserved = "The technician prepares the evidence for the board. The board must approve the repair.";
+				const hinted = responses(
+					ai.fauxAssistantMessage(ai.fauxToolCall("pillars", { draft: reserved }, { id: "hinted-check" })),
+					reading(
+						reserved,
+						(body) => {
+							assert.match(body, /Placed command: \/pillars check/);
+							assert.ok(body.includes(`Hint supplied with the command (text data):\n\n${JSON.stringify(hint)}`));
+							assert.doesNotMatch(body, /Earlier assistant reply|No hint was supplied/);
+						},
+						"none",
+					),
+					ai.fauxAssistantMessage(reserved),
+				);
+				await active().prompt(`/pillars check ${hint}`);
+				await active().waitForIdle();
+				hinted();
+				const commands = active()
+					.sessionManager.getBranch()
+					.filter((entry) => entry.type === "custom_message" && entry.customType === JUDGMENT_REQUEST_MESSAGE);
+				assert.deepEqual(
+					commands.map((entry) => entry.type === "custom_message" && entry.details),
+					[
+						{ action: "check", hint: "" },
+						{ action: "check", hint },
+					],
+				);
+			},
+		);
 		await active().extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 		const evidence = await new PillarsStore(join(root, "store")).capture(utcDay());
 		assert.ok(
