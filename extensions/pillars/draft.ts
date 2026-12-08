@@ -209,7 +209,7 @@ export const READING_SYSTEM_PROMPT = `You are a second reader of another agent's
 
 Identify what the draft responds to using the labelled evidence. A command describes the task, a hint focuses it, and earlier material may explain the subject. Do not promote earlier material to the current request just because the subject or authorship is unclear. ${FRAME_CHECK} If a material problem or gap in the frame could change the recommendation, give one line starting "Frame:" with the reason, even if no inventory entry matches. Do not invent a problem when the frame holds.
 
-The inventory summarises principles, patterns and heuristics. Name an entry only when its guidance could change what the draft concludes, recommends, assigns or asks. Name at most six, most consequential first, one line each: the entry identifier, which is its file name without .md, and what in the draft its guidance could change. Write "none" if there is neither a frame lead nor a matching entry to name. Do not grade, summarise or rewrite the draft.`;
+The inventory summarises principles, patterns and heuristics. Name an entry only when its guidance could change what the draft concludes, recommends, assigns or asks. For a lead about who decides or consents, name a specific mismatch with the stated task. A handoff the draft honours or a grant not authenticated in this excerpt is not, by itself, a mismatch. Name at most six, most consequential first, one line each: the entry identifier, which is its file name without .md, and what in the draft its guidance could change. Write "none" if there is neither a frame lead nor a matching entry to name. Do not grade, summarise or rewrite the draft.`;
 
 interface ReadingInput {
 	readonly request: RequestEvidence;
