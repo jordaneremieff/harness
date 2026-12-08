@@ -20,6 +20,7 @@ import type { Presentation, RevealLevel } from "./reveal.ts";
 import { matchesKey, stripTerminalSequences, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { publishSettings, readSettings } from "./settings.ts";
 import { MarkdownStore } from "./store.ts";
+import { terminalResponse, terminalRevision } from "./terminal-source.ts";
 import { writingOptions } from "./writing-config.ts";
 
 type Connection = () => Promise<LiveConfig | undefined>;
@@ -92,6 +93,16 @@ export function ordinaryOperations(
 				rows: rows.map((document) => ({ kind: "document", document, root })),
 				coverage: `${rows.length} document${rows.length === 1 ? "" : "s"} · ${page.scanned} scanned${page.bounded ? " · scan limit reached" : ""}${page.unreadable ? ` · ${page.unreadable} unreadable, not listed` : ""}`,
 			};
+		},
+		readHere: async (row, viewSignal) => {
+			const signal = AbortSignal.any([viewSignal, lifecycle()]);
+			check(signal);
+			const result =
+				row.kind === "response"
+					? terminalResponse(readOrdinary(source, row.response.entryId, cutoff))
+					: await terminalRevision(root, row.document, signal);
+			check(signal);
+			return result;
 		},
 		read: async (row, viewSignal) => {
 			const signal = AbortSignal.any([viewSignal, lifecycle()]);

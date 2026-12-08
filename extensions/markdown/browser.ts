@@ -21,7 +21,7 @@ interface BrowserOptions<T> {
 	/** Detail content for the selected item; a placeholder while its read runs. Paint performs no read. */
 	detail(item: T | undefined): string;
 	/** Actions for the selected item, re-read at every render and every invocation. */
-	actions(item: T | undefined): readonly Action[];
+	actions(item: T | undefined, host: ViewHost): readonly Action[];
 	readonly scopes: readonly Scope[];
 	/** The active scope, read at every render. */
 	scope(): string;
@@ -51,10 +51,12 @@ class DetailView<T> implements View {
 	private readonly browser: Browser<T>;
 	/** The item's key: the record is re-resolved from the browser's list on every use. */
 	private readonly key: string;
-	constructor(browser: Browser<T>, key: string, title: string) {
+	private readonly host: ViewHost;
+	constructor(browser: Browser<T>, key: string, title: string, host: ViewHost) {
 		this.browser = browser;
 		this.key = key;
 		this.title = title;
+		this.host = host;
 	}
 	/** The listed record this detail shows, or undefined once the key is no longer listed. */
 	private current(): T | undefined {
@@ -77,7 +79,7 @@ class DetailView<T> implements View {
 	}
 	actions(): readonly Action[] {
 		const item = this.current();
-		return item === undefined ? [] : this.browser.actionsOf(item);
+		return item === undefined ? [] : this.browser.actionsOf(item, this.host);
 	}
 	keys(): readonly KeyHint[] {
 		if (this.current() === undefined) return [];
@@ -148,12 +150,12 @@ export class Browser<T> implements View {
 		return this.options.key(item);
 	}
 
-	actionsOf(item: T | undefined): readonly Action[] {
-		return this.options.actions(item);
+	actionsOf(item: T | undefined, host: ViewHost): readonly Action[] {
+		return this.options.actions(item, host);
 	}
 
 	actions(): readonly Action[] {
-		return this.options.actions(this.list.selected);
+		return this.actionsOf(this.list.selected, this.options.host);
 	}
 
 	editing(): boolean {
@@ -167,7 +169,7 @@ export class Browser<T> implements View {
 		}
 		const key = this.options.key(item);
 		const title = plainLine(this.options.line(item, 60, this.theme)).slice(0, 48);
-		this.options.host.push(() => new DetailView(this, key, title || "Detail"));
+		this.options.host.push((host) => new DetailView(this, key, title || "Detail", host));
 	}
 
 	private regions(): Region[] {

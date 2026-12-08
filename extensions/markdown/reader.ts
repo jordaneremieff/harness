@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { matchesKey, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { matchesKey, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { fitLine } from "./frame.ts";
 
 /** One laid-out string: the content it came from, the effective body width, and its lines. */
@@ -33,6 +33,53 @@ function layoutText(
 		: { layout: undefined, lines };
 }
 
+// Remove terminal instructions before width calculation. An unterminated command string has no displayable payload.
+const TERMINAL_SEQUENCES =
+	/(?:\u001b[\]PX^_]|[\u0090\u0098\u009d-\u009f])(?:[^\u0007\u001b\u009c]|\u001b(?!\\))*(?:\u0007|\u009c|\u001b\\|$)|(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|\u001b[ -/]*[0-~]/gu;
+const graphemes = new Intl.Segmenter();
+
+function plainSource(text: string): string {
+	return text
+		.replace(TERMINAL_SEQUENCES, "")
+		.replace(/\r\n/gu, "\n")
+		.replace(/[\p{Cc}\p{Bidi_Control}]/gu, (char) => (char === "\n" ? char : char === "\t" ? "  " : ""));
+}
+
+/** Wrap bounded plain source without a per-character intermediate array for long lines. */
+function wrapPlainLine(line: string, width: number, rows: string[]): void {
+	let start = 0;
+	let startColumn = 0;
+	let column = 0;
+	let boundary = 0;
+	let boundaryColumn = 0;
+	const add = (index: number, columns: number, space: boolean) => {
+		if (column + columns - startColumn > width && index > start) {
+			const breakAtSpace = boundary > start && column + columns - boundaryColumn <= width;
+			const end = breakAtSpace ? boundary : index;
+			rows.push(line.slice(start, end));
+			start = end;
+			startColumn = breakAtSpace ? boundaryColumn : column;
+		}
+		column += columns;
+		if (space) {
+			boundary = index + 1;
+			boundaryColumn = column;
+		}
+	};
+	if (/^[ -~]*$/u.test(line)) {
+		for (let i = 0; i < line.length; i++) add(i, 1, line[i] === " ");
+	} else {
+		for (const { index, segment } of graphemes.segment(line)) add(index, visibleWidth(segment), segment === " ");
+	}
+	rows.push(line.slice(start));
+}
+
+function plainLayout(source: string, width: number): string[] {
+	const rows: string[] = [];
+	for (const line of source.split("\n")) wrapPlainLine(line, width, rows);
+	return rows;
+}
+
 /**
  * Read-only scrolling text. Content is wrapped to the width it is given; the reading position
  * stays while the content key stays the same, so a refresh of the same record does not jump.
@@ -45,12 +92,18 @@ export class Reader {
 	private height = 1;
 	private total = 0;
 	private layout?: TextLayout;
+	private readonly mode: "detail" | "plain";
+
+	/** Plain mode accepts a full source already bounded by the store or response reader. */
+	constructor(mode: "detail" | "plain" = "detail") {
+		this.mode = mode;
+	}
 
 	/** Replace the content. A different `key` starts at the top; the same key keeps the position. */
 	setContent(content: string, key?: string): void {
 		if (key === undefined || key !== this.key) this.offset = 0;
 		this.key = key;
-		this.source = content;
+		this.source = this.mode === "plain" ? plainSource(content) : content;
 	}
 
 	scroll(delta: number): void {
@@ -58,6 +111,11 @@ export class Reader {
 	}
 
 	private lines(width: number): readonly string[] {
+		if (this.mode === "plain") {
+			if (this.layout?.text !== this.source || this.layout.width !== width)
+				this.layout = { text: this.source, width, lines: plainLayout(this.source, Math.max(1, width)) };
+			return this.layout.lines;
+		}
 		const laid = layoutText(this.layout, this.source, width);
 		this.layout = laid.layout;
 		return laid.lines;

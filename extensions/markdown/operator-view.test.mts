@@ -7,6 +7,8 @@ import { Frame, keyMatches, type View, type ViewHost } from "./frame.ts";
 import { type LivePane, PANE_PROTOCOL } from "./live-protocol.ts";
 import { type MarkdownOperations, type MarkdownRow, markdownView } from "./operator-view.ts";
 
+const unexpectedReadHere = async () => assert.fail("Only an explicit Read here action acquires terminal source");
+
 initTheme("dark");
 setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS));
 const theme = {
@@ -29,7 +31,8 @@ const row = (id: string): MarkdownRow => ({
 });
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 function fixture(
-	ops: Omit<MarkdownOperations, "newScratchpad" | "edit"> & Partial<Pick<MarkdownOperations, "newScratchpad" | "edit">>,
+	ops: Omit<MarkdownOperations, "newScratchpad" | "edit" | "readHere"> &
+		Partial<Pick<MarkdownOperations, "newScratchpad" | "edit" | "readHere">>,
 ) {
 	const controller = new AbortController();
 	const notices: string[] = [];
@@ -42,7 +45,12 @@ function fixture(
 		push: () => {},
 	};
 	return {
-		view: markdownView(host, { newScratchpad: async () => "new", edit: async () => "edit", ...ops }),
+		view: markdownView(host, {
+			newScratchpad: async () => "new",
+			edit: async () => "edit",
+			readHere: unexpectedReadHere,
+			...ops,
+		}),
 		controller,
 		notices,
 	};
@@ -79,11 +87,12 @@ test("the view lists prior responses and exposes matching read, recent and publi
 	assert.deepEqual(
 		f.view
 			.actions?.()
-			.slice(0, 6)
+			.slice(0, 7)
 			.map((item) => [item.id, item.key]),
 		[
 			["read", "enter"],
 			["new", "w"],
+			["read-here", "h"],
 			["edit", "e"],
 			["latest", "l"],
 			["recent", "n"],
@@ -133,6 +142,7 @@ test("Enter checks the exact live pane without opening a stored copy or showing 
 					return panes;
 				},
 				read: async () => assert.fail("Live inspection must not open any document"),
+				readHere: unexpectedReadHere,
 				edit: async () => assert.fail("Live inspection must not edit any document"),
 				newScratchpad: async () => "new",
 				latest: async () => {
@@ -313,6 +323,7 @@ test("a cancelled Read ends its pending notice and drops its late result", async
 		open: (host) =>
 			markdownView(host, {
 				load: async () => ({ rows: [row("one"), row("two")], coverage: "2 responses" }),
+				readHere: unexpectedReadHere,
 				read: async (_row, signal) => {
 					readSignal = signal;
 					return new Promise<string>((resolve) => {
@@ -392,6 +403,7 @@ test("a click in More runs the displayed command after the frame shrinks", async
 		open: (host) =>
 			markdownView(host, {
 				load: async () => ({ rows: [row("one"), row("two")], coverage: "2 responses" }),
+				readHere: unexpectedReadHere,
 				read: async () => {
 					calls.push("Read");
 					return "Read";
@@ -428,6 +440,172 @@ test("a click in More runs the displayed command after the frame shrinks", async
 		});
 		await tick();
 		assert.deepEqual(calls, ["Read latest"]);
+	} finally {
+		frame.dispose();
+	}
+});
+
+test("Read here opens from More, strips controls, reaches late text and restores the filtered row", async () => {
+	const width = 40;
+	const height = 19;
+	const calls: string[] = [];
+	const start = "# Literal Markdown\r\n\t  indented";
+	const controls = "A\x1b]52;clipboard\x07B\x1b[2JC\x9b2KD\x90payload\x9cE\x00\x7f\u202eF";
+	const excluded = row("excluded");
+	assert.equal(excluded.kind, "response");
+	excluded.response.preview = "Filtered out";
+	const source = `${start}\n${controls}\n${"abcdefghijklmnopqrstuvwxyz ".repeat(43000)}\n界é END OF SOURCE\n`;
+	const frame = new Frame({
+		theme,
+		target: { id: "session", label: "This session" },
+		expandKey: "ctrl+o",
+		rows: () => height,
+		requestRender: () => {},
+		close: () => assert.fail("Escape returns to the list"),
+		open: (host) =>
+			markdownView(host, {
+				load: async () => ({ rows: [row("one"), row("two"), excluded], coverage: "3 responses" }),
+				read: async (item) => {
+					calls.push(`native:${item.kind === "response" ? item.response.entryId : "document"}`);
+					return "Native read requested.";
+				},
+				readHere: async (item) => {
+					calls.push(item.kind === "response" ? item.response.entryId : "document");
+					return { text: source, completeness: { state: "partial", reason: "aborted" } };
+				},
+				latest: async () => "latest",
+				newScratchpad: async () => "new",
+				edit: async () => "edit",
+			}),
+	});
+	const screen = () => frame.render(width).join("\n");
+	try {
+		await tick();
+		frame.handleInput("/");
+		for (const key of "Preview ") frame.handleInput(key);
+		frame.handleInput("\r");
+		frame.handleInput("\x1b[B");
+		assert.doesNotMatch(screen(), /Filtered out/u);
+		assert.deepEqual(calls, []);
+		frame.handleInput("x");
+		const y = frame.render(width).findIndex((line) => /read here/iu.test(line));
+		assert.ok(y > 0, "the narrow More menu lists Read here");
+		frame.handleMouse({
+			type: "click",
+			button: "left",
+			x: 12,
+			y,
+			screenX: 12,
+			screenY: y,
+			width,
+			height,
+			ctrl: false,
+			alt: false,
+			shift: false,
+		});
+		assert.match(screen(), /Reading exact source/u);
+		await tick();
+		assert.deepEqual(calls, ["two"]);
+		assert.match(screen(), /Response two · partial \(aborted\)/u);
+		assert.match(screen(), /# Literal Markdown/u);
+		assert.match(screen(), /\n {4}indented/u);
+		assert.match(screen(), /ABCDEF/u);
+		assert.doesNotMatch(screen(), /clipboard|payload|[\x00\x1b\x7f-\x9f\u202e]/u);
+		frame.handleInput("\x1b[6~");
+		assert.doesNotMatch(screen(), /Literal Markdown|END OF SOURCE/u);
+		frame.handleInput("\x1b[F");
+		assert.match(screen(), /界é END OF SOURCE/u);
+		frame.handleInput("\x1b[H");
+		assert.match(screen(), /Literal Markdown/u);
+		frame.handleInput("\x1b");
+		assert.match(frame.render(100).join("\n"), /Search +Preview/u);
+		assert.doesNotMatch(screen(), /Filtered out/u);
+		frame.handleInput("\r");
+		await tick();
+		assert.deepEqual(calls, ["two", "native:two"]);
+	} finally {
+		frame.dispose();
+	}
+});
+
+test("Escape cancels pending Read here from a narrow detail and ignores its late result", async () => {
+	let resolveRead!: (value: Awaited<ReturnType<MarkdownOperations["readHere"]>>) => void;
+	let readSignal: AbortSignal | undefined;
+	let requests = 0;
+	const frame = new Frame({
+		theme,
+		target: { id: "session", label: "This session" },
+		expandKey: "ctrl+o",
+		rows: () => 19,
+		requestRender: () => requests++,
+		close: () => assert.fail("The frame remains open"),
+		open: (host) =>
+			markdownView(host, {
+				load: async () => ({ rows: [row("one")], coverage: "1 response" }),
+				read: async () => assert.fail("Read here must not use native Read"),
+				readHere: async (_row, signal) => {
+					readSignal = signal;
+					return new Promise((resolve) => {
+						resolveRead = resolve;
+					});
+				},
+				latest: async () => "latest",
+				newScratchpad: async () => "new",
+				edit: async () => "edit",
+			}),
+	});
+	const screen = () => frame.render(44).join("\n");
+	try {
+		await tick();
+		screen();
+		frame.handleInput("\x1b[C");
+		assert.match(screen(), /Preview only/u);
+		frame.handleInput("h");
+		assert.match(screen(), /Reading exact source/u);
+		assert.equal(readSignal?.aborted, false);
+		frame.handleInput("\x1b");
+		assert.equal(readSignal?.aborted, true);
+		const renders = requests;
+		resolveRead({ text: "LATE SOURCE", completeness: { state: "complete" } });
+		await tick();
+		assert.equal(requests, renders);
+		assert.match(screen(), /Preview only/u);
+		assert.doesNotMatch(screen(), /LATE SOURCE/u);
+		frame.handleInput("\x1b");
+		assert.match(screen(), /1 response/u);
+	} finally {
+		frame.dispose();
+	}
+});
+
+test("Read here refuses an oversized response instead of displaying its preview", async () => {
+	const selected = row("oversized");
+	assert.equal(selected.kind, "response");
+	selected.response.bytes = 2 * 1024 * 1024 + 1;
+	const frame = new Frame({
+		theme,
+		target: { id: "session", label: "This session" },
+		expandKey: "ctrl+o",
+		rows: () => 12,
+		requestRender: () => {},
+		close: () => {},
+		open: (host) =>
+			markdownView(host, {
+				load: async () => ({ rows: [selected], coverage: "1 response" }),
+				read: async () => assert.fail("Read here must not use native Read"),
+				readHere: unexpectedReadHere,
+				latest: async () => "latest",
+				newScratchpad: async () => "new",
+				edit: async () => "edit",
+			}),
+	});
+	try {
+		await tick();
+		frame.render(100);
+		frame.handleInput("h");
+		const screen = frame.render(100).join("\n");
+		assert.match(screen, /Source exceeds the 2 MiB limit\. No text was displayed\./u);
+		assert.doesNotMatch(screen, /Preview oversized/u);
 	} finally {
 		frame.dispose();
 	}

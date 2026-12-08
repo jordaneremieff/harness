@@ -67,6 +67,15 @@ export function panelOperations(host: PanelHost): MarkdownOperations {
 				coverage: publishedCoverage(answer),
 			};
 		},
+		readHere: async (row, signal) => {
+			signal.throwIfAborted();
+			const { terminalResponse, terminalRevision } = await import("./terminal-source.ts");
+			signal.throwIfAborted();
+			if (row.kind === "response")
+				return terminalResponse(await acquireResponse(row.response.entryId, (request) => ask(request, signal), signal));
+			if (!row.root || !row.storeId) throw new Error("The host did not supply a local store identity.");
+			return terminalRevision(row.root, row.document, signal, row.storeId);
+		},
 		read,
 		edit: (row, signal, copy = false) => read(row, signal, true, copy),
 		newScratchpad: async (signal) => {

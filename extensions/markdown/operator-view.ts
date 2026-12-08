@@ -3,7 +3,8 @@ import { Browser } from "./browser.ts";
 import type { LivePane } from "./live-protocol.ts";
 import type { DocumentRow } from "./panel-protocol.ts";
 import { Reader } from "./reader.ts";
-import type { ResponseRow } from "./responses.ts";
+import { type ResponseRow, SOURCE_BYTES } from "./responses.ts";
+import type { TerminalSource } from "./terminal-source.ts";
 
 export type MarkdownScope = "recent" | "published";
 type Scope = MarkdownScope | "live";
@@ -15,6 +16,7 @@ export interface MarkdownOperations {
 	load(scope: MarkdownScope, signal: AbortSignal): Promise<{ rows: MarkdownRow[]; coverage: string }>;
 	listLive?(signal: AbortSignal): Promise<LivePane[]>;
 	read(row: MarkdownRow, signal: AbortSignal): Promise<string>;
+	readHere(row: MarkdownRow, signal: AbortSignal): Promise<TerminalSource>;
 	latest(signal: AbortSignal): Promise<string>;
 	newScratchpad(signal: AbortSignal): Promise<string>;
 	edit(row: MarkdownRow, signal: AbortSignal, copy?: boolean): Promise<string>;
@@ -86,6 +88,53 @@ function inspectPane(host: ViewHost, selected: LivePane, list: NonNullable<Markd
 		render: (width, height) => reader.render(width, height, host.theme),
 		handleInput: (input) => reader.handleInput(input),
 		keys: () => [{ keys: ["up", "down", "pageUp", "pageDown"], label: "scroll" }],
+	};
+}
+
+function sourceHeading(row: MarkdownRow, completeness: TerminalSource["completeness"]): string {
+	const identity =
+		row.kind === "response"
+			? `Response ${row.response.entryId}`
+			: `${plainLine(row.document.title)} · ${row.document.id} · revision ${row.document.revision}`;
+	if (completeness?.state === "complete")
+		return `${identity} · ${completeness.reason === "tool-use" ? "text before tool calls" : "complete"}`;
+	if (completeness?.state !== "partial") return identity;
+	const { reason } = completeness;
+	const detail = reason === "length" || reason === "aborted" || reason === "error" ? ` (${reason})` : "";
+	return `${identity} · partial${detail}`;
+}
+
+function readHere(host: ViewHost, row: MarkdownRow, read: MarkdownOperations["readHere"]): View {
+	const reader = new Reader("plain");
+	reader.setContent("Reading exact source…");
+	const acquire = async () => {
+		try {
+			const bytes = row.kind === "response" ? row.response.bytes : row.document.bytes;
+			if (bytes > SOURCE_BYTES) throw new Error("Source exceeds the 2 MiB limit. No text was displayed.");
+			const result = await read(row, host.signal);
+			if (host.signal.aborted) return;
+			reader.setContent(`${sourceHeading(row, result.completeness)}\n\n${result.text}`);
+		} catch (error) {
+			if (host.signal.aborted) return;
+			reader.setContent(`Read here unavailable: ${errorText(error)}`);
+		}
+		host.requestRender();
+	};
+	void acquire();
+	return {
+		title: "Read here",
+		render: (width, height) => reader.render(width, height, host.theme),
+		handleInput: (input) => reader.handleInput(input),
+		handleMouse: (event) => {
+			if (event.type !== "wheel" || !event.wheelDelta || event.shift || event.alt || event.ctrl) return undefined;
+			reader.scroll(Math.trunc(event.wheelDelta));
+			return { handled: true };
+		},
+		keys: () => [
+			{ keys: ["up", "down"], label: "scroll" },
+			{ keys: ["pageUp", "pageDown"], label: "page" },
+			{ keys: ["home", "end"], label: "jump" },
+		],
 	};
 }
 
@@ -182,7 +231,11 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 			if (row?.kind === "pane") host.push((child) => inspectPane(child, row.pane, list));
 		},
 	});
-	const documentActions = (row: MarkdownRow | undefined, disabled?: string): [Action, ...Action[]] => {
+	const documentActions = (
+		target: ViewHost,
+		row: MarkdownRow | undefined,
+		disabled?: string,
+	): [Action, ...Action[]] => {
 		const needsSelection = disabled ?? (row ? undefined : "Select a response or document");
 		const run = (mode: "read" | "edit" | "copy") => {
 			if (!row) return;
@@ -197,6 +250,16 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 			disabled: needsSelection,
 			run: () => run("read"),
 		};
+		const here: Action = {
+			id: "read-here",
+			label: "Read here",
+			key: "h",
+			primary: true,
+			disabled: needsSelection,
+			run: () => {
+				if (row) target.push((child) => readHere(child, row, operations.readHere));
+			},
+		};
 		const edit: Action = {
 			id: "edit",
 			label: row?.kind === "response" ? "Edit a Copy" : "Edit",
@@ -205,16 +268,20 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 			disabled: needsSelection,
 			run: () => run("edit"),
 		};
-		if (row?.kind !== "document") return [read, edit];
-		return [read, edit, { id: "copy", label: "Edit a Copy", key: "c", disabled, run: () => run("copy") }];
+		if (row?.kind !== "document") return [read, here, edit];
+		return [read, here, edit, { id: "copy", label: "Edit a Copy", key: "c", disabled, run: () => run("copy") }];
 	};
-	const selectionActions = (row: BrowserRow | undefined, disabled?: string): [Action, ...Action[]] => {
+	const selectionActions = (
+		target: ViewHost,
+		row: BrowserRow | undefined,
+		disabled?: string,
+	): [Action, ...Action[]] => {
 		if (state.scope === "live" && listLive) return [paneAction(row, listLive, disabled)];
-		return documentActions(row?.kind === "pane" ? undefined : row, disabled);
+		return documentActions(target, row?.kind === "pane" ? undefined : row, disabled);
 	};
-	const actions = (row: BrowserRow | undefined): Action[] => {
+	const actions = (row: BrowserRow | undefined, target: ViewHost): Action[] => {
 		const disabled = busy ? "A document action is in progress" : undefined;
-		const [read, ...edits] = selectionActions(row, disabled);
+		const [read, ...itemActions] = selectionActions(target, row, disabled);
 		const latest: Action = {
 			id: "latest",
 			label: "Read latest",
@@ -236,7 +303,7 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 				disabled,
 				run: () => void perform((signal) => operations.newScratchpad(signal)),
 			},
-			...edits,
+			...itemActions,
 			...(!listLive ? [latest] : []),
 			{
 				id: "recent",
@@ -283,9 +350,9 @@ export function markdownView(host: ViewHost, operations: MarkdownOperations, sta
 			if (row.kind === "pane")
 				return `${describePane(row.pane)}\n\nInspect pane checks this exact view again without opening a copy.`;
 			if (row.kind === "document")
-				return `${plainLine(row.document.title)}\n${row.document.id} · revision ${row.document.revision} · ${row.document.bytes} bytes\n\nRead opens the saved document. Edit creates a private editing session; Save appends a revision. Edit a Copy leaves this document unchanged.`;
+				return `${plainLine(row.document.title)}\n${row.document.id} · revision ${row.document.revision} · ${row.document.bytes} bytes\n\nRead opens the native reader. Read here shows this revision in the terminal. Edit creates a private editing session; Save appends a revision. Edit a Copy leaves this document unchanged.`;
 			const response = row.response;
-			return `Response ${response.entryId} · ${response.bytes} bytes\n${response.completeness.state}${response.completeness.reason ? ` (${response.completeness.reason})` : ""} · response state, not task acceptance\n\nPreview only:\n${plainLine(response.preview)}\n\nRead acquires the complete response by entry identity. Edit a Copy preserves this captured response.`;
+			return `Response ${response.entryId} · ${response.bytes} bytes\n${response.completeness.state}${response.completeness.reason ? ` (${response.completeness.reason})` : ""} · response state, not task acceptance\n\nPreview only:\n${plainLine(response.preview)}\n\nRead opens the native reader. Read here shows all retained text from this entry in the terminal. Edit a Copy preserves this captured response.`;
 		},
 		actions,
 		scopes: [

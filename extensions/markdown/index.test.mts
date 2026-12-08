@@ -71,6 +71,84 @@ for (const event of ["session_before_switch", "session_before_fork", "session_be
 	});
 }
 
+test("ordinary Read here uses retained branch entries and pinned revisions without writes or live access", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "markdown-read-here-"));
+	const environment = { PI_MARKDOWN_DIR: process.env.PI_MARKDOWN_DIR, PI_HARNESS_FILE: process.env.PI_HARNESS_FILE };
+	process.env.PI_MARKDOWN_DIR = join(root, "store");
+	process.env.PI_HARNESS_FILE = join(root, "harness.json");
+	try {
+		const response = (id: string, parentId: string | null, text: string) => ({
+			type: "message",
+			id,
+			parentId,
+			timestamp: new Date().toISOString(),
+			message: fauxAssistantMessage(text, { stopReason: "length" }),
+		});
+		const exact = "Original assistant text\n\nLast line after the preview";
+		const entries = new Map([
+			["old", response("old", null, exact)],
+			["listed", response("listed", "old", "Most recent listed")],
+			["sibling", response("sibling", "old", "Unlisted sibling")],
+		]);
+		let leaf = "listed";
+		const sessionManager = {
+			getLeafId: () => leaf,
+			getSessionId: () => "session",
+			getCwd: () => root,
+			getEntry: (id: string) => entries.get(id),
+		};
+		const lifecycle = new AbortController();
+		const operations = ordinaryOperations(
+			{ mode: "tui", sessionManager } as unknown as ExtensionContext,
+			() => lifecycle.signal,
+			"pane",
+			async () => assert.fail("Read here must not acquire a live connection"),
+		);
+		const signal = new AbortController().signal;
+		const rows = (await operations.load("recent", signal)).rows;
+		assert.equal(rows.length, 2);
+		leaf = "sibling";
+		assert.deepEqual(await operations.readHere(rows[1], signal), {
+			text: exact,
+			completeness: { state: "partial", reason: "length" },
+		});
+		assert.equal(rows[0].kind, "response");
+		await assert.rejects(
+			operations.readHere({ kind: "response", response: { ...rows[0].response, entryId: "sibling" } }, signal),
+			/not visible.*captured branch/u,
+		);
+		assert.deepEqual(await readdir(root), [], "reading a retained answer does not create a store");
+		const store = new MarkdownStore(process.env.PI_MARKDOWN_DIR);
+		const input = (title: string, source: string) => ({
+			title,
+			source,
+			contentOrigin: { kind: "tool" as const, capturedAt: new Date().toISOString() },
+		});
+		const first = await store.create(input("First", "# First\n\nOnly revision one"));
+		const [published] = (await operations.load("published", signal)).rows;
+		await store.update(first.document.id, 1, input("Second", "Only revision two"));
+		assert.deepEqual(await operations.readHere(published, signal), {
+			text: first.source,
+			completeness: { state: "complete" },
+		});
+		const getter = t.mock.method(MarkdownStore.prototype, "get", async () => {
+			lifecycle.abort();
+			return first;
+		});
+		await assert.rejects(operations.readHere(published, signal), /abort/iu);
+		assert.equal(getter.mock.callCount(), 1);
+		assert.equal(signal.aborted, false);
+		assert.deepEqual(await readdir(join(store.root, "snapshots")), []);
+		assert.deepEqual(await readdir(join(store.root, "opens")), []);
+	} finally {
+		for (const [key, value] of Object.entries(environment)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("headless commands notify without session messages or stdout and resolve both stored collections", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "markdown-command-"));
 	const environment = {
