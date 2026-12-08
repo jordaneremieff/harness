@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { createAgentObservationSource, type AgentObservationHost } from "./agent-observation.ts";
 import { AgentTasksView } from "./agent-tasks.ts";
-import { theme, turn } from "./dashboard-test-fixture.mts";
+import { deferred, theme, turn } from "./dashboard-test-fixture.mts";
 import type { TasksFrame } from "./live-frames.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 const frame: TasksFrame = {
@@ -26,6 +27,53 @@ const frame: TasksFrame = {
 		conversations: [2],
 	})),
 };
+it("task counts distinguish pending, partial, complete live, and retained observations", async () => {
+	const id = "00000000-0000-4000-8000-000000000001";
+	const attachment = deferred<() => void>();
+	let publish: Parameters<AgentObservationHost["observeLive"]>[2] | undefined;
+	const source = createAgentObservationSource({
+		list: async () => assert.fail("Tasks does not read the roster"),
+		snapshot: async () => assert.fail("Tasks does not read the transcript"),
+		subscribeRoster: () => () => {},
+		observeLive: (_id, scope, listener) => {
+			assert.equal(scope, "tasks");
+			publish = listener;
+			return attachment.promise;
+		},
+	});
+	const view = new AgentTasksView({ theme, id, source });
+	const shown = () => view.render(100, 5).join("\n");
+	const empty = { ...frame, storageId: id, tasks: [] };
+	try {
+		assert.match(shown(), /TASKS +unread[\s\S]*Reading the live task graph/u);
+		await view.refresh();
+		assert.match(shown(), /TASKS +observation unavailable[\s\S]*No live task observation is available/u);
+		assert.doesNotMatch(shown(), /0 tasks|no live host|No live tasks/u);
+		assert.ok(publish);
+		publish({ ...empty, coverage: { complete: false, live: true } }, true, "live");
+		attachment.resolve(() => {});
+		await turn();
+		assert.match(shown(), /TASKS +live · partial · 0 shown/u);
+		assert.doesNotMatch(shown(), /No live tasks/u);
+		publish({ ...empty, revision: 2 }, true, "live");
+		await turn();
+		assert.match(shown(), /TASKS +live · 0 tasks[\s\S]*No live tasks/u);
+		publish({ ...empty, revision: 2 }, false, "retired");
+		await turn();
+		assert.match(shown(), /TASKS +last observed · 0 tasks[\s\S]*No tasks in the last observation/u);
+		assert.doesNotMatch(shown(), /No live tasks|no live host/iu);
+		const nonEmpty = { ...empty, revision: 3, tasks: [frame.tasks[0]] };
+		publish(nonEmpty, true, "live");
+		await turn();
+		publish(nonEmpty, false, "retired");
+		await turn();
+		assert.match(shown(), /TASKS +last observed · 1 task[\s\S]*turn · running/u);
+		assert.doesNotMatch(shown(), /no live host/iu);
+	} finally {
+		view.dispose();
+		source.releaseTasks();
+	}
+});
 it("subscription reads do not retry attachments and explicit refresh stops after disposal", async () => {
 	let notify = () => {};
 	const refreshed: string[] = [];

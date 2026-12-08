@@ -395,13 +395,11 @@ it("aborts a result read when another conversation is selected", async () => {
 
 it("follows the live frame without a status read and shows unestablished evidence explicitly", async () => {
 	const observed: AgentObservationSource = source([lead({ state: "working" })]);
+	const damaged = { ...openItem(), note: 42 } as unknown as OpenWorkView;
 	let frame = conversationFrame({
 		storageId: STORAGE,
 		revision: 3,
-		status: {
-			...conversationFrame().status,
-			openWork: [openItem({ unavailable: true }), { requestId: "broken" }] as unknown as OpenWorkView[],
-		},
+		status: { ...conversationFrame().status, openWork: [openItem({ unavailable: true }), damaged] },
 	});
 	observed.frame = () => frame;
 	observed.availability = () => ({ state: "live" }) as ReturnType<AgentObservationSource["availability"]>;
@@ -421,7 +419,7 @@ it("follows the live frame without a status read and shows unestablished evidenc
 		await settle();
 		let screen = shown(f);
 		assert.equal(reads, 0, "a live frame supplies the items");
-		assert.match(screen, /1 open · 0 closed · live · 1 item could not be read/u);
+		assert.match(screen, /1 item could not be read · readable: 1 open, 0 closed · live/u);
 		assert.match(screen, /↳ not established · other-storage:/u);
 		assert.match(
 			screen,
@@ -433,25 +431,93 @@ it("follows the live frame without a status read and shows unestablished evidenc
 		assert.match(shown(f), /No committed fact establishes its state: the producer/u);
 		assert.match(shown(f), /is in another storage/u);
 		assert.match(shown(f), /enter read result/u, "a dependency that is not established still reads its result");
-		frame = { ...frame, revision: 4, status: { ...frame.status, openWork: [closedItem("retained")] } };
+		frame = { ...frame, revision: 4, status: { ...frame.status, openWork: [damaged] } };
 		screen = shown(f);
+		assert.match(screen, /1 item could not be read · live/u);
+		assert.match(screen, /No readable declared work items/u);
+		assert.doesNotMatch(screen, /0 open|0 closed|No declared work is open or retained/u);
+
+		frame = { ...frame, revision: 5, status: { ...frame.status, openWork: [] } };
+		screen = shown(f);
+		assert.match(screen, /0 open · 0 closed · live/u);
+		assert.match(screen, /No declared work is open or retained/u);
+		assert.doesNotMatch(screen, /could not be read|readable:/u);
+
+		frame = { ...frame, revision: 6, status: { ...frame.status, openWork: [closedItem("retained")] } };
+		screen = shown(f);
+		assert.match(screen, /0 open · 1 closed · live/u);
 		assert.match(screen, /✓ done · Combine the survey and the/u, "a newer frame replaces the items");
 		assert.match(screen, /↳ final report · kept for reading/u);
+		assert.doesNotMatch(screen, /could not be read|readable:/u);
 		assert.equal(reads, 0);
 	} finally {
 		f.ui.dispose();
 	}
 });
 
-it("names a status read failure and a final report that is not retained", async () => {
-	let fail = true;
+it("a retained dependency state note does not contradict the producer's closed result", async () => {
+	const item = openItem({ unavailable: false });
+	const dependency = { ...item.dependencies[0], state: "state-note" as const, requestId: "remote-task" };
+	const { sessionId, submissionId, requestId } = dependency;
+	const calls: unknown[] = [];
+	const observed = source([lead()]);
+	const f: Fixture = fixture(156, 40, observed, {
+		forms: (target) =>
+			formsHost(target, f.state, observed, f.calls, {
+				status: async () => ({ conversation: { openWork: [{ ...item, dependencies: [dependency] }] } }),
+				inspect: async (input) => {
+					calls.push(input);
+					return {
+						view: "result",
+						sessionId,
+						conversationId: 4,
+						submissionId,
+						requestId,
+						status: "done",
+						answer: "State note: work continues.",
+						work: {
+							state: "closed",
+							answer: "state-note",
+							finalReport: {
+								requestId: "work-final:4:remote-task",
+								ownerId: STORAGE,
+								status: "done",
+								delivery: "parked",
+								read: { tool: "agent_inspect", view: "result", sessionId, submissionId, finalReport: true, offset: 0 },
+							},
+						},
+						usage: { models: {}, tools: {} },
+					};
+				},
+			}),
+	});
+	try {
+		await settle();
+		press(f, "w");
+		await settle();
+		press(f, DOWN);
+		const before = shown(f);
+		assert.match(before, /answered with a state note, not a final result/u);
+		assert.match(before, /The note does not establish/u);
+		assert.doesNotMatch(before, /still open|still to come/u);
+		press(f, "\r");
+		await settle();
+		assert.deepEqual(calls, [{ view: "result", sessionId, submissionId, requestId }]);
+		assert.match(shown(f), /declared work that closed \(done\)/u);
+	} finally {
+		f.ui.dispose();
+	}
+});
+
+it("distinguishes a failed status read from an empty observation and a report that is not retained", async () => {
+	let status: "empty" | "unavailable" | "closed" = "unavailable";
 	const observed = source([lead()]);
 	const f: Fixture = fixture(140, 40, observed, {
 		forms: (target) =>
 			formsHost(target, f.state, observed, f.calls, {
 				status: async () => {
-					if (fail) throw new Error("storage busy");
-					return { conversation: { openWork: [closedItem("absent")] } };
+					if (status === "unavailable") throw new Error("storage busy");
+					return { conversation: { openWork: status === "empty" ? [] : [closedItem("absent")] } };
 				},
 				inspect: async () => ({
 					view: "result",
@@ -468,8 +534,17 @@ it("names a status read failure and a final report that is not retained", async 
 		await settle();
 		press(f, "w");
 		await settle();
+		assert.match(shown(f), /The declared work could not be read: storage busy/u);
+		status = "empty";
+		press(f, "r");
+		await settle();
+		assert.match(shown(f), /No declared work is open or retained/u);
+		status = "unavailable";
+		press(f, "r");
+		await settle();
 		assert.match(shown(f), /The declared work could not be read: storage busy · r reads again/u);
-		fail = false;
+		assert.doesNotMatch(shown(f), /No declared work is open or retained/u);
+		status = "closed";
 		press(f, "r");
 		await settle();
 		press(f, DOWN, "\r");

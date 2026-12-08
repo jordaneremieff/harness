@@ -243,24 +243,31 @@ export class AgentTasksView {
 
 	private headerLine(width: number): string {
 		const frame = this.frame;
-		const count = frame?.tasks.length ?? 0;
-		const coverage = frame === undefined ? "unread" : frame.coverage.live ? "live" : "no live host";
-		return this.fitLine(
-			`${this.theme.fg("accent", this.theme.bold("TASKS"))}  ${count} ${count === 1 ? "task" : "tasks"} · ${coverage}`,
-			width,
-		);
+		let facts: string;
+		if (this.error !== undefined) facts = "read failed";
+		else if (frame === undefined) facts = "unread";
+		else {
+			const count = frame.tasks.length;
+			const { live, complete } = frame.coverage;
+			const source = live ? "live" : "last observed";
+			if (!complete) facts = !live && count === 0 ? "observation unavailable" : `${source} · partial · ${count} shown`;
+			else facts = `${source} · ${count} ${count === 1 ? "task" : "tasks"}`;
+		}
+		return this.fitLine(`${this.theme.fg("accent", this.theme.bold("TASKS"))}  ${facts}`, width);
 	}
 
 	private emptyLine(width: number): string {
 		if (this.error !== undefined) return this.fitLine(this.theme.fg("error", this.error), width);
 		const frame = this.frame;
 		if (frame !== undefined && frame.tasks.length > 0) return "".padEnd(width);
-		const text =
-			frame === undefined
-				? "Reading the live task graph…"
-				: frame.coverage.live
-					? "No live tasks · unfinished work only; completed results stay in the conversation"
-					: "No live host · stored agents stay cold until a host owns their storage";
+		let text: string;
+		if (frame === undefined) text = "Reading the live task graph…";
+		else if (!frame.coverage.complete)
+			text = frame.coverage.live
+				? "No task rows received in this partial observation."
+				: "No live task observation is available.";
+		else if (!frame.coverage.live) text = "No tasks in the last observation.";
+		else text = "No live tasks · unfinished work only; completed results stay in the conversation";
 		return this.fitLine(this.theme.fg("muted", text), width);
 	}
 

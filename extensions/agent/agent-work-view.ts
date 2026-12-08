@@ -120,7 +120,7 @@ function dependencyWords(dependency: OpenWorkDependencyView): {
 		return {
 			label: "state note",
 			meaning:
-				"Its producer answered with a state note: the producer's own declared work is still open, so its result is still to come.",
+				"Its producer answered with a state note, not a final result. The note does not establish the producer's current work state.",
 			color: "accent",
 		};
 	if (dependency.unavailable !== undefined)
@@ -299,12 +299,12 @@ export class WorkView implements View {
 			detail: (row) => (row === undefined ? "" : workDetail(row, host.target.id)),
 			actions: (row) => this.rowActions(row),
 			status: () => this.statusText(),
-			empty: () =>
-				this.mode === "unread"
-					? this.error
-						? ""
-						: "Reading the declared work…"
-					: "No declared work is open or retained for this conversation.",
+			empty: () => {
+				if (this.error) return "";
+				if (this.mode === "unread") return "Reading the declared work…";
+				if (this.unreadable) return "No readable declared work items.";
+				return "No declared work is open or retained for this conversation.";
+			},
 		});
 		if (!this.sync()) void this.read();
 	}
@@ -356,16 +356,22 @@ export class WorkView implements View {
 		}
 	}
 
+	private countFacts(): string[] {
+		const open = this.items.filter((item) => item.state === "open").length;
+		const counts = [`${open} open`, `${this.items.length - open} closed`];
+		if (this.unreadable === 0) return counts;
+		const unreadable = `${this.unreadable} ${this.unreadable === 1 ? "item" : "items"} could not be read`;
+		return this.items.length === 0 ? [unreadable] : [unreadable, `readable: ${counts.join(", ")}`];
+	}
+
 	private statusText(): string {
 		if (this.error) return `${this.error} · r reads again`;
 		if (this.mode === "unread") return "";
-		const open = this.items.filter((item) => item.state === "open").length;
-		const facts = [`${open} open`, `${this.items.length - open} closed`];
+		const facts = this.countFacts();
 		const at = this.observedAt === undefined ? "" : ` ${dashboardClock(this.observedAt)}`;
 		if (this.mode === "live") facts.push("live");
 		else if (this.mode === "kept") facts.push(`last live${at}; r reads again`);
 		else facts.push(this.reading ? "reading…" : `read${at}`);
-		if (this.unreadable) facts.push(`${this.unreadable} ${this.unreadable === 1 ? "item" : "items"} could not be read`);
 		return facts.join(" · ");
 	}
 
