@@ -45,7 +45,13 @@ import { CommunicationViewSchema } from "./communication.ts";
 import { STORAGE_STATUS_ID_PATTERN } from "./storage-status.ts";
 import { ProviderBlockFactSchema } from "./provider-block-facts.ts";
 import { ResultReferenceSchema } from "./result-schema.ts";
-import { FinalReportFactSchema, FinalReportReadSchema, OpenWorkViewSchema } from "./open-work-schema.ts";
+import {
+	FinalReportFactSchema,
+	FinalReportReadSchema,
+	OpenWorkViewSchema,
+	PresentedWorkSchema,
+	presentWorkReads,
+} from "./open-work-schema.ts";
 
 const string = str();
 const boolean = bool();
@@ -317,7 +323,7 @@ const timerStatusRow = obj({
 /** A question that a conversation asked an ordinary primary, with no reply or non-reply notice yet. */
 const OpenQuestionStatusSchema = obj({ question: string, sessionId: string, at: count, excerpt: opt(string) });
 
-export const ConversationStatusSchema = obj({
+const conversationStatusProperties = {
 	providerBlock: opt(ProviderBlockFactSchema),
 	conversationId: id,
 	identity: string,
@@ -383,7 +389,19 @@ export const ConversationStatusSchema = obj({
 	openWork: opt(arr(OpenWorkViewSchema)),
 	forkSource: opt(obj({ conversationId: id, at: id })),
 	ownerTaskId: opt(id),
+};
+export const ConversationStatusSchema = obj(conversationStatusProperties);
+const PresentedConversationStatusSchema = obj({
+	...conversationStatusProperties,
+	openWork: opt(arr(PresentedWorkSchema)),
 });
+
+export function presentSelectedWorkReads(value: unknown): unknown {
+	if (!value || typeof value !== "object" || !("conversation" in value)) return value;
+	const { conversation } = value;
+	if (!matchesSchema(ConversationStatusSchema, conversation) || conversation.openWork === undefined) return value;
+	return { ...value, conversation: { ...conversation, openWork: conversation.openWork.map(presentWorkReads) } };
+}
 
 const compactionFailure = obj({ trigger: compactionTrigger, errorMessage: opt(string), at: opt(string) });
 const autoRetry = obj({ attempt: count, maxAttempts: count, delayMs: count, errorMessage: string });
@@ -676,7 +694,12 @@ const awarenessProperties = {
 	/** Tool-only: the selected conversation's open questions to ordinary primaries, read in its own host. */
 	questions: opt(arr(OpenQuestionStatusSchema, { maxItems: 16 })),
 };
-const singleProperties = { ...singlePayload, conversations: absent, createdAgents: absent, coverage: absent };
+const singleProperties = {
+	conversation: PresentedConversationStatusSchema,
+	conversations: absent,
+	createdAgents: absent,
+	coverage: absent,
+};
 const pluralProperties = {
 	...pluralPayload,
 	storageId: string,

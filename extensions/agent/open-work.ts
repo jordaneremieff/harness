@@ -44,7 +44,9 @@ import {
 	parseAgentWorkInput,
 	type AgentWorkInput,
 	type DependencyMark,
+	dependencyInspectCall,
 	type FinalReportDelivery,
+	presentWorkReads,
 	type FinalReportRead,
 	type OpenWorkDependencyView,
 	type OpenWorkDetails,
@@ -589,7 +591,7 @@ async function dependencyFact(
 }
 
 const NO_ADMITTED_RESULT =
-	"the producer is in another storage and no result of this dependency was admitted into this conversation; read it with the inspect call";
+	"the producer is in another storage and no result of this dependency was admitted into this conversation";
 
 /** Marks of the declaring conversation, and facts that a caller read from producers of other storages. */
 type DependencyEvidence = {
@@ -612,16 +614,12 @@ async function dependencyViews(
 		const fact = (await dependencyFact(reader, storageId, reference)) ?? evidence.facts?.get(dependencyKey(reference));
 		const marked = fact === undefined ? markedState(evidence.arrivals, reference) : undefined;
 		const unavailable = fact === undefined ? (marked === undefined ? NO_ADMITTED_RESULT : undefined) : fact.unavailable;
+		const selectors = copyReference(reference);
 		views.push({
-			...copyReference(reference),
+			...selectors,
 			state: fact === undefined ? (marked ?? "open") : dependencyState(fact),
 			...(unavailable === undefined ? {} : { unavailable }),
-			inspect: {
-				tool: "agent_inspect",
-				view: "result",
-				sessionId: reference.sessionId,
-				submissionId: reference.submissionId,
-			},
+			inspect: dependencyInspectCall({ sessionId: selectors.sessionId, submissionId: selectors.submissionId }),
 		});
 	}
 	return views;
@@ -796,8 +794,9 @@ export async function openWorkCheckInLines(
 	})) {
 		const state =
 			dependency.unavailable === undefined ? dependency.state : `${dependency.state} (${dependency.unavailable})`;
+		const { tool, ...selectors } = dependencyInspectCall(dependency);
 		lines.push(
-			`Dependency ${dependency.sessionId} submission ${dependency.submissionId}: ${state}. Read: agent_inspect view: result, sessionId ${dependency.sessionId}, submissionId ${dependency.submissionId}.`,
+			`Dependency ${dependency.sessionId} submission ${dependency.submissionId}: ${state}. Read: ${tool}(${JSON.stringify(selectors)}).`,
 		);
 	}
 	return lines;
@@ -1167,7 +1166,7 @@ export async function executeAgentWork(
 		if ("error" in declared) return workError(declared.error);
 		return workResult(`${CONTINUE_LEAD[declared.change]}${results.length === 0 ? NO_DEPENDENCY_LEAD : ""}`, {
 			action: "continue",
-			item: declared.item,
+			item: presentWorkReads(declared.item),
 		});
 	}
 	const { request, status, message } = input;
@@ -1185,7 +1184,7 @@ export async function executeAgentWork(
 			: `${finalReportLabel(retained, request)} is retained for ${completed.item.replyTo}.`;
 	return workResult(lead, {
 		action: "complete",
-		item: completed.item,
+		item: presentWorkReads(completed.item),
 		requestId: request,
 		status: retained,
 		deduped: completed.deduped,

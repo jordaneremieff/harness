@@ -20,9 +20,14 @@ import {
 import { onStoredCommit } from "./commit-observation.ts";
 import { deliveryPendingCount, retainedReportRequest, storeDeliveryRow } from "./delivery-store.ts";
 import { acknowledgeReports } from "./durable-controls.ts";
-import { readInspection, RESULT_PAGE_BYTES, RESULT_PAGE_UNITS } from "./durable-observation.ts";
+import { readConversationStatus, readInspection, RESULT_PAGE_BYTES, RESULT_PAGE_UNITS } from "./durable-observation.ts";
 import { readableControlText } from "./control-result.ts";
-import { InspectToolOutputSchema } from "./observation-schema.ts";
+import {
+	ConversationStatusSchema,
+	InspectToolOutputSchema,
+	presentSelectedWorkReads,
+	StatusToolOutputSchema,
+} from "./observation-schema.ts";
 import { fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
 import { inputEntry } from "./input-entry.ts";
 import {
@@ -43,6 +48,7 @@ import {
 	finalReportRead,
 	finalReportRequestId,
 	finalReportToItself,
+	notifyLateDependencies,
 	openWorkCheckInLines,
 	openWorkItems,
 	openWorkStatus,
@@ -794,6 +800,60 @@ it("reads a dependency of another storage from the marks of admitted deliveries"
 		],
 		"a late state-note receipt does not lower the state",
 	);
+});
+
+it("offers the declared selectors when a dependency is read in another storage", async (t) => {
+	const { harness, conversation } = await fixture(t);
+	const remote = await fixture(t);
+	const owner = await harness.commit((tx) => placed(tx, conversation.id, route()), context);
+	const sessionId = "storage-b";
+	const submit = (request: string) =>
+		remote.harness.commit((tx) => placed(tx, remote.conversation.id, route(request)), context);
+	const first = await submit("first");
+	await remote.harness.commit((tx) => answered(tx, remote.conversation.id, first), context);
+	const second = await submit("second");
+	await remote.harness.commit((tx) => answered(tx, remote.conversation.id, second), context);
+
+	const offer = async (requestId?: string) => {
+		const reference = { sessionId, submissionId: second, ...(requestId === undefined ? {} : { requestId }) };
+		const declared = await executeAgentWork(
+			{ action: "continue", results: [reference], note: "Read the result" },
+			{ harness, storageId: STORAGE, conversationId: conversation.id, now: 10 },
+			context,
+		);
+		assert.equal(declared.isError, undefined);
+		assert.ok(matchesSchema(AgentWorkOutputSchema, declared.details));
+		const raw = await readConversationStatus(harness, STORAGE, conversation.id, {}, context);
+		assert.ok(matchesSchema(ConversationStatusSchema, raw));
+		const wire = raw.openWork?.[0].dependencies[0];
+		assert.equal(wire?.requestId, requestId);
+		assert.ok(wire && !Object.hasOwn(wire.inspect, "requestId"));
+		const projected = presentSelectedWorkReads({ conversation: raw });
+		assert.ok(matchesSchema(StatusToolOutputSchema, projected) && "conversation" in projected);
+		const shown = projected.conversation;
+		assert.ok(shown && "openWork" in shown && shown.openWork);
+		const { tool, ...selectors } = shown.openWork[0].dependencies[0].inspect;
+		assert.deepEqual(selectors, { view: "result", ...reference });
+		assert.deepEqual(declared.details.item.dependencies[0].inspect, shown.openWork[0].dependencies[0].inspect);
+		const call = `${tool}(${JSON.stringify(selectors)})`;
+		const lines = await harness.commit((tx) => openWorkCheckInLines(tx, STORAGE, conversation.id, "task-a"), context);
+		assert.ok(lines.at(-1)?.endsWith(`Read: ${call}.`));
+		return { call, read: () => readInspection(remote.harness, sessionId, remote.conversation, selectors, context) };
+	};
+
+	const conflicting = await offer("first");
+	await assert.rejects(conflicting.read, /select different native submissions/u);
+	const matched = await offer("second");
+	const page = await matched.read();
+	assert.ok(matchesSchema(InspectToolOutputSchema, page) && "requestId" in page && page.requestId === "second");
+	const notice = await harness.commit(async (tx) => {
+		await notifyLateDependencies(tx, conversation.id, STORAGE, [
+			{ sessionId, submissionId: second, requestId: "second", state: "arrived" },
+		]);
+		return retainedReportRequest(tx, STORAGE, `result-ready:${owner}:${sessionId}:${second}`);
+	}, context);
+	assert.ok(notice?.message.endsWith(`Read: ${matched.call}`));
+	assert.deepEqual(await (await offer()).read(), page);
 });
 
 it("keeps a mark that arrived before the declaration", async (t) => {

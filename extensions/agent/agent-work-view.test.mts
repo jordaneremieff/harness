@@ -249,6 +249,7 @@ it("opens Work with w, reads an arrived dependency, then reads the exact final r
 			sessionId: scenario.surveyId,
 			view: "result",
 			submissionId: scenario.surveyInput,
+			requestId: "child-survey",
 		});
 		press(f, "\x1b");
 		assert.equal(f.ui.focus.inspector, "Work");
@@ -519,7 +520,7 @@ function openItem(options: { unavailable?: boolean } = {}): OpenWorkView {
 					? {}
 					: {
 							unavailable:
-								"the producer is in another storage and no result of this dependency was admitted into this conversation; read it with the inspect call",
+								"the producer is in another storage and no result of this dependency was admitted into this conversation",
 						}),
 				inspect: { tool: "agent_inspect", view: "result", sessionId: "other-storage:4", submissionId: 9 },
 			},

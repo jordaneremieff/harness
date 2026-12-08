@@ -15,6 +15,7 @@ import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui"
 import { dashboardClock } from "./dashboard-time.ts";
 import { ResultOutputSchema } from "./observation-schema.ts";
 import {
+	dependencyInspectCall,
 	type FinalReportDelivery,
 	type FinalReportRead,
 	type OpenWorkDependencyView,
@@ -257,7 +258,7 @@ function workDetail(row: WorkRow, target: string): string {
 			`Session: ${dependency.sessionId}`,
 			`Submission: ${dependency.submissionId}`,
 			...(dependency.requestId === undefined ? [] : [`Request: ${dependency.requestId}`]),
-			`Read: ${callText(dependency.inspect)}`,
+			`Read: ${callText(dependencyInspectCall(dependency))}`,
 			"",
 			"Enter reads its result. A read neither acknowledges nor withdraws its delivery.",
 		].join("\n");
@@ -408,7 +409,7 @@ export class WorkView implements View {
 			pagedReader(child, this.source, {
 				kind: "answer",
 				title: `Result ${dependency.sessionId} #${dependency.submissionId}`,
-				call: exactCall(dependency.inspect),
+				call: exactCall(dependencyInspectCall(dependency)),
 			}),
 		);
 	}

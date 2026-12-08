@@ -106,6 +106,7 @@ import {
 	InspectToolOutputSchema,
 	StatusToolOutputSchema,
 	StatusToolInputSchema,
+	presentSelectedWorkReads,
 	structuredObservation,
 } from "./observation-schema.ts";
 import type { PrimaryIntentClaim } from "./primary-channel.ts";
@@ -1217,7 +1218,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				selfId ? { id: selfId, cwd: ctx.cwd, reportedUsage } : undefined,
 				selection,
 			);
-			if (sessionId === undefined || input.detail === true) return value;
+			if (sessionId === undefined) return value;
+			if (input.detail === true) return presentSelectedWorkReads(value);
 			return projectSelectedStatus(value);
 		},
 	);

@@ -1,10 +1,10 @@
 /**
  * Public shapes of declared background work: the `agent_work` parameters and result, the item view of a
- * status read, and the dependency marks of a delivery. Schema-only: this module and its imports load no
- * Durable runtime, so an ordinary session can read these shapes.
+ * status read, and the dependency marks of a delivery. This module and its imports load no
+ * Durable runtime, so an ordinary session can also use these shapes.
  */
 import { arr, bool, int, lit, obj, opt, str, union, type Schema, type Static } from "@earendil-works/pi-schema";
-import { ResultReferenceSchema } from "./result-schema.ts";
+import { type ResultReference, ResultReferenceSchema } from "./result-schema.ts";
 import { matchesSchema } from "./schema-check.ts";
 
 export const WORK_DEPENDENCY_LIMIT = 16;
@@ -117,19 +117,25 @@ export function parseDependencyMarks(value: unknown): DependencyMark[] {
 	return value.map(({ sessionId, submissionId, requestId, state }) => ({ sessionId, submissionId, requestId, state }));
 }
 
-const OpenWorkDependencySchema = obj({
+const dependencyProperties = {
 	sessionId: str({ minLength: 1, maxLength: 256 }),
 	submissionId: submissionNumber,
 	requestId: opt(requestText),
 	state: union([lit("open"), lit("state-note"), lit("arrived")]),
 	/** Present when no committed fact of the producer and no admitted delivery supplied the state. */
 	unavailable: opt(str()),
-	inspect: obj({
-		tool: lit("agent_inspect"),
-		view: lit("result"),
-		sessionId: str({ minLength: 1, maxLength: 256 }),
-		submissionId: submissionNumber,
-	}),
+};
+const dependencyReadProperties = {
+	tool: lit("agent_inspect"),
+	view: lit("result"),
+	sessionId: identityText,
+	submissionId: submissionNumber,
+};
+// The host reports the full reference separately from the read fields; callers use the reference to make a call.
+const OpenWorkDependencySchema = obj({ ...dependencyProperties, inspect: obj(dependencyReadProperties) });
+const PresentedDependencySchema = obj({
+	...dependencyProperties,
+	inspect: obj({ ...dependencyReadProperties, requestId: opt(requestText) }),
 });
 export type OpenWorkDependencyView = Static<typeof OpenWorkDependencySchema>;
 
@@ -168,7 +174,7 @@ export const FinalReportFactSchema = obj({
 	read: FinalReportReadSchema,
 });
 
-export const OpenWorkViewSchema = obj({
+const workViewProperties = {
 	requestId: requestText,
 	submissionId: submissionNumber,
 	requester: identityText,
@@ -191,9 +197,37 @@ export const OpenWorkViewSchema = obj({
 			read: FinalReportReadSchema,
 		}),
 	),
+};
+export const OpenWorkViewSchema = obj({
+	...workViewProperties,
 	dependencies: arr(OpenWorkDependencySchema, { maxItems: WORK_DEPENDENCY_LIMIT }),
 });
 export type OpenWorkView = Static<typeof OpenWorkViewSchema>;
+export const PresentedWorkSchema = obj({
+	...workViewProperties,
+	dependencies: arr(PresentedDependencySchema, { maxItems: WORK_DEPENDENCY_LIMIT }),
+});
+
+export function dependencyInspectCall({ sessionId, submissionId, requestId }: ResultReference) {
+	return {
+		tool: "agent_inspect" as const,
+		view: "result" as const,
+		sessionId,
+		submissionId,
+		...(requestId === undefined ? {} : { requestId }),
+	};
+}
+
+/** Use the full reference supplied by the host to construct a call for the reader. */
+export function presentWorkReads(item: OpenWorkView): Static<typeof PresentedWorkSchema> {
+	return {
+		...item,
+		dependencies: item.dependencies.map((dependency) => ({
+			...dependency,
+			inspect: dependencyInspectCall(dependency),
+		})),
+	};
+}
 
 const FinalReportSchema = obj({
 	sourceId: str(),
@@ -204,7 +238,7 @@ const FinalReportSchema = obj({
 });
 export const AgentWorkOutputSchema = obj({
 	action: union([lit("continue"), lit("complete")]),
-	item: OpenWorkViewSchema,
+	item: PresentedWorkSchema,
 	requestId: opt(requestText),
 	status: opt(union([lit("done"), lit("failed"), lit("stopped"), lit("reset")])),
 	/** True when the item was already closed and this call returned the retained close. */

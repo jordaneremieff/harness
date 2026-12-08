@@ -186,6 +186,7 @@ import {
 	InspectToolOutputSchema,
 	StatusToolOutputSchema,
 	StatusToolInputSchema,
+	presentSelectedWorkReads,
 	structuredObservation,
 	nativeStructuredObservation,
 	ControlObjectOutputSchema,
@@ -2868,9 +2869,10 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		const local = parsed.value;
 		const open = local === undefined ? [] : ((await api.snapshot(NativeQuestionsDoc, local, context))?.open ?? []);
 		if (args.detail === true) {
-			if (open.length === 0) return result;
+			const value = presentSelectedWorkReads(result.details);
+			if (open.length === 0) return publicStatus(value);
 			return publicStatus({
-				...(result.details as Record<string, unknown>),
+				...(value as Record<string, unknown>),
 				questions: open.map((item) => ({
 					question: item.id,
 					sessionId: item.peer,
