@@ -139,6 +139,320 @@ function fixture(
 	return { core, store, transport };
 }
 
+const anchor = "block:55555555-5555-4555-8555-555555555555";
+const otherWindow = "window:66666666-6666-4666-8666-666666666666";
+const madeSplit = "split:77777777-7777-4777-8777-777777777777";
+const placeContext = { ...context, callId: "place" };
+const placeRequest = { op: "place", recordId: context.callId, target: { window, block: anchor } } as const;
+
+async function detachedFixture(options?: Parameters<typeof fixture>[0]) {
+	const f = fixture(options);
+	const live = {
+		present: true,
+		sourceSession: session,
+		sourceWindow: null as string | null,
+		windows: [
+			{ window_id: window, focused_block_id: anchor, layers: [{ kind: "tiled", layout: { block_id: anchor } }] },
+		] as Record<string, unknown>[],
+	};
+	f.transport.handler = (method, data) => {
+		if (method === "session.new_block") return reply({ block_id: block, revision: 1 });
+		if (method === "target.resolve" && (data.queries as string[])[0] === block)
+			return reply({
+				results: [
+					live.present
+						? {
+								status: "resolved",
+								target: {
+									kind: "block",
+									session_id: live.sourceSession,
+									block_id: block,
+									window_id: live.sourceWindow,
+								},
+							}
+						: { status: "not_found" },
+				],
+			});
+		if (method === "session.view")
+			return reply({ session_id: session, active_window_id: window, windows: live.windows });
+		if (method === "session.move_block") {
+			live.sourceWindow = window;
+			live.windows[0].layers = [
+				{
+					kind: "tiled",
+					layout: {
+						split: {
+							split_id: madeSplit,
+							direction: "horizontal",
+							before: { block_id: anchor },
+							after: { block_id: block },
+						},
+					},
+				},
+			];
+			return reply({ created_split_id: madeSplit, revision: 2 });
+		}
+		return undefined;
+	};
+	const created = await f.core.execute(
+		{ op: "create", kind: "detached", label: "hidden", target: { session } },
+		context,
+	);
+	return { ...f, live, created };
+}
+
+test("detached creation and placement keep one block claim and issue no focus or window creation", async () => {
+	const f = await detachedFixture();
+	assert.equal(f.created.outcome, "created");
+	assert.equal(f.created.target?.windowId, undefined);
+	assert.deepEqual(f.created.effects.resources, [{ kind: "block", blockId: block, sessionId: session }]);
+	assert.equal(f.store.state.records[0].operation, "create:detached");
+	assert.equal(
+		(
+			await f.core.execute(
+				{ op: "inspect", view: "process", target: { session, block } },
+				{ ...context, callId: "inspect" },
+			)
+		).ok,
+		true,
+	);
+	const placed = await f.core.execute(placeRequest, placeContext);
+	assert.equal(placed.outcome, "placed");
+	assert.equal(placed.effects.state, "confirmed");
+	assert.deepEqual(placed.effects.resources, []);
+	assert.equal(placed.target?.blockId, block);
+	assert.equal(placed.target?.windowId, window);
+	assert.deepEqual(placed.data, {
+		recordId: context.callId,
+		windowId: window,
+		anchorId: anchor,
+		acknowledged: true,
+		race: "Rex does not make the check and move atomic. A concurrent change to the layout, zoom, or server is possible.",
+		splitId: madeSplit,
+		focusUnchanged: true,
+	});
+	assert.equal((await f.core.execute(placeRequest, placeContext)).effects.state, "none");
+	assert.equal((await f.core.execute(placeRequest, { ...placeContext, callId: "retry" })).effects.state, "none");
+	assert.deepEqual(
+		f.transport.calls.filter((call) => call.method === "session.move_block").map((call) => call.data),
+		[{ session_id: session, block_id: block, anchor_block_id: anchor, direction: "horizontal", side: "after" }],
+	);
+	assert.equal(
+		f.transport.calls.some(
+			({ args, method }) => args.includes("do") || method?.includes("zoom") || method?.includes("new_window"),
+		),
+		false,
+	);
+	assert.equal(f.store.state.records.filter((record) => record.resources.length).length, 1);
+	assert.equal(
+		(await f.core.execute({ op: "cleanup", recordId: context.callId }, { ...context, callId: "cleanup" })).ok,
+		true,
+	);
+});
+
+test("place refuses another caller and a closed claim, and detached creation refuses layout selectors", async () => {
+	const f = await detachedFixture();
+	const count = f.transport.calls.length;
+	assert.equal((await f.core.execute(placeRequest, { ...placeContext, ownerId: "other" })).effects.state, "none");
+	f.store.state = changeOwnership(f.store.state, context.callId, { phase: "closed" });
+	assert.equal((await f.core.execute(placeRequest, placeContext)).effects.state, "none");
+	assert.equal(f.transport.calls.length, count);
+	for (const target of [{ session, window }, { source: "focus" as const }])
+		assert.equal(
+			(await f.core.execute({ op: "create", kind: "detached", label: "refused", target }, context)).effects.state,
+			"none",
+		);
+	assert.equal(f.transport.calls.length, count);
+});
+
+test("place refuses active zooms, moved and floating anchors, and closed or moved sources before dispatch", async (t) => {
+	const cases: [string, (f: Awaited<ReturnType<typeof detachedFixture>>) => void][] = [
+		[
+			"tiled zoom",
+			(f) => {
+				f.live.windows[0].zoomed_block_id = anchor;
+			},
+		],
+		[
+			"tiled zoom behind floating focus",
+			(f) => {
+				f.live.windows[0].tiled_zoomed_block_id = anchor;
+			},
+		],
+		[
+			"floating zoom",
+			(f) => {
+				f.live.windows[0].zoomed_block_id = "block:88888888-8888-4888-8888-888888888888";
+			},
+		],
+		[
+			"zoom elsewhere in session",
+			(f) => {
+				f.live.windows.push({ window_id: otherWindow, zoomed_block_id: anchor, layers: [] });
+			},
+		],
+		[
+			"moved anchor",
+			(f) => {
+				f.live.windows[0].window_id = otherWindow;
+			},
+		],
+		[
+			"closed anchor",
+			(f) => {
+				f.live.windows[0].layers = [];
+			},
+		],
+		[
+			"floating anchor",
+			(f) => {
+				f.live.windows[0].layers = [{ kind: "floating", layout: { block_id: anchor } }];
+			},
+		],
+		[
+			"closed source",
+			(f) => {
+				f.live.present = false;
+			},
+		],
+		[
+			"source in another session",
+			(f) => {
+				f.live.sourceSession = otherSession;
+			},
+		],
+		[
+			"source in a window",
+			(f) => {
+				f.live.sourceWindow = otherWindow;
+			},
+		],
+		[
+			"source attached since lookup",
+			(f) => {
+				f.live.windows.push({ window_id: otherWindow, layers: [{ kind: "tiled", layout: { block_id: block } }] });
+			},
+		],
+	];
+	for (const [name, change] of cases)
+		await t.test(name, async () => {
+			const f = await detachedFixture();
+			change(f);
+			const response = await f.core.execute(placeRequest, placeContext);
+			assert.equal(response.ok, false);
+			assert.equal(response.effects.state, "none");
+			assert.equal(
+				f.transport.calls.some((call) => call.method === "session.move_block"),
+				false,
+			);
+			assert.equal(f.store.state.records[0].phase, "confirmed");
+			assert.equal(f.store.state.records[1]?.phase ?? "confirmed", "confirmed");
+		});
+});
+
+test("place retains uncertain effects without a second claim and blocks duplicate moves after races or transport failure", async (t) => {
+	for (const variant of ["stale_layout", "readback_failure", "rpc_refusal", "timeout", "restart_after"] as const)
+		await t.test(variant, async () => {
+			const f = await detachedFixture();
+			const old = f.transport.handler;
+			let moveCalls = 0;
+			const rejected: CliResult = { ...reply({}), exitCode: 1, stderr: "server did not accept the request" };
+			const failMove: Partial<Record<typeof variant, () => CliResult>> = {
+				rpc_refusal: () => rejected,
+				timeout: () => ({ ...rejected, outcome: "timeout", exitCode: null }),
+				stale_layout: () => {
+					f.live.sourceWindow = otherWindow;
+					return reply({ created_split_id: madeSplit });
+				},
+			};
+			f.transport.handler = (method, data, call) => {
+				if (method === "session.move_block") {
+					moveCalls++;
+					return failMove[variant]?.() ?? old?.(method, data, call);
+				}
+				if (variant === "readback_failure" && method === "session.view" && moveCalls) return rejected;
+				return old?.(method, data, call);
+			};
+			const transportRun = f.transport.run.bind(f.transport);
+			f.transport.run = (args, call) =>
+				variant === "restart_after" && moveCalls && args.includes("whoami")
+					? Promise.resolve(reply({ endpoint: "unix:///launch", host_id: "launch-host", instance_id: "restarted" }))
+					: transportRun(args, call);
+			const unverified = await f.core.execute(placeRequest, placeContext);
+			assert.equal(unverified.outcome, "placement_unverified");
+			assert.equal(unverified.effects.state, "unknown");
+			assert.equal(
+				(unverified.data as { acknowledged: boolean }).acknowledged,
+				variant !== "rpc_refusal" && variant !== "timeout",
+			);
+			assert.match((unverified.data as { race: string }).race, /does not make the check and move atomic/);
+			assert.deepEqual(
+				f.store.state.records.map((record) => [record.phase, record.resources.length]),
+				[
+					["confirmed", 1],
+					["unknown", 0],
+				],
+			);
+			assert.match(f.store.state.records[1].note ?? "", /Inspect detached claim create/);
+			assert.equal((await f.core.execute(placeRequest, { ...placeContext, callId: "retry" })).ok, false);
+			assert.equal(moveCalls, 1);
+		});
+});
+
+test("place refuses a changed server instance at final preflight", async () => {
+	const f = await detachedFixture();
+	const transportRun = f.transport.run.bind(f.transport);
+	let identityReads = 0;
+	f.transport.run = (args, call) =>
+		args.includes("whoami") && ++identityReads === 2
+			? Promise.resolve(reply({ endpoint: "unix:///launch", host_id: "launch-host", instance_id: "restarted" }))
+			: transportRun(args, call);
+	const response = await f.core.execute(placeRequest, placeContext);
+	assert.equal(response.effects.state, "none");
+	assert.match(response.error ?? "", /identity changed/);
+	assert.equal(
+		f.transport.calls.some((call) => call.method === "session.move_block"),
+		false,
+	);
+});
+
+test("an in-flight placement receipt blocks another move and cannot be released", async () => {
+	const f = await detachedFixture({ isCallActive: (_owner, callId) => callId === placeContext.callId });
+	const old = f.transport.handler;
+	let started!: () => void;
+	let finished!: () => void;
+	const entered = new Promise<void>((resolve) => {
+		started = resolve;
+	});
+	const gate = new Promise<void>((resolve) => {
+		finished = resolve;
+	});
+	f.transport.handler = async (method, data, call) => {
+		if (method === "session.move_block") {
+			started();
+			await gate;
+		}
+		return old?.(method, data, call);
+	};
+	const first = f.core.execute(placeRequest, placeContext);
+	await entered;
+	try {
+		const second = await f.core.execute(placeRequest, { ...placeContext, callId: "concurrent" });
+		assert.equal(second.effects.state, "none");
+		assert.match(second.error ?? "", /unresolved placement/);
+		const release = await f.core.execute(
+			{ op: "reconcile", recordId: placeContext.callId, release: true, note: "Release test" },
+			{ ...context, callId: "release" },
+		);
+		assert.equal(release.effects.state, "none");
+		assert.match(release.error ?? "", /move producer is active/);
+	} finally {
+		finished();
+	}
+	assert.equal((await first).outcome, "placed");
+	assert.equal(f.transport.calls.filter((call) => call.method === "session.move_block").length, 1);
+});
+
 /** A JSON response whose UTF-8 bytes equal the requested size. */
 function sizedReply(bytes: number): CliResult {
 	const base = JSON.stringify({ padding: "" });

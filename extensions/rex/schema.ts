@@ -17,6 +17,7 @@ import {
 	type Validator,
 } from "@earendil-works/pi-schema";
 import type { RexRequest } from "./core.ts";
+import { exactPlacementAnchor } from "./placement.ts";
 
 const text = (maxLength = 4096) => str({ minLength: 1, maxLength });
 /** Enumerations use `enum` so every provider declaration keeps a plain object root without schema unions. */
@@ -62,7 +63,7 @@ export const requestVariants = {
 	rex_terminal: [
 		variant({
 			op: choice("create"),
-			kind: choice("session", "window", "split", "float"),
+			kind: choice("session", "window", "split", "float", "detached"),
 			label: text(128),
 			command: opt(arr(str({ maxLength: 16384 }), { minItems: 1, maxItems: 64 })),
 			cwd: opt(text()),
@@ -178,6 +179,7 @@ export const requestVariants = {
 			),
 			...page,
 		}),
+		variant({ op: choice("place"), recordId: text(1024) }),
 		variant({
 			op: choice("cleanup"),
 			recordId: text(1024),
@@ -195,6 +197,12 @@ const requestRules: Partial<Record<RexToolName, (request: Record<string, unknown
 		request.op === "input" && request.text === undefined && request.keys === undefined
 			? "input requires text or keys"
 			: undefined,
+	rex_owned: (request) => {
+		if (request.op !== "place") return undefined;
+		if (!exactPlacementAnchor(request.target))
+			return "place requires target.window and target.block with full IDs and no other selectors";
+		return undefined;
+	},
 };
 const SELECTORS = ["op", "kind", "condition"] as const;
 const validators = new WeakMap<Schema, Validator>();
@@ -399,7 +407,7 @@ export const toolSpecs = [
 		label: "Rex terminal",
 		parameters: declaration(requestVariants.rex_terminal),
 		description:
-			"Create a caller-owned session, window, split or float (op create with kind and label). In ordinary Pi, a float that covers your conversation moves beside it when an answer or dialog needs attention, unless focused, moved, resized or kept floating. Inspect structure, recent output, child process or program status (op inspect with view), or deliver text and keys (op input). Creation and input mutate Rex. Delivery does not prove execution.",
+			"Create a caller-owned session, window, split, float or detached terminal (op create with kind and label). Detached work runs in a session without a window. In ordinary Pi, a float that covers your conversation moves beside it when an answer or dialog needs attention, unless focused, moved, resized or kept floating. Inspect structure, recent output, child process or program status (op inspect with view), or deliver text and keys (op input). Creation and input mutate Rex. Delivery does not prove execution.",
 	},
 	{
 		name: "rex_wait",
@@ -420,7 +428,7 @@ export const toolSpecs = [
 		label: "Rex owned work",
 		parameters: declaration(requestVariants.rex_owned),
 		description:
-			"List caller claims (op owned), read current presence, direct-child state, status and recent output without changing claims (observe), check uncertain effects (reconcile), or close still-present owned blocks (cleanup with exact recordId). Without recordId or phase, pages include open claims only. Rename and focus do not transfer ownership.",
+			"List caller claims (op owned), read current presence, direct-child state, status and recent output without changing claims (observe), check uncertain effects (reconcile), or close still-present owned blocks (cleanup with exact recordId). On request, place an owned detached terminal to the right of a tiled anchor (op place with its recordId and full target.window and target.block IDs). Without recordId or phase, pages include open claims only. Rename and focus do not transfer ownership.",
 	},
 	{
 		name: "rex_status",

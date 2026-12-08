@@ -95,10 +95,15 @@ test("the provider declaration accepts exactly the union of its operation shapes
 
 test("runtime validation enforces each operation shape", () => {
 	const session = "session:00000000-0000-0000-0000-000000000001";
+	const anchor = {
+		window: "window:00000000-0000-0000-0000-000000000003",
+		block: "block:00000000-0000-0000-0000-000000000004",
+	};
 	const accepted: Array<[keyof typeof requestVariants, unknown]> = [
 		["rex_environment", { op: "environment" }],
 		["rex_environment", { op: "resolve", kind: "block", query: "editor", target: { session, source: "explicit" } }],
 		["rex_terminal", { op: "create", kind: "session", label: "repl", command: ["node"], shell: "none" }],
+		["rex_terminal", { op: "create", kind: "detached", label: "repl", target: { session } }],
 		["rex_terminal", { op: "inspect", view: "capture", maxBytes: 4096 }],
 		["rex_terminal", { op: "input", keys: ["enter"] }],
 		["rex_terminal", { op: "input", text: "ls\n", observe: true }],
@@ -114,6 +119,7 @@ test("runtime validation enforces each operation shape", () => {
 		["rex_owned", { op: "observe", recordId: "call-1", maxBytes: 1024, timeoutMs: 1000 }],
 		["rex_owned", { op: "observe", phase: "pending", offset: 1, limit: 4 }],
 		["rex_owned", { op: "reconcile", recordId: "call-1", release: true, note: "handled" }],
+		["rex_owned", { op: "place", recordId: "call-1", target: anchor }],
 		["rex_owned", { op: "cleanup", recordId: "call-1", forget: true }],
 		["rex_status", { op: "snapshot", timeoutMs: 1000 }],
 		["rex_status", { op: "unbind", timeoutMs: 1000 }],
@@ -197,6 +203,11 @@ test("runtime validation enforces each operation shape", () => {
 		["rex_native", { op: "native", kind: "action", method: "m" }, /\/action missing/],
 		["rex_native", { op: "native", kind: "catalog", method: "m" }, /method applies only to kind describe, api$/],
 		["rex_native", { op: "native", kind: "catalog", limit: 101 }, /\/limit/],
+		["rex_owned", { op: "place", target: anchor }, /\/recordId missing/],
+		["rex_owned", { op: "place", recordId: "x" }, /requires target\.window and target\.block/],
+		["rex_owned", { op: "place", recordId: "x", target: { ...anchor, block: "logs" } }, /with full IDs/],
+		["rex_owned", { op: "place", recordId: "x", target: { ...anchor, source: "focus" } }, /no other selectors/],
+		["rex_owned", { op: "place", recordId: "x", target: { ...anchor, server: "other" } }, /no other selectors/],
 		["rex_owned", { op: "cleanup" }, /\/recordId missing/],
 		["rex_owned", { op: "cleanup", recordId: "" }, /\/recordId/],
 		["rex_owned", { op: "cleanup", recordId: "x", release: true }, /release applies only to op reconcile$/],
@@ -204,11 +215,15 @@ test("runtime validation enforces each operation shape", () => {
 		["rex_owned", { op: "reconcile", phase: "closed" }, /phase applies only to op owned, observe$/],
 		["rex_owned", { op: "owned", phase: "open" }, /\/phase/],
 		["rex_owned", { op: "reconcile", limit: 5 }, /\/limit/],
-		["rex_owned", { op: "observe", target: { session } }, /target applies only to op owned, reconcile, cleanup$/],
+		[
+			"rex_owned",
+			{ op: "observe", target: { session } },
+			/target applies only to op owned, reconcile, place, cleanup$/,
+		],
 		["rex_owned", { op: "observe", recover: true }, /recover applies only to op reconcile$/],
 		["rex_owned", { op: "observe", maxBytes: 16385 }, /\/maxBytes/],
 		["rex_owned", { op: "observe", limit: 5 }, /\/limit/],
-		["rex_owned", { op: "forget", recordId: "x" }, /op must be one of owned, observe, reconcile, cleanup/],
+		["rex_owned", { op: "forget", recordId: "x" }, /op must be one of owned, observe, reconcile, place, cleanup/],
 		["rex_status", { op: "status" }, /op must be one of snapshot, bind, unbind/],
 		["rex_status", { op: "snapshot", target: { block: "" } }, /\/target\/block/],
 		["rex_status", { op: "snapshot", timeoutMs: 0 }, /\/timeoutMs/],

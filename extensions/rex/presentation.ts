@@ -381,6 +381,7 @@ function progress(name: string, request: Fields): string {
 	if (name === "rex_wait") return "Observing the terminal…";
 	if (request.op === "input") return "Delivering input…";
 	if (request.op === "create") return "Requesting a terminal…";
+	if (request.op === "place") return "Checking the anchor and detached terminal…";
 	if (name === "rex_native" && ["api", "lua", "action"].includes(field(request, "kind")))
 		return "Waiting for the Rex CLI…";
 	if (request.op === "reconcile" || request.op === "cleanup") return "Checking owned resources…";
@@ -408,6 +409,8 @@ const OUTCOMES: Readonly<Record<string, string>> = {
 	observation_incomplete: "Observation is incomplete",
 	observed: "Read current observations of owned records",
 	observer_ended: "The event source ended before the condition was established",
+	placed: "Verified the same terminal beside the requested anchor",
+	placement_unverified: "The move's effects are not established",
 	reconciled: "Checked retained claims against current resource presence",
 	reconciliation_incomplete: "Some retained claims lack conclusive resource observations",
 	resolved: "Resolved the Rex target",
@@ -497,9 +500,15 @@ function evidenceRows(
 	}
 	if (code === "environment") return environmentRows(data);
 	if (name === "rex_status") return statusRows(data).map((text) => row(text, "toolOutput"));
+	if (code === "placed" || code === "placement_unverified") return placementRows(data);
 	if (name === "rex_owned") return ownershipRows(receipt, data).map((text) => row(text, "toolOutput"));
 	const error = field(data, "captureError");
 	return error ? [row(redact(error), "warning")] : [];
+}
+function placementRows(data: Fields): Row[] {
+	const claim = field(data, "recordId");
+	const race = field(data, "race");
+	return [...(claim ? [row(`block claim ${claim}`)] : []), ...(race ? [row(race, "warning")] : [])];
 }
 function outcomeText(name: string, code: string, data: Fields, page: string): string {
 	if (code === "cancelled") return "Cancelled";

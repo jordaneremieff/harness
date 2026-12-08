@@ -95,6 +95,35 @@ split; the result reports remaining or unchecked zoom. Keep the returned target
 and effect record ID. Creation proves neither visibility nor readiness. Cleanup
 of the last block in a floating layer leaves layer removal to Rex.
 
+### Work without a window
+
+Use `rex_terminal` with `op: "create"`, `kind: "detached"`, a `label` and the
+intended session. The terminal runs in that session but belongs to no window.
+Detached creation does not take layout or focus options. Keep the returned block
+ID for inspect, capture, wait and input. Keep the creation `effects.recordId`
+for owned observation and cleanup.
+
+Place the same block only on request. Resolve the named anchor first with
+`rex_environment`, then call `rex_owned` with `op: "place"`, the creation
+`recordId`, and its full `target.window` and `target.block` IDs. The anchor must
+still be tiled in the specified window of the original session. No label, focus,
+other server or replacement anchor is selected during placement. The call
+refuses any observed zoom in that session. It requests one split to the right
+and sends no focus, unzoom or client action.
+
+The server has no atomic check-and-move method. Another actor can change the
+anchor, the source, or zoom after the check; Rex can end a zoom if one starts in
+that gap. A `placed` result verifies the acknowledged split beside the exact
+anchor in a subsequent layout read. It does not prove that a client displayed
+it or that the layout stayed unchanged. `placement_unverified` reports an
+uncertain effect and whether Rex acknowledged the request. Inspect the original
+claim and the current layout, not just the move receipt. The original claim
+still owns the block, and cleanup follows its full ID. The move receipt claims
+no resources. Until an uncertain receipt is resolved explicitly, the extension
+refuses another move for that claim; it does not replay the move.
+
+### Terminal input
+
 Select `inspect` before `input`. Supply `text`, `keys` or both. Key names use `+`
 for modifiers, as in `ctrl+c` or `shift+left`, not `C-c`. `observe: true` adds a
 subsequent summary, separate from the delivery receipt. Acknowledgement proves
@@ -220,7 +249,7 @@ resources). Finished claims are `closed`, `released` or `confirmed` without
 resources. `owned` and `observe` accept an exact `phase`; `reconcile` pages open
 claims unless it receives an exact `recordId`. All three accept `offset` and
 `limit` (1–4, default 4). An absent or foreign ID returns an empty `owned` or
-`observe` page, but fails `reconcile` or `cleanup`. When the store fills, effect
+`observe` page, but fails `reconcile`, `cleanup` or `place`. When the store fills, effect
 admission drops the oldest finished records, never open
 claims; regular admission reserves a slot for owned cleanup. Settle open claims
 if a new effect is refused.

@@ -67,6 +67,25 @@ it("distinguishes the requested allowance from elapsed time", (t) => {
 	assert.match(screen(component), /timeoutMs: 15000/);
 });
 
+it("shows verified placement separately from the original block claim and the race", (t) => {
+	keyFixture(t);
+	const window = "window:22222222-2222-4222-8222-222222222222";
+	const recordId = "detached-claim";
+	const component = card("rex_owned", { op: "place", recordId, target: { window, block } });
+	component.updateResult(
+		receipt("placed", {
+			target: { ...target, windowId: window },
+			effects: { state: "confirmed", recordId: effectRecord },
+			data: { recordId, race: "Rex does not make the check and move atomic." },
+		}),
+	);
+	const result = screen(component, 160);
+	assert.match(result, /Verified the same terminal beside the requested anchor/);
+	assert.match(result, /block claim detached-claim/);
+	assert.match(result, new RegExp(`effect record ${effectRecord}`));
+	assert.match(result, /does not make the check and move atomic/);
+});
+
 it("moves one disclosure hint from the Lua call to the partial and final result", (t) => {
 	keyFixture(t);
 	const component = card("rex_native", { op: "native", kind: "lua", code: `return "${"界".repeat(150)}END-LUA"` });

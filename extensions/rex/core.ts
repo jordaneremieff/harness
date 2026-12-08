@@ -11,6 +11,7 @@ import {
 import type { OwnershipRecord, OwnershipState, OwnershipStore, ResourceRef, ServerRef } from "./ownership.ts";
 import { createRexBudget, deadlineCoverage, RexStopped, type RexBudget, type BudgetPhase } from "./deadline.ts";
 import { paneStackingCommand, windowZooms, withPaneStacking } from "./pane-stacking.ts";
+import { exactPlacementAnchor, placementAnchor, placementView, PLACEMENT_RACE, verifiedSplit } from "./placement.ts";
 import { CliTransport } from "./transport.ts";
 import type { CliResult, RexTransport } from "./transport.ts";
 
@@ -39,7 +40,7 @@ export type RexRequest =
 	| (RequestBase & { op: "resolve"; kind: "session" | "window" | "block" | "client"; query?: string })
 	| (RequestBase & {
 			op: "create";
-			kind: "session" | "window" | "split" | "float";
+			kind: "session" | "window" | "split" | "float" | "detached";
 			label: string;
 			command?: string[];
 			cwd?: string;
@@ -101,9 +102,10 @@ export type RexRequest =
 			offset?: number;
 			limit?: number;
 	  })
-	| (RequestBase & { op: "cleanup"; recordId: string; forget?: boolean });
+	| (RequestBase & { op: "cleanup"; recordId: string; forget?: boolean })
+	| (RequestBase & { op: "place"; recordId: string });
 /** Requests that select or run work; retained-record operations are handled before target selection. */
-type DispatchingRequest = Exclude<RexRequest, { op: "owned" | "observe" | "reconcile" | "cleanup" }>;
+type DispatchingRequest = Exclude<RexRequest, { op: "owned" | "observe" | "reconcile" | "cleanup" | "place" }>;
 export interface RexCallContext {
 	ownerId: string;
 	callId: string;
@@ -251,7 +253,9 @@ export class RexCore {
 	private async dispatch(request: RexRequest, context: RexCallContext): Promise<RexResult> {
 		if (request.op === "owned") return this.owned(request, context);
 		if (request.op === "observe") return this.observeOwned(request, context);
+		if (request.op === "place") return this.place(request, context);
 		if (request.op === "reconcile" || request.op === "cleanup") return this.manage(request, context);
+		if (request.op === "create" && request.kind === "detached") checkDetachedOptions(request);
 		if (
 			request.op === "native" &&
 			request.kind !== "catalog" &&
@@ -556,13 +560,33 @@ export class RexCore {
 		);
 	}
 
-	private async startEffect(request: RexRequest, target: ResolvedTarget, context: RexCallContext): Promise<void> {
+	private async startEffect(
+		request: RexRequest,
+		target: ResolvedTarget,
+		context: RexCallContext,
+		placement?: PlacementAdmission,
+	): Promise<void> {
 		const record = pendingRecord(request, target, context);
+		if (placement) {
+			record.operation = placement.operation;
+			record.note = `Move receipt for detached claim ${placement.claim.callId}. This receipt owns no block.`;
+		}
 		context.budget?.check("effect");
 		await this.options.store.update(
 			context.ownerId,
 			(state) => {
 				context.budget?.check("effect");
+				if (placement) {
+					const claim = state.records.find(
+						(entry) => entry.callId === placement.claim.callId && entry.ownerId === context.ownerId,
+					);
+					if (!claim || requestDigest(claim) !== requestDigest(placement.claim))
+						throw new Error("The detached claim changed before placement. Inspect it again.");
+					if (state.records.some((entry) => entry.operation === placement.operation && !isFinished(entry)))
+						throw new Error(
+							"This claim has an unresolved placement. Inspect the original claim and reconcile the move receipt; do not repeat the move.",
+						);
+				}
 				return beginOwnership(state, record, this.maxRecords - 1);
 			},
 			"work",
@@ -594,8 +618,9 @@ export class RexCore {
 		context: RexCallContext,
 		action: () => Promise<unknown>,
 		resources: (data: unknown) => ResourceRef[] = () => [],
+		placement?: PlacementAdmission,
 	): Promise<RexResult> {
-		await this.startEffect(request, target, context);
+		await this.startEffect(request, target, context, placement);
 		let data: unknown;
 		let refs: ResourceRef[] = [];
 		let dispatched = false;
@@ -611,6 +636,7 @@ export class RexCore {
 						"The call stopped after intent retention; no CLI effect was requested.",
 					),
 				);
+			await placement?.preflight();
 			context.budget?.check("effect");
 			dispatched = true;
 			data = await action();
@@ -627,7 +653,19 @@ export class RexCore {
 				effects: { state: "confirmed", recordId: context.callId, resources: refs },
 			};
 		} catch (error) {
-			return this.failedEffect(error, target, context, { data, refs, dispatched, settlementAttempted });
+			if (placement && !dispatched) {
+				let note = "No move was sent.";
+				try {
+					await this.settleEffect(context, "confirmed", [], note);
+				} catch (failure) {
+					note += ` The pending receipt remains: ${errorText(failure)}`;
+				}
+				return {
+					...result(false, context.budget?.stopReason() ?? "placement_refused", target, undefined, errorText(error)),
+					effects: { state: "none", recordId: context.callId, note },
+				};
+			}
+			return this.failedEffect(error, target, context, { data, refs, dispatched, settlementAttempted }, placement);
 		}
 	}
 
@@ -636,6 +674,7 @@ export class RexCore {
 		target: ResolvedTarget,
 		context: RexCallContext,
 		progress: { data: unknown; refs: ResourceRef[]; dispatched: boolean; settlementAttempted: boolean },
+		placement?: PlacementAdmission,
 	): Promise<RexResult> {
 		const { data, refs, dispatched, settlementAttempted } = progress;
 		if (!dispatched)
@@ -654,7 +693,9 @@ export class RexCore {
 					context,
 					"unknown",
 					refs,
-					"Reconcile current state before any retry. Earlier effects may remain.",
+					placement
+						? `The move is unverified. Inspect detached claim ${placement.claim.callId}; do not replay this receipt.`
+						: "Reconcile current state before any retry. Earlier effects may remain.",
 				);
 		} catch (failure) {
 			persistenceError = errorText(failure);
@@ -700,7 +741,9 @@ export class RexCore {
 			};
 			response.outcome = "created";
 			response.effects.note =
-				"The terminal persists independently of this call. Creation does not establish readiness. Only returned blocks are owned; cleanup preserves other session resources.";
+				request.kind === "detached"
+					? "No window. Use the block ID for terminal work and the claim ID to place or close it. Creation does not establish readiness."
+					: "The terminal persists independently of this call. Creation does not establish readiness. Only returned blocks are owned; cleanup preserves other session resources.";
 			const zoom =
 				request.kind === "split" && request.focus !== true && ref
 					? await this.revealSplit(ref, target.server, context)
@@ -708,6 +751,116 @@ export class RexCore {
 			if (zoom) response.effects.note += ` ${zoom}`;
 		}
 		return response;
+	}
+
+	private async place(request: Extract<RexRequest, { op: "place" }>, context: RexCallContext): Promise<RexResult> {
+		const { target: anchor, recordId } = request;
+		if (!boundedText(recordId, 1024) || !exactPlacementAnchor(anchor))
+			throw new Error(
+				"Placement requires a claim ID and exact window and block IDs for the anchor, with no other selectors.",
+			);
+		const windowId = anchor.window;
+		const anchorId = anchor.block;
+		const state = validateOwnershipState(await this.options.store.read(context.ownerId), this.maxRecords);
+		const claim = state.records.find((entry) => entry.callId === recordId && entry.ownerId === context.ownerId);
+		const resource = claim?.resources[0];
+		if (
+			claim?.operation !== "create:detached" ||
+			claim.phase !== "confirmed" ||
+			claim.resources.length !== 1 ||
+			resource?.kind !== "block" ||
+			!resource.blockId ||
+			resource.windowId
+		)
+			throw new Error("Placement requires the caller's confirmed detached terminal claim.");
+		const { sessionId, blockId } = resource;
+		const server = await this.recordServer(claim, context);
+		const target: ResolvedTarget = { server, source: "explicit", sessionId, blockId };
+		const source = await this.observeResource(resource, server, context);
+		if (source.presence !== "present" || source.resource.sessionId !== sessionId || source.resource.windowId)
+			return result(
+				false,
+				"placement_source_unverified",
+				target,
+				{ recordId, source },
+				"The exact owned block is not verified as detached in its original session. No move was sent.",
+			);
+		const layout = async () =>
+			placementView(await this.api("session.view", { session_id: sessionId }, server, context), sessionId);
+		let activeBefore: unknown;
+		let focusedBefore: unknown;
+		let acknowledged = false;
+		const moved = await this.effect(
+			request,
+			target,
+			context,
+			async () => {
+				const ack = object(
+					await this.api(
+						"session.move_block",
+						{
+							session_id: sessionId,
+							block_id: blockId,
+							anchor_block_id: anchorId,
+							direction: "horizontal",
+							side: "after",
+						},
+						server,
+						context,
+					),
+				);
+				acknowledged = true;
+				const after = await layout();
+				await this.recordServer(claim, context);
+				const window = after.windows.find((entry) => entry.window_id === windowId);
+				if (
+					!window ||
+					ack.removed_split_id != null ||
+					!fullId(ack.created_split_id, "split") ||
+					!verifiedSplit(window, ack.created_split_id, anchorId, blockId)
+				)
+					throw new Error("Rex acknowledged the move but did not verify the requested split from a detached source.");
+				return {
+					splitId: ack.created_split_id,
+					focusUnchanged: activeBefore === after.activeWindow && focusedBefore === window.focused_block_id,
+				};
+			},
+			undefined,
+			{
+				claim,
+				operation: `place:${requestDigest(recordId)}`,
+				preflight: async () => {
+					await this.recordServer(claim, context);
+					const before = await layout();
+					activeBefore = before.activeWindow;
+					focusedBefore = placementAnchor(before.windows, windowId, anchorId, blockId).focused_block_id;
+				},
+			},
+		);
+		const data = { recordId, windowId, anchorId, acknowledged, race: PLACEMENT_RACE };
+		if (!moved.ok)
+			return {
+				...moved,
+				outcome: moved.effects.state === "unknown" ? "placement_unverified" : moved.outcome,
+				data: { ...data, ...(moved.data === undefined ? {} : { diagnostic: moved.data }) },
+				effects:
+					moved.effects.state === "unknown"
+						? {
+								...moved.effects,
+								note: `${moved.effects.note} Inspect the original claim by record ID; do not retry the move.`,
+							}
+						: moved.effects,
+			};
+		return {
+			...moved,
+			outcome: "placed",
+			target: { ...target, windowId },
+			data: { ...data, ...object(moved.data) },
+			effects: {
+				...moved.effects,
+				note: "The original claim still owns the block. The move receipt claims no resources.",
+			},
+		};
 	}
 
 	/**
@@ -1528,6 +1681,12 @@ export class RexCore {
 				const entry = current.records.find((item) => item.callId === record.callId && item.ownerId === context.ownerId);
 				if (!entry || requestDigest(entry) !== requestDigest(record))
 					throw new Error("Rex record changed before release. Reconcile it again.");
+				if (
+					entry.phase === "pending" &&
+					entry.operation.startsWith("place:") &&
+					this.options.isCallActive?.(context.ownerId, entry.callId) !== false
+				)
+					throw new Error("The move producer is active or unknown. Inspect before releasing its receipt.");
 				return changeOwnership(current, record.callId, { phase: "released", note: request.note }, this.maxRecords);
 			},
 			"work",
@@ -1547,7 +1706,7 @@ export class RexCore {
 	private async recordServer(record: OwnershipRecord, context: RexCallContext): Promise<ServerRef> {
 		const server = await this.selectServer({ server: record.server.endpoint }, context);
 		if (!sameServer(record.server, server))
-			throw new Error("The Rex server identity changed. Retained IDs do not authorise cleanup on this instance.");
+			throw new Error("The Rex server identity changed. Retained IDs do not authorise work on this instance.");
 		return server;
 	}
 
@@ -1669,7 +1828,10 @@ export class RexCore {
 			if (entry.status !== "resolved" || found.block_id !== resource.blockId || !fullId(found.session_id, "session"))
 				throw new Error("The exact resource identity did not resolve conclusively.");
 			const present: ResourceRef = { kind: "block", sessionId: found.session_id, blockId: resource.blockId };
-			if (fullId(found.window_id, "window")) present.windowId = found.window_id;
+			if (found.window_id != null) {
+				if (!fullId(found.window_id, "window")) throw new Error("Rex did not report an exact current window ID.");
+				present.windowId = found.window_id;
+			}
 			return { resource: present, presence: "present" };
 		} catch (error) {
 			return { resource, presence: "unknown", error: errorText(error) };
@@ -2119,7 +2281,13 @@ function validateDefaultTarget(source: string, kind: TargetKind, inheritedUnavai
 function mergeResolvedTarget(base: ResolvedTarget, kind: TargetKind, found: Record<string, unknown>): void {
 	if (found.kind !== kind || !fullId(found[`${kind}_id`], kind)) throw new Error("Rex resolved an invalid target ID.");
 	validateRelationship(base.sessionId, found.session_id, "session");
-	validateRelationship(base.windowId, found.window_id, "window");
+	if (kind === "block" && base.windowId && found.window_id == null)
+		throw new Error("Rex returned a block outside the explicit window.");
+	validateRelationship(
+		base.windowId,
+		kind === "block" && found.window_id === null ? undefined : found.window_id,
+		"window",
+	);
 	if (typeof found.session_id === "string") base.sessionId = found.session_id;
 	if (typeof found.window_id === "string") base.windowId = found.window_id;
 	if (kind === "block") base.blockId = found.block_id as string;
@@ -2132,6 +2300,12 @@ function validateRelationship(expected: string | undefined, found: unknown, kind
 }
 
 type CreateRequest = Extract<RexRequest, { op: "create" }>;
+/** The receipt is keyed to the original claim, but holds no block that another call could close. */
+interface PlacementAdmission {
+	claim: OwnershipRecord;
+	operation: string;
+	preflight: () => Promise<void>;
+}
 /**
  * Rex keeps a terminal open after a failure that ends within this many milliseconds. The largest
  * accepted value keeps every failure open, so a pane that closes on success still shows any error.
@@ -2153,7 +2327,17 @@ function checkKindOptions(request: CreateRequest): void {
 	if (request.bounds !== undefined) throw new Error("bounds apply only to float creation.");
 	if (request.keepFloating !== undefined) throw new Error("keepFloating applies only to float creation.");
 }
-function createLayout(request: CreateRequest, offer?: string[]): Record<string, unknown> {
+function checkDetachedOptions(request: CreateRequest): void {
+	if (
+		[request.direction, request.ratio, request.bounds, request.keepFloating, request.focus].some(
+			(value) => value !== undefined,
+		)
+	)
+		throw new Error("Detached terminals do not take layout or focus options.");
+	if (request.target?.window || request.target?.block || request.target?.client || request.target?.source === "focus")
+		throw new Error("Choose a session for a detached terminal, not a window, block, client or focus.");
+}
+function createLayout(request: CreateRequest, offer?: string[]): { block: Record<string, unknown> } {
 	if (!boundedText(request.label, 128)) throw new Error("Use a Rex label of 1 to 128 characters.");
 	if (request.command !== undefined) validateCommand(request.command);
 	if (request.cwd !== undefined && (!boundedText(request.cwd, 4096) || !request.cwd.startsWith("/")))
@@ -2192,25 +2376,30 @@ function creationCall(
 			args: { label: request.label, initial_windows: [{ window_label: request.label, layout }] },
 		};
 	requireSession(target);
-	if (request.kind === "window")
-		return {
-			method: "session.new_window",
-			args: { session_id: target.sessionId, window_label: request.label, layout, focus: request.focus ?? false },
-		};
-	requireBlock(target);
-	if (request.kind === "float") {
-		if (!fullId(target.windowId, "window")) throw new Error("Rex did not resolve the anchor block's window.");
-		return {
-			method: "session.new_layer",
-			args: {
-				session_id: target.sessionId,
-				window_id: target.windowId,
-				bounds: floatBounds(request.bounds),
-				layout,
-				focus: request.focus ?? false,
-			},
-		};
+	const focus = request.focus ?? false;
+	switch (request.kind) {
+		case "detached":
+			return { method: "session.new_block", args: { session_id: target.sessionId, ...layout.block } };
+		case "window":
+			return {
+				method: "session.new_window",
+				args: { session_id: target.sessionId, window_label: request.label, layout, focus },
+			};
+		case "float":
+			requireBlock(target);
+			if (!fullId(target.windowId, "window")) throw new Error("Rex did not resolve the anchor block's window.");
+			return {
+				method: "session.new_layer",
+				args: {
+					session_id: target.sessionId,
+					window_id: target.windowId,
+					bounds: floatBounds(request.bounds),
+					layout,
+					focus,
+				},
+			};
 	}
+	requireBlock(target);
 	const direction = request.direction ?? "right";
 	const ratio = boundedInteger(request.ratio ?? 50, 1, 99, "split ratio") / 100;
 	const before = direction === "left" || direction === "above";
@@ -2223,7 +2412,7 @@ function creationCall(
 			side: before ? "before" : "after",
 			ratio: before ? ratio : 1 - ratio,
 			layout,
-			focus: request.focus ?? false,
+			focus,
 		},
 	};
 }
@@ -2253,6 +2442,11 @@ export function floatBounds(bounds: number[] | undefined): number[] {
 function createdResources(kind: CreateRequest["kind"], target: ResolvedTarget, raw: unknown): ResourceRef[] {
 	const data = object(raw);
 	const sessionId = kind === "session" ? data.session_id : target.sessionId;
+	if (kind === "detached") {
+		if (!fullId(sessionId, "session") || !fullId(data.block_id, "block"))
+			throw new Error("Rex did not return the complete detached resource IDs. Reconcile before retry.");
+		return [{ kind: "block", sessionId, blockId: data.block_id }];
+	}
 	const window =
 		kind === "session" ? object(Array.isArray(data.initial_windows) ? data.initial_windows[0] : undefined) : data;
 	const windowId = kind === "split" || kind === "float" ? target.windowId : window.window_id;
@@ -2414,7 +2608,12 @@ function pendingRecord(request: RexRequest, target: ResolvedTarget, context: Rex
 		requestDigest: requestDigest(request),
 		ownerId: context.ownerId,
 		server: target.server,
-		operation: request.op === "native" ? `native:${request.kind}` : request.op,
+		operation:
+			request.op === "native"
+				? `native:${request.kind}`
+				: request.op === "create" && request.kind === "detached"
+					? "create:detached"
+					: request.op,
 		phase: "pending",
 		resources: [],
 		createdAt: now,
