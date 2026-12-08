@@ -60,8 +60,8 @@ reported stacking changes:
 - `pane` is the area that the pane occupies in its window's layout.
 - `above` lists at most 64 areas of other content of the same window that the
   layout model stacks over the pane, such as floating panes in front of it or
-  another pane that fills the window. An empty list means nothing of the
-  window lies over the pane.
+  another pane that fills the window. An empty list means the layout model
+  has no content above the pane.
 - Every area is `[x, y, width, height]` in fractions of the window's layout
   area: origin at the top left, y downwards, each value from 0 to 1.
 
@@ -79,3 +79,19 @@ every window, the command writes `{"version":1,"pane":null}`.
   An area for which the screen shows no matching content makes no hole.
 - If the command cannot start, exits, or reports nothing valid, continue
   without the information and use the program's own fallback.
+
+## Client controls
+
+Client controls such as dialogs and search palettes are not part of the pane
+layout. Check for them independently of the report. A focused control needs a
+match to the pane's verified backing window and an overlapping frame. Accept a
+separate host dialog only when its accessibility frame matches the overlapping
+window in the WindowServer stack. A search palette without a dialog role needs
+both a focused query field and a result collection in a bounded interior group.
+Do not use generic pane hit tests to overrule the reported order of panes.
+
+When a verified control covers the pane, hide the companion panel so the
+control receives input. A separately docked application window yields only
+when its visible surface also obstructs the control. Restore both from the
+current placement without activating them. An unanswered accessibility read
+keeps a prior cover only for the same verified placement.

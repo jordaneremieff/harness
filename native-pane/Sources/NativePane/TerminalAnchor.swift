@@ -47,6 +47,10 @@ public final class TerminalAnchor {
         /// Parts of the frame that other content of the same window lies over, such as a floating
         /// pane above a tiled one, in AppKit screen coordinates.
         var covers: [CGRect]
+        /// A verified client control over this pane, not a region in the terminal layout.
+        public var clientCover: CGRect? = nil
+        /// The control's own window, if it is separate from the terminal's backing window.
+        public var clientControlWindow: CGWindowID? = nil
 
         /// Whether the covers together leave nothing of the frame visible.
         public var coveredEntirely: Bool {
@@ -356,6 +360,8 @@ final class AnchorWorker: @unchecked Sendable {
         var window: CGWindowID?
         var coveredBy: CGWindowID?
         var covers: [CGRect] = []
+        var clientCover: CGRect?
+        var clientControlWindow: CGWindowID?
         var orderLost = false
 
         func placement(primaryHeight: CGFloat) -> TerminalAnchor.Placement {
@@ -364,7 +370,9 @@ final class AnchorWorker: @unchecked Sendable {
                 host: host,
                 window: window,
                 coveredBy: coveredBy,
-                covers: covers.map { TerminalAnchor.appKitRect($0, primaryHeight: primaryHeight) }
+                covers: covers.map { TerminalAnchor.appKitRect($0, primaryHeight: primaryHeight) },
+                clientCover: clientCover.map { TerminalAnchor.appKitRect($0, primaryHeight: primaryHeight) },
+                clientControlWindow: clientControlWindow
             )
         }
     }
@@ -429,6 +437,10 @@ final class AnchorWorker: @unchecked Sendable {
     private var coversFrame: CGRect?
     private var coversGeneration: Int?
     private var coversAt = Date.distantPast
+    private var clientCover = ClientCover.Cache()
+    private var clientCoverAt = Date.distantPast
+    private var clientCoverFrame: CGRect?
+    private var clientCoverWindow: CGWindowID?
     private let feed: StackingFeed?
     private let logger: Logger?
     private let panel: CGWindowID?
@@ -542,9 +554,27 @@ final class AnchorWorker: @unchecked Sendable {
         let windowFrame = window.flatMap { tree.frame($0).value }
         let minimised = window.flatMap { (tree.read($0, kAXMinimizedAttribute).value as? NSNumber)?.boolValue } ?? false
         let number = windowFrame.flatMap { verifiedWindow(host: host, frame: $0, title: window.flatMap(title)) }
-        let order = number.flatMap { window -> (cover: CGWindowID?, lost: Bool)? in
-            guard let list = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow], window) as? [[String: Any]] else { return nil }
-            return Self.windowOrder(list, host: host, window: window, panel: panel, over: frame)
+        let stack = number.flatMap { CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow], $0) as? [[String: Any]] }
+        let order = number.flatMap { number in stack.map { Self.windowOrder($0, host: host, window: number, panel: panel, over: frame) } }
+        if let number, let window, let windowFrame {
+            if number != clientCoverWindow || frame != clientCoverFrame || Date() >= clientCoverAt.addingTimeInterval(Self.coverInterval) {
+                let separate: (id: CGWindowID, frame: CGRect)? = order?.cover.flatMap { cover in
+                    guard let row = stack?.first(where: { ($0[kCGWindowNumber as String] as? CGWindowID) == cover }),
+                          let bounds = row[kCGWindowBounds as String] as? [String: Any],
+                          let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+                    return (cover, rect)
+                }
+                let deadline = DispatchTime.now() + Self.stepAllowance
+                let observed = ClientCover.scan(tree, host: host, window: window, windowFrame: windowFrame, pane: element,
+                                                paneFrame: frame, separate: separate, expired: { DispatchTime.now() >= deadline })
+                clientCover.update(window: number, frame: frame, observed)
+                clientCoverAt = Date()
+                clientCoverWindow = number
+                clientCoverFrame = frame
+            }
+        } else {
+            clientCover.update(window: nil, frame: frame, .clear)
+            clientCoverWindow = nil
         }
         let stacking = feed?.latest
         if let window, frame != coversFrame || stacking?.generation != coversGeneration || Date() >= coversAt.addingTimeInterval(Self.coverInterval) {
@@ -567,7 +597,9 @@ final class AnchorWorker: @unchecked Sendable {
                 coversAt = Date()
             }
         }
-        let placement = RawPlacement(frame: frame, host: host, window: number, coveredBy: order?.cover, covers: covers, orderLost: order?.lost ?? false)
+        let placement = RawPlacement(frame: frame, host: host, window: number, coveredBy: order?.cover,
+                                     covers: covers, clientCover: clientCover.region, clientControlWindow: clientCover.controlWindow,
+                                     orderLost: order?.lost ?? false)
         let hidden = NSRunningApplication(processIdentifier: host)?.isHidden ?? false
         if minimised { return .concealed(placement, .minimised) }
         if hidden { return .concealed(placement, .applicationHidden) }
@@ -606,6 +638,9 @@ final class AnchorWorker: @unchecked Sendable {
         detached = false
         coversFrame = nil
         coversGeneration = nil
+        clientCover = ClientCover.Cache()
+        clientCoverWindow = nil
+        clientCoverFrame = nil
         misses = 0
         firstMiss = nil
         rounds = 0

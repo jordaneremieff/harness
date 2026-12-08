@@ -23,6 +23,9 @@ protocol AccessibilityTree {
     func role(_ node: Node) -> Reply<String>
     func children(_ node: Node) -> Reply<[Node]>
     func parent(_ node: Node) -> Reply<Node>
+    func focusedElement(_ application: pid_t) -> Reply<Node>
+    func focusedWindow(_ application: pid_t) -> Reply<Node>
+    func subrole(_ node: Node) -> Reply<String>
     /// The element's frame in accessibility coordinates: origin at the top left of the primary
     /// screen, y downwards.
     func frame(_ node: Node) -> Reply<CGRect>
@@ -31,6 +34,12 @@ protocol AccessibilityTree {
     /// The frontmost element of `application` at a point in accessibility coordinates.
     func element(at point: CGPoint, in application: pid_t) -> Reply<Node>
     func same(_ first: Node, _ second: Node) -> Bool
+}
+
+extension AccessibilityTree {
+    func focusedElement(_ application: pid_t) -> Reply<Node> { .missing }
+    func focusedWindow(_ application: pid_t) -> Reply<Node> { .missing }
+    func subrole(_ node: Node) -> Reply<String> { .missing }
 }
 
 /// A search for the text area whose visible text shows the marker.
@@ -593,6 +602,32 @@ enum CoverRegion {
 /// The accessibility interface of the running applications. Each request waits at most for the
 /// messaging timeout that `TerminalAnchor.start` sets.
 final class LiveTree: AccessibilityTree {
+    func focusedElement(_ application: pid_t) -> Reply<AXUIElement> {
+        readFocus(application, kAXFocusedUIElementAttribute)
+    }
+
+    func focusedWindow(_ application: pid_t) -> Reply<AXUIElement> {
+        readFocus(application, kAXFocusedWindowAttribute)
+    }
+
+    func subrole(_ node: AXUIElement) -> Reply<String> {
+        switch read(node, kAXSubroleAttribute) {
+        case .value(let value): return (value as? String).map(Reply.value) ?? .missing
+        case .missing: return .missing
+        case .busy: return .busy
+        }
+    }
+
+    private func readFocus(_ application: pid_t, _ attribute: String) -> Reply<AXUIElement> {
+        let app = AXUIElementCreateApplication(application)
+        AXUIElementSetMessagingTimeout(app, Float(AnchorWorker.messagingTimeout))
+        switch read(app, attribute) {
+        case .value(let value): return Self.element(value).map(Reply.value) ?? .missing
+        case .missing: return .missing
+        case .busy: return .busy
+        }
+    }
+
     func windows(_ application: pid_t) -> Reply<[AXUIElement]> {
         array(AXUIElementCreateApplication(application), kAXWindowsAttribute)
     }

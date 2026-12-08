@@ -20,6 +20,7 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
         case notReady = "hidden: content not ready"
         case notVisible = "not visible after AppKit order"
         case covered = "hidden: pane fully covered"
+        case clientCover = "hidden: terminal client control"
         case concealed = "hidden: anchor concealed"
         case searching = "hidden: no confirmed anchor"
         case untrusted = "hidden: accessibility not trusted"
@@ -88,6 +89,7 @@ public final class PaneOverlay: NSObject, NSWindowDelegate {
     /// lies over the pane, or hides it.
     func apply(_ status: TerminalAnchor.Status) {
         switch status {
+        case .placed(let shown) where shown.clientCover != nil: hide(.clientCover)
         case .placed(let shown) where !shown.coveredEntirely:
             placement = shown
             let frame = Self.snapped(shown.frame)

@@ -14,6 +14,19 @@ public enum Presentation {
         }
     }
 
+    /// A docked app only needs to move if its own visible surface lies over the control.
+    public static func obstructs(control: CGRect, controlWindow: CGWindowID?, backing: Surface, content: Surface, windows: [ServerWindow]) -> Bool {
+        let screen = windows.filter(\.onScreen)
+        guard let base = screen.firstIndex(where: { $0.number == backing.number && $0.owner == backing.owner }),
+              let surface = screen.firstIndex(where: { $0.number == content.number && $0.owner == content.owner }),
+              surface < base else { return false }
+        if let controlWindow {
+            guard let order = screen.firstIndex(where: { $0.number == controlWindow && $0.owner == backing.owner }),
+                  surface < order, order < base else { return false }
+        }
+        return screen[surface].bounds.intersects(control)
+    }
+
     public static func evidenced(
         pane: CGRect, backing: Surface, content: Surface, windows: [ServerWindow]
     ) -> Bool {

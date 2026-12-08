@@ -42,6 +42,9 @@ final class ModelTree: AccessibilityTree {
 
     var items: [Int: Item] = [:]
     var windowsOf: [pid_t: [Int]] = [:]
+    var activeWindow: Int?
+    var focused: Int?
+    var subroles: [Int: String] = [:]
     /// Elements whose every request goes unanswered.
     var late: Set<Int> = []
     /// Applications whose window list goes unanswered.
@@ -74,6 +77,9 @@ final class ModelTree: AccessibilityTree {
         return windowsOf[application].map(Reply.value) ?? .missing
     }
 
+    func focusedWindow(_ application: pid_t) -> Reply<Int> { answer(activeWindow ?? 0, activeWindow) }
+    func focusedElement(_ application: pid_t) -> Reply<Int> { answer(focused ?? 0, focused) }
+    func subrole(_ node: Int) -> Reply<String> { answer(node, subroles[node]) }
     func role(_ node: Int) -> Reply<String> { answer(node, items[node]?.role) }
     func children(_ node: Int) -> Reply<[Int]> { answer(node, items[node]?.children) }
     func parent(_ node: Int) -> Reply<Int> { answer(node, items[node]?.parent) }

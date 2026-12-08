@@ -221,6 +221,8 @@ final class AppPaneHost {
         guard let window, !ending else { return draw() }
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         switch overlay.anchor.status {
+        case .placed(let placement) where placement.clientCover != nil:
+            yieldControl(placement, window: window, primaryHeight: primaryHeight)
         case .placed(let placement) where !placement.coveredEntirely:
             release()
             lastPlaced = (placement, placement.window.flatMap(Self.windowTitle))
@@ -240,6 +242,23 @@ final class AppPaneHost {
         }
         updatePresentation()
         draw()
+    }
+
+    private func yieldControl(_ placement: TerminalAnchor.Placement, window: DockedWindow, primaryHeight: CGFloat) {
+        release()
+        lastPlaced = nil
+        if !window.parked, let control = placement.clientCover, let backing = placement.window, let number = window.number {
+            let bounds = Geometry.accessibilityRect(control, primaryHeight: primaryHeight)
+            let records = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow, .optionIncludingWindow], backing) as? [[String: Any]] ?? []
+            let windows = records.filter { ($0[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 }.compactMap(ServerWindow.init)
+            if Presentation.obstructs(control: bounds, controlWindow: placement.clientControlWindow,
+                                      backing: .init(number: backing, owner: placement.host),
+                                      content: .init(number: number, owner: window.pid), windows: windows) {
+                window.park(primaryHeight: primaryHeight)
+            }
+        }
+        mirror.stop()
+        links?.hidden()
     }
 
     /// Whether a search for the pane keeps the window where it is: for `holdTime` after the pane
@@ -300,6 +319,12 @@ final class AppPaneHost {
         }
         if window.number == nil, window.findNumber() { return follow() }
         if lock == nil, window.number != nil, !window.parked { return follow() }
+        if case .placed(let placement) = overlay.anchor.status, placement.clientCover != nil {
+            yieldControl(placement, window: window, primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
+            if window.parked { window.keepParked(current) }
+            updatePresentation()
+            return
+        }
         if window.parked {
             window.keepParked(current)
         } else if window.keepDocked(current) {
@@ -369,7 +394,7 @@ final class AppPaneHost {
         let identity = ObjectIdentifier(window)
         let last: PresentationStatus.Stage = lastDockedWindow == identity ? .docked : .acquired
         guard lock != nil, let number = window.number, let confirmed = window.confirmedFrame,
-              case .placed(let placement) = overlay.anchor.status, !placement.coveredEntirely,
+              case .placed(let placement) = overlay.anchor.status, !placement.coveredEntirely, placement.clientCover == nil,
               let backingNumber = placement.window else { return last }
         let pane = Geometry.accessibilityRect(Geometry.snapped(placement.frame), primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
         guard window.target == pane else { return last }
@@ -465,6 +490,8 @@ final class AppPaneHost {
             status = "Opening \(name)…"
         } else {
             switch overlay.anchor.status {
+            case .placed(let placement) where placement.clientCover != nil:
+                status = "This pane waits while a terminal control overlaps it."
             case .placed(let placement) where !placement.coveredEntirely:
                 if mirror.live {
                     status = "\(name) is in this pane. Click it to type there."

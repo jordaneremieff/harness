@@ -28,6 +28,25 @@ struct PresentationTests {
         #expect(!evidence([panel, terminal], for: direct))
     }
 
+    @Test func yieldsTheAssociatedWindowOnlyWhenItObstructsTheClientControl() {
+        let terminal = ServerWindow(number: 1, owner: 10, bounds: pane)
+        let dock = ServerWindow(number: 2, owner: 20, bounds: pane)
+        let control = pane.insetBy(dx: 20, dy: 20)
+        let sheet = ServerWindow(number: 4, owner: 10, bounds: control)
+        let stolen = ServerWindow(number: 2, owner: 21, bounds: pane)
+        let away = ServerWindow(number: 2, owner: 20, bounds: pane.offsetBy(dx: 600, dy: 0))
+        func obstructs(_ windows: [ServerWindow], sheet: CGWindowID? = nil) -> Bool {
+            Presentation.obstructs(control: control, controlWindow: sheet, backing: backing, content: direct, windows: windows)
+        }
+        #expect(obstructs([dock, terminal]))
+        #expect(obstructs([dock, sheet, terminal], sheet: 4))
+        #expect(!obstructs([sheet, dock, terminal], sheet: 4))
+        #expect(!obstructs([dock, terminal], sheet: 4))
+        #expect(!obstructs([terminal, dock]))
+        #expect(!obstructs([stolen, terminal]))
+        #expect(!obstructs([away, terminal]))
+    }
+
     @Test func exactStatusDistinguishesAndRevokesPresentationEvidence() {
         let start = ContinuousClock.now
         var status = PresentationStatus(started: start)
