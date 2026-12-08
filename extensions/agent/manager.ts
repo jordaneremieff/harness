@@ -1664,7 +1664,15 @@ export class AgentManager {
 				requested,
 				nativeReportPayload(sessionId, caller.id, params, requested === "passive-submit"),
 			);
-			return { ...(receipt as Record<string, unknown>), boundary: REPORT_DELIVERY_BOUNDARY };
+			const admitted = record(receipt);
+			return requested === "submit" &&
+				admitted.quiet !== true &&
+				admitted.placement !== "withdrawn" &&
+				typeof admitted.submissionId === "number" &&
+				Number.isSafeInteger(admitted.submissionId) &&
+				admitted.submissionId > 0
+				? { ...admitted, boundary: REPORT_DELIVERY_BOUNDARY }
+				: receipt;
 		}
 		if (["submit", "rewind", "fork"].includes(method)) params.requestId ??= randomUUID();
 		const outcome = await this.forwardControl(client, method, requested, params, caller, signal);

@@ -170,7 +170,6 @@ import {
 	MODEL_SELECTION_GUIDANCE,
 	PLACE_PRESET_GUIDANCE,
 	PROGRESS_REPORT_GUIDANCE,
-	REPORT_DELIVERY_BOUNDARY,
 	RESET_HANDOFF_GUIDANCE,
 	agentControlGuidanceLines,
 	type AgentControlToolName,
@@ -1222,17 +1221,11 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		try {
 			const raw = await dispatchValue(dispatch, method, params, context, capture);
 			const value = method === "report" ? projectReportReceipt(raw) : raw;
-			const shown = controlText(value);
 			const details =
 				value !== null && typeof value === "object" && !Array.isArray(value)
 					? (value as Record<string, JsonValue>)
 					: {};
-			return textResult(
-				method === "report" && details.boundary !== REPORT_DELIVERY_BOUNDARY
-					? `${shown}\n${REPORT_DELIVERY_BOUNDARY}`
-					: shown,
-				details,
-			);
+			return textResult(controlText(value), details);
 		} catch (error) {
 			return errorResult(`${failure}: ${error instanceof Error ? error.message : String(error)}`);
 		}

@@ -49,6 +49,7 @@ import { HOST_CONTRACT, contractRefusal, type RuntimeContract } from "./version-
 import { eventLog, waitForConnectionClose } from "./host-fixture.mts";
 import type { ContinuityFact } from "./continuity-facts.ts";
 import { AgentManager, type AgentManagerOptions } from "./manager.ts";
+import { REPORT_DELIVERY_BOUNDARY } from "./control-guidance.ts";
 import type { PrimaryLocationResolver } from "./effort-location.ts";
 import { isThreadStorage, threadStorageId } from "./identity.ts";
 import { DURABLE_TARGET_QUESTION } from "./peer-questions.ts";
@@ -1524,25 +1525,24 @@ for (const placement of ["placed", "unplaced"] as const)
 	it(`labels a forwarded report as an event and preserves its ${placement} receipt`, async (t) => {
 		const root = fixtureRoot(t);
 		const seen: Array<{ method: string; params: Record<string, unknown> }> = [];
+		const native = { submissionId: 7, conversationId: 1, placement, deduped: false };
 		const manager = new AgentManager(
 			managerOptions(root, {
 				acquire: async (metadata) =>
 					fakeConnection(metadata, async (method, params) => {
 						seen.push({ method, params: params as Record<string, unknown> });
-						return { submissionId: 7, placement };
+						return { ...native, identity: metadata.storageId };
 					}),
 			}),
 		);
 		t.after(() => manager.close());
 		const record = createRecord(manager, root);
-		const receipt = (await manager.control(
+		const receipt = await manager.control(
 			"report",
-			{ sessionId: record.storageId, message: "Progress", requestId: "report-progress" },
+			{ sessionId: record.storageId, message: "Progress", requestId: "report-progress", passive: false },
 			{ id: "caller", cwd: root },
-		)) as { submissionId: number; placement: string; boundary: string };
-		assert.equal(receipt.submissionId, 7);
-		assert.equal(receipt.placement, placement);
-		assert.ok(receipt.boundary, "the forwarded receipt includes the report boundary");
+		);
+		assert.deepEqual(receipt, { ...native, identity: record.storageId, boundary: REPORT_DELIVERY_BOUNDARY });
 		const admission = seen.find((call) => call.method === "submit");
 		assert.deepEqual(admission?.params, {
 			sessionId: record.storageId,
@@ -1552,6 +1552,40 @@ for (const placement of ["placed", "unplaced"] as const)
 			inputClass: "report",
 			inputSender: "caller",
 		});
+	});
+
+for (const kind of ["passive report", "stopped recipient", "withdrawn replay"])
+	it(`keeps the report receipt without active placement advice for a ${kind}`, async (t) => {
+		const root = fixtureRoot(t);
+		const seen: string[] = [];
+		const passive = kind === "passive report";
+		const native = (id: string) => ({
+			submissionId: 7,
+			conversationId: 1,
+			...(passive
+				? { passive: true }
+				: kind === "stopped recipient"
+					? { quiet: true, placement: "placed", deduped: false, identity: id }
+					: { placement: "withdrawn", deduped: true, identity: id }),
+		});
+		const manager = new AgentManager(
+			managerOptions(root, {
+				acquire: async (metadata) =>
+					fakeConnection(metadata, async (method) => {
+						if (method === "submit" || method === "passive-submit") seen.push(method);
+						return native(metadata.storageId);
+					}),
+			}),
+		);
+		t.after(() => manager.close());
+		const record = createRecord(manager, root);
+		const receipt = await manager.control(
+			"report",
+			{ sessionId: record.storageId, message: "Progress", requestId: "report-progress", passive },
+			{ id: randomUUID(), cwd: root },
+		);
+		assert.deepEqual(seen, [passive ? "passive-submit" : "submit"]);
+		assert.deepEqual(receipt, native(record.storageId));
 	});
 
 it("preserves caller admission keys and creates absent keys", async (t) => {

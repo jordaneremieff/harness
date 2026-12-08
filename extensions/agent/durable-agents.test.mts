@@ -82,6 +82,7 @@ import { DurableHost, stopLiveConversation } from "./durable-host.ts";
 import { deferred, fixtureRegistry } from "./durable-host-fixture.mts";
 import { ContinuityDoc } from "./continuity-native.ts";
 import { NATIVE_COMPACTION_SEED, REPORT_DELIVERY_BOUNDARY } from "./control-guidance.ts";
+import { REPORT_RECEIPT_BOUNDARY } from "./control-result.ts";
 import { modelFailureText } from "./provider-block-facts.ts";
 import { renderBrief } from "./brief.ts";
 import type { ResultReference } from "./result-schema.ts";
@@ -2819,36 +2820,63 @@ it("spawns a native child through the existing temporary-directory alias", async
 	);
 });
 
-it("states the report boundary once for retained and admitted native receipts", async (t) => {
+for (const passive of [false, true]) {
+	for (const acknowledged of [false, true])
+		it(`keeps only the retention caveat for a native report (passive: ${passive}, acknowledged: ${acknowledged})`, async (t) => {
+			const route = createRoute();
+			const receipt = {
+				sourceId: "report:progress",
+				requestId: "progress",
+				ownerId: "other-storage",
+				senderIdentity: storageId,
+				createdAt: 7,
+				acknowledged,
+				passive,
+				replyTo: null,
+				...(acknowledged ? { delivery: "admitted" } : { placement: "unplaced", delivery: "pending" }),
+			};
+			const { registry } = buildRegistry(async (method, params) => {
+				assert.equal(method, "report");
+				assert.equal(params.passive, passive);
+				return { ...receipt, message: "Progress" };
+			});
+			const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
+			t.after(() => harness.close(context));
+			route.script.push({
+				tool: "agent_send",
+				args: { sessionId: "other-storage", message: "Progress", mode: "report", passive },
+			});
+			await say(root, "REPORT");
+			const outcome = (await toolOutcomes(harness, root.id)).find((result) => result.name === "agent_send");
+			assert.ok(outcome && !outcome.isError);
+			assert.deepEqual(outcome.details, { ...receipt, boundary: REPORT_RECEIPT_BOUNDARY });
+			assert.equal(outcome.text, JSON.stringify(outcome.details));
+		});
+}
+
+it("renders only the host's admission evidence or the report error", async (t) => {
 	const route = createRoute();
-	const receipts = [
-		{ sourceId: "report-source", acknowledged: false },
-		{ submissionId: 7, placement: "placed", boundary: REPORT_DELIVERY_BOUNDARY },
-	];
-	const { registry } = buildRegistry(async (method) => {
+	const admitted = { submissionId: 7, boundary: REPORT_DELIVERY_BOUNDARY, placement: "placed" };
+	const { registry } = buildRegistry(async (method, params) => {
 		assert.equal(method, "report");
-		return receipts.shift();
+		if (params.message === "Refuse") throw new Error("Recipient does not exist");
+		return admitted;
 	});
 	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
-	t.after(async () => {
-		await harness.close(context);
-	});
-	for (const expected of [
-		{ sourceId: "report-source", acknowledged: false, placement: "unplaced", delivery: "pending" },
-		{ submissionId: 7, placement: "placed" },
-	]) {
+	t.after(() => harness.close(context));
+	for (const message of ["Admit", "Refuse"]) {
 		route.script.push({
 			tool: "agent_send",
-			args: { sessionId: "other-storage", message: "Progress", mode: "report" },
+			args: { sessionId: "other-storage", message, mode: "report" },
 		});
 		await say(root, "REPORT");
-		const outcome = (await toolOutcomes(harness, root.id)).find((result) => result.name === "agent_send");
-		assert.ok(outcome && !outcome.isError);
-		assert.equal(outcome.text.split(REPORT_DELIVERY_BOUNDARY).length - 1, 1);
-		const { boundary, ...state } = outcome.details as Record<string, unknown>;
-		assert.deepEqual(state, expected);
-		assert.equal(boundary === REPORT_DELIVERY_BOUNDARY, "submissionId" in expected);
 	}
+	const outcomes = (await toolOutcomes(harness, root.id)).filter((result) => result.name === "agent_send");
+	assert.equal(outcomes.length, 2);
+	const success = outcomes.find((result) => !result.isError);
+	assert.deepEqual(success?.details, admitted);
+	assert.equal(success?.text, JSON.stringify(admitted));
+	assert.equal(outcomes.find((result) => result.isError)?.text, "Report delivery failed: Recipient does not exist");
 });
 
 for (const adjusted of [false, true])
