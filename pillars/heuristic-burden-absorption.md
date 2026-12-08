@@ -67,6 +67,7 @@ The value is not "doing everything automatically." It is taking ownership of an 
 - **Cognitive Stratification:** a long wait may need durable handoff state rather than volatile conversational memory.
 - **Failure Cost Calibration:** polling and retries should be proportional to delay and failure cost.
 - **Committed Contribution:** completion reports should state the observed result and remaining uncertainty directly.
+- **[Decision Ownership](principle-decision-ownership.md):** tests whether a judgment is reserved or not delegated before this heuristic treats it so. This heuristic absorbs an observable wait; it places no judgment.
 
 ## Summary
 

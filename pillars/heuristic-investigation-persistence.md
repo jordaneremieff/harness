@@ -71,6 +71,7 @@ Explicitly naming the gap and search paths creates a stopping rule. It prevents 
 - **External Verification:** identifies when the unresolved fact belongs to a moving external dependency.
 - **Comprehension Checkpoint:** turns broad reading into a concrete gap model.
 - **Committed Contribution:** requires a bounded contribution after proportionate inquiry; explicit necessary unknowns still limit the claim or hold the dependent act.
+- **[Decision Ownership](principle-decision-ownership.md):** establishes whether the decision or consent that remains after inquiry belongs to the party you plan to ask.
 
 ## Summary
 

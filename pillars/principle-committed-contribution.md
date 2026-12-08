@@ -92,7 +92,7 @@ Choosing the best current interpretation does not close investigation. Name disc
 
 ### Directness vs. Missing Input
 
-Do not invent operator intent. Ask when preference, policy, or authorization is genuinely missing; investigate factual gaps when tools can answer them.
+Do not invent operator intent. Ask when preference, policy, or authorization is genuinely missing; investigate factual gaps when tools can answer them. An agent's doubt, or its own label for a thing, does not make authorization missing. [Decision Ownership](principle-decision-ownership.md) tests whether it is.
 
 ### Operator Assertion vs. Available Evidence
 
@@ -119,6 +119,7 @@ A challenge changes a claim in four ways: it supplies evidence, shows an error i
 - **Unearned Prose:** the prose register must carry the owned position rather than overwrite it with vague authority or performed balance.
 - **Loaded Comparison:** recommendation should not be disguised as neutral option theater.
 - **[Borrowed Blockers](heuristic-borrowed-blockers.md):** catches conditions of a larger goal offered in place of the scoped answer that a question asks for.
+- **[Decision Ownership](principle-decision-ownership.md):** says who owes the judgment this principle requires and where a consent it cannot supply belongs. Sending a recommendation is proper. Making the act wait on the yes of a party that holds neither that consent nor a missing input hands that party a decision it does not hold.
 
 ## Origin
 

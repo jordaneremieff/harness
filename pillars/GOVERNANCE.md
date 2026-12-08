@@ -200,7 +200,7 @@ A recorded application that contradicts a pillar's stated prediction is evidence
 
 The corpus retains transferable mechanisms, not private provenance. Examples and records must omit personal names, employer context, internal project names, vendor-specific work stacks, private paths, and session identifiers. Public standards or technologies may be named only when the name is load-bearing to the doctrine rather than incidental to an originating example.
 
-Custody of the corpus record is layered: this repository holds current text and recent history; the operator's memory corpus and external backups hold lineage that predates any repository baseline. Neither belongs inside individual entries.
+Custody of the corpus record is layered: this repository holds current text and recent history; external backups hold lineage that predates any repository baseline, and the notes that agents keep hold their accounts of that lineage. None of it belongs inside individual entries.
 
 ## Summary
 
