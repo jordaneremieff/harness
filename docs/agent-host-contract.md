@@ -677,12 +677,13 @@ dependencies and optional close. Dependency state is `open`, `state-note` or
 `arrived`. The recipient retains the producer's typed `dependencyMarks` in its
 work document. Marks match the exact conversation, submission and request;
 `arrived` never regresses to `state-note`. Without a matching admitted mark,
-the dependency reads `open` with `unavailable` and an exact inspect call, not a
-claimed producer outcome. The dependency includes its full reference, including
-`requestId` when supplied. Operator and agent status views, work replies, and
-check-ins construct `agent_inspect` calls from that reference. The producer
-refuses selectors that identify different inputs. A result delivered elsewhere
-marks nothing here; older admissions carry no mark, and inspection creates none.
+the dependency reads `open` with `unavailable`, not a claimed producer outcome.
+The host reply carries the full reference on the dependency itself, including
+`requestId` when supplied. Its nested `inspect` fields identify the submission,
+not the request. The Work view, detailed `agent_status`, work replies, and
+check-ins construct the full `agent_inspect` call from the dependency reference.
+The producer refuses selectors that identify different inputs. A result delivered
+elsewhere marks nothing here; older admissions carry no mark, and inspection creates none.
 A close names `status`, `message`, `at`, `reportRequestId`, `read` (the call that reads the complete final report
 in pages) and, when readable, final-report `delivery` (`active`,
 `parked`, `terminal`, `delivered`, `absent` or `retained`). A delivery state does
