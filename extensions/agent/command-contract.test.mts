@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it } from "node:test";
@@ -197,6 +197,74 @@ it("the registered /agent opens native reports locally and preserves read and co
 	await opened;
 	assert.deepEqual(notices, []);
 });
+it("the registered /agent places distinguishes unreadable and incomplete books from complete lists", async (t) => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-places-command-")));
+	const previous = process.env.PI_AGENT_SESSIONS_DIR;
+	process.env.PI_AGENT_SESSIONS_DIR = root;
+	t.after(() => {
+		if (previous === undefined) delete process.env.PI_AGENT_SESSIONS_DIR;
+		else process.env.PI_AGENT_SESSIONS_DIR = previous;
+		rmSync(root, { recursive: true, force: true });
+	});
+	const directory = join(root, "durable");
+	mkdirSync(directory);
+	const file = join(directory, "places.json");
+	let command: Omit<RegisteredCommand, "name" | "sourceInfo"> | undefined;
+	await register({
+		events: { emit() {}, on: () => () => {} },
+		on: () => () => {},
+		registerFlag() {},
+		registerTool() {},
+		registerShortcut() {},
+		registerMessageRenderer() {},
+		registerToolRenderer() {},
+		getThinkingLevel: () => "off",
+		getSettings: () => ({}),
+		registerCommand: (name: string, value: typeof command) => {
+			if (name === "agent") command = value;
+		},
+	} as unknown as ExtensionAPI);
+	assert.ok(command);
+	const handler = command.handler;
+	async function run(mode: "rpc" | "tui" = "rpc") {
+		const notices: Array<[string, string]> = [];
+		await handler("places", {
+			mode,
+			hasUI: true,
+			ui: { notify: (value: string, level: string) => notices.push([value, level]) },
+		} as unknown as ExtensionCommandContext);
+		assert.equal(notices.length, 1);
+		return notices[0];
+	}
+	assert.deepEqual(await run(), ["[]", "info"], "absent book");
+	writeFileSync(file, JSON.stringify({ places: [] }));
+	assert.deepEqual(await run(), ["[]", "info"], "valid empty book");
+	const binding = { area: root, sessionId: "fixture-session", boundAt: "2026-01-01T00:00:00.000Z" };
+	writeFileSync(file, JSON.stringify({ places: [binding] }));
+	assert.deepEqual(await run(), [JSON.stringify([binding], null, 2), "info"]);
+	writeFileSync(file, "{ not json");
+	assert.deepEqual(await run("tui"), [
+		`/agent places: place book ${file} cannot be read: the file is not valid JSON`,
+		"error",
+	]);
+	writeFileSync(file, JSON.stringify({ places: [binding, null] }));
+	assert.deepEqual(await run(), [
+		`Directory binding list is incomplete: the places array contains a malformed binding.\n\n${JSON.stringify([binding], null, 2)}`,
+		"warning",
+	]);
+	writeFileSync(file, JSON.stringify({ places: [null] }));
+	assert.deepEqual(await run(), [
+		`/agent places: place book ${file} cannot be read: the places array contains a malformed binding`,
+		"error",
+	]);
+	unlinkSync(file);
+	mkdirSync(file);
+	assert.deepEqual(await run(), [
+		`/agent places: place book ${file} cannot be read: the path is not a regular file`,
+		"error",
+	]);
+});
+
 it("preserves optional command inputs and resolves directory commands at the primary cwd", async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "agent-command-contract-"));
 	const beforeRoot = process.env.PI_AGENT_SESSIONS_DIR;

@@ -78,7 +78,7 @@ export interface PlaceLockClaim {
 export type PlaceReadState =
 	| { readonly kind: "ok"; readonly bindings: PlaceBinding[] }
 	| { readonly kind: "absent" }
-	| { readonly kind: "corrupt"; readonly reason: string };
+	| { readonly kind: "corrupt"; readonly reason: string; readonly usableBindings?: PlaceBinding[] };
 
 /** The mutation lock is held by a live or unverifiable holder. */
 export class PlaceLockedError extends Error {
@@ -209,7 +209,7 @@ function lockChange(directory: string, name: string, ms: number): Promise<void> 
 }
 
 /** Classify one bounded read of the book. */
-function parseReadState(raw: string, tolerateInvalidBindings: boolean): PlaceReadState {
+function parseReadState(raw: string): PlaceReadState {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
@@ -220,12 +220,13 @@ function parseReadState(raw: string, tolerateInvalidBindings: boolean): PlaceRea
 		return { kind: "corrupt", reason: "the file is not a place book object" };
 	const places = (parsed as Partial<PlaceFile>).places;
 	if (!Array.isArray(places)) return { kind: "corrupt", reason: "the file has no places array" };
-	if (!tolerateInvalidBindings && !places.every(isBinding))
-		return { kind: "corrupt", reason: "the places array contains a malformed binding" };
-	return { kind: "ok", bindings: places.filter(isBinding) };
+	const bindings = places.filter(isBinding);
+	if (bindings.length !== places.length)
+		return { kind: "corrupt", reason: "the places array contains a malformed binding", usableBindings: bindings };
+	return { kind: "ok", bindings };
 }
 
-function readPlaceFile(fd: number, tolerateInvalidBindings: boolean): PlaceReadState {
+function readPlaceFile(fd: number): PlaceReadState {
 	const stat = fstatSync(fd);
 	if (!stat.isFile()) return { kind: "corrupt", reason: "the path is not a regular file" };
 	if (stat.size > PLACE_FILE_MAX_BYTES)
@@ -239,18 +240,10 @@ function readPlaceFile(fd: number, tolerateInvalidBindings: boolean): PlaceReadS
 	}
 	if (offset > stat.size || fstatSync(fd).size !== stat.size)
 		return { kind: "corrupt", reason: "the file changed size during the read" };
-	return parseReadState(buffer.subarray(0, offset).toString("utf8"), tolerateInvalidBindings);
+	return parseReadState(buffer.subarray(0, offset).toString("utf8"));
 }
 
-/**
- * The bindings file for one agent store.
- *
- * `resolve` and `exact` tolerate a damaged file by reporting no bindings: a
- * place is a convenience index over durable sessions, and refusing every lookup
- * because one JSON file is malformed is worse than rebinding. `readState`
- * exposes the corruption, and every mutation refuses to replace a book it could
- * not read in full.
- */
+/** The bindings file for one agent store. Mutations require a complete read. */
 export class PlaceBook {
 	readonly file: string;
 	private readonly lockWaitMs: number;
@@ -262,10 +255,6 @@ export class PlaceBook {
 
 	/** Bounded read state; corruption is explicit instead of an empty book. */
 	readState(): PlaceReadState {
-		return this.load(false);
-	}
-
-	private load(tolerateInvalidBindings: boolean): PlaceReadState {
 		let fd: number;
 		try {
 			fd = openSync(this.file, constants.O_RDONLY | constants.O_NONBLOCK | noFollow());
@@ -278,7 +267,7 @@ export class PlaceBook {
 			};
 		}
 		try {
-			return readPlaceFile(fd, tolerateInvalidBindings);
+			return readPlaceFile(fd);
 		} catch (error) {
 			return {
 				kind: "corrupt",
@@ -289,10 +278,11 @@ export class PlaceBook {
 		}
 	}
 
-	/** Tolerant bindings for lookup callers; see `readState` for explicit corruption. */
+	/** Best-effort lookup rows. Use `readState` when completeness matters. */
 	read(): PlaceBinding[] {
-		const state = this.load(true);
-		return state.kind === "ok" ? state.bindings : [];
+		const state = this.readState();
+		if (state.kind === "ok") return state.bindings;
+		return state.kind === "corrupt" ? (state.usableBindings ?? []) : [];
 	}
 
 	/** The binding whose area contains `path`, longest area first. */

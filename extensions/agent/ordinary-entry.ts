@@ -119,6 +119,7 @@ import {
 } from "./ordinary-continuity.ts";
 import { formatPrimaryObservation } from "./primary-observation.ts";
 import { OPERATOR_SNAPSHOT_GUIDANCE, registerOperatorProvenance } from "./operator-provenance.ts";
+import { PlaceBookError } from "./places.ts";
 import { PrimaryInbox } from "./primary-inbox.ts";
 import {
 	endedQuestionText,
@@ -1680,7 +1681,19 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			name: "places",
 			description: "List directory bindings",
 			args: [],
-			run: async () => read(asText(getManager().places.read())),
+			run: async () => {
+				const book = getManager().places;
+				const state = book.readState();
+				if (state.kind === "absent") return read(asText([]));
+				if (state.kind === "ok") return read(asText(state.bindings));
+				if (state.usableBindings?.length)
+					return outcome(
+						`Directory binding list is incomplete: ${state.reason}.\n\n${asText(state.usableBindings)}`,
+						undefined,
+						"warning",
+					);
+				throw new PlaceBookError(book.file, state.reason);
+			},
 		},
 		{
 			name: "unbind",

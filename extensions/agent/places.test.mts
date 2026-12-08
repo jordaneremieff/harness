@@ -59,12 +59,16 @@ describe("place bindings", () => {
 		const root = base();
 		try {
 			const book = new PlaceBook(root);
+			assert.deepEqual(book.readState(), { kind: "absent" });
+			assert.equal(book.resolve("/work/area"), undefined);
+			assert.equal(book.exact("/work/area"), undefined);
 			book.bind("/work/area", "first");
 			book.bind("/work/area", "second", "topic");
 			assert.equal(book.read().length, 1);
 			assert.equal(book.exact("/work/area")?.sessionId, "second");
 			assert.equal(book.unbind("/work/area")?.sessionId, "second");
 			assert.equal(book.unbind("/work/area"), undefined);
+			assert.deepEqual(book.readState(), { kind: "ok", bindings: [] });
 			assert.deepEqual(book.read(), []);
 			assert.equal(existsSync(`${book.file}.lock`), false, "no lock remains after mutations");
 		} finally {
@@ -80,8 +84,9 @@ describe("place bindings", () => {
 			assert.deepEqual(JSON.parse(readFileSync(book.file, "utf8")).places[0].sessionId, "session-one");
 			writeFileSync(book.file, "{ not json", "utf8");
 			assert.equal(book.readState().kind, "corrupt", "corruption is explicit");
-			assert.deepEqual(book.read(), [], "lookup reads stay tolerant");
+			assert.deepEqual(book.read(), [], "no usable rows remain for best-effort lookups");
 			assert.equal(book.resolve("/work/area"), undefined);
+			assert.equal(book.exact("/work/area"), undefined);
 			assert.throws(
 				() => book.bind("/work/area", "session-two"),
 				PlaceBookError,
@@ -97,20 +102,18 @@ describe("place bindings", () => {
 		const root = base();
 		try {
 			const book = new PlaceBook(root);
-			const raw = JSON.stringify({
-				places: [
-					{ area: "/work/area", sessionId: "ok", boundAt: "2026-01-01T00:00:00.000Z" },
-					{ area: "/work/other" },
-					null,
-				],
-			});
+			const binding = { area: "/work/area", sessionId: "ok", boundAt: "2026-01-01T00:00:00.000Z" };
+			const raw = JSON.stringify({ places: [binding, { area: "/work/other" }, null] });
 			writeFileSync(book.file, raw);
-			assert.deepEqual(
-				book.read().map((binding) => binding.sessionId),
-				["ok"],
-				"lookups retain usable bindings",
-			);
-			assert.equal(book.readState().kind, "corrupt");
+			assert.deepEqual(book.readState(), {
+				kind: "corrupt",
+				reason: "the places array contains a malformed binding",
+				usableBindings: [binding],
+			});
+			assert.deepEqual(book.read(), [binding]);
+			assert.deepEqual(book.resolve("/work/area/nested"), binding);
+			assert.deepEqual(book.exact("/work/area"), binding);
+			assert.equal(book.exact("/work/other"), undefined);
 			assert.throws(() => book.bind("/work/new", "new"), PlaceBookError);
 			assert.equal(readFileSync(book.file, "utf8"), raw);
 			assert.throws(() => book.unbind("/work/area"), PlaceBookError);
@@ -335,7 +338,7 @@ describe("place bindings", () => {
 			const book = new PlaceBook(root);
 			symlinkSync(victim, book.file);
 			assert.equal(book.readState().kind, "corrupt", "a symlinked book is explicit corruption");
-			assert.deepEqual(book.read(), [], "a symlinked book reads as absent");
+			assert.deepEqual(book.read(), [], "a symlinked book exposes no usable rows");
 			assert.throws(() => book.bind("/work/area", "session-one"), PlaceBookError, "a mutation refuses the symlink");
 			assert.equal(JSON.parse(readFileSync(victim, "utf8")).places[0].sessionId, "victim", "the target is unchanged");
 			assert.equal(lstatSync(book.file).isSymbolicLink(), true, "the symlink is kept");
@@ -350,7 +353,7 @@ describe("place bindings", () => {
 			const book = new PlaceBook(root);
 			writeFileSync(book.file, "x".repeat(PLACE_FILE_MAX_BYTES + 1));
 			assert.equal(book.readState().kind, "corrupt", "the oversized book is explicit corruption");
-			assert.deepEqual(book.read(), [], "the bounded read reports nothing");
+			assert.deepEqual(book.read(), [], "the bounded read provides no usable rows");
 			assert.throws(() => book.bind("/work/area", "session"), PlaceBookError);
 			assert.equal(
 				readFileSync(book.file, "utf8").length,
