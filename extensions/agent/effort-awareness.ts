@@ -1,5 +1,5 @@
 import { matchesSchema } from "./schema-check.ts";
-import { EFFORT_UPDATE_TAG, effortRowKey, type EffortPromptRow } from "./effort-update.ts";
+import { EFFORT_UPDATE_TAG, effortRowKey, type EffortCoverage, type EffortPromptRow } from "./effort-update.ts";
 import { textPrefix } from "./text-prefix.ts";
 import { NativeIntentMetadataSchema } from "./effort-schema.ts";
 import type { NativeIntentMetadata } from "./durable-controls.ts";
@@ -45,6 +45,8 @@ export interface EffortAwareness {
 	threads: RecentCollaborationPage;
 	/** A fact from the caller's worktree, read only for model context. */
 	localMain?: LocalMain;
+	/** Related efforts before prompt selection, for qualification of absent rows. */
+	promptPresence?: ReadonlyMap<string, RelatedEffort["liveness"]>;
 }
 export const EFFORT_AWARENESS_SELF_BYTES = 16 * 1024;
 export const EFFORT_AWARENESS_PROMPT_BYTES = 12 * 1024;
@@ -234,9 +236,19 @@ export async function readEffortAwareness(
 	const localMain = await mainRead;
 	return {
 		self: projection,
-		presence: finishRelatedEfforts(collected, scope),
+		...projectPresence(collected, scope),
 		threads,
 		...(localMain === undefined ? {} : { localMain }),
+	};
+}
+
+function projectPresence(collected: EffortPresencePage, scope: EffortProjectScope) {
+	const promptPresence = scope.prompt
+		? new Map(collected.efforts.map(({ id, liveness }) => [id, liveness]))
+		: undefined;
+	return {
+		presence: finishRelatedEfforts(collected, scope),
+		...(promptPresence === undefined ? {} : { promptPresence }),
 	};
 }
 
@@ -330,23 +342,57 @@ function effortPromptRows(view: EffortAwareness): EffortPromptRow[] {
 export interface EffortPrompt {
 	/** The `agent-efforts` section text. */
 	readonly text: string;
-	/** Every row the read produced, including rows the section shortened or left out for bytes. */
+	/** The exact values rendered, including shortened rows and excluding omitted rows. */
 	readonly rows: readonly EffortPromptRow[];
+	readonly coverage?: EffortCoverage;
 }
 
-function appendPeerRows(lines: string[], peers: readonly EffortPromptRow[]): void {
+function appendPeerRows(lines: string[], peers: readonly EffortPromptRow[], rows: EffortPromptRow[]): void {
 	let efforts = true;
 	let threads = true;
-	for (const { label, value } of peers) {
+	for (const row of peers) {
+		const { label, value } = row;
 		if (label === "Related effort") {
 			if (!efforts) continue;
-			const { id, sharedWork, sharedTopics } = value as { id: string; sharedWork?: unknown; sharedTopics?: unknown };
-			efforts =
-				appendRow(lines, label, value, 7 * 1024) ||
-				appendRow(lines, label, { id, intentOmitted: true, sharedWork, sharedTopics }, 7 * 1024) ||
-				appendRow(lines, label, { id, intentOmitted: true }, 7 * 1024);
-		} else if (threads) threads = appendRow(lines, label, value, EFFORT_AWARENESS_PROMPT_BYTES - 256);
+			const { id, sharedWork, sharedTopics } = value;
+			const shortened = { id, intentOmitted: true, sharedWork, sharedTopics };
+			const identity = { id, intentOmitted: true };
+			const shown = [value, shortened, identity].find((candidate) => appendRow(lines, label, candidate, 7 * 1024));
+			if (shown === undefined) efforts = false;
+			else rows.push({ ...row, value: shown });
+		} else if (threads) {
+			threads = appendRow(lines, label, value, EFFORT_AWARENESS_PROMPT_BYTES - 256);
+			if (threads) rows.push(row);
+		}
 	}
+}
+
+function promptCoverage(view: EffortAwareness, rows: readonly EffortPromptRow[]): EffortCoverage {
+	const shown = new Set(rows.map(({ key }) => key));
+	const presence = view.promptPresence ?? new Map(view.presence.efforts.map(({ id, liveness }) => [id, liveness]));
+	const omitted = new Map<string, "bounded display" | "liveness unconfirmed" | "liveness incompatible">();
+	for (const [id, liveness] of presence) {
+		const key = effortRowKey("Related effort", id);
+		if (!shown.has(key)) {
+			omitted.set(
+				key,
+				liveness === "live"
+					? "bounded display"
+					: liveness === "unknown"
+						? "liveness unconfirmed"
+						: "liveness incompatible",
+			);
+		}
+	}
+	for (const { id } of view.threads.items) {
+		const key = effortRowKey("Active thread", id);
+		if (!shown.has(key)) omitted.set(key, "bounded display");
+	}
+	return {
+		presenceComplete: view.presence.coverage.complete,
+		threadsComplete: view.threads.coverage.complete,
+		omitted,
+	};
 }
 
 /** The input is the project-scoped read. Scan evidence and active membership stay in explicit observations. */
@@ -354,19 +400,21 @@ export function effortPrompt(view: EffortAwareness): EffortPrompt {
 	const pointer = "Use agent_intent read for current coverage, omissions and out-of-scope counts.";
 	const main = localMainRows(view.localMain);
 	const peers = effortPromptRows(view);
-	const rows = [...main, ...peers];
-	if (peers.length === 0) {
-		const lines = [`No related effort or thread shown. ${EFFORT_UPDATE_TAG} reports changes.`];
-		for (const { label, value } of main) appendRow(lines, label, value, 4 * 1024);
-		return { text: [...lines, pointer].join(main.length ? "\n" : " "), rows };
-	}
-	const lines = [
-		"Live peers share this project, work items (sharedWork), or words (sharedTopics, weaker). A thread names its owning or claiming effort; effortLiveness unknown means unconfirmed. request excerpts the first operator request, not current intent.",
-		`Claims grant neither authority nor a lock. Before carrying shared work, read the claim and the thread frame (agent_collaborate read). ${EFFORT_UPDATE_TAG} replaces or removes rows by id.`,
-	];
-	for (const { label, value } of main) appendRow(lines, label, value, 4 * 1024);
-	if (view.self.intentClaim)
+	const rows: EffortPromptRow[] = [];
+	const lines =
+		peers.length === 0
+			? [`No related effort or thread shown. ${EFFORT_UPDATE_TAG} reports changes.`]
+			: [
+					"Live peers share this project, work items (sharedWork), or words (sharedTopics, weaker). A thread names its owning or claiming effort; effortLiveness unknown means unconfirmed. request excerpts the first operator request, not current intent.",
+					`Claims grant neither authority nor a lock. Before carrying shared work, read the claim and the thread frame (agent_collaborate read). ${EFFORT_UPDATE_TAG} replaces or removes rows by id.`,
+				];
+	for (const row of main) if (appendRow(lines, row.label, row.value, 4 * 1024)) rows.push(row);
+	if (peers.length > 0 && view.self.intentClaim)
 		appendRow(lines, "Your effort", { id: view.self.id, intentClaim: promptClaim(view.self.intentClaim) }, 4 * 1024);
-	appendPeerRows(lines, peers);
-	return { text: [...lines, pointer].join("\n"), rows };
+	appendPeerRows(lines, peers, rows);
+	return {
+		text: [...lines, pointer].join(peers.length || main.length ? "\n" : " "),
+		rows,
+		coverage: promptCoverage(view, rows),
+	};
 }

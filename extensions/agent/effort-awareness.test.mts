@@ -548,6 +548,10 @@ it("reads thread hints of shared-work peers but not of peers that share only a t
 	assert.ok(prompt.includes(`"contactThreadClaim":"${topicContact}"`), "its contact stays a claim on the row");
 	assert.match(prompt, /Shared work peer thread/u);
 	assert.doesNotMatch(prompt, /Topic peer thread/u, "a shared topic alone never promotes thread hints");
+	publish(root, topical, null, other, first("Payment refund ledger reconciliation"), { hostname: "unconfirmed-host" });
+	const unconfirmed = effortPrompt(await readEffortAwareness(resources(root, catalog), current, "canonical", "prompt"));
+	assert.equal(unconfirmed.coverage?.omitted.get(`effort:${topical}`), "liveness unconfirmed");
+	assert.ok(!unconfirmed.text.includes(topical));
 });
 
 it("names sessions in other repositories whose purposes share a topic, strongest four, after project rows", async (t) => {
@@ -892,6 +896,36 @@ it("keeps native sections between runs and sends changed rows as frozen notes", 
 	assert.match(removed ?? "", new RegExp(`Active thread removed: \\{"id":"${threadId}"\\}`, "u"));
 });
 
+it("withdraws native peer and priority thread rows after a partial presence read without claiming they ended", async (t) => {
+	ambientPreferences(t);
+	const { root: sessionsRoot, catalog } = fixture(t);
+	const peer = randomUUID();
+	publish(sessionsRoot, peer);
+	const threadId = publishThread(catalog, sessionsRoot, undefined, undefined, peer);
+	const host = await nativeHost(t, sessionsRoot, new Durable.MemoryStorage(), () => fauxAssistantMessage("DONE"));
+	const { requests, say } = host;
+	await say();
+	const first = getCurrentSystemPrompt(requests.at(-1) ?? []);
+	assert.ok(first.includes(peer) && first.includes(threadId));
+	const malformed = primaryEndpointPath(sessionsRoot, randomUUID());
+	rmSync(primaryEndpointPath(sessionsRoot, peer));
+	writeFileSync(malformed, "{");
+	await say();
+	assert.equal(getCurrentSystemPrompt(requests.at(-1) ?? []), first);
+	const [withdrawal] = effortNotes(requests.at(-1));
+	assert.ok(withdrawal?.includes(`Related effort not shown: {"id":"${peer}","reason":"partial read"}`));
+	assert.ok(withdrawal.includes(`Active thread not shown: {"id":"${threadId}","reason":"partial read"}`));
+	await say();
+	assert.deepEqual(effortNotes(requests.at(-1)), [withdrawal]);
+	rmSync(malformed);
+	publish(sessionsRoot, peer);
+	await say();
+	const notes = effortNotes(requests.at(-1));
+	assert.equal(notes.length, 2);
+	assert.ok(notes[1].includes(`Related effort: {"id":"${peer}"`));
+	assert.ok(notes[1].includes(`Active thread: {"id":"${threadId}"`));
+});
+
 it("keeps native peer awareness for the rest of a run and reports peer changes at the next run", async (t) => {
 	ambientPreferences(t);
 	const { root: sessionsRoot } = fixture(t);
@@ -1067,6 +1101,41 @@ it("restores the native section from the transcript after a host restart", async
 	assert.equal(getCurrentSystemPrompt(resumed), before, "a new host keeps the stored section");
 	assert.equal(effortPatches(resumed), 1);
 	assert.match(effortNotes(resumed)[0] ?? "", /AFTER-RESTART/u);
+});
+
+it("keeps shortened native rows quiet across a host restart and hidden claim changes", async (t) => {
+	ambientPreferences(t);
+	const { root: sessionsRoot } = fixture(t);
+	const peers = Array.from({ length: 20 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+	const largeClaim: PrimaryIntentClaim = {
+		...claim("p".repeat(1000)),
+		integration: "i".repeat(1800),
+		authority: "a".repeat(1800),
+		scope: { paths: Array.from({ length: 12 }, (_, index) => `${index}/${"x".repeat(112)}`), branches: [] },
+	};
+	for (const peer of peers) publish(sessionsRoot, peer, largeClaim);
+	const path = join(sessionsRoot, "restart.sqlite");
+	const first = await nativeHost(t, sessionsRoot, await openNodeSqliteStorage(path), () =>
+		fauxAssistantMessage("DONE"),
+	);
+	await first.say();
+	const before = getCurrentSystemPrompt(first.requests.at(-1) ?? []);
+	assert.ok(before.includes('"intentOmitted":true'));
+	assert.ok(!before.includes(peers.at(-1) ?? ""));
+	await first.say();
+	assert.deepEqual(effortNotes(first.requests.at(-1)), []);
+	await first.close();
+	for (const peer of peers.slice(1)) publish(sessionsRoot, peer, { ...largeClaim, purpose: "q".repeat(1000) });
+	const second = await nativeHost(
+		t,
+		sessionsRoot,
+		await openNodeSqliteStorage(path),
+		() => fauxAssistantMessage("DONE"),
+		first.storageId,
+	);
+	await second.say();
+	assert.equal(getCurrentSystemPrompt(second.requests.at(-1) ?? []), before);
+	assert.deepEqual(effortNotes(second.requests.at(-1)), []);
 });
 
 it("omits awareness from compact native status and preserves selected detail", async (t) => {

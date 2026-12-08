@@ -407,6 +407,17 @@ it("counts unsupported native producers separately from omitted claims and conta
 	assert.deepEqual(page.coverage.reasons, ["native-record-unreadable"]);
 });
 
+it("reports incomplete coverage when ordinary endpoints use the exact visit budget before native records", async (t) => {
+	const root = rootFor(t);
+	const producer = unsupportedNative(root);
+	writeFileSync(new AgentCatalog(root).path(producer.storageId), "corrupt catalogue record");
+	for (let index = 0; index < 256; index++) record(root, { cwd: "/outside" });
+	const page = await readRelatedEfforts(resources(root), self(), { prompt: true, matches: async () => false });
+	assert.equal(page.coverage.visited, page.limits.visits);
+	assert.equal(page.coverage.complete, false);
+	assert.deepEqual(page.coverage.reasons, ["visit-limit"]);
+});
+
 it("does not count an omitted native claim again as an unsupported producer", async (t) => {
 	const root = rootFor(t),
 		record = unsupportedNative(root),

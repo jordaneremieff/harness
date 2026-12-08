@@ -354,10 +354,7 @@ async function collectEffort(
 ): Promise<void> {
 	const matches = scope === undefined || (await scope.matches(info));
 	if (!matches && liveness === "live") page.coverage.outOfScope = (page.coverage.outOfScope ?? 0) + 1;
-	// Prompt rows are live efforts only. A prompt read still collects an effort whose liveness is unknown, such as
-	// a running Durable agent, at the reader's location or with a shared item, because it can lead threads.
-	if (scope?.prompt && liveness !== "live" && !matches && !sharedWorkReferences(self.workRefs, info.workRefs).length)
-		return;
+	// Unconfirmed related efforts do not get prompt rows, but distinguish a liveness change from an absent peer.
 	const topics = sharedTopics(self.topics, effortTopics(info));
 	const relationship = scope?.prompt ? promptRelation(self, info, matches, topics) : relation(self, info);
 	if (relationship === null) return;
@@ -660,6 +657,8 @@ export async function collectRelatedEfforts(
 	};
 	if (self.repositoryState === "unknown") markPartial(page, "repository-unknown");
 	await visitPrimaries(sessionsRoot, self, page, scope);
-	if (page.coverage.visited < page.limits.visits) await visitNativeRoot(resources.catalog, self, page, records, scope);
+	// An exact ordinary visit count can still leave native records unread.
+	if (page.coverage.complete || page.coverage.visited < page.limits.visits)
+		await visitNativeRoot(resources.catalog, self, page, records, scope);
 	return page;
 }

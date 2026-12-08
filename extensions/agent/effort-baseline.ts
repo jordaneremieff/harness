@@ -5,11 +5,13 @@ import {
 	EFFORT_STALE_BYTES,
 	EFFORT_UPDATE_BUDGET,
 	type EffortChange,
+	type EffortCoverage,
 	type EffortSeen,
 	type EffortPromptRow,
 	effortDelta,
 	formatEffortStale,
 	formatEffortUpdate,
+	seenInSection,
 	seenOf,
 	validEffortChange,
 	validEffortSeen,
@@ -63,6 +65,10 @@ function closedNote(change: EffortChange): boolean {
 export interface BranchAwareness {
 	readonly text: string;
 	readonly seen: EffortSeen;
+	/** Displayed digests when they differ from the saved ledger. */
+	readonly displayed?: EffortSeen;
+	/** Saved keys without evidence that any value appeared in the window. */
+	readonly unverified?: ReadonlySet<string>;
 	/** Update bytes in the current context since the baseline. */
 	readonly bytes: number;
 	/** A retained closed notice stops the window's updates; the section must not change until a new window. */
@@ -87,6 +93,41 @@ function noteCompaction(walk: Walk, entry: Entry): void {
 	walk.firstKept = entry.firstKeptEntryId;
 }
 
+/** A failed refresh can fold updates still kept before the restated baseline. */
+function foldedDisplay(session: Session, baseline: Entry, firstKept: string | undefined): EffortSeen {
+	const kept: UpdateDetails[] = [];
+	for (let id = baseline.parentId; id !== null; ) {
+		const entry = session.getEntry(id);
+		if (!entry) break;
+		if (firstKept === undefined) {
+			if (entry.type === "compaction") firstKept = entry.firstKeptEntryId;
+			else if (baselineData(entry)) break;
+		}
+		const update = updateDetails(entry);
+		if (update) kept.push(update);
+		if (id === firstKept) return applyChanges({}, kept.reverse());
+		id = entry.parentId;
+	}
+	return {};
+}
+
+function displayEvidence(session: Session, entry: Entry, walk: Walk, seen: EffortSeen, inWindow: EffortSeen) {
+	const discrepancies = Object.keys(seen).filter((key) => seen[key] !== inWindow[key]);
+	if (discrepancies.length === 0) return {};
+	const folded = walk.inContext && walk.firstKept !== entry.id ? foldedDisplay(session, entry, walk.firstKept) : {};
+	const displayed = { ...seen };
+	const unverified = new Set<string>();
+	for (const key of discrepancies) {
+		if (folded[key] === seen[key]) continue;
+		if (Object.hasOwn(inWindow, key)) displayed[key] = inWindow[key];
+		else {
+			delete displayed[key];
+			unverified.add(key);
+		}
+	}
+	return { displayed, ...(unverified.size === 0 ? {} : { unverified }) };
+}
+
 /**
  * Walk from the leaf to the newest baseline. A compaction keeps the system section and the entries
  * from its first kept entry; updates before that entry left the context, so their changes are
@@ -102,9 +143,12 @@ export function branchAwareness(session: Session): BranchAwareness | undefined {
 		const baseline = baselineData(entry);
 		if (baseline) {
 			const changes = kept.reverse();
+			const seen = applyChanges(baseline.seen, changes);
+			const inWindow = applyChanges(seenInSection(baseline.text), changes);
 			return {
 				text: baseline.text,
-				seen: applyChanges(baseline.seen, changes),
+				seen,
+				...displayEvidence(session, entry, walk, seen, inWindow),
 				bytes: changes.reduce((total, change) => total + change.bytes, 0),
 				stale: changes.some(closedNote),
 				compacted: walk.compacted,
@@ -169,17 +213,21 @@ export function ordinaryEffortRun(
 		return { section: prompt.text, baseline };
 	};
 	if (current === undefined || current.compacted) return rebaseline();
-	const update = awarenessUpdate(current, prompt.rows);
+	const update = awarenessUpdate(current, prompt.rows, { coverage: prompt.coverage });
 	return update === undefined ? { section: current.text } : { section: current.text, update };
 }
 
 function awarenessUpdate(
 	current: BranchAwareness,
 	rows: readonly EffortPromptRow[],
-	only?: "Local main",
+	options: { only?: "Local main"; coverage?: EffortCoverage },
 ): OrdinaryEffortRun["update"] {
 	if (current.stale) return undefined;
-	const delta = effortDelta(current.seen, rows, only);
+	const delta = effortDelta(current.seen, rows, {
+		...options,
+		displayed: current.displayed,
+		unverified: current.unverified,
+	});
 	if (delta === undefined) return undefined;
 	let update = formatEffortUpdate(delta);
 	if (update === undefined || current.bytes + update.bytes + EFFORT_STALE_BYTES > EFFORT_UPDATE_BUDGET)
@@ -201,5 +249,5 @@ export async function ordinaryLocalMainUpdate(
 	const current = branchAwareness(session);
 	if (current === undefined || current.stale || signal?.aborted) return undefined;
 	const rows = await readLocalMainRows(cwd, signal);
-	return signal?.aborted ? undefined : awarenessUpdate(current, rows, "Local main");
+	return signal?.aborted ? undefined : awarenessUpdate(current, rows, { only: "Local main" });
 }

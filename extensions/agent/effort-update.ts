@@ -13,6 +13,15 @@ export interface EffortPromptRow {
 	readonly value: { readonly id: string } & Record<string, unknown>;
 }
 type EffortRowLabel = "Related effort" | "Active thread" | "Local main";
+type PeerOmission = "bounded display" | "liveness unconfirmed" | "liveness incompatible";
+type WithdrawalReason = PeerOmission | "partial read" | "prior display unverified";
+
+/** Evidence for the current projection, never part of the persisted window. */
+export interface EffortCoverage {
+	readonly presenceComplete: boolean;
+	readonly threadsComplete: boolean;
+	readonly omitted: ReadonlyMap<string, PeerOmission>;
+}
 
 /** Row key to the digest of the row value as the model last saw it. */
 export type EffortSeen = Readonly<Record<string, string>>;
@@ -70,32 +79,67 @@ export function applyChanges(base: EffortSeen, changes: readonly EffortChange[])
 /** Rows to add or replace and keys to remove; undefined when the model already has the current rows. */
 interface EffortDelta {
 	readonly rows: readonly EffortPromptRow[];
-	readonly removed: readonly { readonly key: string; readonly label: EffortRowLabel; readonly id: string }[];
+	readonly removed: readonly {
+		readonly key: string;
+		readonly label: EffortRowLabel;
+		readonly id: string;
+		readonly reason?: WithdrawalReason;
+	}[];
 	readonly mainMoved: boolean;
+	readonly reshowsUnverified: boolean;
 }
+
+interface EffortDeltaOptions {
+	/** A local main read cannot change the peer or thread view. */
+	readonly only?: "Local main";
+	readonly coverage?: EffortCoverage;
+	/** The digests from model-visible rows, when a saved baseline disagrees. */
+	readonly displayed?: EffortSeen;
+	/** Saved digests without independent evidence that those keys appeared in the window. */
+	readonly unverified?: ReadonlySet<string>;
+}
+
+function withdrawalReason(
+	key: string,
+	label: EffortRowLabel,
+	options: EffortDeltaOptions,
+): WithdrawalReason | undefined {
+	if (label === "Local main") return undefined;
+	const { coverage, unverified } = options;
+	const omitted = coverage?.omitted.get(key);
+	if (omitted !== undefined) return omitted;
+	// Priority thread sources depend on the efforts the presence scan found.
+	if (coverage?.presenceComplete === false || (label === "Active thread" && coverage?.threadsComplete === false))
+		return "partial read";
+	if (unverified?.has(key)) return "prior display unverified";
+}
+
 export function effortDelta(
 	seen: EffortSeen,
 	rows: readonly EffortPromptRow[],
-	/** A partial read supplies only rows of this kind and cannot remove other kinds. */
-	only?: EffortRowLabel,
+	options: EffortDeltaOptions = {},
 ): EffortDelta | undefined {
+	const { only, displayed = seen, unverified } = options;
 	const current = new Set(rows.map((row) => row.key));
-	const changed = rows.filter((row) => seen[row.key] !== rowDigest(row.value));
+	const changed = rows.filter(
+		(row) => (only === undefined || row.label === only) && displayed[row.key] !== rowDigest(row.value),
+	);
 	const removed = Object.keys(seen)
 		.filter((key) => !current.has(key))
 		.sort()
 		.flatMap((key) => {
 			const split = key.indexOf(":");
 			const label = (Object.keys(LABELS) as EffortRowLabel[]).find((name) => LABELS[name] === key.slice(0, split));
-			return label === undefined || (only !== undefined && label !== only)
-				? []
-				: [{ key, label, id: key.slice(split + 1) }];
+			if (label === undefined || (only !== undefined && label !== only)) return [];
+			const reason = withdrawalReason(key, label, options);
+			return [{ key, label, id: key.slice(split + 1), ...(reason === undefined ? {} : { reason }) }];
 		});
 	if (changed.length === 0 && removed.length === 0) return undefined;
 	return {
 		rows: changed,
 		removed,
-		mainMoved: changed.some(({ key, label }) => label === "Local main" && Object.hasOwn(seen, key)),
+		mainMoved: changed.some(({ key, label }) => label === "Local main" && Object.hasOwn(displayed, key)),
+		reshowsUnverified: changed.some(({ key }) => unverified?.has(key)),
 	};
 }
 
@@ -107,11 +151,16 @@ export function formatEffortUpdate(
 		`<${EFFORT_UPDATE_TAG}>`,
 		"Replace or remove agent-efforts rows by id. Claims grant neither authority nor a lock.",
 	];
+	if (delta.reshowsUnverified) lines.push("These rows can repeat saved rows whose prior display is unverified.");
 	for (const row of delta.rows) {
 		const label = row.label === "Local main" && delta.mainMoved ? "Local main moved" : row.label;
 		lines.push(`${label}: ${JSON.stringify(row.value)}`);
 	}
-	for (const { label, id } of delta.removed) {
+	for (const { label, id, reason } of delta.removed) {
+		if (reason !== undefined) {
+			lines.push(`${label} not shown: ${JSON.stringify({ id, reason })}`);
+			continue;
+		}
 		const removed = label === "Local main" ? "Local main observation removed" : `${label} removed`;
 		lines.push(`${removed}: ${JSON.stringify({ id })}`);
 	}
@@ -142,8 +191,7 @@ export function formatEffortStale(): { text: string; change: EffortChange; bytes
 const ROW_LINE = /^(Related effort|Active thread|Local main): (\{.*\})$/u;
 
 /**
- * Rows of a rendered section, for a runtime that holds only the section text. Rows the section
- * shortened or left out are not seen; the next update reports them.
+ * Rows of a rendered section, including the exact shortened values and no rows left out.
  */
 export function seenInSection(text: string): Record<string, string> {
 	const seen: Record<string, string> = {};
@@ -151,8 +199,8 @@ export function seenInSection(text: string): Record<string, string> {
 		const match = ROW_LINE.exec(line);
 		if (!match) continue;
 		try {
-			const value = JSON.parse(match[2]) as { id?: unknown; intentOmitted?: unknown };
-			if (typeof value.id !== "string" || value.intentOmitted !== undefined) continue;
+			const value = JSON.parse(match[2]) as { id?: unknown };
+			if (typeof value.id !== "string") continue;
 			seen[effortRowKey(match[1] as EffortRowLabel, value.id)] = rowDigest(value);
 		} catch {
 			// A line that is not a row carries no seen state.

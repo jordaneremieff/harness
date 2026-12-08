@@ -12,6 +12,7 @@ import {
 	seenInSection,
 	seenOf,
 	type EffortChange,
+	type EffortCoverage,
 	type EffortPromptRow,
 	type EffortSeen,
 } from "./effort-update.ts";
@@ -54,8 +55,8 @@ interface Conversation {
 	notes: Note[];
 	/** The run whose first request already decided this conversation's section. */
 	decided?: string;
-	/** Rows for the next request hook. A partial read only changes the local main row. */
-	pending?: { rows: readonly EffortPromptRow[]; only?: "Local main" };
+	/** The projection for the next request hook, or just local main within a run. */
+	pending?: { rows: readonly EffortPromptRow[]; coverage?: EffortCoverage; only?: "Local main" };
 	/** The window's notices are closed; the section keeps its text and points at agent_intent read. */
 	stale?: boolean;
 	/** The request hook has run for this conversation. */
@@ -178,8 +179,8 @@ export class NativeEffortNotes {
 			state.decided = input.run;
 			// A host without the note hook keeps the section and its pointer to agent_intent read.
 			if (state.pending !== undefined && !state.hooked) state.stale = true;
-			const rows = state.stale ? undefined : (await read())?.rows;
-			state.pending = rows === undefined ? undefined : { rows };
+			const prompt = state.stale ? undefined : await read();
+			state.pending = prompt === undefined ? undefined : { rows: prompt.rows, coverage: prompt.coverage };
 		} else if (input.run !== undefined) {
 			await this.refreshMain(state, readMain);
 		}
@@ -208,7 +209,7 @@ export class NativeEffortNotes {
 		const last = messages.findLastIndex((message) => message.role !== "system");
 		if (last < 0) return;
 		state.pending = undefined;
-		const delta = effortDelta(this.seen(state), pending.rows, pending.only);
+		const delta = effortDelta(this.seen(state), pending.rows, pending);
 		if (delta === undefined) return;
 		const change = formatEffortUpdate(delta);
 		const bytes = state.notes.reduce((sum, note) => sum + note.bytes, 0);

@@ -12,7 +12,14 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { EFFORT_AWARENESS_UNAVAILABLE, EFFORT_BASELINE_ENTRY, EFFORT_UPDATE_MESSAGE } from "./effort-baseline.ts";
+import {
+	branchAwareness,
+	EFFORT_AWARENESS_UNAVAILABLE,
+	EFFORT_BASELINE_ENTRY,
+	EFFORT_UPDATE_MESSAGE,
+} from "./effort-baseline.ts";
+import { seenInSection } from "./effort-update.ts";
+import type { PrimaryIntentClaim } from "./effort-presence.ts";
 import register from "./index.ts";
 import { AgentManager } from "./manager.ts";
 import { PRIMARY_ENDPOINT_VERSION, primaryEndpointPath } from "./primary-channel.ts";
@@ -137,7 +144,13 @@ async function openSession(
 }
 
 /** A live peer session in the same working directory, as its endpoint record publishes it. */
-function publishPeer(sessionsRoot: string, cwd: string, id: string, name: string): void {
+function publishPeer(
+	sessionsRoot: string,
+	cwd: string,
+	id: string,
+	name: string,
+	extra: { intentClaim?: PrimaryIntentClaim; hostname?: string } = {},
+): void {
 	writeFileSync(
 		primaryEndpointPath(sessionsRoot, id),
 		JSON.stringify({
@@ -150,6 +163,7 @@ function publishPeer(sessionsRoot: string, cwd: string, id: string, name: string
 			socketPath: join(sessionsRoot, "missing.sock"),
 			startedAt: new Date().toISOString(),
 			name,
+			...extra,
 		}),
 	);
 }
@@ -264,6 +278,86 @@ it("keeps the agent-efforts section between runs and sends a changed peer as one
 	assert.equal(sectionPatches(requests[4].messages), 1);
 });
 
+it("withdraws a peer after a partial read and preserves normal removals after a complete read", {
+	timeout: 30000,
+}, async (t) => {
+	const paths = isolated(t);
+	const requests: Context[] = [];
+	const session = await openSession(t, paths, SessionManager.create(paths.cwd, paths.sessionsRoot), requests);
+	const prompt = async (text: string) => {
+		await session.prompt(text);
+		await session.waitForIdle();
+		return requests.at(-1)?.messages ?? [];
+	};
+	const peer = randomUUID();
+	const malformed = primaryEndpointPath(paths.sessionsRoot, randomUUID());
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Current peer");
+	const first = sectionText(await prompt("First task"));
+	assert.ok(first?.includes(peer));
+	unlinkSync(primaryEndpointPath(paths.sessionsRoot, peer));
+	writeFileSync(malformed, "{");
+	const partial = await prompt("Partial refresh");
+	assert.equal(sectionText(partial), first);
+	const [withdrawal] = updateTexts(partial);
+	assert.ok(withdrawal?.includes(`Related effort not shown: {"id":"${peer}","reason":"partial read"}`));
+	assert.deepEqual(updateTexts(await prompt("Same partial refresh")), [withdrawal]);
+	unlinkSync(malformed);
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Current peer");
+	const returned = updateTexts(await prompt("Peer returned"));
+	assert.equal(returned.length, 2);
+	assert.ok(returned[1].includes(`Related effort: {"id":"${peer}"`));
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Current peer", { hostname: "unconfirmed-host" });
+	const unconfirmed = updateTexts(await prompt("Peer liveness unconfirmed"));
+	assert.equal(unconfirmed.length, 3);
+	assert.ok(unconfirmed[2].includes(`Related effort not shown: {"id":"${peer}","reason":"liveness unconfirmed"}`));
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Current peer");
+	assert.equal(updateTexts(await prompt("Peer liveness confirmed")).length, 4);
+	unlinkSync(primaryEndpointPath(paths.sessionsRoot, peer));
+	const complete = updateTexts(await prompt("Complete refresh"));
+	assert.equal(complete.length, 5);
+	assert.ok(complete[4].includes(`Related effort removed: {"id":"${peer}"}`));
+});
+
+it("stores only projected rows and leaves hidden claim edits out of updates", { timeout: 30000 }, async (t) => {
+	const paths = isolated(t);
+	const requests: Context[] = [];
+	const manager = SessionManager.create(paths.cwd, paths.sessionsRoot);
+	const session = await openSession(t, paths, manager, requests);
+	const peers = Array.from({ length: 20 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+	const largeClaim: PrimaryIntentClaim = {
+		purpose: "p".repeat(1000),
+		integration: "i".repeat(1800),
+		authority: "a".repeat(1800),
+		scope: { paths: Array.from({ length: 12 }, (_, index) => `${index}/${"x".repeat(112)}`), branches: [] },
+		updatedAt: new Date().toISOString(),
+	};
+	for (const peer of peers)
+		publishPeer(paths.sessionsRoot, paths.cwd, peer, "Current peer", { intentClaim: largeClaim });
+	const prompt = async (text: string) => {
+		await session.prompt(text);
+		await session.waitForIdle();
+		return requests.at(-1)?.messages ?? [];
+	};
+	const first = sectionText(await prompt("First task"));
+	assert.ok(first);
+	const shortened = first.split("\n").find((line) => line.includes('"intentOmitted":true'));
+	assert.ok(shortened);
+	const shown = seenInSection(first);
+	assert.ok(Object.keys(shown).length < peers.length, "some peers are absent from the section");
+	assert.deepEqual(branchAwareness(manager)?.seen, shown);
+	assert.deepEqual(updateTexts(await prompt("Unchanged refresh")), []);
+	for (const peer of peers.slice(1))
+		publishPeer(paths.sessionsRoot, paths.cwd, peer, "Current peer", {
+			intentClaim: { ...largeClaim, purpose: "q".repeat(1000) },
+		});
+	assert.deepEqual(updateTexts(await prompt("Hidden claims changed")), []);
+	const { id } = JSON.parse(shortened.slice("Related effort: ".length));
+	publishPeer(paths.sessionsRoot, paths.cwd, id, "Short peer");
+	const [replacement] = updateTexts(await prompt("Small row becomes visible"));
+	assert.ok(replacement?.includes(`Related effort: {"id":"${id}"`));
+	assert.match(replacement, /Short peer/u);
+});
+
 it("keeps model directions without automatic peer reads in unregistered sessions", { timeout: 30000 }, async (t) => {
 	const paths = isolated(t);
 	const requests: Context[] = [];
@@ -315,6 +409,48 @@ it("restores the branch's section on resume so the prompt keeps its bytes", { ti
 	const last = requests.at(-1)?.messages ?? [];
 	assert.equal(sectionPatches(last), 1, "the resumed run keeps the stored section");
 	assert.equal(updateTexts(last).length, 1, "the peer that started meanwhile arrives as an update");
+});
+
+it("keeps retained peer replacements across a failed refresh after compaction", { timeout: 30000 }, async (t) => {
+	const paths = isolated(t);
+	const requests: Context[] = [];
+	const manager = SessionManager.create(paths.cwd, paths.sessionsRoot);
+	const session = await openSession(t, paths, manager, requests);
+	const prompt = async (active: AgentSession, text: string) => {
+		await active.prompt(text);
+		await active.waitForIdle();
+		return requests.at(-1)?.messages ?? [];
+	};
+	const peer = randomUUID();
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Original peer");
+	const first = sectionText(await prompt(session, "First task"));
+	assert.match(first ?? "", /Original peer/u);
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Revised peer");
+	const [revision] = updateTexts(await prompt(session, "Second task"));
+	assert.match(revision ?? "", /Revised peer/u);
+	const kept = manager
+		.getEntries()
+		.find((entry) => entry.type === "custom_message" && entry.customType === EFFORT_UPDATE_MESSAGE);
+	assert.ok(kept);
+	const file = manager.getSessionFile();
+	assert.ok(file);
+	await session.abort();
+	session.dispose();
+	manager.appendCompaction("Fixture summary", kept.id, 100);
+	const awareness = t.mock.method(AgentManager.prototype, "awareness");
+	awareness.mock.mockImplementationOnce(async () => {
+		throw new Error("awareness unavailable");
+	});
+	const resumed = await openSession(t, paths, SessionManager.open(file, paths.sessionsRoot), requests);
+	const failed = await prompt(resumed, "Failed refresh");
+	assert.equal(sectionText(failed), first);
+	assert.deepEqual(updateTexts(failed), [revision]);
+	const unchanged = await prompt(resumed, "Same peer");
+	assert.deepEqual(updateTexts(unchanged), [revision]);
+	publishPeer(paths.sessionsRoot, paths.cwd, peer, "Original peer");
+	const reverted = updateTexts(await prompt(resumed, "Peer returns to its original name"));
+	assert.equal(reverted.length, 2);
+	assert.match(reverted[1], /Original peer/u);
 });
 
 it("derives what the model saw from the branch after tree navigation", { timeout: 30000 }, async (t) => {

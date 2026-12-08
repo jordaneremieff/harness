@@ -71,10 +71,33 @@ it("refuses an update larger than its byte bound and closes the window with one 
 	assert.deepEqual(applyChanges(seenOf([effort("old")]), [stale.change]), seenOf([effort("old")]));
 });
 
-it("reads the rows of a rendered section and skips shortened rows", () => {
-	const rows = [effort("a"), thread("s/1")];
-	const text = `${section(rows)}\nRelated effort: {"id":"b","intentOmitted":true}\nRelated effort: {broken`;
+it("reads the exact rows of a rendered section, including shortened rows", () => {
+	const rows = [effort("a"), thread("s/1"), { ...effort("b"), value: { id: "b", intentOmitted: true } }];
+	const text = `${section(rows)}\nRelated effort: {broken`;
 	assert.deepEqual(seenInSection(text), seenOf(rows));
+});
+
+it("separates coverage, display limits and liveness from confirmed removals", () => {
+	const seen = seenOf([effort("outside"), effort("hidden"), effort("unconfirmed"), thread("s/1")]);
+	const delta = effortDelta(seen, [], {
+		coverage: {
+			presenceComplete: true,
+			threadsComplete: false,
+			omitted: new Map([
+				["effort:hidden", "bounded display"],
+				["effort:unconfirmed", "liveness unconfirmed"],
+			]),
+		},
+	});
+	assert.ok(delta);
+	const update = formatEffortUpdate(delta);
+	assert.ok(update);
+	assert.match(update.text, /Related effort removed: \{"id":"outside"\}/u);
+	assert.match(update.text, /Related effort not shown: \{"id":"hidden","reason":"bounded display"\}/u);
+	assert.match(update.text, /Related effort not shown: \{"id":"unconfirmed","reason":"liveness unconfirmed"\}/u);
+	assert.match(update.text, /Active thread not shown: \{"id":"s\/1","reason":"partial read"\}/u);
+	assert.deepEqual(applyChanges(seen, [update.change]), {});
+	assert.equal(effortDelta(seen, [], { only: "Local main" }), undefined);
 });
 
 type Entry = { id: string; parentId: string | null } & Record<string, unknown>;
@@ -192,6 +215,49 @@ it("keeps the section inside a window and closes updates instead of replacing it
 	assert.deepEqual(oversized.update?.details.set, {});
 });
 
+it("accepts a legacy baseline without treating a digest alone as proof of a prior display", () => {
+	const shown = effort("shown");
+	const hidden = effort("hidden");
+	const entry = baselineEntry([shown]);
+	entry.data.seen = seenOf([shown, hidden]);
+	const current = branchAwareness(branch(chain(entry, message)));
+	assert.ok(current);
+	const gone = ordinaryEffortRun(current, { text: section([]), rows: [] });
+	assert.match(gone.update?.content ?? "", /Related effort removed: \{"id":"shown"\}/u);
+	assert.match(
+		gone.update?.content ?? "",
+		/Related effort not shown: \{"id":"hidden","reason":"prior display unverified"\}/u,
+	);
+	const changed = effort("hidden", { sessionName: "renamed" });
+	const visible = ordinaryEffortRun(current, { text: section([shown, changed]), rows: [shown, changed] });
+	assert.match(visible.update?.content ?? "", /Related effort: \{"id":"hidden"/u);
+});
+
+for (const prior of ["omitted", "shortened"] as const) {
+	it(`shows the full row once when a v1 baseline stored its digest but ${prior} the row`, () => {
+		const full = effort("peer", { purposeClaim: "Plan" });
+		const short = { ...full, value: { id: "peer", intentOmitted: true } };
+		const rows = prior === "omitted" ? [] : [short];
+		const entry = baselineEntry(rows);
+		entry.data.seen = seenOf([full]);
+		const open = chain(entry, message);
+		const current = branchAwareness(branch(open));
+		assert.ok(current);
+		const unchanged = ordinaryEffortRun(current, { text: section(rows), rows });
+		if (prior === "shortened") assert.equal(unchanged.update, undefined);
+		else assert.deepEqual(unchanged.update?.details.set ?? {}, {});
+		const prompt = { text: section([full]), rows: [full] };
+		const run = ordinaryEffortRun(current, prompt);
+		assert.equal(run.section, entry.data.text);
+		assert.match(run.update?.content ?? "", /Related effort: \{"id":"peer","cwd":"\/work","purposeClaim":"Plan"\}/u);
+		assert.deepEqual(run.update?.details.set, seenOf([full]));
+		if (prior === "omitted") assert.match(run.update?.content ?? "", /prior display is unverified/u);
+		open.push({ id: "update", parentId: "e1", type: "custom_message", ...run.update });
+		const resumed = branchAwareness(branch(open));
+		assert.equal(ordinaryEffortRun(resumed, prompt).update, undefined);
+	});
+}
+
 it("opens the next window at a compaction, not on a change inside one", () => {
 	const rows = [effort("a")];
 	const current: BranchAwareness = {
@@ -230,4 +296,40 @@ it("records the compaction boundary when the refresh read fails", () => {
 	const recovered = ordinaryEffortRun(recorded, { text: section(next), rows: next });
 	assert.equal(recovered.section, current.text);
 	assert.deepEqual(recovered.update?.details.set, seenOf([effort("b")]));
+});
+
+it("uses actual retained updates across a failed compaction refresh and not the updates it dropped", () => {
+	const original = effort("peer", { purposeClaim: "Original" });
+	const removed = effort("removed");
+	const dropped = effort("dropped");
+	const added = effort("added");
+	const revised = effort("peer", { purposeClaim: "Revised" });
+	const entries = chain(
+		baselineEntry([original, removed]),
+		updateEntry([dropped]),
+		message,
+		updateEntry([added, revised], [removed.key]),
+		message,
+		{ type: "compaction", firstKeptEntryId: "e3", summary: "summary" },
+	);
+	const atHead = branchAwareness(branch(entries));
+	assert.ok(atHead?.compacted);
+	const failed = ordinaryEffortRun(atHead, undefined);
+	assert.deepEqual(failed.baseline?.seen, seenOf([added, revised]));
+	entries.push({ id: "restated", parentId: "e5", ...baselineEntry([]), data: failed.baseline });
+	const after = branchAwareness(branch(entries));
+	assert.ok(after && !after.compacted);
+	assert.equal(ordinaryEffortRun(after, { text: section([revised, added]), rows: [revised, added] }).update, undefined);
+	const next = ordinaryEffortRun(after, { text: section([original, dropped]), rows: [original, dropped] });
+	assert.deepEqual(
+		next.update?.details.set,
+		seenOf([original, dropped]),
+		"revert a revised row and show a dropped update again",
+	);
+	assert.deepEqual(next.update?.details.removed, [added.key]);
+	assert.match(
+		next.update?.content ?? "",
+		/Related effort removed: \{"id":"added"\}/u,
+		"a retained set proves prior display",
+	);
 });
