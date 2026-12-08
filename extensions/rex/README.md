@@ -108,8 +108,9 @@ Place the same block only on request. Resolve the named anchor first with
 `recordId`, and its full `target.window` and `target.block` IDs. The anchor must
 still be tiled in the specified window of the original session. No label, focus,
 other server or replacement anchor is selected during placement. The call
-refuses any observed zoom in that session. It requests one split to the right
-and sends no focus, unzoom or client action.
+refuses zoom in the destination window, including tiled zoom behind a float.
+Zoom in another window does not block placement. The call requests one split to
+the right and sends no focus, unzoom or client action.
 
 The server has no atomic check-and-move method. Another actor can change the
 anchor, the source, or zoom after the check; Rex can end a zoom if one starts in

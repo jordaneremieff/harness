@@ -317,7 +317,32 @@ test("place refuses another caller and a closed claim, and detached creation ref
 	assert.equal(f.transport.calls.length, count);
 });
 
-test("place refuses active zooms, moved and floating anchors, and closed or moved sources before dispatch", async (t) => {
+test("placement beside an unzoomed anchor preserves zoom in a different active tab", async () => {
+	const f = await detachedFixture();
+	const zoomed = "block:88888888-8888-4888-8888-888888888888";
+	const active = {
+		window_id: otherWindow,
+		focused_block_id: zoomed,
+		zoomed_block_id: zoomed,
+		tiled_zoomed_block_id: zoomed,
+		layers: [{ kind: "tiled", layout: { block_id: zoomed } }],
+	};
+	f.live.windows.push(active);
+	f.live.activeWindow = otherWindow;
+	const before = structuredClone(active);
+	const placed = await f.core.execute(placeRequest, placeContext);
+	assert.equal(placed.outcome, "placed");
+	assert.equal((placed.data as Record<string, unknown>).focusUnchanged, true);
+	assert.deepEqual(active, before);
+	assert.deepEqual(
+		f.transport.calls
+			.filter(({ method }) => method === "session.move_block" || method?.includes("zoom"))
+			.map(({ method }) => method),
+		["session.move_block"],
+	);
+});
+
+test("place refuses destination zooms, moved and floating anchors, and closed or moved sources before dispatch", async (t) => {
 	const cases: [string, (f: Awaited<ReturnType<typeof detachedFixture>>) => void][] = [
 		[
 			"tiled zoom",
@@ -335,12 +360,6 @@ test("place refuses active zooms, moved and floating anchors, and closed or move
 			"floating zoom",
 			(f) => {
 				f.live.windows[0].zoomed_block_id = "block:88888888-8888-4888-8888-888888888888";
-			},
-		],
-		[
-			"zoom elsewhere in session",
-			(f) => {
-				f.live.windows.push({ window_id: otherWindow, zoomed_block_id: anchor, layers: [] });
 			},
 		],
 		[

@@ -48,10 +48,10 @@ export function placementAnchor(windows: ViewField[], windowId: string, anchorId
 		)
 	)
 		throw new Error("The block is already in a window. No move was sent.");
-	// Rex can preserve a tiled zoom behind a floating layer with focus. Refuse either report,
-	// including a zoom ID that disagrees with the layout, rather than infer that it is inactive.
-	if (windows.some((entry) => entry.zoomed_block_id != null || entry.tiled_zoomed_block_id != null))
-		throw new Error("A window in the session has an active zoom. No move was sent.");
+	// A detached block has no source window. Check both destination zooms because
+	// tiled zoom can persist behind a focused float.
+	if (window.zoomed_block_id != null || window.tiled_zoomed_block_id != null)
+		throw new Error("The destination window has an active zoom. No move was sent.");
 }
 
 export function verifiedSplit(window: ViewField, splitId: string, anchorId: string, sourceId: string): boolean {
