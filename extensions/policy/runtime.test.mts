@@ -974,6 +974,28 @@ describe("pre-call shell guidance", () => {
 		assert.deepEqual(visibleCards(f), [card]);
 	});
 
+	it("separates the shell card from adjacent user text even without a turn boundary", async () => {
+		const f = shellFixture();
+		const prefix = f.session.buildSessionProjection().messages.length;
+		f.session.appendMessage({ role: "user", content: "ops-42", timestamp: 2 });
+		await storeCard(f);
+		f.session.appendMessage({ role: "user", content: "Next request.", timestamp: 3 });
+		const messages = convertToLlm(f.session.buildSessionProjection().messages.slice(prefix));
+		assert.deepEqual(
+			messages.map(({ role }) => role),
+			["user", "user", "user"],
+		);
+		const joined = messages
+			.flatMap(({ content }) =>
+				typeof content === "string"
+					? [content]
+					: content.flatMap((block) => (block.type === "text" ? [block.text] : [])),
+			)
+			.join("");
+		assert.match(joined, /^ops-42\n\n\[policy\] Shell contract snapshot/);
+		assert.match(joined, /Full rules: policy_rules\.\n\nNext request\.$/);
+	});
+
 	it("keeps the original card in place after reload", async () => {
 		const f = shellFixture();
 		const card = await storeCard(f);
@@ -1281,7 +1303,7 @@ describe("persistent context guidance placement", () => {
 			const current = projected.messages.map((message) => JSON.stringify(message));
 			assert.deepEqual(current.slice(0, previous.length), previous);
 			assert.equal(current.filter((message) => message.includes("Shell contract snapshot")).length, 1);
-			assert.equal(notices(projected.messages).length, request + 2);
+			assert.equal(notices(projected.messages).length, request + 1);
 			previous = current;
 		}
 	});

@@ -18,10 +18,12 @@ or uncertain, and which relevant sources you examined.
 ## 1. Set the boundary and orient briefly
 
 Extract the topic, preparation-only intent, source scope, and permissions from
-the request and governing conversation. If the topic is missing, ask only for
-it. If the request already asks for action, follow that request without adding
-this survey as a compulsory preliminary step. An explicit invocation does not
-turn implementation or diagnosis into preparation.
+the request and governing conversation. Treat a bare identifier after
+`/skill:prime`, such as a ticket key, pull request ID, symbol, or error code,
+as the topic. If the topic is missing, ask only for it. If the request already
+asks for action, follow that request without adding this survey as a compulsory
+preliminary step. An explicit invocation does not turn implementation or
+diagnosis into preparation.
 
 Preserve the invoking task's authorization and privacy restrictions in every
 worker contract. Discovery does not authorize access. Use remote, authenticated,

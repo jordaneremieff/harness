@@ -1434,7 +1434,8 @@ export class PolicyRuntime {
 		});
 		this.pi.on("before_agent_start", async (_event, ctx) => {
 			const content = await this.beforeAgentStart(ctx);
-			if (content) return { message: { customType: SHELL_CARD_TYPE, content, display: false } };
+			// Pi sends custom messages as user turns. Keep the card distinct if adjacent turns are joined.
+			if (content) return { message: { customType: SHELL_CARD_TYPE, content: `\n\n${content}\n\n`, display: false } };
 		});
 		this.pi.on("session_tree", () => this.resetSession("tree"));
 		this.pi.on("session_compact", () => {
