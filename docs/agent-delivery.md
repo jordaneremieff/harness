@@ -113,6 +113,16 @@ when source exposure matters. Hand off the exact evidence-only result, or the
 [document and revision](../extensions/markdown/README.md#read-tool) when the
 recipient has access. A reference does not grant access.
 
+For example, pass one `agent_brief.sources` item for the saved evidence:
+
+```text
+md-0123456789abcdef0123 revision 2; read with markdown_read({"document":"md-0123456789abcdef0123","revision":2}). Establishes the agreed constraints.
+```
+
+The recipient reads revision 2 even if a newer revision exists. If that read
+fails, report the failure instead of reading the latest revision.
+The brief checks recognised file paths, not stored document references.
+
 Test the promised change on the selected use path when it decides acceptance.
 A sketch explores an idea, a dispatch check tests delivered input, and an
 observed use tests what happened under its conditions. Use applicable evidence

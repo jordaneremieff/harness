@@ -81,7 +81,7 @@ export function briefParameters<const P extends Properties, C extends Properties
 			),
 		),
 		context: items("Mark facts to recheck."),
-		sources: items("Lead with path, URL, commit or thread; say what it establishes."),
+		sources: items("Lead with path, URL, commit, thread, or document ID and saved revision; say what it establishes."),
 		permitted: opt(arr(str())),
 		restrictions: opt(arr(str())),
 		checks: opt(arr(str())),
