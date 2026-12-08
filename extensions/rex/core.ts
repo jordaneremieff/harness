@@ -11,7 +11,14 @@ import {
 import type { OwnershipRecord, OwnershipState, OwnershipStore, ResourceRef, ServerRef } from "./ownership.ts";
 import { createRexBudget, deadlineCoverage, RexStopped, type RexBudget, type BudgetPhase } from "./deadline.ts";
 import { paneStackingCommand, windowZooms, withPaneStacking } from "./pane-stacking.ts";
-import { exactPlacementAnchor, placementAnchor, placementView, PLACEMENT_RACE, verifiedSplit } from "./placement.ts";
+import {
+	exactPlacementAnchor,
+	placementAnchor,
+	placementFocus,
+	placementView,
+	PLACEMENT_RACE,
+	verifiedSplit,
+} from "./placement.ts";
 import { CliTransport } from "./transport.ts";
 import type { CliResult, RexTransport } from "./transport.ts";
 
@@ -787,8 +794,7 @@ export class RexCore {
 			);
 		const layout = async () =>
 			placementView(await this.api("session.view", { session_id: sessionId }, server, context), sessionId);
-		let activeBefore: unknown;
-		let focusedBefore: unknown;
+		let focusBefore: ReturnType<typeof placementFocus>;
 		let acknowledged = false;
 		const moved = await this.effect(
 			request,
@@ -820,9 +826,16 @@ export class RexCore {
 					!verifiedSplit(window, ack.created_split_id, anchorId, blockId)
 				)
 					throw new Error("Rex acknowledged the move but did not verify the requested split from a detached source.");
+				const focusAfter = placementFocus(after, windowId);
 				return {
 					splitId: ack.created_split_id,
-					focusUnchanged: activeBefore === after.activeWindow && focusedBefore === window.focused_block_id,
+					...(focusBefore &&
+						focusAfter && {
+							focusUnchanged:
+								focusBefore.activeWindow === focusAfter.activeWindow &&
+								focusBefore.activeBlock === focusAfter.activeBlock &&
+								focusBefore.destinationBlock === focusAfter.destinationBlock,
+						}),
 				};
 			},
 			undefined,
@@ -832,8 +845,8 @@ export class RexCore {
 				preflight: async () => {
 					await this.recordServer(claim, context);
 					const before = await layout();
-					activeBefore = before.activeWindow;
-					focusedBefore = placementAnchor(before.windows, windowId, anchorId, blockId).focused_block_id;
+					placementAnchor(before.windows, windowId, anchorId, blockId);
+					focusBefore = placementFocus(before, windowId);
 				},
 			},
 		);

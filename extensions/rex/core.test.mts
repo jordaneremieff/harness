@@ -151,6 +151,7 @@ async function detachedFixture(options?: Parameters<typeof fixture>[0]) {
 		present: true,
 		sourceSession: session,
 		sourceWindow: null as string | null,
+		activeWindow: window as string | null | undefined,
 		windows: [
 			{ window_id: window, focused_block_id: anchor, layers: [{ kind: "tiled", layout: { block_id: anchor } }] },
 		] as Record<string, unknown>[],
@@ -174,7 +175,7 @@ async function detachedFixture(options?: Parameters<typeof fixture>[0]) {
 				],
 			});
 		if (method === "session.view")
-			return reply({ session_id: session, active_window_id: window, windows: live.windows });
+			return reply({ session_id: session, active_window_id: live.activeWindow, windows: live.windows });
 		if (method === "session.move_block") {
 			live.sourceWindow = window;
 			live.windows[0].layers = [
@@ -248,6 +249,57 @@ test("detached creation and placement keep one block claim and issue no focus or
 		(await f.core.execute({ op: "cleanup", recordId: context.callId }, { ...context, callId: "cleanup" })).ok,
 		true,
 	);
+});
+
+test("placement focus evidence includes the active tab and the destination", async (t) => {
+	const activeBefore = "block:88888888-8888-4888-8888-888888888888";
+	const activeAfter = "block:99999999-9999-4999-8999-999999999999";
+	for (const sample of [
+		{ name: "unchanged", activeWindow: otherWindow, first: activeBefore, second: activeBefore, expected: true },
+		{
+			name: "active tab focus changes",
+			activeWindow: otherWindow,
+			first: activeBefore,
+			second: activeAfter,
+			expected: false,
+		},
+		{ name: "active tab lacks focus evidence", activeWindow: otherWindow, first: null, second: null },
+		{ name: "active tab focus missing after move", activeWindow: otherWindow, first: activeBefore },
+		{ name: "active tab ID absent", first: activeBefore, second: activeBefore },
+		{
+			name: "destination focus missing",
+			activeWindow: otherWindow,
+			first: activeBefore,
+			second: activeBefore,
+			missingDestination: true,
+		},
+	])
+		await t.test(sample.name, async () => {
+			const f = await detachedFixture();
+			f.live.activeWindow = sample.activeWindow;
+			const activeTab = {
+				window_id: otherWindow,
+				focused_block_id: sample.first as string | null | undefined,
+				layers: [
+					{
+						kind: "tiled",
+						layout: { split: { before: { block_id: activeBefore }, after: { block_id: activeAfter } } },
+					},
+				],
+			};
+			f.live.windows.push(activeTab);
+			if (sample.missingDestination) delete f.live.windows[0].focused_block_id;
+			const handle = f.transport.handler;
+			f.transport.handler = (method, data, call) => {
+				if (method === "session.move_block") activeTab.focused_block_id = sample.second;
+				return handle?.(method, data, call);
+			};
+			const placed = await f.core.execute(placeRequest, placeContext);
+			assert.equal(placed.outcome, "placed");
+			const data = placed.data as Record<string, unknown>;
+			if (sample.expected === undefined) assert.equal(Object.hasOwn(data, "focusUnchanged"), false);
+			else assert.equal(data.focusUnchanged, sample.expected);
+		});
 });
 
 test("place refuses another caller and a closed claim, and detached creation refuses layout selectors", async () => {

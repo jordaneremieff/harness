@@ -115,7 +115,10 @@ The server has no atomic check-and-move method. Another actor can change the
 anchor, the source, or zoom after the check; Rex can end a zoom if one starts in
 that gap. A `placed` result verifies the acknowledged split beside the exact
 anchor in a subsequent layout read. It does not prove that a client displayed
-it or that the layout stayed unchanged. `placement_unverified` reports an
+it or that the layout stayed unchanged. `focusUnchanged` compares the active
+window, its focused block, and the destination window's focused block before
+and after the move. The result omits the field if either read lacks any of
+those IDs. `placement_unverified` reports an
 uncertain effect and whether Rex acknowledged the request. Inspect the original
 claim and the current layout, not just the move receipt. The original claim
 still owns the block, and cleanup follows its full ID. The move receipt claims
