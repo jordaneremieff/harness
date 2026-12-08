@@ -40,6 +40,7 @@ export type AppPaneBuild = {
 	contract: 1;
 	appPane: 1;
 	presentation?: 1;
+	windowIsolation?: 1;
 	sourceDigest: string;
 	source: string;
 	git?: GitSource;
@@ -124,6 +125,7 @@ export async function readAppPaneBuild(app: string): Promise<AppPaneBuild | unde
 			contract: 1,
 			appPane: 1,
 			...(record.presentation === 1 ? { presentation: 1 } : {}),
+			...(record.windowIsolation === 1 ? { windowIsolation: 1 } : {}),
 			source: record.source,
 			sourceDigest: record.sourceDigest,
 			...(git ? { git } : {}),
@@ -334,6 +336,7 @@ async function loadedBuild(root: string): Promise<AppPaneBuild> {
 		contract: 1,
 		appPane: 1,
 		presentation: 1,
+		windowIsolation: 1,
 		sourceDigest: digest,
 		source: resolve(root, "../../.."),
 		...(git ? { git } : {}),

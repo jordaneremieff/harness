@@ -8,11 +8,12 @@ import AppPaneCore
 final class DockedWindow {
     let pid: pid_t
     let element: AXUIElement
-    /// The pane opened this window, so closing the pane closes it.
-    let created: Bool
+    let disposition: WindowDisposition
     /// Where the window was before the pane took it; it returns there when the pane closes.
     let original: CGRect
     private(set) var number: CGWindowID?
+    let isolatedApplication: NSRunningApplication?
+    private var changedGeometry = false
     /// The pane's frame that the window was last asked to fill.
     private(set) var target: CGRect?
     /// The frame that the window confirmed for the target: the target itself, or a frame of its
@@ -38,11 +39,29 @@ final class DockedWindow {
     static let attemptLimit = 8
     static let slowInterval = 8
 
-    init(pid: pid_t, element: AXUIElement, created: Bool) {
+    init(pid: pid_t, element: AXUIElement, ownsBrowser: Bool) {
         self.pid = pid
         self.element = element
-        self.created = created
+        disposition = ownsBrowser ? .ownedBrowser : .borrowedBrowser
+        isolatedApplication = nil
         original = Self.frame(of: element) ?? .zero
+    }
+
+    init(pid: pid_t, element: AXUIElement, application: NSRunningApplication, number: CGWindowID, original: CGRect) {
+        self.pid = pid
+        self.element = element
+        disposition = .isolated
+        isolatedApplication = application
+        self.number = number
+        self.original = original
+    }
+
+    // The non-browser path holds the lock for this exact process and unmodified window number.
+    private func mayMutate() -> Bool {
+        guard let application = isolatedApplication else { return true }
+        guard Opening.current(application, pid: pid), Self.isStandard(element), let number,
+              let frame = Self.frame(of: element), Self.windowNumber(pid: pid, frame: frame) == number else { return false }
+        return true
     }
 
     /// Finds the window-server number once the window fills its pane, a frame that no other
@@ -64,6 +83,7 @@ final class DockedWindow {
     }
 
     func read() -> Reading {
+        if let application = isolatedApplication, !Opening.current(application, pid: pid) { return .gone }
         var position: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) {
         case .success: break
@@ -151,9 +171,9 @@ final class DockedWindow {
         let near = target ?? current ?? .zero
         guard let origin = Geometry.parkingOrigin(size: size, near: near, screens: screens)
             ?? screens.first.map({ CGPoint(x: $0.maxX - 1, y: $0.maxY - 1) }) else { return }
+        guard move(to: origin) else { return }
         parked = true
         parking = origin
-        move(to: origin)
     }
 
     /// Sends a parked window back to its parking point when it moved, for example because the
@@ -161,21 +181,26 @@ final class DockedWindow {
     func keepParked(_ current: CGRect) {
         guard parked, let parking, NSEvent.pressedMouseButtons == 0,
               abs(current.minX - parking.x) > 1 || abs(current.minY - parking.y) > 1, !fullScreen, !minimized else { return }
-        move(to: parking)
+        _ = move(to: parking)
     }
 
     /// Brings the window in front of the application's other windows and makes it the main
     /// window, then makes the application active, so the keyboard reaches this window.
     func activate() {
+        guard mayMutate() else { return }
         AXUIElementPerformAction(element, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)
-        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        if let application = isolatedApplication {
+            if Opening.current(application, pid: pid) { application.activate(options: []) }
+        } else {
+            NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        }
     }
 
-    /// Returns a borrowed window to its earlier frame. The pane releases an owned browser
+    /// Returns a moved window to its earlier frame. The pane releases an owned browser
     /// window by scripting ID, independently of which Accessibility window it found.
     func restore() {
-        guard !created, read() != .gone, !fullScreen else { return }
+        guard disposition.restoresGeometry(changed: changedGeometry), read() != .gone, !fullScreen else { return }
         place(original)
     }
 
@@ -183,14 +208,15 @@ final class DockedWindow {
     /// takes it at once. An application that applies the request later, or not at all, leaves
     /// the confirmation to `keepDocked`.
     private func place(_ rect: CGRect) {
+        guard mayMutate() else { return }
         attempts += 1
         var origin = rect.origin
         var size = rect.size
         // Moving first lets the new size fit on the screen; moving again corrects an origin that
         // the application adjusted for its old size.
-        if let value = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
-        if let value = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
-        if let value = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
+        if let value = AXValueCreate(.cgPoint, &origin) { setGeometry(kAXPositionAttribute, value) }
+        if let value = AXValueCreate(.cgSize, &size) { setGeometry(kAXSizeAttribute, value) }
+        if let value = AXValueCreate(.cgPoint, &origin) { setGeometry(kAXPositionAttribute, value) }
         if case .frame(let frame) = read(), Docking.check(frame, target: rect) == .filled {
             accepted = frame
             settled = true
@@ -199,9 +225,16 @@ final class DockedWindow {
         _ = findNumber()
     }
 
-    private func move(to point: CGPoint) {
+    private func move(to point: CGPoint) -> Bool {
+        guard mayMutate() else { return false }
         var origin = point
-        if let value = AXValueCreate(.cgPoint, &origin) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
+        if let value = AXValueCreate(.cgPoint, &origin) { setGeometry(kAXPositionAttribute, value) }
+        return true
+    }
+
+    private func setGeometry(_ attribute: String, _ value: AXValue) {
+        let result = AXUIElementSetAttributeValue(element, attribute as CFString, value)
+        if result == .success || result == .cannotComplete { changedGeometry = true }
     }
 
     // MARK: - Accessibility values
@@ -224,10 +257,31 @@ final class DockedWindow {
         return value as? String
     }
 
-    static func bool(_ element: AXUIElement, _ attribute: String) -> Bool {
+    static func document(_ element: AXUIElement) -> URL? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return false }
-        return (value as? Bool) ?? false
+        guard AXUIElementCopyAttributeValue(element, kAXDocumentAttribute as CFString, &value) == .success else { return nil }
+        if let text = value as? String { return WindowIsolation.document(text) }
+        if let url = value as? URL { return WindowIsolation.document(url.absoluteString) }
+        return nil
+    }
+
+    static func isStandard(_ element: AXUIElement) -> Bool {
+        guard string(element, kAXSubroleAttribute) == kAXStandardWindowSubrole,
+              flag(element, kAXMinimizedAttribute) == false else { return false }
+        var fullScreen: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &fullScreen) {
+        case .success: return fullScreen as? Bool == false
+        case .attributeUnsupported, .noValue: return true
+        default: return false
+        }
+    }
+
+    static func bool(_ element: AXUIElement, _ attribute: String) -> Bool { flag(element, attribute) ?? false }
+
+    static func flag(_ element: AXUIElement, _ attribute: String) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? Bool
     }
 
     static func windowList(of pid: pid_t) -> [AXUIElement]? {
@@ -250,7 +304,7 @@ final class DockedWindow {
     /// not decide, because pages change them at any moment. A docked window has its pane's frame,
     /// which no other window of the application shares. Window-server bounds use the
     /// Accessibility coordinates.
-    static func windowNumber(pid: pid_t, frame: CGRect) -> CGWindowID? {
+    static func windowNumber(pid: pid_t, frame: CGRect, onScreen: Bool = false) -> CGWindowID? {
         let records = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let matches = records.filter { record in
             guard (record[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid,
@@ -259,7 +313,7 @@ final class DockedWindow {
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
             return Geometry.close(rect, frame)
         }
-        guard matches.count == 1 else { return nil }
+        guard matches.count == 1, !onScreen || matches[0][kCGWindowIsOnscreen as String] as? Bool == true else { return nil }
         return (matches[0][kCGWindowNumber as String] as? Int).map(CGWindowID.init)
     }
 }

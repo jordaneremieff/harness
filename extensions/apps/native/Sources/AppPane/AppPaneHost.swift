@@ -15,9 +15,9 @@ let paneLog = Logger(subsystem: "local.harness.app-pane", category: "pane")
 /// application active again. While the pane is not on screen, for example in another tab, the
 /// window waits outside the screen.
 ///
-/// Closing the pane ends the program: a window that the pane opened closes, and a window that it
-/// took returns to its earlier place. Closing the window, or quitting its application, closes the
-/// pane.
+/// Closing the pane closes a browser window the pane owns. Other windows return to their
+/// earlier place when their identity is still verifiable. Closing an isolated window or quitting
+/// its application ends the pane.
 @MainActor
 final class AppPaneHost {
     private let request: PaneRequest
@@ -58,8 +58,7 @@ final class AppPaneHost {
     private var termination: NSObjectProtocol?
     private var exitStatus: Int32?
     private var ending: Bool { exitStatus != nil }
-    /// The application's windows when the pane took the shown window, and, after that window
-    /// closed, until when the pane waits for a window that replaces it.
+    /// The window inventory and replacement deadline for a browser attached by title.
     private var known: [AXUIElement] = []
     private var replacing: (since: [AXUIElement], until: Date)?
 
@@ -109,8 +108,20 @@ final class AppPaneHost {
         self.entry = entry
         draw()
         let scripting = BrowserScripting(bundleIdentifier: entry.bundleIdentifier)
-        if scripting != nil, request.window == nil { terminal.onBytes = { [weak self] in self?.browserKeys($0) } }
-        if request.url != nil, scripting == nil { return fail("\(entry.name) is not a browser that a pane can open at an address.") }
+        let selection: PaneRequest.Selection
+        do { selection = try request.selection(browser: scripting != nil) }
+        catch { return fail(error.description) }
+        if selection != .browser {
+            do {
+                let claimed = try await Opening.isolated(entry, selection: selection)
+                guard !ending else { return }
+                lock = claimed.lock
+                watchTermination(of: claimed.window.pid, exact: claimed.window.isolatedApplication)
+                startFollowing(claimed.window)
+            } catch { fail(error.text) }
+            return
+        }
+        if request.window == nil { terminal.onBytes = { [weak self] in self?.browserKeys($0) } }
         do {
             let application = try await Opening.running(entry)
             guard !ending else { return }
@@ -154,20 +165,24 @@ final class AppPaneHost {
             if DockedWindow.bool(element, kAXMinimizedAttribute) {
                 AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             }
-            let docked = DockedWindow(pid: pid, element: element, created: created)
+            let docked = DockedWindow(pid: pid, element: element, ownsBrowser: created)
             known = DockedWindow.windows(of: pid)
-            window = docked
             if let ownedBrowser { links = LinkTarget(pid: pid, scripting: ownedBrowser.scripting, ownID: ownedBrowser.id) }
-            shownTitle = docked.title
-            let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
-            follow()
+            startFollowing(docked)
         } catch {
             fail((error as? Opening.Failure)?.text ?? "\(entry.name) did not open a window by Apple Events: \(error.localizedDescription)")
         }
+    }
+
+    private func startFollowing(_ docked: DockedWindow) {
+        window = docked
+        shownTitle = docked.title
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        follow()
     }
 
     private func createBrowserWindow(_ application: NSRunningApplication, scripting: BrowserScripting, before: Set<String>) async throws -> String {
@@ -187,13 +202,13 @@ final class AppPaneHost {
         return id
     }
 
-    private func watchTermination(of pid: pid_t) {
+    private func watchTermination(of pid: pid_t, exact: NSRunningApplication? = nil) {
         termination = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
         ) { [weak self] notification in
-            let ended = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            guard let ended = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  exact.map({ ended.isEqual($0) }) ?? (ended.processIdentifier == pid) else { return }
             MainActor.assumeIsolated {
-                guard ended == pid else { return }
                 self?.end(status: 0)
             }
         }
@@ -343,12 +358,9 @@ final class AppPaneHost {
         }
     }
 
-    /// A window that the pane did not open can give way to another of its application, as an Open
-    /// dialog does to the document that it opens. The pane takes a standard window that appears
-    /// within two seconds after the shown one closed and that no other pane holds; otherwise it
-    /// ends. A browser window that the pane opened ends the pane when it closes.
+    /// Only a browser attached by title can follow a new window after the attached one closes.
     private func replace(_ closed: DockedWindow) {
-        guard !closed.created else { return end(status: 0) }
+        guard closed.disposition.followsReplacement else { return end(status: 0) }
         let state = replacing ?? (known, Date().addingTimeInterval(2))
         replacing = state
         let fresh = DockedWindow.windows(of: closed.pid).first { candidate in
@@ -362,7 +374,7 @@ final class AppPaneHost {
             lockMisses = 0
             known = DockedWindow.windows(of: closed.pid)
             // The new window takes over before the panel hides, whose change docks the window.
-            window = DockedWindow(pid: closed.pid, element: fresh, created: false)
+            window = DockedWindow(pid: closed.pid, element: fresh, ownsBrowser: false)
             lastDockedWindow = nil
             shownTitle = window?.title ?? ""
             mirror.stop()

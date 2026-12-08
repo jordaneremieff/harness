@@ -109,6 +109,30 @@ test("the detached builder reports a failed install once and skips the same inpu
 	assert.equal(readFileSync(`${app}.update.log`, "utf8"), log);
 });
 
+test("a bundle without the exact isolation marker remains installed but does not advertise isolation", async (t) => {
+	const app = mkdtempSync(join(tmpdir(), "app-pane-marker-"));
+	t.after(() => rmSync(app, { recursive: true, force: true }));
+	const executable = join(app, EXECUTABLE);
+	const manifest = join(app, "Contents/Resources/build.json");
+	mkdirSync(dirname(executable), { recursive: true });
+	mkdirSync(dirname(manifest), { recursive: true });
+	writeFileSync(executable, "Virtual App Pane", { mode: 0o700 });
+	const base = {
+		contract: 1,
+		appPane: 1,
+		presentation: 1,
+		source: "/fixture",
+		sourceDigest: `sha256:${"a".repeat(64)}`,
+	};
+	for (const windowIsolation of [undefined, "1", 2, 1]) {
+		writeFileSync(manifest, JSON.stringify({ ...base, windowIsolation }));
+		assert.deepEqual(await readAppPaneBuild(app), {
+			...base,
+			...(windowIsolation === 1 ? { windowIsolation } : {}),
+		});
+	}
+});
+
 const plistTool = "/usr/libexec/PlistBuddy";
 const output = (stdout = "") => ({ stdout, stderr: "" });
 
@@ -166,7 +190,9 @@ test("the installer keeps a clean newer bundle until explicitly asked to replace
 	};
 	assert.equal(await updateAppPane(app, options), 0);
 	const newerDigest = sourceDigest(root);
-	assert.deepEqual((await readAppPaneBuild(app))?.git, { commit: newer, modified: false });
+	const installed = await readAppPaneBuild(app);
+	assert.deepEqual(installed?.git, { commit: newer, modified: false });
+	assert.equal(installed?.windowIsolation, 1);
 	assert.equal(await updateAppPane(app, options), INSTALL_UNCHANGED);
 	git("checkout", "--detach", older);
 	assert.notEqual(sourceDigest(root), newerDigest);

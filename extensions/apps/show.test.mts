@@ -20,7 +20,7 @@ const slack: AppEntry = {
 function context(overrides: Partial<ShowContext> = {}): ShowContext {
 	return {
 		app: "/agent/apps/AppPane.app",
-		installed: async () => true,
+		installedBuild: async () => ({ windowIsolation: 1, presentation: 1 }),
 		resolve: async (_executable, text) => (text === "brave" ? { app: brave } : text === "slack" ? { app: slack } : {}),
 		install: () => "building",
 		...overrides,
@@ -49,7 +49,12 @@ test("apps_show returns the pane program for a browser address", { skip: process
 
 test("a borrowed browser window offers no tab command", { skip: process.platform !== "darwin" }, async () => {
 	const outcome = await runShow({ app: "brave", window: "Inbox" }, context());
-	assert.equal(outcome.ok, true);
+	assert.deepEqual(outcome.ok && "show" in outcome && outcome.show.slice(1), [
+		"--app",
+		brave.path,
+		"--window",
+		"Inbox",
+	]);
 	const text = outcomeText(outcome);
 	assert.match(text, /puts the window back where it was/u);
 	assert.doesNotMatch(text, /:tab/u);
@@ -59,13 +64,30 @@ test("apps_show passes a window title for another application", { skip: process.
 	const outcome = await runShow({ app: "slack", window: " General " }, context());
 	assert.equal(outcome.ok, true);
 	assert.deepEqual(outcome.ok && "show" in outcome && outcome.show.slice(1), [
+		"--window-isolation-v1",
 		"--app",
-		"/Applications/Slack.app",
+		slack.path,
 		"--window",
 		"General",
 	]);
-	assert.match(outcomeText(outcome), /not running; the pane starts it/u);
-	assert.match(outcomeText(outcome), /puts the window back where it was/u);
+	assert.match(outcomeText(outcome), /app must already be running/u);
+	assert.match(outcomeText(outcome), /restores the window .* verify the window's identity/u);
+});
+
+test("non-browser plans are fresh by default and preserve the literal path", async () => {
+	for (const path of [undefined, "/fixtures/a 👩 document.txt \u00a0", `/${"é".repeat(2047)}x`]) {
+		const outcome = await runShow({ app: "slack", ...(path === undefined ? {} : { path }) }, context());
+		assert.deepEqual(outcome.ok && "show" in outcome && outcome.show.slice(1), [
+			"--window-isolation-v1",
+			"--app",
+			slack.path,
+			...(path === undefined ? [] : ["--path", path]),
+		]);
+		const text = outcomeText(outcome);
+		assert.match(text, /fresh, isolated window/u);
+		assert.match(text, path === undefined ? /blank text document/u : /requested path/u);
+		assert.doesNotMatch(text, /puts the window back|:tab/u);
+	}
 });
 
 test("apps_show refuses what the pane cannot show", { skip: process.platform !== "darwin" }, async () => {
@@ -75,6 +97,10 @@ test("apps_show refuses what the pane cannot show", { skip: process.platform !==
 	});
 	assert.equal((await runShow({ app: "brave", url: "file:///etc/hosts" }, context())).ok, false);
 	assert.equal((await runShow({ app: "brave", url: "https://a.example", window: "x" }, context())).ok, false);
+	assert.deepEqual(await runShow({ app: "brave", path: "/file" }, context()), {
+		ok: false,
+		error: "Brave Browser is a browser. Use url instead of path.",
+	});
 	assert.deepEqual(await runShow({ app: "zoom" }, context()), {
 		ok: false,
 		error: 'No application on this Mac matches "zoom".',
@@ -86,9 +112,7 @@ test("apps_show refuses what the pane cannot show", { skip: process.platform !==
 
 test("apps_show refuses text that App Pane cannot accept", { skip: process.platform !== "darwin" }, async () => {
 	const check = context({
-		installed: async () => {
-			throw new Error("Invalid text must not reach the app");
-		},
+		installedBuild: async () => assert.fail("Invalid text must not reach the app"),
 	});
 	for (const window of ["  ", "a".repeat(257), "line\nbreak", "title\u0000"]) {
 		const outcome = await runShow({ app: "slack", window }, check);
@@ -102,12 +126,34 @@ test("apps_show refuses text that App Pane cannot accept", { skip: process.platf
 	}
 });
 
+test("invalid and conflicting paths fail before bundle lookup", async () => {
+	const check = context({ installedBuild: async () => assert.fail("Invalid selectors must not reach the app") });
+	for (const input of [
+		...[
+			"",
+			"relative.txt",
+			"~/file",
+			" /file",
+			"/nul\u0000",
+			"/line\nbreak",
+			"/format\u202e",
+			"/unpaired\ud800",
+			`/${"é".repeat(2048)}`,
+		].map((path) => ({ path })),
+		{ path: "/file", window: "Title" },
+		{ path: "/file", url: "https://example.com" },
+	]) {
+		const outcome = await runShow({ app: "slack", ...input }, check);
+		assert.ok(!outcome.ok && /path/u.test(outcome.error));
+	}
+});
+
 test("apps_show starts an install when App Pane is missing", { skip: process.platform !== "darwin" }, async () => {
 	let resolved = false;
 	const outcome = await runShow(
 		{ app: "brave" },
 		context({
-			installed: async () => false,
+			installedBuild: async () => undefined,
 			resolve: async () => {
 				resolved = true;
 				return {};

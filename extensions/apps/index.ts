@@ -59,12 +59,9 @@ export default function apps(pi: ExtensionAPI): void {
 		description: SHOW_DESCRIPTION,
 		parameters: ShowParameters,
 		async execute(_id, input, signal, _update, ctx) {
-			let build: ReturnType<typeof readAppPaneBuild> | undefined;
-			const installedBuild = () => (build ??= readAppPaneBuild(app));
 			const outcome = await runShow(input as ShowInput, {
 				app,
-				installed: async () => (await installedBuild()) !== undefined,
-				presentation: async () => (await installedBuild())?.presentation === 1,
+				installedBuild: () => readAppPaneBuild(app),
 				...(ctx.mode === "tui" ? { launch: (argv, label) => launchAppPane(argv, label, ctx.cwd, signal) } : {}),
 				resolve: resolveWith,
 				install: () => {

@@ -11,8 +11,8 @@ const receipt = {
 	server: "route",
 };
 const origin = { version: 1, exact: { blockId: receipt.anchorId } };
-const created = { version: 1, outcome: "created", detail: "Created.", receipt };
-const argv = ["/agent/AppPane", "--app", "/Applications/Example.app"];
+const created = { version: 1, outcome: "created", detail: "Created.", receipt } as const;
+const argv = ["/agent/AppPane", "--window-isolation-v1", "--app", "/Applications/Example.app"];
 
 test("explicit launch observes the fresh split receipt, not the origin or an app lookup", async () => {
 	const calls: string[] = [];
@@ -117,24 +117,68 @@ test("an earlier stage does not report current presentation", async () => {
 	}
 });
 
-test("plan never dispatches, and a launch against an old build refuses before resolution", async () => {
+const showContext: ShowContext = {
+	app: "/agent/AppPane.app",
+	installedBuild: async () => ({ windowIsolation: 1, presentation: 1 }),
+	install: () => assert.fail("the bundle is already installed"),
+	resolve: async (_executable, name) => ({
+		app: { name, path: `/Applications/${name}.app`, browser: name === "Browser", running: true },
+	}),
+	launch: async () => assert.fail("the launch was not authorised"),
+};
+
+test("plan never dispatches, and a launch without presentation support refuses before resolution", async () => {
 	let resolved = 0;
 	const context: ShowContext = {
-		app: "/agent/AppPane.app",
-		installed: async () => true,
-		install: () => assert.fail("installed"),
-		resolve: async () => {
+		...showContext,
+		installedBuild: async () => ({ windowIsolation: 1 }),
+		resolve: async (...args) => {
 			resolved++;
-			return { app: { name: "Example", path: "/Applications/Example.app", browser: false, running: true } };
+			return showContext.resolve(...args);
 		},
-		launch: async () => assert.fail("the launch was not authorised"),
-		presentation: async () => false,
 	};
 	for (const action of [undefined, "plan"] as const) {
 		const outcome = await runShow({ app: "Example", ...(action ? { action } : {}) }, context);
 		assert.ok(outcome.ok && "show" in outcome);
 	}
 	const failed = await runShow({ app: "Example", action: "launch" }, context);
-	assert.ok(!failed.ok && /does not support/u.test(failed.error));
+	assert.ok(!failed.ok && /does not support the presentation check/u.test(failed.error));
 	assert.equal(resolved, 2);
+});
+
+test("plans and launches refuse a build without window isolation before resolution", async () => {
+	const context: ShowContext = {
+		...showContext,
+		installedBuild: async () => ({ presentation: 1 }),
+		resolve: async () => assert.fail("an unsupported bundle must not run"),
+	};
+	for (const app of ["Example", "Browser"]) {
+		for (const action of ["plan", "launch"] as const) {
+			const failed = await runShow({ app, action }, context);
+			assert.ok(!failed.ok && /window isolation.*\/apps update/u.test(failed.error));
+		}
+	}
+});
+
+test("launch dispatches an isolated path request but refuses a browser path", async () => {
+	const path = "/fixture/Untitled.txt";
+	const context: ShowContext = {
+		...showContext,
+		launch: async (args, label) => {
+			assert.deepEqual(args, [
+				"/agent/AppPane.app/Contents/MacOS/AppPane",
+				"--window-isolation-v1",
+				"--app",
+				"/Applications/Example.app",
+				"--path",
+				path,
+			]);
+			assert.equal(label, "Example");
+			return { creation: created, observation: { state: "presented" } };
+		},
+	};
+	const ready = await runShow({ app: "Example", action: "launch", path }, context);
+	assert.ok(ready.ok && "launch" in ready);
+	const refused = await runShow({ app: "Browser", action: "launch", path }, showContext);
+	assert.ok(!refused.ok && /browser/u.test(refused.error));
 });
