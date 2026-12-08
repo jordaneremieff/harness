@@ -25,6 +25,7 @@ final class DockedWindow {
     /// The window's frame when the target changed. A window that keeps that size is not showing
     /// a size limit of its own; the request did not reach it.
     private var before: CGRect?
+    var confirmedFrame: CGRect? { settled && !parked ? accepted : nil }
     /// Requests for the current target that the window answered without taking it.
     private var attempts = 0
     /// Ticks since the requests reached `attemptLimit`.

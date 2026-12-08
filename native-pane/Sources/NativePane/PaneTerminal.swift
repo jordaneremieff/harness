@@ -98,6 +98,13 @@ public final class PaneTerminal {
         return (Int(size.ws_col), Int(size.ws_row))
     }
 
+    /// Serializes a program-generated terminal control sequence with screen output. The caller
+    /// owns the sequence and must not include unescaped input or display text.
+    public func writeControl(_ sequence: String) {
+        guard !left else { return }
+        output.enqueue(Array(sequence.utf8))
+    }
+
     public func drawMarker(_ marker: String) {
         guard !left else { return }
         output.post(frame: Array("\u{1B}[1;1H\u{1B}[8m\(marker)\u{1B}[28m\u{1B}[K".utf8))

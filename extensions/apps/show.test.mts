@@ -58,7 +58,12 @@ test("a borrowed browser window offers no tab command", { skip: process.platform
 test("apps_show passes a window title for another application", { skip: process.platform !== "darwin" }, async () => {
 	const outcome = await runShow({ app: "slack", window: " General " }, context());
 	assert.equal(outcome.ok, true);
-	assert.deepEqual(outcome.ok && outcome.show.slice(1), ["--app", "/Applications/Slack.app", "--window", "General"]);
+	assert.deepEqual(outcome.ok && "show" in outcome && outcome.show.slice(1), [
+		"--app",
+		"/Applications/Slack.app",
+		"--window",
+		"General",
+	]);
 	assert.match(outcomeText(outcome), /not running; the pane starts it/u);
 	assert.match(outcomeText(outcome), /puts the window back where it was/u);
 });

@@ -4,7 +4,9 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
 	floatPane,
+	observePane,
 	parseFloatRequest,
+	parseObserveRequest,
 	parsePaneRequest,
 	splitPane,
 	type FloatRequest,
@@ -74,6 +76,80 @@ test("the fixed helper preserves literal argv and exact inherited IDs in one gua
 		receipt,
 	});
 	assert.equal(calls, 1);
+});
+
+test("a split that preserves zoom refuses before the mutation and uses direct exit readback", async () => {
+	const run: Runner = async (_executable, args) => {
+		const payload = JSON.parse(args[args.indexOf("--args") + 1]);
+		assert.equal(payload.preserveZoom, true);
+		assert.equal(payload.directChild, true);
+		const script = args[args.indexOf("-e") + 1];
+		assert.match(script, /if a\.preserveZoom then[\s\S]*?tab is zoomed[\s\S]*?session\.new_split/u);
+		assert.match(script, /if a\.directChild then options\.login = false end/u);
+		assert.match(script, /if not a\.preserveZoom and zooms\(after, paneWindow\)/u);
+		return {
+			code: 0,
+			stdout: '{"outcome":"unavailable","detail":"The invoking tab is zoomed. No pane was created."}',
+			stderr: "",
+		};
+	};
+	const result = await splitPane({ ...request(), preserveZoom: true, directChild: true }, env, run);
+	assert.equal(result.outcome, "unavailable");
+	assert.equal(result.receipt, undefined);
+});
+
+const observationRequest = {
+	version: 1 as const,
+	receipt,
+	statusId: "test/presentation",
+	readyMessage: "Visible",
+	stageMessages: ["Attached"],
+};
+
+test("observation supplies one exact status id only to the exact newly placed block", async () => {
+	const request = observationRequest;
+	const run: Runner = async (_executable, args, options) => {
+		assert.ok(args.includes(`--server=${receipt.server}`));
+		assert.equal(args[args.indexOf("--block") + 1], receipt.blockId);
+		const payload = JSON.parse(args[args.indexOf("--args") + 1]);
+		assert.deepEqual(payload.receipt, receipt);
+		assert.equal(payload.statusId, request.statusId);
+		assert.equal(payload.readyMessage, request.readyMessage);
+		assert.deepEqual(payload.stageMessages, request.stageMessages);
+		const script = args[args.indexOf("-e") + 1];
+		assert.match(script, /s\.instance_id ~= a\.instanceId/u);
+		assert.match(script, /anchorWindow ~= placement\(view, receipt\.blockId\)/u);
+		assert.match(script, /record\.id == a\.statusId and record\.state == "idle"/u);
+		assert.doesNotMatch(script, /session\.new_split|session\.focus|block\.write/u);
+		assert.equal(options.timeout, 11_000);
+		return { code: 0, stdout: '{"outcome":"idle"}', stderr: "" };
+	};
+	assert.deepEqual(await observePane(request, env, run), { version: 1, outcome: "idle" });
+	assert.deepEqual(await observePane(request, {}, async () => assert.fail("read the wrong route")), {
+		version: 1,
+		outcome: "stale",
+	});
+	for (const invalid of ["", "test:*", "test//presented", `test/${"a".repeat(33)}`])
+		assert.throws(() => parseObserveRequest(JSON.stringify({ ...request, statusId: invalid })));
+	assert.throws(() =>
+		parseObserveRequest(JSON.stringify({ ...request, receipt: { ...receipt, blockId: receipt.anchorId } })),
+	);
+});
+
+test("exit, timeout and unavailable observation stay separate", async () => {
+	const request = observationRequest;
+	for (const [stdout, expected] of [
+		['{"outcome":"exited","exitCode":77}', { outcome: "exited", exitCode: 77 }],
+		['{"outcome":"timed-out","stage":"Attached"}', { outcome: "timed-out", stage: "Attached" }],
+		['{"outcome":"timed-out","stage":"Visible"}', { outcome: "timed-out" }],
+		['{"outcome":"timed-out","stage":"arbitrary value"}', { outcome: "timed-out" }],
+		['{"outcome":"stale"}', { outcome: "stale" }],
+		['{"outcome":"exited","exitCode":null}', { outcome: "unavailable" }],
+	] as const)
+		assert.deepEqual(await observePane(request, env, async () => ({ code: 0, stdout, stderr: "" })), {
+			version: 1,
+			...expected,
+		});
 });
 
 test("absent, application-only and mismatched launch context never create", async () => {

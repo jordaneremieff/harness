@@ -17,6 +17,7 @@ let mirrorLog = Logger(subsystem: "local.harness.app-pane", category: "mirror")
 @MainActor
 final class MirrorView: NSView {
     var onClick: (() -> Void)?
+    var clearsDisplayedImage = false
     private(set) var failure: String?
     /** Whether the current capture delivered an image, so the view shows the window and not an empty area. */
     private(set) var live = false
@@ -147,12 +148,18 @@ final class MirrorView: NSView {
         }
     }
 
-    /// Ends the capture. The last image stays until the next capture replaces it.
+    /// Both the exact capture generation and the renderer must have image evidence.
+    func hasImage(of number: CGWindowID) -> Bool {
+        streamWindow == number && live && display.isReadyForDisplay && display.sampleBufferRenderer.status != .failed
+    }
+
+    /// Ends the capture. A presentation observer must not reuse the previous generation's image.
     func stop() {
         generation += 1
         starting = false
         live = false
         streamWindow = nil
+        if clearsDisplayedImage { output.clear() }
         if let stream {
             self.stream = nil
             stream.stopCapture { _ in }
@@ -201,6 +208,13 @@ final class MirrorOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 
     func bind(_ stream: SCStream) {
         state.withLock { current = ObjectIdentifier(stream) }
+    }
+
+    func clear() {
+        state.withLock {
+            current = nil
+            renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        }
     }
 
     init(renderer: AVSampleBufferVideoRenderer) {

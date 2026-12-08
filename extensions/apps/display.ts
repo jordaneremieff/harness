@@ -46,14 +46,23 @@ const renderCall: Call = (args, theme, context) => {
 	};
 };
 
-function resultCopy(result: Parameters<Result>[0], partial: boolean) {
+function launchCopy(details: ShowOutcome | undefined, raw: string, failed: boolean) {
+	const launch = details?.ok && "launch" in details ? details.launch : undefined;
+	const presented = launch && "observation" in launch && launch.observation.state === "presented";
+	const outcome = presented ? "App Pane presentation confirmed" : "App Pane presentation unconfirmed";
+	return { outcome, expanded: raw || outcome, extra: Boolean(raw), failed };
+}
+
+function resultCopy(result: Parameters<Result>[0], partial: boolean, launchRequested: boolean) {
 	if (partial)
 		return { outcome: "Preparing an app pane…", expanded: "Preparing an app pane…", extra: false, failed: false };
 	const raw = clean(result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")).trim();
 	const details = result.details as ShowOutcome | undefined;
 	const failure = details?.ok === false ? line(details.error) : "";
-	const newWindow = details?.ok === true && details.app?.browser && !details.show?.includes("--window");
-	const complete = details?.ok === true && line(details.app?.name);
+	if (launchRequested) return launchCopy(details, raw, Boolean(failure));
+	const planned = details?.ok === true && "show" in details ? details : undefined;
+	const newWindow = planned?.app.browser && !planned.show.includes("--window");
+	const complete = line(planned?.app.name);
 	const outcome = complete
 		? `Prepared ${complete} for ${newWindow ? "a new browser window" : "an app pane"}; no pane opened.`
 		: failure || line(raw.split("\n", 1)[0]) || "No app pane result was retained.";
@@ -64,7 +73,8 @@ function resultCopy(result: Parameters<Result>[0], partial: boolean) {
 const renderResult: Result = (result, options, theme, context) => {
 	context.state.hasResult = true;
 	const [app, window, url] = fields(context.args);
-	const { outcome, expanded, extra, failed } = resultCopy(result, options.isPartial);
+	const launchRequested = (context.args as Partial<ShowInput> | undefined)?.action === "launch";
+	const { outcome, expanded, extra, failed } = resultCopy(result, options.isPartial, launchRequested);
 	const color = options.isPartial ? "muted" : context.isError || failed ? "error" : "toolOutput";
 	return {
 		invalidate() {},

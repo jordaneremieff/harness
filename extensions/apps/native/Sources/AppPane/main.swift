@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AppPaneCore
 import NativePane
 
@@ -24,9 +25,10 @@ private func run() {
         FileHandle.standardOutput.write(((try? encoder.encode(answer)) ?? Data("{}".utf8)) + Data("\n".utf8))
         exit(0)
     }
+    let observesPresentation = arguments.first == "--observe-presentation"
     let request: PaneRequest
     do {
-        request = try PaneRequest.parse(arguments)
+        request = try PaneRequest.parse(observesPresentation ? Array(arguments.dropFirst()) : arguments)
     } catch {
         FileHandle.standardError.write(Data("App Pane: \(error.description)\n".utf8))
         exit(2)
@@ -36,9 +38,13 @@ private func run() {
         exit(2)
     }
     if !ownsWindow { exit(PaneProcess.launch(arguments)) }
+    if observesPresentation, !AXIsProcessTrusted() {
+        FileHandle.standardError.write(Data("App Pane: Accessibility access is required to place the window.\n".utf8))
+        exit(EX_NOPERM)
+    }
     let application = NSApplication.shared
     application.setActivationPolicy(.accessory)
-    let host = AppPaneHost(request: request, terminal: terminal)
+    let host = AppPaneHost(request: request, terminal: terminal, observesPresentation: observesPresentation)
     guard let lifetime = PaneProcess.watchLifetime({ [weak host] in host?.end(status: 0, terminalGone: true) }) else { return }
     host.start()
     withExtendedLifetime((host, lifetime)) { application.run() }

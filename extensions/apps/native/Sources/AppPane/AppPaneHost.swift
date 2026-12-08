@@ -50,6 +50,8 @@ final class AppPaneHost {
     private var browserInput = BrowserPaneInput()
     private var tabPending = false
     private var ticks = 0
+    private var presentation: PresentationStatus
+    private var lastDockedWindow: ObjectIdentifier?
     private var shownTitle = ""
     private var message: String?
     private var timer: Timer?
@@ -61,9 +63,11 @@ final class AppPaneHost {
     private var known: [AXUIElement] = []
     private var replacing: (since: [AXUIElement], until: Date)?
 
-    init(request: PaneRequest, terminal: PaneTerminal) {
+    init(request: PaneRequest, terminal: PaneTerminal, observesPresentation: Bool) {
         self.request = request
         self.terminal = terminal
+        presentation = PresentationStatus(started: observesPresentation ? .now : nil)
+        mirror.clearsDisplayedImage = observesPresentation
     }
 
     func start() {
@@ -234,6 +238,7 @@ final class AppPaneHost {
             mirrorChanged()
             links?.hidden()
         }
+        updatePresentation()
         draw()
     }
 
@@ -285,8 +290,12 @@ final class AppPaneHost {
         ticks &+= 1
         let current: CGRect
         switch window.read() {
-        case .gone: return replace(window)
-        case .busy: return
+        case .gone:
+            updatePresentation(clear: true)
+            return replace(window)
+        case .busy:
+            updatePresentation()
+            return
         case .frame(let frame): current = frame
         }
         if window.number == nil, window.findNumber() { return follow() }
@@ -300,6 +309,7 @@ final class AppPaneHost {
             // A capture that ended or failed starts again while the pane needs it.
             showMirror(placement)
         }
+        updatePresentation(sample: true)
         guard ticks % 4 == 0 else { return }
         let title = window.title
         if title != shownTitle {
@@ -328,6 +338,7 @@ final class AppPaneHost {
             known = DockedWindow.windows(of: closed.pid)
             // The new window takes over before the panel hides, whose change docks the window.
             window = DockedWindow(pid: closed.pid, element: fresh, created: false)
+            lastDockedWindow = nil
             shownTitle = window?.title ?? ""
             mirror.stop()
             mirrorChanged()
@@ -342,7 +353,40 @@ final class AppPaneHost {
         let live = mirror.live && window != nil
         if overlay.ready != live { overlay.ready = live }
         if !live, overlay.window.isVisible { overlay.window.orderOut(nil) }
+        updatePresentation()
         draw()
+    }
+
+    private func updatePresentation(sample: Bool = false, clear: Bool = false) {
+        var status = presentation
+        let sequence = status.update(at: .now) { clear ? nil : presentationEvidence(sample: sample) }
+        presentation = status
+        if let sequence { terminal.writeControl(sequence) }
+    }
+
+    private func presentationEvidence(sample: Bool) -> PresentationStatus.Stage? {
+        guard !ending, replacing == nil, let window else { return nil }
+        let identity = ObjectIdentifier(window)
+        let last: PresentationStatus.Stage = lastDockedWindow == identity ? .docked : .acquired
+        guard lock != nil, let number = window.number, let confirmed = window.confirmedFrame,
+              case .placed(let placement) = overlay.anchor.status, !placement.coveredEntirely,
+              let backingNumber = placement.window else { return last }
+        let pane = Geometry.accessibilityRect(Geometry.snapped(placement.frame), primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
+        guard window.target == pane else { return last }
+        lastDockedWindow = identity
+        guard sample else { return .docked }
+        let records = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = records.filter { ($0[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 }.compactMap(ServerWindow.init)
+        let backing = Presentation.Surface(number: backingNumber, owner: placement.host)
+        let direct = Presentation.Surface(number: number, owner: window.pid)
+        if windows.contains(where: { $0.number == number && $0.owner == window.pid && Geometry.close($0.bounds, confirmed) }),
+           Presentation.evidenced(pane: pane, backing: backing, content: direct, windows: windows) {
+            return .presented
+        }
+        guard mirror.hasImage(of: number), overlay.ready, let panel = CGWindowID(exactly: overlay.window.windowNumber)
+        else { return .docked }
+        let mirror = Presentation.Surface(number: panel, owner: ProcessInfo.processInfo.processIdentifier)
+        return Presentation.evidenced(pane: pane, backing: backing, content: mirror, windows: windows) ? .presented : .docked
     }
 
     private func giveKeyboard() {
@@ -459,6 +503,7 @@ final class AppPaneHost {
     private func stop(status: Int32, terminalGone: Bool, message: String?) {
         guard !ending else { return }
         exitStatus = status
+        if !terminalGone { updatePresentation(clear: true) }
         timer?.invalidate()
         release()
         links?.stop()

@@ -23,6 +23,8 @@ Send one UTF-8 JSON record on stdin, at most 16384 bytes:
   cwd: string;
   placement?: { side: "left" | "right"; share: number };
   label?: string;
+  preserveZoom?: true;
+  directChild?: true;
 }
 ```
 
@@ -44,6 +46,8 @@ The caller constructs the program from its own supported configuration and fixed
 Document source, provenance, links and remote records never supply executable paths or command
 strings. Arguments execute directly with the terminal flavour's `shell: "none"`; no shell
 interpolation occurs. The terminal's documented working-directory semantics still apply.
+Set `directChild` to disable Rex's login wrapper when the consumer needs the program's own
+exit status.
 
 ## Effect and result
 
@@ -55,9 +59,12 @@ current layout. That full block ID is the split anchor. The public Rex API owns 
 startup and exit behaviour.
 
 The split does not take focus. If the tab's focused block remains zoomed after the split, the
-adapter ends that zoom by window without changing focus or the active tab. A tiled zoom behind a
-focused floating layer stays until focus moves; the result detail reports if a zoom still hides
-the split. If the server uses a local Unix socket and the helper is available, the adapter passes
+adapter ends that zoom by window without changing focus or the active tab. With `preserveZoom`,
+it instead refuses to create a split in a tab already zoomed and never requests a zoom change.
+Rex itself can end zoom on split creation. `session.new_split` has no layout revision condition,
+so a zoom that starts between the preflight read and creation is outside the guarantee.
+A tiled zoom behind a focused floating layer stays until focus moves; the result detail reports
+if a zoom still hides the split. If the server uses a local Unix socket and the helper is available, the adapter passes
 the [pane stacking offer](pane-stacking.md) in the program's environment. See
 [Rex's feed](../../extensions/rex/README.md#pane-stacking-feed).
 
@@ -139,6 +146,41 @@ The result has the split result's shape and outcomes. A `created` result carries
 `{ server, hostId, instanceId, anchorId, blockId, layerId }` with exact IDs. One creation attempt
 is the maximum; the deadlines, output bounds and uncertain-effect rules of a split apply.
 
+## Observe a new split
+
+After a confirmed `split`, the same caller can invoke `node <package>/extensions/rex/terminal-pane.ts observe`
+with one JSON request on stdin within the same byte limit:
+
+```ts
+{
+  version: 1;
+  receipt: PaneReceipt;
+  statusId: string;
+  readyMessage: string;
+  stageMessages: string[];
+}
+```
+
+Pass the unchanged creation receipt. `statusId` names one exact named OSC 7501 record chosen by the
+caller for its own program. It has at most 128 ASCII characters and follows the protocol's segment
+syntax. The read confirms the inherited route, Rex host and instance, and the new terminal block
+and its original anchor in the same tab. It does not check adjacency or the original split position.
+Only the new block's program status and direct child state are read. `readyMessage` and up to four
+`stageMessages` each have 1 to 32 ASCII letters, spaces or hyphens and start with a letter. Two
+consecutive samples must show the idle record with the exact `readyMessage` and a live child.
+An exit takes precedence over a retained program status. A missing or cleared record does not
+satisfy the check. No read switches tabs, takes focus, changes zoom, captures a screen or sends input.
+
+The result is `{ version: 1, outcome: "idle" | "exited" | "timed-out" | "stale" | "unavailable" }`.
+An `exited` result also includes `exitCode`. A result other than `idle` can include `stage`, the last
+observed message from `stageMessages`. The adapter never substitutes a previously seen `readyMessage`
+for current evidence. A different server identity or loss of exact same-tab membership is `stale`.
+An unsupported or unreadable response is `unavailable`.
+The adapter reads at most 32 samples at 250 ms intervals, with an 11-second child limit. The caller
+retains its creation receipt if the observer times out, fails or is cancelled. Other split callers
+pay no observation cost. `idle` means the terminal held the program's record at the check, not that
+the terminal, app or its contents remain visible or usable.
+
 ## Consumers
 
 - [Markdown Read](../../extensions/markdown/README.md#client-local-reveal) requests the left
@@ -150,3 +192,5 @@ is the maximum; the deadlines, output bounds and uncertain-effect rules of a spl
 - [`/config`](../../extensions/config/README.md) reveals a connected pane or requests a right split.
 - [`/troll`](../../extensions/troll/README.md#opening-the-pane) requests a float. Pi startup
   establishes acceptance.
+- [`apps_show`](../../extensions/apps/README.md#agents) with explicit `action: "launch"`
+  requests a split without ending zoom, then checks its own program's presentation record.

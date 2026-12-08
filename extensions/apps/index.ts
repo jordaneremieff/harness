@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { AppPaneUpdater } from "./app-update.ts";
 import { toolDisplay } from "./display.ts";
+import { launchAppPane } from "./launch.ts";
 import { readAppPaneBuild } from "./native/build.mts";
 import { outcomeText, resolveWith, runShow, SHOW_DESCRIPTION, type ShowInput, ShowParameters } from "./show.ts";
 
@@ -58,9 +59,13 @@ export default function apps(pi: ExtensionAPI): void {
 		description: SHOW_DESCRIPTION,
 		parameters: ShowParameters,
 		async execute(_id, input, signal, _update, ctx) {
+			let build: ReturnType<typeof readAppPaneBuild> | undefined;
+			const installedBuild = () => (build ??= readAppPaneBuild(app));
 			const outcome = await runShow(input as ShowInput, {
 				app,
-				installed: async () => (await readAppPaneBuild(app)) !== undefined,
+				installed: async () => (await installedBuild()) !== undefined,
+				presentation: async () => (await installedBuild())?.presentation === 1,
+				...(ctx.mode === "tui" ? { launch: (argv, label) => launchAppPane(argv, label, ctx.cwd, signal) } : {}),
 				resolve: resolveWith,
 				install: () => {
 					if (ctx.mode !== "tui") return "App Pane is not installed. Run /apps update in interactive Pi.";
@@ -69,7 +74,14 @@ export default function apps(pi: ExtensionAPI): void {
 				},
 				...(signal ? { signal } : {}),
 			});
-			return { content: [{ type: "text", text: outcomeText(outcome) }], details: outcome, isError: !outcome.ok };
+			const launch = "launch" in outcome ? outcome.launch : undefined;
+			const check = launch && "observation" in launch ? launch.observation : undefined;
+			const isError =
+				!outcome.ok ||
+				(launch !== undefined && launch.creation.outcome !== "created") ||
+				check?.state === "permission" ||
+				(check?.state === "exited" && check.exitCode !== 0);
+			return { content: [{ type: "text", text: outcomeText(outcome) }], details: outcome, isError };
 		},
 	});
 	pi.on("session_shutdown", (_event, ctx) => {

@@ -36,7 +36,14 @@ const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const sharedInputs = [`${shared}/Package.swift`, `${shared}/Sources`];
 const buildInputs = ["build.mts", "Package.swift", "Sources", ...sharedInputs];
 type GitSource = { commit: string; modified: boolean };
-export type AppPaneBuild = { contract: 1; appPane: 1; sourceDigest: string; source: string; git?: GitSource };
+export type AppPaneBuild = {
+	contract: 1;
+	appPane: 1;
+	presentation?: 1;
+	sourceDigest: string;
+	source: string;
+	git?: GitSource;
+};
 type Log = (text: string) => void;
 const stderr: Log = (text) => {
 	process.stderr.write(text);
@@ -116,6 +123,7 @@ export async function readAppPaneBuild(app: string): Promise<AppPaneBuild | unde
 		return {
 			contract: 1,
 			appPane: 1,
+			...(record.presentation === 1 ? { presentation: 1 } : {}),
 			source: record.source,
 			sourceDigest: record.sourceDigest,
 			...(git ? { git } : {}),
@@ -322,7 +330,14 @@ type Update = { explicit: boolean; background?: boolean; started?(): void; root?
 async function loadedBuild(root: string): Promise<AppPaneBuild> {
 	const digest = sourceDigest(root);
 	const git = await gitSource(root);
-	return { contract: 1, appPane: 1, sourceDigest: digest, source: resolve(root, "../../.."), ...(git ? { git } : {}) };
+	return {
+		contract: 1,
+		appPane: 1,
+		presentation: 1,
+		sourceDigest: digest,
+		source: resolve(root, "../../.."),
+		...(git ? { git } : {}),
+	};
 }
 
 async function skipInstall(root: string, app: string, build: AppPaneBuild): Promise<number | undefined> {

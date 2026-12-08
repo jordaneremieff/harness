@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { type LaunchResult, launchText } from "./launch.ts";
 
 const EXECUTABLE = "Contents/MacOS/AppPane";
 
@@ -14,6 +15,9 @@ export const ShowParameters = obj(
 			maxLength: 1024,
 			description: "Name, bundle identifier, or absolute .app path.",
 		}),
+		action: opt(
+			oneOf(["plan", "launch"], { description: "Launch only when requested. Plan is the default and opens no pane." }),
+		),
 		url: opt(str({ minLength: 1, maxLength: 2048, description: "HTTP(S); omit when window is set." })),
 		window: opt(str({ minLength: 1, maxLength: 256 })),
 	},
@@ -22,10 +26,11 @@ export const ShowParameters = obj(
 export type ShowInput = Static<typeof ShowParameters>;
 
 export const SHOW_DESCRIPTION =
-	"Prepare a terminal pane that shows a real macOS application window, such as a browser, Slack or an editor, docked to the pane. A browser gets a new window, at url when given. Another application shows its main window, or the window whose title contains window. The result names show, the argv of the pane program. This tool opens no pane.";
+	"Show a real macOS application window in a terminal pane. For a request to open or show the app beside this conversation, use action: launch. It requests one split beside this local Pi pane in Rex without taking focus, then checks for App Pane presentation in that exact split. A created split alone does not confirm presentation. Do not retry an unconfirmed launch. Plan (the default) returns argv for custom placement and opens no pane. A browser gets a new window at url when given. Use window to select an existing window by title.";
 
 export type ShowOutcome =
 	| { ok: true; app: AppEntry; show: string[]; label: string }
+	| { ok: true; launch: LaunchResult }
 	| { ok: false; error: string; candidates?: AppEntry[] };
 
 export type ShowContext = {
@@ -35,6 +40,8 @@ export type ShowContext = {
 	resolve: (executable: string, text: string, signal?: AbortSignal) => Promise<Resolution>;
 	/** Starts an install when none is present and returns what the caller tells the agent. */
 	install: () => string;
+	launch?: (argv: string[], label: string) => Promise<LaunchResult>;
+	presentation?: () => Promise<boolean>;
 	signal?: AbortSignal;
 };
 
@@ -82,10 +89,20 @@ function unmatched(input: ShowInput, resolution: Resolution): ShowOutcome {
 	return { ok: false, error: `No application on this Mac matches "${input.app}".` };
 }
 
+async function launchProblem(context: ShowContext): Promise<string | undefined> {
+	if (!context.launch) return "Launch requires interactive Pi in an exact local Rex pane. No pane was created.";
+	if (!(await context.presentation?.()))
+		return "This App Pane build does not support the presentation check. Use /apps update before launching.";
+}
+
 export async function runShow(input: ShowInput, context: ShowContext): Promise<ShowOutcome> {
 	const problem = requestProblem(input);
 	if (problem) return { ok: false, error: problem };
 	if (!(await context.installed())) return { ok: false, error: context.install() };
+	if (input.action === "launch") {
+		const error = await launchProblem(context);
+		if (error) return { ok: false, error };
+	}
 	const executable = join(context.app, EXECUTABLE);
 	let resolution: Resolution;
 	try {
@@ -101,7 +118,9 @@ export async function runShow(input: ShowInput, context: ShowContext): Promise<S
 	const show = [executable, "--app", found.path];
 	if (input.url !== undefined) show.push("--url", input.url);
 	if (input.window !== undefined) show.push("--window", input.window.trim());
-	return { ok: true, app: found, show, label: paneLabel(found.name) };
+	const label = paneLabel(found.name);
+	if (input.action === "launch" && context.launch) return { ok: true, launch: await context.launch(show, label) };
+	return { ok: true, app: found, show, label };
 }
 
 export function outcomeText(outcome: ShowOutcome): string {
@@ -109,6 +128,7 @@ export function outcomeText(outcome: ShowOutcome): string {
 		const names = outcome.candidates?.map((entry) => `${entry.name} (${entry.path})`).join("; ");
 		return names ? `${outcome.error} Candidates: ${names}.` : outcome.error;
 	}
+	if ("launch" in outcome) return launchText(outcome.launch);
 	const { app } = outcome;
 	const created = app.browser && !outcome.show.includes("--window");
 	const window = created ? "a new window of this browser" : "its main window, or the window that you named";

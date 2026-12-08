@@ -26,9 +26,9 @@ function card(args: Record<string, unknown>, outcome: ShowOutcome) {
 	});
 	return {
 		component,
-		rows: () =>
+		rows: (width = 110) =>
 			component
-				.render(110)
+				.render(width)
 				.map((row) => stripVTControlCharacters(row).trim())
 				.filter(Boolean),
 	};
@@ -48,6 +48,26 @@ test("the card distinguishes app pane preparation from pane creation", () => {
 	assert.doesNotMatch(rows().join("\n"), /example\.test|Applications/);
 	component.setExpanded(true);
 	assert.match(rows().join("\n"), /show: \["AppPane","--app"/);
+});
+
+test("a narrow launch card shows the presentation result before the block ID", () => {
+	const blockId = "block:11111111-1111-1111-1111-111111111111";
+	for (const [state, headline] of [
+		["presented", "App Pane presentation confirmed"],
+		["timed-out", "App Pane presentation unconfirmed"],
+	] as const) {
+		const { component, rows } = card(
+			{ app: "Scratch Browser", action: "launch" },
+			{
+				ok: true,
+				launch: { creation: { outcome: "created", detail: "Created.", receipt: { blockId } }, observation: { state } },
+			},
+		);
+		assert.equal(rows(36)[1], headline);
+		assert.doesNotMatch(rows(36).join("\n"), /block:/u);
+		component.setExpanded(true);
+		assert.ok(rows(110).join("\n").includes(blockId));
+	}
 });
 
 test("the card names ambiguous application selection and discloses candidates", () => {

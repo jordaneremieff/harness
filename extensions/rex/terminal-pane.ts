@@ -18,6 +18,8 @@ export interface PaneRequest {
 	cwd: string;
 	placement?: PanePlacement;
 	label?: string;
+	preserveZoom?: true;
+	directChild?: true;
 }
 /** The split that `split` created, named by the server identity and its exact anchor and new blocks. */
 export interface PaneReceipt {
@@ -33,6 +35,17 @@ export interface PaneResult {
 	detail: string;
 	receipt?: PaneReceipt;
 }
+export type ObserveRequest = {
+	version: 1;
+	receipt: PaneReceipt;
+	statusId: string;
+	readyMessage: string;
+	stageMessages: string[];
+};
+export type ObserveResult = { version: 1; stage?: string } & (
+	| { outcome: "idle" | "timed-out" | "stale" | "unavailable" }
+	| { outcome: "exited"; exitCode: number }
+);
 /** A rectangle as [x, y, width, height] fractions of the anchor's tab. */
 export type FloatBounds = [number, number, number, number];
 /** With `square`, the adapter replaces the height with the one that makes the pane square on screen. */
@@ -107,7 +120,11 @@ export function parsePaneRequest(input: string): PaneRequest {
 		!value ||
 		typeof value !== "object" ||
 		Array.isArray(value) ||
-		Object.keys(value).some((key) => !["version", "origin", "argv", "cwd", "placement", "label"].includes(key)) ||
+		Object.keys(value).some(
+			(key) => !["version", "origin", "argv", "cwd", "placement", "label", "preserveZoom", "directChild"].includes(key),
+		) ||
+		(value.preserveZoom !== undefined && value.preserveZoom !== true) ||
+		(value.directChild !== undefined && value.directChild !== true) ||
 		value.version !== 1 ||
 		!("origin" in value)
 	)
@@ -124,6 +141,8 @@ export function parsePaneRequest(input: string): PaneRequest {
 		cwd: value.cwd,
 		...(placement ? { placement } : {}),
 		...(label !== undefined ? { label } : {}),
+		...(value.preserveZoom ? { preserveZoom: true } : {}),
+		...(value.directChild ? { directChild: true } : {}),
 	};
 }
 
@@ -193,10 +212,22 @@ local function placement(v, id)
 end
 `;
 const splitScript = `${identityScript}
+local function zooms(v, window)
+  for _, w in ipairs(v and v.windows or {}) do
+    if w.window_id == window then return w.zoomed_block_id, w.tiled_zoomed_block_id end
+  end
+end
 local before = rex.call("session.view", {session_id=session})
-if not placement(before, a.blockId) then return {outcome="stale", detail="The invoking terminal block is gone or detached."} end
+local anchorBefore = placement(before, a.blockId)
+if not anchorBefore then return {outcome="stale", detail="The invoking terminal block is gone or detached."} end
+if a.preserveZoom then
+  local zoomed, tiledZoomed = zooms(before, anchorBefore)
+  if zoomed or tiledZoomed then return {outcome="unavailable", detail="The invoking tab is zoomed. No pane was created."} end
+end
+local options = {shell="none", command=a.argv, cwd=a.cwd, exit={on_completion=true}}
+if a.directChild then options.login = false end
 local created = rex.call("session.new_split", {session_id=session, anchor_id=a.blockId, direction="horizontal", side=a.side, ratio=a.ratio, focus=false,
-  layout={block={flavor="com.superlogical.terminal.shell", label=a.label, options={shell="none", command=a.argv, cwd=a.cwd, exit={on_completion=true}}}}})
+  layout={block={flavor="com.superlogical.terminal.shell", label=a.label, options=options}}})
 if not created or created.anchor_id ~= a.blockId or type(created.block_ids) ~= "table" or #created.block_ids ~= 1 or type(created.block_ids[1]) ~= "string" then
   return {outcome="uncertain", detail="Rex did not confirm split creation. Do not retry automatically."}
 end
@@ -208,19 +239,14 @@ if not anchorWindow or anchorWindow ~= paneWindow then return {outcome="uncertai
 -- A zoom can outlast a split made without focus and hide the split behind the zoomed block. Ending the zoom of the
 -- focused block by window keeps focus and the active tab. A zoom of the tiled layer stays on behind a focused
 -- floating layer, and only a change of focus ends it.
-local function zooms(v)
-  for _, w in ipairs(v and v.windows or {}) do
-    if w.window_id == paneWindow then return w.zoomed_block_id, w.tiled_zoomed_block_id end
-  end
-end
-local detail = "Rex created a split beside the invoking terminal."
-if zooms(after) then
+local detail = "Rex created a split in the invoking terminal's tab."
+if not a.preserveZoom and zooms(after, paneWindow) then
   if rex.call("session.zoom_block", {session_id=session, window_id=paneWindow, zoom=false}) then
     detail = detail .. " The tab's zoom ended so the split shows; focus is unchanged."
   end
   after = rex.call("session.view", {session_id=session})
 end
-local zoomed, tiledZoomed = zooms(after)
+local zoomed, tiledZoomed = zooms(after, paneWindow)
 if zoomed or tiledZoomed then detail = detail .. " A zoomed pane still hides the split." end
 return {outcome="created", receipt=receipt, detail=detail .. " Visibility and program acceptance are not verified."}
 `;
@@ -266,6 +292,51 @@ if placement(after, a.blockId) ~= window or placement(after, receipt.blockId) ~=
   return {outcome="uncertain", receipt=receipt, detail="Rex created a floating pane but same-tab placement is unconfirmed. Do not retry automatically."}
 end
 return {outcome="created", receipt=receipt, detail="Rex created a floating pane over the invoking terminal's tab. Visibility and program acceptance are not verified."}
+`;
+// Read the exact record again after a short interval; a removed record or a stopped
+// child between samples cannot satisfy the observation.
+const observeScript = `${identityScript}
+local receipt = a.receipt
+if a.blockId ~= receipt.blockId then return {outcome="stale"} end
+local function read(method)
+  return rex.call("block.method", {session_id=session, block_id=receipt.blockId, method=method})
+end
+local stages = {}
+for _, message in ipairs(a.stageMessages) do stages[message] = true end
+local lastStage
+local function sample()
+  local view = rex.call("session.view", {session_id=session})
+  if not view then return "unavailable" end
+  local anchorWindow = placement(view, receipt.anchorId)
+  if not anchorWindow or anchorWindow ~= placement(view, receipt.blockId) then return "stale" end
+  local status = read("program_status")
+  local process = read("process")
+  if not process then return "unavailable" end
+  local running = process.child and type(process.child.pid) == "number"
+  if status and type(status.records) == "table" then
+    for _, record in ipairs(status.records) do
+      if record.id == a.statusId and record.state == "idle" then
+        if stages[record.msg] then lastStage = record.msg end
+        if running and not process.last_exit and record.msg == a.readyMessage then return "idle" end
+      end
+    end
+  end
+  if process.last_exit and type(process.last_exit.exit_code) == "number" then
+    return "exited", process.last_exit.exit_code
+  end
+  if not status or type(status.records) ~= "table" then return "unavailable" end
+  return "pending"
+end
+local previous = false
+for i=1,32 do
+  local state, code = sample()
+  if state == "idle" and previous then return {outcome="idle"} end
+  if state == "exited" then return {outcome=state, exitCode=code, stage=lastStage} end
+  if state == "unavailable" or state == "stale" then return {outcome=state, stage=lastStage} end
+  previous = state == "idle"
+  if i < 32 then rex.sleep(0.25) end
+end
+return {outcome="timed-out", stage=lastStage}
 `;
 const runChild: Runner = (executable, args, options) =>
 	new Promise((done) => {
@@ -329,7 +400,14 @@ function blockGone(result: RunResult, block: string): boolean {
 		result.stderr.trim() === `Error: block target "${block}" not found`
 	);
 }
-function runRex(run: Runner, server: string, anchor: string, script: string, args: object): Promise<RunResult> {
+function runRex(
+	run: Runner,
+	server: string,
+	anchor: string,
+	script: string,
+	args: object,
+	observation = false,
+): Promise<RunResult> {
 	const env = { ...process.env };
 	for (const key of Object.keys(env)) if (key.startsWith("REX_")) delete env[key];
 	return run(
@@ -337,7 +415,7 @@ function runRex(run: Runner, server: string, anchor: string, script: string, arg
 		[
 			"--autostart=false",
 			"--color=never",
-			"--timeout=3s",
+			observation ? "--timeout=10s" : "--timeout=3s",
 			`--server=${server}`,
 			"do",
 			"--block",
@@ -348,9 +426,90 @@ function runRex(run: Runner, server: string, anchor: string, script: string, arg
 			JSON.stringify(args),
 			"--json",
 		],
-		{ timeout: 5000, maxBuffer: 32768, env },
+		{ timeout: observation ? 11_000 : 5000, maxBuffer: 32768, env },
 	);
 }
+
+export function parseObserveRequest(input: string): ObserveRequest {
+	if (Buffer.byteLength(input) > LIMIT) throw new Error("Pane request exceeds 16384 bytes.");
+	const value = JSON.parse(input) as Partial<ObserveRequest> | null;
+	const receipt = readReceipt(value?.receipt);
+	const id = value?.statusId;
+	const readyMessage = value?.readyMessage;
+	const stageMessages = value?.stageMessages;
+	const message = (part: unknown): part is string =>
+		typeof part === "string" && /^[A-Za-z][A-Za-z -]{0,31}$/u.test(part);
+	if (
+		value?.version !== 1 ||
+		Object.keys(value).some(
+			(key) => !["version", "receipt", "statusId", "readyMessage", "stageMessages"].includes(key),
+		) ||
+		!receipt ||
+		typeof id !== "string" ||
+		id.length > 128 ||
+		!/^[-A-Za-z0-9_.+]{1,32}(?:\/[-A-Za-z0-9_.+]{1,32})*$/u.test(id) ||
+		!message(readyMessage) ||
+		!Array.isArray(stageMessages) ||
+		stageMessages.length > 4 ||
+		!stageMessages.every(message) ||
+		stageMessages.includes(readyMessage)
+	)
+		throw new Error("Invalid pane observation request.");
+	return { version: 1, receipt, statusId: id, readyMessage, stageMessages };
+}
+
+export async function observePane(
+	request: ObserveRequest,
+	env: Readonly<NodeJS.ProcessEnv> = process.env,
+	run: Runner = runChild,
+): Promise<ObserveResult> {
+	const { receipt, statusId, readyMessage, stageMessages } = parseObserveRequest(JSON.stringify(request));
+	if (!matchesOrigin(env, receipt.server, receipt.anchorId)) return { version: 1, outcome: "stale" };
+	try {
+		const child = await runRex(
+			run,
+			receipt.server,
+			receipt.blockId,
+			observeScript,
+			{
+				receipt,
+				statusId,
+				readyMessage,
+				stageMessages,
+				hostId: receipt.hostId,
+				instanceId: receipt.instanceId,
+				blockId: receipt.blockId,
+			},
+			true,
+		);
+		if (blockGone(child, receipt.blockId)) return { version: 1, outcome: "stale" };
+		if (child.failure === "timeout") return { version: 1, outcome: "timed-out" };
+		if (child.code === 0 && !child.failure && Buffer.byteLength(child.stdout) <= 32768) {
+			const value = JSON.parse(child.stdout) as Partial<ObserveResult>;
+			const stage = value.stage && stageMessages.includes(value.stage) ? { stage: value.stage } : {};
+			switch (value.outcome) {
+				case "idle":
+					return { version: 1, outcome: "idle" };
+				case "timed-out":
+				case "stale":
+				case "unavailable":
+					return { version: 1, outcome: value.outcome, ...stage };
+				case "exited":
+					if (
+						typeof value.exitCode === "number" &&
+						Number.isSafeInteger(value.exitCode) &&
+						value.exitCode >= 0 &&
+						value.exitCode <= 255
+					)
+						return { version: 1, outcome: "exited", exitCode: value.exitCode, ...stage };
+			}
+		}
+	} catch {
+		// Observation has no effects. The caller already holds its creation receipt.
+	}
+	return { version: 1, outcome: "unavailable" };
+}
+
 export async function splitPane(
 	request: PaneRequest,
 	env: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -376,6 +535,8 @@ export async function splitPane(
 			side: before ? "before" : "after",
 			ratio,
 			label,
+			preserveZoom: request.preserveZoom === true,
+			directChild: request.directChild === true,
 		});
 	} catch {
 		return result("uncertain", "Rex split creation is unconfirmed. Do not retry automatically.");
@@ -479,11 +640,12 @@ function readResult(stdout: string, exact: NonNullable<TerminalOrigin["exact"]>)
 const operations = {
 	split: (input: string) => splitPane(parsePaneRequest(input)),
 	float: (input: string) => floatPane(parseFloatRequest(input)),
+	observe: (input: string) => observePane(parseObserveRequest(input)),
 };
 async function main(): Promise<void> {
 	const operation = process.argv[2];
 	if (process.argv.length !== 3 || !Object.hasOwn(operations, operation ?? ""))
-		throw new Error("Use terminal-pane.ts split or float with one JSON request on stdin.");
+		throw new Error("Use terminal-pane.ts split, float or observe with one JSON request on stdin.");
 	const chunks: Buffer[] = [];
 	let size = 0;
 	for await (const chunk of process.stdin) {
