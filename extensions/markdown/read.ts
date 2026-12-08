@@ -5,6 +5,7 @@ import { ShowRequestSchema, type ShowRequest } from "./pane-state.ts";
 import { arr, bool, compile, int, lit, obj, opt, str, union, unknown, type Static } from "@earendil-works/pi-schema";
 import { toolDisplay } from "./display.ts";
 import { coverageText, referenceSummary, ReferenceSummarySchema, type ReferenceSummary } from "./publish.ts";
+import { compareRevisions, ComparisonSchema, comparisonText } from "./revision-comparison.ts";
 import {
 	type AssetRecord,
 	type Completeness,
@@ -43,6 +44,8 @@ const ProofParameters = obj(
 	{ description: "Use alone with the live read's storedBase and applied.digest." },
 );
 const checkProof = compile(ProofParameters).check;
+const CompareParameters = obj({ fromRevision: RevisionNumber, toRevision: RevisionNumber });
+const checkCompare = compile(CompareParameters).check;
 
 export const ReadParameters = obj(
 	{
@@ -66,6 +69,7 @@ export const ReadParameters = obj(
 		),
 		kind: opt(union([lit("published"), lit("response"), lit("file")], { description: "Defaults to published." })),
 		proof: opt(ProofParameters),
+		compare: opt(CompareParameters),
 	},
 	{ open: false },
 );
@@ -139,6 +143,7 @@ export type ReadOutcome =
 			| { status: "page"; offset: number; nextOffset: number | null; fragment: string }
 	  ))
 	| ({ ok: true; op: "proof" } & SavedProof)
+	| Static<typeof ComparisonSchema>
 	| {
 			ok: false;
 			error: {
@@ -199,6 +204,7 @@ export const ReadOutcomeSchema = union([
 		nextCursor: union([str(), lit(null)]),
 		earlierRevisionsChanged: opt(lit(true)),
 	}),
+	ComparisonSchema,
 	obj({ ...ReadFields, status: lit("complete"), offset: lit(0), nextOffset: lit(null), text: str() }, { open: false }),
 	obj(
 		{ ...ReadFields, status: lit("page"), offset: int(), nextOffset: union([int(), lit(null)]), fragment: str() },
@@ -248,6 +254,10 @@ const DeclaredOutcome = obj(
 		currentRevision: opt(int()),
 		status: opt(str()),
 		read: opt(unknown()),
+		from: opt(unknown()),
+		to: opt(unknown()),
+		hunks: opt(unknown()),
+		limit: opt(str()),
 		text: opt(str()),
 		fragment: opt(str()),
 		nextOffset: opt(unknown()),
@@ -256,7 +266,7 @@ const DeclaredOutcome = obj(
 	{ open: true },
 );
 const DESCRIPTION =
-	"Find and read stored Markdown documents exactly; it opens no window. Without document, list the newest documents of one collection, filtered by query and contains. With document, read the exact source of the current or a named revision in pages of at most 64 KiB. One fragment serves a passage; before you copy or republish a whole document, join every fragment in order from offset zero with nextOffset and the same revision. Use markdown_live for buffers, proof to confirm saved bytes.";
+	"Find and read stored Markdown documents exactly; it opens no window. Without document, list the newest documents of one collection, filtered by query and contains. With document, read the exact source of the current or a named revision in pages of at most 64 KiB. One fragment serves a passage; before you copy or republish a whole document, join every fragment in order from offset zero with nextOffset and the same revision. Use compare with document for bounded saved source changes. Use markdown_live for buffers, proof to confirm saved bytes.";
 
 function validate(params: ReadInput): void {
 	if (!params || typeof params !== "object")
@@ -515,15 +525,30 @@ async function readProof(store: MarkdownStore, params: ReadInput, signal?: Abort
 		return { ok: true, op: "proof", status: "incomplete", reason: "unavailable" };
 	}
 }
+async function readComparison(store: MarkdownStore, params: ReadInput, signal?: AbortSignal): Promise<ReadOutcome> {
+	const { compare, document } = params;
+	if (
+		typeof document !== "string" ||
+		!document ||
+		!checkCompare(compare) ||
+		Object.keys(params).some((key) => key !== "document" && key !== "compare")
+	)
+		throw new StoreError(
+			"invalid",
+			"Use compare with document and exact fromRevision and toRevision, without other arguments.",
+		);
+	return compareRevisions(store, document, compare.fromRevision, compare.toRevision, signal);
+}
 /** Reads only: no window, reveal, publication or model work. */
 export async function readStored(store: MarkdownStore, params: ReadInput, signal?: AbortSignal): Promise<ReadOutcome> {
 	try {
 		if (params?.proof !== undefined) return await readProof(store, params, signal);
+		if (params?.compare !== undefined) return await readComparison(store, params, signal);
 		validate(params);
 		if (params.document === undefined) return await find(store, params);
 		return await readDocument(store, { ...params, document: params.document });
 	} catch (error) {
-		if (params?.proof !== undefined) signal?.throwIfAborted();
+		if (params?.proof !== undefined || params?.compare !== undefined) signal?.throwIfAborted();
 		if (
 			error instanceof StoreError &&
 			(error.code === "invalid" || error.code === "not-found" || error.code === "target-mismatch")
@@ -661,6 +686,7 @@ export function readText(outcome: ReadOutcome): { header: string; source?: strin
 	if (!outcome.ok) return { header: `Markdown read failed (${outcome.error.code}): ${outcome.error.message}` };
 	if (outcome.op === "find") return { header: findText(outcome) };
 	if (outcome.op === "proof") return { header: savedProofText(outcome) };
+	if (outcome.op === "compare") return comparisonText(outcome);
 	return { header: readHeader(outcome), source: outcome.status === "complete" ? outcome.text : outcome.fragment };
 }
 function content(outcome: ReadOutcome): { type: "text"; text: string }[] {

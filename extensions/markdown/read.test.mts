@@ -9,7 +9,15 @@ import { type AgentTool, runToolCall } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { compile } from "@earendil-works/pi-schema";
 import { type PublishOutcome, publish } from "./publish.ts";
-import { createReadTool, READ_PAGE_BYTES, type ReadOutcome, readStored, readText, SEARCH_LIMITS } from "./read.ts";
+import {
+	createReadTool,
+	READ_PAGE_BYTES,
+	type ReadOutcome,
+	ReadOutcomeSchema,
+	readStored,
+	readText,
+	SEARCH_LIMITS,
+} from "./read.ts";
 import { digest, LIMITS, MarkdownStore, SAVED_PROOF_LIMITS } from "./store.ts";
 
 async function fixture(run: (root: string, store: MarkdownStore) => Promise<void>) {
@@ -777,4 +785,93 @@ test("a complete stored source does not imply that the original response finishe
 		assert.deepEqual(result.completeness, { state: "partial", reason: "length" });
 		assert.match(readText(result).header, /captured response is partial \(length\)/u);
 		assert.equal(readText(result).source, "Partial response.");
+	}));
+
+const comparisonOutcome = compile(ReadOutcomeSchema);
+function compared(outcome: ReadOutcome) {
+	assert.ok(comparisonOutcome.check(outcome), JSON.stringify(outcome));
+	if (!outcome.ok || outcome.op !== "compare") throw new Error(`Expected comparison: ${JSON.stringify(outcome)}`);
+	return outcome;
+}
+const comparisonInput = (source: string, title = "Saved report") => ({
+	source,
+	title,
+	contentOrigin: { kind: "tool" as const, capturedAt: "2026-01-01T00:00:00.000Z" },
+});
+
+test("compares two exact saved revisions and names their digests without changing the head", () =>
+	fixture(async (_root, store) => {
+		const original = "lead\nrepeat\nalpha\nrepeat\noméga🌱\r\nlast";
+		const changed = "lead\nrepeat\nrepeat\nalpha\noméga🌿\nlast\n";
+		const { document } = await store.create(comparisonInput(original));
+		await store.update(document.id, 1, comparisonInput("Not a comparison endpoint"));
+		await store.update(document.id, 2, comparisonInput(changed));
+		await store.update(document.id, 3, comparisonInput(changed, "Later title"));
+		const request = { document: document.id.slice(0, 14), compare: { fromRevision: 1, toRevision: 3 } };
+		const outcome = compared(await readStored(store, request));
+		assert.equal(outcome.status, "changed");
+		assert.equal(outcome.documentId, document.id);
+		assert.deepEqual(outcome.from, { revision: 1, digest: digest(original) });
+		assert.deepEqual(outcome.to, { revision: 3, digest: digest(changed) });
+		const { header, source } = readText(outcome);
+		assert.match(header, /All changed lines are listed.*Source only/su);
+		assert.match(source ?? "", /- "oméga🌱" \[CRLF\]/u);
+		assert.match(source ?? "", /- "last" \[no newline\]/u);
+		assert.match(source ?? "", /\+ "oméga🌿"\n\+ "last"/u);
+		assert.doesNotMatch(source ?? "", /Not a comparison endpoint/u);
+		const back = compared(await readStored(store, { ...request, compare: { fromRevision: 3, toRevision: 1 } }));
+		assert.deepEqual(back.to, outcome.from);
+		assert.match(readText(back).source ?? "", /\+ "last" \[no newline\]/u);
+		const same = compared(await readStored(store, { ...request, compare: { fromRevision: 3, toRevision: 4 } }));
+		assert.equal(same.status, "same");
+		assert.deepEqual(same.hunks, []);
+		assert.equal((await store.get(document.id)).revision.revision, 4);
+	}));
+
+test("comparison rejects mixed arguments, absent pins and a damaged revision", () =>
+	fixture(async (_root, store) => {
+		const {
+			document: { id: document },
+		} = await store.create(comparisonInput("Original"));
+		await store.update(document, 1, comparisonInput("Changed"));
+		const compare = { fromRevision: 1, toRevision: 2 };
+		for (const other of [
+			{ revision: 1 },
+			{ offset: 0 },
+			{ query: "x" },
+			{ contains: "x" },
+			{ cursor: "x" },
+			{ kind: "published" as const },
+		])
+			failed(await readStored(store, { document, compare, ...other }), "invalid");
+		failed(await readStored(store, { compare }), "invalid");
+		failed(await readStored(store, { document, compare: { ...compare, toRevision: 0 } }), "invalid");
+		failed(await readStored(store, { document, compare: { ...compare, toRevision: 3 } }), "not-found");
+		await writeFile(join(store.root, "documents", document, "revisions", "1", "source.md"), "Damaged!");
+		failed(await readStored(store, { document, compare }), "store-failure");
+	}));
+
+test("comparison limits line count, alignment and excerpts without confusing them with equality", () =>
+	fixture(async (_root, store) => {
+		const cases = [
+			["lines", "a\n".repeat(16_001), "b\n"],
+			["work", "a\n".repeat(1_001), "b\n".repeat(1_001)],
+			["output", `${"á\u001b".repeat(500)}🌱\n`, "🌿\n"],
+			["output", "old line\n".repeat(300), "new line\n".repeat(300)],
+		] as const;
+		for (const [limit, from, to] of cases) {
+			const {
+				document: { id: document },
+			} = await store.create(comparisonInput(from));
+			await store.update(document, 1, comparisonInput(to));
+			const result = compared(await readStored(store, { document, compare: { fromRevision: 1, toRevision: 2 } }));
+			assert.equal(result.status, "limited");
+			assert.equal(result.limit, limit);
+			assert.notEqual(result.from.digest, result.to.digest);
+			const { header, source } = readText(result);
+			assert.match(header, /bytes differ.*incomplete/su);
+			assert.ok(Buffer.byteLength(source ?? "") < 9_000);
+			assert.ok(!source?.includes("\u001b"));
+			if (limit !== "output") assert.equal(source, undefined);
+		}
 	}));

@@ -124,6 +124,14 @@ function readInput(args: Fields) {
 		};
 	}
 	const id = line(args.document);
+	if (id && args.compare !== undefined) {
+		const revisions = record(args.compare);
+		return {
+			subject: `Compare ${id}`,
+			facts: [fact("from revision", revisions.fromRevision), fact("to revision", revisions.toRevision)],
+			skip: ["document", "compare"],
+		};
+	}
 	const kind = line(args.kind) || "published";
 	const contains = line(args.contains);
 	if (id)
@@ -472,15 +480,23 @@ function readFind(v: Fields, matches: unknown[]): Copy {
 		continuation,
 	};
 }
+function comparisonCopy(v: Fields, text: string[]): Copy {
+	if (v.status === "same") return { outcome: "Saved source bytes match.", more: text.join("\n") || receipt(v) };
+	const outcome =
+		v.status === "changed" ? "Saved source bytes differ." : "Saved source differs; comparison incomplete.";
+	return { outcome, more: text.join("\n") || receipt(v) };
+}
+function proofCopy(v: Fields, text: string[]): Copy {
+	const pin = record(v.read);
+	const identity = documentIdentity({ documentId: pin.document, revision: pin.revision });
+	if (v.status === "confirmed" && identity)
+		return { outcome: `Exact source confirmed in ${identity}.`, more: text[0] || receipt(v) };
+	return { outcome: text[0] || "Save not confirmed." };
+}
 function readCopy(v: Fields, text: string[]): Copy | undefined {
 	if (v.op === "find" && Array.isArray(v.rows)) return readFind(v, v.rows);
-	if (v.op === "proof") {
-		const pin = record(v.read);
-		const identity = documentIdentity({ documentId: pin.document, revision: pin.revision });
-		if (v.status === "confirmed" && identity)
-			return { outcome: `Exact source confirmed in ${identity}.`, more: text[0] || receipt(v) };
-		return { outcome: text[0] || "Save not confirmed." };
-	}
+	if (v.op === "proof") return proofCopy(v, text);
+	if (v.op === "compare") return comparisonCopy(v, text);
 	if (v.op !== "read" || !line(v.documentId)) return;
 	const offset = number(v.nextOffset);
 	const identity = documentIdentity(v);

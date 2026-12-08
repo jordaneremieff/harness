@@ -438,6 +438,25 @@ test("publication moves its counted hint to the bottom after settlement and refl
 	assert.doesNotMatch(screen(component, 45), /to expand/u);
 });
 
+test("a limited comparison keeps hunk source out of the compact card", (t) => {
+	keys(t);
+	const component = card("markdown_read", { document: id, compare: { fromRevision: 1, toRevision: 3 } });
+	component.updateResult(
+		result("Saved source bytes differ; some lines are omitted.\n+ Private example line", {
+			ok: true,
+			op: "compare",
+			status: "limited",
+			limit: "output",
+			documentId: id,
+		}),
+	);
+	const compact = screen(component, 100);
+	assert.match(compact, /Saved source differs; comparison incomplete\./u);
+	assert.doesNotMatch(compact, /Private example line/u);
+	component.setExpanded(true);
+	assert.match(screen(component, 100), /Private example line/u);
+});
+
 test("an empty find page preserves the same filters and full cursor", (t) => {
 	keys(t);
 	const component = card("markdown_read", { kind: "file", query: "notes", contains: "line\nneedle" });
