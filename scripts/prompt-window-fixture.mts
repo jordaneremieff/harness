@@ -102,14 +102,6 @@ export async function checkPromptWindow(t: TestContext, f: Fixture, start: numbe
 	next = await f.ask("Continue after midnight.");
 	await stable(t, "midnight", "preamble", before, next);
 	before = next;
-	next = await f.ask("Join the editor room.", ["editor", { op: "join" }]);
-	toolText(next, "editor");
-	await stable(t, "editor room joined", "editor", before, next);
-	before = next;
-	await f.reopen();
-	next = await f.ask("Continue without the editor room.");
-	await stable(t, "editor room closed", "editor", before, next);
-	before = next;
 	const block: ProviderBlockFact = {
 		blockId: "fixture-refusal",
 		conversationId: 1,

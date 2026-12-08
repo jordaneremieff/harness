@@ -4,7 +4,7 @@ import Testing
 
 struct WindowIsolationTests {
     @Test func distinguishesFreshAttachAndLegacyBrowserRequests() throws {
-        let mark = ["--window-isolation-v1", "--app", "Editor"]
+        let mark = ["--window-isolation-v1", "--app", "Document App"]
         #expect(try PaneRequest.parse(mark).selection(browser: false) == .fresh(path: nil))
         let path = "/fixtures/a document.txt "
         #expect(try PaneRequest.parse(mark + ["--path", path]).selection(browser: false) == .fresh(path: path))
@@ -18,8 +18,8 @@ struct WindowIsolationTests {
     }
 
     @Test func refusesUnmarkedConflictingOrUnsafeTargets() throws {
-        let mark = ["--window-isolation-v1", "--app", "Editor"]
-        for args in [["--app", "Editor", "--path", "/file"],
+        let mark = ["--window-isolation-v1", "--app", "Document App"]
+        for args in [["--app", "Document App", "--path", "/file"],
                      mark + ["--path", "/a", "--window", "Report"],
                      mark + ["--path", "/a", "--url", "https://example.com"],
                      mark + ["--path", "/a", "--path", "/b"],
@@ -35,8 +35,8 @@ struct WindowIsolationTests {
     }
 
     @Test func requiresTheExactNewLiveApplication() {
-        let bundle = URL(fileURLWithPath: "/Applications/Editor.app")
-        let other = URL(fileURLWithPath: "/alternatives/Editor.app")
+        let bundle = URL(fileURLWithPath: "/Applications/Document App.app")
+        let other = URL(fileURLWithPath: "/alternatives/Document App.app")
         func accepts(_ returned: URL?, pid: Int32 = 42, before: Set<Int32> = [15], wasRunning: Bool = false, current: Bool = true) -> Bool {
             WindowIsolation.acceptsLaunch(app: bundle, returned: returned, pid: pid, priorPIDs: before,
                                          wasRunning: wasRunning, isCurrent: current)

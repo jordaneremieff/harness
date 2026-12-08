@@ -186,9 +186,6 @@ the terminal, app or its contents remain visible or usable.
 - [Markdown Read](../../extensions/markdown/README.md#client-local-reveal) requests the left
   half with a pinned request. Request consumption establishes acceptance; browse and publication
   do not invoke the adapter.
-- [`/editor`](../../extensions/editor/README.md) connects to an open pane for the folder, even
-  if hidden, or requests a right split. Joining through the tool does not open a pane. Editor
-  stays open when the opening Pi closes; see [the pane service](../../extensions/editor/README.md#pane-service).
 - [`/config`](../../extensions/config/README.md) reveals a connected pane or requests a right split.
 - [`/troll`](../../extensions/troll/README.md#opening-the-pane) requests a float. Pi startup
   establishes acceptance.

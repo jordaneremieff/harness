@@ -25,7 +25,6 @@ import {
 import { ProviderBlockNotes } from "../extensions/agent/provider-block-notes.ts";
 import { assertPreferenceEdits } from "../extensions/agent/settings-fixture.mts";
 import { checkPromptWindow, windowClock } from "./prompt-window-fixture.mts";
-import { registerOrdinary as editor } from "../extensions/editor/ordinary.ts";
 import { markdownMessages } from "../extensions/markdown/application-messages.ts";
 import memory from "../extensions/memory/index.ts";
 import pillars from "../extensions/pillars/index.ts";
@@ -171,8 +170,8 @@ it("keeps ordinary prompt sections within their context window", { timeout: 6000
 	const readNotes = notes.current.bind(notes);
 	t.mock.method(ProviderBlockNotes.prototype, "current", readNotes);
 	const f = await ordinarySession(t, {
-		defaultTools: ["+editor", "+pillars"],
-		after: [slop, editor, pillars],
+		defaultTools: ["+pillars"],
+		after: [slop, pillars],
 		env: {
 			PI_SLOP_DIR: slopDir,
 			PI_PILLARS_CORPUS: realpathSync(new URL("../pillars", import.meta.url)),
@@ -218,34 +217,32 @@ for (const memoryFirst of [false, true]) {
 		writeFileSync(notePath, account);
 		writeFileSync(join(corpus, "README.md"), "# Fixture corpus\n");
 		const f = await ordinarySession(t, {
-			after: memoryFirst ? [memory, editor, markdown] : [markdown, editor, memory],
+			after: memoryFirst ? [memory, markdown] : [markdown, memory],
 			env: { PI_MEMORY_DIR: corpus },
 		});
 		const assertNoAutomaticMemory = (messages: Message[]) => {
 			assert.doesNotMatch(getCurrentSystemPrompt(messages), /<memory_index>|portable-amber-cobalt-quartz-violet-cedar/);
 			assert.ok(messages.every((message) => !messageText(message).includes("Memory notice.")));
 		};
-		for (const [source, application] of [
-			["markdown", "Markdown reader"],
-			["editor", "Editor"],
-		]) {
-			const id = randomUUID(),
-				subject = `Question from ${application}`;
-			const header = `[${application}] #${id.slice(0, 8)} · ${subject} · reply in your final message`;
-			const message = {
+		const id = randomUUID();
+		const application = "Markdown reader";
+		const subject = `Question from ${application}`;
+		const header = `[${application}] #${id.slice(0, 8)} · ${subject} · reply in your final message`;
+		await f.session.sendCustomMessage(
+			{
 				customType: "application-message",
 				display: true,
 				content: `${header}\n\n${subjectText}`,
-				details: { version: 1, source, application, id, subject, reply: "final" },
-			};
-			await f.session.sendCustomMessage(message, { triggerTurn: true });
-			await f.session.waitForIdle();
-			const projected = f.requests.at(-1)?.messages ?? [];
-			const index = projected.findIndex((row) => row.role === "user" && messageText(row).includes(header));
-			assert.ok(index >= 0, `Pi projects the ${application} task`);
-			assert.ok(messageText(projected[index]).includes(`${application} guidance:`));
-			assertNoAutomaticMemory(projected);
-		}
+				details: { version: 1, source: "markdown", application, id, subject, reply: "final" },
+			},
+			{ triggerTurn: true },
+		);
+		await f.session.waitForIdle();
+		const projected = f.requests.at(-1)?.messages ?? [];
+		const index = projected.findIndex((row) => row.role === "user" && messageText(row).includes(header));
+		assert.ok(index >= 0, `Pi projects the ${application} task`);
+		assert.ok(messageText(projected[index]).includes(`${application} guidance:`));
+		assertNoAutomaticMemory(projected);
 		const statement = `From now on, I prefer ${subjectText} for diagrams.`;
 		f.script.push({ tool: ["probe", {}] }, { text: "checked" });
 		const [request, continuation] = await f.prompt(statement);

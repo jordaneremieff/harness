@@ -66,7 +66,7 @@ function assertPrefix(earlier: readonly Message[], later: readonly Message[], la
 	);
 }
 
-async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = false) {
+async function nativeFixture(t: TestContext, mode: "on" | "only", directSubmissions = false) {
 	const parent = realpathSync(tmpdir());
 	// A short root keeps every host socket path below the platform pathname limit.
 	const root = mkdtempSync(join(Buffer.byteLength(parent) <= 28 ? parent : realpathSync("/tmp"), "ncp-"));
@@ -81,10 +81,8 @@ async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = f
 	writeFileSync(
 		join(agentDir, "settings.json"),
 		JSON.stringify({
-			extensions: withEditor
-				? [...extensions, realpathSync(new URL("../extensions/editor/index.ts", import.meta.url))]
-				: extensions,
-			defaultTools: ["+codemode", "+tool_search", ...(withEditor ? ["+editor"] : [])],
+			extensions,
+			defaultTools: ["+codemode", "+tool_search"],
 			codemode: { mode },
 			cacheWarming: "off",
 			retry: { enabled: false },
@@ -170,7 +168,7 @@ async function nativeFixture(t: TestContext, mode: "on" | "only", withEditor = f
 			responses.push(...steps);
 			const from = requests.length;
 			assert.ok(native);
-			if (withEditor) {
+			if (directSubmissions) {
 				// Direct submissions do not introduce host-specific route notes across a cold reopen.
 				const conversation = await native.harness.root(context);
 				const submission = await conversation.submit({ type: "input", content: input }, context);

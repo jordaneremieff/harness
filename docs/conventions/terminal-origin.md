@@ -6,7 +6,7 @@ service. The opening app owns its windows and activation.
 ## Ownership and lifetime
 
 Capture the origin in the process that performs the local operator action, using that process's
-inherited Rex environment. A headless producer never captures it for another client. Editor,
+inherited Rex environment. A headless producer never captures it for another client.
 Config and Troll use the origin transiently for [pane creation](terminal-pane.md#consumers).
 
 Markdown keeps an origin only with the accepted open request and its reader window. An explicit

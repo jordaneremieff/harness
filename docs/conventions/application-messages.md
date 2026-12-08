@@ -1,10 +1,8 @@
 # Application messages
 
-An application serves a person outside the chat, such as the Markdown reader's
-Ask card or an Editor workspace thread. It sends messages through Pi and tracks
-its own replies without depending on another extension. Editor posts the final
-answer to the thread unless the session already used `editor reply` for the
-request.
+An application serves a person outside the chat, such as in the Markdown reader's
+Ask card. It sends messages through Pi and tracks its own replies without depending
+on another extension.
 
 ## Message
 
