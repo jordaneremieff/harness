@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
-import { arr, bool, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, compile, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { buildBrief, formatBrief, type WritingBrief } from "./brief.ts";
 import { type BriefBuilder, makeBrief, nativeBrief, ordinaryBriefMessages, WritingBriefSchema } from "./brief-tool.ts";
 import { describeRules, RULE_IDS } from "./check-rules.ts";
@@ -36,6 +36,9 @@ import {
 } from "./store.ts";
 import { loadLexicon, WritingConfigError, type WritingOptions } from "./writing-config.ts";
 
+const SavedEdits = arr(obj({ find: str({ minLength: 1 }), replace: str() }), { minItems: 1, maxItems: 64 });
+const validateSavedEdits = compile(SavedEdits);
+
 export const PublishParameters = obj(
 	{
 		title: opt(str({ minLength: 1, maxLength: 200, description: "One line; required with text or file." })),
@@ -48,6 +51,7 @@ export const PublishParameters = obj(
 		),
 		document: opt(str()),
 		expectedRevision: opt(int({ minimum: 1 })),
+		edits: opt(SavedEdits),
 		reuseKey: opt(
 			str({
 				minLength: 1,
@@ -224,7 +228,7 @@ export const publishGuideline = (pane: AgentPane): string =>
 	`If you work for another agent or run without an interactive conversation, publish silently and do not open or navigate a reader pane unless the operator explicitly asks you to show the material. ${REPORT} In the interactive session with the operator, show material that is hard to read in a terminal without waiting to be asked: ${READER_MATERIAL}. Choose which findings from other agents to show. Publish your synthesis or use markdown_read with the reported document ID. Reuse your reader pane across reports. For a new pane, use ${PLACEMENT[pane]} unless the operator names another placement, and take focus only when the operator asked to see it now. Say that the pane holds the material only after a navigated result or a confirming list. ${CHAT_BESIDE_PANE} A plain answer of a few sentences stays in chat without a document.`;
 /** How to call the tool. The result carries the steps for a conflict, a refusal and a show. */
 export const PUBLISH_DESCRIPTION =
-	'Save an exact Markdown document silently: new text, a local file, or the earlier answer with response "previous". For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored document, pass its ID and expectedRevision; read the current revision with markdown_read if you do not hold its text. To change the buffer of a connected pane, use markdown_live. The result states what was saved and what each pane confirmed; after a conflict or a refusal, follow its steps.';
+	'Save an exact Markdown document silently: new text, a local file, or the earlier answer with response "previous". For a diagram, publish a Markdown file that references the SVG or PNG beside it. To revise a stored document, pass its ID and expectedRevision; read it with markdown_read if needed. For edits, give unique, disjoint finds; omit the title and other sources. To change the buffer of a connected pane, use markdown_live. The result states what was saved and what each pane confirmed; after a conflict or a refusal, follow its steps.';
 export type {
 	InspectionOptions,
 	InspectionResult,
@@ -251,12 +255,29 @@ export type PublishOptions = InspectionOptions & {
 	writing?: WritingOptions;
 	brief?: BriefBuilder;
 };
-/** Checks a publication's parameters and returns its title. */
-function validateParameters(value: PublishInput): string {
-	if (!value || typeof value !== "object" || typeof value.title !== "string")
-		throw new StoreError("invalid", "A title and one source are required.");
-	if (value.response !== undefined) throw new StoreError("invalid", "Supply exactly one of text, file or response.");
-	if ((typeof value.text === "string") === (typeof value.file === "string"))
+function validateEditParameters(value: PublishInput): void {
+	if (value.title !== undefined || value.text !== undefined || value.file !== undefined)
+		throw new StoreError("invalid", "Edits take no title, text or file.");
+	if (typeof value.document !== "string" || !value.document || value.expectedRevision === undefined)
+		throw new StoreError("invalid", "Edits require document and expectedRevision.");
+	if (!validateSavedEdits.check(value.edits))
+		throw new StoreError("invalid", "Supply 1 to 64 edits with nonempty find text and a replacement string.");
+	let findBytes = 0;
+	let replacementBytes = 0;
+	for (const { find, replace } of value.edits) {
+		if (/[\ud800-\udfff]/u.test(find) || /[\ud800-\udfff]/u.test(replace))
+			throw new StoreError("invalid", "Edits must contain valid Unicode text.");
+		findBytes += Buffer.byteLength(find);
+		replacementBytes += Buffer.byteLength(replace);
+	}
+	if (findBytes > LIMITS.sourceBytes || replacementBytes > LIMITS.sourceBytes)
+		throw new StoreError("too-large", "Find text or replacement text exceeds 2 MiB in total.");
+}
+function validateParameters(value: PublishInput): void {
+	if (!value || typeof value !== "object") throw new StoreError("invalid", "A title and one source are required.");
+	if (value.edits !== undefined) validateEditParameters(value);
+	else if (typeof value.title !== "string") throw new StoreError("invalid", "A title and one source are required.");
+	else if ((typeof value.text === "string") === (typeof value.file === "string"))
 		throw new StoreError("invalid", "Supply exactly one of text or file.");
 	if ((value.document === undefined) !== (value.expectedRevision === undefined))
 		throw new StoreError("invalid", "Updates require document and expectedRevision together.");
@@ -273,13 +294,16 @@ function validateParameters(value: PublishInput): string {
 			/[\p{Cc}\p{Cf}\ud800-\udfff]/u.test(value.reuseKey))
 	)
 		throw new StoreError("invalid", "Reuse key must be nonempty text of at most 256 characters.");
-	return value.title;
 }
 export function invocationDigest(params: PublishInput, cwd: string): string {
 	return digest(
 		JSON.stringify({
 			title: params.title,
-			...(params.file === undefined ? { text: params.text } : { file: resolve(cwd, params.file) }),
+			...(params.edits !== undefined
+				? { edits: params.edits.map(({ find, replace }) => ({ find, replace })) }
+				: params.file === undefined
+					? { text: params.text }
+					: { file: resolve(cwd, params.file) }),
 			...(params.document === undefined
 				? {}
 				: { document: params.document, expectedRevision: params.expectedRevision }),
@@ -349,15 +373,45 @@ async function checkSource(input: WriteInput, options: PublishOptions): Promise<
 	}
 	return findings;
 }
+function applySavedEdits(base: StoredDocument, edits: Static<typeof SavedEdits>): string {
+	const { source } = base;
+	let bytes = base.revision.bytes;
+	const ranges = edits.map(({ find, replace }, index) => {
+		const start = source.indexOf(find);
+		if (start < 0) throw new StoreError("invalid", `Edit ${index + 1}: find text is absent from the saved revision.`);
+		if (source.indexOf(find, start + 1) >= 0)
+			throw new StoreError("invalid", `Edit ${index + 1}: find text is not unique in the saved revision.`);
+		bytes += Buffer.byteLength(replace) - Buffer.byteLength(find);
+		return { start, end: start + find.length, replace };
+	});
+	ranges.sort((a, b) => a.start - b.start);
+	const parts: string[] = [];
+	let end = 0;
+	for (const range of ranges) {
+		if (range.start < end) throw new StoreError("invalid", "Edit ranges overlap in the saved revision.");
+		parts.push(source.slice(end, range.start), range.replace);
+		end = range.end;
+	}
+	if (bytes > LIMITS.sourceBytes) throw new StoreError("too-large", "Source exceeds 2 MiB.");
+	parts.push(source.slice(end));
+	const edited = parts.join("");
+	if (edited === source) throw new StoreError("invalid", "Edits make no change. No revision was saved.");
+	return edited;
+}
+
+type EditBase = { stored: StoredDocument; edits: Static<typeof SavedEdits>; storeId?: string };
 async function preparePublication(
 	params: PublishInput,
 	options: PublishOptions,
-): Promise<{ input: WriteInput; findings: Finding[] }> {
-	const title = validateParameters(params);
+	base?: EditBase,
+): Promise<{ input: WriteInput; findings: Finding[] } | { refused: PublishOutcome }> {
+	if (base && base.stored.revision.revision !== params.expectedRevision)
+		return { refused: await observeStale(base.stored, options.observePanes, base.storeId) };
 	const file = params.file === undefined ? undefined : await readFileSource(params.file, options.cwd);
 	const input: WriteInput = {
-		title,
-		source: file?.source ?? params.text ?? "",
+		title: base?.stored.revision.title ?? params.title ?? "",
+		source: base ? applySavedEdits(base.stored, base.edits) : (file?.source ?? params.text ?? ""),
+		...(base ? { completeness: base.stored.revision.completeness } : {}),
 		contentOrigin: {
 			...options.provenance,
 			kind: file ? "file" : "tool",
@@ -373,7 +427,7 @@ async function preparePublication(
 	const findings = await checkSource(input, options);
 	const kept =
 		!file && params.document && params.expectedRevision
-			? await keptImages(options.store, params.document, params.expectedRevision)
+			? await keptImages(options.store, params.document, params.expectedRevision, base?.stored)
 			: undefined;
 	Object.assign(
 		input,
@@ -392,10 +446,14 @@ async function preparePublication(
  * keeps that revision's checked bytes. A reference that the edited revision did not retain, or
  * whose retained bytes fail their check, stays unavailable without a folder.
  */
-async function keptImages(store: MarkdownStore, document: string, revision: number): Promise<KeptImages | undefined> {
-	let base: StoredDocument;
+async function keptImages(
+	store: MarkdownStore,
+	document: string,
+	revision: number,
+	base?: StoredDocument,
+): Promise<KeptImages | undefined> {
 	try {
-		base = await store.get(document, revision);
+		base ??= await store.get(document, revision);
 	} catch (error) {
 		if (error instanceof StoreError && error.code === "not-found") return undefined;
 		throw error;
@@ -417,6 +475,7 @@ async function keptImages(store: MarkdownStore, document: string, revision: numb
 }
 /** Saves the earlier answer exactly as a response snapshot; the same response always names the same snapshot. */
 async function snapshotPrevious(params: PublishInput, options: PublishOptions): Promise<PublishOutcome> {
+	if (params.edits !== undefined) throw new StoreError("invalid", "A response snapshot takes no edits.");
 	if (params.text !== undefined || params.file !== undefined)
 		throw new StoreError("invalid", "Supply exactly one of text, file or response.");
 	if (
@@ -543,14 +602,18 @@ async function normaliseInvocation(
 	params: PublishInput,
 	store: MarkdownStore,
 	remembered?: PublicationPlan,
-): Promise<PublishInput> {
+): Promise<{ params: PublishInput; base?: EditBase }> {
 	validateParameters(params);
-	if (!params.document) return params;
+	if (!params.document) return { params };
 	const identity = remembered?.documentId.startsWith(params.document) ? remembered.documentId : params.document;
+	const storeId = params.edits ? (await store.identity())?.storeId : undefined;
 	const stored = await store.get(identity);
 	if (stored.document.kind !== "published")
 		throw new StoreError("invalid", "Only published documents accept explicit updates.");
-	return { ...params, document: stored.document.id };
+	return {
+		params: { ...params, document: stored.document.id },
+		base: params.edits ? { stored, storeId, edits: params.edits } : undefined,
+	};
 }
 type StoredTarget = { document: string; revision: number; digest?: string; kind: "published" | "response" };
 async function observe(
@@ -597,11 +660,16 @@ function editor(state: PaneState, storeId: string | undefined, document: string)
 			)
 		: undefined;
 }
-async function save(params: PublishInput, input: WriteInput, options: PublishOptions): Promise<PublishOutcome> {
+async function save(
+	params: PublishInput,
+	input: WriteInput,
+	options: PublishOptions,
+	baseStoreId?: string,
+): Promise<PublishOutcome> {
 	const { store, plan, observePanes } = options;
 	const { document, expectedRevision, reuseKey } = params;
 	if (!document) return publicationOutcome(await store.create(input, { plan, reuseKey }));
-	const storeId = (await store.identity())?.storeId;
+	const storeId = baseStoreId ?? (await store.identity())?.storeId;
 	const target = { document, revision: expectedRevision ?? 0, kind: "published" } as const;
 	const paneState = await observe(observePanes, storeId, target);
 	if (observePanes && paneState.status === "unknown")
@@ -644,17 +712,16 @@ async function save(params: PublishInput, input: WriteInput, options: PublishOpt
 		);
 	} catch (error) {
 		if (!(error instanceof StoreError) || error.code !== "conflict" || error.currentRevision === undefined) throw error;
-		const current = await store.get(document);
-		const state = await observe(observePanes, storeId, {
-			...target,
-			revision: current.revision.revision,
-			digest: current.revision.digest,
-		});
-		return stalePublication(input, current, state, editor(state, storeId, document)?.handle, !!observePanes);
+		return observeStale(await store.get(document), observePanes, storeId, input);
 	}
 }
+async function observeStale(current: StoredDocument, query?: PaneQuery, storeId?: string, input?: WriteInput) {
+	const { document, revision, digest } = current.revision;
+	const state = await observe(query, storeId, { document, revision, digest, kind: "published" });
+	return stalePublication(input, current, state, editor(state, storeId, document)?.handle, !!query);
+}
 function stalePublication(
-	input: WriteInput,
+	input: WriteInput | undefined,
 	current: StoredDocument,
 	paneState: PaneState,
 	handle?: string,
@@ -669,7 +736,7 @@ function stalePublication(
 			currentRevision: revision.revision,
 			currentDigest: revision.digest,
 			paneState,
-			...(current.source === input.source
+			...(input && current.source === input.source
 				? {
 						currentFromEditor: revision.contentOrigin.kind === "editor",
 						currentMatches:
@@ -713,12 +780,14 @@ export async function publish(params: PublishInput, options: PublishOptions): Pr
 async function publication(params: PublishInput, options: PublishOptions): Promise<PublishOutcome> {
 	try {
 		if (params?.response !== undefined) return await snapshotPrevious(params, options);
-		params = await normaliseInvocation(params, options.store);
-		const plan = await previousPlan(params, options);
+		const { params: invocation, base } = await normaliseInvocation(params, options.store);
+		const plan = await previousPlan(invocation, options);
 		const saved = plan ? await savedPlan(options.store, plan) : undefined;
 		if (saved) return publicationOutcome(saved);
-		const { input, findings } = await preparePublication(params, options);
-		return withFindings(await save(params, input, { ...options, plan }), findings, options.writing);
+		const prepared = await preparePublication(invocation, options, base);
+		if ("refused" in prepared) return prepared.refused;
+		const { input, findings } = prepared;
+		return withFindings(await save(invocation, input, { ...options, plan }, base?.storeId), findings, options.writing);
 	} catch (error) {
 		return failure(error);
 	}
@@ -977,9 +1046,9 @@ async function nativePublication(
 	options: Omit<PublishOptions, "cwd" | "plan">,
 ): Promise<PublishOutcome> {
 	const remembered = await api.memo<PublicationPlan>("markdown.publication", context);
-	params = await normaliseInvocation(params, options.store, remembered);
+	const { params: invocation, base } = await normaliseInvocation(params, options.store, remembered);
 	const cwd = api.env?.cwd ?? host.cwd;
-	const previous = await previousPlan(params, { ...options, cwd, plan: remembered });
+	const previous = await previousPlan(invocation, { ...options, cwd, plan: remembered });
 	if (previous) await api.memo("markdown.publication", previous, context);
 	const saved = previous ? await savedPlan(options.store, previous) : undefined;
 	if (saved) return publicationOutcome(saved);
@@ -997,14 +1066,16 @@ async function nativePublication(
 			...(agent.model ? { model: `${agent.model.provider}/${agent.model.modelId}` } : {}),
 		},
 	};
-	const { input, findings } = await preparePublication(params, local);
+	const prepared = await preparePublication(invocation, local, base);
+	if ("refused" in prepared) return prepared.refused;
+	const { input, findings } = prepared;
 	const candidate = await options.store.preparePlan(input, {
-		document: params.document,
-		expectedRevision: params.expectedRevision,
-		reuseKey: params.reuseKey,
+		document: invocation.document,
+		expectedRevision: invocation.expectedRevision,
+		reuseKey: invocation.reuseKey,
 	});
 	const plan = await api.memo("markdown.publication", previous ?? candidate, context);
-	return withFindings(await save(params, input, { ...local, plan }), findings, writing);
+	return withFindings(await save(invocation, input, { ...local, plan }, base?.storeId), findings, writing);
 }
 function nativeResult(outcome: PublishOutcome) {
 	return {

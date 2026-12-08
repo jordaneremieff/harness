@@ -42,7 +42,7 @@ import {
 	publicationText,
 	publish,
 } from "./publish.ts";
-import { LIMITS, MarkdownStore, type PublicationPlan, type WriteResult } from "./store.ts";
+import { digest, LIMITS, MarkdownStore, type PublicationPlan, type WriteResult } from "./store.ts";
 
 const scratch = tmpdir();
 async function fixture(run: (root: string, store: MarkdownStore) => Promise<void>) {
@@ -578,6 +578,111 @@ test("a text update keeps the edited revision's retained image for an unchanged 
 		assert.equal(other.references.kept, undefined);
 		assert.equal(other.references.unavailableItems?.[0]?.reason, "no-base");
 	}));
+test("saved edits preserve exact source, title and retained image bytes", () =>
+	fixture(async (cwd, store) => {
+		const source = "\uFEFF# Cafe\u0301 🦘\r\n\r\nabc\r\n![diagram](a.svg)\r\nDelete me.\r\n";
+		await writeFile(join(cwd, "report.md"), source);
+		await writeFile(join(cwd, "a.svg"), "<svg>retained</svg>");
+		const parser = await inspection(cwd, ["a.svg"]);
+		const first = success(await publish({ title: "Report 🦘", file: "report.md" }, { cwd, store, ...parser }));
+		await writeFile(join(cwd, "a.svg"), "<svg>not the retained asset</svg>");
+		const document = first.documentId;
+		const base = await store.get(document, 1);
+		const options = { cwd, store, ...parser };
+		const invocation = { document: document.slice(0, 12), expectedRevision: 1, reuseKey: "saved-edit" };
+		const tool = createPublishTool(options);
+		const context = { cwd, sessionManager: { getSessionId: () => "patch-session" } } as never;
+		const edits = [
+			{ find: "Delete me.\r\n", replace: "" },
+			{ find: "abc\r\n", replace: "$&\\1\r\n" },
+			{ find: "Cafe\u0301 🦘\r\n", replace: "Café 🦋\n" },
+		];
+		const saved = await tool.execute("patch", { ...invocation, edits }, undefined, undefined, context);
+		const receipt = success(saved.details);
+		const expected = "\uFEFF# Café 🦋\n\r\n$&\\1\r\n![diagram](a.svg)\r\n";
+		const current = await store.get(document, 2);
+		assert.equal(current.source, expected);
+		assert.equal(receipt.title, first.title);
+		assert.equal(receipt.digest, digest(expected));
+		assert.equal(receipt.bytes, Buffer.byteLength(expected));
+		assert.equal(receipt.created, false);
+		assert.deepEqual(receipt.references.kept, { revision: 1, images: 1 });
+		assert.deepEqual(current.revision.references, base.revision.references);
+		const image = current.revision.references.items[0];
+		assert.ok(image);
+		assert.equal(Buffer.from(await store.retainedAsset(document, 2, image)).toString(), "<svg>retained</svg>");
+		assert.deepEqual(await store.get(document, 1), { ...base, document: current.document });
+		success(await publish({ document, expectedRevision: 2, title: "Later", text: "# Later" }, options));
+		const replay = success(await publish({ ...invocation, document, edits }, options));
+		assert.equal(replay.replayed, true);
+		assert.equal(replay.revision, 2);
+		assert.equal(replay.title, first.title);
+		assert.equal(replay.digest, receipt.digest);
+		assert.deepEqual(replay.show, { op: "show", document, revision: 2 });
+		error(
+			await publish({ ...invocation, edits: [{ find: "Never present", replace: "other" }] }, options),
+			"replay-conflict",
+		);
+		assert.equal((await store.get(document)).revision.revision, 3);
+	}));
+
+test("saved edits refuse invalid anchors, malformed input and no-ops without reserving reuse", () =>
+	fixture(async (cwd, store) => {
+		const options = { cwd, store };
+		const { documentId: document } = success(await publish({ title: "Draft", text: "aaa\r\nABC Cafe\u0301" }, options));
+		const base = { document, expectedRevision: 1, reuseKey: "edit" };
+		const edit = { find: "ABC", replace: "DEF" };
+		for (const [edits, message] of [
+			[[{ find: "Café", replace: "x" }], /absent/u],
+			[[{ find: "aaa\n", replace: "x" }], /absent/u],
+			[[{ find: "aa", replace: "x" }], /not unique/u],
+			[[edit, { find: "BC ", replace: "x" }], /overlap/u],
+			[[edit, { find: "DEF", replace: "x" }], /absent/u],
+			[[{ find: "ABC", replace: "ABC" }], /make no change/u],
+			[
+				[
+					{ find: "A", replace: "" },
+					{ find: "B", replace: "AB" },
+				],
+				/make no change/u,
+			],
+		] as const) {
+			const result = await publish({ ...base, edits: [...edits] }, options);
+			assert.ok(!result.ok && result.error.code === "invalid");
+			assert.match(result.error.message, message);
+		}
+		for (const params of [
+			{ edits: null },
+			{ edits: [] },
+			{ edits: [null] },
+			{ edits: [{ find: "", replace: "x" }] },
+			{ edits: [{ find: "ABC" }] },
+			{ edits: [{ find: "ABC", replace: 1 }] },
+			{ edits: [{ ...edit, extra: 1 }] },
+			{ edits: [{ find: "ABC", replace: "\ud800" }] },
+			{ edits: Array.from({ length: 65 }, () => edit) },
+			{ document: undefined },
+			{ expectedRevision: undefined },
+			{ expectedRevision: 1.5 },
+			{ title: "Other" },
+			{ text: "Other" },
+			{ file: "other.md" },
+			{ response: "previous" },
+		])
+			error(await publish({ ...base, edits: [edit], ...params } as PublishInput, options), "invalid");
+		const stale = await publish({ ...base, expectedRevision: 2, edits: [{ find: "absent", replace: "x" }] }, options);
+		assert.ok(!stale.ok && stale.error.code === "conflict");
+		assert.equal(stale.error.currentRevision, 1);
+		assert.deepEqual(stale.error.next, { document, revision: 1 });
+		const tooLarge = await publish(
+			{ ...base, edits: [{ find: "ABC", replace: "x".repeat(LIMITS.sourceBytes) }] },
+			options,
+		);
+		error(tooLarge, "too-large");
+		assert.equal((await store.get(document)).revision.revision, 1);
+		assert.equal(success(await publish({ ...base, edits: [edit] }, options)).revision, 2);
+	}));
+
 test("explicit file reuse returns the original receipt after file and asset changes", () =>
 	fixture(async (root, store) => {
 		const path = join(root, "source.md");
@@ -732,7 +837,7 @@ async function recoverNative(
 	root: string,
 	store: MarkdownStore,
 	app: string,
-	repeat?: PublishInput,
+	...repeats: PublishInput[]
 ): Promise<PublishOutcome[]> {
 	const faux = fauxProvider();
 	const models = createModels();
@@ -757,7 +862,7 @@ async function recoverNative(
 		const submission = await harness.submission(admitted.id, context);
 		assert.ok(submission);
 		assert.equal((await submission.wait(context)).status, "done");
-		if (repeat) {
+		for (const repeat of repeats) {
 			faux.setResponses([
 				fauxAssistantMessage(fauxToolCall("markdown_publish", repeat), { stopReason: "toolUse" }),
 				fauxAssistantMessage("Reused."),
@@ -820,7 +925,7 @@ for (const keyed of [false, true])
 					source: "# Later revision",
 					contentOrigin: { kind: "tool", capturedAt: new Date().toISOString() },
 				});
-				const results = await recoverNative(root, store, parser.app, keyed ? params : undefined);
+				const results = await recoverNative(root, store, parser.app, ...(keyed ? [params] : []));
 				assert.equal(results.length, keyed ? 2 : 1);
 				for (const result of results) {
 					assert.ok(result.ok);
@@ -841,6 +946,52 @@ for (const keyed of [false, true])
 				);
 			}),
 	);
+
+test(
+	"a killed native saved edit returns its committed receipt after another writer advances the head",
+	{ timeout: 30_000 },
+	() =>
+		fixture(async (cwd, store) => {
+			const parser = await inspection(cwd, ["a.png"]);
+			await writeFile(join(cwd, "report.md"), "Order: pending.\n![plan](a.png)\n");
+			await writeFile(join(cwd, "a.png"), "original asset");
+			const options = { cwd, store, ...parser };
+			const first = success(await publish({ title: "Report", file: "report.md" }, options));
+			const document = first.documentId;
+			const params = {
+				document: document.slice(0, 12),
+				expectedRevision: 1,
+				edits: [{ find: "pending", replace: "approved" }],
+				reuseKey: "native-edit",
+			};
+			await crashNative(cwd, store, parser.app, params, "receipt");
+			const committed = await store.get(document, 2);
+			assert.equal(committed.source, "Order: approved.\n![plan](a.png)\n");
+			await rm(join(cwd, "a.png"));
+			success(await publish({ document, expectedRevision: 2, title: "Later", text: "Later" }, options));
+			const results = await recoverNative(
+				cwd,
+				store,
+				parser.app,
+				{ ...params, document },
+				{ ...params, edits: [{ find: "later", replace: "other" }] },
+			);
+			assert.equal(results.length, 3);
+			const replays = results.filter((result) => result.ok);
+			assert.equal(replays.length, 2);
+			for (const replay of replays) {
+				assert.equal(replay.replayed, true);
+				assert.equal(replay.revision, 2);
+				assert.equal(replay.digest, committed.revision.digest);
+				assert.equal(replay.references.retained, 1);
+				assert.deepEqual(replay.show, { op: "show", document, revision: 2 });
+			}
+			const rejected = results.find((result) => !result.ok);
+			assert.ok(rejected);
+			error(rejected, "replay-conflict");
+			assert.equal((await store.get(document)).revision.revision, 3);
+		}),
+);
 
 test("native model and codemode calls share outcomes, prefixes and explicit reuse", { timeout: 30000 }, () =>
 	fixture(async (root, store) => {
@@ -1195,6 +1346,51 @@ test("a new explicit update protects a dirty or conflicted exact publication, bu
 		pane.view.kind = "copy";
 		pane.view.dirty = true;
 		assert.equal(success(await publish(request, options)).revision, 2);
+	}));
+
+test("saved edits respect writing checks, dirty panes and a concurrent writer", () =>
+	fixture(async (cwd, store) => {
+		const options = { cwd, store };
+		const first = success(await publish({ title: "Draft", text: "Before" }, options));
+		const document = first.documentId;
+		const params = { document, expectedRevision: 1, edits: [{ find: "Before", replace: "After" }] };
+		error(
+			await publish(
+				{ ...params, edits: [{ find: "Before", replace: "```mermaid\ngraph TD\n```" }] },
+				{ ...options, writing: { mode: "block" } },
+			),
+			"checks",
+		);
+		const pane = reader((await store.initialise()).storeId, document, "writing");
+		pane.view.dirty = true;
+		const dirty = await publish(params, { ...options, observePanes: async () => ({ panes: [pane], pending: [] }) });
+		assert.ok(!dirty.ok && dirty.error.code === "live-editor");
+		assert.deepEqual(dirty.error.next, { op: "read", handle: pane.handle });
+		assert.equal((await store.get(document)).source, "Before");
+		const stale = await publish(params, {
+			...options,
+			observePanes: async () => {
+				if (pane.view.dirty) {
+					pane.view.dirty = false;
+					// Commit after the patch reads and checks revision 1, but before its own update.
+					await store.update(document, 1, {
+						title: "Concurrent",
+						source: "Before\nA competing write.",
+						contentOrigin: { kind: "editor", capturedAt: new Date().toISOString() },
+					});
+				}
+				return { panes: [], pending: [] };
+			},
+		});
+		assert.ok(!stale.ok && stale.error.code === "conflict");
+		const head = await store.get(document);
+		assert.equal(head.source, "Before\nA competing write.");
+		assert.equal(head.revision.revision, 2);
+		assert.equal(stale.error.currentRevision, 2);
+		assert.equal(stale.error.currentDigest, head.revision.digest);
+		assert.deepEqual(stale.error.next, { document, revision: 2 });
+		const old = await publish(params, options);
+		assert.ok(!old.ok && old.error.code === "conflict" && old.error.currentRevision === 2);
 	}));
 
 test("clean editor autosave and stored publication alternate without duplicate revisions or a blind retry", () =>
