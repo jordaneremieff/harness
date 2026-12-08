@@ -157,6 +157,26 @@ test("a narrow width caps a single long read line and discloses the exact next p
 	assert.doesNotMatch(screen(component), /Truncated:|to expand/u);
 });
 
+test("a save proof shows its exact pin, not a source preview", (t) => {
+	keys(t);
+	const component = card("markdown_read", { proof: { base: { document: id, revision: 3 } } });
+	assert.match(screen(component), new RegExp(`markdown_read proof ${id}\\n +base revision 3`, "u"));
+	const pin = { document: id, revision: 4 };
+	component.updateResult(
+		result(`To read it, call markdown_read ${JSON.stringify(pin)}.`, {
+			ok: true,
+			op: "proof",
+			status: "confirmed",
+			observedHead: 5,
+			read: pin,
+		}),
+	);
+	assert.match(screen(component), new RegExp(`Exact source confirmed in ${id} · revision 4\\.`, "u"));
+	assert.doesNotMatch(screen(component), /To read it/u);
+	component.setExpanded(true);
+	assert.ok(screen(component).includes(JSON.stringify(pin)));
+});
+
 test("live inventory discloses a failed launch and departure even when no pane connects", (t) => {
 	keys(t);
 	const component = card("markdown_live", { op: "list" });

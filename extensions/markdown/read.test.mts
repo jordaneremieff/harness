@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { getEventListeners } from "node:events";
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { type AgentTool, runToolCall } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import { compile } from "@earendil-works/pi-schema";
 import { type PublishOutcome, publish } from "./publish.ts";
 import { createReadTool, READ_PAGE_BYTES, type ReadOutcome, readStored, readText, SEARCH_LIMITS } from "./read.ts";
-import { LIMITS, MarkdownStore } from "./store.ts";
+import { digest, LIMITS, MarkdownStore, SAVED_PROOF_LIMITS } from "./store.ts";
 
 async function fixture(run: (root: string, store: MarkdownStore) => Promise<void>) {
 	const root = await mkdtemp(join(tmpdir(), "markdown-read-"));
@@ -514,6 +517,206 @@ test("the ordinary tool reports a read document for its session and nothing for 
 		assert.deepEqual(reports, [], "a failed read reports nothing");
 		await tool.execute("call", { document: saved.document.id }, undefined, undefined, context);
 		assert.deepEqual(reports, [["session-a", { id: saved.document.id, title: "Shared design" }]]);
+	}));
+
+const proofWrite = (source: string) => ({
+	title: "Published draft",
+	source,
+	contentOrigin: { kind: "editor" as const, capturedAt: new Date().toISOString() },
+});
+async function proofFor(store: MarkdownStore, applied: string) {
+	const saved = await store.create(proofWrite("base"));
+	const identity = await store.identity();
+	assert.ok(identity);
+	return {
+		base: {
+			storeId: identity.storeId,
+			document: saved.document.id,
+			revision: saved.revision.revision,
+			digest: saved.revision.digest,
+		},
+		appliedDigest: digest(applied),
+	};
+}
+
+test("proof rejects malformed or mismatched identities and does not initialise an absent store", () =>
+	fixture(async (root, store) => {
+		const proof = await proofFor(store, "exact edit");
+		await store.update(proof.base.document, 1, proofWrite("exact edit"));
+		const empty = new MarkdownStore(join(root, "empty"));
+		assert.deepEqual(await readStored(empty, { proof }), {
+			ok: true,
+			op: "proof",
+			status: "incomplete",
+			reason: "unavailable",
+		});
+		assert.deepEqual((await readdir(root)).sort(), ["store"]);
+		for (const base of [
+			{ ...proof.base, storeId: "0".repeat(32) },
+			{ ...proof.base, document: `md-${"0".repeat(20)}` },
+			{ ...proof.base, revision: 3 },
+			{ ...proof.base, digest: digest("wrong base") },
+		])
+			failed(await readStored(store, { proof: { ...proof, base } }), "target-mismatch");
+		for (const input of [
+			{ proof, document: proof.base.document },
+			{ proof: { ...proof, base: { ...proof.base, document: proof.base.document.slice(0, 10) } } },
+			{ proof: { ...proof, base: { ...proof.base, revision: Number.MAX_SAFE_INTEGER + 1 } } },
+			{ proof: { ...proof, appliedDigest: "not a digest" } },
+		])
+			failed(await readStored(store, input), "invalid");
+		const { base } = proof;
+		assert.equal(
+			read(await readStored(store, { document: base.document, revision: base.revision })).digest,
+			base.digest,
+		);
+	}));
+
+test("registered ordinary proof does not confirm coalesced text or treat the base as a save", () =>
+	fixture(async (_root, store) => {
+		const proof = await proofFor(store, "exact edit");
+		await store.update(proof.base.document, 1, proofWrite("exact edit and more"));
+		const tool = createReadTool({ store, workReference: () => assert.fail("Proof reads no document into the caller") });
+		for (const appliedDigest of [proof.appliedDigest, proof.base.digest]) {
+			const args = { proof: { ...proof, appliedDigest } };
+			assert.ok(compile(tool.parameters).check(args));
+			const outcome = await tool.execute("proof", args, undefined, undefined, {} as never);
+			assert.equal(outcome.isError, false);
+			assert.deepEqual(outcome.structuredContent, { ok: true, op: "proof", status: "not-confirmed", observedHead: 2 });
+			assert.deepEqual(outcome.details, outcome.structuredContent);
+			assert.equal(outcome.content.length, 1);
+		}
+	}));
+
+test("proof checks actual source bytes, revision identity and head agreement", () =>
+	fixture(async (_root, store) => {
+		const proof = await proofFor(store, "exact edit");
+		const saved = await store.update(proof.base.document, 1, proofWrite("exact edit"));
+		const path = join(store.root, "documents", proof.base.document);
+		const sourceFile = join(path, "revisions", "2", "source.md");
+		const metaFile = join(path, "revisions", "2", "revision.json");
+		const pointerFile = join(path, "document.json");
+		const unavailable = { ok: true, op: "proof", status: "incomplete", reason: "unavailable", observedHead: 2 };
+		await writeFile(sourceFile, "wrong text");
+		assert.deepEqual(await readStored(store, { proof }), unavailable);
+		await writeFile(sourceFile, "x".repeat(LIMITS.sourceBytes + 1));
+		assert.deepEqual(await readStored(store, { proof }), unavailable);
+		await writeFile(sourceFile, saved.source);
+		await writeFile(metaFile, JSON.stringify({ ...saved.revision, revision: 3 }));
+		assert.deepEqual(await readStored(store, { proof }), unavailable);
+		await writeFile(metaFile, JSON.stringify(saved.revision));
+		const previous = await readFile(pointerFile);
+		await writeFile(pointerFile, JSON.stringify({ ...saved.document, digest: digest("wrong text") }));
+		assert.deepEqual(await readStored(store, { proof }), unavailable);
+		await writeFile(pointerFile, previous);
+		assert.deepEqual(await readStored(store, { proof }), {
+			ok: true,
+			op: "proof",
+			status: "confirmed",
+			observedHead: 2,
+			digest: proof.appliedDigest,
+			read: { document: proof.base.document, revision: 2 },
+		});
+	}));
+
+test("proof reports its cap instead of claiming absence past the checked range", () =>
+	fixture(async (_root, store) => {
+		const proof = await proofFor(store, "exact edit");
+		for (let revision = 1; revision <= SAVED_PROOF_LIMITS.revisions; revision++)
+			await store.update(proof.base.document, revision, proofWrite(`other text ${revision}`));
+		assert.deepEqual(await readStored(store, { proof }), {
+			ok: true,
+			op: "proof",
+			status: "not-confirmed",
+			observedHead: SAVED_PROOF_LIMITS.revisions + 1,
+		});
+		await store.update(proof.base.document, SAVED_PROOF_LIMITS.revisions + 1, proofWrite("exact edit"));
+		assert.deepEqual(await readStored(store, { proof: { ...proof, wait: true } }), {
+			ok: true,
+			op: "proof",
+			status: "incomplete",
+			reason: "limit",
+			observedHead: SAVED_PROOF_LIMITS.revisions + 2,
+		});
+	}));
+
+test("proof waits only until the autosave deadline if no commit arrives", { timeout: 10000 }, () =>
+	fixture(async (_root, store) => {
+		const proof = await proofFor(store, "not saved");
+		assert.deepEqual(await readStored(store, { proof: { ...proof, wait: true } }), {
+			ok: true,
+			op: "proof",
+			status: "not-confirmed",
+			observedHead: 1,
+		});
+	}),
+);
+
+test("pointer notifications do not spend the proof's revision budget", { timeout: 6000 }, (t) =>
+	fixture(async (_root, store) => {
+		const proof = await proofFor(store, "exact edit");
+		const controller = new AbortController();
+		let watching!: () => void;
+		const subscribed = new Promise<void>((resolve) => {
+			watching = resolve;
+		});
+		const addListener = controller.signal.addEventListener.bind(controller.signal);
+		t.mock.method(controller.signal, "addEventListener", (...args: Parameters<AbortSignal["addEventListener"]>) => {
+			addListener(...args);
+			watching();
+		});
+		const pending = readStored(store, { proof: { ...proof, wait: true } }, controller.signal);
+		try {
+			await Promise.race([subscribed, pending.then(() => assert.fail("Proof did not wait"))]);
+			const pointer = join(store.root, "documents", proof.base.document, "document.json");
+			for (let i = 0; i <= SAVED_PROOF_LIMITS.revisions; i++) {
+				const time = new Date(1_600_000_000_000 + i * 1000);
+				await utimes(pointer, time, time);
+				await delay(70);
+			}
+			await store.update(proof.base.document, 1, proofWrite("exact edit"));
+			assert.deepEqual(await pending, {
+				ok: true,
+				op: "proof",
+				status: "confirmed",
+				observedHead: 2,
+				digest: proof.appliedDigest,
+				read: { document: proof.base.document, revision: 2 },
+			});
+		} finally {
+			controller.abort();
+			await pending.catch(() => {});
+		}
+	}),
+);
+
+test("ordinary proof cancels a pending wait and removes its abort listener", (t) =>
+	fixture(async (_root, store) => {
+		const proof = await proofFor(store, "not saved");
+		const tool = createReadTool({ store });
+		const controller = new AbortController();
+		let watching!: () => void;
+		const subscribed = new Promise<void>((resolve) => {
+			watching = resolve;
+		});
+		const addListener = controller.signal.addEventListener.bind(controller.signal);
+		t.mock.method(controller.signal, "addEventListener", (...args: Parameters<AbortSignal["addEventListener"]>) => {
+			addListener(...args);
+			watching();
+		});
+		const pending = tool.execute(
+			"proof",
+			{ proof: { ...proof, wait: true } },
+			controller.signal,
+			undefined,
+			{} as never,
+		);
+		await Promise.race([subscribed, pending.then(() => assert.fail("Proof did not wait"))]);
+		const reason = new Error("stop proof");
+		controller.abort(reason);
+		await assert.rejects(pending, reason);
+		assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
+		assert.equal((await store.get(proof.base.document)).document.revision, 1);
 	}));
 
 test("the ordinary tool pipeline retains long lines and paged source exactly", () =>

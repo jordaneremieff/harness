@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type * as Durable from "@earendil-works/pi-durable";
 import { ShowRequestSchema, type ShowRequest } from "./pane-state.ts";
-import { arr, bool, int, lit, obj, opt, str, union, unknown, type Static } from "@earendil-works/pi-schema";
+import { arr, bool, compile, int, lit, obj, opt, str, union, unknown, type Static } from "@earendil-works/pi-schema";
 import { toolDisplay } from "./display.ts";
 import { coverageText, referenceSummary, ReferenceSummarySchema, type ReferenceSummary } from "./publish.ts";
 import {
@@ -12,6 +12,7 @@ import {
 	type DocumentKind,
 	type DocumentRecord,
 	type MarkdownStore,
+	type SavedProof,
 	StoreError,
 } from "./store.ts";
 
@@ -24,6 +25,24 @@ export const SEARCH_LIMITS = { documents: 200, bytes: 32 * 1024 * 1024 } as cons
 const EXCERPT_CHARS = 160;
 const LISTED_IMAGES = 32;
 const IMAGE_REFERENCE_CHARS = 160;
+
+const FullDocumentId = str({ pattern: "^md-[0-9a-f]{20}$" });
+const RevisionNumber = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const SourceDigest = str({ pattern: "^sha256:[0-9a-f]{64}$" });
+const ProofParameters = obj(
+	{
+		base: obj({
+			storeId: str({ pattern: "^[0-9a-f]{32}$" }),
+			document: FullDocumentId,
+			revision: RevisionNumber,
+			digest: SourceDigest,
+		}),
+		appliedDigest: SourceDigest,
+		wait: opt(bool({ description: "Wait briefly for autosave." })),
+	},
+	{ description: "Use alone with the live read's storedBase and applied.digest." },
+);
+const checkProof = compile(ProofParameters).check;
 
 export const ReadParameters = obj(
 	{
@@ -46,6 +65,7 @@ export const ReadParameters = obj(
 			}),
 		),
 		kind: opt(union([lit("published"), lit("response"), lit("file")], { description: "Defaults to published." })),
+		proof: opt(ProofParameters),
 	},
 	{ open: false },
 );
@@ -118,7 +138,14 @@ export type ReadOutcome =
 			| { status: "complete"; offset: 0; nextOffset: null; text: string }
 			| { status: "page"; offset: number; nextOffset: number | null; fragment: string }
 	  ))
-	| { ok: false; error: { code: "invalid" | "not-found" | "store-failure" | "inventory-changed"; message: string } };
+	| ({ ok: true; op: "proof" } & SavedProof)
+	| {
+			ok: false;
+			error: {
+				code: "invalid" | "not-found" | "store-failure" | "inventory-changed" | "target-mismatch";
+				message: string;
+			};
+	  };
 
 const KindSchema = union([lit("published"), lit("response"), lit("file")]);
 const ReadFields = {
@@ -142,6 +169,7 @@ const ReadFields = {
 	chars: int(),
 	show: opt(ShowRequestSchema),
 };
+const ProofFields = { ok: lit(true), op: lit("proof") };
 export const ReadOutcomeSchema = union([
 	obj({
 		ok: lit(true),
@@ -177,9 +205,29 @@ export const ReadOutcomeSchema = union([
 		{ open: false },
 	),
 	obj({
+		...ProofFields,
+		status: lit("confirmed"),
+		observedHead: RevisionNumber,
+		digest: SourceDigest,
+		read: obj({ document: FullDocumentId, revision: RevisionNumber }),
+	}),
+	obj({ ...ProofFields, status: lit("not-confirmed"), observedHead: RevisionNumber }),
+	obj({
+		...ProofFields,
+		status: lit("incomplete"),
+		observedHead: opt(RevisionNumber),
+		reason: union([lit("limit"), lit("unavailable")]),
+	}),
+	obj({
 		ok: lit(false),
 		error: obj({
-			code: union([lit("invalid"), lit("not-found"), lit("store-failure"), lit("inventory-changed")]),
+			code: union([
+				lit("invalid"),
+				lit("not-found"),
+				lit("store-failure"),
+				lit("inventory-changed"),
+				lit("target-mismatch"),
+			]),
 			message: str(),
 		}),
 	}),
@@ -199,6 +247,7 @@ const DeclaredOutcome = obj(
 		revision: opt(int()),
 		currentRevision: opt(int()),
 		status: opt(str()),
+		read: opt(unknown()),
 		text: opt(str()),
 		fragment: opt(str()),
 		nextOffset: opt(unknown()),
@@ -207,7 +256,7 @@ const DeclaredOutcome = obj(
 	{ open: true },
 );
 const DESCRIPTION =
-	"Find and read stored Markdown documents exactly; it opens no window. Without document, list the newest documents of one collection, filtered by query and contains. With document, read the exact source of the current or a named revision in pages of at most 64 KiB. One fragment serves a passage; before you copy or republish a whole document, join every fragment in order from offset zero with nextOffset and the same revision. For the buffer of a connected pane, use markdown_live.";
+	"Find and read stored Markdown documents exactly; it opens no window. Without document, list the newest documents of one collection, filtered by query and contains. With document, read the exact source of the current or a named revision in pages of at most 64 KiB. One fragment serves a passage; before you copy or republish a whole document, join every fragment in order from offset zero with nextOffset and the same revision. Use markdown_live for buffers, proof to confirm saved bytes.";
 
 function validate(params: ReadInput): void {
 	if (!params || typeof params !== "object")
@@ -455,14 +504,30 @@ async function readDocument(store: MarkdownStore, params: ReadInput & { document
 			: {}),
 	};
 }
-/** Reads only: no window, reveal, publication or model work. */
-export async function readStored(store: MarkdownStore, params: ReadInput): Promise<ReadOutcome> {
+async function readProof(store: MarkdownStore, params: ReadInput, signal?: AbortSignal): Promise<ReadOutcome> {
+	if (!checkProof(params.proof) || Object.keys(params).some((key) => key !== "proof"))
+		throw new StoreError("invalid", "Use proof alone with an exact stored base and the applied source digest.");
 	try {
+		return { ok: true, op: "proof", ...(await store.proveSaved(params.proof, signal)) };
+	} catch (error) {
+		signal?.throwIfAborted();
+		if (error instanceof StoreError && (error.code === "invalid" || error.code === "target-mismatch")) throw error;
+		return { ok: true, op: "proof", status: "incomplete", reason: "unavailable" };
+	}
+}
+/** Reads only: no window, reveal, publication or model work. */
+export async function readStored(store: MarkdownStore, params: ReadInput, signal?: AbortSignal): Promise<ReadOutcome> {
+	try {
+		if (params?.proof !== undefined) return await readProof(store, params, signal);
 		validate(params);
 		if (params.document === undefined) return await find(store, params);
 		return await readDocument(store, { ...params, document: params.document });
 	} catch (error) {
-		if (error instanceof StoreError && (error.code === "invalid" || error.code === "not-found"))
+		if (params?.proof !== undefined) signal?.throwIfAborted();
+		if (
+			error instanceof StoreError &&
+			(error.code === "invalid" || error.code === "not-found" || error.code === "target-mismatch")
+		)
 			return { ok: false, error: { code: error.code, message: error.message.slice(0, 300) } };
 		return {
 			ok: false,
@@ -583,9 +648,19 @@ function readHeader(outcome: ReadPage): string {
 		position,
 	].join("\n");
 }
+export function savedProofText(outcome: SavedProof): string {
+	if (outcome.status === "confirmed")
+		return `Exact source confirmed in ${outcome.read.document} revision ${outcome.read.revision} (${outcome.digest}). Observed head: ${outcome.observedHead}. To read it, call markdown_read ${JSON.stringify(outcome.read)}.`;
+	if (outcome.status === "not-confirmed")
+		return `No matching source revision observed after the base through revision ${outcome.observedHead}. Save not confirmed.`;
+	return outcome.reason === "limit"
+		? "Save not confirmed: the proof reached its inspection limit."
+		: "Save not confirmed: the store or an exact revision was unavailable or invalid.";
+}
 export function readText(outcome: ReadOutcome): { header: string; source?: string } {
 	if (!outcome.ok) return { header: `Markdown read failed (${outcome.error.code}): ${outcome.error.message}` };
 	if (outcome.op === "find") return { header: findText(outcome) };
+	if (outcome.op === "proof") return { header: savedProofText(outcome) };
 	return { header: readHeader(outcome), source: outcome.status === "complete" ? outcome.text : outcome.fragment };
 }
 function content(outcome: ReadOutcome): { type: "text"; text: string }[] {
@@ -606,8 +681,8 @@ export function createReadTool(options: {
 		description: DESCRIPTION,
 		parameters: ReadParameters,
 		outputSchema: DeclaredOutcome,
-		async execute(_id, params, _signal, _update, context) {
-			const outcome = await readStored(options.store, params as ReadInput);
+		async execute(_id, params, signal, _update, context) {
+			const outcome = await readStored(options.store, params as ReadInput, signal);
 			if (outcome.ok && outcome.op === "read")
 				options.workReference?.(context.sessionManager.getSessionId(), {
 					id: outcome.documentId,
@@ -629,8 +704,8 @@ export function createNativeReadTool(
 		replay: "safe",
 		// A source page can be all newlines; both limits also reserve room for the header.
 		outputLimits: { maxBytes: READ_PAGE_BYTES * 2, maxLines: READ_PAGE_BYTES + 128 },
-		async execute(params) {
-			const outcome = await readStored(options.store, params as ReadInput);
+		async execute(params, _api, context) {
+			const outcome = await readStored(options.store, params, context.abortSignal);
 			return { output: content(outcome), structuredOutput: outcome, details: outcome, isError: !outcome.ok };
 		},
 	});

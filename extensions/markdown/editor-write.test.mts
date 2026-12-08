@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { editorWrite, parseEditorRequest, type EditorSave, type EditorWriteOptions } from "./editor-write.ts";
 import { runEditorHelper } from "./editor-helper.ts";
+import { readStored } from "./read.ts";
 import { digest, MarkdownStore, type WriteInput } from "./store.ts";
 
 const emptyInspection: EditorWriteOptions = {
@@ -107,6 +108,79 @@ test("a failed pointer response reconciles the durable publication without a dup
 	assert.ok(reconciled.ok && reconciled.status === "saved");
 	assert.equal(reconciled.revision, 1);
 	assert.equal((await f.store.list()).documents.length, 1);
+});
+
+test("proof sees an editor commit only after the pointer and retains the pin across a later save and reconciliation", {
+	timeout: 10000,
+}, async (t) => {
+	const f = await fixture(t);
+	const original = await f.store.create(toolInput("base"));
+	const base = { document: original.document.id, revision: 1, digest: original.revision.digest };
+	const request = { ...f.request, base, source: "\uFEFF# Exact 🧭\r\n\r\n" };
+	const proof = { base: { ...base, storeId: request.storeId }, appliedDigest: digest(request.source) };
+	let prepared!: () => void;
+	let release!: () => void;
+	const atRevision = new Promise<void>((resolve) => {
+		prepared = resolve;
+	});
+	const finishWrite = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const writer = new MarkdownStore(f.store.root, async (step) => {
+		if (step === "revision") {
+			prepared();
+			await finishWrite;
+		}
+		if (step === "pointer") throw Error("lost save receipt");
+	});
+	const writing = editorWrite(request, { ...emptyInspection, store: writer });
+	let confirmation: ReturnType<typeof readStored> | undefined;
+	const observer = new AbortController();
+	let watching!: () => void;
+	const subscribed = new Promise<void>((resolve) => {
+		watching = resolve;
+	});
+	const addListener = observer.signal.addEventListener.bind(observer.signal);
+	t.mock.method(observer.signal, "addEventListener", (...args: Parameters<AbortSignal["addEventListener"]>) => {
+		addListener(...args);
+		watching();
+	});
+	try {
+		await atRevision;
+		assert.deepEqual(await readStored(f.store, { proof }), {
+			ok: true,
+			op: "proof",
+			status: "not-confirmed",
+			observedHead: 1,
+		});
+		confirmation = readStored(f.store, { proof: { ...proof, wait: true } }, observer.signal);
+		await Promise.race([
+			subscribed,
+			confirmation.then(() => assert.fail("Proof ended before it observed the pending pointer")),
+		]);
+	} finally {
+		release();
+		assert.ok(!(await writing).ok);
+	}
+	const expected = {
+		ok: true,
+		op: "proof",
+		status: "confirmed",
+		observedHead: 2,
+		digest: proof.appliedDigest,
+		read: { document: base.document, revision: 2 },
+	};
+	assert.deepEqual(await confirmation, expected);
+	await f.store.update(base.document, 2, toolInput("later revision"));
+	const reconciled = await editorWrite({ ...request, operation: "reconcile" }, emptyInspection);
+	assert.ok(reconciled.ok && reconciled.status === "saved" && reconciled.replayed);
+	assert.equal(reconciled.revision, 2);
+	assert.equal(reconciled.digest, proof.appliedDigest);
+	for (let i = 0; i < 2; i++) assert.deepEqual(await readStored(f.store, { proof }), { ...expected, observedHead: 3 });
+	const pinned = await readStored(f.store, expected.read);
+	assert.ok(pinned.ok && pinned.op === "read" && pinned.status === "complete");
+	assert.equal(pinned.text, request.source);
+	assert.equal(pinned.currentRevision, 3);
 });
 
 test("two stale editors never advance a base to overwrite the winner", async (t) => {

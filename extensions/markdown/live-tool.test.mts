@@ -10,7 +10,14 @@ import * as Durable from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { compile } from "@earendil-works/pi-schema";
 import { LiveBridge } from "./live-bridge.ts";
-import { type LiveAction, type LiveCommand, type LiveResult, liveId } from "./live-protocol.ts";
+import {
+	type LiveAction,
+	type LiveCommand,
+	type LiveResult,
+	liveId,
+	PANE_PROTOCOL,
+	readLiveResult,
+} from "./live-protocol.ts";
 import { createLiveTool, createNativeLiveTool, liveSourcePage } from "./live-tool.ts";
 import { responseDigest } from "./responses.ts";
 import { connectTestPane } from "./test-live-pane.mts";
@@ -279,6 +286,77 @@ test("both tool registrations declare disjoint structured read outcomes", async 
 	assert.equal(check({ ...invalid, source: "" }), false);
 });
 
+test("the exact read exposes its published base, never the later report on the same handle", async () => {
+	const workspace = randomUUID(),
+		document = randomUUID();
+	const handle = `${workspace}:${document}`;
+	const view = {
+		kind: "published",
+		title: "Plan",
+		mode: "writing",
+		dirty: true,
+		conflict: false,
+		storeId: "1".repeat(32),
+		documentId: `md-${"2".repeat(20)}`,
+		revision: 3,
+		digest: responseDigest("stored"),
+	};
+	const later = { ...view, revision: 4, digest: responseDigest("later"), dirty: false };
+	const source = snapshot(`${"x".repeat(65536)}🧭`);
+	let commandView: unknown = view;
+	const bridge = {
+		execute: async (_handle: string, action: LiveAction) => readLiveResult({ ...source, view: commandView }, action),
+		list: () => [
+			{
+				workspace,
+				document,
+				handle,
+				live: PANE_PROTOCOL,
+				pid: process.pid,
+				origin: "operator",
+				launchId: randomUUID(),
+				reportedAt: Date.now(),
+				view: later,
+			},
+		],
+	} as unknown as LiveBridge;
+	const tool = createLiveTool(async () => bridge);
+	const input = { op: "read", handle };
+	const result = await runTool(tool, input);
+	assert.deepEqual(result.storedBase, {
+		storeId: view.storeId,
+		document: view.documentId,
+		revision: view.revision,
+		digest: view.digest,
+	});
+	assert.equal(result.pane.view.revision, later.revision);
+	assert.notEqual(result.digest, view.digest, "stored base digest is independent of the live buffer digest");
+	assert.equal(
+		(
+			await runTool(tool, {
+				...input,
+				offset: result.nextOffset,
+				baseGeneration: result.generation,
+				baseDigest: result.digest,
+			})
+		).storedBase,
+		undefined,
+	);
+	for (const different of [
+		{ ...view, kind: "copy" },
+		{ ...view, kind: "local-file" },
+		{ ...view, revision: undefined },
+		{ ...view, digest: "invalid" },
+		undefined,
+	]) {
+		commandView = different;
+		const next = await runTool(tool, input);
+		assert.equal(next.status, "page");
+		assert.equal(next.storedBase, undefined);
+		assert.equal(next.pane.view.revision, later.revision);
+	}
+});
+
 test("apply schema accepts anchors and ranges separately", () => {
 	const { tool } = scriptedTool();
 	const check = compile(tool.parameters).check;
@@ -433,7 +511,15 @@ test("an explicitly pinned anchor never applies to a later base", async () => {
 test("Durable codemode receives structured reads and applies with an omitted operation ID", {
 	timeout: 10000,
 }, async () => {
-	const base = snapshot("🧭 old");
+	const base = {
+		...snapshot("🧭 old"),
+		storedBase: {
+			storeId: "a".repeat(32),
+			document: `md-${"b".repeat(20)}`,
+			revision: 1,
+			digest: responseDigest("🧭 old"),
+		},
+	};
 	const actions: LiveAction[] = [];
 	const bridge = {
 		resolvedEdit: () => undefined,
@@ -464,7 +550,9 @@ test("Durable codemode receives structured reads and applies with an omitted ope
 		const conversation = await harness.root(context, { agent: { model: { provider: "faux", modelId: "faux-1" } } });
 		const code = `const read = await tools.markdown_live({op:"read",handle:"handle"});
 			if (read.status !== "complete" || read.source !== "🧭 old") throw new Error("Expected a whole live source object");
+			if (read.storedBase?.digest !== ${JSON.stringify(base.storedBase.digest)}) throw new Error("Missing original stored base");
 			const edit = await tools.markdown_live({op:"apply",handle:"handle",edits:[{find:"old",replace:"new"}]});
+			if (edit.storedBase !== undefined || edit.retained !== true) throw new Error("Expected only a retention receipt");
 			return edit.status + ":" + edit.operationId;`;
 		faux.setResponses([
 			fauxAssistantMessage(fauxToolCall("codemode", { code }), { stopReason: "toolUse" }),

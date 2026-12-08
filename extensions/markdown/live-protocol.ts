@@ -1,6 +1,7 @@
 import { type CommentAction, type CommentResult, readCommentAction, readCommentResult } from "./comment-protocol.ts";
 import { PANE_PROTOCOL } from "./pane-command.ts";
 import { SOURCE_BYTES, responseDigest, validUnicode } from "./responses.ts";
+import type { StoredRevisionRef } from "./store.ts";
 
 export const LIVE_WIRE_BYTES = 32 * 1024 * 1024;
 export const LIVE_PROMPT_BYTES = 128 * 1024;
@@ -76,6 +77,7 @@ export type LiveResult =
 			generation: number;
 			digest: string;
 			assets: { reference: string; digest: string }[];
+			storedBase?: StoredRevisionRef;
 	  }
 	| ({ status: "navigated"; handle: string; view: LivePaneView } & LiveBinding)
 	| { status: "applied"; operationId: string; generation: number; digest: string; retained: true }
@@ -361,17 +363,29 @@ function readAssets(value: unknown): { reference: string; digest: string }[] {
 	}
 	return value as { reference: string; digest: string }[];
 }
+/** The base belongs to the read receipt, not to a later pane report. */
+function readPublishedBase(value: unknown): StoredRevisionRef | undefined {
+	if (!isRecord(value) || value.kind !== "published") return undefined;
+	try {
+		const { storeId, documentId, revision, digest } = readLiveView(value);
+		if (storeId && documentId && revision && digest) return { storeId, document: documentId, revision, digest };
+	} catch {
+		// An invalid optional view cannot identify a target; the independently checked source is still usable.
+	}
+}
 function readSourceResult(value: Record<string, unknown>): LiveResult {
 	if (typeof value.source !== "string" || !validUnicode(value.source) || Buffer.byteLength(value.source) > SOURCE_BYTES)
 		invalidField("source");
 	if (!generation(value.generation)) invalidField("generation");
 	if (value.digest !== responseDigest(value.source)) invalidField("digest");
+	const storedBase = readPublishedBase(value.view);
 	return {
 		status: "ok",
 		source: value.source,
 		generation: value.generation,
 		digest: value.digest,
 		assets: readAssets(value.assets),
+		...(storedBase && { storedBase }),
 	};
 }
 export function readLiveResult(value: unknown, action: LiveAction & Partial<LiveBinding>): LiveResult {

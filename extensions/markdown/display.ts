@@ -115,6 +115,14 @@ function publishInput(args: Fields) {
 	};
 }
 function readInput(args: Fields) {
+	if (args.proof !== undefined) {
+		const base = record(record(args.proof).base);
+		return {
+			subject: ["proof", line(base.document)].filter(Boolean).join(" "),
+			facts: [fact("base revision", base.revision)],
+			skip: [],
+		};
+	}
 	const id = line(args.document);
 	const kind = line(args.kind) || "published";
 	const contains = line(args.contains);
@@ -466,6 +474,13 @@ function readFind(v: Fields, matches: unknown[]): Copy {
 }
 function readCopy(v: Fields, text: string[]): Copy | undefined {
 	if (v.op === "find" && Array.isArray(v.rows)) return readFind(v, v.rows);
+	if (v.op === "proof") {
+		const pin = record(v.read);
+		const identity = documentIdentity({ documentId: pin.document, revision: pin.revision });
+		if (v.status === "confirmed" && identity)
+			return { outcome: `Exact source confirmed in ${identity}.`, more: text[0] || receipt(v) };
+		return { outcome: text[0] || "Save not confirmed." };
+	}
 	if (v.op !== "read" || !line(v.documentId)) return;
 	const offset = number(v.nextOffset);
 	const identity = documentIdentity(v);

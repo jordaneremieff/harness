@@ -32,7 +32,7 @@ import { PaneInventoryFields, PaneSchema, paneInventory } from "./pane-state.ts"
 import { responseDigest, SOURCE_BYTES, validUnicode } from "./responses.ts";
 
 const DESCRIPTION =
-	"Work on the live buffer of a reader pane connected to this conversation, or show a stored document in one. list returns the connected panes, pending and failed launches and departed panes; a handle names one live buffer and view.documentId its stored document. show takes a full stored document ID and follows its current revision, or pins revision; it reuses your agent pane unless newPane is true. Only a navigated result confirms the view; follow the message of any other result, and never type navigation into the pane. read takes the exact handle: complete carries the whole source; join the fragments of a page in order from offset zero with nextOffset and the same baseGeneration and baseDigest. apply takes the handle and unique {find, replace} anchors; an explicit base binds the edit, and ranges require one. applied means the pane holds the edit, not that a revision is saved. claim ranges before you compose a larger edit, and release a claim you do not use. comments lists the delivered comments of a pane; page with nextOffset and the sheet version as expectedVersion. setComment takes a commentId, its version as expectedVersion and the new commentState, and sends no message.";
+	"Work on the live buffer of a reader pane connected to this conversation, or show a stored document in one. list returns the connected panes, pending and failed launches and departed panes; a handle names one live buffer and view.documentId its stored document. show takes a full stored document ID and follows its current revision, or pins revision; it reuses your agent pane unless newPane is true. Only a navigated result confirms the view; follow the message of any other result, and never type navigation into the pane. read takes the exact handle: complete carries the whole source; join the fragments of a page in order from offset zero with nextOffset and the same baseGeneration and baseDigest. apply takes the handle and unique {find, replace} anchors; an explicit base binds the edit, and ranges require one. applied confirms retention, not a save. For markdown_read proof, keep storedBase and applied.digest. claim ranges before you compose a larger edit, and release a claim you do not use. comments lists the delivered comments of a pane; page with nextOffset and the sheet version as expectedVersion. setComment takes a commentId, its version as expectedVersion and the new commentState, and sends no message.";
 const Anchor = obj({ find: str({ minLength: 1 }), replace: str() }, { open: false });
 const Range = obj(
 	{ start: int({ minimum: 0 }), end: int({ minimum: 0 }), expected: str(), replacement: str() },
@@ -80,6 +80,7 @@ const ReadFields = {
 	...VersionFields,
 	pane: opt(PaneSchema),
 	assets: arr(obj({ reference: str(), digest: str() })),
+	storedBase: opt(obj({ storeId: str(), document: str(), revision: int(), digest: str() })),
 	totalChars: int({ minimum: 0 }),
 	totalBytes: int({ minimum: 0 }),
 };
@@ -158,6 +159,7 @@ const DeclaredOutcome = obj(
 		nextOffset: opt(unknown()),
 		generation: opt(int()),
 		digest: opt(str()),
+		storedBase: opt(unknown()),
 		operationId: opt(str()),
 		claimId: opt(str()),
 		comments: opt(unknown()),
@@ -213,6 +215,7 @@ export function liveSourcePage(
 	const metadata = {
 		...versionOf(result),
 		assets: result.assets,
+		...(offset === 0 && result.storedBase && { storedBase: result.storedBase }),
 		totalChars: result.source.length,
 		totalBytes: Buffer.byteLength(result.source),
 	};

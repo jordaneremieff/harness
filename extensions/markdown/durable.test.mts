@@ -12,7 +12,7 @@ import * as Durable from "@earendil-works/pi-durable";
 import { type MarkdownCommandCall, type MarkdownHost, markdownContribution } from "./durable.ts";
 import { acquireResponse, PAGE_BYTES, readPanelAnswer } from "./panel-protocol.ts";
 import { createNativeReadTool, READ_PAGE_BYTES, type ReadInput, readStored, readText } from "./read.ts";
-import { MarkdownStore } from "./store.ts";
+import { digest, MarkdownStore } from "./store.ts";
 
 test("a native agent reads an exact revision and recovers from a stale update through the model tools", {
 	timeout: 20000,
@@ -70,6 +70,8 @@ test("a native agent reads an exact revision and recovers from a stale update th
 			source: "# Plan\n\nSecond.\n",
 			contentOrigin: { kind: "tool", capturedAt: new Date().toISOString() },
 		});
+		const identity = await store.identity();
+		assert.ok(identity);
 		const results = async () =>
 			(await conversation.entries({}, 100, undefined, context)).items
 				.filter((entry) => Durable.ToolResultEntry.is(entry))
@@ -96,6 +98,20 @@ test("a native agent reads an exact revision and recovers from a stale update th
 				}),
 				{ stopReason: "toolUse" },
 			),
+			fauxAssistantMessage(
+				fauxToolCall("markdown_read", {
+					proof: {
+						base: {
+							storeId: identity.storeId,
+							document,
+							revision: 1,
+							digest: digest("# Plan\n\nFirst.\n"),
+						},
+						appliedDigest: digest("# Plan\n\nSecond.\n"),
+					},
+				}),
+				{ stopReason: "toolUse" },
+			),
 			fauxAssistantMessage("Corrected."),
 		]);
 		assert.equal(
@@ -103,7 +119,7 @@ test("a native agent reads an exact revision and recovers from a stale update th
 				.status,
 			"done",
 		);
-		const [find, stale, read, update] = await results();
+		const [find, stale, read, update, proof] = await results();
 		assert.match(
 			find?.parts[0] ?? "",
 			new RegExp(`^Published document matches "plan"\\.\\n${document} · revision 2 · `, "u"),
@@ -121,6 +137,12 @@ test("a native agent reads an exact revision and recovers from a stale update th
 			/To correct it, publish with document md-[a-f0-9]{20} and expectedRevision 2\./u,
 		);
 		assert.equal(update?.isError, false);
+		assert.equal(proof?.isError, false);
+		assert.equal(proof?.parts.length, 1);
+		assert.match(
+			proof?.parts[0] ?? "",
+			new RegExp(`^Exact source confirmed in ${document} revision 2 .*Observed head: 3`, "u"),
+		);
 		const current = await store.get(document);
 		assert.equal(current.revision.revision, 3);
 		assert.equal(current.source, "# Plan\n\nSecond.\n\nThird.\n");

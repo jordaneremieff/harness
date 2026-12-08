@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, watch } from "node:fs";
 import { chmod, mkdir, open, opendir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import lockfile from "proper-lockfile";
@@ -95,6 +95,14 @@ export type RevisionRecord = {
 	selfContained?: boolean;
 };
 export type StoredDocument = { document: DocumentRecord; revision: RevisionRecord; source: string };
+export type StoredRevisionRef = { storeId: string; document: string; revision: number; digest: string };
+export type SavedProofInput = { base: StoredRevisionRef; appliedDigest: string; wait?: boolean };
+export type SavedProof =
+	| { status: "confirmed"; observedHead: number; digest: string; read: { document: string; revision: number } }
+	| { status: "not-confirmed"; observedHead: number }
+	| { status: "incomplete"; observedHead?: number; reason: "limit" | "unavailable" };
+export const SAVED_PROOF_LIMITS = { revisions: 8, waitMs: 2000 } as const;
+const SAVED_PROOF_WATCH_BATCH_MS = 50;
 export type WriteInput = {
 	title: string;
 	source: string;
@@ -112,6 +120,7 @@ export type ErrorCode =
 	| "conflict"
 	| "replay-conflict"
 	| "file-unreadable"
+	| "target-mismatch"
 	| "store-failure";
 export class StoreError extends Error {
 	code: ErrorCode;
@@ -133,6 +142,9 @@ function hash(value: string): string {
 }
 function validId(value: string): boolean {
 	return /^md-[0-9a-f]{20}$/.test(value);
+}
+function sourceDigest(value: unknown): value is string {
+	return typeof value === "string" && /^sha256:[0-9a-f]{64}$/u.test(value);
 }
 function validTitle(value: unknown): value is string {
 	return (
@@ -322,8 +334,7 @@ function validPointer(value: unknown, id: string): value is DocumentRecord {
 		validTitle(record.title) &&
 		validTimestamp(record.createdAt) &&
 		validTimestamp(record.updatedAt) &&
-		typeof record.digest === "string" &&
-		/^sha256:[0-9a-f]{64}$/.test(record.digest) &&
+		sourceDigest(record.digest) &&
 		Number.isSafeInteger(record.bytes) &&
 		record.bytes >= 0 &&
 		record.bytes <= LIMITS.sourceBytes
@@ -331,6 +342,99 @@ function validPointer(value: unknown, id: string): value is DocumentRecord {
 }
 function pointerMatches(document: DocumentRecord, record: RevisionRecord): boolean {
 	return document.digest === record.digest && document.bytes === record.bytes && document.title === record.title;
+}
+async function readRevision(path: string, document: DocumentRecord, number: number): Promise<StoredDocument> {
+	const base = join(path, "revisions", String(number));
+	const record = await readJson<RevisionRecord>(join(base, "revision.json"));
+	const bytes = await readBytes(join(base, "source.md"), LIMITS.sourceBytes);
+	if (
+		record.version !== 1 ||
+		record.document !== document.id ||
+		record.revision !== number ||
+		record.digest !== digest(bytes) ||
+		record.bytes !== bytes.length
+	)
+		throw new Error("Invalid revision");
+	if (number === document.revision && !pointerMatches(document, record)) throw new Error("Pointer and revision differ");
+	const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+	return { document, revision: record, source };
+}
+async function scanSaved(
+	path: string,
+	head: DocumentRecord,
+	checkedThrough: number,
+	base: number,
+	appliedDigest: string,
+	signal?: AbortSignal,
+): Promise<SavedProof> {
+	const observedHead = head.revision;
+	const end = Math.min(base + SAVED_PROOF_LIMITS.revisions, observedHead);
+	let unreadable = false;
+	for (let revision = checkedThrough + 1; revision <= end; revision++) {
+		signal?.throwIfAborted();
+		try {
+			const saved = await readRevision(path, head, revision);
+			if (saved.revision.digest === appliedDigest)
+				return { status: "confirmed", observedHead, digest: appliedDigest, read: { document: head.id, revision } };
+		} catch {
+			unreadable = true;
+		}
+	}
+	if (unreadable || end < observedHead)
+		return { status: "incomplete", observedHead, reason: unreadable ? "unavailable" : "limit" };
+	return { status: "not-confirmed", observedHead };
+}
+/** Watch the directory because the writer replaces document.json, not its inode's contents. */
+async function waitForSaved(
+	path: string,
+	observe: () => Promise<SavedProof>,
+	signal?: AbortSignal,
+): Promise<SavedProof> {
+	signal?.throwIfAborted();
+	let wake = () => {};
+	const nextWake = () =>
+		new Promise<void>((resolve) => {
+			wake = resolve;
+		});
+	let changed = nextWake();
+	let expired = false;
+	let unavailable = false;
+	let batch: ReturnType<typeof setTimeout> | undefined;
+	const watcher = watch(path, (_event, name) => {
+		if (expired || batch !== undefined || (name !== "document.json" && name !== null)) return;
+		// One pointer replacement can raise several events. Bound pointer observations independently of revisions.
+		batch = setTimeout(() => {
+			batch = undefined;
+			wake();
+		}, SAVED_PROOF_WATCH_BATCH_MS);
+	});
+	watcher.on("error", () => {
+		unavailable = true;
+		wake();
+	});
+	const timer = setTimeout(() => {
+		expired = true;
+		wake();
+	}, SAVED_PROOF_LIMITS.waitMs);
+	const abort = () => wake();
+	signal?.addEventListener("abort", abort, { once: true });
+	try {
+		// Observe after subscribing, and once more at the deadline even if no event arrives.
+		for (;;) {
+			const final = expired;
+			const result = await observe();
+			if (result.status !== "not-confirmed") return result;
+			if (unavailable) return { ...result, status: "incomplete", reason: "unavailable" };
+			if (final) return result;
+			await changed;
+			changed = nextWake();
+		}
+	} finally {
+		clearTimeout(timer);
+		clearTimeout(batch);
+		watcher.close();
+		signal?.removeEventListener("abort", abort);
+	}
 }
 function listLimit(limit?: number): number {
 	if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
@@ -540,27 +644,74 @@ export class MarkdownStore {
 			const number = revision ?? document.revision;
 			if (!Number.isSafeInteger(number) || number < 1 || number > document.revision)
 				throw new StoreError("not-found", "Revision not found.");
-			const base = join(path, "revisions", String(number));
-			const record = await readJson<RevisionRecord>(join(base, "revision.json"));
-			const bytes = await readBytes(join(base, "source.md"), LIMITS.sourceBytes);
-			if (
-				bytes.length > LIMITS.sourceBytes ||
-				record.version !== 1 ||
-				record.document !== id ||
-				record.revision !== number ||
-				record.digest !== digest(bytes) ||
-				record.bytes !== bytes.length
-			)
-				throw new Error("Invalid revision");
-			if (number === document.revision && !pointerMatches(document, record))
-				throw new Error("Pointer and revision differ");
-			const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-			return { document, revision: record, source };
+			return await readRevision(path, document, number);
 		} catch (error) {
 			if (error instanceof StoreError) throw error;
 			if (absent(error)) throw new StoreError("not-found", "Document not found.");
 			throw new StoreError("store-failure", "Document is unavailable or invalid.");
 		}
+	}
+	/** Proves source equality strictly after a checked base and only through an observed commit pointer. */
+	async proveSaved({ base, appliedDigest, wait }: SavedProofInput, signal?: AbortSignal): Promise<SavedProof> {
+		if (
+			!base ||
+			typeof base.storeId !== "string" ||
+			!/^[0-9a-f]{32}$/u.test(base.storeId) ||
+			typeof base.document !== "string" ||
+			!validId(base.document) ||
+			!Number.isSafeInteger(base.revision) ||
+			base.revision < 1 ||
+			!sourceDigest(base.digest) ||
+			!sourceDigest(appliedDigest)
+		)
+			throw new StoreError("invalid", "Use an exact published base and the applied source digest.");
+		const path = this.path(base.document);
+		let checkedThrough = base.revision;
+		let previous: DocumentRecord | undefined;
+		const requireStore = async () => {
+			const identity = await this.identity();
+			if (!identity) throw new StoreError("store-failure", "Store identity is unavailable.");
+			if (identity.storeId !== base.storeId)
+				throw new StoreError("target-mismatch", "The proof base names a different store.");
+		};
+		const observe = async (): Promise<SavedProof> => {
+			signal?.throwIfAborted();
+			await requireStore();
+			const head = await readJson<DocumentRecord>(join(path, "document.json")).catch(async (error: unknown) => {
+				if (!previous && absent(error)) {
+					await stat(path).catch(async (directoryError: unknown) => {
+						if (!absent(directoryError)) throw directoryError;
+						await requireStore();
+						throw new StoreError("target-mismatch", "The proof base names a missing published document.");
+					});
+				}
+				throw error;
+			});
+			if (!validPointer(head, base.document) || head.kind !== "published")
+				throw new StoreError("store-failure", "The published commit pointer is invalid.");
+			if (!previous) {
+				if (
+					base.revision > head.revision ||
+					(await readRevision(path, head, base.revision)).revision.digest !== base.digest
+				)
+					throw new StoreError("target-mismatch", "The proof base differs from the committed revision.");
+			} else if (
+				head.revision < previous.revision ||
+				(head.revision === previous.revision &&
+					(head.digest !== previous.digest || head.bytes !== previous.bytes || head.title !== previous.title))
+			) {
+				throw new StoreError("store-failure", "The published commit pointer moved backwards or changed in place.");
+			}
+			previous = head;
+			const result = await scanSaved(path, head, checkedThrough, base.revision, appliedDigest, signal);
+			checkedThrough = head.revision;
+			await requireStore();
+			signal?.throwIfAborted();
+			return result;
+		};
+		const observed = await observe();
+		if (!wait || observed.status !== "not-confirmed") return observed;
+		return await waitForSaved(path, observe, signal);
 	}
 	/** The bytes of one retained image of a revision, checked against the recorded digest and size. */
 	async retainedAsset(id: string, revision: number, item: AssetRecord): Promise<Uint8Array> {
