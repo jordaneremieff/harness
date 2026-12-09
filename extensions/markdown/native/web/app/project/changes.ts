@@ -563,11 +563,15 @@
 		}
 		/** Reveals hidden lines of the shown file between two new-side line numbers. */
 		function revealLines(from: number, to: number) {
+			return revealRanges([[Math.min(from, to), Math.max(from, to)]]);
+		}
+		/** Reveals ranges of new-side lines of the shown file; false when nothing was hidden or another file shows. */
+		function revealRanges(ranges: ProjectRange[]) {
 			const shown = diff;
 			return serial(async () => {
 				if (shown !== diff || !rows.some((row) => row.kind === "gap") || !(await ready(true)) || shown !== diff)
 					return false;
-				apply([...revealed, [Math.min(from, to), Math.max(from, to)]]);
+				apply([...revealed, ...ranges]);
 				return true;
 			});
 		}
@@ -600,21 +604,41 @@
 				return api.projectReviewModel.sideLines((await wholeFile()) ?? [], side);
 			},
 			language: () => diff?.language ?? "",
-			reveal(side, line) {
+			/** Shows the anchor's lines that gaps hide, then scrolls to its last line. */
+			reveal(side, line, from) {
 				if (line === null || side === "file") {
 					scroller.scrollTop = 0;
 					return;
 				}
-				const exact = rows.findIndex((row) => sideNumber(row, side) === line),
-					after = rows.findIndex((row) => (sideNumber(row, side) ?? 0) > line);
-				const index = exact >= 0 ? exact : Math.max(0, after < 0 ? rows.length - 1 : after - 1);
-				lines.reveal(index, "centre");
+				const hidden = model.hiddenParts(rows, side, Math.min(from ?? line, line), line);
+				if (!hidden.length) return centreOn(side, line);
+				void revealRanges(hidden).then(() => centreOn(side, line));
 			},
 			restyle: () => lines.restyle(),
 		};
-		/** The marks of a row: the lines it shows on each side. */
+		function centreOn(side: "old" | "new", line: number) {
+			const exact = rows.findIndex((row) => sideNumber(row, side) === line),
+				after = rows.findIndex((row) => (sideNumber(row, side) ?? 0) > line);
+			const index = exact >= 0 ? exact : Math.max(0, after < 0 ? rows.length - 1 : after - 1);
+			lines.reveal(index, "centre");
+		}
+		/**
+		 * The marks of a row: the lines it shows on each side. A gap row takes the mark of the
+		 * comments on the lines it hides.
+		 */
 		function chosenRow(index: number, element: HTMLElement) {
 			const row = rows[index];
+			if (row?.kind === "gap") {
+				const last = (row.count ?? 1) - 1;
+				return ctx.review.hidden(
+					surface,
+					[
+						{ side: "old", from: row.old ?? 0, to: (row.old ?? 0) + last },
+						{ side: "new", from: row.new ?? 0, to: (row.new ?? 0) + last },
+					],
+					element,
+				);
+			}
 			const points = row
 				? (["old", "new"] as const).flatMap((side) => {
 						const line = sideNumber(row, side);

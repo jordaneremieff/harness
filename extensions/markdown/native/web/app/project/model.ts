@@ -513,6 +513,21 @@
 			.filter((row) => row.kind === "gap")
 			.map((row) => ({ old: row.old ?? 0, new: row.new ?? 0, count: row.count ?? 0 }));
 	}
+	/**
+	 * The lines from `from` to `to` on one side that gap rows hide, as ranges of new-side line
+	 * numbers: a gap holds unchanged lines, whose numbers on the two sides differ by a fixed amount.
+	 */
+	function hiddenParts(rows: readonly ProjectShownRow[], side: "old" | "new", from: number, to: number) {
+		const out: ProjectRange[] = [];
+		for (const row of rows) {
+			if (row.kind !== "gap") continue;
+			const first = (side === "new" ? row.new : row.old) ?? 0,
+				a = Math.max(from, first),
+				b = Math.min(to, first + (row.count ?? 0) - 1);
+			if (a <= b) out.push([(row.new ?? 0) + a - first, (row.new ?? 0) + b - first]);
+		}
+		return out;
+	}
 	/** The revealed ranges a file keeps: the saved ones while both of its sides are unchanged, else none. */
 	function keptRanges(saved: ProjectRevealed | undefined, oldDigest: string, newDigest: string): ProjectRange[] {
 		return saved && saved.oldDigest === oldDigest && saved.newDigest === newDigest ? saved.ranges : [];
@@ -638,6 +653,7 @@
 		revealStep,
 		allRanges,
 		hiddenRuns,
+		hiddenParts,
 		keptRanges,
 		shownIndex,
 		hunkTarget,

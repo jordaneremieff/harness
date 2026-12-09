@@ -634,6 +634,23 @@ test("Show all reveals every gap as the whole file, and revealed lines outside g
 	same(brief(model.contextRows(base, [[19, 23]], whole)), plain(brief(model.contextRows(base, [], whole))));
 });
 
+test("the hidden lines of an anchor map to new-side lines through the gaps that hide them", () => {
+	const rows = model.contextRows(base, [[30, 33]], whole);
+	same(model.hiddenParts(rows, "new", 28, 35), [
+		[28, 29],
+		[34, 35],
+	]);
+	same(model.hiddenParts(rows, "new", 30, 33), []);
+	same(model.hiddenParts(rows, "new", 20, 22), []);
+	// Old and new numbers of the gap after the second change differ by the change's size: zero here.
+	same(model.hiddenParts(rows, "old", 50, 52), [[50, 52]]);
+	const shifted: ProjectDiffRow[] = [
+		{ kind: "added", new: 1, text: "new" },
+		{ kind: "gap", old: 1, new: 2, text: "", count: 10 },
+	];
+	same(model.hiddenParts(model.contextRows(shifted, [], null), "old", 4, 5), [[5, 6]]);
+});
+
 test("revealed lines stay across a refresh only while both sides of the file are unchanged", () => {
 	const saved = { oldDigest: "sha256:1", newDigest: "sha256:2", ranges: [[24, 33]] as ProjectRange[] };
 	same(model.keptRanges(saved, "sha256:1", "sha256:2"), [[24, 33]]);

@@ -356,7 +356,10 @@ long files draw their lines as they near the view and let go of them far from it
 scroll costs the same at any length. Two quick clicks count twice, also while the file is
 still being read. A copy takes its text from the file's lines, not from the drawn rows: it holds
 every selected line, also those far from the view, and none of a gap row's words. Select All
-(Command-A) selects every line of the shown diff or file.
+(Command-A) selects every line of the shown diff or file. Revealed lines take comments and questions as
+any line does; one on an unchanged line belongs to its new side. A gap row that hides lines
+with comments or questions shows their mark and how many; the mark, the batch list and the
+tray open them, and their lines show with the card under them.
 
 **Read-only by construction.** The page never writes under the root, and the reader never
 runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list, never

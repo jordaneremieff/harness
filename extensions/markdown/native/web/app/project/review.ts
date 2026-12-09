@@ -24,6 +24,8 @@
 		picked: Set<string>;
 	}
 	type SelectedRow = { row: Element; span: [number, number]; text: string };
+	/** Lines of one side that a row hides. */
+	type HiddenRange = { side: ProjectLineSide; from: number; to: number };
 
 	/** The side and line a code row stands for when it is clicked or selected. */
 	function rowPoint(row: Element): ProjectPoint | null {
@@ -246,7 +248,11 @@
 			const shown = viewOf(code);
 			if (!shown) return;
 			const end = model.end(code);
-			shown.surface.reveal(end.side === "both" ? "new" : end.side, model.placed(code, shown.view) ? end.line : null);
+			shown.surface.reveal(
+				end.side === "both" ? "new" : end.side,
+				model.placed(code, shown.view) ? end.line : null,
+				code.lines[0],
+			);
 		}
 
 		// The open card's place: under the last line of its anchor where that is shown and unchanged,
@@ -420,6 +426,47 @@
 			b.addEventListener("click", (event) => {
 				event.stopPropagation();
 				core.pick(marksOf(target)?.ends.get(key) ?? [])?.open();
+			});
+			return b;
+		}
+		/**
+		 * The mark of a row that hides lines: the comments and questions with a line among them that
+		 * are not open, by kind and count. It opens them in turn; their lines then show.
+		 */
+		function hidden(target: ProjectReviewSurface, ranges: HiddenRange[], row: HTMLElement) {
+			row.querySelector(".hidden-mark")?.remove();
+			const view = target.view(),
+				slot = row.querySelector(".gap-c"),
+				found = view ? hiddenMarks(view, ranges) : [];
+			if (slot && found.length) slot.append(hiddenButton(found));
+		}
+		function hiddenMarks(view: ProjectReviewView, ranges: HiddenRange[]) {
+			const covers = (span: { side: ProjectReviewSide; lines: [number, number] }) =>
+				ranges.some((r) => r.side === span.side && span.lines[0] <= r.to && span.lines[1] >= r.from);
+			return core.marks().filter((mark) => {
+				const code = codeOf(mark.owner);
+				return !!code && model.placed(code, view) && !core.isOpen(mark) && model.spans(code).some(covers);
+			});
+		}
+		function hiddenButton(found: ReaderAskMark[]) {
+			const n = found.length,
+				comments = found.filter((m) => m.kind === "comment").length,
+				plural = (word: string) => (n === 1 ? word : `${word}s`),
+				noun = !comments ? plural("question") : comments === n ? plural("comment") : "comments and questions",
+				label = `Open the ${noun} on hidden lines`,
+				kind = comments ? "pending" : "asked";
+			const b = el(
+				"button",
+				{ type: "button", class: "hidden-mark", "aria-label": `${label}: ${n}`, title: label },
+				el("span", { class: "code-mark", "data-mark-kind": kind }, icon(comments ? "pen" : "spark")),
+				el("span", {}, `${n} ${noun}`),
+			);
+			b.addEventListener("click", (event) => {
+				event.stopPropagation();
+				const mark = core.pick(found),
+					code = mark && codeOf(mark.owner);
+				mark?.open();
+				if (code) void showCode(code);
 			});
 			return b;
 		}
@@ -1115,6 +1162,7 @@
 
 		return {
 			under,
+			hidden,
 			style,
 			outdated,
 			count: (path) => counts.get(path) ?? 0,

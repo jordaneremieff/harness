@@ -95,8 +95,11 @@ declare global {
 		view(): ProjectReviewView | null;
 		/** All lines of one shown side, for an anchor and for Find this text. */
 		sideLines(side: ProjectLineSide): Promise<ProjectLine[]>;
-		/** Scrolls to a line, or to the top where outdated comments show. */
-		reveal(side: ProjectLineSide, line: number | null): void;
+		/**
+		 * Scrolls to a line, or to the top where outdated comments show. `from` is the anchor's first
+		 * line on the same side; a view that hides lines shows them from there to `line`.
+		 */
+		reveal(side: ProjectLineSide, line: number | null, from?: number): void;
 		/** Marks the rendered lines again: comment marks, and the lines of a drag or an open card. */
 		restyle(): void;
 		/** The language of the shown text, for a fence. */
@@ -107,6 +110,15 @@ declare global {
 		under(surface: ProjectReviewSurface, side: ProjectLineSide, from: number, to: number): HTMLElement[];
 		/** Marks a rendered row whose lines are the points: comment marks, a drag and an open card. */
 		style(surface: ProjectReviewSurface, points: ProjectPoint[], row: HTMLElement): void;
+		/**
+		 * Marks a row that hides lines, such as a gap row of a diff, when comments or questions lie on
+		 * them: their kind and how many, in the row's `.gap-c` slot. The mark opens them in turn.
+		 */
+		hidden(
+			surface: ProjectReviewSurface,
+			ranges: { side: ProjectLineSide; from: number; to: number }[],
+			row: HTMLElement,
+		): void;
 		/** Fills the slot above the lines: comments on lines that changed, and a card about the whole file. */
 		outdated(surface: ProjectReviewSurface, slot: HTMLElement): void;
 		count(path: string): number;
@@ -328,6 +340,7 @@ declare global {
 		revealStep(run: { new?: number; count?: number }, how: "below" | "above" | "all", step?: number): ProjectRange;
 		allRanges(base: readonly ProjectDiffRow[]): ProjectRange[];
 		hiddenRuns(rows: readonly ProjectShownRow[]): ProjectHiddenRun[];
+		hiddenParts(rows: readonly ProjectShownRow[], side: "old" | "new", from: number, to: number): ProjectRange[];
 		keptRanges(saved: ProjectRevealed | undefined, oldDigest: string, newDigest: string): ProjectRange[];
 		shownIndex(rows: readonly ProjectShownRow[], at: number): { index: number; hidden: boolean };
 		hunkTarget(tops: number[], position: number, direction: 1 | -1): number;

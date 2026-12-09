@@ -320,6 +320,8 @@ extension ProjectCheckSession {
         checks.append(await withoutConversation(link: link))
         checks.append(await reopen(link: link))
         checks.append(await sameLook())
+        let hidden = await hiddenComments(images: images)
+        checks.append(hidden.check); written += hidden.images
         checks.append(.init(name: "code-comment-images-written", pass: images == nil || written.allSatisfy { $0.hasSuffix(".png") },
             detail: images == nil ? "no image directory" : written.joined(separator: ", ")))
         return checks
@@ -759,6 +761,70 @@ extension ProjectCheckSession {
         await closePopovers()
         return .init(name: "code-recovery-after-reload", pass: restored && before.1 == 1 && overall == "Overall kept.",
                      detail: "pending \(before.0); set aside \(before.1); restored \(restored); overall [\(overall)]")
+    }
+
+    /// Comments under hidden lines: a comment on a revealed unchanged line anchors to the new side;
+    /// when Show all and Collapse hide the line again, its gap row shows the mark and the count, and
+    /// opening the comment from the tray or from that mark shows its lines with the card under them.
+    func hiddenComments(images: URL?) async -> (check: Verification.Check, images: [String]) {
+        let path = "src/commented.ts"
+        do {
+            try ProjectFixture.write(fixture.root, path, Self.contextText(changed: []))
+            try ProjectFixture.git(fixture.root, ["add", "--", path])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add the commented file"])
+            try ProjectFixture.write(fixture.root, path, Self.contextText(changed: [60, 140]))
+        } catch {
+            return (.init(name: "context-comments-on-hidden-lines", pass: false, detail: "setup: \(error)"), [])
+        }
+        let shown = await openDiff(path, added: 2)
+        _ = await js(Self.contextHelpers)
+        let revealed = await clickGap("73 unchanged lines", "below")
+        _ = await rightClickRow(Self.row("new", 68))
+        _ = await choose("commentLine")
+        let typed = await typeInCard("On a revealed line.")
+        await commandReturn()
+        let code = await pendingCode("On a revealed line.") ?? [:]
+        let anchored = code["side"] as? String == "new" && (code["lines"] as? [Int]) == [68, 68]
+        _ = await press("#askcard [data-action=\"dismiss\"]")
+        let gapMark = "return window.__ctx.gap('73 unchanged lines')?.querySelector('.hidden-mark')?.textContent ?? '';"
+        let toggle = "return document.querySelector('#changes-head .all-b')?.title.startsWith('Collapse') ? 1 : 0;"
+        // Show all, then Collapse to changes: line 68 is hidden again.
+        await key(0, "å", flags: [.command, .option])
+        _ = await wait(seconds: 5) { await self.number(toggle) == 1 }
+        await key(0, "å", flags: [.command, .option])
+        let collapsed = await wait(seconds: 5) {
+            let shownAgain = await self.visible(Self.row("new", 68))
+            return await self.number(toggle) == 0 && !shownAgain
+        }
+        let mark = await text(gapMark)
+        let written = await contextImages("hidden-comment", gap: "73 unchanged lines", to: images)
+        // From the tray: the line shows again, with the card under it.
+        await openTray()
+        let chose = await press("#ask-batch-list button.batch-row-open", text: "line 68")
+        let fromTray = await wait(seconds: 5) {
+            let end = await self.cardState()["end"] as? String
+            return await self.visible(Self.row("new", 68)) && end == "new:68"
+        }
+        let markGone = await text(gapMark).isEmpty
+        _ = await press("#askcard [data-action=\"dismiss\"]")
+        await closePopovers()
+        // From the gap row's mark, after Show all and Collapse again.
+        await key(0, "å", flags: [.command, .option])
+        _ = await wait(seconds: 5) { await self.number(toggle) == 1 }
+        await key(0, "å", flags: [.command, .option])
+        _ = await wait(seconds: 5) { await self.number(toggle) == 0 }
+        let pressed = await press(".dl.gap .hidden-mark")
+        let fromMark = await wait(seconds: 5) {
+            let end = await self.cardState()["end"] as? String
+            return await self.visible(Self.row("new", 68)) && end == "new:68"
+        }
+        _ = await press("#askcard [data-action=\"dismiss\"]")
+        let pass = shown && revealed.pass && typed && anchored && collapsed && mark == "1 comment" && chose && fromTray && markGone
+            && pressed && fromMark
+        return (.init(name: "context-comments-on-hidden-lines", pass: pass,
+            detail: "diff \(shown); revealed 64-73 \(revealed.pass); comment typed \(typed), anchor \(code["side"] ?? "?") \(code["lines"] ?? "?"); "
+                + "Show all then Collapse hid it \(collapsed); gap row mark \"\(mark)\"; from the tray \(chose) → line and card shown \(fromTray), gap mark gone \(markGone); "
+                + "from the gap mark \(pressed) → line and card shown \(fromMark)"), written)
     }
 
     /// Parity rows 11 and 12: counts per file in the list and the tree; a batch row opens its file
