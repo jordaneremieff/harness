@@ -55,10 +55,19 @@ declare global {
 		open: boolean;
 	}
 	interface ProjectTreeView {
-		expanded: Set<string>;
+		/** Whether a directory the person has not toggled is open. */
+		openFolders: boolean;
+		/** Directories the person toggled away from that default, by node path. */
+		toggled: Set<string>;
 		/** Directories closed while a filter shows its matches open. */
 		collapsed: Set<string>;
 		terms: string[];
+	}
+	interface ProjectFolderSum {
+		added: number;
+		removed: number;
+		files: number;
+		reviewed: number;
 	}
 	type ProjectTreeAction =
 		| { move: number }
@@ -153,11 +162,13 @@ declare global {
 		validRev(value: string): boolean;
 		isMarkdown(path: string): boolean;
 		relativePath(value: string): boolean;
-		buildTree(entries: ProjectEntry[]): ProjectTree;
+		buildTree(entries: ProjectEntry[], compact?: boolean): ProjectTree;
 		filterTerms(query: string): string[];
 		matches(lower: string, terms: string[]): boolean;
 		visibleRows(tree: ProjectTree, view: ProjectTreeView): ProjectTreeRow[];
 		isOpen(node: ProjectTreeNode, view: ProjectTreeView): boolean;
+		fileOrder(tree: ProjectTree, terms: string[]): string[];
+		folderSums(tree: ProjectTree, files: ProjectChangedFile[], reviewed: (path: string) => boolean): ProjectFolderSum[];
 		treeKey(
 			tree: ProjectTree,
 			rows: ProjectTreeRow[],
@@ -213,6 +224,40 @@ declare global {
 		page(): number;
 		dispose(): void;
 	}
+	/**
+	 * The folder tree of a panel, which Files and Changes share: rows with indent and twisty, the
+	 * tree keys, the filter field and lazy rendering. The view adds the cells after the twisty.
+	 */
+	interface ProjectTreeOptions {
+		box: HTMLElement;
+		filter: HTMLInputElement;
+		/** The prefix of row ids, unique in the page. */
+		id: string;
+		model: ProjectModelAPI;
+		view: ProjectTreeView;
+		cells(node: ProjectTreeNode, row: ProjectTreeRow): (Node | string)[];
+		/** The path of the file the view shows, whose row is selected. */
+		selected(): string | undefined;
+		/** Opens a file: Enter or a click on its row. */
+		open(path: string): void;
+		/** A key of the view's own, on the active row; true when it handled the key. */
+		key?(event: KeyboardEvent, node: ProjectTreeNode): boolean;
+	}
+	interface ProjectTreeControl {
+		readonly tree: ProjectTree | null;
+		/** Shows a tree; the row of `keep` stays the active one when it is listed. */
+		set(tree: ProjectTree | null, keep?: string): void;
+		/** The node of the active row. */
+		activeNode(): ProjectTreeNode | undefined;
+		/** Opens the folders above a path, makes its row the active one and scrolls the panel to it. */
+		reveal(path: string): void;
+		redraw(): void;
+		focusFilter(text?: string): void;
+		/** Empties the filter and forgets the folders closed under it. */
+		clear(): void;
+		/** The count of rows shown. */
+		readonly size: number;
+	}
 	/** A row of the shown diff: a row from native, or the fold that closes an opened gap. */
 	type ProjectShownRow = ProjectDiffRow | { kind: "fold"; count: number; gap: ProjectDiffRow; text: "" };
 	interface ProjectContext {
@@ -267,6 +312,7 @@ declare global {
 	}
 	interface ProjectChangesPart extends ProjectViewPart {
 		show(compare?: ProjectCompare, path?: string): Promise<void>;
+		focusFilter(text?: string): void;
 		shownPath(): string | undefined;
 		changedPaths(): Set<string>;
 		hunk(direction: 1 | -1): void;
@@ -277,6 +323,7 @@ declare global {
 		projectModel: ProjectModelAPI;
 		createProjectLines(scroller: HTMLElement, container: HTMLElement): ProjectLines;
 		createProjectList(scroller: HTMLElement, draw: (index: number) => HTMLElement): ProjectList;
+		createProjectTree(options: ProjectTreeOptions): ProjectTreeControl;
 		createProjectNotices(container: HTMLElement): ProjectNotices;
 		createProjectFiles(ctx: ProjectContext): ProjectFilesPart;
 		createProjectChanges(ctx: ProjectContext): ProjectChangesPart;

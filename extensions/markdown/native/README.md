@@ -233,7 +233,9 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
 - `--project-check` builds its own git repositories in a private temporary folder, with
   `git init` and commits of its own, and drives the project page offscreen: every bridge
   request, Files and Changes with real events, a Markdown file opened and Back, a commit
-  chosen in the comparison picker, and the changed-file list of a 50,000-file checkout,
+  chosen in the comparison picker, the changed-file tree (folders, a chain of single folders,
+  sums, the filter, the next file through a closed folder and Refresh), and the changed-file
+  list of a 50,000-file checkout,
   whose seconds the report records under `measurements`. `--images <directory>` saves PNGs
   at 820 and 420 px, light and Frappé.
 - `--project-check --launch-file` checks the launch contract end to end. The file is
@@ -293,6 +295,21 @@ pane does and reports a view of kind `project`; a navigation can name a project 
 document, and the window swaps between them. File > Open Folder… (Shift-Command-O) opens a
 project window; the page's title menu offers the ten most recent roots, kept in
 `Projects/recent.json` in the reader's state directory.
+
+**The panel tree.** Files and Changes show their panel as one folder tree: folders before
+files, each by name, an indent per level and a twisty on each folder. Up and Down move,
+Right opens a folder or enters it, Left closes it or goes to its parent, Enter opens, and
+typing fills the filter above the tree. The filter takes path fragments in any order and
+shows its matches with their folders open; clearing it restores the folders as they were.
+In Files, folders start closed. In Changes, the tree holds the changed files: folders start
+open, and a chain of folders with one child folder is one row (`a/b/c`). A file row has its
+status (A, M, D, R or T), its name, the added and removed counts in aligned columns and the
+Reviewed mark (Space toggles it); a renamed file sits under its new folder and a deleted file
+where it was. A closed folder shows the sums of its files' counts and how many of them are
+reviewed (`2/5`). Folders closed in a comparison stay closed for the session, across
+Refresh; a file that a refresh adds opens the folders above it. Option-Command-Down and Up
+move to the next and previous file in the tree's order, among the filter's matches, and open
+the folders above it; the row of the shown file stays selected and in view.
 
 **Read-only by construction.** The page never writes under the root, and the reader never
 runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list, never

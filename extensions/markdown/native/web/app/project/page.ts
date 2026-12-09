@@ -515,9 +515,9 @@
 		}
 		function typeToFilter(event: KeyboardEvent) {
 			const target = event.target as HTMLElement | null;
-			if (subject.view !== "files" || event.ctrlKey || event.key.length !== 1 || event.key === " ") return false;
-			if (target?.closest("input, textarea, select, [popover], #tree")) return false;
-			files.focusFilter(event.key);
+			if (event.ctrlKey || event.key.length !== 1 || event.key === " ") return false;
+			if (target?.closest("input, textarea, select, [popover], [role=tree]")) return false;
+			part().focusFilter(event.key);
 			return true;
 		}
 		listen(document, "keydown", key as EventListener);

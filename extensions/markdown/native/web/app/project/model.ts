@@ -44,7 +44,12 @@
 		(parent < 0 ? tree.roots : tree.nodes[parent].children).push(index);
 		return index;
 	}
-	function buildTree(entries: ProjectEntry[]): ProjectTree {
+	/**
+	 * The tree of a listing. With `compact`, a folder whose only child is a folder shares one node
+	 * with it, named by the chain ('a/b/c'); the node takes the deepest folder's path, and every
+	 * folder of the chain finds it in the index.
+	 */
+	function buildTree(entries: ProjectEntry[], compact = false): ProjectTree {
 		const tree: ProjectTree = { nodes: [], roots: [], index: new Map() };
 		for (const entry of entries) {
 			const known = tree.index.get(entry.path);
@@ -54,6 +59,34 @@
 		const order = (list: number[]) => list.sort((a, b) => byName(tree.nodes[a], tree.nodes[b]));
 		order(tree.roots);
 		for (const node of tree.nodes) if (node.children.length > 1) order(node.children);
+		return compact ? compacted(tree) : tree;
+	}
+	function soleFolder(tree: ProjectTree, node: ProjectTreeNode) {
+		const only = node.children.length === 1 ? tree.nodes[node.children[0]] : undefined;
+		return node.kind === "dir" && only?.kind === "dir" ? only : undefined;
+	}
+	function compacted(full: ProjectTree): ProjectTree {
+		const tree: ProjectTree = { nodes: [], roots: [], index: new Map() };
+		const place = (first: number, parent: number) => {
+			let node = full.nodes[first];
+			const chain = [node];
+			for (let next = soleFolder(full, node); next; next = soleFolder(full, next)) {
+				chain.push(next);
+				node = next;
+			}
+			const at =
+				tree.nodes.push({
+					...node,
+					name: chain.map((link) => link.name).join("/"),
+					depth: parent < 0 ? 0 : tree.nodes[parent].depth + 1,
+					parent,
+					children: [],
+				}) - 1;
+			for (const link of chain) tree.index.set(link.path, at);
+			(parent < 0 ? tree.roots : tree.nodes[parent].children).push(at);
+			for (const child of node.children) place(child, at);
+		};
+		for (const root of full.roots) place(root, -1);
 		return tree;
 	}
 
@@ -76,7 +109,7 @@
 	}
 	function isOpen(node: ProjectTreeNode, view: ProjectTreeView) {
 		if (node.kind !== "dir") return false;
-		return view.terms.length ? !view.collapsed.has(node.path) : view.expanded.has(node.path);
+		return view.terms.length ? !view.collapsed.has(node.path) : view.openFolders !== view.toggled.has(node.path);
 	}
 	/** Marks each matching file and link, and every directory above one. */
 	function shown(tree: ProjectTree, terms: string[]) {
@@ -100,6 +133,38 @@
 			if (open) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
 		}
 		return rows;
+	}
+	/** The files in the order the tree shows them with every folder open, among the filter's matches. */
+	function fileOrder(tree: ProjectTree, terms: string[]) {
+		const open: ProjectTreeView = { openFolders: true, toggled: new Set(), collapsed: new Set(), terms };
+		const out: string[] = [];
+		for (const row of visibleRows(tree, open))
+			if (tree.nodes[row.node].kind !== "dir") out.push(tree.nodes[row.node].path);
+		return out;
+	}
+	/**
+	 * The sums of each folder's changed files: added and removed lines, files, and files marked
+	 * reviewed. A file node's own entry stays zero.
+	 */
+	function folderSums(
+		tree: ProjectTree,
+		files: ProjectChangedFile[],
+		reviewed: (path: string) => boolean,
+	): ProjectFolderSum[] {
+		const sums = tree.nodes.map(() => ({ added: 0, removed: 0, files: 0, reviewed: 0 }));
+		for (const file of files) {
+			const index = tree.index.get(file.path),
+				done = reviewed(file.path) ? 1 : 0;
+			if (index === undefined) continue;
+			for (let at = tree.nodes[index].parent; at >= 0; at = tree.nodes[at].parent) {
+				const sum = sums[at];
+				sum.added += file.added ?? 0;
+				sum.removed += file.removed ?? 0;
+				sum.files += 1;
+				sum.reviewed += done;
+			}
+		}
+		return sums;
 	}
 	function parentRow(tree: ProjectTree, rows: ProjectTreeRow[], active: number) {
 		const parent = tree.nodes[rows[active].node].parent;
@@ -384,6 +449,8 @@
 		matches,
 		visibleRows,
 		isOpen,
+		fileOrder,
+		folderSums,
 		treeKey,
 		ancestors,
 		placeState,

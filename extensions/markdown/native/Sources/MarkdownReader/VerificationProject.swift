@@ -346,6 +346,7 @@ final class ProjectCheckSession {
     static let down = String(UnicodeScalar(UInt32(NSDownArrowFunctionKey))!)
     static let up = String(UnicodeScalar(UInt32(NSUpArrowFunctionKey))!)
     static let right = String(UnicodeScalar(UInt32(NSRightArrowFunctionKey))!)
+    static let left = String(UnicodeScalar(UInt32(NSLeftArrowFunctionKey))!)
 
     func type(_ text: String) async {
         for character in text { await key(0, String(character)) }
@@ -427,7 +428,7 @@ final class ProjectCheckSession {
     static let placeState = "return (document.getElementById('place-state')?.textContent ?? '').trim();"
     static let location = "return (document.getElementById('location')?.textContent ?? '').trim();"
     static let viewName = "return document.getElementById('app')?.dataset.view ?? '';"
-    static let changeRows = "return document.querySelectorAll('#changes-list .file-row').length;"
+    static let changeRows = "return document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"]').length;"
 
     // MARK: - The person's journey
 
@@ -503,8 +504,9 @@ final class ProjectCheckSession {
         // Changes, Uncommitted: modified, untracked, deleted and an exact rename.
         _ = await click("#b-changes")
         let four = await wait(seconds: 5) { await number(Self.changeRows) == 4 }
-        let statuses = await text("return [...document.querySelectorAll('#changes-list .file-row .tile')].map(t => t.dataset.status).sort().join('');")
-        _ = await click("#changes-list .file-row", text: "controller.ts")
+        let statuses = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"] .tile')].map(t => t.dataset.status).sort().join('');")
+        await panelSettled()
+        _ = await click("#changes-list .tree-row[data-kind=\"file\"]", text: "controller.ts")
         let diffShown = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl[data-kind=\"added\"]').length;") == 2 }
         let uncommittedState = await text(Self.placeState)
         let uncommittedImages = await self.images("changes-uncommitted", to: images)
@@ -585,7 +587,7 @@ final class ProjectCheckSession {
         let filesShown = await wait(seconds: 5) { await number(Self.changeRows) == rootFiles.count }
         let pickedState = await text(Self.placeState)
         let pickedLabel = await text("return (document.querySelector('#compare-pick .lbl')?.textContent ?? '').trim();")
-        let pickedFiles = await text("return [...document.querySelectorAll('#changes-list .file-row')].map(r => r.getAttribute('aria-label') || r.textContent).join('|');")
+        let pickedFiles = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"] .name')].map(r => r.textContent).join('|');")
         let short = root.map { String($0.id.prefix(7)) } ?? "?"
         await PlaceLineProbe.run(page.webView, "step picker-chooses-a-recent-commit")
         checks.append(.init(name: "picker-chooses-a-recent-commit",
@@ -624,6 +626,9 @@ final class ProjectCheckSession {
             pass: notice && stable && addedBeforeRefresh == 2 && refreshed && updated,
             detail: "notice \(notice); first row kept \(stable) (\(shownBefore) → \(shownAfter)); added rows before refresh \(addedBeforeRefresh); refreshed \(refreshed) → \(updated); images \(refreshImages)"))
 
+        let tree = await changesTree(images: images)
+        checks += tree.checks
+
         // Narrow: the panel is a drawer, opened by the panel button and closed by Escape.
         await width(420)
         let drawerOpened = await click("#b-outline")
@@ -654,11 +659,191 @@ final class ProjectCheckSession {
         written += refreshImages
         written += drawerImages
         written.append(readerImage)
+        written += tree.images
         written += sticky.images
         await PlaceLineProbe.run(page.webView, "step images-written")
         checks.append(.init(name: "images-written", pass: images == nil || written.allSatisfy { $0.hasSuffix(".png") },
             detail: images == nil ? "no image directory" : written.joined(separator: ", ")))
         return checks
+    }
+
+    // MARK: - The changed-file tree
+
+    /// The rows of the Changes tree in order: kind, level, name and status, as `f3:index.tsA`.
+    static let treeRows = """
+    return [...document.querySelectorAll('#changes-list .tree-row')].map(r => r.dataset.kind[0] + r.getAttribute('aria-level') + ':'
+        + (r.querySelector('.name')?.textContent ?? '') + (r.querySelector('.tile[data-status]')?.dataset.status ?? '')).join('|');
+    """
+
+    /// The facts of the first Changes tree row with this name.
+    func treeRow(_ name: String) async -> [String: String] {
+        let script = """
+        const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === name);
+        if (!r) return {};
+        return { expanded: r.getAttribute('aria-expanded') ?? '', selected: r.getAttribute('aria-selected') ?? '',
+                 add: r.querySelector('.add')?.textContent ?? '', del: r.querySelector('.del')?.textContent ?? '',
+                 frac: r.querySelector('.frac')?.textContent ?? '', reviewed: r.querySelector('.rv')?.checked ? 'yes' : '' };
+        """
+        let facts = await js(script, ["name": name]) as? [String: Any] ?? [:]
+        return facts.mapValues { "\($0)" }
+    }
+
+    /// Waits until the Changes panel has not repainted its rows for 300 ms, at most 3 s. A repaint
+    /// between the press and the release of a click replaces the row under the pointer.
+    func panelSettled() async {
+        _ = await js("""
+        const space = document.querySelector('#changes-list .vlist-space'); if (!space) return false;
+        return await new Promise(done => {
+            let timer = 0; const finish = () => { observer.disconnect(); clearTimeout(timer); done(true); };
+            const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(finish, 300); });
+            observer.observe(space, { childList: true, subtree: true, attributes: true });
+            timer = setTimeout(finish, 300); setTimeout(finish, 3000);
+        });
+        """)
+    }
+
+    /// Clicks the first Changes tree row with this name, or the element inside it that `part` selects.
+    @discardableResult
+    func clickRow(_ name: String, _ part: String = "") async -> Bool {
+        await panelSettled()
+        let script = """
+        const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === name);
+        const e = r && part ? r.querySelector(part) : r; if (!e) return [];
+        e.scrollIntoView({ block: 'nearest' });
+        const b = e.getBoundingClientRect(); return [b.left + Math.min(b.width / 2, 60), b.top + b.height / 2];
+        """
+        let point = await js(script, ["name": name, "part": part]) as? [Double] ?? []
+        guard point.count == 2 else { return false }
+        await clickPoint(x: point[0], y: point[1])
+        return true
+    }
+
+    /// The tree at 820 and 1175 px, and in the drawer at 420 px, light and dark.
+    func treeImages(_ name: String, to directory: URL?) async -> [String] {
+        guard directory != nil else { return [] }
+        var written: [String] = []
+        for value in [820.0, 1175.0] {
+            await width(value)
+            for dark in [false, true] {
+                await appearance(dark: dark)
+                written.append(await capture("project-tree-\(name)-\(Int(value))-\(dark ? "dark" : "light")", images: directory))
+            }
+        }
+        await width(420)
+        _ = await click("#b-outline")
+        for dark in [false, true] {
+            await appearance(dark: dark)
+            written.append(await capture("project-tree-\(name)-drawer-420-\(dark ? "dark" : "light")", images: directory))
+        }
+        await key(53, "\u{1b}")
+        await appearance(dark: false)
+        await width(820)
+        return written
+    }
+
+    /// Command-R, the page's Refresh.
+    func refreshKey() async { await key(15, "r", flags: [.command]) }
+
+    /// Changes as a folder tree: its structure for nested folders, a chain of single folders, a
+    /// rename, a deletion and untracked files, two files of one name; closing and opening folders
+    /// by click and by Left and Right; a closed folder's sums and reviewed fraction; the filter;
+    /// the next file through a closed folder; and the closed folders kept across Refresh.
+    func changesTree(images: URL?) async -> (checks: [Verification.Check], images: [String]) {
+        var checks: [Verification.Check] = []
+        var written: [String] = []
+        let added = ["lib/parse/deep/index.ts": "export const index = 1;\n", "lib/parse/deep/reader.ts": "export const read = () => 1;\n",
+                     "src/core/index.ts": "export * from \"./controller\";\n"]
+        for (path, text) in added { try? ProjectFixture.write(fixture.root, path, text) }
+        defer {
+            for path in ["lib", "src/core/index.ts", "src/core/later.ts"] { try? FileManager.default.removeItem(atPath: fixture.root + "/" + path) }
+        }
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, path: "src/core/controller.ts", compare: .uncommitted))
+        _ = await js("document.getElementById('changes-list').focus(); return true;")
+        await refreshKey()
+
+        let nested = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|d2:core|f3:controller.tsM|f3:index.tsA|f2:new.tsA|f1:old.txtD"
+        let structured = await wait(seconds: 5) { await text(Self.treeRows) == nested }
+        let shownRows = await text(Self.treeRows)
+        let role = await text("return document.getElementById('changes-list').getAttribute('role') ?? '';")
+        let selectedKept = (await treeRow("controller.ts"))["selected"] == "true"
+        written += await treeImages("nested", to: images)
+        checks.append(.init(name: "changes-tree-structure",
+            pass: structured && role == "tree" && selectedKept,
+            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept)"))
+
+        // The sums of a closed folder: the counts of its files and how many are reviewed.
+        let listed = (await request("projectCompare", ["compare": ["kind": "uncommitted"]]))["files"] as? [[String: Any]] ?? []
+        let under = listed.filter { ($0["path"] as? String ?? "").hasPrefix("src/") }
+        let plus = under.reduce(0) { $0 + ($1["added"] as? Int ?? 0) }, minus = under.reduce(0) { $0 + ($1["removed"] as? Int ?? 0) }
+        await clickRow("controller.ts", ".rv")
+        let marked = await wait(seconds: 5) { await treeRow("controller.ts")["reviewed"] == "yes" }
+        await clickRow("src")
+        let closed = await wait(seconds: 3) { await treeRow("src")["expanded"] == "false" }
+        let folder = await treeRow("src")
+        let wantAdd = plus > 0 ? "+\(plus)" : "", wantDel = minus > 0 ? "\u{2212}\(minus)" : ""
+        let hidden = await number(Self.changeRows) == 4
+        written += await treeImages("collapsed", to: images)
+        checks.append(.init(name: "changes-tree-folder-sums-and-reviewed",
+            pass: marked && closed && hidden && folder["add"] == wantAdd && folder["del"] == wantDel && folder["frac"] == "1/\(under.count)" && under.count == 3,
+            detail: "marked controller.ts \(marked); src closed \(closed), file rows hidden \(hidden); src shows \(folder["add"] ?? "") \(folder["del"] ?? "") \(folder["frac"] ?? ""), wanted \(wantAdd) \(wantDel) 1/\(under.count)"))
+
+        // Right opens the active folder and Left closes it; a click opens and closes it.
+        await clickRow("src")
+        let clickOpened = await treeRow("src")["expanded"] == "true"
+        await clickRow("src")
+        let clickClosed = await treeRow("src")["expanded"] == "false"
+        await key(124, Self.right)
+        let rightOpened = await treeRow("src")["expanded"] == "true"
+        let openRows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
+        await key(123, Self.left)
+        let leftClosed = await treeRow("src")["expanded"] == "false"
+        let foldedRows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
+        checks.append(.init(name: "changes-tree-collapse-by-click-and-keys",
+            pass: closed && clickOpened && clickClosed && rightOpened && leftClosed && openRows == 11 && foldedRows == 7,
+            detail: "click closes \(closed), opens \(clickOpened), closes \(clickClosed); Right opens \(rightOpened) (\(openRows) rows); Left closes \(leftClosed) (\(foldedRows) rows)"))
+
+        // The next file in the tree's order is inside the closed folder: it opens.
+        await clickRow("renamed.txt")
+        let onRename = await wait(seconds: 5) { await text(Self.location).hasSuffix("renamed.txt") }
+        await key(125, Self.down, flags: [.option, .command])
+        let nextShown = await wait(seconds: 5) {
+            let place = await text(Self.location), row = await treeRow("controller.ts")
+            return place.hasSuffix("controller.ts") && row["selected"] == "true"
+        }
+        let reopened = await treeRow("src")["expanded"] == "true"
+        await key(126, Self.up, flags: [.option, .command])
+        let previousShown = await wait(seconds: 5) { await treeRow("renamed.txt")["selected"] == "true" }
+        checks.append(.init(name: "changes-tree-next-file-opens-a-closed-folder",
+            pass: onRename && nextShown && reopened && previousShown,
+            detail: "renamed.txt shown \(onRename); Option-Command-Down shows controller.ts \(nextShown) and opens src \(reopened); Option-Command-Up back \(previousShown)"))
+
+        // The filter shows its matches with their folders open; clearing it restores the closed ones.
+        await clickRow("src")
+        let filterClosed = await treeRow("src")["expanded"] == "false"
+        _ = await click("#changes-filter")
+        await type("index")
+        let filtered = await text(Self.treeRows)
+        written += await treeImages("filter", to: images)
+        _ = await click("#changes-filter")
+        await key(53, "\u{1b}")
+        let cleared = await text(Self.treeRows)
+        let restored = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|f1:old.txtD"
+        checks.append(.init(name: "changes-tree-filter-opens-matches-and-clearing-restores",
+            pass: filterClosed && filtered == "d1:lib/parse/deep|f2:index.tsA|d1:src|d2:core|f3:index.tsA" && cleared == restored,
+            detail: "src closed first \(filterClosed); filtered \(filtered); cleared \(cleared)"))
+
+        // Refresh keeps the closed folders; a file that appears opens the folders above it.
+        await clickRow("lib/parse/deep")
+        try? ProjectFixture.write(fixture.root, "src/core/later.ts", "export const later = true;\n")
+        _ = await js("document.getElementById('changes-list').focus(); return true;")
+        await refreshKey()
+        let kept = "d1:lib/parse/deep|d1:notes|f2:renamed.txtR|d1:src|d2:core|f3:controller.tsM|f3:index.tsA|f3:later.tsA|f2:new.tsA|f1:old.txtD"
+        let refreshed = await wait(seconds: 5) { await text(Self.treeRows) == kept }
+        let afterRefresh = await text(Self.treeRows)
+        checks.append(.init(name: "changes-tree-state-kept-across-refresh",
+            pass: refreshed, detail: "rows \(afterRefresh)"))
+        await PlaceLineProbe.run(page.webView, "step changes-tree")
+        return (checks, written)
     }
 
     // MARK: - Sticky columns and the narrow place line

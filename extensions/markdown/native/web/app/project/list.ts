@@ -68,4 +68,164 @@
 		};
 		return list;
 	};
+
+	// The folder tree of a panel. Files and Changes both use it; each adds the cells of its rows.
+	api.createProjectTree = (options) => {
+		const { element: el, icon } = api.uiDOM;
+		const { box, filter, model, view } = options;
+		box.setAttribute("role", "tree");
+		let tree: ProjectTree | null = null,
+			rows: ProjectTreeRow[] = [],
+			active = 0;
+
+		function drawRow(index: number) {
+			const row = rows[index],
+				node = (tree as ProjectTree).nodes[row.node];
+			const item = el(
+				"div",
+				{
+					class: "tree-row",
+					role: "treeitem",
+					id: `${options.id}-${index}`,
+					"aria-level": String(row.depth + 1),
+					"aria-selected": String(node.path === options.selected()),
+					"data-kind": node.kind,
+					"data-row": String(index),
+				},
+				el("span", { class: "twisty", "aria-hidden": "true" }, node.kind === "dir" ? icon("chev") : ""),
+				...options.cells(node, row),
+			);
+			item.style.setProperty("--depth", String(row.depth));
+			if (node.kind === "dir") item.setAttribute("aria-expanded", String(row.open));
+			if (index === active) item.dataset.active = "";
+			return item;
+		}
+		const list = api.createProjectList(box, drawRow);
+
+		function setRows(keep?: string) {
+			rows = tree ? model.visibleRows(tree, view) : [];
+			const at = keep ? rows.findIndex((row) => tree?.nodes[row.node].path === keep) : -1;
+			active = at >= 0 ? at : Math.min(active, Math.max(0, rows.length - 1));
+			list.set(rows.length);
+			describeActive();
+		}
+		function describeActive() {
+			if (rows.length) box.setAttribute("aria-activedescendant", `${options.id}-${active}`);
+			else box.removeAttribute("aria-activedescendant");
+		}
+		function nodeAt(index: number) {
+			return tree && rows[index] ? tree.nodes[rows[index].node] : undefined;
+		}
+		function move(index: number) {
+			active = Math.max(0, Math.min(rows.length - 1, index));
+			list.reveal(active);
+			describeActive();
+		}
+		/** Records a folder open or closed: against the filter while one is typed, else against the default. */
+		function setOpen(path: string, open: boolean) {
+			if (view.terms.length) {
+				if (open) view.collapsed.delete(path);
+				else view.collapsed.add(path);
+			} else if (open === view.openFolders) view.toggled.delete(path);
+			else view.toggled.add(path);
+		}
+		function toggle(path: string, open: boolean) {
+			setOpen(path, open);
+			setRows(path);
+		}
+		const actions: Record<string, (value: never) => unknown> = {
+			move: (index: number) => move(index),
+			filter: (text: string) => focusFilter(text),
+			open: (path: string) => options.open(path),
+			expand: (path: string) => toggle(path, true),
+			collapse: (path: string) => toggle(path, false),
+		};
+		function act(action: ProjectTreeAction) {
+			if (!action) return false;
+			const [kind, value] = Object.entries(action)[0];
+			actions[kind](value as never);
+			return true;
+		}
+		function focusFilter(text?: string) {
+			filter.focus();
+			if (text === undefined) return filter.select();
+			filter.value += text;
+			applyFilter();
+		}
+		function applyFilter() {
+			view.terms = model.filterTerms(filter.value);
+			view.collapsed.clear();
+			setRows();
+			// The first match is the active row, so Enter opens it.
+			if (view.terms.length && tree)
+				move(
+					Math.max(
+						0,
+						rows.findIndex((row) => tree?.nodes[row.node].kind !== "dir"),
+					),
+				);
+		}
+		box.addEventListener("keydown", (event) => {
+			const node = nodeAt(active);
+			if (!tree) return;
+			if ((node && options.key?.(event, node)) || act(model.treeKey(tree, rows, active, event, list.page())))
+				event.preventDefault();
+		});
+		box.addEventListener("click", (event) => {
+			const item = (event.target as Element).closest<HTMLElement>(".tree-row");
+			if (!item || !tree) return;
+			active = Number(item.dataset.row);
+			const row = rows[active],
+				node = tree.nodes[row.node];
+			describeActive();
+			if (node.kind === "dir") toggle(node.path, !row.open);
+			else options.open(node.path);
+			box.focus({ preventScroll: true });
+		});
+		filter.addEventListener("input", applyFilter);
+		filter.addEventListener("keydown", (event) => {
+			if (event.key === "ArrowDown" || event.key === "Enter") {
+				event.preventDefault();
+				if (event.key === "Enter" && tree && rows[active]) act(model.treeKey(tree, rows, active, event));
+				else box.focus();
+			} else if (event.key === "Escape" && filter.value) {
+				event.preventDefault();
+				event.stopPropagation();
+				filter.value = "";
+				applyFilter();
+			}
+		});
+
+		return {
+			get tree() {
+				return tree;
+			},
+			get size() {
+				return rows.length;
+			},
+			set(next, keep) {
+				const path = keep ?? nodeAt(active)?.path;
+				tree = next;
+				setRows(path);
+			},
+			activeNode: () => nodeAt(active),
+			reveal(path) {
+				if (!tree) return;
+				for (const folder of model.ancestors(path)) {
+					const index = tree.index.get(folder);
+					if (index !== undefined) setOpen(tree.nodes[index].path, true);
+				}
+				setRows(path);
+				list.reveal(active);
+			},
+			redraw: () => list.redraw(),
+			focusFilter,
+			clear() {
+				filter.value = "";
+				view.terms = [];
+				view.collapsed.clear();
+				setRows();
+			},
+		};
+	};
 })();

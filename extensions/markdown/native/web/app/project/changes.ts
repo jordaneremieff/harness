@@ -11,8 +11,8 @@
 	};
 	type Digests = { oldDigest: string; newDigest: string };
 
-	// Changes: the comparison picker and the changed files in the panel, and the chosen file's
-	// unified diff with hunks, gaps that open and close in place, and the Reviewed mark.
+	// Changes: the comparison picker and the changed files in the panel as a folder tree, and the
+	// chosen file's unified diff with hunks, gaps that open and close in place, and the Reviewed mark.
 	api.createProjectChanges = (ctx) => {
 		const { model, syntax } = ctx;
 		const pick = get("#compare-pick"),
@@ -29,7 +29,9 @@
 			reply: ProjectCompareReply | null = null,
 			effective: ProjectCompare | null = null,
 			files: ProjectChangedFile[] = [],
-			selected = -1,
+			byPath = new Map<string, ProjectChangedFile>(),
+			selected: string | undefined,
+			sums: ProjectFolderSum[] = [],
 			diff: ProjectDiffReply | null = null,
 			rows: ProjectShownRow[] = [],
 			tokens: ProjectToken[][] = [],
@@ -38,23 +40,34 @@
 			loadTicket = 0,
 			diffTicket = 0;
 		const digests = new Map<string, Digests>(),
-			owners = new WeakMap<HTMLElement, ProjectShownRow>();
+			owners = new WeakMap<HTMLElement, ProjectShownRow>(),
+			// The folders closed in each comparison and the files it listed, for the session.
+			kept = new Map<string, { toggled: Set<string>; paths: Set<string> }>();
+		const view: ProjectTreeView = { openFolders: true, toggled: new Set(), collapsed: new Set(), terms: [] };
+		const shownFile = () => (selected === undefined ? undefined : byPath.get(selected));
 
-		// The changed-file list: a status tile, the path with its folder dimmer, the counts in fixed
-		// columns, and the Reviewed mark.
+		// The changed files as a folder tree. A file row: its status tile, its name, the counts in
+		// fixed columns, a column for the count of comments, and the Reviewed mark. A closed folder
+		// shows the sums of its files in the same columns and how many of them are reviewed.
 		function isReviewed(path: string) {
 			const known = digests.get(path);
 			return !!known && model.isReviewed(reviewed, path, known.oldDigest, known.newDigest);
 		}
-		function counts(file: ProjectChangedFile) {
+		function counts(file: { added?: number; removed?: number; binary?: boolean }) {
 			// A zero count stays blank, so the columns show only what changed.
 			const added = file.added ? `+${file.added}` : "",
 				removed = file.removed ? `\u2212${file.removed}` : "";
 			return [el("span", { class: "add" }, file.binary ? "bin" : added), el("span", { class: "del" }, removed)];
 		}
-		function countWidth() {
-			const widest = files.reduce((max, file) => Math.max(max, file.added ?? 0, file.removed ?? 0), 0);
-			return Math.max(3, String(widest).length + 1);
+		/** Sizes the columns to the widest count and the widest reviewed fraction of the tree. */
+		function widenColumns() {
+			const widest = [...files, ...sums].reduce((max, item) => Math.max(max, item.added ?? 0, item.removed ?? 0), 0),
+				most = String(files.length).length;
+			listBox.style.setProperty("--count-w", `${Math.max(3, String(widest).length + 1)}ch`);
+			listBox.style.setProperty("--rv-w", `${2 * most + 1}ch`);
+		}
+		function resum() {
+			sums = filesTree.tree ? model.folderSums(filesTree.tree, files, isReviewed) : [];
 		}
 		/** The file name whole, then its folder in the quiet colour, which elides at its end. */
 		function namedPath(path: string) {
@@ -90,39 +103,67 @@
 			box.addEventListener("change", () => void setReviewed(path, box.checked));
 			return box;
 		}
-		function drawFile(index: number) {
-			const file = files[index];
-			const row = el(
-				"div",
-				{
-					class: "file-row",
-					role: "option",
-					id: `change-${index}`,
-					"aria-selected": String(index === selected),
-					"data-status": file.status,
-				},
+		function fileCells(file: ProjectChangedFile) {
+			return [
 				tile(file.status),
-				namedPath(file.path),
+				el("span", { class: "name" }, file.path.slice(file.path.lastIndexOf("/") + 1)),
 				...counts(file),
-				mark(file.path),
-			);
-			return row;
+				el("span", { class: "cc" }),
+				el("span", { class: "rv-cell" }, mark(file.path)),
+			];
 		}
-		const list = api.createProjectList(listBox, drawFile);
-		listBox.addEventListener("click", (event) => {
-			const row = (event.target as Element).closest<HTMLElement>(".file-row");
-			if (row) void select(Number(row.id.slice(7)));
+		function folderCells(node: ProjectTreeNode, row: ProjectTreeRow) {
+			const cells: (Node | string)[] = [
+				el("span", { class: "tile", "aria-hidden": "true" }, icon("file")),
+				el("span", { class: "name" }, node.name),
+			];
+			const sum = sums[row.node];
+			if (row.open || !sum) return cells;
+			const words = `${sum.reviewed} of ${sum.files} reviewed`;
+			return [
+				...cells,
+				...counts(sum),
+				el("span", { class: "cc" }),
+				el(
+					"span",
+					{ class: "rv-cell" },
+					el("span", { class: "frac", "aria-label": words }, `${sum.reviewed}/${sum.files}`),
+				),
+			];
+		}
+		const filter = el("input", {
+			type: "search",
+			id: "changes-filter",
+			placeholder: "Filter changed files",
+			"aria-label": "Filter changed files",
+			"aria-controls": "changes-list",
+			spellcheck: "false",
+			autocapitalize: "off",
+			autocomplete: "off",
+		}) as HTMLInputElement;
+		pick.after(el("label", { class: "filter" }, icon("search"), filter));
+		const filesTree = api.createProjectTree({
+			box: listBox,
+			filter,
+			id: "change",
+			model,
+			view,
+			selected: () => selected,
+			open: (path) => void select(path),
+			cells(node, row) {
+				const file = byPath.get(node.path);
+				return node.kind === "dir" || !file ? folderCells(node, row) : fileCells(file);
+			},
+			key(event, node) {
+				if (event.key !== " " || event.metaKey || event.altKey || event.ctrlKey || !byPath.has(node.path)) return false;
+				void setReviewed(node.path, !isReviewed(node.path));
+				return true;
+			},
 		});
-		listBox.addEventListener("keydown", (event) => {
-			const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: list.page(), PageUp: -list.page() };
-			if (event.metaKey || event.altKey || event.ctrlKey) return;
-			if (event.key in steps) void select(Math.max(0, Math.min(files.length - 1, selected + steps[event.key])), true);
-			else if (event.key === " " && files[selected]) {
-				const path = files[selected].path;
-				void setReviewed(path, !isReviewed(path));
-			} else return;
-			event.preventDefault();
-		});
+		function redrawTree() {
+			resum();
+			filesTree.redraw();
+		}
 
 		// The diff rows. Numbers and the sign are generated content of empty spans, so a copy takes
 		// the text only. A gap opens in place, and its fold closes it from the same spot.
@@ -180,7 +221,7 @@
 		}
 		async function fullRows() {
 			if (full) return full;
-			const file = files[selected];
+			const file = shownFile() as ProjectChangedFile;
 			const wide = await ctx.request<ProjectDiffReply>("projectDiff", {
 				compare: effective,
 				path: file.path,
@@ -262,34 +303,35 @@
 			lines.set(rows.length, drawRow);
 			if (!rows.length) body.replaceChildren(el("div", { class: "file-state" }, el("p", {}, "Empty file")));
 		}
-		async function loadDiff(index: number) {
-			const file = files[index],
-				ticket = ++diffTicket;
+		/** A file's diff, whose digests the Reviewed mark keeps. */
+		async function loadDiff(file: ProjectChangedFile) {
 			const shown = await ctx.request<ProjectDiffReply>("projectDiff", {
 				compare: effective,
 				path: file.path,
 				...(file.oldPath ? { oldPath: file.oldPath } : {}),
 			});
 			digests.set(file.path, { oldDigest: shown.oldDigest, newDigest: shown.newDigest });
-			return ticket === diffTicket ? shown : null;
+			return shown;
 		}
-		async function select(index: number, keepFocus = false) {
-			if (!files[index]) return;
-			selected = index;
+		/** Shows a file's diff; its row becomes the selected one and scrolls into the panel's view. */
+		async function select(path: string, keepFocus = false) {
+			const file = byPath.get(path);
+			if (!file) return;
+			selected = path;
 			diff = null;
-			list.reveal(index);
-			listBox.setAttribute("aria-activedescendant", `change-${index}`);
-			const file = files[index];
-			ctx.update({ path: file.path });
+			filesTree.reveal(path);
+			ctx.update({ path });
 			part.place();
 			if (!keepFocus) ctx.closeDrawer();
+			// A later selection wins; a diff read only for its digests does not replace the shown one.
+			const ticket = ++diffTicket;
 			try {
-				const shown = await loadDiff(index);
-				if (!shown || selected !== index) return;
+				const shown = await loadDiff(file);
+				if (ticket !== diffTicket || selected !== path) return;
 				diff = shown;
 				drawDiff(file, shown);
 				scroller.scrollTop = 0;
-				list.redraw();
+				filesTree.redraw();
 			} catch (error) {
 				head.hidden = true;
 				lines.set(0, () => el("div"));
@@ -300,7 +342,8 @@
 		}
 		/** The digests of a file's two sides, from its diff. */
 		async function digestsOf(path: string) {
-			if (!digests.has(path)) await loadDiff(files.findIndex((file) => file.path === path)).catch(() => null);
+			const file = byPath.get(path);
+			if (file && !digests.has(path)) await loadDiff(file).catch(() => null);
 			return digests.get(path);
 		}
 		async function setReviewed(path: string, value: boolean) {
@@ -314,8 +357,8 @@
 					return null;
 				});
 			if (answer?.stored) remember(path, value, known);
-			list.redraw();
-			const file = files[selected];
+			redrawTree();
+			const file = shownFile();
 			if (file && diff) drawHead(file);
 		}
 		function remember(path: string, value: boolean, known: Digests) {
@@ -325,11 +368,11 @@
 		/** Learns the digests of the files with a stored mark, so the list shows each mark truly. */
 		async function verifyMarks(ticket: number) {
 			const stored = new Set(reviewed.map((item) => item.path));
-			for (const [index, file] of files.entries()) {
+			for (const file of files) {
 				if (ticket !== loadTicket) return;
 				if (!stored.has(file.path) || digests.has(file.path)) continue;
-				await loadDiff(index).catch(() => null);
-				list.redraw();
+				await loadDiff(file).catch(() => null);
+				redrawTree();
 			}
 		}
 
@@ -358,6 +401,30 @@
 			}
 			return { next, answer };
 		}
+		/**
+		 * Builds the tree of the listed files with the folders closed in this comparison before, and
+		 * opens the folders above each file that this comparison did not list before.
+		 */
+		function showTree() {
+			const key = JSON.stringify(compare),
+				before = kept.get(key),
+				toggled = before?.toggled ?? new Set<string>();
+			for (const file of files)
+				if (before && !before.paths.has(file.path))
+					for (const folder of model.ancestors(file.path)) toggled.delete(folder);
+			kept.set(key, { toggled, paths: new Set(byPath.keys()) });
+			view.toggled = toggled;
+			view.collapsed.clear();
+			filesTree.set(
+				model.buildTree(
+					files.map((file) => ({ path: file.path, kind: "file" as const })),
+					true,
+				),
+			);
+			resum();
+			widenColumns();
+			filesTree.redraw();
+		}
 		async function load(next: ProjectCompare, path?: string) {
 			const ticket = ++loadTicket;
 			compare = next;
@@ -370,8 +437,9 @@
 			reply = loaded.answer;
 			effective = model.resolvedCompare(compare, reply.resolved);
 			files = reply.files;
+			byPath = new Map(files.map((file) => [file.path, file]));
 			digests.clear();
-			selected = -1;
+			selected = undefined;
 			diff = null;
 			ctx.update({ view: "changes", compare, path });
 			drawPick();
@@ -382,11 +450,10 @@
 				.then((answer) => answer.items)
 				.catch(() => []);
 			if (ticket !== loadTicket) return;
-			listBox.style.setProperty("--count-w", `${countWidth()}ch`);
-			list.set(files.length);
-			ctx.changed(new Set(files.map((file) => file.path)));
-			const at = path ? files.findIndex((file) => file.path === path) : -1;
-			if (files.length) await select(Math.max(0, at), true);
+			showTree();
+			ctx.changed(new Set(byPath.keys()));
+			const first = path && byPath.has(path) ? path : model.fileOrder(filesTree.tree as ProjectTree, view.terms)[0];
+			if (files.length) await select(first ?? files[0].path, true);
 			else {
 				ctx.update({ path: undefined });
 				clearContent("No changes");
@@ -516,7 +583,7 @@
 
 		function anchor(): ProjectAnchor | null {
 			const top = lines.firstVisible(),
-				file = files[selected];
+				file = shownFile();
 			if (!top || !file) return null;
 			const row = rows[top.index];
 			const number = model.rowNumber(row as ProjectDiffRow);
@@ -530,7 +597,7 @@
 			};
 		}
 		function restore(saved: ProjectAnchor | null) {
-			if (!saved || files[selected]?.path !== saved.path) return;
+			if (!saved || selected !== saved.path) return;
 			const candidates = model.diffLines(rows as ProjectDiffRow[], saved.side),
 				at = model.findAnchor(candidates, saved);
 			if (at >= 0) lines.reveal(candidates[at].row, "top", saved.offset);
@@ -545,8 +612,7 @@
 
 		/** Shows another file of the loaded comparison. */
 		async function reselect(path?: string) {
-			const at = path ? files.findIndex((file) => file.path === path) : -1;
-			if (at >= 0 && at !== selected) await select(at, true);
+			if (path && byPath.has(path) && path !== selected) await select(path, true);
 			part.place();
 		}
 
@@ -564,8 +630,8 @@
 				if (reply && model.sameCompare(wanted, compare)) await reselect(path);
 				else await load(wanted, path);
 			},
-			shownPath: () => files[selected]?.path,
-			changedPaths: () => new Set(files.map((file) => file.path)),
+			shownPath: () => shownFile()?.path,
+			changedPaths: () => new Set(byPath.keys()),
 			hunk(direction) {
 				const top = lines.firstVisible(),
 					starts = hunkStarts();
@@ -574,12 +640,16 @@
 				if (target >= 0) lines.reveal(starts[target], "top");
 				else part.file(direction);
 			},
+			/** The next or previous file in the tree's order, opening the folders above it. */
 			file(direction) {
-				const next = selected + direction;
-				if (next >= 0 && next < files.length) void select(next, true);
+				if (!filesTree.tree) return;
+				const order = model.fileOrder(filesTree.tree, view.terms),
+					next = order[order.indexOf(selected ?? "") + direction];
+				if (next) void select(next, true);
 			},
+			focusFilter: (text) => filesTree.focusFilter(text),
 			openInFiles() {
-				const file = files[selected];
+				const file = shownFile();
 				if (!file || file.status === "D") return;
 				const top = lines.firstVisible();
 				let line: number | undefined;
@@ -590,7 +660,7 @@
 				void ctx.showFiles(file.path, line);
 			},
 			async enter() {
-				ctx.update({ view: "changes", path: files[selected]?.path });
+				ctx.update({ view: "changes", path: shownFile()?.path });
 				if (!reply) await part.show();
 				else part.place();
 			},
@@ -613,7 +683,7 @@
 			},
 			async refresh() {
 				const saved = anchor(),
-					path = files[selected]?.path,
+					path = shownFile()?.path,
 					top = scroller.scrollTop;
 				notices.remove("refresh");
 				reply = null;
@@ -622,7 +692,7 @@
 				restore(saved);
 			},
 			place() {
-				const path = files[selected]?.path;
+				const path = shownFile()?.path;
 				ctx.place(path ? ctx.absolute(path) : null, model.placeState(ctx.subject(), reply?.resolved));
 			},
 			reset() {
@@ -632,7 +702,12 @@
 				reply = null;
 				effective = null;
 				files = [];
-				selected = -1;
+				byPath = new Map();
+				selected = undefined;
+				kept.clear();
+				view.toggled = new Set();
+				filesTree.clear();
+				filesTree.set(null);
 				diff = null;
 				rows = [];
 				reviewed = [];
@@ -640,7 +715,6 @@
 				notices.clear();
 				head.hidden = true;
 				lines.set(0, () => el("div"));
-				list.set(0);
 				drawPick();
 			},
 		};
