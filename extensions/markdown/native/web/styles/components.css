@@ -520,7 +520,9 @@
   /* Hover help: only for icon-only controls, after a short rest. */
   .tip {
     position: fixed; z-index: 40; pointer-events: none;
-    padding: 5px 8px; border-radius: var(--r-s); white-space: nowrap;
+    /* One line while it fits the window; a longer help wraps inside it. */
+    width: max-content; max-width: calc(100vw - 16px); overflow-wrap: anywhere;
+    padding: 5px 8px; border-radius: var(--r-s);
     font: 500 12px/1.2 var(--font); background: var(--toolbar-bg); color: var(--toolbar-ink);
     box-shadow: var(--shadow);
     kbd { color: oklch(78% 0.01 262); margin-left: 6px; }
@@ -630,7 +632,9 @@
       background:var(--raised); box-shadow:var(--shadow), inset 0 0 0 1px var(--line);
     }
   }
-  @media (width < 720px) { .bar .status .save-word { display:none; } }
+  /* Below 720 px the bar tightens and the title keeps only its glyphs' room, so Source's full set
+     of controls fits down to 560 px, where the narrow rules take over. */
+  @media (width < 720px) { .bar .status .save-word { display:none; } .bar { gap:3px; padding-inline:6px; } .bar .title { --name-min:0px; } }
   @media (width < 560px) {
     .bar .hide-narrow { display:none; }.bar { gap:3px;padding-inline:6px; }.bar .title { --name-min: 0px; }
     /* Panels open under the bar inside the window; the text panel's own button is hidden here. */
