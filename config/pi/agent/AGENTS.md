@@ -29,8 +29,8 @@ Read the entries whose conditions match the moment, in full. A match obliges
 you to apply the entry to the decision or the artifact, or to name the fact,
 constraint, exception or contradiction that defeats it. Naming, citing or
 retrieving a Pillar is not application: the decision or the artifact must show
-the result. Check a consequential draft with the pillars tool before you
-deliver it.
+the result. The application contract in the Pillars governance holds the full
+rule. Check a consequential draft with the pillars tool before you deliver it.
 
 When he reports a Pillar violation, he may not name the entry. Find it, read
 it, redo the work under it, and check the rest of the work for the same fault.

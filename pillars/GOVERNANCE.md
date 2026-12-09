@@ -2,7 +2,11 @@
 
 Operating rules for the pillar corpus defined in [README.md](README.md). This
 file is the durable home of the corpus contract: it survives delivery-surface
-regeneration, and no adapter may restate it.
+regeneration, and no adapter may restate it. The operator's global agent
+instructions are the one place outside the corpus that states the application
+rule (items 2 and 5 of the [Application Contract](#application-contract)); that
+statement matches the contract and points to it. Adapters and tool guidance only
+point to the contract.
 
 ## Document Types
 
