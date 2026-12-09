@@ -119,7 +119,6 @@ import {
 	PLANNING_BUDGET_NOTICE,
 	deliveredResults,
 } from "./ordinary-continuity.ts";
-import { formatPrimaryObservation } from "./primary-observation.ts";
 import { OPERATOR_SNAPSHOT_GUIDANCE, registerOperatorProvenance } from "./operator-provenance.ts";
 import { PlaceBookError } from "./places.ts";
 import { PrimaryInbox } from "./primary-inbox.ts";
@@ -1770,20 +1769,9 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	};
 	const command = createAgentCommand(
 		actions,
+		{ list: (input) => getManager().dashboardPage(input) },
 		{
-			list: (input) => getManager().dashboardPage(input),
-			subscribeRoster: (listener) => getManager().subscribeRoster(listener),
-		},
-		{ openApp: (ctx, route) => openAgentApp(ctx, route) },
-		(input, ctx) => collaborate({ ...input, origin: "operator" }, ctx),
-		{
-			efforts: (ctx) => getManager().awareness(ctx.sessionManager.getSessionId(), ctx.cwd),
-			observeEffort: async (id) =>
-				formatPrimaryObservation(await getManager().observePrimary(id, { view: "activity" })),
-			messageEffort: async (id, text, ctx) => {
-				await control("submit", { sessionId: id, message: text, origin: "operator" }, ctx);
-				return { text: "Message delivered to the effort's primary. Delivery does not prove action." };
-			},
+			openApp: (ctx, route) => openAgentApp(ctx, route),
 		},
 	);
 	pi.registerCommand("agent", command);

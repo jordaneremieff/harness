@@ -6,6 +6,7 @@ import type { NewAgentDefaults, NewAgentModel } from "../../../new-agent.ts";
 import * as agents from "./agents.ts";
 import * as controls from "./controls.ts";
 import * as drawer from "./drawer.ts";
+import * as efforts from "./efforts.ts";
 import * as threads from "./threads.ts";
 import { call, check, el, host, id, message } from "./dom.ts";
 
@@ -292,6 +293,7 @@ function showEnded(reason: string): void {
 	banner.hidden = false;
 	agents.ended();
 	threads.ended();
+	efforts.ended();
 	setStatus(text, "error");
 }
 
@@ -329,22 +331,24 @@ function resetForm(): void {
 	changed();
 }
 
-type Area = "agents" | "threads" | "new";
+type Area = "agents" | "threads" | "efforts" | "new";
 
 function showArea(area: Area): void {
 	armedClose = false;
 	if (area !== "agents") controls.closeSheet();
 	const was = document.body.dataset.area;
 	document.body.dataset.area = area;
-	for (const name of ["agents", "threads", "new"] as const)
+	for (const name of ["agents", "threads", "efforts", "new"] as const)
 		id(`nav-${name}`).toggleAttribute("aria-current", area === name);
 	if (was === "threads" && area !== "threads") threads.hide();
-	if (area === "threads") {
+	if (was === "efforts" && area !== "efforts") efforts.hide();
+	if (area === "threads" || area === "efforts") {
+		const shown = area === "threads" ? threads : efforts;
 		id("create").hidden = true;
 		id("session").hidden = true;
 		id("empty").hidden = true;
-		document.body.dataset.pane = threads.selected() ? "page" : "list";
-		threads.show();
+		document.body.dataset.pane = shown.selected() ? "page" : "list";
+		shown.show();
 		return;
 	}
 	if (area === "new") {
@@ -369,6 +373,7 @@ function showPage(page: "session" | "empty"): void {
 /** Where the window goes: from the opening command, a later /agent, or a start. */
 function route(next: AppRoute): void {
 	if (next.view === "new") showArea("new");
+	else if (next.view === "efforts") showArea("efforts");
 	else if (next.view === "threads") {
 		showArea("threads");
 		if (next.threadId) threads.select(next.threadId);
@@ -383,6 +388,8 @@ agents.agentHooks.onSelect = () => {
 	if (document.body.dataset.area !== "agents") showArea("agents");
 };
 threads.threadHooks.openAgent = (sessionId) => route({ view: "agent", sessionId });
+efforts.effortHooks.openAgent = (sessionId) => route({ view: "agent", sessionId });
+efforts.effortHooks.openThread = (threadId) => route({ view: "threads", ...(threadId ? { threadId } : {}) });
 
 /** True when any field of the form differs from its default. */
 function formDraft(): boolean {
@@ -407,6 +414,11 @@ async function close(): Promise<void> {
 	}
 }
 
+/** Where an area's short receipts show. */
+function receiptOf(area: string | undefined): string {
+	return area === "threads" ? "thread-receipt" : area === "efforts" ? "effort-receipt" : "receipt";
+}
+
 /** What Escape closes inside an area before it reaches the window: a drawer or the frame, then Find. */
 function escapeArea(area: string | undefined): boolean {
 	if (area === "agents") return drawer.escapeDrawer() || agents.escapeFind();
@@ -424,16 +436,14 @@ function cancel(): void {
 	const area = document.body.dataset.area;
 	if (escapeArea(area)) return;
 	const creating = area === "new";
-	const draft = creating ? formDraft() : agents.hasDraft() || threads.hasDraft();
+	const draft = creating ? formDraft() : agents.hasDraft() || threads.hasDraft() || efforts.hasDraft();
 	if (!draft || armedClose) {
 		void close();
 		return;
 	}
 	armedClose = true;
 	if (creating) setStatus("Press Esc again to close and discard this form.");
-	else
-		id(area === "threads" ? "thread-receipt" : "receipt").textContent =
-			"Press Esc again to close. Your agents keep working.";
+	else id(receiptOf(area)).textContent = "Press Esc again to close. Your agents keep working.";
 }
 
 function backendEvent(value: BackendEvent): void {
@@ -443,9 +453,7 @@ function backendEvent(value: BackendEvent): void {
 	else if (value.event === "route") route(value.route);
 	else if (value.event === "tasks") drawer.setTasks(value.tasks);
 	else if (document.body.dataset.area === "new") setStatus(`A request failed: ${value.error}`, "error");
-	else
-		id(document.body.dataset.area === "threads" ? "thread-receipt" : "receipt").textContent =
-			`A request failed: ${value.error}`;
+	else id(receiptOf(document.body.dataset.area)).textContent = `A request failed: ${value.error}`;
 }
 
 host.agentEvent = (event) => {
@@ -513,12 +521,14 @@ submit.addEventListener("click", () => void start());
 id("close").addEventListener("click", () => void close());
 id("nav-agents").addEventListener("click", () => showArea("agents"));
 id("nav-threads").addEventListener("click", () => showArea("threads"));
+id("nav-efforts").addEventListener("click", () => showArea("efforts"));
 id("nav-new").addEventListener("click", () => showArea("new"));
 id("message").addEventListener("input", () => (armedClose = false));
-/** Window keys: ⌘1 Agents, ⌘2 Threads, ⌘N New agent, ⌘F Find, ⌘↩ Start in creation, Escape back or close. */
+/** Window keys: ⌘1 Agents, ⌘2 Threads, ⌘3 Efforts, ⌘N New agent, ⌘F Find, ⌘↩ Start in creation, Escape back or close. */
 const commandKeys: Record<string, () => void> = {
 	"1": () => showArea("agents"),
 	"2": () => showArea("threads"),
+	"3": () => showArea("efforts"),
 	i: () => {
 		if (document.body.dataset.area === "threads") {
 			if (threads.selected()) threads.toggleFrame();
@@ -639,6 +649,12 @@ if (check)
 		threadEarlier: threads.earlier,
 		threadFrame: threads.toggleFrame,
 		threadBack: threads.backToList,
+		efforts: efforts.state,
+		effort: (effortId: string) => efforts.select(effortId),
+		effortObserve: efforts.observe,
+		effortDraft: efforts.setDraft,
+		effortSend: efforts.send,
+		effortBack: efforts.backToList,
 	};
 
 void init();

@@ -3,11 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initTheme, type KeybindingsManager as AppKeys, type Theme } from "@earendil-works/pi-coding-agent";
-import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, type TUI } from "@earendil-works/pi-tui";
+import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import type { AgentConversationSummary, AgentDashboardCoverage, AgentPriorityPage } from "./dashboard-types.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { ConversationFrame } from "./live-frames.ts";
-import { AgentDashboard, dashboardRows, type DashboardOperations } from "./dashboard.ts";
 const previousPreferences = process.env.PI_HARNESS_FILE;
 let preferencesRoot: string | undefined;
 before(() => {
@@ -164,60 +163,5 @@ export function source(rows: readonly AgentConversationSummary[] = [row()]): Age
 		availability: () => undefined,
 		subscribe: () => () => {},
 		subscribeRoster: () => () => {},
-	};
-}
-/** The terminal rows whose share below the transcript is `height` rows. */
-function terminalRows(height: number): number {
-	for (let rows = height; rows < height * 3; rows++) if (dashboardRows(rows, false) === height) return rows;
-	return height;
-}
-
-/** The Efforts view below the transcript, with a terminal of `width` columns that gives it `height` rows. */
-export function fixture(
-	width = 80,
-	height = 24,
-	observed = source(),
-	operations: Partial<DashboardOperations> = {},
-	paint: Theme = theme,
-) {
-	let renders = 0;
-	let closes = 0;
-	const opened: Array<string | undefined> = [];
-	const terminal = { rows: terminalRows(height), columns: width };
-	const tui = {
-		terminal,
-		requestRender() {
-			renders++;
-		},
-	} as unknown as TUI;
-	const ui = new AgentDashboard({
-		tui,
-		theme: paint,
-		keys,
-		done: () => {
-			closes++;
-		},
-		subscribeRoster: (listener) => observed.subscribeRoster(listener),
-		operations: {
-			efforts: async () => {
-				throw new Error("No efforts in this fixture.");
-			},
-			openThreads: async (threadId) => {
-				opened.push(threadId);
-			},
-			...operations,
-		},
-	});
-	return {
-		ui,
-		tui,
-		/** Threads the view opened in the Agent app; undefined stands for the whole list. */
-		opened,
-		counts: () => ({ renders, closes }),
-		resize(width: number, height: number) {
-			terminal.columns = width;
-			terminal.rows = terminalRows(height);
-			ui.invalidate();
-		},
 	};
 }

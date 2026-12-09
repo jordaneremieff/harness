@@ -1,4 +1,3 @@
-import { stripVTControlCharacters } from "node:util";
 import {
 	COLLABORATION_CHARTER_FIELDS,
 	type CollaborationList,
@@ -113,27 +112,4 @@ export function receiptSequence(value: unknown, threadId: string): number {
 	if (!object(value) || value.threadId !== threadId || !number(value.sequence) || typeof value.deduped !== "boolean")
 		throw new Error("The host returned an invalid post receipt. Read the thread before you post again.");
 	return value.sequence;
-}
-
-/** Thread text is text: terminal sequences go, and controls other than newlines become spaces. */
-export function plainThreadText(value: string): string {
-	return stripVTControlCharacters(value).replace(/[\p{Cc}\p{Cf}]/gu, (char) => (char === "\n" ? char : " "));
-}
-
-/** Member declarations as attributed claims. Membership dates do not date contribution changes. */
-export function memberDeclarationLines(thread: CollaborationPage["thread"], nameFor: (id: string) => string): string[] {
-	const visible = thread.members.slice(0, 16);
-	return [
-		"Member declarations, not agreement",
-		...visible.map(
-			(member) =>
-				`${plainThreadText(nameFor(member.identity).slice(0, 512)).replace(/\s+/g, " ")} [${plainThreadText(member.identity)}]: ${plainThreadText(member.contribution).replace(/\s+/g, " ").trim() || "No contribution declared"}`,
-		),
-		...(thread.members.length > visible.length
-			? [
-					`${thread.members.length - visible.length} member declarations omitted by display bound. Read the thread with agent_collaborate.`,
-				]
-			: []),
-		...(visible.length ? [] : ["No member declarations in this read"]),
-	];
 }

@@ -55,9 +55,8 @@ Actions are `new`, `update`, `list`, `status`, `send`, `steer`, `abort`, `attach
 `places`, `unbind`, `reset`, `schedule`, `timers`, `timer-cancel`, `threads` and
 `efforts`. A target without its other required arguments, such as
 `/agent configure @handle`, opens that agent's page in the app. `/agent threads`
-opens [peer threads](#peer-threads) in the app. `/agent efforts` opens
-[efforts](#efforts-presence-and-intent) below the transcript; Escape closes it,
-and a contact thread opens in the app's Threads. `/agent unbind <area>` removes only the
+and `/agent efforts` open [peer threads](#peer-threads) and
+[related efforts](#efforts-presence-and-intent) in the app. `/agent unbind <area>` removes only the
 binding. `/id` prints the session ID and copies it to the clipboard in interactive
 mode; RPC prints without copying.
 
@@ -95,6 +94,24 @@ turn. A post whose delivery was not confirmed keeps its draft, and Send retries 
 once with the same request. A closed thread turns posting off. A name opens that
 agent's page. Threads reads the list and the open thread again every 10 seconds
 while it shows.
+
+**Efforts** lists the efforts related to the session that opened the app, from the
+same bounded read as `agent_intent` `read`: Pi sessions in the same folder or
+repository, and sessions elsewhere on this machine that share work items or
+purpose words. The read uses the session's own published intent and work items.
+Each row shows the title, how it relates, whether its Pi session is open, and the
+age of its latest declared or recorded change; the session's own declaration
+heads the list, Active threads of those efforts follow it and open in Threads,
+and Coverage says what the read visited and where it stopped, so an effort it did
+not reach never reads as absent. An effort shows its purpose, integration plan,
+the operator direction it quotes, its path and branch scope and full-gate
+declaration, and the work items and words both sessions share; an effort in
+another repository or folder shows its purpose only. Contact thread opens the
+thread its claim names. Observe reads an ordinary session's recorded activity
+without changing it; an agent opens its page instead. A message goes to an effort
+whose Pi session is open, as operator input from the session that opened the app;
+delivery does not prove action. Refresh reads presence again within the same
+bounds.
 
 **The agent's page** has the name, state, model and directory, Stop while it works,
 and Reconnect while its host is not live, which starts the host and resumes
@@ -182,7 +199,7 @@ wake the Pi session. Check-ins are not offered, because such an agent's answer h
 no session to wake. A first message whose delivery was not confirmed waits in the
 new agent's message box.
 
-Keys: Cmd+1 Agents, Cmd+2 Threads, Cmd+N New agent, Cmd+F Find, Cmd+I the drawer
+Keys: Cmd+1 Agents, Cmd+2 Threads, Cmd+3 Efforts, Cmd+N New agent, Cmd+F Find, Cmd+I the drawer
 or Frame and members, Cmd+Return Start
 in creation; Bigger Text (Cmd+=), Smaller Text (Cmd+-) and Default Text Size (Cmd+0)
 are kept across launches. Escape closes a menu, a sheet, a reading in the drawer and

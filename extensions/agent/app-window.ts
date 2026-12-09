@@ -13,12 +13,13 @@ import { basename, join } from "node:path";
 export const APP_SHEETS = ["configure", "profile", "command", "schedule", "timers"] as const;
 export type AppSheet = (typeof APP_SHEETS)[number];
 
-/** Where the window opens: the list of agents, creation, one agent's page, or peer threads. */
+/** Where the window opens: the list of agents, creation, one agent's page, peer threads, or related efforts. */
 export type AppRoute =
 	| { readonly view: "agents" }
 	| { readonly view: "new" }
 	| { readonly view: "agent"; readonly sessionId: string; readonly sheet?: AppSheet }
-	| { readonly view: "threads"; readonly threadId?: string };
+	| { readonly view: "threads"; readonly threadId?: string }
+	| { readonly view: "efforts" };
 
 export function parseRoute(value: unknown): AppRoute | undefined {
 	if (value === null || typeof value !== "object") return undefined;
@@ -28,7 +29,7 @@ export function parseRoute(value: unknown): AppRoute | undefined {
 		sheet?: unknown;
 		threadId?: unknown;
 	};
-	if (view === "agents" || view === "new") return { view };
+	if (view === "agents" || view === "new" || view === "efforts") return { view };
 	if (view === "threads") {
 		if (threadId === undefined) return { view };
 		return typeof threadId === "string" && threadId && threadId.length <= 256 ? { view, threadId } : undefined;

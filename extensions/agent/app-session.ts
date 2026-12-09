@@ -16,6 +16,7 @@ import type { AppController, AppCreation } from "./app-runtime.ts";
 import type { AppControls } from "./app-controls.ts";
 import type { AppViews } from "./app-views.ts";
 import type { AppThreads } from "./app-threads.ts";
+import type { AppEfforts } from "./app-efforts.ts";
 import {
 	appDetailFacts,
 	appTasks,
@@ -55,6 +56,9 @@ export const APP_OPERATIONS = [
 	"threads",
 	"thread",
 	"thread-post",
+	"efforts",
+	"effort-observe",
+	"effort-message",
 ] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
@@ -72,6 +76,7 @@ export interface AppSessionOptions {
 	readonly controls: Pick<AppControls, "run" | "timers" | "commands" | "profile" | "saveProfile">;
 	readonly views: Pick<AppViews, "views" | "module" | "request" | "openPane">;
 	readonly threads: Pick<AppThreads, "list" | "read" | "post">;
+	readonly efforts: Pick<AppEfforts, "read" | "observe" | "message">;
 	readonly owner: string;
 	/** Where the window opens first. */
 	readonly route?: AppRoute;
@@ -263,6 +268,12 @@ export class AppSession {
 				return this.options.threads.read(request.threadId, request.before);
 			case "thread-post":
 				return this.options.threads.post(request.input);
+			case "efforts":
+				return this.options.efforts.read();
+			case "effort-observe":
+				return this.options.efforts.observe(request.sessionId);
+			case "effort-message":
+				return this.options.efforts.message(request.sessionId, request.text);
 		}
 	}
 

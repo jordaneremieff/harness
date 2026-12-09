@@ -62,7 +62,12 @@ import {
 	type PrimaryChannelOptions,
 	type PrimaryInfo,
 } from "./primary-channel.ts";
-import { primaryRefusalKind, createPrimaryChannel } from "./primary-channel.ts";
+import {
+	primaryRefusalKind,
+	createPrimaryChannel,
+	primaryEndpointPath,
+	PRIMARY_ENDPOINT_VERSION,
+} from "./primary-channel.ts";
 
 const fixtureRoots = new Set<string>();
 after(() => {
@@ -5514,4 +5519,38 @@ it("admits a place in another area while a first place waits on its task admissi
 			.sort(),
 		areas.map((area) => realpathSync(area)).sort(),
 	);
+});
+
+it("reads a session's own effort facts from its endpoint record in a process without its channel", async (t) => {
+	const root = fixtureRoot(t);
+	const manager = new AgentManager(managerOptions(root));
+	t.after(() => manager.close());
+	const owner = randomUUID();
+	const intentClaim = {
+		purpose: "Ship the Agent app's Efforts",
+		integration: "Land step 5 on main",
+		authority: "Build Threads and Efforts",
+		scope: { paths: ["extensions/agent"], branches: ["zoom"] },
+		updatedAt: new Date().toISOString(),
+	};
+	mkdirSync(join(root, ".primaries"), { recursive: true });
+	writeFileSync(
+		primaryEndpointPath(root, owner),
+		JSON.stringify({
+			id: owner,
+			version: PRIMARY_ENDPOINT_VERSION,
+			serverId: randomUUID(),
+			cwd: root,
+			hostname: hostname(),
+			pid: process.pid,
+			socketPath: join(root, "missing.sock"),
+			startedAt: new Date().toISOString(),
+			name: "Owner session",
+			intentClaim,
+		}),
+	);
+	const read = await manager.awareness(owner, join(root, "elsewhere"));
+	assert.deepEqual(read.self.intentClaim, intentClaim);
+	const other = await manager.awareness(randomUUID(), root);
+	assert.equal(other.self.intentClaim, undefined, "a session without a record reads with its id and directory only");
 });

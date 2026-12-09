@@ -2949,7 +2949,9 @@ export class AgentManager {
 		cwd?: string,
 		mode: "observation" | "prompt" = "observation",
 	): Promise<EffortAwareness> {
-		const self = this.primaryChannels.get(ownerId)?.info() ?? { id: ownerId, cwd: cwd ?? this.options.root };
+		// A reader in another process, such as the Agent app's backend, finds the session's own facts in its endpoint record.
+		const self = this.primaryChannels.get(ownerId)?.info() ??
+			readPrimaryEndpointDescriptor(this.options.root, ownerId).info ?? { id: ownerId, cwd: cwd ?? this.options.root };
 		const awareness = await readEffortAwareness(this.effortResources(), self, "canonical", mode);
 		if (
 			(this.primaries.get(ownerId)?.observedInputComplete === false ||

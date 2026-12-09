@@ -65,6 +65,9 @@ public enum PageOperation: String, CaseIterable, Sendable {
     case viewPane = "view-pane"
     case threads, thread
     case threadPost = "thread-post"
+    case efforts
+    case effortObserve = "effort-observe"
+    case effortMessage = "effort-message"
     case ready, close, checkSnapshot
 
     public var local: Bool { [.ready, .close, .checkSnapshot].contains(self) }

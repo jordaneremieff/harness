@@ -13,6 +13,7 @@
     <div class="brand"><span class="logo" aria-hidden="true"></span><strong>Agents</strong></div>
     <button id="nav-agents" type="button" class="nav" aria-current="page" title="Agents (⌘1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="7" width="15" height="11" rx="3"/><path d="M12 4v3M9 12h.01M15 12h.01M9.5 15h5"/></svg><span>Agents</span><b id="needs-count" class="count" hidden></b></button>
     <button id="nav-threads" type="button" class="nav" title="Threads (⌘2)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5h10a2 2 0 0 1 2 2V14a2 2 0 0 1-2 2H9.5L6 19v-3H5a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2z"/><path d="M19.5 10H20a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-1v2.5l-2.8-2.5"/></svg><span>Threads</span></button>
+    <button id="nav-efforts" type="button" class="nav" title="Efforts (⌘3)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="7" r="2.5"/><circle cx="17.5" cy="7" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8.6 8.4 10.8 15M15.4 8.4 13.2 15M9 7h6"/></svg><span>Efforts</span></button>
     <button id="nav-new" type="button" class="nav" title="New agent (⌘N)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>New agent</span></button>
     <span class="rail-end"></span>
     <button id="close" type="button" class="nav" title="Close the window (⌘W). Agents keep working."><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10m0-10L7 17"/></svg><span>Close</span></button>
@@ -39,6 +40,14 @@
     </div>
     <ol id="thread-list" class="agent-list" role="listbox" aria-label="Threads" tabindex="0"></ol>
     <p id="thread-list-note" class="list-note"></p>
+  </aside>
+  <aside id="effort-pane" class="list" aria-label="Efforts">
+    <div class="list-head">
+      <p id="effort-self" class="effort-self"></p>
+    </div>
+    <ol id="effort-list" class="agent-list" role="listbox" aria-label="Efforts" tabindex="0"></ol>
+    <p id="effort-list-note" class="list-note"></p>
+    <details id="effort-coverage-box" class="coverage" hidden><summary>Coverage</summary><div id="effort-coverage"></div></details>
   </aside>
   <main>
     <section id="session" class="session" aria-label="Agent" hidden>
@@ -121,6 +130,36 @@
     </section>
     <section id="thread-empty" class="empty-page" hidden>
       <p>Select a thread to read it.</p>
+    </section>
+    <section id="effort" class="session" aria-label="Effort" hidden>
+      <header class="session-head">
+        <button id="effort-back" type="button" class="icon back" aria-label="Back to the efforts"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg></button>
+        <div class="who">
+          <div class="title-line"><strong id="effort-title">Effort</strong><span id="effort-state" class="state" role="status"></span></div>
+          <div class="meta"><span id="effort-meta"></span></div>
+        </div>
+        <div class="actions">
+          <button id="effort-refresh" type="button" title="Read related efforts again">Refresh</button>
+          <button id="effort-contact" type="button" title="Open the contact thread this effort names in Threads" hidden>Contact thread</button>
+          <button id="effort-observe" type="button" title="Read this session's recorded activity; it changes nothing there">Observe</button>
+          <button id="effort-open" type="button" title="Open this agent's page" hidden>Open agent</button>
+        </div>
+      </header>
+      <div class="session-body">
+      <div class="session-main">
+      <div id="effort-body" class="effort-body"></div>
+      <div class="composer">
+        <textarea id="effort-message" rows="1" placeholder="Message this effort's session" spellcheck="true" aria-label="Message"></textarea>
+        <div class="composer-bar">
+          <p id="effort-receipt" class="receipt" role="status"></p>
+          <button id="effort-send" type="button" class="send" aria-label="Send" title="Send (↩)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+        </div>
+      </div>
+      </div>
+      </div>
+    </section>
+    <section id="effort-empty" class="empty-page" hidden>
+      <p id="effort-empty-text">Select an effort to read it.</p>
     </section>
     <section id="empty" class="empty-page" hidden>
       <p id="empty-text">Select an agent to read its conversation.</p>

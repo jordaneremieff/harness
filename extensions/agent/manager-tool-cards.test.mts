@@ -11,7 +11,6 @@ import type {
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import type { AgentDashboard } from "./dashboard.ts";
 import { page, keys, theme } from "./dashboard-test-fixture.mts";
 import registerAgentExtension from "./index.ts";
 import { eventLog } from "./host-fixture.mts";
@@ -159,7 +158,7 @@ it("reload refuses a retained manager without dashboard task targets before any 
 				notices.push(text);
 			},
 			custom: async (
-				factory: (tui: TUI, paint: typeof theme, currentKeys: typeof keys, done: () => void) => AgentDashboard,
+				factory: (tui: TUI, paint: typeof theme, currentKeys: typeof keys, done: () => void) => { dispose(): void },
 			) => {
 				const dashboard = factory(
 					{ terminal: { rows: 24, columns: 80 }, requestRender() {} } as unknown as TUI,

@@ -56,5 +56,5 @@ consumer needs no change.
 Agent records and publishes the list when membership or a title changes. A
 repeat with the same title refreshes local order only. A resumed session
 restores the last retained list. Agent shows related live sessions in per-run
-context, `agent_intent` reads, and `/agent`'s Related efforts view. See the
+context, `agent_intent` reads, and the Agent app's Efforts. See the
 [Agent README](../../extensions/agent/README.md#efforts-presence-and-intent).

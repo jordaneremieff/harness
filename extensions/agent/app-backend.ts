@@ -137,6 +137,8 @@ async function run(args: readonly string[]): Promise<void> {
 		{ AppControls },
 		{ AppViews },
 		{ AppThreads },
+		{ AppEfforts },
+		{ formatPrimaryObservation },
 	] = await Promise.all([
 		import("@earendil-works/pi-coding-agent"),
 		import("./manager.ts"),
@@ -149,6 +151,8 @@ async function run(args: readonly string[]): Promise<void> {
 		import("./app-controls.ts"),
 		import("./app-views.ts"),
 		import("./app-threads.ts"),
+		import("./app-efforts.ts"),
+		import("./primary-observation.ts"),
 	]);
 	const restoreWarnings = runtime.suppressProcessWarnings();
 	const agentDir = given ?? process.env.PI_AGENT_DIR ?? getAgentDir();
@@ -178,6 +182,12 @@ async function run(args: readonly string[]): Promise<void> {
 		controls: new AppControls(controller, (id) => roster.listed(id)?.title ?? id),
 		views: new AppViews(controller, origin),
 		threads: new AppThreads(collaborate, (id) => roster.titleFor(id), owner),
+		efforts: new AppEfforts({
+			awareness: () => manager.awareness(owner, cwd),
+			observe: async (id) => formatPrimaryObservation(await manager.observePrimary(id, { view: "activity" })),
+			submit: (id, text) =>
+				manager.control("submit", { sessionId: id, message: text, origin: "operator" }, controller.caller),
+		}),
 		...(window.initial ? { route: window.initial } : {}),
 		...(rememberedAgent(agentDir, owner) ? { remembered: rememberedAgent(agentDir, owner) } : {}),
 		remember: (id) => rememberAgent(agentDir, owner, id),
