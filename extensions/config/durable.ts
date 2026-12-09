@@ -32,7 +32,6 @@ export function configContribution(source: string, bus: Bus, stopFactoryPublishe
 	return {
 		name: "config",
 		source,
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" } as const,
 		create(host: ConfigDurableHost): Durable.Extension {
 			stopFactoryPublisher();
 			host.onClose(publishSettings(bus, { agentDir: host.agentDir }));

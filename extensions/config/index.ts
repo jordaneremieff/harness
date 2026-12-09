@@ -43,16 +43,7 @@ export default function configExtension(pi: ExtensionAPI): void {
 	const stopSettings = publishSettings(pi.events, { agentDir });
 	const display = toolDisplay();
 	const renderer = (name: string) => display.tools.find((tool) => tool.name === name);
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", toolDisplay());
-	const stopDisplay = pi.events.on("harness:tool-display:request", (request) => {
-		if (request && typeof request === "object" && "version" in request && request.version === 1) publishDisplay();
-	});
-	const stopPublishers = () => {
-		stopSettings();
-		stopDisplay();
-	};
-	publishDisplay();
-	pi.events.emit("durable:contribution", configContribution(fileURLToPath(import.meta.url), pi.events, stopPublishers));
+	pi.events.emit("durable:contribution", configContribution(fileURLToPath(import.meta.url), pi.events, stopSettings));
 
 	let context: ExtensionContext | undefined;
 	const host = (): ConfigHost => {
@@ -104,7 +95,7 @@ export default function configExtension(pi: ExtensionAPI): void {
 		if (ctx.mode === "tui") ctx.ui.setStatus("config", undefined);
 		bridge?.close();
 		bridge = undefined;
-		stopPublishers();
+		stopSettings();
 	});
 
 	const openPane = async (ctx: ExtensionContext, app: string, query: string | undefined) => {

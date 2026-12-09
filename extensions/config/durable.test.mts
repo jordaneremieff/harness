@@ -9,7 +9,6 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { createEventBus, SettingsManager } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
-import { toolDisplay } from "./display.ts";
 import { configContribution } from "./durable.ts";
 
 test("Durable config tools use the shared backend and never replay an edit", { timeout: 20000 }, async () => {
@@ -35,9 +34,6 @@ test("Durable config tools use the shared backend and never replay an edit", { t
 			createEventBus(),
 			() => {},
 		);
-		assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
-		const presentation = await import(new URL(contribution.display.entry, import.meta.url).href);
-		assert.deepEqual(presentation[contribution.display.export](), toolDisplay());
 		const extension = contribution.create({
 			durable: Durable,
 			agentDir,
