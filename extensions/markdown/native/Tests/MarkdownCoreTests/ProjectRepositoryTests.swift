@@ -97,6 +97,10 @@ private struct Fixture {
         for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", "./a", "a/", "a\0b"] { #expect(!ProjectPath.isValid(bad)) }
         let sorted = ["src-a.ts", "src/x.ts", "src", "a"].sorted(by: ProjectPath.treeOrder)
         #expect(sorted == ["a", "src", "src/x.ts", "src-a.ts"])
+        // Changed files keep the page tree's order, so the 5,000-file cut keeps its first files.
+        let changes = ["b.ts", "a.ts", "Z/c.ts", "a/b", "a/b/c.ts", "file10.ts", "file9.ts", "src-a.ts", "src/x.ts", "B.ts"]
+        #expect(changes.sorted(by: ProjectPath.changeOrder)
+            == ["a/b/c.ts", "a/b", "src/x.ts", "Z/c.ts", "a.ts", "B.ts", "b.ts", "file9.ts", "file10.ts", "src-a.ts"])
         #expect(ProjectPath.language("src/App.TSX") == "tsx")
         #expect(ProjectPath.language("Makefile") == "makefile")
         #expect(ProjectPath.language(".gitignore") == "")

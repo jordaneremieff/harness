@@ -362,7 +362,8 @@ Bounds (`ProjectLimits` in `MarkdownCore/ProjectGit.swift`):
 - 20,000 lines per side of a difference.
 - 8,000 lines per changed run aligned line by line; a larger run lists its old lines as
   removed and its new lines as added.
-- 5,000 changed files per comparison. The added and removed counts cover the first files of
+- 5,000 changed files per comparison, the first in the tree's order (in each folder, folders
+  before files, each by name). The added and removed counts cover the first files of
   the list, as far as `ProjectLimits.countedFiles` and `countedBytes` allow.
 - Paths are relative, stay inside the root through every folder, and links are listed with
   their target text and never followed.
