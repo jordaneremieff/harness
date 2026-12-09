@@ -1,9 +1,11 @@
 import type { AppRosterView } from "../../../app-roster.ts";
 import type { AppConversation } from "../../../app-conversation.ts";
 import type { AppRoute } from "../../../app-window.ts";
+import type { AppTasks } from "../../../app-work.ts";
 import type { NewAgentDefaults, NewAgentModel } from "../../../new-agent.ts";
 import * as agents from "./agents.ts";
 import * as controls from "./controls.ts";
+import * as drawer from "./drawer.ts";
 import { call, check, el, host, id, message } from "./dom.ts";
 
 type BackendEvent =
@@ -11,6 +13,7 @@ type BackendEvent =
 	| { event: "conversation"; conversation: AppConversation }
 	| { event: "conversation-error"; sessionId: string; error: string }
 	| { event: "route"; route: AppRoute }
+	| { event: "tasks"; tasks: AppTasks }
 	| { event: "protocol-error"; error: string };
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -395,6 +398,7 @@ function cancel(): void {
 	if (performance.now() - lastEscape < 150) return;
 	lastEscape = performance.now();
 	if (controls.escapeControls()) return;
+	if (document.body.dataset.area === "agents" && drawer.escapeDrawer()) return;
 	if (agents.escapeFind()) return;
 	const creating = document.body.dataset.area === "new";
 	const draft = creating ? formDraft() : agents.hasDraft();
@@ -412,6 +416,7 @@ function backendEvent(value: BackendEvent): void {
 	else if (value.event === "conversation") agents.setConversation(value.conversation);
 	else if (value.event === "conversation-error") agents.conversationError(value.sessionId, value.error);
 	else if (value.event === "route") route(value.route);
+	else if (value.event === "tasks") drawer.setTasks(value.tasks);
 	else if (document.body.dataset.area === "new") setStatus(`A request failed: ${value.error}`, "error");
 	else id("receipt").textContent = `A request failed: ${value.error}`;
 }
@@ -484,6 +489,10 @@ id("message").addEventListener("input", () => (armedClose = false));
 /** Window keys: ⌘1 Agents, ⌘N New agent, ⌘F Find, ⌘↩ Start in creation, Escape back or close. */
 const commandKeys: Record<string, () => void> = {
 	"1": () => showArea("agents"),
+	i: () => {
+		if (document.body.dataset.area !== "agents" || !agents.selected()) return;
+		if (!drawer.closeDrawer()) drawer.openDrawer();
+	},
 	n: () => showArea("new"),
 	f: () => {
 		showArea("agents");
@@ -576,6 +585,12 @@ if (check)
 			return { ...controls.controlsState(), receipt: id("receipt").textContent };
 		},
 		escape: cancel,
+		drawer: (tab?: drawer.DrawerTab) => drawer.openDrawer(tab),
+		drawerState: drawer.drawerState,
+		drawerClick: (label: string) =>
+			[...document.querySelectorAll<HTMLButtonElement>("#drawer-body button")]
+				.find((node) => node.textContent === label)
+				?.click(),
 		back: agents.backToList,
 	};
 

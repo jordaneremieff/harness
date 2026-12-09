@@ -143,7 +143,9 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; backg
 main > section { flex: 1; min-height: 0; }
 .empty-page { display: grid; place-items: center; color: var(--text-3); }
 .session { display: flex; flex-direction: column; }
-.session > .transcript { flex: 1; min-height: 0; }
+.session-body { flex: 1; min-height: 0; display: flex; position: relative; }
+.session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.session-main > .transcript { flex: 1; min-height: 0; }
 .session-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 .back { display: none; }
 .who { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
@@ -305,4 +307,38 @@ button.danger { color: var(--err); }
 @media (max-width: 640px) {
   .sheet-layer { padding: 0; place-items: stretch; }
   .sheet-panel { width: 100%; max-height: 100vh; border-radius: 0; border: 0; }
+}
+
+/* The page drawer: Details, Work and Tasks */
+.drawer { flex: none; width: min(380px, 42%); border-inline-start: 1px solid var(--line); background: var(--bg-side); display: flex; flex-direction: column; min-height: 0; }
+.drawer-tabs { display: flex; align-items: center; gap: 2px; padding: 8px 10px 6px; border-bottom: 1px solid var(--line); }
+.drawer-tabs [role=tab] { border-color: transparent; background: transparent; color: var(--text-3); min-height: 28px; padding: 2px 10px; }
+.drawer-tabs [role=tab][aria-selected=true] { background: var(--active); color: var(--text); font-weight: 600; }
+.drawer-tabs [role=tab] b { font-weight: 600; color: var(--accent); margin-inline-start: 2px; }
+.drawer-note { margin: 0; padding: 6px 14px 0; font-size: var(--fs-meta); color: var(--text-3); }
+.drawer-note:empty { display: none; }
+.drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px 16px; display: grid; align-content: start; gap: 10px; }
+.drawer-body h3 { margin: 6px 0 0; font-size: var(--fs-meta); text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+.drawer-empty { margin: 0; color: var(--text-3); font-size: var(--fs-meta); }
+.drawer-empty.error { color: var(--err); }
+.facts.small { font-size: 12px; }
+.badge { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 600; background: var(--tile); color: var(--text-2); white-space: nowrap; }
+.badge[data-tone=ok] { background: color-mix(in oklch, var(--ok) 16%, transparent); color: var(--ok); }
+.badge[data-tone=accent] { background: var(--accent-soft); color: var(--accent); }
+.badge[data-tone=warn] { background: color-mix(in oklch, var(--warn) 18%, transparent); color: var(--warn); }
+.badge[data-tone=err] { background: color-mix(in oklch, var(--err) 14%, transparent); color: var(--err); }
+.work-list, .task-list, .deps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.work { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); padding: 10px 12px; display: grid; gap: 6px; justify-items: start; }
+.work-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.work-meta, .dep-id, .task-kind { font-size: var(--fs-meta); color: var(--text-3); overflow-wrap: anywhere; }
+.task-kind.warn { color: var(--warn); }
+.work-note { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.work-meaning { margin: 0; font-size: var(--fs-meta); color: var(--text-2); line-height: var(--lh-meta); overflow-wrap: anywhere; }
+.deps { gap: 4px; }
+.dep { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.task { padding-inline-start: calc(var(--depth) * 16px); display: grid; gap: 2px; justify-items: start; }
+.task-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.reading { margin: 0; padding: 8px 10px; background: var(--well); border-radius: var(--r-s); font: var(--fs-source)/var(--lh-source) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .drawer { position: absolute; inset: 0 0 0 auto; width: min(380px, 100%); z-index: 5; box-shadow: var(--shadow); }
 }

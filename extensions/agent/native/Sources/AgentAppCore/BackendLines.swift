@@ -56,6 +56,9 @@ public enum BackendMessage: Equatable {
 public enum PageOperation: String, CaseIterable, Sendable {
     case `init`, preview, start, agents, more, watch, unwatch, earlier, send, stop, reconnect, control, timers, commands, profile
     case profileSave = "profile-save"
+    case details, result
+    case taskGraph = "task-graph"
+    case taskGraphStop = "task-graph-stop"
     case ready, close, checkSnapshot
 
     public var local: Bool { [.ready, .close, .checkSnapshot].contains(self) }

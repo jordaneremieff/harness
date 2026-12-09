@@ -2,6 +2,7 @@ import type { AppConversation, AppItem } from "../../../app-conversation.ts";
 import type { AppAgentRow, AppRosterView } from "../../../app-roster.ts";
 import { closeSheet, openMessageMenu, openMore, openSheet, setControlsHost, type Sheet } from "./controls.ts";
 import { age, call, el, id, message } from "./dom.ts";
+import { agentChanged, conversationChanged, setDrawerHost } from "./drawer.ts";
 
 /** One area of the list: the agents related to the opening session, or every agent. */
 type Scope = "related" | "all";
@@ -164,6 +165,7 @@ export function select(sessionId: string, sheet?: Sheet): void {
 	}
 	if (view.selected) view.drafts.set(view.selected, messageBox.value);
 	view.selected = sessionId;
+	agentChanged();
 	view.conversation = undefined;
 	view.committed = new Map();
 	view.before = undefined;
@@ -326,6 +328,7 @@ export function setConversation(conversation: AppConversation): void {
 	if (first || view.before === undefined) view.before = conversation.before;
 	renderHeader();
 	renderTranscript();
+	conversationChanged();
 }
 
 export function conversationError(sessionId: string, error: string): void {
@@ -482,6 +485,7 @@ id("send").addEventListener("click", () => void send());
 id("stop").addEventListener("click", () => void stop());
 id("reconnect").addEventListener("click", () => void reconnect());
 id("more-controls").addEventListener("click", (event) => openMore(event.currentTarget as HTMLElement));
+setDrawerHost({ selected: () => view.selected, open: (sessionId) => select(sessionId) });
 setControlsHost({
 	current: () => {
 		const sessionId = view.selected;

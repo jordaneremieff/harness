@@ -14,6 +14,15 @@ import type { AgentConversationEntry } from "./dashboard-types.ts";
 import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new-agent.ts";
 import type { AppController, AppCreation } from "./app-runtime.ts";
 import type { AppControls } from "./app-controls.ts";
+import {
+	appDetailFacts,
+	appTasks,
+	appWork,
+	readResult,
+	resultCall,
+	type AppDetails,
+	type AppTasks,
+} from "./app-work.ts";
 
 /** Operations the page may ask for. Anything else is refused. */
 export const APP_OPERATIONS = [
@@ -33,6 +42,10 @@ export const APP_OPERATIONS = [
 	"commands",
 	"profile",
 	"profile-save",
+	"details",
+	"result",
+	"task-graph",
+	"task-graph-stop",
 ] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
@@ -209,7 +222,58 @@ export class AppSession {
 				return this.options.controls.profile(identity(request.sessionId));
 			case "profile-save":
 				return this.options.controls.saveProfile(identity(request.sessionId), request.input);
+			case "details":
+				return this.details(identity(request.sessionId));
+			case "result":
+				return readResult(
+					(call) => this.options.controller.manager.control("inspect", { ...call }, this.options.controller.caller),
+					resultCall(request.call),
+				);
+			case "task-graph":
+				return this.taskGraph(identity(request.sessionId));
+			case "task-graph-stop":
+				this.stopTaskGraph();
+				return {};
 		}
+	}
+
+	/** One passive status observation: the facts of the Details tab and the declared work. */
+	private async details(id: string): Promise<AppDetails> {
+		const status = await this.options.controller.manager.status(id);
+		return { sessionId: id, facts: appDetailFacts(status), ...appWork(status) };
+	}
+
+	/** The agent whose live task graph the page shows; each graph change is sent as a `tasks` event. */
+	private graph?: { readonly id: string; readonly off: () => void };
+
+	/** Attach the live task graph of the agent's storage; it never starts a host. */
+	private async taskGraph(id: string): Promise<AppTasks> {
+		const source = this.options.controller.source;
+		if (this.graph?.id !== id) {
+			this.stopTaskGraph();
+			let last = -1;
+			const off = source.subscribe(() => {
+				if (this.graph?.id !== id) return;
+				void source.tasks(id).then((frame) => {
+					if (this.graph?.id !== id || frame.revision === last) return;
+					last = frame.revision;
+					this.options.write({ event: "tasks", tasks: appTasks(id, frame) });
+				});
+			});
+			this.graph = { id, off };
+		}
+		source.refreshTasks(id);
+		try {
+			return appTasks(id, await source.tasks(id));
+		} catch (error) {
+			return appTasks(id, undefined, error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	stopTaskGraph(): void {
+		this.graph?.off();
+		this.graph = undefined;
+		this.options.controller.source.releaseTasks();
 	}
 
 	/** A roster change; the page keeps its scope, filter and selection. */

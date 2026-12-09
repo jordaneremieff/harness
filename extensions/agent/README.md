@@ -116,6 +116,25 @@ field with the reason. Escape closes a menu or sheet first and never stops work.
   pending one.
 - **Release host** asks the host to retire once nothing is left to do.
 
+**The drawer** (the panel button in the header, or Cmd+I) holds three tabs; every
+read in it is passive, starts no host and acknowledges no delivery:
+
+- Details lists the identity, name, state, model and reasoning, directory, creating owner
+  (provenance, not a reply route), storage, host process, queued input, scheduled
+  messages, extension and tool counts, and token use and cost by model, from one
+  status observation. A fact the status does not carry is left out.
+- Work lists the requests whose work the agent declared, open first. Each shows its
+  state note, what it owes and to whom, its dependencies with their states in plain
+  words (an arrived result is not task acceptance), and for closed work the final
+  report's delivery. Read result and Read the final report follow the host's exact
+  continuations; a result that is a state note links to its final report. Open
+  agent opens a dependency's producer.
+- Tasks shows the storage's live task graph, root first, with each task's kind,
+  state, background and abort flags and the conversations it owns, which open on
+  click. It updates while it shows.
+
+Details and Work reread at most every three seconds while the conversation changes.
+
 Each message of yours and each agent reply has a menu (⋯ on hover): **Fork from
 here** starts an idle branch from that message, and **Rewind before this** (on
 your messages) starts a branch before it that does your correction instead. The
@@ -137,9 +156,10 @@ wake the Pi session. Check-ins are not offered, because such an agent's answer h
 no session to wake. A first message whose delivery was not confirmed waits in the
 new agent's message box.
 
-Keys: Cmd+1 Agents, Cmd+N New agent, Cmd+F Find, Cmd+Return Start in creation;
-Bigger Text (Cmd+=), Smaller Text (Cmd+-) and Default Text Size (Cmd+0) are kept
-across launches. Escape clears Find, then closes the window when nothing is typed;
+Keys: Cmd+1 Agents, Cmd+N New agent, Cmd+F Find, Cmd+I the drawer, Cmd+Return Start
+in creation; Bigger Text (Cmd+=), Smaller Text (Cmd+-) and Default Text Size (Cmd+0)
+are kept across launches. Escape closes a menu, a sheet, a reading in the drawer and
+the drawer, in that order, then clears Find, then closes the window when nothing is typed;
 with text typed, a second Escape closes it. Closing the window leaves every agent
 working; a start or message already sent still finishes, for up to 20 seconds. The
 page follows the system appearance.

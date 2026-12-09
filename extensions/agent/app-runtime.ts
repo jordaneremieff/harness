@@ -74,7 +74,7 @@ export function suppressProcessWarnings(): () => void {
 
 export type AppManager = Pick<
 	AgentManager,
-	"resolveTarget" | "control" | "snapshot" | "dashboardPage" | "observeLive" | "subscribeRoster" | "close"
+	"resolveTarget" | "control" | "snapshot" | "status" | "dashboardPage" | "observeLive" | "subscribeRoster" | "close"
 > &
 	Partial<Pick<AgentManager, "spawn">>;
 
