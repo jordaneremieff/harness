@@ -77,7 +77,17 @@ export interface AgentViewWiring {
 		onCreated: (row: AgentConversationSummary) => void,
 	): Promise<AgentActionOutcome>;
 	newDefaults(ctx: ExtensionContext): NewAgentDefaults;
+	/** Open the New agent app over this pane where the host offers one; a fallback opens the terminal form. */
+	openApp?(ctx: ExtensionContext): Promise<AppOpening>;
 }
+
+/** The app opened (or Rex reported an uncertain opening, which must not be retried), or the terminal form serves. */
+export type AppOpening =
+	| { readonly kind: "opened"; readonly text: string; readonly level: "info" | "warning" }
+	| { readonly kind: "fallback"; readonly text?: string };
+
+/** `/agent new --terminal` keeps the form in the terminal, for clients that cannot show the Mac app. */
+const TERMINAL_FLAG = "--terminal";
 
 /** Actions whose form opens in the work view when a TUI command names a target without its other arguments. */
 const VIEW_ACTIONS = new Set([
@@ -413,8 +423,16 @@ export function createAgentCommand(
 		}
 	};
 	/** The New conversation form alone, with the drafts and defaults the work view's New form uses. */
-	const openNewForm = async (ctx: ExtensionContext): Promise<void> => {
+	const openNewForm = async (ctx: ExtensionContext, terminalOnly = false): Promise<void> => {
 		if (!ctx.hasUI || dashboardOpen) return;
+		if (!terminalOnly && wiring.openApp) {
+			const opening = await wiring.openApp(ctx);
+			if (opening.kind === "opened") {
+				ctx.ui.notify(opening.text, opening.level);
+				return;
+			}
+			if (opening.text) ctx.ui.notify(opening.text, "info");
+		}
 		dashboardOpen = true;
 		try {
 			const { showNewAgentForm, dashboardSessionState } = await loadDashboardRuntime();
@@ -434,8 +452,12 @@ export function createAgentCommand(
 		if (["--help", "-h"].includes(name)) name = "help";
 		const action = find(name);
 		if (!action) return unknown(name);
-		if (ctx.mode === "tui" && action.name === "new" && !args.length) {
-			await openNewForm(ctx);
+		if (
+			ctx.mode === "tui" &&
+			action.name === "new" &&
+			(!args.length || (args.length === 1 && args[0] === TERMINAL_FLAG))
+		) {
+			await openNewForm(ctx, args[0] === TERMINAL_FLAG);
 			return undefined;
 		}
 		if (ctx.mode === "tui" && opensForm(action, args)) {

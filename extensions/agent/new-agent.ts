@@ -9,6 +9,7 @@ import { PresetParameter, RosterOverrideParameter, type PreferenceSnapshot } fro
 import { BRIEF_KINDS, briefInputProblems, briefRefusal, renderBrief } from "./brief.ts";
 import { THINKING_LEVELS } from "./configuration.ts";
 import { HandleSchema } from "./profile-schema.ts";
+import { HANDLE_PATTERN } from "./identity.ts";
 import type { AgentConversationSummary } from "./dashboard-types.ts";
 
 /** Provider tool declarations retain an explicit string type. */
@@ -165,7 +166,11 @@ function creationFields(values: Readonly<Record<string, string>>, defaults: Requ
 	set("thinkingLevel", text(values.thinkingLevel));
 	set("name", text(values.name));
 	// A typed handle always reaches the schema, so a bare "@" is refused rather than dropped.
-	if (text(values.handle)) fields.handle = text(values.handle).replace(/^@/u, "");
+	if (text(values.handle)) {
+		fields.handle = text(values.handle).replace(/^@/u, "");
+		if (!new RegExp(HANDLE_PATTERN, "u").test(String(fields.handle)))
+			throw new Error("Handle: use lowercase letters, digits and single hyphens, starting with a letter.");
+	}
 	set("role", text(values.role));
 	if (text(values.cwd) !== defaults.cwd) set("cwd", text(values.cwd));
 	if (!defaults.unsupported?.includes("checkIn")) set("checkInMinutes", checkIn(values.checkInMinutes ?? ""));

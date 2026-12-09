@@ -70,7 +70,7 @@ it("the New form's values become agent_spawn input with only the fields the oper
 });
 
 it("the agent_spawn schema and the brief checks refuse what the tools refuse", () => {
-	assert.throws(() => newAgentRequest({ task: "x", handle: "Not A Handle" }, defaults), /handle/u);
+	assert.throws(() => newAgentRequest({ task: "x", handle: "Not A Handle" }, defaults), /Handle: use lowercase/u);
 	assert.throws(() => newAgentRequest({ task: "x", checkInMinutes: "soon" }, defaults), /Check-in/u);
 	assert.throws(
 		() => newAgentRequest({ task: "Review it", start: "review", endCondition: "" }, defaults),
@@ -257,5 +257,5 @@ it("an enforced roster carries the operator's pick of an excluded preset or an o
 	assert.equal(newAgentRequest({ model: "anthropic/opus" }, enforced).spawn.rosterOverride, undefined);
 	assert.ok(newAgentRequest({ model: "codex/other" }, enforced).spawn.rosterOverride);
 	assert.equal(newAgentRequest({}, enforced).spawn.rosterOverride, undefined);
-	assert.throws(() => newAgentRequest({ handle: "@" }, defaults), /handle/u, "a bare @ is refused, not dropped");
+	assert.throws(() => newAgentRequest({ handle: "@" }, defaults), /Handle/u, "a bare @ is refused, not dropped");
 });

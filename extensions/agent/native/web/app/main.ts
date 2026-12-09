@@ -1,0 +1,403 @@
+import type { NewAgentDefaults, NewAgentModel } from "../../../new-agent.ts";
+
+type Reply = { ok: boolean; result?: unknown; error?: string };
+type Event = { type: "backend"; json: string } | { type: "disconnected"; reason: string } | { type: "cancel" };
+type Handler = { postMessage: (value: unknown) => Promise<unknown> };
+
+const host = window as Window & {
+	webkit?: { messageHandlers?: { agent?: Handler } };
+	agentEvent?: (event: Event) => void;
+	__agentCheck?: unknown;
+};
+const check = new URLSearchParams(location.search).has("check");
+const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const START = [
+	{ value: "message", label: "Message", note: "Your words go to the agent as written." },
+	{ value: "task", label: "Task brief", note: "A brief with an objective, a done-when and a report." },
+	{ value: "lead", label: "Lead", note: "A brief for an agent that owns the whole result and may delegate." },
+	{ value: "review", label: "Review", note: "A brief for an independent review of evidence." },
+	{ value: "partner", label: "Partner", note: "A brief for a peer that may challenge the framing." },
+	{ value: "handoff", label: "Handoff", note: "A brief that hands over existing work." },
+];
+
+function id<T extends HTMLElement>(name: string): T {
+	const node = document.getElementById(name);
+	if (!node) throw new Error(`Missing page element: ${name}`);
+	return node as T;
+}
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
+	const node = document.createElement(tag);
+	if (text !== undefined) node.textContent = text;
+	if (cls) node.className = cls;
+	return node;
+}
+function message(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+async function call(op: string, payload: Record<string, unknown> = {}): Promise<unknown> {
+	const handler = host.webkit?.messageHandlers?.agent;
+	if (!handler) throw new Error("Open this window with /agent new in Pi.");
+	const reply = await handler.postMessage({ op, body: JSON.stringify(payload) });
+	const parsed = JSON.parse(String(reply)) as Reply;
+	if (!parsed.ok) throw new Error(parsed.error ?? "The request failed.");
+	return parsed.result;
+}
+
+const form = id<HTMLFormElement>("form");
+const task = id<HTMLTextAreaElement>("task");
+const status = id<HTMLParagraphElement>("status");
+const submit = id<HTMLButtonElement>("submit");
+const text = (name: string) => id<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(name);
+const state = { start: "message", preset: "", model: "", level: "", provider: "", find: "" };
+let defaults: NewAgentDefaults | undefined;
+let busy = false;
+let closing = false;
+let armedClose = false;
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+let previewGeneration = 0;
+
+function setStatus(value: string, kind: "" | "error" | "success" = ""): void {
+	status.textContent = value;
+	status.className = `status ${kind}`.trim();
+}
+
+function values(): Record<string, string> {
+	return {
+		task: task.value,
+		start: state.start,
+		endCondition: state.start === "message" ? "" : text("endCondition").value,
+		result: state.start === "message" ? "" : text("result").value,
+		preset: state.preset,
+		model: state.model,
+		thinkingLevel: state.level,
+		name: text("name").value,
+		handle: text("handle").value,
+		role: text("role").value,
+		cwd: text("cwd").value,
+		trust: text("trust").value,
+	};
+}
+
+/** One radio group of buttons; arrows move the choice as in a native radio group. */
+function radios(
+	container: HTMLElement,
+	items: readonly { value: string; build: (button: HTMLButtonElement) => void }[],
+	current: string,
+	cls: string,
+	choose: (value: string) => void,
+): void {
+	container.replaceChildren();
+	const buttons = items.map((item) => {
+		const button = el("button", undefined, cls);
+		button.type = "button";
+		button.setAttribute("role", "radio");
+		button.dataset.value = item.value;
+		item.build(button);
+		const chosen = item.value === current;
+		button.setAttribute("aria-checked", String(chosen));
+		button.tabIndex = chosen ? 0 : -1;
+		button.addEventListener("click", () => choose(item.value));
+		container.append(button);
+		return button;
+	});
+	if (!buttons.some((button) => button.tabIndex === 0) && buttons[0]) buttons[0].tabIndex = 0;
+	container.onkeydown = (event) => {
+		const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+		if (!step) return;
+		const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+		const next = buttons[(index + step + buttons.length) % buttons.length];
+		if (!next) return;
+		event.preventDefault();
+		choose(next.dataset.value ?? "");
+		container.querySelector<HTMLButtonElement>(`[data-value="${CSS.escape(next.dataset.value ?? "")}"]`)?.focus();
+	};
+}
+
+function renderStart(): void {
+	radios(
+		id("start"),
+		START.map((item) => ({ value: item.value, build: (button) => (button.textContent = item.label) })),
+		state.start,
+		"chip",
+		(value) => {
+			state.start = value;
+			renderStart();
+			changed();
+		},
+	);
+	id("brief").hidden = state.start === "message";
+	id("start-note").textContent = START.find((item) => item.value === state.start)?.note ?? "";
+}
+
+function presetLine(model: string, level?: string): string {
+	return [model, level].filter(Boolean).join(" · ");
+}
+
+function renderPresets(): void {
+	if (!defaults) return;
+	const fallback = defaults.presets.find((preset) => preset.name === defaults?.preset);
+	const items = [
+		{
+			value: "",
+			title: "Default",
+			detail: fallback
+				? `${fallback.name}: ${presetLine(fallback.model, fallback.thinkingLevel)}`
+				: "The workspace's configured model",
+		},
+		...defaults.presets.map((preset) => ({
+			value: preset.name,
+			title: preset.name,
+			detail: presetLine(preset.model, preset.thinkingLevel),
+		})),
+	];
+	radios(
+		id("presets"),
+		items.map((item) => ({
+			value: item.value,
+			build: (button) => button.append(el("strong", item.title), el("span", item.detail)),
+		})),
+		state.preset,
+		"preset",
+		(value) => {
+			state.preset = value;
+			renderPresets();
+			changed();
+		},
+	);
+}
+
+const providerOf = (identity: string) => identity.slice(0, identity.indexOf("/"));
+
+function renderProviders(): void {
+	const select = id<HTMLSelectElement>("provider");
+	const providers = [...new Set((defaults?.models ?? []).map((model) => providerOf(model.identity)))].sort();
+	select.replaceChildren(
+		...["", ...providers].map((provider) => {
+			const option = el("option", provider || "Any provider");
+			option.value = provider;
+			return option;
+		}),
+	);
+	select.value = state.provider;
+}
+
+function matches(model: NewAgentModel): boolean {
+	if (state.provider && providerOf(model.identity) !== state.provider) return false;
+	const terms = state.find.toLowerCase().split(/\s+/u).filter(Boolean);
+	const haystack = `${model.identity} ${model.name ?? ""}`.toLowerCase();
+	return terms.every((term) => haystack.includes(term));
+}
+
+function renderModels(): void {
+	const container = id("models");
+	const models = (defaults?.models ?? []).filter(matches).sort((a, b) => a.identity.localeCompare(b.identity));
+	const items = [
+		{ value: "", build: (button: HTMLButtonElement) => button.append(el("code", "From the preset")) },
+		...models.map((model) => ({
+			value: model.identity,
+			build: (button: HTMLButtonElement) => {
+				button.append(el("code", model.identity));
+				if (model.name && model.name !== model.identity) button.append(el("span", model.name));
+				if (model.excluded) button.append(el("span", `advice: ${model.excluded}`, "advice"));
+			},
+		})),
+	];
+	radios(container, items, state.model, "model", (value) => {
+		state.model = value;
+		renderModels();
+		renderLevels();
+		changed();
+	});
+	if (!models.length) container.append(el("p", "No model matches.", "empty"));
+}
+
+function renderLevels(): void {
+	const model = defaults?.models?.find((entry) => entry.identity === state.model);
+	const levels = model?.levels?.length ? model.levels : LEVELS;
+	if (state.level && !levels.includes(state.level)) state.level = "";
+	radios(
+		id("levels"),
+		[
+			{ value: "", build: (button) => (button.textContent = "From preset") },
+			...levels.map((level) => ({ value: level, build: (button: HTMLButtonElement) => (button.textContent = level) })),
+		],
+		state.level,
+		"chip",
+		(value) => {
+			state.level = value;
+			renderLevels();
+			changed();
+		},
+	);
+}
+
+function changed(): void {
+	armedClose = false;
+	if (previewTimer) clearTimeout(previewTimer);
+	previewTimer = setTimeout(() => void preview(), 120);
+}
+
+async function preview(): Promise<void> {
+	if (!defaults) return;
+	const generation = ++previewGeneration;
+	try {
+		const result = (await call("preview", { values: values() })) as { runsAs: string; problem?: string };
+		if (generation !== previewGeneration) return;
+		id("runs").textContent = result.runsAs;
+		if (!busy) setStatus(result.problem ?? "", result.problem ? "error" : "");
+	} catch (error) {
+		if (generation === previewGeneration) setStatus(message(error), "error");
+	}
+}
+
+async function start(): Promise<void> {
+	if (busy || !defaults || closing) return;
+	busy = true;
+	submit.disabled = true;
+	setStatus("Starting the agent…");
+	try {
+		const result = (await call("start", { values: values() })) as { sessionId?: string; text: string };
+		showStarted(result);
+	} catch (error) {
+		setStatus(message(error), "error");
+	} finally {
+		busy = false;
+		submit.disabled = !defaults;
+	}
+}
+
+function showStarted(result: { sessionId?: string; text: string }): void {
+	form.hidden = true;
+	submit.hidden = true;
+	id("started").hidden = false;
+	id("started-title").textContent = task.value.trim() ? "Agent started" : "Idle agent created";
+	id("started-text").textContent = result.text;
+	setStatus(result.sessionId ? `Agent ${result.sessionId}` : "", "success");
+	id<HTMLButtonElement>("finish").focus();
+}
+
+function another(): void {
+	form.hidden = false;
+	submit.hidden = false;
+	id("started").hidden = true;
+	task.value = "";
+	setStatus("");
+	task.focus();
+	changed();
+}
+
+async function close(): Promise<void> {
+	if (closing) return;
+	closing = true;
+	try {
+		await call("close");
+	} catch {
+		closing = false;
+	}
+}
+
+/** Escape closes at once when nothing is typed; with a task typed, a second Escape closes. */
+let lastEscape = 0;
+function cancel(): void {
+	// The page's Escape key and the window's cancel action can both report one key press.
+	if (performance.now() - lastEscape < 150) return;
+	lastEscape = performance.now();
+	if (form.hidden || !task.value.trim() || armedClose) {
+		void close();
+		return;
+	}
+	armedClose = true;
+	setStatus("Press Esc again to close and discard this form.");
+}
+
+host.agentEvent = (event) => {
+	if (event.type === "cancel") cancel();
+	else if (event.type === "disconnected") {
+		defaults = undefined;
+		submit.disabled = true;
+		setStatus(`${event.reason} Close this window and run /agent new again.`, "error");
+	}
+};
+
+async function init(): Promise<void> {
+	try {
+		const result = (await call("init")) as { defaults: NewAgentDefaults };
+		defaults = result.defaults;
+		id("where").textContent = defaults.cwd;
+		text("cwd").value = defaults.cwd;
+		renderStart();
+		renderPresets();
+		renderProviders();
+		renderModels();
+		renderLevels();
+		submit.disabled = false;
+		await preview();
+	} catch (error) {
+		setStatus(message(error), "error");
+	} finally {
+		document.documentElement.dataset.ready = "true";
+		if (!check) await call("ready").catch(() => undefined);
+		task.focus();
+	}
+}
+
+form.addEventListener("input", (event) => {
+	const target = event.target as HTMLElement;
+	if (target.id === "find") {
+		state.find = (target as HTMLInputElement).value;
+		renderModels();
+		return;
+	}
+	changed();
+});
+id<HTMLSelectElement>("provider").addEventListener("change", (event) => {
+	state.provider = (event.target as HTMLSelectElement).value;
+	renderModels();
+});
+form.addEventListener("change", (event) => {
+	if ((event.target as HTMLElement).id === "trust") changed();
+});
+form.addEventListener("submit", (event) => event.preventDefault());
+submit.addEventListener("click", () => void start());
+id("close").addEventListener("click", () => void close());
+id("finish").addEventListener("click", () => void close());
+id("another").addEventListener("click", another);
+document.addEventListener("keydown", (event) => {
+	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !form.hidden) {
+		event.preventDefault();
+		void start();
+	} else if (event.key === "Escape") {
+		event.preventDefault();
+		cancel();
+	}
+});
+
+if (check)
+	host.__agentCheck = {
+		values,
+		set(name: string, value: string) {
+			const field = text(name);
+			field.value = value;
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		},
+		choose(group: "start" | "presets" | "models" | "levels", value: string) {
+			if (group === "models") id<HTMLDetailsElement>("custom").open = true;
+			id(group)
+				.querySelector<HTMLButtonElement>(`[data-value="${CSS.escape(value)}"]`)
+				?.click();
+		},
+		find(value: string) {
+			const field = text("find");
+			field.value = value;
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		},
+		preview,
+		start,
+		status: () => ({ text: status.textContent, kind: status.className }),
+		started: () => !id("started").hidden,
+		runs: () => id("runs").textContent,
+		snapshot: (name: string) => call("checkSnapshot", { name }),
+	};
+
+void init();

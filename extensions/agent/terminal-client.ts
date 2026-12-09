@@ -11,7 +11,7 @@ import {
 	hasTrustRequiringProjectResources,
 	initTheme,
 } from "@earendil-works/pi-coding-agent";
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, type Api, type Model } from "@earendil-works/pi-ai";
 import {
 	KeybindingsManager,
 	ProcessTerminal,
@@ -97,6 +97,8 @@ interface UnconfirmedTerminalInput {
 /** What independent creation needs from this process: a model catalogue and the trust facts for a cwd. */
 export interface TerminalCreation {
 	readonly catalog: PreferenceCatalog;
+	/** Models with configured credentials; absent where the catalogue cannot tell. */
+	available?(): Promise<readonly Model<Api>[]>;
 	validateModel(model: { provider: string; modelId: string }, level: string): string;
 	/** Whether `cwd` needs a trust decision that nothing has made yet. */
 	trustUndecided(cwd: string): boolean;
@@ -834,7 +836,7 @@ export function parseTerminalArgs(args: string[]): { session?: string; selectedT
 }
 
 /** The public services creation needs in this process: the configured catalogue and trust facts. */
-async function creationServices(agentDir: string): Promise<TerminalCreation | undefined> {
+export async function creationServices(agentDir: string): Promise<TerminalCreation | undefined> {
 	try {
 		const runtime = await ModelRuntime.create({
 			authPath: join(agentDir, "auth.json"),
@@ -846,6 +848,7 @@ async function creationServices(agentDir: string): Promise<TerminalCreation | un
 		return {
 			agentDir,
 			catalog: runtime,
+			available: () => runtime.getAvailable(),
 			validateModel: (model, level) => {
 				const selected = runtime.getModel(model.provider, model.modelId);
 				if (!selected) throw new Error(missingModelMessage(model, runtime.getError()));

@@ -39,7 +39,7 @@ import type { WorkingAgent } from "./footer.ts";
 import { workingKey, workingLines } from "./working-widget.ts";
 import { SPAWN_CHECK_IN, SPAWN_CREATION_KEYS, SPAWN_FIELDS, SpawnParameters, newAgentDefaults } from "./new-agent.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
-import { createAgentCommand, type AgentCommandAction } from "./command.ts";
+import { createAgentCommand, type AgentCommandAction, type AppOpening } from "./command.ts";
 import { THINKING_LEVELS, isThinkingLevel, missingModelMessage, parseConfigurationArguments } from "./configuration.ts";
 import { TIMER_DEADLINE_DESCRIPTION, TIMER_HOST_BOUNDARY } from "./timer-input.ts";
 import {
@@ -785,6 +785,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		);
 	});
 	let agentFigures = "";
+	/** "Agent app update" while the app's background install runs, beside the figures. */
+	let appUpdateText: string | undefined;
 	let workingAgents: readonly WorkingAgent[] = [];
 	let shownWorking = workingKey([]);
 	/** Agents in this session's scope that need intervention, with the sent-work targets they serve. */
@@ -844,13 +846,14 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		showWorking(ctx);
 		const sessionId = ctx.sessionManager.getSessionId();
 		const out = workOut(sessionId);
+		const update = appUpdateText ? ` · ${appUpdateText}` : "";
 		if (!agentFigures && !out) {
-			ctx.ui.setStatus("agent", undefined);
+			ctx.ui.setStatus("agent", appUpdateText);
 			return;
 		}
 		const glyph = out ? "●" : "○";
 		const mark = ctx.mode === "tui" ? ctx.ui.theme.fg(dotColour(sessionId, out), glyph) : glyph;
-		ctx.ui.setStatus("agent", `${mark} ${agentFigures || "agents"}`);
+		ctx.ui.setStatus("agent", `${mark} ${agentFigures || "agents"}${update}`);
 	};
 	/** A scheduled send is open from its schedule until the result of its delivery, which carries the same request ID. */
 	const recordScheduledSend = (ctx: ExtensionContext, outcome: unknown, requestId: string): void => {
@@ -1722,6 +1725,60 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		}),
 		cards.agent_reset,
 	);
+	const agentAppPath = () => join(process.env.PI_AGENT_DIR ?? getAgentDir(), "agent-app", "AgentApp.app");
+	let appUpdater: import("./app-update.ts").AgentAppUpdater | undefined;
+	const updateAgentApp = async (ctx: ExtensionContext, explicit: boolean) => {
+		const { AgentAppUpdater } = await import("./app-update.ts");
+		appUpdater ??= new AgentAppUpdater();
+		await appUpdater.check(
+			agentAppPath(),
+			{
+				notify: (text, level) => ctx.ui.notify(text, level),
+				status: (text) => {
+					appUpdateText = text;
+					showAgentCell(ctx);
+				},
+			},
+			explicit,
+		);
+	};
+	/** The Mac app over this Rex tab; anything that keeps it from opening leaves the terminal form. */
+	const openAgentApp = async (ctx: ExtensionContext): Promise<AppOpening> => {
+		if (process.platform !== "darwin") return { kind: "fallback" };
+		requireRegistration();
+		const [{ readAgentAppBuild }, launch] = await Promise.all([
+			import("./native/build.mts"),
+			import("./app-launch.ts"),
+		]);
+		const app = agentAppPath();
+		if (!(await readAgentAppBuild(app))) {
+			void updateAgentApp(ctx, true);
+			return {
+				kind: "fallback",
+				text: "The Agent app is not built yet; its build started. The terminal form opens this time.",
+			};
+		}
+		const origin = await launch.captureOrigin();
+		if (!origin) return { kind: "fallback" };
+		const result = await launch.openAppPane({
+			origin,
+			argv: launch.appArgv(app, {
+				owner: ctx.sessionManager.getSessionId(),
+				cwd: ctx.cwd,
+				agentDir: process.env.PI_AGENT_DIR ?? getAgentDir(),
+			}),
+			cwd: ctx.cwd,
+		});
+		if (result.outcome === "created")
+			return {
+				kind: "opened",
+				text: "Opened the New agent window over this tab. On a terminal-only client, use /agent new --terminal.",
+				level: "info",
+			};
+		// An uncertain opening may still show a window, so the form does not open beside it.
+		if (result.outcome === "uncertain") return { kind: "opened", text: result.detail, level: "warning" };
+		return { kind: "fallback", text: `${result.detail} The terminal form opens instead.` };
+	};
 	const command = createAgentCommand(
 		actions,
 		createAgentObservationSource({
@@ -1766,6 +1823,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 					models: ctx.modelRegistry.getAvailable(),
 					checkInMinutes: checkInMinutes(undefined, "operator"),
 				}),
+			openApp: (ctx) => openAgentApp(ctx),
 		},
 		(input, ctx) => collaborate({ ...input, origin: "operator" }, ctx),
 		async (ctx, page) => getManager().sessionFigures(ctx.sessionManager.getSessionId(), page),
@@ -1821,6 +1879,12 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			return;
 		}
 		operatorProvenance.bind(ctx);
+		if (
+			ctx.mode === "tui" &&
+			process.platform === "darwin" &&
+			(event.reason === "startup" || event.reason === "reload")
+		)
+			void updateAgentApp(ctx, false).catch(() => {});
 		await startPrimary(ctx, event.reason, retained);
 	});
 	async function startPrimary(

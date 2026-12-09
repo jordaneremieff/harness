@@ -58,11 +58,46 @@ such as `/agent configure @handle`, opens the target's form in the TUI.
 `/agent unbind <area>` removes only the binding. `/id` prints the session ID
 and copies it to the clipboard in interactive mode; RPC prints without copying.
 
+### New agent app
+
+On macOS in a Rex pane, `/agent new` without a task opens the Agent app in a float
+over the tab: a native window with a web page that holds the same options as the
+terminal form below. `/agent new --terminal` opens the terminal form instead, for a
+client that cannot show the Mac's windows, such as a phone. Outside Rex, off macOS,
+or while the app is not yet built, `/agent new` opens the terminal form.
+
+The app runs `app-backend.ts` with the Node of the Pi process that opened it. That
+backend speaks one JSON line per message on stdio and uses the attached terminal's
+controller, so creation takes `newAgentRequest` input and runs through the manager
+like any operator creation. The Pi session that opened the app is the creating owner,
+so the session's footer and working-agents widget include the agent. The first
+message goes to the new agent as operator input whose answer stays in the agent's own
+conversation; it does not wake the Pi session. Check-ins are not offered, because
+such an agent's answer has no session to wake. A directory with undecided project
+trust needs an explicit Trust or Do not trust choice.
+
+The app follows the [native app update rules](../../docs/conventions/native-app-updates.md):
+interactive starts and `/reload` on macOS compare `<agentDir>/agent-app/AgentApp.app`
+with the loaded sources and install in the background, and the footer cell reads
+`Agent app update` meanwhile. Build, test and the off-screen check:
+
+```sh
+node extensions/agent/native/build.mts build | install [app path] | test
+AgentApp --node <node> --backend <backend> --owner <id> --cwd <dir> --check --script <file.js> --out <dir>
+```
+
+The check renders the page in a transparent window that ignores the mouse, runs the
+script with `window.__agentCheck` (`set`, `choose`, `find`, `preview`, `start`,
+`status`, `started`, `runs`, `values`, `snapshot`), and writes `result.json` and
+snapshots in both appearances at a wide and a narrow width. Any backend that speaks
+the line protocol can serve it.
+
 ### New agent form
 
-In the TUI, `/agent new` without a task opens the New conversation form in the
-editor area. It needs no work view, so it fits a narrow terminal; `n` in the work
-view opens the same form. `/agent new <task>` starts at once with the defaults. The
+In the TUI, `/agent new --terminal`, or `/agent new` where the app cannot open,
+opens the New conversation form in the editor area. It needs no work view, so it fits
+a narrow terminal; `n` in the work view opens the same form. `/agent new <task>`
+starts at once with the defaults. The
 form offers the creation options of `agent_spawn` and `agent_brief` and checks
 them with the same schema and brief checks:
 

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>New agent</title>
+  <link rel="stylesheet" href="./styles/app.css">
+  <script type="module" src="./app/main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19.5c.9-3.4 3.4-5.2 6.5-5.2s5.6 1.8 6.5 5.2"/><path d="M19 4.5v3m-1.5-1.5h3"/></svg><strong id="title">New agent</strong></div>
+    <span id="where" class="where"></span>
+    <button id="close" type="button" class="icon" aria-label="Close" title="Close (⌘W)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m7 7 10 10m0-10L7 17"/></svg></button>
+  </header>
+  <main>
+    <form id="form" class="sheet" autocomplete="off" novalidate>
+      <section class="card">
+        <label class="field">
+          <span class="label">What should the agent do?</span>
+          <textarea id="task" rows="5" placeholder="Describe the task in your own words. Leave it empty to create an idle agent." spellcheck="true"></textarea>
+        </label>
+        <div class="field">
+          <span class="label" id="start-label">Start as</span>
+          <div id="start" class="chips" role="radiogroup" aria-labelledby="start-label"></div>
+          <p id="start-note" class="note"></p>
+        </div>
+        <div id="brief" class="brief" hidden>
+          <label class="field"><span class="label">Done when</span><textarea id="endCondition" rows="2" placeholder="How the agent knows the work is finished"></textarea></label>
+          <label class="field"><span class="label">Report</span><textarea id="result" rows="2" placeholder="What the final report contains"></textarea></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Model</h2>
+        <div id="presets" class="presets" role="radiogroup" aria-label="Preset"></div>
+        <details id="custom" class="custom">
+          <summary>Choose a model yourself</summary>
+          <div class="model-picker">
+            <div class="row">
+              <label class="field grow"><span class="label">Provider</span><select id="provider"></select></label>
+              <label class="field grow"><span class="label">Find</span><input id="find" type="search" placeholder="opus, gpt, glm…" spellcheck="false"></label>
+            </div>
+            <div id="models" class="models" role="radiogroup" aria-label="Model"></div>
+          </div>
+        </details>
+        <div class="field">
+          <span class="label" id="level-label">Reasoning</span>
+          <div id="levels" class="chips" role="radiogroup" aria-labelledby="level-label"></div>
+        </div>
+        <p class="runs"><span class="label">Runs as</span> <span id="runs">…</span></p>
+      </section>
+
+      <section class="card">
+        <h2>Identity</h2>
+        <div class="row">
+          <label class="field grow"><span class="label">Name</span><input id="name" type="text" placeholder="Optional display name"></label>
+          <label class="field grow"><span class="label">Handle</span><input id="handle" type="text" placeholder="@optional-handle" spellcheck="false"></label>
+        </div>
+        <p class="note">A handle names a standing agent. An existing handle is reused with its own settings.</p>
+        <label class="field"><span class="label">Role</span><textarea id="role" rows="2" placeholder="Saved on the agent's profile"></textarea></label>
+      </section>
+
+      <details class="card more">
+        <summary>Directory and trust</summary>
+        <label class="field"><span class="label">Directory</span><input id="cwd" type="text" spellcheck="false"></label>
+        <label class="field"><span class="label">Project files</span>
+          <select id="trust">
+            <option value="ask">Use the saved decision</option>
+            <option value="yes">Trust: load the directory's extensions and settings</option>
+            <option value="no">Do not trust: start without them</option>
+          </select>
+        </label>
+      </details>
+    </form>
+
+    <section id="started" class="sheet" hidden>
+      <div class="card done">
+        <h2 id="started-title">Agent started</h2>
+        <p id="started-text"></p>
+        <div class="actions"><button id="another" type="button">Start another</button><button id="finish" type="button" class="primary">Close</button></div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <p id="status" role="status" class="status"></p>
+    <button id="submit" type="button" class="primary" disabled>Start agent <kbd>⌘↩</kbd></button>
+  </footer>
+</body>
+</html>

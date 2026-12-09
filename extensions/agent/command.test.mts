@@ -8,7 +8,7 @@ import {
 	ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider, Editor, type TUI, visibleWidth } from "@earendil-works/pi-tui";
-import { type AgentViewWiring, createAgentCommand } from "./command.ts";
+import { type AgentCommandAction, type AgentViewWiring, createAgentCommand } from "./command.ts";
 import type { AgentConversationSummary } from "./dashboard-types.ts";
 import registerAgentExtension from "./index.ts";
 import { defined } from "./test-assertions.mts";
@@ -366,6 +366,66 @@ it("/agent new without a task opens the New form alone in the TUI, at phone widt
 		await handled;
 	}
 });
+it("/agent new opens the app where the host offers it, and the terminal form on fallback or with --terminal", async () => {
+	for (const [args, opening, expected] of [
+		[
+			"new",
+			{ kind: "opened", text: "Opened the window", level: "info" },
+			{ app: 1, form: false, notice: "Opened the window" },
+		],
+		["new", { kind: "fallback", text: "Not built yet" }, { app: 1, form: true, notice: "Not built yet" }],
+		["new --terminal", { kind: "opened", text: "unused", level: "info" }, { app: 0, form: true, notice: undefined }],
+	] as const) {
+		let apps = 0;
+		const notices: string[] = [];
+		const command = createAgentCommand([newAction()], source([row("one")]), {
+			...extras,
+			openApp: async () => {
+				apps++;
+				return opening;
+			},
+		});
+		let ui: { render(width: number): string[]; handleInput(data: string): void } | undefined;
+		let finish = () => {};
+		const ctx = {
+			mode: "tui",
+			hasUI: true,
+			sessionManager: { getSessionId: () => `app-${args}` },
+			ui: {
+				custom: async (
+					factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => typeof ui,
+				) =>
+					new Promise<void>((resolve) => {
+						finish = resolve;
+						ui = factory(
+							{ terminal: { rows: 30, columns: 60 }, requestRender() {} } as unknown as TUI,
+							theme,
+							keys,
+							resolve,
+						);
+					}),
+				notify: (text: string) => notices.push(text),
+			},
+		} as unknown as ExtensionCommandContext;
+		const handled = command.handler(args, ctx);
+		await turn();
+		await turn();
+		assert.equal(apps, expected.app, args);
+		assert.equal(ui !== undefined, expected.form, `${args}: ${JSON.stringify(opening)}`);
+		assert.equal(notices[0], expected.notice);
+		ui?.handleInput("\x1b");
+		finish();
+		await handled;
+	}
+});
+function newAction(): AgentCommandAction {
+	return {
+		name: "new",
+		description: "Start a new Durable agent",
+		args: [{ name: "task", rest: true, optional: true }],
+		run: async () => "created",
+	};
+}
 const page = rosterPage;
 function completionFixture(sessions: () => Promise<readonly AgentConversationSummary[]> = async () => rows) {
 	return createAgentCommand(

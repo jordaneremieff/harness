@@ -1,0 +1,132 @@
+import AgentAppCore
+import AppKit
+import NativePane
+import OSLog
+
+/// The pane: the native overlay over the Rex float that started the app, the page inside it and
+/// the backend behind it. The terminal shows a short status and closes the app on Ctrl-C.
+@MainActor
+final class AgentHost {
+    private let overlay = PaneOverlay(background: {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(srgbRed: 30 / 255, green: 32 / 255, blue: 40 / 255, alpha: 1)
+                : NSColor(srgbRed: 246 / 255, green: 247 / 255, blue: 250 / 255, alpha: 1)
+        }
+    }, logger: Logger(subsystem: "local.harness.agent-app", category: "pane"), eventDriven: true)
+    private let terminal: PaneTerminal?
+    let page: AgentPage
+    let backend: Backend
+    var capture: ((String) async throws -> Void)?
+    private var closing = false
+    private var wantsFocus = true
+
+    init(terminal: PaneTerminal?, backend: Backend.Launch, checkFrame: CGRect? = nil) throws {
+        self.terminal = terminal
+        self.backend = Backend(backend)
+        page = try AgentPage(frame: checkFrame ?? overlay.content.bounds, check: checkFrame != nil)
+        page.receive = { [weak self] op, fields in
+            guard let self else { throw AppFailure("This Agent app closed.") }
+            return try await self.handle(op, fields)
+        }
+        self.backend.onEvent = { [weak self] json in
+            Task { await self?.page.send("backend", ["json": json]) }
+        }
+        self.backend.onExit = { [weak self] reason in
+            Task { await self?.page.send("disconnected", ["reason": reason]) }
+        }
+    }
+
+    func start() throws {
+        try backend.start()
+        guard let terminal else { return }
+        overlay.ready = false
+        overlay.content.addSubview(page.view)
+        overlay.onChange = { [weak self] in self?.place() }
+        overlay.window.onClose = { [weak self] in self?.finish() }
+        overlay.window.onCancel = { [weak self] in Task { await self?.page.send("cancel") } }
+        page.onFailure = { [weak self] reason in
+            guard let self else { return }
+            self.overlay.ready = false
+            self.draw(reason)
+        }
+        terminal.onResize = { [weak self] in self?.overlay.anchor.refresh() }
+        terminal.onHangUp = { [weak self] in self?.finish() }
+        terminal.onTerminate = { [weak self] in self?.finish() }
+        terminal.onBytes = { [weak self] bytes in
+            guard let self else { return }
+            if bytes.contains(3) || bytes.contains(4) { finish() }
+            else { wantsFocus = true; place() }
+        }
+        terminal.enter()
+        terminal.start()
+        draw("Opening the agent window.")
+        overlay.start()
+        page.load()
+    }
+
+    private func draw(_ status: String) {
+        terminal?.draw(title: "New agent", identity: "Durable agent", status: status,
+                       keys: "Click or press a key to focus the window. Ctrl-C closes.", command: nil, marker: overlay.anchor.marker)
+    }
+
+    private func place() {
+        guard let terminal else { return }
+        terminal.drawMarker(overlay.anchor.marker)
+        if wantsFocus, overlay.window.isVisible {
+            wantsFocus = false
+            overlay.window.makeKeyAndOrderFront(nil)
+            overlay.window.makeFirstResponder(page.view)
+        }
+    }
+
+    private func handle(_ op: PageOperation, _ fields: [String: Any]) async throws -> String {
+        guard !closing else { throw AppFailure("This Agent app is closing.") }
+        switch op {
+        case .ready:
+            if terminal != nil { overlay.ready = true }
+            place()
+            return "{\"ok\":true}"
+        case .close:
+            guard terminal != nil else { throw AppFailure("The check owns this window's lifetime.") }
+            finish()
+            return "{\"ok\":true}"
+        case .checkSnapshot:
+            guard let capture, let name = fields["name"] as? String else { throw AppFailure("Snapshot unavailable.") }
+            try await capture(name)
+            return "{\"ok\":true}"
+        default:
+            return try await backend.request(op.rawValue, fields)
+        }
+    }
+
+    func finishCheck() { closing = true; backend.stop() }
+
+    private func finish() {
+        guard !closing else { return }
+        closing = true
+        backend.stop()
+        overlay.releaseFocus()
+        overlay.stop()
+        let deadline = DispatchTime.now() + .milliseconds(600)
+        terminal?.leave(before: deadline)
+        DispatchQueue.main.asyncAfter(deadline: deadline) { exit(0) }
+    }
+
+    static func menu() -> NSMenu {
+        let menu = NSMenu()
+        let app = NSMenu()
+        let appItem = NSMenuItem()
+        appItem.submenu = app
+        menu.addItem(appItem)
+        app.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = NSMenu(title: "Edit")
+        let editItem = NSMenuItem()
+        editItem.submenu = edit
+        menu.addItem(editItem)
+        for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+            edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
+        }
+        return menu
+    }
+}
