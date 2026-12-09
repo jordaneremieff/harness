@@ -58,6 +58,8 @@ const state = { start: "message", preset: "", model: "", level: "", provider: ""
 let defaults: NewAgentDefaults | undefined;
 let busy = false;
 let ended = false;
+/** Why the backend ended, kept for whichever view shows next. */
+let endedText = "";
 let closing = false;
 let armedClose = false;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -103,7 +105,12 @@ function radios(
 		const chosen = item.value === current;
 		button.setAttribute("aria-checked", String(chosen));
 		button.tabIndex = chosen ? 0 : -1;
-		button.addEventListener("click", () => choose(item.value));
+		button.addEventListener("click", () => {
+			const focused = document.activeElement === button;
+			choose(item.value);
+			// The group renders anew; the chosen button keeps the keyboard focus the old one had.
+			if (focused) container.querySelector<HTMLButtonElement>(`[data-value="${CSS.escape(item.value)}"]`)?.focus();
+		});
 		container.append(button);
 		return button;
 	});
@@ -188,6 +195,12 @@ function matches(model: NewAgentModel): boolean {
 function renderModels(): void {
 	const container = id("models");
 	const models = (defaults?.models ?? []).filter(matches).sort((a, b) => a.identity.localeCompare(b.identity));
+	// A choice the list no longer shows is not kept: Start uses only what the operator can see.
+	if (state.model && !models.some((model) => model.identity === state.model)) {
+		state.model = "";
+		renderLevels();
+		changed();
+	}
 	const items = [
 		{ value: "", build: (button: HTMLButtonElement) => button.append(el("code", "From the preset")) },
 		...models.map((model) => ({
@@ -259,13 +272,15 @@ async function start(): Promise<void> {
 	busy = true;
 	submit.disabled = true;
 	setStatus("Starting the agent…");
+	// The page shows what this start carried, even if the fields change while it runs.
+	const startedWith = { task: task.value, name: text("name").value };
 	try {
 		const result = (await call("start", { values: values() })) as {
 			sessionId?: string;
 			text: string;
 			unconfirmed?: boolean;
 		};
-		showStarted(result);
+		showStarted(result, startedWith);
 	} catch (error) {
 		if (!ended) setStatus(message(error), "error");
 		revealPlace(message(error));
@@ -282,7 +297,10 @@ const transcript = id<HTMLOListElement>("transcript");
 const messageBox = id<HTMLTextAreaElement>("message");
 
 /** After a start, the window holds the new agent's conversation. */
-function showStarted(result: { sessionId?: string; text: string; unconfirmed?: boolean }): void {
+function showStarted(
+	result: { sessionId?: string; text: string; unconfirmed?: boolean },
+	sent: { task: string; name: string },
+): void {
 	if (!result.sessionId) {
 		setStatus(result.text, "success");
 		return;
@@ -293,9 +311,12 @@ function showStarted(result: { sessionId?: string; text: string; unconfirmed?: b
 	document.body.dataset.view = "session";
 	id("title").textContent = "Agent";
 	id("receipt").textContent = result.text;
-	id("agent-name").textContent = text("name").value.trim() || task.value.trim().split("\n")[0] || "New agent";
+	id("agent-name").textContent = sent.name.trim() || sent.task.trim().split("\n")[0] || "New agent";
+	id("agent-model").textContent = result.sessionId;
+	id("agent-state").textContent = "";
+	delete id("agent-state").dataset.busy;
 	watching = result.sessionId;
-	if (result.unconfirmed) messageBox.value = task.value;
+	if (result.unconfirmed) messageBox.value = sent.task;
 	transcript.replaceChildren(el("li", "Opening the conversation…", "earlier"));
 	messageBox.focus();
 	void call("watch", { sessionId: result.sessionId }).catch((error) => {
@@ -333,7 +354,7 @@ function reconcile(nodes: HTMLLIElement[]): void {
 }
 
 function renderConversation(conversation: AppConversation): void {
-	if (conversation.sessionId !== watching) return;
+	if (ended || conversation.sessionId !== watching) return;
 	lastConversation = conversation;
 	const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
 	const nodes: HTMLLIElement[] = conversation.items.map(itemNode);
@@ -363,6 +384,7 @@ function showEnded(reason: string): void {
 	defaults = undefined;
 	submit.disabled = true;
 	const text = `${reason} Close this window and run /agent new again; the agent keeps working.`;
+	endedText = text;
 	if (form.hidden) {
 		id("receipt").textContent = text;
 		const state = id("agent-state");
@@ -380,13 +402,15 @@ async function sendMessage(): Promise<void> {
 	const button = id<HTMLButtonElement>("send");
 	button.disabled = true;
 	const steer = id<HTMLInputElement>("steer").checked;
+	const draft = messageBox.value;
 	try {
 		const result = (await call("send", {
 			sessionId: watching,
-			text: messageBox.value,
+			text: draft,
 			mode: steer ? "steer" : "followUp",
 		})) as { text: string };
-		messageBox.value = "";
+		// Text typed while the message was on its way stays in the box.
+		if (messageBox.value === draft) messageBox.value = "";
 		id("receipt").textContent = result.text;
 	} catch (error) {
 		id("receipt").textContent = `Not sent; your message stays here. ${message(error)}`;
@@ -407,20 +431,48 @@ async function stopWork(): Promise<void> {
 	}
 }
 
+/** Back to an empty form: every field at its default, and the old conversation no longer read. */
 function another(): void {
+	if (watching && !ended) void call("unwatch").catch(() => undefined);
 	form.hidden = false;
 	submit.hidden = false;
 	id("session").hidden = true;
 	delete document.body.dataset.view;
 	id("title").textContent = "New agent";
+	id("agent-model").textContent = "";
 	watching = undefined;
 	lastConversation = undefined;
-	for (const name of ["name", "handle", "role", "endCondition", "result"]) text(name).value = "";
+	for (const name of ["name", "handle", "role", "endCondition", "result", "find"]) text(name).value = "";
+	text("cwd").value = defaults?.cwd ?? text("cwd").value;
+	text("trust").value = "ask";
+	id<HTMLInputElement>("steer").checked = false;
+	Object.assign(state, { start: "message", preset: "", model: "", level: "", provider: "", find: "" });
+	if (defaults) {
+		renderStart();
+		renderPresets();
+		renderProviders();
+		renderModels();
+		renderLevels();
+	}
 	task.value = "";
 	messageBox.value = "";
-	setStatus("");
+	if (ended) setStatus(endedText, "error");
+	else setStatus("");
 	task.focus();
 	changed();
+}
+
+/** True when any field of the form differs from its default. */
+function formDraft(): boolean {
+	const now = values();
+	return (
+		Object.entries(now).some(
+			([key, value]) => key !== "cwd" && key !== "trust" && key !== "start" && value.trim() !== "",
+		) ||
+		now.start !== "message" ||
+		now.trust !== "ask" ||
+		(defaults !== undefined && now.cwd !== defaults.cwd)
+	);
 }
 
 async function close(): Promise<void> {
@@ -439,8 +491,8 @@ function cancel(): void {
 	// The page's Escape key and the window's cancel action can both report one key press.
 	if (performance.now() - lastEscape < 150) return;
 	lastEscape = performance.now();
-	const draft = form.hidden ? messageBox.value : task.value;
-	if (!draft.trim() || armedClose) {
+	const draft = form.hidden ? messageBox.value.trim() !== "" : formDraft();
+	if (!draft || armedClose) {
 		void close();
 		return;
 	}
@@ -508,6 +560,7 @@ id<HTMLSelectElement>("preset").addEventListener("change", (event) => {
 id<HTMLSelectElement>("provider").addEventListener("change", (event) => {
 	state.provider = (event.target as HTMLSelectElement).value;
 	renderModels();
+	changed();
 });
 form.addEventListener("change", (event) => {
 	if ((event.target as HTMLElement).id === "trust") changed();

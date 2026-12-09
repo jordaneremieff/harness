@@ -33,6 +33,20 @@ const runHelper: Helper = (program, verb, input) =>
 		child.stdin?.end(input === undefined ? undefined : JSON.stringify(input));
 	});
 
+/**
+ * Settings of this process that a float would not inherit: Rex starts it from the login shell.
+ * The harness document, the Agent extension's own overrides and the managed Pi install.
+ */
+const FORWARDED = /^PI_(?:HARNESS_FILE|MANAGED_INSTALL_ROOT|AGENT_[A-Z_]+)$/u;
+
+export function forwardedEnvironment(env: NodeJS.ProcessEnv = process.env): string[] {
+	return Object.entries(env)
+		.filter(([name, value]) => FORWARDED.test(name) && value !== undefined && !value.includes("\0"))
+		.sort(([a], [b]) => a.localeCompare(b))
+		.slice(0, 16)
+		.flatMap(([name, value]) => ["--env", `${name}=${value}`]);
+}
+
 /** The installed app's program and its arguments: Pi's own Node runs the backend from the loaded package. */
 export function appArgv(
 	app: string,
@@ -51,6 +65,7 @@ export function appArgv(
 		"--agent-dir",
 		launch.agentDir,
 		...(launch.sessionsDir === undefined ? [] : ["--sessions-dir", launch.sessionsDir]),
+		...forwardedEnvironment(),
 	];
 }
 

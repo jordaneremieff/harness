@@ -99,6 +99,13 @@ it("an excluded model is advice, and carries the operator's own choice only unde
 	);
 	assert.match(expectedExecution({ model: "router/cheap" }, defaults), /advice: excluded provider/u);
 	assert.equal(expectedExecution({}, defaults), "codex/sol · high reasoning · preset worker");
+	const checkIn = { ...defaults, presets: [{ name: "worker", model: "codex/sol", checkInMinutes: 30 }] };
+	assert.match(expectedExecution({ task: "x" }, checkIn), /check-in 30 min/u);
+	assert.doesNotMatch(
+		expectedExecution({ task: "x" }, { ...checkIn, unsupported: ["checkIn"] }),
+		/check-in/u,
+		"a host that applies no check-in does not announce one",
+	);
 	assert.equal(
 		expectedExecution({ model: "anthropic/opus" }, defaults),
 		"anthropic/opus · off reasoning · chosen",

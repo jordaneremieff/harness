@@ -38,11 +38,18 @@ private final class Application: NSObject, NSApplicationDelegate {
 /// `--check --script <abs> --out <abs>`.
 private func parse(_ args: [String]) -> Application.Mode? {
     var values: [String: String] = [:]
+    var environment: [String: String] = [:]
     var check = false
     var index = 0
     while index < args.count {
         let name = args[index]
         if name == "--check" { check = true; index += 1; continue }
+        if name == "--env", index + 1 < args.count, let equals = args[index + 1].firstIndex(of: "="),
+           args[index + 1].hasPrefix("PI_"), environment.count < 16 {
+            environment[String(args[index + 1][..<equals])] = String(args[index + 1][args[index + 1].index(after: equals)...])
+            index += 2
+            continue
+        }
         guard ["--node", "--backend", "--owner", "--cwd", "--agent-dir", "--sessions-dir", "--script", "--out"].contains(name),
               index + 1 < args.count, values[name] == nil else { return nil }
         values[name] = args[index + 1]
@@ -52,7 +59,7 @@ private func parse(_ args: [String]) -> Application.Mode? {
     guard absolute.allSatisfy({ values[$0].map { $0.hasPrefix("/") } ?? true }),
           let node = values["--node"], let script = values["--backend"], let owner = values["--owner"],
           let cwd = values["--cwd"], !owner.isEmpty else { return nil }
-    let launch = Backend.Launch(node: node, script: script, owner: owner, cwd: cwd, agentDir: values["--agent-dir"], sessionsDir: values["--sessions-dir"])
+    let launch = Backend.Launch(node: node, script: script, owner: owner, cwd: cwd, agentDir: values["--agent-dir"], sessionsDir: values["--sessions-dir"], environment: environment)
     if check {
         guard let file = values["--script"], let out = values["--out"] else { return nil }
         return .check(launch, script: URL(fileURLWithPath: file), output: URL(fileURLWithPath: out, isDirectory: true))
@@ -63,7 +70,7 @@ private func parse(_ args: [String]) -> Application.Mode? {
 @MainActor
 private func run() {
     guard let mode = parse(Array(CommandLine.arguments.dropFirst())) else {
-        FileHandle.standardError.write(Data("Usage: AgentApp --node <path> --backend <path> --owner <session> --cwd <path> [--agent-dir <path>] [--sessions-dir <path>] [--check --script <file.js> --out <directory>]\n".utf8))
+        FileHandle.standardError.write(Data("Usage: AgentApp --node <path> --backend <path> --owner <session> --cwd <path> [--agent-dir <path>] [--sessions-dir <path>] [--env PI_NAME=value]... [--check --script <file.js> --out <directory>]\n".utf8))
         exit(2)
     }
     let app = NSApplication.shared

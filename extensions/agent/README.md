@@ -70,7 +70,9 @@ client that cannot show the Mac's windows, such as a phone; `/agent new --termin
 or while the app is not yet built, `/agent new` opens the terminal form.
 
 The app runs `app-backend.ts` with the Node of the Pi process that opened it, with
-that process's agent directory and, when set, its `PI_AGENT_SESSIONS_DIR`. That
+that process's agent directory and its `PI_HARNESS_FILE`, `PI_MANAGED_INSTALL_ROOT`
+and `PI_AGENT_*` values; a float starts from the login shell and would not carry
+them. That
 backend speaks one JSON line per message on stdio, split at newline only, and uses
 the attached terminal's controller, so creation takes `newAgentRequest` input and runs through the manager
 like any operator creation. The Pi session that opened the app is the creating owner,
@@ -84,7 +86,7 @@ After Start, the window holds the new agent's conversation: its messages, tool c
 and results by name with a short excerpt, the partial answer while it streams, and
 whether it works, idles or waits. A message box sends operator input; "Correct the
 current work" sends it as a steer. Stop requests a stop of the current work. New
-agent returns to an empty form. Closing the window leaves the agent working; a start
+agent returns to an empty form and stops reading the old conversation. Closing the window leaves the agent working; a start
 or message already sent still finishes, for up to 20 seconds. The view reads the
 Agent extension's own observation without becoming the writer: the stored
 transcript first, then live frames from the agent's host at most about seven times

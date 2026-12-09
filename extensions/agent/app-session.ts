@@ -13,7 +13,7 @@ import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new
 import type { TerminalController, TerminalCreation } from "./terminal-client.ts";
 
 /** Operations the page may ask for. Anything else is refused. */
-export const APP_OPERATIONS = ["init", "preview", "start", "watch", "send", "stop"] as const;
+export const APP_OPERATIONS = ["init", "preview", "start", "watch", "unwatch", "send", "stop"] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
 export interface AppRequest {
@@ -152,6 +152,9 @@ export class AppSession {
 				return this.watch(identity(request.sessionId));
 			case "send":
 				return this.send(identity(request.sessionId), request.text, request.mode);
+			case "unwatch":
+				this.unwatch();
+				return {};
 			case "stop":
 				return this.stop(identity(request.sessionId));
 		}

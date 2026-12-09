@@ -36,8 +36,11 @@ final class AgentHost {
             let previous = self.events
             self.events = Task { await previous?.value; await self.page.send("backend", ["json": json]) }
         }
+        // The exit notice follows the events the backend wrote before it ended.
         self.backend.onExit = { [weak self] reason in
-            Task { await self?.page.send("disconnected", ["reason": reason]) }
+            guard let self else { return }
+            let previous = self.events
+            self.events = Task { await previous?.value; await self.page.send("disconnected", ["reason": reason]) }
         }
     }
 

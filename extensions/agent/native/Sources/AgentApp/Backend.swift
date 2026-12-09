@@ -17,6 +17,8 @@ final class Backend {
         let cwd: String
         let agentDir: String?
         let sessionsDir: String?
+        /// Settings of the opening Pi process, which the float's login shell does not carry.
+        var environment: [String: String] = [:]
     }
 
     var onEvent: ((String) -> Void)?
@@ -38,6 +40,7 @@ final class Backend {
         if let sessionsDir = launch.sessionsDir { arguments += ["--sessions-dir", sessionsDir] }
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: launch.cwd, isDirectory: true)
+        process.environment = ProcessInfo.processInfo.environment.merging(launch.environment) { _, given in given }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
@@ -57,7 +60,8 @@ final class Backend {
         }
         process.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(status) } }
+            let signalled = process.terminationReason == .uncaughtSignal
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ended(status, signalled: signalled) } }
         }
         try process.run()
     }
@@ -121,19 +125,20 @@ final class Backend {
         FileHandle.standardError.write(bytes)
     }
 
-    private func ended(_ status: Int32) {
+    private func ended(_ status: Int32, signalled: Bool = false) {
         exited = true
         output.fileHandleForReading.readabilityHandler = nil
         errors.fileHandleForReading.readabilityHandler = nil
-        let failure = AppFailure(exitText(status))
+        let text = exitText(status, signalled: signalled)
+        let failure = AppFailure(text)
         for continuation in waiting.values { continuation.resume(throwing: failure) }
         waiting.removeAll()
-        onExit?(exitText(status))
+        onExit?(text)
     }
 
-    private func exitText(_ status: Int32? = nil) -> String {
+    private func exitText(_ status: Int32? = nil, signalled: Bool = false) -> String {
         let detail = lastError.trimmingCharacters(in: .whitespacesAndNewlines)
-        let code = status.map { " (exit \($0))" } ?? ""
+        let code = status.map { signalled ? " (signal \($0))" : " (exit \($0))" } ?? ""
         return "The agent backend ended\(code).\(detail.isEmpty ? "" : " " + detail)"
     }
 }

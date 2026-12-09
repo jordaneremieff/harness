@@ -21,7 +21,7 @@ import Testing
 
 @Test func pageOperationsSeparateLocalFromBackend() {
     #expect(PageOperation.ready.local && PageOperation.close.local && PageOperation.checkSnapshot.local)
-    #expect(!PageOperation.start.local && !PageOperation.`init`.local)
+    #expect(!PageOperation.start.local && !PageOperation.`init`.local && !PageOperation.unwatch.local)
     #expect(PageOperation(rawValue: "spawn") == nil)
 }
 

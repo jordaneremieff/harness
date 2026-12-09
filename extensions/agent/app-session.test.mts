@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { it } from "node:test";
-import { APP_BOUNDS, appArgv, captureOrigin, openAppPane } from "./app-launch.ts";
+import { APP_BOUNDS, appArgv, captureOrigin, forwardedEnvironment, openAppPane } from "./app-launch.ts";
 import { appConversation, VIEW_ITEMS } from "./app-conversation.ts";
 import { AppSession, parseAppRequest, RequestLines } from "./app-session.ts";
 import type { NewAgentDefaults } from "./new-agent.ts";
@@ -120,7 +120,19 @@ it("the app opens as one float over the invoking tab, with Pi's Node running the
 	assert.equal(argv[0], "/apps/AgentApp.app/Contents/MacOS/AgentApp");
 	assert.deepEqual(argv.slice(1, 3), ["--node", process.execPath]);
 	assert.match(argv[4] ?? "", /extensions\/agent\/app-backend\.ts$/u);
-	assert.deepEqual(argv.slice(5), ["--owner", "s-1", "--cwd", "/work", "--agent-dir", "/agent"]);
+	assert.deepEqual(argv.slice(5, 11), ["--owner", "s-1", "--cwd", "/work", "--agent-dir", "/agent"]);
+	assert.deepEqual(argv.slice(11), forwardedEnvironment(), "this process's harness settings go with the launch");
+	assert.deepEqual(
+		forwardedEnvironment({
+			PI_HARNESS_FILE: "/h.json",
+			PI_AGENT_PRESETS: "{}",
+			PI_BRAVE_API_KEY: "secret",
+			PI_MANAGED_INSTALL_ROOT: "/pi",
+			HOME: "/home",
+		}),
+		["--env", "PI_AGENT_PRESETS={}", "--env", "PI_HARNESS_FILE=/h.json", "--env", "PI_MANAGED_INSTALL_ROOT=/pi"],
+		"only the harness document, the Agent settings and the Pi install travel; other values stay",
+	);
 	const calls: Array<{ verb: string; input?: object }> = [];
 	const origin = { version: 1, exact: { blockId: "b" } };
 	const helper = async (_program: string, verb: "capture" | "float", input?: object) => {
@@ -303,8 +315,9 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 			["refresh", "agent-1"],
 			["abort", { sessionId: "agent-1" }],
 		]);
-		app.unwatch();
-		assert.equal(listeners.size, 0);
+		await app.handle(JSON.stringify({ id: 5, op: "unwatch" }));
+		assert.deepEqual(lines.at(-1), { id: 5, ok: true, result: {} });
+		assert.equal(listeners.size, 0, "the page ends the watch when it leaves the conversation");
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
 	}

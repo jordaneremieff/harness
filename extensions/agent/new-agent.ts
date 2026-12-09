@@ -220,7 +220,7 @@ export function newAgentRequest(values: Readonly<Record<string, string>>, defaul
 /** The model and reasoning that creation is expected to select, in the order agent_spawn resolves them. */
 export function expectedExecution(
 	values: Readonly<Record<string, string>>,
-	defaults: Pick<NewAgentDefaults, "presets" | "preset" | "models">,
+	defaults: Pick<NewAgentDefaults, "presets" | "preset" | "models" | "unsupported">,
 ): string {
 	const presetName = text(values.preset) || (text(values.model) ? "" : (defaults.preset ?? ""));
 	const preset = defaults.presets.find((entry) => entry.name === presetName);
@@ -229,7 +229,10 @@ export function expectedExecution(
 	if (!model) return `The workspace's configured model · ${thinking} reasoning`;
 	const source = text(values.model) ? "chosen" : `preset ${preset?.name}`;
 	const advice = defaults.models?.find((entry) => entry.identity === model)?.excluded;
-	const checkIn = text(values.checkInMinutes) || (text(values.task) ? preset?.checkInMinutes : undefined);
+	// A host that cannot apply a check-in at creation applies none, a preset's included.
+	const checkIn = defaults.unsupported?.includes("checkIn")
+		? undefined
+		: text(values.checkInMinutes) || (text(values.task) ? preset?.checkInMinutes : undefined);
 	return `${model} · ${thinking} reasoning · ${source}${checkIn ? ` · check-in ${checkIn} min` : ""}${advice ? ` · advice: ${advice}` : ""}`;
 }
 
