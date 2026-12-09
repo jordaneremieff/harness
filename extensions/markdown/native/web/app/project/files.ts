@@ -14,6 +14,7 @@
 			scroller = get("#files-scroll"),
 			head = get("#files-head"),
 			body = get("#files-lines"),
+			outdatedSlot = get("#files-outdated"),
 			notices = api.createProjectNotices(get("#files-notices"));
 		const lines = api.createProjectLines(scroller, body);
 		const view: ProjectTreeView = { expanded: new Set(), collapsed: new Set(), terms: [] };
@@ -44,11 +45,19 @@
 				el("span", { class: "name" }, node.name),
 				node.status === "new" ? el("span", { class: "tag-new" }, "new") : "",
 			);
+			countComments(item, node);
 			item.style.setProperty("--depth", String(row.depth));
 			if (node.kind === "dir") item.setAttribute("aria-expanded", String(row.open));
 			if (index === active) item.dataset.active = "";
 			if (changed.has(node.path)) item.dataset.changed = "";
 			return item;
+		}
+		/** The open and pending comments on a file, after its name. */
+		function countComments(item: HTMLElement, node: ProjectTreeNode) {
+			const count = node.kind === "file" ? ctx.review.count(node.path) : 0;
+			if (!count) return;
+			item.dataset.commentCount = String(count);
+			item.append(el("span", { class: "comment-count", "aria-label": `${count} comments` }, String(count)));
 		}
 		const list = api.createProjectList(treeBox, drawRow);
 
@@ -200,6 +209,20 @@
 			body.style.setProperty("--digits", String(String(texts.length).length));
 			lines.set(texts.length, (index) => api.projectCodeLine(index + 1, model.segments(tokens(index))));
 		}
+		// Comments on the shown file: under their last line, or at the top when the file changed since.
+		const surface: ProjectReviewSurface = {
+			view: () => (current ? { subject: "file", path: current.path, digests: { file: current.digest } } : null),
+			sideLines: async () => texts.map((text, index) => ({ number: index + 1, text })),
+			reveal(_side, line) {
+				if (line === null || line > texts.length) scroller.scrollTop = 0;
+				else lines.reveal(line - 1, "centre");
+			},
+		};
+		lines.decorate((index) => ctx.review.under(surface, "file", index + 1, index + 1));
+		ctx.review.attach(surface, body);
+		function drawOutdated() {
+			outdatedSlot.replaceChildren(ctx.review.outdated(surface) ?? "");
+		}
 		function draw(reply: ProjectFileReply, line?: number) {
 			current = reply;
 			texts = [];
@@ -207,6 +230,7 @@
 			drawHead(reply);
 			if (reply.state === "text") drawText(reply);
 			else drawState(reply);
+			drawOutdated();
 			scroller.scrollTop = 0;
 			if (line) lines.reveal(line - 1, "centre");
 			list.redraw();
@@ -336,8 +360,14 @@
 				head.replaceChildren();
 				lines.set(0, () => el("div"));
 				body.replaceChildren();
+				outdatedSlot.replaceChildren();
 				notices.clear();
 				list.set(0);
+			},
+			comments() {
+				list.redraw();
+				lines.redecorate();
+				drawOutdated();
 			},
 		};
 		return part;

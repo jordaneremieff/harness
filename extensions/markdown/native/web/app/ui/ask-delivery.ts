@@ -38,19 +38,22 @@
 			message.state === "sending" || message.state === "failed" || (message.state === "unknown" && message.retryable)
 		);
 	}
-	api.createAskDelivery = (sessions, version, request) => {
+	api.createAskDelivery = <
+		O extends { documentKey: string; threads: ReaderThread[] },
+		V extends ReaderAskDeliveryVersion,
+	>(
+		sessions: ReaderAskDeliverySessions<O, V>,
+		version: () => V | undefined,
+		request: (packet: Record<string, unknown>) => Promise<ReaderPromptReceipt>,
+	) => {
+		type Delivery = { owner: O; thread: ReaderThread; message: ReaderAskMessage };
 		const inFlight = new WeakSet<ReaderAskMessage>();
-		function current(owner: ReaderAskDocument) {
+		function current(owner: O) {
 			if (owner !== sessions.shown) return undefined;
 			const base = version();
 			return base?.documentKey === owner.documentKey ? base : undefined;
 		}
-		async function attempt(
-			delivery: ReaderAskDelivery,
-			base: ReaderPromptVersion,
-			allowRebase: boolean,
-			replay: boolean,
-		): Promise<void> {
+		async function attempt(delivery: Delivery, base: V, allowRebase: boolean, replay: boolean): Promise<void> {
 			const { owner, thread, message } = delivery;
 			const packet = sessions.packet(thread, message, base);
 			const receipt = await request(packet);
@@ -63,17 +66,13 @@
 			}
 			receiveReceipt(message, receipt, replay);
 		}
-		function registeredDelivery(owner: ReaderAskDocument, thread: ReaderThread, message: ReaderAskMessage) {
+		function registeredDelivery(owner: O, thread: ReaderThread, message: ReaderAskMessage) {
 			const registered = sessions.delivery(message.requestId, thread.threadId);
 			const same = registered?.owner === owner && registered.thread === thread && registered.message === message;
 			return same && owner.threads.includes(thread) ? registered : undefined;
 		}
 		// The result names why a message stayed in the page, so the card can say so.
-		async function submit(
-			owner: ReaderAskDocument,
-			thread: ReaderThread,
-			message: ReaderAskMessage,
-		): Promise<ReaderAskSubmission> {
+		async function submit(owner: O, thread: ReaderThread, message: ReaderAskMessage): Promise<ReaderAskSubmission> {
 			const registered = registeredDelivery(owner, thread, message);
 			if (!registered) return "unregistered";
 			const base = current(owner);
@@ -83,7 +82,7 @@
 			await start(registered, base);
 			return "attempted";
 		}
-		async function start(registered: ReaderAskDelivery, base: ReaderPromptVersion) {
+		async function start(registered: Delivery, base: V) {
 			const { message } = registered;
 			inFlight.add(message);
 			const replay = message.state === "unknown";

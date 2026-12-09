@@ -6,6 +6,8 @@
 		count: number;
 		el: HTMLElement;
 		filled: boolean;
+		/** The line elements in order; rows under a line, such as comments, sit between them. */
+		rows: HTMLElement[];
 	}
 	// Long text as chunks of lines. A chunk holds an estimated height until it nears the view, and
 	// then its lines; a chunk that fills above the view moves the scroll by its growth, so the lines
@@ -13,6 +15,7 @@
 	api.createProjectLines = (scroller, container) => {
 		let chunks: Chunk[] = [],
 			render: (index: number) => HTMLElement = () => document.createElement("div"),
+			extras: (index: number) => HTMLElement[] = () => [],
 			count = 0;
 		const observer = new IntersectionObserver(
 			(entries) => {
@@ -35,16 +38,43 @@
 				above = before.bottom <= viewTop() + 1;
 			const rows: HTMLElement[] = [];
 			for (let i = 0; i < chunk.count; i++) rows.push(render(chunk.start + i));
-			chunk.el.replaceChildren(...rows);
+			chunk.rows = rows;
+			chunk.el.replaceChildren(...rows.flatMap((row, i) => [row, ...extras(chunk.start + i)]));
 			chunk.el.style.removeProperty("height");
 			chunk.filled = true;
 			const delta = chunk.el.getBoundingClientRect().height - before.height;
 			if (above && delta) scroller.scrollTop += delta;
 		}
+		/** The nodes from one line up to the next line: the line and the rows under it. */
+		function removeFrom(node: Node | null, stop: Node | null) {
+			while (node && node !== stop) {
+				const next: Node | null = node.nextSibling;
+				node.parentNode?.removeChild(node);
+				node = next;
+			}
+		}
 		function swap(chunk: Chunk, at: number, remove: number, elements: HTMLElement[]) {
-			const first = chunk.el.children[at] as HTMLElement;
-			for (let i = 1; i < remove; i++) chunk.el.children[at + 1]?.remove();
-			first.replaceWith(...elements);
+			const stop = chunk.rows[at + remove] ?? null;
+			removeFrom(chunk.rows[at], stop);
+			chunk.rows.splice(at, remove, ...elements);
+			const nodes = elements.flatMap((row, i) => [row, ...extras(chunk.start + at + i)]);
+			if (stop) for (const node of nodes) chunk.el.insertBefore(node, stop);
+			else chunk.el.append(...nodes);
+		}
+		/** Puts the rows under one line in place, moving none that already stand there. */
+		function settle(chunk: Chunk, at: number) {
+			const row = chunk.rows[at],
+				stop = chunk.rows[at + 1] ?? null,
+				wanted = extras(chunk.start + at);
+			let node = row.nextSibling,
+				same = true;
+			for (const extra of wanted) {
+				same &&= node === extra;
+				node = node?.nextSibling ?? null;
+			}
+			if (same && node === stop) return;
+			removeFrom(row.nextSibling, stop);
+			for (const extra of wanted) chunk.el.insertBefore(extra, stop);
 		}
 		function estimate(chunk: Chunk) {
 			chunk.el.style.height = `${chunk.count * lineHeight()}px`;
@@ -63,7 +93,7 @@
 			if (index < 0 || index >= count) return null;
 			const chunk = chunkOf(index);
 			fill(chunk);
-			return chunk.el.children[index - chunk.start] as HTMLElement;
+			return chunk.rows[index - chunk.start];
 		}
 		function firstChunk(top: number) {
 			let low = 0,
@@ -88,7 +118,7 @@
 				for (let start = 0; start < total; start += CHUNK) {
 					const el = document.createElement("div");
 					el.className = "chunk";
-					const chunk = { start, count: Math.min(CHUNK, total - start), el, filled: false };
+					const chunk = { start, count: Math.min(CHUNK, total - start), el, filled: false, rows: [] };
 					chunks.push(chunk);
 					parts.push(el);
 				}
@@ -104,8 +134,8 @@
 				const top = viewTop(),
 					chunk = firstChunk(top);
 				fill(chunk);
-				for (let i = 0; i < chunk.el.children.length; i++) {
-					const rect = chunk.el.children[i].getBoundingClientRect();
+				for (let i = 0; i < chunk.rows.length; i++) {
+					const rect = chunk.rows[i].getBoundingClientRect();
 					if (rect.bottom > top + 0.5) return { index: chunk.start + i, offset: rect.top - top };
 				}
 				return { index: chunk.start + chunk.count - 1, offset: 0 };
@@ -129,6 +159,15 @@
 				if (!chunk.filled) estimate(chunk);
 				for (const later of chunks) if (later.start > chunk.start) later.start += grow;
 				count += grow;
+			},
+			decorate(next) {
+				extras = next;
+			},
+			redecorate() {
+				for (const chunk of chunks) {
+					if (!chunk.filled) continue;
+					for (let i = 0; i < chunk.rows.length; i++) settle(chunk, i);
+				}
 			},
 			dispose() {
 				observer.disconnect();

@@ -70,14 +70,42 @@
 		}
 	}
 	const draftRevision = (n: unknown) => integer(n) && n > 0;
+	// A review of a project uses its own key in place of a document key: "project:" and the root.
+	function projectKey(value: unknown): value is string {
+		return typeof value === "string" && value.startsWith("project:") && absolutePath(value.slice(8));
+	}
+	function reviewKey(value: unknown) {
+		return wireText(value, 36) || projectKey(value);
+	}
+	/** Lines of one side of a file or a comparison, with their digest and exact text. */
+	function codeAnchor(value: unknown) {
+		const c = object(value);
+		keys(c, ["subject", "compare", "path", "side", "digest", "lines", "quote", "before", "after"]);
+		ensure(one(c.subject, ["file", "compare"]) && relativePath(c.path) && typeof c.digest === "string");
+		ensure(DIGEST.test(c.digest));
+		if (c.subject === "file") ensure(c.side === "file" && c.compare === undefined);
+		else {
+			ensure(one(c.side, ["old", "new"]));
+			projectCompare(c.compare);
+		}
+		const lines = c.lines;
+		ensure(Array.isArray(lines) && lines.length === 2 && integer(lines[0]) && integer(lines[1]));
+		ensure(lines[0] >= 1 && lines[0] <= lines[1] && lines[1] - lines[0] < 500);
+		ensure(wireText(c.quote, 8192, true) && wireText(c.before, 8192, true) && wireText(c.after, 8192, true));
+		return c;
+	}
 	function draftComment(value: unknown) {
 		const c = object(value);
-		keys(c, ["text", "quote", "authoredRevision", "range", "sourceAnchor", "anchorDigest"]);
+		keys(c, ["text", "quote", "authoredRevision", "range", "sourceAnchor", "anchorDigest", "code"]);
 		ensure(
 			wireText(c.text, 64 * 1024, true) &&
 				optional(c.quote, (q) => wireText(q, 8192)) &&
 				optional(c.authoredRevision, draftRevision),
 		);
+		if (c.code !== undefined) {
+			codeAnchor(c.code);
+			ensure([c.quote, c.range, c.sourceAnchor, c.anchorDigest].every((field) => field === undefined));
+		}
 		ensure(
 			optional(c.anchorDigest, (d) => typeof d === "string" && /^sha256:[0-9a-f]{64}$/u.test(d) && d.length === 71),
 		);
@@ -142,7 +170,7 @@
 	}
 	// The version of the envelope that the page and the native shell both speak. Each half refuses
 	// every other version, so a page and an executable from different installs never mix.
-	const ENVELOPE = 2;
+	const ENVELOPE = 3;
 	// An envelope of another version: the page and the native shell came from different installs.
 	function otherVersion(value: unknown) {
 		const v = value && typeof value === "object" ? (value as Fields).v : undefined;
@@ -466,12 +494,12 @@
 	const hostCommandValidators: Record<string, (a: Fields) => void> = {
 		setReviewDraft(a) {
 			keys(a, ["documentKey", "expectedVersion", "draft"]);
-			ensure(wireText(a.documentKey, 36) && integer(a.expectedVersion, Number.MAX_SAFE_INTEGER - 1));
+			ensure(reviewKey(a.documentKey) && integer(a.expectedVersion, Number.MAX_SAFE_INTEGER - 1));
 			if (a.draft !== undefined) reviewDraft(a.draft);
 		},
 		setReviewComment: (a) =>
 			ensure(
-				string(a.documentKey, 36) &&
+				reviewKey(a.documentKey) &&
 					string(a.commentId, 39) &&
 					one(a.commentState, ["open", "closed"]) &&
 					integer(a.expectedVersion) &&
@@ -494,9 +522,9 @@
 		ensure(one(m.kind, ["review", "reviewComments", "reviewDraft", "details", "image", "library", "markdown"]));
 		if (m.kind === "reviewDraft") {
 			keys(m, ["v", "type", "id", "kind", "documentKey"]);
-			ensure(wireText(m.documentKey, 36));
+			ensure(reviewKey(m.documentKey));
 		}
-		if (m.kind === "reviewComments") ensure(string(m.documentKey, 36));
+		if (m.kind === "reviewComments") ensure(reviewKey(m.documentKey));
 		if (m.kind === "review") ensure(one(m.against, ["previous", "base"]) || integer(m.against));
 		if (m.kind === "image") ensure(integer(m.index));
 		if (m.kind === "markdown") ensure(string(m.text, META, true));
@@ -521,7 +549,25 @@
 			passageAnchor(m.passageAnchor, m.quote, m.quoteRange);
 		}
 	}
+	// Native refuses an overall comment over 64 KiB of UTF-8 or of white space alone, U+0085 included.
+	function overall(value: unknown) {
+		return string(value) && /[^\s\u0085]/u.test(value) && encoder.encode(value).length <= 64 * 1024;
+	}
+	/** A batch of comments on code from the project page: one request names its thread, and no generation. */
+	function codePrompt(m: Fields) {
+		keys(m, ["v", "type", "id", "requestId", "threadId", "documentKey", "annotations", "overall", "authoredRevision"]);
+		ensure(string(m.requestId, 200) && m.threadId === m.requestId && optional(m.authoredRevision, revision));
+		ensure(optional(m.overall, overall));
+		ensure(Array.isArray(m.annotations) && m.annotations.length > 0 && m.annotations.length <= 50);
+		for (const item of m.annotations) {
+			const a = object(item);
+			keys(a, ["text", "code", "authoredRevision"]);
+			ensure(string(a.text, META) && a.text.trim() && optional(a.authoredRevision, revision));
+			codeAnchor(a.code);
+		}
+	}
 	function prompt(m: Fields) {
+		if (projectKey(m.documentKey)) return codePrompt(m);
 		ensure(string(m.documentKey, 200) && string(m.presentation, 200));
 		ensure(string(m.requestId, 200) && string(m.threadId, 200) && integer(m.generation));
 		if (m.annotations === undefined) {
@@ -532,8 +578,7 @@
 		ensure(
 			m.text === undefined && m.quote === undefined && m.quoteRange === undefined && m.passageAnchor === undefined,
 		);
-		// Native refuses an overall comment over 64 KiB of UTF-8 or of white space alone, U+0085 included.
-		ensure(optional(m.overall, (v) => string(v) && /[^\s\u0085]/u.test(v) && encoder.encode(v).length <= 64 * 1024));
+		ensure(optional(m.overall, overall));
 		ensure(Array.isArray(m.annotations) && m.annotations.length > 0 && m.annotations.length <= 50);
 		for (const item of m.annotations) annotation(object(item), true);
 	}
@@ -660,8 +705,15 @@
 					r.version > 0 &&
 					string(r.text, 128 * 1024),
 			);
-			ensure(optional(r.quote, (v) => string(v, 8192)) && optional(r.madeOnRevision, (v) => integer(v) && v > 0));
-			reviewLocation(r);
+			ensure(optional(r.madeOnRevision, (v) => integer(v) && v > 0));
+			if (r.code === undefined) {
+				ensure(optional(r.quote, (v) => string(v, 8192)));
+				reviewLocation(r);
+				continue;
+			}
+			// A comment on code has its lines in place of a passage, and their text as its quote.
+			ensure(codeAnchor(r.code).quote === r.quote);
+			ensure([r.sourceAnchor, r.passageAnchor, r.start, r.end, r.anchorDigest].every((field) => field === undefined));
 		}
 	}
 	function reviewDraftReply(m: Fields) {
@@ -798,6 +850,7 @@
 	}
 	function projectMessage(m: Fields) {
 		projectSubject(m.subject);
+		ensure(projectKey(m.reviewKey));
 		ensure(string(m.title, 1024, true) && string(m.rootDisplay, 4200, true));
 		const g = object(m.git);
 		ensure(typeof g.available === "boolean" && optional(g.reason, (v) => string(v, 8192, true)));

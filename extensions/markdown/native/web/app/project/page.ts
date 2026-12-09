@@ -111,9 +111,26 @@
 			return true;
 		}
 
+		// Comments on code: one review per project, shown under the lines of Files and Changes.
+		const review = api.createProjectReview({ host, toast, open: openCode }, () => {
+			files.comments();
+			changes.comments();
+		});
+		off.push(() => review.dispose());
+		async function openCode(code: ReaderCodeAnchor) {
+			if (code.subject === "file") {
+				setView("files");
+				await files.show(code.path);
+			} else {
+				setView("changes");
+				await changes.show(code.compare, code.path);
+			}
+		}
+
 		const ctx: ProjectContext = {
 			app,
 			host,
+			review,
 			model,
 			syntax: api.syntax,
 			request: <T>(type: string, fields: Record<string, unknown> = {}) => host.request(type, fields) as Promise<T>,
@@ -193,10 +210,9 @@
 			get("#viewpanel").togglePopover();
 		});
 		viewButton.id = "b-view";
-		const askButton = barButton("Ask the agent", "ask", "", () => {});
+		const askButton = barButton("Review comments", "ask", "", () => review.openTray());
 		askButton.id = "b-ask";
 		askButton.classList.add("agent");
-		askButton.setAttribute("aria-disabled", "true");
 
 		// Find: a literal search of the shown lines, without case.
 		const findInput = el("input", {
@@ -274,9 +290,10 @@
 		);
 
 		function drawAsk() {
-			const reason = info?.capabilities.live === false ? "No connected conversation" : "Comments on code come next";
-			askButton.title = `Ask the agent: ${reason}`;
-			askButton.setAttribute("aria-description", reason);
+			const reason = info?.capabilities.live === true ? "" : api.projectReviewModel.notConnected;
+			askButton.title = "Review comments";
+			if (reason) askButton.setAttribute("aria-description", reason);
+			else askButton.removeAttribute("aria-description");
 		}
 		function menuItem(label: string, image: string, run: () => void, meta = "") {
 			const b = el(
@@ -445,12 +462,14 @@
 			get("#doc-title").textContent = message.title;
 			document.title = message.title;
 			drawAsk();
+			review.show(message);
 			navigate(message.subject);
 		}
 		function command(name: string, args: Record<string, unknown>) {
 			const actions: Record<string, () => unknown> = {
 				applySettings: () => applySettings(args),
 				find: openFind,
+				askSelection: () => review.commentSelection(),
 				findNext: () => step(1),
 				findPrevious: () => step(-1),
 				toggleOutline: togglePanel,
@@ -502,6 +521,7 @@
 			"meta+Digit2": () => enter("changes"),
 			"meta+KeyR": () => part().refresh(),
 			"meta+KeyE": () => (subject.view === "files" ? files.edit() : false),
+			"meta+KeyD": () => review.commentSelection(),
 			"meta+KeyF": openFind,
 			"meta+KeyG": () => step(1),
 			"shift+meta+KeyG": () => step(-1),

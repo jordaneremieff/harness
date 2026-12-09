@@ -94,6 +94,21 @@ declare global {
 		/** Each context identified only this occurrence when the passage was selected. */
 		contexts: { before: string; after: string }[];
 	}
+	/**
+	 * Lines of code that a comment is on: one side of a file as Files shows it or of a comparison,
+	 * its digest when the lines were chosen, and their exact text with up to two lines around them.
+	 */
+	interface ReaderCodeAnchor {
+		subject: "file" | "compare";
+		compare?: ProjectCompare;
+		path: string;
+		side: "old" | "new" | "file";
+		digest: string;
+		lines: [number, number];
+		quote: string;
+		before: string;
+		after: string;
+	}
 	interface ReaderComment {
 		anchorDigest?: string;
 		authoredRevision?: number;
@@ -101,6 +116,8 @@ declare global {
 		quote?: string;
 		sourceAnchor?: ReaderPassageAnchor;
 		range?: ReaderRange;
+		/** A comment on code has these lines in place of a passage. */
+		code?: ReaderCodeAnchor;
 	}
 	type ReaderCommentState = "open" | "closed";
 	interface ReaderReviewComment {
@@ -116,6 +133,7 @@ declare global {
 		start?: number;
 		end?: number;
 		madeOnRevision?: number;
+		code?: ReaderCodeAnchor;
 		commentState: ReaderCommentState;
 		version: number;
 	}

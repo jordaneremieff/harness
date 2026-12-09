@@ -16,10 +16,17 @@
 		}
 	}
 	// The number is generated content of an empty span, so a selection and a copy take the text only.
+	// The number cell and the line name the line that a comment starts from.
 	api.projectCodeLine = (number, segments) => {
-		const text = el("span", { class: "tx" });
+		const text = el("span", { class: "tx" }),
+			value = String(number);
 		fillText(text, segments);
-		return el("div", { class: "ln" }, el("span", { class: "no", "data-v": String(number) }), text);
+		return el(
+			"div",
+			{ class: "ln", "data-comment-row": `file:${value}` },
+			el("span", { class: "no", "data-v": value, "data-comment-side": "file", "data-comment-line": value }),
+			text,
+		);
 	};
 	api.projectText = fillText;
 

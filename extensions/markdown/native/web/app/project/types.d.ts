@@ -23,6 +23,85 @@ declare global {
 		git: { available: boolean; reason?: string; head?: { id: string; short: string; subject: string } };
 		capabilities: { chrome?: "pane" | "window"; live?: boolean };
 		recent?: { root: string; name: string }[];
+		/** The key of the project's review sheet and draft: "project:" and the root. */
+		reviewKey: string;
+	}
+	type ProjectReviewSide = ReaderCodeAnchor["side"];
+	/** The shown file or diff that comments are placed on: its subject and the digest of each side. */
+	interface ProjectReviewView {
+		subject: ReaderCodeAnchor["subject"];
+		compare?: ProjectCompare;
+		path: string;
+		/** The digest of each shown side; "" for a side without a file. */
+		digests: Partial<Record<ProjectReviewSide, string>>;
+	}
+	/** A comment added to the review and not yet sent. */
+	interface ProjectPendingComment {
+		text: string;
+		code: ReaderCodeAnchor;
+	}
+	interface ProjectTrayGroup {
+		/** The comparison in words, or Files for comments on files as they are now. */
+		words: string;
+		items: { index: number; path: string; lines: string; side: string; text: string }[];
+	}
+	interface ProjectReviewModelAPI {
+		/** The lines of one side of a diff that its rows show: unchanged rows and that side's changes. */
+		sideLines(rows: ProjectDiffRow[], side: "old" | "new"): ProjectLine[];
+		anchor(
+			view: ProjectReviewView,
+			side: ProjectReviewSide,
+			lines: ProjectLine[],
+			start: number,
+			end: number,
+		): { code: ReaderCodeAnchor } | { problem: string };
+		sameSubject(code: ReaderCodeAnchor, view: ProjectReviewView): boolean;
+		/** True when the comment's side has the digest it was made on, so its lines are the shown ones. */
+		placed(code: ReaderCodeAnchor, view: ProjectReviewView): boolean;
+		/** The first line of each exact match of the quote in the lines. */
+		findQuote(lines: ProjectLine[], quote: string): number[];
+		reanchor(
+			code: ReaderCodeAnchor,
+			view: ProjectReviewView,
+			lines: ProjectLine[],
+			start: number,
+		): { code: ReaderCodeAnchor } | { problem: string };
+		compareWords(compare: ProjectCompare): string;
+		lineWords(lines: [number, number]): string;
+		/** The side and comparison in words: "new side of Uncommitted", or "as it is now". */
+		placeWords(code: ReaderCodeAnchor): string;
+		label(code: ReaderCodeAnchor): string;
+		/** Open or pending comments by path. */
+		counts(codes: ReaderCodeAnchor[]): Map<string, number>;
+		tray(pending: ProjectPendingComment[]): ProjectTrayGroup[];
+		/** Why the batch cannot be sent, or "". */
+		sendProblem(pending: ProjectPendingComment[], overall: string, live: boolean): string;
+		packet(pending: ProjectPendingComment[], overall: string, documentKey: string, id: string): Record<string, unknown>;
+		readonly notConnected: string;
+	}
+	/** A shown file or diff as the review sees it. */
+	interface ProjectReviewSurface {
+		view(): ProjectReviewView | null;
+		/** All lines of one shown side, for an anchor and for Find this text. */
+		sideLines(side: ProjectReviewSide): Promise<ProjectLine[]>;
+		/** Scrolls to a line, or to the top where outdated comments show. */
+		reveal(side: ProjectReviewSide, line: number | null): void;
+	}
+	interface ProjectReview {
+		/** Composer and cards whose last line on the side lies in [from, to]. */
+		under(surface: ProjectReviewSurface, side: ProjectReviewSide, from: number, to: number): HTMLElement[];
+		/** Comments of the shown file whose side changed since they were made, or null. */
+		outdated(surface: ProjectReviewSurface): HTMLElement | null;
+		count(path: string): number;
+		/** Starting lines from number cells, the gutter button and Command-D in a code body. */
+		attach(surface: ProjectReviewSurface, body: HTMLElement): void;
+		/** Opens a composer on the selected code lines; false when no code is selected. */
+		commentSelection(): boolean;
+		/** Shows the project's comments: its key and whether a conversation is connected. */
+		show(info: ProjectInfo): void;
+		/** Opens the list of pending comments with the overall comment and Send. */
+		openTray(): void;
+		dispose(): void;
 	}
 	interface ProjectEntry {
 		path: string;
@@ -202,6 +281,10 @@ declare global {
 		reveal(index: number, mode?: "top" | "centre" | "nearest", offset?: number): void;
 		/** Replaces `remove` lines from `index`, all inside one chunk, with new elements. */
 		replace(index: number, remove: number, elements: HTMLElement[]): void;
+		/** Sets the rows shown under each line, such as comments; they are not lines and take no index. */
+		decorate(extras: (index: number) => HTMLElement[]): void;
+		/** Asks for the rows under every rendered line again, keeping the elements that stay. */
+		redecorate(): void;
 		dispose(): void;
 	}
 	interface ProjectList {
@@ -236,6 +319,7 @@ declare global {
 		showChanges(path?: string): Promise<void>;
 		absolute(path: string): string;
 		copyPath(absolute: string): Promise<void>;
+		review: ProjectReview;
 	}
 	/** A notice row with its own room above the content. */
 	interface ProjectNotices {
@@ -255,6 +339,8 @@ declare global {
 		place(): void;
 		focusPanel(): void;
 		reset(): void;
+		/** Draws comment counts and comments again after the review changed. */
+		comments(): void;
 	}
 	interface ProjectFilesPart extends ProjectViewPart {
 		show(path?: string, line?: number): Promise<void>;
@@ -275,6 +361,11 @@ declare global {
 	}
 	interface ReaderCoreAPI {
 		projectModel: ProjectModelAPI;
+		projectReviewModel: ProjectReviewModelAPI;
+		createProjectReview(
+			ctx: { host: ReaderHost; toast(text: string): void; open(code: ReaderCodeAnchor): Promise<void> },
+			changed: () => void,
+		): ProjectReview;
 		createProjectLines(scroller: HTMLElement, container: HTMLElement): ProjectLines;
 		createProjectList(scroller: HTMLElement, draw: (index: number) => HTMLElement): ProjectList;
 		createProjectNotices(container: HTMLElement): ProjectNotices;
