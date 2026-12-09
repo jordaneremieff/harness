@@ -4,7 +4,7 @@ import { AgentProfileSchema, type AgentProfile } from "./profile-schema.ts";
 import type { AgentCommandAction } from "./command.ts";
 import { displayText } from "./tool-cards.ts";
 
-export interface ProfileDraft {
+interface ProfileDraft {
 	expectedRevision: string;
 	role?: string;
 	expertise?: string;
@@ -64,7 +64,7 @@ export function profileText(profile: AgentProfile, draft?: ProfileDraft): string
 	].join("\n");
 }
 
-export function readValue(value: unknown): AgentProfile {
+function readValue(value: unknown): AgentProfile {
 	if (!matchesSchema(AgentProfileSchema, value)) throw new Error("Invalid profile response");
 	return value;
 }

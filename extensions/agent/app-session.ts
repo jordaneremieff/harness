@@ -1,19 +1,33 @@
 /**
- * The New agent app's backend: one JSON line per message on stdio between the native app and the
- * Agent extension's own creation, observation and admission. Creation takes the same input and
- * checks as /agent new in the terminal (new-agent.ts) and runs through the attached terminal's
- * controller; the Pi session that opened the app is the creating owner.
+ * The Agent app's backend: one JSON line per message on stdio between the native app and the
+ * Agent extension's own roster, creation, observation and admission. Creation takes the same input
+ * and checks as /agent new (new-agent.ts) and runs through the app's controller (app-runtime.ts); the
+ * Pi session that opened the app is the creating owner and the caller of every control.
  */
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { appConversation } from "./app-conversation.ts";
+import { appConversation, entryItems, type AppItem } from "./app-conversation.ts";
+import type { AppRoster, AppRosterView } from "./app-roster.ts";
+import type { AppRoute } from "./app-window.ts";
 import type { AgentConversationEntry } from "./dashboard-types.ts";
 import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new-agent.ts";
-import type { TerminalController, TerminalCreation } from "./terminal-client.ts";
+import type { AppController, AppCreation } from "./app-runtime.ts";
 
 /** Operations the page may ask for. Anything else is refused. */
-export const APP_OPERATIONS = ["init", "preview", "start", "watch", "unwatch", "send", "stop"] as const;
+export const APP_OPERATIONS = [
+	"init",
+	"preview",
+	"start",
+	"agents",
+	"more",
+	"watch",
+	"unwatch",
+	"earlier",
+	"send",
+	"stop",
+	"reconnect",
+] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
 export interface AppRequest {
@@ -23,10 +37,13 @@ export interface AppRequest {
 }
 
 export interface AppSessionOptions {
-	readonly controller: Pick<TerminalController, "create" | "caller" | "admit" | "source" | "manager">;
-	readonly creation: Pick<TerminalCreation, "trustUndecided">;
+	readonly controller: Pick<AppController, "create" | "caller" | "admit" | "source" | "manager" | "connect">;
+	readonly creation: Pick<AppCreation, "trustUndecided">;
 	readonly defaults: () => Promise<NewAgentDefaults>;
+	readonly roster: Pick<AppRoster, "start" | "more" | "listed" | "close">;
 	readonly owner: string;
+	/** Where the window opens first. */
+	readonly route?: AppRoute;
 	readonly write: (message: Record<string, unknown>) => void;
 }
 
@@ -89,6 +106,8 @@ const EMIT_INTERVAL_MS = 150;
 const RECONNECT_MS = 3000;
 /** Committed entries the view keeps across live frames, which carry only a recent window. */
 const KEPT_ENTRIES = 400;
+/** Earlier entries one page of history reads. */
+const EARLIER_ENTRIES = 100;
 
 function startText(place: string, prompt: boolean, unconfirmed: boolean): string {
 	if (unconfirmed)
@@ -143,7 +162,15 @@ export class AppSession {
 		switch (request.op) {
 			case "init":
 				this.defaults = await this.options.defaults();
-				return { defaults: this.defaults, owner: this.options.owner };
+				return {
+					defaults: this.defaults,
+					owner: this.options.owner,
+					route: this.options.route ?? { view: "agents" },
+				};
+			case "agents":
+				return this.options.roster.start();
+			case "more":
+				return this.options.roster.more();
 			case "preview":
 				return this.preview(values(request.values));
 			case "start":
@@ -157,7 +184,39 @@ export class AppSession {
 				return {};
 			case "stop":
 				return this.stop(identity(request.sessionId));
+			case "reconnect":
+				return this.reconnect(identity(request.sessionId));
+			case "earlier":
+				return this.earlier(identity(request.sessionId), request.before);
 		}
+	}
+
+	/** A roster change; the page keeps its scope, filter and selection. */
+	roster(view: AppRosterView): void {
+		this.options.write({ event: "agents", agents: view });
+	}
+
+	/** A later /agent from the opening session hands this window a route. */
+	route(route: AppRoute): void {
+		this.options.write({ event: "route", route });
+	}
+
+	/** One page of committed entries before `before`, oldest first, read from storage. */
+	private async earlier(id: string, before: unknown): Promise<{ items: AppItem[]; before: number | null }> {
+		if (!Number.isSafeInteger(before) || (before as number) < 1) throw new Error("The history position is missing.");
+		const page = await this.options.controller.manager.snapshot(id, {
+			before: before as number,
+			limit: EARLIER_ENTRIES,
+		});
+		return { items: page.entries.flatMap((entry) => entryItems(entry)), before: page.nextBefore ?? null };
+	}
+
+	/** Start the agent's host if it is not live; retained unfinished work resumes and no input starts. */
+	private async reconnect(id: string): Promise<{ text: string }> {
+		await this.options.controller.connect(id);
+		this.options.controller.source.refresh(id);
+		this.scheduleEmit(id, true);
+		return { text: "Reconnected. Unfinished work resumes; nothing new was sent." };
 	}
 
 	/**
@@ -261,15 +320,24 @@ export class AppSession {
 		if (watched?.id !== id) return undefined;
 		if (page) this.keep(page.entries);
 		const entries = [...watched.entries.entries()].sort(([a], [b]) => a - b).map(([, entry]) => entry);
-		return appConversation(id, { entries, nextBefore: watched.nextBefore }, live ? frame : undefined, availability);
+		return appConversation(
+			id,
+			{ entries, nextBefore: watched.nextBefore },
+			live ? frame : undefined,
+			availability,
+			this.options.roster.listed(id),
+		);
 	}
 
 	/** Operator input whose answer stays in the agent's own conversation; a stopped host restarts for it. */
 	private async send(id: string, text: unknown, mode: unknown): Promise<{ text: string }> {
 		if (typeof text !== "string" || !text.trim()) throw new Error("Write a message first.");
 		const steer = mode === "steer";
-		await this.options.controller.admit(id, text, steer ? "steer" : "followUp");
+		const receipt = (await this.options.controller.admit(id, text, steer ? "steer" : "followUp")) as {
+			deduped?: boolean;
+		} | null;
 		this.options.controller.source.refresh(id);
+		if (receipt?.deduped === true) return { text: "This message was already admitted." };
 		return {
 			text: steer
 				? "Correction sent. The agent reads it at its next step."
@@ -322,7 +390,7 @@ export class AppSession {
 		const result = await this.options.controller.create({ request, requestId: this.creationId, onCreated: () => {} });
 		this.creationId = randomUUID();
 		const prompt = typeof request.spawn.prompt === "string";
-		// The terminal controller keeps a receipt only when the first message was admitted.
+		// The controller keeps a receipt only when the first message was admitted.
 		const unconfirmed = prompt && result.receipt === undefined && result.sessionId !== undefined;
 		const text = startText(basename(cwd) || cwd, prompt, unconfirmed);
 		return {

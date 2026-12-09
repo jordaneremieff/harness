@@ -9,7 +9,7 @@ import {
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 import type { CollaborationEvent, CollaborationPage, CollaborationSummary } from "./collaboration-contract.ts";
-import { type DashboardOperations, dashboardRows } from "./dashboard.ts";
+import type { DashboardOperations } from "./dashboard.ts";
 import { fixture, theme as fixtureTheme, row, source, turn } from "./dashboard-test-fixture.mts";
 import { ThreadsView } from "./threads-view.ts";
 
@@ -144,7 +144,6 @@ it("Threads reads every discovery page itself and lists open threads first, newe
 		return page(String(input.threadId), [event(1)], { updatedAt });
 	});
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	const lines = f.text().split("\n");
 	assert.equal(
@@ -177,7 +176,6 @@ it("selecting a thread shows posts with names and no routing metadata", async ()
 		]);
 	});
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -197,7 +195,6 @@ it("a list read over several pages is complete when its last page is", async () 
 	}));
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		assert.match(f.text(), /No threads yet\./);
 		assert.doesNotMatch(f.text(), /could not be read|partial/);
@@ -215,7 +212,6 @@ it("a list read over several pages counts the catalog's unavailable records once
 	}));
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const text = f.text().replace(/[\s│]+/gu, " ");
 		assert.match(text, /1 source storage is unavailable, 2 records are unavailable;/);
@@ -232,7 +228,6 @@ it("clicking a thread's age shows its date", async () => {
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const rail = () =>
 			f
@@ -263,7 +258,6 @@ it("a post goes once with the operator origin; an unconfirmed post keeps the dra
 		return { threadId: "t1", sequence: 2, deduped: false };
 	});
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -298,7 +292,6 @@ it("a closed thread takes no posts", async () => {
 		throw new Error("no post expected");
 	});
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -323,7 +316,6 @@ it("earlier messages load above the newer ones without losing them", async () =>
 		40,
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -348,7 +340,6 @@ it("thread text cannot emit terminal control sequences", async () => {
 		return page("t1", [event(1, { message: "Clear\u001b[2Jscreen\u001b]52;c;Y2xpcA==\u0007" })]);
 	});
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -358,37 +349,17 @@ it("thread text cannot emit terminal control sequences", async () => {
 	assert.match(stripVTControlCharacters(raw), /Clear\s*screen/);
 });
 
-it("the tabs switch between agents and threads with one click", async () => {
-	const f = setup(async (input) =>
-		input.action === "list"
-			? { items: [thread("t1")], nextCursor: null, coverage: { complete: true, visited: 1, omitted: 0 } }
-			: page("t1", [event(1)]),
-	);
-	await turn();
-	f.ui.render(f.width);
-	const heading = () => f.text().split("\n")[0] ?? "";
-	assert.match(heading(), /Agents.*Threads/);
-	f.click(heading().indexOf("Threads") + 1, 0);
-	await settle();
-	assert.match(f.text(), /1 thread/);
-	f.click(heading().indexOf("Agents") + 1, 0);
-	await settle();
-	assert.doesNotMatch(f.text(), /1 thread/);
-	assert.match(f.text(), /Designer/);
-});
-
-it("the closed disclosure toggles by Enter and a direct selection reveals the group", async () => {
-	const f = setup(async (input) =>
+it("the closed disclosure toggles by Enter", async () => {
+	const collaborate: Collaborate = async (input) =>
 		input.action === "list"
 			? {
 					items: [thread("open", { updatedAt: 2_000 }), thread("done", { updatedAt: 1_000, closed: true })],
 					nextCursor: null,
 					coverage: { complete: true, visited: 1, omitted: 0 },
 				}
-			: page(String(input.threadId), [event(1)]),
-	);
+			: page(String(input.threadId), [event(1)]);
+	const f = setup(async (input) => collaborate(input));
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	assert.doesNotMatch(f.text(), /Thread done/);
 	assert.match(f.text(), /▸ Closed · 1/);
@@ -401,13 +372,7 @@ it("the closed disclosure toggles by Enter and a direct selection reveals the gr
 	await settle();
 	assert.match(f.text(), /▸ Closed · 1/);
 	assert.doesNotMatch(f.text(), /Thread done/);
-	f.ui.handleInput("\u001b");
-	assert.ok(f.state.threads);
-	f.state.threads.selected = "done";
-	f.ui.openNamedAction("threads");
-	await settle();
-	assert.match(f.text(), /▾ Closed · 1/);
-	assert.match(f.text(), /Thread done/);
+	f.ui.dispose();
 });
 
 it("Find is a field reached by /, keeps letters as text and clears before it leaves the list", async () => {
@@ -421,7 +386,6 @@ it("Find is a field reached by /, keeps letters as text and clears before it lea
 			: page(String(input.threadId), [event(1)]),
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	const footer = () => f.text().split("\n").at(-1) ?? "";
 	// Letters over the list are not a search; the Find field takes text.
@@ -444,7 +408,7 @@ it("Find is a field reached by /, keeps letters as text and clears before it lea
 	assert.match(footer(), /esc list/);
 	f.ui.handleInput("\u001b");
 	await settle();
-	assert.match(footer(), /\/ find · x more/);
+	assert.match(footer(), /\/ find · z expand · x more/);
 });
 
 it("a click in Threads Find places the caret before the painted text", async () => {
@@ -459,7 +423,6 @@ it("a click in Threads Find places the caret before the painted text", async () 
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("/");
 		f.ui.handleInput("bcd");
@@ -486,7 +449,6 @@ it("create, revise and leave events do not expose stored frame or membership tex
 				]),
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -506,7 +468,6 @@ it("join contributions stay in Members instead of the exchange", async () => {
 		return p;
 	});
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -539,7 +500,6 @@ it("the exchange stays readable in a wide window and fits the compact window", a
 		};
 		try {
 			await turn();
-			f.ui.openNamedAction("threads");
 			await settle();
 			if (width === 200) {
 				f.ui.handleInput("\u001b[B");
@@ -570,7 +530,6 @@ it("one unknown main session reads without a raw identity or notification row", 
 			: page("t1", [event(1, { sender: unknown, notify: [unknown], message: "Boundary note" })]),
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -592,7 +551,6 @@ it("a close event keeps its state line and shows why the thread ended", async ()
 			: page("t1", [event(1), event(2, { kind: "close", message: "Superseded by the new thread" })], { closed: true }),
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	const screen = f.text();
 	assert.match(screen, /closed the thread ·/);
@@ -607,7 +565,6 @@ it("post bodies render Markdown, so inline code shows without its backticks", as
 			: page("t1", [event(1, { message: "Run `npm test` before the push" })]),
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -624,7 +581,6 @@ it("Details keeps the whole purpose when the thread header abbreviates it", asyn
 			: page("t1", [event(4), event(5)], { purpose }, 4),
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -648,7 +604,6 @@ it("details omit unset charter fields and keep the creator", async () => {
 			: discussion,
 	);
 	await turn();
-	f.ui.openNamedAction("threads");
 	await settle();
 	f.ui.handleInput("\u001b[B");
 	await settle();
@@ -670,7 +625,6 @@ it("a long post expands in place and lets the reader reach its end", async () =>
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\u001b[B");
 		await settle();
@@ -715,7 +669,6 @@ it("the footer describes each focus and its way out keeps the outcome Escape has
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const footer = () => (f.text().split("\n").at(-1) ?? "").trimEnd();
 		assert.match(footer(), /esc close$/u);
@@ -752,7 +705,7 @@ it("the footer describes each focus and its way out keeps the outcome Escape has
 		assert.match(footer(), /esc close$/u, "the next Escape returns to the list");
 		f.ui.handleInput("\u001b");
 		await settle();
-		assert.equal(f.ui.focus.surface, "work", "the last Escape closes Threads");
+		assert.equal(f.counts().closes, 1, "the last Escape closes Threads");
 	} finally {
 		f.ui.dispose();
 	}
@@ -766,7 +719,6 @@ it("the Members entry in More opens the selected thread's Members panel", async 
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.text();
 		f.ui.handleInput("x");
@@ -798,7 +750,6 @@ it("each key token of a footer control clicks that key alone", async () => {
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const footer = () => stripVTControlCharacters(f.ui.render(f.width).at(-1) ?? "");
 		assert.match(footer(), /^↑↓ select/);
@@ -843,7 +794,6 @@ it("a narrow window shows the pane that holds focus and gives each key its visib
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const footer = () => (f.text().split("\n").at(-1) ?? "").trimEnd();
 		assert.equal(f.state.threads?.selected, "one");
@@ -929,7 +879,6 @@ it("the Members pane reveals the chosen member before a wake acts on it", async 
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("m");
 		await settle();
@@ -960,7 +909,6 @@ it("the reply panel marks and clears the exact target from the keyboard and keep
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		f.ui.handleInput("\r");
@@ -974,7 +922,10 @@ it("the reply panel marks and clears the exact target from the keyboard and keep
 		await settle();
 		f.ui.handleInput("r");
 		await settle();
-		assert.equal((f.text().split("\n").at(-1) ?? "").trimEnd(), "↑↓ choose · enter reply · r exchange · esc exchange");
+		assert.equal(
+			(f.text().split("\n").at(-1) ?? "").trimEnd(),
+			"↑↓ choose · enter reply · r exchange · z expand · esc exchange",
+		);
 		assert.match(f.text(), /#2 Designer · Second claim/);
 		f.ui.handleInput("\u001b[B");
 		f.ui.handleInput("\r");
@@ -1018,7 +969,6 @@ it("a late post failure stays with the thread that sent it", async () => {
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		f.ui.handleInput("\r");
@@ -1072,7 +1022,6 @@ it("a late earlier-page failure stays with its thread and other threads keep the
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		await settle();
@@ -1121,7 +1070,6 @@ it("a refresh above the tail keeps the reader's posts in place while a following
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		await settle();
@@ -1178,7 +1126,6 @@ it("an empty partial discovery states what the read did not reach and offers ret
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		assert.match(f.text(), /No threads found; some could not be read/, "an empty partial discovery explains the gap");
 		assert.match(f.text(), /No threads in the pages read/);
@@ -1230,7 +1177,6 @@ it("an unchanged refresh of the list keeps the count row stable and still shows 
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const row = () =>
 			f
@@ -1265,7 +1211,6 @@ it("the message field keeps every letter as text, including x, at the minimum wi
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		f.ui.handleInput("\r");
@@ -1300,7 +1245,6 @@ it("the read control in More retries failed discovery and a failed thread read",
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		assert.doesNotMatch(f.text().split("\n").at(-1) ?? "", /retry|read again/iu);
 		f.ui.handleInput("x");
@@ -1374,7 +1318,6 @@ it("unknown main authors gain distinct short identities only when more than one 
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		assert.match(f.text(), /Main session aaaaaaaa-b · lead/);
 		assert.match(f.text(), /Main session aaaaaaaa-c/);
@@ -1399,7 +1342,6 @@ it("arrow scrolling to the top loads one earlier page while concurrent requests 
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		f.ui.render(136);
@@ -1430,7 +1372,6 @@ it("a click on the post time toggles its date without starting a reply", async (
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const rows = f.text().split("\n");
 		const header = rows.findIndex((line) => line.includes("Designer · lead"));
@@ -1457,7 +1398,6 @@ it("operator posts are named You with the via session tag before lead and no mod
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const rows = f.text().split("\n");
 		const operator = rows.findIndex((line) => line.includes("You · via Designer · lead"));
@@ -1487,7 +1427,6 @@ it("the exchange follows the newest complete posts, the newest top, or the first
 			height,
 		);
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		await settle();
@@ -1560,7 +1499,6 @@ it("a post previews only when it renders more than 40 lines", async () => {
 			38,
 		);
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		await settle();
@@ -1592,7 +1530,6 @@ it("the post field shows only while focused, drafted, replied or pending", async
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		f.ui.handleInput("\r");
 		await settle();
@@ -1644,13 +1581,11 @@ it("a framed Threads view resizes by click and key without taking z from the com
 				? { items: [thread("t1")], nextCursor: null, coverage: { complete: true, visited: 1, omitted: 0 } }
 				: page("t1", [event(1)]),
 		140,
-		40,
+		24,
 		theme,
-		{ viewRows: dashboardRows },
 	);
 	try {
 		await turn();
-		f.ui.openNamedAction("threads");
 		await settle();
 		const footer = () => (f.text().split("\n").at(-1) ?? "").trimEnd();
 		assert.match(footer(), /z expand/);

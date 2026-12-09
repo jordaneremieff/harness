@@ -6,7 +6,7 @@ import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui"
  */
 type ClickResult = unknown;
 
-export interface HitRegion {
+interface HitRegion {
 	readonly x: number;
 	readonly y: number;
 	readonly width: number;

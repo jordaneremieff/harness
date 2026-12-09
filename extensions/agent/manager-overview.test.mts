@@ -1,11 +1,9 @@
 import { ProfiledListOutputSchema } from "./profile-discovery.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { hostPaths } from "./host-protocol.ts";
-import { dashboardRecords, rosterLines } from "./dashboard-roster.ts";
-import { theme } from "./dashboard-test-fixture.mts";
 import { it } from "node:test";
 import { AgentManager } from "./manager.ts";
 import { StatusToolOutputSchema, structuredObservation } from "./observation-schema.ts";
@@ -88,98 +86,6 @@ it("returns a partial dashboard page with a cursor at the storage bound instead 
 	const bytes = Buffer.byteLength(JSON.stringify(overview), "utf8");
 	assert.equal(overview.coverage.bytes, bytes);
 	assert.ok(bytes <= STATUS_OVERVIEW_BYTE_LIMIT);
-});
-
-it("ranks caller-owned history without PID-derived live priority across roster consumers", async (t) => {
-	const root = fixtureRoot(t);
-	let acquires = 0;
-	let observes = 0;
-	const manager = new AgentManager({
-		root,
-		agentDir: root,
-		packageDir: root,
-		acquire: async () => {
-			acquires++;
-			throw new Error("Roster launched a host");
-		},
-		observe: async () => {
-			observes++;
-			throw new Error("Roster read native state");
-		},
-	});
-	t.after(() => manager.close());
-	const records = Array.from({ length: 324 }, () =>
-		manager.catalog.create({ ...catalogInput(root), ownerId: "other" }),
-	).sort((left, right) => left.storageId.localeCompare(right.storageId));
-	const [newest, live, owned] = records.slice(-3);
-	const publishIdle = (record: typeof newest, name: string, ownerId: string, time: number) => {
-		writeFileSync(manager.catalog.path(record.storageId), JSON.stringify({ ...record, name, ownerId }));
-		manager.catalog.updateView(record.storageId, {
-			updatedAt: "2026-01-01T00:00:00.000Z",
-			rows: [
-				{
-					id: record.storageId,
-					storageId: record.storageId,
-					name,
-					cwd: record.cwd,
-					modifiedAt: 1,
-					owner: "here",
-					state: "idle",
-					cost: 0,
-					partial: false,
-				},
-			],
-			coverage: { complete: true, omitted: 0 },
-		});
-		utimesSync(manager.catalog.path(record.storageId), time, time);
-	};
-	for (const record of records) publishIdle(record, "Old history", "other", 100);
-	publishIdle(newest, "Newest history", "other", 10_000);
-	publishIdle(live, "Live history", "other", 2);
-	publishIdle(owned, "Owned history", "owner-1", 1);
-	const paths = hostPaths(live);
-	mkdirSync(dirname(paths.claim), { recursive: true });
-	writeFileSync(
-		paths.claim,
-		JSON.stringify({
-			token: "test",
-			pid: process.pid,
-			host: hostname(),
-			sessionId: live.storageId,
-			cwd: live.cwd,
-			createdAt: new Date().toISOString(),
-		}),
-	);
-	const page = await manager.dashboardPage({ ownerId: "owner-1" });
-	const rows = dashboardRecords(page.rows, "");
-	assert.deepEqual(
-		rows.slice(0, 2).map((row) => row.id),
-		[owned.storageId, newest.storageId],
-	);
-	const viewport = rosterLines(rows, live.storageId, 80, 10, 0, theme).join("\n");
-	assert.doesNotMatch(viewport, /Live history/);
-	assert.match(viewport, /Owned history/);
-	assert.match(viewport, /Newest history/);
-	assert.equal(page.coverage.inventory?.inspected, records.length);
-	assert.equal(page.coverage.inventory?.remaining, 4);
-	assert.equal(page.coverage.inventory?.priorityRemaining, 0);
-	assert.equal(await manager.sessionFigures("owner-1"), "agents: 0/1+");
-	const overview = structuredObservation(
-		StatusToolOutputSchema,
-		await manager.status(undefined, undefined, { id: "owner-1", cwd: root }),
-	) as StatusOverview;
-	assert.deepEqual(
-		overview.sessions.slice(0, 2).map((row) => row.id),
-		[owned.storageId, newest.storageId],
-	);
-	assert.equal(overview.coverage.inventory?.remaining, 4);
-	assert.equal(overview.coverage.omittedPriorityRows, 0);
-	assert.equal(
-		overview.sessions.some((row) => "rosterOrder" in row),
-		false,
-	);
-	assert.equal(acquires, 0);
-	assert.equal(observes, 0);
 });
 
 it("keeps unknown host claims visible in roster and overview coverage", async (t) => {

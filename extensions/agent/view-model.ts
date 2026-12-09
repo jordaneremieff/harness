@@ -99,10 +99,3 @@ export interface PanelHost extends ViewHost {
 	 */
 	request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
 }
-
-/** The presentation module an owner advertises for native hosts. */
-export interface OperatorPanelModule {
-	readonly version: 2;
-	readonly title: string;
-	open(host: PanelHost): View;
-}

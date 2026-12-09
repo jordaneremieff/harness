@@ -1,14 +1,8 @@
 import { sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import type { DashboardLayout } from "./dashboard-state.ts";
 type Paint = Pick<Theme, "fg" | "bg" | "bold">;
 export const MIN_ROSTER_COLUMNS = 32;
 export const MAX_ROSTER_COLUMNS = 60;
-/** The list's share of the window width before a saved divider position applies. */
-const ROSTER_SHARE = 0.3;
-export const MIN_DETAIL_COLUMNS = 60;
-export const MIN_COMPOSER_ROWS = 5;
-const MIN_TRANSCRIPT_ROWS = 6;
 /** Widest readable text column in the agent views. */
 const READING_TEXT_MAX_COLUMNS = 100;
 /**
@@ -43,13 +37,6 @@ export function dashboardHeading(title: string, position: string, width: number,
 			theme.fg("borderMuted", fill) +
 			theme.fg("muted", right) +
 			theme.fg("borderMuted", bottom ? "╯" : "╮"),
-		width,
-	);
-}
-export function dashboardRule(label: string, width: number, theme: Paint): string {
-	const text = label ? `─ ${truncateToWidth(label, Math.max(1, width - 4), "…")} ` : "";
-	return fitLine(
-		theme.fg("muted", text) + theme.fg("borderMuted", "─".repeat(Math.max(0, width - visibleWidth(text)))),
 		width,
 	);
 }
@@ -94,43 +81,4 @@ export function listBlock(item: ListItem, width: number, theme: Paint): string[]
 		onDetail ? `${fitLine(detail, width - timeWidth)}${stamp}` : detail,
 		"",
 	].map((line) => (item.selected && line ? highlightRow(line, width, 4, theme) : fitLine(line, width)));
-}
-
-function dashboardPaneGeometry(paneHeight: number, headerRows: number, editorRows: number) {
-	return {
-		composerMaxRows: Math.max(0, paneHeight - headerRows - 2 - MIN_TRANSCRIPT_ROWS),
-		bodyHeight: Math.max(0, paneHeight - headerRows - editorRows),
-	};
-}
-export function dashboardGeometry(
-	width: number,
-	height: number,
-	editorRows: number,
-	console = false,
-	reservedRows = 0,
-	headerRows = 4,
-	layout: DashboardLayout = {},
-) {
-	const wide = width >= 100 && !console;
-	const rosterHeight = console || wide || height < 20 ? 0 : height >= 24 ? 8 : 5;
-	const ratio = layout.rosterRatio;
-	const rosterWidth = wide
-		? typeof ratio === "number" && Number.isFinite(ratio) && ratio > 0 && ratio < 1
-			? clamp(ratio * (width - 1), MIN_ROSTER_COLUMNS, Math.min(MAX_ROSTER_COLUMNS, width - 1 - MIN_DETAIL_COLUMNS))
-			: clamp(
-					Math.floor(width * ROSTER_SHARE),
-					MIN_ROSTER_COLUMNS,
-					Math.min(MAX_ROSTER_COLUMNS, width - 1 - MIN_DETAIL_COLUMNS),
-				)
-		: width;
-	const paneHeight = Math.max(0, height - 1 - rosterHeight - reservedRows);
-	return {
-		wide,
-		rosterWidth,
-		conversationWidth: wide ? width - rosterWidth - 1 : width,
-		rosterHeight,
-		paneHeight,
-		...dashboardPaneGeometry(paneHeight, headerRows, editorRows),
-		supported: width >= 60 && height >= 20,
-	};
 }

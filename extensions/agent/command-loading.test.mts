@@ -2,36 +2,35 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { it } from "node:test";
 
-it("loads the work view, its forms and owner views only for an interactive request", () => {
+it("loads the Threads and Efforts views only for an interactive request", () => {
 	const script = `
 		import assert from "node:assert/strict";
 		import { registerHooks } from "node:module";
 		const loaded = [];
 		registerHooks({ load(url, context, next) {
-			if (/\\/(dashboard|agent-forms|panel-modules)\\.ts$/.test(url)) loaded.push(url);
+			if (/\\/dashboard\\.ts$/.test(url)) loaded.push(url);
 			return next(url, context);
 		} });
 		const { createAgentCommand } = await import(${JSON.stringify(new URL("./command.ts", import.meta.url).href)});
-		const command = createAgentCommand([], {}, {});
+		const command = createAgentCommand([], {}, {}, async () => ({}));
 		assert.deepEqual(loaded, []);
-		await command.openDashboard({ hasUI: false });
+		await command.openViews({ hasUI: false }, "threads");
 		await command.getArgumentCompletions("");
 		assert.deepEqual(loaded, []);
 		let calls = 0;
 		let finish;
 		const gate = new Promise(resolve => finish = resolve);
 		const ctx = { hasUI: true, mode: "tui", sessionManager: { getSessionId: () => "fixture" }, ui: { custom: async () => { calls++; await gate; } } };
-		const opening = command.openDashboard(ctx);
-		await command.openDashboard(ctx);
+		const opening = command.openViews(ctx, "threads");
+		await command.openViews(ctx, "threads");
 		for (let attempt = 0; calls === 0 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
-		assert.equal(calls, 1);
-		assert.equal(loaded.filter(url => url.endsWith("/dashboard.ts")).length, 1);
-		assert.equal(loaded.filter(url => url.endsWith("/panel-modules.ts")).length, 0, "owner views wait for their own first use");
+		assert.equal(calls, 1, "a second request while the view is open opens nothing");
+		assert.equal(loaded.length, 1);
 		finish();
 		await opening;
-		await command.openDashboard(ctx);
+		await command.openViews(ctx, "efforts");
 		assert.equal(calls, 2);
-		assert.equal(loaded.filter(url => url.endsWith("/dashboard.ts")).length, 1);
+		assert.equal(loaded.length, 1);
 	`;
 	const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
 		encoding: "utf8",
@@ -47,7 +46,7 @@ it("keeps profile dialog and native contribution modules deferred until command 
 		import { registerHooks } from "node:module";
 		const loaded = [];
 		registerHooks({ load(url, context, next) {
-			if (/\\/(profile-dialog|dashboard|dashboard-state|agent-git|agent-forms|panel-modules|durable-agents|durable-observation|durable-services)\\.ts$/.test(url)) loaded.push(url);
+			if (/\\/(profile-dialog|dashboard|dashboard-state|durable-agents|durable-observation|durable-services)\\.ts$/.test(url)) loaded.push(url);
 			return next(url, context);
 		} });
 		const { default: register } = await import(${JSON.stringify(new URL("./index.ts", import.meta.url).href)});

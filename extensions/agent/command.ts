@@ -2,47 +2,30 @@ import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionContext, RegisteredCommand } from "@earendil-works/pi-coding-agent";
 import { fuzzyFilter, type AutocompleteItem } from "@earendil-works/pi-tui";
-import type { DashboardState } from "./dashboard-state.ts";
-import type { DashboardPreferences } from "./dashboard-preferences.ts";
-import { randomUUID } from "node:crypto";
-import type { JsonValue } from "./view-model.ts";
-import type { ToolDisplayLookup } from "./tool-display.ts";
-import type { DashboardOperations, DashboardResult } from "./dashboard.ts";
+import type { DashboardOperations, DashboardResult, Surface } from "./dashboard.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
-import type { AgentFormHost, ActionResult } from "./agent-forms.ts";
-import type { ProfileDraft } from "./profile-dialog.ts";
-import type { TimerListRow, TimerMode } from "./durable-timers.ts";
-import type { AgentConversationPage, AgentConversationSummary, AgentObservationSources } from "./dashboard-types.ts";
-import { actionErrorCause, agentDisplayName, configureOutcome, type ActionOutcome } from "./action-outcome.ts";
+import type { AgentConversationSummary, AgentObservationSources } from "./dashboard-types.ts";
+import type { AppRoute } from "./app-window.ts";
+import { actionErrorCause, type ActionOutcome } from "./action-outcome.ts";
 import { plainLine } from "./view-text.ts";
 
 interface DashboardRuntime {
 	readonly showAgentDashboard: typeof import("./dashboard.ts").showAgentDashboard;
 	readonly showAgentCommandReport: typeof import("./dashboard.ts").showAgentCommandReport;
 	readonly dashboardSessionState: typeof import("./dashboard-state.ts").dashboardSessionState;
-	readonly readAgentBranch: typeof import("./agent-git.ts").readAgentBranch;
 }
 
 let dashboardRuntimePromise: Promise<DashboardRuntime> | undefined;
 function loadDashboardRuntime(): Promise<DashboardRuntime> {
-	dashboardRuntimePromise ??= Promise.all([
-		import("./dashboard.ts"),
-		import("./dashboard-state.ts"),
-		import("./agent-git.ts"),
-	]).then(([dashboard, state, git]) => ({
-		showAgentDashboard: dashboard.showAgentDashboard,
-		showAgentCommandReport: dashboard.showAgentCommandReport,
-		dashboardSessionState: state.dashboardSessionState,
-		readAgentBranch: git.readAgentBranch,
-	}));
+	dashboardRuntimePromise ??= Promise.all([import("./dashboard.ts"), import("./dashboard-state.ts")]).then(
+		([dashboard, state]) => ({
+			showAgentDashboard: dashboard.showAgentDashboard,
+			showAgentCommandReport: dashboard.showAgentCommandReport,
+			dashboardSessionState: state.dashboardSessionState,
+		}),
+	);
 	return dashboardRuntimePromise;
-}
-
-let panelModulesPromise: Promise<typeof import("./panel-modules.ts")> | undefined;
-function loadPanelModulesRuntime(): Promise<typeof import("./panel-modules.ts")> {
-	panelModulesPromise ??= import("./panel-modules.ts");
-	return panelModulesPromise;
 }
 
 interface CommandArgument {
@@ -54,28 +37,20 @@ interface CommandArgument {
 
 export type AgentActionOutcome = ActionOutcome;
 
-/** Ordinary routes the work view uses beyond the text actions. */
+/** Ordinary routes the commands use beyond the text actions. */
 export interface AgentViewWiring {
-	timers(id: string, ctx: ExtensionContext): Promise<readonly TimerListRow[]>;
-	schedule(
-		input: { sessionId: string; message: string; deliverAt: string; mode: TimerMode },
-		ctx: ExtensionContext,
-	): Promise<AgentActionOutcome>;
-	/** One native control with this session as the caller. `signal` withdraws the wait for the answer. */
-	control(
-		method: string,
-		input: Record<string, unknown>,
-		ctx: ExtensionContext,
-		signal?: AbortSignal,
-	): Promise<unknown>;
 	/**
-	 * Open the Agent app over this pane. The answer is the notice to show; a reason the app cannot
-	 * open is thrown, and nothing else opens in its place.
+	 * Open the Agent app over this pane at `route`, or hand the route to this session's open window.
+	 * The answer is the notice to show; a reason the app cannot open is thrown, and nothing else
+	 * opens in its place.
 	 */
-	openApp(ctx: ExtensionContext): Promise<{ readonly text: string; readonly level: "info" | "warning" }>;
+	openApp(
+		ctx: ExtensionContext,
+		route: AppRoute,
+	): Promise<{ readonly text: string; readonly level: "info" | "warning" }>;
 }
 
-/** Actions whose form opens in the work view when a TUI command names a target without its other arguments. */
+/** Actions that open the agent's page in the Agent app when a TUI command names a target without its other arguments. */
 const VIEW_ACTIONS = new Set([
 	"configure",
 	"fork",
@@ -91,11 +66,8 @@ const VIEW_ACTIONS = new Set([
 	"timer-cancel",
 ]);
 
-/** The form a command opens: cancelling one scheduled message starts from the list of them. */
-const formName = (name: string) => (name === "timer-cancel" ? "timers" : name);
-
-/** A TUI command that names a target but not its other arguments opens that target's form instead. */
-function opensForm(action: AgentCommandAction, args: string[]): boolean {
+/** A TUI command that names a target but not its other arguments opens that target's page instead. */
+function opensPage(action: AgentCommandAction, args: string[]): boolean {
 	if (!args[0] || helpFlag(args) || !VIEW_ACTIONS.has(action.name)) return false;
 	return action.name === "profile"
 		? args.length === 1
@@ -162,7 +134,7 @@ function sessionChoice(
 }
 
 async function metadataChoices(
-	sources: AgentObservationSources,
+	sources: Pick<AgentObservationSources, "list">,
 	action: AgentCommandAction,
 	rest: string,
 	before: string,
@@ -225,21 +197,17 @@ async function presentActionResult(
 /** The same actions own execution, argument validation, help, and native completion. */
 export function createAgentCommand(
 	actions: AgentCommandAction[],
-	sources: AgentObservationSource,
+	sources: Pick<AgentObservationSource, "list" | "subscribeRoster">,
 	wiring: AgentViewWiring,
 	collaborate?: (input: Record<string, unknown>, ctx: ExtensionContext) => Promise<unknown>,
-	sessionFigures?: (ctx: ExtensionContext, page: AgentConversationPage) => Promise<string>,
 	effortWiring?: {
 		efforts(ctx: ExtensionContext): Promise<EffortAwareness>;
 		messageEffort(id: string, text: string, ctx: ExtensionContext): Promise<DashboardResult>;
 		observeEffort?(id: string, ctx?: ExtensionContext): Promise<string>;
 	},
-	preferences?: DashboardPreferences,
-	toolDisplay?: ToolDisplayLookup,
-	taskTargets?: (ctx: ExtensionContext) => readonly string[],
-	readLineage?: (id: string, ctx: ExtensionContext) => Promise<unknown>,
 ): Omit<RegisteredCommand, "name" | "sourceInfo"> & {
-	openDashboard(ctx: ExtensionContext, open?: { select?: string; action?: string }): Promise<void>;
+	openApp(ctx: ExtensionContext, route: AppRoute): Promise<void>;
+	openViews(ctx: ExtensionContext, surface: Surface): Promise<void>;
 } {
 	const find = (name: string) => commands.find((action) => action.name === name);
 	const unknown = (name: string): ActionOutcome => ({
@@ -256,6 +224,20 @@ export function createAgentCommand(
 		].join("\n");
 	const commands: AgentCommandAction[] = [
 		...actions,
+		...(["threads", "efforts"] as const).map(
+			(surface): AgentCommandAction => ({
+				name: surface,
+				description:
+					surface === "threads"
+						? "Read and post in peer threads"
+						: "See related efforts, observe one or send it a message",
+				args: [],
+				run: async (_args, ctx) => {
+					await openViews(ctx, surface);
+					return undefined;
+				},
+			}),
+		),
 		{
 			name: "help",
 			description: "Show actions or help for one action",
@@ -284,158 +266,78 @@ export function createAgentCommand(
 			description: action.description,
 		}));
 
-	let dashboardOpen = false;
-	const requireAction = (name: string): AgentCommandAction => {
-		const action = find(name);
-		if (!action) throw new Error(`Agent action unavailable: ${name}`);
-		return action;
-	};
-	const observationFor = (ctx: ExtensionContext) => {
-		const observe = effortWiring?.observeEffort;
-		return observe ? (id: string) => observe(id, ctx) : undefined;
-	};
-	const relationOperations = (ctx: ExtensionContext) => ({
-		taskTargets: taskTargets ? () => taskTargets(ctx) : undefined,
-		readLineage: readLineage ? (id: string) => readLineage(id, ctx) : undefined,
-	});
-	const profileDrafts = new Map<string, ProfileDraft>();
+	let viewsOpen = false;
 	/** A listed identity or handle selects its row; anything else stays the exact typed target. */
 	const listedTarget = (target: string) =>
 		sources.list().then(
 			(page) => page.rows.find((row) => row.id === target || row.profile?.handle === target)?.id ?? target,
 			() => target,
 		);
-	/** Native commands the target's live host lists; a host that is not live leaves the name typed. */
-	const nativeCommands = async (id: string, ctx: ExtensionContext) => {
-		const status = (await wiring.control("status", { sessionId: id }, ctx)) as {
-			inventory?: { contributions?: Array<{ commands?: Array<{ name: string; description: string }> }> };
-		};
-		if (!status?.inventory) return undefined;
-		const commands = status.inventory.contributions?.flatMap((contribution) => contribution.commands ?? []) ?? [];
-		return [
-			...commands.map((command) => ({ value: command.name, label: command.name, description: command.description })),
-			{ value: "reload", label: "reload", description: "Reload host registrations (needs an idle storage)" },
-		];
-	};
-	const formsHost =
-		(ctx: ExtensionContext, state: DashboardState) =>
-		(row: AgentConversationSummary): AgentFormHost => ({
-			row,
-			state,
-			source: sources,
-			run: async (name, args) => {
-				const [action, rest] = name === "release" ? ["abort", ["release"]] : [name, args];
-				return requireAction(action).run([row.id, ...rest], ctx);
-			},
-			timers: () => wiring.timers(row.id, ctx),
-			schedule: (input) => wiring.schedule({ sessionId: row.id, ...input }, ctx),
-			models: async () =>
-				ctx.modelRegistry
-					.getAvailable()
-					.map((model) => ({ identity: `${model.provider}/${model.id}`, name: model.name })),
-			configure: async (patch): Promise<ActionResult> => {
-				const result = await configureOutcome(row.id, agentDisplayName(row), () =>
-					wiring.control("configure", { sessionId: row.id, ...patch }, ctx),
-				);
-				if (result.kind === "error") throw new Error(result.text);
-				return result;
-			},
-			commands: () => nativeCommands(row.id, ctx),
-			profile: (method, input) => wiring.control(method, input, ctx),
-			profileDrafts,
-			status: (signal) => wiring.control("status", { sessionId: row.id }, ctx, signal),
-			inspect: (params, signal) => wiring.control("inspect", params, ctx, signal),
-			outcome: () => {},
-		});
-	const panels = (ctx: ExtensionContext) => async (row: AgentConversationSummary) => {
-		const status = (await wiring.control("status", { sessionId: row.id }, ctx)) as { inventory?: unknown };
-		if (status?.inventory === undefined) return [];
-		// Owner views load with their first use, like the work view itself.
-		const { loadPanelModules, ownerViews } = await loadPanelModulesRuntime();
-		const loaded = await loadPanelModules(status.inventory);
-		return ownerViews(loaded, row.id, async (command, data: JsonValue, signal) => {
-			const answer = (await wiring.control(
-				"command",
-				{ sessionId: row.id, name: command, data, origin: "operator", invocationId: randomUUID() },
-				ctx,
-				signal,
-			)) as { text?: unknown; data?: JsonValue };
-			if (typeof answer?.text !== "string") throw new Error("The host answered without command text");
-			return { text: answer.text, ...(answer.data === undefined ? {} : { data: answer.data }) };
-		});
-	};
-	const openDashboard = async (
-		ctx: ExtensionContext,
-		open: { select?: string; action?: string } = {},
-	): Promise<void> => {
-		if (!ctx.hasUI || dashboardOpen) return;
-		dashboardOpen = true;
+	/** Threads and Efforts below the transcript; a participant opens in the Agent app. */
+	const openViews = async (ctx: ExtensionContext, surface: Surface): Promise<void> => {
+		if (!ctx.hasUI || viewsOpen) return;
+		viewsOpen = true;
 		try {
-			const { showAgentDashboard, dashboardSessionState, readAgentBranch } = await loadDashboardRuntime();
-			const state = dashboardSessionState(ctx.sessionManager.getSessionId(), preferences?.load);
+			const { showAgentDashboard, dashboardSessionState } = await loadDashboardRuntime();
+			const state = dashboardSessionState(ctx.sessionManager.getSessionId());
+			const observe = effortWiring?.observeEffort;
 			const operations: DashboardOperations = {
-				toolDisplay,
-				saveLayout: preferences ? (layout) => preferences.save(layout) : undefined,
 				efforts: effortWiring ? () => effortWiring.efforts(ctx) : undefined,
 				messageEffort: effortWiring ? (id, text) => effortWiring.messageEffort(id, text, ctx) : undefined,
-				observeEffort: observationFor(ctx),
-				sessionFigures: sessionFigures ? (page) => sessionFigures(ctx, page) : undefined,
-				modelInfo: (provider, modelId) => ctx.modelRegistry?.find(provider, modelId),
-				branch: readAgentBranch,
+				observeEffort: observe ? (id) => observe(id, ctx) : undefined,
 				collaborate: collaborate ? (input) => collaborate(input, ctx) : undefined,
-				...relationOperations(ctx),
-				submit: async ({ id, text, mode }) => {
-					const result = await executeAgentAction(requireAction(mode === "steer" ? "steer" : "send"), [id, text], ctx);
-					const receipt = typeof result === "string" ? result : result?.text;
-					return { text: receipt ?? "Message admitted", sessionId: id };
-				},
-				forms: formsHost(ctx, state),
-				panels: panels(ctx),
+				openAgent: (id) => openApp(ctx, { view: "agent", sessionId: id }),
 			};
 			await showAgentDashboard({
 				ctx,
 				state,
 				source: {
 					...sources,
-					list: (input) => sources.list({ ...input, ownerId: ctx.sessionManager.getSessionId(), activity: true }),
+					list: (input) => sources.list({ ...input, ownerId: ctx.sessionManager.getSessionId() }),
 				},
 				operations,
-				...open,
+				surface,
 			});
 		} finally {
-			dashboardOpen = false;
+			viewsOpen = false;
 		}
 	};
 	let appOpening = false;
-	/** `/agent new` alone opens the Agent app; with a task it starts the agent with the defaults. */
-	const dispatchNew = async (action: AgentCommandAction, args: string[], ctx: ExtensionContext) => {
-		if (args.length) return executeAgentAction(action, args, ctx);
-		// A repeated command while one opening runs opens one window.
-		if (appOpening) return undefined;
+	/** The Agent app at `route`; a repeated command while one opening runs opens one window. */
+	const openApp = async (ctx: ExtensionContext, route: AppRoute): Promise<void> => {
+		if (!ctx.hasUI || ctx.mode !== "tui") {
+			ctx.ui.notify("The Agent app opens from Pi's interactive terminal in Rex.", "warning");
+			return;
+		}
+		if (appOpening) return;
 		appOpening = true;
 		try {
-			const opened = await wiring.openApp(ctx);
+			const opened = await wiring.openApp(ctx, route);
 			ctx.ui.notify(opened.text, opened.level);
-			return undefined;
 		} finally {
 			appOpening = false;
 		}
 	};
-	/** Help, an action's result text, or a form in the work view when a TUI command names only its target. */
+	/** Help, an action's result text, or the Agent app when a TUI command names only its target. */
 	const dispatch = async (name: string, args: string[], ctx: ExtensionContext) => {
 		if (["--help", "-h"].includes(name)) name = "help";
 		const action = find(name);
 		if (!action) return unknown(name);
-		if (action.name === "new") return dispatchNew(action, args, ctx);
-		if (ctx.mode === "tui" && opensForm(action, args)) {
-			await openDashboard(ctx, { select: await listedTarget(args[0] ?? ""), action: formName(action.name) });
+		// `/agent new` alone opens creation in the Agent app; with a task it starts the agent with the defaults.
+		if (action.name === "new" && !args.length) {
+			await openApp(ctx, { view: "new" });
+			return undefined;
+		}
+		if (ctx.mode === "tui" && opensPage(action, args)) {
+			await openApp(ctx, { view: "agent", sessionId: await listedTarget(args[0] ?? "") });
 			return undefined;
 		}
 		return executeAgentAction(action, args, ctx);
 	};
 	return {
-		openDashboard,
-		description: "Open the agent dashboard; add a space for a control action",
+		openApp,
+		openViews,
+		description: "Open the Agent app; add a space for a control action",
 		async getArgumentCompletions(prefix) {
 			const text = prefix.trimStart();
 			const split = /^(\S+)\s+([\s\S]*)$/.exec(text);
@@ -459,11 +361,10 @@ export function createAgentCommand(
 		async handler(input, ctx) {
 			const [name, ...args] = input.trim().split(/\s+/);
 			try {
-				if (dashboardOpen && name === "help") return;
-				if (!name) return await openDashboard(ctx);
+				if (!name) return await openApp(ctx, { view: "agents" });
 				await presentActionResult(ctx, name, await dispatch(name, args, ctx));
 			} catch (error) {
-				ctx.ui.notify(`${name ? `/agent ${plain(name)}` : "Agent dashboard"}: ${actionErrorCause(error)}`, "error");
+				ctx.ui.notify(`${name ? `/agent ${plain(name)}` : "Agent app"}: ${actionErrorCause(error)}`, "error");
 			}
 		},
 	};

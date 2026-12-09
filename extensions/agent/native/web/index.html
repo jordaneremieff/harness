@@ -4,92 +4,127 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>New agent</title>
+  <title>Agents</title>
   <link rel="stylesheet" href="./styles/app.css">
   <script type="module" src="./app/main.js"></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 19.5c.9-3.4 3.4-5.2 6.5-5.2s5.6 1.8 6.5 5.2"/><path d="M19 4.5v3m-1.5-1.5h3"/></svg><strong id="title">New agent</strong></div>
-    <span id="where" class="where"></span>
-    <button id="close" type="button" class="icon" aria-label="Close" title="Close (⌘W)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m7 7 10 10m0-10L7 17"/></svg></button>
-  </header>
+<body data-area="agents">
+  <nav class="rail" aria-label="Areas">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><strong>Agents</strong></div>
+    <button id="nav-agents" type="button" class="nav" aria-current="page" title="Agents (⌘1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="7" width="15" height="11" rx="3"/><path d="M12 4v3M9 12h.01M15 12h.01M9.5 15h5"/></svg><span>Agents</span><b id="needs-count" class="count" hidden></b></button>
+    <button id="nav-new" type="button" class="nav" title="New agent (⌘N)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>New agent</span></button>
+    <span class="rail-end"></span>
+    <button id="close" type="button" class="nav" title="Close the window (⌘W). Agents keep working."><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10m0-10L7 17"/></svg><span>Close</span></button>
+  </nav>
+  <aside class="list" aria-label="Agents">
+    <div class="list-head">
+      <label class="find"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><input id="agent-find" type="search" placeholder="Find" aria-label="Find agents" spellcheck="false"></label>
+      <div class="scopes" role="radiogroup" aria-label="Scope">
+        <button id="scope-related" type="button" role="radio" aria-checked="true">Related</button>
+        <button id="scope-all" type="button" role="radio" aria-checked="false">All</button>
+      </div>
+      <div class="filters">
+        <button id="filter-needs" type="button" class="filter" aria-pressed="false">Needs you <b id="needs-filter-count"></b></button>
+        <button id="filter-working" type="button" class="filter" aria-pressed="false">Working <b id="working-count"></b></button>
+      </div>
+    </div>
+    <ol id="agent-list" class="agent-list" role="listbox" aria-label="Agents" tabindex="0"></ol>
+    <p id="list-note" class="list-note"></p>
+    <button id="more-agents" type="button" class="more" hidden>Load more agents</button>
+  </aside>
   <main>
-    <form id="form" class="sheet" autocomplete="off" novalidate>
-      <div class="task-card">
-        <textarea id="task" rows="4" aria-label="Task" placeholder="What should the agent do? Leave it empty for an idle agent." spellcheck="true"></textarea>
-        <div id="brief" class="brief" hidden>
-          <textarea id="endCondition" rows="1" aria-label="Done when" placeholder="Done when…"></textarea>
-          <textarea id="result" rows="1" aria-label="Report" placeholder="Report back with…"></textarea>
+    <section id="session" class="session" aria-label="Agent" hidden>
+      <header class="session-head">
+        <button id="back" type="button" class="icon back" aria-label="Back to the list"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg></button>
+        <div class="who">
+          <div class="title-line"><span id="agent-dot" class="dot"></span><strong id="agent-name">Agent</strong><span id="agent-state" class="state" role="status"></span></div>
+          <div class="meta"><span id="agent-model"></span><span id="agent-place"></span></div>
         </div>
-        <div class="task-bar">
-          <label class="pick"><span>Label</span><select id="label"></select></label>
-          <label class="pick"><span>As</span><select id="start"></select></label>
-        </div>
-      </div>
-      <p id="start-note" class="note"></p>
-      <p class="runs"><span>Runs as</span> <code id="runs">…</code></p>
-
-      <details id="advanced" class="advanced">
-        <summary>Advanced</summary>
-        <div class="group">
-          <h2>Model</h2>
-          <div class="row">
-            <label class="field grow"><span class="label">Provider</span><select id="provider"></select></label>
-            <label class="field grow"><span class="label">Find</span><input id="find" type="search" placeholder="opus, gpt, glm…" spellcheck="false"></label>
-          </div>
-          <div id="models" class="models" role="radiogroup" aria-label="Model"></div>
-          <div class="field">
-            <span class="label" id="level-label">Reasoning</span>
-            <div id="levels" class="chips" role="radiogroup" aria-labelledby="level-label"></div>
-          </div>
-        </div>
-        <div class="group">
-          <h2>Identity</h2>
-          <div class="row">
-            <label class="field grow"><span class="label">Name</span><input id="name" type="text" placeholder="Optional"></label>
-            <label class="field grow"><span class="label">Handle</span><input id="handle" type="text" placeholder="@optional" spellcheck="false"></label>
-          </div>
-          <label class="field"><span class="label">Role</span><textarea id="role" rows="2" placeholder="Saved on the agent's profile"></textarea></label>
-          <p class="note">An existing handle is reused with its own settings.</p>
-        </div>
-        <div class="group">
-          <h2>Place</h2>
-          <label class="field"><span class="label">Directory</span><input id="cwd" type="text" spellcheck="false"></label>
-          <label class="field"><span class="label">Project files</span>
-            <select id="trust">
-              <option value="ask">Use the saved trust decision</option>
-              <option value="yes">Trust: load the directory's extensions and settings</option>
-              <option value="no">Do not trust: start without them</option>
-            </select>
-          </label>
-        </div>
-      </details>
-    </form>
-
-    <section id="session" class="session" hidden aria-label="Agent conversation">
-      <div class="session-head">
-        <div class="who"><strong id="agent-name">Agent</strong><span id="agent-model"></span></div>
-        <span id="agent-state" class="state" role="status"></span>
         <div class="actions">
-          <button id="stop" type="button" title="Stop the current work">Stop</button>
-          <button id="another" type="button" title="Configure another agent">New agent</button>
+          <label class="toggle" title="Show the agent's thinking"><input id="thinking" type="checkbox"> Thinking</label>
+          <button id="reconnect" type="button" hidden title="Start the agent's host; unfinished work resumes">Reconnect</button>
+          <button id="stop" type="button" title="Stop the current work; the conversation stays">Stop</button>
         </div>
-      </div>
-      <p id="receipt" class="receipt"></p>
+      </header>
+      <p id="fault" class="fault-banner" hidden></p>
       <ol id="transcript" class="transcript" aria-live="polite"></ol>
       <div class="composer">
-        <textarea id="message" rows="2" placeholder="Message the agent" spellcheck="true"></textarea>
-        <div class="composer-actions">
-          <label class="toggle"><input id="steer" type="checkbox"> Correct the current work</label>
-          <button id="send" type="button" class="primary">Send <kbd>⌘↩</kbd></button>
+        <textarea id="message" rows="1" placeholder="Message the agent" spellcheck="true" aria-label="Message"></textarea>
+        <div class="composer-bar">
+          <div class="modes" role="radiogroup" aria-label="Send as">
+            <button id="mode-follow" type="button" role="radio" aria-checked="true" title="New work the agent reads when its current work allows">Follow-up</button>
+            <button id="mode-steer" type="button" role="radio" aria-checked="false" title="A correction the agent reads at its next step">Correct</button>
+          </div>
+          <p id="receipt" class="receipt" role="status"></p>
+          <button id="send" type="button" class="send" aria-label="Send" title="Send (↩)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
         </div>
       </div>
     </section>
+    <section id="empty" class="empty-page" hidden>
+      <p id="empty-text">Select an agent to read its conversation.</p>
+    </section>
+    <section id="create" class="create" aria-label="New agent" hidden>
+      <header class="create-head"><strong id="title">New agent</strong><span id="where" class="where"></span></header>
+      <div class="create-body">
+      <form id="form" class="sheet" autocomplete="off" novalidate>
+        <div class="task-card">
+          <textarea id="task" rows="4" aria-label="Task" placeholder="What should the agent do? Leave it empty for an idle agent." spellcheck="true"></textarea>
+          <div id="brief" class="brief" hidden>
+            <textarea id="endCondition" rows="1" aria-label="Done when" placeholder="Done when…"></textarea>
+            <textarea id="result" rows="1" aria-label="Report" placeholder="Report back with…"></textarea>
+          </div>
+          <div class="task-bar">
+            <label class="pick"><span>Label</span><select id="label"></select></label>
+            <label class="pick"><span>As</span><select id="start"></select></label>
+          </div>
+        </div>
+        <p id="start-note" class="note"></p>
+        <p id="choice-note" class="note guidance"></p>
+        <p class="runs"><span>Runs as</span> <code id="runs">…</code></p>
+
+        <details id="advanced" class="advanced">
+          <summary>Advanced</summary>
+          <div class="group">
+            <h2>Model</h2>
+            <div class="row">
+              <label class="field grow"><span class="label">Provider</span><select id="provider"></select></label>
+              <label class="field grow"><span class="label">Find</span><input id="find" type="search" placeholder="opus, gpt, glm…" spellcheck="false"></label>
+            </div>
+            <div id="models" class="models" role="radiogroup" aria-label="Model"></div>
+            <div class="field">
+              <span class="label" id="level-label">Reasoning</span>
+              <div id="levels" class="chips" role="radiogroup" aria-labelledby="level-label"></div>
+            </div>
+          </div>
+          <div class="group">
+            <h2>Identity</h2>
+            <div class="row">
+              <label class="field grow"><span class="label">Name</span><input id="name" type="text" placeholder="Optional"></label>
+              <label class="field grow"><span class="label">Handle</span><input id="handle" type="text" placeholder="@optional" spellcheck="false"></label>
+            </div>
+            <label class="field"><span class="label">Role</span><textarea id="role" rows="2" placeholder="Saved on the agent's profile"></textarea></label>
+            <p class="note">An existing handle is reused with its own settings.</p>
+          </div>
+          <div class="group">
+            <h2>Place</h2>
+            <label class="field"><span class="label">Directory</span><input id="cwd" type="text" spellcheck="false"></label>
+            <label class="field"><span class="label">Project files</span>
+              <select id="trust">
+                <option value="ask">Use the saved trust decision</option>
+                <option value="yes">Trust: load the directory's extensions and settings</option>
+                <option value="no">Do not trust: start without them</option>
+              </select>
+            </label>
+          </div>
+        </details>
+      </form>
+      </div>
+      <footer>
+        <p id="status" role="status" class="status"></p>
+        <button id="submit" type="button" class="primary" disabled>Start agent <kbd>⌘↩</kbd></button>
+      </footer>
+    </section>
   </main>
-  <footer>
-    <p id="status" role="status" class="status"></p>
-    <button id="submit" type="button" class="primary" disabled>Start agent <kbd>⌘↩</kbd></button>
-  </footer>
+  <p id="ended" class="ended" role="alert" hidden></p>
 </body>
 </html>

@@ -1,6 +1,6 @@
 /**
- * The agent work view's inspector: one view under its title, for a form, a reader or an owner view
- * bound to one captured conversation, with nested views above it. The last row is the key row: the
+ * A framed view in the editor slot: one view under its title, such as the reader of an /agent
+ * command report, with nested views above it. The last row is the key row: the
  * view's own keys, its keyed actions, More and the way out. A click on a key-row control runs what
  * its key runs. Escape closes More, then lets the view leave an edit, then runs the view's Cancel,
  * then leaves a nested view, then the inspector.
@@ -30,7 +30,7 @@ interface InspectorOptions {
 	open(host: ViewHost): View;
 	/** Rows the inspector occupies on the next render. Read on every render. */
 	rows(expanded: boolean): number;
-	/** Pi's Expand key in the editor slot. An embedded inspector leaves sizing to the work view. */
+	/** Pi's Expand key in the editor slot. Without it, the host sizes the inspector. */
 	readonly expandKey?: string;
 	requestRender(): void;
 	/** Leave the inspector. The host restores its own focus, then runs `then` when given. */

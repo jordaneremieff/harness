@@ -787,7 +787,7 @@ export class AgentManager {
 					if (!primary || this.reloadedSignals.has(primary.signal)) return undefined;
 					return primary.liveActivity;
 				},
-				// An open work view lists running work under its agents, so it reads the roster again.
+				// The Agent app lists running work under its agents, so it reads the roster again.
 				() => {
 					if (!this.shuttingDown) this.rosterChanged();
 				},
@@ -2151,7 +2151,7 @@ export class AgentManager {
 
 	/**
 	 * One roster page. With `activity`, each row of the reading session's agents also carries the running work
-	 * its linked host reports through live activity; the work view asks for it, status overviews do not.
+	 * its linked host reports through live activity; the Agent app asks for it, status overviews do not.
 	 */
 	async dashboardPage(
 		input: { cursor?: string; ownerId?: string; activity?: boolean } = {},

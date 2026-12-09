@@ -10,8 +10,7 @@ storage, and inspection details.
 | Need | Start here |
 |---|---|
 | Start or correct work | [Controls](#controls) |
-| Read or message an agent | [Agent work view](#agent-work-view) |
-| Use a dedicated terminal | [Standalone terminal attachment](#standalone-terminal-attachment) |
+| See, read or message your agents | [Agent app](#agent-app) |
 | Follow an admitted request | [Read peer results](#read-peer-results) |
 | Coordinate shared work | [Efforts, presence, and intent](#efforts-presence-and-intent) or [peer threads](#peer-threads) |
 | Recover after a stop or host exit | [Recovery and delivery](#recovery-and-delivery) |
@@ -49,60 +48,95 @@ callable from scripts; see [Codemode recipes](codemode.md).
 
 ### Command surface
 
-`/agent` opens the work view. `help` shows action syntax; Tab completes actions,
-exact identities, and retained handles. Actions are `new`, `update`, `list`, `status`,
-`send`, `steer`, `abort`, `attach`, `fork`, `compact`, `inspect`, `rewind`,
-`configure`, `profile`, `command`, `place`, `places`, `unbind`, `reset`,
-`schedule`, `timers`, and `timer-cancel`. A target without required arguments,
-such as `/agent configure @handle`, opens the target's form in the TUI.
-`/agent unbind <area>` removes only the binding. `/id` prints the session ID
-and copies it to the clipboard in interactive mode; RPC prints without copying.
+`/agent` and Ctrl+Alt+G open the [Agent app](#agent-app) on Agents. `help` shows
+action syntax; Tab completes actions, exact identities, and retained handles.
+Actions are `new`, `update`, `list`, `status`, `send`, `steer`, `abort`, `attach`,
+`fork`, `compact`, `inspect`, `rewind`, `configure`, `profile`, `command`, `place`,
+`places`, `unbind`, `reset`, `schedule`, `timers`, `timer-cancel`, `threads` and
+`efforts`. A target without its other required arguments, such as
+`/agent configure @handle`, opens that agent's page in the app. `/agent threads`
+and `/agent efforts` open [peer threads](#peer-threads) and
+[efforts](#efforts-presence-and-intent) below the transcript; Escape closes them,
+and a participant opens in the app. `/agent unbind <area>` removes only the
+binding. `/id` prints the session ID and copies it to the clipboard in interactive
+mode; RPC prints without copying.
 
-### New agent app
+### Agent app
 
-`/agent new` without a task opens the Agent app in a float over the middle of the
-Rex tab: a native macOS window with a web page that offers the creation options of
-`agent_spawn` and `agent_brief`, checked by `newAgentRequest` in `new-agent.ts` with
-the same schema and brief checks. The task, the label and the start kind are in
-view; Advanced holds the model and reasoning, name, handle and role, directory and
-project trust. Where the app cannot run (not macOS, not a Rex pane, a failed
-install, or Rex refusing the float), the command refuses with that reason, and the
-build log for a failed install, and opens nothing else. `/agent new <task>` starts the agent at once in the current
-directory; a first word that names a configured label selects that label.
+The Agent app is a float over the middle of the Rex tab: a native macOS window with
+a web page. `/agent` and Ctrl+Alt+G open it on Agents, `/agent new` opens creation,
+and an agent command that names only its target opens that agent's page. Each Pi
+session has one window. A later `/agent` from the same session hands its route to
+the open window instead of opening another; Rex keeps the window where it is, so
+bring it forward yourself. Where the app cannot run (not macOS, not a Rex pane, a
+failed install, or Rex refusing the float), the command refuses with that reason,
+and the build log for a failed install, and opens nothing else.
+
+**Agents** lists the agents related to the session that opened the app: the
+agents it created, its task targets, and the members of threads it shares, never
+by directory alone. With none, the list shows every agent. All shows every loaded
+agent; Find narrows by name, handle, role, directory, identity, state or model;
+Needs you keeps the agents with a fault, and Working the agents at work. Each row
+shows the state, the model and reasoning, the current work or latest reply, the
+fault when there is one, the directory and the age. Load more reads the next
+roster page. Selecting an agent reads its conversation without starting its host.
+
+**The agent's page** has the name, state, model and directory, Stop while it works,
+and Reconnect while its host is not live, which starts the host and resumes
+unfinished work without new input. The transcript shows messages, tool calls and
+results by name with a one-line excerpt that a click opens, the partial answer
+while it streams, and compaction and reset notes. Thinking stays hidden until
+Thinking is ticked. Show earlier messages reads the stored conversation a page at a
+time back to its start. The message box sends Follow-up (new work the agent reads
+when its current work allows) or Correct (a steer it reads at its next step);
+Enter sends and Shift+Enter adds a line. A message that is refused or not confirmed
+stays in the box with the reason: read the conversation before you send it again,
+because a lost receipt does not prove a refusal. Each agent keeps its own draft
+while the window is open.
+
+**New agent** shows the creation form beside the list: the options of
+`agent_spawn` and `agent_brief`, checked by `newAgentRequest` in `new-agent.ts`
+with the same schema and brief checks. The task, the label and the start kind are
+in view, with the guidance of the model it would start with; Advanced holds the
+explicit model with each model's and provider's notes, reasoning, name, handle and
+role, directory and project trust. An excluded model shows its reason beside the
+choice and in Runs as, and choosing it carries your override. A directory with
+undecided project trust needs an explicit Trust or Do not trust choice. Start
+creates the agent with the session that opened the app as its creating owner, so
+the session's footer includes it, and selects its page. The first message is
+operator input whose answer stays in the agent's own conversation; it does not
+wake the Pi session. Check-ins are not offered, because such an agent's answer has
+no session to wake. A first message whose delivery was not confirmed waits in the
+new agent's message box.
+
+Keys: Cmd+1 Agents, Cmd+N New agent, Cmd+F Find, Cmd+Return Start in creation;
+Bigger Text (Cmd+=), Smaller Text (Cmd+-) and Default Text Size (Cmd+0) are kept
+across launches. Escape clears Find, then closes the window when nothing is typed;
+with text typed, a second Escape closes it. Closing the window leaves every agent
+working; a start or message already sent still finishes, for up to 20 seconds. The
+page follows the system appearance.
 
 The app runs `app-backend.ts` with the Node of the Pi process that opened it, with
 that process's agent directory and its `PI_HARNESS_FILE`, `PI_MANAGED_INSTALL_ROOT`
 and `PI_AGENT_*` values; a float starts from the login shell and would not carry
-them. That
-backend speaks one JSON line per message on stdio, split at newline only, and uses
-the attached terminal's controller, so creation takes `newAgentRequest` input and runs through the manager
-like any operator creation. The Pi session that opened the app is the creating owner,
-so the session's footer includes the agent. The first
-message goes to the new agent as operator input whose answer stays in the agent's own
-conversation; it does not wake the Pi session. Check-ins are not offered, because
-such an agent's answer has no session to wake. A directory with undecided project
-trust needs an explicit Trust or Do not trust choice.
-
-After Start, the window holds the new agent's conversation: its messages, tool calls
-and results by name with a short excerpt, the partial answer while it streams, and
-whether it works, idles or waits. A message box sends operator input; "Correct the
-current work" sends it as a steer. Stop requests a stop of the current work. New
-agent returns to an empty form and stops reading the old conversation. Closing the window leaves the agent working; a start
-or message already sent still finishes, for up to 20 seconds. The view reads the
-Agent extension's own observation without becoming the writer: the stored
-transcript first, then live frames from the agent's host at most about seven times
-a second. It keeps up to 400 entries it has seen and shows the last 200 items; older
-messages stay in `/agent`. Thinking is not shown. While the host is not live, the
-view shows the stored transcript, rereads it every three seconds and follows a
-restarted host; a message also restarts it. If the app's backend ends, the view says
-so and stops offering Send and Stop.
+them. The backend loads Pi's packages from the managed install, speaks one JSON line
+per message on stdio, split at newline only, and uses the Agent extension's own
+manager, roster, observation and admission (`app-runtime.ts`, `app-roster.ts`,
+`app-session.ts`). It reads the roster and a conversation without becoming the
+writer: the stored transcript first, then live frames from the agent's host at most
+about seven times a second. While a host is not live, the page shows the stored
+transcript, rereads it every three seconds and follows a restarted host. If the
+backend ends, the window says so and stops offering actions. While it runs, the
+backend keeps `<agentDir>/agent-app-windows/<key>.json` with its process ID, keyed by
+the opening session; `/agent` writes the route beside it, and the backend takes it
+through a directory watch. A file whose process is not alive counts as absent.
 
 The app follows the [native app update rules](../../docs/conventions/native-app-updates.md):
 interactive starts and `/reload` on macOS compare `<agentDir>/agent-app/AgentApp.app`
 with the loaded sources and install it in the background, and the footer cell reads
 `Agent app update` meanwhile. `/agent update` rebuilds it from the loaded sources. If
-`/agent new` arrives while an install runs, or finds no app, it says once that the
-app is installing and opens it when the install ends. Build, install, test and the
+`/agent` arrives while an install runs, or finds no app, it says once that the app
+is installing and opens it when the install ends. Build, install, test and the
 off-screen check:
 
 ```sh
@@ -112,50 +146,10 @@ AgentApp --node <node> --backend <backend> --owner <id> --cwd <dir> --check --sc
 
 The check renders the page in a transparent window that ignores the mouse, runs the
 script with `window.__agentCheck` (`set`, `choose`, `find`, `preview`, `start`,
-`status`, `started`, `runs`, `values`, `conversation`, `send`, `stop`, `snapshot`), and writes `result.json` and
-snapshots in both appearances at a wide and a narrow width. Any backend that speaks
-the line protocol can serve it.
-
-## Standalone terminal attachment
-
-Ask the session to open the agent in a terminal pane. Give it the agent's identity
-or `@handle`; it uses its terminal controls, so you need not pick a terminal or
-type a command. Integrations use this terminal-neutral entry point:
-
-```sh
-node extensions/agent/terminal.ts [--theme dark|light] [--session <target>]
-```
-
-Initial selection is read-only: no prompt, model change, host start, or ordinary
-Pi session. Without a target it recalls the last selected identity. Enter in the message field submits operator input to the native
-conversation. Ctrl+J inserts a newline. `/agent enter <target>` changes the target;
-`browse`, `recover`, and `help` open the corresponding views. Other slash
-and bang text stays literal. Quit with `/quit` or Ctrl+D in an empty message field;
-that closes the pane and its links, not the work. `agent_attach` is a separate,
-explicit host acquisition, as is Reconnect in the work view.
-
-If input is not confirmed, the pane keeps the draft and mode. **Recover input**
-restores a target-local unconfirmed draft without sending it. Read the conversation
-before resending: loss of a receipt does not prove refusal.
-
-## Agent work view
-
-Use `/agent` or Ctrl+Alt+G from ordinary Pi. Esc leaves the form or view without
-stopping work. Tab moves between regions; `/` opens Find, arrows select, Enter
-opens the message field, `t` opens Threads, and `x` opens More. PageUp/PageDown
-read the conversation or thread; PageUp at the oldest loaded entry asks for more
-history. Ctrl+O expands tool output. Thinking starts visible; Ctrl+T toggles it. Browse opens owner
-views for history, threads, related efforts, and retained state. Forms keep the
-selected target when opened. The ordinary primary keeps its own editor,
-transcript, `/restart`, and compaction.
-
-### Running work
-
-The view distinguishes running tools, pending native input, and retained results.
-The operator can steer, stop, or reconnect from the selected agent. A stale or
-unavailable observation keeps the last observed data with a warning, not live
-status. Selecting another agent only changes what you see. Check the exact
-identity in the receipt before acting on it.
+`status`, `runs`, `values`, `snapshot`, `route`, `area`, `agents`, `select`,
+`filters`, `earlier`, `thinking`, `conversation`, `send`, `stop`, `back`), and writes
+`result.json` and snapshots in both appearances at a wide and a narrow width and at
+three text sizes. Any backend that speaks the line protocol can serve it.
 
 ## Live conversation and history
 
@@ -538,7 +532,7 @@ invalid explicit tool arguments refuse. Changes follow the apply time below.
 | Variable | Meaning |
 |---|---|
 | `PI_AGENT_DIR` | Pi configuration directory, otherwise public `getAgentDir()`. |
-| `PI_MANAGED_INSTALL_ROOT` | Standalone managed install. Otherwise locate the managed `pi` on `PATH`, then the install under Pi's agent directory, and read `current-version` afresh. |
+| `PI_MANAGED_INSTALL_ROOT` | The managed install the Agent app's backend loads Pi from. Otherwise locate the managed `pi` on `PATH`, then the install under Pi's agent directory, and read `current-version` afresh. |
 | `PI_AGENT_SESSIONS_DIR` | Agent store root, otherwise `<agentDir>/agent-sessions`. |
 
 <!-- harness:settings:start -->

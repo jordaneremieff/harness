@@ -171,11 +171,6 @@ interface CardDisclosure {
 
 const disclosures = new WeakMap<object, CardDisclosure>();
 
-/** Bind a message object to a disclosure store owned by its view; the store is released with the message. */
-export function bindCardDisclosure(message: object, disclosure: CardDisclosure): void {
-	disclosures.set(message, disclosure);
-}
-
 /** A choice made under one global expansion; a different global value discards it. */
 function localDisclosure(): CardDisclosure {
 	let choice: { expanded: boolean; under: boolean } | undefined;
@@ -3057,15 +3052,6 @@ export function renderCommunicationCard(
 			message: options.message,
 		},
 	);
-}
-
-/** Registration shared by the dashboard and the attached terminal transcript. */
-export function compactCommunicationRenderer(lookup?: AgentCardLookup): MessageRenderer {
-	return (message, options, theme) => {
-		const value = message.details as Communication | undefined;
-		if (!value || typeof value !== "object" || value.format !== "agent.communication/1") return undefined;
-		return renderCommunicationCard(value, theme, { ...options, message }, lookup);
-	};
 }
 
 // --- Factory ---------------------------------------------------------------------

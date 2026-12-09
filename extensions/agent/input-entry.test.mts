@@ -13,7 +13,6 @@ import {
 import { fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
 import { testModel } from "./test-runtime.mts";
 import { entrySource } from "./durable-observation.ts";
-import { committedChoices } from "./agent-forms.ts";
 
 it("classifies native and agent inputs without classifying thread notices as input", () => {
 	assert.equal(isInputKind("pi.user"), true);
@@ -122,11 +121,4 @@ it("recovers delivery intents with their original input origin and author", asyn
 					},
 		);
 	}
-});
-
-it("offers Agent input as a committed fork choice without calling it the operator", () => {
-	const choices = committedChoices([
-		{ id: "7", kind: "agent.input", model: [{ role: "user", content: "Task", timestamp: 1 }] },
-	]);
-	assert.deepEqual(choices, [{ id: "7", label: "Agent input: Task · 7" }]);
 });

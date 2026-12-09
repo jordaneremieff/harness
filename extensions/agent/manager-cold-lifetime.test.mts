@@ -10,7 +10,7 @@ import { DurableHost } from "./durable-host.ts";
 import { DurableObservation } from "./durable-observation.ts";
 import { fixtureRegistry, fixtureRuntime, hostOptions } from "./durable-host-fixture.mts";
 import { deferred } from "./dashboard-test-fixture.mts";
-import { TerminalController } from "./terminal-client.ts";
+import { AppController } from "./app-runtime.ts";
 
 async function fixture(t: TestContext) {
 	const base = realpathSync(mkdtempSync(join(tmpdir(), "cl-")));
@@ -111,7 +111,7 @@ test("primary and roster owners share retention and release only after the final
 	assert.deepEqual(copies(), [], "manager shutdown overrides an active primary owner");
 });
 
-test("terminal closure awaits roster disposal after borrowed reads and leaves another manager intact", {
+test("the Agent app controller's closure awaits roster disposal after borrowed reads and leaves another manager intact", {
 	timeout: 15000,
 }, async (t) => {
 	const readEntered = deferred(),
@@ -123,7 +123,7 @@ test("terminal closure awaits roster disposal after borrowed reads and leaves an
 		releaseClose.resolve();
 	});
 	const { manager, other, record, root, copies } = await fixture(t);
-	const controller = new TerminalController({ manager, caller: { id: "terminal", cwd: root } });
+	const controller = new AppController({ manager, caller: { id: "agent-app", cwd: root } });
 	const off = controller.source.subscribeRoster(() => {});
 	other.subscribeRoster(() => {});
 	await manager.snapshot(record.storageId);
@@ -165,7 +165,7 @@ test("terminal closure awaits roster disposal after borrowed reads and leaves an
 	releaseRead.resolve();
 	assert.equal((await borrowed).entries.length, 1);
 	await closeEntered.promise;
-	assert.equal(settled, false, "terminal teardown awaits the roster's asynchronous disposal");
+	assert.equal(settled, false, "the controller's teardown awaits the roster's asynchronous disposal");
 	assert.equal(copies().length, 2);
 	releaseClose.resolve();
 	await closing;

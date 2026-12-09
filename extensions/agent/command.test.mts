@@ -32,9 +32,6 @@ const noSource = {
 	subscribeRoster: () => () => {},
 } satisfies Omit<AgentObservationSource, "list" | "snapshot">;
 const extras: AgentViewWiring = {
-	timers: async () => [],
-	schedule: async () => ({ text: "scheduled" }),
-	control: async () => ({}),
 	openApp: async () => ({ text: "Opened the window", level: "info" as const }),
 };
 async function registration() {
@@ -73,102 +70,7 @@ async function suggest(native: CombinedAutocompleteProvider, line: string, col =
 	return native.getSuggestions([line], 0, col, { signal });
 }
 
-it("the dashboard gets its context window and session figures from the current primary context", async () => {
-	const published = rosterPage([row("one", { storageId: "one", creatingOwnerId: "current-primary" })]);
-	const observed = source(published.rows);
-	let reads = 0;
-	observed.list = async (input) => {
-		reads++;
-		assert.equal(input?.ownerId, "current-primary");
-		return published;
-	};
-	observed.snapshot = async () => ({
-		entries: [
-			{
-				id: "1",
-				kind: "pi.assistant",
-				model: [
-					{
-						role: "assistant",
-						api: "openai-responses",
-						provider: "test",
-						model: "model",
-						content: [],
-						timestamp: 0,
-						stopReason: "stop",
-						usage: {
-							input: 160000,
-							output: 3300,
-							cacheRead: 0,
-							cacheWrite: 0,
-							totalTokens: 163300,
-							cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-						},
-					},
-				],
-			},
-		],
-		partial: false,
-		revision: "1",
-	});
-	const lookups: Array<[string, string]> = [];
-	let dashboard: AgentDashboard | undefined;
-	let finish = () => {};
-	const ctx = {
-		mode: "tui",
-		hasUI: true,
-		sessionManager: { getSessionId: () => "current-primary" },
-		modelRegistry: {
-			find: (provider: string, id: string) => {
-				lookups.push([provider, id]);
-				return { name: "Example model", reasoning: true, contextWindow: 1000000 };
-			},
-		},
-		ui: {
-			custom: async (
-				factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => AgentDashboard,
-			) =>
-				new Promise<void>((resolve) => {
-					finish = resolve;
-					dashboard = factory(
-						{ terminal: { rows: 45, columns: 160 }, requestRender() {} } as unknown as TUI,
-						theme,
-						keys,
-						resolve,
-					);
-				}),
-			notify() {},
-		},
-	} as unknown as ExtensionCommandContext;
-	const command = createAgentCommand([], observed, extras, undefined, async (primary, roster) => {
-		assert.equal(primary, ctx);
-		assert.deepEqual(roster, published);
-		assert.equal(roster.coverage, published.coverage);
-		assert.equal(primary.sessionManager.getSessionId(), "current-primary");
-		return "agents: 1/1 · ~$0.42";
-	});
-	const opened = command.openDashboard(ctx);
-	try {
-		await turn();
-		assert.ok(dashboard);
-		const text = stripVTControlCharacters(dashboard.render(160).join("\n"));
-		assert.ok(lookups.length > 0, "the roster and selected agent consult the primary registry");
-		for (const lookup of lookups) assert.deepEqual(lookup, ["test", "model"]);
-		assert.equal(reads, 1);
-		assert.match(text, /test\/model \[high\].*16%.*163k\/1.0M/);
-		assert.ok(["Related", "All"].every((label) => text.includes(label)));
-		const heading = stripVTControlCharacters(dashboard.render(160)[0] ?? "");
-		assert.match(heading, /agents: 1\/1 · ~\$0\.42/, "the primary's session figures sit in the heading");
-		assert.match(text, /x more/u, "secondary actions stay in More");
-		dashboard.handleInput("x");
-		assert.match(stripVTControlCharacters(dashboard.render(160).join("\n")), /\?\s+Help/u);
-	} finally {
-		dashboard?.dispose();
-		finish();
-		await opened;
-	}
-});
-it("the dashboard collaboration adapter carries its primary context and structured read", async () => {
+it("/agent threads carries its primary context to the collaboration reads", async () => {
 	const calls: Array<{ input: Record<string, unknown>; ctx: unknown }> = [];
 	const command = createAgentCommand([], source(), extras, async (input, ctx) => {
 		calls.push({ input, ctx });
@@ -196,16 +98,12 @@ it("the dashboard collaboration adapter carries its primary context and structur
 			notify() {},
 		},
 	} as unknown as ExtensionCommandContext;
-	const opened = command.openDashboard(ctx);
+	const opened = command.handler("threads", ctx);
 	try {
 		await turn();
 		assert.ok(dashboard);
-		dashboard.openNamedAction("threads");
 		await turn();
-		assert.deepEqual(calls, [
-			{ input: { action: "list", limit: 20 }, ctx },
-			{ input: { action: "list" }, ctx },
-		]);
+		assert.deepEqual(calls, [{ input: { action: "list" }, ctx }]);
 		assert.match(stripVTControlCharacters(dashboard.render(80).join("\n")), /No threads yet\./);
 	} finally {
 		dashboard?.dispose();
@@ -285,6 +183,37 @@ it("/agent new opens the app and nothing else; a refusal names its reason and no
 		);
 	}
 });
+it("/agent, an incomplete agent command and /agent new hand their route to the app", async () => {
+	const routes: unknown[] = [];
+	const command = createAgentCommand(
+		[
+			newAction(),
+			{
+				name: "configure",
+				description: "Configure",
+				args: [{ name: "session" }, { name: "configuration", rest: true }],
+				run: async () => "ran",
+			},
+		],
+		source([row("one", { profile: { handle: "@builder" } as never })]),
+		{
+			openApp: async (_ctx, route) => {
+				routes.push(route);
+				return { text: "Opened the window", level: "info" };
+			},
+		},
+	);
+	const ctx = {
+		mode: "tui",
+		hasUI: true,
+		sessionManager: { getSessionId: () => "routes" },
+		ui: { notify() {}, custom: async () => {} },
+	} as unknown as ExtensionCommandContext;
+	await command.handler("", ctx);
+	await command.handler("configure @builder", ctx);
+	await command.handler("new", ctx);
+	assert.deepEqual(routes, [{ view: "agents" }, { view: "agent", sessionId: "one" }, { view: "new" }]);
+});
 it("/agent new <task> starts the agent with the defaults and opens no app", async () => {
 	const tasks: string[][] = [];
 	let apps = 0;
@@ -363,9 +292,6 @@ function completionFixture(sessions: () => Promise<readonly AgentConversationSum
 		{
 			...noSource,
 			list: async () => page(await sessions()),
-			snapshot: async () => {
-				throw new Error("not requested");
-			},
 		},
 		extras,
 	);
@@ -425,6 +351,8 @@ describe("agent command discovery and help", () => {
 				"schedule",
 				"timers",
 				"timer-cancel",
+				"threads",
+				"efforts",
 				"help",
 			].sort(),
 		);
@@ -514,7 +442,7 @@ describe("agent command discovery and help", () => {
 					run: forbidden,
 				},
 			],
-			{ ...noSource, list: forbidden, snapshot: forbidden },
+			{ ...noSource, list: forbidden },
 			extras,
 		);
 		const complete = defined(command.getArgumentCompletions);
@@ -540,9 +468,6 @@ describe("agent command discovery and help", () => {
 			{
 				...noSource,
 				list: async () => page([]),
-				snapshot: async () => {
-					throw new Error("not requested");
-				},
 			},
 			extras,
 		);

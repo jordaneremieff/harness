@@ -10,8 +10,8 @@ final class AgentHost {
     private let overlay = PaneOverlay(background: {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                ? NSColor(srgbRed: 30 / 255, green: 32 / 255, blue: 40 / 255, alpha: 1)
-                : NSColor(srgbRed: 246 / 255, green: 247 / 255, blue: 250 / 255, alpha: 1)
+                ? NSColor(srgbRed: 18 / 255, green: 21 / 255, blue: 26 / 255, alpha: 1)
+                : NSColor(srgbRed: 245 / 255, green: 246 / 255, blue: 249 / 255, alpha: 1)
         }
     }, logger: Logger(subsystem: "local.harness.agent-app", category: "pane"), eventDriven: true)
     private let terminal: PaneTerminal?
@@ -78,7 +78,7 @@ final class AgentHost {
     }
 
     private func draw(_ status: String) {
-        terminal?.draw(title: "New agent", identity: "Durable agent", status: status,
+        terminal?.draw(title: "Agents", identity: "Durable agents", status: status,
                        keys: "Click or press a key to focus the window. Ctrl-C closes.", command: nil, marker: overlay.anchor.marker)
     }
 

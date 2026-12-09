@@ -53,6 +53,9 @@ export interface NewAgentModel {
 	readonly levels?: readonly string[];
 	/** Why the machine settings exclude it; choosing it in the form carries the operator's override. */
 	readonly excluded?: string;
+	/** The machine settings' notes on this model and on its provider, shown beside the choice. */
+	readonly notes?: string;
+	readonly providerNotes?: string;
 }
 
 /** A configured label as the form shows it. */
@@ -243,11 +246,15 @@ export function newAgentDefaults(
 					models: options.models.map((model) => {
 						const identity = `${model.provider}/${model.id}`;
 						const excluded = exclusion(identity, snapshot);
+						const notes = snapshot.document?.models[identity]?.notes;
+						const providerNotes = snapshot.document?.providers[model.provider]?.notes;
 						return {
 							identity,
 							...(model.name ? { name: model.name } : {}),
 							levels: getSupportedThinkingLevels(model),
 							...(excluded === undefined ? {} : { excluded }),
+							...(notes ? { notes } : {}),
+							...(providerNotes ? { providerNotes } : {}),
 						};
 					}),
 				}),

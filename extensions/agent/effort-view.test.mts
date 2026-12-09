@@ -6,8 +6,16 @@ import type { TUI } from "@earendil-works/pi-tui";
 import { KeybindingsManager, TUI_KEYBINDINGS, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import type { CollaborationPage } from "./collaboration-contract.ts";
 import { createAgentCommand } from "./command.ts";
-import { type AgentDashboard, dashboardRows } from "./dashboard.ts";
+import type { AgentDashboard } from "./dashboard.ts";
 import { deferred, fixture, keys, row, source, theme, turn } from "./dashboard-test-fixture.mts";
+
+/** The view opened on Efforts. */
+const effortFixture = (
+	width: number,
+	height: number,
+	observed: ReturnType<typeof source>,
+	operations: Parameters<typeof fixture>[3] = {},
+) => fixture(width, height, observed, operations, undefined, theme, "efforts");
 import { dashboardTime } from "./dashboard-time.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { EffortPresencePage } from "./effort-presence.ts";
@@ -103,7 +111,7 @@ function setup(width = 100, height = 30) {
 		return () => {};
 	};
 	const current = efforts();
-	const f = fixture(width, height, observed, {
+	const f = effortFixture(width, height, observed, {
 		efforts: async () => {
 			reads++;
 			return awareness(current);
@@ -112,10 +120,6 @@ function setup(width = 100, height = 30) {
 			messages.push({ id, text });
 			return { text: "Operator message admitted" };
 		},
-		submit: async () => {
-			controls.push("submit");
-			return { text: "wrong" };
-		},
 	});
 	return { ...f, messages, controls, current, reads: () => reads, notify: () => notify() };
 }
@@ -123,10 +127,7 @@ it("effort entry is event-driven and renders claims and finite coverage at narro
 	const f = setup(60, 30);
 	try {
 		await turn();
-		assert.equal(f.reads(), 1, "the dashboard reads presence once for primary names");
-		f.ui.openNamedAction("efforts");
-		await turn();
-		assert.equal(f.reads(), 2);
+		assert.equal(f.reads(), 1, "opening Efforts reads presence once");
 		const lines = f.ui.render(60);
 		assert.equal(lines.length, 30);
 		assert.ok(lines.every((line) => visibleWidth(line) <= 60));
@@ -156,31 +157,22 @@ it("effort entry is event-driven and renders claims and finite coverage at narro
 		assert.doesNotMatch(breakdown, /result-limit/);
 		f.ui.handleInput("c");
 		f.ui.render(60);
+		assert.equal(f.reads(), 1);
+		f.notify();
+		await turn();
 		assert.equal(f.reads(), 2);
-		f.notify();
-		await turn();
-		assert.equal(f.reads(), 3);
 		f.ui.handleInput("\x1b");
-		f.notify();
-		await turn();
-		assert.equal(f.reads(), 3);
+		assert.equal(f.counts().closes, 1, "Escape from the list closes the view");
 	} finally {
 		f.ui.dispose();
 	}
 });
-it("the mouse opens Related efforts and message hints without agent-control leakage", async () => {
+it("the mouse opens message hints without agent-control leakage", async () => {
 	const f = setup();
 	try {
 		await turn();
 		const heading = stripVTControlCharacters(f.ui.render(100)[0]);
-		assert.match(heading, /Agents/u);
-		assert.doesNotMatch(heading, /Efforts/u, "efforts stays out of the default tabs");
-		f.ui.handleInput("x");
-		const lines = f.ui.render(100).map(stripVTControlCharacters);
-		const y = lines.findIndex((line) => /b\s+Efforts/u.test(line));
-		assert.ok(y >= 0, "More offers Efforts with its b key");
-		assert.equal(f.ui.handleMouse(click(lines[y].indexOf("Efforts"), y, 100, 30))?.handled, true);
-		await turn();
+		assert.match(heading, /Efforts/u);
 		await turn();
 		const pane = f.ui.render(100);
 		const messageY = pane.findIndex((line) => line.includes("m message"));
@@ -200,7 +192,6 @@ it("unknown and incompatible efforts receive no direct messages", async () => {
 	const f = setup();
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("\x1b[B");
 		f.ui.handleInput("m");
@@ -217,16 +208,15 @@ it("unknown and incompatible efforts receive no direct messages", async () => {
 	}
 });
 it("message failures retain drafts and changed liveness refuses a pending draft", async () => {
-	const f = fixture(100, 30, source(), {
+	const current = efforts();
+	const f = effortFixture(100, 30, source(), {
 		efforts: async () => awareness(current),
 		messageEffort: async () => {
 			throw new Error("channel unavailable");
 		},
 	});
-	const current = efforts();
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("m");
 		f.ui.handleInput("Keep this draft");
@@ -244,9 +234,8 @@ it("message failures retain drafts and changed liveness refuses a pending draft"
 });
 it("closing during an effort read drops late results", async () => {
 	const read = deferred<EffortAwareness>();
-	const f = fixture(100, 30, source(), { efforts: () => read.promise });
+	const f = effortFixture(100, 30, source(), { efforts: () => read.promise });
 	await turn();
-	f.ui.openNamedAction("efforts");
 	f.ui.dispose();
 	const count = f.counts().renders;
 	read.resolve(awareness());
@@ -281,7 +270,7 @@ function contactPage(): CollaborationPage {
 it("keyboard and mouse contact entry read the existing Threads view without list discovery", async () => {
 	for (const mouse of [false, true]) {
 		const calls: Record<string, unknown>[] = [];
-		const f = fixture(100, 30, source(), {
+		const f = effortFixture(100, 30, source(), {
 			efforts: async () => awareness(),
 			collaborate: async (input) => {
 				calls.push(input);
@@ -290,7 +279,6 @@ it("keyboard and mouse contact entry read the existing Threads view without list
 		});
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			if (mouse) {
 				const lines = f.ui.render(100);
@@ -312,32 +300,31 @@ it("keyboard and mouse contact entry read the existing Threads view without list
 	}
 });
 it("Back from a contact thread returns to Related efforts with its selection and draft", async () => {
-	const f = fixture(100, 30, source(), {
+	const f = effortFixture(100, 30, source(), {
 		efforts: async () => awareness(),
 		collaborate: async () => contactPage(),
 		messageEffort: async () => ({ text: "admitted" }),
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
-		assert.equal(f.ui.focus.surface, "efforts");
+		assert.equal(f.ui.shown, "efforts");
 		f.ui.handleInput("m");
 		f.ui.handleInput("Draft for later");
 		f.ui.handleInput("\x1b");
 		f.ui.handleInput("\r");
 		await turn();
-		assert.equal(f.ui.focus.surface, "threads");
+		assert.equal(f.ui.shown, "threads");
 		assert.match(f.ui.render(100).join("\n"), /Contact exchange/);
 		f.ui.handleInput("\x1b");
 		await turn();
-		assert.equal(f.ui.focus.surface, "efforts", "the thread was opened from Related efforts, not the list");
+		assert.equal(f.ui.shown, "efforts", "the thread was opened from Related efforts, not the list");
 		assert.match(f.ui.render(100).join("\n"), / Efforts|efforts ·/);
 		f.ui.handleInput("m");
 		assert.match(f.ui.render(100).join("\n"), /Draft for later/);
 		f.ui.handleInput("\x1b");
 		f.ui.handleInput("\x1b");
-		assert.equal(f.ui.focus.surface, "work");
+		assert.equal(f.counts().closes, 1, "Escape from the list closes the view");
 	} finally {
 		f.ui.dispose();
 	}
@@ -367,17 +354,11 @@ it("the command adapter binds effort reads and operator messages to the unchange
 		},
 	} as unknown as ExtensionContext;
 	const calls: unknown[] = [];
-	const wiring = {
-		timers: async () => [],
-		schedule: async () => ({ text: "scheduled" }),
-		control: async () => ({}),
-		openApp: async () => ({ text: "opened", level: "info" as const }),
-	};
+	const wiring = { openApp: async () => ({ text: "opened", level: "info" as const }) };
 	const command = createAgentCommand(
 		[],
 		source([row("one", { storageId: "one", creatingOwnerId: "other" })]),
 		wiring,
-		undefined,
 		undefined,
 		{
 			efforts: async (primary) => {
@@ -394,11 +375,10 @@ it("the command adapter binds effort reads and operator messages to the unchange
 			},
 		},
 	);
-	const opened = command.openDashboard(ctx);
+	const opened = command.openViews(ctx, "efforts");
 	try {
 		await turn();
 		assert.ok(dashboard);
-		dashboard.openNamedAction("efforts");
 		await turn();
 		dashboard.handleInput("o");
 		await turn();
@@ -409,8 +389,8 @@ it("the command adapter binds effort reads and operator messages to the unchange
 		await turn();
 		assert.deepEqual(
 			calls,
-			[ctx, ctx, { observe: "effort", primary: ctx }, { id: "effort", text: "Coordinate this", primary: ctx }],
-			"the dashboard reads names once, then the pane reads presence",
+			[ctx, { observe: "effort", primary: ctx }, { id: "effort", text: "Coordinate this", primary: ctx }],
+			"the pane reads presence with the primary's context",
 		);
 		assert.equal(ctx.sessionManager.getSessionId(), "primary");
 	} finally {
@@ -421,14 +401,12 @@ it("the command adapter binds effort reads and operator messages to the unchange
 });
 
 it("the framed Efforts view gives z to the size control unless the message field has focus", async (t) => {
-	const f = fixture(140, 40, source(), {
-		viewRows: dashboardRows,
+	const f = effortFixture(140, 24, source(), {
 		efforts: async () => awareness(),
 		messageEffort: async () => ({ text: "admitted" }),
 	});
 	t.after(() => f.ui.dispose());
 	await turn();
-	f.ui.openNamedAction("efforts");
 	await turn();
 	const render = () => f.ui.render(140).map((line) => stripVTControlCharacters(line.replace(/\x1b_[^\x07]*\x07/g, "")));
 	const compact = render();
@@ -450,10 +428,9 @@ it("the framed Efforts view gives z to the size control unless the message field
 });
 
 it("the compact Efforts share shows the selected effort in a 30-row terminal", async (t) => {
-	const f = fixture(100, 30, source(), { viewRows: dashboardRows, efforts: async () => awareness() });
+	const f = effortFixture(100, 18, source(), { efforts: async () => awareness() });
 	t.after(() => f.ui.dispose());
 	await turn();
-	f.ui.openNamedAction("efforts");
 	await turn();
 	const lines = f.ui.render(100).map(stripVTControlCharacters);
 	assert.match(
@@ -489,7 +466,6 @@ it("roster reconciliation does not read effort presence", async (t) => {
 	const f = setup();
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const reads = f.reads();
 		t.mock.timers.tick(6000);
@@ -507,10 +483,9 @@ it("observed purpose stays visible without an intent claim", async () => {
 		intentClaim: undefined,
 		observedPurpose: { source: "interactive-input", text: "Compare this change" },
 	};
-	const f = fixture(60, 20, source(), { efforts: async () => awareness(current) });
+	const f = effortFixture(60, 20, source(), { efforts: async () => awareness(current) });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const text = f.ui.render(60).join("\n");
 		assert.match(text, /First input \(observed, not a declared purpose\)/);
@@ -531,13 +506,12 @@ it("a late message receipt preserves edits and does not retarget an omitted effo
 		notify = listener;
 		return () => {};
 	};
-	const f = fixture(60, 20, observed, {
+	const f = effortFixture(60, 20, observed, {
 		efforts: async () => awareness(current),
 		messageEffort: async () => admitted.promise,
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("m");
 		f.ui.handleInput("Retain this");
@@ -580,7 +554,7 @@ it("all-local machine efforts show purpose and contact without full intent leaka
 		},
 	};
 	const calls: Record<string, unknown>[] = [];
-	const f = fixture(80, 44, source(), {
+	const f = effortFixture(80, 44, source(), {
 		efforts: async () => awareness(current),
 		collaborate: async (input) => {
 			calls.push(input);
@@ -589,7 +563,6 @@ it("all-local machine efforts show purpose and contact without full intent leaka
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const text = f.ui.render(80).join("\n");
 		assert.match(text, /Purpose/);
@@ -644,7 +617,7 @@ it("inline active threads show covered recency and open through keyboard or mous
 			reasons: ["visit-limit"],
 		};
 		const calls: Record<string, unknown>[] = [];
-		const f = fixture(100, 30, source(), {
+		const f = effortFixture(100, 30, source(), {
 			efforts: async () => current,
 			collaborate: async (input) => {
 				calls.push(input);
@@ -654,7 +627,6 @@ it("inline active threads show covered recency and open through keyboard or mous
 		});
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			const lines = f.ui.render(100);
 			const text = lines.join("\n");
@@ -705,13 +677,12 @@ it("multiline effort drafts keep the send receipt and escape hint inside the nar
 		reasons: ["visit-limit"],
 		unvisited: true,
 	};
-	const f = fixture(60, 20, source(), {
+	const f = effortFixture(60, 20, source(), {
 		efforts: async () => current,
 		messageEffort: async () => ({ text: "admitted" }),
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("m");
 		for (let index = 0; index < 20; index++) {
@@ -752,10 +723,9 @@ it("malformed recorded dates render unknown without a viewport failure", async (
 				members: 1,
 			},
 		];
-		const f = fixture(80, 40, source(), { efforts: async () => current });
+		const f = effortFixture(80, 40, source(), { efforts: async () => current });
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			const lines = f.ui.render(80);
 			assert.equal(lines.length, 40);
@@ -795,7 +765,7 @@ it("wide discovery clicks select efforts and open inline threads through existin
 		},
 	];
 	const calls: Record<string, unknown>[] = [];
-	const f = fixture(width, 44, source(), {
+	const f = effortFixture(width, 44, source(), {
 		efforts: async () => current,
 		collaborate: async (input) => {
 			calls.push(input);
@@ -804,7 +774,6 @@ it("wide discovery clicks select efforts and open inline threads through existin
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		let lines = f.ui.render(width);
 		const uncertainY = lines.findIndex((line) => line.includes("Untitled session in work"));
@@ -841,7 +810,7 @@ it("effort ages stay fixed between observations and keyboard or mouse reveals on
 		intentClaim: { ...claim, updatedAt: at },
 	};
 	let reads = 0;
-	const f = fixture(140, 44, source(), {
+	const f = effortFixture(140, 44, source(), {
 		efforts: async () => {
 			reads++;
 			return current;
@@ -849,7 +818,6 @@ it("effort ages stay fixed between observations and keyboard or mouse reveals on
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const before = f.ui.render(140);
 		assert.match(before.join("\n"), /Pi open · started 15m ago, no activity recorded/);
@@ -869,7 +837,7 @@ it("effort ages stay fixed between observations and keyboard or mouse reveals on
 		const paneX = stripVTControlCharacters(exact[y]).indexOf("│") + 2;
 		assert.equal(f.ui.handleMouse(click(paneX, y, 140, 44))?.handled, true);
 		assert.match(f.ui.render(140).join("\n"), /15m ago/);
-		assert.equal(reads, 2);
+		assert.equal(reads, 1);
 	} finally {
 		f.ui.dispose();
 	}
@@ -882,10 +850,9 @@ it("thread detail timestamps use the same label-free mouse toggle as claims", as
 	current.threads.items = [
 		{ id: "store/thread", title: "Shared work", purpose: "Agree the order", updatedAt: at, closed: false, members: 2 },
 	];
-	const f = fixture(100, 44, source(), { efforts: async () => current });
+	const f = effortFixture(100, 44, source(), { efforts: async () => current });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("\x1b[B");
 		f.ui.handleInput("\x1b[B");
@@ -932,10 +899,9 @@ for (const [width, height] of [
 					},
 				},
 			};
-			const f = fixture(width, height, source(), { efforts: async () => current });
+			const f = effortFixture(width, height, source(), { efforts: async () => current });
 			try {
 				await turn();
-				f.ui.openNamedAction("efforts");
 				await turn();
 				const lines = f.ui.render(width);
 				const text = lines.join("\n");
@@ -982,10 +948,9 @@ it("wide effort discovery keeps the selected loaded row visible on bounded pages
 			})),
 		},
 	};
-	const f = fixture(100, 32, source(), { efforts: async () => current });
+	const f = effortFixture(100, 32, source(), { efforts: async () => current });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		for (let index = 0; index < 19; index++) f.ui.handleInput("\x1b[B");
 		const lines = f.ui.render(100);
@@ -1006,7 +971,7 @@ it("explicit effort observation fires no message or agent control and keeps sele
 	const reads: string[] = [];
 	const messages: string[] = [];
 	const controls: string[] = [];
-	const f = fixture(164, 32, source(), {
+	const f = effortFixture(164, 32, source(), {
 		efforts: async () => awareness(),
 		observeEffort: async (id) => {
 			reads.push(id);
@@ -1016,14 +981,9 @@ it("explicit effort observation fires no message or agent control and keeps sele
 			messages.push("message");
 			return { text: "wrong" };
 		},
-		submit: async () => {
-			controls.push("submit");
-			return { text: "wrong" };
-		},
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		assert.deepEqual(reads, []);
 		const lines = f.ui.render(164);
@@ -1050,10 +1010,9 @@ it("late observations are rejected after away-and-back selection, pane exit and 
 	t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 	for (const exit of ["selection", "pane", "dispose"]) {
 		const read = deferred<string>();
-		const f = fixture(100, 32, source(), { efforts: async () => awareness(), observeEffort: () => read.promise });
+		const f = effortFixture(100, 32, source(), { efforts: async () => awareness(), observeEffort: () => read.promise });
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			f.ui.handleInput("o");
 			if (exit === "selection") {
@@ -1075,13 +1034,12 @@ it("late observations are rejected after away-and-back selection, pane exit and 
 });
 it("observation text has a Unicode-safe display bound, explicit omissions and no terminal controls", async () => {
 	for (const width of [60, 100]) {
-		const f = fixture(width, 32, source(), {
+		const f = effortFixture(width, 32, source(), {
 			efforts: async () => awareness(),
 			observeEffort: async () => `Safe\x1b[2J\n${"x".repeat(15990)}😀TAIL_NOT_SHOWN`,
 		});
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			f.ui.handleInput("o");
 			await turn();
@@ -1106,10 +1064,9 @@ it("observation absence, empty output and failure stay explicit without delivery
 			throw Error("reader offline");
 		},
 	]) {
-		const f = fixture(100, 32, source(), { efforts: async () => awareness(), observeEffort });
+		const f = effortFixture(100, 32, source(), { efforts: async () => awareness(), observeEffort });
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			f.ui.handleInput("o");
 			await turn();
@@ -1132,7 +1089,7 @@ it("contact declarations retain separate release and hold, source frame and ordi
 		notify = fn;
 		return () => {};
 	};
-	const f = fixture(100, 100, observed, {
+	const f = effortFixture(100, 100, observed, {
 		efforts: async () => awareness(),
 		collaborate: async (input) => {
 			calls.push(input);
@@ -1141,7 +1098,6 @@ it("contact declarations retain separate release and hold, source frame and ordi
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("d");
 		const text = f.ui.render(100).join("\n").replace(/\s+/g, " ");
@@ -1181,10 +1137,9 @@ it("contact declarations retain separate release and hold, source frame and ordi
 });
 it("late contact pages cannot attach declarations to another selected effort", async () => {
 	const read = deferred<CollaborationPage>();
-	const f = fixture(100, 60, source(), { efforts: async () => awareness(), collaborate: () => read.promise });
+	const f = effortFixture(100, 60, source(), { efforts: async () => awareness(), collaborate: () => read.promise });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("\x1b[B");
 		const page = contactPage();
@@ -1206,16 +1161,14 @@ it("contact failures and display omissions do not imply agreement or an empty ma
 			contribution: `Hold gate ${i}`,
 			joinedAt: 1,
 		}));
-		const f = fixture(100, 100, source(), {
+		const f = effortFixture(100, 100, source(), {
 			efforts: async () => awareness(),
 			collaborate: async () => (invalid ? { bad: true } : page),
 		});
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			f.ui.handleInput("d");
 			const text = f.ui.render(100).join("\n");
@@ -1233,9 +1186,11 @@ it("contact failures and display omissions do not imply agreement or an empty ma
 
 it("contact reads stop at pane disposal and narrow contact text stays in the viewport", async () => {
 	const pending = deferred<CollaborationPage>();
-	const closed = fixture(60, 30, source(), { efforts: async () => awareness(), collaborate: () => pending.promise });
+	const closed = effortFixture(60, 30, source(), {
+		efforts: async () => awareness(),
+		collaborate: () => pending.promise,
+	});
 	await turn();
-	closed.ui.openNamedAction("efforts");
 	await turn();
 	closed.ui.dispose();
 	const count = closed.counts().renders;
@@ -1244,10 +1199,9 @@ it("contact reads stop at pane disposal and narrow contact text stays in the vie
 	assert.equal(closed.counts().renders, count);
 	const page = contactPage();
 	page.thread.members = [{ identity: "peer", contribution: "Hold dependency checks. Source: #3", joinedAt: 1 }];
-	const f = fixture(60, 24, source(), { efforts: async () => awareness(), collaborate: async () => page });
+	const f = effortFixture(60, 24, source(), { efforts: async () => awareness(), collaborate: async () => page });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("d");
 		let shown = "";
@@ -1277,7 +1231,7 @@ it("roster notices coalesce contact reads into one active read and one latest re
 	};
 	const latest = contactPage();
 	latest.thread.members = [{ identity: "peer", contribution: "LATEST_DECLARATION", joinedAt: 1 }];
-	const f = fixture(100, 60, observed, {
+	const f = effortFixture(100, 60, observed, {
 		efforts: async () => awareness(),
 		collaborate: () => {
 			reads++;
@@ -1286,7 +1240,6 @@ it("roster notices coalesce contact reads into one active read and one latest re
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		for (let i = 0; i < 3; i++) {
 			notify();
@@ -1342,7 +1295,7 @@ function wheel(x: number, y: number, width: number, height: number, wheelDelta: 
 for (const width of [60, 100]) {
 	it(`wheel over the effort list scrolls only that list and never changes the selection or recipient at ${width}`, async () => {
 		const messages: string[] = [];
-		const f = fixture(width, 30, source(), {
+		const f = effortFixture(width, 30, source(), {
 			efforts: async () => awareness(crowd(12)),
 			messageEffort: async (id) => {
 				messages.push(id);
@@ -1351,7 +1304,6 @@ for (const width of [60, 100]) {
 		});
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			const draw = () => stripVTControlCharacters(f.ui.render(width).join("\n"));
 			assert.match(draw(), /First/);
@@ -1378,10 +1330,9 @@ for (const width of [60, 100]) {
 }
 
 it("an effort row click after the list scrolled selects the row under the pointer", async () => {
-	const f = fixture(100, 30, source(), { efforts: async () => awareness(crowd(12)) });
+	const f = effortFixture(100, 30, source(), { efforts: async () => awareness(crowd(12)) });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const before = f.ui.render(100).map(stripVTControlCharacters);
 		const y = before.findIndex((line) => (line.split("│")[0] ?? "").includes("Effort 0"));
@@ -1409,10 +1360,9 @@ it("long effort titles wrap in the row and the header shows the whole title sent
 		name: undefined,
 		intentClaim: { ...claim, purpose: long },
 	};
-	const f = fixture(200, 56, source(), { efforts: async () => current });
+	const f = effortFixture(200, 56, source(), { efforts: async () => current });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const lines = f.ui.render(200).map((line) => stripVTControlCharacters(line));
 		const left = lines.map((line) => line.split("│")[0] ?? line);
@@ -1448,10 +1398,9 @@ it("the exact-time toggle repaints effort and thread rows", async (t) => {
 			members: 2,
 		},
 	];
-	const f = fixture(100, 44, source(), { efforts: async () => current });
+	const f = effortFixture(100, 44, source(), { efforts: async () => current });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		assert.match(f.ui.render(100).join("\n"), /15m ago/);
 		f.ui.handleInput("i");
@@ -1472,7 +1421,6 @@ it("More lists commands that do not fit in the narrow footer", async () => {
 	const f = setup(60, 20);
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const row = (f.ui.render(60).at(-1) ?? "").trimEnd();
 		assert.match(row, /x more · esc back/);
@@ -1530,10 +1478,9 @@ it("effort titles use the session name, then the purpose's first sentence, then 
 			cwd: "/work/project-folder",
 		},
 	]);
-	const f = fixture(120, 30, source(), { efforts: async () => awareness(presence) });
+	const f = effortFixture(120, 30, source(), { efforts: async () => awareness(presence) });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const pane = () =>
 			stripVTControlCharacters(
@@ -1583,10 +1530,9 @@ it("effort rows state presence and recorded activity without live or update word
 			liveness: "unknown" as const,
 		},
 	]);
-	const f = fixture(200, 40, source(), { efforts: async () => awareness(presence) });
+	const f = effortFixture(200, 40, source(), { efforts: async () => awareness(presence) });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const left = stripVTControlCharacters(f.ui.render(200).join("\n"))
 			.split("\n")
@@ -1608,10 +1554,9 @@ it("the default detail shows the complete integration plan without a clamp", asy
 	const integration = `${"Coordinate every gate across the release. ".repeat(18)}TAIL_WORDS.`;
 	const base = efforts().efforts[0];
 	const presence = presenceWith([{ ...base, intentClaim: { ...claim, integration } }]);
-	const f = fixture(140, 44, source(), { efforts: async () => awareness(presence) });
+	const f = effortFixture(140, 44, source(), { efforts: async () => awareness(presence) });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const pane = stripVTControlCharacters(
 			f.ui
@@ -1632,12 +1577,11 @@ it("the default detail shows the complete integration plan without a clamp", asy
 
 it("identity and the session name stay in Details", async () => {
 	const base = efforts().efforts[0];
-	const f = fixture(120, 44, source(), {
+	const f = effortFixture(120, 44, source(), {
 		efforts: async () => awareness(presenceWith([{ ...base, id: "identity-target" }])),
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const summary = f.ui.render(120).join("\n");
 		assert.doesNotMatch(summary, /Identity|Session name|Directory|Started/);
@@ -1667,10 +1611,9 @@ it("the list footer translates scan stop reasons and keeps an unknown reason wor
 				coverage: { ...initial.presence.coverage, complete: false, reasons: [...reasons] },
 			},
 		};
-		const f = fixture(60, 30, source(), { efforts: async () => current });
+		const f = effortFixture(60, 30, source(), { efforts: async () => current });
 		try {
 			await turn();
-			f.ui.openNamedAction("efforts");
 			await turn();
 			const text = stripVTControlCharacters(f.ui.render(60).join("\n"));
 			assert.match(text, new RegExp(`2 efforts · (read just now · )?${plain} · Details`), plain);
@@ -1687,7 +1630,7 @@ it("Refresh reads presence again from the keyboard", async () => {
 	const current = awareness();
 	current.presence.efforts[0] = { ...current.presence.efforts[0], name: "Original title" };
 	let reads = 0;
-	const f = fixture(100, 30, source(), {
+	const f = effortFixture(100, 30, source(), {
 		efforts: async () => {
 			reads++;
 			return current;
@@ -1695,14 +1638,13 @@ it("Refresh reads presence again from the keyboard", async () => {
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		assert.match(f.ui.render(100).join("\n"), /Original title/);
-		assert.equal(reads, 2);
+		assert.equal(reads, 1);
 		current.presence.efforts[0] = { ...current.presence.efforts[0], name: "Refreshed title" };
 		f.ui.handleInput("r");
 		await turn();
-		assert.equal(reads, 3);
+		assert.equal(reads, 2);
 		assert.match(f.ui.render(100).join("\n"), /Refreshed title/);
 	} finally {
 		f.ui.dispose();
@@ -1717,13 +1659,12 @@ it("the message field names the target by title and the first eight identity cha
 		name: "Caption target",
 		liveness: "live",
 	};
-	const f = fixture(120, 30, source(), {
+	const f = effortFixture(120, 30, source(), {
 		efforts: async () => current,
 		messageEffort: async () => ({ text: "admitted" }),
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("m");
 		const text = f.ui.render(120).join("\n");
@@ -1741,10 +1682,9 @@ it("the message field names the target by title and the first eight identity cha
 });
 
 it("a click on the Details control opens details for the selected effort", async (t) => {
-	const f = fixture(164, 44, source(), { efforts: async () => awareness() });
+	const f = effortFixture(164, 44, source(), { efforts: async () => awareness() });
 	t.after(() => f.ui.dispose());
 	await turn();
-	f.ui.openNamedAction("efforts");
 	await turn();
 	const x = (f.ui.render(164).at(-1) ?? "").indexOf("d details");
 	assert.ok(x >= 0);
@@ -1753,10 +1693,9 @@ it("a click on the Details control opens details for the selected effort", async
 });
 
 it("the footer keeps a disabled command listed and explains it when used", async () => {
-	const f = fixture(164, 44, source(), { efforts: async () => awareness() });
+	const f = effortFixture(164, 44, source(), { efforts: async () => awareness() });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const row = () => f.ui.render(164).at(-1) ?? "";
 		assert.match(row(), /m message · o observe/, "message stays listed");
@@ -1783,10 +1722,9 @@ it("a thread selection shows its disabled action notice without leaking it to an
 			members: 1,
 		},
 	];
-	const f = fixture(164, 44, source(), { efforts: async () => current });
+	const f = effortFixture(164, 44, source(), { efforts: async () => current });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("\x1b[B");
 		f.ui.handleInput("\x1b[B");
@@ -1840,10 +1778,9 @@ it("Scan details scrolls to its last coverage sentence at the minimum size", asy
 			},
 		},
 	};
-	const f = fixture(60, 20, source(), { efforts: async () => current });
+	const f = effortFixture(60, 20, source(), { efforts: async () => current });
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("c");
 		const draw = () => stripVTControlCharacters(f.ui.render(60).join("\n"));
@@ -1865,10 +1802,12 @@ it("Scan details scrolls to its last coverage sentence at the minimum size", asy
 
 it("a late delivery result stays with the effort it was sent to", async () => {
 	const sent = later<{ text: string }>();
-	const f = fixture(100, 30, source(), { efforts: async () => awareness(), messageEffort: async () => sent.promise });
+	const f = effortFixture(100, 30, source(), {
+		efforts: async () => awareness(),
+		messageEffort: async () => sent.promise,
+	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("m");
 		f.ui.handleInput("Draft one");
@@ -1905,7 +1844,7 @@ it("a late delivery result stays with the effort it was sent to", async () => {
 it("a pending refresh keeps the effort count row and publishes an unchanged result", async () => {
 	const pending = later<EffortAwareness>();
 	let reads = 0;
-	const f = fixture(140, 40, source(), {
+	const f = effortFixture(140, 40, source(), {
 		efforts: async () => {
 			reads++;
 			return reads <= 2 ? awareness() : pending.promise;
@@ -1913,7 +1852,6 @@ it("a pending refresh keeps the effort count row and publishes an unchanged resu
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		const row = () =>
 			f.ui
@@ -1942,7 +1880,7 @@ it("a routine contact refresh keeps the declaration already read", async () => {
 		notify = listener;
 		return () => {};
 	};
-	const f = fixture(100, 60, observed, {
+	const f = effortFixture(100, 60, observed, {
 		efforts: async () => awareness(),
 		collaborate: () => {
 			reads++;
@@ -1951,7 +1889,6 @@ it("a routine contact refresh keeps the declaration already read", async () => {
 	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		await turn();
 		assert.match(f.ui.render(100).join("\n"), /Contact exchange · Open · 0 members/);
@@ -1971,15 +1908,17 @@ it("a routine contact refresh keeps the declaration already read", async () => {
 });
 
 it("a contact thread opened from Related efforts at the minimum width shows the thread and returns there", async () => {
-	const f = fixture(60, 24, source(), { efforts: async () => awareness(), collaborate: async () => contactPage() });
+	const f = effortFixture(60, 24, source(), {
+		efforts: async () => awareness(),
+		collaborate: async () => contactPage(),
+	});
 	try {
 		await turn();
-		f.ui.openNamedAction("efforts");
 		await turn();
 		f.ui.handleInput("\r");
 		await turn();
 		await turn();
-		assert.equal(f.ui.focus.surface, "threads");
+		assert.equal(f.ui.shown, "threads");
 		const text = f.ui.render(60).join("\n");
 		assert.match(text, /Contact exchange/, "the contact thread opens in the thread pane");
 		assert.match(text, /Review the overlap/, "the reading pane shows the thread's purpose");
@@ -1990,7 +1929,7 @@ it("a contact thread opened from Related efforts at the minimum width shows the 
 		assert.doesNotMatch(f.ui.render(60).join("\n"), /Post to Contact exchange/, "Escape closes the empty field");
 		f.ui.handleInput("\x1b");
 		await turn();
-		assert.equal(f.ui.focus.surface, "efforts", "Escape returns to Related efforts");
+		assert.equal(f.ui.shown, "efforts", "Escape returns to Related efforts");
 	} finally {
 		f.ui.dispose();
 	}

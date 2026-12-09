@@ -34,7 +34,7 @@ export interface ConversationFrame {
 }
 
 /** One live task node, flattened for display. */
-export interface TaskGraphRow {
+interface TaskGraphRow {
 	readonly id: number;
 	readonly kind: string;
 	readonly conversationId: number;

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { it } from "node:test";
 import { APP_BOUNDS, appArgv, captureOrigin, forwardedEnvironment, openAppPane } from "./app-launch.ts";
-import { appConversation, VIEW_ITEMS } from "./app-conversation.ts";
+import { appConversation, VIEW_ENTRIES } from "./app-conversation.ts";
 import { AppSession, parseAppRequest, RequestLines } from "./app-session.ts";
 import type { NewAgentDefaults } from "./new-agent.ts";
 
@@ -18,6 +18,14 @@ const defaults = (cwd: string): NewAgentDefaults => ({
 	unsupported: ["checkIn"],
 });
 
+/** A roster that holds no agents. */
+const roster = {
+	start: async () => ({ rows: [], more: false, related: "ready" as const }),
+	more: async () => ({ rows: [], more: false, related: "ready" as const }),
+	listed: () => undefined,
+	close() {},
+};
+
 function session(cwd: string, options: { fail?: () => boolean; undecided?: boolean } = {}) {
 	const lines: Array<Record<string, unknown>> = [];
 	const created: Array<{ spawn: Record<string, unknown>; requestId: string }> = [];
@@ -25,6 +33,7 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 		controller: {
 			caller: { id: "owner-session", cwd },
 			admit: async () => ({ raw: {}, text: "admitted" }),
+			connect: async () => {},
 			source: {} as never,
 			manager: {} as never,
 			create: async (input) => {
@@ -37,6 +46,7 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 		},
 		creation: { trustUndecided: () => options.undecided === true },
 		defaults: async () => defaults(cwd),
+		roster,
 		owner: "owner-session",
 		write: (message) => lines.push(message),
 	});
@@ -56,7 +66,11 @@ it("init, preview and start use the New agent checks and keep one request identi
 		let fail = true;
 		const { app, lines, created } = session(cwd, { fail: () => fail });
 		await app.handle('{"id":1,"op":"init"}');
-		assert.deepEqual(lines.at(-1), { id: 1, ok: true, result: { defaults: defaults(cwd), owner: "owner-session" } });
+		assert.deepEqual(lines.at(-1), {
+			id: 1,
+			ok: true,
+			result: { defaults: defaults(cwd), owner: "owner-session", route: { view: "agents" } },
+		});
 		await app.handle(JSON.stringify({ id: 2, op: "preview", values: { handle: "Bad Handle", label: "sol-high" } }));
 		assert.deepEqual(lines.at(-1), {
 			id: 2,
@@ -148,12 +162,12 @@ it("the app opens as one float over the invoking tab, with Pi's Node running the
 	assert.deepEqual(await openAppPane({ origin, argv, cwd: "/work" }, helper), { outcome: "created", detail: "ok" });
 	assert.deepEqual(calls.at(-1), {
 		verb: "float",
-		input: { version: 1, origin, argv, cwd: "/work", bounds: APP_BOUNDS, label: "New agent" },
+		input: { version: 1, origin, argv, cwd: "/work", bounds: APP_BOUNDS, label: "Agents" },
 	});
 	assert.equal((await openAppPane({ origin, argv, cwd: "/work" }, async () => ({}))).outcome, "uncertain");
 });
 
-it("a conversation becomes bounded plain items: no thinking, tool calls and results by name, the live tail marked", () => {
+it("a conversation becomes bounded plain items: thinking apart, tool calls and results by name, the live tail marked", () => {
 	const entries = [
 		{ id: "1", kind: "pi.user", model: [{ role: "user", content: "Plan it", timestamp: 0 }] },
 		{
@@ -200,6 +214,7 @@ it("a conversation becomes bounded plain items: no thinking, tool calls and resu
 		]),
 		[
 			["user", undefined, "Plan it", undefined, undefined],
+			["thinking", undefined, "private", undefined, undefined],
 			["assistant", undefined, "Reading.", undefined, undefined],
 			["tool", "read", '{"path":"a.ts"}', undefined, undefined],
 			["result", "read", 600, true, undefined],
@@ -212,7 +227,7 @@ it("a conversation becomes bounded plain items: no thinking, tool calls and resu
 		{
 			sessionId: "agent-1",
 			items: undefined,
-			earlier: false,
+			before: null,
 			availability: "live",
 			busy: true,
 			name: "Planner",
@@ -220,15 +235,22 @@ it("a conversation becomes bounded plain items: no thinking, tool calls and resu
 			queued: 2,
 		},
 	);
-	const many = Array.from({ length: VIEW_ITEMS + 5 }, (_, index) => ({
+	const many = Array.from({ length: VIEW_ENTRIES + 5 }, (_, index) => ({
 		id: String(index + 1),
 		kind: "pi.user",
 		model: [{ role: "user", content: `m${index}` }],
 	})) as never;
 	const bounded = appConversation("agent-1", { entries: many, nextBefore: null }, undefined, "unavailable");
-	assert.equal(bounded.items.length, VIEW_ITEMS);
-	assert.equal(bounded.earlier, true);
-	assert.equal(bounded.items.at(-1)?.text, `m${VIEW_ITEMS + 4}`);
+	assert.equal(bounded.items.length, VIEW_ENTRIES);
+	assert.equal(bounded.before, 6, "earlier entries are read from before the first entry shown");
+	assert.equal(bounded.items.at(-1)?.text, `m${VIEW_ENTRIES + 4}`);
+	const start = appConversation(
+		"agent-1",
+		{ entries: (many as unknown[]).slice(0, 3) as never, nextBefore: null },
+		undefined,
+		"unavailable",
+	);
+	assert.equal(start.before, null, "the start of the conversation leaves nothing to read");
 });
 
 it("watch emits the stored transcript, then live changes; send and stop act on the watched agent", async () => {
@@ -245,7 +267,10 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 				create: async () => ({ text: "" }),
 				admit: async (id, text, mode) => {
 					calls.push(["admit", id, text, mode]);
-					return { raw: {}, text: "Input admitted" };
+					return {};
+				},
+				connect: async (id) => {
+					calls.push(["connect", id]);
 				},
 				source: {
 					select: (id: string) => calls.push(["select", id]),
@@ -265,14 +290,21 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 				} as never,
 				manager: {
 					control: async (method: string, input: unknown) => calls.push([method, input]),
-					snapshot: async () => ({
-						entries: [{ id: "1", kind: "pi.user", model: [{ role: "user", content: "stored" }] }],
-						nextBefore: null,
-					}),
+					snapshot: async (_id: string, params?: { before?: number; limit?: number }) =>
+						params?.before
+							? {
+									entries: [{ id: "0", kind: "pi.user", model: [{ role: "user", content: "older" }] }],
+									nextBefore: null,
+								}
+							: {
+									entries: [{ id: "1", kind: "pi.user", model: [{ role: "user", content: "stored" }] }],
+									nextBefore: 1,
+								},
 				} as never,
 			},
 			creation: { trustUndecided: () => false },
 			defaults: async () => defaults(cwd),
+			roster,
 			owner: "owner-session",
 			write: (message) => lines.push(message),
 		});
@@ -309,11 +341,27 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 		await app.handle(JSON.stringify({ id: 3, op: "send", sessionId: "agent-1", text: "  " }));
 		assert.deepEqual(lines.at(-1), { id: 3, ok: false, error: "Write a message first." });
 		await app.handle(JSON.stringify({ id: 4, op: "stop", sessionId: "agent-1" }));
+		await app.handle(JSON.stringify({ id: 6, op: "reconnect", sessionId: "agent-1" }));
+		assert.deepEqual(lines.at(-1), {
+			id: 6,
+			ok: true,
+			result: { text: "Reconnected. Unfinished work resumes; nothing new was sent." },
+		});
+		await app.handle(JSON.stringify({ id: 7, op: "earlier", sessionId: "agent-1", before: 1 }));
+		assert.deepEqual(lines.at(-1), {
+			id: 7,
+			ok: true,
+			result: { items: [{ id: "0:0", role: "user", text: "older" }], before: null },
+		});
+		await app.handle(JSON.stringify({ id: 8, op: "earlier", sessionId: "agent-1" }));
+		assert.deepEqual(lines.at(-1), { id: 8, ok: false, error: "The history position is missing." });
 		assert.deepEqual(calls, [
 			["select", "agent-1"],
 			["admit", "agent-1", "more", "steer"],
 			["refresh", "agent-1"],
 			["abort", { sessionId: "agent-1" }],
+			["connect", "agent-1"],
+			["refresh", "agent-1"],
 		]);
 		await app.handle(JSON.stringify({ id: 5, op: "unwatch" }));
 		assert.deepEqual(lines.at(-1), { id: 5, ok: true, result: {} });
@@ -340,9 +388,35 @@ it("a line without an id is refused as an event, so the app can fail its waiting
 		controller: {} as never,
 		creation: { trustUndecided: () => false },
 		defaults: async () => defaults("/"),
+		roster,
 		owner: "o",
 		write: (message) => lines.push(message),
 	});
 	await app.handle('{"op":"pre');
 	assert.deepEqual(lines, [{ event: "protocol-error", error: "The request is not JSON." }]);
+});
+
+it("agents answers the roster, and roster changes and handed routes reach the page as events", async () => {
+	const lines: Array<Record<string, unknown>> = [];
+	const view = { rows: [], more: true, related: "reading" as const };
+	const app = new AppSession({
+		controller: {} as never,
+		creation: { trustUndecided: () => false },
+		defaults: async () => defaults("/"),
+		roster: { ...roster, start: async () => view },
+		owner: "o",
+		route: { view: "agent", sessionId: "agent-1" },
+		write: (message) => lines.push(message),
+	});
+	await app.handle(JSON.stringify({ id: 1, op: "agents" }));
+	assert.deepEqual(lines.at(-1), { id: 1, ok: true, result: view });
+	await app.handle(JSON.stringify({ id: 2, op: "init" }));
+	const init = lines.at(-1) as { result: { route?: unknown } };
+	assert.deepEqual(init.result.route, { view: "agent", sessionId: "agent-1" });
+	app.roster(view);
+	app.route({ view: "new" });
+	assert.deepEqual(lines.slice(-2), [
+		{ event: "agents", agents: view },
+		{ event: "route", route: { view: "new" } },
+	]);
 });

@@ -1,5 +1,5 @@
 /**
- * Opens the New agent app in a Rex float over the tab of the Pi pane that ran /agent new, through
+ * Opens the Agent app in a Rex float over the tab of the Pi pane that ran /agent, through
  * the Rex-owned terminal-origin and terminal-pane helpers as fixed subprocesses. One attempt; an
  * unconfirmed float is never retried.
  */
@@ -85,7 +85,7 @@ export async function openAppPane(
 		argv: request.argv,
 		cwd: request.cwd,
 		bounds: APP_BOUNDS,
-		label: "New agent",
+		label: "Agents",
 	}).catch(() => undefined);
 	if (
 		!object(result) ||
@@ -94,7 +94,7 @@ export async function openAppPane(
 	)
 		return {
 			outcome: "uncertain",
-			detail: "Rex did not confirm the New agent window. Look at the tab before you retry.",
+			detail: "Rex did not confirm the Agent app window. Look at the tab before you retry.",
 		};
 	return { outcome: result.outcome as PaneOutcome, detail: result.detail };
 }

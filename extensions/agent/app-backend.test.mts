@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { managedRelease, installPeerResolver } from "./terminal.ts";
+import { installPeerResolver, managedRelease } from "./app-backend.ts";
 
 function release(root: string, version: string): void {
 	const packageDir = join(root, "releases", version, "node_modules", "@earendil-works", "pi-coding-agent");
@@ -21,7 +21,7 @@ function release(root: string, version: string): void {
 }
 
 it("managed bootstrap rereads current-version and rejects path traversal", () => {
-	const root = mkdtempSync(join(tmpdir(), "agent-terminal-install-"));
+	const root = mkdtempSync(join(tmpdir(), "agent-app-install-"));
 	try {
 		release(root, "first");
 		release(root, "second");
@@ -43,7 +43,7 @@ it("managed bootstrap rereads current-version and rejects path traversal", () =>
 });
 
 it("managed bootstrap finds the executable launcher without creating a symlink", () => {
-	const home = mkdtempSync(join(tmpdir(), "agent-terminal-launcher-"));
+	const home = mkdtempSync(join(tmpdir(), "agent-app-launcher-"));
 	try {
 		const root = join(home, "install");
 		const bin = join(home, "bin");
@@ -63,7 +63,7 @@ it("managed bootstrap finds the executable launcher without creating a symlink",
 });
 
 it("managed bootstrap falls back to the install under Pi's agent directory when PATH lacks the launcher", () => {
-	const home = mkdtempSync(join(tmpdir(), "agent-terminal-agent-dir-"));
+	const home = mkdtempSync(join(tmpdir(), "agent-app-agent-dir-"));
 	try {
 		const defaultRoot = join(home, ".pi", "agent", "install");
 		release(defaultRoot, "current");
@@ -90,7 +90,7 @@ it("managed bootstrap falls back to the install under Pi's agent directory when 
 });
 
 it("public peer resolution keeps ESM import conditions and checkout dependency resolution", async () => {
-	const root = mkdtempSync(join(tmpdir(), "agent-terminal-peers-"));
+	const root = mkdtempSync(join(tmpdir(), "agent-app-peers-"));
 	let hook: { deregister(): void } | undefined;
 	try {
 		release(root, "esm-only");

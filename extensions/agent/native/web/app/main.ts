@@ -1,20 +1,17 @@
-import type { AppConversation, AppItem } from "../../../app-conversation.ts";
+import type { AppRosterView } from "../../../app-roster.ts";
+import type { AppConversation } from "../../../app-conversation.ts";
+import type { AppRoute } from "../../../app-window.ts";
 import type { NewAgentDefaults, NewAgentModel } from "../../../new-agent.ts";
+import * as agents from "./agents.ts";
+import { call, check, el, host, id, message } from "./dom.ts";
 
-type Reply = { ok: boolean; result?: unknown; error?: string };
-type Event = { type: "backend"; json: string } | { type: "disconnected"; reason: string } | { type: "cancel" };
 type BackendEvent =
+	| { event: "agents"; agents: AppRosterView }
 	| { event: "conversation"; conversation: AppConversation }
 	| { event: "conversation-error"; sessionId: string; error: string }
+	| { event: "route"; route: AppRoute }
 	| { event: "protocol-error"; error: string };
-type Handler = { postMessage: (value: unknown) => Promise<unknown> };
 
-const host = window as Window & {
-	webkit?: { messageHandlers?: { agent?: Handler } };
-	agentEvent?: (event: Event) => void;
-	__agentCheck?: unknown;
-};
-const check = new URLSearchParams(location.search).has("check");
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const START = [
 	{ value: "message", label: "Message", note: "Your words go to the agent as written." },
@@ -24,30 +21,6 @@ const START = [
 	{ value: "partner", label: "Partner", note: "A brief for a peer that may challenge the framing." },
 	{ value: "handoff", label: "Handoff", note: "A brief that hands over existing work." },
 ];
-
-function id<T extends HTMLElement>(name: string): T {
-	const node = document.getElementById(name);
-	if (!node) throw new Error(`Missing page element: ${name}`);
-	return node as T;
-}
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
-	const node = document.createElement(tag);
-	if (text !== undefined) node.textContent = text;
-	if (cls) node.className = cls;
-	return node;
-}
-function message(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-async function call(op: string, payload: Record<string, unknown> = {}): Promise<unknown> {
-	const handler = host.webkit?.messageHandlers?.agent;
-	if (!handler) throw new Error("Open this window with /agent new in Pi.");
-	const reply = await handler.postMessage({ op, body: JSON.stringify(payload) });
-	const parsed = JSON.parse(String(reply)) as Reply;
-	if (!parsed.ok) throw new Error(parsed.error ?? "The request failed.");
-	return parsed.result;
-}
 
 const form = id<HTMLFormElement>("form");
 const task = id<HTMLTextAreaElement>("task");
@@ -203,6 +176,7 @@ function renderModels(): void {
 				button.append(el("code", model.identity));
 				if (model.name && model.name !== model.identity) button.append(el("span", model.name));
 				if (model.excluded) button.append(el("span", `${model.excluded}: starts only on your choice`, "advice"));
+				for (const note of guidance(model)) button.append(el("span", note, "guidance"));
 			},
 		})),
 	];
@@ -235,7 +209,24 @@ function renderLevels(): void {
 	);
 }
 
+/** The machine settings' notes on a model and on its provider. */
+function guidance(model: NewAgentModel): string[] {
+	return [
+		model.notes,
+		model.providerNotes ? `${providerOf(model.identity)}: ${model.providerNotes}` : undefined,
+	].filter((note): note is string => Boolean(note));
+}
+
+/** The guidance of the model the form would start with: the chosen model, else the label's model. */
+function renderChoiceNote(): void {
+	const label = defaults?.labels.find((entry) => entry.name === state.label);
+	const identity = state.model || label?.model;
+	const model = defaults?.models?.find((entry) => entry.identity === identity);
+	id("choice-note").textContent = model ? guidance(model).join(" · ") : "";
+}
+
 function changed(): void {
+	renderChoiceNote();
 	armedClose = false;
 	if (previewTimer) clearTimeout(previewTimer);
 	previewTimer = setTimeout(() => void preview(), 120);
@@ -284,13 +275,21 @@ async function start(): Promise<void> {
 	}
 }
 
-let watching: string | undefined;
-let sending = false;
-let lastConversation: AppConversation | undefined;
-const transcript = id<HTMLOListElement>("transcript");
-const messageBox = id<HTMLTextAreaElement>("message");
+/** The backend ended: the window says so and stops offering actions that need it. */
+function showEnded(reason: string): void {
+	ended = true;
+	defaults = undefined;
+	submit.disabled = true;
+	const text = `${reason} Close this window and run /agent again; your agents keep working.`;
+	endedText = text;
+	const banner = id("ended");
+	banner.textContent = text;
+	banner.hidden = false;
+	agents.ended();
+	setStatus(text, "error");
+}
 
-/** After a start, the window holds the new agent's conversation. */
+/** After a start, the window holds the new agent's page, and the form is empty again. */
 function showStarted(
 	result: { sessionId?: string; text: string; unconfirmed?: boolean },
 	sent: { task: string; name: string },
@@ -299,147 +298,17 @@ function showStarted(
 		setStatus(result.text, "success");
 		return;
 	}
-	form.hidden = true;
-	submit.hidden = true;
-	id("session").hidden = false;
-	document.body.dataset.view = "session";
-	id("title").textContent = "Agent";
+	resetForm();
+	if (result.unconfirmed) agents.keepDraft(result.sessionId, sent.task);
+	route({ view: "agent", sessionId: result.sessionId });
 	id("receipt").textContent = result.text;
-	id("agent-name").textContent = sent.name.trim() || sent.task.trim().split("\n")[0] || "New agent";
-	id("agent-model").textContent = result.sessionId;
-	id("agent-state").textContent = "";
-	delete id("agent-state").dataset.busy;
-	watching = result.sessionId;
-	if (result.unconfirmed) messageBox.value = sent.task;
-	transcript.replaceChildren(el("li", "Opening the conversation…", "earlier"));
-	messageBox.focus();
-	void call("watch", { sessionId: result.sessionId }).catch((error) => {
-		id("receipt").textContent = `The conversation could not be read: ${message(error)}`;
-	});
 }
 
-function itemNode(item: AppItem): HTMLLIElement {
-	const node = el("li", undefined, `item ${item.role}${item.live ? " live" : ""}${item.error ? " error" : ""}`);
-	if (item.role === "tool")
-		node.append(el("b", item.name ?? "tool"), document.createTextNode(item.text ? ` ${item.text}` : ""));
-	else if (item.role === "result")
-		node.textContent = `${item.name ? `${item.name} → ` : ""}${item.text || "(no output)"}`;
-	else node.textContent = item.text;
-	node.dataset.key = `${item.id}\u0000${node.className}\u0000${node.textContent}`;
-	return node;
-}
-
-function keyed(node: HTMLLIElement): HTMLLIElement {
-	node.dataset.key = `note\u0000${node.textContent}`;
-	return node;
-}
-
-/** Unchanged items keep their nodes, so a selection survives while the agent writes. */
-function reconcile(nodes: HTMLLIElement[]): void {
-	const old = new Map<string, Element>();
-	for (const child of [...transcript.children]) {
-		const key = (child as HTMLElement).dataset.key;
-		if (key) old.set(key, child);
-	}
-	const next = nodes.map((node) => (node.dataset.key && old.get(node.dataset.key)) || node);
-	if (next.length === transcript.children.length && next.every((node, index) => transcript.children[index] === node))
-		return;
-	transcript.replaceChildren(...next);
-}
-
-function renderConversation(conversation: AppConversation): void {
-	if (ended || conversation.sessionId !== watching) return;
-	lastConversation = conversation;
-	const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
-	const nodes: HTMLLIElement[] = conversation.items.map(itemNode);
-	if (conversation.earlier) nodes.unshift(keyed(el("li", "Earlier messages are in /agent.", "earlier")));
-	if (!conversation.items.length) nodes.push(keyed(el("li", "No messages yet.", "earlier")));
-	reconcile(nodes);
-	if (atEnd) transcript.scrollTop = transcript.scrollHeight;
-	if (conversation.name) id("agent-name").textContent = conversation.name;
-	if (conversation.model) id("agent-model").textContent = `${conversation.model} · ${watching}`;
-	else if (!id("agent-model").textContent) id("agent-model").textContent = watching ?? "";
-	const state = id("agent-state");
-	const live = conversation.availability === "live";
-	state.dataset.busy = String(conversation.busy === true);
-	state.dataset.live = String(live);
-	state.textContent = [
-		conversation.blocked ?? (conversation.busy ? "Working" : live ? "Idle" : "Not live; sending restarts it"),
-		conversation.queued ? `${conversation.queued} queued` : "",
-	]
-		.filter(Boolean)
-		.join(" · ");
-	id<HTMLButtonElement>("stop").disabled = conversation.busy !== true || ended;
-}
-
-/** The backend ended: the view says so and stops offering actions that need it. */
-function showEnded(reason: string): void {
-	ended = true;
-	defaults = undefined;
-	submit.disabled = true;
-	const text = `${reason} Close this window and run /agent new again; the agent keeps working.`;
-	endedText = text;
-	if (form.hidden) {
-		id("receipt").textContent = text;
-		const state = id("agent-state");
-		state.dataset.busy = "false";
-		state.dataset.ended = "true";
-		state.textContent = "Disconnected";
-		id<HTMLButtonElement>("send").disabled = true;
-		id<HTMLButtonElement>("stop").disabled = true;
-	} else setStatus(text, "error");
-}
-
-async function sendMessage(): Promise<void> {
-	if (!watching || sending || ended || !messageBox.value.trim()) return;
-	sending = true;
-	const button = id<HTMLButtonElement>("send");
-	button.disabled = true;
-	const steer = id<HTMLInputElement>("steer").checked;
-	const draft = messageBox.value;
-	try {
-		const result = (await call("send", {
-			sessionId: watching,
-			text: draft,
-			mode: steer ? "steer" : "followUp",
-		})) as { text: string };
-		// Text typed while the message was on its way stays in the box.
-		if (messageBox.value === draft) messageBox.value = "";
-		id("receipt").textContent = result.text;
-	} catch (error) {
-		id("receipt").textContent = `Not sent; your message stays here. ${message(error)}`;
-	} finally {
-		sending = false;
-		button.disabled = ended;
-		messageBox.focus();
-	}
-}
-
-async function stopWork(): Promise<void> {
-	if (!watching) return;
-	try {
-		const result = (await call("stop", { sessionId: watching })) as { text: string };
-		id("receipt").textContent = result.text;
-	} catch (error) {
-		id("receipt").textContent = message(error);
-	}
-}
-
-/** Back to an empty form: every field at its default, and the old conversation no longer read. */
-function another(): void {
-	if (watching && !ended) void call("unwatch").catch(() => undefined);
-	form.hidden = false;
-	submit.hidden = false;
-	id("session").hidden = true;
-	delete document.body.dataset.view;
-	id("title").textContent = "New agent";
-	id("agent-model").textContent = "";
-	watching = undefined;
-	lastConversation = undefined;
+/** Back to an empty form: every field at its default. */
+function resetForm(): void {
 	for (const name of ["name", "handle", "role", "endCondition", "result", "find"]) text(name).value = "";
 	text("cwd").value = defaults?.cwd ?? text("cwd").value;
 	text("trust").value = "ask";
-	id<HTMLInputElement>("steer").checked = false;
 	Object.assign(state, { start: "message", label: "", model: "", level: "", provider: "", find: "" });
 	if (defaults) {
 		renderStart();
@@ -449,12 +318,50 @@ function another(): void {
 		renderLevels();
 	}
 	task.value = "";
-	messageBox.value = "";
 	if (ended) setStatus(endedText, "error");
 	else setStatus("");
-	task.focus();
 	changed();
 }
+
+type Area = "agents" | "new";
+
+function showArea(area: Area): void {
+	armedClose = false;
+	document.body.dataset.area = area;
+	id("nav-agents").toggleAttribute("aria-current", area === "agents");
+	id("nav-new").toggleAttribute("aria-current", area === "new");
+	if (area === "new") {
+		id("create").hidden = false;
+		id("session").hidden = true;
+		id("empty").hidden = true;
+		document.body.dataset.pane = "page";
+		task.focus();
+		return;
+	}
+	id("create").hidden = true;
+	showPage(agents.selected() ? "session" : "empty");
+	if (!agents.selected()) document.body.dataset.pane = "list";
+}
+
+function showPage(page: "session" | "empty"): void {
+	if (document.body.dataset.area !== "agents") return;
+	id("session").hidden = page !== "session";
+	id("empty").hidden = page !== "empty";
+}
+
+/** Where the window goes: from the opening command, a later /agent, or a start. */
+function route(next: AppRoute): void {
+	if (next.view === "new") showArea("new");
+	else if (next.view === "agent") {
+		showArea("agents");
+		agents.select(next.sessionId);
+	} else showArea("agents");
+}
+
+agents.agentHooks.showPage = showPage;
+agents.agentHooks.onSelect = () => {
+	if (document.body.dataset.area !== "agents") showArea("agents");
+};
 
 /** True when any field of the form differs from its default. */
 function formDraft(): boolean {
@@ -479,40 +386,45 @@ async function close(): Promise<void> {
 	}
 }
 
-/** Escape closes at once when nothing is typed; with a task typed, a second Escape closes. */
+/** Escape clears Find, then closes when nothing is typed; with text typed, a second Escape closes. */
 let lastEscape = 0;
 function cancel(): void {
 	// The page's Escape key and the window's cancel action can both report one key press.
 	if (performance.now() - lastEscape < 150) return;
 	lastEscape = performance.now();
-	const draft = form.hidden ? messageBox.value.trim() !== "" : formDraft();
+	if (agents.escapeFind()) return;
+	const creating = document.body.dataset.area === "new";
+	const draft = creating ? formDraft() : agents.hasDraft();
 	if (!draft || armedClose) {
 		void close();
 		return;
 	}
 	armedClose = true;
-	if (form.hidden) id("receipt").textContent = "Press Esc again to close. The agent keeps working.";
-	else setStatus("Press Esc again to close and discard this form.");
+	if (creating) setStatus("Press Esc again to close and discard this form.");
+	else id("receipt").textContent = "Press Esc again to close. Your agents keep working.";
+}
+
+function backendEvent(value: BackendEvent): void {
+	if (value.event === "agents") agents.setRoster(value.agents);
+	else if (value.event === "conversation") agents.setConversation(value.conversation);
+	else if (value.event === "conversation-error") agents.conversationError(value.sessionId, value.error);
+	else if (value.event === "route") route(value.route);
+	else if (document.body.dataset.area === "new") setStatus(`A request failed: ${value.error}`, "error");
+	else id("receipt").textContent = `A request failed: ${value.error}`;
 }
 
 host.agentEvent = (event) => {
 	if (event.type === "cancel") cancel();
-	else if (event.type === "backend") {
-		const value = JSON.parse(event.json) as BackendEvent;
-		if (value.event === "conversation") renderConversation(value.conversation);
-		else if (value.event === "conversation-error" && value.sessionId === watching)
-			id("receipt").textContent = `The conversation could not be read: ${value.error}`;
-		else if (value.event === "protocol-error") {
-			if (form.hidden) id("receipt").textContent = `A request failed: ${value.error}`;
-			else setStatus(`A request failed: ${value.error}`, "error");
-		}
-	} else if (event.type === "disconnected") showEnded(event.reason);
+	else if (event.type === "backend") backendEvent(JSON.parse(event.json) as BackendEvent);
+	else if (event.type === "disconnected") showEnded(event.reason);
 };
 
 async function init(): Promise<void> {
+	let first: AppRoute = { view: "agents" };
 	try {
-		const result = (await call("init")) as { defaults: NewAgentDefaults };
+		const result = (await call("init")) as { defaults: NewAgentDefaults; route?: AppRoute };
 		defaults = result.defaults;
+		first = result.route ?? first;
 		// The folder chip names the folder; its full path is the tooltip and the Directory field.
 		id("where").textContent = defaults.cwd.split("/").filter(Boolean).at(-1) ?? defaults.cwd;
 		id("where").title = defaults.cwd;
@@ -523,14 +435,14 @@ async function init(): Promise<void> {
 		renderModels();
 		renderLevels();
 		submit.disabled = false;
-		await preview();
+		void preview();
 	} catch (error) {
 		setStatus(message(error), "error");
-	} finally {
-		document.documentElement.dataset.ready = "true";
-		if (!check) await call("ready").catch(() => undefined);
-		task.focus();
 	}
+	route(first);
+	await agents.loadAgents();
+	document.documentElement.dataset.ready = "true";
+	if (!check) await call("ready").catch(() => undefined);
 }
 
 form.addEventListener("input", (event) => {
@@ -562,14 +474,27 @@ form.addEventListener("change", (event) => {
 form.addEventListener("submit", (event) => event.preventDefault());
 submit.addEventListener("click", () => void start());
 id("close").addEventListener("click", () => void close());
-id("another").addEventListener("click", another);
-id("send").addEventListener("click", () => void sendMessage());
-id("stop").addEventListener("click", () => void stopWork());
-messageBox.addEventListener("input", () => (armedClose = false));
+id("nav-agents").addEventListener("click", () => showArea("agents"));
+id("nav-new").addEventListener("click", () => showArea("new"));
+id("message").addEventListener("input", () => (armedClose = false));
+/** Window keys: ⌘1 Agents, ⌘N New agent, ⌘F Find, ⌘↩ Start in creation, Escape back or close. */
+const commandKeys: Record<string, () => void> = {
+	"1": () => showArea("agents"),
+	n: () => showArea("new"),
+	f: () => {
+		showArea("agents");
+		agents.focusFind();
+	},
+};
 document.addEventListener("keydown", (event) => {
-	if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+	const command = event.metaKey || event.ctrlKey;
+	const action = command ? commandKeys[event.key.toLowerCase()] : undefined;
+	if (event.key === "Enter" && command && document.body.dataset.area === "new") {
 		event.preventDefault();
-		void (form.hidden ? sendMessage() : start());
+		void start();
+	} else if (action) {
+		event.preventDefault();
+		action();
 	} else if (event.key === "Escape") {
 		event.preventDefault();
 		cancel();
@@ -604,17 +529,23 @@ if (check)
 		preview,
 		start,
 		status: () => ({ text: status.textContent, kind: status.className }),
-		started: () => !id("session").hidden,
-		conversation: () => lastConversation,
-		send: async (value: string, steer = false) => {
-			messageBox.value = value;
-			id<HTMLInputElement>("steer").checked = steer;
-			await sendMessage();
-			return id("receipt").textContent;
-		},
-		stop: stopWork,
 		runs: () => id("runs").textContent,
 		snapshot: (name: string) => call("checkSnapshot", { name }),
+		route,
+		area: () => document.body.dataset.area,
+		agents: agents.state,
+		select: agents.select,
+		filters: agents.setFilters,
+		earlier: agents.earlier,
+		thinking: agents.setThinking,
+		conversation: () => agents.state().conversation,
+		send: async (value: string, steer = false) => {
+			id<HTMLTextAreaElement>("message").value = value;
+			id(steer ? "mode-steer" : "mode-follow").click();
+			return agents.send();
+		},
+		stop: agents.stop,
+		back: agents.backToList,
 	};
 
 void init();

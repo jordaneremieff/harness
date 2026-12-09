@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { AppRoute } from "./app-window.ts";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import {
 	getAgentDir,
@@ -18,7 +19,6 @@ import {
 import { bool, int, map, obj, opt, str, unknown, type Schema, type Static } from "@earendil-works/pi-schema";
 import { storageStatusPageInput, validateStatusSelectors } from "./storage-status.ts";
 import { isPassiveHostOperation } from "./host-passive.ts";
-import { createAgentObservationSource } from "./agent-observation.ts";
 import {
 	LabelParameter,
 	ExclusionOverrideParameter,
@@ -58,7 +58,6 @@ import {
 	type AgentControlExposure,
 	type AgentControlToolName,
 } from "./control-guidance.ts";
-import { dashboardPreferences } from "./dashboard-preferences.ts";
 import {
 	configurationReceipt,
 	controlText,
@@ -76,12 +75,7 @@ import {
 	type ThreadRangeSnapshot,
 } from "./thread-notice-projection.ts";
 import type { AgentContributionHost } from "./durable-agents.ts";
-import {
-	createResetTimerActions,
-	readAgentTimerRows,
-	registerResetTimerTools,
-	scheduleAgentInput,
-} from "./durable-reset-timers.ts";
+import { createResetTimerActions, registerResetTimerTools } from "./durable-reset-timers.ts";
 import { actionErrorCause, agentDisplayName, configureOutcome, type ActionOutcome } from "./action-outcome.ts";
 import { effortPrompt } from "./effort-awareness.ts";
 import {
@@ -173,7 +167,7 @@ import {
 	type AgentToolCard,
 } from "./tool-cards.ts";
 import { ORDINARY_YIELD_TOOL, registerOrdinaryWork } from "./ordinary-work.ts";
-import { collectToolDisplay, publishToolDisplay } from "./tool-display.ts";
+import { publishToolDisplay } from "./tool-display.ts";
 import { promptProjectTrust } from "./trust-support.ts";
 
 const defaultOriginalEntrypoint = fileURLToPath(new URL("./index.ts", import.meta.url));
@@ -551,7 +545,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	};
 	const settingsAgentDir = process.env.PI_AGENT_DIR ?? getAgentDir();
 	const disposeFactorySettings = publishSettings(pi.events, { agentDir: settingsAgentDir });
-	const toolDisplay = collectToolDisplay(pi.events);
 	const configureSettings = (host: AgentContributionHost) => {
 		disposeFactorySettings();
 		const disposeNativeSettings = publishSettings(pi.events, { agentDir: host.agentDir });
@@ -1403,7 +1396,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			name: "new",
 			description: "Start a new Durable agent",
 			args: [{ name: "task", rest: true, optional: true }],
-			help: "Alone, /agent new opens the Agent app over this Rex tab on macOS, with every agent_spawn option. With a task, the agent starts at once in your current directory; start the task with a configured label to choose its model and reasoning. Its host survives this primary process.",
+			help: "Alone, /agent new opens creation in the Agent app over this Rex tab on macOS, with every agent_spawn option. With a task, the agent starts at once in your current directory; start the task with a configured label to choose its model and reasoning. Its host survives this primary process.",
 			run: async (args, ctx, onCreated) => {
 				requireRegistration();
 				const labels = readAgentPreferences(undefined, caller(ctx, pi).preferenceCatalog).document?.labels ?? {};
@@ -1760,16 +1753,23 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		return app;
 	};
 	/**
-	 * The Agent app over this Rex tab. An install that runs, or one the missing app needs, is awaited
-	 * and the app opens after it. The refusals are the cases where the app cannot run.
+	 * The Agent app over this Rex tab, opened at `route`. A window this session already opened takes
+	 * the route instead. An install that runs, or one the missing app needs, is awaited and the app
+	 * opens after it. The refusals are the cases where the app cannot run.
 	 */
-	const openAgentApp = async (ctx: ExtensionContext) => {
+	const openAgentApp = async (ctx: ExtensionContext, route: AppRoute) => {
 		if (process.platform !== "darwin") throw new Error("The Agent app runs only on macOS.");
 		requireRegistration();
-		const [{ readAgentAppBuild }, launch] = await Promise.all([
+		// A retained manager of another contract refuses here, before Rex or an install is touched.
+		getManager();
+		const agentDir = process.env.PI_AGENT_DIR ?? getAgentDir();
+		const [{ readAgentAppBuild }, launch, { handRoute }] = await Promise.all([
 			import("./native/build.mts"),
 			import("./app-launch.ts"),
+			import("./app-window.ts"),
 		]);
+		if (handRoute(agentDir, ctx.sessionManager.getSessionId(), route) === "handed")
+			return { text: "The Agent app window of this session shows it now.", level: "info" as const };
 		const origin = await launch.captureOrigin();
 		if (!origin) throw new Error("The Agent app opens over a Rex pane; run /agent new from Pi in Rex.");
 		const app = await installedApp(ctx, readAgentAppBuild);
@@ -1778,35 +1778,24 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			argv: launch.appArgv(app, {
 				owner: ctx.sessionManager.getSessionId(),
 				cwd: ctx.cwd,
-				agentDir: process.env.PI_AGENT_DIR ?? getAgentDir(),
+				agentDir,
 				...(process.env.PI_AGENT_SESSIONS_DIR ? { sessionsDir: resolve(process.env.PI_AGENT_SESSIONS_DIR) } : {}),
 			}),
 			cwd: ctx.cwd,
 		});
-		if (result.outcome === "created")
-			return { text: "Opened the New agent window over this tab.", level: "info" as const };
+		if (result.outcome === "created") return { text: "Opened the Agent app over this tab.", level: "info" as const };
 		// An uncertain opening may still show a window; it is reported, never retried.
 		if (result.outcome === "uncertain") return { text: result.detail, level: "warning" as const };
 		throw new Error(result.detail);
 	};
 	const command = createAgentCommand(
 		actions,
-		createAgentObservationSource({
+		{
 			list: (input) => getManager().dashboardPage(input),
 			subscribeRoster: (listener) => getManager().subscribeRoster(listener),
-			snapshot: (id, params, signal) => getManager().snapshot(id, params, signal),
-			observeLive: (id, scope, listener, signal) => getManager().observeLive(id, scope, listener, signal),
-		}),
-		{
-			timers: (id, ctx) =>
-				readAgentTimerRows({ control: (method, input) => control(method, input, ctx), label: agentLabel }, id),
-			schedule: async (input, ctx) =>
-				scheduleAgentInput({ control: (method, params) => control(method, params, ctx), label: agentLabel }, input),
-			control,
-			openApp: (ctx) => openAgentApp(ctx),
 		},
+		{ openApp: (ctx, route) => openAgentApp(ctx, route) },
 		(input, ctx) => collaborate({ ...input, origin: "operator" }, ctx),
-		async (ctx, page) => getManager().sessionFigures(ctx.sessionManager.getSessionId(), page),
 		{
 			efforts: (ctx) => getManager().awareness(ctx.sessionManager.getSessionId(), ctx.cwd),
 			observeEffort: async (id) =>
@@ -1816,15 +1805,11 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				return { text: "Message delivered to the effort's primary. Delivery does not prove action." };
 			},
 		},
-		dashboardPreferences(process.env.PI_AGENT_DIR ?? getAgentDir()),
-		toolDisplay,
-		(ctx) => getManager().dashboardTaskTargets(ctx.sessionManager.getSessionId()),
-		(id) => getManager().status(id),
 	);
 	pi.registerCommand("agent", command);
 	pi.registerShortcut("ctrl+alt+g", {
-		description: "Open the agent dashboard",
-		handler: (ctx) => command.openDashboard(ctx),
+		description: "Open the Agent app",
+		handler: (ctx) => command.openApp(ctx, { view: "agents" }),
 	});
 	pi.registerCommand("id", createIdCommand());
 	pi.registerCommand("restart", createRestartCommand({ hosts: agentRestartHosts, managedChild: () => false }));

@@ -7,10 +7,8 @@ import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, type TUI } from "@
 import type { AgentConversationSummary, AgentDashboardCoverage, AgentPriorityPage } from "./dashboard-types.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { ConversationFrame } from "./live-frames.ts";
-import { AgentDashboard, type DashboardOperations } from "./dashboard.ts";
+import { AgentDashboard, dashboardRows, type DashboardOperations, type Surface } from "./dashboard.ts";
 import { createDashboardState, type DashboardState } from "./dashboard-state.ts";
-import type { ActionResult, AgentFormHost } from "./agent-forms.ts";
-import type { ObservationClock } from "./observation-pump.ts";
 const previousPreferences = process.env.PI_HARNESS_FILE;
 let preferencesRoot: string | undefined;
 before(() => {
@@ -169,51 +167,10 @@ export function source(rows: readonly AgentConversationSummary[] = [row()]): Age
 		subscribeRoster: () => () => {},
 	};
 }
-/** One recorded owner call from an agent form: the action name, its positional arguments and the captured target. */
-export interface FormCall {
-	readonly name: string;
-	readonly args: readonly string[];
-	readonly target: string;
-}
-
-/** A forms host that records every owner call and answers with `answer`. Nothing runs natively. */
-export function formsHost(
-	target: AgentConversationSummary,
-	state: DashboardState,
-	observed: AgentObservationSource,
-	calls: FormCall[] = [],
-	patch: Partial<AgentFormHost> = {},
-	answer: (call: FormCall) => Promise<ActionResult> = async (call) => `${call.name} done`,
-): AgentFormHost {
-	const record = (name: string, args: readonly string[] = []) => {
-		const call = { name, args: [...args], target: target.id };
-		calls.push(call);
-		return answer(call);
-	};
-	return {
-		row: target,
-		state,
-		source: observed,
-		run: (name, args) => record(name, args),
-		timers: async () => [],
-		schedule: async (input) => ({
-			text: String(await record("schedule", [input.message, input.deliverAt, input.mode])),
-			sessionId: target.id,
-		}),
-		models: async () => [{ identity: "test/model" }, { identity: "test/other", name: "Other" }],
-		configure: (configured) => record("configure", [JSON.stringify(configured)]),
-		commands: async () => [{ value: "plan", label: "plan", description: "Plan the work" }],
-		profile: async (method, input) => record(method, [JSON.stringify(input)]),
-		profileDrafts: new Map(),
-		status: async () => ({ identity: target.id }),
-		inspect: async (params) => ({
-			view: "result",
-			status: "unavailable",
-			reason: `No result fixture for ${JSON.stringify(params)}`,
-		}),
-		outcome: () => {},
-		...patch,
-	};
+/** The terminal rows whose share below the transcript is `height` rows. */
+function terminalRows(height: number): number {
+	for (let rows = height; rows < height * 3; rows++) if (dashboardRows(rows, false) === height) return rows;
+	return height;
 }
 
 export function fixture(
@@ -223,13 +180,14 @@ export function fixture(
 	operations?: Partial<DashboardOperations>,
 	retained?: DashboardState,
 	paint: Theme = theme,
-	caller?: string,
-	clock?: ObservationClock,
+	surface: Surface = "threads",
+	/** Exact terminal rows; by default the terminal is sized so the view's share is `height` rows. */
+	rows = terminalRows(height),
 ) {
-	const calls: FormCall[] = [];
 	let renders = 0;
 	let closes = 0;
-	const terminal = { rows: height, columns: width };
+	const opened: string[] = [];
+	const terminal = { rows, columns: width };
 	const tui = {
 		terminal,
 		requestRender() {
@@ -237,33 +195,33 @@ export function fixture(
 		},
 	} as unknown as TUI;
 	const state = retained ?? createDashboardState();
-	const ui = new AgentDashboard(
+	const ui = new AgentDashboard({
 		tui,
-		paint,
+		theme: paint,
 		keys,
-		() => {
+		done: () => {
 			closes++;
 		},
 		state,
-		observed,
-		{
-			submit: async () => ({ text: "admitted" }),
-			forms: (target) => formsHost(target, state, observed, calls),
+		source: observed,
+		operations: {
+			openAgent: async (id) => {
+				opened.push(id);
+			},
 			...operations,
 		},
-		caller,
-		clock,
-	);
+		surface,
+	});
 	return {
 		ui,
 		tui,
 		state,
-		/** Owner calls the default forms host recorded. */
-		calls,
+		/** Agents the view opened in the Agent app. */
+		opened,
 		counts: () => ({ renders, closes }),
 		resize(width: number, height: number) {
 			terminal.columns = width;
-			terminal.rows = height;
+			terminal.rows = terminalRows(height);
 			ui.invalidate();
 		},
 	};
