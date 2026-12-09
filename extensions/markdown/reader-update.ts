@@ -6,6 +6,7 @@ import type { SourceRecord } from "./native/build.mts";
 
 const NATIVE_DIR = join(dirname(fileURLToPath(import.meta.url)), "native");
 const BUILD_LIMIT = 64 * 1024;
+const LOCK_POLL_MS = 2000;
 
 /** What an installed app's build.json says about the source it was built from. */
 export interface InstalledBuild {
@@ -270,11 +271,10 @@ function reportInstalled(
 
 function reportFailure(reason: string, log: string, previousApp: boolean, reporter: UpdateReporter): void {
 	const installed = previousApp ? "; the previous app stays installed" : "";
-	const evidence = isFile(log) ? ` Log: ${log}.` : "";
-	reporter.notify(
-		`Markdown reader app update ${reason}${installed}.${evidence} The delivery owner handles repair.`,
-		true,
-	);
+	const repair = isFile(log)
+		? ` See ${log} and run /markdown update to try again.`
+		: " Run /markdown update to try again.";
+	reporter.notify(`Markdown reader app update ${reason}${installed}.${repair}`, true);
 }
 
 /** Reports a started update and its outcome. A busy outcome is reported only to an explicit request. */
@@ -308,23 +308,51 @@ export interface StartupOptions {
 	nativeDir?: string;
 	ancestry?: Ancestry;
 	run?: (options: UpdateOptions) => UpdateRun;
+	/** How often a start that found a running install looks at its lock again. */
+	lockPollMs?: number;
+}
+
+type StartupState = ReaderState | { state: "failed" } | { state: "busy"; after: Promise<StartupState> };
+
+/** Resolves when no live process holds the install lock, or when the session has ended. */
+async function lockReleased(
+	parent: string,
+	holder: (parent: string) => unknown,
+	active: () => boolean,
+	interval: number,
+): Promise<void> {
+	while (active() && holder(parent)) await new Promise((resolve) => setTimeout(resolve, interval).unref());
 }
 
 /**
  * Compares the installed app with the loaded build inputs and starts an update unless the app is
  * current, a custom executable or symlink, or built from a later commit. A running install starts
- * nothing. An update that already failed for these inputs is not retried automatically.
+ * nothing at once: when it ends, the check runs again, because that install may have come from
+ * another Pi process with other sources. An update that already failed for these inputs is not
+ * retried automatically.
  */
-export async function checkReader(
-	options: StartupOptions,
-): Promise<ReaderState | { state: "busy" } | { state: "failed" }> {
+export async function checkReader(options: StartupOptions): Promise<StartupState> {
 	if (isCustomApp(options.app)) return { state: "keep", reason: "custom" };
 	const nativeDir = options.nativeDir ?? NATIVE_DIR;
 	const build = await import("./native/build.mts");
 	const loaded: LoadedBuild = { digest: build.sourceDigest(nativeDir), source: build.sourceRecord(nativeDir) };
 	const state = readerState(readInstalled(options.app), loaded, options.ancestry ?? gitAncestry(nativeDir));
 	if (state.state === "current" || state.state === "keep") return state;
-	if (build.lockHolder(dirname(options.app))) return { state: "busy" };
+	if (build.lockHolder(dirname(options.app))) {
+		const after = lockReleased(
+			dirname(options.app),
+			(parent) => build.lockHolder(parent),
+			options.reporter.active,
+			options.lockPollMs ?? LOCK_POLL_MS,
+		)
+			.then(() => (options.reporter.active() ? checkReader(options) : state))
+			.catch((error: unknown) => {
+				const reason = error instanceof Error ? error.message : String(error);
+				options.reporter.notify(`The Markdown reader app check failed: ${reason}`, true);
+				return state;
+			});
+		return { state: "busy", after };
+	}
 	if (failedDigest(options.app) === loaded.digest) {
 		reportFailure(
 			"failed earlier for these sources and was not retried",

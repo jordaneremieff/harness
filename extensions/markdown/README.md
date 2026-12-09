@@ -254,7 +254,7 @@ Stored snapshots remain openable by ID after the producer exits; the reader app 
 
 ## Keeping the reader app current
 
-At interactive startup and `/reload`, Pi checks the installed reader in the background under the [native app update convention](../../docs/conventions/native-app-updates.md). It keeps a matching build or an unmodified build from a later commit in the same history. It installs in other cases unless an update is already active or the same source digest failed before. `/markdown update` installs the loaded harness's reader on request, including in headless modes; headless sessions never check on their own.
+At interactive startup and `/reload`, Pi checks the installed reader in the background under the [native app update convention](../../docs/conventions/native-app-updates.md). It keeps a matching build or an unmodified build from a later commit in the same history. It installs in other cases unless the same source digest failed before. If an update is already active, the check waits in the background until it ends, then runs once more, because that update may have come from another Pi process with other sources. `/markdown update` installs the loaded harness's reader on request, including in headless modes; headless sessions never check on their own.
 
 The detached installer outlives Pi and leaves open readers on their current build. The footer shows `Markdown reader update` while it runs; click the status to open the document browser. Notices identify the outcome, log and any open readers on the previous build. `update.log` and `update-failure.json` sit beside the app. Set `PI_MARKDOWN_APP` to a separate path for an isolated trial. See [Build and checks](native/README.md#build-and-checks) for installation details.
 

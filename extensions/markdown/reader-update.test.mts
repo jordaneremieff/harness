@@ -345,7 +345,7 @@ test("failures are errors, a busy outcome reaches only an explicit request, and 
 	);
 	await flush();
 	assert.deepEqual(failed.notices[1], [
-		"Markdown reader app update failed: the build exited with status 1. The delivery owner handles repair.",
+		"Markdown reader app update failed: the build exited with status 1. Run /markdown update to try again.",
 		true,
 	]);
 	const automatic = reporterFixture();
@@ -417,7 +417,7 @@ function startup(t: TestContext, native: string, build?: unknown) {
 		app,
 		...r,
 		runs,
-		check: () => checkReader({ app, store: "/store", reporter: r.reporter, nativeDir: native, run }),
+		check: () => checkReader({ app, store: "/store", reporter: r.reporter, nativeDir: native, run, lockPollMs: 10 }),
 	};
 }
 
@@ -476,7 +476,7 @@ test("at startup a running install and a failure for the same inputs start nothi
 		join(locked.app, "..", "install.lock"),
 		JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
 	);
-	assert.deepEqual(await locked.check(), { state: "busy" });
+	assert.equal((await locked.check()).state, "busy");
 	assert.equal(locked.runs.length + locked.notices.length, 0);
 	const repeated = startup(t, f.native);
 	assert.deepEqual(await repeated.check(), { state: "update", reason: "missing" });
@@ -491,7 +491,7 @@ test("at startup a running install and a failure for the same inputs start nothi
 	assert.deepEqual(await repeated.check(), { state: "failed" });
 	assert.equal(repeated.runs.length, 1);
 	assert.deepEqual(repeated.notices.at(-1), [
-		`Markdown reader app update failed earlier for these sources and was not retried. Log: ${log}. The delivery owner handles repair.`,
+		`Markdown reader app update failed earlier for these sources and was not retried. See ${log} and run /markdown update to try again.`,
 		true,
 	]);
 	await updateNow({
@@ -505,6 +505,47 @@ test("at startup a running install and a failure for the same inputs start nothi
 		},
 	});
 	assert.equal(repeated.runs.length, 2, "an explicit update is not subject to automatic failure suppression");
+});
+
+test("at startup a running install is awaited, then this session installs if the app still differs", async (t) => {
+	const f = checkoutFixture(t);
+	const s = startup(t, f.native);
+	const lock = join(s.app, "..", "install.lock");
+	mkdirSync(dirname(lock), { recursive: true });
+	writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+	const first = await s.check();
+	assert.equal(first.state, "busy");
+	assert.equal(s.runs.length + s.notices.length, 0, "a running install starts nothing and shows nothing at once");
+	// The running install was an older Pi's: it ends with a build of an earlier commit.
+	mkdirSync(join(s.app, "Contents", "Resources"), { recursive: true });
+	writeFileSync(
+		join(s.app, "Contents", "Resources", "build.json"),
+		JSON.stringify({ sourceDigest: "sha256:first", source: { commit: f.first, modified: false } }),
+	);
+	rmSync(lock);
+	assert.ok("after" in first && first.after, "a busy start checks again when the install ends");
+	assert.deepEqual(await first.after, { state: "update", reason: "older" });
+	assert.equal(s.runs.length, 1, "this session installs its own sources after the older install");
+	assert.match(s.notices[0][0], /^Markdown reader app update started in the background; log: /u);
+});
+
+test("at startup a running install that ends with these sources installed needs nothing more", async (t) => {
+	const f = checkoutFixture(t);
+	const s = startup(t, f.native);
+	const lock = join(s.app, "..", "install.lock");
+	mkdirSync(dirname(lock), { recursive: true });
+	writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+	const first = await s.check();
+	const { sourceDigest } = await import("./native/build.mts");
+	mkdirSync(join(s.app, "Contents", "Resources"), { recursive: true });
+	writeFileSync(
+		join(s.app, "Contents", "Resources", "build.json"),
+		JSON.stringify({ sourceDigest: sourceDigest(f.native), source: { commit: f.second, modified: false } }),
+	);
+	rmSync(lock);
+	assert.ok("after" in first && first.after);
+	assert.deepEqual(await first.after, { state: "current" });
+	assert.equal(s.runs.length + s.notices.length, 0);
 });
 
 test("/markdown update installs whatever is installed, unless an install is running", async (t) => {
