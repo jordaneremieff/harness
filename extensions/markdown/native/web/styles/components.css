@@ -618,16 +618,17 @@
   .image-stage[data-zoom="fit"] img { max-width:100%;max-height:55vh;width:auto;height:auto;object-fit:contain; }.image-stage[data-zoom="actual"] { display:block; }.image-stage[data-zoom="actual"] img { max-width:none; }
   @media (width < 860px) {
     #jumps { left:12px; }
-    /* Replace opens as a second row of the bar, so the find field keeps its room. The bar grows
-       over the place line, and its first row keeps the controls where they were. */
-    #app[data-find][data-replace] .bar { height:auto; min-height:46px; align-items:flex-start; padding-block:7px; z-index:7; }
+    /* Replace opens as a second row of the bar, so the find field keeps its room. The place line
+       and the content move down by that row, and the first row keeps its controls where they were. */
+    #app[data-find][data-replace] { --bar-h:calc(88px + var(--place-h)); }
+    #app[data-find][data-replace] .place-line { top:88px; }
+    #app[data-find][data-replace] .bar { height:88px; align-items:flex-start; padding-block:7px; }
     #app[data-find][data-replace] .find { flex-wrap:wrap; row-gap:4px; }
     #app[data-find][data-replace] .find .field:not(.replace) { flex-basis:0; }
     #app[data-find][data-replace] .find .replace {
       order:1; flex:1 1 100%; max-width:none; height:38px;
       background:var(--raised); box-shadow:var(--shadow), inset 0 0 0 1px var(--line);
     }
-    #app[data-find][data-replace] .notices { top:calc(var(--bar-h) + 50px); }
   }
   @media (width < 720px) { .bar .status .save-word { display:none; } }
   @media (width < 560px) {
