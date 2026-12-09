@@ -81,10 +81,6 @@ enum OverflowProbe {
         guard !mode.isEmpty, let window = view.window, window.isVisible else { return }
         let size = window.contentLayoutRect.size
         let zoom = view.pageZoom
-        defer {
-            view.pageZoom = zoom
-            resize(window, width: size.width, height: size.height)
-        }
         guard let first = await measure(view) else { return }
         let surface = first.surface
         states += 1
@@ -102,6 +98,11 @@ enum OverflowProbe {
             if !recorded.isEmpty { found.append((combination.width, combination.level, recorded)) }
         }
         await captures(view, window: window, height: size.height, surface: surface, found: found)
+        // The check that resumes after the probe reads layout and clicks at once, so the page must
+        // hold the restored width and level's styles before it returns.
+        resize(window, width: size.width, height: size.height)
+        view.pageZoom = zoom
+        _ = await settle(view)
     }
 
     private static func resize(_ window: NSWindow, width: Double, height: Double) {
@@ -141,8 +142,10 @@ enum OverflowProbe {
         return name
     }
 
+    /// WebKit applies the media-query styles of a new page zoom only after the current task, so the
+    /// settle waits a task and then reads layout. An off-screen window delivers no animation frames.
     private static func settle(_ view: WKWebView) async -> Bool {
-        let script = "await new Promise(r => setTimeout(r, 100)); " + CheckRunner.settleFrame
+        let script = "await new Promise(r => setTimeout(r, 100)); void document.documentElement.getBoundingClientRect(); void document.body?.offsetWidth; " + CheckRunner.settleFrame
         let first = try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
         _ = try? await view.callAsyncJavaScript(CheckRunner.settleFrame, arguments: [:], in: nil, contentWorld: .page)
         return first as? Bool == true
