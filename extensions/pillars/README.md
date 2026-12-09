@@ -38,7 +38,8 @@ the [emission](../../docs/conventions/emissions.md) contract.
 
 Consult while a judgment can still change: when choosing an approach or who
 makes a decision, ruling out an option, reframing a question, or preparing a
-recommendation. Routine execution needs no consultation.
+recommendation, then apply the matching entries as the governance resource
+requires. Routine execution of a settled step needs no consultation.
 
 ```json
 {}
