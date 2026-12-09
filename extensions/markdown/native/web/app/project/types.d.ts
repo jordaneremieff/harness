@@ -227,7 +227,6 @@ declare global {
 	interface ProjectList {
 		set(count: number): void;
 		redraw(): void;
-		readonly rowHeight: number;
 		reveal(index: number): void;
 		/** Rows in one view, for Page Up and Page Down. */
 		page(): number;

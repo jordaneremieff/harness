@@ -675,27 +675,50 @@ final class ProjectCheckSession {
         + (r.querySelector('.name')?.textContent ?? '') + (r.querySelector('.tile[data-status]')?.dataset.status ?? '')).join('|');
     """
 
-    /// The file names in the Changes tree that do not show whole, or "none" and the least spare
-    /// room. A name's natural width comes from an unconstrained copy in its own row, as an elided
-    /// box reports no overflow.
-    static let elidedNames = """
-    const names = [...document.querySelectorAll('#changes-list .tree-row[data-kind="file"] .name')];
-    if (!names.length) return 'no rows';
-    const room = names.map(n => {
-        const copy = n.cloneNode(true);
-        copy.style.cssText = 'position:absolute;visibility:hidden;flex:none;width:auto;max-width:none;min-width:0;overflow:visible';
-        n.parentElement.append(copy);
-        const need = copy.getBoundingClientRect().width; copy.remove();
-        const box = n.getBoundingClientRect(), next = n.nextElementSibling?.getBoundingClientRect();
-        // The free space after a name that fits: up to the next column, less the row's gap.
-        const free = next ? next.left - box.right - 4 : 0;
-        return { name: n.textContent, need, has: box.width, free };
+    /// The names in the Changes tree that do not show whole on screen, or "none" with the most
+    /// lines a name takes. A name is whole when its box clips nothing, no ellipsis can apply, each
+    /// of its line boxes lies inside its row and the panel, and no row overlaps the next.
+    static let cutNames = """
+    const list = document.getElementById('changes-list'), panel = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    if (!rows.length) return 'no rows';
+    const bad = []; let most = 1, most_name = '';
+    rows.forEach((row, at) => {
+        const n = row.querySelector('.name'), box = row.getBoundingClientRect(), style = getComputedStyle(n);
+        const next = rows[at + 1]?.getBoundingClientRect();
+        if (next && next.top < box.bottom - 0.5) bad.push(`${n.textContent} overlaps the next row`);
+        if (n.scrollWidth > n.clientWidth + 0.5 || n.scrollHeight > n.clientHeight + 0.5) bad.push(`${n.textContent} clipped`);
+        if (style.textOverflow === 'ellipsis' && style.overflowX !== 'visible') bad.push(`${n.textContent} can elide`);
+        const range = document.createRange(); range.selectNodeContents(n);
+        const lines = [...range.getClientRects()].filter(r => r.width > 0);
+        const outside = lines.some(r => r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5
+            || r.left < panel.left - 0.5 || r.right > panel.right + 0.5);
+        if (outside) bad.push(`${n.textContent} outside its row`);
+        const count = new Set(lines.map(r => Math.round(r.top))).size;
+        if (count > most) { most = count; most_name = n.textContent; }
     });
-    // A box even a fraction of a pixel short of its text shows the ellipsis.
-    const cut = room.filter(r => r.need > r.has + 0.001);
-    if (cut.length) return cut.map(r => `${r.name} needs ${r.need.toFixed(1)} px, has ${r.has.toFixed(1)}`).join(', ');
-    const least = room.reduce((a, b) => (b.has - b.need + b.free < a.has - a.need + a.free ? b : a));
-    return `none (least spare ${(least.has - least.need + least.free).toFixed(1)} px, ${least.name})`;
+    return bad.length ? bad.join(', ') : `none (most lines ${most}${most_name ? ', ' + most_name : ''})`;
+    """
+
+    static let wrappedPath = "src/a/b/c/d/e/a-really-long-component-file-name-for-the-tree.spec.ts"
+
+    /// "aligned" when, in the wrapped name's row, the tile, the counts and the Reviewed box sit on
+    /// the name's first line and at the same left edges as in the row of huge.ts.
+    static let firstLineCells = """
+    const rows = [...document.querySelectorAll('#changes-list .tree-row')];
+    const row = n => rows.find(r => r.querySelector('.name')?.textContent === n);
+    const long = row('a-really-long-component-file-name-for-the-tree.spec.ts'), other = row('huge.ts');
+    if (!long || !other) return 'rows missing';
+    const range = document.createRange(); range.selectNodeContents(long.querySelector('.name'));
+    const first = [...range.getClientRects()].filter(r => r.width > 0).sort((a, b) => a.top - b.top)[0];
+    const notes = [];
+    for (const sel of ['.tile', '.add', '.del', '.rv-cell']) {
+        const a = long.querySelector(sel).getBoundingClientRect(), b = other.querySelector(sel).getBoundingClientRect();
+        const middle = (a.top + a.bottom) / 2;
+        if (middle < first.top - 0.5 || middle > first.bottom + 0.5) notes.push(`${sel} not on the first line`);
+        if (sel !== '.tile' && Math.abs(a.right - b.right) > 0.5) notes.push(`${sel} ${a.right.toFixed(1)} vs ${b.right.toFixed(1)}`);
+    }
+    return notes.length ? notes.join(', ') : 'aligned';
     """
 
     /// The facts of the first Changes tree row with this name.
@@ -803,18 +826,18 @@ final class ProjectCheckSession {
                                 "notes/renamed.txt\nRenamed from notes/rename-me.txt"]
         // Every file name shows whole at the default panel width, and in the narrow drawer.
         await panelSettled()
-        let cutWide = await text(Self.elidedNames)
+        let cutWide = await text(Self.cutNames)
         await width(420)
         _ = await click("#b-outline")
         await panelSettled()
-        let cutDrawer = await text(Self.elidedNames)
+        let cutDrawer = await text(Self.cutNames)
         await key(53, "\u{1b}")
         await width(820)
         let fileRows = await number(Self.changeRows)
         written += await treeImages("nested", to: images)
         checks.append(.init(name: "changes-tree-structure",
             pass: structured && role == "tree" && selectedKept && titled && fileRows == 9 && cutWide.hasPrefix("none") && cutDrawer.hasPrefix("none"),
-            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept); hover help \(titles); file names cut at 820 px: \(cutWide); in the 420 px drawer: \(cutDrawer)"))
+            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept); hover help \(titles); names not whole at 820 px: \(cutWide); in the 420 px drawer: \(cutDrawer)"))
 
         // The sums of a closed folder: the counts of its files and how many are reviewed.
         let listed = (await request("projectCompare", ["compare": ["kind": "uncommitted"]]))["files"] as? [[String: Any]] ?? []
@@ -910,6 +933,42 @@ final class ProjectCheckSession {
         checks.append(.init(name: "changes-tree-state-kept-across-refresh",
             pass: refreshed && stillShown && returned,
             detail: "after Refresh \(afterRefresh), renamed.txt still shown \(stillShown); after Staged and back \(afterReturn), first file shown \(returned)"))
+        // A name too long for one line beside huge counts wraps onto more lines, whole, and its
+        // row grows; the tile, counts and Reviewed box stay on the first line.
+        let huge = (1...12_000).map { "export const line\($0) = \($0);" }.joined(separator: "\n") + "\n"
+        do {
+            try ProjectFixture.write(fixture.root, "src/huge.ts", huge)
+            try ProjectFixture.git(fixture.root, ["add", "--", "src/huge.ts"])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add a long file"])
+            try ProjectFixture.write(fixture.root, "src/huge.ts", huge.replacingOccurrences(of: " = ", with: " = -"))
+            try ProjectFixture.write(fixture.root, Self.wrappedPath, "export const spec = true;\n")
+        } catch {
+            checks.append(.init(name: "changes-tree-long-name-wraps-whole", pass: false, detail: "setup: \(error)"))
+            return (checks, written)
+        }
+        await refreshKey()
+        let longName = (Self.wrappedPath as NSString).lastPathComponent
+        let wrappedListed = await wait(seconds: 8) {
+            let wrapped = await treeRow(longName), counted = await treeRow("huge.ts")
+            return wrapped["title"] == Self.wrappedPath && counted["add"] == "+12000" && counted["del"] == "\u{2212}12000"
+        }
+        await panelSettled()
+        let wideWhole = await text(Self.cutNames)
+        let firstLine = await text(Self.firstLineCells)
+        written += await treeImages("wrapped", to: images)
+        await width(420)
+        _ = await click("#b-outline")
+        await panelSettled()
+        let drawerWhole = await text(Self.cutNames)
+        let drawerFirstLine = await text(Self.firstLineCells)
+        await key(53, "\u{1b}")
+        await width(820)
+        checks.append(.init(name: "changes-tree-long-name-wraps-whole",
+            pass: wrappedListed && wideWhole.hasPrefix("none") && !wideWhole.hasPrefix("none (most lines 1") && drawerWhole.hasPrefix("none")
+                && firstLine == "aligned" && drawerFirstLine == "aligned",
+            detail: "listed \(wrappedListed); at 820 px \(wideWhole), first line \(firstLine); in the 420 px drawer \(drawerWhole), first line \(drawerFirstLine)"))
+        try? ProjectFixture.git(fixture.root, ["checkout", "--", "src/huge.ts"])
+        try? FileManager.default.removeItem(atPath: fixture.root + "/src/a")
         await PlaceLineProbe.run(page.webView, "step changes-tree")
         return (checks, written)
     }
@@ -1038,6 +1097,54 @@ final class ProjectCheckSession {
 
     // MARK: - Timing
 
+    /// The Changes panel of 5,001 changed files, cut at 5,000: the milliseconds from a navigation
+    /// to the painted rows, of native's reply alone, and of a scroll to the last row.
+    func panelTiming(_ large: ProjectFixture) async -> [String: Any] {
+        for number in 0..<5_001 {
+            let folder = number / 100, index = number % 100
+            try? Data("export const value\(index) = -\(number);\n".utf8)
+                .write(to: URL(fileURLWithPath: large.root + "/pkg\(folder / 50)/mod\(folder)/file\(index).ts"))
+        }
+        let start = Date()
+        let reply = await request("projectCompare", ["compare": ["kind": "uncommitted"]])
+        let compareMs = Date().timeIntervalSince(start) * 1000
+        var showMs: [Double] = [], endMs: [Double] = []
+        for _ in 0..<3 {
+            _ = await navigate(ProjectSubject(root: large.root, view: .changes, compare: .staged))
+            _ = await wait(seconds: 5) { await number(Self.changeRows) == 0 }
+            _ = await js("window.__shown = performance.now(); return true;")
+            _ = await navigate(ProjectSubject(root: large.root, view: .changes, compare: .uncommitted))
+            let shown = (await js("""
+            const met = await new Promise(done => { const tick = () => {
+                const note = document.getElementById('changes-note');
+                if (document.querySelector('#changes-list .tree-row') && note && !note.hidden && note.textContent.includes('5,000')) done(true);
+                else if (performance.now() - window.__shown > 20000) done(false);
+                else setTimeout(tick, 4); }; tick(); });
+            return met ? performance.now() - window.__shown : -1;
+            """) as? NSNumber)?.doubleValue ?? -1
+            let ended = (await js("""
+            // An offscreen window runs no animation frames: a timer stands in while this measures.
+            const frame = window.requestAnimationFrame;
+            window.requestAnimationFrame = run => setTimeout(() => run(performance.now()), 0);
+            const list = document.getElementById('changes-list'), start = performance.now();
+            const met = await new Promise(done => { const tick = () => {
+                list.scrollTop = list.scrollHeight;
+                const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+                const last = rows[rows.length - 1];
+                if (last && last.querySelector('.name')?.textContent === 'file99.ts' && list.scrollTop + list.clientHeight >= list.scrollHeight - 1) done(true);
+                else if (performance.now() - start > 20000) done(false);
+                else setTimeout(tick, 4); }; tick(); });
+            window.requestAnimationFrame = frame;
+            return met ? performance.now() - start : -1;
+            """) as? NSNumber)?.doubleValue ?? -1
+            showMs.append(shown)
+            endMs.append(ended)
+        }
+        let rows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
+        return ["listed": (reply["files"] as? [Any])?.count ?? -1, "truncated": reply["truncated"] as? Bool ?? false,
+                "compareMs": compareMs, "showMs": showMs, "scrollToEndMs": endMs, "paintedRows": rows]
+    }
+
     /// The changed-file list of a 50,000-file checkout, through the real bridge.
     func timing(_ large: ProjectFixture) async -> (check: Verification.Check, measurements: [String: Any]) {
         let opened = await container.showProject(ProjectSubject(root: large.root, view: .changes, compareDefault: true))
@@ -1056,8 +1163,10 @@ final class ProjectCheckSession {
         let treeTime = Date().timeIntervalSince(treeStart)
         let entries = (tree["entries"] as? [Any])?.count ?? -1
         let first = times.first ?? 99, warm = times.dropFirst().min() ?? 99
-        let measurements: [String: Any] = ["trackedFiles": 50_000, "changedFiles": files, "compareSeconds": times,
+        let panel = await panelTiming(large)
+        var measurements: [String: Any] = ["trackedFiles": 50_000, "changedFiles": files, "compareSeconds": times,
                                            "treeSeconds": treeTime, "treeEntries": entries]
+        measurements["panel5000"] = panel
         return (.init(name: "changed-files-of-50000-in-about-a-second",
                       pass: opened && files == 4 && warm <= 1.5 && entries == ProjectLimits.treeEntries && tree["truncated"] as? Bool == true,
                       detail: String(format: "first %.3f s, warm %.3f s, %d changed; tree %.3f s for %d entries %@", first, warm, files, treeTime, entries, detail)),

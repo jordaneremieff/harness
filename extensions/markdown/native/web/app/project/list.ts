@@ -1,66 +1,127 @@
 (() => {
 	const api = (globalThis as unknown as { reader: ReaderCoreAPI }).reader;
 	const OVERSCAN = 12;
-	// A list of rows of one height that keeps only the rows in view in the page, so a tree of
-	// 50,000 entries scrolls and moves as fast as a short one.
+	// A list that keeps only the rows in view in the page, so a tree of 50,000 entries scrolls and
+	// moves as fast as a short one. A row is as tall as its content: each painted row is measured,
+	// and a row not yet painted counts as one line.
 	api.createProjectList = (scroller, draw) => {
 		const space = document.createElement("div");
 		space.className = "vlist-space";
 		scroller.append(space);
 		let count = 0,
-			height = 28,
-			frame = 0;
-		function measure() {
-			const probe = space.firstElementChild as HTMLElement | null;
-			const measured = probe?.getBoundingClientRect().height ?? 0;
-			if (measured > 0 && Math.abs(measured - height) > 0.5) {
-				height = measured;
-				return true;
-			}
-			return false;
+			line = 28,
+			heights: number[] = [],
+			tops = [0],
+			stale = false,
+			frame = 0,
+			framed = false;
+		const heightOf = (index: number) => heights[index] || line;
+		/** The top of every row, from the measured heights and the one-line height for the rest. */
+		function layout() {
+			if (!stale) return;
+			tops = new Array(count + 1);
+			tops[0] = 0;
+			for (let i = 0; i < count; i++) tops[i + 1] = tops[i] + heightOf(i);
+			stale = false;
 		}
-		function paint() {
-			frame = 0;
-			space.style.height = `${count * height}px`;
-			const first = Math.max(0, Math.floor(scroller.scrollTop / height) - OVERSCAN),
-				last = Math.min(count, Math.ceil((scroller.scrollTop + scroller.clientHeight) / height) + OVERSCAN);
+		/** The row at a distance from the top. */
+		function indexAt(y: number) {
+			layout();
+			let low = 0,
+				high = Math.max(0, count - 1);
+			while (low < high) {
+				const middle = (low + high + 1) >> 1;
+				if (tops[middle] <= y) low = middle;
+				else high = middle - 1;
+			}
+			return low;
+		}
+		function render() {
+			layout();
+			space.style.height = `${tops[count]}px`;
+			const first = Math.max(0, indexAt(scroller.scrollTop) - OVERSCAN),
+				last = Math.min(count, indexAt(scroller.scrollTop + scroller.clientHeight) + 1 + OVERSCAN);
 			const rows: HTMLElement[] = [];
 			for (let i = first; i < last; i++) {
 				const row = draw(i);
-				row.style.top = `${i * height}px`;
+				row.style.top = `${tops[i]}px`;
 				rows.push(row);
 			}
 			space.replaceChildren(...rows);
-			if (measure()) paint();
+			return { first, rows };
 		}
+		/** Records the height of each painted row; true when one differs from what the layout held. */
+		function measure(first: number, rows: HTMLElement[]) {
+			let changed = false,
+				shortest = Number.POSITIVE_INFINITY;
+			rows.forEach((row, at) => {
+				const height = row.getBoundingClientRect().height;
+				if (height <= 0) return;
+				shortest = Math.min(shortest, height);
+				if (Math.abs(height - heightOf(first + at)) > 0.5) changed = true;
+				heights[first + at] = height;
+			});
+			// The one-line height follows the text size, which a page zoom changes.
+			if (shortest < Number.POSITIVE_INFINITY && Math.abs(shortest - line) > 0.5) {
+				line = shortest;
+				changed = true;
+			}
+			stale ||= changed;
+			return changed;
+		}
+		/** Paints the rows in view; a row whose height changed moves those below it, and the row at the top keeps its place. */
+		function paint() {
+			frame = 0;
+			for (let pass = 0; pass < 4; pass++) {
+				const anchor = indexAt(scroller.scrollTop),
+					offset = scroller.scrollTop - tops[anchor];
+				const { first, rows } = render();
+				if (!measure(first, rows)) return;
+				layout();
+				if (scroller.scrollTop > 0) scroller.scrollTop = tops[anchor] + offset;
+			}
+			render();
+		}
+		// Check mode runs in windows that receive no animation frames.
 		const schedule = () => {
-			if (!frame) frame = requestAnimationFrame(paint);
+			if (frame) return;
+			framed = !document.documentElement.hasAttribute("data-check-mode");
+			frame = framed ? requestAnimationFrame(paint) : window.setTimeout(paint, 0);
+		};
+		/** A new width wraps names anew: every row is measured again. */
+		const resized = () => {
+			heights = [];
+			stale = true;
+			schedule();
 		};
 		scroller.addEventListener("scroll", schedule, { passive: true });
-		const resize = new ResizeObserver(schedule);
+		const resize = new ResizeObserver(resized);
 		resize.observe(scroller);
 		const list: ProjectList = {
 			set(total) {
 				count = total;
+				heights = [];
+				stale = true;
 				paint();
 			},
 			redraw: paint,
-			get rowHeight() {
-				return height;
-			},
 			reveal(index) {
-				const top = index * height,
-					bottom = top + height;
-				if (top < scroller.scrollTop) scroller.scrollTop = top;
-				else if (bottom > scroller.scrollTop + scroller.clientHeight)
-					scroller.scrollTop = bottom - scroller.clientHeight;
-				paint();
+				for (let pass = 0; pass < 2; pass++) {
+					layout();
+					const top = tops[index] ?? 0,
+						bottom = tops[index + 1] ?? top;
+					if (top < scroller.scrollTop) scroller.scrollTop = top;
+					else if (bottom > scroller.scrollTop + scroller.clientHeight)
+						scroller.scrollTop = Math.min(top, bottom - scroller.clientHeight);
+					paint();
+				}
 			},
 			page() {
-				return Math.max(1, Math.floor(scroller.clientHeight / height) - 1);
+				return Math.max(1, Math.floor(scroller.clientHeight / line) - 1);
 			},
 			dispose() {
-				if (frame) cancelAnimationFrame(frame);
+				if (frame && framed) cancelAnimationFrame(frame);
+				else if (frame) clearTimeout(frame);
 				scroller.removeEventListener("scroll", schedule);
 				resize.disconnect();
 				space.remove();
