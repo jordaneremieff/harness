@@ -16,6 +16,7 @@ import Testing
     #expect(BackendMessage.parse(Data(#"{"event":"conversation"}"#.utf8)) == .event(json: #"{"event":"conversation"}"#))
     #expect(BackendMessage.parse(Data(#"{"id":"3","ok":true}"#.utf8)) == nil)
     #expect(BackendMessage.parse(Data("not json".utf8)) == nil)
+    #expect(BackendMessage.parse(Data(#"{"event":"protocol-error","error":"x"}"#.utf8)) == .refused(json: #"{"event":"protocol-error","error":"x"}"#))
 }
 
 @Test func pageOperationsSeparateLocalFromBackend() {

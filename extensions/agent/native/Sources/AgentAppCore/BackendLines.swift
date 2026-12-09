@@ -39,11 +39,14 @@ public struct LineBuffer: Sendable {
 public enum BackendMessage: Equatable {
     case reply(id: Int, ok: Bool, json: String)
     case event(json: String)
+    /// The backend could not read a request well enough to name it; no reply will name it either.
+    case refused(json: String)
 
     public static func parse(_ line: Data) -> BackendMessage? {
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let json = String(data: line, encoding: .utf8) else { return nil }
         if let id = object["id"] as? Int, let ok = object["ok"] as? Bool { return .reply(id: id, ok: ok, json: json) }
+        if object["event"] as? String == "protocol-error" { return .refused(json: json) }
         if object["event"] is String { return .event(json: json) }
         return nil
     }

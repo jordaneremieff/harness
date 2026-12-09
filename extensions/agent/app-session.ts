@@ -6,8 +6,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { appConversation } from "./app-conversation.ts";
+import type { AgentConversationEntry } from "./dashboard-types.ts";
 import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new-agent.ts";
 import type { TerminalController, TerminalCreation } from "./terminal-client.ts";
 
@@ -45,6 +46,28 @@ export function parseAppRequest(line: string): AppRequest | string {
 	return value as AppRequest;
 }
 
+/**
+ * Splits stdin into request lines at "\n" only. JSON escapes "\n" inside strings, while U+2028
+ * and U+2029 may stay raw in JSON text, so a line reader that also ends lines there would cut a
+ * request in two.
+ */
+export class RequestLines {
+	private pending = "";
+
+	push(chunk: string): string[] {
+		const parts = (this.pending + chunk).split("\n");
+		this.pending = parts.pop() ?? "";
+		return parts.map((line) => line.replace(/\r$/u, "")).filter((line) => line.trim());
+	}
+
+	/** The text after the last newline, when the input ends without one. */
+	end(): string[] {
+		const rest = this.pending.trim() ? [this.pending] : [];
+		this.pending = "";
+		return rest;
+	}
+}
+
 function values(value: unknown): Record<string, string> {
 	if (!record(value)) throw new Error("The form values are missing.");
 	const result: Record<string, string> = {};
@@ -62,9 +85,25 @@ function identity(value: unknown): string {
 
 /** Live frames can change many times a second; the page needs at most this rate. */
 const EMIT_INTERVAL_MS = 150;
+/** While the watched host is not live, how often the view rereads and tries to follow a new host. */
+const RECONNECT_MS = 3000;
+/** Committed entries the view keeps across live frames, which carry only a recent window. */
+const KEPT_ENTRIES = 400;
+
+function startText(place: string, prompt: boolean, unconfirmed: boolean): string {
+	if (unconfirmed)
+		return `Created the agent in ${place}, but its first message was not confirmed. The text is in the message box; check the conversation before you send it again.`;
+	return prompt ? `Started in ${place}.` : `Created an idle agent in ${place}.`;
+}
 
 export class AppSession {
-	private watched?: { readonly id: string; readonly off: () => void };
+	private watched?: {
+		readonly id: string;
+		readonly off: () => void;
+		readonly timer: ReturnType<typeof setInterval>;
+		readonly entries: Map<number, AgentConversationEntry>;
+		nextBefore: number | null;
+	};
 	private emitTimer?: ReturnType<typeof setTimeout>;
 	private emitting = false;
 	private defaults?: NewAgentDefaults;
@@ -88,7 +127,9 @@ export class AppSession {
 					return undefined;
 				}
 			})();
-			this.options.write({ ...(id === undefined ? {} : { id }), ok: false, error: request });
+			this.options.write(
+				id === undefined ? { event: "protocol-error", error: request } : { id, ok: false, error: request },
+			);
 			return;
 		}
 		try {
@@ -116,25 +157,66 @@ export class AppSession {
 		}
 	}
 
-	/** Show one conversation: the stored transcript first, then each live change, at a bounded rate. */
+	/**
+	 * Show one conversation: the stored transcript first, then each live change at a bounded rate.
+	 * Entries accumulate by id, so earlier messages stay while live frames carry only recent ones.
+	 * While the host is not live, the view rereads storage and follows a restarted host.
+	 */
 	private async watch(id: string): Promise<{ sessionId: string }> {
 		this.unwatch();
-		const source = this.options.controller.source;
+		const { source, manager } = this.options.controller;
 		source.select(id);
 		const off = source.subscribe(() => this.scheduleEmit(id));
-		this.watched = { id, off };
+		const timer = setInterval(() => {
+			if (source.availability(id)?.state === "live") return;
+			source.refresh(id);
+			this.scheduleEmit(id, true);
+		}, RECONNECT_MS);
+		timer.unref?.();
+		const watched = {
+			id,
+			off,
+			timer,
+			entries: new Map<number, AgentConversationEntry>(),
+			nextBefore: null as number | null,
+		};
+		this.watched = watched;
+		const stored = await manager.snapshot(id).catch(() => undefined);
+		if (stored && this.watched === watched) {
+			this.keep(stored.entries);
+			watched.nextBefore = stored.nextBefore ?? null;
+		}
 		await this.emit(id);
 		return { sessionId: id };
 	}
 
 	unwatch(): void {
-		this.watched?.off();
+		if (this.watched) {
+			this.watched.off();
+			clearInterval(this.watched.timer);
+		}
 		this.watched = undefined;
 		if (this.emitTimer) clearTimeout(this.emitTimer);
 		this.emitTimer = undefined;
 	}
 
-	private scheduleEmit(id: string): void {
+	private keep(entries: readonly AgentConversationEntry[]): void {
+		const kept = this.watched?.entries;
+		if (!kept) return;
+		for (const entry of entries) {
+			const id = Number(entry.id);
+			if (Number.isSafeInteger(id)) kept.set(id, entry);
+		}
+		if (kept.size <= KEPT_ENTRIES) return;
+		const oldest = [...kept.keys()].sort((a, b) => a - b).slice(0, kept.size - KEPT_ENTRIES);
+		for (const key of oldest) kept.delete(key);
+		if (this.watched) this.watched.nextBefore = oldest.at(-1) ?? null;
+	}
+
+	private stored = false;
+
+	private scheduleEmit(id: string, fromStorage = false): void {
+		if (fromStorage) this.stored = true;
 		if (this.emitTimer || this.watched?.id !== id) return;
 		this.emitTimer = setTimeout(() => {
 			this.emitTimer = undefined;
@@ -148,13 +230,11 @@ export class AppSession {
 			return;
 		}
 		this.emitting = true;
+		const reread = this.stored;
+		this.stored = false;
 		try {
-			const source = this.options.controller.source;
-			const frame = source.frame(id);
-			const availability = source.availability(id)?.state ?? "pending";
-			const page = frame && availability === "live" ? frame : await source.snapshot(id);
-			if (this.watched?.id !== id) return;
-			this.options.write({ event: "conversation", conversation: appConversation(id, page, frame, availability) });
+			const conversation = await this.read(id, reread);
+			if (conversation) this.options.write({ event: "conversation", conversation });
 		} catch (error) {
 			if (this.watched?.id === id)
 				this.options.write({
@@ -167,12 +247,31 @@ export class AppSession {
 		}
 	}
 
+	/** The live frame while the host is live; otherwise the kept entries, reread from storage on request. */
+	private async read(id: string, reread: boolean) {
+		const source = this.options.controller.source;
+		const frame = source.frame(id);
+		const availability = source.availability(id)?.state ?? "pending";
+		const live = frame !== undefined && availability === "live";
+		const page = live ? frame : reread ? await this.options.controller.manager.snapshot(id) : undefined;
+		const watched = this.watched;
+		if (watched?.id !== id) return undefined;
+		if (page) this.keep(page.entries);
+		const entries = [...watched.entries.entries()].sort(([a], [b]) => a - b).map(([, entry]) => entry);
+		return appConversation(id, { entries, nextBefore: watched.nextBefore }, live ? frame : undefined, availability);
+	}
+
 	/** Operator input whose answer stays in the agent's own conversation; a stopped host restarts for it. */
 	private async send(id: string, text: unknown, mode: unknown): Promise<{ text: string }> {
 		if (typeof text !== "string" || !text.trim()) throw new Error("Write a message first.");
-		const receipt = await this.options.controller.admit(id, text, mode === "steer" ? "steer" : "followUp");
+		const steer = mode === "steer";
+		await this.options.controller.admit(id, text, steer ? "steer" : "followUp");
 		this.options.controller.source.refresh(id);
-		return { text: receipt.text };
+		return {
+			text: steer
+				? "Correction sent. The agent reads it at its next step."
+				: "Message sent. The agent reads it when its current work allows.",
+		};
 	}
 
 	/** Stop the agent's current work; history and the conversation stay. */
@@ -191,27 +290,42 @@ export class AppSession {
 		const defaults = await this.currentDefaults();
 		const runsAs = expectedExecution(staged, defaults);
 		try {
-			newAgentRequest(staged, defaults);
+			this.checked(staged, defaults);
 			return { runsAs };
 		} catch (error) {
 			return { runsAs, problem: error instanceof Error ? error.message : String(error) };
 		}
 	}
 
-	private async start(staged: Record<string, string>): Promise<{ sessionId?: string; text: string }> {
-		const defaults = await this.currentDefaults();
+	/** The New agent checks, then the directory and trust checks that creation itself would make. */
+	private checked(staged: Record<string, string>, defaults: NewAgentDefaults) {
 		const checked = newAgentRequest(staged, defaults);
 		const typed = checked.spawn.cwd;
 		const cwd = resolve(this.options.controller.caller.cwd, typeof typed === "string" ? typed : ".");
-		if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Not a directory: ${cwd}`);
+		if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory())
+			throw new Error(`Directory: ${cwd} is not a directory.`);
 		if (checked.spawn.trust === undefined && this.options.creation.trustUndecided(cwd))
 			throw new Error(
-				`${cwd} has project resources and no saved trust decision. Choose Trust project files or Do not trust.`,
+				`Trust: ${cwd} has project files and no saved trust decision. Choose Trust or Do not trust under Directory and trust.`,
 			);
 		// A directory left at its default binds nothing, so an idle handle reuse keeps its own.
-		const request = typed === undefined ? checked : { ...checked, spawn: { ...checked.spawn, cwd } };
+		return { cwd, request: typed === undefined ? checked : { ...checked, spawn: { ...checked.spawn, cwd } } };
+	}
+
+	private async start(
+		staged: Record<string, string>,
+	): Promise<{ sessionId?: string; text: string; unconfirmed?: boolean }> {
+		const { cwd, request } = this.checked(staged, await this.currentDefaults());
 		const result = await this.options.controller.create({ request, requestId: this.creationId, onCreated: () => {} });
 		this.creationId = randomUUID();
-		return { ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }), text: result.text };
+		const prompt = typeof request.spawn.prompt === "string";
+		// The terminal controller keeps a receipt only when the first message was admitted.
+		const unconfirmed = prompt && result.receipt === undefined && result.sessionId !== undefined;
+		const text = startText(basename(cwd) || cwd, prompt, unconfirmed);
+		return {
+			...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
+			text,
+			...(unconfirmed ? { unconfirmed } : {}),
+		};
 	}
 }

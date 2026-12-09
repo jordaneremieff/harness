@@ -418,6 +418,30 @@ it("/agent new opens the app where the host offers it, and the terminal form on 
 		await handled;
 	}
 });
+it("/agent new --terminal <task> starts the task without the flag in it", async () => {
+	const tasks: string[][] = [];
+	const command = createAgentCommand(
+		[
+			{
+				...newAction(),
+				run: async (args) => {
+					tasks.push(args);
+					return "created";
+				},
+			},
+		],
+		source([row("one")]),
+		{ ...extras, openApp: async () => ({ kind: "opened", text: "unused", level: "info" }) },
+	);
+	const ctx = {
+		mode: "tui",
+		hasUI: true,
+		sessionManager: { getSessionId: () => "terminal-task" },
+		ui: { notify() {}, custom: async () => {} },
+	} as unknown as ExtensionCommandContext;
+	await command.handler("new --terminal Fix the parser", ctx);
+	assert.deepEqual(tasks, [["Fix", "the", "parser"]]);
+});
 function newAction(): AgentCommandAction {
 	return {
 		name: "new",

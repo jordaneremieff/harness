@@ -1421,7 +1421,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			name: "new",
 			description: "Start a new Durable agent",
 			args: [{ name: "task", rest: true, optional: true }],
-			help: "In the TUI, /agent new alone opens the New agent form with every agent_spawn option. With a task, the agent starts at once in your current directory with the machine default preset. Its host survives this primary process.",
+			help: "In the TUI, /agent new alone opens the Agent app over the Rex tab on macOS, or the terminal form elsewhere; /agent new --terminal always opens the terminal form. Both offer every agent_spawn option. With a task, the agent starts at once in your current directory with the machine default preset. Its host survives this primary process.",
 			run: async (args, ctx, onCreated) => {
 				requireRegistration();
 				const prompt = args.join(" ") || undefined;
@@ -1750,6 +1750,9 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			import("./native/build.mts"),
 			import("./app-launch.ts"),
 		]);
+		// Outside a verified Rex pane the terminal form serves; the app's build is not involved.
+		const origin = await launch.captureOrigin();
+		if (!origin) return { kind: "fallback" };
 		const app = agentAppPath();
 		if (!(await readAgentAppBuild(app))) {
 			void updateAgentApp(ctx, true);
@@ -1758,14 +1761,13 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				text: "The Agent app is not built yet; its build started. The terminal form opens this time.",
 			};
 		}
-		const origin = await launch.captureOrigin();
-		if (!origin) return { kind: "fallback" };
 		const result = await launch.openAppPane({
 			origin,
 			argv: launch.appArgv(app, {
 				owner: ctx.sessionManager.getSessionId(),
 				cwd: ctx.cwd,
 				agentDir: process.env.PI_AGENT_DIR ?? getAgentDir(),
+				...(process.env.PI_AGENT_SESSIONS_DIR ? { sessionsDir: resolve(process.env.PI_AGENT_SESSIONS_DIR) } : {}),
 			}),
 			cwd: ctx.cwd,
 		});

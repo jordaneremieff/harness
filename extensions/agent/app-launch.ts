@@ -34,7 +34,10 @@ const runHelper: Helper = (program, verb, input) =>
 	});
 
 /** The installed app's program and its arguments: Pi's own Node runs the backend from the loaded package. */
-export function appArgv(app: string, launch: { owner: string; cwd: string; agentDir: string }): string[] {
+export function appArgv(
+	app: string,
+	launch: { owner: string; cwd: string; agentDir: string; sessionsDir?: string },
+): string[] {
 	return [
 		join(app, "Contents/MacOS/AgentApp"),
 		"--node",
@@ -47,6 +50,7 @@ export function appArgv(app: string, launch: { owner: string; cwd: string; agent
 		launch.cwd,
 		"--agent-dir",
 		launch.agentDir,
+		...(launch.sessionsDir === undefined ? [] : ["--sessions-dir", launch.sessionsDir]),
 	];
 }
 

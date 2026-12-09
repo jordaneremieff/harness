@@ -22,7 +22,7 @@
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; }
+body { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); height: 100vh; }
 button, input, textarea, select { font: inherit; color: inherit; }
 input, textarea, select { width: 100%; border: 1px solid var(--strong); border-radius: 8px; background: var(--field); padding: .5rem .65rem; }
 textarea { resize: vertical; min-height: 2.6rem; }
@@ -87,6 +87,8 @@ body[data-view=session] footer { display: none; }
 .state[data-busy=true] { color: var(--warning); }
 .state[data-busy=true]::before { background: var(--warning); animation: pulse 1.2s ease-in-out infinite; }
 .state[data-live=false]::before { background: transparent; border: 1px solid var(--strong); }
+.state[data-ended=true] { color: var(--error); }
+.state[data-ended=true]::before { background: var(--error); border: none; }
 @keyframes pulse { 50% { opacity: .35; } }
 .receipt { margin: 0; padding: 6px clamp(10px, 3vw, 24px); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .receipt:empty { display: none; }
@@ -94,9 +96,9 @@ body[data-view=session] footer { display: none; }
 .item { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .item.user { align-self: flex-end; max-width: 85%; background: var(--selected); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); padding: .5rem .75rem; border-radius: 12px 12px 4px 12px; }
 .item.assistant { background: var(--card); border: 1px solid var(--line); padding: .55rem .8rem; border-radius: 12px 12px 12px 4px; }
-.item.tool, .item.result { font: 11.5px/1.45 var(--mono); color: var(--muted); padding-inline-start: .6rem; border-inline-start: 2px solid var(--line); max-height: 9em; overflow: hidden; }
+.item.tool, .item.result { font: 11.5px/1.45 var(--mono); color: var(--muted); background: color-mix(in srgb, var(--line) 35%, transparent); padding: .3rem .6rem; border-radius: 6px; max-height: 9em; overflow: hidden; }
 .item.tool b { color: var(--accent); font-weight: 600; }
-.item.result.error { color: var(--error); border-color: var(--error); }
+.item.result.error { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); }
 .item.note { align-self: center; font-size: 12px; color: var(--muted); }
 .item.live { opacity: .8; }
 .item.live::after { content: " …"; color: var(--muted); }

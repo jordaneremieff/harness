@@ -63,12 +63,14 @@ and copies it to the clipboard in interactive mode; RPC prints without copying.
 On macOS in a Rex pane, `/agent new` without a task opens the Agent app in a float
 over the tab: a native window with a web page that holds the same options as the
 terminal form below. `/agent new --terminal` opens the terminal form instead, for a
-client that cannot show the Mac's windows, such as a phone. Outside Rex, off macOS,
+client that cannot show the Mac's windows, such as a phone; `/agent new --terminal
+<task>` starts the task as `/agent new <task>` does. Outside Rex, off macOS,
 or while the app is not yet built, `/agent new` opens the terminal form.
 
-The app runs `app-backend.ts` with the Node of the Pi process that opened it. That
-backend speaks one JSON line per message on stdio and uses the attached terminal's
-controller, so creation takes `newAgentRequest` input and runs through the manager
+The app runs `app-backend.ts` with the Node of the Pi process that opened it, with
+that process's agent directory and, when set, its `PI_AGENT_SESSIONS_DIR`. That
+backend speaks one JSON line per message on stdio, split at newline only, and uses
+the attached terminal's controller, so creation takes `newAgentRequest` input and runs through the manager
 like any operator creation. The Pi session that opened the app is the creating owner,
 so the session's footer and working-agents widget include the agent. The first
 message goes to the new agent as operator input whose answer stays in the agent's own
@@ -80,13 +82,15 @@ After Start, the window holds the new agent's conversation: its messages, tool c
 and results by name with a short excerpt, the partial answer while it streams, and
 whether it works, idles or waits. A message box sends operator input; "Correct the
 current work" sends it as a steer. Stop requests a stop of the current work. New
-agent returns to the form. Closing the window leaves the agent working. The view
-reads the Agent extension's own observation without becoming the writer: the
-stored transcript first, then live frames from the agent's host at most about seven
-times a second. It shows the last 200 items of what those reads carry; a live frame
-holds a recent window of entries, so earlier messages stay in `/agent`. Thinking is
-not shown. While the host is not live, the view shows the stored transcript, and a
-message restarts the host.
+agent returns to an empty form. Closing the window leaves the agent working; a start
+or message already sent still finishes, for up to 20 seconds. The view reads the
+Agent extension's own observation without becoming the writer: the stored
+transcript first, then live frames from the agent's host at most about seven times
+a second. It keeps up to 400 entries it has seen and shows the last 200 items; older
+messages stay in `/agent`. Thinking is not shown. While the host is not live, the
+view shows the stored transcript, rereads it every three seconds and follows a
+restarted host; a message also restarts it. If the app's backend ends, the view says
+so and stops offering Send and Stop.
 
 The app follows the [native app update rules](../../docs/conventions/native-app-updates.md):
 interactive starts and `/reload` on macOS compare `<agentDir>/agent-app/AgentApp.app`
@@ -100,7 +104,7 @@ AgentApp --node <node> --backend <backend> --owner <id> --cwd <dir> --check --sc
 
 The check renders the page in a transparent window that ignores the mouse, runs the
 script with `window.__agentCheck` (`set`, `choose`, `find`, `preview`, `start`,
-`status`, `started`, `runs`, `values`, `snapshot`), and writes `result.json` and
+`status`, `started`, `runs`, `values`, `conversation`, `send`, `stop`, `snapshot`), and writes `result.json` and
 snapshots in both appearances at a wide and a narrow width. Any backend that speaks
 the line protocol can serve it.
 

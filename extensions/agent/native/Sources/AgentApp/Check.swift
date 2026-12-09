@@ -18,7 +18,8 @@ enum AgentCheck {
             deadline.cancel()
             exit(0)
         } catch {
-            FileHandle.standardError.write(Data("Agent app check: \(error.localizedDescription)\n".utf8))
+            let detail = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String
+            FileHandle.standardError.write(Data("Agent app check: \(detail ?? error.localizedDescription)\n".utf8))
             exit(1)
         }
     }
@@ -99,6 +100,8 @@ enum AgentCheck {
         document.documentElement.dataset.theme = theme;
         const main = document.querySelector('main');
         if (main.scrollWidth > main.clientWidth + 1) throw Error('Horizontal overflow at ' + innerWidth);
+        const page = document.documentElement;
+        if (page.scrollWidth > page.clientWidth + 1) throw Error('Page wider than the window at ' + innerWidth);
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
         return true;
         """

@@ -19,6 +19,7 @@ final class AgentHost {
     let backend: Backend
     var capture: ((String) async throws -> Void)?
     private var closing = false
+    private var events: Task<Void, Never>?
     private var wantsFocus = true
 
     init(terminal: PaneTerminal?, backend: Backend.Launch, checkFrame: CGRect? = nil) throws {
@@ -29,8 +30,11 @@ final class AgentHost {
             guard let self else { throw AppFailure("This Agent app closed.") }
             return try await self.handle(op, fields)
         }
+        // One chain keeps events in the order the backend wrote them.
         self.backend.onEvent = { [weak self] json in
-            Task { await self?.page.send("backend", ["json": json]) }
+            guard let self else { return }
+            let previous = self.events
+            self.events = Task { await previous?.value; await self.page.send("backend", ["json": json]) }
         }
         self.backend.onExit = { [weak self] reason in
             Task { await self?.page.send("disconnected", ["reason": reason]) }
@@ -102,15 +106,15 @@ final class AgentHost {
 
     func finishCheck() { closing = true; backend.stop() }
 
+    /// The window goes at once; the backend gets time to finish a start or a message already sent.
     private func finish() {
         guard !closing else { return }
         closing = true
-        backend.stop()
         overlay.releaseFocus()
         overlay.stop()
-        let deadline = DispatchTime.now() + .milliseconds(600)
-        terminal?.leave(before: deadline)
-        DispatchQueue.main.asyncAfter(deadline: deadline) { exit(0) }
+        terminal?.leave(before: .now() + .milliseconds(600))
+        backend.stop(grace: 20) { exit(0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { exit(0) }
     }
 
     static func menu() -> NSMenu {

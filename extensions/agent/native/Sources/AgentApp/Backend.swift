@@ -16,6 +16,7 @@ final class Backend {
         let owner: String
         let cwd: String
         let agentDir: String?
+        let sessionsDir: String?
     }
 
     var onEvent: ((String) -> Void)?
@@ -34,6 +35,7 @@ final class Backend {
         process.executableURL = URL(fileURLWithPath: launch.node)
         var arguments = [launch.script, "--owner", launch.owner, "--cwd", launch.cwd]
         if let agentDir = launch.agentDir { arguments += ["--agent-dir", agentDir] }
+        if let sessionsDir = launch.sessionsDir { arguments += ["--sessions-dir", sessionsDir] }
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: launch.cwd, isDirectory: true)
         process.standardInput = input
@@ -80,9 +82,17 @@ final class Backend {
         }
     }
 
-    func stop() {
+    /// Close the backend's input. Requests it already admitted, such as a start, finish before it
+    /// exits; `done` runs at its exit, or after `grace`, when the process is terminated.
+    func stop(grace: TimeInterval = 0, done: (() -> Void)? = nil) {
         try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
+        guard process.isRunning else { done?(); return }
+        if grace <= 0 { process.terminate(); done?(); return }
+        onExit = { _ in done?() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + grace) { [weak self] in
+            guard let self, self.process.isRunning else { return }
+            self.process.terminate()
+        }
     }
 
     private func receive(_ bytes: Data) {
@@ -92,6 +102,12 @@ final class Backend {
             case .reply(let id, _, let json):
                 waiting.removeValue(forKey: id)?.resume(returning: json)
             case .event(let json):
+                onEvent?(json)
+            case .refused(let json):
+                // The refused request cannot be matched to its waiter, so every waiter gets the refusal.
+                let failure = AppFailure("The agent backend could not read a request.")
+                for continuation in waiting.values { continuation.resume(throwing: failure) }
+                waiting.removeAll()
                 onEvent?(json)
             case nil:
                 continue

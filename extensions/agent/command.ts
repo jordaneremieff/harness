@@ -422,19 +422,21 @@ export function createAgentCommand(
 			dashboardOpen = false;
 		}
 	};
+	/** True when the app opened (or may have); a fallback notice explains why the terminal form opens. */
+	const openedApp = async (ctx: ExtensionContext): Promise<boolean> => {
+		if (!wiring.openApp) return false;
+		const opening = await wiring.openApp(ctx);
+		if (opening.kind === "opened") ctx.ui.notify(opening.text, opening.level);
+		else if (opening.text) ctx.ui.notify(opening.text, "info");
+		return opening.kind === "opened";
+	};
 	/** The New conversation form alone, with the drafts and defaults the work view's New form uses. */
 	const openNewForm = async (ctx: ExtensionContext, terminalOnly = false): Promise<void> => {
 		if (!ctx.hasUI || dashboardOpen) return;
-		if (!terminalOnly && wiring.openApp) {
-			const opening = await wiring.openApp(ctx);
-			if (opening.kind === "opened") {
-				ctx.ui.notify(opening.text, opening.level);
-				return;
-			}
-			if (opening.text) ctx.ui.notify(opening.text, "info");
-		}
+		// The guard covers the app's opening too, so a repeated command opens one window.
 		dashboardOpen = true;
 		try {
+			if (!terminalOnly && (await openedApp(ctx))) return;
 			const { showNewAgentForm, dashboardSessionState } = await loadDashboardRuntime();
 			const state = dashboardSessionState(ctx.sessionManager.getSessionId(), preferences?.load);
 			await showNewAgentForm({
@@ -447,19 +449,22 @@ export function createAgentCommand(
 			dashboardOpen = false;
 		}
 	};
+	/** The flag selects where the form opens; with a task it is no part of that task. */
+	const dispatchNew = async (action: AgentCommandAction, args: string[], ctx: ExtensionContext) => {
+		const terminal = args[0] === TERMINAL_FLAG;
+		const task = terminal ? args.slice(1) : args;
+		if (ctx.mode === "tui" && !task.length) {
+			await openNewForm(ctx, terminal);
+			return undefined;
+		}
+		return executeAgentAction(action, task, ctx);
+	};
 	/** Help, an action's result text, or a form in the work view when a TUI command names only its target. */
 	const dispatch = async (name: string, args: string[], ctx: ExtensionContext) => {
 		if (["--help", "-h"].includes(name)) name = "help";
 		const action = find(name);
 		if (!action) return unknown(name);
-		if (
-			ctx.mode === "tui" &&
-			action.name === "new" &&
-			(!args.length || (args.length === 1 && args[0] === TERMINAL_FLAG))
-		) {
-			await openNewForm(ctx, args[0] === TERMINAL_FLAG);
-			return undefined;
-		}
+		if (action.name === "new") return dispatchNew(action, args, ctx);
 		if (ctx.mode === "tui" && opensForm(action, args)) {
 			await openDashboard(ctx, { select: await listedTarget(args[0] ?? ""), action: formName(action.name) });
 			return undefined;

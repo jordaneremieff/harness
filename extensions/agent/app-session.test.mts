@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { it } from "node:test";
 import { APP_BOUNDS, appArgv, captureOrigin, openAppPane } from "./app-launch.ts";
 import { appConversation, VIEW_ITEMS } from "./app-conversation.ts";
-import { AppSession, parseAppRequest } from "./app-session.ts";
+import { AppSession, parseAppRequest, RequestLines } from "./app-session.ts";
 import type { NewAgentDefaults } from "./new-agent.ts";
 
 const defaults = (cwd: string): NewAgentDefaults => ({
@@ -30,7 +30,9 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 			create: async (input) => {
 				created.push({ spawn: { ...input.request.spawn }, requestId: input.requestId });
 				if (options.fail?.()) throw new Error("quota wall");
-				return { text: "Started a conversation in work.", sessionId: "agent-1" };
+				return input.request.spawn.prompt === "Unconfirmed"
+					? { text: "Created, first message not confirmed", sessionId: "agent-1" }
+					: { text: "Started a conversation in work.", receipt: "admitted", sessionId: "agent-1" };
 			},
 		},
 		creation: { trustUndecided: () => options.undecided === true },
@@ -72,12 +74,18 @@ it("init, preview and start use the New agent checks and keep one request identi
 		assert.deepEqual(lines.at(-1), {
 			id: 3,
 			ok: true,
-			result: { sessionId: "agent-1", text: "Started a conversation in work." },
+			result: { sessionId: "agent-1", text: `Started in ${basename(cwd)}.` },
 		});
 		assert.deepEqual(created[0]?.spawn, { prompt: "Plan it" }, "the default directory binds nothing");
 		assert.equal(created[0]?.requestId, created[1]?.requestId, "a retry keeps the request identity");
 		await app.handle(start);
 		assert.notEqual(created[2]?.requestId, created[1]?.requestId, "a new start after success gets a new identity");
+		await app.handle(JSON.stringify({ id: 5, op: "start", values: { task: "Unconfirmed" } }));
+		assert.equal(
+			(lines.at(-1)?.result as { unconfirmed?: boolean } | undefined)?.unconfirmed,
+			true,
+			"an unadmitted first message is flagged",
+		);
 		await app.handle(JSON.stringify({ id: 4, op: "start", values: { task: 7 } }));
 		assert.deepEqual(lines.at(-1), { id: 4, ok: false, error: "The field task is not text." });
 	} finally {
@@ -90,9 +98,15 @@ it("start refuses a missing directory and undecided trust before any creation", 
 	try {
 		const { app, lines, created } = session(cwd, { undecided: true });
 		await app.handle(JSON.stringify({ id: 1, op: "start", values: { cwd: join(cwd, "missing") } }));
-		assert.match(String(lines.at(-1)?.error), /^Not a directory: /u);
+		assert.match(String(lines.at(-1)?.error), /^Directory: .* is not a directory\.$/u);
 		await app.handle(JSON.stringify({ id: 2, op: "start", values: { cwd } }));
-		assert.match(String(lines.at(-1)?.error), /no saved trust decision/u);
+		assert.match(String(lines.at(-1)?.error), /^Trust: .*no saved trust decision/u);
+		await app.handle(JSON.stringify({ id: 5, op: "preview", values: { cwd } }));
+		assert.match(
+			String((lines.at(-1)?.result as { problem?: string } | undefined)?.problem),
+			/^Trust:/u,
+			"preview makes the same checks",
+		);
 		await app.handle(JSON.stringify({ id: 3, op: "start", values: { cwd, trust: "no" } }));
 		assert.equal(lines.at(-1)?.ok, true, "an explicit trust choice needs no saved decision");
 		assert.equal(created.length, 1);
@@ -237,7 +251,13 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 					}),
 					refresh: (id: string) => calls.push(["refresh", id]),
 				} as never,
-				manager: { control: async (method: string, input: unknown) => calls.push([method, input]) } as never,
+				manager: {
+					control: async (method: string, input: unknown) => calls.push([method, input]),
+					snapshot: async () => ({
+						entries: [{ id: "1", kind: "pi.user", model: [{ role: "user", content: "stored" }] }],
+						nextBefore: null,
+					}),
+				} as never,
 			},
 			creation: { trustUndecided: () => false },
 			defaults: async () => defaults(cwd),
@@ -254,7 +274,7 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 			["stored"],
 		);
 		frame = {
-			entries: [{ id: "1", kind: "pi.user", model: [{ role: "user", content: "live entry" }] }],
+			entries: [{ id: "2", kind: "pi.user", model: [{ role: "user", content: "live entry" }] }],
 			live: [],
 			nextBefore: null,
 			status: { busy: true },
@@ -266,10 +286,14 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 		assert.equal(events().length, 2, "changes inside one interval emit once");
 		assert.deepEqual(
 			events()[1]?.conversation.items.map((item) => item.text),
-			["live entry"],
+			["stored", "live entry"],
 		);
 		await app.handle(JSON.stringify({ id: 2, op: "send", sessionId: "agent-1", text: "more", mode: "steer" }));
-		assert.deepEqual(lines.at(-1), { id: 2, ok: true, result: { text: "Input admitted" } });
+		assert.deepEqual(lines.at(-1), {
+			id: 2,
+			ok: true,
+			result: { text: "Correction sent. The agent reads it at its next step." },
+		});
 		await app.handle(JSON.stringify({ id: 3, op: "send", sessionId: "agent-1", text: "  " }));
 		assert.deepEqual(lines.at(-1), { id: 3, ok: false, error: "Write a message first." });
 		await app.handle(JSON.stringify({ id: 4, op: "stop", sessionId: "agent-1" }));
@@ -284,4 +308,28 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
 	}
+});
+
+it("request lines end only at newline, so U+2028 and U+2029 inside a JSON string keep the request whole", () => {
+	const lines = new RequestLines();
+	const request = JSON.stringify({ id: 1, op: "preview", values: { task: "a\u2028b\u2029c" } });
+	assert.ok(request.includes("\u2028"), "JSON.stringify leaves the separator raw");
+	const half = Math.floor(request.length / 2);
+	assert.deepEqual(lines.push(request.slice(0, half)), []);
+	assert.deepEqual(lines.push(`${request.slice(half)}\r\n\n{"id":2`), [request]);
+	assert.deepEqual(lines.end(), ['{"id":2']);
+	assert.equal(parseAppRequest(request) instanceof Object, true);
+});
+
+it("a line without an id is refused as an event, so the app can fail its waiting requests", async () => {
+	const lines: Array<Record<string, unknown>> = [];
+	const app = new AppSession({
+		controller: {} as never,
+		creation: { trustUndecided: () => false },
+		defaults: async () => defaults("/"),
+		owner: "o",
+		write: (message) => lines.push(message),
+	});
+	await app.handle('{"op":"pre');
+	assert.deepEqual(lines, [{ event: "protocol-error", error: "The request is not JSON." }]);
 });
