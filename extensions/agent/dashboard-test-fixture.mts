@@ -251,9 +251,10 @@ export function fixture(
 			newAgent: async () => ({ text: "created" }),
 			newDefaults: () => ({
 				cwd: "/work",
-				presets: [{ value: "worker", label: "worker", description: "test/model \u00b7 high \u00b7 machine default" }],
+				presets: [{ name: "worker", model: "test/model", thinkingLevel: "high" }],
 				preset: "worker",
 				ownership: "The new conversation owns its answer.",
+				checkInMinutes: 0,
 			}),
 			forms: (target) => formsHost(target, state, observed, calls),
 			...operations,

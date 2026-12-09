@@ -82,6 +82,8 @@ import { AgentBranchCache, type AgentBranchReader } from "./agent-git.ts";
 import type { AgentModelInfo } from "./agent-footer.ts";
 import { DashboardRelations, relationIdentity, type ReadRelationLineage } from "./dashboard-relations.ts";
 import { actionView, type ActionResult, type AgentFormHost } from "./agent-forms.ts";
+import { newAgentForm } from "./new-agent-form.ts";
+import type { NewAgentDefaults, NewAgentInput, NewAgentRequest } from "./new-agent.ts";
 import { readWork, WorkView, type WorkSource } from "./agent-work-view.ts";
 import { createObservationPump, type ObservationClock, type ObservationPump } from "./observation-pump.ts";
 
@@ -91,23 +93,7 @@ export interface DashboardResult {
 	sessionId?: string;
 }
 
-/** What the New conversation form asks for. An empty purpose creates an idle conversation. */
-export interface NewAgentInput {
-	prompt?: string;
-	preset?: string;
-	cwd?: string;
-	onCreated: (row: AgentConversationSummary) => void;
-}
-
-/** The defaults the New conversation form shows before anything starts. */
-export interface NewAgentDefaults {
-	readonly cwd: string;
-	/** Configured presets with their resolved model and reasoning, the default first. */
-	readonly presets: readonly Choice[];
-	readonly preset?: string;
-	/** Where the answer to the first message goes, in plain words. */
-	readonly ownership: string;
-}
+export type { NewAgentDefaults, NewAgentInput } from "./new-agent.ts";
 
 export interface DashboardOperations {
 	toolDisplay?: (name: string) => ToolRenderers | undefined;
@@ -1580,59 +1566,21 @@ export class AgentDashboard implements Component, Focusable {
 		const defaults = this.newDefaults();
 		if (!defaults) return;
 		this.closeInspector();
+		const draft = this.state.newAgent;
 		const open = (view: ViewHost) =>
-			new Form({
-				title: "New conversation",
-				heading: "Start a new conversation",
-				intro: `${defaults.ownership} Closing this view later does not stop it.`,
-				fields: [
-					{
-						kind: "area",
-						id: "prompt",
-						label: "Purpose",
-						value: this.state.newTask,
-						rows: 5,
-						hint: "The first message. Leave it empty to create an idle conversation.",
-					},
-					...(defaults.presets.length
-						? [
-								{
-									kind: "choice" as const,
-									id: "preset",
-									label: "Preset",
-									value: defaults.preset,
-									choices: defaults.presets,
-									rows: Math.min(7, defaults.presets.length),
-								},
-							]
-						: []),
-					{ kind: "text", id: "cwd", label: "Directory", value: defaults.cwd },
-				],
-				action: { label: "Start" },
-				host: view,
-				change: (values) => {
-					this.state.newTask = values.prompt ?? "";
-				},
-				submit: (values) => this.startAgent(newAgent, values),
-			});
+			newAgentForm({ defaults, draft, host: view, submit: (request) => this.startAgent(newAgent, request) });
 		this.openInspector("New conversation", open, { id: "new", label: "New conversation" });
 	}
 
-	private async startAgent(
-		newAgent: NonNullable<DashboardOperations["newAgent"]>,
-		values: Readonly<Record<string, string>>,
-	) {
-		const prompt = (values.prompt ?? "").trim() ? values.prompt : undefined;
-		const submitted = values.prompt ?? "";
+	private async startAgent(newAgent: NonNullable<DashboardOperations["newAgent"]>, request: NewAgentRequest) {
+		const submitted = this.state.newAgent;
 		// The creation keeps the view only while this form and this intent still own it.
 		const intent = this.intent;
 		const form = this.inspector?.frame;
 		let created: string | undefined;
 		const before = this.state.selected;
 		const result = await newAgent({
-			prompt,
-			preset: values.preset || undefined,
-			cwd: values.cwd || undefined,
+			request,
 			onCreated: (row) => {
 				if (this.closed) return;
 				created = row.id;
@@ -1650,8 +1598,8 @@ export class AgentDashboard implements Component, Focusable {
 				this.redraw();
 			},
 		});
-		// Only the purpose this submission carried is cleared; a draft started since stays.
-		if (this.state.newTask === submitted) this.state.newTask = "";
+		// Only the draft this submission carried is cleared; a draft started since stays.
+		if (this.state.newAgent === submitted) this.state.newAgent = {};
 		const id = result.sessionId ?? created;
 		if (!this.closed && id) {
 			// The new conversation keeps the selection only while the operator has not chosen another.
@@ -3570,6 +3518,42 @@ export async function showAgentDashboard(input: {
 		if (input.action) view.openNamedAction(input.action);
 		return view;
 	});
+}
+
+/**
+ * The New conversation form alone in the editor slot: it needs no work view, so it fits a phone-width
+ * terminal. A start closes it and reports the receipt; a refusal keeps every field.
+ */
+export async function showNewAgentForm(input: {
+	ctx: ExtensionContext;
+	defaults: NewAgentDefaults;
+	draft: Record<string, string>;
+	start(request: NewAgentRequest): Promise<{ text: string }>;
+}): Promise<void> {
+	const { ctx, draft } = input;
+	await ctx.ui.custom<void>(
+		(tui, theme, _keys, done) =>
+			new Inspector({
+				theme,
+				target: { id: "new", label: "New conversation" },
+				title: "New conversation",
+				open: (host) =>
+					newAgentForm({
+						defaults: input.defaults,
+						draft,
+						host,
+						submit: async (request) => {
+							const result = await input.start(request);
+							for (const key of Object.keys(draft)) delete draft[key];
+							ctx.ui.notify(plainLine(result.text), "info");
+							return { close: true };
+						},
+					}),
+				rows: () => Math.max(10, tui.terminal.rows - 4),
+				requestRender: () => tui.requestRender(),
+				close: () => done(),
+			}),
+	);
 }
 
 /** Use the editor slot for a local report. Nothing is sent to chat or retained as a message. */

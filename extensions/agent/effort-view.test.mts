@@ -376,7 +376,7 @@ it("the command adapter binds effort reads and operator messages to the unchange
 		schedule: async () => ({ text: "scheduled" }),
 		control: async () => ({}),
 		newAgent: async () => ({ text: "created" }),
-		newDefaults: () => ({ cwd: "/work", presets: [], ownership: "" }),
+		newDefaults: () => ({ cwd: "/work", presets: [], ownership: "", checkInMinutes: 0 }),
 	};
 	const command = createAgentCommand(
 		[],

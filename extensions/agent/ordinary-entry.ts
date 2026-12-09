@@ -15,7 +15,7 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { bool, int, map, num, obj, opt, str, unknown, type Schema, type Static } from "@earendil-works/pi-schema";
+import { bool, int, map, obj, opt, str, unknown, type Schema, type Static } from "@earendil-works/pi-schema";
 import { storageStatusPageInput, validateStatusSelectors } from "./storage-status.ts";
 import { isPassiveHostOperation } from "./host-passive.ts";
 import { createAgentObservationSource } from "./agent-observation.ts";
@@ -24,7 +24,6 @@ import {
 	RosterOverrideParameter,
 	parseExecutionSelection,
 	parsePreferenceSnapshot,
-	presetChoices,
 	presetDeclaration,
 	presetParameter,
 	readAgentPreferences,
@@ -36,6 +35,9 @@ import { ordinaryReportedUsage } from "./agent-usage.ts";
 import { appendProviderBlockReceipt, PROVIDER_BLOCK_SECTION, ProviderBlockNotes } from "./provider-block-notes.ts";
 import { OrdinaryProviderBlockWindow } from "./provider-window-ordinary.ts";
 import { checkInMinutes } from "./check-in-options.ts";
+import type { WorkingAgent } from "./footer.ts";
+import { workingKey, workingLines } from "./working-widget.ts";
+import { SPAWN_CHECK_IN, SPAWN_CREATION_KEYS, SPAWN_FIELDS, SpawnParameters, newAgentDefaults } from "./new-agent.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
 import { createAgentCommand, type AgentCommandAction } from "./command.ts";
 import { THINKING_LEVELS, isThinkingLevel, missingModelMessage, parseConfigurationArguments } from "./configuration.ts";
@@ -137,7 +139,7 @@ import {
 import { primaryEndpointOwnerState, primaryRefusal, verifyPrimaryOwners } from "./primary-channel.ts";
 import { PrimaryRetention, retainedDeliveryRefusal } from "./primary-retention.ts";
 import { ProfiledListOutputSchema } from "./profile-discovery.ts";
-import { HandleSchema, ProfileParams, ProfileToolOutputSchema, profileUpdateReceipt } from "./profile-schema.ts";
+import { ProfileParams, ProfileToolOutputSchema, profileUpdateReceipt } from "./profile-schema.ts";
 import { createRestartCommand, type RestartHosts } from "./restart.ts";
 import { BriefOutputSchema, DispatchOutputSchema } from "./result-schema.ts";
 import {
@@ -233,13 +235,7 @@ const abort = obj(
 );
 const replyRecipient = opt(str({ minLength: 1, maxLength: 256, description: "Defaults to this session." }));
 const message = obj({ sessionId: id, message: str({ minLength: 1 }), replyTo: replyRecipient }, {});
-const checkIn = opt(
-	num({
-		minimum: 0,
-		maximum: 35791,
-		description: "Minutes while unanswered. Defaults to agent.checkInMinutes; 0 disables.",
-	}),
-);
+const checkIn = SPAWN_CHECK_IN;
 const send = obj(
 	{
 		sessionId: id,
@@ -270,25 +266,9 @@ const send = obj(
 	},
 	{},
 );
-const spawnFields = {
-	handle: opt(HandleSchema),
-	preset: PresetParameter,
-	rosterOverride: RosterOverrideParameter,
-	role: opt(
-		str({
-			maxLength: 2000,
-			description: "Save to a new agent's profile, with or without a handle. Ignored on reuse.",
-		}),
-	),
-	cwd: opt(str()),
-	name: opt(str({ maxLength: 256 })),
-	model: opt(str({ description: "Exact provider/model ID." })),
-	thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
-	trust: maybeTrust,
-};
-const spawn = obj({ ...spawnFields, prompt: opt(str()), checkInMinutes: checkIn }, {});
-const brief = briefParameters(spawnFields, checkIn);
-const creationKeys = Object.keys(spawnFields);
+const spawn = SpawnParameters;
+const brief = briefParameters(SPAWN_FIELDS, checkIn);
+const creationKeys = SPAWN_CREATION_KEYS;
 const nativeEntryId = int({ minimum: 1 });
 const inspect = obj(
 	{
@@ -805,6 +785,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		);
 	});
 	let agentFigures = "";
+	let workingAgents: readonly WorkingAgent[] = [];
+	let shownWorking = workingKey([]);
 	/** Agents in this session's scope that need intervention, with the sent-work targets they serve. */
 	let stuckAgents: ReadonlySet<string> = new Set();
 	const initialPreferences = readPreferenceViews();
@@ -840,11 +822,26 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	 * waits on an agent that needs intervention, and a hollow grey dot when no work is out. The cell stays while the
 	 * session has agents or work out; only the interactive terminal draws colour.
 	 */
+	/** Above the editor, while agents of this session's tree work: one line per working agent. */
+	const showWorking = (ctx: ExtensionContext) => {
+		if (ctx.mode !== "tui") return;
+		const key = workingKey(workingAgents);
+		if (key === shownWorking) return;
+		shownWorking = key;
+		const agents = workingAgents;
+		ctx.ui.setWidget(
+			"agent",
+			agents.length
+				? (_tui, theme) => ({ render: (width) => workingLines(agents, width, theme), invalidate() {} })
+				: undefined,
+		);
+	};
 	const showAgentCell = (ctx: ExtensionContext) => {
 		if (unregistered) return;
 		// Over a retained manager of another protocol, agent events change nothing, the footer included.
 		const retained = owners.managers.get(sessionsRoot());
 		if (retained !== undefined && retained.managerProtocol !== MANAGER_PROTOCOL) return;
+		showWorking(ctx);
 		const sessionId = ctx.sessionManager.getSessionId();
 		const out = workOut(sessionId);
 		if (!agentFigures && !out) {
@@ -1421,7 +1418,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			name: "new",
 			description: "Start a new Durable agent",
 			args: [{ name: "task", rest: true, optional: true }],
-			help: "Describe the task in your own words. The agent uses your current directory and machine default preset. Its host survives this primary process; advanced overrides use agent_spawn.",
+			help: "In the TUI, /agent new alone opens the New agent form with every agent_spawn option. With a task, the agent starts at once in your current directory with the machine default preset. Its host survives this primary process.",
 			run: async (args, ctx, onCreated) => {
 				requireRegistration();
 				const prompt = args.join(" ") || undefined;
@@ -1739,29 +1736,36 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			schedule: async (input, ctx) =>
 				scheduleAgentInput({ control: (method, params) => control(method, params, ctx), label: agentLabel }, input),
 			control,
-			newAgent: async ({ prompt, preset, cwd }, ctx, onCreated) => {
+			newAgent: async (request, ctx, onCreated) => {
 				requireRegistration();
+				const prompt = typeof request.spawn.prompt === "string" ? request.spawn.prompt : undefined;
 				const created = (await getManager().spawn(
-					{ prompt, preset, cwd, origin: "operator" },
+					{
+						...request.spawn,
+						origin: "operator",
+						...(request.requestId === undefined ? {} : { requestId: `operator-new:${request.requestId}` }),
+					},
 					caller(ctx, pi),
 					onCreated,
 				)) as { sessionId: string; cwd?: string; status?: { name?: string } };
-				const label = agentDisplayName({ id: created.sessionId, name: created.status?.name, firstMessage: prompt });
+				const label = agentDisplayName({
+					id: created.sessionId,
+					name: created.status?.name,
+					firstMessage: request.brief ? undefined : prompt,
+				});
 				const place = basename(created.cwd ?? ctx.cwd);
 				return outcome(
 					prompt === undefined ? `Created idle agent “${label}” in ${place}` : `Started agent “${label}” in ${place}`,
 					created.sessionId,
 				);
 			},
-			newDefaults: (ctx) => {
-				const { defaultPreset, choices } = presetChoices(refreshPreferences(ctx));
-				return {
+			newDefaults: (ctx) =>
+				newAgentDefaults(refreshPreferences(ctx), {
 					cwd: ctx.cwd,
-					presets: choices,
-					...(defaultPreset === undefined ? {} : { preset: defaultPreset }),
-					ownership: "The answer to the purpose comes back to this session, like agent_spawn.",
-				};
-			},
+					ownership: "The answer to the task comes back to this session, as with agent_spawn.",
+					models: ctx.modelRegistry.getAvailable(),
+					checkInMinutes: checkInMinutes(undefined, "operator"),
+				}),
 		},
 		(input, ctx) => collaborate({ ...input, origin: "operator" }, ctx),
 		async (ctx, page) => getManager().sessionFigures(ctx.sessionManager.getSessionId(), page),
@@ -1801,6 +1805,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		const retained = ctx.sessionManager.getEntries();
 		const optedOut = retained.some((entry) => entry.type === "custom" && entry.customType === UNREGISTERED_ENTRY);
 		unregistered = optedOut || pi.getFlag(UNREGISTERED_FLAG) === true;
+		workingAgents = [];
+		showWorking(ctx);
 		if (unregistered) {
 			if (!optedOut) pi.appendEntry(UNREGISTERED_ENTRY);
 			ctx.ui.setStatus("agent", undefined);
@@ -1953,9 +1959,10 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				continuity.delivered(sessionId, deliveredResults(details));
 				showAgentCell(ctx);
 			},
-			status: (text, stuck) => {
+			status: (text, stuck, working) => {
 				agentFigures = text ?? "";
 				stuckAgents = new Set(stuck);
+				workingAgents = working ?? [];
 				showAgentCell(ctx);
 			},
 			promptTrust: (cwd) => (ctx.hasUI ? promptProjectTrust(cwd, ctx.ui) : Promise.resolve(undefined)),

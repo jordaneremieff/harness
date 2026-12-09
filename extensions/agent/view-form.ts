@@ -1,5 +1,11 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { getKeybindings, matchesKey, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import {
+	getKeybindings,
+	matchesKey,
+	type KeyId,
+	type TuiMouseEvent,
+	type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import { actionLabel } from "./key-row.ts";
 import { TextArea, TextField } from "./view-fields.ts";
 import { HitMap, type HitRegion } from "./view-hits.ts";
@@ -20,6 +26,7 @@ export type FieldSpec =
 			readonly value?: string;
 			readonly placeholder?: string;
 			readonly hint?: string;
+			readonly when?: FieldCondition;
 	  }
 	| {
 			readonly kind: "area";
@@ -28,6 +35,7 @@ export type FieldSpec =
 			readonly value?: string;
 			readonly rows?: number;
 			readonly hint?: string;
+			readonly when?: FieldCondition;
 	  }
 	| {
 			readonly kind: "choice";
@@ -40,6 +48,7 @@ export type FieldSpec =
 			readonly filter?: boolean;
 			readonly rows?: number;
 			readonly hint?: string;
+			readonly when?: FieldCondition;
 	  }
 	| {
 			readonly kind: "info";
@@ -47,7 +56,11 @@ export type FieldSpec =
 			readonly label: string;
 			/** Fixed text, or text that follows the staged values, such as the exact instant a deadline names. */
 			readonly value: string | ((values: Readonly<Record<string, string>>) => string);
+			readonly when?: FieldCondition;
 	  };
+
+/** A field shows, takes focus and lays out only while its condition holds for the staged values. */
+type FieldCondition = (values: Readonly<Record<string, string>>) => boolean;
 
 interface FormResult {
 	/** Leave the form after success. */
@@ -65,6 +78,8 @@ interface FormOptions {
 	/** The labelled submit action, named for its effect: "Apply", "Pick up", "Approve". */
 	readonly action: { readonly label: string; readonly tone?: "accent" | "danger" };
 	readonly cancelLabel?: string;
+	/** A key that submits from any field, shown beside the field keys, such as "ctrl+s". */
+	readonly submitKey?: KeyId;
 	readonly host: Pick<ViewHost, "theme" | "signal" | "requestRender" | "notify" | "back">;
 	/** Validate staged values before submission; a message keeps the form open. */
 	validate?(values: Readonly<Record<string, string>>): string | undefined;
@@ -236,6 +251,7 @@ export class Form implements View {
 	private changed(): void {
 		this.error = undefined;
 		this.reconcileChoices();
+		if (!this.focusable(this.index) && !this.focusNext(false)) this.focusEdge(true);
 		this.options.change?.(this.values());
 	}
 
@@ -250,8 +266,13 @@ export class Form implements View {
 		this.changed();
 	}
 
+	private shown(index: number): boolean {
+		const when = this.fields[index]?.spec.when;
+		return when === undefined || when(this.values());
+	}
+
 	private focusable(index: number): boolean {
-		return this.fields[index]?.kind !== "info";
+		return this.fields[index]?.kind !== "info" && this.shown(index);
 	}
 
 	private applyFocus(): void {
@@ -340,6 +361,8 @@ export class Form implements View {
 		}
 		if (this.fields.filter((_, index) => this.focusable(index)).length > 1)
 			hints.push({ keys: ["tab"], label: "field" });
+		if (this.options.submitKey)
+			hints.push({ keys: [this.options.submitKey], label: actionLabel(this.options.action), priority: 0 });
 		return hints;
 	}
 
@@ -384,6 +407,10 @@ export class Form implements View {
 		if (!field || field.kind === "info") return false;
 		if (this.pending) return true;
 		this.manual = false;
+		if (this.options.submitKey && matchesKey(data, this.options.submitKey)) {
+			void this.submit();
+			return true;
+		}
 		// The newline keys come first: a legacy terminal sends Ctrl+J as the same byte as Enter.
 		if (field.kind === "area" && getKeybindings().matches(data, "tui.input.newLine"))
 			return field.field.handleInput(data);
@@ -607,6 +634,7 @@ export class Form implements View {
 		body.push("");
 		const laid = this.fields.map((field, index) => {
 			const start = body.length;
+			if (!this.shown(index)) return { start, layout: { lines: [], hits: [] } };
 			const layout = this.layoutField(field, index, width, theme);
 			for (const line of layout.lines) body.push(fitCells(line, width));
 			return { start, layout };

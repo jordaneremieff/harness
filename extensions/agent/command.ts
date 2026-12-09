@@ -7,7 +7,8 @@ import type { DashboardPreferences } from "./dashboard-preferences.ts";
 import { randomUUID } from "node:crypto";
 import type { JsonValue } from "./view-model.ts";
 import type { ToolDisplayLookup } from "./tool-display.ts";
-import type { DashboardOperations, DashboardResult, NewAgentDefaults } from "./dashboard.ts";
+import type { DashboardOperations, DashboardResult } from "./dashboard.ts";
+import type { NewAgentDefaults, NewAgentRequest } from "./new-agent.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { AgentFormHost, ActionResult } from "./agent-forms.ts";
@@ -20,6 +21,7 @@ import { plainLine } from "./view-text.ts";
 interface DashboardRuntime {
 	readonly showAgentDashboard: typeof import("./dashboard.ts").showAgentDashboard;
 	readonly showAgentCommandReport: typeof import("./dashboard.ts").showAgentCommandReport;
+	readonly showNewAgentForm: typeof import("./dashboard.ts").showNewAgentForm;
 	readonly dashboardSessionState: typeof import("./dashboard-state.ts").dashboardSessionState;
 	readonly readAgentBranch: typeof import("./agent-git.ts").readAgentBranch;
 }
@@ -33,6 +35,7 @@ function loadDashboardRuntime(): Promise<DashboardRuntime> {
 	]).then(([dashboard, state, git]) => ({
 		showAgentDashboard: dashboard.showAgentDashboard,
 		showAgentCommandReport: dashboard.showAgentCommandReport,
+		showNewAgentForm: dashboard.showNewAgentForm,
 		dashboardSessionState: state.dashboardSessionState,
 		readAgentBranch: git.readAgentBranch,
 	}));
@@ -69,7 +72,7 @@ export interface AgentViewWiring {
 		signal?: AbortSignal,
 	): Promise<unknown>;
 	newAgent(
-		input: { prompt?: string; preset?: string; cwd?: string },
+		request: NewAgentRequest,
 		ctx: ExtensionContext,
 		onCreated: (row: AgentConversationSummary) => void,
 	): Promise<AgentActionOutcome>;
@@ -390,7 +393,7 @@ export function createAgentCommand(
 					const receipt = typeof result === "string" ? result : result?.text;
 					return { text: receipt ?? "Message admitted", sessionId: id };
 				},
-				newAgent: ({ onCreated, ...input }) => wiring.newAgent(input, ctx, onCreated),
+				newAgent: ({ onCreated, request }) => wiring.newAgent(request, ctx, onCreated),
 				newDefaults: () => wiring.newDefaults(ctx),
 				forms: formsHost(ctx, state),
 				panels: panels(ctx),
@@ -409,11 +412,32 @@ export function createAgentCommand(
 			dashboardOpen = false;
 		}
 	};
+	/** The New conversation form alone, with the drafts and defaults the work view's New form uses. */
+	const openNewForm = async (ctx: ExtensionContext): Promise<void> => {
+		if (!ctx.hasUI || dashboardOpen) return;
+		dashboardOpen = true;
+		try {
+			const { showNewAgentForm, dashboardSessionState } = await loadDashboardRuntime();
+			const state = dashboardSessionState(ctx.sessionManager.getSessionId(), preferences?.load);
+			await showNewAgentForm({
+				ctx,
+				defaults: wiring.newDefaults(ctx),
+				draft: state.newAgent,
+				start: (request) => wiring.newAgent(request, ctx, () => {}),
+			});
+		} finally {
+			dashboardOpen = false;
+		}
+	};
 	/** Help, an action's result text, or a form in the work view when a TUI command names only its target. */
 	const dispatch = async (name: string, args: string[], ctx: ExtensionContext) => {
 		if (["--help", "-h"].includes(name)) name = "help";
 		const action = find(name);
 		if (!action) return unknown(name);
+		if (ctx.mode === "tui" && action.name === "new" && !args.length) {
+			await openNewForm(ctx);
+			return undefined;
+		}
 		if (ctx.mode === "tui" && opensForm(action, args)) {
 			await openDashboard(ctx, { select: await listedTarget(args[0] ?? ""), action: formName(action.name) });
 			return undefined;

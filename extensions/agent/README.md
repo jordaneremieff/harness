@@ -58,6 +58,36 @@ such as `/agent configure @handle`, opens the target's form in the TUI.
 `/agent unbind <area>` removes only the binding. `/id` prints the session ID
 and copies it to the clipboard in interactive mode; RPC prints without copying.
 
+### New agent form
+
+In the TUI, `/agent new` without a task opens the New conversation form in the
+editor area. It needs no work view, so it fits a narrow terminal; `n` in the work
+view opens the same form. `/agent new <task>` starts at once with the defaults. The
+form offers the creation options of `agent_spawn` and `agent_brief` and checks
+them with the same schema and brief checks:
+
+- Task, the first message; empty creates an idle agent.
+- Start as: the plain message, or a brief of one kind with its done-when and
+  report sections.
+- Preset, provider and model, and reasoning. The model list holds the models
+  this host can run; typing a family name narrows it. Excluded models show as
+  advice; under `enforceRoster` the operator's choice carries the override.
+- Name, handle, role, directory, check-in, and trust of the directory's project
+  files.
+
+Blank fields keep their defaults: the machine default preset, this session's
+directory and no check-in. Runs as shows the model and reasoning that creation
+should select. Ctrl+S starts from any field. A refused start keeps every field.
+Forking an existing agent stays in that agent's More menu.
+
+### Working agents
+
+While an agent of this session's tree works, a widget above the editor lists it:
+agents this session created or sent work to, and the agents they created, indented
+under their creators, with model and current tool. Four rows at most; `/agent`
+shows the rest. The widget leaves when no agent works. The footer cell keeps the
+totals.
+
 ### Briefs
 
 Supply `objective`, `endCondition`, and `result`. Add purpose, source facts,

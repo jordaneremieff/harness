@@ -19,6 +19,7 @@ it("/agent mounts one dashboard, not a primary projection, and releases the open
 			cwd: "/work",
 			presets: [],
 			ownership: "The answer to the purpose comes back to this session.",
+			checkInMinutes: 0,
 		}),
 	});
 	let ui!: AgentDashboard;

@@ -777,8 +777,8 @@ it("a late new conversation completion respects a later list selection", async (
 	const created = deferred();
 	const rows = [row("one")];
 	const f = fixture(80, 24, source(rows), {
-		newAgent: async ({ prompt, onCreated }) => {
-			const starting = row("two", { state: "starting", firstMessage: prompt });
+		newAgent: async ({ request, onCreated }) => {
+			const starting = row("two", { state: "starting", firstMessage: request.spawn.prompt as string });
 			rows.push(starting);
 			onCreated(starting);
 			created.resolve();
@@ -947,8 +947,8 @@ it("a new conversation selects its purpose and starting state before host readin
 	const created = deferred();
 	const release = deferred();
 	const f = fixture(140, 45, observed, {
-		newAgent: async ({ prompt, onCreated }) => {
-			const starting = row("two", { name: undefined, firstMessage: prompt, state: "starting" });
+		newAgent: async ({ request, onCreated }) => {
+			const starting = row("two", { name: undefined, firstMessage: request.spawn.prompt as string, state: "starting" });
 			rows.push(starting);
 			onCreated(starting);
 			created.resolve();
@@ -1070,7 +1070,7 @@ it("a new conversation without a creation callback selects the created identity"
 		clickLabel(f, "start");
 		await settle(() => f.state.selected === "two");
 		await settle(() => f.ui.focus.inspector === undefined);
-		assert.equal(f.state.newTask, "");
+		assert.deepEqual(f.state.newAgent, {});
 		assert.equal(f.ui.focus.region, "list");
 		assert.doesNotMatch(
 			shown(f),

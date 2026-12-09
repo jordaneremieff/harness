@@ -32,7 +32,7 @@ async function until(shown: () => string, pattern: RegExp, label: string): Promi
 	throw new Error(`the view never showed ${label}; last screen:\n${shown()}`);
 }
 
-it("the New conversation form reveals the Directory field after two Tabs at 60x20", async () => {
+it("the New conversation form reveals the Directory field by Tab at 60x20", async () => {
 	const f = fixture(60, 20, source([row()]));
 	try {
 		await turn();
@@ -40,13 +40,14 @@ it("the New conversation form reveals the Directory field after two Tabs at 60x2
 		f.ui.openNamedAction("new");
 		await turn();
 		const shown = () => f.ui.render(60).map(plain).join("\n");
-		assert.match(shown(), /Purpose/, "the first field is visible");
-		f.ui.handleInput(TAB);
-		await turn();
-		f.ui.handleInput(TAB);
-		await turn();
+		assert.match(shown(), /Task/, "the first field is visible");
+		for (const field of ["Start as", "Preset", "Model", "Reasoning", "Name", "Handle", "Role", "Directory"]) {
+			f.ui.handleInput(TAB);
+			await turn();
+			assert.match(shown(), new RegExp(field, "u"), `${field} is visible when it takes focus`);
+		}
 		const directory = f.ui.render(60).find((line) => plain(line).includes("Directory"));
-		assert.ok(directory, "Directory is visible after two Tabs");
+		assert.ok(directory, "Directory is visible after Tab reaches it");
 		assert.ok(directory.includes(CURSOR_MARKER), "and it holds the caret");
 	} finally {
 		f.ui.dispose();

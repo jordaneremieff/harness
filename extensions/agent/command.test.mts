@@ -40,6 +40,7 @@ const extras: AgentViewWiring = {
 		cwd: "/work",
 		presets: [],
 		ownership: "The answer to the purpose comes back to this session.",
+		checkInMinutes: 0,
 	}),
 };
 async function registration() {
@@ -260,7 +261,8 @@ it("the New conversation purpose is literal text even when it is a help flag", a
 		const rows = [row("one")];
 		const command = createAgentCommand([], source(rows), {
 			...extras,
-			newAgent: async ({ prompt }, _ctx, onCreated) => {
+			newAgent: async (request, _ctx, onCreated) => {
+				const prompt = request.spawn.prompt as string | undefined;
 				admitted.push(prompt);
 				const created = row("created", { firstMessage: prompt, state: "starting" });
 				rows.push(created);
@@ -298,19 +300,70 @@ it("the New conversation purpose is literal text even when it is a help flag", a
 			board.render(80);
 			board.openNamedAction("new");
 			board.handleInput(text);
-			assert.equal(board.state.newTask, text, "the purpose draft is kept while the form is open");
-			const footer = () => stripVTControlCharacters(board.render(80).at(-1) ?? "").trimEnd();
-			for (let step = 0; step < 4 && !/enter start/u.test(footer()); step++) board.handleInput("\r");
-			board.handleInput("\r");
-			for (let attempt = 0; attempt < 10 && board.state.newTask; attempt++) await turn();
+			assert.equal(board.state.newAgent.task, text, "the task draft is kept while the form is open");
+			board.handleInput("\x13");
+			for (let attempt = 0; attempt < 10 && board.state.newAgent.task; attempt++) await turn();
 			assert.deepEqual(admitted, [text]);
-			assert.equal(board.state.newTask, "");
+			assert.equal(board.state.newAgent.task, undefined);
 			assert.equal(board.selectedRow?.id, "created", "the created conversation is selected");
 		} finally {
 			board.dispose();
 			finish();
 			await opened;
 		}
+	}
+});
+it("/agent new without a task opens the New form alone in the TUI, at phone width, and creates nothing", async () => {
+	let spawned = 0;
+	const command = createAgentCommand(
+		[
+			{
+				name: "new",
+				description: "Start a new Durable agent",
+				args: [{ name: "task", rest: true, optional: true }],
+				run: async () => {
+					spawned++;
+					return "created";
+				},
+			},
+		],
+		source([row("one")]),
+		extras,
+	);
+	let ui: { render(width: number): string[]; handleInput(data: string): void } | undefined;
+	let finish = () => {};
+	const ctx = {
+		mode: "tui",
+		hasUI: true,
+		sessionManager: { getSessionId: () => "new-form" },
+		ui: {
+			custom: async (
+				factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => typeof ui,
+			) =>
+				new Promise<void>((resolve) => {
+					finish = resolve;
+					ui = factory(
+						{ terminal: { rows: 30, columns: 40 }, requestRender() {} } as unknown as TUI,
+						theme,
+						keys,
+						resolve,
+					);
+				}),
+			notify() {},
+		},
+	} as unknown as ExtensionCommandContext;
+	const handled = command.handler("new", ctx);
+	await turn();
+	assert.ok(ui);
+	try {
+		const screen = stripVTControlCharacters(ui.render(40).join("\n"));
+		assert.match(screen, /Start a Durable agent/u);
+		assert.match(screen, /Task/u);
+		assert.equal(spawned, 0, "opening the form starts no agent");
+	} finally {
+		ui.handleInput("\x1b");
+		finish();
+		await handled;
 	}
 });
 const page = rosterPage;

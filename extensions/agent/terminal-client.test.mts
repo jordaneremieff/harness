@@ -617,9 +617,7 @@ it("New conversation creates an independent conversation whose first message it 
 	});
 	const created: string[] = [];
 	const result = await controller.create({
-		prompt: "Plan the parser",
-		preset: "worker",
-		cwd: "/work/project",
+		request: { spawn: { prompt: "Plan the parser", preset: "worker", cwd: "/work/project" } },
 		requestId: "request-1",
 		onCreated: (item) => created.push(item.id),
 	});
@@ -647,13 +645,17 @@ it("New conversation creates an independent conversation whose first message it 
 		result.text,
 		/^Started a conversation in project\. Input admitted for new \(submission 17; requested follow-up\)/u,
 	);
-	const idle = await controller.create({ requestId: "request-2", onCreated: () => {} });
+	const idle = await controller.create({ request: { spawn: {} }, requestId: "request-2", onCreated: () => {} });
 	assert.equal(idle.text, "Created an idle conversation in project");
 	assert.equal(f.calls.filter((call) => call.method === "submit").length, 1, "an empty purpose sends nothing");
 	f.setAdmission(async () => {
 		throw new Error("host stopped");
 	});
-	const kept = await controller.create({ prompt: "Retry me", requestId: "request-3", onCreated: () => {} });
+	const kept = await controller.create({
+		request: { spawn: { prompt: "Retry me" } },
+		requestId: "request-3",
+		onCreated: () => {},
+	});
 	assert.equal(kept.sessionId, "new:1");
 	assert.match(kept.text, /first message was not confirmed/u);
 	assert.equal(
@@ -663,7 +665,7 @@ it("New conversation creates an independent conversation whose first message it 
 	);
 	assert.match(agentState(controller.state, "new:1").receipt ?? "", /Delivery not confirmed/u);
 	await assert.rejects(
-		f.controller.create({ requestId: "request-4", onCreated: () => {} }),
+		f.controller.create({ request: { spawn: {} }, requestId: "request-4", onCreated: () => {} }),
 		/Creation needs the configured model catalogue/,
 	);
 	await controller.close();
@@ -872,10 +874,7 @@ it("New conversation in the terminal reuses one request identity until creation 
 		await settle(() => controller.selected === "a", "the first agent's selection");
 		s.screen.view.openNamedAction("new");
 		s.type("Write the plan");
-		const submit = () => {
-			for (let step = 0; step < 4 && !/enter start/u.test(s.lines().at(-1) ?? ""); step++) s.screen.handleInput("\r");
-			s.screen.handleInput("\r");
-		};
+		const submit = () => s.screen.handleInput("\x13");
 		submit();
 		await settle(() => /quota wall/u.test(s.text()), "the refusal");
 		assert.equal(s.screen.view.focus.inspector, "New conversation", "a refused start keeps the form and its purpose");

@@ -54,7 +54,8 @@ import type { AgentConversationSummary } from "./dashboard-types.ts";
 import { readAgentBranch } from "./agent-git.ts";
 import { admittedResult } from "./result-reference.ts";
 import { agentDisplayName } from "./action-outcome.ts";
-import { presetChoices, readAgentPreferences, type PreferenceCatalog } from "./agent-preferences.ts";
+import { readAgentPreferences, type PreferenceCatalog } from "./agent-preferences.ts";
+import { newAgentDefaults } from "./new-agent.ts";
 import { isThinkingLevel, missingModelMessage, type ConfigurationPatch } from "./configuration.ts";
 import {
 	cancelAgentTimer,
@@ -344,7 +345,7 @@ export class TerminalController {
 	 * normal operator admission, whose answer the new conversation owns. One request identity per
 	 * form keeps a retry from creating a second conversation.
 	 */
-	async create(input: NewAgentInput & { requestId: string; trust?: boolean }): Promise<DashboardResult> {
+	async create(input: NewAgentInput & { requestId: string }): Promise<DashboardResult> {
 		const creation = this.creation;
 		const spawn = this.manager.spawn?.bind(this.manager);
 		if (!creation || !spawn)
@@ -354,20 +355,15 @@ export class TerminalController {
 			preferenceCatalog: creation.catalog,
 			validateModel: (model, level) => creation.validateModel(model, level),
 		};
+		const { prompt: first, checkInMinutes: _checkIn, ...fields } = input.request.spawn;
 		const created = (await spawn(
-			{
-				...(input.preset ? { preset: input.preset } : {}),
-				...(input.cwd ? { cwd: input.cwd } : {}),
-				...(input.trust === undefined ? {} : { trust: input.trust }),
-				origin: "operator",
-				requestId: input.requestId,
-			},
+			{ ...fields, origin: "operator", requestId: input.requestId },
 			creator,
 			input.onCreated,
 		)) as { sessionId: string; cwd?: string };
 		const id = created.sessionId;
 		const place = basename(created.cwd ?? this.caller.cwd);
-		const prompt = input.prompt?.trim() ? input.prompt : undefined;
+		const prompt = typeof first === "string" && first.trim() ? first : undefined;
 		if (!prompt) return { text: `Created an idle conversation in ${place}`, sessionId: id };
 		try {
 			const receipt = await this.admit(id, prompt, "followUp");
@@ -679,23 +675,26 @@ export class TerminalScreen implements Component {
 
 	private newDefaults(): NewAgentDefaults {
 		const creation = this.controller.creation;
-		const { defaultPreset, choices } = presetChoices(readAgentPreferences(creation?.agentDir, creation?.catalog));
-		return {
+		return newAgentDefaults(readAgentPreferences(creation?.agentDir, creation?.catalog), {
 			cwd: this.controller.caller.cwd,
-			presets: choices,
-			...(defaultPreset === undefined ? {} : { preset: defaultPreset }),
 			ownership: "The new conversation owns the answer to its first message; closing this terminal never strands it.",
-		};
+			...(creation?.catalog.getModels ? { models: creation.catalog.getModels() } : {}),
+			checkInMinutes: 0,
+			unsupported: ["checkIn"],
+		});
 	}
 
 	private async create(input: NewAgentInput): Promise<DashboardResult> {
-		const cwd = resolve(this.controller.caller.cwd, input.cwd ?? ".");
+		const typed = input.request.spawn.cwd;
+		const cwd = resolve(this.controller.caller.cwd, typeof typed === "string" ? typed : ".");
 		if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Not a directory: ${cwd}`);
-		if (this.controller.creation?.trustUndecided(cwd))
+		if (input.request.spawn.trust === undefined && this.controller.creation?.trustUndecided(cwd))
 			throw new Error(
-				`${cwd} has project resources and no saved trust decision. Decide in an ordinary Pi window opened there, or start in another directory.`,
+				`${cwd} has project resources and no saved trust decision. Choose Trust project files or Do not trust under Trust, or start in another directory.`,
 			);
-		const result = await this.controller.create({ ...input, cwd, requestId: this.creationId });
+		// A directory the form left at its default binds nothing, so an idle handle reuse keeps its own.
+		const request = typed === undefined ? input.request : { ...input.request, spawn: { ...input.request.spawn, cwd } };
+		const result = await this.controller.create({ ...input, request, requestId: this.creationId });
 		this.creationId = randomUUID();
 		return result;
 	}
