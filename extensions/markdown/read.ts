@@ -39,7 +39,7 @@ const ProofParameters = obj(
 			digest: SourceDigest,
 		}),
 		appliedDigest: SourceDigest,
-		wait: opt(bool({ description: "Wait briefly for autosave." })),
+		wait: opt(bool({ description: "Wait briefly for an explicit Save." })),
 	},
 	{ description: "Use alone with the live read's storedBase and applied.digest." },
 );

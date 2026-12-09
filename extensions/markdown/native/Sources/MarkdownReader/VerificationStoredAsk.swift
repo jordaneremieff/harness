@@ -16,7 +16,7 @@ extension Context {
             let model = ReaderModel(reference: store.reference(id), platform: CheckRunner.platform(), state: state)
             model.followsLatest = true
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("stored-ask-drafts"),
-                                         store: FileAccess.canonicalPath(store.root.path), automaticallySaves: true)
+                                         store: FileAccess.canonicalPath(store.root.path))
             editor.reading = model
             // A loopback port that refuses connections: native answers the prompt without any request leaving the machine.
             editor.startCollaboration(CollaborationConfiguration(version: 1, endpoint: URL(string: "http://127.0.0.1:1")!,

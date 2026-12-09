@@ -27,15 +27,19 @@
 			return field;
 		}
 		function describeInput(field: HTMLInputElement | HTMLTextAreaElement, x: number, y: number): ReaderMenuContext {
+			// The Source field edits the document: its selection also takes the document actions.
+			const selection =
+				ctx.source?.shown && field.matches('[data-role="source-input"]') ? ctx.source.selection() : null;
 			return {
 				point: { x, y },
 				input: field,
-				selection: null,
+				selection,
 				block: null,
 				link: null,
 				image: null,
 				target: menuTarget({
 					area: "input",
+					selection: !!selection,
 					inputSelection: (field.selectionEnd ?? 0) > (field.selectionStart ?? 0),
 					inputEditable: !field.readOnly && !field.disabled,
 				}),

@@ -71,7 +71,7 @@ extension EditorWorkspace {
         }
         var external: ExternalDocumentVersion?
         func pause(_ reason: String) {
-            let message = reason + " Autosave paused. Use Save to retry the merge, or Save As to keep your text in a separate file."
+            let message = reason + " Saving is paused. Use Save to retry the merge, or Save As to keep your text in a separate file."
             document.session.setConflict(external?.conflict(message) ?? EditConflict(message: message,
                 revision: record.conflict?.revision, digest: record.conflict?.digest))
         }
@@ -160,7 +160,6 @@ extension EditorWorkspace {
                 document.session.advanceBase(source: candidate.source, destination: candidate.destination, title: title)
                 document.setResolver(candidate.resolver, refreshHost: edits.isEmpty)
                 document.observeBase()
-                schedulePersistence(document)
             }
             if edits.isEmpty { commit() }
             else {
@@ -199,35 +198,4 @@ extension EditorWorkspace {
         return result
     }
 
-    func needsAutomaticSave(_ document: WorkingDocument) -> Bool {
-        guard automaticallySaves else { return false }
-        // A private draft has no destination until someone explicitly saves it.
-        if document.session.record.pendingPublication != nil { return true }
-        switch document.session.record.destination {
-        case .file, .published: return document.session.isDirty
-        case .scratchpad, .copy: return false
-        }
-    }
-
-    /// Coalesces source changes while retaining the exact in-flight publication separately.
-    func schedulePersistence(_ document: WorkingDocument) {
-        guard !closing, !document.closed, document.session.record.conflict == nil, needsAutomaticSave(document) else { return }
-        document.persistenceRequested = true
-        guard document.persistenceTask == nil else { return }
-        document.persistenceTask = Task { @MainActor [weak self, weak document] in
-            guard let self, let document else { return }
-            defer { document.persistenceTask = nil }
-            while document.persistenceRequested, !document.closed, !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
-                document.persistenceRequested = false
-                guard !self.closing, !document.text.hasMarkedText, !document.stagingImages else { return }
-                guard document.session.record.conflict == nil else { return }
-                guard self.needsAutomaticSave(document) else { return }
-                guard !document.session.saving, !document.session.updatingExternal else { document.persistenceRequested = true; continue }
-                await self.saveDestination(document)
-                if document.session.destinationSaveError != nil || document.session.record.conflict != nil { return }
-                if self.needsAutomaticSave(document) { document.persistenceRequested = true }
-            }
-        }
-    }
 }

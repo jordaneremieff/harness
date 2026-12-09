@@ -12,6 +12,7 @@ const files = [
 	"app/core/find.ts",
 	"app/core/controller.ts",
 	"app/editor/block-editor.ts",
+	"app/editor/source-editor.ts",
 	"test/host-memory.ts",
 	"test/fixtures.ts",
 	"test/editor-page.ts",

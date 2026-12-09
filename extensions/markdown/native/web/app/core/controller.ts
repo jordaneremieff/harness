@@ -30,7 +30,11 @@
 		}
 		return position + delta;
 	}
-	function mappedBlock(block: ReaderMappedBlock, change: ReaderCoreChange, activeKey?: string): ReaderMappedBlock {
+	function mappedBlock(
+		block: ReaderMappedBlock,
+		change: ReaderCoreChange,
+		activeKey?: string | null,
+	): ReaderMappedBlock {
 		let startDelta = 0,
 			endDelta = 0;
 		for (const edit of change.edits) {
@@ -69,6 +73,7 @@
 		let frame: ReturnType<typeof setTimeout> | number | undefined,
 			rendering = false,
 			wanted = false,
+			pauseTimer: ReturnType<typeof setTimeout> | undefined,
 			epoch = 0,
 			lastState = -Infinity;
 		let extra: Record<string, unknown> = {
@@ -85,11 +90,16 @@
 			get compositionTarget() {
 				return compositionTarget;
 			},
+			/** True when the shown document declares the whole-document Source editor. */
+			get sourceEditor() {
+				return c.payload?.sourceEditor === 1;
+			},
 			doc: null,
 			payload: null,
 			blocks: [],
 			lock: "reading",
 			claims: new Map(),
+			renderPause: 0,
 			agentOperations: new Map(),
 			on<K extends keyof ReaderControllerEvents>(type: K, handler: (detail: ReaderControllerEvents[K]) => void) {
 				let set = events.get(type);
@@ -136,7 +146,7 @@
 				c.payload = { ...payload, meta: { ...payload.meta }, settings: { ...payload.settings } };
 				c.doc = new api.exact.Doc(payload.source, payload.generation);
 				c.doc.generation = payload.generation;
-				c.lock = payload.meta.capturedSource ? "reading" : payload.settings.lock;
+				c.lock = payload.meta.capturedSource || payload.sourceEditor === 1 ? "reading" : payload.settings.lock;
 				c.blocks = usableBlocks(payload.source, payload.blocks).map((b) => {
 					if (b.html !== undefined) html.set(b.key, b.html);
 					return { ...b };
@@ -205,6 +215,13 @@
 				c.emit("active", c.doc.active);
 				c.state();
 			},
+			// Holds a passage of the whole document, as an open block holds its range, or frees it.
+			hold(range: ReaderRange | null) {
+				if (!c.doc) return;
+				c.doc.setActive(null, range);
+				c.emit("active", c.doc.active);
+				c.state();
+			},
 			state(patch = {}) {
 				extra = { ...extra, ...patch };
 				if (disposed) return;
@@ -237,7 +254,18 @@
 			},
 			requestRender() {
 				wanted = true;
-				if (disposed || frame !== undefined || rendering) return;
+				if (disposed || rendering) return;
+				// While a person types in Source, the rendered page waits for a pause in the typing:
+				// one render of a long document costs more than one key stroke.
+				if (c.renderPause > 0) {
+					clearTimeout(pauseTimer);
+					pauseTimer = setTimeout(() => {
+						pauseTimer = undefined;
+						if (wanted && !rendering && frame === undefined) void render();
+					}, c.renderPause);
+					return;
+				}
+				if (frame !== undefined) return;
 				const run = () => {
 					frame = undefined;
 					void render();
@@ -256,6 +284,7 @@
 				events.clear();
 				clearTimeout(stateTimer);
 				clearTimeout(claimTimer);
+				clearTimeout(pauseTimer);
 				if (frame !== undefined) {
 					if (animationFrame) cancelAnimationFrame(frame as number);
 					else clearTimeout(frame as ReturnType<typeof setTimeout>);
@@ -550,6 +579,11 @@
 			else c.setLock(c.lock === "reading" ? "writing" : "reading");
 		}
 		function command(message: ReaderPageCommand) {
+			// With the Source editor, Read and Source replace the lock toggle, and Save belongs to the page.
+			if (c.sourceEditor && ["toggleLock", "showSource", "save"].includes(message.name)) {
+				c.emit("command", message);
+				return;
+			}
 			switch (message.name) {
 				case "undo":
 					c.undo();

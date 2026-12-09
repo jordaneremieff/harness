@@ -1393,7 +1393,7 @@ test("saved edits respect writing checks, dirty panes and a concurrent writer", 
 		assert.ok(!old.ok && old.error.code === "conflict" && old.error.currentRevision === 2);
 	}));
 
-test("clean editor autosave and stored publication alternate without duplicate revisions or a blind retry", () =>
+test("clean editor save and stored publication alternate without duplicate revisions or a blind retry", () =>
 	fixture(async (cwd, store) => {
 		const first = success(await publish({ title: "Draft", text: "First." }, { cwd, store }));
 		const document = first.documentId,

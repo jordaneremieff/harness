@@ -16,7 +16,10 @@
 			signature,
 		);
 	}
-	function keyCommand(e: ReaderKey, context: { writing: boolean; input: boolean }): ReaderUICommand | null {
+	function keyCommand(
+		e: ReaderKey,
+		context: { writing: boolean; input: boolean; source?: boolean },
+	): ReaderUICommand | null {
 		if (e.isComposing) return null;
 		if (e.key === "Escape") return { name: "escape" };
 		if (!e.metaKey) return null;
@@ -41,6 +44,8 @@
 					"alt:m": "askDocument",
 					"alt:c": "copyPassage",
 					"shift:c": "copyMarkdown",
+					// With the Source editor, Save and the surface switch are commands of the page.
+					...(context.source ? { s: "save", "alt:u": "showSource" } : {}),
 				},
 				signature,
 			);
@@ -180,7 +185,13 @@
 				menuItem("copy", "Copy", "cmd+C", t.inputSelection),
 				menuItem("paste", "Paste", "cmd+V", t.inputEditable),
 			],
-			[menuItem("selectAll", "Select All", "cmd+A")],
+			// A selection of the document in a field also takes the actions of a passage.
+			[
+				menuItem("selectAll", "Select All", "cmd+A"),
+				...(t.selection
+					? [menuItem("ask", "Ask about This", "cmd+D"), menuItem("copyPassage", "Copy with Source", "cmd+option+C")]
+					: []),
+			],
 		];
 	}
 	function clipboardGroup(t: ReaderMenuTarget) {

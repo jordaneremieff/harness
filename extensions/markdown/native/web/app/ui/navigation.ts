@@ -49,7 +49,37 @@
 			button("Close find", "x", () => nav.closeFind(), { iconOnly: true, key: "esc" }),
 		);
 		get(".bar").append(findbar);
-		let matches: ReturnType<ReaderEditor["find"]> = [],
+		// A match is a rendered text range, or a range of the Source field with its exact source offsets.
+		type Match = {
+			key: string;
+			start: number;
+			end: number;
+			ranges?: Range[];
+			sourceStart?: number;
+			sourceEnd?: number;
+		};
+		const asSource = (list: Match[]): ReaderSourceMatch[] =>
+			list.flatMap((match) => {
+				const { key, start, end } = match;
+				return match.sourceStart === undefined
+					? []
+					: [{ key, start, end, sourceStart: match.sourceStart, sourceEnd: match.sourceEnd ?? 0 }];
+			});
+		const currentSource = (match: Match | undefined): ReaderSourceMatch | null =>
+			match && match.sourceStart !== undefined
+				? {
+						key: match.key,
+						start: match.start,
+						end: match.end,
+						sourceStart: match.sourceStart,
+						sourceEnd: match.sourceEnd ?? 0,
+					}
+				: null;
+		const sourceRange = (match: Match): ReaderRange => ({
+			start: match.sourceStart ?? 0,
+			end: match.sourceEnd ?? 0,
+		});
+		let matches: Match[] = [],
 			index = 0,
 			findOpen = false,
 			hover = false;
@@ -79,7 +109,7 @@
 					.textNodes(root)
 					.map((node) => node.data)
 					.join(""),
-				found: ReturnType<ReaderEditor["find"]> = [];
+				found: Match[] = [];
 			for (const { start, end } of api.find.literal(query)(source)) {
 				const from = api.sourceModel.point(root, start),
 					to = api.sourceModel.point(root, end),
@@ -93,8 +123,13 @@
 		// While the query changes, the current match comes into view only when it is outside the
 		// visible page, so typing never scrolls a match that the person can already see.
 		function revealCurrentMatch() {
-			const range = matches[index]?.ranges[0];
-			if (!range || overlayBody()) return;
+			const range = matches[index]?.ranges?.[0];
+			if (!range) {
+				// A match of the Source field comes into view only from outside it.
+				if (ctx.source?.shown && matches[index]) ctx.source.reveal(sourceRange(matches[index]));
+				return;
+			}
+			if (overlayBody()) return;
 			ctx.reveal?.(range.startContainer);
 			const rect = range.getBoundingClientRect(),
 				view = page.getBoundingClientRect();
@@ -112,8 +147,12 @@
 			page.scrollTop += rect.top - page.getBoundingClientRect().top - page.clientHeight * 0.35;
 			finishJump();
 		}
+		// The reading line: the bottom of the chrome above the page.
+		function readingTop() {
+			return Math.max(page.getBoundingClientRect().top, api.uiDOM.chromeBottom());
+		}
 		function position() {
-			const top = page.getBoundingClientRect().top + 46;
+			const top = readingTop();
 			const node = [...doc.children].find((n) => n.getBoundingClientRect().bottom > top) as HTMLElement | undefined;
 			return {
 				blockStart: Number(node?.dataset.start ?? 0),
@@ -123,8 +162,7 @@
 		}
 		function restore(p: { blockStart: number; offsetY: number; scrollTop: number }) {
 			const target = block(p.blockStart);
-			if (target)
-				page.scrollTop += target.getBoundingClientRect().top - page.getBoundingClientRect().top - 46 - p.offsetY;
+			if (target) page.scrollTop += target.getBoundingClientRect().top - readingTop() - p.offsetY;
 			else page.scrollTop = p.scrollTop;
 			nav.updateCurrent();
 		}
@@ -179,22 +217,31 @@
 				...(findOpen ? { find: { query: field.value, count: matches.length, index } } : { find: undefined }),
 			});
 		}
+		function revealMatch() {
+			const range = matches[index]?.ranges?.[0];
+			if (range) findScroll(range);
+			else ctx.source?.reveal(sourceRange(matches[index]), { centre: true });
+		}
+		// The Source field has no text nodes: its matches are marks of the highlight layer.
+		function paintSourceMatches() {
+			const shown = !!ctx.source?.shown;
+			editor.highlight("find", shown ? [] : matches.flatMap((m) => m.ranges ?? []));
+			editor.highlight("find-current", shown ? [] : (matches[index]?.ranges ?? []));
+			if (shown) ctx.source?.markFind(asSource(matches), currentSource(matches[index]));
+		}
 		function paintFind(scroll = false) {
-			editor.highlight(
-				"find",
-				matches.flatMap((m) => m.ranges),
-			);
-			editor.highlight("find-current", matches[index]?.ranges ?? []);
+			paintSourceMatches();
 			status.textContent = field.value ? api.uiLogic.findStatus(matches.length, index) : "";
 			status.classList.toggle("none", !!field.value && !matches.length);
 			hitCounts();
 			publishFind();
-			if (scroll && matches[index]) {
-				const range = matches[index].ranges[0];
-				if (range) {
-					findScroll(range);
-				}
-			}
+			if (scroll && matches[index]) revealMatch();
+		}
+		// The matches of the query in the text on screen: a view, the Source field, or the page.
+		function currentMatches(query: string): Match[] {
+			if (overlayBody()) return overlayMatches(query);
+			if (ctx.source?.shown) return ctx.source.find(query);
+			return editor.find(query);
 		}
 		function setWidth(width: number, save = true) {
 			const value = Math.min(460, Math.max(120, width));
@@ -250,7 +297,16 @@
 			const shown = narrow() ? app.dataset.sheet === "open" : app.dataset.outline !== "closed";
 			get("#b-outline").setAttribute("aria-pressed", String(shown));
 		}
-		function sourceEdit(match: ReturnType<ReaderEditor["find"]>[number], source: string): ReaderEdit | null {
+		function sourceEdit(match: Match, source: string): ReaderEdit | null {
+			let start: number | null, end: number | null;
+			if (match.sourceStart !== undefined) {
+				start = match.sourceStart;
+				end = match.sourceEnd ?? match.sourceStart;
+			} else return blockEdit(match, source);
+			if (start == null || end == null) return null;
+			return { start, end, text: replacement.value, expected: source.slice(start, end) };
+		}
+		function blockEdit(match: Match, source: string): ReaderEdit | null {
 			const b = controller.blocks.find((b) => b.key === match.key);
 			if (!b) return null;
 			const node = block(b.start);
@@ -317,12 +373,19 @@
 				nav.updateCurrent();
 			},
 			updateCurrent() {
-				const headings = ctx.headings(),
+				// In Source, a heading has the position of its first character in the field.
+				const inSource = !!ctx.source?.shown,
+					headings = ctx.headings(),
 					positions = headings.map((h) => ({
 						start: h.start,
-						top: block(h.start)?.getBoundingClientRect().top ?? Infinity,
+						top: inSource
+							? (ctx.source?.bounds({ start: h.start, end: h.start })?.top ?? Infinity)
+							: (block(h.start)?.getBoundingClientRect().top ?? Infinity),
 					}));
-				const at = api.uiLogic.currentHeading(positions, page.getBoundingClientRect().top + 74),
+				const at = api.uiLogic.currentHeading(
+						positions,
+						inSource ? (ctx.source?.viewTop() ?? 0) : page.getBoundingClientRect().top + 74,
+					),
 					start = headings[at]?.start;
 				for (const row of rows.querySelectorAll<HTMLElement>("[data-heading-start]")) {
 					setCurrentRow(row, Number(row.dataset.headingStart) === start);
@@ -359,6 +422,7 @@
 				app.removeAttribute("data-replace");
 				editor.highlight("find", []);
 				editor.highlight("find-current", []);
+				ctx.source?.markFind([], null);
 				hitCounts();
 				publishFind();
 				return true;
@@ -371,7 +435,7 @@
 			},
 			refreshFind() {
 				if (!findOpen) return;
-				matches = overlayBody() ? overlayMatches(field.value) : editor.find(field.value);
+				matches = currentMatches(field.value);
 				const replace = findbar.querySelector<HTMLButtonElement>('[aria-label="Replace"]');
 				if (replace) replace.disabled = !!app.dataset.overlay;
 				if (app.dataset.overlay) app.removeAttribute("data-replace");
@@ -386,6 +450,13 @@
 					ctx.toast(`Replaced ${edits.length} ${edits.length === 1 ? "match" : "matches"}`);
 			},
 			jump(start) {
+				if (ctx.source?.shown) {
+					saveJump();
+					ctx.source.reveal({ start, end: start }, { centre: true });
+					nav.updateCurrent();
+					finishJump();
+					return;
+				}
 				const target = block(start);
 				if (target) nav.jumpElement(target);
 			},
@@ -394,6 +465,13 @@
 				page.scrollTop += target.getBoundingClientRect().top - page.getBoundingClientRect().top - 70;
 				nav.updateCurrent();
 				finishJump();
+			},
+			where() {
+				return position();
+			},
+			place(target) {
+				restore({ blockStart: target.blockStart, offsetY: target.offsetY, scrollTop: page.scrollTop });
+				return true;
 			},
 			back(forward = false) {
 				if (cursor < 0) return;
@@ -449,6 +527,18 @@
 			},
 			{ passive: true },
 		);
+		// The Source field scrolls by itself. It reports the same states as the page.
+		const sourceField = document.querySelector<HTMLElement>('[data-role="source-input"]');
+		if (sourceField)
+			listen(
+				sourceField,
+				"scroll",
+				() => {
+					app.toggleAttribute("data-scrolled", sourceField.scrollTop > 2);
+					nav.updateCurrent();
+				},
+				{ passive: true },
+			);
 		const grip = get("#grip");
 		let drag: { pointerId: number; width?: number } | undefined;
 		listen(grip, "pointerdown", ((e: PointerEvent) => {

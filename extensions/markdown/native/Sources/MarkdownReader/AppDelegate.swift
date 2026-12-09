@@ -220,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             do {
                 let (record, origin) = try await Task.detached { try launch.load() }.value
                 if let terminal {
-                    let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store, automaticallySaves: true)
+                    let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
                     workspace.launchOrigin = origin; workspace.add(record)
                     if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
                     let model = ReaderModel(reference: .file(path: "draft:" + record.id.uuidString), platform: windows.platform, state: windows.state)
@@ -289,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 let workspace: EditorWorkspace?
                 if livePath != nil {
                     let root: String? = if case .stored(let root, _, _) = reference { root } else { windows.state.selectedStoreRoot }
-                    let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: root, automaticallySaves: true)
+                    let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: root)
                     live.reading = model; live.launchOrigin = origin
                     if let liveConfiguration { live.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
                     workspace = live

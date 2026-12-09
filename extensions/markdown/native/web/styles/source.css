@@ -1,0 +1,147 @@
+/* Source editor: one native text field over a display-only highlight layer. The two share each
+   metric that moves a glyph, so a selection of the field sits on the coloured text below it. */
+@layer layout {
+  .source {
+    /* The frame's children are absolutely placed, so the section takes its height from the window. */
+    grid-column: 2; grid-row: 1; align-self: start; min-height: 0;
+    margin-top: calc(var(--bar-h) + var(--notices-h, 0px));
+    height: calc(100dvh - var(--bar-h) - var(--notices-h, 0px));
+    position: relative; z-index: 3; background: var(--paper);
+  }
+  .source[hidden] { display: none; }
+  /* The page stays laid out under Source, so its reading position stays valid for the return. */
+  #app[data-surface="source"] .page { visibility: hidden; }
+  .source-frame { position: relative; height: 100%; }
+  .source-highlight, .source-input {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0;
+    padding: 22px max(24px, calc((100% - 760px) / 2)) 45vh;
+    font: 400 13px/1.7 var(--mono);
+    letter-spacing: normal; word-spacing: normal; tab-size: 4; text-align: start; text-indent: 0;
+    white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+    font-variant-ligatures: none;
+    /* The field keeps room for its scrollbar, and the layer keeps the same room. */
+    scrollbar-gutter: stable;
+  }
+  .source-highlight { overflow: hidden; pointer-events: none; user-select: none; color: var(--ink); }
+  /* Each chunk starts at a line start and ends with a line break, so as its own block it wraps
+     as the field does, and a key stroke lays out one chunk instead of the whole document. */
+  .source-highlight .chunk { display: block; }
+  .source-input {
+    overflow: auto; resize: none; outline: none; background: transparent;
+    color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--caret);
+    &::selection { background: color-mix(in oklch, var(--selection) 78%, transparent); }
+  }
+}
+
+@layer components {
+  /* Colour only: a weight, style or size change would move glyphs away from the caret above. */
+  /* The roles of Read: dim marks, list and quote markers in the list-marker colour, quote text one
+     step quieter, links in the link colour with a dim destination, code in the syntax colours. */
+  .source-highlight :is(.mark, .prefix, .fence, .url) { color: var(--ink-3); }
+  .source-highlight .marker { color: var(--list-marker); }
+  .source-highlight .fence-lang { color: var(--syn-type); }
+  /* Read sets headings apart by size and weight, which the layer cannot use, so Source gives the
+     heading text a role colour of its own. */
+  .source-highlight .heading { color: var(--syn-key); }
+  .source-highlight .bold { color: var(--heading); }
+  .source-highlight .italic { color: var(--syn-type); }
+  .source-highlight .strike { text-decoration: line-through; text-decoration-color: var(--ink-3); }
+  .source-highlight .link { color: var(--accent-text); }
+  .source-highlight .code:not([class*="syn-"]) { color: var(--code-ink); }
+  .source-highlight .quote { color: var(--ink-2); }
+  .source-highlight .table { color: var(--ink); }
+  /* Syntax classes colour only here: no italic or weight from the shared code styles. */
+  .source-highlight [class*="syn-"] { font-style: normal; font-weight: inherit; }
+  .source-highlight .claim { background-color: var(--agent-soft); }
+  .source-highlight .find { background-color: var(--mark); color: var(--mark-ink); }
+  .source-highlight .find-current { background-color: var(--mark-current); color: var(--mark-current-ink); }
+
+  /* Read and Source replace the lock control when the document has the Source editor. */
+  #app[data-surface] #b-edit, #surface-switch[hidden], #b-save[hidden] { display: none; }
+  /* The place line: one quiet row under the command bar with the path, Copy path and the save state
+     in words. The chrome above the paper is the bar and this line together. */
+  #app[data-place-line] { --bar-h: 76px; }
+  /* In Source the notice stack sits in its own room above the field, not over the text. */
+  #app[data-surface="source"] .notices { top: var(--bar-h); padding-block: 6px; }
+  #app[data-surface="source"] .notices:empty { padding-block: 0; }
+  #app[data-place-line] .bar { height: 46px; }
+  .place-line {
+    position: absolute; z-index: 6; top: 46px; left: 0; right: 0; height: 30px;
+    display: flex; align-items: center; gap: 6px; padding: 0 14px 0 16px;
+    background: var(--paper); border-bottom: 1px solid var(--line);
+    font: 500 12px/1.3 var(--font); color: var(--ink-3);
+  }
+  .place-line[hidden], .place-line [hidden] { display: none; }
+  .place-line .location { display: flex; min-width: 0; flex: 0 1 auto; overflow: hidden; white-space: nowrap; }
+  /* The folders give way first; the last two components only when nothing else is left. */
+  .place-line .location .dir { min-width: 0; flex: 0 1000 auto; overflow: hidden; text-overflow: ellipsis; }
+  .place-line .location .tail { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+  .place-line .copy-path {
+    flex: none; padding: 2px 7px; border-radius: var(--r-s); font: 500 12px/1.3 var(--font); color: var(--accent-text);
+    transition: background-color .12s, color .12s;
+  }
+  .place-line .copy-path:hover:not(:disabled) { background: var(--hover); }
+  .place-line .copy-path:disabled { color: var(--ink-3); }
+  .place-line .spacer { flex: 1; min-width: 8px; }
+  .place-line .status {
+    position: static; flex: none; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap;
+    font: inherit; color: var(--ink-2);
+  }
+  .place-line .status .i { width: 13px; height: 13px; }
+  .place-line .status[data-state="saved"] svg { color: var(--ok, var(--accent)); }
+  .place-line .status[data-dirty="true"] svg { color: var(--accent); }
+  .place-line .status:is([data-state="retrying"], [data-state="conflict"]) { color: var(--err); }
+  /* A narrow pane wraps the save state under the path; nothing in the line is dropped. */
+  @container app (width < 560px) {
+    #app[data-place-line] { --bar-h: 96px; }
+    .place-line { height: 50px; flex-wrap: wrap; align-content: center; row-gap: 1px; }
+    .place-line .spacer { flex-basis: 100%; height: 0; min-width: 0; }
+  }
+  /* A pane too short for two chrome rows keeps the line on one row: the folders give way first,
+     and the state keeps its words. */
+  @container app (height <= 300px) {
+    #app[data-place-line] { --bar-h: 70px; }
+    .place-line { height: 24px; flex-wrap: nowrap; }
+    .place-line .spacer { flex: 1; min-width: 4px; height: auto; }
+    .place-line .status .i { display: none; }
+  }
+  /* Save is a labelled control: icon and word in one row, quiet while there is nothing to save. */
+  .bar .save-btn {
+    flex: none; display: inline-flex; flex-direction: row; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: var(--r-s); font: 600 12.5px/1 var(--font); color: var(--accent-text);
+    transition: background-color .12s, color .12s;
+  }
+  .bar .save-btn .i { width: 14px; height: 14px; }
+  .bar .save-btn:hover:not(:disabled) { background: var(--hover); }
+  .bar .save-btn:disabled { color: var(--ink-3); }
+  :is(.bar .save-btn, .place-line .copy-path, #surface-switch .seg-b):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* With Read and Source, the view switch and the commands after it keep one place at the right
+     edge: the spacer sits before them, they never shrink, and the title takes the rest. */
+  #app[data-surface] .bar > .spacer { order: 1; }
+  #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-edit, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
+  #app[data-surface] .bar > :is(#b-outline, .history-controls) { flex-shrink: 0; }
+  .bar .title { min-width: min(8ch, 16cqw); }
+  /* While Find is open its field takes the bar; the view switch steps aside. */
+  #app[data-find] .bar #surface-switch { display: none; }
+  @container app (width < 720px) {
+    .bar .save-btn span { display: none; }
+    .bar .save-btn { padding-inline: 6px; }
+    #surface-switch .seg-b { padding-inline: 8px; }
+  }
+  @container app (width < 560px) {
+    #surface-switch .seg-b { padding-inline: 5px; font-size: 12px; }
+  }
+  /* The narrowest panes keep Undo, the view switch, Save, Find and Ask; Redo and View stay on their keys and menu. */
+  @container app (width < 420px) {
+    #app[data-surface] .bar :is(#b-view, #b-redo) { display: none; }
+    #app[data-surface] .bar .title { min-width: 24px; }
+  }
+  @container app (width < 360px) {
+    #app[data-surface] .bar #b-find { display: none; }
+    #app[data-surface] .bar { gap: 2px; }
+    #app[data-surface] #surface-switch .seg-b { padding-inline: 4px; font-size: 11.5px; }
+  }
+  #b-save[aria-busy="true"] svg { animation: source-saving .8s ease-in-out infinite alternate; }
+  @media (prefers-reduced-motion: reduce) { #b-save[aria-busy="true"] svg { animation: none; } }
+  @keyframes source-saving { to { opacity: .3; } }
+}

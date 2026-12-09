@@ -322,8 +322,14 @@
 			result.setEnd(end.node, end.offset);
 			return result;
 		}
+		// In Source the passage sits in the source field; in Read it sits in the rendered page.
 		function cardAnchorRect() {
-			const anchor = rangeFor(threadRange());
+			const range = threadRange();
+			if (range && ctx.source?.shown) {
+				const rect = ctx.source.bounds(range);
+				if (rect) return rect;
+			}
+			const anchor = rangeFor(range);
 			return anchor?.getBoundingClientRect() ?? get("#b-ask").getBoundingClientRect();
 		}
 		function placeExpanded(box: DOMRect, top: number, bottom: number) {
@@ -339,8 +345,10 @@
 			if (body) positionBody(body);
 		}
 		function positionBody(body: HTMLElement) {
+			// In a very short pane the open card may cover the quiet place line, so its composer fits.
 			const box = app.getBoundingClientRect(),
-				top = get(".bar").getBoundingClientRect().bottom - box.top,
+				chrome = box.height <= 300 ? get(".bar").getBoundingClientRect().bottom : api.uiDOM.chromeBottom(),
+				top = chrome - box.top,
 				bottom = tray.hidden ? box.height : tray.getBoundingClientRect().top - box.top;
 			if (card.hasAttribute("data-expanded")) return placeExpanded(box, top + 6, bottom);
 			const log = body.querySelector<HTMLElement>(".ask-messages"),
@@ -1708,7 +1716,7 @@
 			const panel = mounted?.panel;
 			if (!panel) return;
 			const rect = panel.getBoundingClientRect();
-			if (rect.top < get(".bar").getBoundingClientRect().bottom || rect.bottom > page.getBoundingClientRect().bottom)
+			if (rect.top < api.uiDOM.chromeBottom() || rect.bottom > page.getBoundingClientRect().bottom)
 				navigation.jumpElement(panel);
 			const focus = focusLabel && panel.querySelector<HTMLButtonElement>(`button[aria-label="${focusLabel}"]`);
 			(focus || panel).focus({ preventScroll: true });

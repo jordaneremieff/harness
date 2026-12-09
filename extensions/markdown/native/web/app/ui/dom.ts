@@ -36,6 +36,7 @@
 		terminal: "M3 5h18v14H3z m4 4 4 3-4 3 M13 15h4",
 		open: "M3 19V5h7l2 2h8v4 M3 19l3-8h16l-3 8z",
 		new: "M6 3h8l5 5v13H6z M12 10v7 M9 13.5h6",
+		save: "M5 3h11l3 3v15H5z M8 3v5h7V3 M8 21v-7h8v7",
 		image: "M3 5h18v14H3z m1 12 5-5 4 4 3-3 4 4 M8 8h.01",
 		response: "M12 3c.5 5 2 6.5 7 7-5 .5-6.5 2-7 7-.5-5-2-6.5-7-7 5-.5 6.5-2 7-7",
 		sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4",
@@ -110,6 +111,12 @@
 		icon,
 		button,
 		clear: (el) => el.replaceChildren(),
+		// The bottom of the page chrome: the command bar, and the place line when it is shown.
+		chromeBottom: () => {
+			const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0,
+				line = document.getElementById("place-line");
+			return line && !line.hidden ? Math.max(bar, line.getBoundingClientRect().bottom) : bar;
+		},
 		get: <T extends HTMLElement = HTMLElement>(selector: string) => {
 			const el = document.querySelector<T>(selector);
 			if (!el) throw new Error(`Missing reader element: ${selector}`);

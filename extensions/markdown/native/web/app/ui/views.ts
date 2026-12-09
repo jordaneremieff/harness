@@ -571,7 +571,12 @@
 					exportItem("Archive with records…", "archive", "archive", stored),
 					el("div", { class: "sep" }),
 					item("Details", "info", () => views.show("details"), "cmd+I"),
-					item("Markdown source", "code", () => views.show("source")),
+					item(
+						"Markdown source",
+						"code",
+						// With the Source editor, the source is the editable surface, not a read-only view.
+						ctx.source?.capable ? () => ctx.command("showSource") : () => views.show("source"),
+					),
 					item("Text and appearance…", "text", () => panel.showPopover()),
 					el("div", { class: "sep" }),
 					item("Open…", "open", () => views.open(), "cmd+O"),
@@ -696,6 +701,10 @@
 				void fillOpen("");
 			},
 			show(view, args = {}) {
+				if (view === "source" && ctx.source?.capable) {
+					ctx.command("showSource");
+					return;
+				}
 				const token = ++sequence,
 					previousKind = kind;
 				kind = view;
@@ -738,7 +747,8 @@
 				overlay.hidden = true;
 				overlay.replaceChildren();
 				delete app.dataset.overlay;
-				controller.state({ overlay: null });
+				// Source stays a view of the page for the host while a layer above it closes.
+				controller.state({ overlay: ctx.source?.shown ? "source" : null });
 				navigation.refreshFind();
 				return true;
 			},

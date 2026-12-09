@@ -79,7 +79,7 @@ export function paneClosedNotice({ closed, connected, departures }: PaneClosure)
 			view.revision === undefined
 				? ""
 				: ` ${view.dirty || view.conflict ? "base revision" : "revision"} ${view.revision}`;
-		const state = [view.mode, ...(view.dirty ? ["unsaved"] : []), ...(view.conflict ? ["autosave conflict"] : [])];
+		const state = [view.mode, ...(view.dirty ? ["unsaved"] : []), ...(view.conflict ? ["save conflict"] : [])];
 		return `${reasons[reason]} ${handle} last reported ${view.kind} ${title}${view.documentId ? ` (${view.documentId}${revision})` : ""}: ${state.join(", ")}.`;
 	});
 	return `[markdown] ${event} ${departed.join(" ")} ${state} This notice needs no reply.`;

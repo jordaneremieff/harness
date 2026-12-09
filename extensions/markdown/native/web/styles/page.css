@@ -35,7 +35,9 @@
   #app[data-outline="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
 
   .page {
+    /* The row is explicit: Source shares this cell, and the page keeps its place under it. */
     grid-column: 2;
+    grid-row: 1;
     overflow: auto;
     scroll-padding-top: calc(var(--bar-h) + 12px);
     overscroll-behavior: contain;

@@ -203,7 +203,7 @@ declare global {
 			pane: { width: number; height: number; top: number },
 		): { left: number; top: number; maxHeight: number; side: "below" | "above" | "over" };
 		zoomStep(current: number, steps: readonly number[], direction: number | null): number;
-		keyCommand(key: ReaderKey, context: { writing: boolean; input: boolean }): ReaderUICommand | null;
+		keyCommand(key: ReaderKey, context: { writing: boolean; input: boolean; source?: boolean }): ReaderUICommand | null;
 		findStatus(count: number, index: number): string;
 		currentHeading(rows: { start: number; top: number }[], threshold: number): number;
 		promptTransition(old: ReaderAskState, next: ReaderAskState): ReaderAskState;
@@ -228,6 +228,8 @@ declare global {
 		): { prefix: string; suffix: string } | null;
 	}
 	interface ReaderUIHelpers {
+		/** The bottom of the command bar and the place line below it, in client coordinates. */
+		chromeBottom(): number;
 		element<K extends keyof HTMLElementTagNameMap>(
 			tag: K,
 			attrs?: Record<string, string>,
@@ -263,6 +265,56 @@ declare global {
 		reveal?(node: Node): void;
 		/** The kind of mark at a point of the page, if a comment or a question marks the text there. */
 		annotationAt?(x: number, y: number): "comment" | "question" | null;
+		/** The whole-document Source surface. */
+		source?: ReaderSourceEditor;
+	}
+	type ReaderPosition = { blockStart: number; offsetY: number; scrollTop: number };
+	/** The parts of the page that its document commands act on. */
+	type ReaderCommandParts = {
+		controller: ReaderController;
+		editor: ReaderEditor;
+		source?: ReaderSourceEditor;
+		sourceUI?: ReaderSourceUI;
+		navigation: ReaderNavigation;
+		views: ReaderViewsUI;
+		ask: ReaderAskUI;
+		editField(name: "undo" | "redo"): boolean;
+		notice(text: string, tone?: string, actions?: { label: string; run: () => void }[], id?: string): void;
+		toast(text: string, action?: { label: string; run: () => void }): void;
+		hostCommand(name: string, args?: Record<string, unknown>): Promise<unknown>;
+		textField(): HTMLInputElement | HTMLTextAreaElement | null;
+		doc: HTMLElement;
+		copyPassage(): void;
+		closeTopLayer(): boolean;
+	};
+	interface ReaderLocationUI {
+		/** True when the shown document reports its place. */
+		present(): boolean;
+		/** Option+Command+C, the key of Copy path. */
+		matches(event: KeyboardEvent): boolean;
+		/** Copies the absolute path through the host. A document without a place shows its reason. */
+		copy(): Promise<void>;
+		/** Reads the place again from the metadata of the shown document. */
+		refresh(): void;
+		dispose(): void;
+	}
+	interface ReaderSourceUI {
+		readonly capable: boolean;
+		/** Undefined until the host reports the unsaved state of the shown document. */
+		readonly dirty: boolean | undefined;
+		/** Passes between Read and Source. Without an argument it toggles. */
+		toggle(shown?: boolean): boolean;
+		/** Opens Source. An exact source range comes into view and is selected. */
+		edit(range?: ReaderRange): boolean;
+		/** The one command that writes the destination of the draft. */
+		save(): Promise<void>;
+		/** Shows the Save state of the host. False when the document has no Source editor. */
+		saved(message: ReaderSaveState): boolean;
+		/** Starts a new document without a known Save state. False when the document has no Source editor. */
+		reset(): boolean;
+		/** Aligns the controls with the shown surface. */
+		sync(): void;
+		dispose(): void;
 	}
 	interface ReaderCodeViews {
 		/** Adds the controls of new code blocks and applies each block's chosen view. */
@@ -286,6 +338,10 @@ declare global {
 		replace(): void;
 		jump(start: number): void;
 		jumpElement(el: Element): void;
+		/** The reading position: the first passage in view and the scroll offset of the page. */
+		where(): ReaderPosition;
+		/** Brings a passage to the top of the page. It does not add a step to the reading history. */
+		place(position: { blockStart: number; offsetY: number }): boolean;
 		back(forward?: boolean): void;
 		dispose(): void;
 	}
@@ -342,9 +398,18 @@ declare global {
 			run: (id: string, context: ReaderMenuContext) => void | Promise<void>,
 		): ReaderContextMenu;
 		createCodeViews(context: ReaderUIContext, options?: { onChange?(): void }): ReaderCodeViews;
-		createUI(host: ReaderCoreHost, controller: ReaderController, editor: ReaderEditor): ReaderUI;
+		createUI(
+			host: ReaderCoreHost,
+			controller: ReaderController,
+			editor: ReaderEditor,
+			source?: ReaderSourceEditor,
+		): ReaderUI;
+		createSourceUI(context: ReaderUIContext, navigation: ReaderNavigation, status: HTMLElement): ReaderSourceUI;
+		createLocationUI(context: ReaderUIContext, dirty: () => boolean | undefined): ReaderLocationUI;
+		createCommands(parts: ReaderCommandParts): (name: string, args?: Record<string, unknown>) => void;
 		boot(host?: ReaderCoreHost): {
 			host: ReaderCoreHost;
+			source: ReaderSourceEditor;
 			controller: ReaderController;
 			editor: ReaderEditor;
 			ui: ReaderUI;

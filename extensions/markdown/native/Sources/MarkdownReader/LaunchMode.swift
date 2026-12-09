@@ -46,7 +46,10 @@ enum LaunchMode {
     /// as the agent's answer in the Ask card.
     case exportImage(input: String, output: String, width: Double, maxHeight: Double, appearance: String?, textSize: Int?, review: String?, darkTheme: String?, click: String?, answer: String?)
     /// Runs the fixed WebKit checks and prints one JSON report.
-    case verify(output: String?)
+    case verify(output: String?, only: String?)
+    /// Runs the Read and Source journey with real events and writes one JSON report. `images`
+    /// names a directory for PNG captures of the real page at each step.
+    case sourceCheck(output: String?, images: String?)
     /// Opens one stored document offscreen as a live pane does, with the `--live` connection, and
     /// sends `text` from the Ask card with real key events. It reports what the card shows until the
     /// conversation answers or `seconds` pass.
@@ -131,11 +134,16 @@ enum LaunchMode {
             guard let seconds, seconds > 0, seconds <= 600 else { return .usage(usage) }
             return .askCheck(store: store, document: document, text: text, seconds: seconds, output: options["out"])
         case "--verify":
-            return .verify(output: options["out"])
+            return .verify(output: options["out"], only: options["only"])
+        case "--source-check":
+            guard Set(options.keys).isSubset(of: ["out", "images"]), positional.isEmpty else {
+                return .usage("--source-check [--out report.json] [--images <directory>]")
+            }
+            return .sourceCheck(output: options["out"], images: options["images"])
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
             // starts the library application in its place.
-            return .usage("unknown option \(first); options: --pane, --export-image, --verify, --ask-check")
+            return .usage("unknown option \(first); options: --pane, --export-image, --verify, --source-check, --ask-check")
         }
     }
 }

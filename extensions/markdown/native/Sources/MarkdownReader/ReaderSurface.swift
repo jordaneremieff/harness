@@ -22,6 +22,7 @@ final class ReaderSurface: NSView {
         let state: String
         let detail: String?
         let revision: Int?
+        let dirty: Bool
     }
     private var shownSave: SaveState?
     private var shownConnection: String?
@@ -241,7 +242,7 @@ final class ReaderSurface: NSView {
     func ensureWorkspace() -> EditorWorkspace {
         if let workspace { return workspace }
         let root: String? = if case .stored(let root, _, _) = model.reference { root } else { state.selectedStoreRoot }
-        let value = EditorWorkspace(directory: draftDirectory, store: root, automaticallySaves: true)
+        let value = EditorWorkspace(directory: draftDirectory, store: root)
         value.reading = model; value.launchOrigin = model.launchOrigin
         workspace = value; connect(value); onWorkspace?(value); observe()
         return value
@@ -474,6 +475,20 @@ final class ReaderSurface: NSView {
             if reply.cancelled { return ["cancelled": true] }
             return ["generation": reply.generation, "edits": reply.edits.map(Self.editPayload)]
         case "newDraft": ensureWorkspace().newScratchpad(); await showWorkspace()
+        case "save":
+            // The page's explicit Save. Only this command, the menu's Save and Save As write a destination.
+            guard let workspace, pageMatchesWorkspace, let document = workspace.active else {
+                return ["status": "failed", "message": "No editable draft is shown."]
+            }
+            guard workspace.allowAction("saving", document: document) else {
+                return ["status": "failed", "message": workspace.notice ?? "Saving is not possible now."]
+            }
+            let receipt = await workspace.save(document)
+            await reportStatus()
+            var reply: [String: Any] = ["status": receipt.status]
+            if let message = receipt.message { reply["message"] = message }
+            if let revision = receipt.revision { reply["revision"] = revision }
+            return reply
         case "chooseStore":
             let result = try await Self.chooseStore(state: state, workspace: workspace)
             return result
@@ -580,10 +595,15 @@ final class ReaderSurface: NSView {
         var result: [String: Any] = ["revision": NSNull()]
         result["documentKey"] = workspace?.documentKey(for: document).uuidString
         switch record.destination {
-        case .file(let base): kind = "localFile"; id = base.path
-        case .published(let base): kind = "published"; id = base.document; result["revision"] = base.revision
-        case .copy(let base): result["copyOf"] = base.document
-        case .scratchpad: break
+        case .file(let base):
+            kind = "localFile"; id = base.path
+            result["location"] = ReaderModel.location(path: base.path, kind: "file", revision: nil)
+        case .published(let base):
+            kind = "published"; id = base.document; result["revision"] = base.revision
+            let path = URL(fileURLWithPath: base.root).appendingPathComponent("documents/\(base.document)/revisions/\(base.revision)/source.md").path
+            result["location"] = ReaderModel.location(path: path, kind: "revision", revision: base.revision)
+        case .copy(let base): result["copyOf"] = base.document; result["location"] = ReaderModel.unsavedLocation
+        case .scratchpad: result["location"] = ReaderModel.unsavedLocation
         }
         result.merge(["documentId": id, "kind": kind, "title": record.displayTitle,
             "shortId": String(id.prefix(12)), "digest": Digest.sha256(Data(record.source.utf8)),
@@ -700,11 +720,12 @@ final class ReaderSurface: NSView {
         else if let error = session.destinationSaveError { state = "retrying"; detail = error }
         else { state = session.saving ? "saving" : "saved"; detail = nil }
         let revision: Int? = if case .published(let base) = session.record.destination { base.revision } else { nil }
-        let save = SaveState(presentation: presentation, state: state, detail: detail, revision: revision)
+        let dirty = session.isDirty
+        let save = SaveState(presentation: presentation, state: state, detail: detail, revision: revision, dirty: dirty)
         guard save != shownSave else { return }
         shownSave = save
         var envelope: [String: Any] = ["v": 1, "type": "saveState", "presentation": presentation, "state": state]
-        envelope["detail"] = detail; envelope["revision"] = revision
+        envelope["detail"] = detail; envelope["revision"] = revision; envelope["dirty"] = dirty
         _ = try? await model.sendEnvelope(envelope)
     }
 

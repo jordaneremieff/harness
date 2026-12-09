@@ -550,7 +550,7 @@ type ReportedPane = ReturnType<typeof paneInventory>["panes"][number];
 /** A pane with unsaved edits or a conflict reports the base of its draft, so the row says what its revision means. */
 function paneViewProjection(view: ReportedPane["view"]) {
 	const note = view.conflict
-		? "Autosave stopped on a conflict. Keep the draft and read the stored revision separately; revision names the draft's base."
+		? "Saving stopped on a conflict. Keep the draft and read the stored revision separately; revision names the draft's base."
 		: view.dirty
 			? "Unsaved edits: revision names their base, not the live text."
 			: undefined;

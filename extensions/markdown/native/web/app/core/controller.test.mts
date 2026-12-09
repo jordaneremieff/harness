@@ -33,7 +33,7 @@ interface FixtureAPI {
 	document(source: string): ReaderDocument;
 	render(source: string): ReaderBlock[];
 }
-function setup(source = "abc\r\n\r\nremote", captured = false) {
+function setup(source = "abc\r\n\r\nremote", captured = false, sourceEditor = false) {
 	const clock = new Clock();
 	const api = scripts(
 		[
@@ -53,6 +53,7 @@ function setup(source = "abc\r\n\r\nremote", captured = false) {
 	).reader as ReaderNamespace & { fixtures: FixtureAPI };
 	const payload = api.fixtures.document(source);
 	payload.meta.capturedSource = captured;
+	if (sourceEditor) payload.sourceEditor = 1;
 	const host = api.createMemoryHost(payload, api.fixtures.render);
 	const controller = api.createController(host, { document: payload, now: () => clock.time });
 	const dispose = () => {
@@ -752,4 +753,57 @@ test("empty native blocks expose a zero-length editable block through insert, un
 	assert.equal(c.blocks[0].end, 7);
 	mirror(host, c);
 	dispose();
+});
+
+test("the Source editor capability opens in Read, keeps whole-document holds and routes the lock to the page", () => {
+	const { clock, controller, host, dispose } = setup("one\r\n\r\ntwo", false, true);
+	const commands: ReaderPageCommand[] = [];
+	controller.on("command", (m) => commands.push(m));
+	try {
+		assert.equal(controller.sourceEditor, true);
+		assert.equal(controller.lock, "reading");
+		const sent = () => plain(host.sent.filter((m) => m.type === "lock").map((m) => m.lock));
+		controller.change([{ start: 0, end: 3, text: "ONE", expected: "one" }]);
+		assert.equal(host.source, "one\r\n\r\ntwo", "a change in Read is refused");
+		controller.hold({ start: 5, end: 8 });
+		assert.deepEqual(plain(controller.doc?.heldRange(0)), { start: 5, end: 8 });
+		clock.advance(200);
+		const state = host.sent.findLast((m) => m.type === "state");
+		assert.deepEqual(plain({ held: state?.held, lock: state?.lock }), { held: { start: 5, end: 8 }, lock: "reading" });
+		for (const name of ["toggleLock", "showSource", "save"]) host.emit("command", { name });
+		assert.deepEqual(
+			commands.map((m) => m.name),
+			["toggleLock", "showSource", "save"],
+			"the page decides Read, Source and Save",
+		);
+		assert.equal(controller.lock, "reading");
+		assert.deepEqual(sent(), [], "a page command alone sends no lock to the host");
+		const before = commands.length;
+		controller.undo();
+		assert.equal(commands.length, before, "history stays with the controller");
+		// The page asks the host to Save with a command that has no arguments.
+		host.send("command", { name: "save" });
+		assert.equal(host.sent.at(-1)?.name, "save");
+		assert.throws(
+			() => host.send("command", { name: "save", args: { force: true } }),
+			/Malformed/,
+			"the page sends Save without arguments",
+		);
+	} finally {
+		dispose();
+	}
+});
+test("without the capability, the lock and block holds keep their prior behaviour", () => {
+	const { payload, controller, host, dispose } = setup("one\r\n\r\ntwo", false);
+	try {
+		assert.equal(controller.sourceEditor, false);
+		assert.equal(controller.lock, "reading");
+		host.emit("command", { name: "toggleLock" });
+		assert.equal(controller.lock, "writing");
+		assert.deepEqual(plain(host.sent.filter((m) => m.type === "lock").map((m) => m.lock)), ["writing"]);
+		controller.activate(payload.blocks[0].key);
+		assert.equal(controller.doc?.active?.blockId, payload.blocks[0].key);
+	} finally {
+		dispose();
+	}
 });

@@ -30,7 +30,7 @@ extension CheckRunner {
         }
         let model = ReaderModel(reference: .stored(root: root, storeId: storeId, document: document), platform: windows.platform, state: windows.state)
         model.followsLatest = true
-        let workspace = EditorWorkspace(directory: scratch.appendingPathComponent("Drafts"), store: root, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: scratch.appendingPathComponent("Drafts"), store: root)
         workspace.reading = model
         workspace.startCollaboration(live)
         let surface = ReaderSurface(model: model, state: windows.state, chrome: "pane", workspace: workspace)

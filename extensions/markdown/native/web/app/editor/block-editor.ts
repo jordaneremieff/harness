@@ -171,7 +171,9 @@
 	api.createEditor = (controller, root, options = {}) => {
 		const model = api.sourceModel,
 			host = controller.host,
-			owner = root.ownerDocument;
+			owner = root.ownerDocument,
+			// With the Source editor, the document is edited in its field. No block opens here.
+			source = options.source;
 		const win = attachedWindow(owner);
 		const nodes = new Map<string, HTMLElement>();
 		const html = new WeakMap<HTMLElement, string>();
@@ -451,6 +453,10 @@
 			const node = event.target as Node | null;
 			return node?.nodeType === 1 ? (node as Element) : node?.parentElement;
 		}
+		// A host with the Source editor takes every document edit there.
+		function sourceOnly() {
+			return !!source?.capable;
+		}
 		function externalInput(event: Event) {
 			const el = eventElement(event);
 			if (el?.closest("[data-reader-control],input,textarea")) return true;
@@ -482,6 +488,8 @@
 			] as const;
 		}
 		function selection() {
+			// While Source is shown, the selection of its field is the selection of the document.
+			if (source?.shown) return source.selection();
 			if (composing) return null;
 			const s = win.getSelection();
 			if (!s?.rangeCount || !s.anchorNode || !s.focusNode || s.isCollapsed) return null;
@@ -550,7 +558,7 @@
 		function replaceSelection(text: string) {
 			const selected = selection(),
 				doc = controller.doc;
-			if (!selected || !doc || controller.lock !== "writing" || composing) return false;
+			if (sourceOnly() || !selected || !doc || controller.lock !== "writing" || composing) return false;
 			const returnToReading = closeForReplacement(selected);
 			renderedSelection = null;
 			const value = text.replace(/\r\n|\r|\n/g, api.exact.dominantEnding(doc.source));
@@ -799,17 +807,22 @@
 			if (!opened && unlock) controller.setLock("reading");
 			return opened;
 		}
+		function releaseSource() {
+			return source?.shown ? source.release() : true;
+		}
 		const editor: ReaderEditor = {
 			restyles: 0,
 			open(key, at = 0, openOptions = {}) {
+				if (sourceOnly()) return false;
 				return openBlock(key, at, openOptions);
 			},
-			paste: (text) => pasteText(text),
-			cut: () => cutText(),
+			paste: (text) => !sourceOnly() && pasteText(text),
+			cut: () => (sourceOnly() ? null : cutText()),
 			hasCaret: () => !!(active && caret()),
 			close() {
 				pendingOpen = null;
-				if (!active) return true;
+				// Nothing is open here: a shown Source surface frees its held passage instead.
+				if (!active) return releaseSource();
 				if (composing) {
 					pendingClose = true;
 					return false;
@@ -850,10 +863,11 @@
 			selection,
 			replaceSelection,
 			format(command) {
+				if (sourceOnly()) return false;
 				return applyFormat(command);
 			},
 			toggleTask(key, offset = 0) {
-				if (controller.lock !== "writing" || composing || !controller.doc) return false;
+				if (sourceOnly() || controller.lock !== "writing" || composing || !controller.doc) return false;
 				const block = controller.blocks.find((b) => b.key === key);
 				if (!block) return false;
 				const source = controller.doc.source.slice(block.start, block.end),
@@ -1050,6 +1064,8 @@
 			insertBreakText(event);
 		}) as EventListener);
 		listen(owner, "selectionchange", () => {
+			// The Source editor reports the selection of its field.
+			if (source?.shown) return;
 			if (controller.doc) controller.doc.caretPresent = !!caret() && owner.activeElement === active?.el;
 			const selected = selection();
 			controller.emit("selection", selected);

@@ -11,6 +11,8 @@ import WebKit
 @MainActor
 struct Verification {
     let windows: WindowManager
+    /// One check by name, for a repeated diagnosis; the page load always runs.
+    var only: String? = nil
 
     struct Check {
         var name: String
@@ -25,7 +27,7 @@ struct Verification {
 
     static let pageCheckNames = [
         "latest-explicit-open-wins", "find-across-inline-formatting", "code-copy-crlf", "table-column-geometry", "wide-code-and-tables", "layout-fits-every-pane-size",
-        "document-script-inert-under-csp", "reading-lock-blocks-edit", "reading-edits-restore-lock",
+        "document-script-inert-under-csp", "reading-lock-blocks-edit", "host-without-source-keeps-block-editor", "reading-edits-restore-lock",
         "document-shortcuts-copy-and-refresh", "palette-and-menu-keys", "bridge-typing-exact-line-endings",
         "published-writing-undo-matches-source", "escape-layers-notices-and-focus", "agent-hold-change-panel-find-and-code", "ask-card-keeps-newest-exchange-in-view", "ask-card-and-tray-fit-together", "ask-batch-sends-one-prompt", "ask-marks-reopen-cards-and-command-d", "text-fields-keep-editing-keys", "ask-from-open-block-and-let-it", "ask-sends-from-stored-live-pane", "narrow-writing-bar-keeps-save-icon", "agent-change-keeps-reading-position", "context-menu-ask-floats-beside-selection", "page-context-menu-replaces-system-menu", "real-keys-and-clicks-reach-find-and-menu", "selection-strip-clears-selection-under-bar", "triple-click-selection-before-heading-and-earlier-ask", "find-close-clears-highlights",
         "no-remote-requests", "asset-scheme-containment", "image-inspection-deadline", "find-moves-selection",
@@ -42,6 +44,7 @@ struct Verification {
         var keep: [NSWindow] = []
         let deadline = VerificationDeadline()
         func run(_ name: String, operation: () async -> Check) async {
+            if let only, name != only, name != "bundled-reader-page-csp" { return }
             let previous = checks
             deadline.start { stage in
                 CheckRunner.emit([
@@ -72,6 +75,7 @@ struct Verification {
                 await run("layout-fits-every-pane-size") { await context.layoutAcrossPaneSizes(keep: &keep) }
                 await run("document-script-inert-under-csp") { await context.contentScript(keep: &keep) }
                 await run("reading-lock-blocks-edit") { await context.readingLock(keep: &keep) }
+                await run("host-without-source-keeps-block-editor") { await context.hostWithoutSource(keep: &keep) }
                 await run("reading-edits-restore-lock") { await context.readingEdits(keep: &keep) }
                 await run("document-shortcuts-copy-and-refresh") { await context.documentShortcuts(keep: &keep) }
                 await run("palette-and-menu-keys") { await context.paletteAndMenuKeys(keep: &keep) }
@@ -485,8 +489,42 @@ struct Context {
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
-    /// Writing on a published document in a pane surface: rapid edits, then the bar's Undo.
-    /// The rendered block must show the source the mirror and store hold, with no failure notice.
+    /// An older native host sends no Source capability, and after an in-place app replacement it
+    /// loads this page. That page keeps the host's Edit control and block editor and shows neither
+    /// the Read and Source switch nor Save.
+    func hostWithoutSource(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "host-without-source-keeps-block-editor"
+        do {
+            let source = "# Older host\n\nA paragraph to open.\n"
+            let model = try await openFile("older-host.md", source, keep: &keep)
+            let withheld = await withholdSourceCapability(model)
+            try await model.sendDocument(source: model.source, generation: model.sourceGeneration)
+            await model.sendCommand("toggleLock", args: ["lock": "writing"])
+            let controls = await js(model, """
+            await new Promise(r => setTimeout(r, 100));
+            const shown = (id) => { const e = document.getElementById(id); return !!e && !e.hidden && getComputedStyle(e).display !== 'none'; };
+            return [shown('b-edit'), shown('surface-switch'), shown('b-save'), document.getElementById('app').dataset.surface ?? ''];
+            """) as? [Any] ?? []
+            let opened = await js(model, """
+            const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('A paragraph'));
+            if (!block) return false;
+            const rect = block.getBoundingClientRect();
+            const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
+            block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
+            block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
+            block.dispatchEvent(new MouseEvent('click', point));
+            await new Promise(r => setTimeout(r, 30));
+            return !!document.querySelector('[data-role="block-editor"]') && document.getElementById('source').hidden;
+            """) as? Bool == true
+            await model.close()
+            let pass = withheld && controls.count == 4 && controls[0] as? Bool == true && controls[1] as? Bool == false
+                && controls[2] as? Bool == false && controls[3] as? String == "" && opened
+            return .init(name: name, pass: pass, detail: "capability withheld \(withheld); [Edit, Read and Source switch, Save, surface] \(controls); Writing click opened the block editor, Source hidden \(opened)")
+        } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
+    }
+
+    /// Edit on a Read selection across two blocks opens Source with that exact passage selected;
+    /// Replace all there is exact, and Escape closes find, then Source, back to Read.
     func readingEdits(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "reading-edits-restore-lock"
         do {
@@ -510,15 +548,22 @@ struct Context {
             const edit = document.querySelector('[data-open] .selection-edit');
             if (!edit) return false;
             edit.click();
-            return !document.querySelector('[data-role="block-editor"]') && document.querySelector('#b-edit')?.getAttribute('aria-pressed') === 'false';
+            return !document.querySelector('[data-role="block-editor"]');
             """) as? Bool == true
+            let inSource = await wait(seconds: 3) { await surfaceShown(model) == "source" }
+            let passage = await sourceField(model).selected
             let replaced = await jsAfterFind(model)
             await surface.waitForPendingChanges()
             let mirrored = await wait(seconds: 4) { model.source == "# Reading edits\n\nİY Y first paragraph.\n\nA second paragraph.\n" }
+            await model.sendCommand("escape")
+            let findClosedFirst = await surfaceShown(model) == "source"
+            await model.sendCommand("escape")
+            let read = await wait(seconds: 3) { await surfaceShown(model) == "read" }
             let reading = await wait(seconds: 3) { surface.pageState["lock"] as? String == "reading" }
             await model.close()
-            return .init(name: name, pass: selected && replaced && mirrored && reading,
-                         detail: "cross-block Edit stayed in Reading: \(selected); Replace all clicked: \(replaced); exact replacement: \(mirrored); final lock Reading: \(reading)")
+            let pass = selected && inSource && passage == "x x first paragraph.\n\nA se" && replaced && mirrored && findClosedFirst && read && reading
+            return .init(name: name, pass: pass,
+                         detail: "cross-block Edit opened no block \(selected), opened Source \(inSource) with \(passage.debugDescription) selected; Replace all clicked: \(replaced); exact replacement: \(mirrored); Escape closed find first \(findClosedFirst), then Source \(read); final lock Reading: \(reading)")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
@@ -597,6 +642,9 @@ struct Context {
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
+    /// Source on a published document in a pane surface: rapid typing, then the bar's Undo, Redo and
+    /// Undo. The Read and Source control keeps its place; the field, the mirror and the Read block
+    /// show the same source each time, with no failure notice.
     func publishedWritingUndo(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "published-writing-undo-matches-source"
         do {
@@ -611,56 +659,52 @@ struct Context {
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             await model.open(origin: nil)
             try await CheckRunner.preparePageForCheck(model)
-            let lockPlace = "const r = document.getElementById('b-edit').getBoundingClientRect(); return [r.left, r.top, r.width];"
-            let readingPlace = await js(model, lockPlace) as? [Double] ?? []
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
-            let typed = await js(model, """
-            const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('evidence'));
-            if (!block) return false;
-            const rect = block.getBoundingClientRect();
-            const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
-            block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-            block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-            block.dispatchEvent(new MouseEvent('click', point));
-            await new Promise(resolve => setTimeout(resolve, 0));
-            const editor = document.querySelector('[data-role="block-editor"]');
-            if (!editor) return false;
-            editor.focus();
-            const range = document.createRange(); range.selectNodeContents(editor); range.collapse(false);
-            getSelection().removeAllRanges(); getSelection().addRange(range);
-            for (const text of ['Z', 'Z', 'Q']) {
-              document.execCommand('insertText', false, text);
-              await new Promise(resolve => setTimeout(resolve, 5));
-            }
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            return true;
-            """) as? Bool == true
+            let switchPlace = "const r = document.getElementById('surface-switch').getBoundingClientRect(); return [r.left, r.top, r.width];"
+            let readingPlace = await js(model, switchPlace) as? [Double] ?? []
+            let barRow = "return [...document.querySelectorAll('.bar button, .bar [data-role=\"status\"], .bar .seg')].filter(e => e.getBoundingClientRect().width > 0).map(e => `${e.id || e.dataset.role || e.className}:${Math.round(e.getBoundingClientRect().left)}+${Math.round(e.getBoundingClientRect().width)}`).join(' ');"
+            let readingRow = await js(model, barRow) as? String ?? ""
+            await openSource(model)
+            let openedPlace = await js(model, switchPlace) as? [Double] ?? []
+            let openedRow = await js(model, barRow) as? String ?? ""
+            // Three quick keystrokes, each its own input of the field.
+            var typed = await typeInSource(model, after: "from real use.", "Z")
+            for text in ["Z", "Q"] where typed { typed = await js(model, "const ok = document.execCommand('insertText', false, text); await new Promise(r => setTimeout(r, 5)); return ok;", ["text": text]) as? Bool == true }
             let edited = original.replacingOccurrences(of: "from real use.", with: "from real use.ZZQ")
             let mirrored = await wait(seconds: 5) { Data(model.source.utf8) == Data(edited.utf8) }
-            let writingPlace = await js(model, lockPlace) as? [Double] ?? []
-            let lockFixed = readingPlace.count == 3 && readingPlace == writingPlace
-            let undoReady = await wait(seconds: 3) {
-                await js(model, "const b = document.getElementById('b-undo'); return !!b && !b.disabled;") as? Bool == true
+            let writingPlace = await js(model, switchPlace) as? [Double] ?? []
+            let typedRow = await js(model, barRow) as? String ?? ""
+            let lockFixed = readingPlace.count == 3 && readingPlace[2] > 0 && readingPlace == writingPlace && readingPlace == openedPlace
+            // The bar's Undo and Redo act on the document while the Source field has the keyboard.
+            func press(_ id: String) async -> Bool {
+                guard await wait(seconds: 3, until: { await js(model, "const b = document.getElementById(id); return !!b && !b.disabled;", ["id": id]) as? Bool == true }) else { return false }
+                return await js(model, "document.getElementById(id).click(); return true;", ["id": id]) as? Bool == true
             }
-            let undoState = await js(model, "const b = document.getElementById('b-undo'); return b ? `disabled ${b.disabled}, label ${b.getAttribute('aria-label')}, editor ${!!document.querySelector('[data-role=\"block-editor\"]')}` : 'missing';") as? String ?? "unavailable"
-            var undone = false
-            if undoReady { undone = await js(model, "document.getElementById('b-undo').click(); return true;") as? Bool == true }
+            let undoState = await js(model, "const b = document.getElementById('b-undo'); return b ? `disabled ${b.disabled}, label ${b.getAttribute('aria-label')}, surface ${document.getElementById('app').dataset.surface}` : 'missing';") as? String ?? "unavailable"
+            var undone = await press("b-undo")
             let restored = await wait(seconds: 5) { Data(model.source.utf8) == Data(original.utf8) }
+            let fieldRestored = await sourceField(model).value == original
+            let redone = await press("b-redo")
+            let reapplied = await wait(seconds: 5) { Data(model.source.utf8) == Data(edited.utf8) }
+            let fieldRedone = await sourceField(model).value == edited
+            undone = await press("b-undo") && undone
+            let restoredAgain = await wait(seconds: 5) { Data(model.source.utf8) == Data(original.utf8) }
+            await closeSource(model)
             let shown = await wait(seconds: 5) {
                 await js(model, "const b = [...document.querySelectorAll('[data-role=\"document\"] [data-block]')].find(b => b.textContent.includes('evidence')); return b ? b.textContent.trim() : '';") as? String
                     == "The status waits for evidence from real use."
             }
             let notices = await js(model, "return [...document.querySelectorAll('[data-role=\"notice\"], .notice')].map(n => n.textContent.trim()).filter(Boolean).join(' | ');") as? String ?? "unavailable"
             let failureNotice = notices.contains("did not complete") || notices.contains("ReaderBridgeError")
-            let pass = typed && mirrored && lockFixed && undone && restored && shown && !failureNotice
+            let pass = typed && mirrored && lockFixed && undone && restored && fieldRestored && redone && reapplied && fieldRedone
+                && restoredAgain && shown && !failureNotice
             await surface.waitForPendingChanges()
             await model.close()
-            return .init(name: name, pass: pass, detail: "typed \(typed); mirror after edits \(mirrored); edit control fixed \(lockFixed) (\(readingPlace) -> \(writingPlace)); bar Undo \(undone) (\(undoState)); mirror restored \(restored); rendered block matches restored source \(shown); notices '\(notices)'")
+            return .init(name: name, pass: pass, detail: "typed in Source \(typed); mirror after edits \(mirrored); Read and Source control fixed \(lockFixed) (\(readingPlace) -> opened \(openedPlace) -> typed \(writingPlace)); bar Read [\(readingRow)] opened [\(openedRow)] typed [\(typedRow)]; bar Undo \(undone) (\(undoState)); mirror restored \(restored), field \(fieldRestored); bar Redo \(redone), mirror \(reapplied), field \(fieldRedone); Undo again \(restoredAgain); Read block matches restored source \(shown); notices '\(notices)'")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
-    /// A text field keeps the editing keys of a Mac text field. With a document edit to undo and the
-    /// Ask card's message focused, real Command-Z presses undo the typing in the field and leave the
+    /// A text field keeps the editing keys of a Mac text field. With Source open, a document edit to
+    /// undo and the Ask card's message focused, real Command-Z presses undo the typing in the field and leave the
     /// document as it is, Shift-Command-Z redoes the typing, and Command-A selects the field's text
     /// only. With no text field focused, Command-Z still undoes the document edit.
     func textFieldKeys(keep: inout [NSWindow]) async -> Verification.Check {
@@ -678,7 +722,6 @@ struct Context {
             keep.append(window)
             await model.open(origin: nil)
             try await CheckRunner.preparePageForCheck(model)
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
             window.makeFirstResponder(model.page.webView)
             func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) async {
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -688,25 +731,9 @@ struct Context {
                 }
                 _ = await js(model, "await new Promise(r => setTimeout(r, 120)); return true;")
             }
-            // A person's edit in an open block gives the document something to undo.
-            let edited = await js(model, """
-            const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('evidence'));
-            if (!block) return false;
-            const rect = block.getBoundingClientRect();
-            const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
-            block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-            block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-            block.dispatchEvent(new MouseEvent('click', point));
-            await new Promise(resolve => setTimeout(resolve, 0));
-            const editor = document.querySelector('[data-role="block-editor"]');
-            if (!editor) return false;
-            editor.focus();
-            const range = document.createRange(); range.selectNodeContents(editor); range.collapse(false);
-            getSelection().removeAllRanges(); getSelection().addRange(range);
-            document.execCommand('insertText', false, 'ZQ');
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            return true;
-            """) as? Bool == true
+            // A person's typing in Source gives the document something to undo; Source stays open.
+            let sourceOpen = await openSource(model)
+            let edited = await typeInSource(model, after: "from real use.", "ZQ") && sourceOpen
             let changed = original.replacingOccurrences(of: "from real use.", with: "from real use.ZQ")
             let mirrored = await wait(seconds: 5) { Data(model.source.utf8) == Data(changed.utf8) }
             await model.sendCommand("askDocument")
@@ -721,7 +748,7 @@ struct Context {
             let redone = await js(model, field) as? [String] ?? []
             await key(0, "a", flags: [.command])
             let selected = await js(model, field) as? [String] ?? []
-            let documentSelection = await js(model, "return String(getSelection().toString().includes('evidence'));") as? String ?? ""
+            let documentSelection = await js(model, "const f = document.getElementById('source-input'); return String(getSelection().toString().includes('evidence') || f.selectionEnd - f.selectionStart > 3);") as? String ?? ""
             _ = await js(model, "document.activeElement?.blur(); return true;")
             await key(6, "z", flags: [.command])
             let restored = await wait(seconds: 5) { Data(model.source.utf8) == Data(original.utf8) }
@@ -733,7 +760,7 @@ struct Context {
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
-    /// Escape closes the topmost layer first (a menu, then the open block) and only then gives
+    /// Escape closes the topmost layer first (a menu, then Source back to Read) and only then gives
     /// the keyboard back; repeated notices collapse into one with a count, and at most three show.
     func escapeLayers(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "escape-layers-notices-and-focus"
@@ -750,20 +777,13 @@ struct Context {
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             await model.open(origin: nil)
             try await CheckRunner.preparePageForCheck(model)
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
+            let sourceOpen = await openSource(model)
             let layered = await js(model, """
-            const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('A paragraph'));
-            if (!block) return false;
-            const rect = block.getBoundingClientRect();
-            const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
-            block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-            block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-            block.dispatchEvent(new MouseEvent('click', point));
-            await new Promise(resolve => setTimeout(resolve, 0));
+            document.getElementById('source-input').focus();
             document.getElementById('activity').showPopover();
-            return !!document.querySelector('[data-role="block-editor"]') && document.getElementById('activity').matches(':popover-open');
-            """) as? Bool == true
-            let escape = "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise(r => setTimeout(r, 0)); return { menu: document.getElementById('activity').matches(':popover-open'), block: !!document.querySelector('[data-role=\"block-editor\"]') };"
+            return document.getElementById('activity').matches(':popover-open');
+            """) as? Bool == true && sourceOpen
+            let escape = "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise(r => setTimeout(r, 0)); return { menu: document.getElementById('activity').matches(':popover-open'), block: document.getElementById('app').dataset.surface === 'source' };"
             let first = await js(model, escape) as? [String: Any]
             let second = await js(model, escape) as? [String: Any]
             _ = await js(model, escape)
@@ -779,7 +799,7 @@ struct Context {
                 && notices.last?.contains("Repeated notice") == true
             await model.close()
             return .init(name: name, pass: layered && order && returnedOnce && collapsed,
-                         detail: "menu and block open \(layered); first Escape closed the menu only, second the block \(order); keyboard returned once after the third \(returnedOnce) (\(returned)); repeats \(repeated); notices \(notices)")
+                         detail: "menu and Source open \(layered); first Escape closed the menu only, second Source \(order); keyboard returned once after the third \(returnedOnce) (\(returned)); repeats \(repeated); notices \(notices)")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
@@ -1337,6 +1357,7 @@ struct Context {
             // A question that the conversation refuses leaves no mark.
             let refused = await ask("refused question", message: "Refuse this.", button: ".ask-primary")
             _ = await wait(seconds: 2) { prompts.count == 3 }
+            let refusedCount = prompts.count
             _ = await js(model, closeCard)
             let afterRefusal = await highlighted("asked")
             // An empty question closed without a message leaves no entry in the Ask menu.
@@ -1351,6 +1372,27 @@ struct Context {
             menu?.hidePopover();
             return titles;
             """) as? [String] ?? []
+            // Command-D on a selection of the Source field asks about that exact passage of the source.
+            let askSourceOpen = await openSource(model)
+            let fromSource = await selectInSource(model, "stays unmarked")
+            await key(2, "d", flags: [.command])
+            let sourceCard = await js(model, card) as? [String] ?? []
+            let sourceSent = await js(model, """
+            const card = document.querySelector('.ask-card[data-open]'), field = card?.querySelector('textarea');
+            if (!field) return false;
+            field.value = 'From Source.';
+            field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
+            const press = card.querySelector('.ask-primary');
+            if (!press || press.disabled) return false;
+            press.click();
+            return true;
+            """) as? Bool == true
+            _ = await wait(seconds: 2) { prompts.count == 4 }
+            let closing = (source as NSString).range(of: "stays unmarked")
+            let sourceRange = prompts.count == 4 ? prompts[3]["quoteRange"] as? [String: Any] : nil
+            let sourceLocated = sourceRange?["start"] as? Int == closing.location && sourceRange?["end"] as? Int == NSMaxRange(closing)
+            _ = await js(model, closeCard)
+            let askSourceClosed = await closeSource(model)
             // Command-D on one word; the comment goes to the batch and keeps its highlight.
             let comment = "Name the second word."
             let added = await ask("word", occurrence: 2, message: comment, button: ".ask-secondary")
@@ -1380,25 +1422,26 @@ struct Context {
             await click(await markCentre("comment"), down: .rightMouseDown, up: .rightMouseUp)
             let menuItems = await js(model, "const m = document.querySelector('[data-role=\"context-menu\"]'); return m.hidden ? [] : [...m.querySelectorAll('.item')].map(i => i.dataset.id);") as? [String] ?? []
             await key(53, "\u{1b}")
-            // In Writing, a click on a mark edits the text and opens no card. The right-click selected
-            // the word, and a click inside a selection opens no block.
+            // In Source, a click in the text places the caret and opens no card.
             _ = await js(model, "getSelection().removeAllRanges(); return true;")
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
-            _ = await js(model, "await new Promise(r => setTimeout(r, 200)); return true;")
-            await click(await markCentre("comment"))
-            let writing = await js(model, "return [!!document.querySelector('[data-role=\"block-editor\"]'), !!document.querySelector('.ask-card[data-open]')];") as? [Bool] ?? []
+            let sourceOpen = await openSource(model)
+            let inField = await sourceRect(model, "word here")
+            if inField.count == 4 { await click([inField[0] + 4, (inField[1] + inField[3]) / 2]) }
+            let sourceClick = await js(model, "return [document.getElementById('app').dataset.surface === 'source', !!document.querySelector('.ask-card[data-open]'), !!document.querySelector('[data-role=\"block-editor\"]')];") as? [Bool] ?? []
             await model.close()
             let commandOK = first.selected && first.done && first.card.count == 6 && first.card[1] == "about this sentence" && first.card[3] == "true"
             let questionOK = located && closedQuestion && askedMarks == ["about this sentence"]
                 && answered.count == 6 && answered[1] == "about this sentence" && answered[4].hasSuffix(reply)
             let cycleOK = second.done && cycle.count == 3 && cycle[0].hasSuffix("Who reads it?") && cycle[1].hasSuffix("Is this sentence needed?") && cycle[2].hasSuffix("Who reads it?")
-            let refusalOK = refused.done && prompts.count == 3 && afterRefusal == ["about this sentence", "about this sentence"]
+            let refusalOK = refused.done && refusedCount == 3 && afterRefusal == ["about this sentence", "about this sentence"]
             let menuOK = menuTitles == ["Refuse this.", "Who reads it?", "Is this sentence needed?"]
             let commentOK = added.done && commentMarks == ["word"] && reopened.count == 6 && reopened[0] == "Edit batch comment"
                 && reopened[1] == "word" && reopened[2] == comment && reopened[3] == "true" && closedComment && noCard.isEmpty
             let pass = commandOK && questionOK && cycleOK && refusalOK && menuOK && commentOK && doubleClick.first == "word"
-                && menuItems.first == "openAnnotation" && writing == [true, false]
-            return .init(name: name, pass: pass, detail: "Command-D card \(first.card); question range \(String(describing: range)) (expected \(expected.location)-\(NSMaxRange(expected))); asked marks \(askedMarks); reopened question \(answered); overlap clicks \(cycle); marks after a refusal \(afterRefusal); Ask menu after an empty question \(menuTitles); comment marks \(commentMarks); reopened comment \(reopened); click beside opened \(noCard); double-click [selection, card] \(doubleClick); mark menu \(menuItems); Writing click [editor, card] \(writing)")
+                && menuItems.first == "openAnnotation"
+            let sourceOK = askSourceOpen && askSourceClosed && sourceOpen && sourceClick == [true, false, false] && fromSource && sourceCard.count == 6
+                && sourceCard[1] == "stays unmarked" && sourceCard[3] == "true" && sourceSent && sourceLocated
+            return .init(name: name, pass: pass && sourceOK, detail: "Command-D card \(first.card); question range \(String(describing: range)) (expected \(expected.location)-\(NSMaxRange(expected))); asked marks \(askedMarks); reopened question \(answered); overlap clicks \(cycle); marks after a refusal \(afterRefusal); Ask menu after an empty question \(menuTitles); comment marks \(commentMarks); reopened comment \(reopened); click beside opened \(noCard); double-click [selection, card] \(doubleClick); mark menu \(menuItems); Source \(sourceOpen), click [Source, card, block] \(sourceClick); Command-D in Source selected \(fromSource), card \(sourceCard), sent \(sourceSent), range \(String(describing: sourceRange)) (expected \(closing.location)-\(NSMaxRange(closing)))")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
@@ -1437,8 +1480,9 @@ struct Context {
         """) as? Bool == true
     }
 
-    /// The person's own request from the ask card never waits on his open block, and Let it after
-    /// a held refusal of a request that has ended asks the agent again in the same thread.
+    /// The person's own request from the ask card never waits on the passage he holds in Source,
+    /// and Let it after a held refusal of a request that has ended asks the agent again in the same
+    /// thread.
     func askFromOpenBlock(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "ask-from-open-block-and-let-it"
         do {
@@ -1464,26 +1508,9 @@ struct Context {
                 nonisolated(unsafe) let body = message
                 return try await forward?(body) ?? [:]
             }
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
+            let sourceOpen = await openSource(model)
             func openAndType(_ passage: String) async -> Bool {
-                await js(model, """
-                const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes(passage));
-                if (!block) return false;
-                const rect = block.getBoundingClientRect();
-                // Left edge of the passage: the open ask card can lie over its right part.
-                const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
-                block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-                block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-                block.dispatchEvent(new MouseEvent('click', point));
-                await new Promise(r => setTimeout(r, 0));
-                const editor = document.querySelector('[data-role="block-editor"]');
-                if (!editor) { lastOpenFailure = `no editor: lock ${document.getElementById('app').dataset.mode}, target ${document.elementFromPoint(point.clientX, point.clientY)?.className}`; return false; }
-                editor.focus();
-                const range = document.createRange(); range.selectNodeContents(editor); range.collapse(false);
-                getSelection().removeAllRanges(); getSelection().addRange(range);
-                document.execCommand('insertText', false, ' Note');
-                return true;
-                """, ["passage": passage]) as? Bool == true
+                await typeInSource(model, after: passage, " Note") && sourceOpen
             }
             func apply(_ old: String, _ new: String) async -> LiveResult {
                 let text = document.text.source as NSString, range = text.range(of: old)
@@ -1521,7 +1548,11 @@ struct Context {
                 _ = try await model.sendEnvelope(["v": 1, "type": "promptState", "requestId": first.request, "threadId": first.thread, "state": "working"])
             }
             let typedB = await openAndType("Other passage.")
-            _ = await wait(seconds: 3) { editor.pageHeld != nil && document.text.source.contains("Other passage. Note") }
+            // The person's typing settles first: while the page still applies it, the agent gets a plain
+            // "not ready" busy without a hold, which is correct and not the case under test.
+            _ = await wait(seconds: 3) {
+                editor.pageHeld != nil && document.text.source.contains("Other passage. Note") && !editor.pageBusy && !editor.pageChangeInProgress
+            }
             let heldB = await apply("Other passage. Note", "Other passage changed.")
             let noticeB = await wait(seconds: 3) { (await js(model, "return [...document.querySelectorAll('[data-role=\"notice\"]')].some(n => n.textContent.includes('The agent wants to change this passage'));") as? Bool) == true }
             if let first = prompts.first {
@@ -1541,8 +1572,7 @@ struct Context {
                 && typedB && heldB.reason == "held" && noticeB && pressed && retried && sameThread && appliedB.status == "applied"
             await editor.closeViews()
             await model.close()
-            let openFailure = await js(model, "return globalThis.lastOpenFailure ?? ''") as? String ?? ""
-            return .init(name: name, pass: pass, detail: "typed \(typedA)/\(typedB) \(openFailure); (a) block held \(heldBefore), sent \(sentA), hold released \(releasedA), agent edit \(appliedA.status), notice with Show changes and Undo \(landedA); (b) held \(heldB.status)/\(heldB.reason ?? ""), notice \(noticeB), Let it \(pressed), retry in the same thread \(retried && sameThread) (\(prompts.last?.text ?? "")), agent edit \(appliedB.status)")
+            return .init(name: name, pass: pass, detail: "typed in Source \(typedA)/\(typedB); (a) passage held \(heldBefore), sent \(sentA), hold released \(releasedA), agent edit \(appliedA.status), notice with Show changes and Undo \(landedA); (b) held \(heldB.status)/\(heldB.reason ?? "") \(heldB.message ?? ""), notice \(noticeB), Let it \(pressed), retry in the same thread \(retried && sameThread) (\(prompts.last?.text ?? "")), agent edit \(appliedB.status)")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
     }
 
@@ -1573,14 +1603,15 @@ struct Context {
     }
 
     /// An agent change inside the visible area keeps the first visible line and everything above
-    /// the change in place: at a narrow width with the bottom-sheet card open, at a wide width with
-    /// the side card, near the end of the document, and after a card Send that closed an open block.
+    /// the change in place: in Read at a narrow width with the bottom-sheet card open, at a wide width
+    /// with the side card, and near the end of the document; and in Source after a card Send freed
+    /// the passage that the caret held, where the field keeps its scroll and the lines above.
     func agentChangeKeepsPlace(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "agent-change-keeps-reading-position"
         var results: [String] = []
         var pass = true
         let long = "Target passage: " + String(repeating: "this sentence makes the paragraph wrap over several lines in a narrow pane. ", count: 2)
-        for (index, scenario) in [(452.0, "card", false), (800.0, "card", false), (452.0, "card", true), (452.0, "send", false)].enumerated() {
+        for (index, scenario) in [(452.0, "card", false), (800.0, "card", false), (452.0, "card", true)].enumerated() {
             do {
                 let before = (1...24).map { "Paragraph \($0) above the target." }.joined(separator: "\n\n")
                 let after = (1...(scenario.2 ? 6 : 24)).map { "Paragraph \($0) below the target." }.joined(separator: "\n\n")
@@ -1601,7 +1632,6 @@ struct Context {
                     nonisolated(unsafe) let body = message
                     return try await forward?(body) ?? [:]
                 }
-                await model.sendCommand("toggleLock", args: ["lock": "writing"])
                 let placed = await js(model, """
                 const page = document.querySelector('[data-role="scroller"]');
                 const target = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.trim().startsWith('Target passage'));
@@ -1611,40 +1641,19 @@ struct Context {
                   : target.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop - 260;
                 page.scrollTop = wanted;
                 await new Promise(r => setTimeout(r, 100));
-                if (mode === 'send') {
-                  const rect = target.getBoundingClientRect();
-                  const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + 8 };
-                  target.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-                  target.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-                  target.dispatchEvent(new MouseEvent('click', point));
-                  await new Promise(r => setTimeout(r, 0));
-                }
-                if (mode === 'card') {
-                  // Ask on the passage itself: the card keeps that passage as its thread range.
-                  const text = target.querySelector('p') ?? target;
-                  const range = document.createRange(); range.selectNodeContents(text);
-                  getSelection().removeAllRanges(); getSelection().addRange(range);
-                  document.dispatchEvent(new Event('selectionchange'));
-                  text.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                  await new Promise(r => setTimeout(r, 60));
-                  const ask = [...document.querySelectorAll('[data-role="selection-strip"] button')].find(b => b.textContent.trim() === 'Ask');
-                  if (!ask) return false;
-                  ask.click();
-                } else {
-                  document.getElementById('b-ask').click();
-                  await new Promise(r => setTimeout(r, 30));
-                  [...document.querySelectorAll('#activity button')].find(b => b.textContent.includes('Ask about this document')).click();
-                }
+                // Ask on the passage itself: the card keeps that passage as its thread range.
+                const text = target.querySelector('p') ?? target;
+                const range = document.createRange(); range.selectNodeContents(text);
+                getSelection().removeAllRanges(); getSelection().addRange(range);
+                document.dispatchEvent(new Event('selectionchange'));
+                text.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
                 await new Promise(r => setTimeout(r, 60));
-                if (mode === 'send') {
-                  const field = document.querySelector('[data-role="ask-card"] textarea');
-                  field.value = 'Shorten the target passage.';
-                  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
-                  document.querySelector('[data-role="ask-card"] .send').click();
-                  await new Promise(r => setTimeout(r, 100));
-                }
+                const ask = [...document.querySelectorAll('[data-role="selection-strip"] button')].find(b => b.textContent.trim() === 'Ask');
+                if (!ask) return false;
+                ask.click();
+                await new Promise(r => setTimeout(r, 60));
                 return true;
-                """, ["nearEnd": scenario.2, "mode": scenario.1]) as? Bool == true
+                """, ["nearEnd": scenario.2]) as? Bool == true
                 // The person scrolls on: the passage's top now sits just under the bar, above the
                 // place where the card first revealed it.
                 var personPlaced: Double? = nil
@@ -1689,18 +1698,83 @@ struct Context {
                 results.append("\(Int(scenario.0)) \(scenario.1)\(scenario.2 ? " near end" : ""): placed \(placed), \(applied.status), target visible \(visible), first line \(start[safe: 1] ?? "?")→\(end[safe: 1] ?? "?"), heading above \(start[safe: 2] ?? "?")→\(end[safe: 2] ?? "?"), passage where the person scrolled it \(personPlaced.map { String($0) } ?? "-")→\(end[safe: 3] ?? "?")")
             } catch { pass = false; results.append("\(index): \(error)") }
         }
+        do {
+            let before = (1...24).map { "Paragraph \($0) above the target." }.joined(separator: "\n\n")
+            let after = (1...24).map { "Paragraph \($0) below the target." }.joined(separator: "\n\n")
+            let source = "# Place\n\n\(before)\n\n## Section above\n\n\(long)\n\n\(after)\n"
+            let state = ReadingStateStore(directory: nil)
+            let file = workspace.appendingPathComponent("place-source.md")
+            try Data(source.utf8).write(to: file)
+            let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
+            let editor = EditorWorkspace(directory: workspace.appendingPathComponent("place-source-drafts"), store: nil)
+            editor.add(DraftRecord(source: source))
+            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            defer { withExtendedLifetime(surface) {} }
+            keep.append(CheckRunner.offscreenWindow(page: model.page, width: 452, height: 760))
+            let document = try await prepareActiveDraft(editor, on: model, source: source)
+            let forward = model.page.onMessage
+            model.page.onMessage = { message in
+                if message["type"] as? String == "prompt" { return ["accepted": true] }
+                nonisolated(unsafe) let body = message
+                return try await forward?(body) ?? [:]
+            }
+            let opened = await openSource(model)
+            // The target 260 px below the field's top, and the caret in it, which holds the passage.
+            let target = await sourceRect(model, "Target passage")
+            _ = await js(model, "const f = document.getElementById('source-input'); f.scrollTop += top - f.getBoundingClientRect().top - 260; await new Promise(r => setTimeout(r, 100)); return true;", ["top": target.count == 4 ? target[1] : 0])
+            let caret = await selectInSource(model, "Target passage", caretAfter: true)
+            let held = await wait(seconds: 3) { editor.pageHeld != nil }
+            let sent = await js(model, """
+            document.getElementById('b-ask').click();
+            await new Promise(r => setTimeout(r, 30));
+            [...document.querySelectorAll('#activity button')].find(b => b.textContent.includes('Ask about this document'))?.click();
+            await new Promise(r => setTimeout(r, 60));
+            const field = document.querySelector('[data-role="ask-card"] textarea');
+            if (!field) return false;
+            field.value = 'Shorten the target passage.';
+            field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
+            document.querySelector('[data-role="ask-card"] .send').click();
+            await new Promise(r => setTimeout(r, 100));
+            return true;
+            """) as? Bool == true
+            let freed = await wait(seconds: 3) { editor.pageHeld == nil }
+            func measure() async -> [Double] {
+                let scroll = await js(model, "return document.getElementById('source-input').scrollTop;") as? Double ?? -1
+                let heading = await sourceRect(model, "## Section above"), passage = await sourceRect(model, "Target passage")
+                return [scroll, heading.count == 4 ? heading[1] : -1, passage.count == 4 ? passage[1] : -1]
+            }
+            let start = await measure()
+            let text = document.text.source as NSString, range = text.range(of: long)
+            let applied = await editor.handleLive(LiveCommand(requestId: UUID().uuidString, workspace: editor.id.uuidString,
+                document: editor.liveDocumentID.uuidString, op: "apply", operationId: UUID().uuidString,
+                baseGeneration: document.text.generation, baseDigest: Digest.sha256(Data(document.text.source.utf8)),
+                edits: [LiveTextEdit(start: range.location, end: NSMaxRange(range), expected: long, replacement: "Target passage: short.")]))
+            let shown = await wait(seconds: 3) { await sourceField(model).value.contains("Target passage: short.") }
+            try? await Task.sleep(for: .milliseconds(150))
+            let end = await measure()
+            await editor.closeViews()
+            await model.close()
+            // What the person sees stays put: the heading above and the passage keep their place on
+            // screen. The field may scroll by the room that the agent's notice takes above it.
+            let kept = start.count == 3 && end.count == 3 && start.allSatisfy { $0 > 0 }
+                && zip(start.dropFirst(), end.dropFirst()).allSatisfy { abs($0 - $1) <= 1 }
+            let ok = opened && target.count == 4 && caret && held && sent && freed && applied.status == "applied" && shown && kept
+            pass = pass && ok
+            results.append("452 Source send: opened \(opened), caret held \(caret)/\(held), sent \(sent), freed \(freed), \(applied.status), shown \(shown), [field scroll, heading above, passage] \(start)→\(end)")
+        } catch { pass = false; results.append("Source: \(error)") }
         return .init(name: name, pass: pass, detail: results.joined(separator: "; "))
     }
 
     /// The page's context menu for selected text starts with "Ask about this"; the item opens the
     /// ask card for that selection, floating beside it inside the pane, off the
     /// selected text, with the composer focused and the page unscrolled. Covers 452 and 800 pt, in
-    /// Reading and Writing, and a selection near the bottom of the view, where the card flips above.
+    /// Read and in Source, and a selection near the bottom of the view, where the card flips above.
+    /// In Source, the menu of the field also carries Ask about this for its selection.
     func contextMenuAsk(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "context-menu-ask-floats-beside-selection"
         var results: [String] = []
         var pass = true
-        for (index, scenario) in [(452.0, "reading", false), (800.0, "reading", false), (452.0, "writing", false), (452.0, "reading", true), (800.0, "writing", true)].enumerated() {
+        for (index, scenario) in [(452.0, "reading", false), (800.0, "reading", false), (452.0, "source", false), (452.0, "reading", true), (800.0, "source", true)].enumerated() {
             do {
                 let paragraphs = (1...40).map { "Paragraph \($0) with enough words to wrap in a narrow pane and give the selection real lines." }.joined(separator: "\n\n")
                 let file = workspace.appendingPathComponent("menu-\(index).md")
@@ -1709,8 +1783,8 @@ struct Context {
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: scenario.0, height: 760))
                 await model.open(origin: nil)
                 try await CheckRunner.preparePageForCheck(model)
-                if scenario.1 == "writing" { await model.sendCommand("toggleLock", args: ["lock": "writing"]) }
-                let selected = await js(model, """
+                let inSource = scenario.1 == "source"
+                let selected = inSource ? await sourceSelection(model, nearBottom: scenario.2) : await js(model, """
                 const page = document.querySelector('[data-role="scroller"]');
                 page.scrollTop = 900;
                 await new Promise(r => setTimeout(r, 50));
@@ -1727,17 +1801,21 @@ struct Context {
                 const r = range.getBoundingClientRect();
                 return [r.top, r.bottom, r.left, r.right, page.scrollTop, text.textContent.trim()];
                 """, ["nearBottom": scenario.2]) as? [Any] ?? []
-                // A secondary click on the selection opens the page's menu; Ask about this comes first.
+                // A secondary click on the selection opens the page's menu; in Read, Ask about this comes
+                // first, and in Source it follows the field's own editing items.
                 let menuOK = await js(model, """
-                const range = getSelection().getRangeAt(0), r = range.getBoundingClientRect();
-                const target = document.elementFromPoint(r.left + 4, r.top + r.height / 2);
-                const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 4, clientY: r.top + r.height / 2 });
+                const r = rect ? { left: rect[2], top: rect[0], height: rect[1] - rect[0] } : getSelection().getRangeAt(0).getBoundingClientRect();
+                const y = rect ? r.top + Math.min(8, r.height / 2) : r.top + r.height / 2;
+                const target = document.elementFromPoint(r.left + 4, y);
+                const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 4, clientY: y });
                 target.dispatchEvent(event);
-                const first = document.querySelector('[data-role="context-menu"]:not([hidden]) .item');
-                if (!event.defaultPrevented || !first || first.dataset.id !== 'ask') return false;
-                first.click();
+                const items = [...document.querySelectorAll('[data-role="context-menu"]:not([hidden]) .item')];
+                const ask = rect ? items.find(i => i.dataset.id === 'ask') : items[0];
+                if (!event.defaultPrevented || !ask || ask.dataset.id !== 'ask') return false;
+                if (rect && !(target.id === 'source-input' && items.some(i => i.dataset.id === 'cut') && items.some(i => i.dataset.id === 'copyPassage'))) return false;
+                ask.click();
                 return true;
-                """) as? Bool == true
+                """, ["rect": inSource ? Array(selected.prefix(4)) : NSNull()]) as? Bool == true
                 let card = await js(model, """
                 await new Promise(r => setTimeout(r, 200));
                 const card = document.querySelector('[data-role="ask-card"]');
@@ -1745,7 +1823,8 @@ struct Context {
                 const c = card.getBoundingClientRect(), app = document.getElementById('app').getBoundingClientRect();
                 const quote = card.querySelector('.quote')?.textContent.trim() ?? '';
                 const focused = document.activeElement === card.querySelector('textarea');
-                return [c.top, c.bottom, c.left, c.right, app.left, app.right, app.bottom, document.querySelector('[data-role="scroller"]').scrollTop, quote, focused ? 1 : 0, card.dataset.side ?? ''];
+                const scroller = document.getElementById('app').dataset.surface === 'source' ? document.getElementById('source-input') : document.querySelector('[data-role="scroller"]');
+                return [c.top, c.bottom, c.left, c.right, app.left, app.right, app.bottom, scroller.scrollTop, quote, focused ? 1 : 0, card.dataset.side ?? ''];
                 """) as? [Any] ?? []
                 await model.close()
                 guard selected.count == 6, card.count == 11 else { pass = false; results.append("\(Int(scenario.0)) \(scenario.1): menu \(menuOK), card not open"); continue }
@@ -1937,40 +2016,23 @@ struct Context {
                     && bar["prevented"] as? Bool == true && items(bar).isEmpty
                 let preventedAll = [readingSelection, link, anchor, image, code, table].allSatisfy { $0["prevented"] as? Bool == true }
                 let placed = [readingSelection, link, image, code, table].allSatisfy { $0["inside"] as? Bool == true && $0["atPointer"] as? Bool == true }
-                // Writing: an open block, Cut then Paste through the host clipboard.
-                await model.sendCommand("toggleLock", args: ["lock": "writing"])
-                let opened = await js(model, """
-                const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.includes('Alpha beta'));
-                const r = block.getBoundingClientRect();
-                const point = { bubbles: true, cancelable: true, button: 0, clientX: r.left + 4, clientY: r.top + r.height / 2 };
-                block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-                block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-                block.dispatchEvent(new MouseEvent('click', point));
-                await new Promise(r => setTimeout(r, 30));
-                const editor = document.querySelector('[data-role="block-editor"]');
-                if (!editor) return false;
-                editor.focus();
-                selectText('beta ');
-                await new Promise(r => setTimeout(r, 120));
-                return true;
-                """) as? Bool == true
-                let writingSelection = await probeAt("[data-role=\"block-editor\"]", text: "beta")
-                let writingOK = items(writingSelection).first == "ask" && ["cut", "copy", "paste", "bold", "italic", "code", "link", "heading", "bulletList"].allSatisfy(items(writingSelection).contains)
-                    && (writingSelection["keys"] as? [String] ?? []).contains("cmd+X")
+                // Source: the field's menu on a selection, Cut then Paste through the host clipboard.
+                // Point at text in the field, relative to the field, from the highlight layer below it.
+                func fieldPoint(_ text: String) async -> [Double] {
+                    let word = await sourceRect(model, text)
+                    let field = await js(model, "const r = document.getElementById('source-input').getBoundingClientRect(); return [r.left, r.top];") as? [Double] ?? []
+                    return word.count == 4 && field.count == 2 ? [word[0] - field[0] + 2, (word[1] + word[3]) / 2 - field[1]] : [8, 8]
+                }
+                let opened = await openSource(model)
+                let selectedInSource = await selectInSource(model, "beta ")
+                let writingSelection = await probeAt("#source-input", at: await fieldPoint("beta"))
+                let writingOK = selectedInSource && ["cut", "copy", "paste", "selectAll", "ask", "copyPassage"].allSatisfy(items(writingSelection).contains)
+                    && (writingSelection["keys"] as? [String] ?? []).contains("cmd+X") && writingSelection["prevented"] as? Bool == true
                 _ = await js(model, "document.querySelector('[data-role=\"context-menu\"] .item[data-id=\"cut\"]').click(); return true;")
                 let cut = await wait(seconds: 3) { document.text.source.contains("Alpha gamma") && CheckRunner.checkPasteboard.string(forType: .string) == "beta " }
-                _ = await js(model, """
-                const editor = document.querySelector('[data-role="block-editor"]');
-                const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-                let node, last; while ((node = walker.nextNode())) last = node;
-                const range = document.createRange(); range.setStart(last, last.data.length); range.collapse(true);
-                getSelection().removeAllRanges(); getSelection().addRange(range);
-                document.dispatchEvent(new Event('selectionchange'));
-                await new Promise(r => setTimeout(r, 80));
-                return true;
-                """)
-                let caretMenu = await probeAt("[data-role=\"block-editor\"]", text: "select")
-                let caretOK = items(caretMenu).contains("(cut)") && items(caretMenu).contains("(copy)") && items(caretMenu).contains("paste")
+                await selectInSource(model, "words to select.", caretAfter: true)
+                let caretMenu = await probeAt("#source-input", at: await fieldPoint("select"))
+                let caretOK = items(caretMenu).contains("(cut)") && items(caretMenu).contains("(copy)") && items(caretMenu).contains("paste") && !items(caretMenu).contains("ask")
                 _ = await js(model, "document.querySelector('[data-role=\"context-menu\"] .item[data-id=\"paste\"]').click(); return true;")
                 let pasted = await wait(seconds: 3) { document.text.source.contains("to select.beta ") }
                 let scrollAfter = await js(model, scrollTop) as? Double ?? -2
@@ -1978,7 +2040,7 @@ struct Context {
                 await model.close()
                 let ok = nativeEmpty && readingOK && copied && closedAfterRun && escapeClosed && targetsOK && preventedAll && placed && opened && writingOK && cut && caretOK && pasted && abs(scrollBefore - scrollAfter) < 0.5
                 pass = pass && ok
-                results.append("\(Int(width)): native menu empty \(nativeEmpty); reading selection \(items(readingSelection)); keyboard copy \(copied), closed \(closedAfterRun), Escape \(escapeClosed); link \(items(link)); anchor \(items(anchor)); image \(items(image)); code \(items(code)); table \(items(table)); bar \(items(bar)) prevented \(bar["prevented"] ?? "?"); all prevented \(preventedAll); placed \(placed); writing selection \(items(writingSelection)); cut \(cut); caret \(items(caretMenu)); paste \(pasted); unscrolled \(abs(scrollBefore - scrollAfter) < 0.5)")
+                results.append("\(Int(width)): native menu empty \(nativeEmpty); reading selection \(items(readingSelection)); keyboard copy \(copied), closed \(closedAfterRun), Escape \(escapeClosed); link \(items(link)); anchor \(items(anchor)); image \(items(image)); code \(items(code)); table \(items(table)); bar \(items(bar)) prevented \(bar["prevented"] ?? "?"); all prevented \(preventedAll); placed \(placed); Source opened \(opened), selection \(items(writingSelection)); cut \(cut); caret \(items(caretMenu)); paste \(pasted); unscrolled \(abs(scrollBefore - scrollAfter) < 0.5)")
             } catch { pass = false; results.append("\(Int(width)): \(error)") }
         }
         return .init(name: name, pass: pass, detail: results.joined(separator: "; "))
@@ -1988,7 +2050,8 @@ struct Context {
     /// key presses take AppKit's key-equivalent and command paths (cancelOperation:, moveDown:)
     /// into WebKit, and right-clicks, double-clicks and Control-clicks take the window's hit test
     /// and WebKit's own context-menu path. Covers Escape closing find, the arrow keys and Escape
-    /// in the open page menu, and the menu inside an open block after a double-click.
+    /// in the open page menu, Command-E to Source, and the menu of the Source field after a
+    /// double-click.
     func realInput(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "real-keys-and-clicks-reach-find-and-menu"
         let source = "# Real input\n\nHuman passage with words to select and edit.\n\nSecond paragraph for the menu.\n"
@@ -2073,56 +2136,55 @@ struct Context {
             await escape()
             let closed = await menu()
             let readingOK = opened.first == "open" && first.count == 3 && first[1].isEmpty == false && second[1] != first[1] && back[1] == first[1] && closed.first == "hidden"
-            // Writing: open the block with a real click, then a real right-click and a Control-click inside it.
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
-            _ = await js(model, "await new Promise(r => setTimeout(r, 200)); return true;")
-            let passage = await point(of: "words to", in: "[data-role=\"document\"]")
-            await click(passage.0, passage.1, down: .leftMouseDown, up: .leftMouseUp)
-            let blockOpen = await wait(seconds: 2) { await js(model, "return !!document.querySelector('[data-role=\"block-editor\"]');") as? Bool == true }
-            let inBlock = await point(of: "select", in: "[data-role=\"block-editor\"]")
-            // As a person does: a double-click selects a word in the open block, then a right-click on it.
+            // Source: Command-E opens it, then a real double-click, right-click and Control-click in the field.
+            await key(14, "e", flags: [.command])
+            let blockOpen = await wait(seconds: 2) { await surfaceShown(model) == "source" }
+            let word = await sourceRect(model, "select")
+            let inBlock = word.count == 4 ? ((word[0] + word[2]) / 2, (word[1] + word[3]) / 2) : (-1.0, -1.0)
+            // As a person does: a double-click selects a word in the field, then a right-click on it.
             await click(inBlock.0, inBlock.1, down: .leftMouseDown, up: .leftMouseUp, count: 1)
             await click(inBlock.0, inBlock.1, down: .leftMouseDown, up: .leftMouseUp, count: 2)
-            let selectedWord = await js(model, "return getSelection().toString();") as? String ?? ""
+            let selectedWord = await sourceField(model).selected
             await click(inBlock.0, inBlock.1, down: .rightMouseDown, up: .rightMouseUp)
             let blockMenu = await menu()
             await escape()
             let blockMenuClosed = await menu()
-            let stillOpen = await js(model, "return !!document.querySelector('[data-role=\"block-editor\"]');") as? Bool == true
+            let stillOpen = await surfaceShown(model) == "source"
             await click(inBlock.0, inBlock.1, down: .leftMouseDown, up: .leftMouseUp, flags: [.control])
             let controlMenu = await menu()
             await escape()
             let blockItems = blockMenu.count == 3 ? blockMenu[2].split(separator: " ").map(String.init) : []
             let controlItems = controlMenu.count == 3 ? controlMenu[2].split(separator: " ").map(String.init) : []
-            let blockOK = blockOpen && selectedWord == "select" && blockMenu.first == "open" && ["cut", "copy", "paste", "bold"].allSatisfy(blockItems.contains) && blockMenuClosed.first == "hidden" && stillOpen
-            let controlOK = controlMenu.first == "open" && controlItems.contains("paste") && controlItems.contains("bold")
+            let blockOK = blockOpen && selectedWord == "select" && blockMenu.first == "open" && ["cut", "copy", "paste", "ask"].allSatisfy(blockItems.contains) && blockMenuClosed.first == "hidden" && stillOpen
+            let controlOK = controlMenu.first == "open" && controlItems.contains("paste")
             await editor.closeViews()
             await model.close()
             // Real events reach the page, yet the reader never became the active app or the system's
             // key window, so a person's typing elsewhere neither reached the check nor was taken by it.
             let focusKept = focusTaken.count == 0 && !NSApp.isActive && NSApp.keyWindow == nil
             let pass = findWasOpen && findClosed && readingOK && blockOK && controlOK && focusKept
-            return .init(name: name, pass: pass, detail: "person's focus kept \(focusKept) (activations and key windows: \(focusTaken.count)); find open \(findWasOpen), closed by Escape \(findClosed); reading menu \(opened), Down \(first), Down \(second), Up \(back), Escape \(closed); block open \(blockOpen), double-click selected '\(selectedWord)', right-click in block \(blockMenu), Escape \(blockMenuClosed), block still open \(stillOpen); Control-click in block \(controlMenu)")
+            return .init(name: name, pass: pass, detail: "person's focus kept \(focusKept) (activations and key windows: \(focusTaken.count)); find open \(findWasOpen), closed by Escape \(findClosed); reading menu \(opened), Down \(first), Down \(second), Up \(back), Escape \(closed); Command-E opened Source \(blockOpen), double-click selected '\(selectedWord)', right-click in the field \(blockMenu), Escape \(blockMenuClosed), Source still open \(stillOpen); Control-click in the field \(controlMenu)")
         } catch { return .init(name: name, pass: false, detail: "\(error)") }
     }
 
-    /// An open block right under the bar, then a person's real double-click on a word in its first
+    /// A passage right under the bar, then a person's real double-click on a word in its first
     /// line: the selection strip must leave the selected line visible (below it, as the bar leaves
     /// no room above), and a real right-click on the selected word must open the page menu, not
-    /// land on the strip. Checked at 452 and 775 pt.
+    /// land on the strip. Checked at 452 and 775 pt, in Read and in the Source field.
     func stripUnderBar(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "selection-strip-clears-selection-under-bar"
         let filler = (1...30).map { "Filler paragraph \($0) keeps the page long enough to scroll." }.joined(separator: "\n\n")
         let source = "# Strip\n\nWork with the agent\n\nHuman passage with words to select and edit near the top edge.\n\n\(filler)\n"
         var results: [String] = []
         var pass = true
-        for width in [452.0, 775.0] {
+        for (width, inSource) in [(452.0, false), (775.0, false), (452.0, true), (775.0, true)] {
+            let place = "\(Int(width)) \(inSource ? "Source" : "Read")"
             do {
                 let state = ReadingStateStore(directory: nil)
-                let file = workspace.appendingPathComponent("strip-\(Int(width)).md")
+                let file = workspace.appendingPathComponent("strip-\(Int(width))-\(inSource).md")
                 try Data(source.utf8).write(to: file)
                 let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
-                let editor = EditorWorkspace(directory: workspace.appendingPathComponent("strip-\(Int(width))-drafts"), store: nil)
+                let editor = EditorWorkspace(directory: workspace.appendingPathComponent("strip-\(Int(width))-\(inSource)-drafts"), store: nil)
                 editor.add(DraftRecord(source: source))
                 let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
                 defer { withExtendedLifetime(surface) {} }
@@ -2152,41 +2214,55 @@ struct Context {
                     """, ["selector": selector, "text": text]) as? [Double] ?? []
                     return value.count == 2 ? (value[0], value[1]) : (-1, -1)
                 }
-                await model.sendCommand("toggleLock", args: ["lock": "writing"])
-                _ = await js(model, "await new Promise(r => setTimeout(r, 200)); return true;")
-                let passage = await point(of: "Human passage", in: "[data-role=\"document\"]")
-                await click(passage.0, passage.1, down: .leftMouseDown, up: .leftMouseUp)
-                // The open block's top right under the bar, as in a person's scrolled page.
-                let placed = await js(model, """
-                const block = document.querySelector('[data-role="block-editor"]');
-                if (!block) return -1;
-                const page = document.querySelector('[data-role="scroller"]'), bar = document.querySelector('.bar');
-                page.scrollTop += block.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - 6;
+                if inSource { await openSource(model) }
+                // The passage's top right under the bar, as in a person's scrolled page or field.
+                func passageTop() async -> Double {
+                    if inSource { let r = await sourceRect(model, "Human passage"); return r.count == 4 ? r[1] : -1 }
+                    let p = await point(of: "Human passage", in: "[data-role=\"document\"]")
+                    return await js(model, "return document.elementFromPoint(x, y)?.closest('[data-block]')?.getBoundingClientRect().top ?? -1;", ["x": p.0, "y": p.1]) as? Double ?? -1
+                }
+                let top = await passageTop()
+                // The chrome is the command bar and, with the Source editor, the place line below it.
+                let barBottom = await js(model, "const line = document.getElementById('place-line'); return Math.max(document.querySelector('.bar').getBoundingClientRect().bottom, line && !line.hidden ? line.getBoundingClientRect().bottom : 0);") as? Double ?? 0
+                _ = await js(model, """
+                const scroller = field ? document.getElementById('source-input') : document.querySelector('[data-role="scroller"]');
+                scroller.scrollTop += by;
                 await new Promise(r => setTimeout(r, 200));
-                return block.getBoundingClientRect().top - bar.getBoundingClientRect().bottom;
-                """) as? Double ?? -1
-                let word = await point(of: "words", in: "[data-role=\"block-editor\"]")
+                return true;
+                """, ["field": inSource, "by": top - barBottom - 6])
+                let placed = await passageTop() - barBottom
+                let word: (Double, Double)
+                if inSource {
+                    let r = await sourceRect(model, "words")
+                    word = r.count == 4 ? ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2) : (-1, -1)
+                } else { word = await point(of: "words", in: "[data-role=\"document\"]") }
                 await click(word.0, word.1, down: .leftMouseDown, up: .leftMouseUp, count: 1)
                 await click(word.0, word.1, down: .leftMouseDown, up: .leftMouseUp, count: 2)
+                let selectedRect = inSource ? await sourceRect(model, "words") : []
                 let geometry = await js(model, """
                 await new Promise(r => setTimeout(r, 200));
-                const s = getSelection(); if (!s.rangeCount) return {};
-                const r = s.getRangeAt(0).getBoundingClientRect();
+                const f = document.getElementById('source-input');
+                let text, r;
+                if (field) { text = f.value.slice(f.selectionStart, f.selectionEnd); r = { top: rect[1], bottom: rect[3] }; }
+                else { const s = getSelection(); if (!s.rangeCount) return {}; text = s.toString(); r = s.getRangeAt(0).getBoundingClientRect(); }
                 const strip = document.querySelector('[data-role="selection-strip"]'), t = strip.getBoundingClientRect();
-                const hit = document.elementFromPoint(\(word.0), \(word.1));
-                return { text: s.toString(), open: strip.hasAttribute('data-open'), selection: [r.top, r.bottom], strip: [t.top, t.bottom], hitStrip: strip.contains(hit), bar: document.querySelector('.bar').getBoundingClientRect().bottom };
-                """) as? [String: Any] ?? [:]
+                const hit = document.elementFromPoint(x, y);
+                return { text, open: strip.hasAttribute('data-open'), selection: [r.top, r.bottom], strip: [t.top, t.bottom], hitStrip: strip.contains(hit), bar: document.querySelector('.bar').getBoundingClientRect().bottom };
+                """, ["field": inSource, "rect": selectedRect.count == 4 ? selectedRect : [0, 0, 0, 0], "x": word.0, "y": word.1]) as? [String: Any] ?? [:]
                 let selection = geometry["selection"] as? [Double] ?? [0, 0], strip = geometry["strip"] as? [Double] ?? [0, 0]
-                let clear = geometry["open"] as? Bool == true && (strip[1] <= selection[0] || strip[0] >= selection[1]) && geometry["hitStrip"] as? Bool == false
+                // Read shows the strip clear of the selection. Source shows no strip over the field.
+                let clear = inSource
+                    ? geometry["open"] as? Bool == false
+                    : geometry["open"] as? Bool == true && (strip[1] <= selection[0] || strip[0] >= selection[1]) && geometry["hitStrip"] as? Bool == false
                 await click(word.0, word.1, down: .rightMouseDown, up: .rightMouseUp)
                 let menu = await js(model, "const m = document.querySelector('[data-role=\"context-menu\"]'); return m.hidden ? [] : [...m.querySelectorAll('.item')].map(i => i.dataset.id);") as? [String] ?? []
-                let menuOK = menu.first == "ask" && menu.contains("cut") && menu.contains("bold")
+                let menuOK = inSource ? menu.contains("ask") && menu.contains("cut") : menu.first == "ask" && menu.contains("copy")
                 await editor.closeViews()
                 await model.close()
                 let ok = abs(placed) < 8 && geometry["text"] as? String == "words" && clear && menuOK
                 pass = pass && ok
-                results.append("\(Int(width)): block under bar by \(placed); selected '\(geometry["text"] ?? "")'; selection \(selection), strip \(strip) open \(geometry["open"] ?? "?"), word under strip \(geometry["hitStrip"] ?? "?"); right-click menu \(menu)")
-            } catch { pass = false; results.append("\(Int(width)): \(error)") }
+                results.append("\(place): passage under bar by \(placed); selected '\(geometry["text"] ?? "")'; selection \(selection), strip \(strip) open \(geometry["open"] ?? "?"), word under strip \(geometry["hitStrip"] ?? "?"); right-click menu \(menu)")
+            } catch { pass = false; results.append("\(place): \(error)") }
         }
         return .init(name: name, pass: pass, detail: results.joined(separator: "; "))
     }
@@ -2195,7 +2271,7 @@ struct Context {
     /// the start of the next block or between blocks. Every such selection must still give the
     /// strip, the selection menu and an ask about exactly that paragraph: a paragraph before a
     /// heading, a paragraph before another paragraph, and a paragraph whose passage holds an
-    /// earlier ask's underline. Reading and Writing.
+    /// earlier ask's underline. Read only: Source is one native text field with no rendered blocks.
     func tripleClickSelection(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "triple-click-selection-before-heading-and-earlier-ask"
         let first = "One new observation from the release test: in Read mode of an edited document, Command-F now opens the reader's Find bar, but\nkeyboard focus did not move into its field (twice in one trial). A click into the field works. This is not fixed yet."
@@ -2290,12 +2366,6 @@ struct Context {
             let askedOK = underlined > 0 && passes(asked, first)
             pass = pass && askedOK
             results.append("reading after an earlier ask (underline ranges \(underlined)): \(asked)")
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
-            _ = await js(model, "await new Promise(r => setTimeout(r, 200)); return true;")
-            let writing = await tripleClick("One new observation")
-            let writingOK = (writing["strip"] as? Int ?? 0) > 0 && (writing["menu"] as? [String] ?? []).first == "ask"
-            pass = pass && writingOK
-            results.append("writing before heading: \(writing)")
             await editor.closeViews()
             await model.close()
         } catch { pass = false; results.append("\(error)") }
@@ -2320,24 +2390,9 @@ struct Context {
                 defer { withExtendedLifetime(owner) {} }
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
                 try await prepareActiveDraft(editor, on: model, source: source)
-                await model.sendCommand("toggleLock", args: ["lock": "writing"])
-                let inserted = await js(model, """
-                const block = [...document.querySelectorAll('[data-role="document"] [data-block]')].find(b => b.textContent.trim() === 'alpha');
-                if (!block) return false;
-                const rect = block.getBoundingClientRect();
-                const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + 4, clientY: rect.top + rect.height / 2 };
-                block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-                block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-                block.dispatchEvent(new MouseEvent('click', point));
-                await new Promise(resolve => setTimeout(resolve, 0));
-                const editor = document.querySelector('[data-role="block-editor"]');
-                if (!editor) return false;
-                editor.focus();
-                const range = document.createRange(); range.selectNodeContents(editor); range.collapse(false);
-                const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
-                document.execCommand('insertText', false, ' 👩🏽‍💻 e\\u0301');
-                return true;
-                """) as? Bool == true
+                // Source: one input of the field with an emoji sequence and a combining accent.
+                let opened = await openSource(model)
+                let inserted = await typeInSource(model, after: "alpha", " 👩🏽‍💻 e\u{301}") && opened
                 let expected = source.replacingOccurrences(of: "alpha", with: "alpha 👩🏽‍💻 e\u{301}")
                 let mirrored = await wait(seconds: 3) { Data(model.source.utf8) == Data(expected.utf8) }
                 await model.sendCommand("undo")
@@ -2345,8 +2400,11 @@ struct Context {
                 await model.sendCommand("redo")
                 let redone = await wait(seconds: 3) { Data(model.source.utf8) == Data(expected.utf8) }
                 let ownerExact = editor.active.map { Data($0.text.source.utf8) == Data(expected.utf8) } == true
-                pass = pass && inserted && mirrored && undone && redone && ownerExact
-                details.append("case \(index): typed \(inserted), mirror \(mirrored), Undo \(undone), Redo \(redone), owner \(ownerExact)")
+                // The field shows the source with one line break unit for each CR, LF or CRLF.
+                let display = expected.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+                let fieldExact = await sourceField(model).value == display
+                pass = pass && inserted && mirrored && undone && redone && ownerExact && fieldExact
+                details.append("case \(index): typed in Source \(inserted), mirror \(mirrored), Undo \(undone), Redo \(redone), owner \(ownerExact), field \(fieldExact)")
                 await editor.closeViews()
                 await model.close()
             }
@@ -2727,8 +2785,9 @@ struct Context {
     /// wide pane the long code block and the table reach past the paragraph by the same amount on both
     /// sides and stay inside the page, and the short code block keeps the paragraph's width. A narrow
     /// pane keeps every block at the paragraph's width. In both, the first character of a code line
-    /// starts at the code's edge. Writing in the wide block keeps its width, and closing the editor
-    /// leaves no editor style on the block.
+    /// starts at the code's edge. In Source a wide code line wraps inside the field, typing keeps the
+    /// field's width, and the page never scrolls sideways; back in Read the block keeps its wide
+    /// geometry with no editor style.
     func wideBlocks(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "wide-code-and-tables"
         do {
@@ -2794,46 +2853,32 @@ struct Context {
                 var writing = "not exercised"
                 var writingHolds = true
                 if width >= 1000 {
-                    await model.sendCommand("toggleLock", args: ["lock": "writing"])
-                    let opened = await js(model, """
-                    const block = [...document.querySelectorAll('[data-role="document"] > [data-block]')].filter(b => b.dataset.type === 'code')[0];
-                    const before = block.getBoundingClientRect().width;
-                    const rect = block.getBoundingClientRect();
-                    const point = { bubbles: true, cancelable: true, button: 0, clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
-                    block.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, pointerType: 'mouse', isPrimary: true }));
-                    block.dispatchEvent(new PointerEvent('pointerup', { ...point, pointerType: 'mouse', isPrimary: true }));
-                    block.dispatchEvent(new MouseEvent('click', point));
-                    await new Promise(resolve => setTimeout(resolve, 0));
-                    const editor = document.querySelector('[data-role="block-editor"]');
-                    if (!editor) return { opened: false };
-                    const opened = editor.getBoundingClientRect().width;
-                    editor.focus();
-                    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-                    let node = walker.nextNode();
-                    while (node && !node.data.includes('boolean')) node = walker.nextNode();
-                    if (!node) return { opened: false };
-                    const range = document.createRange(); range.setStart(node, node.data.indexOf('boolean') + 7); range.collapse(true);
-                    getSelection().removeAllRanges(); getSelection().addRange(range);
-                    document.execCommand('insertText', false, 's');
-                    await new Promise(resolve => setTimeout(resolve, 0));
-                    return { opened: true, before, during: opened, typed: editor.getBoundingClientRect().width };
-                    """) as? [String: Any] ?? [:]
+                    // Source: a wide code line wraps inside the field, typing keeps the field's width,
+                    // and Read afterwards shows the block at its wide geometry with no editor style.
+                    let opened = await openSource(model)
+                    let fieldShape = """
+                    const f = document.getElementById('source-input');
+                    return [f.getBoundingClientRect().width, f.scrollWidth - f.clientWidth, document.scrollingElement.scrollWidth - innerWidth];
+                    """
+                    let before = await js(model, fieldShape) as? [Double] ?? []
+                    let typed = await typeInSource(model, after: "consumers: boolean", "s")
                     let edited = source.replacingOccurrences(of: "consumers: boolean", with: "consumers: booleans")
                     let mirrored = await wait(seconds: 3) { Data(model.source.utf8) == Data(edited.utf8) }
-                    _ = await js(model, "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true;")
-                    let closed = await wait(seconds: 3) {
-                        await js(model, "return !document.querySelector('[data-role=\"block-editor\"]');") as? Bool == true
-                    }
+                    let during = await js(model, fieldShape) as? [Double] ?? []
+                    let fieldHolds = before.count == 3 && during.count == 3 && before[0] > 0 && abs(before[0] - during[0]) <= 0.5
+                        && [before, during].allSatisfy { $0[1] <= 1 && $0[2] <= 1 }
+                    let closed = await closeSource(model)
+                    let again = await js(model, geometry) as? [String: Any] ?? [:]
+                    let longAfter = again["long"] as? [Double] ?? [], pAfter = again["paragraph"] as? [Double] ?? [], pageAfter = again["page"] as? [Double] ?? []
                     let after = await js(model, """
                     const block = [...document.querySelectorAll('[data-role="document"] > [data-block]')].filter(b => b.dataset.type === 'code')[0];
-                    return { style: block.getAttribute('style') ?? '', whiteSpace: getComputedStyle(block).whiteSpace, width: block.getBoundingClientRect().width };
+                    return { style: block.getAttribute('style') ?? '', whiteSpace: getComputedStyle(block).whiteSpace };
                     """) as? [String: Any] ?? [:]
-                    let before = opened["before"] as? Double ?? -1
-                    let kept = [opened["during"], opened["typed"]].allSatisfy { abs(($0 as? Double ?? 0) - before) <= 0.5 }
                     let style = after["style"] as? String ?? "unavailable"
                     let cleared = style.range(of: #"^--need: [0-9.]+rem;?$"#, options: .regularExpression) != nil && after["whiteSpace"] as? String == "normal"
-                    writingHolds = opened["opened"] as? Bool == true && kept && mirrored && closed && cleared
-                    writing = "opened \(opened["opened"] as? Bool == true), width before \(before) during \(opened["during"] ?? "none") typed \(opened["typed"] ?? "none"), mirrored \(mirrored), closed \(closed), style after '\(style)' white-space \(after["whiteSpace"] ?? "none") width \(after["width"] ?? "none")"
+                    let wideAgain = reaches(longAfter, past: pAfter, inside: pageAfter) && again["sideways"] as? Bool == false
+                    writingHolds = opened && typed && mirrored && fieldHolds && closed && cleared && wideAgain
+                    writing = "Source opened \(opened), typed \(typed), mirrored \(mirrored), field [width, sideways overflow, page overflow] \(before) -> \(during); Read again \(closed), long \(longAfter), style '\(style)' white-space \(after["whiteSpace"] ?? "none")"
                 }
                 await model.close()
                 pass = pass && edgesHold && codeEdge && contained && writingHolds
@@ -3070,39 +3115,33 @@ struct Context {
                 """) as? [Any] ?? []
             let keyed = keys.count == 5 && keys[0] as? String == "YAML / TOML" && keys[1] as? Bool == false && keys[2] as? String == "text"
                 && keys[3] as? Bool == true && keys[4] as? Int == 0
-            // Editing a rendered view opens its block at the first character of the code: by a click
-            // in Writing, and by Edit Here, which returns to Reading when the block closes.
-            let editorCaret = """
-                const editor = document.querySelector('[data-role="block-editor"]'), selection = getSelection();
-                return editor && selection.anchorNode ? [editor.textContent.slice(0, 11), reader.sourceModel.offset(editor, selection.anchorNode, selection.anchorOffset)] : [];
-                """
+            // Edit Here on a rendered view opens Source with the caret at the start of its block; a
+            // click on the view in Read opens nothing; Escape returns to Read.
             let showRendered = "document.querySelectorAll('figure.code')[1].querySelector('[data-role=\"code-show-rendered\"]').click(); return true;"
             _ = await js(model, showRendered)
             _ = await wait(seconds: 3) { (await js(model, "return document.querySelectorAll('figure.code')[1].hasAttribute('data-rendered');") as? Bool) == true }
-            await model.sendCommand("toggleLock", args: ["lock": "writing"])
-            _ = await js(model, """
+            let clickedOpen = await js(model, """
                 getSelection().removeAllRanges();
                 const p = document.querySelector('[data-role="code-rendered"] p'), r = p.getBoundingClientRect();
                 p.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, clientX: r.left + 4, clientY: r.top + r.height / 2 }));
-                return true;
-                """)
-            let clickedOpen = await js(model, editorCaret) as? [Any] ?? []
-            await model.sendCommand("escape")
-            await model.sendCommand("toggleLock", args: ["lock": "reading"])
-            _ = await wait(seconds: 3) { (await js(model, "return !document.querySelector('[data-role=\"block-editor\"]') && !!document.querySelector('[data-role=\"code-rendered\"] p');") as? Bool) == true }
+                await new Promise(r => setTimeout(r, 100));
+                return [document.getElementById('app').dataset.surface ?? '', !!document.querySelector('[data-role="block-editor"]')];
+                """) as? [Any] ?? []
             _ = await js(model, """
                 const p = document.querySelector('[data-role="code-rendered"] p'), r = p.getBoundingClientRect();
                 p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: r.left + 4, clientY: r.top + r.height / 2 }));
                 document.querySelector('[data-role="context-menu"] [data-id="editHere"]').click();
                 return true;
                 """)
-            let menuOpen = await js(model, editorCaret) as? [Any] ?? []
+            let sourceOpened = await wait(seconds: 3) { await surfaceShown(model) == "source" }
+            let menuOpen = await js(model, "const f = document.getElementById('source-input'); return [f.selectionStart, f.selectionEnd, f.value.indexOf('```markdown')];") as? [Int] ?? []
             await model.sendCommand("escape")
-            let backToReading = await wait(seconds: 3) { (await js(model, "return document.getElementById('app').dataset.mode;") as? String) == "reading" }
-            let edits = [clickedOpen, menuOpen].allSatisfy { $0.count == 2 && $0[0] as? String == "```markdown" && $0[1] as? Int == 12 } && backToReading
+            let backToReading = await wait(seconds: 3) { await js(model, "const app = document.getElementById('app'); return app.dataset.mode === 'reading' && app.dataset.surface === 'read';") as? Bool == true }
+            let edits = clickedOpen.count == 2 && clickedOpen[0] as? String == "read" && clickedOpen[1] as? Bool == false
+                && sourceOpened && menuOpen.count == 3 && menuOpen[2] > 0 && menuOpen[0] == menuOpen[2] && menuOpen[1] == menuOpen[2] && backToReading
             let pass = syntax && plain == 0 && switcher == [true, false] && rendered && linkRefused && copied && cleanCopy && label?.count == 0 && found?.count == 1
                 && revealed && keyed && edits && model.snapshot?.source == source
-            return .init(name: name, pass: pass, detail: "chosen syntax: \(chosen); plain spans: \(plain ?? -1); view switch hidden: \(switcher); rendered: \(view); link refused: \(linkRefused); copy exact: \(copied); selected text \(selected.debugDescription); find of a label: \(label?.count ?? -1); find count: \(found?.count ?? -1); source revealed: \(revealed); menu keys: \(keys); click edit: \(clickedOpen); Edit Here: \(menuOpen); back to Reading: \(backToReading)")
+            return .init(name: name, pass: pass, detail: "chosen syntax: \(chosen); plain spans: \(plain ?? -1); view switch hidden: \(switcher); rendered: \(view); link refused: \(linkRefused); copy exact: \(copied); selected text \(selected.debugDescription); find of a label: \(label?.count ?? -1); find count: \(found?.count ?? -1); source revealed: \(revealed); menu keys: \(keys); click in Read [surface, block editor]: \(clickedOpen); Edit Here opened Source \(sourceOpened) [caret start, end, block start]: \(menuOpen); Escape back to Read: \(backToReading)")
         } catch {
             return .init(name: name, pass: false, detail: String(describing: error))
         }

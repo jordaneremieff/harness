@@ -34,14 +34,12 @@ import Testing
         let base = try revision(1, source: "A\n" + lines + "Z", in: run)
         let local = "L\n" + lines + "X"
         let remote = try revision(2, source: "A\nR\n" + lines + "Z", in: run)
-        let workspace = EditorWorkspace(directory: run.root.appendingPathComponent("drafts"), store: run.store, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: run.root.appendingPathComponent("drafts"), store: run.store)
         workspace.add(DraftRecord(title: "Paper", source: local, destination: .published(base), savedSource: "A\n" + lines + "Z"))
         let document = try #require(workspace.active)
         await workspace.receiveExternalChange(document)
         let conflict = try #require(document.session.record.conflict)
         #expect(conflict.message.contains("safe merge limit") && conflict.revision == 2 && conflict.digest == remote.digest)
-        workspace.schedulePersistence(document)
-        await document.persistenceTask?.value
         #expect(document.session.destinationSaveError == nil && document.session.record.pendingPublication == nil)
         #expect(await document.session.persist())
         let draft = try await workspace.drafts.load(id: document.session.record.id, branch: document.session.record.branch)

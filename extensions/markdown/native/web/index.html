@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="styles/page.css">
 <link rel="stylesheet" href="styles/document.css">
 <link rel="stylesheet" href="styles/components.css">
+<link rel="stylesheet" href="styles/source.css">
 <script defer src="app/host/native.js"></script>
 <script defer src="app/core/exact.js"></script>
 <script defer src="app/core/source-model.js"></script>
@@ -17,6 +18,7 @@
 <script defer src="app/core/controller.js"></script>
 <script defer src="app/core/render-html.js"></script>
 <script defer src="app/ui/highlight.js"></script>
+<script defer src="app/editor/source-editor.js"></script>
 <script defer src="app/editor/block-editor.js"></script>
 <script defer src="app/ui/logic.js"></script>
 <script defer src="app/ui/dom.js"></script>
@@ -29,6 +31,7 @@
 <script defer src="app/ui/views.js"></script>
 <script defer src="app/ui/menu.js"></script>
 <script defer src="app/ui/code-views.js"></script>
+<script defer src="app/ui/source-view.js"></script>
 <script defer src="app/ui/interface.js"></script>
 <script defer src="app/main.js"></script>
 </head>
@@ -40,6 +43,12 @@
   <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Contents width" aria-valuemin="120" aria-valuemax="460" aria-valuenow="252" tabindex="0"></div>
   <div class="scrim" id="scrim"></div>
   <main class="page" id="page" data-role="scroller"><article class="doc" id="doc" data-role="document" aria-label="Document"></article></main>
+  <section class="source" id="source" data-role="source-editor" aria-label="Markdown source" hidden>
+   <div class="source-frame" data-role="source-frame">
+    <pre class="source-highlight" id="source-highlight" data-role="source-highlight" aria-hidden="true"></pre>
+    <textarea class="source-input" id="source-input" data-role="source-input" aria-label="Markdown source" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" wrap="soft"></textarea>
+   </div>
+  </section>
  </div>
  <div class="notices" id="notices" aria-live="polite"></div>
  <div class="seltools" id="seltools" data-role="selection-strip" role="toolbar" aria-label="Selection"></div>

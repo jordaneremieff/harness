@@ -19,13 +19,10 @@ final class WorkingDocument: Identifiable {
     @ObservationIgnored private var checkRequested = false
     @ObservationIgnored private(set) var closed = false
     var readingDraft = false
-    @ObservationIgnored var onPersistenceNeeded: (() -> Void)?
     @ObservationIgnored var onExternalChange: (() async -> Void)?
     @ObservationIgnored var onResolverChange: (() -> Void)?
-    @ObservationIgnored var persistenceTask: Task<Void, Never>?
-    @ObservationIgnored var persistenceRequested = false
     var visible = false
-    var stagingImages = false { didSet { if !stagingImages { onPersistenceNeeded?() } } }
+    var stagingImages = false
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var baseResolver: any AssetResolving = NoAssetResolver()
     @ObservationIgnored var resolverTask: Task<Void, Never>?
@@ -50,9 +47,8 @@ final class WorkingDocument: Identifiable {
             let changed = snapshot.generation != self.session.record.generation
             self.session.receive(source: snapshot.source, generation: snapshot.generation,
                                  selection: .init(location: snapshot.selectedRange.location, length: snapshot.selectedRange.length), markedText: snapshot.hasMarkedText)
-            if changed {
-                self.onPersistenceNeeded?()
-                if !self.previewIsHost { self.preview.invalidateDraftPreview(); self.schedulePreview() }
+            if changed, !self.previewIsHost {
+                self.preview.invalidateDraftPreview(); self.schedulePreview()
             }
         }
         observeBase()
@@ -134,7 +130,7 @@ final class WorkingDocument: Identifiable {
     }
 
     func close() async {
-        closed = true; checkTask?.cancel(); externalUpdateTask?.cancel(); persistenceTask?.cancel(); updates.stop()
+        closed = true; checkTask?.cancel(); externalUpdateTask?.cancel(); updates.stop()
         previewTask?.cancel(); resolverTask?.cancel()
         if !previewIsHost { await preview.close() }
     }
@@ -208,7 +204,6 @@ final class EditorWorkspace {
     }
     @ObservationIgnored var onClose: (() -> Void)?
     @ObservationIgnored var onRelease: (() -> Void)?
-    let automaticallySaves: Bool
     var active: WorkingDocument? {
         guard reading == nil, !libraryVisible, publishedLibrary == nil else { return nil }
         return documents.first { $0.id == selected }
@@ -244,8 +239,7 @@ final class EditorWorkspace {
     }
     var selectedStore: String?
 
-    init(directory: URL, store: String?, automaticallySaves: Bool = false) {
-        self.automaticallySaves = automaticallySaves
+    init(directory: URL, store: String?) {
         drafts = DraftStore(directory: directory); selectedStore = store
         reviewComments = ReaderReviewComments(directory: directory.deletingLastPathComponent().appendingPathComponent("Reviews"))
         assetDirectory = directory.deletingLastPathComponent().appendingPathComponent("EditorAssets")
@@ -271,15 +265,9 @@ final class EditorWorkspace {
     func add(_ record: DraftRecord, liveIdentity: UUID? = nil, pagePromotion: Bool = false, resolver: (any AssetResolving)? = nil) {
         guard pagePromotion ? allowAction("opening another document") : allowNavigation("opening another document") else { return }
         let document = WorkingDocument(record: record, drafts: drafts, id: liveIdentity ?? UUID(), hostModel: webHostModel, resolver: resolver)
-        document.onPersistenceNeeded = { [weak self, weak document] in
+        document.onExternalChange = { [weak self, weak document] in
             guard let self, let document else { return }
-            self.schedulePersistence(document)
-        }
-        if automaticallySaves {
-            document.onExternalChange = { [weak self, weak document] in
-                guard let self, let document else { return }
-                await self.receiveExternalChange(document)
-            }
+            await self.receiveExternalChange(document)
         }
         document.onApply = { [weak self, weak document] edits, generation in
             guard let self, let document else { return false }
@@ -596,8 +584,8 @@ final class EditorWorkspace {
             notice = "A review draft is not saved. Keep this pane open and retry Close after the draft is saved."
             return false
         }
-        // The deadline bounds destination writes, not private recovery. A timed-out caller
-        // resumes editing and invalidates this attempt while the page flush is suspended.
+        // Close only retains private recovery. A timed-out caller resumes editing and invalidates
+        // this attempt while the page flush is suspended.
         guard closePreparation == attempt, !closing, !Task.isCancelled else { return false }
         guard !pageBusy, !pageChangeInProgress, !liveApplyInProgress else {
             notice = "Finish the current edit before closing the workspace."
@@ -618,30 +606,16 @@ final class EditorWorkspace {
         restoreWindowInput = pauseWindowInput?()
         closing = true
 
+        // Destination writes belong to explicit Save or Save As. Close starts none. It waits, within
+        // the deadline, only for a Save the person already started, so its receipt can settle. A Save
+        // still running at the deadline stays recoverable: a publication keeps its pending
+        // invocation for the next explicit Save, and the draft keeps the unsaved text.
+        while documents.contains(where: { $0.session.saving }), DispatchTime.now() < saveDeadline,
+              closePreparation == attempt, closing, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         guard await retainAll(), closePreparation == attempt, closing, !Task.isCancelled else {
             if closePreparation == attempt, closing { refuseClose("Draft recovery failed. This window remains open. Retry Close after recovery succeeds.") }
-            return false
-        }
-        let pending = documents.filter(needsDestinationSaveBeforeClose)
-        guard !pending.isEmpty else { return await confirmClose(attempt) }
-        let saved = Flag(), proceed = Flag(true)
-        let finished = await PaneHost.run(until: saveDeadline) {
-            for document in pending {
-                guard proceed.value, self.closePreparation == attempt, self.closing, DispatchTime.now() < saveDeadline else { return }
-                if document.session.saving { await document.persistenceTask?.value }
-                guard proceed.value, self.closePreparation == attempt, self.closing, DispatchTime.now() < saveDeadline else { return }
-                if self.needsAutomaticSave(document), !document.session.saving,
-                   document.session.record.conflict == nil {
-                    await self.saveDestination(document, duringClose: true)
-                }
-            }
-            guard proceed.value, self.closePreparation == attempt, self.closing else { return }
-            saved.value = await self.retainAll() && !self.documents.contains(where: self.needsDestinationSaveBeforeClose)
-        }
-        proceed.value = false
-        guard closePreparation == attempt else { return false }
-        guard finished, saved.value else {
-            refuseClose("The destination save did not finish. Your edits are in Drafts. This window remains open.")
             return false
         }
         return await confirmClose(attempt)
@@ -656,10 +630,6 @@ final class EditorWorkspace {
             return false
         }
         return true
-    }
-
-    private func needsDestinationSaveBeforeClose(_ document: WorkingDocument) -> Bool {
-        document.session.saving || (document.session.record.conflict == nil && needsAutomaticSave(document))
     }
 
     private func refuseClose(_ message: String) {
@@ -707,16 +677,16 @@ final class EditorWorkspace {
         }
     }
 
-    func saveDestination(_ document: WorkingDocument, duringClose: Bool = false) async {
+    func saveDestination(_ document: WorkingDocument) async {
         if document.session.record.pendingPublication == nil, case .file = document.session.record.destination {
-            await saveFile(document, duringClose: duringClose)
+            await saveFile(document)
         } else {
-            await savePublished(document, duringClose: duringClose)
+            await savePublished(document)
         }
     }
 
-    func saveFile(_ document: WorkingDocument, to url: URL? = nil, replacing existing: FileEditBase? = nil, duringClose: Bool = false) async {
-        guard duringClose ? closing : allowAction("saving", document: document) else { return }
+    func saveFile(_ document: WorkingDocument, to url: URL? = nil, replacing existing: FileEditBase? = nil) async {
+        guard allowAction("saving", document: document) else { return }
         if url != nil, document.session.record.pendingPublication != nil {
             document.session.setDestinationSaveError("The previous publication is unconfirmed. Use Save to reconcile it before Save As."); return
         }
@@ -749,26 +719,46 @@ final class EditorWorkspace {
             if url == nil, case FileSaveError.changed = error { document.session.setConflict(.init(message: String(describing: error))) }
             document.session.failSave(String(describing: error))
         }
-        if url == nil, automaticallySaves, document.session.record.conflict != nil { await receiveExternalChange(document) }
+        if url == nil, document.session.record.conflict != nil { await receiveExternalChange(document) }
     }
 
     func save() {
         guard allowAction("saving"), let document = active else { return }
-        Task {
-            if document.session.record.conflict != nil, document.session.record.pendingPublication == nil {
-                switch document.session.record.destination {
-                case .file, .published:
-                    await receiveExternalChange(document)
-                    guard document.session.record.conflict == nil, document.session.isDirty else { return }
-                case .copy, .scratchpad: break
-                }
-            }
-            await saveDestination(document)
-        }
+        Task { await save(document) }
     }
 
-    func savePublished(_ document: WorkingDocument, duringClose: Bool = false) async {
-        guard duringClose ? closing : allowAction("saving", document: document) else { return }
+    /// The outcome of one explicit Save, in the words the page shows.
+    struct SaveReceipt { var status: String; var message: String?; var revision: Int? }
+
+    /// One explicit Save of the document's current draft. It writes the snapshot captured when it
+    /// starts; typing during the write stays unsaved. A conflict first retries the merge.
+    @discardableResult func save(_ document: WorkingDocument) async -> SaveReceipt {
+        let session = document.session
+        if session.saving { return SaveReceipt(status: "failed", message: "A save is already running.") }
+        if session.record.conflict != nil, session.record.pendingPublication == nil {
+            switch session.record.destination {
+            case .file, .published:
+                await receiveExternalChange(document)
+                if let conflict = session.record.conflict { return SaveReceipt(status: "conflict", message: conflict.message) }
+                if !session.isDirty { return receipt(for: document, status: "clean") }
+            case .copy, .scratchpad: break
+            }
+        }
+        // A private draft without a saved destination counts as dirty, so its first Save still runs.
+        if session.record.pendingPublication == nil, !session.isDirty { return receipt(for: document, status: "clean") }
+        await saveDestination(document)
+        if let conflict = session.record.conflict { return SaveReceipt(status: "conflict", message: conflict.message) }
+        if let error = session.destinationSaveError { return SaveReceipt(status: "failed", message: error) }
+        return receipt(for: document, status: "saved")
+    }
+
+    private func receipt(for document: WorkingDocument, status: String) -> SaveReceipt {
+        let revision: Int? = if case .published(let base) = document.session.record.destination { base.revision } else { nil }
+        return SaveReceipt(status: status, revision: revision)
+    }
+
+    func savePublished(_ document: WorkingDocument) async {
+        guard allowAction("saving", document: document) else { return }
         guard let writer = PublicationClient.fromBundle() else {
             document.session.setDestinationSaveError(document.session.record.pendingPublication == nil
                 ? "The bundled library writer is unavailable. Rebuild the app or use Save As."
@@ -818,7 +808,7 @@ final class EditorWorkspace {
                 document.session.failSave(outcome.error?.message ?? "The save is unconfirmed. Retry Save to reconcile this invocation.")
             }
         } catch { document.session.failSave(String(describing: error)) }
-        if automaticallySaves, document.session.record.conflict != nil { await receiveExternalChange(document) }
+        if document.session.record.conflict != nil { await receiveExternalChange(document) }
     }
 
     private func acknowledge(_ outcome: PublicationOutcome, request: PublicationRequest, document: WorkingDocument) {
@@ -827,6 +817,5 @@ final class EditorWorkspace {
         document.session.finishSave(source: request.source, destination: .published(base))
         document.observeBase()
         loadResolver(base, document: document)
-        schedulePersistence(document)
     }
 }

@@ -237,6 +237,18 @@
 		);
 		ensure(optional(s.outlineWidth, number) && optional(s.outlineOpen, (v) => typeof v === "boolean"));
 	}
+	// The place of the document on disk, or the reason that it has none. The shape is closed.
+	function location(value: unknown) {
+		const l = object(value);
+		if (l.kind === "none") {
+			keys(l, ["kind", "reason"]);
+			ensure(string(l.reason, 1024));
+			return;
+		}
+		keys(l, ["kind", "path", "display", "revision"]);
+		ensure(one(l.kind, ["file", "revision"]) && wireText(l.path, 4200) && l.path.startsWith("/"));
+		ensure(string(l.display, 4200) && (l.kind === "revision" ? revision(l.revision) : l.revision === undefined));
+	}
 	function meta(value: unknown, complete: boolean) {
 		const m = object(value);
 		ensure((!complete && m.documentKey === undefined) || string(m.documentKey, 200));
@@ -248,6 +260,7 @@
 				string(m.digest, 200) &&
 				typeof m.capturedSource === "boolean",
 		);
+		if (m.location !== undefined) location(m.location);
 		ensure(Array.isArray(m.revisions));
 		for (const row of m.revisions) {
 			const r = object(row);
@@ -255,6 +268,7 @@
 		}
 	}
 	function documentMessage(m: Fields) {
+		ensure(optional(m.sourceEditor, (v) => v === 1));
 		ensure(typeof m.source === "string" && string(m.source, SOURCE, true) && integer(m.generation));
 		ensure(string(m.presentation, 200));
 		if (m.base !== undefined) {
@@ -322,6 +336,7 @@
 		"showSource",
 		"showLibrary",
 		"imageZoom",
+		"save",
 	];
 	function nativeCommand(m: Fields) {
 		ensure(one(m.name, pageCommands));
@@ -381,6 +396,8 @@
 			ensure(
 				one(m.state, ["saving", "saved", "retrying", "conflict"]) && optional(m.detail, (v) => string(v, 8192, true)),
 			);
+			// The unsaved state of the draft is additive; a host without it omits the field.
+			ensure(optional(m.dirty, (v) => typeof v === "boolean"));
 		},
 		command: nativeCommand,
 		notice(m) {
@@ -426,11 +443,14 @@
 		"readClipboard",
 		"setReviewComment",
 		"setReviewDraft",
+		"save",
 	];
 	function hostCommand(m: Fields) {
 		ensure(one(m.name, hostCommands));
 		const a = m.args === undefined ? {} : object(m.args);
 		if (m.name === "setReviewDraft") keys(m, ["v", "type", "id", "name", "args"]);
+		// Save takes no arguments, like the clipboard commands.
+		if (m.name === "save") ensure(Object.keys(a).length === 0);
 		const test = hostCommandValidators[String(m.name)];
 		if (test) test(a);
 	}
@@ -694,20 +714,32 @@
 			ensure(integer(expected) && m.version === expected + 1);
 		}
 	}
+	// An explicit Save answers with a receipt. The unsaved state of the draft still comes from saveState.
+	function validateSaveReceipt(m: Fields) {
+		ensure(optional(m.status, (v) => one(v, ["saved", "clean", "conflict", "failed"])));
+		ensure(optional(m.message, (v) => string(v, 8192, true)) && optional(m.revision, revision));
+	}
 	function commandReply(m: Fields, fields: Fields) {
 		if (fields.name === "setReviewDraft") return reviewDraftReceipt(m, fields);
-		if (fields.name === "setReviewComment")
-			ensure(one(m.status, ["commentSet", "stale", "busy", "error"]) && optional(m.message, (v) => string(v, 8192)));
+		if (fields.name === "save") validateSaveReceipt(m);
+		if (fields.name === "setReviewComment") commentReceipt(m);
 		if (fields.name === "pickImage") imageReply(m);
-		if (fields.name === "readClipboard")
-			ensure(
-				typeof m.text === "string" && encoder.encode(m.text).length <= SOURCE,
-				"Clipboard text exceeds its byte limit.",
-			);
+		if (fields.name === "readClipboard") clipboardText(m);
 		if (fields.name === "chooseStore") {
 			ensure(typeof m.changed === "boolean");
 			if (m.store !== undefined) store(m.store);
 		}
+	}
+	function commentReceipt(m: Fields) {
+		const message = optional(m.message, (v) => string(v, 8192));
+		ensure(one(m.status, ["commentSet", "stale", "busy", "error"]) && message);
+	}
+	// The text of a clipboard read keeps the document source bound.
+	function clipboardText(m: Fields) {
+		ensure(
+			typeof m.text === "string" && encoder.encode(m.text).length <= SOURCE,
+			"Clipboard text exceeds its byte limit.",
+		);
 	}
 	function promptReply(m: Fields) {
 		ensure(typeof m.accepted === "boolean" && optional(m.detail, (v) => string(v, 8192, true)));

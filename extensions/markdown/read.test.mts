@@ -648,7 +648,7 @@ test("proof reports its cap instead of claiming absence past the checked range",
 		});
 	}));
 
-test("proof waits only until the autosave deadline if no commit arrives", { timeout: 10000 }, () =>
+test("proof waits only until the save deadline if no commit arrives", { timeout: 10000 }, () =>
 	fixture(async (_root, store) => {
 		const proof = await proofFor(store, "not saved");
 		assert.deepEqual(await readStored(store, { proof: { ...proof, wait: true } }), {

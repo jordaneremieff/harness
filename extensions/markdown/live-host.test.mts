@@ -974,7 +974,7 @@ test("a pane closure notice names the closed and still connected panes", () => {
 	assert.match(several, /2 reader panes disconnected from this conversation/u);
 	assert.match(
 		several,
-		/second last reported published "Draft" \(md-123 base revision 2\): writing, unsaved, autosave conflict/u,
+		/second last reported published "Draft" \(md-123 base revision 2\): writing, unsaved, save conflict/u,
 	);
 	assert.match(several, /1 reader pane remained connected at that time/u);
 });

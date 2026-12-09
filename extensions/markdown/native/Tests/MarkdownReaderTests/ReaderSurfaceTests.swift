@@ -607,6 +607,25 @@ import Testing
         }
     }
 
+    @Test func documentEnvelopeAdvertisesTheNativeSourceEditorCapability() async throws {
+        try await withSurface { surface, model, drafts in
+            let workspace = EditorWorkspace(directory: drafts, store: nil)
+            surface.setWorkspace(workspace)
+            _ = try await model.page.callJavaScript("""
+            window.sourceEditorCapabilities = [];
+            const receive = reader.receive;
+            reader.receive = message => {
+                if (message.type === 'document') window.sourceEditorCapabilities.push(message.sourceEditor ?? null);
+                return receive(message);
+            };
+            return true;
+            """)
+            try await post("command", fields: ["name": "newDraft"], to: model)
+            let value = try await model.page.callJavaScript("return window.sourceEditorCapabilities.at(-1) ?? null;")
+            #expect(value as? Int == 1)
+        }
+    }
+
     @Test func thePageReceivesConflictAndRepeatedWorkspaceNotices() async throws {
         try await withSurface { surface, model, drafts in
             let workspace = EditorWorkspace(directory: drafts, store: nil)
@@ -641,6 +660,7 @@ import Testing
             document.session.setConflict(.init(message: conflict))
             let state = try await wait("saveState", "state", "conflict")
             #expect(state["detail"] as? String == conflict && state["presentation"] as? String == model.page.presentation)
+            #expect(state["dirty"] as? Bool == true)
             for count in 1...2 {
                 workspace.notice = "Finish your edit first."
                 _ = try await wait("notice", "text", "Finish your edit first.", count: count)

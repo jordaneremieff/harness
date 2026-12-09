@@ -516,7 +516,7 @@ public enum ReaderBridgeCodec {
             _ = try BridgeField.string(args, "commentId", limit: 39)
             try BridgeField.choice(args, "commentState", values: ["open", "closed"])
             guard try BridgeField.integer(args, "expectedVersion") > 0 else { throw ReaderBridgeError.invalid("expectedVersion") }
-        case "returnFocus", "newDraft", "chooseStore", "readClipboard", "showLatest":
+        case "returnFocus", "newDraft", "chooseStore", "readClipboard", "showLatest", "save":
             try BridgeField.keys(args, allowed: [])
         case "pickImage":
             try BridgeField.keys(args, allowed: ["generation", "range"])

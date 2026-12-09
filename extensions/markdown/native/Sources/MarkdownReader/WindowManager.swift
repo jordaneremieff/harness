@@ -95,7 +95,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
             if let record { editor.add(record) } else if newScratchpad { editor.newScratchpad() }
             editorWindow.orderFrontRegardless(); return editor
         }
-        let workspace = EditorWorkspace(directory: AppDelegate.stateDirectory().appendingPathComponent("Drafts"), store: store ?? state.selectedStoreRoot ?? defaultRoots.first, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: AppDelegate.stateDirectory().appendingPathComponent("Drafts"), store: store ?? state.selectedStoreRoot ?? defaultRoots.first)
         workspace.launchOrigin = origin
         if let record { workspace.add(record) } else if newScratchpad { workspace.newScratchpad() }
         let model = ReaderModel(reference: .file(path: "draft:" + (workspace.active?.session.record.id.uuidString ?? UUID().uuidString)), platform: platform, state: state)

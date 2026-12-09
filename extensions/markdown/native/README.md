@@ -45,9 +45,26 @@ receives the ordered choices and native stores the nearest step index.
 
 ## Reading, writing and collaboration
 
-See [Live collaboration](../README.md#live-collaboration) for the edit lock, tool
-receipts, claims, Ask controls and visible buffer. Only drafts remember a lock choice.
-A lock change alone creates no copy. An agent edit or claim that overlaps the person's
+The native shell sends `sourceEditor: 1` with each document. The page then shows **Read**
+(rendered, never edited by a click) and **Source**: one native `textarea` over a
+`pre` highlight layer that shares every metric that moves a glyph (font, size, line
+height, tab width, wrapping, padding and scroll). Highlight classes change colour only.
+The field's text is the exact source with each CR and CRLF shown as one line break; each
+input event becomes one exact edit through the page controller, so bytes outside the edit,
+including mixed line endings, stay unchanged. Undo and Redo use the page history. A page
+whose document arrives without `sourceEditor` keeps the earlier lock control, block editor
+and read-only source view, so an older native executable that loads a newer page keeps its
+own saving behaviour.
+
+Only the page's `save` command, the menu's Save and Save As write a destination. The reply
+says `saved`, `clean`, `conflict` or `failed`; `saveState` carries `dirty`. Each document
+also carries `meta.location`: the absolute path of the local file or of the shown stored
+revision's `source.md`, with a `~` display form, or `kind: "none"` for a draft that was never
+saved. Copy path sends that absolute path unchanged through the `copy` command.
+
+See [Live collaboration](../README.md#live-collaboration) for tool receipts, claims, Ask
+controls and the visible buffer. Opening Source on a captured response or file snapshot
+creates no copy; the first edit does, and the page says so. An agent edit or claim that overlaps the person's
 held passage returns `busy` with reason `held` and the UTF-16 range. `applied` confirms
 the native mirror and recovery, not a destination save.
 
@@ -110,12 +127,11 @@ Immutable snapshots in the app state's `Drafts/` directory neither expire nor pu
 automatically. Reopen creates an independent recovery branch. A draft or copy with a
 stored base supports a read-only comparison against that exact base.
 
-Edits to local files and published drafts coalesce into destination autosaves. Scratchpads
-and copies stay private until an explicit Save. Closing requires a current recovery
-snapshot, then attempts pending destination saves within the close deadline. A conflict
-stops autosave but does not block close after recovery. A failed recovery or unfinished
-destination save leaves the window open; an unfinished save reports that the edits are
-in Drafts.
+Every edit stays in the private draft until an explicit Save. Closing requires a current
+recovery snapshot; it starts no destination write and waits, within the close deadline,
+only for a Save already running. A Save still running at the deadline stays recoverable:
+a publication keeps its pending invocation for the next Save, and the draft keeps the text.
+A conflict does not block close after recovery. A failed recovery leaves the window open.
 
 A local-file save checks the original file identity and contents. An outside replacement
 leaves the buffer intact and reports a conflict. A no-op save preserves the inode and
@@ -125,9 +141,9 @@ library save receipts and reconciliation.
 
 A clean published draft accepts an external revision as a complete snapshot, including
 its image resolver, only if the previous presentation and generation still match. This
-also clears a prior autosave conflict when the draft is clean. A dirty draft merges within
+also clears a prior save conflict when the draft is clean. A dirty draft merges within
 the page's edit count, source and message limits. Overlap or a limit breach retains the
-local draft, identifies the external revision and pauses autosave. Save retries the merge;
+local draft, identifies the external revision and pauses saving. Save retries the merge;
 Save As keeps the draft separately.
 
 The separate, bounded `reading-state.json` holds positions, recents, store folders and
@@ -183,7 +199,8 @@ Check modes use the bundled page, a private pasteboard and in-memory reading sta
 A missing bundled page is a failure, not a substitute interface.
 
 ```text
-MarkdownReader --verify [--out report.json]
+MarkdownReader --verify [--out report.json] [--only <check name>]
+MarkdownReader --source-check [--out report.json] [--images <directory>]
 MarkdownReader --export-image --out page.png [--width 900] [--max-height 6000] [--appearance light|dark]
                [--dark-theme frappe|macchiato|mocha] [--text-size n] [--review previous|n]
                [--click <selector>] [--answer <answer.md>] <file.md | open request>
@@ -191,8 +208,16 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
                --live <configuration> <document ID>
 ```
 
+- `--verify --only <name>` runs one check after the page load, to repeat a diagnosis.
 - `--verify` checks content isolation, Find, code copy, locks, edits and recovery on the
   production page offscreen. It emits a JSON report.
+- `--source-check` drives Read and Source with real key and mouse events in an offscreen
+  panel: no click edit in Read, position across switches, typing with mixed line endings,
+  no destination write without Save, Save, an agent edit beside a held passage, an outside
+  revision conflict, close and recovery, highlight alignment on a 2 MiB source, captured
+  copies, local file Save, Copy path and the page's work per typed key at about 20 KB, 200 KB and 2 MiB. It reads destination bytes from disk and writes
+  only to a private pasteboard. `--images <directory>` saves a PNG at each step. Saving a
+  stored document needs the bundled writer, so run it from an installed bundle.
 - `--export-image` captures a PNG of the page. `--text-size` is a step index. `--review`
   shows a stored revision comparison. `--click` opens a control by CSS selector before
   capture, such as `#b-view` or `#b-title`. `--answer` shows a Markdown file as the Ask

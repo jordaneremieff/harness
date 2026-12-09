@@ -199,7 +199,6 @@ extension EditorWorkspace {
             }
         }
         let retained = await document.session.persist()
-        schedulePersistence(document)
         return WebPageAck(generation: change.generation, digest: digest, copied: copied, recoveryRetained: retained)
     }
 
@@ -307,7 +306,7 @@ extension EditorWorkspace {
         switch record.destination {
         case .published(let base):
             return LivePaneView(kind: "published", title: title, mode: mode, dirty: session.isDirty, conflict: conflict,
-                follows: automaticallySaves && !conflict, storeId: base.storeId, documentId: base.document, revision: base.revision, digest: base.digest)
+                follows: !conflict, storeId: base.storeId, documentId: base.document, revision: base.revision, digest: base.digest)
         case .scratchpad: kind = "scratchpad"
         case .copy: kind = "copy"
         case .file: kind = "local-file"
@@ -337,7 +336,7 @@ extension EditorWorkspace {
             guard actual == storeId else { return LiveResult(status: "error", message: "This reader belongs to another store.") }
         } catch { return LiveResult(status: "error", message: "The reader could not verify its store: \(error)") }
         let reference = DocumentReference.stored(root: root, storeId: storeId, document: target)
-        if command.revision == nil, automaticallySaves, let document = active,
+        if command.revision == nil, let document = active,
            case .published(let base) = document.session.record.destination,
            (base.root, base.storeId, base.document) == (root, storeId, target) {
             return await followDisplayedDraft(document, base: base, reference: reference, requestedRevision: command.currentRevision)
@@ -487,7 +486,6 @@ extension EditorWorkspace {
             }
             guard await document.session.persistLiveReceipt(receipt) else { return recoveryFailure() }
             releaseClaims(document: identity)
-            schedulePersistence(document)
             return LiveResult(status: "applied", generation: receipt.generation, digest: receipt.digest, operationId: operation, retained: true)
         }
         switch result {

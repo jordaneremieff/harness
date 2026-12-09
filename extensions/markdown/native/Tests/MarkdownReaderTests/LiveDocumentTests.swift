@@ -588,17 +588,15 @@ struct PromptFixture: Decodable, Equatable {
         await workspace.closeViews()
     }
 
-    @Test func automaticSaveDoesNotPublishPrivateDrafts() async throws {
+    @Test func privateDraftsRetainRecoveryWithoutADestinationWrite() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let store = root.appendingPathComponent("store")
-        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: store.path, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: store.path)
         let base = StoredEditBase(root: store.path, storeId: String(repeating: "1", count: 32), document: "md-" + String(repeating: "2", count: 20), revision: 1, digest: Digest.sha256(Data("before".utf8)))
         for destination in [EditDestination.scratchpad, .copy(base)] {
             workspace.add(DraftRecord(source: "before", destination: destination))
             let draft = try #require(workspace.active)
             #expect(draft.text.apply(range: NSRange(location: 0, length: 6), replacement: "after", selection: nil, actionName: "Edit"))
-            #expect(draft.persistenceTask == nil)
-            await draft.persistenceTask?.value
             #expect(await draft.session.persist())
             #expect(draft.session.record.destination == destination)
             #expect(draft.session.record.pendingPublication == nil)
@@ -609,9 +607,9 @@ struct PromptFixture: Decodable, Equatable {
         await workspace.closeViews()
     }
 
-    @Test func closeRetainsTheConflictAndSavesTheOtherFile() async throws {
+    @Test func closeRetainsConflictsAndUnsavedFilesWithoutWritingDestinations() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
-        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil)
         func editFile(_ name: String) throws -> (URL, WorkingDocument) {
             let file = root.appendingPathComponent(name)
             try Data("before".utf8).write(to: file)
@@ -625,33 +623,54 @@ struct PromptFixture: Decodable, Equatable {
         try Data("outside".utf8).write(to: conflictedFile)
         await workspace.receiveExternalChange(conflicted)
         let conflict = try #require(conflicted.session.record.conflict)
-        let (saveableFile, saveable) = try editFile("saveable.md")
+        let (unsavedFile, unsaved) = try editFile("unsaved.md")
 
         #expect(await workspace.prepareToClose())
         #expect(try Data(contentsOf: conflictedFile) == Data("outside".utf8))
         let retained = try await workspace.drafts.load(id: conflicted.session.record.id, branch: conflicted.session.record.branch)
         #expect(retained.source == "after")
         #expect(retained.conflict == conflict)
-        #expect(try Data(contentsOf: saveableFile) == Data("after".utf8))
-        #expect(!saveable.session.isDirty)
+        #expect(try Data(contentsOf: unsavedFile) == Data("before".utf8))
+        #expect(unsaved.session.isDirty)
+        let unsavedDraft = try await workspace.drafts.load(id: unsaved.session.record.id, branch: unsaved.session.record.branch)
+        #expect(unsavedDraft.source == "after")
         await workspace.closeViews()
     }
 
-    @Test func closeWithNoTimeForADestinationSaveKeepsARecoverableDraft() async throws {
+    @Test func closeNeverWritesTheDestination() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("close.md")
         try Data("before".utf8).write(to: file)
         let opened = try LocalFileSave.open(file)
-        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil)
         workspace.add(DraftRecord(source: opened.source, destination: .file(opened.base), savedSource: opened.source))
         let document = try #require(workspace.active)
         #expect(document.text.apply(range: NSRange(location: 0, length: 6), replacement: "after", selection: nil, actionName: "Edit"))
-        #expect(!(await workspace.prepareToClose(saveDeadline: .now())))
-        #expect(!workspace.closing)
-        #expect(workspace.notice?.contains("Your edits are in Drafts.") == true)
+        #expect(await workspace.prepareToClose(saveDeadline: .now()))
+        #expect(workspace.closing)
         #expect(try Data(contentsOf: file) == Data("before".utf8))
         let retained = try await workspace.drafts.load(id: document.session.record.id, branch: document.session.record.branch)
         #expect(retained.source == "after")
+        await workspace.closeViews()
+    }
+
+    @Test func closeRetainsAnUnconfirmedPublicationForExplicitReconciliation() async throws {
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let base = StoredEditBase(root: root.appendingPathComponent("store").path, storeId: String(repeating: "1", count: 32),
+            document: "md-" + String(repeating: "2", count: 20), revision: 1, digest: Digest.sha256(Data("before".utf8)))
+        let pending = Data("{\"version\":1}".utf8)
+        var record = DraftRecord(title: "Pending", source: "after", destination: .published(base), savedSource: "before")
+        record.pendingPublication = pending
+        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil)
+        workspace.add(record)
+        let document = try #require(workspace.active)
+        document.updates.stop()
+        #expect(await workspace.prepareToClose())
+        #expect(workspace.closing)
+        #expect(document.session.record.pendingPublication == pending)
+        let retained = try await workspace.drafts.load(id: document.session.record.id, branch: document.session.record.branch)
+        #expect(retained.pendingPublication == pending)
+        #expect(retained.source == "after" && retained.destination == .published(base))
         await workspace.closeViews()
     }
 
@@ -1019,19 +1038,20 @@ struct PromptFixture: Decodable, Equatable {
         await workspace.closeViews()
     }
 
-    @Test func canonicallyEqualUnicodeStillAutosavesExactBytes() async throws {
+    @Test func explicitSaveWritesCanonicallyEqualUnicodeExactBytes() async throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("unicode.md")
         let original = "café", replacement = "cafe\u{301}"
         try Data(original.utf8).write(to: file)
         let opened = try LocalFileSave.open(file)
-        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil, automaticallySaves: true)
+        let workspace = EditorWorkspace(directory: root.appendingPathComponent("drafts"), store: nil)
         workspace.add(DraftRecord(source: original, destination: .file(opened.base), savedSource: original))
         let document = try #require(workspace.active)
         let ack = try await workspace.receivePageChange(.init(baseGeneration: 0, generation: 1, origin: "person",
             edits: [.init(range: NSRange(location: 0, length: original.utf16.count), expected: original, replacement: replacement)]))
         #expect(ack.recoveryRetained && document.session.isDirty)
-        await document.persistenceTask?.value
+        #expect(try Data(contentsOf: file) == Data(original.utf8))
+        await workspace.saveDestination(document)
         #expect(try Data(contentsOf: file) == Data(replacement.utf8))
         #expect(!document.session.isDirty)
         await workspace.closeViews()

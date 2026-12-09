@@ -97,6 +97,16 @@
 			return r;
 		});
 	}
+	// A point after ordered, non-overlapping edits. A point inside a replaced range moves to the
+	// start of the range. Edits that follow an insertion point leave it in front of their text.
+	function through(position: number, edits: (ReaderRange & { text: string })[]) {
+		let point = position;
+		for (const edit of edits) {
+			if (edit.end <= point) point += edit.text.length - (edit.end - edit.start);
+			else if (edit.start < point) point = edit.start;
+		}
+		return Math.max(0, point);
+	}
 	function rebaseSequence(steps: ReaderEdit[][], external: ReaderEdit[]) {
 		let carry = external;
 		const result: ReaderEdit[][] = [];
@@ -116,7 +126,7 @@
 		records: RecordEntry[] = [];
 		redos: Redo[] = [];
 		listeners = new Set<(change: ReaderCoreChange) => void>();
-		active: ({ blockId: string } & ReaderRange) | null = null;
+		active: ({ blockId: string | null } & ReaderRange) | null = null;
 		composing = false;
 		lastPerson = -Infinity;
 		personTimes = new Map<string | null, number>();
@@ -128,7 +138,8 @@
 		}
 		setActive(blockId: string | null, range: ReaderRange | null) {
 			this.lastPerson = this.personTimes.get(blockId) ?? -Infinity;
-			this.active = range && blockId !== null ? { blockId, ...range } : null;
+			// A null block ID with a range holds a passage of the whole document.
+			this.active = range ? { blockId, ...range } : null;
 			this.caretPresent = !!range;
 		}
 		heldRange(_now = Date.now()) {
@@ -431,22 +442,14 @@
 		constructor(source: string, ending = dominantEnding(source)) {
 			this.source = source;
 			this.ending = ending;
-			let d = 0,
-				display = "";
-			for (let i = 0; i < source.length; i++) {
-				if (source[i] === "\r") {
-					if (source[i + 1] === "\n") {
-						this.wide.push(d);
-						i++;
-					}
-					display += "\n";
-					d++;
-				} else {
-					display += source[i];
-					d++;
-				}
+			// Without CR, the display is the source itself; with CR, native replace and one scan.
+			if (!source.includes("\r")) {
+				this.display = source;
+				return;
 			}
-			this.display = display;
+			for (const match of source.matchAll(/\r\n?/g))
+				if (match[0].length === 2) this.wide.push((match.index ?? 0) - this.wide.length);
+			this.display = source.replace(/\r\n?/g, "\n");
 		}
 		toSource(p: number) {
 			if (!Number.isInteger(p) || p < 0 || p > this.display.length)
@@ -494,5 +497,15 @@
 		if (s > 0 && (a.charCodeAt(a.length - s - 1) & 0xfc00) === 0xd800) s--;
 		return { start: p, end: a.length - s, text: b.slice(p, b.length - s) };
 	}
-	api.exact = { Doc, LineMap, dominantEnding, diff, overlaps, applyEdits, mapEdits, DesyncError };
+	api.exact = {
+		Doc,
+		LineMap,
+		dominantEnding,
+		diff,
+		overlaps,
+		through,
+		applyEdits,
+		mapEdits,
+		DesyncError,
+	};
 })();

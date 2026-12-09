@@ -586,3 +586,79 @@ test("block maps refuse malformed source ranges and block order", () => {
 	];
 	assert.throws(() => api.bridge.native(message), /blocks/);
 });
+
+test("the document capability and the unsaved state are optional and closed in shape", () => {
+	const api = bridge();
+	const ok = (message: unknown) => {
+		try {
+			api.bridge.native(message);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	const save = { v: 1, type: "saveState", presentation: "p", state: "saved" };
+	assert.equal(ok(save), true, "a host without the unsaved state is accepted");
+	assert.equal(ok({ ...save, dirty: true }), true);
+	assert.equal(ok({ ...save, dirty: "yes" }), false);
+	assert.equal(ok({ ...save, state: "written" }), false, "the state itself stays a closed set");
+	const document = (extra: Record<string, unknown>) => ({ v: 1, type: "document", source: "", ...extra });
+	assert.equal(ok(document({ sourceEditor: 1 })), false, "the other document fields are still required");
+});
+
+test("the Save command and its receipt cross the bridge only in their agreed shape", () => {
+	const api = bridge();
+	assert.doesNotThrow(() => api.bridge.page({ v: 1, type: "command", name: "save" }));
+	assert.throws(() => api.bridge.page({ v: 1, type: "command", name: "save", args: { path: "/x" } }));
+	const receipt = (fields: Record<string, unknown>) => {
+		try {
+			api.bridge.reply({ v: 1, type: "reply", id: "r", ok: true, ...fields }, "r", "command", { name: "save" });
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	assert.equal(receipt({ status: "saved" }), true);
+	assert.equal(receipt({ status: "clean" }), true);
+	assert.equal(receipt({ status: "conflict", message: "The file changed." }), true);
+	assert.equal(receipt({ status: "failed", message: "Full disk" }), true);
+	assert.equal(receipt({ status: "written" }), false);
+	assert.equal(receipt({ status: "saved", revision: 0 }), false, "a revision is a positive number or absent");
+});
+
+test("the location of a document is a closed shape with an absolute path", () => {
+	const api = bridge();
+	const meta = (location: unknown) => {
+		try {
+			api.bridge.native({
+				v: 1,
+				type: "documentMetadata",
+				presentation: "p",
+				previousDocumentKey: "k",
+				meta: {
+					documentKey: "k",
+					documentId: "d",
+					kind: "published",
+					title: "T",
+					shortId: "s",
+					revision: 1,
+					revisions: [],
+					digest: "g",
+					capturedSource: false,
+					location,
+				},
+			});
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	assert.equal(meta(undefined), true, "an older host sends no location");
+	assert.equal(meta({ kind: "file", path: "/srv/notes/a.md", display: "/srv/notes/a.md" }), true);
+	assert.equal(meta({ kind: "revision", path: "/srv/notes/a.md", display: "/srv/notes/a.md", revision: 3 }), true);
+	assert.equal(meta({ kind: "none", reason: "Not saved yet" }), true);
+	assert.equal(meta({ kind: "file", path: "relative/a.md", display: "a" }), false);
+	assert.equal(meta({ kind: "file", path: "/a", display: "a", extra: 1 }), false);
+	assert.equal(meta({ kind: "revision", path: "/a", display: "a" }), false);
+	assert.equal(meta({ kind: "none" }), false);
+});

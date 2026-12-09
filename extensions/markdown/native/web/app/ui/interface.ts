@@ -2,7 +2,126 @@
 	const api = (globalThis as unknown as { reader: ReaderCoreAPI }).reader;
 	const { element: el, button, get, icon } = api.uiDOM;
 	const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password"]);
-	api.createUI = (host, controller, editor) => {
+	// The page commands of the document surface. A factory keeps each command a small function.
+	api.createCommands = (parts) => {
+		const {
+			controller,
+			editor,
+			source,
+			sourceUI,
+			navigation,
+			views,
+			ask,
+			editField,
+			notice,
+			toast,
+			hostCommand,
+			textField,
+			doc,
+			copyPassage,
+			closeTopLayer,
+		} = parts;
+		// The lock that a page command asks for, or the other lock when it names none.
+		function setLock(requested: unknown) {
+			const named = requested === "reading" || requested === "writing";
+			// With the Source editor, Read and Source take the place of the lock.
+			if (sourceUI?.capable) {
+				const shown = named ? requested === "writing" : undefined;
+				return sourceUI.toggle(shown);
+			}
+			const other: "reading" | "writing" = controller.lock === "reading" ? "writing" : "reading";
+			controller.setLock(named ? (requested as "reading" | "writing") : other);
+		}
+
+		// The history of the document, or the history of a focused text field of the page.
+		function historyStep(kind: "undo" | "redo", whole: boolean) {
+			if (!whole && editField(kind)) return;
+			const result = controller[kind]();
+			if (result?.status === "blocked")
+				notice("A later edit overlaps this change. The document stays as it is.", "warn");
+		}
+		function copyMarkdown() {
+			if (!controller.doc) return;
+			void hostCommand("copy", { text: controller.doc.source }).then((reply) => {
+				if (reply !== undefined) toast("Copied Markdown");
+			});
+		}
+		// The revision that a comparison starts from: the base of a draft, or the previous revision.
+		function reviewBase(args: Record<string, unknown>) {
+			const draft = controller.payload?.meta.kind === "draft" || controller.payload?.meta.capturedSource;
+			return { against: args.against ?? (draft ? "base" : "previous") };
+		}
+		// Each page command, by name. A command closes over the arguments of its call.
+		function commands(args: Record<string, unknown>): Record<string, () => void> {
+			const view = (name: string) => () => views.show(name, args);
+			return {
+				// With the Source editor, Read and Source take the place of the lock.
+				toggleLock: () => setLock(args.lock),
+				toggleOutline: () => navigation.toggleOutline(),
+				find: () => navigation.find(args),
+				replace: () => navigation.find({ ...args, replace: true }),
+				findNext: () => navigation.findNext(1),
+				findPrevious: () => navigation.findNext(-1),
+				// The Source field has the history of the document, not the history of a text field.
+				undo: () => historyStep("undo", !!args.document),
+				redo: () => historyStep("redo", !!args.document),
+				format: () => {
+					if (controller.lock === "writing") editor.format(args as { command: string; level?: number });
+				},
+				askSelection: () => askSelection(),
+				askDocument: () => ask.open(),
+				copyMarkdown,
+				copyPassage,
+				open: () => views.open(),
+				showReview: () => views.show("review", reviewBase(args)),
+				showDetails: view("details"),
+				showSource: () => showSource(),
+				save: () => void sourceUI?.save(),
+				showLibrary: view("library"),
+				inspectImage: view("image"),
+				imageZoom: () => views.imageZoom(String(args.mode ?? "fit")),
+				zoomIn: () => views.textZoom(0.05),
+				zoomOut: () => views.textZoom(-0.05),
+				zoomReset: () => views.textZoom(null),
+				back: () => navigation.back(),
+				forward: () => navigation.back(true),
+				latest: () => void hostCommand("showLatest"),
+				selectAll,
+				escape: () => {
+					if (!closeTopLayer()) void hostCommand("returnFocus");
+				},
+			};
+		}
+		function command(name: string, args: Record<string, unknown> = {}) {
+			commands(args)[name]?.();
+		}
+		function askSelection() {
+			const selected = editor.selection();
+			if (selected) ask.open(selected);
+			else toast("Select text to ask about it.");
+		}
+		// With the Source editor, the source is the editable surface, not a read-only view.
+		function showSource() {
+			if (sourceUI?.capable) sourceUI.toggle();
+			else views.show("source");
+		}
+		function selectAll() {
+			const field = textField();
+			if (field) return field.select();
+			if (source?.shown) return source.selectAll();
+			const range = document.createRange();
+			range.selectNodeContents(doc);
+			const selected = getSelection();
+			selected?.removeAllRanges();
+			selected?.addRange(range);
+		}
+
+		return command;
+	};
+
+	api.createUI = (host, controller, editor, source) => {
+		// The commands exist after the parts of the page; the controls call them when a person acts.
+		let command: ReturnType<typeof api.createCommands>;
 		const app = get("#app"),
 			page = get("#page"),
 			doc = get("#doc"),
@@ -182,11 +301,12 @@
 			page,
 			doc,
 			headings,
-			command,
+			command: (name, args) => command(name, args),
 			hostCommand,
 			toast,
 			notice,
 			removeNotice,
+			source,
 			onMenuOpen: () => hideSelection(),
 			clearSelection() {
 				getSelection()?.removeAllRanges();
@@ -199,6 +319,29 @@
 			ask = api.createAskUI(context, navigation),
 			views = api.createViewsUI(context, navigation),
 			contextMenu = api.createContextMenu(context, (id, c) => runMenu(id, c));
+		// Read and Source, Save and the draft state, when the document has the Source editor.
+		const sourceUI = source ? api.createSourceUI(context, navigation, status) : undefined,
+			// The path of the document and Copy path, when the host reports where the document lives.
+			locationUI = api.createLocationUI(context, () => sourceUI?.dirty);
+		// The commands close over the parts above, so they exist after them.
+		command = api.createCommands({
+			controller,
+			editor,
+			source,
+			sourceUI,
+			navigation,
+			views,
+			ask,
+			editField,
+			notice,
+			toast,
+			hostCommand,
+			textField,
+			doc,
+			copyPassage,
+			closeTopLayer,
+		});
+		context.command = command;
 		context.reveal = (node) => codeViews.reveal(node);
 		context.annotationAt = (x, y) => ask.annotationAt(x, y);
 		const findbar = get(".find");
@@ -309,20 +452,9 @@
 		function editSelection(format?: string) {
 			const selected = editor.selection() ?? selection;
 			if (!selected) return false;
-			const block = controller.blocks.find((b) => b.start <= selected.start && b.end >= selected.end);
-			if (!block) {
-				toast("Select text within one block to edit it here.");
-				return false;
-			}
-			const oneOff = controller.lock === "reading";
-			const map = new api.exact.LineMap(controller.doc?.source.slice(block.start, block.end) ?? "");
-			const at = api.sourceModel.sourceToDisplay(map, selected.start - block.start);
-			const opened = editor.open(block.key, at, { oneOff, selection: { start: selected.start, end: selected.end } });
-			if (opened) {
-				if (format) editor.format(format);
-				hideSelection();
-			}
-			return opened;
+			// A host with the Source editor takes the document edits in Source, not in the block.
+			if (sourceUI?.capable) return editInSource(selected);
+			return editBlock(selected, format);
 		}
 		function selectionButtons(selected: ReaderSelection) {
 			const askSelected = button("Ask", "spark", () => ask.open(selected), { className: "ask" });
@@ -333,7 +465,8 @@
 				el("span", { class: "sep" }),
 				button("Copy with source", "copy", copyPassage, { className: "copy-selection" }),
 			);
-			if (controller.lock === "reading") {
+			if (source?.shown) return;
+			if (controller.lock === "reading" || sourceUI?.capable) {
 				strip.append(button("Edit", "pen", () => editSelection(), { className: "selection-edit" }));
 				return;
 			}
@@ -351,21 +484,47 @@
 					}),
 				);
 		}
+		// A selection inside one block opens that block at the selection.
+		function editBlock(selected: ReaderSelection, format?: string) {
+			const block = controller.blocks.find((b) => b.start <= selected.start && b.end >= selected.end);
+			if (!block) return refuseBlockEdit();
+			const oneOff = controller.lock === "reading",
+				map = new api.exact.LineMap(controller.doc?.source.slice(block.start, block.end) ?? ""),
+				at = api.sourceModel.sourceToDisplay(map, selected.start - block.start);
+			const opened = editor.open(block.key, at, {
+				oneOff,
+				selection: { start: selected.start, end: selected.end },
+			});
+			if (opened && format) editor.format(format);
+			if (opened) hideSelection();
+			return opened;
+		}
+		function refuseBlockEdit() {
+			toast("Select text within one block to edit it here.");
+			return false;
+		}
+		// A selection above the bar or below the page has no place for its tools.
+		function offPage(rect: DOMRect) {
+			return rect.bottom < api.uiDOM.chromeBottom() || rect.top > app.getBoundingClientRect().bottom;
+		}
+		function editInSource(selected: ReaderSelection) {
+			const opened = sourceUI?.edit(selected) ?? false;
+			hideSelection();
+			return opened;
+		}
+		function selectionRect() {
+			const s = getSelection();
+			if (!s?.rangeCount || !doc.contains(s.getRangeAt(0).commonAncestorContainer)) return undefined;
+			return s.getRangeAt(0).getBoundingClientRect();
+		}
 		function selectionTools(selected: ReaderSelection | null) {
 			selection = selected;
-			if (!selected || contextMenu.isOpen()) {
-				hideSelection();
-				return;
-			}
-			const s = getSelection();
-			if (!s?.rangeCount || !doc.contains(s.getRangeAt(0).commonAncestorContainer)) return;
-			const range = s.getRangeAt(0),
-				rect = range.getBoundingClientRect(),
-				box = app.getBoundingClientRect();
-			if (rect.bottom < bar.getBoundingClientRect().bottom || rect.top > box.bottom) {
-				hideSelection();
-				return;
-			}
+			// Selecting is the most common edit in Source, so no strip floats over it there: Ask stays on
+			// its key and the bar, Copy with source in the menus.
+			if (!selected || contextMenu.isOpen() || source?.shown) return hideSelection();
+			const rect = selectionRect();
+			if (!rect || offPage(rect)) return hideSelection();
+			const box = app.getBoundingClientRect();
 			selectionButtons(selected);
 			strip.setAttribute("data-open", "");
 			strip.dataset.ctx = controller.blocks.some((b) => b.start <= selected.start && b.end >= selected.end)
@@ -379,101 +538,61 @@
 					right: rect.right - box.left,
 				},
 				{ width: strip.offsetWidth, height: strip.offsetHeight },
-				{ width: box.width, height: box.height, top: bar.getBoundingClientRect().bottom - box.top },
+				{ width: box.width, height: box.height, top: api.uiDOM.chromeBottom() - box.top },
 			);
 			strip.style.left = `${place.left}px`;
 			strip.style.top = `${place.top}px`;
 			strip.dataset.side = place.side;
 		}
-		function command(name: string, args: Record<string, unknown> = {}) {
-			const local: Record<string, () => void> = {
-				toggleLock: () =>
-					controller.setLock(
-						args.lock === "writing"
-							? "writing"
-							: args.lock === "reading"
-								? "reading"
-								: controller.lock === "reading"
-									? "writing"
-									: "reading",
-					),
-				toggleOutline: () => navigation.toggleOutline(),
-				find: () => navigation.find(args),
-				replace: () => navigation.find({ ...args, replace: true }),
-				findNext: () => navigation.findNext(1),
-				findPrevious: () => navigation.findNext(-1),
-				undo: () => {
-					if (!args.document && editField("undo")) return;
-					const result = controller.undo();
-					if (result?.status === "blocked")
-						notice("A later edit overlaps this change. The document stays as it is.", "warn");
-				},
-				redo: () => {
-					if (!args.document && editField("redo")) return;
-					controller.redo();
-				},
-				format: () => {
-					if (controller.lock === "writing") editor.format(args as { command: string; level?: number });
-				},
-				askSelection: () => {
-					const selected = editor.selection();
-					if (selected) ask.open(selected);
-					else toast("Select text to ask about it.");
-				},
-				askDocument: () => ask.open(),
-				copyMarkdown: async () => {
-					if (!controller.doc) return;
-					const reply = await hostCommand("copy", { text: controller.doc.source });
-					if (reply !== undefined) toast("Copied Markdown");
-				},
-				copyPassage,
-				open: () => views.open(),
-				showReview: () =>
-					views.show("review", {
-						against:
-							args.against ??
-							(controller.payload?.meta.kind === "draft" || controller.payload?.meta.capturedSource
-								? "base"
-								: "previous"),
-					}),
-				showDetails: () => views.show("details"),
-				showSource: () => views.show("source"),
-				showLibrary: () => views.show("library", args),
-				inspectImage: () => views.show("image", args),
-				imageZoom: () => views.imageZoom(String(args.mode ?? "fit")),
-				zoomIn: () => views.textZoom(0.05),
-				zoomOut: () => views.textZoom(-0.05),
-				zoomReset: () => views.textZoom(null),
-				back: () => navigation.back(),
-				forward: () => navigation.back(true),
-				latest: () => {
-					void hostCommand("showLatest");
-				},
-				selectAll: () => {
-					const field = textField();
-					if (field) return field.select();
-					const range = document.createRange();
-					range.selectNodeContents(doc);
-					const selected = getSelection();
-					selected?.removeAllRanges();
-					selected?.addRange(range);
-				},
-				escape: () => {
-					if (!closeTopLayer()) void hostCommand("returnFocus");
-				},
-			};
-			local[name]?.();
-		}
 		// A focused text field, such as an Ask card's message, keeps the editing keys of a native field:
 		// Undo, Redo and Select All act on its text and leave the document as it is.
+		// A text field of the page with its own editing history. The Source field is the document
+		// itself: its Undo, Redo and Select All belong to the page history and the source editor.
 		function textField() {
 			const active = document.activeElement;
-			if (active instanceof HTMLTextAreaElement) return active;
+			if (active instanceof HTMLTextAreaElement) return active.dataset.role === "source-input" ? null : active;
 			return active instanceof HTMLInputElement && TEXT_INPUTS.has(active.type) ? active : null;
 		}
+		// Each text field of the page keeps its own Undo and Redo, as a Mac text field does. WebKit
+		// keeps one history for the whole page, which also holds the Source field's typing, so the
+		// page records the fields' own steps. Typing runs coalesce into one step.
+		type FieldState = { value: string; start: number; end: number };
+		type FieldHistory = { undo: FieldState[]; redo: FieldState[]; kind: string; at: number };
+		const fieldHistories = new WeakMap<HTMLInputElement | HTMLTextAreaElement, FieldHistory>();
+		function fieldHistory(field: HTMLInputElement | HTMLTextAreaElement) {
+			let history = fieldHistories.get(field);
+			if (!history) {
+				history = { undo: [], redo: [], kind: "", at: 0 };
+				fieldHistories.set(field, history);
+			}
+			return history;
+		}
+		function fieldState(field: HTMLInputElement | HTMLTextAreaElement): FieldState {
+			return { value: field.value, start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
+		}
+		function recordFieldInput(field: HTMLInputElement | HTMLTextAreaElement, kind: string) {
+			const history = fieldHistory(field),
+				now = Date.now(),
+				typing = kind === "insertText" || kind === "insertCompositionText";
+			if (!(typing && history.kind === kind && now - history.at < 1500)) history.undo.push(fieldState(field));
+			if (history.undo.length > 200) history.undo.shift();
+			history.redo.length = 0;
+			history.kind = kind;
+			history.at = now;
+		}
 		function editField(name: "undo" | "redo") {
-			if (!textField()) return false;
-			document.execCommand(name);
+			const field = textField();
+			if (!field) return false;
+			const history = fieldHistory(field),
+				from = name === "undo" ? history.undo : history.redo,
+				to = name === "undo" ? history.redo : history.undo,
+				state = from.pop();
+			if (!state) return true;
+			to.push(fieldState(field));
+			history.kind = "";
+			field.value = state.value;
+			field.setSelectionRange(state.start, state.end);
+			field.dispatchEvent(new Event("input", { bubbles: true }));
 			return true;
 		}
 		// Escape closes the topmost layer: menus over the page, then the open block, then views.
@@ -482,12 +601,19 @@
 			const menus = [...document.querySelectorAll<HTMLElement>("[popover]:popover-open")];
 			for (const layer of menus) layer.hidePopover();
 			if (menus.length) return true;
-			if (controller.doc?.active) {
+			if (!source?.shown && controller.doc?.active) {
 				editor.close();
 				get("#linkcard").hidden = true;
 				return true;
 			}
-			return views.close() || ask.close() || navigation.closeSheet() || navigation.closeFind();
+			// Source is the last layer above the page: Escape returns to Read before the terminal.
+			return (
+				views.close() ||
+				ask.close() ||
+				navigation.closeSheet() ||
+				navigation.closeFind() ||
+				(source?.shown === true && sourceUI?.toggle(false) === true)
+			);
 		}
 		// Actions of the page's context menu. Clipboard actions use the host, as the keys' own
 		// clipboard does through WebKit, so the page shows no paste permission prompt.
@@ -519,7 +645,10 @@
 					if (text !== null) replaceInput(field, text, "insertFromPaste");
 				},
 			};
-			await actions[id]?.();
+			const action = actions[id];
+			if (!action) return false;
+			await action();
+			return true;
 		}
 		function formatAction(id: string) {
 			const command =
@@ -530,6 +659,11 @@
 		function editHere(c: ReaderMenuContext) {
 			const key = c.block?.dataset.block;
 			if (!key) return;
+			if (sourceUI?.capable) {
+				const block = controller.blocks.find((b) => b.key === key);
+				if (block) sourceUI.edit({ start: block.start, end: block.start });
+				return;
+			}
 			const oneOff = controller.lock === "reading";
 			const hit = document.elementFromPoint(c.point.x, c.point.y);
 			if (hit && codeViews.edit(hit, { oneOff })) return;
@@ -563,10 +697,8 @@
 				copyText(controller.doc.source.slice(data.start, data.end), "Copied table as Markdown");
 		}
 		async function runMenu(id: string, c: ReaderMenuContext) {
-			if (c.input) {
-				await inputAction(id, c.input);
-				return;
-			}
+			// The Source field also takes the document actions that apply to its selection.
+			if (c.input && (await inputAction(id, c.input))) return;
 			const actions: Record<string, () => void | Promise<void>> = {
 				ask: () => ask.open(c.selection),
 				askDocument: () => ask.open(),
@@ -610,6 +742,8 @@
 			for (const claim of controller.claims.values())
 				ranges.push(...claim.ranges.flatMap((range) => paintClaim(range, claim.label)));
 			editor.highlight("agent-claim", ranges);
+			// Source shows the same claimed passages, and keeps the same hold against them.
+			source?.markClaims([...controller.claims.values()].flatMap((claim) => claim.ranges));
 		}
 		function paintClaim(range: ReaderRange, label?: string): Range[] {
 			const block = [...doc.children].find(
@@ -630,9 +764,22 @@
 			"keydown",
 			((event: KeyboardEvent) => {
 				if (event.defaultPrevented) return;
+				// Copy path works from each surface and each field. It takes the key before a field does.
+				if (locationUI.matches(event)) {
+					event.preventDefault();
+					event.stopImmediatePropagation();
+					void locationUI.copy();
+					return;
+				}
 				const target = event.target as HTMLElement | null,
-					input = !!target?.closest("input,textarea,select");
-				const found = api.uiLogic.keyCommand(event, { writing: controller.lock === "writing", input });
+					// The Source field is the document itself, not a text field of the page controls.
+					field = !!target?.closest('[data-role="source-input"]'),
+					input = !field && !!target?.closest("input,textarea,select");
+				const found = api.uiLogic.keyCommand(event, {
+					writing: controller.lock === "writing" && !field,
+					input,
+					source: !!source?.capable,
+				});
 				if (!found) return;
 				event.preventDefault();
 				event.stopImmediatePropagation();
@@ -675,6 +822,22 @@
 			}) as EventListener,
 			true,
 		);
+		listen(
+			document,
+			"beforeinput",
+			((event: InputEvent) => {
+				const field = event.target;
+				if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) || field !== textField())
+					return;
+				if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+					event.preventDefault();
+					editField(event.inputType === "historyUndo" ? "undo" : "redo");
+					return;
+				}
+				recordFieldInput(field, event.inputType);
+			}) as EventListener,
+			true,
+		);
 		listen(document, "pointerover", ((event: PointerEvent) => {
 			const target = (event.target as Element).closest<HTMLElement>("[data-tip]");
 			if (!target) return;
@@ -700,6 +863,7 @@
 			controller.on("lock", () => {
 				lockState();
 				historyState();
+				sourceUI?.sync();
 			}),
 			controller.on("history", historyState),
 			controller.on("change", (change) => {
@@ -713,6 +877,7 @@
 				codeViews.decorate();
 				claims();
 			}),
+			controller.on("agentOperations", () => sourceUI?.sync()),
 			controller.on("claims", claims),
 			controller.on("ack", showKind),
 			controller.on("documentMetadata", showKind),
@@ -740,7 +905,7 @@
 				linkAnchor = null;
 				notices.replaceChildren();
 				selection = null;
-				saveStatus("saved");
+				if (!sourceUI?.reset()) saveStatus("saved");
 				codeViews.decorate();
 			}),
 		);
@@ -752,11 +917,14 @@
 				connection.hidden = false;
 			}),
 			controller.on("saveState", (msg) => {
-				saveStatus(msg.state, msg.detail);
+				if (!sourceUI?.saved(msg)) saveStatus(msg.state, msg.detail);
 				removeNotice("save-detail");
 				if (msg.state === "conflict")
 					notice(
-						msg.detail ?? "Autosave stopped because of a conflict.",
+						msg.detail ??
+							(sourceUI?.capable
+								? "Save stopped because of a conflict. Your changes stay in this draft as unsaved."
+								: "Autosave stopped because of a conflict."),
 						"warn",
 						[{ label: "Show other version", run: () => views.open() }],
 						"conflict",
@@ -793,6 +961,8 @@
 				contextMenu.dispose();
 				ask.dispose();
 				views.dispose();
+				sourceUI?.dispose();
+				locationUI.dispose();
 				clearTimeout(toastTimer);
 				clearTimeout(tipTimer);
 			},

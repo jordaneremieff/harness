@@ -7,17 +7,20 @@
 			scroll = document.querySelector<HTMLElement>("#page");
 		if (!column || !scroll) throw new Error("The reader page has no document surface.");
 		const controller = api.createController(host),
-			editor = api.createEditor(controller, column, { scroll }),
-			ui = api.createUI(host, controller, editor);
+			source = api.createSourceEditor(controller),
+			editor = api.createEditor(controller, column, { scroll, source }),
+			ui = api.createUI(host, controller, editor, source);
 		host.send("ready");
 		return {
 			host,
 			controller,
 			editor,
+			source,
 			ui,
 			dispose() {
 				ui.dispose();
 				editor.dispose();
+				source.dispose();
 				controller.dispose();
 				host.dispose();
 			},

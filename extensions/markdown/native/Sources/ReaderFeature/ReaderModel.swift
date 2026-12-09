@@ -547,6 +547,7 @@ public final class ReaderModel {
             "provenance": Provenance.summary(snapshot, rendered: rendered, latestRevision: latestRevision),
             "capturedSource": captured,
         ]
+        if !isDraft { meta["location"] = Self.location(snapshot) }
         meta = mergedMetadata(meta, override: metadata)
         let headings: [[String: Any]] = rendered.outline.map { heading in
             ["level": heading.level, "text": heading.title, "anchor": heading.id,
@@ -560,13 +561,34 @@ public final class ReaderModel {
                          "textSize": settings.textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers,
                          "codeWrap": settings.wrapCode, "appearance": state.appearance, "darkTheme": state.darkTheme,
                          "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen] as [String: Any],
-            "chrome": chrome, "live": live,
+            "chrome": chrome, "live": live, "sourceEditor": 1,
         ]
         if let position, let start = position.blockStart, let offset = position.offsetY {
             result["position"] = ["blockStart": start, "offsetY": offset]
         }
         return result
     }
+
+    /// Where the shown text lives on disk, for the page's location line and Copy path: the file
+    /// itself, or the exact `source.md` of the shown stored revision. `display` shortens the home
+    /// directory to `~`; `path` is always absolute.
+    public static func location(_ snapshot: DocumentSnapshot) -> [String: Any] {
+        if let revision = snapshot.revision {
+            return location(path: snapshot.location.appendingPathComponent("source.md").path, kind: "revision", revision: revision)
+        }
+        return location(path: snapshot.location.path, kind: "file", revision: nil)
+    }
+
+    public static func location(path: String, kind: String, revision: Int?) -> [String: Any] {
+        let home = NSHomeDirectory()
+        let display = path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+        var result: [String: Any] = ["path": path, "display": display, "kind": kind]
+        if let revision { result["revision"] = revision }
+        return result
+    }
+
+    /// A draft that has never been saved has no file to name.
+    public static let unsavedLocation: [String: Any] = ["kind": "none", "reason": "Not saved yet"]
 
     private func blockPayload(_ rendered: RenderedDocument, incremental: Bool) -> [[String: Any]] {
         rendered.blocks.map { block in

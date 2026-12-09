@@ -343,7 +343,7 @@ function liveList(v: Fields): Copy | undefined {
 function liveRead(v: Fields, args: Fields, complete = v.status === "complete"): Copy {
 	const next = nextLivePage(v, args);
 	const view = record(record(v.pane).view);
-	const draft = view.conflict === true ? "; autosave conflict" : view.dirty === true ? "; unsaved" : "";
+	const draft = view.conflict === true ? "; save conflict" : view.dirty === true ? "; unsaved" : "";
 	const where = [fact("generation", v.generation), complete ? "" : fact("offset", v.offset)]
 		.filter(Boolean)
 		.join(" · ");
