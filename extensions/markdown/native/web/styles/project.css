@@ -223,7 +223,8 @@
   .diff-title .path { flex: 0 1 auto; }
   .diff-head:not([data-short]) .diff-title .named, .diff-head[data-short] .diff-title .full { display: none; }
   .diff-title .meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.3 var(--font); color: var(--ink-3); }
-  .diff-facts { display: flex; align-items: center; gap: 8px; flex: none; }
+  /* The facts keep one row while it has room, then wrap their counts, Reviewed and Open in Files. */
+  .diff-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; flex: 0 1 auto; min-width: 0; }
   .rv-label { display: inline-flex; align-items: center; gap: 4px; font: 500 14px/1 var(--font); color: var(--ink-2); }
   .file-state { padding: 24px 16px; display: grid; justify-items: start; gap: 8px; font: 400 14px/1.4 var(--font); color: var(--ink-2); }
   .file-state p { margin: 0; }

@@ -128,7 +128,7 @@
   #app[data-surface] .bar > .spacer { order: 1; }
   #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
   #app[data-surface] .bar > :is(#b-outline, .history-controls) { flex-shrink: 0; }
-  .bar .title { min-width: min(8ch, 16cqw); }
+  .bar .title { --name-min: min(8ch, 16cqw); }
   /* While Find is open its field takes the bar; the view switch steps aside. */
   #app[data-find] .bar #surface-switch { display: none; }
   @container app (width < 720px) {
@@ -142,11 +142,12 @@
   /* The narrowest panes keep Undo, the view switch, Save, Find and Ask; Redo and View stay on their keys and menu. */
   @container app (width < 420px) {
     #app[data-surface] .bar :is(#b-view, #b-redo) { display: none; }
-    #app[data-surface] .bar .title { min-width: 24px; }
   }
   @container app (width < 360px) {
     #app[data-surface] .bar #b-find { display: none; }
     #app[data-surface] .bar { gap: 2px; }
+    .bar .title { --glyphs: 36px; gap: 4px; padding-inline: 5px; }
+    .bar .title > svg.i { display: none; }
     #app[data-surface] #surface-switch .seg-b { padding-inline: 4px; font-size: 11.5px; }
   }
   #b-save[aria-busy="true"] svg { animation: source-saving .8s ease-in-out infinite alternate; }

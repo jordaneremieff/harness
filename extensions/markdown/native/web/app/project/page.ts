@@ -293,6 +293,13 @@
 		}
 		function drawMenu() {
 			const items: Node[] = [menuItem("Open Folder…", "open", () => void hostCommand("openFolder"), "⇧⌘O")];
+			// The panel's own bar button gives way in a narrow window; the menu always reaches it.
+			items.push(
+				menuItem("Text and appearance…", "text", () => {
+					drawViewPanel();
+					get("#viewpanel").showPopover();
+				}),
+			);
 			const recent = (info?.recent ?? []).filter((item) => item.root !== subject.root);
 			if (recent.length) items.push(el("div", { class: "sep" }), el("div", { class: "sec" }, "Recent"));
 			for (const item of recent)

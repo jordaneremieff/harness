@@ -61,7 +61,7 @@ class FakeElement {
 
 function dom() {
 	const document = {
-		createElement: (tag: string) => (tag === "canvas" ? { getContext: () => null } : new FakeElement(tag)),
+		createElement: (tag: string) => new FakeElement(tag),
 		createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
 	};
 	return scripts(["app/ui/dom.ts"], { document, Text: FakeText, reader: {} }).reader.uiDOM;
