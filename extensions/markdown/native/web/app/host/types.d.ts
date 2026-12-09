@@ -3,7 +3,7 @@ declare global {
 	interface ReaderBlock extends ReaderMappedBlock {}
 	interface ReaderDocument extends ReaderCoreDocument {}
 	interface ReaderHostMessage {
-		v: 3;
+		v: 4;
 		type: string;
 		id?: string;
 		[key: string]: unknown;

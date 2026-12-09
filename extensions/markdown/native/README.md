@@ -9,7 +9,7 @@ See the [Markdown extension](../README.md) for document types, tools and setting
 ## Bridge and exact source
 
 The page calls one reply-capable script handler, `reader`. Native calls `reader.receive`
-in the page content world. JSON envelopes use `{v: 3, type, id?, ...}`. Unknown types and
+in the page content world. JSON envelopes use `{v: 4, type, id?, ...}`. Unknown types and
 oversized messages are refused. Each half also refuses an envelope of another version,
 because the page and the executable then come from different installs. The page shows
 one sentence in place of the reader: "The reader was updated. Close this pane, or quit

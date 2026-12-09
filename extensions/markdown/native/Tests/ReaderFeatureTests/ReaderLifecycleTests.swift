@@ -120,7 +120,7 @@ private final class LifecycleGate {
             return patch?["level"] as? Double == 3 && patch?["canIn"] as? Bool == false
         })
         for step in [1, -1, 0] {
-            let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:3,type:'command',id:'zoom',name:'zoom',args:{step}});", arguments: ["step": step]) as? [String: Any]
+            let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:4,type:'command',id:'zoom',name:'zoom',args:{step}});", arguments: ["step": step]) as? [String: Any]
             #expect(reply?["ok"] as? Bool == true && reply?["status"] as? String == "ok")
         }
         #expect(steps == [1, -1, 0])

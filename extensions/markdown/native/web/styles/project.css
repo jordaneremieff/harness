@@ -304,15 +304,14 @@
 }
 
 /* Comments on code. The reader's own Ask card, tray and list serve both pages; here the card sits
-   in a row of its own under its last line, follows the text size and stays at the left while the
-   code scrolls sideways. */
+   in a row of its own under its last line and stays at the left while the code scrolls sideways. */
 @layer components {
   .code.lines { --ln-w: calc(var(--digits, 3) * 1ch + 40px); }
   .code-row {
     position: sticky; left: 0; box-sizing: border-box; width: 100cqw;
     padding: 4px 16px 8px 48px; font: 400 14px/1.45 var(--font); color: var(--ink); white-space: normal;
   }
-  .code-row > * { zoom: var(--zoom); max-width: 640px; }
+  .code-row > * { max-width: 640px; }
   .code-row .code-card.ask-card { position: relative; z-index: auto; display: flex; width: auto; box-shadow: var(--shadow), var(--edge); }
   .code-card .ask-body { display: grid; gap: 8px; }
   .code-card .review-text, .code-card .ask-question { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -329,14 +328,13 @@
   .code-outdated {
     position: sticky; left: 0; box-sizing: border-box; width: 100cqw; padding: 8px 16px;
     display: grid; gap: 12px; font: 400 14px/1.45 var(--font); color: var(--ink);
-    > * { zoom: var(--zoom); max-width: 640px; }
+    > * { max-width: 640px; }
     h2 { margin: 0; font: 600 13px/1.4 var(--font); color: var(--ink-2); }
   }
   .code-outdated-item {
     display: grid; gap: 8px; padding: 12px; border-radius: var(--r-l); background: var(--sunk);
     .code-target { padding: 0; }
     .code-row { position: static; width: auto; padding: 0; }
-    .code-row > * { zoom: 1; }
     > button { justify-self: start; }
   }
   .code-outdated-head { display: grid; gap: 4px; }
@@ -389,7 +387,7 @@
 /* A card in the flow takes the width of its row, with or without a reply. */
 @layer states {
   .code-row .code-card.ask-card { width: auto; }
-  @container app (width < 560px) {
+  @media (width < 560px) {
     .code-row { padding-inline: 12px; }
     .code-outdated { padding-inline: 12px; }
   }
