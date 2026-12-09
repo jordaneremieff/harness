@@ -20,7 +20,10 @@ it("a route reads only the three known forms", () => {
 	assert.deepEqual(parseRoute({ view: "new", sessionId: "x" }), { view: "new" });
 	assert.deepEqual(parseRoute({ view: "agent", sessionId: "s:1" }), { view: "agent", sessionId: "s:1" });
 	assert.equal(parseRoute({ view: "agent" }), undefined);
-	assert.equal(parseRoute({ view: "threads" }), undefined);
+	assert.deepEqual(parseRoute({ view: "threads" }), { view: "threads" });
+	assert.deepEqual(parseRoute({ view: "threads", threadId: "t" }), { view: "threads", threadId: "t" });
+	assert.equal(parseRoute({ view: "threads", threadId: 4 }), undefined);
+	assert.equal(parseRoute({ view: "efforts" }), undefined);
 	assert.equal(parseRoute("agents"), undefined);
 });
 

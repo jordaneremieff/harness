@@ -63,6 +63,8 @@ public enum PageOperation: String, CaseIterable, Sendable {
     case viewModule = "view-module"
     case viewRequest = "view-request"
     case viewPane = "view-pane"
+    case threads, thread
+    case threadPost = "thread-post"
     case ready, close, checkSnapshot
 
     public var local: Bool { [.ready, .close, .checkSnapshot].contains(self) }

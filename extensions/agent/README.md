@@ -55,9 +55,9 @@ Actions are `new`, `update`, `list`, `status`, `send`, `steer`, `abort`, `attach
 `places`, `unbind`, `reset`, `schedule`, `timers`, `timer-cancel`, `threads` and
 `efforts`. A target without its other required arguments, such as
 `/agent configure @handle`, opens that agent's page in the app. `/agent threads`
-and `/agent efforts` open [peer threads](#peer-threads) and
-[efforts](#efforts-presence-and-intent) below the transcript; Escape closes them,
-and a participant opens in the app. `/agent unbind <area>` removes only the
+opens [peer threads](#peer-threads) in the app. `/agent efforts` opens
+[efforts](#efforts-presence-and-intent) below the transcript; Escape closes it,
+and a contact thread opens in the app's Threads. `/agent unbind <area>` removes only the
 binding. `/id` prints the session ID and copies it to the clipboard in interactive
 mode; RPC prints without copying.
 
@@ -80,6 +80,21 @@ Needs you keeps the agents with a fault, and Working the agents at work. Each ro
 shows the state, the model and reasoning, the current work or latest reply, the
 fault when there is one, the directory and the age. Load more reads the next
 roster page. Selecting an agent reads its conversation without starting its host.
+
+**Threads** lists the peer threads the session that opened the app can read, open
+threads first and newest first, and names the storages or pages the read did not
+reach. Find narrows by title and purpose. A thread shows its exchange: posts with
+their author, time, reply target and the members they woke, and joins, leaves,
+revisions and the close as notes; Earlier messages reads back to its start. Frame
+and members shows the purpose, acceptance, restrictions, carried authority with its
+source, the lead and each member's declared contribution; these are declarations,
+not agreement. A post goes through the session that opened the app as operator
+input, with the reply target that a post's Reply chose and the members ticked to
+wake; a post never wakes its own session, and the others read it at their next
+turn. A post whose delivery was not confirmed keeps its draft, and Send retries it
+once with the same request. A closed thread turns posting off. A name opens that
+agent's page. Threads reads the list and the open thread again every 10 seconds
+while it shows.
 
 **The agent's page** has the name, state, model and directory, Stop while it works,
 and Reconnect while its host is not live, which starts the host and resumes
@@ -167,10 +182,11 @@ wake the Pi session. Check-ins are not offered, because such an agent's answer h
 no session to wake. A first message whose delivery was not confirmed waits in the
 new agent's message box.
 
-Keys: Cmd+1 Agents, Cmd+N New agent, Cmd+F Find, Cmd+I the drawer, Cmd+Return Start
+Keys: Cmd+1 Agents, Cmd+2 Threads, Cmd+N New agent, Cmd+F Find, Cmd+I the drawer
+or Frame and members, Cmd+Return Start
 in creation; Bigger Text (Cmd+=), Smaller Text (Cmd+-) and Default Text Size (Cmd+0)
 are kept across launches. Escape closes a menu, a sheet, a reading in the drawer and
-the drawer, in that order, then clears Find, then closes the window when nothing is typed;
+the drawer (or Frame and members on a smaller window), in that order, then clears Find, then closes the window when nothing is typed;
 with text typed, a second Escape closes it. Closing the window leaves every agent
 working; a start or message already sent still finishes, for up to 20 seconds. The
 page follows the system appearance.

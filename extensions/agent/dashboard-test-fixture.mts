@@ -7,8 +7,7 @@ import { setKeybindings, KeybindingsManager, TUI_KEYBINDINGS, type TUI } from "@
 import type { AgentConversationSummary, AgentDashboardCoverage, AgentPriorityPage } from "./dashboard-types.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { ConversationFrame } from "./live-frames.ts";
-import { AgentDashboard, dashboardRows, type DashboardOperations, type Surface } from "./dashboard.ts";
-import { createDashboardState, type DashboardState } from "./dashboard-state.ts";
+import { AgentDashboard, dashboardRows, type DashboardOperations } from "./dashboard.ts";
 const previousPreferences = process.env.PI_HARNESS_FILE;
 let preferencesRoot: string | undefined;
 before(() => {
@@ -173,28 +172,24 @@ function terminalRows(height: number): number {
 	return height;
 }
 
+/** The Efforts view below the transcript, with a terminal of `width` columns that gives it `height` rows. */
 export function fixture(
 	width = 80,
 	height = 24,
 	observed = source(),
-	operations?: Partial<DashboardOperations>,
-	retained?: DashboardState,
+	operations: Partial<DashboardOperations> = {},
 	paint: Theme = theme,
-	surface: Surface = "threads",
-	/** Exact terminal rows; by default the terminal is sized so the view's share is `height` rows. */
-	rows = terminalRows(height),
 ) {
 	let renders = 0;
 	let closes = 0;
-	const opened: string[] = [];
-	const terminal = { rows, columns: width };
+	const opened: Array<string | undefined> = [];
+	const terminal = { rows: terminalRows(height), columns: width };
 	const tui = {
 		terminal,
 		requestRender() {
 			renders++;
 		},
 	} as unknown as TUI;
-	const state = retained ?? createDashboardState();
 	const ui = new AgentDashboard({
 		tui,
 		theme: paint,
@@ -202,21 +197,21 @@ export function fixture(
 		done: () => {
 			closes++;
 		},
-		state,
-		source: observed,
+		subscribeRoster: (listener) => observed.subscribeRoster(listener),
 		operations: {
-			openAgent: async (id) => {
-				opened.push(id);
+			efforts: async () => {
+				throw new Error("No efforts in this fixture.");
+			},
+			openThreads: async (threadId) => {
+				opened.push(threadId);
 			},
 			...operations,
 		},
-		surface,
 	});
 	return {
 		ui,
 		tui,
-		state,
-		/** Agents the view opened in the Agent app. */
+		/** Threads the view opened in the Agent app; undefined stands for the whole list. */
 		opened,
 		counts: () => ({ renders, closes }),
 		resize(width: number, height: number) {

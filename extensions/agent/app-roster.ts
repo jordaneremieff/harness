@@ -125,6 +125,13 @@ export class AppRoster {
 		return this.page?.rows.find((row) => row.id === id);
 	}
 
+	/** The title of the agent an identity names, for a storage or one of its conversations. */
+	titleFor(id: string): string | undefined {
+		const identity = relationIdentity(id);
+		const row = this.page?.rows.find((candidate) => relationIdentity(candidate.id) === identity);
+		return row ? titleOf(row) : undefined;
+	}
+
 	/** The latest row of one agent as the page shows it. */
 	listed(id: string): AppAgentRow | undefined {
 		const row = this.row(id);

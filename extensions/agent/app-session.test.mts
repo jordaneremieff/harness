@@ -49,6 +49,7 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 		roster,
 		controls: {} as never,
 		views: {} as never,
+		threads: {} as never,
 		owner: "owner-session",
 		write: (message) => lines.push(message),
 	});
@@ -309,6 +310,7 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 			roster,
 			controls: {} as never,
 			views: {} as never,
+			threads: {} as never,
 			owner: "owner-session",
 			write: (message) => lines.push(message),
 		});
@@ -395,6 +397,7 @@ it("a line without an id is refused as an event, so the app can fail its waiting
 		roster,
 		controls: {} as never,
 		views: {} as never,
+		threads: {} as never,
 		owner: "o",
 		write: (message) => lines.push(message),
 	});
@@ -412,6 +415,7 @@ it("agents answers the roster, and roster changes and handed routes reach the pa
 		roster: { ...roster, start: async () => view },
 		controls: {} as never,
 		views: {} as never,
+		threads: {} as never,
 		owner: "o",
 		route: { view: "agent", sessionId: "agent-1" },
 		write: (message) => lines.push(message),

@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionContext, RegisteredCommand } from "@earendil-works/pi-coding-agent";
 import { fuzzyFilter, type AutocompleteItem } from "@earendil-works/pi-tui";
-import type { DashboardOperations, DashboardResult, Surface } from "./dashboard.ts";
+import type { DashboardOperations, DashboardResult } from "./dashboard.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { AgentConversationSummary, AgentObservationSources } from "./dashboard-types.ts";
@@ -13,18 +13,14 @@ import { plainLine } from "./view-text.ts";
 interface DashboardRuntime {
 	readonly showAgentDashboard: typeof import("./dashboard.ts").showAgentDashboard;
 	readonly showAgentCommandReport: typeof import("./dashboard.ts").showAgentCommandReport;
-	readonly dashboardSessionState: typeof import("./dashboard-state.ts").dashboardSessionState;
 }
 
 let dashboardRuntimePromise: Promise<DashboardRuntime> | undefined;
 function loadDashboardRuntime(): Promise<DashboardRuntime> {
-	dashboardRuntimePromise ??= Promise.all([import("./dashboard.ts"), import("./dashboard-state.ts")]).then(
-		([dashboard, state]) => ({
-			showAgentDashboard: dashboard.showAgentDashboard,
-			showAgentCommandReport: dashboard.showAgentCommandReport,
-			dashboardSessionState: state.dashboardSessionState,
-		}),
-	);
+	dashboardRuntimePromise ??= import("./dashboard.ts").then((dashboard) => ({
+		showAgentDashboard: dashboard.showAgentDashboard,
+		showAgentCommandReport: dashboard.showAgentCommandReport,
+	}));
 	return dashboardRuntimePromise;
 }
 
@@ -216,7 +212,7 @@ export function createAgentCommand(
 	},
 ): Omit<RegisteredCommand, "name" | "sourceInfo"> & {
 	openApp(ctx: ExtensionContext, route: AppRoute): Promise<void>;
-	openViews(ctx: ExtensionContext, surface: Surface): Promise<void>;
+	openViews(ctx: ExtensionContext): Promise<void>;
 } {
 	const find = (name: string) => commands.find((action) => action.name === name);
 	const unknown = (name: string): ActionOutcome => ({
@@ -233,20 +229,24 @@ export function createAgentCommand(
 		].join("\n");
 	const commands: AgentCommandAction[] = [
 		...actions,
-		...(["threads", "efforts"] as const).map(
-			(surface): AgentCommandAction => ({
-				name: surface,
-				description:
-					surface === "threads"
-						? "Read and post in peer threads"
-						: "See related efforts, observe one or send it a message",
-				args: [],
-				run: async (_args, ctx) => {
-					await openViews(ctx, surface);
-					return undefined;
-				},
-			}),
-		),
+		{
+			name: "threads",
+			description: "Read and post in peer threads in the Agent app",
+			args: [],
+			run: async (_args, ctx) => {
+				await openApp(ctx, { view: "threads" });
+				return undefined;
+			},
+		},
+		{
+			name: "efforts",
+			description: "See related efforts, observe one or send it a message",
+			args: [],
+			run: async (_args, ctx) => {
+				await openViews(ctx);
+				return undefined;
+			},
+		},
 		{
 			name: "help",
 			description: "Show actions or help for one action",
@@ -282,31 +282,25 @@ export function createAgentCommand(
 			(page) => page.rows.find((row) => row.id === target || row.profile?.handle === target)?.id ?? target,
 			() => target,
 		);
-	/** Threads and Efforts below the transcript; a participant opens in the Agent app. */
-	const openViews = async (ctx: ExtensionContext, surface: Surface): Promise<void> => {
+	/** Efforts below the transcript; a contact thread opens in the Agent app. */
+	const openViews = async (ctx: ExtensionContext): Promise<void> => {
 		if (!ctx.hasUI || viewsOpen) return;
+		if (!effortWiring) {
+			ctx.ui.notify("Efforts are unavailable here.", "warning");
+			return;
+		}
 		viewsOpen = true;
 		try {
-			const { showAgentDashboard, dashboardSessionState } = await loadDashboardRuntime();
-			const state = dashboardSessionState(ctx.sessionManager.getSessionId());
-			const observe = effortWiring?.observeEffort;
+			const { showAgentDashboard } = await loadDashboardRuntime();
+			const observe = effortWiring.observeEffort;
 			const operations: DashboardOperations = {
-				efforts: effortWiring ? () => effortWiring.efforts(ctx) : undefined,
-				messageEffort: effortWiring ? (id, text) => effortWiring.messageEffort(id, text, ctx) : undefined,
+				efforts: () => effortWiring.efforts(ctx),
+				messageEffort: (id, text) => effortWiring.messageEffort(id, text, ctx),
 				observeEffort: observe ? (id) => observe(id, ctx) : undefined,
 				collaborate: collaborate ? (input) => collaborate(input, ctx) : undefined,
-				openAgent: (id) => openApp(ctx, { view: "agent", sessionId: id }),
+				openThreads: (threadId) => openApp(ctx, { view: "threads", ...(threadId ? { threadId } : {}) }),
 			};
-			await showAgentDashboard({
-				ctx,
-				state,
-				source: {
-					...sources,
-					list: (input) => sources.list({ ...input, ownerId: ctx.sessionManager.getSessionId() }),
-				},
-				operations,
-				surface,
-			});
+			await showAgentDashboard({ ctx, subscribeRoster: sources.subscribeRoster, operations });
 		} finally {
 			viewsOpen = false;
 		}

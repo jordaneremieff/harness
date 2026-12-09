@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { it } from "node:test";
 
-it("loads the Threads and Efforts views only for an interactive request", () => {
+it("loads the Efforts view only for an interactive request", () => {
 	const script = `
 		import assert from "node:assert/strict";
 		import { registerHooks } from "node:module";
@@ -12,23 +12,23 @@ it("loads the Threads and Efforts views only for an interactive request", () => 
 			return next(url, context);
 		} });
 		const { createAgentCommand } = await import(${JSON.stringify(new URL("./command.ts", import.meta.url).href)});
-		const command = createAgentCommand([], {}, {}, async () => ({}));
+		const command = createAgentCommand([], { subscribeRoster: () => () => {} }, {}, async () => ({}), { efforts: async () => ({}), messageEffort: async () => ({ text: "" }) });
 		assert.deepEqual(loaded, []);
-		await command.openViews({ hasUI: false }, "threads");
+		await command.openViews({ hasUI: false });
 		await command.getArgumentCompletions("");
 		assert.deepEqual(loaded, []);
 		let calls = 0;
 		let finish;
 		const gate = new Promise(resolve => finish = resolve);
 		const ctx = { hasUI: true, mode: "tui", sessionManager: { getSessionId: () => "fixture" }, ui: { custom: async () => { calls++; await gate; } } };
-		const opening = command.openViews(ctx, "threads");
-		await command.openViews(ctx, "threads");
+		const opening = command.openViews(ctx);
+		await command.openViews(ctx);
 		for (let attempt = 0; calls === 0 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
 		assert.equal(calls, 1, "a second request while the view is open opens nothing");
 		assert.equal(loaded.length, 1);
 		finish();
 		await opening;
-		await command.openViews(ctx, "efforts");
+		await command.openViews(ctx);
 		assert.equal(calls, 2);
 		assert.equal(loaded.length, 1);
 	`;
@@ -46,7 +46,7 @@ it("keeps profile text and native contribution modules deferred until command or
 		import { registerHooks } from "node:module";
 		const loaded = [];
 		registerHooks({ load(url, context, next) {
-			if (/\\/(profile-text|dashboard|dashboard-state|durable-agents|durable-observation|durable-services)\\.ts$/.test(url)) loaded.push(url);
+			if (/\\/(profile-text|dashboard|durable-agents|durable-observation|durable-services)\\.ts$/.test(url)) loaded.push(url);
 			return next(url, context);
 		} });
 		const { default: register } = await import(${JSON.stringify(new URL("./index.ts", import.meta.url).href)});

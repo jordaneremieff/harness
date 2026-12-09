@@ -12,8 +12,7 @@ import { type AgentCommandAction, type AgentViewWiring, createAgentCommand } fro
 import type { AgentConversationSummary } from "./dashboard-types.ts";
 import registerAgentExtension from "./index.ts";
 import { defined } from "./test-assertions.mts";
-import { source, row, page as rosterPage, theme, keys, turn } from "./dashboard-test-fixture.mts";
-import type { AgentDashboard } from "./dashboard.ts";
+import { source, row, page as rosterPage } from "./dashboard-test-fixture.mts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 const noSource = {
 	select() {},
@@ -70,46 +69,27 @@ async function suggest(native: CombinedAutocompleteProvider, line: string, col =
 	return native.getSuggestions([line], 0, col, { signal });
 }
 
-it("/agent threads carries its primary context to the collaboration reads", async () => {
-	const calls: Array<{ input: Record<string, unknown>; ctx: unknown }> = [];
-	const command = createAgentCommand([], source(), extras, async (input, ctx) => {
-		calls.push({ input, ctx });
-		return { items: [], sources: [], nextCursor: null, coverage: { complete: true, visited: 0, omitted: 0 } };
+it("/agent threads opens Threads in the Agent app", async () => {
+	const routes: unknown[] = [];
+	const notices: string[] = [];
+	const command = createAgentCommand([], source(), {
+		openApp: async (_ctx, route) => {
+			routes.push(route);
+			return { text: "Opened the window", level: "info" as const };
+		},
 	});
-	let dashboard: AgentDashboard | undefined;
-	let finish = () => {};
 	const ctx = {
 		mode: "tui",
 		hasUI: true,
 		sessionManager: { getSessionId: () => "thread-adapter" },
 		ui: {
-			custom: async (
-				factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => AgentDashboard,
-			) =>
-				new Promise<void>((resolve) => {
-					finish = resolve;
-					dashboard = factory(
-						{ terminal: { rows: 24, columns: 80 }, requestRender() {} } as unknown as TUI,
-						theme,
-						keys,
-						resolve,
-					);
-				}),
-			notify() {},
+			custom: async () => assert.fail("Threads has no terminal view"),
+			notify: (text: string) => notices.push(text),
 		},
 	} as unknown as ExtensionCommandContext;
-	const opened = command.handler("threads", ctx);
-	try {
-		await turn();
-		assert.ok(dashboard);
-		await turn();
-		assert.deepEqual(calls, [{ input: { action: "list" }, ctx }]);
-		assert.match(stripVTControlCharacters(dashboard.render(80).join("\n")), /No threads yet\./);
-	} finally {
-		dashboard?.dispose();
-		finish();
-		await opened;
-	}
+	await command.handler("threads", ctx);
+	assert.deepEqual(routes, [{ view: "threads" }]);
+	assert.deepEqual(notices, ["Opened the window"]);
 });
 
 const rows: AgentConversationSummary[] = [

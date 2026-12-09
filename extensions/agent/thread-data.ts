@@ -12,27 +12,6 @@ export type ThreadDiscovery = CollaborationList & {
 	sources?: Array<{ sessionId: string; omitted: number; unavailable: boolean }>;
 };
 
-/** A draft post to one thread. It stays until the owner retains it. */
-export interface ThreadDraft {
-	text: string;
-	revision: number;
-	notify: string[];
-	pending: boolean;
-	replyTo?: number;
-	/** The request ID of an uncertain post; a retry of the same content reuses it. */
-	request?: { id: string; content: string };
-}
-
-/** Thread drafts and the selected thread, kept for the session while the dashboard closes and opens. */
-export interface ThreadsState {
-	selected?: string;
-	drafts: Map<string, ThreadDraft>;
-}
-
-export function createThreadsState(): ThreadsState {
-	return { drafts: new Map() };
-}
-
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
 const strings = (value: unknown): value is string[] =>
 	Array.isArray(value) && value.every((item) => typeof item === "string");

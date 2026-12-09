@@ -15,6 +15,7 @@ import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new
 import type { AppController, AppCreation } from "./app-runtime.ts";
 import type { AppControls } from "./app-controls.ts";
 import type { AppViews } from "./app-views.ts";
+import type { AppThreads } from "./app-threads.ts";
 import {
 	appDetailFacts,
 	appTasks,
@@ -51,6 +52,9 @@ export const APP_OPERATIONS = [
 	"view-module",
 	"view-request",
 	"view-pane",
+	"threads",
+	"thread",
+	"thread-post",
 ] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
@@ -67,6 +71,7 @@ export interface AppSessionOptions {
 	readonly roster: Pick<AppRoster, "start" | "more" | "listed" | "close">;
 	readonly controls: Pick<AppControls, "run" | "timers" | "commands" | "profile" | "saveProfile">;
 	readonly views: Pick<AppViews, "views" | "module" | "request" | "openPane">;
+	readonly threads: Pick<AppThreads, "list" | "read" | "post">;
 	readonly owner: string;
 	/** Where the window opens first. */
 	readonly route?: AppRoute;
@@ -252,6 +257,12 @@ export class AppSession {
 				return this.options.views.request(request.token, request.data);
 			case "view-pane":
 				return this.options.views.openPane(request.token, request.argv);
+			case "threads":
+				return this.options.threads.list();
+			case "thread":
+				return this.options.threads.read(request.threadId, request.before);
+			case "thread-post":
+				return this.options.threads.post(request.input);
 		}
 	}
 

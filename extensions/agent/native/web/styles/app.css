@@ -96,6 +96,9 @@ code { font: 12px var(--mono); }
 .count { font-size: 11px; line-height: 18px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 9px; background: color-mix(in oklch, var(--err) 16%, transparent); color: var(--err); }
 .rail-end { flex: 1; }
 
+/* Each area shows its own list. */
+body:not([data-area=threads]) #thread-pane, body[data-area=threads] #agent-pane { display: none; }
+
 /* List of agents. */
 .list { background: var(--bg-side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .list-head { display: grid; gap: 8px; padding: 12px 12px 8px; }
@@ -363,3 +366,29 @@ button.danger { color: var(--err); }
 .drawer-note[data-kind=error] { color: var(--err); }
 .drawer-note[data-kind=success] { color: var(--ok); }
 .drawer-note[data-kind=warning] { color: var(--warn); }
+
+/* Threads: a peer thread's exchange, its frame and its members */
+.drawer-title { font-size: 13px; padding-inline: 4px; }
+.meta #thread-meta { font-family: var(--font); color: var(--text-3); }
+.post-foot .link { font-size: var(--fs-meta); min-height: 22px; }
+.posts { gap: 12px; }
+.post { border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); padding: 10px 14px; display: grid; gap: 6px; min-width: 0; }
+.post.mine { background: var(--user-bg); border-color: transparent; }
+.post-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.post-author { border: 0; background: transparent; padding: 0; min-height: 0; font-weight: 600; color: var(--accent); text-align: start; overflow-wrap: anywhere; }
+.post-author:not(:disabled):hover { background: transparent; text-decoration: underline; }
+.post-meta { font-size: var(--fs-meta); color: var(--text-3); overflow-wrap: anywhere; margin: 0; }
+.post-time { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.post-reply { justify-self: start; font-size: var(--fs-meta); padding: 0; min-height: 0; }
+.post-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-prose); line-height: 1.55; }
+.post-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; justify-content: flex-end; }
+.post-foot .post-meta { margin-inline-end: auto; }
+.post-close { margin: 4px 0 0; white-space: pre-wrap; color: var(--text-2); }
+.item.note.error { color: var(--err); }
+.thread-context { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.thread-context:empty { display: none; }
+.members { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.member { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: baseline; }
+.member-wake input { width: auto; margin: 0; }
+.member > .member-note, .member > .dep-id { grid-column: 2 / -1; margin: 0; }
+.member-note { font-size: var(--fs-meta); color: var(--text-2); overflow-wrap: anywhere; }

@@ -15,7 +15,7 @@ const effortFixture = (
 	height: number,
 	observed: ReturnType<typeof source>,
 	operations: Parameters<typeof fixture>[3] = {},
-) => fixture(width, height, observed, operations, undefined, theme, "efforts");
+) => fixture(width, height, observed, operations, theme);
 import { dashboardTime } from "./dashboard-time.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { EffortPresencePage } from "./effort-presence.ts";
@@ -267,7 +267,7 @@ function contactPage(): CollaborationPage {
 		coverage: { complete: true, bytes: 100 },
 	};
 }
-it("keyboard and mouse contact entry read the existing Threads view without list discovery", async () => {
+it("keyboard and mouse contact entry open the thread in the Agent app's Threads", async () => {
 	for (const mouse of [false, true]) {
 		const calls: Record<string, unknown>[] = [];
 		const f = effortFixture(100, 30, source(), {
@@ -288,18 +288,16 @@ it("keyboard and mouse contact entry read the existing Threads view without list
 			await turn();
 			assert.deepEqual(
 				calls.filter((call) => call.action === "read"),
-				[
-					{ action: "read", threadId: "store/thread", limit: 1 },
-					{ action: "read", threadId: "store/thread" },
-				],
+				[{ action: "read", threadId: "store/thread", limit: 1 }],
 			);
-			assert.match(f.ui.render(100).join("\n"), /Contact exchange/);
+			assert.deepEqual(f.opened, ["store/thread"]);
+			assert.match(f.ui.render(100).join("\n"), /The Agent app shows Threads\./);
 		} finally {
 			f.ui.dispose();
 		}
 	}
 });
-it("Back from a contact thread returns to Related efforts with its selection and draft", async () => {
+it("a contact thread opened from Related efforts keeps the view, its selection and its draft", async () => {
 	const f = effortFixture(100, 30, source(), {
 		efforts: async () => awareness(),
 		collaborate: async () => contactPage(),
@@ -308,18 +306,13 @@ it("Back from a contact thread returns to Related efforts with its selection and
 	try {
 		await turn();
 		await turn();
-		assert.equal(f.ui.shown, "efforts");
 		f.ui.handleInput("m");
 		f.ui.handleInput("Draft for later");
 		f.ui.handleInput("\x1b");
 		f.ui.handleInput("\r");
 		await turn();
-		assert.equal(f.ui.shown, "threads");
-		assert.match(f.ui.render(100).join("\n"), /Contact exchange/);
-		f.ui.handleInput("\x1b");
-		await turn();
-		assert.equal(f.ui.shown, "efforts", "the thread was opened from Related efforts, not the list");
-		assert.match(f.ui.render(100).join("\n"), / Efforts|efforts ·/);
+		assert.deepEqual(f.opened, ["store/thread"]);
+		assert.match(f.ui.render(100).join("\n"), / Efforts /);
 		f.ui.handleInput("m");
 		assert.match(f.ui.render(100).join("\n"), /Draft for later/);
 		f.ui.handleInput("\x1b");
@@ -375,7 +368,7 @@ it("the command adapter binds effort reads and operator messages to the unchange
 			},
 		},
 	);
-	const opened = command.openViews(ctx, "efforts");
+	const opened = command.openViews(ctx);
 	try {
 		await turn();
 		assert.ok(dashboard);
@@ -577,11 +570,9 @@ it("all-local machine efforts show purpose and contact without full intent leaka
 		await turn();
 		assert.deepEqual(
 			calls.filter((call) => call.action === "read"),
-			[
-				{ action: "read", threadId: "store/thread", limit: 1 },
-				{ action: "read", threadId: "store/thread" },
-			],
+			[{ action: "read", threadId: "store/thread", limit: 1 }],
 		);
+		assert.deepEqual(f.opened, ["store/thread"]);
 	} finally {
 		f.ui.dispose();
 	}
@@ -658,11 +649,9 @@ it("inline active threads show covered recency and open through keyboard or mous
 			await turn();
 			assert.deepEqual(
 				calls.filter((call) => call.action === "read"),
-				[
-					{ action: "read", threadId: "store/thread", limit: 1 },
-					{ action: "read", threadId: "store/newest" },
-				],
+				[{ action: "read", threadId: "store/thread", limit: 1 }],
 			);
+			assert.deepEqual(f.opened, ["store/newest"]);
 		} finally {
 			f.ui.dispose();
 		}
@@ -787,10 +776,7 @@ it("wide discovery clicks select efforts and open inline threads through existin
 		await turn();
 		assert.deepEqual(
 			calls.filter((call) => call.action === "read"),
-			[
-				{ action: "read", threadId: "store/thread", limit: 1 },
-				{ action: "read", threadId: "store/thread" },
-			],
+			[{ action: "read", threadId: "store/thread", limit: 1 }],
 		);
 	} finally {
 		f.ui.dispose();
@@ -1129,8 +1115,7 @@ it("contact declarations retain separate release and hold, source frame and ordi
 		assert.doesNotMatch(f.ui.render(100).join("\n"), /Policy gate released/);
 		f.ui.handleInput("\r");
 		await turn();
-		assert.equal(calls.at(-1)?.limit, undefined);
-		assert.match(f.ui.render(100).join("\n"), /Contact exchange/);
+		assert.deepEqual(f.opened, ["store/thread"]);
 	} finally {
 		f.ui.dispose();
 	}
@@ -1907,7 +1892,7 @@ it("a routine contact refresh keeps the declaration already read", async () => {
 	}
 });
 
-it("a contact thread opened from Related efforts at the minimum width shows the thread and returns there", async () => {
+it("a contact thread opened from Related efforts at the minimum width opens in the Agent app", async () => {
 	const f = effortFixture(60, 24, source(), {
 		efforts: async () => awareness(),
 		collaborate: async () => contactPage(),
@@ -1917,19 +1902,8 @@ it("a contact thread opened from Related efforts at the minimum width shows the 
 		await turn();
 		f.ui.handleInput("\r");
 		await turn();
-		await turn();
-		assert.equal(f.ui.shown, "threads");
-		const text = f.ui.render(60).join("\n");
-		assert.match(text, /Contact exchange/, "the contact thread opens in the thread pane");
-		assert.match(text, /Review the overlap/, "the reading pane shows the thread's purpose");
-		assert.doesNotMatch(text, /Post to Contact exchange|Find {2}\/ to find threads/, "only the reading pane is open");
-		f.ui.handleInput("\r");
-		assert.match(f.ui.render(60).join("\n"), /Post to Contact exchange/, "Enter opens the field for this thread");
-		f.ui.handleInput("\x1b");
-		assert.doesNotMatch(f.ui.render(60).join("\n"), /Post to Contact exchange/, "Escape closes the empty field");
-		f.ui.handleInput("\x1b");
-		await turn();
-		assert.equal(f.ui.shown, "efforts", "Escape returns to Related efforts");
+		assert.deepEqual(f.opened, ["store/thread"]);
+		assert.match(f.ui.render(60).join("\n"), /The Agent app shows Threads\./);
 	} finally {
 		f.ui.dispose();
 	}

@@ -9,20 +9,30 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
-/** Where the window opens: the list of agents, creation, or one agent's page. */
 /** Sheets a route may open on an agent's page. */
 export const APP_SHEETS = ["configure", "profile", "command", "schedule", "timers"] as const;
 export type AppSheet = (typeof APP_SHEETS)[number];
 
+/** Where the window opens: the list of agents, creation, one agent's page, or peer threads. */
 export type AppRoute =
 	| { readonly view: "agents" }
 	| { readonly view: "new" }
-	| { readonly view: "agent"; readonly sessionId: string; readonly sheet?: AppSheet };
+	| { readonly view: "agent"; readonly sessionId: string; readonly sheet?: AppSheet }
+	| { readonly view: "threads"; readonly threadId?: string };
 
 export function parseRoute(value: unknown): AppRoute | undefined {
 	if (value === null || typeof value !== "object") return undefined;
-	const { view, sessionId, sheet } = value as { view?: unknown; sessionId?: unknown; sheet?: unknown };
+	const { view, sessionId, sheet, threadId } = value as {
+		view?: unknown;
+		sessionId?: unknown;
+		sheet?: unknown;
+		threadId?: unknown;
+	};
 	if (view === "agents" || view === "new") return { view };
+	if (view === "threads") {
+		if (threadId === undefined) return { view };
+		return typeof threadId === "string" && threadId && threadId.length <= 256 ? { view, threadId } : undefined;
+	}
 	if (view !== "agent" || typeof sessionId !== "string" || !sessionId || sessionId.length > 512) return undefined;
 	if (sheet === undefined) return { view, sessionId };
 	return APP_SHEETS.includes(sheet as AppSheet) ? { view, sessionId, sheet: sheet as AppSheet } : undefined;

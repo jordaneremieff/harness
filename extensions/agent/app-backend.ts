@@ -136,6 +136,7 @@ async function run(args: readonly string[]): Promise<void> {
 		{ claimWindow, rememberAgent, rememberedAgent },
 		{ AppControls },
 		{ AppViews },
+		{ AppThreads },
 	] = await Promise.all([
 		import("@earendil-works/pi-coding-agent"),
 		import("./manager.ts"),
@@ -147,6 +148,7 @@ async function run(args: readonly string[]): Promise<void> {
 		import("./app-window.ts"),
 		import("./app-controls.ts"),
 		import("./app-views.ts"),
+		import("./app-threads.ts"),
 	]);
 	const restoreWarnings = runtime.suppressProcessWarnings();
 	const agentDir = given ?? process.env.PI_AGENT_DIR ?? getAgentDir();
@@ -157,11 +159,13 @@ async function run(args: readonly string[]): Promise<void> {
 	const manager = new AgentManager({ root: realpathSync(root), agentDir, packageDir: getPackageDir() });
 	const controller = new runtime.AppController({ manager, caller: { id: owner, cwd }, creation });
 	const write = (message: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(message)}\n`);
+	const collaborate = (input: Record<string, unknown>) =>
+		manager.collaborate({ ...input, origin: "operator" }, controller.caller);
 	const roster = new AppRoster({
 		source: controller.source,
 		owner,
 		taskTargets: () => manager.dashboardTaskTargets(owner),
-		collaborate: (input) => manager.collaborate({ ...input, origin: "operator" }, controller.caller),
+		collaborate,
 		readLineage: (id) => manager.status(id),
 		emit: (view) => session.roster(view),
 	});
@@ -173,6 +177,7 @@ async function run(args: readonly string[]): Promise<void> {
 		roster,
 		controls: new AppControls(controller, (id) => roster.listed(id)?.title ?? id),
 		views: new AppViews(controller, origin),
+		threads: new AppThreads(collaborate, (id) => roster.titleFor(id), owner),
 		...(window.initial ? { route: window.initial } : {}),
 		...(rememberedAgent(agentDir, owner) ? { remembered: rememberedAgent(agentDir, owner) } : {}),
 		remember: (id) => rememberAgent(agentDir, owner, id),
