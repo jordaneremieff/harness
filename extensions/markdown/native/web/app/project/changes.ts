@@ -34,6 +34,11 @@
 			outdatedSlot = get("#changes-outdated"),
 			notices = api.createProjectNotices(get("#changes-notices"));
 		const lines = api.createProjectLines(scroller, body);
+		// The head sticks at the top of the diff; the lines in view, a reveal and a scroll into view
+		// start below it.
+		new ResizeObserver(() => {
+			scroller.style.scrollPaddingTop = `${head.hidden ? 0 : head.offsetHeight}px`;
+		}).observe(head);
 		api.projectCopy(body, lines, (index) => (rows[index] && rows[index].kind !== "gap" ? rows[index].text : null));
 		let commits: ProjectLogReply["commits"] = [],
 			compare: ProjectCompare = { kind: "uncommitted" },
@@ -532,17 +537,20 @@
 				});
 			});
 		}
-		/** The first changed line in view, else the next one below it, else the last one above. */
+		/** The first changed line in view, or -1. */
 		function changedLine() {
 			const top = lines.firstVisible()?.index ?? 0,
-				changed = (row: ProjectShownRow) => row.kind === "added" || row.kind === "removed";
-			for (let i = top; i < rows.length; i++) if (changed(rows[i])) return i;
-			for (let i = Math.min(top, rows.length) - 1; i >= 0; i--) if (changed(rows[i])) return i;
+				bottom = scroller.getBoundingClientRect().bottom;
+			for (let i = top; i < rows.length; i++) {
+				if ((lines.element(i)?.getBoundingClientRect().top ?? bottom) >= bottom) break;
+				if (rows[i].kind === "added" || rows[i].kind === "removed") return i;
+			}
 			return -1;
 		}
 		/**
 		 * Show all lines reveals every gap and keeps the first line in view where it was; Collapse to
-		 * changes hides them again and keeps the first changed line in view where it was.
+		 * changes hides them again and keeps the first changed line in view, else the first line in
+		 * view, where it was.
 		 */
 		function toggleAll() {
 			const shown = diff;
@@ -554,9 +562,14 @@
 				apply(showAll ? model.allRanges(base) : [], togglePin(showAll));
 			});
 		}
-		/** The row that keeps its place: the first in view for Show all, the first changed one for Collapse. */
+		/**
+		 * The row that keeps its place: the first in view for Show all; for Collapse the first changed
+		 * line in view, else the first line in view, whose gap row then stands where it was.
+		 */
 		function togglePin(showAll: boolean) {
-			const index = showAll ? (lines.firstVisible()?.index ?? 0) : changedLine();
+			const first = lines.firstVisible()?.index ?? 0,
+				changed = showAll ? -1 : changedLine(),
+				index = changed >= 0 ? changed : first;
 			if (index < 0 || !rows[index]) return undefined;
 			const at = rows[index].at;
 			return { index, after: () => model.shownIndex(rows, at).index };

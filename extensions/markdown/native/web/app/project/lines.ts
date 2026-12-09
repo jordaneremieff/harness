@@ -37,7 +37,10 @@
 			const value = Number.parseFloat(getComputedStyle(container).lineHeight);
 			return Number.isFinite(value) && value > 0 ? value : 20;
 		}
-		const viewTop = () => scroller.getBoundingClientRect().top;
+		// A head that sticks at the top of the scroller covers its first pixels; the scroller's
+		// scroll-padding-top says how many, and the lines in view start below it.
+		const covered = () => Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+		const viewTop = () => scroller.getBoundingClientRect().top + covered();
 		function fillView() {
 			if (!chunks.length) return;
 			const top = viewTop(),
@@ -287,7 +290,7 @@
 				if (!el) return;
 				const rect = el.getBoundingClientRect(),
 					top = viewTop(),
-					height = scroller.clientHeight;
+					height = scroller.clientHeight - covered();
 				if (mode === "nearest" && rect.top >= top && rect.bottom <= top + height) return;
 				const centre = mode === "centre" || mode === "nearest";
 				scroller.scrollTop += rect.top - top - (centre ? (height - rect.height) / 2 : offset);

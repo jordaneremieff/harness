@@ -1208,7 +1208,7 @@ final class ProjectCheckSession {
       view() { return document.getElementById('changes-scroll'); },
       place(e, f) { const v = this.view(), vr = v.getBoundingClientRect(); v.scrollTop += e.getBoundingClientRect().top - vr.top - f * vr.height; },
       top(id) { const r = this.rows().find(r => this.id(r) === id); return r ? r.getBoundingClientRect().top : null; },
-      first() { const v = this.view().getBoundingClientRect(); const r = this.rows().find(e => e.getBoundingClientRect().bottom > v.top + 0.5); return r ? { id: this.id(r), top: r.getBoundingClientRect().top } : {}; },
+      first() { const h = document.getElementById('changes-head'), top = Math.max(this.view().getBoundingClientRect().top, h.hidden ? 0 : h.getBoundingClientRect().bottom); const r = this.rows().find(e => e.getBoundingClientRect().bottom > top + 0.5); return r ? { id: this.id(r), top: r.getBoundingClientRect().top } : {}; },
       copy() { const data = new DataTransfer(); document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })); return data.getData('text/plain'); },
       settle() { return Promise.race([new Promise(r => requestAnimationFrame(r)), new Promise(r => setTimeout(r, 60))]); },
     };
@@ -1707,6 +1707,44 @@ final class ProjectCheckSession {
         }
         return out;
         """) as? [[String: Any]] ?? []
+        // In the middle of the shown file the head stays at the top: its toggle is in view and
+        // nothing covers it. A real click on it collapses the file, and the gap row that hides the
+        // first line in view stands where that line stood.
+        _ = await js("const v = document.getElementById('changes-scroll'); v.scrollTop = (v.scrollHeight - v.clientHeight) / 2; v.dispatchEvent(new Event('scroll')); await new Promise(r => setTimeout(r, 100)); return true;")
+        let toggleFacts = await js("""
+        const b = document.querySelector('#changes-head .all-b'), v = document.getElementById('changes-scroll').getBoundingClientRect(), r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+        const first = window.__ctx.first();
+        return { x, y, inView: r.top >= v.top && r.bottom <= v.bottom, uncovered: !!hit && b.contains(hit), line: Number(first.id), top: first.top, scroll: document.getElementById('changes-scroll').scrollTop };
+        """) as? [String: Any] ?? [:]
+        let middleLine = (toggleFacts["line"] as? NSNumber)?.intValue ?? -1
+        let middleTop = (toggleFacts["top"] as? NSNumber)?.doubleValue ?? -999
+        if let x = (toggleFacts["x"] as? NSNumber)?.doubleValue, let y = (toggleFacts["y"] as? NSNumber)?.doubleValue { await clickPoint(x: x, y: y) }
+        let collapsedByClick = await wait(seconds: 5) { await self.number(allOpen) == 0 }
+        let afterClick = await js("const f = window.__ctx.first(), g = window.__ctx.rows().find(r => r.getBoundingClientRect().top === f.top); return { id: f.id, top: f.top, words: g?.querySelector('.gap-n')?.textContent ?? '' };") as? [String: Any] ?? [:]
+        let gapMoved = abs(((afterClick["top"] as? NSNumber)?.doubleValue ?? -999) - middleTop)
+        let gapWords = afterClick["words"] as? String ?? ""
+        // Find a line that the collapse hid: it shows below the head, not under it.
+        await key(3, "f", flags: [.command])
+        _ = await js("const f = document.querySelector('.find input'); f.value = ''; return true;")
+        await type("value10500 =")
+        let foundHidden = await wait(seconds: 5) { await self.text("return document.querySelector('.find .count')?.textContent ?? '';") == "1 of 1" }
+        let matchFacts = await js("""
+        const r = document.querySelector('#changes-lines .dl[data-match]'), h = document.getElementById('changes-head').getBoundingClientRect(), v = document.getElementById('changes-scroll').getBoundingClientRect();
+        if (!r) return {};
+        const b = r.getBoundingClientRect();
+        return { line: window.__ctx.id(r), top: b.top, headBottom: h.bottom, below: b.top >= h.bottom - 0.5 && b.bottom <= v.bottom + 0.5 };
+        """) as? [String: Any] ?? [:]
+        await key(53, "\u{1b}")
+        // Show all again, for the steps after.
+        await key(0, "å", flags: [.command, .option])
+        _ = await wait(seconds: 5) { await self.number(allOpen) == 1 }
+        let sticky = Verification.Check(name: "context-head-stays-in-reach",
+            pass: toggleFacts["inView"] as? Bool == true && toggleFacts["uncovered"] as? Bool == true && middleLine > 8_100 && collapsedByClick && afterClick["id"] as? String == "gap" && gapWords == "11997 unchanged lines" && gapMoved < 1
+                && foundHidden && matchFacts["line"] as? String == "10500" && matchFacts["below"] as? Bool == true,
+            detail: "scrolled to \(toggleFacts["scroll"] ?? "?"); toggle in view \(toggleFacts["inView"] ?? "?"), uncovered \(toggleFacts["uncovered"] ?? "?"); "
+                + "first line \(middleLine) at \(String(format: "%.1f", middleTop)); real click collapsed \(collapsedByClick), first row then \(afterClick["id"] ?? "?") \"\(gapWords)\", moved \(String(format: "%.1f", gapMoved)) px; "
+                + "Find \(foundHidden ? "1 of 1" : "none"): line \(matchFacts["line"] ?? "?") top \(matchFacts["top"] ?? "?") under a head ending at \(matchFacts["headBottom"] ?? "?"), below it \(matchFacts["below"] ?? "?")")
         _ = await js("window.__watch('closed'); return true;")
         await key(0, "å", flags: [.command, .option])
         let closed = await wait(seconds: 10) { await number(allOpen) == 0 }
@@ -1762,7 +1800,7 @@ final class ProjectCheckSession {
         let files = Verification.Check(name: "files-drawn-lines-stay-bounded", pass: fileShown && fileCosts.pass, detail: fileCosts.detail)
         let fileCopyCheck = Verification.Check(name: "files-copy-of-every-line", pass: fileCopy.pass, detail: fileCopy.detail)
         let quick = await quickClicks()
-        return ([showAll, release, copyCheck, files, fileCopyCheck, quick], all)
+        return ([showAll, sticky, release, copyCheck, files, fileCopyCheck, quick], all)
     }
 
     /// Select All with its key in a view, then a copy through the page's copy event; the text
