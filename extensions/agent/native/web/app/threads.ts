@@ -1,6 +1,7 @@
 import type { AppThreadList, AppThreadPage } from "../../../app-threads.ts";
 import type { CollaborationSummary } from "../../../collaboration-contract.ts";
 import { age, call, el, id, message } from "./dom.ts";
+import { markdown } from "./markdown.ts";
 
 type ThreadEvent = AppThreadPage["events"][number];
 
@@ -300,7 +301,7 @@ function eventNode(event: ThreadEvent): HTMLLIElement {
 	if (event.origin === "operator") node.classList.add("mine");
 	node.append(postHead(event));
 	if (event.replyTo !== null) node.append(replyLine(event.replyTo));
-	node.append(el("div", event.message, "post-body"));
+	node.append(markdown(event.message, "md post-body"));
 	if (event.source) node.append(el("p", `Source: ${event.source}`, "post-meta"));
 	node.append(postFoot(event));
 	return node;

@@ -3,6 +3,7 @@ import type { AppAgentRow, AppRosterView } from "../../../app-roster.ts";
 import { closeSheet, openMessageMenu, openMore, openSheet, setControlsHost, type Sheet } from "./controls.ts";
 import { age, call, el, id, message } from "./dom.ts";
 import { agentChanged, conversationChanged, setDrawerHost } from "./drawer.ts";
+import { markdown } from "./markdown.ts";
 
 /** One area of the list: the agents related to the opening session, or every agent. */
 type Scope = "related" | "all";
@@ -257,7 +258,7 @@ function itemNode(item: AppItem): HTMLLIElement {
 	else if (item.role === "thinking") {
 		node.append(el("span", "Thinking", "think-label"), el("p", item.text));
 	} else {
-		node.append(el("span", item.text, "text"));
+		node.append(item.role === "assistant" ? markdown(item.text) : el("span", item.text, "text"));
 		if (item.entry) {
 			const more = el("button", "⋯", "item-menu");
 			more.type = "button";

@@ -82,8 +82,8 @@ roster page. Selecting an agent reads its conversation without starting its host
 
 **Threads** lists the peer threads the session that opened the app can read, open
 threads first and newest first, and names the storages or pages the read did not
-reach. Find narrows by title and purpose. A thread shows its exchange: posts with
-their author, time, reply target and the members they woke, and joins, leaves,
+reach. Find narrows by title and purpose. A thread shows its exchange: posts in
+Markdown with their author, time, reply target and the members they woke, and joins, leaves,
 revisions and the close as notes; Earlier messages reads back to its start. Frame
 and members shows the purpose, acceptance, restrictions, carried authority with its
 source, the lead and each member's declared contribution; these are declarations,
@@ -117,7 +117,9 @@ bounds.
 and Reconnect while its host is not live, which starts the host and resumes
 unfinished work without new input. The transcript shows messages, tool calls and
 results by name with a one-line excerpt that a click opens, the partial answer
-while it streams, and compaction and reset notes. Thinking stays hidden until
+while it streams, and compaction and reset notes. Answers render as Markdown:
+headings, lists, quotes, code, tables, emphasis and links, whose address shows on
+hover; the page never follows a link. Thinking stays hidden until
 Thinking is ticked. Show earlier messages reads the stored conversation a page at a
 time back to its start. The message box sends Follow-up (new work the agent reads
 when its current work allows) or Correct (a steer it reads at its next step);
