@@ -7,8 +7,9 @@ import ReaderFeature
 /// `ReaderZoom`, whose steps from the page's zoom row come back here.
 @MainActor
 enum ReaderPageZoom {
-    /// The defaults suite of check modes, emptied when a check starts.
-    static let checkSuite = "local.harness.markdown-reader.check"
+    /// The defaults suite of one check process, so that check runs at the same time never share a
+    /// level. The check empties it at start and removes it before it exits.
+    static let checkSuite = "local.harness.markdown-reader.check.\(ProcessInfo.processInfo.processIdentifier)"
 
     static func make(defaults: UserDefaults) -> PageZoom {
         let zoom = PageZoom(defaults: defaults) { level in

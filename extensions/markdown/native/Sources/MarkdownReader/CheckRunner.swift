@@ -53,6 +53,7 @@ struct CheckRunner {
         case .application, .pane, .editor, .project:
             status = 0
         }
+        UserDefaults.standard.removePersistentDomain(forName: ReaderPageZoom.checkSuite)
         exit(status)
     }
 
