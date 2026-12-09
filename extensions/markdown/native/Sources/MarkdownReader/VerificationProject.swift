@@ -141,12 +141,16 @@ final class ProjectCheckSession {
         self.fixture = fixture; self.container = container; self.window = window; self.state = state; self.stateDirectory = stateDirectory
     }
 
-    static func open(fixture: ProjectFixture, state directory: URL, windows: WindowManager) async throws -> ProjectCheckSession {
+    /// `workspace` carries a live connection when the check talks to a real conversation.
+    static func open(fixture: ProjectFixture, state directory: URL, windows: WindowManager,
+                     workspace: EditorWorkspace? = nil) async throws -> ProjectCheckSession {
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
         let model = ReaderModel(reference: .file(path: "project:" + fixture.root), platform: platform, state: state)
-        let surface = ReaderSurface(model: model, state: state, chrome: "window", draftDirectory: directory.appendingPathComponent("Drafts"))
+        let surface = ReaderSurface(model: model, state: state, chrome: "window", workspace: workspace,
+                                    draftDirectory: directory.appendingPathComponent("Drafts"))
         let project = ProjectSurface(state: state, platform: platform, chrome: "window", stateDirectory: directory)
+        project.live = workspace?.collaboration != nil
         let container = ProjectContainer(document: surface, project: project)
         // The panel holds the container itself, so that real events reach both pages.
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),

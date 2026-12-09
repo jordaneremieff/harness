@@ -47,6 +47,8 @@ struct CheckRunner {
             } else {
                 status = await ProjectVerification(windows: windows, images: images.map { URL(fileURLWithPath: $0) }).run(output: output)
             }
+        case .codeAskCheck(let check):
+            status = await codeAskCheck(check)
         case .askCheck(let store, let document, let text, let seconds, let output):
             status = await askCheck(store: store, document: document, text: text, seconds: seconds, output: output)
         case .usage(let text):
