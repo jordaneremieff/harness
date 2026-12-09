@@ -12,6 +12,7 @@ import {
 	type BridgeCommand,
 	type BridgePath,
 	type EditRequest,
+	type ResourceDrafts,
 	type ResourceToggle,
 	type ToolsChange,
 } from "./protocol.ts";
@@ -27,6 +28,13 @@ type Client = {
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_CLIENTS = 16;
+/** The pane's unsaved resource settings, checked for shape; anything else is ignored. */
+function drafts(value: unknown): ResourceDrafts | undefined {
+	if (!isObject(value)) return;
+	const result: ResourceDrafts = {};
+	for (const scope of ["global", "project"] as const) if (isObject(value[scope])) result[scope] = value[scope] as never;
+	return result;
+}
 
 type BridgeOptions = {
 	backend: ConfigBackend;
@@ -332,7 +340,7 @@ export class ConfigBridge {
 				return this.catalogue(body);
 			case "/resources":
 				this.client(body);
-				return { ok: true, resources: await this.options.backend.resources() };
+				return { ok: true, resources: await this.options.backend.resources(drafts(body.drafts)) };
 			case "/resources/toggle":
 				this.client(body);
 				return { ok: true, change: await this.options.backend.resourceToggle(body.toggle as ResourceToggle) };

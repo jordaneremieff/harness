@@ -34,16 +34,18 @@ Pi resolution uses Pi's public `SettingsManager` with the host's trust state. Pr
 
 ## Resources
 
-Config resolves resources with Pi's public `DefaultPackageManager` over the saved settings files and the host's project trust, so the list and each resource's on or off state are what Pi loads after `/reload` or in a new session. The built-in extension names come from the installed settings reference. Resolution installs nothing: a configured package that is not installed is named in a note, and its resources are absent. Resources that only command-line options add are not listed.
+Config resolves resources with Pi's public `DefaultPackageManager` over the saved settings files and the host's project trust, so the list and each resource's on or off state are what Pi loads after `/reload` or in a new session. The built-in extension names come from the installed settings reference. Resolution installs nothing: a configured package that is not installed in its configured form is named in a note, and its resources are absent. Resources that only command-line options add are not listed.
 
-A switch writes what Pi's own resource screen (`pi config`) writes, in the settings file that holds the resource:
+A switch writes the override entries that Pi's own resource screen (`pi config`) writes, in the settings file that holds the resource:
 
-- A resource from a resource directory, a settings path or the built-in extensions: a `+pattern` or `-pattern` entry in that file's `extensions`, `skills`, `prompts` or `themes` list. The pattern is the path relative to the directory the resource was found under, or `builtin:<name>`. Earlier entries for the same pattern are removed.
-- A resource from a package: the same entry in that package's filter for the kind, in the file's `packages` list. A package written as a plain source becomes an object with that filter.
+- A resource from a resource directory, a settings path or the built-in extensions: a `+pattern` or `-pattern` entry in that file's `extensions`, `skills`, `prompts` or `themes` list. The pattern is the path relative to the directory the resource was found under, or `builtin:<name>`.
+- A resource from a package: the same entry in that package's filter for the kind, in the file's `packages` list. A package written as a plain source becomes an object with that filter. Under an empty filter, which loads none of the kind, the first file switched on is written as a plain entry, because a filter without plain entries loads every file.
 
-A switch becomes an ordinary draft of that setting, so Review, Save, conflicts and recovery work as for any other change. A second switch of the same setting builds on the draft. The page also lists the settings' own `packages`, `extensions`, `skills`, `prompts` and `themes` values below the resources for direct editing.
+A switch replaces earlier `+`, `-` and `!` entries for the same file in every form that Pi matches exactly: the pattern, the absolute path, the path relative to each base and, for a skill, its directory. Plain path entries stay, so a resource listed by path stays listed after it is switched off.
 
-**Edit** opens a resource that is one Markdown file, such as a skill's `SKILL.md` or a prompt template, in the Markdown reader's editor window through the [Markdown file editor launch](../../docs/conventions/markdown-file-editor.md). The reader edits and saves the file. When the Markdown extension does not publish its settings in this process or the installed reader cannot edit a local file, Edit is unavailable and the row says why.
+A switch becomes an ordinary draft of that setting, so Review, Save, conflicts and recovery work as for any other change. A second switch of the same setting builds on the draft and keeps the stored value its author first saw. Each switch shows what loads once the pane's drafts are saved: the page sends its unsaved resource settings with each `/resources` request, and Config resolves them the same way. The page also lists the settings' own `packages`, `extensions`, `skills`, `prompts` and `themes` values below the resources for direct editing.
+
+**Edit** opens a resource that is one Markdown (`.md`) file, such as a skill's `SKILL.md` or a prompt template, in the Markdown reader's editor window through the [Markdown file editor launch](../../docs/conventions/markdown-file-editor.md). The reader edits and saves the file. When the Markdown extension does not publish its settings in this process or the installed reader cannot edit a local file, Edit is unavailable and the row says why.
 
 ## Changes
 
@@ -97,7 +99,7 @@ The app is a thin native shell around one web page. It holds the operator's draf
 | `/poll` | `client, after` | `sequence`, `command` (`reveal` with an optional query) or `null`, `changed` |
 | `/catalogue` | `client, generation` | `generation`, `catalogue` |
 | `/edit` | `client, request` | `result` |
-| `/resources` | `client` | `resources` |
+| `/resources` | `client, drafts?` (unsaved resource settings by scope and key; `null` removes a key) | `resources` |
 | `/resources/toggle` | `client, toggle` (`key, enabled, pending?`) | `change`, the draft change for the switch |
 | `/resources/open` | `client, key` | `result` |
 | `/tools` | `client` | `tools` |

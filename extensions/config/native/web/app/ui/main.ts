@@ -73,8 +73,6 @@ let busy = false;
 let toolsBusy = false;
 let resources: ResourcesView | undefined;
 let resourcesBusy = false;
-/** The switch state that an unsaved draft holds for one resource. */
-const resourceStates = new Map<string, { id: string; scope: Scope; enabled: boolean }>();
 let closing = false;
 let interrupted = false;
 let scope: "global" | "project" = "global";
@@ -112,6 +110,7 @@ function persist(): Promise<boolean> {
 function changeDraft(draft: Draft): void {
 	if (busy || closing) return;
 	drafts.set(keyOf(draft), draft);
+	if (isResourceSetting(draft.change.id) && section === "pi:Resources") void refreshResources();
 	activity = "";
 	void persist();
 	paintStatus();
@@ -119,6 +118,7 @@ function changeDraft(draft: Draft): void {
 function dropDraft(draft: Draft): void {
 	if (busy || closing) return;
 	drafts.delete(keyOf(draft));
+	if (isResourceSetting(draft.change.id) && section === "pi:Resources") void refreshResources();
 	void persist();
 	paint();
 }
@@ -133,7 +133,7 @@ function paintStatus(): void {
 			: buildOld
 				? "Older build. Reopen Config for the update."
 				: "");
-	const disabled = busy || closing;
+	const disabled = busy || closing || resourcesBusy;
 	review.disabled = disabled || (!drafts.size && !recoveries.length);
 	revert.disabled = disabled || !drafts.size;
 	save.disabled =
@@ -356,10 +356,7 @@ function paintResources(readOnly: boolean): void {
 		readOnly,
 		busy: resourcesBusy,
 		writable: (item) => documentFor(item.scope, cat.context)?.writable === true,
-		pending: (item) => {
-			const state = resourceStates.get(item.key);
-			return state && drafts.has(draftKey(state.id, state.scope)) ? state.enabled : undefined;
-		},
+		pending: (item) => (item.draft !== undefined && item.draft !== item.enabled ? item.draft : undefined),
 		toggle: (item, enabled) => void toggleResource(item, enabled),
 		open: (item) => void openResource(item),
 	});
@@ -381,14 +378,15 @@ async function toggleResource(item: ResourceItem, enabled: boolean): Promise<voi
 		const { change } = await call<BridgeResponse["/resources/toggle"]>("resourcesToggle", {
 			toggle: { key: item.key, enabled, ...(pending !== undefined ? { pending } : {}) },
 		});
-		if (!connected) return;
-		const draft = begin(entry, item.scope, cat.context, "set");
+		if (!connected || closing) return;
+		// An existing draft keeps the base its author saw, so Save still detects an outside change.
+		const draft = drafts.get(draftKey(item.setting, item.scope)) ?? begin(entry, item.scope, cat.context, "set");
 		changeDraft({
 			...draft,
 			rawText: JSON.stringify(change.value, null, 2),
-			change: { ...draft.change, value: change.value },
+			error: undefined,
+			change: { ...draft.change, action: "set", value: change.value },
 		});
-		resourceStates.set(item.key, { id: item.setting, scope: item.scope, enabled });
 	} catch (error) {
 		activity = message(error);
 	} finally {
@@ -410,14 +408,31 @@ async function openResource(item: ResourceItem): Promise<void> {
 		paint();
 	}
 }
+const RESOURCE_SETTINGS = new Set(["/packages", "/extensions", "/skills", "/prompts", "/themes"]);
+const isResourceSetting = (id: string) => id.startsWith("pi:") && RESOURCE_SETTINGS.has(id.slice(3));
+/** The pane's unsaved resource settings, so Pi's resolution can say what loads after Save. */
+function resourceDrafts(): Record<string, Record<string, Json | null>> {
+	const result: Record<string, Record<string, Json | null>> = {};
+	for (const draft of drafts.values()) {
+		const { id, scope, action, value } = draft.change;
+		if (!isResourceSetting(id) || (scope !== "global" && scope !== "project") || draft.error) continue;
+		if ((action === "set" || action === "create") && value === undefined) continue;
+		result[scope] ??= {};
+		result[scope][id.slice(4)] = action === "unset" || action === "delete" ? null : (value as Json);
+	}
+	return result;
+}
 async function refreshResources(): Promise<void> {
 	if (!connected) return;
 	const ticket = resourcesGate.issue(currentTarget());
 	try {
-		const reply = await call<BridgeResponse["/resources"]>("resources");
+		const reply = await call<BridgeResponse["/resources"]>("resources", { drafts: resourceDrafts() });
 		if (!connected || !resourcesGate.accepts(ticket, currentTarget())) return;
 		resources = reply.resources;
-		if (section === "pi:Resources" && !search.value) paint();
+		if (section !== "pi:Resources" || search.value) return;
+		// Do not replace the active editor while the operator types.
+		if (body.contains(document.activeElement) && document.activeElement?.closest(".editor")) rerender = true;
+		else paint();
 	} catch (error) {
 		if (connected && resourcesGate.accepts(ticket, currentTarget())) {
 			activity = `Resources unavailable: ${message(error)}`;
@@ -524,6 +539,7 @@ async function recover(recovery: Recovery, keep: boolean): Promise<void> {
 			return;
 		}
 		for (const draft of recovery.snapshot.drafts) drafts.set(keyOf(draft), draft);
+		if (section === "pi:Resources") void refreshResources();
 		interrupted ||= recovery.snapshot.interrupted === true;
 		if (!(await persist())) {
 			openReview();
@@ -541,7 +557,7 @@ async function recover(recovery: Recovery, keep: boolean): Promise<void> {
 	openReview();
 }
 async function submit(mode: "preview" | "commit"): Promise<EditResult | undefined> {
-	if (busy || closing || !catalogue || !connected || !drafts.size) return;
+	if (resourcesBusy || busy || closing || !catalogue || !connected || !drafts.size) return;
 	const batch = [...drafts.values()];
 	if (batch.some((draft) => blocker(draft, catalogue as Catalogue))) {
 		openReview();
@@ -739,6 +755,7 @@ revert.addEventListener("click", () =>
 			void persist();
 			dialog.close();
 			paint();
+			if (section === "pi:Resources") void refreshResources();
 		}),
 	),
 );

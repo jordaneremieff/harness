@@ -7,6 +7,7 @@ import { type Snapshot, documentSpecs, piManager } from "./catalogue.ts";
 import type {
 	Change,
 	Json,
+	ResourceDrafts,
 	ResourceGroup,
 	ResourceItem,
 	ResourceKind,
@@ -24,7 +25,6 @@ const KIND_LABELS: Record<ResourceKind, string> = {
 };
 const ITEMS_MAX = 2000;
 const BUILTIN_PREFIX = "builtin:";
-const FILTER_KEYS = ["extensions", "skills", "prompts", "themes"];
 
 const strip = (entry: string) => (["!", "+", "-"].includes(entry[0]) ? entry.slice(1) : entry);
 
@@ -61,28 +61,47 @@ function pattern(resource: ResolvedResource, snapshot: Snapshot) {
 		resource.metadata.baseDir ?? topBase(resource.metadata.scope === "project" ? "project" : "user", snapshot);
 	return relative(base, resource.path);
 }
-function fileOf(kind: ResourceKind, path: string): ResourceItem["file"] {
+/**
+ * Every form of the target that Pi's exact matching accepts for this file: the written pattern,
+ * the absolute path, the path relative to each base Pi matches against and, for a skill's
+ * `SKILL.md`, the same forms of its directory.
+ */
+function targets(resource: ResolvedResource, snapshot: Snapshot): Set<string> {
+	if (resource.metadata.source === "builtin") return new Set([resource.path]);
+	const bases =
+		resource.metadata.origin === "package"
+			? [resource.metadata.baseDir ?? dirname(resource.path)]
+			: [resource.metadata.scope === "project" ? "project" : "user"].map((scope) =>
+					topBase(scope as "user" | "project", snapshot),
+				);
+	if (resource.metadata.origin !== "package" && resource.metadata.baseDir) bases.push(resource.metadata.baseDir);
+	const files = basename(resource.path) === "SKILL.md" ? [resource.path, dirname(resource.path)] : [resource.path];
+	const forms = new Set<string>([pattern(resource, snapshot)]);
+	for (const file of files) {
+		forms.add(file);
+		for (const base of bases) forms.add(relative(base, file));
+	}
+	return forms;
+}
+const exact = (entry: string) => {
+	const target = strip(entry);
+	return target.startsWith("./") ? target.slice(2) : target;
+};
+
+function fileOf(path: string): ResourceItem["file"] {
 	if (path.startsWith(BUILTIN_PREFIX) || !isAbsolute(path)) return undefined;
 	try {
 		if (!statSync(path).isFile()) return undefined;
 	} catch {
 		return undefined;
 	}
-	return { path, markdown: kind === "skills" || kind === "prompts" || path.endsWith(".md") };
+	return { path, markdown: path.endsWith(".md") };
 }
 
-/**
- * The resources Pi resolves for this host context, through Pi's own package manager and
- * settings manager. Resolution installs nothing: a package that is not installed is reported.
- */
-export async function resolveResources(snapshot: Snapshot): Promise<ResourcesView> {
-	const { host, reads } = snapshot;
-	const manager = piManager(
-		host.pi.SettingsManager,
-		reads["pi-global"].value,
-		reads["pi-project"].value,
-		host.projectTrusted,
-	);
+/** Pi's resolution over the given settings documents. Packages that need an install are skipped and named. */
+async function resolveWith(snapshot: Snapshot, global: unknown, project: unknown) {
+	const { host } = snapshot;
+	const manager = piManager(host.pi.SettingsManager, global, project, host.projectTrusted);
 	const packages = new DefaultPackageManager({
 		cwd: host.cwd,
 		agentDir: host.agentDir,
@@ -90,7 +109,36 @@ export async function resolveResources(snapshot: Snapshot): Promise<ResourcesVie
 		builtinExtensions: snapshot.schema.builtins,
 		commandOutput: "capture",
 	});
-	const resolved = await packages.resolve(async () => "skip");
+	const skipped = new Set<string>();
+	const resolved = await packages.resolve(async (source) => {
+		skipped.add(source);
+		return "skip";
+	});
+	for (const pkg of packages.listConfiguredPackages()) if (pkg.installedPath === undefined) skipped.add(pkg.source);
+	return { resolved, skipped: [...skipped] };
+}
+
+const DRAFT_KEYS = new Set(["packages", "extensions", "skills", "prompts", "themes"]);
+function overlay(saved: unknown, drafts: Record<string, Json | null> | undefined): unknown {
+	if (!drafts) return saved;
+	const next: Record<string, unknown> = isObject(saved) ? { ...saved } : {};
+	for (const [key, value] of Object.entries(drafts)) {
+		if (!DRAFT_KEYS.has(key)) continue;
+		if (value === null) delete next[key];
+		else next[key] = value;
+	}
+	return next;
+}
+
+/**
+ * The resources Pi resolves for this host context from the saved settings files, through Pi's own
+ * package manager and settings manager. With drafts, each item also carries whether it loads once
+ * the drafts are saved. Resolution installs nothing.
+ */
+export async function resolveResources(snapshot: Snapshot, drafts?: ResourceDrafts): Promise<ResourcesView> {
+	const global = snapshot.reads["pi-global"].value;
+	const project = snapshot.reads["pi-project"].value;
+	const { resolved, skipped } = await resolveWith(snapshot, global, project);
 	const groups = new Map<string, ResourceGroup>();
 	const items: ResourceItem[] = [];
 	for (const kind of RESOURCE_KINDS)
@@ -99,12 +147,20 @@ export async function resolveResources(snapshot: Snapshot): Promise<ResourcesVie
 	const limited =
 		resolved.extensions.length + resolved.skills.length + resolved.prompts.length + resolved.themes.length >
 		items.length;
-	const missing = packages.listConfiguredPackages().filter((pkg) => pkg.installedPath === undefined);
+	if (drafts && (drafts.global || drafts.project)) {
+		const after = await resolveWith(snapshot, overlay(global, drafts.global), overlay(project, drafts.project));
+		const enabled = new Map(
+			RESOURCE_KINDS.flatMap((kind) =>
+				after.resolved[kind].map((resource) => [`${kind}:${resource.path}`, resource.enabled]),
+			),
+		);
+		for (const item of items) item.draft = enabled.get(item.key) ?? false;
+	}
 	return {
 		items,
 		home: homedir(),
 		groups: [...groups.values()],
-		notes: notesFor(snapshot, missing, limited),
+		notes: notesFor(snapshot, skipped, limited),
 		editor: editorState(snapshot),
 	};
 }
@@ -132,17 +188,17 @@ function itemOf(kind: ResourceKind, resource: ResolvedResource, groups: Map<stri
 		/** The settings file that holds the resource and receives its switch. */
 		scope: metadata.scope === "project" ? "project" : "global",
 		setting: metadata.origin === "package" ? "pi:/packages" : `pi:/${kind}`,
-		file: fileOf(kind, resource.path),
+		file: fileOf(resource.path),
 	};
 }
 
 /** What resolution could not establish, in plain statements. */
-function notesFor(snapshot: Snapshot, missing: { source: string; scope: string }[], limited: boolean): string[] {
+function notesFor(snapshot: Snapshot, skipped: string[], limited: boolean): string[] {
 	const notes: string[] = [];
 	if (limited) notes.push(`Config shows the first ${ITEMS_MAX} resources.`);
-	if (missing.length)
+	if (skipped.length)
 		notes.push(
-			`Pi did not load these packages because they are not installed: ${missing.map((pkg) => `${pkg.source} (${pkg.scope})`).join(", ")}.`,
+			`These packages are not installed in their configured form, so Config lists none of their resources: ${skipped.join(", ")}. Pi installs a missing npm or git package when it next starts.`,
 		);
 	if (!snapshot.schema.builtins.length)
 		notes.push("The installed settings reference does not name the built-in extensions, so Config lists none.");
@@ -173,18 +229,18 @@ export function resourceChange(
 	const entry = entryOf(snapshot, item.setting);
 	if (!entry) return { problem: "The setting that holds this resource is no longer known." };
 	const base = entry.saved[scope] ?? { present: false };
-	const mark = (list: string[], target: string) => [
-		...list.filter((p) => strip(p) !== target),
+	const resource = { path: item.path, enabled: item.enabled, metadata };
+	const target = pattern(resource, snapshot);
+	const forms = targets(resource, snapshot);
+	// Plain entries name what loads; only override entries for this file are replaced.
+	const mark = (list: string[]) => [
+		...list.filter((entry) => !(["!", "+", "-"].includes(entry[0]) && forms.has(exact(entry)))),
 		`${enabled ? "+" : "-"}${target}`,
 	];
-	if (item.setting !== "pi:/packages") {
-		const current = pendingOrSaved(pending, base);
-		if (current !== undefined && !Array.isArray(current)) return { problem: "The resource list is not an array." };
-		const target = pattern({ path: item.path, enabled: item.enabled, metadata }, snapshot);
-		return { id: item.setting, scope, action: "set", base, value: mark((current as string[]) ?? [], target) };
-	}
 	const current = pendingOrSaved(pending, base);
-	if (current !== undefined && !Array.isArray(current)) return { problem: "The package list is not an array." };
+	if (current !== undefined && !Array.isArray(current)) return { problem: "The setting is not an array." };
+	if (item.setting !== "pi:/packages")
+		return { id: item.setting, scope, action: "set", base, value: mark((current as string[]) ?? []) };
 	const packages = structuredClone((current as Json[]) ?? []);
 	const index = packages.findIndex(
 		(pkg) => (typeof pkg === "string" ? pkg : isObject(pkg) ? pkg.source : undefined) === metadata.source,
@@ -192,11 +248,10 @@ export function resourceChange(
 	if (index === -1) return { problem: "The package that holds this resource is no longer configured." };
 	if (typeof packages[index] === "string") packages[index] = { source: packages[index] as string };
 	const pkg = packages[index] as Record<string, Json>;
-	const target = pattern({ path: item.path, enabled: item.enabled, metadata }, snapshot);
-	const filters = pkg[item.kind];
-	const list = mark(Array.isArray(filters) ? (filters as string[]) : [], target);
-	pkg[item.kind] = list;
-	if (!FILTER_KEYS.some((key) => pkg[key] !== undefined)) packages[index] = pkg.source as Json;
+	const filters = Array.isArray(pkg[item.kind]) ? (pkg[item.kind] as string[]) : undefined;
+	// An empty filter loads none of the kind, and a list without plain entries loads all of it,
+	// so the first file switched on under an empty filter is named as a plain entry.
+	pkg[item.kind] = filters?.length === 0 && enabled ? [target] : mark(filters ?? []);
 	return { id: item.setting, scope, action: "set", base, value: packages };
 }
 /** The metadata of one listed resource, rebuilt from its group. */

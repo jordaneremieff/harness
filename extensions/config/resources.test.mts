@@ -119,7 +119,7 @@ describe("resource resolution", () => {
 
 		assert.equal(at("skills/proj/SKILL.md")?.scope, "project");
 		assert.ok(
-			resources.notes.some((note) => note.includes("./missing (user)")),
+			resources.notes.some((note) => note.includes("./missing")),
 			"an uninstalled package is reported",
 		);
 	});
@@ -135,7 +135,7 @@ describe("resource resolution", () => {
 		await backend.resources();
 		// The missing package stays absent: resolution only reports it.
 		const resources = await backend.resources();
-		assert.ok(resources.notes.some((note) => note.includes("not installed")));
+		assert.ok(resources.notes.some((note) => note.includes("not installed in their configured form")));
 	});
 });
 
@@ -217,6 +217,103 @@ describe("resource switches", () => {
 		const change = resourceChange(backend.snapshot(), mcp, resources, true);
 		assert.ok(!("problem" in change));
 		assert.deepEqual((change as { value: unknown }).value, ["+builtin:mcp"]);
+	});
+});
+
+describe("resource switches that keep what Pi loads", () => {
+	function bare(globalSettings: object, projectSettings: object = {}) {
+		const root = mkdtempSync(join(tmpdir(), "config-resource-switch-"));
+		roots.push(root);
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "project");
+		const bus = fakeBus();
+		publishSettings(bus, { agentDir, env: {} });
+		write(join(agentDir, "settings.json"), JSON.stringify(globalSettings));
+		write(join(cwd, CONFIG_DIR_NAME, "settings.json"), JSON.stringify(projectSettings));
+		const backend = new ConfigBackend(() => ({
+			kind: "ordinary",
+			agentDir,
+			cwd,
+			projectTrusted: true,
+			bus,
+			env: {},
+			pi: { version: VERSION, packageDir: getPackageDir(), configDir: CONFIG_DIR_NAME, SettingsManager },
+		}));
+		const listed = async () => (await backend.resources()).items.filter((item) => item.path.startsWith(root));
+		const flip = async (match: (item: ResourceItem) => boolean, enabled: boolean) => {
+			const item = (await listed()).find(match);
+			assert.ok(item, "the resource is listed");
+			const change = await backend.resourceToggle({ key: item.key, enabled });
+			assert.equal((await backend.edit({ mode: "commit", changes: [change] })).outcome, "committed");
+			return { change, after: (await listed()).find((next) => next.key === item.key) };
+		};
+		return { root, agentDir, cwd, backend, listed, flip };
+	}
+
+	it("keeps a settings path entry and adds the override beside it", async () => {
+		const user = bare({ extensions: ["custom/foo.ts"] });
+		write(join(user.agentDir, "custom", "foo.ts"), "export default () => {};\n");
+		const off = await user.flip((item) => item.path.endsWith("custom/foo.ts"), false);
+		assert.deepEqual(off.change.value, ["custom/foo.ts", "-custom/foo.ts"]);
+		assert.equal(off.after?.enabled, false, "the resource stays listed, switched off");
+		const on = await user.flip((item) => item.path.endsWith("custom/foo.ts"), true);
+		assert.deepEqual(on.change.value, ["custom/foo.ts", "+custom/foo.ts"]);
+		assert.equal(on.after?.enabled, true);
+
+		const project = bare({}, { prompts: ["extra/p.md"] });
+		write(join(project.cwd, CONFIG_DIR_NAME, "extra", "p.md"), "Hi\n");
+		const projectOff = await project.flip((item) => item.path.endsWith("extra/p.md"), false);
+		assert.equal(projectOff.change.scope, "project");
+		assert.deepEqual(projectOff.change.value, ["extra/p.md", "-extra/p.md"]);
+		assert.equal(projectOff.after?.enabled, false);
+	});
+
+	it("replaces every override form that Pi matches for the same file", async () => {
+		const fixture = bare({});
+		const skill = join(fixture.cwd, CONFIG_DIR_NAME, "skills", "proj", "SKILL.md");
+		write(join(fixture.cwd, CONFIG_DIR_NAME, "settings.json"), JSON.stringify({ skills: [`-${skill}`] }));
+		write(skill, "---\nname: proj\n---\nP.\n");
+		const absolute = await fixture.flip((item) => item.path === skill, true);
+		assert.deepEqual(absolute.change.value, ["+skills/proj/SKILL.md"]);
+		assert.equal(absolute.after?.enabled, true);
+
+		const directory = bare({ skills: ["-skills/one"] });
+		write(join(directory.agentDir, "skills", "one", "SKILL.md"), "---\nname: one\n---\nOne.\n");
+		const one = await directory.flip((item) => item.name === "one", true);
+		assert.deepEqual(one.change.value, ["+skills/one/SKILL.md"]);
+		assert.equal(one.after?.enabled, true);
+	});
+
+	it("names the first file switched on under an empty package filter", async () => {
+		const fixture = bare({ packages: [{ source: "./kit", skills: [] }] });
+		write(join(fixture.agentDir, "kit", "package.json"), JSON.stringify({ name: "kit" }));
+		write(join(fixture.agentDir, "kit", "skills", "alpha", "SKILL.md"), "---\nname: alpha\n---\nA.\n");
+		write(join(fixture.agentDir, "kit", "skills", "beta", "SKILL.md"), "---\nname: beta\n---\nB.\n");
+		const alpha = await fixture.flip((item) => item.name === "alpha", true);
+		assert.deepEqual(alpha.change.value, [{ source: "./kit", skills: ["skills/alpha/SKILL.md"] }]);
+		const state = Object.fromEntries((await fixture.listed()).map((item) => [item.name, item.enabled]));
+		assert.deepEqual(state, { alpha: true, beta: false });
+	});
+
+	it("says what loads once the drafts are saved", async () => {
+		const fixture = bare({});
+		write(join(fixture.agentDir, "skills", "one", "SKILL.md"), "---\nname: one\n---\nOne.\n");
+		const resources = await fixture.backend.resources({ global: { skills: ["-skills/one/SKILL.md"] } });
+		const one = resources.items.find((item) => item.name === "one");
+		assert.equal(one?.enabled, true);
+		assert.equal(one?.draft, false);
+		const removed = await fixture.backend.resources({ global: { skills: null } });
+		assert.equal(removed.items.find((item) => item.name === "one")?.draft, true);
+		assert.equal((await fixture.backend.resources()).items.find((item) => item.name === "one")?.draft, undefined);
+	});
+
+	it("offers Edit only for Markdown files and names packages that need an install", async () => {
+		const fixture = bare({ skills: ["notes.txt"], packages: ["git:example.invalid/none/repo"] });
+		write(join(fixture.agentDir, "notes.txt"), "plain\n");
+		const listed = await fixture.backend.resources();
+		const notes = listed.items.find((item) => item.path.endsWith("notes.txt"));
+		assert.equal(notes?.file?.markdown, false);
+		assert.ok(listed.notes.some((note) => note.includes("git:example.invalid/none/repo")));
 	});
 });
 

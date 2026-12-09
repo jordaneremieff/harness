@@ -31,7 +31,9 @@ final class ConfigHost {
         self.recoveryRoot = recoveryRoot
         bridge = Transport(capability: capability)
         page = try ConfigPage(frame: checkFrame ?? overlay.content.bounds, query: query, liveCheck: checkFrame != nil)
-        zoom = PageZoom { [weak page] in page?.view.pageZoom = $0 }
+        // A check renders at actual size and never reads or keeps the operator's text size.
+        let defaults = checkFrame == nil ? UserDefaults.standard : Self.checkDefaults()
+        zoom = PageZoom(defaults: defaults) { [weak page] in page?.view.pageZoom = $0 }
         page.receive = { [weak self] op, payload, body in
             guard let self else { throw ConfigFailure("This Config pane closed.") }
             return try await self.handle(op, payload, body)
@@ -111,7 +113,7 @@ final class ConfigHost {
             guard attached, fields.count == 1, fields["request"] is [String: Any] else { throw ConfigFailure("Invalid edit request.") }
             return text(try await post(.edit, body))
         case "resources":
-            guard attached, fields.isEmpty else { throw ConfigFailure("This pane has no session.") }
+            guard attached, fields.keys.allSatisfy({ $0 == "drafts" }) else { throw ConfigFailure("This pane has no session.") }
             return text(try await post(.resources, body))
         case "resourcesToggle":
             guard attached, fields.count == 1, fields["toggle"] is [String: Any] else { throw ConfigFailure("Invalid resource request.") }
@@ -224,6 +226,13 @@ final class ConfigHost {
             if attached { _ = try? await post(.close) }
             exit(0)
         }
+    }
+
+    private static func checkDefaults() -> UserDefaults {
+        let name = "local.harness.config.check"
+        let defaults = UserDefaults(suiteName: name) ?? UserDefaults()
+        defaults.removePersistentDomain(forName: name)
+        return defaults
     }
 
     static func menu(zoom: PageZoom) -> NSMenu {

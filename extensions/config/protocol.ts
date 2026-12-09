@@ -246,6 +246,8 @@ export type ResourceItem = {
 	name: string;
 	/** Pi's resolution from the saved settings files. */
 	enabled: boolean;
+	/** Whether it loads once the pane's drafts are saved; present only when the request carried drafts. */
+	draft?: boolean;
 	group: string;
 	/** The settings file that holds the resource and receives its switch. */
 	scope: "global" | "project";
@@ -264,6 +266,8 @@ export type ResourcesView = {
 	editor: { available: true; app: string; store: string } | { available: false; reason: string };
 };
 export type ResourceToggle = { key: string; enabled: boolean; pending?: Json };
+/** Unsaved values of the resource settings, by scope and top-level key; null removes the key. */
+export type ResourceDrafts = Partial<Record<"global" | "project", Record<string, Json | null>>>;
 export type ResourceOpenResult = { launched: boolean; text: string };
 export const BRIDGE_PATHS = [
 	"/connect",

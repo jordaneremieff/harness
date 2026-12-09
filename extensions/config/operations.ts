@@ -35,6 +35,7 @@ import type {
 	DocumentResult,
 	EditRequest,
 	EditResult,
+	ResourceDrafts,
 	ResourceOpenResult,
 	ResourceToggle,
 	Entry,
@@ -1105,8 +1106,8 @@ export class ConfigBackend {
 	}
 
 	/** The resources Pi resolves for this host context, through Pi's own resolution. */
-	async resources(): Promise<ResourcesView> {
-		return resolveResources(this.snapshot());
+	async resources(drafts?: ResourceDrafts): Promise<ResourcesView> {
+		return resolveResources(this.snapshot(), drafts);
 	}
 	/** The change that switches one listed resource on or off. */
 	async resourceToggle(toggle: ResourceToggle): Promise<Change> {
