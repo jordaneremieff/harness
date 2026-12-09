@@ -76,11 +76,4 @@ export default function memory(pi: ExtensionAPI): void {
 			return ordinaryResult(await tools.history(args, signal));
 		},
 	});
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", toolDisplay());
-	pi.events.on("harness:tool-display:request", (request) => {
-		if (typeof request === "object" && request !== null && "version" in request && request.version === 1) {
-			publishDisplay();
-		}
-	});
-	publishDisplay();
 }

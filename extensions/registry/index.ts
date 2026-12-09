@@ -125,10 +125,6 @@ function sessionFacts(ctx: ExtensionContext) {
 
 export default function registerRegistry(pi: ExtensionAPI) {
 	const registryDisplay = toolDisplay().tools[0];
-	const publish = () => pi.events.emit("harness:tool-display:publish", toolDisplay());
-	pi.events.on("harness:tool-display:request", (request: unknown) => {
-		if (request && typeof request === "object" && "version" in request && request.version === 1) publish();
-	});
 	const observations = new ObservationStore();
 	const agentDir = getAgentDir();
 	const stopPublishing = publishSettings(pi.events, { agentDir });
@@ -236,5 +232,4 @@ export default function registerRegistry(pi: ExtensionAPI) {
 			};
 		},
 	});
-	publish();
 }

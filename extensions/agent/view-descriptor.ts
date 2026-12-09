@@ -1,19 +1,14 @@
 import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-/** Package contract: docs/conventions/tool-display.md. */
-export interface DisplayDescriptor {
+/** Package contract: docs/conventions/agent-views.md. */
+export interface ViewDescriptor {
 	readonly version: 1;
+	/** The view's name on its tab in the agent's page. */
+	readonly title: string;
 	readonly entry: string;
-	readonly export: "toolDisplay";
-}
-
-/** Package contract: docs/conventions/operator-panels.md. */
-export interface PanelDescriptor {
-	readonly version: 1;
-	readonly entry: string;
-	readonly export: "operatorPanel";
-	/** A command of the same contribution that serves the panel's requests. */
+	readonly export: "agentView";
+	/** A command of the same contribution that serves the view's requests. */
 	readonly command: string;
 }
 
@@ -44,22 +39,22 @@ function readEntry(value: unknown, kind: string): string {
 	return value;
 }
 
-/** Accept only a local module identity, never an import URL or parent path. */
-export function readDisplayDescriptor(value: unknown): DisplayDescriptor {
-	const record = readRecord(value, "Display", ["version", "entry", "export"]);
-	if (record.version !== 1 || record.export !== "toolDisplay")
-		throw new Error("Display descriptor requires version 1 and export toolDisplay");
-	return { version: 1, entry: readEntry(record.entry, "Display"), export: "toolDisplay" };
-}
-
-/** The panel descriptor adds the owner command that serves its requests; the host checks that command exists. */
-export function readPanelDescriptor(value: unknown): PanelDescriptor {
-	const record = readRecord(value, "Panel", ["version", "entry", "export", "command"]);
-	if (record.version !== 1 || record.export !== "operatorPanel")
-		throw new Error("Panel descriptor requires version 1 and export operatorPanel");
+/** Accept only a local module identity and the owner command that serves its requests; the host checks that command exists. */
+export function readViewDescriptor(value: unknown): ViewDescriptor {
+	const record = readRecord(value, "View", ["version", "title", "entry", "export", "command"]);
+	if (record.version !== 1 || record.export !== "agentView")
+		throw new Error("View descriptor requires version 1 and export agentView");
 	if (typeof record.command !== "string" || !COMMAND_NAME.test(record.command))
-		throw new Error("Panel descriptor requires the name of an owner command");
-	return { version: 1, entry: readEntry(record.entry, "Panel"), export: "operatorPanel", command: record.command };
+		throw new Error("View descriptor requires the name of an owner command");
+	if (typeof record.title !== "string" || !/^\S(?:.{0,38}\S)?$/u.test(record.title))
+		throw new Error("View descriptor requires a short title");
+	return {
+		version: 1,
+		title: record.title,
+		entry: readEntry(record.entry, "View"),
+		export: "agentView",
+		command: record.command,
+	};
 }
 
 /** Bind an entry to its canonical admitted owner and refuse symlink escapes. */
@@ -81,10 +76,12 @@ function resolveOwnedEntry(source: string, entry: string, kind: string): string 
 	return resolved;
 }
 
-export function resolveDisplayEntry(source: string, descriptor: DisplayDescriptor): string {
-	return resolveOwnedEntry(source, readDisplayDescriptor(descriptor).entry, "Display");
+/** The canonical path of a view's entry module, inside the directory of the contribution's source. */
+export function resolveViewEntry(source: string, descriptor: ViewDescriptor): string {
+	return resolveOwnedEntry(source, readViewDescriptor(descriptor).entry, "View");
 }
 
-export function resolvePanelEntry(source: string, descriptor: PanelDescriptor): string {
-	return resolveOwnedEntry(source, readPanelDescriptor(descriptor).entry, "Panel");
+/** The canonical directory that holds a contribution's source; a view's modules stay inside it. */
+export function ownerDirectory(source: string): string {
+	return dirname(realpathSync(source));
 }

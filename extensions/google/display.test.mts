@@ -1,15 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import {
-	createEventBus,
-	initTheme,
-	ToolExecutionComponent,
-	type ExtensionAPI,
-	type ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import {
 	getKeybindings,
 	KeybindingsManager,
@@ -22,7 +13,6 @@ import {
 } from "@earendil-works/pi-tui";
 import { displayDate, displayInstant } from "./display-dates.ts";
 import { toolDisplay } from "./display.ts";
-import registerGoogle from "./index.ts";
 import { failure, GoogleError, ok, partial, toolResult, type Result } from "./result.ts";
 
 initTheme("dark", false);
@@ -362,51 +352,4 @@ test("Gmail separates acceptance, refusal, and an unknown effect with the causal
 	const expanded = rows(component, 125).join("\n");
 	assert.match(expanded, /Continue with gmail_operation_status \{"operationId":"causal-op","reconcile":true\}/);
 	assert.doesNotMatch(expanded, /PRIVATE|accepted the send|rejected the send|to expand/);
-});
-
-test("ordinary registration, the display event bus and the Durable descriptor use the pure display records", async (t) => {
-	const dir = await mkdtemp(join(tmpdir(), "google-display-"));
-	const agentDir = process.env.PI_CODING_AGENT_DIR;
-	process.env.PI_CODING_AGENT_DIR = dir;
-	t.after(async () => {
-		if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = agentDir;
-		await rm(dir, { recursive: true, force: true });
-	});
-	const bus = createEventBus();
-	const publications: unknown[] = [];
-	const tools = new Map<string, ToolDefinition>();
-	const shutdown: Array<() => void> = [];
-	let descriptor: { entry: string; export: string; version: number } | undefined;
-	bus.on("harness:tool-display:publish", (value) => publications.push(value));
-	bus.on("durable:contribution", (value) => {
-		descriptor = (value as { display: typeof descriptor }).display;
-	});
-	registerGoogle({
-		events: bus,
-		on: (event: string, listener: () => void) => {
-			if (event === "session_shutdown") shutdown.push(listener);
-		},
-		registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
-		registerCommand: () => {},
-	} as unknown as ExtensionAPI);
-
-	const display = toolDisplay();
-	assert.deepEqual(publications, [display]);
-	assert.deepEqual(descriptor, { version: 1, entry: "./display.ts", export: "toolDisplay" });
-	assert.deepEqual(display.tools.map((record) => record.name).sort(), [...tools.keys()].sort());
-	for (const record of display.tools) {
-		const registered = tools.get(record.name);
-		assert.ok(registered);
-		assert.equal(registered.renderCall, record.renderCall);
-		assert.equal(registered.renderResult, record.renderResult);
-		assert.equal(registered.renderShell, record.renderShell);
-	}
-	bus.emit("harness:tool-display:request", { version: 42 });
-	assert.equal(publications.length, 1);
-	bus.emit("harness:tool-display:request", { version: 1 });
-	assert.deepEqual(publications, [display, display]);
-	for (const stop of shutdown) stop();
-	bus.emit("harness:tool-display:request", { version: 1 });
-	assert.equal(publications.length, 2);
 });

@@ -59,6 +59,10 @@ public enum PageOperation: String, CaseIterable, Sendable {
     case details, result
     case taskGraph = "task-graph"
     case taskGraphStop = "task-graph-stop"
+    case views
+    case viewModule = "view-module"
+    case viewRequest = "view-request"
+    case viewPane = "view-pane"
     case ready, close, checkSnapshot
 
     public var local: Bool { [.ready, .close, .checkSnapshot].contains(self) }

@@ -75,12 +75,12 @@ import { inspectionFacts } from "./presentation.ts";
 import { readSettings } from "./settings.ts";
 import { readFireSummary, readRecentActivity, terminalSafe } from "./panel.ts";
 import {
-	readPanelRequest,
+	readViewRequest,
 	serializeFireSummary,
 	serializeSnapshot,
-	type PolicyPanelAnswer,
-	type PolicyPanelRequest,
-} from "./panel-protocol.ts";
+	type PolicyViewAnswer,
+	type PolicyViewRequest,
+} from "./view-protocol.ts";
 import {
 	type EvaluationContext,
 	createEvaluationFrame,
@@ -205,13 +205,12 @@ export function durableResultDisposition(result: Durable.ToolExecutionResult): {
 export interface PolicyDurableContribution {
 	readonly name: string;
 	readonly source: string;
-	/** Pure presentation module a client can load without starting this contribution. */
-	readonly display?: { readonly version: 1; readonly entry: string; readonly export: string };
-	/** The panel module for the attached terminal and the command that serves it; see docs/conventions/operator-panels.md. */
-	readonly panel?: {
+	/** The Policy view of an agent in the Agent app and the command that serves it; see docs/conventions/agent-views.md. */
+	readonly view?: {
 		readonly version: 1;
+		readonly title: string;
 		readonly entry: string;
-		readonly export: "operatorPanel";
+		readonly export: "agentView";
 		readonly command: string;
 	};
 	readonly commands?: readonly PolicyDurableCommand[];
@@ -246,14 +245,14 @@ export const policyPanelCommand: PolicyDurableCommand = {
 		const runtime = runtimes.get(call.host);
 		if (!runtime) throw new Error("The policy Durable extension is not installed for this host.");
 		if (call.data === undefined) return runtime.summaryText();
-		const request = readPanelRequest(call.data);
+		const request = readViewRequest(call.data);
 		const answer = await runtime.panelRequest(request, call.conversation, call.context);
 		return { text: panelAnswerText(request, answer), data: JSON.parse(JSON.stringify(answer)) as JsonValue };
 	},
 };
 
 /** The bounded text a panel answer gives a caller that reads only text. */
-function panelAnswerText(request: PolicyPanelRequest, answer: PolicyPanelAnswer): string {
+function panelAnswerText(request: PolicyViewRequest, answer: PolicyViewAnswer): string {
 	if ("outcome" in answer) return answer.outcome;
 	if (answer.op === "inspect") return `inspected ${"view" in request ? request.view : ""}`;
 	return `${answer.snapshot.records.length} rules, ${answer.snapshot.pending.length} pending proposals`;
@@ -2223,10 +2222,10 @@ class DurablePolicyRuntime {
 	}
 
 	async panelRequest(
-		request: PolicyPanelRequest,
+		request: PolicyViewRequest,
 		conversation: Durable.Conversation,
 		context: Context,
-	): Promise<PolicyPanelAnswer> {
+	): Promise<PolicyViewAnswer> {
 		const surface = this.conversationSurface(conversation);
 		switch (request.op) {
 			case "load": {

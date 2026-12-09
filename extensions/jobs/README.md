@@ -176,20 +176,20 @@ job, and Escape to close. Output follows the end until you scroll up. Agent
 rows are read-only here. Outside the interactive terminal the command reports
 a text summary. Neither the view nor the footer opens agent connections.
 
-In `/agent`, click the active command under its agent or use the **Jobs** tab
-(`j`). From `/agent` or the attached Agent terminal, **Owner views → Jobs** also
-opens that conversation's view. It shows current and retained jobs, not ordinary
-`/jobs` records. Enter opens the detail, which refreshes output only while an
-open job is selected. Use `r` to refresh, `]` for older finished jobs when offered,
-and `c` to cancel an owned open job. A stopped host is not started to open the view.
+### Agent view
 
-The Durable panel's operator-only `jobs` command takes `list` (optional cursor),
-`output` (job ID), or `cancel` (job ID). The latest page puts open jobs first and
-marks incomplete open coverage. `output` returns the observed state and recent
-output from the live tail, a retained completion, or neither. This is a panel
-protocol, not a model tool. The display contribution is presentation only and
-follows the [emission grammar](../../docs/conventions/emissions.md) and
-[tool display convention](../../docs/conventions/tool-display.md).
+The Agent app shows an agent's jobs in a **Jobs** tab of the agent's drawer, under the
+[agent views convention](../../docs/conventions/agent-views.md). It lists current and
+retained jobs of that agent, open first, not ordinary `/jobs` records. Selecting a job
+shows its state and recent output; **Cancel this job** aborts an owned queued or running
+job without delivering a completion; **Refresh** reads again and **Older jobs** reads the
+next page of finished jobs. A stopped host is not started to open the view.
+
+The operator-only `jobs` command serves the view with `list` (optional cursor), `output`
+(job ID) or `cancel` (job ID), in the shapes of `view-protocol.ts`. The latest page
+puts open jobs first and marks incomplete open coverage. `output` returns the observed
+state and recent output from the live tail, a retained completion, or neither. This is
+a view protocol, not a model tool.
 
 ### Footer status and terminal records
 

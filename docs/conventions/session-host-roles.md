@@ -103,7 +103,7 @@ explicit model is validated against the configured catalog and the requested
 reasoning level is clamped; a failed model repair on attach returns the failure
 instead of a status snapshot.
 
-The [agent dashboard](../../extensions/agent/README.md) observes native
+The [Agent app](../../extensions/agent/README.md#agent-app) observes native
 conversations. It does not create a Durable conversation for the ordinary primary.
 
 ## Ordinary session without Agent registration

@@ -1,4 +1,4 @@
-/** Read-only Policy browser for ordinary and attached terminals. */
+/** Read-only Policy browser for ordinary Pi. */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { Browser } from "./browser.ts";

@@ -1,5 +1,8 @@
+/**
+ * Request and answer shapes of the Jobs agent view and the `jobs` command that serves it. The view
+ * loads this module in the Agent app's page, so it imports nothing at run time.
+ */
 import type { JsonValue } from "@earendil-works/chord/json";
-import { displayText } from "./completion.ts";
 
 export const OPEN_LIMIT = 8;
 export const FINISHED_LIMIT = 12;
@@ -8,7 +11,7 @@ export const COMPLETION_SCAN_LIMIT = 200;
 const JOB_STATES = ["Queued", "Running", "Stopping", "Succeeded", "Failed", "Cancelled", "Timed out", "Lost"] as const;
 const OUTPUT_SOURCES = ["live", "completion", "unavailable"] as const;
 
-export type PanelJob = {
+export type ViewJob = {
 	id: number;
 	state: (typeof JOB_STATES)[number];
 	command: string;
@@ -21,20 +24,17 @@ export type PanelJob = {
 };
 
 type Cursor = Record<string, JsonValue>;
-export type PanelRequest =
-	| { op: "list"; cursor?: Cursor }
-	| { op: "output"; id: number }
-	| { op: "cancel"; id: number };
-export type PanelSnapshot = {
-	jobs: PanelJob[];
+export type ViewRequest = { op: "list"; cursor?: Cursor } | { op: "output"; id: number } | { op: "cancel"; id: number };
+export type ViewSnapshot = {
+	jobs: ViewJob[];
 	observedAt: number;
 	next?: Cursor;
 	openIncomplete?: true;
 };
 type PanelOutputSource = (typeof OUTPUT_SOURCES)[number];
-export type PanelOutput = {
+export type ViewOutput = {
 	id: number;
-	job: PanelJob;
+	job: ViewJob;
 	observedAt: number;
 	available: boolean;
 	source: PanelOutputSource;
@@ -42,24 +42,35 @@ export type PanelOutput = {
 	omitted: boolean;
 	outputBytes: number;
 };
-type PanelCancel = {
-	job: PanelJob;
+type ViewCancel = {
+	job: ViewJob;
 	observedAt: number;
 };
+
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+// Terminal sequences, then the remaining control and format characters except newline and tab.
+const SEQUENCE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-_]/gu;
+
+/** Text that is safe to show: no terminal sequences and no control characters but newline and tab. */
+export function displayText(text: string): string {
+	return text
+		.replace(SEQUENCE, "")
+		.replace(/[\p{Cc}\p{Cf}]/gu, (character) => (character === "\n" || character === "\t" ? character : ""));
+}
 
 function object(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function cursor(value: unknown): value is Cursor {
-	return object(value) && Object.keys(value).length > 0 && Buffer.byteLength(JSON.stringify(value)) <= 256;
+	return object(value) && Object.keys(value).length > 0 && bytes(JSON.stringify(value)) <= 256;
 }
 
 function positiveId(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
-export function panelText(value: string, max: number): string {
+export function viewText(value: string, max: number): string {
 	const plain = displayText(value)
 		.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")
 		.replace(/\s+/gu, " ")
@@ -67,7 +78,7 @@ export function panelText(value: string, max: number): string {
 	return plain.length <= max ? plain : `${plain.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 }
 
-export function readPanelRequest(value: JsonValue): PanelRequest {
+export function readViewRequest(value: JsonValue): ViewRequest {
 	if (!object(value) || typeof value.op !== "string")
 		throw new Error("Jobs accepts { op: 'list', cursor? }, { op: 'output', id }, or { op: 'cancel', id }.");
 	const keys = Object.keys(value);
@@ -90,7 +101,7 @@ function finite(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
 }
 
-function readJob(value: unknown): PanelJob {
+function readJob(value: unknown): ViewJob {
 	if (
 		!object(value) ||
 		!positiveId(value.id) ||
@@ -101,20 +112,20 @@ function readJob(value: unknown): PanelJob {
 		throw new Error("Invalid job in host response.");
 	return {
 		id: value.id,
-		state: value.state as PanelJob["state"],
-		command: panelText(value.command, 512),
-		...(typeof value.cwd === "string" ? { cwd: panelText(value.cwd, 320) } : {}),
+		state: value.state as ViewJob["state"],
+		command: viewText(value.command, 512),
+		...(typeof value.cwd === "string" ? { cwd: viewText(value.cwd, 320) } : {}),
 		...(finite(value.startedAt) ? { startedAt: value.startedAt } : {}),
 		...(finite(value.endedAt) ? { endedAt: value.endedAt } : {}),
 		...(value.exitCode === null || (finite(value.exitCode) && Number.isSafeInteger(value.exitCode))
 			? { exitCode: value.exitCode }
 			: {}),
-		...(typeof value.error === "string" ? { error: panelText(value.error, 320) } : {}),
+		...(typeof value.error === "string" ? { error: viewText(value.error, 320) } : {}),
 		...(finite(value.timeoutSeconds) ? { timeoutSeconds: value.timeoutSeconds } : {}),
 	};
 }
 
-export function readPanelSnapshot(value: unknown, older: boolean): PanelSnapshot {
+export function readViewSnapshot(value: unknown, older: boolean): ViewSnapshot {
 	if (
 		!object(value) ||
 		!finite(value.observedAt) ||
@@ -135,7 +146,7 @@ export function readPanelSnapshot(value: unknown, older: boolean): PanelSnapshot
 	};
 }
 
-export function readPanelOutput(value: unknown): PanelOutput {
+export function readViewOutput(value: unknown): ViewOutput {
 	if (
 		!object(value) ||
 		!positiveId(value.id) ||
@@ -144,7 +155,7 @@ export function readPanelOutput(value: unknown): PanelOutput {
 		typeof value.source !== "string" ||
 		!OUTPUT_SOURCES.some((source) => source === value.source) ||
 		typeof value.text !== "string" ||
-		Buffer.byteLength(value.text) > OUTPUT_MAX_BYTES * 2 ||
+		bytes(value.text) > OUTPUT_MAX_BYTES * 2 ||
 		typeof value.omitted !== "boolean" ||
 		!finite(value.outputBytes) ||
 		value.outputBytes < 0
@@ -164,7 +175,7 @@ export function readPanelOutput(value: unknown): PanelOutput {
 	};
 }
 
-export function readPanelCancel(value: unknown): PanelCancel {
+export function readViewCancel(value: unknown): ViewCancel {
 	if (!object(value) || !finite(value.observedAt)) throw new Error("Invalid job cancellation response from the host.");
 	return { job: readJob(value.job), observedAt: value.observedAt };
 }

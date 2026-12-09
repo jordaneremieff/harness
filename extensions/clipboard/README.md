@@ -44,13 +44,15 @@ Use `/` to focus search, Tab to change focus, PageUp and PageDown to scroll a pr
 
 Selection reads a bounded preview but does not restore. Restore requires a successful exact preview and remains unavailable if the selection is stale. It then rereads the full record, so a truncated preview never truncates the restored content. Refresh retries a failed preview. Leaving cancels reads; reopening the ordinary view restores the browsing position within the session.
 
-The attached Agent terminal serves the same view through the native `clipboard` command and the [operator panel convention](../../docs/conventions/operator-panels.md). A command call without structured data returns a bounded recent listing. The panel requests `recent`, `search`, `preview` or `restore` through the owning host. A failed read is not an empty history. Neither the view nor its command starts model work.
+### Agent view
+
+The Agent app shows an agent's clipboard history in a **Clipboard** tab of the agent's drawer, under the [agent views convention](../../docs/conventions/agent-views.md). The view lists recent entries, searches the archive when you press Enter in its field, and shows the selected entry's exact record with **Restore to the clipboard**. Its requests go through the native `clipboard` command on the agent's running host as `recent`, `search`, `preview` or `restore` (`view-protocol.ts`). A command call without structured data returns a bounded recent listing. A failed read is not an empty history. Neither the view nor its command starts model work.
 
 ## Pi integration
 
 Ordinary and Durable Pi use the same tool parameters, operations and archive. The native contribution marks copy and restore unsafe to replay because they overwrite the current clipboard; the read tools are safe to repeat. The archive is outside the Durable conversation store. Native codemode receives bounded text, including the JSON text from archive searches; failed calls reject.
 
-[Tool cards](../../docs/conventions/tool-display.md) hide bodies in collapsed results and hide the copy argument body even on expansion. Expanded results show retained evidence, exact continuations and diagnostics. A copy receipt can include a bounded preview.
+Tool cards hide bodies in collapsed results and hide the copy argument body even on expansion. Expanded results show retained evidence, exact continuations and diagnostics. A copy receipt can include a bounded preview.
 
 ```bash
 node --test --test-concurrency=2 extensions/clipboard/*.test.mts

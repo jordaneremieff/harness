@@ -132,7 +132,6 @@ retention limit. Static extraction and a no-match result never prove page-wide a
 `web_read` uses safe replay: a rerun fetches again and still checks a continuation's
 source ID. `web_search` uses unsafe replay: recovery does not repeat a billed query.
 Both forms return text with separate details and no output schema. Codemode receives
-text, not the UI details, and failed calls reject. Cards in ordinary Pi and the Agent
-terminal use the [tool display](../../docs/conventions/tool-display.md) and
-[emission](../../docs/conventions/emissions.md) conventions and expose the exact next
+text, not the UI details, and failed calls reject. Cards in ordinary Pi use the
+[emission](../../docs/conventions/emissions.md) convention and expose the exact next
 call when available.

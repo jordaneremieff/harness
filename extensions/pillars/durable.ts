@@ -58,7 +58,7 @@ import {
 	repeatInventoryReceipt,
 } from "./inventory-repeat.ts";
 import { accessEvidence, type DeliveryExtent, extract, type ResultEvidence, readEvidence } from "./observation.ts";
-import { type PillarsPanelAnswer, readPanelRequest } from "./panel-protocol.ts";
+import { type PillarsViewAnswer, readViewRequest } from "./view-protocol.ts";
 import { usageResultText } from "./presentation.ts";
 import { createReader, errorResponse, parseRequest, TOOL_DESCRIPTION } from "./readback.ts";
 import { publishSettings, readSettings, type SettingsBus } from "./settings.ts";
@@ -74,13 +74,12 @@ const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[numb
 interface DurableContribution {
 	readonly name: string;
 	readonly source: string;
-	/** Presentation-only module the standalone Agent terminal imports locally; see docs/conventions/tool-display.md. */
-	readonly display?: { readonly version: 1; readonly entry: string; readonly export: string };
-	/** The read-only reader module for the attached terminal and the command that serves it; see docs/conventions/operator-panels.md. */
-	readonly panel?: {
+	/** The read-only Pillars view of an agent in the Agent app and the command that serves it; see docs/conventions/agent-views.md. */
+	readonly view?: {
 		readonly version: 1;
+		readonly title: string;
 		readonly entry: string;
-		readonly export: "operatorPanel";
+		readonly export: "agentView";
 		readonly command: string;
 	};
 	create(host: DurableContributionHost): Durable.Extension | Promise<Durable.Extension>;
@@ -198,16 +197,16 @@ const NO_READING: Reading = { status: "unavailable", reason: "the call recorded 
 const PILLARS_COMMAND_DESCRIPTION =
 	"Ask the conversation to check Pillars alignment, derive candidates, or review guidance. Accepts an optional hint.";
 
-/** The native host binds the source selection once; tool and panel lookups share it. */
+/** The native host binds the source selection once; tool and view lookups share it. */
 const catalogs = new WeakMap<DurableContributionHost, ReturnType<typeof createCatalogLookup>>();
 /** The reader's requests: an inventory listing and bounded source pages with exact digests. No judgment action starts here. */
 async function readerAnswer(call: DurableCommandCall): Promise<{ text: string; data: JsonValue }> {
-	const request = readPanelRequest(call.data);
+	const request = readViewRequest(call.data);
 	const signal = call.context.abortSignal;
 	const catalog = await catalogs.get(call.host)?.lookup(signal);
 	if (!catalog) throw new Error("The Pillars catalogue is unavailable");
 	const read = (input: Parameters<typeof access>[1], readSignal?: AbortSignal) => access(catalog, input, readSignal);
-	let answer: PillarsPanelAnswer;
+	let answer: PillarsViewAnswer;
 	if (request.op === "inventory") answer = { op: "inventory", entries: await browserEntries(catalog, read, signal) };
 	else
 		answer = {
@@ -275,8 +274,7 @@ export function pillarsDurableContribution(
 	return {
 		name: "pillars",
 		source,
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" },
-		panel: { version: 1, entry: "./operator-panel.ts", export: "operatorPanel", command: "pillars" },
+		view: { version: 1, title: "Pillars", entry: "./agent-view.ts", export: "agentView", command: "pillars" },
 		commands: [pillarsCommand],
 		async create(host) {
 			const { GenerationTask, ProviderDoc, ToolTask, defineExtension, defineTool, hook, section } = host.durable;

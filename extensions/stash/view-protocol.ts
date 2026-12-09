@@ -1,13 +1,13 @@
 /**
- * Request and answer shapes of the stash browser's native route. The attached terminal transports
- * them as opaque JSON through the `stash` contribution command (docs/conventions/operator-panels.md).
- * Reads answer views and entries; effects answer their receipt text.
+ * Request and answer shapes of the Stash agent view and the `stash` command that serves it
+ * (docs/conventions/agent-views.md). The view loads this module in the Agent app's page, so it
+ * imports nothing at run time. Reads answer views and entries; effects answer their receipt text.
  */
 
 import type { BrowserView } from "./browser-views.ts";
 import type { StashEntry } from "./store.ts";
 
-export type StashPanelRequest =
+export type StashViewRequest =
 	| { op: "recent" }
 	| { op: "archive"; query: string; cursor?: string }
 	| { op: "preview"; id: string }
@@ -17,7 +17,7 @@ export type StashPanelRequest =
 	| { op: "reopen"; id: string }
 	| { op: "rotate"; id: string };
 
-export type StashPanelAnswer =
+export type StashViewAnswer =
 	| { op: "recent" | "archive"; view: BrowserView }
 	| { op: "preview"; entry: StashEntry }
 	| { op: "pickup" | "close" | "release" | "reopen" | "rotate"; id: string; text: string };
@@ -30,7 +30,7 @@ const text = (value: unknown, max = MAX_TEXT): value is string =>
 	typeof value === "string" && value.length > 0 && value.length <= max;
 const identity = (value: unknown): value is string => typeof value === "string" && ID.test(value);
 
-const readers: Record<string, (value: Record<string, unknown>) => StashPanelRequest> = {
+const readers: Record<string, (value: Record<string, unknown>) => StashViewRequest> = {
 	recent: () => ({ op: "recent" }),
 	archive(value) {
 		if (!text(value.query, 256) || (value.cursor !== undefined && !text(value.cursor)))
@@ -53,13 +53,13 @@ const readers: Record<string, (value: Record<string, unknown>) => StashPanelRequ
 	},
 };
 
-function byId(op: "preview" | "release" | "reopen" | "rotate", value: Record<string, unknown>): StashPanelRequest {
+function byId(op: "preview" | "release" | "reopen" | "rotate", value: Record<string, unknown>): StashViewRequest {
 	if (!identity(value.id)) throw new Error(`stash ${op} needs a stash id`);
 	return { op, id: value.id };
 }
 
 /** Reject anything outside the finite request union before an operation runs. */
-export function readPanelRequest(value: unknown): StashPanelRequest {
+export function readViewRequest(value: unknown): StashViewRequest {
 	if (!record(value) || typeof value.op !== "string") throw new Error("stash browser request must name an op");
 	const reader = Object.hasOwn(readers, value.op) ? readers[value.op] : undefined;
 	if (!reader) throw new Error(`stash browser request op ${value.op} is not supported`);
@@ -93,7 +93,7 @@ function view(value: unknown): value is BrowserView {
 }
 
 /** A malformed answer is an error the browser shows, never an empty store. */
-export function readPanelAnswer(request: StashPanelRequest, value: unknown): StashPanelAnswer {
+export function readViewAnswer(request: StashViewRequest, value: unknown): StashViewAnswer {
 	if (!record(value) || value.op !== request.op) throw new Error("the host answered a different stash request");
 	if (request.op === "recent" || request.op === "archive") {
 		if (!view(value.view)) throw new Error("the host answered an unreadable stash view");

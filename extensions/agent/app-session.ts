@@ -14,6 +14,7 @@ import type { AgentConversationEntry } from "./dashboard-types.ts";
 import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new-agent.ts";
 import type { AppController, AppCreation } from "./app-runtime.ts";
 import type { AppControls } from "./app-controls.ts";
+import type { AppViews } from "./app-views.ts";
 import {
 	appDetailFacts,
 	appTasks,
@@ -46,6 +47,10 @@ export const APP_OPERATIONS = [
 	"result",
 	"task-graph",
 	"task-graph-stop",
+	"views",
+	"view-module",
+	"view-request",
+	"view-pane",
 ] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
@@ -61,9 +66,13 @@ export interface AppSessionOptions {
 	readonly defaults: () => Promise<NewAgentDefaults>;
 	readonly roster: Pick<AppRoster, "start" | "more" | "listed" | "close">;
 	readonly controls: Pick<AppControls, "run" | "timers" | "commands" | "profile" | "saveProfile">;
+	readonly views: Pick<AppViews, "views" | "module" | "request" | "openPane">;
 	readonly owner: string;
 	/** Where the window opens first. */
 	readonly route?: AppRoute;
+	/** The agent this session's window showed last, and where the window records the next one. */
+	readonly remembered?: string;
+	readonly remember?: (sessionId: string) => void;
 	readonly write: (message: Record<string, unknown>) => void;
 }
 
@@ -186,6 +195,7 @@ export class AppSession {
 					defaults: this.defaults,
 					owner: this.options.owner,
 					route: this.options.route ?? { view: "agents" },
+					...(this.options.remembered ? { remembered: this.options.remembered } : {}),
 				};
 			case "agents":
 				return this.options.roster.start();
@@ -234,6 +244,14 @@ export class AppSession {
 			case "task-graph-stop":
 				this.stopTaskGraph();
 				return {};
+			case "views":
+				return this.options.views.views(identity(request.sessionId));
+			case "view-module":
+				return this.options.views.module(request.path);
+			case "view-request":
+				return this.options.views.request(request.token, request.data);
+			case "view-pane":
+				return this.options.views.openPane(request.token, request.argv);
 		}
 	}
 
@@ -311,6 +329,11 @@ export class AppSession {
 	 */
 	private async watch(id: string): Promise<{ sessionId: string }> {
 		this.unwatch();
+		try {
+			this.options.remember?.(id);
+		} catch {
+			// The next window then opens on its first row; this one still shows the agent.
+		}
 		const { source, manager } = this.options.controller;
 		source.select(id);
 		const off = source.subscribe(() => this.scheduleEmit(id));

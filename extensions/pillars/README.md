@@ -32,9 +32,7 @@ shows help, source, evidence, command errors and export receipts outside model
 context. An export receipt retains `code`, `published`, `durability`, and
 `message`; text-print mode writes that receipt as JSON. The hidden
 `pillars-draft` task remains model-visible. Renderers use
-the [emission](../../docs/conventions/emissions.md) and
-[tool display](../../docs/conventions/tool-display.md) contracts; the attached
-terminal loads `./display.ts` as a presentation-only module.
+the [emission](../../docs/conventions/emissions.md) contract.
 
 ## Read the corpus
 
@@ -291,10 +289,19 @@ installs both tools, guidance, hooks and command `pillars`. Its text route
 The command retains a `pillars-request` entry with its action and hint. Its
 scaffolding still reaches the model as an input contribution with role `user`.
 An unmarked input does not establish that a command produced it.
-The attached terminal's structured route reads `{op:"inventory"}` or
-`{op:"read",resource,offset?,referenceBodyDigest?}` through `./operator-panel.ts`.
+The Agent app's Pillars view reads `{op:"inventory"}` or
+`{op:"read",resource,offset?,referenceBodyDigest?}` through the same command.
 Reading does not start a judgment. Ordinary help, usage views and export are
 not Durable command actions.
+
+### Agent view
+
+The Agent app shows the corpus an agent's host reads in a read-only **Pillars**
+tab of the agent's drawer, under the
+[agent views convention](../../docs/conventions/agent-views.md). Find filters
+the inventory by title, resource, type and index statement; selecting an entry
+shows its exact source with its size and digest, a page at a time. The view runs
+no judgment and changes no corpus.
 
 Tools declare replay class `safe`. Draft assessment and reported usage reuse a
 task memo; process loss before it is saved can leave an unobserved charge and

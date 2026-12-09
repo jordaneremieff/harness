@@ -24,7 +24,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Schema } from "@earendil-works/pi-schema";
 import { registerRex } from "./index.ts";
-import { toolDisplay } from "./display.ts";
 import { RexCore, resultByteLimit, type RexRequest, type RexResult } from "./core.ts";
 import { REX_GUIDANCE, ResultSchema, toolSpecs } from "./schema.ts";
 import { createTabLabelProjector, type TabLabelProjector } from "./tab-label.ts";
@@ -377,91 +376,6 @@ test("ordinary native verified reads leave ownership storage untouched", async (
 		);
 		assert.equal((mutation.structuredContent as unknown as RexResult).effects.state, "confirmed");
 		assert.ok(writes > 0, "an unclassified native API call keeps effect admission");
-	} finally {
-		await handlers.get("session_shutdown")?.();
-	}
-});
-
-test("ordinary registration publishes only identical display references and cleans up requests on reload", async () => {
-	type Publication = {
-		version: number;
-		tools: Array<Pick<ToolDefinition<Schema>, "name" | "renderCall" | "renderResult" | "renderShell">>;
-	};
-	const tools = new Map<string, ToolDefinition<Schema>>();
-	const handlers = new Map<string, () => unknown>();
-	const events = createEventBus();
-	const publications: Publication[] = [];
-	const contributions: Array<{ name: string; display?: unknown }> = [];
-	events.on("harness:tool-display:publish", (value) => {
-		publications.push(value as Publication);
-	});
-	events.on("durable:contribution", (value) => {
-		contributions.push(value as (typeof contributions)[number]);
-	});
-	const pi = {
-		events,
-		on: (name: string, handler: () => unknown) => {
-			handlers.set(name, handler);
-			return () => handlers.delete(name);
-		},
-		registerTool: (tool: ToolDefinition<Schema>) => tools.set(tool.name, tool),
-		registerCommand: () => {},
-		appendEntry: () => {},
-	} as unknown as ExtensionAPI;
-	let executions = 0;
-	const options = {
-		createCore: () => {
-			executions++;
-			throw new Error("Display requests must not execute tools.");
-		},
-		createTabLabelProjector: () => ({
-			start: () => {},
-			refresh: () => {},
-			input: () => {},
-			idle: async () => {},
-			shutdown: async () => {},
-		}),
-		createSessionPaneRegistrar: () => ({ start: () => {}, shutdown: () => {} }),
-	};
-	registerRex(pi, options);
-	try {
-		assert.equal(publications.length, 1, "the factory publishes before session_start");
-		const initial = publications[0];
-		assert.ok(initial);
-		assert.equal(initial.version, 1);
-		const records = toolDisplay().tools;
-		assert.deepEqual(initial.tools, records);
-		assert.deepEqual(
-			initial.tools.map((display) => display.name),
-			[...tools.keys()],
-		);
-		for (const display of initial.tools) {
-			assert.deepEqual(Object.keys(display).sort(), ["name", "renderCall", "renderResult", "renderShell"]);
-			const registered = tools.get(display.name);
-			assert.ok(registered);
-			assert.equal(display.renderCall, registered.renderCall);
-			assert.equal(display.renderResult, registered.renderResult);
-			assert.equal(display.renderShell, registered.renderShell);
-		}
-		const contribution = contributions.at(-1);
-		assert.equal(contribution?.name, "rex");
-		assert.deepEqual(contribution?.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
-		for (const request of [undefined, { version: 2 }]) events.emit("harness:tool-display:request", request);
-		assert.equal(publications.length, 1);
-		await handlers.get("session_start")?.();
-		events.emit("harness:tool-display:request", { version: 1 });
-		assert.equal(publications.length, 2);
-		assert.equal(publications[1]?.tools[0]?.renderCall, initial.tools[0]?.renderCall);
-		await handlers.get("session_shutdown")?.();
-		events.emit("harness:tool-display:request", { version: 1 });
-		assert.equal(publications.length, 2, "shutdown removes the old publication listener");
-		tools.clear();
-		registerRex(pi, options);
-		assert.equal(publications.length, 3);
-		events.emit("harness:tool-display:request", { version: 1 });
-		assert.equal(publications.length, 4, "reload has one current request listener");
-		assert.equal(publications[3]?.tools[0]?.renderCall, initial.tools[0]?.renderCall);
-		assert.equal(executions, 0);
 	} finally {
 		await handlers.get("session_shutdown")?.();
 	}

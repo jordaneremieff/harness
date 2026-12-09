@@ -31,15 +31,20 @@ function load() {
 }
 
 describe("policy display module", () => {
-	it("is advertised by the contribution as a bare relative entry beside its source", () => {
+	it("the contribution names its agent view instead of a presentation module", () => {
 		const { emitted } = load();
-		const contribution = emitted.find((entry) => entry.channel === "durable:contribution")?.value as {
-			source: string;
-			display?: { version: number; entry: string; export: string };
-		};
-		assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
-		assert.equal(contribution.display?.entry.includes(".."), false);
-		assert.ok(contribution.source.endsWith("index.ts"));
+		const contribution = emitted.find((entry) => entry.channel === "durable:contribution")?.value as Record<
+			string,
+			unknown
+		>;
+		assert.deepEqual(contribution.view, {
+			version: 1,
+			title: "Policy",
+			entry: "./agent-view.ts",
+			export: "agentView",
+			command: "policy",
+		});
+		assert.equal("display" in contribution || "panel" in contribution, false);
 	});
 
 	it("returns version 1 with function renderers that are the registered tool renderers", () => {

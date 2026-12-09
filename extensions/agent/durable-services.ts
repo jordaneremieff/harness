@@ -72,14 +72,7 @@ import { limitExtensionToolTime } from "./tool-time-limit.ts";
 import { TOOL_SEARCH_BUILTIN } from "./tool-discovery.ts";
 import type { CatalogView } from "./catalog-view.ts";
 import { withLiveActivity, type ChangesView, type LiveActivityItem } from "./live-activity.ts";
-import {
-	readDisplayDescriptor,
-	readPanelDescriptor,
-	resolveDisplayEntry,
-	resolvePanelEntry,
-	type DisplayDescriptor,
-	type PanelDescriptor,
-} from "./display-descriptor.ts";
+import { readViewDescriptor, resolveViewEntry, type ViewDescriptor } from "./view-descriptor.ts";
 
 /** One command invocation as the host dispatches it. */
 export interface DurableCommandCall {
@@ -124,10 +117,8 @@ export interface DurableContribution {
 	readonly commands?: readonly DurableCommand[];
 	/** Pure in-memory presentation of current activity; read only by the live feed. */
 	liveActivity?(host: DurableContributionHost): readonly LiveActivityItem[];
-	/** Presentation-only module the attached terminal imports locally; see docs/conventions/tool-display.md. */
-	readonly display?: DisplayDescriptor;
-	/** Interactive browser module the attached terminal imports locally; see docs/conventions/operator-panels.md. */
-	readonly panel?: PanelDescriptor;
+	/** The contribution's view in the Agent app's agent page; see docs/conventions/agent-views.md. */
+	readonly view?: ViewDescriptor;
 }
 
 /** Session host passed to every contribution `create()` call. */
@@ -173,10 +164,8 @@ export interface DurableInventory {
 		readonly name: string;
 		readonly source: string;
 		readonly commands: readonly { readonly name: string; readonly description: string }[];
-		/** Present only for an admitted contribution whose display entry resolved inside its owner directory. */
-		readonly display?: DisplayDescriptor;
-		/** Present only when the panel entry resolved inside its owner directory and its command belongs to this contribution. */
-		readonly panel?: PanelDescriptor;
+		/** Present only when the view entry resolved inside its owner directory and its command belongs to this contribution. */
+		readonly view?: ViewDescriptor;
 	}[];
 	/** Resolved paths of loaded extensions that emitted no contribution. */
 	readonly ordinaryOnly: readonly string[];
@@ -533,27 +522,19 @@ function readContribution(
 		throw new Error(`extension ${source} emitted more than one durable contribution`);
 	const commands = readCommandList(name, record.commands);
 	const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-	// A presentation fault never removes the operational contribution; cards and browsers fall back to their standard forms.
-	const display =
-		record.display === undefined
-			? undefined
-			: attempt(
-					() => readDisplayDescriptor(record.display),
-					(error) =>
-						issues.push(new Error(`durable contribution "${name}" display descriptor refused: ${message(error)}`)),
-				);
-	const panel =
-		record.panel === undefined
+	// A view fault never removes the operational contribution; only its view is left out.
+	const view =
+		record.view === undefined
 			? undefined
 			: attempt(
 					() => {
-						const descriptor = readPanelDescriptor(record.panel);
+						const descriptor = readViewDescriptor(record.view);
 						if (!(commands ?? []).some((command) => command.name === descriptor.command))
 							throw new Error(`command ${descriptor.command} is not a command of this contribution`);
 						return descriptor;
 					},
 					(error) =>
-						issues.push(new Error(`durable contribution "${name}" panel descriptor refused: ${message(error)}`)),
+						issues.push(new Error(`durable contribution "${name}" view descriptor refused: ${message(error)}`)),
 				);
 	return {
 		name,
@@ -563,8 +544,7 @@ function readContribution(
 		...(typeof record.liveActivity === "function"
 			? { liveActivity: record.liveActivity as NonNullable<DurableContribution["liveActivity"]> }
 			: {}),
-		...(display === undefined ? {} : { display }),
-		...(panel === undefined ? {} : { panel }),
+		...(view === undefined ? {} : { view }),
 	};
 }
 
@@ -590,32 +570,18 @@ function admitDisplays(
 			),
 		);
 	return contributions.map((contribution) => {
-		const { display, panel, ...rest } = contribution;
-		const admittedDisplay =
-			display === undefined
+		const { view, ...rest } = contribution;
+		const admitted =
+			view === undefined
 				? undefined
 				: attempt(
 						() => {
-							resolveDisplayEntry(contribution.source, display);
-							return display;
+							resolveViewEntry(contribution.source, view);
+							return view;
 						},
-						(error) => refusal(contribution, "display", error),
+						(error) => refusal(contribution, "view", error),
 					);
-		const admittedPanel =
-			panel === undefined
-				? undefined
-				: attempt(
-						() => {
-							resolvePanelEntry(contribution.source, panel);
-							return panel;
-						},
-						(error) => refusal(contribution, "panel", error),
-					);
-		return {
-			...rest,
-			...(admittedDisplay === undefined ? {} : { display: admittedDisplay }),
-			...(admittedPanel === undefined ? {} : { panel: admittedPanel }),
-		};
+		return { ...rest, ...(admitted === undefined ? {} : { view: admitted }) };
 	});
 }
 
@@ -808,8 +774,7 @@ function buildInventory(
 				name: command.name,
 				description: command.description,
 			})),
-			...(contribution.display === undefined ? {} : { display: contribution.display }),
-			...(contribution.panel === undefined ? {} : { panel: contribution.panel }),
+			...(contribution.view === undefined ? {} : { view: contribution.view }),
 		})),
 		ordinaryOnly: loadedPaths.filter((path) => !emitted.has(realpathOrExact(path))),
 		...(failed.length === 0 ? {} : { failed }),

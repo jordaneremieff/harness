@@ -1,4 +1,4 @@
-/** Archive and clipboard operations behind the browser; the ordinary command and the native panel route share them. */
+/** Archive and clipboard operations behind the browser; the ordinary command and the agent view route share them. */
 
 import { pbCopy } from "./pb.ts";
 import { searchEntries, type SearchPage } from "./search.ts";

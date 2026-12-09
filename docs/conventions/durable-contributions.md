@@ -55,26 +55,16 @@ interface DurableContribution {
   /** Bounded, current activity held in this host's memory; see Live activity. */
   liveActivity?(host: DurableContributionHost): readonly LiveActivityItem[];
   /**
-   * Optional presentation-only module for the attached Agent terminal. `entry`
-   * is a bare relative path inside the directory of `source`. See
-   * [tool display](tool-display.md#presentation-modules-for-the-attached-terminal).
+   * Optional web view of this contribution's data for one agent, hosted in the
+   * Agent app's agent page and served by one of this contribution's own
+   * commands. `entry` is a bare relative path inside the directory of `source`.
+   * See [agent views](agent-views.md).
    */
-  readonly display?: {
+  readonly view?: {
     readonly version: 1;
+    readonly title: string;
     readonly entry: string;
-    readonly export: "toolDisplay";
-  };
-  /**
-   * Optional owner browser for the attached Agent terminal, bound to one of this
-   * contribution's own commands. Same entry rules as `display`. Explicit
-   * client-local document reveal is governed by the operator-panel contract;
-   * the headless contribution never launches a GUI. See
-   * [operator panels](operator-panels.md#attached-panels).
-   */
-  readonly panel?: {
-    readonly version: 1;
-    readonly entry: string;
-    readonly export: "operatorPanel";
+    readonly export: "agentView";
     readonly command: string;
   };
 }
@@ -132,17 +122,12 @@ interface DurableInventory {
     readonly name: string;
     readonly source: string;
     readonly commands: readonly { readonly name: string; readonly description: string }[];
-    /** Present when the descriptor was admitted and its entry resolved. */
-    readonly display?: {
+    /** Present when the view descriptor was admitted; `command` names one of this contribution's commands. */
+    readonly view?: {
       readonly version: 1;
+      readonly title: string;
       readonly entry: string;
-      readonly export: "toolDisplay";
-    };
-    /** Present when the panel descriptor was admitted; `command` names one of this contribution's commands. */
-    readonly panel?: {
-      readonly version: 1;
-      readonly entry: string;
-      readonly export: "operatorPanel";
+      readonly export: "agentView";
       readonly command: string;
     };
   }[];
@@ -243,10 +228,9 @@ Only currently connected, observed work is represented. The transport does not
 start a host or add a connection, and events do not enter retained session
 history or the model's context.
 
-The ordinary `/agent` work view shows the same items under the agents that
-report them and names a tab after the reporting contribution; see
-[Running work](../../extensions/agent/README.md#running-work). Write labels that
-read well alone, such as a command preview: the view shows them as given.
+The Agent app's list shows the same items under the agents that report them;
+see [Agent app](../../extensions/agent/README.md#agent-app). Write labels that
+read well alone, such as a command preview: the list shows them as given.
 
 ## Independent command admission
 

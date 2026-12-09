@@ -134,11 +134,4 @@ export default function history(pi: ExtensionAPI) {
 			return toolResult(readHistory(ctx.sessionManager, args, signal));
 		},
 	});
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", display);
-	pi.events.on("harness:tool-display:request", (request) => {
-		if (typeof request === "object" && request !== null && "version" in request && request.version === 1) {
-			publishDisplay();
-		}
-	});
-	publishDisplay();
 }

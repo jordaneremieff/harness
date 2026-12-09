@@ -11,6 +11,7 @@ final class AgentPage: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWit
     var receive: ((PageOperation, [String: Any]) async throws -> String)?
     var onFailure: ((String) -> Void)?
     var onLoad: (() -> Void)?
+    let schemes: AppSchemeHandler
 
     init(frame: CGRect, check: Bool = false) throws {
         guard let root = Bundle.main.resourceURL?.appendingPathComponent("web", isDirectory: true),
@@ -23,7 +24,9 @@ final class AgentPage: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWit
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.tabFocusesLinks = true
-        configuration.setURLSchemeHandler(AppSchemeHandler(resources: AppResources(root: root)), forURLScheme: AppResources.scheme)
+        let schemes = AppSchemeHandler(resources: AppResources(root: root))
+        configuration.setURLSchemeHandler(schemes, forURLScheme: AppResources.scheme)
+        self.schemes = schemes
         view = PaneWebView(frame: frame, configuration: configuration)
         view.autoresizingMask = [.width, .height]
         super.init()

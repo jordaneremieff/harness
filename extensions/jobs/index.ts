@@ -211,12 +211,6 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 	// Agent session hosts collect this native form; an ordinary session has no listener.
 	pi.events.emit("durable:contribution", createJobsContribution({ source: fileURLToPath(import.meta.url) }));
 	const display = toolDisplay();
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", display);
-	pi.events.on("harness:tool-display:request", (request) => {
-		if (typeof request === "object" && request !== null && "version" in request && request.version === 1)
-			publishDisplay();
-	});
-	publishDisplay();
 	pi.registerMessageRenderer(JOB_COMPLETION_MESSAGE, renderJobCompletionMessage);
 	pi.registerMessageRenderer(JOB_MATCH_MESSAGE, renderJobMatchMessage);
 	const manager = new JobManager();

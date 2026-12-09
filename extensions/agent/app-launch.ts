@@ -14,7 +14,7 @@ const backendProgram = fileURLToPath(new URL("./app-backend.ts", import.meta.url
 export const APP_BOUNDS: [number, number, number, number] = [0.22, 0.14, 0.56, 0.68];
 
 export type PaneOutcome = "created" | "stale" | "unavailable" | "uncertain";
-export type Helper = (program: string, verb: "capture" | "float", input?: object) => Promise<unknown>;
+export type Helper = (program: string, verb: "capture" | "float" | "split", input?: object) => Promise<unknown>;
 
 const object = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
@@ -50,7 +50,7 @@ export function forwardedEnvironment(env: NodeJS.ProcessEnv = process.env): stri
 /** The installed app's program and its arguments: Pi's own Node runs the backend from the loaded package. */
 export function appArgv(
 	app: string,
-	launch: { owner: string; cwd: string; agentDir: string; sessionsDir?: string },
+	launch: { owner: string; cwd: string; agentDir: string; sessionsDir?: string; origin?: Record<string, unknown> },
 ): string[] {
 	return [
 		join(app, "Contents/MacOS/AgentApp"),
@@ -65,6 +65,7 @@ export function appArgv(
 		"--agent-dir",
 		launch.agentDir,
 		...(launch.sessionsDir === undefined ? [] : ["--sessions-dir", launch.sessionsDir]),
+		...(launch.origin === undefined ? [] : ["--origin", JSON.stringify(launch.origin)]),
 		...forwardedEnvironment(),
 	];
 }
@@ -73,6 +74,30 @@ export function appArgv(
 export async function captureOrigin(helper: Helper = runHelper): Promise<Record<string, unknown> | undefined> {
 	const origin = await helper(captureProgram, "capture").catch(() => null);
 	return object(origin) && origin.version === 1 && object(origin.exact) ? origin : undefined;
+}
+
+/**
+ * Run an owner's one-use argv as the program of a new Rex pane to the left of the Pi pane that
+ * opened the Agent app, at half its width, the placement that ordinary Pi uses for a reader.
+ */
+export async function openSplitPane(
+	request: { origin: Record<string, unknown>; argv: readonly string[]; cwd: string },
+	helper: Helper = runHelper,
+): Promise<{ outcome: PaneOutcome; detail: string }> {
+	const result = await helper(paneProgram, "split", {
+		version: 1,
+		origin: request.origin,
+		argv: request.argv,
+		cwd: request.cwd,
+		placement: { side: "left", share: 0.5 },
+	}).catch(() => undefined);
+	if (
+		!object(result) ||
+		!["created", "stale", "unavailable", "uncertain"].includes(result.outcome as string) ||
+		typeof result.detail !== "string"
+	)
+		return { outcome: "uncertain", detail: "Rex did not confirm the new pane. Look at the tab before you retry." };
+	return { outcome: result.outcome as PaneOutcome, detail: result.detail };
 }
 
 export async function openAppPane(

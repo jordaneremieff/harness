@@ -1,6 +1,6 @@
 /**
  * The reader and the staged form of the stash views, on pi-tui's Editor and width helpers. Both
- * follow the view shape in frame.ts, so the ordinary frame and the Agent terminal host them alike.
+ * follow the view shape in frame.ts.
  */
 
 import type { Theme } from "@earendil-works/pi-coding-agent";

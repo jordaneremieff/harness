@@ -1,7 +1,6 @@
 /** Session continuity tools plus the interactive /stash pickup workflow. */
 
 import type { Static } from "@earendil-works/pi-schema";
-import { toolDisplayPublisher } from "./tool-display.ts";
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
@@ -749,7 +748,7 @@ function reportCapacityFailure(
 }
 
 export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: string) => Promise<void> }) {
-	const { registerTool, publish } = toolDisplayPublisher(pi);
+	const registerTool = pi.registerTool.bind(pi);
 	const publicationOptions = {
 		agentDir: getAgentDir(),
 	};
@@ -1141,7 +1140,6 @@ export default function (pi: StashExtensionApi, overrides?: { copyText?: (text: 
 			await openBrowser(ctx);
 		},
 	});
-	publish();
 }
 
 async function handleStashCommand(

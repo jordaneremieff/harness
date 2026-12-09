@@ -1,7 +1,6 @@
 /**
- * The view shape of the agent work view's inspector and of the owner views it hosts. Owner panel
- * modules return a `View` from `open(host: PanelHost)`, as docs/conventions/operator-panels.md
- * describes; this file states that shape in the agent extension's own terms.
+ * The view shape of the terminal views the agent extension draws in the editor slot, such as the
+ * reader of an /agent command report.
  */
 
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -87,15 +86,4 @@ export interface View {
 	focusEdge?(backward: boolean): void;
 	invalidate?(): void;
 	dispose?(): void;
-}
-
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
-/** The host of an owner view: the view host plus one request through the owner's bound command. */
-export interface PanelHost extends ViewHost {
-	/**
-	 * One request to the conversation captured when the view opened. Aborting `signal`, or leaving
-	 * the view, withdraws the wait; an admitted request is never resent.
-	 */
-	request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
 }

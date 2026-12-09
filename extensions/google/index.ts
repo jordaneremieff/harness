@@ -31,13 +31,7 @@ export default function (pi: ExtensionAPI) {
 	const stopSettings = publishSettings(pi.events, { agentDir });
 	const display = toolDisplay();
 	const renderers = new Map(display.tools.map(({ name, ...presentation }) => [name, presentation]));
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", display);
-	const stopDisplay = pi.events.on("harness:tool-display:request", (request) => {
-		if (request && typeof request === "object" && "version" in request && request.version === 1) publishDisplay();
-	});
-	publishDisplay();
 	pi.on("session_shutdown", () => {
-		stopDisplay();
 		stopSettings();
 	});
 	pi.events.emit("durable:contribution", googleContribution(fileURLToPath(import.meta.url), pi.events, stopSettings));

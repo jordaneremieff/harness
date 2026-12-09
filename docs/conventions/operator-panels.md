@@ -1,14 +1,13 @@
 # Operator views convention
 
 This written convention gives the operator one interaction model for an
-extension's browsing views and forms in two hosts: ordinary Pi, in the editor
-slot below the native transcript, and the standalone attached Agent terminal.
-It is not shared code. Each extension implements the views it owns with its own
-code, on Pi's public `@earendil-works/pi-tui` components, and no runtime module
-is shared across extensions. Each owner keeps its operations, its store, its
-approvals, and its validation. A host imports only an owner's advertised
-presentation module; it never parses an owner's output or runs an owner's
-operations outside the owner's own process.
+extension's browsing views and forms in ordinary Pi, in the editor slot below
+the native transcript. It is not shared code. Each extension implements the
+views it owns with its own code, on Pi's public `@earendil-works/pi-tui`
+components, and no runtime module is shared across extensions. Each owner keeps
+its operations, its store, its approvals, and its validation. An extension's
+view of one agent's data in the Agent app follows the separate
+[agent views](agent-views.md) convention.
 
 ## Building blocks
 
@@ -29,9 +28,7 @@ rules below.
 
 ## View shape
 
-Each side declares these types in its own code. The Agent terminal hosts
-owner views through this shape, so it changes only together with every owner
-that advertises a panel.
+Each extension declares these types in its own code.
 
 ```ts
 type NoticeKind = "info" | "success" | "warning" | "error" | "pending";
@@ -196,163 +193,10 @@ own UI opens next, or text placed in the editor, sees the real editor.
 
 Owners: jobs (`/jobs`), stash (`/stash`), clipboard (`/clipboard`), markdown
 (`/markdown`), pillars (`/pillars browse`), policy (`/policy`), and statusline
-(`/statuses` and the Model view). The agent extension draws its own work view, which `/agent` opens in
-the same editor slot, and hosts owner views in the attached terminal.
-
-## Attached panels
-
-The attached Agent terminal is a separate process without ordinary command UI.
-An owner that also wants its views there advertises one presentation module
-beside its tool-display descriptor and serves the view's data through its own
-contribution command.
-
-### Descriptor
-
-```ts
-panel: { version: 1, entry: "./<module>.ts", export: "operatorPanel", command: "<own command>" }
-```
-
-- `version` is `1` and `export` is `"operatorPanel"`. Other values and extra
-  fields are refused.
-- `entry` follows the display-entry rules: a bare relative path that starts
-  with `./`, resolved under the directory of the contribution's `source`; a
-  symbolic link that leaves that directory is refused.
-- `command` names a command of the same contribution. The host refuses a
-  descriptor whose command is absent from that contribution.
-
-The host admits the descriptor only for a contribution whose `source` matches a
-loaded extension entrypoint. A refused descriptor removes only the panel; the
-contribution still installs, and the host reports the refusal as a bootstrap
-issue. The admitted descriptor rides the `status` inventory beside the
-contribution.
-
-### Module
-
-```ts
-// <slice>/<module>.ts
-export function operatorPanel(): OperatorPanelModule;
-
-interface OperatorPanelModule {
-  readonly version: 2;
-  /** Short destination label, plain text. */
-  readonly title: string;
-  open(host: PanelHost): View;
-}
-
-interface PanelHost extends ViewHost {
-  /**
-   * One owner request through the panel's bound command, to the conversation captured when the
-   * view opened. Rejects after the view closed or the target changed; aborting `signal`, or
-   * leaving the view, withdraws the wait. An admitted request is never resent.
-   */
-  request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
-}
-```
-
-The host accepts a module export only in this shape: a function that returns
-version `2`, a non-empty title, and an `open` function. Any other value is
-refused, never adapted. The module imports only presentation code from its own
-slice and public Pi or pi-tui packages at evaluation. An explicit action may
-lazily import the owner-local adapter specified under
-[Client-local reveal](#client-local-reveal). Evaluating the module registers
-nothing, starts no host, opens no store, emits no event, and reads no settings
-or credentials. It is trusted local code, not a sandbox.
-
-### Client
-
-On selection and when observation connects to a live host, the attached terminal
-reads the host's `status` inventory. It imports each admitted panel module through
-the managed Pi peer resolver, the same way it imports display modules. A stored or
-stopped host advertises none; selection never starts a host. A module that is
-missing, throws, or has another shape costs only its own view: the destination
-stays listed as unavailable with a bounded reason. Modules are replaced as a
-unit when the selection changes, and a late answer for an earlier selection is
-dropped.
-
-The agent's **Owner views** action (key `o`, listed in More) opens the loaded
-modules as destinations of the work view's inspector, beside or in place of
-the conversation. The work view draws the inspector's key row on its own last
-row while the inspector has focus:
-
-- Each view's requests carry the conversation captured when it opened and the
-  descriptor's command, with a fresh `invocationId` and `origin: "operator"`.
-- Leaving the view, closing the inspector, or selecting another conversation
-  withdraws outstanding requests at once and refuses later ones. The
-  withdrawal travels to the host connection, which stops waiting. A request the
-  host already admitted still runs there; withdrawal is not a rollback, and the
-  client never resends it.
-- The conversation's draft, delivery effect, and reading position are
-  untouched by opening or closing an owner view.
-- Opening an owner view starts no model turn. Whether a request starts one is
-  the owner's documented effect of that request.
-
-### Owner command route
-
-The owner's contribution command serves both callers:
-
-- `call.data` absent: the existing text behaviour for `agent_command` and the
-  `/agent command` route is unchanged.
-- `call.data` present: the owner validates it against its finite request union
-  and returns `{ text, data }`, where `text` is a bounded human summary and
-  `data` is the owner's JSON response. Malformed data is an error, never a
-  guess.
-
-`DurableCommandCall` carries `origin` (`"operator"` or `"model"`) when the
-caller stated it; the attached terminal and `/agent command` state
-`"operator"`, the model tools state `"model"`. An origin is audit context, not
-approval: owners keep their own validation, revision checks, and effect labels
-on the final action. Browsing, searching, reading, and paging start no model
-work; only an explicitly labelled action (for example Stash pickup) submits
-input to the bound conversation.
-
-Each owner documents its request union and effects in its README:
-
-| Owner | Reads | Effects |
-|---|---|---|
-| [jobs](../../extensions/jobs/README.md#operator-views) | Managed jobs in the bound conversation; the view uses a local list clock | Cancel aborts an owned queued or running job without delivery of a completion. |
-| [clipboard](../../extensions/clipboard/README.md#history-view) | Recent entries, archive search and preview | Restore rereads the exact `id` + `archiveDate` record and writes the host's clipboard without a new archive entry. |
-| [stash](../../extensions/stash/README.md#durable-agents) | Recent and archive views, preview, lifecycle and coverage | Pickup activates the record and submits one follow-up, optionally with a note, to the bound conversation. Close, release, reopen and rotate follow the owner's lifecycle rules. |
-| policy | registry, fire summary, recent activity, inspection views, data list and show | none; use the agent in chat for policy changes |
-| [pillars](../../extensions/pillars/README.md#durable-agents) | Inventory and exact source pages | None: no judgment run or corpus change. |
-| [markdown](../../extensions/markdown/README.md#attached-agent-terminal) | Responses and documents with host store identity | The host command writes no documents, starts no model work and launches no GUI. Only explicit client actions save a snapshot or open the native reader or editor. |
-
-## Client-local reveal
-
-An explicit operator action in a panel view may invoke an owner-local document
-reveal adapter, imported lazily by that action from the owner's slice. Import,
-render, selection and focus never materialize a document or reveal an app. Every
-module remains free of import-time effects.
-
-The adapter materializes bounded, validated source already acquired through the
-bound owner command into the owner's private client-side store, or opens an
-existing local document from the store identity returned by that command. It
-uses one fixed owner-defined OS invocation, with no caller-supplied executable,
-helper path or generic command bridge. The owner documents the invocation and
-its locality checks in its README.
-
-The action captures the target and entry or document identity before asynchronous
-work. It checks the view signal after each awaited acquisition, before
-materialization, and immediately before reveal. A changed selection or closed
-view withdraws the action. A save that already completed remains saved; it does
-not grant permission for a stale reveal. The adapter distinguishes saved,
-accepted, not confirmed and reveal failed. It never claims rendering, focus or human
-acceptance from a launch receipt.
-
-The adapter runs only in the local operator client. It starts no model turn,
-sends no conversation input, and cannot control producer work. A headless host,
-publication tool, print process or RPC process never invokes it to launch a GUI.
-The owner command supplies data only. The adapter reads the client's own owner
-settings when the action runs, and the app path always comes from those
-settings. For a document that the host lists from its own store, the host names
-that store root and its identity; the adapter opens that root only when a store
-with that identity is readable there. A store path from a remote producer is not
-proof of local access: the adapter refuses an unavailable local store, rather
-than inventing a transfer path.
+(`/statuses` and the Model view).
 
 ## Verification
 
-Owners verify view interaction, both command routes and imports without side effects. The Agent
-slice verifies descriptor admission, module loading and replacement through the real resolver,
-command result shape, origin propagation and request binding to the captured target. Tests do not
-import another slice's source. `scripts/check-slices.mts` enforces the repository's import boundary
-and names its exceptions.
+Owners verify view interaction and imports without side effects. Tests do not
+import another slice's source. `scripts/check-slices.mts` enforces the
+repository's import boundary and names its exceptions.

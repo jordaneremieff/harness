@@ -1,7 +1,6 @@
 /**
- * Presentation-only module for the policy tool cards. It imports presentation code and public Pi types
- * only, so a client can load it to render retained or live policy results without starting the
- * extension. The ordinary tool registration and the tool-display publication use these same records.
+ * The renderers of the policy tool cards. It imports presentation code and public Pi types only;
+ * the ordinary tool registration uses these records.
  */
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {

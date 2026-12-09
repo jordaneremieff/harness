@@ -59,7 +59,7 @@ Search refuses an inventory over 10,000 directory entries. Each page reads at mo
 - `search`: `matches`, `skipped`, `coverage`, `nextCursor`, `consistency` and `representation`. Retain the cursor even when the match list is empty.
 - `error`: safe `error` text, incomplete coverage and null cursor. Host validation, interception and cancellation need not return this object.
 
-`stash_preview` also supplies structured output. Other tools return bounded text to scripts, or throw on failure. Tool cards use the [tool display contract](../../docs/conventions/tool-display.md); content bounds do not change the stored artifact.
+`stash_preview` also supplies structured output. Other tools return bounded text to scripts, or throw on failure. Tool card content bounds do not change the stored artifact.
 
 ## Edit a saved handover
 
@@ -115,7 +115,11 @@ Set either or both of `writerModel` (exact `provider/model`) and `writerThinking
 
 ## Durable agents
 
-Both entrypoints use the same external artifact store and content tools; `threadId` capture belongs to the ordinary entrypoint. The native contribution adds explicit lifecycle verbs and the [attached terminal panel](../../docs/conventions/operator-panels.md). Native pickup is keyed by command invocation, so a retry reuses its submission. The caller snapshot for independent creation is also bound to the invocation. Native read-only calls replay safely; edit, complete and rotate are not automatically retried after interruption. Read the current artifact before retrying a mutation.
+Both entrypoints use the same external artifact store and content tools; `threadId` capture belongs to the ordinary entrypoint. The native contribution adds explicit lifecycle verbs and the [agent view](#agent-view). Native pickup is keyed by command invocation, so a retry reuses its submission. The caller snapshot for independent creation is also bound to the invocation. Native read-only calls replay safely; edit, complete and rotate are not automatically retried after interruption. Read the current artifact before retrying a mutation.
+
+### Agent view
+
+The Agent app shows the handovers an agent's host can read in a **Stash** tab of the agent's drawer, under the [agent views convention](../../docs/conventions/agent-views.md). The view lists recent handovers, searches the archive when you press Enter in its field, and shows the selected handover's facts and preview. Its actions follow the lifecycle: an open handover offers **Pick up in this agent** (with an optional note), **Close with an outcome** and **Move to the trash**; an active one offers Close and **Release back to open**; a closed one offers **Reopen** and Move to the trash. Pickup activates the record and submits one follow-up to that agent; it is the only action that starts conversation work. The requests go through the native `stash` command as `recent`, `archive`, `preview`, `pickup`, `close`, `release`, `reopen` or `rotate` (`view-protocol.ts`).
 
 ### Publication identity and retained work
 
@@ -137,7 +141,7 @@ Recent loads metadata; it reads one selected body on demand. Search archive uses
 
 The key row lists available actions; a click has the same effect as its key. For example, `/` focuses search, `a` adds a pickup note, `l` releases an active handover, `o` closes it with an outcome, `c` copies its resume command, and `x` opens More. Lifecycle actions depend on the state and are unavailable when the result is stale or unreadable. Refresh rereads the selected artifact; reopening the panel preserves its query, scope and selection.
 
-Ordinary `/stash` opens the terminal view without replacing the editor draft or stopping agent work. RPC uses a selection dialog and the same pickup path. JSON and print have no browser; use the direct commands or tools. The attached Agent terminal uses the native command for reads and effects. An ordinary headless command may finish without an output receipt; the tool returns one.
+Ordinary `/stash` opens the terminal view without replacing the editor draft or stopping agent work. RPC uses a selection dialog and the same pickup path. JSON and print have no browser; use the direct commands or tools. An ordinary headless command may finish without an output receipt; the tool returns one.
 
 ## Verification
 

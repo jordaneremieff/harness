@@ -79,11 +79,25 @@ export function installPeerResolver(anchor: string): { deregister(): void } {
 	});
 }
 
+/** The captured Rex pane that opened the app, as Pi passed it. */
+function parseOrigin(text: string): Record<string, unknown> {
+	let origin: unknown;
+	try {
+		origin = JSON.parse(text);
+	} catch {
+		origin = undefined;
+	}
+	if (origin === null || typeof origin !== "object" || Array.isArray(origin))
+		throw new Error("--origin takes the JSON of a captured Rex pane.");
+	return origin as Record<string, unknown>;
+}
+
 export function parseBackendArgs(args: readonly string[]): {
 	owner: string;
 	cwd: string;
 	agentDir?: string;
 	sessionsDir?: string;
+	origin?: Record<string, unknown>;
 } {
 	const value = (name: string) => {
 		const index = args.indexOf(name);
@@ -93,21 +107,24 @@ export function parseBackendArgs(args: readonly string[]): {
 	const cwd = value("--cwd");
 	const agentDir = value("--agent-dir");
 	const sessionsDir = value("--sessions-dir");
+	const originText = value("--origin");
 	if (!owner || !/^[A-Za-z0-9:._-]{1,256}$/u.test(owner)) throw new Error("--owner takes the opening session ID.");
 	if (!cwd || !isAbsolute(cwd)) throw new Error("--cwd takes an absolute directory.");
 	if (agentDir !== undefined && !isAbsolute(agentDir)) throw new Error("--agent-dir takes an absolute directory.");
 	if (sessionsDir !== undefined && !isAbsolute(sessionsDir))
 		throw new Error("--sessions-dir takes an absolute directory.");
+	const origin = originText === undefined ? undefined : parseOrigin(originText);
 	return {
 		owner,
 		cwd,
 		...(agentDir === undefined ? {} : { agentDir }),
 		...(sessionsDir === undefined ? {} : { sessionsDir }),
+		...(origin === undefined ? {} : { origin }),
 	};
 }
 
 async function run(args: readonly string[]): Promise<void> {
-	const { owner, cwd, agentDir: given, sessionsDir } = parseBackendArgs(args);
+	const { owner, cwd, agentDir: given, sessionsDir, origin } = parseBackendArgs(args);
 	const [
 		{ getAgentDir, getPackageDir },
 		{ AgentManager },
@@ -116,8 +133,9 @@ async function run(args: readonly string[]): Promise<void> {
 		{ newAgentDefaults },
 		{ AppSession, RequestLines },
 		{ AppRoster },
-		{ claimWindow },
+		{ claimWindow, rememberAgent, rememberedAgent },
 		{ AppControls },
+		{ AppViews },
 	] = await Promise.all([
 		import("@earendil-works/pi-coding-agent"),
 		import("./manager.ts"),
@@ -128,6 +146,7 @@ async function run(args: readonly string[]): Promise<void> {
 		import("./app-roster.ts"),
 		import("./app-window.ts"),
 		import("./app-controls.ts"),
+		import("./app-views.ts"),
 	]);
 	const restoreWarnings = runtime.suppressProcessWarnings();
 	const agentDir = given ?? process.env.PI_AGENT_DIR ?? getAgentDir();
@@ -153,7 +172,10 @@ async function run(args: readonly string[]): Promise<void> {
 		owner,
 		roster,
 		controls: new AppControls(controller, (id) => roster.listed(id)?.title ?? id),
+		views: new AppViews(controller, origin),
 		...(window.initial ? { route: window.initial } : {}),
+		...(rememberedAgent(agentDir, owner) ? { remembered: rememberedAgent(agentDir, owner) } : {}),
+		remember: (id) => rememberAgent(agentDir, owner, id),
 		write,
 		defaults: async () =>
 			newAgentDefaults(preferences.readAgentPreferences(agentDir, creation.catalog), {

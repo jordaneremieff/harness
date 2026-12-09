@@ -36,7 +36,7 @@ import type { PolicyRecord } from "./record.ts";
 import type { AppendTelemetry } from "./telemetry-files.ts";
 import { makeRuleAudit, namedDataRevision, proposalRevision, RuleRegistry } from "./local-rules.ts";
 import { normalizeDataArtifact } from "./data-import.ts";
-import { deserializeSnapshot, readPanelAnswer } from "./panel-protocol.ts";
+import { deserializeSnapshot, readViewAnswer } from "./view-protocol.ts";
 import type { FactsProgram } from "./program.ts";
 import { localDate, TelemetryLockBusyError } from "./telemetry-files.ts";
 import { PolicyProposeParams, PolicyRulesParams, validateProposal } from "./tools.ts";
@@ -2585,7 +2585,7 @@ test("the policy command serves the attached inspection panel and a text summary
 		for (const origin of ["model", null] as const) {
 			const read = await call({ op: "refresh" }, origin);
 			assert.notEqual(typeof read, "string");
-			assert.equal(readPanelAnswer({ op: "refresh" }, typeof read === "string" ? undefined : read.data).op, "refresh");
+			assert.equal(readViewAnswer({ op: "refresh" }, typeof read === "string" ? undefined : read.data).op, "refresh");
 		}
 		const auditContext = { sessionManager: { getSessionId: () => "panel-test" }, model: null };
 		const proposal = await fixture.policy.proposeAdd(
@@ -2608,13 +2608,13 @@ test("the policy command serves the attached inspection panel and a text summary
 			"Panel test.",
 			makeRuleAudit(auditContext, "agent-tool"),
 		);
-		const loaded = readPanelAnswer({ op: "load" }, await answer({ op: "load" }));
+		const loaded = readViewAnswer({ op: "load" }, await answer({ op: "load" }));
 		assert.ok(
 			loaded.op === "load" &&
 				loaded.snapshot.pending.some((entry) => entry.id === proposal.id) &&
 				typeof loaded.scope.cwd === "string",
 		);
-		const state = readPanelAnswer({ op: "inspect", view: "state" }, await answer({ op: "inspect", view: "state" }));
+		const state = readViewAnswer({ op: "inspect", view: "state" }, await answer({ op: "inspect", view: "state" }));
 		assert.ok(state.op === "inspect" && /observationPeriods/.test(state.text));
 		await assert.rejects(call({ op: "steal" }), /not supported/);
 	} finally {
@@ -2654,7 +2654,7 @@ test("the attached panel reads data lists and binding details through the owner 
 				invocationId: "panel-data",
 			});
 			assert.notEqual(typeof result, "string");
-			const answer = readPanelAnswer(request, typeof result === "string" ? undefined : result.data);
+			const answer = readViewAnswer(request, typeof result === "string" ? undefined : result.data);
 			assert.equal(answer.op, "data");
 			assert.match(answer.outcome, evidence);
 			assert.deepEqual(deserializeSnapshot(answer.snapshot).data.get(data.name)?.rows, data.rows);

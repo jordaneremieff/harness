@@ -50,14 +50,6 @@ export default function registerBrowser(
 	const offered = offeredTools(deps.readAccess());
 	const display = toolDisplay();
 	const renderers = new Map(display.tools.map((record) => [record.name, record]));
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", display);
-	const disposeDisplay = pi.events.on("harness:tool-display:request", (request) => {
-		if (typeof request === "object" && request !== null && "version" in request && request.version === 1) {
-			publishDisplay();
-		}
-	});
-	pi.on("session_shutdown", disposeDisplay);
-	publishDisplay();
 	// Every offered tool carries the shared guidance, so whichever one a request
 	// loads brings the handling constraints with it. Pi renders one copy of an
 	// identical guideline, so several active browser tools add no repetition.

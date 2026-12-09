@@ -5,7 +5,7 @@ import {
 	type ExtensionToolContext,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type { Schema, Static } from "@earendil-works/pi-schema";
+import type { Static } from "@earendil-works/pi-schema";
 import {
 	boundResult,
 	deadlineResult,
@@ -28,7 +28,6 @@ import {
 } from "./config.ts";
 import { rexContribution } from "./durable.ts";
 import { toolDisplay } from "./display.ts";
-import { publishRexToolDisplay } from "./presentation.ts";
 import { publishSettings, readSettings } from "./settings.ts";
 import {
 	prepareRequest,
@@ -93,7 +92,6 @@ export function registerRex(pi: ExtensionAPI, options: RegistrationOptions = {})
 			await invocations.drain();
 		}
 	};
-	const tools: ToolDefinition<Schema>[] = [];
 	// One record set: the registration spreads the same renderer records the pure display module returns.
 	const displayRecords = new Map(toolDisplay().tools.map((record) => [record.name, record]));
 	/** One operation on its core. */
@@ -194,10 +192,8 @@ export function registerRex(pi: ExtensionAPI, options: RegistrationOptions = {})
 				);
 			},
 		};
-		tools.push(tool);
 		pi.registerTool(tool);
 	}
-	const stopDisplay = publishRexToolDisplay(pi.events, tools);
 	pi.on("session_start", async (_event, ctx) => {
 		await stopCalls();
 		lifetime = new AbortController();
@@ -229,11 +225,7 @@ export function registerRex(pi: ExtensionAPI, options: RegistrationOptions = {})
 			try {
 				await Promise.all([labelsStopped, keeperStopped]);
 			} finally {
-				try {
-					stopDisplay();
-				} finally {
-					stopPublisher();
-				}
+				stopPublisher();
 			}
 		}
 	});

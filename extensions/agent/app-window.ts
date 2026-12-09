@@ -28,10 +28,32 @@ export function parseRoute(value: unknown): AppRoute | undefined {
 	return APP_SHEETS.includes(sheet as AppSheet) ? { view, sessionId, sheet: sheet as AppSheet } : undefined;
 }
 
-export function windowFiles(agentDir: string, owner: string): { directory: string; presence: string; route: string } {
+export function windowFiles(
+	agentDir: string,
+	owner: string,
+): { directory: string; presence: string; route: string; selected: string } {
 	const directory = join(agentDir, "agent-app-windows");
 	const key = createHash("sha256").update(owner).digest("hex").slice(0, 32);
-	return { directory, presence: join(directory, `${key}.json`), route: join(directory, `${key}.route.json`) };
+	return {
+		directory,
+		presence: join(directory, `${key}.json`),
+		route: join(directory, `${key}.route.json`),
+		selected: join(directory, `${key}.selected.json`),
+	};
+}
+
+/** The agent the session's window showed last, which a later window of that session opens on. */
+export function rememberedAgent(agentDir: string, owner: string): string | undefined {
+	const value = readJson(windowFiles(agentDir, owner).selected) as { sessionId?: unknown } | undefined;
+	return typeof value?.sessionId === "string" && value.sessionId && value.sessionId.length <= 512
+		? value.sessionId
+		: undefined;
+}
+
+export function rememberAgent(agentDir: string, owner: string, sessionId: string): void {
+	const files = windowFiles(agentDir, owner);
+	mkdirSync(files.directory, { recursive: true, mode: 0o700 });
+	writeAtomic(files.selected, { sessionId });
 }
 
 function writeAtomic(file: string, value: unknown): void {

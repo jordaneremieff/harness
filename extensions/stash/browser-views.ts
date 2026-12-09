@@ -22,7 +22,7 @@ const PREVIEW_DISPLAY_BYTES = 64 * 1024;
 const RECENT_ROWS = 200;
 const safeLine = (value: string) => sanitizeTerminalText(value).text.replace(/\n/g, "\u21b5");
 
-/** Read the selected artifact on demand; the panel cancels it when the selection moves. */
+/** Read the selected artifact on demand; the browser cancels it when the selection moves. */
 export async function loadSelectedPreview(dir: string, entry: StashEntry, signal?: AbortSignal): Promise<StashEntry> {
 	const result = await readStash(dir, entry.meta.id, signal);
 	if (!result.ok) throw new Error(result.error);

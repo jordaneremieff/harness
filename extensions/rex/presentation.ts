@@ -1,5 +1,4 @@
 import {
-	type ExtensionAPI,
 	type KeybindingHints,
 	type Theme,
 	type ThemeColor,
@@ -9,28 +8,9 @@ import {
 import { type Component, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { prepareRequest, validateRequest } from "./schema.ts";
 
-type DisplayRecord = Pick<ToolDefinition, "name" | "renderCall" | "renderResult" | "renderShell">;
 type Row = { text: string; colour: ThemeColor };
 type Fields = Record<string, unknown>;
 const PREVIEW_ROWS = 5;
-
-export function publishRexToolDisplay(events: ExtensionAPI["events"], tools: readonly DisplayRecord[]): () => void {
-	const publish = () =>
-		events.emit("harness:tool-display:publish", {
-			version: 1,
-			tools: tools.map(({ name, renderCall, renderResult, renderShell }) => ({
-				name,
-				renderCall,
-				renderResult,
-				renderShell,
-			})),
-		});
-	const stop = events.on("harness:tool-display:request", (request) => {
-		if (object(request).version === 1) publish();
-	});
-	publish();
-	return stop;
-}
 
 export function createRexToolDisplay(name: string) {
 	return {

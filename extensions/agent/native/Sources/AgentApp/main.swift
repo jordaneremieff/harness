@@ -46,7 +46,7 @@ private func parse(_ args: [String]) -> Application.Mode? {
             index += 2
             continue
         }
-        guard ["--node", "--backend", "--owner", "--cwd", "--agent-dir", "--sessions-dir", "--script", "--out"].contains(name),
+        guard ["--node", "--backend", "--owner", "--cwd", "--agent-dir", "--sessions-dir", "--origin", "--script", "--out"].contains(name),
               index + 1 < args.count, values[name] == nil else { return nil }
         values[name] = args[index + 1]
         index += 2
@@ -55,7 +55,7 @@ private func parse(_ args: [String]) -> Application.Mode? {
     guard absolute.allSatisfy({ values[$0].map { $0.hasPrefix("/") } ?? true }),
           let node = values["--node"], let script = values["--backend"], let owner = values["--owner"],
           let cwd = values["--cwd"], !owner.isEmpty else { return nil }
-    let launch = Backend.Launch(node: node, script: script, owner: owner, cwd: cwd, agentDir: values["--agent-dir"], sessionsDir: values["--sessions-dir"], environment: environment)
+    let launch = Backend.Launch(node: node, script: script, owner: owner, cwd: cwd, agentDir: values["--agent-dir"], sessionsDir: values["--sessions-dir"], origin: values["--origin"], environment: environment)
     if check {
         guard let file = values["--script"], let out = values["--out"] else { return nil }
         return .check(launch, script: URL(fileURLWithPath: file), output: URL(fileURLWithPath: out, isDirectory: true))
@@ -66,7 +66,7 @@ private func parse(_ args: [String]) -> Application.Mode? {
 @MainActor
 private func run() {
     guard let mode = parse(Array(CommandLine.arguments.dropFirst())) else {
-        FileHandle.standardError.write(Data("Usage: AgentApp --node <path> --backend <path> --owner <session> --cwd <path> [--agent-dir <path>] [--sessions-dir <path>] [--env PI_NAME=value]... [--check --script <file.js> --out <directory>]\n".utf8))
+        FileHandle.standardError.write(Data("Usage: AgentApp --node <path> --backend <path> --owner <session> --cwd <path> [--agent-dir <path>] [--sessions-dir <path>] [--origin <json>] [--env PI_NAME=value]... [--check --script <file.js> --out <directory>]\n".utf8))
         exit(2)
     }
     let app = NSApplication.shared

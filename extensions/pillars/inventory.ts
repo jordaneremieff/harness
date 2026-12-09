@@ -1,7 +1,7 @@
 /**
  * Inventory rows for the read-only Pillars browser. Each row quotes the canonical title and index
  * statement from the inventory source rather than generating a summary. Shared by the ordinary
- * view and the native route that answers the attached terminal.
+ * view and the native route that answers the Agent app's Pillars view.
  */
 
 import type { AccessError, AccessPage, AccessRequest } from "./access.ts";

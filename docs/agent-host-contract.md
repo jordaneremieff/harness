@@ -571,7 +571,7 @@ Each `H-*` is the lowercase hex SHA-256 of `JSON.stringify` of the owning schema
 
 ```text
 H-inspect       47284b1b6331c982372b1439980d53f7eded2b803089cade05025cb396526301
-H-status        baea93061420be1f3db57c37ef2f9e596f0d6b28facdf033a89edd6ca4f40045
+H-status        84ad5f7dfb03f4f301623dcd49b1e3a59760d68dd0b9749a2436fa44741c9234
 H-list          1176e0c72bb1e1eb5ca2e574182c802a4733cf77b9a1ea1eabd8af27aa52fbe6
 H-dashboard     4c8bb08f1d45d17bbd2233fc90851992ec5440b58a6b99c3f77080d001f4866e
 H-profile-read  396c6aa90325ba4f92e72f38538561c810d31eb6dde087341591b34af479400b
@@ -1308,7 +1308,7 @@ HostInventory = {
 }
 ```
 
-`contributions[].name` is the contribution that supplies its commands, and `source` is where it was loaded from. A contribution may carry `display`, `{ version: 1, entry, export: "toolDisplay" }`, which names a presentation-only module that an attached terminal imports locally; the host advertises it only after `entry` resolves to a file inside the directory of the admitted `source`, and the field is absent otherwise. See `docs/conventions/tool-display.md`. A contribution may also carry `panel`, `{ version: 1, entry, export: "operatorPanel", command }`, which names an interactive browser module for the attached terminal and the contribution's own command that serves its requests; the host advertises it only after `entry` resolves inside the owner directory and `command` names one of that contribution's commands. See `docs/conventions/operator-panels.md`. `ordinaryOnly` names extensions that load but add no host command. The response identity is the schema hash `H-status`, so a consumer checks the operation identity above and the shape it uses, and refuses a reply whose `inventory` has a field outside this shape. The inventory belongs to the loaded runtime: a host reload replaces it, so a cached copy is valid only for the connection it was read on. Adding `display`, and later `panel`, changed `H-status`, so a host and a client from different releases refuse each other's `status` through the existing operation-identity check; no reader accepts the previous shape.
+`contributions[].name` is the contribution that supplies its commands, and `source` is where it was loaded from. A contribution may carry `view`, `{ version: 1, title, entry, export: "agentView", command }`, which names a web view module that the Agent app loads for the agent and the contribution's own command that serves its requests; the host advertises it only after `entry` resolves inside the owner directory and `command` names one of that contribution's commands. See `docs/conventions/agent-views.md`. `ordinaryOnly` names extensions that load but add no host command. The response identity is the schema hash `H-status`, so a consumer checks the operation identity above and the shape it uses, and refuses a reply whose `inventory` has a field outside this shape. The inventory belongs to the loaded runtime: a host reload replaces it, so a cached copy is valid only for the connection it was read on. Replacing the `display` and `panel` descriptors with `view` changed `H-status`, so a host and a client from different releases refuse each other's `status` through the existing operation-identity check; no reader accepts the previous shape.
 
 ### Model choices
 

@@ -311,7 +311,9 @@ button.danger { color: var(--err); }
 
 /* The page drawer: Details, Work and Tasks */
 .drawer { flex: none; width: min(380px, 42%); border-inline-start: 1px solid var(--line); background: var(--bg-side); display: flex; flex-direction: column; min-height: 0; }
-.drawer-tabs { display: flex; align-items: center; gap: 2px; padding: 8px 10px 6px; border-bottom: 1px solid var(--line); }
+.drawer-tabs { display: flex; align-items: center; gap: 2px; padding: 8px 10px 6px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.drawer-tabs > * { flex: none; }
+.drawer-tabs > .rail-end { flex: 1; }
 .drawer-tabs [role=tab] { border-color: transparent; background: transparent; color: var(--text-3); min-height: 28px; padding: 2px 10px; }
 .drawer-tabs [role=tab][aria-selected=true] { background: var(--active); color: var(--text); font-weight: 600; }
 .drawer-tabs [role=tab] b { font-weight: 600; color: var(--accent); margin-inline-start: 2px; }
@@ -342,3 +344,22 @@ button.danger { color: var(--err); }
 @media (max-width: 900px) {
   .drawer { position: absolute; inset: 0 0 0 auto; width: min(380px, 100%); z-index: 5; box-shadow: var(--shadow); }
 }
+
+/* Base styles of extension views (docs/conventions/agent-views.md) */
+.agent-view { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.agent-view input, .agent-view select, .agent-view textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); padding: 5px 8px; min-width: 0; }
+.agent-view .view-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.agent-view .view-toolbar > input { flex: 1 1 160px; width: auto; }
+.agent-view .view-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.agent-view .view-item { border-radius: var(--r-s); padding: 6px 8px; cursor: pointer; display: grid; gap: 2px; min-width: 0; }
+.agent-view .view-item:hover { background: var(--hover); }
+.agent-view .view-item[aria-selected=true] { background: var(--active); }
+.agent-view .view-item > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.agent-view .view-detail { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); padding: 10px 12px; display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.agent-view .view-meta { margin: 0; font-size: var(--fs-meta); color: var(--text-3); overflow-wrap: anywhere; }
+.agent-view .view-text { margin: 0; justify-self: stretch; padding: 8px 10px; background: var(--well); border-radius: var(--r-s); font: var(--fs-source)/var(--lh-source) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+.agent-view .view-empty { margin: 0; color: var(--text-3); font-size: var(--fs-meta); }
+.agent-view .view-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.drawer-note[data-kind=error] { color: var(--err); }
+.drawer-note[data-kind=success] { color: var(--ok); }
+.drawer-note[data-kind=warning] { color: var(--warn); }

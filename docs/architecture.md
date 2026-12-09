@@ -220,16 +220,16 @@ documented surface:
 - [Status keys](conventions/status-keys.md): footer publishers and consumers.
 - [Durable contributions](conventions/durable-contributions.md): native
   capability bundles supplied by extension factories to agent hosts.
-- [Tool display](conventions/tool-display.md): owner tool-card renderers for
-  ordinary chat, the dashboard and the attached terminal.
 - [Emission grammar](conventions/emissions.md): the shared form of tool
   cards, message cards and notifications that every extension draws.
 - [Application messages](conventions/application-messages.md): the message
   format that the Markdown reader places in ordinary Pi conversations, and
   how an application handles a reply.
 - [Operator views](conventions/operator-panels.md): the view shape and
-  interaction rules that each extension implements for its own views, and the
-  owner views served in the attached terminal.
+  interaction rules that each extension implements for its own views in
+  ordinary Pi.
+- [Agent views](conventions/agent-views.md): the web views an extension
+  registers for an agent, hosted in the Agent app's agent page.
 - [Session host roles](conventions/session-host-roles.md): ordinary primary
   and Durable execution responsibilities.
 - [Policy recovery](conventions/policy-recovery.md): public tool evidence used

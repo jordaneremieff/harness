@@ -216,10 +216,7 @@ Session startup and shutdown reset ordinary observations and cursor identities.
 
 Cards show the result scope and evidence boundaries. Expand for source paths,
 record details and the exact next call. The renderer reports truncation at its
-display bound. The ordinary factory publishes renderer fields through the
-[tool display contract](../../docs/conventions/tool-display.md); the Durable
-contribution advertises the passive `display.ts` descriptor for the Agent
-terminal. Neither descriptor carries execution functions.
+display bound.
 
 ## Durable agents
 

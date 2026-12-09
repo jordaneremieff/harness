@@ -305,7 +305,7 @@ export default function (pi) {
 		assert.deepEqual(
 			await listed(fixture.ownerId),
 			[{ source: "fixture.activity", id: "job-one", label: "Live command", startedAt: 100 }],
-			"the work view's roster carries the running work for the creating session",
+			"the roster carries the running work for the creating session",
 		);
 		assert.equal(await listed(unrelated), undefined, "another session's roster carries none");
 		const overview = JSON.stringify(
@@ -322,7 +322,7 @@ export default function (pi) {
 		await connected.request("configure", { name: "Agent after activity" });
 		await events.waitForCount(2);
 		assert.deepEqual(events[1], { ...events[0], items: [] });
-		assert.ok(rosterChanges > 0, "an open work view hears that the running work ended");
+		assert.ok(rosterChanges > 0, "an open roster hears that the running work ended");
 		assert.equal(await listed(fixture.ownerId), undefined);
 		unsubscribeRoster();
 		await foreignFrames.waitFor((frames) => frames.some(({ view }) => view?.rows[0]?.name === "Agent after activity"));

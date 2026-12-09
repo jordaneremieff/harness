@@ -28,7 +28,6 @@ import type { Component, TUI } from "@earendil-works/pi-tui";
 import { parseEntry } from "./catalog.ts";
 import { CHECK_REQUEST, renderCheckRequest } from "./check-request.ts";
 import { checkPrompt } from "./command.ts";
-import type { toolDisplay } from "./display.ts";
 import { slopContribution } from "./durable.ts";
 import slopExtension from "./index.ts";
 import { inspectCatalog, RECORD_GUIDELINES, record } from "./operations.ts";
@@ -118,10 +117,6 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	const messages: Parameters<ExtensionAPI["sendMessage"]>[] = [];
 	const notices: [string, string][] = [];
 	const renderers = new Map<string, unknown>();
-	const seen: ReturnType<typeof toolDisplay>[] = [];
-	events.on("harness:tool-display:publish", (value) => {
-		seen.push(value as ReturnType<typeof toolDisplay>);
-	});
 	const host = {
 		events,
 		registerTool: (tool: (typeof registered)[number]) => registered.push(tool),
@@ -149,9 +144,6 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	assert.ok(record?.promptGuidelines?.length, "the record tool carries prompt rules");
 	for (const rule of record?.promptGuidelines ?? []) assert.match(rule, /\bslop_record\b/, "each rule names its tool");
 	assert.match(record?.promptGuidelines?.[0] ?? "", /in other words/);
-	events.emit("harness:tool-display:request", { version: 1 });
-	assert.equal(seen.length, 2);
-	assert.equal(seen[1].tools[0].renderResult, registered[0].renderResult);
 	const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
 	const promptContext = {
 		sessionManager: SessionManager.inMemory(root),
@@ -198,7 +190,6 @@ test("ordinary Pi registers direct tools and submits one slop check with the ver
 	await assert.rejects(refused, { name: "AbortError" });
 	rmSync(lock, { recursive: true });
 	hooks.get("session_shutdown")?.({});
-	assert.equal(events.count("harness:tool-display:request"), 0);
 	assert.equal(events.count("harness:settings:request"), 0);
 });
 
@@ -208,7 +199,7 @@ test("native Pi installs the same tools, example-backed check and prompt section
 	const events = bus();
 	const closures: (() => void)[] = [];
 	const contribution = slopContribution("/fixture/index.ts", events, () => {});
-	assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
+	assert.equal("display" in contribution, false);
 	const installed = contribution.create({
 		durable,
 		get harness(): durable.Harness {

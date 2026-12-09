@@ -1,7 +1,6 @@
 /**
  * The clipboard history view under its own title. Ordinary Pi binds its operations to
- * the archive directly; the attached terminal binds them to the `clipboard` command route. The
- * view owns no store: it reads through the operations it is given and never writes except through
+ * the archive. The view owns no store: it reads through the operations it is given and never writes except through
  * the labelled Restore action.
  */
 

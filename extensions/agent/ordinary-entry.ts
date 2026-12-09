@@ -173,7 +173,6 @@ import {
 	type AgentToolCard,
 } from "./tool-cards.ts";
 import { ORDINARY_YIELD_TOOL, registerOrdinaryWork } from "./ordinary-work.ts";
-import { publishToolDisplay } from "./tool-display.ts";
 import { promptProjectTrust } from "./trust-support.ts";
 
 const defaultOriginalEntrypoint = fileURLToPath(new URL("./index.ts", import.meta.url));
@@ -552,8 +551,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	const providerBlocks = new ProviderBlockNotes();
 	const providerWindow = new OrdinaryProviderBlockWindow();
 	let observedManager: AgentManager | undefined;
-	// One record per tool owns its registration, its renderer fallback and its display publication. An ordinary
-	// session registers `agent_yield`, whose record shows the note as the assistant's text.
+	// One record per tool owns its registration and its renderer fallback. An ordinary session registers
+	// `agent_yield`, whose record shows the note as the assistant's text.
 	const observedRows = () => observedManager?.observedToolCardRows() ?? NO_AGENT_ROWS;
 	const yieldCard = ordinaryWorkCard();
 	const cards: Readonly<Record<string, AgentToolCard>> = {
@@ -561,10 +560,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		[ORDINARY_YIELD_TOOL]: yieldCard,
 	};
 	pi.registerToolRenderer((name, next) => next() ?? cards[name]);
-	publishToolDisplay(
-		pi.events,
-		Object.entries(cards).map(([name, presentation]) => ({ name, ...presentation })),
-	);
 	const primaries = new Map<string, AbortController>();
 	/** Newest-first work items of each live session, retained by this extension and published on its endpoint. */
 	const workReferences = new Map<string, PrimaryWorkReference[]>();
@@ -1764,6 +1759,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				cwd: ctx.cwd,
 				agentDir,
 				...(process.env.PI_AGENT_SESSIONS_DIR ? { sessionsDir: resolve(process.env.PI_AGENT_SESSIONS_DIR) } : {}),
+				origin,
 			}),
 			cwd: ctx.cwd,
 		});

@@ -32,7 +32,7 @@ const clip = (text: string, width: number) => truncateToWidth(text, Math.max(1, 
 const folderLabel = (cwd: string) => (cwd === homedir() ? "~" : basename(cwd) || cwd);
 /** Activity this close to the start is the registration itself, not later input or tool work. */
 const START_SLACK_MS = 5_000;
-/** Rows the view needs: its title row, one effort, and a few detail rows; the work view's smallest share gives it nine. */
+/** Rows the view needs: its title row, one effort, and a few detail rows; the Efforts view's smallest share gives it nine. */
 const MIN_EFFORT_ROWS = 9;
 /** Readable words for presence scan stop reasons; an unknown reason keeps its own word. */
 const SCAN_REASONS: Record<string, string> = {

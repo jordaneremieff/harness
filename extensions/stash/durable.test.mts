@@ -2411,15 +2411,16 @@ test("reports lifecycle failures from the command without changing the store", {
 	);
 });
 
-test("serves the attached browser's structured requests beside the text verbs", { timeout: 30000 }, async (t) => {
+test("serves the agent view's structured requests beside the text verbs", { timeout: 30000 }, async (t) => {
 	const h = await startHarness(t);
 	capacityOff(t);
 	const command = h.contribution.commands?.[0];
 	assert.ok(command);
-	assert.deepEqual(h.contribution.panel, {
+	assert.deepEqual(h.contribution.view, {
 		version: 1,
-		entry: "./operator-panel.ts",
-		export: "operatorPanel",
+		title: "Stash",
+		entry: "./agent-view.ts",
+		export: "agentView",
 		command: "stash",
 	});
 	const written = await writeStash(h.storeDir, { title: "Browser target", summary: "Body for the browser." });

@@ -48,6 +48,7 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 		defaults: async () => defaults(cwd),
 		roster,
 		controls: {} as never,
+		views: {} as never,
 		owner: "owner-session",
 		write: (message) => lines.push(message),
 	});
@@ -150,7 +151,7 @@ it("the app opens as one float over the invoking tab, with Pi's Node running the
 	);
 	const calls: Array<{ verb: string; input?: object }> = [];
 	const origin = { version: 1, exact: { blockId: "b" } };
-	const helper = async (_program: string, verb: "capture" | "float", input?: object) => {
+	const helper = async (_program: string, verb: "capture" | "float" | "split", input?: object) => {
 		calls.push({ verb, ...(input ? { input } : {}) });
 		return verb === "capture" ? origin : { outcome: "created", detail: "ok" };
 	};
@@ -307,6 +308,7 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 			defaults: async () => defaults(cwd),
 			roster,
 			controls: {} as never,
+			views: {} as never,
 			owner: "owner-session",
 			write: (message) => lines.push(message),
 		});
@@ -392,6 +394,7 @@ it("a line without an id is refused as an event, so the app can fail its waiting
 		defaults: async () => defaults("/"),
 		roster,
 		controls: {} as never,
+		views: {} as never,
 		owner: "o",
 		write: (message) => lines.push(message),
 	});
@@ -408,6 +411,7 @@ it("agents answers the roster, and roster changes and handed routes reach the pa
 		defaults: async () => defaults("/"),
 		roster: { ...roster, start: async () => view },
 		controls: {} as never,
+		views: {} as never,
 		owner: "o",
 		route: { view: "agent", sessionId: "agent-1" },
 		write: (message) => lines.push(message),

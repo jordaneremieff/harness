@@ -48,6 +48,32 @@ public struct AppResources: Sendable {
         return (response, data)
     }
 
+    /// The `<token>/<path>` of an extension view module (`agent-app://app/views/<token>/<path>`), or nil for any other URL.
+    public static func viewPath(for url: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == scheme, parts.host == "app", parts.user == nil, parts.password == nil,
+              parts.port == nil, parts.query == nil, parts.fragment == nil,
+              parts.percentEncodedPath.hasPrefix("/views/"),
+              let path = String(parts.percentEncodedPath.dropFirst("/views/".count)).removingPercentEncoding,
+              !path.isEmpty, path.utf8.count <= 4096 else { return nil }
+        return path
+    }
+
+    /// The response for one view module: JavaScript under the page's own security policy.
+    public static func scriptResponse(url: URL, length: Int) throws -> HTTPURLResponse {
+        let headers = [
+            "Content-Type": "text/javascript; charset=utf-8",
+            "Content-Length": String(length),
+            "Content-Security-Policy": contentSecurityPolicy,
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        ]
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            throw URLError(.badServerResponse)
+        }
+        return response
+    }
+
     public static func mimeType(for path: String) -> String? {
         switch (path as NSString).pathExtension.lowercased() {
         case "html": "text/html; charset=utf-8"
@@ -81,12 +107,34 @@ public struct AppResources: Sendable {
 /// WebKit's custom-scheme adapter. Resource validation remains testable without a web view.
 public final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
     public let resources: AppResources
+    /// Serves the modules of extension views under `/views/`: given `<token>/<path>`, the module's JavaScript.
+    public var views: ((String) async throws -> String)?
+    private var stopped = Set<ObjectIdentifier>()
+
     public init(resources: AppResources) { self.resources = resources; super.init() }
 
     public func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         do {
             guard urlSchemeTask.request.httpMethod == nil || urlSchemeTask.request.httpMethod == "GET",
                   let url = urlSchemeTask.request.url else { throw URLError(.unsupportedURL) }
+            if let path = AppResources.viewPath(for: url) {
+                guard let views else { throw URLError(.fileDoesNotExist) }
+                let task = ObjectIdentifier(urlSchemeTask)
+                Task { @MainActor in
+                    defer { self.stopped.remove(task) }
+                    do {
+                        let data = Data(try await views(path).utf8)
+                        guard !self.stopped.contains(task) else { return }
+                        let response = try AppResources.scriptResponse(url: url, length: data.count)
+                        urlSchemeTask.didReceive(response)
+                        urlSchemeTask.didReceive(data)
+                        urlSchemeTask.didFinish()
+                    } catch {
+                        if !self.stopped.contains(task) { urlSchemeTask.didFailWithError(error) }
+                    }
+                }
+                return
+            }
             let result = try resources.response(for: url)
             urlSchemeTask.didReceive(result.response)
             urlSchemeTask.didReceive(result.data)
@@ -97,6 +145,7 @@ public final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     public func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
-        // Reads finish synchronously before WebKit issues another callback.
+        // A view module may still be on its way from the backend; its answer is dropped.
+        stopped.insert(ObjectIdentifier(urlSchemeTask))
     }
 }

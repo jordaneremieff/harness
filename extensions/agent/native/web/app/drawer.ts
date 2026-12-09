@@ -1,8 +1,29 @@
+import type { AppView } from "../../../app-views.ts";
 import type { AppDetails, AppReading, AppResultCall, AppTasks, AppWorkItem } from "../../../app-work.ts";
 import { call, el, id, message } from "./dom.ts";
 
-/** The drawer's tabs: the agent's facts, its declared work with final reports, and its live task graph. */
-export type DrawerTab = "details" | "work" | "tasks";
+/**
+ * The drawer's tabs: the agent's facts, its declared work with final reports, its live task graph,
+ * and one tab per view that another extension registers for the agent (docs/conventions/agent-views.md).
+ */
+export type DrawerTab = "details" | "work" | "tasks" | `view:${string}`;
+
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+/** What a view module gets from the page; the convention states the same shape. */
+interface AgentViewHost {
+	readonly target: { readonly id: string; readonly label: string };
+	readonly signal: AbortSignal;
+	request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
+	notify(text: string, kind?: "info" | "success" | "warning" | "error"): void;
+	openPane(argv: readonly string[]): Promise<{ readonly opened: boolean; readonly text: string }>;
+}
+
+interface AgentViewModule {
+	readonly version: 1;
+	readonly title: string;
+	mount(root: HTMLElement, host: AgentViewHost): (() => void) | undefined;
+}
 
 /** What the drawer reads from the page. */
 export interface DrawerHost {
@@ -20,7 +41,7 @@ const toggle = id("drawer-toggle");
 const REREAD_MS = 3000;
 
 const state = {
-	host: undefined as DrawerHost | undefined,
+	host: undefined as (DrawerHost & { label(): string }) | undefined,
 	tab: "details" as DrawerTab,
 	details: undefined as AppDetails | undefined,
 	tasks: undefined as AppTasks | undefined,
@@ -29,9 +50,13 @@ const state = {
 	timer: undefined as ReturnType<typeof setTimeout> | undefined,
 	/** Bumped on each agent change, so a late answer for another agent is dropped. */
 	epoch: 0,
+	views: [] as AppView[],
+	viewsNote: "",
+	/** The mounted view: its abort and its own cleanup. */
+	mounted: undefined as { token: string; controller: AbortController; cleanup?: () => void } | undefined,
 };
 
-export function setDrawerHost(host: DrawerHost): void {
+export function setDrawerHost(host: DrawerHost & { label(): string }): void {
 	state.host = host;
 }
 
@@ -50,6 +75,7 @@ export function closeDrawer(): boolean {
 	toggle.setAttribute("aria-expanded", "false");
 	delete document.body.dataset.drawer;
 	stopTasks();
+	unmount();
 	return true;
 }
 
@@ -70,6 +96,10 @@ export function agentChanged(): void {
 	state.tasks = undefined;
 	state.reading = undefined;
 	stopTasks();
+	unmount();
+	state.views = [];
+	state.viewsNote = "";
+	renderTabs();
 	id("work-count").textContent = "";
 	if (!drawer.hidden) showTab(state.tab);
 }
@@ -89,8 +119,14 @@ export function showTab(tab: DrawerTab): void {
 	state.tab = tab;
 	state.reading = undefined;
 	note.textContent = "";
-	for (const name of ["details", "work", "tasks"] as const)
-		id(`tab-${name}`).setAttribute("aria-selected", String(name === tab));
+	unmount();
+	if (!state.views.length && !state.viewsNote) void readViews();
+	renderTabs();
+	if (tab.startsWith("view:")) {
+		stopTasks();
+		void mount(tab.slice("view:".length));
+		return;
+	}
 	if (tab === "tasks") void readTasks();
 	else {
 		stopTasks();
@@ -150,7 +186,7 @@ function time(at: number): string {
 }
 
 function render(): void {
-	if (drawer.hidden) return;
+	if (drawer.hidden || state.tab.startsWith("view:")) return;
 	if (state.reading) renderReading();
 	else if (state.tab === "details") renderDetails();
 	else if (state.tab === "work") renderWork();
@@ -284,6 +320,108 @@ function renderTasks(): void {
 	body.replaceChildren(list);
 }
 
+/** The tab row: the drawer's own tabs, then one per extension view of the agent. */
+function renderTabs(): void {
+	for (const name of ["details", "work", "tasks"] as const)
+		id(`tab-${name}`).setAttribute("aria-selected", String(name === state.tab));
+	const row = id("drawer-tabs");
+	for (const old of row.querySelectorAll("[data-view]")) old.remove();
+	const end = row.querySelector(".rail-end");
+	for (const view of state.views) {
+		const tab = el("button", view.title);
+		tab.type = "button";
+		tab.setAttribute("role", "tab");
+		tab.dataset.view = view.token;
+		tab.title = `The ${view.contribution} extension's view of this agent`;
+		tab.setAttribute("aria-selected", String(state.tab === `view:${view.token}`));
+		tab.addEventListener("click", () => showTab(`view:${view.token}`));
+		row.insertBefore(tab, end);
+	}
+	revealSelectedTab();
+}
+
+/** Keep the selected tab in view, also after the window or its text size changes. */
+function revealSelectedTab(): void {
+	id("drawer-tabs")
+		.querySelector<HTMLElement>("[aria-selected=true]")
+		?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** The views the agent's running host advertises; reading them never starts the host. */
+async function readViews(): Promise<void> {
+	const sessionId = state.host?.selected();
+	if (!sessionId) return;
+	const epoch = state.epoch;
+	try {
+		const answer = (await call("views", { sessionId })) as { views: AppView[]; note?: string };
+		if (epoch !== state.epoch) return;
+		state.views = answer.views;
+		state.viewsNote = answer.note ?? (answer.views.length ? "" : "none");
+	} catch (error) {
+		if (epoch === state.epoch) state.viewsNote = message(error);
+	}
+	renderTabs();
+}
+
+function unmount(): void {
+	const mounted = state.mounted;
+	state.mounted = undefined;
+	if (!mounted) return;
+	mounted.controller.abort();
+	try {
+		mounted.cleanup?.();
+	} catch {
+		// A view's cleanup fault costs only that view.
+	}
+}
+
+/** Load one view's module from its owner and mount it in the drawer; its fault costs only its tab. */
+async function mount(token: string): Promise<void> {
+	const view = state.views.find((candidate) => candidate.token === token);
+	const sessionId = state.host?.selected();
+	if (!view || !sessionId) return;
+	const controller = new AbortController();
+	state.mounted = { token, controller };
+	const root = el("div", undefined, "agent-view");
+	root.dataset.contribution = view.contribution;
+	body.replaceChildren(root);
+	note.textContent = `Loading the ${view.title} view…`;
+	try {
+		const loaded = (await import(view.url)) as { agentView?: () => AgentViewModule };
+		if (controller.signal.aborted) return;
+		const module = loaded.agentView?.();
+		if (module?.version !== 1 || typeof module.mount !== "function")
+			throw new Error(`The ${view.contribution} extension's view has another shape.`);
+		note.textContent = "";
+		const host: AgentViewHost = {
+			target: { id: sessionId, label: state.host?.label() ?? sessionId },
+			signal: controller.signal,
+			request: async (data, signal) => {
+				const live = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+				live.throwIfAborted();
+				const answer = (await call("view-request", { token, data })) as { text: string; data?: JsonValue };
+				live.throwIfAborted();
+				return answer;
+			},
+			openPane: async (argv) => {
+				controller.signal.throwIfAborted();
+				return (await call("view-pane", { token, argv: [...argv] })) as { opened: boolean; text: string };
+			},
+			notify: (text, kind = "info") => {
+				if (controller.signal.aborted) return;
+				note.textContent = text;
+				note.dataset.kind = kind;
+			},
+		};
+		const cleanup = module.mount(root, host);
+		if (state.mounted?.controller === controller && typeof cleanup === "function") state.mounted.cleanup = cleanup;
+	} catch (error) {
+		if (controller.signal.aborted) return;
+		note.textContent = "";
+		body.replaceChildren(el("p", `The ${view.title} view could not open: ${message(error)}`, "drawer-empty error"));
+	}
+}
+
 /** Read one answer or final report into the drawer, following its continuations. */
 async function read(title: string, request: AppResultCall): Promise<void> {
 	const epoch = state.epoch;
@@ -325,6 +463,9 @@ function renderReading(): void {
 }
 
 toggle.addEventListener("click", () => (drawer.hidden ? openDrawer() : closeDrawer()));
+new ResizeObserver(() => {
+	if (!drawer.hidden) revealSelectedTab();
+}).observe(id("drawer-tabs"));
 id("drawer-close").addEventListener("click", () => closeDrawer());
 for (const tab of ["details", "work", "tasks"] as const) id(`tab-${tab}`).addEventListener("click", () => showTab(tab));
 
@@ -337,6 +478,7 @@ export function drawerState() {
 		text: body.innerText,
 		work: state.details?.work.map((item) => item.state) ?? [],
 		tasks: state.tasks?.tasks.map((task) => task.id) ?? [],
+		views: state.views.map((view) => view.title),
 		reading: state.reading?.reading?.text,
 	};
 }

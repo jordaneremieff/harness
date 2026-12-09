@@ -116,8 +116,9 @@ field with the reason. Escape closes a menu or sheet first and never stops work.
   pending one.
 - **Release host** asks the host to retire once nothing is left to do.
 
-**The drawer** (the panel button in the header, or Cmd+I) holds three tabs; every
-read in it is passive, starts no host and acknowledges no delivery:
+**The drawer** (the panel button in the header, or Cmd+I) holds Details, Work and
+Tasks, then one tab per extension view of the agent; every read in them is passive,
+starts no host and acknowledges no delivery:
 
 - Details lists the identity, name, state, model and reasoning, directory, creating owner
   (provenance, not a reply route), storage, host process, queued input, scheduled
@@ -134,6 +135,16 @@ read in it is passive, starts no host and acknowledges no delivery:
   click. It updates while it shows.
 
 Details and Work reread at most every three seconds while the conversation changes.
+
+Extension views follow the [agent views convention](../../docs/conventions/agent-views.md).
+The running host's status inventory names each view; a host that is not running shows
+none. The app loads each view's module from its owner's directory through the app's own
+scheme, with types erased and the path held inside that directory, and mounts it in the
+drawer. Its requests go through the owner's command on the agent's host as the
+operator's, without starting the host. A view's Open action can run an argv that its
+owner's command issued as a new Rex pane to the left of the Pi pane that opened the app,
+at half its width; Pi passes that pane to the app when it opens it. A view that fails to
+load or throws costs only its own tab.
 
 Each message of yours and each agent reply has a menu (⋯ on hover): **Fork from
 here** starts an idle branch from that message, and **Rewind before this** (on

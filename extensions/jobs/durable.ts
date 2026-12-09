@@ -56,22 +56,22 @@ import {
 	FINISHED_LIMIT,
 	OPEN_LIMIT,
 	OUTPUT_MAX_BYTES,
-	panelText,
-	readPanelRequest,
-	type PanelJob,
-	type PanelOutput,
-	type PanelSnapshot,
-} from "./panel-protocol.ts";
+	viewText,
+	readViewRequest,
+	type ViewJob,
+	type ViewOutput,
+	type ViewSnapshot,
+} from "./view-protocol.ts";
 
 /** Structural copy of the package-level Durable contribution contract. */
 interface DurableContribution {
 	readonly name: string;
 	readonly source: string;
-	readonly display: { readonly version: 1; readonly entry: "./display.ts"; readonly export: "toolDisplay" };
-	readonly panel: {
+	readonly view: {
 		readonly version: 1;
-		readonly entry: "./operator-panel.ts";
-		readonly export: "operatorPanel";
+		readonly title: "Jobs";
+		readonly entry: "./agent-view.ts";
+		readonly export: "agentView";
 		readonly command: "jobs";
 	};
 	readonly commands: readonly DurableCommand[];
@@ -313,7 +313,7 @@ class LiveJobs {
 			Object.freeze({
 				id: String(id),
 				conversationId: input.conversationId,
-				label: panelText(input.command, COMPLETION_LIMITS.commandChars),
+				label: viewText(input.command, COMPLETION_LIMITS.commandChars),
 				startedAt,
 			}),
 		]);
@@ -494,7 +494,7 @@ function isOwnedJobTask(
 	);
 }
 
-function panelJob(record: ScannedTask, conversationId: Durable.ConversationId): PanelJob {
+function viewJob(record: ScannedTask, conversationId: Durable.ConversationId): ViewJob {
 	if (!isOwnedJobTask(record, conversationId)) throw new Error("The task is not a supported job of this conversation.");
 	const job = jobFromRecord(record);
 	const state = record.state;
@@ -510,18 +510,18 @@ function panelJob(record: ScannedTask, conversationId: Durable.ConversationId): 
 	return {
 		id: Number(record.id),
 		state: labels[job.status],
-		command: panelText(record.input.command, 512),
-		...(job.cwd === undefined ? {} : { cwd: panelText(job.cwd, 320) }),
+		command: viewText(record.input.command, 512),
+		...(job.cwd === undefined ? {} : { cwd: viewText(job.cwd, 320) }),
 		...(startMark === undefined ? {} : { startedAt: startMark }),
 		...(job.endedAt === undefined ? {} : { endedAt: job.endedAt }),
 		...(job.exitCode === undefined ? {} : { exitCode: job.exitCode }),
-		...(job.error === undefined ? {} : { error: panelText(job.error, 320) }),
+		...(job.error === undefined ? {} : { error: viewText(job.error, 320) }),
 		...(job.timeoutSeconds === undefined ? {} : { timeoutSeconds: job.timeoutSeconds }),
 	};
 }
 
 function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): DurableCommand {
-	async function ownedPanelTask(
+	async function ownedViewTask(
 		conversation: Durable.Conversation,
 		id: number,
 		context: Context,
@@ -540,11 +540,11 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 		return { text: tail.text, omitted: tail.omitted, outputBytes: tail.outputBytes };
 	}
 
-	function panelOutputFromTail(
+	function viewOutputFromTail(
 		id: number,
 		observedAt: number,
 		tail: { text: string; omitted: boolean; outputBytes: number },
-	): Omit<PanelOutput, "job"> {
+	): Omit<ViewOutput, "job"> {
 		return {
 			id,
 			observedAt,
@@ -561,25 +561,25 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 		id: number,
 		observedAt: number,
 		context: Context,
-	): Promise<Omit<PanelOutput, "job"> | undefined> {
+	): Promise<Omit<ViewOutput, "job"> | undefined> {
 		const page = await conversation.entries({}, COMPLETION_SCAN_LIMIT, undefined, context);
 		for (const item of page.items) {
 			if (item.kind !== JOB_COMPLETION_MESSAGE) continue;
 			if (completionJobId({ customType: item.kind, details: item.data }) !== String(id)) continue;
 			const tail = completionTailFromData(item.data);
-			if (tail) return panelOutputFromTail(id, observedAt, tail);
+			if (tail) return viewOutputFromTail(id, observedAt, tail);
 		}
 		return undefined;
 	}
 
-	async function readPanelOutput(
+	async function readViewOutput(
 		conversation: Durable.Conversation,
 		harness: Durable.Harness | undefined,
 		id: number,
 		context: Context,
-	): Promise<PanelOutput> {
-		const record = await ownedPanelTask(conversation, id, context);
-		const job = panelJob(record, conversation.id);
+	): Promise<ViewOutput> {
+		const record = await ownedViewTask(conversation, id, context);
+		const job = viewJob(record, conversation.id);
 		const observedAt = Date.now();
 		const entry = harness === undefined ? undefined : liveByHarness.get(harness)?.get(id);
 		if (entry !== undefined) {
@@ -596,35 +596,35 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 			};
 		}
 		if (record.state.status === "running" && record.state.checkpoint.phase === "deliver")
-			return { ...panelOutputFromTail(id, observedAt, record.state.checkpoint.completion.tail), job };
+			return { ...viewOutputFromTail(id, observedAt, record.state.checkpoint.completion.tail), job };
 		const fromEntry = await scanCompletionOutput(conversation, id, observedAt, context);
 		if (fromEntry) return { ...fromEntry, job };
 		return { id, job, observedAt, available: false, source: "unavailable", text: "", omitted: false, outputBytes: 0 };
 	}
 
-	async function cancelPanelJob(
+	async function cancelViewJob(
 		conversation: Durable.Conversation,
 		harness: Durable.Harness | undefined,
 		id: number,
 		context: Context,
 	) {
 		if (harness === undefined) throw new Error("The host cannot cancel jobs without a Harness handle.");
-		const record = await ownedPanelTask(conversation, id, context);
+		const record = await ownedViewTask(conversation, id, context);
 		if (record.state.status === "pending" || record.state.status === "running")
 			await harness.abortTask(record.id, context);
-		const updated = await ownedPanelTask(conversation, id, context);
+		const updated = await ownedViewTask(conversation, id, context);
 		return {
 			text: `Cancellation requested for job #${id}.`,
-			data: { job: panelJob(updated, conversation.id), observedAt: Date.now() },
+			data: { job: viewJob(updated, conversation.id), observedAt: Date.now() },
 		};
 	}
 
-	async function listPanelJobs(
+	async function listViewJobs(
 		conversation: Durable.Conversation,
 		cursor: Durable.Cursor | undefined,
 		context: Context,
 	) {
-		const snapshot = await conversation.commit(async (tx): Promise<PanelSnapshot> => {
+		const snapshot = await conversation.commit(async (tx): Promise<ViewSnapshot> => {
 			const query = { conversationId: conversation.id, kind: JOB_TASK_NAME, background: true } as const;
 			// Newer terminal records cannot push an old running command out of the first page.
 			// The task definition never parks or owns child work, so it has no other open states.
@@ -634,7 +634,7 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 			const open = [...(pending?.items ?? []), ...(running?.items ?? [])];
 			return {
 				observedAt: Date.now(),
-				jobs: [...open, ...recent.items].map((record) => panelJob(record, conversation.id)),
+				jobs: [...open, ...recent.items].map((record) => viewJob(record, conversation.id)),
 				...(recent.next === undefined ? {} : { next: recent.next }),
 				...(pending?.next !== undefined || running?.next !== undefined ? { openIncomplete: true } : {}),
 			};
@@ -652,17 +652,17 @@ function createJobsCommand(liveByHarness: WeakMap<Durable.Harness, LiveJobs>): D
 			if (origin !== "operator") throw new Error("Only an operator view can request this Jobs snapshot.");
 			if (args.trim() !== "") throw new Error("Jobs accepts no text arguments.");
 			if (data === undefined)
-				return "In /agent, click a command under the agent, or open Owner views → Jobs, to inspect its background commands.";
-			const request = readPanelRequest(data);
+				return "Open the agent in the Agent app (/agent), then its Jobs tab, to inspect its background commands.";
+			const request = readViewRequest(data);
 			if (request.op === "output") {
-				const output = await readPanelOutput(conversation, harness, request.id, context);
+				const output = await readViewOutput(conversation, harness, request.id, context);
 				return {
 					text: output.available ? `Output for job #${output.id}.` : `Output unavailable for job #${output.id}.`,
 					data: output,
 				};
 			}
-			if (request.op === "cancel") return cancelPanelJob(conversation, harness, request.id, context);
-			return listPanelJobs(conversation, request.cursor as Durable.Cursor | undefined, context);
+			if (request.op === "cancel") return cancelViewJob(conversation, harness, request.id, context);
+			return listViewJobs(conversation, request.cursor as Durable.Cursor | undefined, context);
 		},
 	};
 }
@@ -673,8 +673,7 @@ export function createJobsContribution(options: { source: string }): DurableCont
 	return {
 		name: "jobs",
 		source: options.source,
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" },
-		panel: { version: 1, entry: "./operator-panel.ts", export: "operatorPanel", command: "jobs" },
+		view: { version: 1, title: "Jobs", entry: "./agent-view.ts", export: "agentView", command: "jobs" },
 		commands: [jobsCommand],
 		liveActivity: (host) =>
 			host.signal.aborted ? NO_ACTIVITY : (liveByHarness.get(host.harness)?.activity() ?? NO_ACTIVITY),

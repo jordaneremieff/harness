@@ -228,16 +228,15 @@ describe("Command Jobs adapter", () => {
 			assert.deepEqual([...pi.renderers.keys()], [JOB_COMPLETION_MESSAGE, JOB_MATCH_MESSAGE]);
 			assert.deepEqual(
 				pi.emitted.map((event) => event.channel),
-				["durable:contribution", "harness:tool-display:publish"],
+				["durable:contribution"],
 			);
 			const contribution = pi.emitted[0].data as {
 				name: string;
 				source: string;
-				display: { version: number; entry: string; export: string };
 			};
 			assert.equal(contribution.name, "jobs");
 			assert.equal(contribution.source, new URL("./index.ts", import.meta.url).pathname);
-			assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
+			assert.equal("display" in contribution || "panel" in contribution, false);
 			assert.match(
 				(pi.tool("bash").parameters.properties.timeout as { description: string }).description,
 				/seconds.*No default/u,

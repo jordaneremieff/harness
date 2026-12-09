@@ -23,7 +23,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import { createJobsContribution, JOB_TASK_NAME, type DurableContributionHost, type JobInput } from "./durable.ts";
-import { FINISHED_LIMIT, readPanelCancel, readPanelOutput, readPanelSnapshot } from "./panel-protocol.ts";
+import { FINISHED_LIMIT, readViewCancel, readViewOutput, readViewSnapshot } from "./view-protocol.ts";
 
 const ENTRYPOINT = fileURLToPath(new URL("./index.ts", import.meta.url));
 const context = BACKGROUND_CONTEXT;
@@ -791,8 +791,14 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 	try {
 		const owner = await harness.root(context, { agent });
 		const other = await harness.createConversation({ ownership: { kind: "ownerless" }, agent }, context);
-		assert.equal(contribution.panel.command, "jobs");
-		const command = contribution.commands.find(({ name }) => name === contribution.panel.command);
+		assert.deepEqual(contribution.view, {
+			version: 1,
+			title: "Jobs",
+			entry: "./agent-view.ts",
+			export: "agentView",
+			command: "jobs",
+		});
+		const command = contribution.commands.find(({ name }) => name === contribution.view.command);
 		assert.ok(command);
 		const request = (conversation: Durable.Conversation, data?: JsonValue, origin: "operator" | "model" = "operator") =>
 			command.run({ args: "", conversation, harness, context, origin, ...(data === undefined ? {} : { data }) });
@@ -800,9 +806,9 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 			const result = await request(conversation, { op: "list", ...(cursor === undefined ? {} : { cursor }) });
 			assert.ok(typeof result !== "string");
 			assert.doesNotMatch(JSON.stringify(result.data), /PROTECTED OUTPUT/u);
-			return readPanelSnapshot(result.data, cursor !== undefined);
+			return readViewSnapshot(result.data, cursor !== undefined);
 		};
-		assert.match(String(await request(owner)), /Owner views → Jobs/u);
+		assert.match(String(await request(owner)), /its Jobs tab/u);
 		assert.deepEqual((await load(other)).jobs, []);
 		await assert.rejects(request(owner, { op: "list" }, "model"), /operator view/);
 		await assert.rejects(request(owner, { op: "output", id: 1 }, "model"), /operator view/);
@@ -860,7 +866,7 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 		// Output read succeeds for owned jobs and rejects foreign conversation jobs.
 		const finishedOutRaw = await request(owner, { op: "output", id: finished[0] });
 		assert.ok(typeof finishedOutRaw !== "string");
-		const finishedOut = readPanelOutput(finishedOutRaw.data);
+		const finishedOut = readViewOutput(finishedOutRaw.data);
 		assert.equal(finishedOut.available, true);
 		assert.equal(finishedOut.job.id, finished[0]);
 		assert.equal(finishedOut.job.state, "Failed");
@@ -872,7 +878,7 @@ test("the Jobs command reads only the bound conversation and keeps old running j
 		const beforeCancelCompletions = (await completionEntries(owner)).length;
 		const cancelRaw = await request(owner, { op: "cancel", id: Number(liveId) });
 		assert.ok(typeof cancelRaw !== "string");
-		const cancelled = readPanelCancel(cancelRaw.data);
+		const cancelled = readViewCancel(cancelRaw.data);
 		assert.equal(cancelled.job.id, Number(liveId));
 		assert.ok(cancelled.job.state === "Stopping" || cancelled.job.state === "Cancelled");
 		await until(
@@ -1740,7 +1746,7 @@ test("durable jobs delivers completions at the next tool boundary, supports tail
 			data: { op: "output", id: Number(bgId) },
 		});
 		assert.ok(typeof completedRaw !== "string");
-		const completedOut = readPanelOutput(completedRaw.data);
+		const completedOut = readViewOutput(completedRaw.data);
 		assert.equal(completedOut.available, true);
 		assert.equal(completedOut.source, "completion");
 		assert.equal(completedOut.job.state, "Failed");
@@ -1755,7 +1761,7 @@ test("durable jobs delivers completions at the next tool boundary, supports tail
 			data: { op: "output", id: Number(cancelledId) },
 		});
 		assert.ok(typeof cancelledRaw !== "string");
-		const cancelledOut = readPanelOutput(cancelledRaw.data);
+		const cancelledOut = readViewOutput(cancelledRaw.data);
 		assert.equal(cancelledOut.available, false);
 		assert.equal(cancelledOut.source, "unavailable");
 		assert.equal(cancelledOut.job.state, "Cancelled");

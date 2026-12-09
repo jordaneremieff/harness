@@ -1,4 +1,3 @@
-import { toolDisplayPublisher } from "./tool-display.ts";
 import { writeSync } from "node:fs";
 import { resolve } from "node:path";
 import { publishSettings, readSettings, type ReadOptions } from "./settings.ts";
@@ -129,7 +128,6 @@ function ordinaryReadingTurns({ sourceEntry, messages }: ProjectedSessionEntry):
 }
 
 export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions = { agentDir: getAgentDir() }): void {
-	const displayPublisher = toolDisplayPublisher(pi);
 	// One record set: the registrations spread the same renderer records the pure display module returns.
 	const displayRecords = new Map(toolDisplay().tools.map((record) => [record.name, record]));
 	let collector: Collector | undefined;
@@ -198,7 +196,6 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 		closed = true;
 		frame?.close();
 		stopSettings();
-		displayPublisher.stop();
 		if (enabled) await collector?.shutdown();
 		reader.clear();
 		delivered.clear();
@@ -635,5 +632,4 @@ export default function pillarsExtension(pi: ExtensionAPI, options: ReadOptions 
 			}
 		},
 	});
-	displayPublisher.publish();
 }

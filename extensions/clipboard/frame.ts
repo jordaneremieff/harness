@@ -1,6 +1,4 @@
-/** The Clipboard view in Pi's editor slot. The Agent terminal hosts the same view via the
- * view contract in docs/conventions/operator-panels.md.
- */
+/** The Clipboard view in Pi's editor slot, built to the view rules of docs/conventions/operator-panels.md. */
 
 import { basename } from "node:path";
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
@@ -87,19 +85,6 @@ export interface View {
 	focusEdge?(backward: boolean): void;
 	invalidate?(): void;
 	dispose?(): void;
-}
-
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
-/** The Agent terminal's host of an owner view: the view host plus one request through the owner's command. */
-export interface PanelHost extends ViewHost {
-	request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
-}
-
-export interface OperatorPanelModule {
-	readonly version: 2;
-	readonly title: string;
-	open(host: PanelHost): View;
 }
 
 const CONTROL = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\p{Cc}\p{Cf}]/gu;

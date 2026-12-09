@@ -1,6 +1,5 @@
 /**
- * The stash browser. Ordinary Pi binds its operations to the store; the attached terminal binds
- * them to the `stash` command route of the selected agent. The view owns no store: selection reads
+ * The stash browser of ordinary Pi, with its operations bound to the store. The view owns no store: selection reads
  * one artifact, and every lifecycle change is its own labelled action with a staged form. Pick up
  * is the only action that starts conversation work.
  */

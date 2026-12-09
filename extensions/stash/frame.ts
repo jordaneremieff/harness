@@ -1,8 +1,7 @@
 /**
  * The stash view's frame in ordinary Pi, and the view shape it hosts. The frame shows one view
  * under its title in the editor slot, below the transcript, with nested views, an outcome line and
- * the key row with its More menu, as docs/conventions/operator-panels.md describes. The view shape
- * is that convention's owner view, so the Agent terminal hosts the same view in its own frame.
+ * the key row with its More menu, as docs/conventions/operator-panels.md describes.
  */
 
 import { basename } from "node:path";
@@ -91,19 +90,6 @@ export interface View {
 	focusEdge?(backward: boolean): void;
 	invalidate?(): void;
 	dispose?(): void;
-}
-
-export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
-/** The Agent terminal's host of an owner view: the view host plus one request through the owner's command. */
-export interface PanelHost extends ViewHost {
-	request(data: JsonValue, signal?: AbortSignal): Promise<{ text: string; data?: JsonValue }>;
-}
-
-export interface OperatorPanelModule {
-	readonly version: 2;
-	readonly title: string;
-	open(host: PanelHost): View;
 }
 
 const CONTROL = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[\p{Cc}\p{Cf}]/gu;

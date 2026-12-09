@@ -3,8 +3,7 @@
 Every harness extension follows Pi's presentation grammar for tool cards,
 message cards, notifications and retained transcripts. Each slice implements
 its own renderers without shared runtime code, sibling imports or parsers for
-sibling output. [Tool display](tool-display.md) routes renderer references;
-[status keys](status-keys.md) cover the footer and
+sibling output. [Status keys](status-keys.md) cover the footer and
 [operator views](operator-panels.md) cover panels.
 
 ## Channels
@@ -266,9 +265,9 @@ assistant text.
 
 ## Transcripts
 
-The agent dashboard and attached terminal replay cards with the owning
-renderers, Pi's shell and the hint. [Tool display](tool-display.md#agent-dashboard-resolution)
-defines resolution, including overrides of built-in renderers.
+Ordinary Pi replays cards with the owning renderers, Pi's shell and the hint.
+The Agent app shows an agent's tool steps by name with a short excerpt, not
+with these renderers.
 
 ## Exceptions
 

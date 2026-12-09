@@ -206,7 +206,7 @@ invocation cwd is context, not write authority.
 
 The [native contribution](../../docs/conventions/durable-contributions.md)
 exports command `evo` and no tools. It uses the same parser, intake and kickoff,
-with the host cwd and follow-up admission. `/agent` and attached terminals
+with the host cwd and follow-up admission. `/agent command` and the Agent app
 supply operator origin. `agent_command` supplies model origin. A model or
 unstated origin gets no grant, and the command answer states that limit. The
 kickoff names the invocation identity, including the tool task for agent calls.

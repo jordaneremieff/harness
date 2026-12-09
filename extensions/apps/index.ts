@@ -8,9 +8,6 @@ import { launchAppPane } from "./launch.ts";
 import { readAppPaneBuild } from "./native/build.mts";
 import { outcomeText, resolveWith, runShow, SHOW_DESCRIPTION, type ShowInput, ShowParameters } from "./show.ts";
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-	typeof value === "object" && value !== null && !Array.isArray(value);
-
 export default function apps(pi: ExtensionAPI): void {
 	const app = join(getAgentDir(), "apps", "AppPane.app");
 	const updater = new AppPaneUpdater();
@@ -47,11 +44,6 @@ export default function apps(pi: ExtensionAPI): void {
 		},
 	});
 	const display = toolDisplay();
-	const publishDisplay = () => pi.events.emit("harness:tool-display:publish", toolDisplay());
-	const requestDisplay = pi.events.on("harness:tool-display:request", (value) => {
-		if (isRecord(value) && value.version === 1) publishDisplay();
-	});
-	publishDisplay();
 	pi.registerTool({
 		...display.tools[0],
 		name: "apps_show",
@@ -83,7 +75,6 @@ export default function apps(pi: ExtensionAPI): void {
 	});
 	pi.on("session_shutdown", (_event, ctx) => {
 		lifetime.abort();
-		requestDisplay();
 		if (ctx.mode === "tui") ctx.ui.setStatus("apps", undefined);
 	});
 }

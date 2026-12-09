@@ -85,7 +85,7 @@ import {
 } from "./redact.ts";
 import { searchStashes } from "./search.ts";
 import { loadArchive, loadRecent, loadSelectedPreview } from "./browser-views.ts";
-import { readPanelRequest, type StashPanelAnswer, type StashPanelRequest } from "./panel-protocol.ts";
+import { readViewRequest, type StashViewAnswer, type StashViewRequest } from "./view-protocol.ts";
 import {
 	editStash,
 	listStashes,
@@ -154,13 +154,12 @@ interface StashDurableCommandCall {
 export interface StashDurableContribution {
 	readonly name: string;
 	readonly source: string;
-	/** Presentation-only module the standalone Agent terminal imports locally; see docs/conventions/tool-display.md. */
-	readonly display?: { readonly version: 1; readonly entry: string; readonly export: string };
-	/** The browser module for the attached terminal and the command that serves it; see docs/conventions/operator-panels.md. */
-	readonly panel?: {
+	/** The stash view of an agent in the Agent app and the command that serves it; see docs/conventions/agent-views.md. */
+	readonly view?: {
 		readonly version: 1;
+		readonly title: string;
 		readonly entry: string;
-		readonly export: "operatorPanel";
+		readonly export: "agentView";
 		readonly command: string;
 	};
 	create(host: StashDurableHost): Durable.Extension;
@@ -841,13 +840,13 @@ async function closeStash(
 	context: Context,
 	id: string,
 	outcome: string,
-	audience: "command" | "panel" = "command",
+	audience: "command" | "view" = "command",
 ): Promise<string> {
 	const transitioned = await withStashTarget(binding.storeDir, id, context.abortSignal, (dir, targetId) =>
 		transitionStash(dir, targetId, { action: "close", outcome }, undefined, context.abortSignal),
 	);
 	const safety = transitioned.redactions.count ? `\n${redactionNotice(transitioned.redactions)}` : "";
-	if (audience === "panel") return closeNotice(transitioned.id, transitioned.redactions) + safety;
+	if (audience === "view") return closeNotice(transitioned.id, transitioned.redactions) + safety;
 	return `Closed stash ${transitioned.id}.\nOutcome: ${safeLine(transitioned.meta.outcome ?? outcome.trim())}${safety}`;
 }
 
@@ -880,12 +879,12 @@ async function changeStash(
 	return verb === "release" ? `Released stash ${transitioned.id} back to open.` : `Reopened stash ${transitioned.id}.`;
 }
 
-/** The attached browser's requests: views and entries as data, effects as receipts; each effect is one deliberate control. */
+/** The agent view's requests: views and entries as data, effects as receipts; each effect is one deliberate control. */
 async function browserAnswer(
 	binding: StashBinding,
 	call: StashDurableCommandCall,
 ): Promise<{ text: string; data: JsonValue }> {
-	const request = readPanelRequest(call.data);
+	const request = readViewRequest(call.data);
 	const signal = call.context.abortSignal;
 	const answer = await browserRequestAnswer(binding, call, request, signal);
 	const text =
@@ -900,9 +899,9 @@ async function browserAnswer(
 async function browserRequestAnswer(
 	binding: StashBinding,
 	call: StashDurableCommandCall,
-	request: StashPanelRequest,
+	request: StashViewRequest,
 	signal: AbortSignal | undefined,
-): Promise<StashPanelAnswer> {
+): Promise<StashViewAnswer> {
 	switch (request.op) {
 		case "recent":
 			return { op: "recent", view: await loadRecent(binding.storeDir, signal) };
@@ -925,7 +924,7 @@ async function browserRequestAnswer(
 			return {
 				op: "close",
 				id: request.id,
-				text: await closeStash(binding, call.context, request.id, request.outcome, "panel"),
+				text: await closeStash(binding, call.context, request.id, request.outcome, "view"),
 			};
 		case "release":
 		case "reopen":
@@ -1072,8 +1071,7 @@ export function stashDurableContribution(
 	return {
 		name: "stash",
 		source,
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" },
-		panel: { version: 1, entry: "./operator-panel.ts", export: "operatorPanel", command: "stash" },
+		view: { version: 1, title: "Stash", entry: "./agent-view.ts", export: "agentView", command: "stash" },
 		create(host) {
 			disposeFactorySettings();
 			const publicationOptions = {
@@ -1087,7 +1085,7 @@ export function stashDurableContribution(
 			{
 				name: "stash",
 				description:
-					"Create, get, complete, release, reopen, rotate, or inspect stashed efforts; the attached browser sends structured requests",
+					"Create, get, complete, release, reopen, rotate, or inspect stashed efforts; the Agent app's Stash view sends structured requests",
 				run: runStashCommand,
 			},
 		],

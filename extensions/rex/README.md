@@ -51,16 +51,13 @@ effect to retrieve omitted output.
 
 ## Tool cards
 
-Cards follow the [emissions](../../docs/conventions/emissions.md) and
-[tool display](../../docs/conventions/tool-display.md) conventions. They show the
+Cards follow the [emissions](../../docs/conventions/emissions.md) convention. They show the
 prepared request, exact identities when space permits and continuation calls on
 expansion. Capture offsets describe retained bytes, not a transcript. Input cards
 withhold text, key values, delivery payload and optional snapshot content. Text
 waits show predicate size, not the predicate. Exit cards show the direct child's
 exit code and recent tail; ownership cards separate stored phase from current
 presence, and status cards separate host activity, program reports and bindings.
-The standalone Agent terminal uses the same display records without loading Rex
-execution or tool schemas.
 
 ## Select the right work
 

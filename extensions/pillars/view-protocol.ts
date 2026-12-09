@@ -1,17 +1,17 @@
 /**
- * Request and answer shapes of the Pillars reader's native route. The attached terminal
- * transports them as opaque JSON through the `pillars` contribution command
- * (docs/conventions/operator-panels.md). Every operation is a read.
+ * Request and answer shapes of the Pillars agent view and the `pillars` command that serves it
+ * (docs/conventions/agent-views.md). The view loads this module in the Agent app's page, so it
+ * imports nothing at run time.
  */
 
 import type { AccessError, AccessPage } from "./access.ts";
 import type { BrowserEntry } from "./inventory.ts";
 
-export type PillarsPanelRequest =
+export type PillarsViewRequest =
 	| { op: "inventory" }
 	| { op: "read"; resource: string; offset?: number; referenceBodyDigest?: string };
 
-export type PillarsPanelAnswer =
+export type PillarsViewAnswer =
 	| { op: "inventory"; entries: BrowserEntry[] }
 	| { op: "read"; page: AccessPage | AccessError };
 
@@ -21,7 +21,7 @@ const RESOURCE = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const DIGEST = /^[a-f0-9]{64}$/u;
 
 /** Reject anything outside the finite request union before a corpus read runs. */
-export function readPanelRequest(value: unknown): PillarsPanelRequest {
+export function readViewRequest(value: unknown): PillarsViewRequest {
 	if (!record(value) || typeof value.op !== "string") throw new Error("pillars reader request must name an op");
 	if (value.op === "inventory") return { op: "inventory" };
 	if (value.op !== "read") throw new Error(`pillars reader request op ${value.op} is not supported`);
@@ -60,7 +60,7 @@ function page(value: unknown): value is AccessPage | AccessError {
 }
 
 /** A malformed answer is an error the reader shows, never an empty corpus. */
-export function readPanelAnswer(request: PillarsPanelRequest, value: unknown): PillarsPanelAnswer {
+export function readViewAnswer(request: PillarsViewRequest, value: unknown): PillarsViewAnswer {
 	if (!record(value) || value.op !== request.op) throw new Error("the host answered a different pillars request");
 	if (request.op === "inventory") {
 		if (!Array.isArray(value.entries) || !value.entries.every(entry))

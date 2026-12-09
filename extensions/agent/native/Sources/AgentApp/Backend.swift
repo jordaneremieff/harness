@@ -17,6 +17,8 @@ final class Backend {
         let cwd: String
         let agentDir: String?
         let sessionsDir: String?
+        /// The Rex pane that opened the app, as captured by Pi; panes an extension view opens go beside it.
+        var origin: String? = nil
         /// Settings of the opening Pi process, which the float's login shell does not carry.
         var environment: [String: String] = [:]
     }
@@ -38,6 +40,7 @@ final class Backend {
         var arguments = [launch.script, "--owner", launch.owner, "--cwd", launch.cwd]
         if let agentDir = launch.agentDir { arguments += ["--agent-dir", agentDir] }
         if let sessionsDir = launch.sessionsDir { arguments += ["--sessions-dir", sessionsDir] }
+        if let origin = launch.origin { arguments += ["--origin", origin] }
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: launch.cwd, isDirectory: true)
         process.environment = ProcessInfo.processInfo.environment.merging(launch.environment) { _, given in given }

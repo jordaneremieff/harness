@@ -51,7 +51,6 @@ export function slopContribution(source: string, bus: SettingsBus, stopOrdinaryP
 		name: "slop",
 		source,
 		commands: [slopCommand],
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" } as const,
 		create(host: Host): Durable.Extension {
 			const { defineExtension, defineTool, section } = host.durable;
 			const options = { agentDir: host.agentDir };

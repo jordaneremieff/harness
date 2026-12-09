@@ -1,19 +1,19 @@
 /**
- * Request and answer shapes of the clipboard browser's native route. The attached terminal
- * transports them as opaque JSON through the `clipboard` contribution command
- * (docs/conventions/operator-panels.md); both ends validate with these readers.
+ * Request and answer shapes of the Clipboard agent view and the `clipboard` command that serves it
+ * (docs/conventions/agent-views.md). The view loads this module in the Agent app's page, so it
+ * imports nothing at run time.
  */
 
 import type { SearchPage } from "./search.ts";
 import type { ClipboardEntry } from "./store.ts";
 
-export type ClipboardPanelRequest =
+export type ClipboardViewRequest =
 	| { op: "recent" }
 	| { op: "search"; query: string; cursor?: string }
 	| { op: "preview"; id: string; archiveDate?: string }
 	| { op: "restore"; id: string; archiveDate?: string };
 
-export type ClipboardPanelAnswer =
+export type ClipboardViewAnswer =
 	| { op: "recent"; entries: ClipboardEntry[]; hasMore: boolean }
 	| { op: "search"; page: SearchPage }
 	| { op: "preview"; entry: ClipboardEntry }
@@ -31,7 +31,7 @@ const optionalText = (value: unknown, max: number): value is string | undefined 
 	value === undefined || text(value, max);
 
 /** Reject anything outside the finite request union before an operation runs. */
-export function readPanelRequest(value: unknown): ClipboardPanelRequest {
+export function readViewRequest(value: unknown): ClipboardViewRequest {
 	if (!record(value) || typeof value.op !== "string") throw new Error("clipboard browser request must name an op");
 	switch (value.op) {
 		case "recent":
@@ -80,13 +80,13 @@ function page(value: unknown): value is SearchPage {
 	);
 }
 
-function restoreAnswer(value: Record<string, unknown>): ClipboardPanelAnswer {
+function restoreAnswer(value: Record<string, unknown>): ClipboardViewAnswer {
 	if (value.ok === true) return { op: "restore", ok: true };
 	if (value.ok === false && typeof value.error === "string") return { op: "restore", ok: false, error: value.error };
 	throw new Error("the host answered an unreadable restore outcome");
 }
 
-const readers: { [K in ClipboardPanelRequest["op"]]: (value: Record<string, unknown>) => ClipboardPanelAnswer } = {
+const readers: { [K in ClipboardViewRequest["op"]]: (value: Record<string, unknown>) => ClipboardViewAnswer } = {
 	recent(value) {
 		if (!Array.isArray(value.entries) || !value.entries.every(entry) || typeof value.hasMore !== "boolean")
 			throw new Error("the host answered an unreadable recent list");
@@ -104,7 +104,7 @@ const readers: { [K in ClipboardPanelRequest["op"]]: (value: Record<string, unkn
 };
 
 /** Keep the browser honest about what the host answered: a malformed answer is an error, never an empty store. */
-export function readPanelAnswer(request: ClipboardPanelRequest, value: unknown): ClipboardPanelAnswer {
+export function readViewAnswer(request: ClipboardViewRequest, value: unknown): ClipboardViewAnswer {
 	if (!record(value) || value.op !== request.op) throw new Error("the host answered a different clipboard request");
 	return readers[request.op](value);
 }

@@ -28,6 +28,14 @@ final class AgentHost {
         self.terminal = terminal
         self.backend = Backend(backend)
         page = try AgentPage(frame: checkFrame ?? overlay.content.bounds, check: checkFrame != nil)
+        page.schemes.views = { [weak self] path in
+            guard let self else { throw AppFailure("This Agent app closed.") }
+            let reply = try await self.backend.request(PageOperation.viewModule.rawValue, ["path": path])
+            guard let parsed = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any],
+                  parsed["ok"] as? Bool == true, let result = parsed["result"] as? [String: Any],
+                  let text = result["text"] as? String else { throw URLError(.fileDoesNotExist) }
+            return text
+        }
         page.receive = { [weak self] op, fields in
             guard let self else { throw AppFailure("This Agent app closed.") }
             return try await self.handle(op, fields)

@@ -25,7 +25,7 @@ import { fitCells, plainLine, wrap } from "./view-text.ts";
 interface InspectorOptions {
 	readonly theme: Theme;
 	readonly target: ViewTarget;
-	/** The title row's label: the action, form or owner view the inspector shows. */
+	/** The title row's label: the action or report the inspector shows. */
 	readonly title: string;
 	open(host: ViewHost): View;
 	/** Rows the inspector occupies on the next render. Read on every render. */

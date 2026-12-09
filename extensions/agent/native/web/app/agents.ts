@@ -121,14 +121,28 @@ function listNote(roster: AppRosterView | undefined, shown: number): string {
 	return related ? "No agents related to this session. All shows every agent." : "No agents yet. New agent starts one.";
 }
 
+/** The agent this session's window showed last; a cold start opens on it while the roster lists it. */
+let remembered: string | undefined;
+export function setRemembered(sessionId: string | undefined): void {
+	remembered = sessionId;
+}
+
 export function setRoster(roster: AppRosterView): void {
 	view.roster = roster;
 	renderList();
-	if (!view.selected && !narrow() && document.body.dataset.area === "agents") {
-		const first = rows()[0];
-		if (first) select(first.id);
-		else agentHooks.showPage("empty");
+	if (view.selected || document.body.dataset.area !== "agents") return;
+	const known = remembered && roster.rows.some((row) => row.id === remembered) ? remembered : undefined;
+	remembered = undefined;
+	if (known) {
+		const row = roster.rows.find((candidate) => candidate.id === known);
+		if (row && !row.related) chooseScope("all");
+		select(known);
+		return;
 	}
+	if (narrow()) return;
+	const first = rows()[0];
+	if (first) select(first.id);
+	else agentHooks.showPage("empty");
 }
 
 export async function loadAgents(): Promise<void> {
@@ -485,7 +499,11 @@ id("send").addEventListener("click", () => void send());
 id("stop").addEventListener("click", () => void stop());
 id("reconnect").addEventListener("click", () => void reconnect());
 id("more-controls").addEventListener("click", (event) => openMore(event.currentTarget as HTMLElement));
-setDrawerHost({ selected: () => view.selected, open: (sessionId) => select(sessionId) });
+setDrawerHost({
+	selected: () => view.selected,
+	label: () => view.conversation?.name ?? facts()?.title ?? view.selected ?? "",
+	open: (sessionId) => select(sessionId),
+});
 setControlsHost({
 	current: () => {
 		const sessionId = view.selected;

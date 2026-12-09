@@ -39,15 +39,9 @@ export default function slopExtension(pi: ExtensionAPI) {
 	const options = { agentDir: getAgentDir() };
 	const root = () => readSettings(options).values.dir;
 	const [catalogCard, checkCard, recordCard] = toolDisplay().tools;
-	const publish = () => pi.events.emit("harness:tool-display:publish", toolDisplay());
-	const stopDisplay = pi.events.on("harness:tool-display:request", (value: unknown) => {
-		if (value && typeof value === "object" && "version" in value && value.version === 1) publish();
-	});
-	publish();
 	const stopSettings = publishSettings(pi.events, options);
 	const stopPublications = () => {
 		stopSettings();
-		stopDisplay();
 	};
 	pi.events.emit("durable:contribution", slopContribution(fileURLToPath(import.meta.url), pi.events, stopPublications));
 

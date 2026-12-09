@@ -70,7 +70,6 @@ export function durableContribution(source: string) {
 	return {
 		name: "history",
 		source,
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" } as const,
 		create({ durable, storageId: sessionId }: { durable: typeof Durable; storageId: string }): Durable.Extension {
 			const { defineExtension, defineTool, section } = durable;
 			return defineExtension({

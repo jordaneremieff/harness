@@ -430,7 +430,8 @@ host.agentEvent = (event) => {
 async function init(): Promise<void> {
 	let first: AppRoute = { view: "agents" };
 	try {
-		const result = (await call("init")) as { defaults: NewAgentDefaults; route?: AppRoute };
+		const result = (await call("init")) as { defaults: NewAgentDefaults; route?: AppRoute; remembered?: string };
+		if (result.route?.view !== "agent") agents.setRemembered(result.remembered);
 		defaults = result.defaults;
 		controls.setDefaults(result.defaults);
 		first = result.route ?? first;

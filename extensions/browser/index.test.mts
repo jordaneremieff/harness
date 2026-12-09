@@ -128,33 +128,20 @@ describe("browser extension entrypoint", () => {
 		assert.equal(stops, 1);
 	});
 
-	it("publishes inert display records for every renderer and withdraws the listener at shutdown", async () => {
+	it("registers the display records as the tools' own renderers", () => {
 		process.env.PI_BROWSER_ACCESS = JSON.stringify({ chrome: "interact" });
-		const { api, tools, emitted, shutdown } = fixture();
+		const { api, tools, emitted } = fixture();
 		registerBrowser(api as unknown as ExtensionAPI);
-		const display = () =>
-			emitted.filter((entry) => entry.channel === "harness:tool-display:publish").map((entry) => entry.data);
-		assert.deepEqual(display(), [toolDisplay()]);
 		for (const record of toolDisplay().tools) {
-			assert.deepEqual(Object.keys(record).sort(), ["name", "renderCall", "renderResult"]);
 			assert.equal(tools.get(record.name)?.renderCall, record.renderCall);
 			assert.equal(tools.get(record.name)?.renderResult, record.renderResult);
 		}
-		const contribution = emitted.find((entry) => entry.channel === "durable:contribution")?.data as {
-			display: { version: number; entry: string; export: "toolDisplay" };
-		};
-		assert.deepEqual(contribution.display, { version: 1, entry: "./display.ts", export: "toolDisplay" });
-		const entry: typeof import("./display.ts") = await import(
-			new URL(contribution.display.entry, import.meta.url).href
+		const contribution = emitted.find((entry) => entry.channel === "durable:contribution")?.data as object;
+		assert.equal("display" in contribution, false);
+		assert.equal(
+			emitted.some((entry) => entry.channel.startsWith("harness:tool-display")),
+			false,
 		);
-		assert.deepEqual(entry[contribution.display.export](), toolDisplay());
-		api.events.emit("harness:tool-display:request", { version: 2 });
-		assert.equal(display().length, 1);
-		api.events.emit("harness:tool-display:request", { version: 1 });
-		assert.deepEqual(display(), [toolDisplay(), toolDisplay()]);
-		shutdown();
-		api.events.emit("harness:tool-display:request", { version: 1 });
-		assert.equal(display().length, 2);
 	});
 
 	it("registers no tool while no browser has access, and still publishes settings and the contribution", () => {

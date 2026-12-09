@@ -61,8 +61,7 @@ The four tools are deferred in ordinary Pi and Durable. Discover them with Pi's
 `"defaultTools":["+tool_search"]`; an SDK host needs Pi's `createToolSearchExtension()`.
 Policy hooks do not depend on tool discovery. Ordinary output separates `content`,
 `structuredContent` and `details`; Durable separates `output`, `structuredOutput` and
-`details`. Tool cards follow the [display](../../docs/conventions/tool-display.md) and
-[emission](../../docs/conventions/emissions.md) conventions. Artifacts, arguments,
+`details`. Tool cards follow the [emission](../../docs/conventions/emissions.md) convention. Artifacts, arguments,
 authorizations and detailed diagnostics stay behind expansion.
 
 ### `policy_rules`
@@ -333,9 +332,17 @@ anchored guidance lives in `policy.guidance`. A replay of the same completed tas
 recorded decision. Reuse of a provider tool-call ID alone does not make it a replay. These
 documents never replace rule store authority. Completion telemetry follows the state
 commit and can be lost on a crash between commit and write, rather than duplicated. The
-[attached panel](../../docs/conventions/operator-panels.md#attached-panels) reads the
-selected conversation. The contribution command reports a bounded summary in text and
-offers structured `load`, `refresh`, `inspect` and `data` operations.
+contribution command reports a bounded summary in text and serves the agent view below
+with structured `load`, `refresh`, `inspect` and `data` operations.
+
+### Agent view
+
+The Agent app shows an agent's policy in a read-only **Policy** tab of the agent's drawer,
+under the [agent views convention](../../docs/conventions/agent-views.md). **Rules** lists
+the rules that agent's host enforces, with provenance, effect, overrides and fire counts;
+selecting one shows its explanation. **Activity** shows recent tool decisions, **Data**
+reads the named data list or one data set, and **State** shows the rule store state. The
+view changes nothing; use the agent in chat for policy changes.
 
 ## Telemetry
 

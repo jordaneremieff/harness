@@ -1,7 +1,6 @@
 /** Policy registration and operator controls over the shared event interpreter. */
 import { fileURLToPath } from "node:url";
 import { publishSettings, readSettings } from "./settings.ts";
-import { toolDisplayPublisher } from "./tool-display.ts";
 import {
 	type ExtensionAPI,
 	type ExtensionCommandContext,
@@ -315,7 +314,7 @@ async function policyDataVerb(
 }
 
 export default function registerPolicy(pi: ExtensionAPI): void {
-	const { registerTool, publish } = toolDisplayPublisher(pi);
+	const registerTool = pi.registerTool.bind(pi);
 	const eventBus = pi.events;
 	const agentDir = getAgentDir();
 	const configured = readSettings({ agentDir });
@@ -362,8 +361,7 @@ export default function registerPolicy(pi: ExtensionAPI): void {
 	eventBus.emit("durable:contribution", {
 		name: "policy",
 		source: fileURLToPath(import.meta.url),
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" },
-		panel: { version: 1, entry: "./operator-panel.ts", export: "operatorPanel", command: "policy" },
+		view: { version: 1, title: "Policy", entry: "./agent-view.ts", export: "agentView", command: "policy" },
 		commands: [policyPanelCommand],
 		create: (host) => {
 			disposeSettings();
@@ -450,7 +448,6 @@ export default function registerPolicy(pi: ExtensionAPI): void {
 		},
 		registerTool,
 	);
-	publish();
 	runtime.attach();
 	const viewStates = new Map<string, PolicyViewState>();
 	/** One editor slot for Policy. Hold it during the imports as well as while the view is open. */

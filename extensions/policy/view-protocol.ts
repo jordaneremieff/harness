@@ -1,6 +1,7 @@
 /**
- * Request and answer shapes of the policy panel's native route. The attached terminal transports
- * them as opaque JSON through the `policy` contribution command (docs/conventions/operator-panels.md).
+ * Request and answer shapes of the Policy agent view and the `policy` command that serves it
+ * (docs/conventions/agent-views.md). The view loads this module in the Agent app's page, so it
+ * imports nothing at run time.
  * Map-backed registry values cross the wire as entry arrays and are rebuilt by the reader.
  */
 
@@ -9,7 +10,7 @@ import type { PendingProposal, RuleSnapshot, RuleStoreHealth } from "./local-rul
 import type { ActivityReadResult, RuleFireSummary } from "./panel.ts";
 import type { RuleMatchContext, RuleRecord } from "./rule.ts";
 
-export type PolicyPanelRequest =
+export type PolicyViewRequest =
 	| { op: "load" }
 	| { op: "refresh" }
 	| { op: "inspect"; view: "state" | "explain"; id?: string }
@@ -28,7 +29,7 @@ interface SerializedFireSummary {
 	partial: boolean;
 }
 
-export type PolicyPanelAnswer =
+export type PolicyViewAnswer =
 	| {
 			op: "load";
 			snapshot: SerializedSnapshot;
@@ -49,7 +50,7 @@ function explanationId(value: unknown): value is string {
 	const callId = value.slice(5);
 	return callId.length > 0 && callId.length <= 256 && !/\p{Cc}/u.test(callId);
 }
-const readers: Record<string, (value: Record<string, unknown>) => PolicyPanelRequest> = {
+const readers: Record<string, (value: Record<string, unknown>) => PolicyViewRequest> = {
 	load: () => ({ op: "load" }),
 	refresh: () => ({ op: "refresh" }),
 	inspect(value) {
@@ -67,7 +68,7 @@ const readers: Record<string, (value: Record<string, unknown>) => PolicyPanelReq
 };
 
 /** Reject anything outside the finite request union before the native runtime runs. */
-export function readPanelRequest(value: unknown): PolicyPanelRequest {
+export function readViewRequest(value: unknown): PolicyViewRequest {
 	if (!record(value) || typeof value.op !== "string") throw new Error("policy panel request must name an op");
 	const reader = Object.hasOwn(readers, value.op) ? readers[value.op] : undefined;
 	if (!reader)
@@ -124,7 +125,7 @@ function serializedFires(value: unknown): value is SerializedFireSummary {
 	);
 }
 
-function readLoadAnswer(value: Record<string, unknown>, snapshot: SerializedSnapshot): PolicyPanelAnswer {
+function readLoadAnswer(value: Record<string, unknown>, snapshot: SerializedSnapshot): PolicyViewAnswer {
 	if (
 		!serializedFires(value.fireSummary) ||
 		!record(value.activity) ||
@@ -142,8 +143,8 @@ function readLoadAnswer(value: Record<string, unknown>, snapshot: SerializedSnap
 	};
 }
 
-/** A malformed answer is an error the panel shows, never an empty registry. */
-export function readPanelAnswer(request: PolicyPanelRequest, value: unknown): PolicyPanelAnswer {
+/** A malformed answer is an error the view shows, never an empty registry. */
+export function readViewAnswer(request: PolicyViewRequest, value: unknown): PolicyViewAnswer {
 	if (!record(value) || value.op !== request.op) throw new Error("the host answered a different policy request");
 	if (!serializedSnapshot(value.snapshot)) throw new Error("the host answered an unreadable policy snapshot");
 	if (request.op === "load") return readLoadAnswer(value, value.snapshot);

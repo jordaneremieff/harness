@@ -6,7 +6,7 @@ import {
 	restoreFromArchive,
 	searchArchive,
 } from "./browser-operations.ts";
-import { readPanelRequest, type ClipboardPanelAnswer, type ClipboardPanelRequest } from "./panel-protocol.ts";
+import { readViewRequest, type ClipboardViewAnswer, type ClipboardViewRequest } from "./view-protocol.ts";
 import { publishSettings, type SettingsBus } from "./settings.ts";
 import {
 	clipboardCopy,
@@ -52,13 +52,12 @@ export interface DurableContribution {
 	readonly name: string;
 	/** Absolute path of the emitting extension's entrypoint. */
 	readonly source: string;
-	/** Side-effect-free presentation module for standalone tool cards. */
-	readonly display: { readonly version: 1; readonly entry: "./display.ts"; readonly export: "toolDisplay" };
-	/** The browser module for the attached terminal and the command that serves it. */
-	readonly panel: {
+	/** The clipboard view of an agent in the Agent app and the command that serves it. */
+	readonly view: {
 		readonly version: 1;
-		readonly entry: "./operator-panel.ts";
-		readonly export: "operatorPanel";
+		readonly title: "Clipboard";
+		readonly entry: "./agent-view.ts";
+		readonly export: "agentView";
 		readonly command: "clipboard";
 	};
 	readonly commands: readonly DurableCommand[];
@@ -103,9 +102,9 @@ async function recentListing(dir: string, signal: AbortSignal | undefined): Prom
 
 async function answerRequest(
 	dir: string,
-	request: ClipboardPanelRequest,
+	request: ClipboardViewRequest,
 	signal: AbortSignal | undefined,
-): Promise<ClipboardPanelAnswer> {
+): Promise<ClipboardViewAnswer> {
 	switch (request.op) {
 		case "recent":
 			return { op: "recent", ...(await loadRecentEntries(dir, signal)) };
@@ -119,7 +118,7 @@ async function answerRequest(
 }
 
 /** One bounded line about the answer for text consumers of the same command. */
-function answerSummary(request: ClipboardPanelRequest, answer: ClipboardPanelAnswer): string {
+function answerSummary(request: ClipboardViewRequest, answer: ClipboardViewAnswer): string {
 	switch (answer.op) {
 		case "recent":
 			return `${answer.entries.length}${answer.hasMore ? "+" : ""} recent entries`;
@@ -141,7 +140,7 @@ async function runBrowserCommand(
 ): Promise<string | { text: string; data: JsonValue }> {
 	const signal = call.context.abortSignal;
 	if (call.data === undefined) return recentListing(dir, signal);
-	const request = readPanelRequest(call.data);
+	const request = readViewRequest(call.data);
 	const answer = await answerRequest(dir, request, signal);
 	return { text: answerSummary(request, answer), data: json(answer) as unknown as JsonValue };
 }
@@ -155,8 +154,7 @@ export function clipboardContribution(
 	return {
 		name: "clipboard",
 		source,
-		display: { version: 1, entry: "./display.ts", export: "toolDisplay" },
-		panel: { version: 1, entry: "./operator-panel.ts", export: "operatorPanel", command: "clipboard" },
+		view: { version: 1, title: "Clipboard", entry: "./agent-view.ts", export: "agentView", command: "clipboard" },
 		commands: [
 			{
 				name: "clipboard",

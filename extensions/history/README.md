@@ -86,9 +86,7 @@ error rejects, while a history status such as `unknown_entry` is a result.
 
 In interactive transcripts, cards show the outcome first. Expand a card for
 retained evidence, reply limits and a copyable continuation. A display limit
-is distinct from source truncation or a tool page. Ordinary and standalone
-Agent terminals use the same presentation-only renderers under the
-[tool display contract](../../docs/conventions/tool-display.md).
+is distinct from source truncation or a tool page.
 
 ## Verification
 

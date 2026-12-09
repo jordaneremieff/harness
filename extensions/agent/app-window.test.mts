@@ -3,7 +3,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { type AppRoute, claimWindow, handRoute, parseRoute, windowFiles } from "./app-window.ts";
+import {
+	type AppRoute,
+	claimWindow,
+	handRoute,
+	parseRoute,
+	rememberAgent,
+	rememberedAgent,
+	windowFiles,
+} from "./app-window.ts";
 
 const temporary = () => mkdtempSync(join(tmpdir(), "agent-app-window-"));
 
@@ -75,4 +83,17 @@ it("closing removes the presence file only while it still names this window", as
 	assert.equal(JSON.parse(readFileSync(files.presence, "utf8")).pid, process.pid + 1, "a newer window keeps its file");
 	second.close();
 	assert.equal(existsSync(files.presence), false);
+});
+
+it("a session's window remembers the agent it showed last, apart from other sessions", (t) => {
+	const dir = temporary();
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	assert.equal(rememberedAgent(dir, "owner"), undefined);
+	rememberAgent(dir, "owner", "agent-1");
+	rememberAgent(dir, "owner", "agent-2");
+	rememberAgent(dir, "other", "agent-3");
+	assert.equal(rememberedAgent(dir, "owner"), "agent-2");
+	assert.equal(rememberedAgent(dir, "other"), "agent-3");
+	writeFileSync(windowFiles(dir, "owner").selected, "{not json");
+	assert.equal(rememberedAgent(dir, "owner"), undefined);
 });
