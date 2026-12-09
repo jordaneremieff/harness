@@ -593,6 +593,9 @@
     .ask-card .composer textarea { min-height:calc(2lh + 6px); max-height:calc(2lh + 6px); padding-top:6px; }
     .ask-card .composer .foot { gap:4px 8px; padding-block:4px; }
   }
+  /* Below the place line a pane this short leaves the card room for its head and composer only; the
+     passage stays marked in the document. */
+  @media (height <= 300px) { .ask-card .quote { display:none; } }
   #b-ask { position:relative; }
   #b-ask .dot { position:absolute;right:4px;top:4px;width:5px;height:5px;border-radius:50%;background:var(--agent); }
   .change-count { font:600 10px/1 var(--font);color:var(--agent-text); }
