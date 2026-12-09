@@ -259,8 +259,12 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   is at least 280 px, and measures each combination. It fails when the page or a surface
   scroller scrolls sideways (code views, wide tables and the file and diff views excepted),
   when a visible element reaches past the right edge or is cut by a clipping ancestor
-  (text that elides by design passes while a tree or changed-file row keeps its file name
-  and the place line keeps the file name), or when bar controls overlap or leave the bar.
+  (text that elides by design passes while a tree or changed-file row keeps its file name),
+  when the place line hides any part of the file name, or when bar controls overlap or
+  leave the bar. The place line never elides the file name: the folders give way first,
+  and a name too long for the line breaks across lines, wholly on screen and unclipped.
+  The `place-line-keeps-the-file-name` check of `--source-check` and `--project-check`
+  holds the same rule at every capture and step.
   Below 280 px of effective width the page may scroll sideways as a whole. Each failure
   records the mode, state, width, level, selector and measure. With `--images`, the grid
   writes `zoom-<surface>-<width>-<level>.png`: the worst failing combination of each

@@ -6,8 +6,9 @@ import WebKit
 /// whose effective width (width ÷ level) is at least the floor, lets layout settle and measures:
 /// the page and each surface scroller never scroll sideways (code views excepted); no visible
 /// element reaches past the right edge or is cut by a clipping ancestor, except text that elides
-/// by design, whose key part (a file name) still shows; and the bar's controls do not overlap.
-/// Width and level return to their values before the probe.
+/// by design, whose key part (a tree or changed-file row's name) still shows; the place line
+/// passes `PlaceLineProbe.judge`, which never lets the file name elide; and the bar's controls
+/// do not overlap. Width and level return to their values before the probe.
 @MainActor
 enum OverflowProbe {
     static let widths: [Double] = [360, 420, 560, 820, 1175]
@@ -156,8 +157,12 @@ enum OverflowProbe {
         guard await settle(view),
               let value = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any],
               let surface = value["surface"] as? String else { return nil }
-        let rows = (value["failures"] as? [[String: Any]] ?? []).map {
+        var rows = (value["failures"] as? [[String: Any]] ?? []).map {
             (kind: $0["kind"] as? String ?? "", selector: $0["selector"] as? String ?? "", measure: $0["measure"] as? String ?? "")
+        }
+        if let place = await PlaceLineProbe.measure(view) {
+            let (pass, values) = PlaceLineProbe.judge(place, narrowName: nil)
+            if !pass { rows.append((kind: "place-line-hides-file-name", selector: "#location .tail", measure: values)) }
         }
         return Measured(surface: surface, failures: rows)
     }
@@ -263,12 +268,6 @@ enum OverflowProbe {
       for (const child of e.children) visit(child);
     };
     visit(app ?? document.body);
-    const tail = document.querySelector('#location .tail');
-    if (tail && tail.checkVisibility()) {
-      const full = tail.dataset.full ?? '', file = full.split('/').pop() ?? '';
-      if (tail.scrollWidth > tail.clientWidth + 1 || (file && !tail.textContent.endsWith(file)))
-        add('place-line-loses-file-name', tail, '"' + tail.textContent + '" for "' + file + '", scrollWidth ' + tail.scrollWidth + ' clientWidth ' + tail.clientWidth);
-    }
     for (const bar of document.querySelectorAll('.bar')) {
       if (!bar.checkVisibility()) continue;
       const br = bar.getBoundingClientRect();
