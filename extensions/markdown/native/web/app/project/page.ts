@@ -360,11 +360,10 @@
 				items.push(
 					menuItem(item.name || item.root, "file", () => void hostCommand("openProject", { root: item.root })),
 				);
-			if (host.capabilities.returnFocus)
-				items.push(
-					el("div", { class: "sep" }),
-					menuItem("Return to terminal", "terminal", () => void hostCommand("returnFocus"), "esc"),
-				);
+			items.push(
+				el("div", { class: "sep" }),
+				menuItem("Return to terminal", "terminal", () => void hostCommand("returnFocus"), "esc"),
+			);
 			get("#docmenu").replaceChildren(...items);
 		}
 
@@ -516,7 +515,7 @@
 			if (closeFind() || closeDrawer()) return;
 			if (document.querySelector(":popover-open")) return;
 			if (review.close()) return;
-			if (host.capabilities.returnFocus) void hostCommand("returnFocus");
+			void hostCommand("returnFocus");
 		}
 		/** The modifiers and key of an event as one name, such as "alt+meta+ArrowDown". */
 		function chord(event: KeyboardEvent) {

@@ -10,7 +10,7 @@ inherited Rex environment. A headless producer never captures it for another cli
 Config, Troll and the Agent app use the origin transiently for [pane creation](terminal-pane.md#consumers).
 
 Markdown keeps an origin only with the accepted open request and its reader window. An explicit
-open from another terminal replaces it. Finder and reader-recents opens clear it. Publication,
+open from another terminal replaces it. Reader-recents opens clear it. Publication,
 replay, content updates and background work never set or change it.
 
 Treat origin data as private local opening context, not document identity, provenance or an

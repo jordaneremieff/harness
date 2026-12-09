@@ -53,22 +53,22 @@ async function commandArguments(dir: string, app: string, store: string): Promis
 	const reveal = await import("./reveal.ts");
 	const request = await project.commandRequest("changes", `${dir} HEAD`, dir, (path) => path);
 	const subject = await project.projectSubject(request);
+	const origin = { version: 1, terminal: "Rex", application: { bundleId: "com.superlogical.rex" } };
 	let opened: string[] | undefined;
 	const notice = await reveal.openProject(subject, AbortSignal.timeout(10_000), {
-		presentation: "window",
 		runtime: {
-			async run(executable, args) {
-				if (executable !== "/usr/bin/open") throw new Error("no terminal origin in a check");
-				opened = args;
-				return { stdout: "" };
+			async run(_executable, args, options) {
+				if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
+				opened = JSON.parse(options.input ?? "null").argv;
+				return { stdout: JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: {} }) };
 			},
 		},
 	});
-	assert.match(notice, /window/u);
-	assert.ok(opened, "the command asks macOS to open the app");
-	assert.deepEqual(opened.slice(0, 4), ["-n", "-a", app, "--args"]);
+	assert.match(notice, /Rex created a reader pane for the project changes/u);
+	assert.ok(opened, "the command asks Rex for a pane that runs the app");
+	assert.equal(opened[0], join(app, "Contents", "MacOS", "MarkdownReader"));
 	assert.ok(opened.includes("--store") && opened[opened.indexOf("--store") + 1] === store);
-	return opened.slice(4);
+	return opened.slice(1);
 }
 
 async function showArguments(dir: string, app: string): Promise<string[]> {
@@ -131,7 +131,7 @@ test("the command and an agent's show launch the project that they name", async 
 				expect: { view: "files", path: "src/a.ts" },
 			},
 		];
-		assert.deepEqual(cases[0]?.argv.slice(0, 3), ["--project", "--surface", "window"]);
+		assert.deepEqual(cases[0]?.argv.slice(0, 3), ["--project", "--surface", "pane"]);
 		assert.ok(cases[0]?.argv.join(" ").includes("--compare commit:HEAD"));
 		assert.deepEqual(cases[1]?.argv.slice(0, 3), ["--project", "--surface", "pane"]);
 		assert.ok(cases[1]?.argv.join(" ").includes("--path src/a.ts --line 2"));

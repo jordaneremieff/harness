@@ -70,7 +70,7 @@ private final class LifecycleGate {
 @MainActor @Suite(.serialized) struct ReaderLifecycle {
     private func model(reference: DocumentReference, state: ReadingStateStore) -> ReaderModel {
         ReaderModel(reference: reference, platform: ReaderPlatform(
-            copyText: { _ in }, openExternal: { _ in false }, reveal: { _ in },
+            copyText: { _ in }, openExternal: { _ in false },
             returnToTerminal: { _ in
                 TerminalReturnResult(pane: .unavailable("test"), application: .failed("test"))
             }

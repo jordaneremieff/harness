@@ -14,7 +14,7 @@ const project = (fields: Record<string, unknown> = {}) => ({
 	title: "p",
 	rootDisplay: "/srv/p",
 	git: { available: true, head: { id: ID, short: "0123456", subject: "Start" } },
-	capabilities: { chrome: "window", live: false },
+	capabilities: { live: false },
 	reviewKey: "project:/srv/p",
 	...fields,
 });
@@ -42,22 +42,20 @@ test("project and projectNavigate carry a checked subject", () => {
 		{ subject: { root: "/srv/p", view: "changes", compare: { kind: "commit", rev: "--output=/x" } } },
 		{ subject: { root: "/srv/p", view: "changes", compare: { kind: "range", base: "a" } } },
 		{ subject: { root: "/srv/p", view: "files", extra: 1 } },
-		{ capabilities: { chrome: "tab" } },
+		{ capabilities: { live: "yes" } },
 		{ git: { available: "yes" } },
 		{ recent: new Array(11).fill({ root: "/srv/q", name: "q" }) },
 	];
 	for (const fields of bad) assert.throws(() => b.native(project(fields)), JSON.stringify(fields));
 });
 
-test("a project sets the window chrome that Escape and Return to terminal use", () => {
+test("a native host delivers a checked project and refuses an invalid one", () => {
 	const api = bridge(),
 		host = api.createNativeHost(() => undefined);
 	let seen = 0;
 	host.on("project", () => seen++);
 	assert.equal(api.receive(project()), true);
-	assert.equal(host.capabilities.returnFocus, false);
-	assert.equal(api.receive(project({ capabilities: { chrome: "pane" } })), true);
-	assert.equal(host.capabilities.returnFocus, true);
+	assert.equal(api.receive(project({ capabilities: { live: true } })), true);
 	assert.equal(api.receive(project({ subject: { root: "/srv/p", view: "nope" } })), false);
 	assert.equal(seen, 2);
 	host.dispose();

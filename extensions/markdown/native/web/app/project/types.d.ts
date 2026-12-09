@@ -21,7 +21,7 @@ declare global {
 		title: string;
 		rootDisplay: string;
 		git: { available: boolean; reason?: string; head?: { id: string; short: string; subject: string } };
-		capabilities: { chrome?: "pane" | "window"; live?: boolean };
+		capabilities: { live?: boolean };
 		recent?: { root: string; name: string }[];
 		/** The key of the project's review sheet and draft: "project:" and the root. */
 		reviewKey: string;

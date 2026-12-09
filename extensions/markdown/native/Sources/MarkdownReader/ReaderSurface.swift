@@ -45,11 +45,11 @@ final class ReaderSurface: NSView {
     /// The page's paper behind the web view, in the reader's current theme.
     static var paperColour: NSColor { ReaderTheme.paper }
 
-    init(model: ReaderModel, state: ReadingStateStore, chrome: String, workspace: EditorWorkspace? = nil, draftDirectory: URL? = nil) {
+    init(model: ReaderModel, state: ReadingStateStore, workspace: EditorWorkspace? = nil, draftDirectory: URL? = nil) {
         self.model = model; self.state = state; self.workspace = workspace
         self.draftDirectory = draftDirectory ?? AppDelegate.stateDirectory().appendingPathComponent("Drafts")
         super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
-        model.chrome = chrome; model.live = workspace?.collaboration != nil
+        model.live = workspace?.collaboration != nil
         wantsLayer = true; repaintPaper()
         NotificationCenter.default.addObserver(self, selector: #selector(themeChanged), name: ReaderTheme.changed, object: nil)
         let view = model.page.webView
@@ -525,7 +525,7 @@ final class ReaderSurface: NSView {
                 await showWorkspace()
             } else {
                 guard let reference = model.resolveReference(token) else { throw BridgeFailure.invalid }
-                await workspace.openReading(reference, followsLatest: model.chrome == "pane")
+                await workspace.openReading(reference, followsLatest: true)
             }
         case "saveSettings": break // The ReaderModel owns durable page settings.
         default: throw BridgeFailure.invalid

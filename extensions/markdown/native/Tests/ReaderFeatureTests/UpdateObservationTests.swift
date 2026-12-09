@@ -47,7 +47,7 @@ private struct ObservedStore {
 @MainActor @Suite(.serialized) struct UpdateObservationHealth {
     private func model(_ reference: DocumentReference) -> ReaderModel {
         ReaderModel(reference: reference, platform: ReaderPlatform(
-            copyText: { _ in }, openExternal: { _ in false }, reveal: { _ in },
+            copyText: { _ in }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) }
         ), state: ReadingStateStore(directory: nil), webRoot: ReaderHostFixture.root)
     }

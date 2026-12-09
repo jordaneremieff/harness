@@ -134,7 +134,7 @@ extension Context {
             try Data(Self.sourceFixture.utf8).write(to: file)
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("zoom-drafts"))
+            let surface = ReaderSurface(model: model, state: state, draftDirectory: workspace.appendingPathComponent("zoom-drafts"))
             defer { withExtendedLifetime(surface) {} }
             let window = CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700, focused: true)
             keep.append(window)
@@ -317,7 +317,7 @@ extension Context {
             try Data(Self.zoomFixture.utf8).write(to: file)
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: .file(path: FileAccess.canonicalPath(file.path)), platform: CheckRunner.platform(), state: state)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("zoom-review-drafts"))
+            let surface = ReaderSurface(model: model, state: state, draftDirectory: workspace.appendingPathComponent("zoom-review-drafts"))
             defer { withExtendedLifetime(surface) {} }
             let window = CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700, focused: true)
             keep.append(window)

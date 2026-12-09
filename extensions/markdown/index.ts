@@ -16,7 +16,7 @@ import { coverageText, createPublishTool, fileSnapshotInput, referenceSummary } 
 import { createReadTool } from "./read.ts";
 import { checkReader, type UpdateReporter, updateNow } from "./reader-update.ts";
 import { type ResponseSnapshot, readOrdinary, recentOrdinary } from "./responses.ts";
-import type { Presentation, RevealLevel } from "./reveal.ts";
+import type { RevealLevel } from "./reveal.ts";
 import { matchesKey, stripTerminalSequences, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { publishSettings, readSettings } from "./settings.ts";
 import { MarkdownStore } from "./store.ts";
@@ -51,7 +51,6 @@ export function ordinaryLifecycle(pi: Pick<ExtensionAPI, "on">): () => AbortSign
 export function ordinaryOperations(
 	ctx: ExtensionContext,
 	lifecycle: () => AbortSignal,
-	presentation: Presentation = "pane",
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
@@ -114,10 +113,9 @@ export function ordinaryOperations(
 			const live = await connection?.();
 			check(signal);
 			const result = await (response
-				? reveal.openResponse(response, signal, ctx.mode === "tui", presentation, live)
+				? reveal.openResponse(response, signal, ctx.mode === "tui", live)
 				: reveal.openStored(root, id ?? "", signal, {
 						gui: ctx.mode === "tui",
-						presentation,
 						live,
 						...(row.kind === "document"
 							? { pin: { revision: row.document.revision, digest: row.document.digest } }
@@ -135,7 +133,7 @@ export function ordinaryOperations(
 			check(signal);
 			const live = await connection?.();
 			check(signal);
-			const result = await reveal.openResponse(response, signal, ctx.mode === "tui", presentation, live, level);
+			const result = await reveal.openResponse(response, signal, ctx.mode === "tui", live, level);
 			check(signal);
 			return result;
 		},
@@ -147,7 +145,7 @@ export function ordinaryOperations(
 			check(signal);
 			const live = await connection?.();
 			check(signal);
-			return reveal.openScratchpad(signal, { presentation, live, level });
+			return reveal.openScratchpad(signal, { live, level });
 		},
 		edit: async (row, viewSignal, copy = false) => {
 			const signal = AbortSignal.any([viewSignal, lifecycle()]);
@@ -158,10 +156,9 @@ export function ordinaryOperations(
 			check(signal);
 			const live = await connection?.();
 			check(signal);
-			if (response) return reveal.openEditorResponse(response, signal, { presentation, live });
+			if (response) return reveal.openEditorResponse(response, signal, { live });
 			if (row.kind !== "document") throw new Error("Select a retained response or document.");
 			return reveal.openEditorStored(root, row.document.id, copy ? "copy" : "edit", signal, {
-				presentation,
 				live,
 				pin: { revision: row.document.revision, digest: row.document.digest },
 				used,
@@ -270,7 +267,6 @@ async function openFile(
 	ctx: ExtensionContext,
 	path: string,
 	signal: AbortSignal,
-	presentation: Presentation,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 ): Promise<string> {
@@ -303,7 +299,7 @@ async function openFile(
 				};
 			},
 			signal,
-			{ gui: ctx.mode === "tui", presentation, live },
+			{ gui: ctx.mode === "tui", live },
 		),
 		level,
 	);
@@ -314,7 +310,6 @@ async function readSelection(
 	ctx: ExtensionContext,
 	signal: AbortSignal,
 	operations: MarkdownOperations,
-	presentation: Presentation,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
@@ -322,9 +317,8 @@ async function readSelection(
 	if (!value) return operations.latest(signal);
 	if (value === "new") return operations.newScratchpad(signal);
 	if (value === "edit" || value === "copy" || value.startsWith("edit ") || value.startsWith("copy "))
-		return editSelection(value, ctx, signal, presentation, connection, level, used);
-	if (/^(files|changes)(\s|$)/u.test(value))
-		return openProjectCommand(value, ctx, signal, presentation, connection, level);
+		return editSelection(value, ctx, signal, connection, level, used);
+	if (/^(files|changes)(\s|$)/u.test(value)) return openProjectCommand(value, ctx, signal, connection, level);
 	if (value === "file" || value.startsWith("file "))
 		return openFile(
 			ctx,
@@ -333,7 +327,6 @@ async function readSelection(
 				.trim()
 				.replace(/^"(.*)"$/u, "$1"),
 			signal,
-			presentation,
 			connection,
 			level,
 		);
@@ -344,7 +337,6 @@ async function readSelection(
 	signal.throwIfAborted();
 	return reveal.openStored(localSettings().dir, value, signal, {
 		gui: ctx.mode === "tui",
-		presentation,
 		live,
 		level,
 		used,
@@ -354,7 +346,6 @@ async function openProjectCommand(
 	value: string,
 	ctx: ExtensionContext,
 	signal: AbortSignal,
-	presentation: Presentation,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 ): Promise<string> {
@@ -366,13 +357,12 @@ async function openProjectCommand(
 	const reveal = await import("./reveal.ts");
 	const live = await connection?.();
 	signal.throwIfAborted();
-	return reveal.openProject(subject, signal, { presentation, live, level });
+	return reveal.openProject(subject, signal, { live, level });
 }
 async function editSelection(
 	value: string,
 	ctx: ExtensionContext,
 	signal: AbortSignal,
-	presentation: Presentation,
 	connection?: Connection,
 	level?: (level: RevealLevel) => void,
 	used?: (document: { id: string; title: string }) => void,
@@ -390,28 +380,22 @@ async function editSelection(
 			.trim()
 			.replace(/^"(.*)"$/u, "$1");
 		if (!path) throw new Error(markdownHelp("edit"));
-		return reveal.openEditorFile(resolve(ctx.cwd, expandHome(path)), signal, { presentation, live, level });
+		return reveal.openEditorFile(resolve(ctx.cwd, expandHome(path)), signal, { live, level });
 	}
 	if (!/^md-[0-9a-f]{3,20}$/u.test(selected)) throw new Error(markdownHelp(copy ? "copy" : "edit"));
 	return reveal.openEditorStored(localSettings().dir, selected, copy ? "copy" : "edit", signal, {
-		presentation,
 		live,
 		level,
 		used,
 	});
-}
-function readPresentation(value: string): { value: string; presentation: Presentation } {
-	if (value === "window" || value.startsWith("window "))
-		return { value: value.slice(6).trim(), presentation: "window" };
-	return { value, presentation: "pane" };
 }
 export default function markdown(pi: ExtensionAPI): void {
 	const states = new Map<string, MarkdownViewState>();
 	const lifecycle = ordinaryLifecycle(pi);
 	const updateReader = readerUpdates(pi);
 	const live = ordinaryLive(pi);
-	const connectionFor = (ctx: ExtensionContext, presentation: Presentation = "pane"): Connection | undefined =>
-		ctx.mode === "tui" && presentation === "pane" ? () => live.connection(ctx) : undefined;
+	const connectionFor = (ctx: ExtensionContext): Connection | undefined =>
+		ctx.mode === "tui" ? () => live.connection(ctx) : undefined;
 	const stopSettings = publishSettings(pi.events, { agentDir: getAgentDir() });
 	let frame: Frame | undefined;
 	let opening = false;
@@ -477,9 +461,8 @@ export default function markdown(pi: ExtensionAPI): void {
 			opening = false;
 		}
 	};
-	const runSelection = async (input: string, ctx: ExtensionContext, signal: AbortSignal, directLatest: boolean) => {
-		const { value, presentation } = readPresentation(input);
-		const connection = connectionFor(ctx, presentation);
+	const runSelection = async (value: string, ctx: ExtensionContext, signal: AbortSignal, directLatest: boolean) => {
+		const connection = connectionFor(ctx);
 		let level: RevealLevel = "info";
 		const observe = (value: RevealLevel) => {
 			level = value;
@@ -490,18 +473,17 @@ export default function markdown(pi: ExtensionAPI): void {
 		const operations = ordinaryOperations(
 			ctx,
 			lifecycle,
-			presentation,
 			connection,
 			observe,
 			used,
 			ctx.mode === "tui" ? () => live.find(ctx) : undefined,
 		);
 		const scope = value === "recent" || value === "published" ? value : undefined;
-		if (presentation === "pane" && (scope || (!input && ctx.mode === "tui" && !directLatest))) {
+		if (scope || (!value && ctx.mode === "tui" && !directLatest)) {
 			await browse(scope, ctx, operations, signal);
 			return;
 		}
-		const result = await readSelection(value, ctx, signal, operations, presentation, connection, observe, used);
+		const result = await readSelection(value, ctx, signal, operations, connection, observe, used);
 		if (!signal.aborted) notice(ctx, result, level);
 	};
 	const action = async (args: string, ctx: ExtensionContext, directLatest = false) => {
@@ -527,7 +509,7 @@ export default function markdown(pi: ExtensionAPI): void {
 		}
 	};
 	pi.registerCommand("markdown", {
-		description: "Browse responses, publications and live panes; use new, edit, copy, file, window, update or help",
+		description: "Browse responses, publications and live panes; use new, edit, copy, file, update or help",
 		getArgumentCompletions: markdownCompletions,
 		handler: action,
 	});

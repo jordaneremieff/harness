@@ -94,7 +94,7 @@ final class PaneHost {
 
     private func installSurface(_ model: ReaderModel) {
         surface?.removeFromSuperview()
-        let next = ReaderSurface(model: model, state: state, chrome: "pane", workspace: workspace)
+        let next = ReaderSurface(model: model, state: state, workspace: workspace)
         next.frame = content.bounds
         next.autoresizingMask = [.width, .height]
         next.onReturnFocus = { [weak self] in self?.releaseFocus() }
@@ -105,7 +105,7 @@ final class PaneHost {
             self.onWorkspaceChange?(self.window, workspace)
         }
         if project != nil {
-            let projectSurface = ProjectSurface(state: state, platform: model.platform, chrome: "pane", stateDirectory: AppDelegate.stateDirectory())
+            let projectSurface = ProjectSurface(state: state, platform: model.platform, stateDirectory: AppDelegate.stateDirectory())
             projectSurface.live = workspace?.collaboration != nil
             projectSurface.origin = projectOrigin
             let container = ProjectContainer(document: next, project: projectSurface)

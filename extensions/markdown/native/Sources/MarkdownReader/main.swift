@@ -1,9 +1,9 @@
 import AppKit
 
-// Entry point. Without a flag the reader runs as a normal Mac application and receives documents
-// through the operating system's open events. `--pane` shows one document over the terminal pane
-// that runs the program. The check flags render, verify or measure without user interaction and
-// exit with a machine-readable result.
+// Entry point. `--pane`, `--editor` and `--project` show the reader over the terminal pane that runs
+// the program. Without arguments, as from Finder, the reader says that it opens inside Rex and
+// quits. The check flags render, verify or measure without user interaction and exit with a
+// machine-readable result.
 let launch = NativeLaunch.parse(Array(CommandLine.arguments.dropFirst()))
 let mode = launch.mode
 if case .usage(let message) = mode {

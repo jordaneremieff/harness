@@ -40,11 +40,6 @@ const notes = {
 		description:
 			"Show a checkout's changes as diffs. A comparison is uncommitted (the default; with nothing uncommitted, the last commit), staged, unstaged, a commit, base..head, or base...head from the merge base.",
 	},
-	window: {
-		usage: "/markdown window [new | edit <id> | edit file <path> | copy <id> | file <path> | <id>]",
-		description:
-			"Use a separate Mac window, without a Rex pane. No argument reads the latest retained response. This form is explicit; pane failures never select it.",
-	},
 	id: {
 		usage: "/markdown <id or unique prefix>",
 		description:
@@ -59,7 +54,7 @@ const notes = {
 type Topic = keyof typeof notes;
 const topics = Object.keys(notes) as Topic[];
 export const MARKDOWN_USAGE =
-	"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | window [new|edit|copy|file|files|changes|<id>] | update | help [command]";
+	"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | update | help [command]";
 
 export function markdownHelp(topic = ""): string {
 	if (!topic)
@@ -93,30 +88,10 @@ function inputCompletions(prefix: string): AutocompleteItem[] | undefined {
 		return [{ value: prefix, label: "<id or unique prefix>", description: notes.id.description }];
 	return undefined;
 }
-function windowCompletions(prefix: string): AutocompleteItem[] {
-	const argument = prefix.slice(7);
-	const inputs = inputCompletions(argument);
-	if (inputs) return inputs.map((item) => ({ ...item, value: `window ${item.value}`, label: `window ${item.label}` }));
-	return [
-		{
-			value: prefix,
-			label: "window [new | edit <id> | copy <id> | file <path> | <id>]",
-			description: notes.window.description,
-		},
-		...["new", "edit", "copy", "file"]
-			.filter((name) => name.startsWith(argument))
-			.map((name) => ({
-				value: `window ${name}${name === "new" ? "" : " "}`,
-				label: `window ${name}${name === "edit" || name === "copy" ? " <id>" : name === "file" ? " <path>" : ""}`,
-				description: notes[name as Topic].description,
-			})),
-	];
-}
 
 function optionLabel(name: Topic): string {
 	if (name === "edit" || name === "copy") return `${name} <id>`;
 	if (name === "file") return "file <path>";
-	if (name === "window") return "window [command]";
 	return name === "files" || name === "changes" ? notes[name].usage.slice(10) : name;
 }
 /** Values replace the complete argument prefix. Usage labels never become invented paths or IDs. */
@@ -128,17 +103,14 @@ export function markdownCompletions(prefix: string): AutocompleteItem[] | null {
 			.map((topic) => ({ value: `help ${topic}`, label: `help ${topic}`, description: notes[topic].description }));
 		return items.length ? items : null;
 	}
-	if (prefix.startsWith("window ")) return windowCompletions(prefix);
 	const inputs = inputCompletions(prefix);
 	if (inputs) return inputs;
 	const options: AutocompleteItem[] = [
-		...(["new", "recent", "published", "edit", "copy", "file", "files", "changes", "window", "update"] as const).map(
-			(name) => ({
-				value: `${name}${["edit", "copy", "file", "window"].includes(name) ? " " : ""}`,
-				label: optionLabel(name),
-				description: notes[name].description,
-			}),
-		),
+		...(["new", "recent", "published", "edit", "copy", "file", "files", "changes", "update"] as const).map((name) => ({
+			value: `${name}${["edit", "copy", "file"].includes(name) ? " " : ""}`,
+			label: optionLabel(name),
+			description: notes[name].description,
+		})),
 		{ value: "help", label: "help [command]", description: "Show complete usage or one command's notes." },
 	];
 	const items = options.filter((item) => item.value.startsWith(prefix));

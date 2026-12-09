@@ -332,14 +332,13 @@ function documentMessage(source = "") {
 		},
 		blocks: [] as ReaderBlock[],
 		headings: [],
-		chrome: "pane",
 		live: true,
 	};
 }
-test("a refused document leaves capabilities and installed content untouched", () => {
+test("a refused document leaves installed content untouched", () => {
 	const api = bridge(),
 		host = api.createNativeHost();
-	const candidate = { ...documentMessage("replacement"), chrome: "window" };
+	const candidate = documentMessage("replacement");
 	let source = "original";
 	host.on("document", (value) => {
 		source = (value as ReaderDocument).source;
@@ -347,7 +346,6 @@ test("a refused document leaves capabilities and installed content untouched", (
 	assert.equal(api.receive({ ...candidate, presentation: null }), false);
 	host.on("beforeDocument", () => false);
 	assert.equal(api.receive(candidate), false);
-	assert.equal(host.capabilities.windowChrome, "pane");
 	assert.equal(source, "original");
 	host.dispose();
 });
@@ -376,10 +374,9 @@ test("the native entry propagates an exception after document installation begin
 		throw failure;
 	});
 	assert.throws(
-		() => api.receive({ ...documentMessage("replacement"), chrome: "window" }),
+		() => api.receive(documentMessage("replacement")),
 		(error) => error === failure,
 	);
-	assert.equal(host.capabilities.windowChrome, "window");
 	assert.equal(source, "replacement");
 	host.dispose();
 });

@@ -13,6 +13,8 @@ import { editorCommand, paneRequestCommand, projectCommand, type EditorOpenInten
 import { type ProjectSubject, projectArguments } from "./project.ts";
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BUILD_REMEDY = "Run node extensions/markdown/native/build.mts with this client's Markdown app setting.";
+/** The reader opens only in a Rex pane; without the invoking Rex terminal it refuses before it writes anything. */
+const OUTSIDE_REX = "The Markdown reader opens only in a Rex pane, and this session has no Rex pane to open it beside.";
 /** `newlySaved` is true only when this action wrote the revision; otherwise the document already existed. */
 interface SavedDocument {
 	root: string;
@@ -34,7 +36,6 @@ type LaunchOrigin = {
 	application: { bundleId: "com.superlogical.rex" };
 	exact?: Record<string, unknown>;
 };
-export type Presentation = "pane" | "window";
 /** The placement receipt is opaque here; the terminal-pane contract owns its fields. */
 type PaneDispatch = {
 	version: 1;
@@ -45,11 +46,11 @@ type PaneDispatch = {
 type RevealOutcome = SavedDocument &
 	(
 		| { state: "saved" }
-		| { state: "accepted" | "not-confirmed"; request: string; pane?: PaneDispatch }
-		| { state: "pane-unavailable" | "pane-uncertain"; request: string; pane: PaneDispatch }
+		| { state: "accepted" | "not-confirmed"; request: string; pane: PaneDispatch }
+		| { state: "pane-unavailable" | "pane-uncertain"; request?: string; pane: PaneDispatch }
 		| {
 				state: "reveal-failed";
-				reason: "app-missing" | "app-incompatible" | "launch-failed";
+				reason: "app-missing" | "app-incompatible";
 				remedy: string;
 		  }
 	);
@@ -198,7 +199,7 @@ export async function saveResponse(response: ResponseSnapshot, root: string): Pr
 export async function materializeAndReveal(
 	save: () => Promise<SavedDocument>,
 	signal: AbortSignal,
-	options: { gui: boolean; runtime?: RevealRuntime; presentation?: Presentation; live?: LiveConfig },
+	options: { gui: boolean; runtime?: RevealRuntime; live?: LiveConfig },
 ): Promise<RevealOutcome> {
 	signal.throwIfAborted();
 	const processRuntime = options.runtime ?? runtime;
@@ -206,13 +207,9 @@ export async function materializeAndReveal(
 	const [saved, launchOrigin] = await Promise.all([save(), origin]);
 	signal.throwIfAborted();
 	if (!options.gui) return { ...saved, state: "saved" };
-	return revealWithOrigin(saved, signal, processRuntime, launchOrigin, options.presentation ?? "pane", options.live);
+	return revealWithOrigin(saved, signal, processRuntime, launchOrigin, options.live);
 }
-async function appStatus(
-	app: string,
-	presentation: Presentation,
-	live = false,
-): Promise<"app-missing" | "app-incompatible" | undefined> {
+async function appStatus(app: string, live = false): Promise<"app-missing" | "app-incompatible" | undefined> {
 	try {
 		const manifest = join(app, "Contents", "Resources", "build.json");
 		const stat = await lstat(manifest);
@@ -221,10 +218,7 @@ async function appStatus(
 		if (typeof build !== "object" || build === null || !("contract" in build) || build.contract !== 1)
 			return "app-incompatible";
 		if (live && (!("paneProtocol" in build) || build.paneProtocol !== PANE_PROTOCOL)) return "app-incompatible";
-		if (
-			presentation === "pane" &&
-			(!("pane" in build) || build.pane !== 1 || !("paneOpenRequest" in build) || build.paneOpenRequest !== 1)
-		)
+		if (!("pane" in build) || build.pane !== 1 || !("paneOpenRequest" in build) || build.paneOpenRequest !== 1)
 			return "app-incompatible";
 		return undefined;
 	} catch (error) {
@@ -243,6 +237,13 @@ async function dispatchPane(
 	const command = paneRequestCommand(app, request);
 	if ("showUnavailable" in command) return { version: 1, outcome: "unavailable", detail: command.showUnavailable };
 	return launchPane(command.show, origin, signal, processRuntime, live, target);
+}
+function outsideRex(): PaneDispatch {
+	return { version: 1, outcome: "unavailable", detail: OUTSIDE_REX };
+}
+function outsideRexNotice(level?: (level: RevealLevel) => void): string {
+	level?.("warning");
+	return OUTSIDE_REX;
 }
 type StoredTarget = Pick<SavedDocument, "documentId" | "revision">;
 function storedTarget({ documentId, revision }: SavedDocument): StoredTarget {
@@ -314,34 +315,18 @@ async function dispatchPaneArgv(
 		return { version: 1, outcome: "uncertain", detail: "Pane creation is unconfirmed. Do not retry automatically." };
 	}
 }
-async function launchWindow(
-	app: string,
-	request: string,
-	signal: AbortSignal,
-	processRuntime: RevealRuntime,
-): Promise<boolean> {
-	try {
-		signal.throwIfAborted();
-		await processRuntime.run("/usr/bin/open", ["-a", app, request], { timeout: 5000, maxBuffer: 8192, signal });
-		return true;
-	} catch (error) {
-		if (signal.aborted) throw error;
-		return false;
-	}
-}
 async function acceptanceOutcome(
 	saved: SavedDocument,
 	request: string,
 	signal: AbortSignal,
 	processRuntime: RevealRuntime,
-	pane?: PaneDispatch,
+	pane: PaneDispatch,
 ): Promise<RevealOutcome> {
 	try {
 		const accepted = await waitForAcceptance(request, signal, processRuntime.acceptanceMs ?? 5000);
 		signal.throwIfAborted();
 		return { ...saved, state: accepted ? "accepted" : "not-confirmed", request, pane };
-	} catch (error) {
-		if (signal.aborted && !pane) throw error;
+	} catch {
 		return { ...saved, state: "not-confirmed", request, pane };
 	}
 }
@@ -350,20 +335,14 @@ async function revealWithOrigin(
 	signal: AbortSignal,
 	processRuntime: RevealRuntime,
 	launchOrigin: LaunchOrigin | null,
-	presentation: Presentation,
 	live?: LiveConfig,
 ): Promise<RevealOutcome> {
 	signal.throwIfAborted();
-	const failed = (reason: "app-missing" | "app-incompatible" | "launch-failed", remedy: string): RevealOutcome => ({
-		...saved,
-		state: "reveal-failed",
-		reason,
-		remedy,
-	});
 	const app = readSettings({ agentDir: getAgentDir() }).values.app;
-	const status = await appStatus(app, presentation, live !== undefined);
+	const status = await appStatus(app, live !== undefined);
 	signal.throwIfAborted();
-	if (status) return failed(status, BUILD_REMEDY);
+	if (status) return { ...saved, state: "reveal-failed", reason: status, remedy: BUILD_REMEDY };
+	if (!launchOrigin) return { ...saved, state: "pane-unavailable", pane: outsideRex() };
 	const identity = await storeIdentity(saved.root);
 	signal.throwIfAborted();
 	if (identity !== saved.storeId) throw new Error("The local store identity changed. No document was opened.");
@@ -373,32 +352,21 @@ async function revealWithOrigin(
 	if (exact.revision.digest !== saved.digest)
 		throw new Error("The saved revision digest changed. No document was opened.");
 	const request = await store.writeOpenRequest(saved.documentId, saved.revision, launchOrigin);
-	let pane: PaneDispatch | undefined;
-	if (presentation === "pane") {
-		pane = await dispatchPane(app, request, launchOrigin, signal, processRuntime, live, storedTarget(saved));
-		if (pane.outcome !== "created")
-			return { ...saved, state: pane.outcome === "uncertain" ? "pane-uncertain" : "pane-unavailable", request, pane };
-		if (signal.aborted) return { ...saved, state: "pane-uncertain", request, pane };
-	} else if (!(await launchWindow(app, request, signal, processRuntime)))
-		return failed(
-			"launch-failed",
-			`Use /markdown window ${saved.documentId}; if the app is unavailable, run node extensions/markdown/native/build.mts.`,
-		);
+	const pane = await dispatchPane(app, request, launchOrigin, signal, processRuntime, live, storedTarget(saved));
+	if (pane.outcome !== "created")
+		return { ...saved, state: pane.outcome === "uncertain" ? "pane-uncertain" : "pane-unavailable", request, pane };
+	if (signal.aborted) return { ...saved, state: "pane-uncertain", request, pane };
 	return acceptanceOutcome(saved, request, signal, processRuntime, pane);
 }
 export async function openResponse(
 	response: ResponseSnapshot,
 	signal: AbortSignal,
 	gui = true,
-	presentation: Presentation = "pane",
 	live?: LiveConfig,
 	level?: (level: RevealLevel) => void,
 ): Promise<string> {
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
-	return revealNotice(
-		await materializeAndReveal(() => saveResponse(response, root), signal, { gui, presentation, live }),
-		level,
-	);
+	return revealNotice(await materializeAndReveal(() => saveResponse(response, root), signal, { gui, live }), level);
 }
 export async function openStored(
 	root: string,
@@ -409,7 +377,6 @@ export async function openStored(
 		runtime?: RevealRuntime;
 		storeId?: string;
 		pin?: PinnedRevision;
-		presentation?: Presentation;
 		live?: LiveConfig;
 		level?: (level: RevealLevel) => void;
 		/** Reports the stored document that this open showed or selected. */
@@ -427,7 +394,6 @@ export async function openStored(
 }
 export type RevealLevel = "info" | "warning" | "error";
 type EditorRevealOptions = {
-	presentation?: Presentation;
 	runtime?: RevealRuntime;
 	live?: LiveConfig;
 	level?: (level: RevealLevel) => void;
@@ -443,7 +409,7 @@ async function launchEditorPane(
 	const pane = await launchPane(argv, origin, signal, processRuntime, live, target);
 	if (pane.outcome === "uncertain" || signal.aborted)
 		return "Editor pane creation is unconfirmed. Do not retry automatically.";
-	return pane.outcome === "created" ? undefined : `${pane.detail} No separate window was selected.`;
+	return pane.outcome === "created" ? undefined : pane.detail;
 }
 type EditorReveal = { accepted: boolean; notice: string };
 async function revealEditor(
@@ -458,9 +424,8 @@ async function revealEditor(
 	const processRuntime = options.runtime ?? runtime;
 	signal.throwIfAborted();
 	const app = readSettings({ agentDir: getAgentDir() }).values.app;
-	const presentation = options.presentation ?? "pane";
 	if (options.live) {
-		const status = await appStatus(app, presentation, true);
+		const status = await appStatus(app, true);
 		signal.throwIfAborted();
 		if (status) throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
 	}
@@ -468,40 +433,22 @@ async function revealEditor(
 		app,
 		root,
 		intent,
-		presentation,
 		input,
 		intent === "scratchpad" || intent === "file" ? origin : undefined,
 	);
 	if ("showUnavailable" in command) throw new Error(command.showUnavailable);
-	if (presentation === "pane") {
-		const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live, target);
-		if (notice) {
-			options.level?.("warning");
-			return { accepted: false, notice };
-		}
-	} else {
-		const launch = await liveArguments(command.show, options.live, { origin: "operator", ...target });
-		try {
-			signal.throwIfAborted();
-			await processRuntime.run("/usr/bin/open", ["-n", "-a", app, "--args", ...launch.argv.slice(1)], {
-				timeout: 5000,
-				maxBuffer: 8192,
-				signal,
-			});
-			signal.throwIfAborted();
-		} catch (error) {
-			await launch.remove();
-			throw error;
-		}
+	const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live, target);
+	if (notice) {
+		options.level?.("warning");
+		return { accepted: false, notice };
 	}
-	return editorLaunchNotice(intent, input, signal, processRuntime, presentation, options.level);
+	return editorLaunchNotice(intent, input, signal, processRuntime, options.level);
 }
 async function editorLaunchNotice(
 	intent: EditorOpenIntent,
 	input: string | undefined,
 	signal: AbortSignal,
 	processRuntime: RevealRuntime,
-	presentation: Presentation,
 	level?: (level: RevealLevel) => void,
 ): Promise<EditorReveal> {
 	if ((intent === "edit" || intent === "copy") && input) {
@@ -516,13 +463,10 @@ async function editorLaunchNotice(
 	}
 	return {
 		accepted: false,
-		notice:
-			presentation === "pane"
-				? "Rex created the editor pane. Editor focus and readiness are not yet confirmed."
-				: "The editor window launch was requested. Editor focus and readiness are not yet confirmed.",
+		notice: "Rex created the editor pane. Editor focus and readiness are not yet confirmed.",
 	};
 }
-/** Shows a folder's files or changes in the reader, in a pane beside the session or in a window. */
+/** Shows a folder's files or changes in the reader, in a pane beside the session. */
 export async function openProject(
 	subject: ProjectSubject,
 	signal: AbortSignal,
@@ -531,41 +475,26 @@ export async function openProject(
 	const processRuntime = options.runtime ?? runtime;
 	signal.throwIfAborted();
 	const settings = readSettings({ agentDir: getAgentDir() }).values;
-	const presentation = options.presentation ?? "pane";
-	if (options.live && (await appStatus(settings.app, presentation, true)))
+	if (options.live && (await appStatus(settings.app, true)))
 		throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
 	const origin = await captureOrigin(signal, processRuntime);
-	const command = projectCommand(settings.app, settings.dir, presentation, projectArguments(subject), origin);
+	if (!origin) return outsideRexNotice(options.level);
+	const command = projectCommand(settings.app, settings.dir, projectArguments(subject), origin);
 	if ("showUnavailable" in command) throw new Error(command.showUnavailable);
 	const what = subject.view === "changes" ? "changes" : "files";
-	if (presentation === "pane") {
-		const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live);
-		if (notice) {
-			options.level?.("warning");
-			return notice;
-		}
-		return `Rex created a reader pane for the project ${what}. Readiness is not yet confirmed.`;
+	const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live);
+	if (notice) {
+		options.level?.("warning");
+		return notice;
 	}
-	const launch = await liveArguments(command.show, options.live, { origin: "operator" });
-	try {
-		signal.throwIfAborted();
-		await processRuntime.run("/usr/bin/open", ["-n", "-a", settings.app, "--args", ...launch.argv.slice(1)], {
-			timeout: 5000,
-			maxBuffer: 8192,
-			signal,
-		});
-		signal.throwIfAborted();
-	} catch (error) {
-		await launch.remove();
-		throw error;
-	}
-	return `The reader window for the project ${what} was requested. Readiness is not yet confirmed.`;
+	return `Rex created a reader pane for the project ${what}. Readiness is not yet confirmed.`;
 }
 /** Explicit client-local editor actions; none starts model work or sends conversation text. */
 export async function openScratchpad(signal: AbortSignal, options: EditorRevealOptions = {}): Promise<string> {
 	signal.throwIfAborted();
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
 	const origin = await captureOrigin(signal, options.runtime ?? runtime);
+	if (!origin) return outsideRexNotice(options.level);
 	return (await revealEditor(root, "scratchpad", undefined, signal, origin, options)).notice;
 }
 export async function openEditorFile(
@@ -578,6 +507,7 @@ export async function openEditorFile(
 		throw new Error("Edit file requires an explicit absolute path without control characters.");
 	const root = readSettings({ agentDir: getAgentDir() }).values.dir;
 	const origin = await captureOrigin(signal, options.runtime ?? runtime);
+	if (!origin) return outsideRexNotice(options.level);
 	return (await revealEditor(root, "file", path, signal, origin, options)).notice;
 }
 async function openEditorSelection(
@@ -589,6 +519,7 @@ async function openEditorSelection(
 	signal.throwIfAborted();
 	const [saved, origin] = await Promise.all([select(), captureOrigin(signal, options.runtime ?? runtime)]);
 	signal.throwIfAborted();
+	if (!origin) return { accepted: false, notice: outsideRexNotice(options.level) };
 	const store = new MarkdownStore(saved.root);
 	if ((await store.identity())?.storeId !== saved.storeId)
 		throw new Error("The selected store or revision changed. No editor was opened.");
@@ -632,13 +563,7 @@ export async function openEditorResponse(
 	return (await openEditorSelection(() => saveResponse(response, root), "copy", signal, options)).notice;
 }
 export function revealNotice(outcome: RevealOutcome, level?: (level: RevealLevel) => void): string {
-	level?.(
-		outcome.state === "saved" || outcome.state === "accepted"
-			? "info"
-			: outcome.state === "reveal-failed" && outcome.reason === "launch-failed"
-				? "error"
-				: "warning",
-	);
+	level?.(outcome.state === "saved" || outcome.state === "accepted" ? "info" : "warning");
 	const identity = `${outcome.documentId} revision ${outcome.revision}`;
 	const saved = outcome.newlySaved ? `Saved ${identity}.` : `Selected ${identity}.`;
 	if (outcome.state === "saved") return `${saved} No window was opened.`;
@@ -646,16 +571,12 @@ export function revealNotice(outcome: RevealOutcome, level?: (level: RevealLevel
 		const reason = {
 			"app-missing": "The reader app is missing",
 			"app-incompatible": "The reader app has an incompatible build",
-			"launch-failed": "The reader launch failed",
 		}[outcome.reason];
 		return `${saved} ${reason}. ${outcome.remedy}`;
 	}
-	if (outcome.state === "pane-unavailable")
-		return `${saved} ${outcome.pane.detail} For a separate Mac window, use /markdown window ${outcome.documentId}.`;
+	if (outcome.state === "pane-unavailable") return `${saved} ${outcome.pane.detail}`;
 	if (outcome.state === "pane-uncertain")
 		return `${saved} Pane creation is unconfirmed. Do not retry automatically or close an unconfirmed pane.`;
 	if (outcome.state === "accepted") return `Markdown Reader accepted ${identity}.`;
-	return outcome.pane
-		? `${saved} Rex confirmed pane creation, but the reader did not confirm acceptance within 5 seconds. Do not retry automatically.`
-		: `${saved} The reader did not confirm within 5 seconds. If no window appeared, run node extensions/markdown/native/build.mts.`;
+	return `${saved} Rex confirmed pane creation, but the reader did not confirm acceptance within 5 seconds. Do not retry automatically.`;
 }

@@ -6,15 +6,16 @@ import EditorFeature
 @Suite struct EditorLaunchInput {
     @Test func editorArgumentsAreExplicitAndBounded() throws {
         let scratch = try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "scratchpad"])
-        #expect(scratch.surface == .pane)
         #expect(scratch.intent == .scratchpad)
         #expect(scratch.input == nil)
         #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "relative", "--intent", "scratchpad"]) }
         #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "scratchpad", "/unexpected"]) }
-        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--surface", "window", "--store", "/store", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--surface", "pane", "--store", "/store", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "window", "--store", "/store", "--intent", "scratchpad"]) }
+        #expect(throws: (any Error).self) { try EditorLaunch.parse(["--store", "/store", "--intent", "scratchpad"]) }
         #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "edit"]) }
         let origin = String(decoding: try JSONEncoder().encode(LaunchOrigin(terminal: "Rex", bundleId: "com.superlogical.rex")), as: UTF8.self)
-        let withOrigin = try EditorLaunch.parse(["--surface", "window", "--store", "/store", "--intent", "file", "--origin", origin, "/source.md"])
+        let withOrigin = try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "file", "--origin", origin, "/source.md"])
         #expect(withOrigin.origin?.isUsable == true)
         #expect(throws: (any Error).self) { try EditorLaunch.parse(["--surface", "pane", "--store", "/store", "--intent", "edit", "--origin", origin, "/request.json"]) }
     }

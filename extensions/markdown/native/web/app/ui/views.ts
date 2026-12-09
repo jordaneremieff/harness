@@ -563,18 +563,17 @@
 						void ctx.hostCommand("newDraft");
 					}),
 				);
-				if (host.capabilities.returnFocus)
-					menu.append(
-						el("div", { class: "sep" }),
-						item(
-							"Return to terminal",
-							"terminal",
-							() => {
-								void ctx.hostCommand("returnFocus");
-							},
-							"esc",
-						),
-					);
+				menu.append(
+					el("div", { class: "sep" }),
+					item(
+						"Return to terminal",
+						"terminal",
+						() => {
+							void ctx.hostCommand("returnFocus");
+						},
+						"esc",
+					),
+				);
 			},
 			appearance() {
 				panel.replaceChildren();

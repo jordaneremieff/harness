@@ -113,7 +113,7 @@ private let imageTwo = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 2, 
 
     private func model(_ reference: DocumentReference) -> ReaderModel {
         ReaderModel(reference: reference, platform: ReaderPlatform(
-            copyText: { _ in }, openExternal: { _ in false }, reveal: { _ in },
+            copyText: { _ in }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) }
         ), state: ReadingStateStore(directory: nil), webRoot: ReaderHostFixture.root)
     }
@@ -416,7 +416,7 @@ Second paragraph, plain.
 @MainActor @Suite(.serialized) struct PassageCitations {
     private func reader(_ store: ReviewStore, _ pasteboard: Pasteboard) async -> (ReaderModel, NSWindow) {
         let model = ReaderModel(reference: store.reference, platform: ReaderPlatform(
-            copyText: { pasteboard.copies.append($0) }, openExternal: { _ in false }, reveal: { _ in },
+            copyText: { pasteboard.copies.append($0) }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) }
         ), state: ReadingStateStore(directory: nil), webRoot: ReaderHostFixture.root)
         _ = NSApplication.shared

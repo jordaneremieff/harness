@@ -107,7 +107,6 @@
 				outlineWidth: 240,
 				outlineOpen: true,
 			},
-			chrome: "pane",
 			live: true,
 		};
 	}

@@ -25,6 +25,21 @@ struct PaneLaunchInput {
         }
     }
 
+    @Test func aLaunchWithoutAPaneRequestOpensNoReader() {
+        let direct = LaunchMode.parse([])
+        guard case .direct = direct else {
+            Issue.record("A launch without arguments was not the direct launch")
+            return
+        }
+        #expect(!direct.isPane && !direct.isCheck && !direct.isAccessory)
+        for words in [["/srv/notes.md"], ["/srv/store/opens/selected.json"]] {
+            guard case .usage = LaunchMode.parse(words) else {
+                Issue.record("A file argument started a reader: \(words)")
+                continue
+            }
+        }
+    }
+
     @Test func acceptsDirectRevisionAndLiveConfigurationTogether() {
         let digest = "sha256:" + String(repeating: "a", count: 64)
         let words = ["--pane", "--store", "/store", "md-0123456789abcdef0123"]

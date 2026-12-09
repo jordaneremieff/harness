@@ -21,10 +21,6 @@
 		const messages: ReaderHostMessage[] = [],
 			sent: ReaderHostMessage[] = [],
 			inbound: ReaderHostMessage[] = [];
-		const capabilities: ReaderHostCapabilities = {
-			returnFocus: input.chrome === "pane",
-			windowChrome: String(input.chrome),
-		};
 		const emit = (type: string, fields: Fields = {}) => {
 			if (disposed) return false;
 			let message: ReaderHostMessage;
@@ -241,7 +237,6 @@
 			};
 		}
 		const host: ReaderMemoryHost = {
-			capabilities,
 			send,
 			request,
 			emit,

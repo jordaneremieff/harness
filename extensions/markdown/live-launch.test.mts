@@ -175,7 +175,7 @@ test("a reader reports a bounded boot failure without ever binding a view", { ti
 	assert.notEqual(await post(live, "/starting", start), 200);
 });
 for (const abort of [false, true])
-	test(`editor window releases its reservation on ${abort ? "cancellation" : "launch failure"}`, async (t) => {
+	test(`editor pane releases its reservation on ${abort ? "cancellation" : "an unavailable pane"}`, async (t) => {
 		await fixture(t);
 		const { bridge: host, live } = await bridge(t);
 		const controller = new AbortController();
@@ -186,21 +186,21 @@ for (const abort of [false, true])
 				if (String(args[0]).endsWith("/reserve")) controller.abort();
 				return response;
 			});
-		let opens = 0;
+		let dispatches = 0;
+		const origin = { version: 1, terminal: "Rex", application: { bundleId: "com.superlogical.rex" } };
 		const runtime: RevealRuntime = {
-			run: async (executable, _args, options) => {
-				if (executable !== "/usr/bin/open") return { stdout: "null" };
-				opens++;
+			run: async (_executable, args, options) => {
+				if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
+				dispatches++;
 				options.signal?.throwIfAborted();
-				throw new Error("Cannot open window");
+				return { stdout: JSON.stringify({ version: 1, outcome: "unavailable", detail: "No pane was created." }) };
 			},
 		};
-		await assert.rejects(
-			openScratchpad(controller.signal, { presentation: "window", runtime, live }),
-			abort ? { name: "AbortError" } : /Cannot open window/u,
-		);
+		const opening = openScratchpad(controller.signal, { runtime, live });
+		if (abort) await assert.rejects(opening, { name: "AbortError" });
+		else assert.equal(await opening, "No pane was created.");
 		assert.equal(host.pendingLaunches().length, 0);
-		assert.equal(opens, abort ? 0 : 1);
+		assert.equal(dispatches, abort ? 0 : 1);
 	});
 
 test("a bridge owns launch files after their caller loses its local lifetime symbol", { timeout: 10000 }, async (t) => {
@@ -338,7 +338,10 @@ test("pane and editor openers reserve operator launches only with the current re
 	const runtime: RevealRuntime = {
 		acceptanceMs: 5,
 		run: async (_exe, args, options) => {
-			if (args[1] === "capture") return { stdout: "null" };
+			if (args[1] === "capture")
+				return {
+					stdout: JSON.stringify({ version: 1, terminal: "Rex", application: { bundleId: "com.superlogical.rex" } }),
+				};
 			const payload = JSON.parse(options.input ?? "null");
 			const id = await consume(payload.argv, live);
 			assert.equal(host.pendingLaunches().find((p) => p.launchId === id)?.origin, "operator");

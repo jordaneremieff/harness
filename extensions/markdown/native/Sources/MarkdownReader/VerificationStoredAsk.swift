@@ -23,7 +23,7 @@ extension Context {
                                                                  token: "check", live: CollaborationConfiguration.paneProtocol,
                                                                  launchId: UUID().uuidString, conversation: "ordinary:check", hostPid: getpid()))
             defer { editor.collaboration?.stop() }
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             // The first prompt goes through the surface to native. The second waits until released, as a

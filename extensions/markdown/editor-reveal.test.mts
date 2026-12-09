@@ -72,23 +72,24 @@ test("New dispatches a fixed editor command beside the captured conversation wit
 	assert.equal(await new MarkdownStore(f.dir).identity(), undefined);
 });
 
-test("explicit file editing passes the literal absolute path to a new standalone process", async (t) => {
+test("explicit file editing passes the literal absolute path to the editor pane", async (t) => {
 	const f = await fixture(t);
 	const path = join(f.root, "notes $(no-shell); spaces.md");
 	await writeFile(path, "\uFEFFfirst\r\nsecond\n");
 	const before = await readFile(path);
-	const calls: string[][] = [];
+	const argv: string[][] = [];
 	const runtime: RevealRuntime = {
-		run: async (exe, args) => {
-			calls.push([exe, ...args]);
-			return { stdout: JSON.stringify(origin) };
+		run: async (_exe, args, options) => {
+			if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
+			argv.push(JSON.parse(options.input ?? "null").argv);
+			return { stdout: JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: {} }) };
 		},
 	};
-	await openEditorFile(path, new AbortController().signal, { runtime, presentation: "window" });
-	assert.equal(calls.length, 2);
-	assert.deepEqual(calls[1].slice(0, 5), ["/usr/bin/open", "-n", "-a", f.app, "--args"]);
-	assert.equal(calls[1].at(-1), path);
-	assert.ok(calls[1].includes("--origin"));
+	await openEditorFile(path, new AbortController().signal, { runtime });
+	assert.equal(argv.length, 1);
+	assert.deepEqual(argv[0].slice(1, 4), ["--editor", "--surface", "pane"]);
+	assert.equal(argv[0].at(-1), path);
+	assert.ok(argv[0].includes("--origin"));
 	assert.deepEqual(await readFile(path), before);
 	assert.equal(await new MarkdownStore(f.dir).identity(), undefined);
 });
@@ -196,25 +197,54 @@ test("an unconfirmed editor open does not report use of the selected revision", 
 });
 
 for (const state of ["unavailable", "stale", "uncertain"] as const)
-	test(`an editor pane ${state} result never retries or selects a separate window`, async (t) => {
+	test(`an editor pane ${state} result never retries or opens another target`, async (t) => {
 		await fixture(t);
 		let dispatches = 0;
 		const runtime: RevealRuntime = {
 			run: async (exe, args) => {
 				assert.equal(exe, process.execPath);
-				if (args[1] === "capture") return { stdout: "null" };
+				if (args[1] === "capture") return { stdout: JSON.stringify(origin) };
 				dispatches++;
 				return { stdout: JSON.stringify({ version: 1, outcome: state, detail: "No exact origin." }) };
 			},
 		};
 		const notice = await openScratchpad(new AbortController().signal, { runtime });
 		assert.equal(dispatches, 1);
-		assert.match(notice, state === "uncertain" ? /unconfirmed/u : /No separate window/u);
+		assert.equal(
+			notice,
+			state === "uncertain" ? "Editor pane creation is unconfirmed. Do not retry automatically." : "No exact origin.",
+		);
 	});
+
+test("outside Rex every editor action refuses in one sentence before it writes or dispatches anything", async (t) => {
+	const f = await fixture(t);
+	const store = new MarkdownStore(f.dir);
+	const published = await store.create({
+		title: "Published",
+		source: "Editable",
+		contentOrigin: { kind: "tool", capturedAt: "2026-01-01T00:00:00Z" },
+	});
+	const path = join(f.root, "notes.md");
+	await writeFile(path, "notes\n");
+	let dispatches = 0;
+	const runtime: RevealRuntime = {
+		run: async (_exe, args) => {
+			if (args[1] !== "capture") dispatches++;
+			return { stdout: "null" };
+		},
+	};
+	const refusal = "The Markdown reader opens only in a Rex pane, and this session has no Rex pane to open it beside.";
+	const signal = new AbortController().signal;
+	assert.equal(await openScratchpad(signal, { runtime }), refusal);
+	assert.equal(await openEditorFile(path, signal, { runtime }), refusal);
+	assert.equal(await openEditorStored(f.dir, published.document.id, "edit", signal, { runtime }), refusal);
+	assert.equal(dispatches, 0);
+	assert.deepEqual(await readdir(join(f.dir, "opens")), []);
+});
 
 test("old installed readers do not accept editor requests and cancelled actions never launch", async (t) => {
 	const f = await fixture(t, { contract: 1, pane: 1 });
-	assert.ok("showUnavailable" in editorCommand(f.app, f.dir, "scratchpad", "pane"));
+	assert.ok("showUnavailable" in editorCommand(f.app, f.dir, "scratchpad"));
 	let calls = 0;
 	const controller = new AbortController();
 	const runtime: RevealRuntime = {

@@ -33,7 +33,7 @@ extension CheckRunner {
         let workspace = EditorWorkspace(directory: scratch.appendingPathComponent("Drafts"), store: root)
         workspace.reading = model
         workspace.startCollaboration(live)
-        let surface = ReaderSurface(model: model, state: windows.state, chrome: "pane", workspace: workspace)
+        let surface = ReaderSurface(model: model, state: windows.state, workspace: workspace)
         let window = FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 800, height: 700), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false

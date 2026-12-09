@@ -258,24 +258,6 @@ function infoPlist(digest: string): string {
 		["NSHighResolutionCapable", "<true/>"],
 		["NSPrincipalClass", "<string>NSApplication</string>"],
 		["NSSupportsAutomaticTermination", "<false/>"],
-		[
-			"CFBundleDocumentTypes",
-			`<array>
-		<dict>
-			<key>CFBundleTypeName</key><string>Markdown document</string>
-			<key>CFBundleTypeRole</key><string>Viewer</string>
-			<key>LSHandlerRank</key><string>Alternate</string>
-			<key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
-			<key>CFBundleTypeExtensions</key><array><string>md</string><string>markdown</string></array>
-		</dict>
-		<dict>
-			<key>CFBundleTypeName</key><string>Markdown open request</string>
-			<key>CFBundleTypeRole</key><string>Viewer</string>
-			<key>LSHandlerRank</key><string>None</string>
-			<key>LSItemContentTypes</key><array><string>public.json</string></array>
-		</dict>
-	</array>`,
-		],
 	];
 	const body = entries.map(([key, value]) => `\t<key>${key}</key>\n\t${value}`).join("\n");
 	return `<?xml version="1.0" encoding="UTF-8"?>

@@ -7,18 +7,19 @@ import EditorFeature
 @Suite struct ProjectLaunchInput {
     @Test func projectArgumentsAreExplicitAndBounded() throws {
         let files = try ProjectLaunch.parse(["--surface", "pane", "--store", "/srv/store", "--root", "/srv/project"])
-        #expect(files.surface == .pane)
         #expect(files.subject.view == .files)
         #expect(files.subject.compareDefault)
-        let changes = try ProjectLaunch.parse(["--surface", "window", "--store", "/srv/store", "--root", "/srv/project",
+        let changes = try ProjectLaunch.parse(["--surface", "pane", "--store", "/srv/store", "--root", "/srv/project",
                                                "--compare", "branch:main...feature", "--path", "src/a.ts"])
         #expect(changes.subject.view == .changes)
         #expect(changes.subject.compare == .branch("main", "feature"))
         #expect(!changes.subject.compareDefault)
-        let line = try ProjectLaunch.parse(["--surface", "window", "--store", "/srv/store", "--root", "/srv/project", "--view", "files", "--path", "a.md", "--line", "12"])
+        let line = try ProjectLaunch.parse(["--surface", "pane", "--store", "/srv/store", "--root", "/srv/project", "--view", "files", "--path", "a.md", "--line", "12"])
         #expect(line.subject.line == 12)
         for bad in [
             ["--surface", "pane", "--store", "/srv/store", "--root", "relative"],
+            ["--surface", "window", "--store", "/srv/store", "--root", "/srv/p"],
+            ["--store", "/srv/store", "--root", "/srv/p"],
             ["--surface", "pane", "--store", "/srv/store", "--root", "/srv/p", "--root", "/srv/q"],
             ["--surface", "pane", "--store", "/srv/store", "--root", "/srv/p", "--compare", "commit:--upload-pack=x"],
             ["--surface", "pane", "--store", "/srv/store", "--root", "/srv/p", "--path", "../escape"],

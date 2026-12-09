@@ -16,9 +16,6 @@ public enum MacPlatform {
                 guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
                 return NSWorkspace.shared.open(url)
             },
-            reveal: { url in
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            },
             returnToTerminal: { origin in
                 await returnToTerminal(origin, helper: TerminalFocusHelper.fromBundle())
             },

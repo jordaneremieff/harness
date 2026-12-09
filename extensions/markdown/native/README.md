@@ -1,7 +1,8 @@
 # Markdown Reader (native Mac app)
 
-The reader uses the same bundled page in a terminal pane and a standalone Mac window.
-It uses the system WebKit with a non-persistent data store and accepts the first click
+The reader opens only inside a Rex terminal pane: `--pane`, `--editor` and `--project`
+launches. A launch without arguments, as from Finder, shows one alert that says the reader
+opens inside Rex and quits; the app registers no document types. It uses the system WebKit with a non-persistent data store and accepts the first click
 in an inactive window. The page owns the interface and edit history, not durable state.
 See the [Markdown extension](../README.md) for document types, tools and settings, and
 [Pane appearance](../../../docs/conventions/pane-appearance.md) for shared appearance.
@@ -307,8 +308,8 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
 - `--project-check --launch-file` checks the launch contract end to end. The file is
   `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
   where `argv` is the whole argument list after the binary path, as a caller builds it.
-  Each case goes through the parser that startup uses and opens in an offscreen project
-  window as startup does, without a conversation; the report records what the page shows
+  Each case goes through the parser that startup uses and opens offscreen as a project
+  pane does at startup, without a conversation; the report records what the page shows
   for each case. A missing or invalid file is a usage error with exit status 2.
   `node --test extensions/markdown/project-launch.test.mts` builds the cases with the
   extension's own command and show code; with `PI_MARKDOWN_CHECK_APP` naming a built app, it
@@ -344,22 +345,22 @@ For a live connection, add `--live <absolute configuration path>` as offered by 
 
 ## Project
 
-A project window or pane shows a folder on disk, usually a git checkout: Files (the tree and
+A project pane shows a folder on disk, usually a git checkout: Files (the tree and
 one file as numbered source) and Changes (a comparison, its changed files and one file's
 difference). The page is `web/project.html`; `build.json` records `projectOpen`, and the
 extension offers project subjects only when it is present.
 
 ```text
-MarkdownReader --project --surface pane|window --store <store directory> [--origin <JSON>]
+MarkdownReader --project --surface pane --store <store directory> [--origin <JSON>]
                --root <directory> [--view files|changes] [--path <relative path>] [--line <n>]
                [--compare uncommitted|staged|unstaged|commit:<rev>|range:<base>..<head>|branch:<base>...<head>]
                [--live <configuration>]
 ```
 
-Without `--live` the window has no conversation. With it, the window connects as an editor
+Without `--live` the pane has no conversation. With it, the pane connects as an editor
 pane does and reports a view of kind `project`; a navigation can name a project or a stored
-document, and the window swaps between them. File > Open Folder… (Shift-Command-O) opens a
-project window; the page's title menu offers the ten most recent roots, kept in
+document, and the pane swaps between them. File > Open Folder… (Shift-Command-O) shows the
+chosen folder in the pane; the page's title menu offers the ten most recent roots, kept in
 `Projects/recent.json` in the reader's state directory.
 
 **The panel tree.** Files and Changes show their panel as one folder tree: folders before
@@ -440,7 +441,7 @@ it and may try to fetch; the 5 s deadline then ends the call. An object that is 
 locally (`cat-file` reports it missing) shows as "Not available locally": the file and
 difference replies carry the state `unavailable` and an empty digest for that side.
 
-A Markdown file of the project opens in the same window as a local-file document. Its bar
+A Markdown file of the project opens in the same pane as a local-file document. Its bar
 then has a Back control (the document's `meta.back`, answered by the host command `back`),
 and ⌘[ and Escape in a pane also return to the project at that file.
 

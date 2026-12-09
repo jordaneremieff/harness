@@ -26,7 +26,7 @@ export function panelOperations(host: PanelHost): MarkdownOperations {
 			signal.throwIfAborted();
 			return editing
 				? reveal.openEditorResponse(response, signal, { live })
-				: reveal.openResponse(response, signal, true, "pane", live);
+				: reveal.openResponse(response, signal, true, live);
 		}
 		const { id, revision, digest } = row.document;
 		const { root, storeId } = row;

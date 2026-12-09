@@ -10,7 +10,6 @@ final class ProjectSurface: NSView {
     let page: ReaderWebPage
     let state: ReadingStateStore
     let platform: ReaderPlatform
-    let chrome: String
     /// The reader's state directory, which holds recent roots and Reviewed marks.
     let stateDirectory: URL
     private(set) var subject: ProjectSubject?
@@ -40,8 +39,8 @@ final class ProjectSurface: NSView {
     private var shownPath: String?
     private var shownCompare: ProjectCompare?
 
-    init(state: ReadingStateStore, platform: ReaderPlatform, chrome: String, stateDirectory: URL, webRoot: URL? = nil) {
-        self.state = state; self.platform = platform; self.chrome = chrome; self.stateDirectory = stateDirectory
+    init(state: ReadingStateStore, platform: ReaderPlatform, stateDirectory: URL, webRoot: URL? = nil) {
+        self.state = state; self.platform = platform; self.stateDirectory = stateDirectory
         page = ReaderWebPage(webRoot: webRoot ?? Bundle.main.resourceURL!.appendingPathComponent("web"), entry: "project.html")
         super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
         wantsLayer = true
@@ -148,7 +147,7 @@ final class ProjectSurface: NSView {
         if let head = repository?.git?.head { git["head"] = ["id": head.id, "short": head.short, "subject": head.subject] }
         let recent = ProjectRecents(directory: stateDirectory).roots().map { ["root": $0, "name": ($0 as NSString).lastPathComponent] }
         return ["v": ReaderBridgeCodec.envelopeVersion, "type": "project", "subject": subject.json, "title": name.isEmpty ? subject.root : name,
-                "rootDisplay": Self.display(subject.root), "git": git, "capabilities": ["chrome": chrome, "live": live],
+                "rootDisplay": Self.display(subject.root), "git": git, "capabilities": ["live": live],
                 "recent": recent, "reviewKey": ReaderBridgeCodec.projectReviewPrefix + subject.root]
     }
 

@@ -255,7 +255,7 @@ function nativeController() {
 test("the native entry refuses replacements until marked text and each submitted edit settle", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
 	const first = { ...api.fixtures.document("abc"), v: 4, type: "document" },
-		second = { ...api.fixtures.document("next"), v: 4, type: "document", chrome: "window" };
+		second = { ...api.fixtures.document("next"), v: 4, type: "document" };
 	assert.equal(host.receive(first), true);
 	let installed = 0;
 	c.on("document", () => installed++);
@@ -283,7 +283,6 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(host.receive({ ...ack, presentation: second.presentation, generation: 2 }), true);
 	assert.equal(host.receive(second), false);
 	assert.equal(c.doc?.source, "ABc");
-	assert.equal(host.capabilities.windowChrome, "pane");
 	assert.equal(installed, 0);
 	assert.equal(
 		host.receive({
@@ -299,7 +298,6 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(sent.findLast((m) => m.type === "state")?.editingPending, false);
 	assert.equal(host.receive(second), true);
 	assert.equal(c.doc?.source, "next");
-	assert.equal(host.capabilities.windowChrome, "window");
 	assert.equal(installed, 1);
 	c.dispose();
 	host.dispose();

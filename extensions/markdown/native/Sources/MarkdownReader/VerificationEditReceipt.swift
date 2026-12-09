@@ -12,7 +12,7 @@ extension Context {
             let directory = workspace.appendingPathComponent("receipt-drafts")
             let model = ReaderModel(reference: .file(path: directory.path), platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: directory, store: nil)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             editor.add(DraftRecord(source: source))

@@ -178,9 +178,9 @@ final class ProjectCheckSession {
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
         let model = ReaderModel(reference: .file(path: "project:" + fixture.root), platform: platform, state: state)
-        let surface = ReaderSurface(model: model, state: state, chrome: "window", workspace: workspace,
+        let surface = ReaderSurface(model: model, state: state, workspace: workspace,
                                     draftDirectory: directory.appendingPathComponent("Drafts"))
-        let project = ProjectSurface(state: state, platform: platform, chrome: "window", stateDirectory: directory)
+        let project = ProjectSurface(state: state, platform: platform, stateDirectory: directory)
         project.live = workspace?.collaboration != nil
         let container = ProjectContainer(document: surface, project: project)
         // The panel holds the container itself, so that real events reach both pages.
@@ -2173,10 +2173,9 @@ struct ProjectLaunchVerification {
         }
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
-        let chrome = project.surface.rawValue
         let model = ReaderModel(reference: .file(path: "project:" + project.subject.root), platform: platform, state: state)
-        let surface = ReaderSurface(model: model, state: state, chrome: chrome, draftDirectory: directory.appendingPathComponent("Drafts"))
-        let projectSurface = ProjectSurface(state: state, platform: platform, chrome: chrome, stateDirectory: directory)
+        let surface = ReaderSurface(model: model, state: state, draftDirectory: directory.appendingPathComponent("Drafts"))
+        let projectSurface = ProjectSurface(state: state, platform: platform, stateDirectory: directory)
         projectSurface.origin = project.origin
         let container = ProjectContainer(document: surface, project: projectSurface)
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),
@@ -2199,8 +2198,7 @@ struct ProjectLaunchVerification {
             """)) as? [String] ?? []
             var actual: [String: Any] = ["accepted": accepted, "view": dom.first ?? "", "placeState": dom.count > 1 ? dom[1] : "",
                                          "location": dom.count > 2 ? dom[2] : "",
-                                         "fileLines": Int(dom.count > 3 ? dom[3] : "") ?? 0, "diffRows": Int(dom.count > 4 ? dom[4] : "") ?? 0,
-                                         "surface": project.surface.rawValue]
+                                         "fileLines": Int(dom.count > 3 ? dom[3] : "") ?? 0, "diffRows": Int(dom.count > 4 ? dom[4] : "") ?? 0]
             let shown = projectSurface.view?.project
             actual["path"] = shown?.path
             actual["compareKind"] = shown?.compare?.kind

@@ -52,7 +52,7 @@ struct LibraryQueries {
     private func reader(_ state: ReadingStateStore) -> ReaderModel {
         _ = NSApplication.shared
         return ReaderModel(reference: .file(path: "library-host"), platform: ReaderPlatform(
-            copyText: { _ in }, openExternal: { _ in false }, reveal: { _ in },
+            copyText: { _ in }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) }
         ), state: state, webRoot: ReaderHostFixture.root)
     }

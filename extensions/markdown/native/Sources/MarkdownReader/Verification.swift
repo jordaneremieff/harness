@@ -421,7 +421,7 @@ struct Context {
                      "provenance": "Offscreen check", "capturedSource": false] as [String: Any],
             "source": "Security check", "blocks": [["key": "check-probe", "start": 0, "end": 14, "type": "paragraph", "html": html]],
             "headings": [], "settings": ["zoom": ReaderZoom.shared.payload, "codeWrap": false, "appearance": "system", "outlineWidth": 200, "outlineOpen": false] as [String: Any],
-            "chrome": "pane", "live": false,
+            "live": false,
         ])
     }
 
@@ -578,7 +578,7 @@ struct Context {
             try Data(original.utf8).write(to: file)
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("reading-edit-drafts"))
+            let surface = ReaderSurface(model: model, state: state, draftDirectory: workspace.appendingPathComponent("reading-edit-drafts"))
             defer { withExtendedLifetime(surface) {} }
             keep.append(readerWindow(model))
             await model.open(origin: nil)
@@ -631,7 +631,7 @@ struct Context {
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: store.reference(id), platform: CheckRunner.platform(), state: state)
             model.followsLatest = false
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("shortcut-drafts"))
+            let surface = ReaderSurface(model: model, state: state, draftDirectory: workspace.appendingPathComponent("shortcut-drafts"))
             defer { withExtendedLifetime(surface) {} }
             keep.append(readerWindow(model))
             await model.open(revision: 1, origin: nil)
@@ -698,7 +698,7 @@ struct Context {
             try store.write(id, revision: 1, source: original)
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: store.reference(id), platform: CheckRunner.platform(), state: state)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane",
+            let surface = ReaderSurface(model: model, state: state,
                                         draftDirectory: workspace.appendingPathComponent("published-undo-drafts"))
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
@@ -760,7 +760,7 @@ struct Context {
             try store.write(id, revision: 1, source: original)
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: store.reference(id), platform: CheckRunner.platform(), state: state)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane",
+            let surface = ReaderSurface(model: model, state: state,
                                         draftDirectory: workspace.appendingPathComponent("field-keys-drafts"))
             defer { withExtendedLifetime(surface) {} }
             let window = CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700, focused: true)
@@ -814,7 +814,7 @@ struct Context {
             try Data("# Escape\n\nA paragraph to open.\n".utf8).write(to: file)
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane",
+            let surface = ReaderSurface(model: model, state: state,
                                         draftDirectory: workspace.appendingPathComponent("escape-drafts"))
             var returned = 0
             surface.onReturnFocus = { returned += 1 }
@@ -865,7 +865,7 @@ struct Context {
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("panels-drafts"), store: nil)
             editor.add(DraftRecord(source: source))
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             let document = try await prepareActiveDraft(editor, on: model, source: source)
@@ -1538,7 +1538,7 @@ struct Context {
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("ask-open-drafts"), store: nil)
             editor.add(DraftRecord(source: source))
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             let document = try await prepareActiveDraft(editor, on: model, source: source)
@@ -1667,7 +1667,7 @@ struct Context {
                 let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
                 let editor = EditorWorkspace(directory: workspace.appendingPathComponent("place-\(index)-drafts"), store: nil)
                 editor.add(DraftRecord(source: source))
-                let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+                let surface = ReaderSurface(model: model, state: state, workspace: editor)
                 defer { withExtendedLifetime(surface) {} }
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: scenario.0, height: 760))
                 let document = try await prepareActiveDraft(editor, on: model, source: source)
@@ -1753,7 +1753,7 @@ struct Context {
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("place-source-drafts"), store: nil)
             editor.add(DraftRecord(source: source))
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 452, height: 760))
             let document = try await prepareActiveDraft(editor, on: model, source: source)
@@ -1975,7 +1975,7 @@ struct Context {
                 let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
                 let editor = EditorWorkspace(directory: workspace.appendingPathComponent("page-menu-\(Int(width))-drafts"), store: nil)
                 editor.add(DraftRecord(source: source))
-                let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+                let surface = ReaderSurface(model: model, state: state, workspace: editor)
                 defer { withExtendedLifetime(surface) {} }
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: width, height: 760))
                 let document = try await prepareActiveDraft(editor, on: model, source: source)
@@ -2107,7 +2107,7 @@ struct Context {
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("real-input-drafts"), store: nil)
             editor.add(DraftRecord(source: source))
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             let window = CheckRunner.offscreenWindow(page: model.page, width: 700, height: 760, focused: true)
             keep.append(window)
@@ -2231,7 +2231,7 @@ struct Context {
                 let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
                 let editor = EditorWorkspace(directory: workspace.appendingPathComponent("strip-\(Int(width))-\(inSource)-drafts"), store: nil)
                 editor.add(DraftRecord(source: source))
-                let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+                let surface = ReaderSurface(model: model, state: state, workspace: editor)
                 defer { withExtendedLifetime(surface) {} }
                 let window = CheckRunner.offscreenWindow(page: model.page, width: width, height: 760, focused: true)
                 keep.append(window)
@@ -2331,7 +2331,7 @@ struct Context {
             let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("triple-click-drafts"), store: nil)
             editor.add(DraftRecord(source: source))
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             let window = CheckRunner.offscreenWindow(page: model.page, width: 775, height: 880, focused: true)
             keep.append(window)
@@ -2431,7 +2431,7 @@ struct Context {
                 let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
                 let editor = EditorWorkspace(directory: workspace.appendingPathComponent("typing-\(index)-drafts"), store: nil)
                 editor.add(DraftRecord(source: source))
-                let owner = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+                let owner = ReaderSurface(model: model, state: state, workspace: editor)
                 defer { withExtendedLifetime(owner) {} }
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
                 try await prepareActiveDraft(editor, on: model, source: source)
@@ -2884,7 +2884,7 @@ struct Context {
                 let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
                 let editor = EditorWorkspace(directory: workspace.appendingPathComponent("wide-blocks-\(index)-drafts"), store: nil)
                 editor.add(DraftRecord(source: source))
-                let owner = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+                let owner = ReaderSurface(model: model, state: state, workspace: editor)
                 defer { withExtendedLifetime(owner) {} }
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: width, height: 800))
                 try await prepareActiveDraft(editor, on: model, source: source)

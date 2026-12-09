@@ -35,7 +35,7 @@ private final class Copies {
 @MainActor @Suite(.serialized) struct ImageInspections {
     private func reader(_ store: ReviewStore, copies: Copies = Copies()) async -> (ReaderModel, NSWindow) {
         let model = ReaderModel(reference: store.reference, platform: ReaderPlatform(
-            copyText: { copies.texts.append($0) }, openExternal: { _ in false }, reveal: { _ in },
+            copyText: { copies.texts.append($0) }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) }
         ), state: ReadingStateStore(directory: nil), webRoot: ReaderHostFixture.root)
         _ = NSApplication.shared

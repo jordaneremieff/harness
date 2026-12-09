@@ -15,7 +15,6 @@ declare global {
 		map?: [number, number, number, number][];
 	}
 	interface ReaderCoreHost {
-		readonly capabilities: { returnFocus: boolean; windowChrome: string };
 		on(type: string, handler: (message: unknown) => unknown): () => void;
 		send(type: string, fields?: Record<string, unknown>): void;
 		request(type: string, fields?: Record<string, unknown>): Promise<unknown>;

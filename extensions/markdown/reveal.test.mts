@@ -21,10 +21,19 @@ const revealSaved = (
 	saved: Awaited<ReturnType<Parameters<typeof materializeAndReveal>[0]>>,
 	signal: AbortSignal,
 	runtime: RevealRuntime,
-	presentation: "pane" | "window" = "window",
-) => materializeAndReveal(async () => saved, signal, { gui: true, runtime, presentation });
+) => materializeAndReveal(async () => saved, signal, { gui: true, runtime });
+const paneReceipt = { placement: "opaque receipt from the terminal-pane contract" };
+const paneOrigin = {
+	version: 1,
+	terminal: "Rex",
+	application: { bundleId: "com.superlogical.rex" },
+	exact: { opaque: "captured locally" },
+};
+const created = JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: paneReceipt });
+/** The open request that a terminal-pane dispatch names as the reader's argument. */
+const dispatchedRequest = (options: { input?: string }) => JSON.parse(options.input ?? "null").argv[2] as string;
 
-async function fixture(build: unknown = { contract: 1 }) {
+async function fixture(build: unknown = { contract: 1, pane: 1, paneOpenRequest: 1 }) {
 	const root = await mkdtemp(join(tmpdir(), "markdown-reveal-"));
 	const app = join(root, "client", "Reader.app");
 	const resources = join(app, "Contents", "Resources");
@@ -44,7 +53,7 @@ async function fixture(build: unknown = { contract: 1 }) {
 		acceptanceMs: 5,
 		run: async (executable, args) => {
 			calls.push({ executable, args });
-			return { stdout: "null" };
+			return { stdout: args[1] === "capture" ? JSON.stringify(paneOrigin) : created };
 		},
 	};
 	return {
@@ -70,7 +79,6 @@ test("stored reader references require a successful selection or confirmed open"
 	const notConfirmed = await openStored(f.store.root, f.saved.documentId, signal, {
 		gui: true,
 		runtime: f.runtime,
-		presentation: "window",
 		used,
 	});
 	assert.match(notConfirmed, /reader did not confirm/u);
@@ -79,36 +87,26 @@ test("stored reader references require a successful selection or confirmed open"
 	assert.deepEqual(uses, [f.saved.documentId]);
 });
 
-test("reveal opens the client app for a host-store document with pinned identity and request-only origin", async () => {
+test("the open request alone carries the terminal origin; another store identity is refused", async () => {
 	const f = await fixture();
 	try {
-		const origin = {
-			version: 1,
-			terminal: "Rex",
-			application: { bundleId: "com.superlogical.rex" },
-			exact: { opaque: "target" },
-		};
+		let request = "";
 		const runtime: RevealRuntime = {
 			...f.runtime,
-			run: async (exe, args) => {
-				f.calls.push({ executable: exe, args });
-				return { stdout: JSON.stringify(origin) };
+			run: async (_exe, args, options) => {
+				if (args[1] === "capture") return { stdout: JSON.stringify(paneOrigin) };
+				request = dispatchedRequest(options);
+				return { stdout: created };
 			},
 		};
 		const result = await revealSaved(f.saved, new AbortController().signal, runtime);
 		assert.equal(result.state, "not-confirmed");
-		assert.equal(f.calls[0].executable, process.execPath);
-		assert.match(f.calls[0].args[0], /extensions\/rex\/terminal-origin\.ts$/u);
-		assert.equal(f.calls[0].args[1], "capture");
-		assert.equal(f.calls[1].executable, "/usr/bin/open");
-		assert.deepEqual(f.calls[1].args.slice(0, 2), ["-a", f.app]);
-		assert.equal(f.calls[1].args.length, 3);
-		const request = JSON.parse(await readFile(f.calls[1].args[2], "utf8"));
-		assert.deepEqual(request.launchOrigin, origin);
-		assert.equal(request.document, f.saved.documentId);
-		assert.equal(request.revision, 1);
-		assert.equal(request.storeId, f.saved.storeId);
-		assert.equal(request.digest, f.saved.digest);
+		const envelope = JSON.parse(await readFile(request, "utf8"));
+		assert.deepEqual(envelope.launchOrigin, paneOrigin);
+		assert.equal(envelope.document, f.saved.documentId);
+		assert.equal(envelope.revision, 1);
+		assert.equal(envelope.storeId, f.saved.storeId);
+		assert.equal(envelope.digest, f.saved.digest);
 		assert.equal("launchOrigin" in (await f.store.get(f.saved.documentId)).revision, false);
 		await assert.rejects(selectStored(f.store.root, f.saved.documentId, "0".repeat(32)), /differs/u);
 		await assert.rejects(
@@ -119,14 +117,6 @@ test("reveal opens the client app for a host-store document with pinned identity
 		await f.cleanup();
 	}
 });
-const paneReceipt = { placement: "opaque receipt from the terminal-pane contract" };
-const paneOrigin = {
-	version: 1,
-	terminal: "Rex",
-	application: { bundleId: "com.superlogical.rex" },
-	exact: { opaque: "captured locally" },
-};
-
 test("default reveal dispatches one literal pinned request through the terminal-pane contract", async () => {
 	const f = await fixture({ contract: 1, pane: 1, paneOpenRequest: 1 });
 	try {
@@ -161,9 +151,9 @@ test("default reveal dispatches one literal pinned request through the terminal-
 				return { stdout: JSON.stringify({ version: 1, outcome: "created", detail: "Created.", receipt: paneReceipt }) };
 			},
 		};
-		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime, "pane");
+		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime);
 		assert.equal(outcome.state, "accepted");
-		if (outcome.state === "accepted") assert.deepEqual(outcome.pane?.receipt, paneReceipt);
+		if (outcome.state === "accepted") assert.deepEqual(outcome.pane.receipt, paneReceipt);
 		assert.equal(calls.length, 2);
 		assert.ok(requestPath);
 	} finally {
@@ -171,39 +161,64 @@ test("default reveal dispatches one literal pinned request through the terminal-
 	}
 });
 
-for (const mode of ["missing-origin", "stale", "uncertain", "timeout", "malformed", "abort"] as const)
-	test(`pane ${mode} never retries or falls back to a Mac window`, async () => {
-		const f = await fixture({ contract: 1, pane: 1, paneOpenRequest: 1 });
+for (const mode of ["unavailable", "stale", "uncertain", "timeout", "malformed", "abort"] as const)
+	test(`pane ${mode} never retries or opens another target`, async () => {
+		const f = await fixture();
 		try {
 			const controller = new AbortController();
 			let dispatches = 0;
-			const captured = mode === "missing-origin" ? null : paneOrigin;
-			const output = {
-				version: 1,
-				outcome: mode === "missing-origin" ? "unavailable" : mode,
-				detail: "No confirmed placement.",
-				receipt: paneReceipt,
-			};
+			const output = { version: 1, outcome: mode, detail: "No confirmed placement.", receipt: paneReceipt };
 			const runtime: RevealRuntime = {
 				...f.runtime,
-				run: async (exe, args, options) => {
+				run: async (exe, args) => {
 					assert.equal(exe, process.execPath);
-					if (args[1] === "capture") return { stdout: JSON.stringify(captured) };
+					if (args[1] === "capture") return { stdout: JSON.stringify(paneOrigin) };
 					dispatches++;
-					if (mode === "missing-origin") assert.equal(JSON.parse(options.input ?? "null").origin, null);
 					if (mode === "abort") controller.abort();
 					if (["timeout", "abort"].includes(mode)) throw new Error("dispatch interrupted");
 					if (mode === "malformed") return { stdout: "not JSON" };
 					return { stdout: JSON.stringify(output) };
 				},
 			};
-			const outcome = await revealSaved(f.saved, controller.signal, runtime, "pane");
-			assert.equal(outcome.state, ["missing-origin", "stale"].includes(mode) ? "pane-unavailable" : "pane-uncertain");
+			const outcome = await revealSaved(f.saved, controller.signal, runtime);
+			assert.equal(outcome.state, ["unavailable", "stale"].includes(mode) ? "pane-unavailable" : "pane-uncertain");
 			assert.equal(dispatches, 1);
 			if (outcome.state === "pane-uncertain" && mode === "uncertain")
 				assert.deepEqual(outcome.pane.receipt, paneReceipt);
+			if (outcome.state === "pane-unavailable")
+				assert.equal(revealNotice(outcome), `Selected ${f.saved.documentId} revision 1. No confirmed placement.`);
 			assert.equal((await f.store.get(f.saved.documentId)).source, "Exact saved Markdown");
 			assert.equal((await readdir(join(f.store.root, "opens"))).length, 1);
+		} finally {
+			await f.cleanup();
+		}
+	});
+
+for (const capture of ["null", "failed"] as const)
+	test(`outside Rex (origin ${capture}) the reveal refuses in one sentence and writes no request`, async () => {
+		const f = await fixture();
+		try {
+			let dispatches = 0;
+			const runtime: RevealRuntime = {
+				...f.runtime,
+				run: async (_exe, args) => {
+					if (args[1] !== "capture") dispatches++;
+					if (capture === "failed") throw new Error("missing helper");
+					return { stdout: "null" };
+				},
+			};
+			const outcome = await revealSaved(f.saved, new AbortController().signal, runtime);
+			assert.equal(outcome.state, "pane-unavailable");
+			assert.equal(dispatches, 0);
+			assert.deepEqual(await readdir(join(f.store.root, "opens")), []);
+			let level = "";
+			assert.equal(
+				revealNotice(outcome, (value) => {
+					level = value;
+				}),
+				`Selected ${f.saved.documentId} revision 1. The Markdown reader opens only in a Rex pane, and this session has no Rex pane to open it beside.`,
+			);
+			assert.equal(level, "warning");
 		} finally {
 			await f.cleanup();
 		}
@@ -222,7 +237,7 @@ test("pane creation without native request consumption remains unconfirmed", asy
 				),
 			}),
 		};
-		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime, "pane");
+		const outcome = await revealSaved(f.saved, new AbortController().signal, runtime);
 		assert.equal(outcome.state, "not-confirmed");
 		assert.match(revealNotice(outcome), /pane creation, but the reader did not confirm acceptance/u);
 	} finally {
@@ -233,7 +248,7 @@ test("pane creation without native request consumption remains unconfirmed", asy
 test("missing pinned native capability refuses pane launch without an unpinned substitute", async () => {
 	const f = await fixture({ contract: 1, pane: 1, paneOpen: 1 });
 	try {
-		const outcome = await revealSaved(f.saved, new AbortController().signal, f.runtime, "pane");
+		const outcome = await revealSaved(f.saved, new AbortController().signal, f.runtime);
 		assert.equal(outcome.state, "reveal-failed");
 		if (outcome.state === "reveal-failed") assert.equal(outcome.reason, "app-incompatible");
 		assert.equal(f.calls.length, 1);
@@ -256,17 +271,17 @@ test("a missing published directory under the expected store is not locally avai
 		await f.cleanup();
 	}
 });
-test("a successful open with a failed acceptance watch remains not-confirmed", async () => {
+test("a created pane with a failed acceptance watch remains not-confirmed", async () => {
 	const f = await fixture();
 	try {
 		const result = await revealSaved(f.saved, new AbortController().signal, {
 			...f.runtime,
-			run: async (exe, args) => {
-				if (exe === "/usr/bin/open") await rm(dirname(args[2]), { recursive: true });
+			run: async (exe, args, options) => {
+				if (args[1] === "split") await rm(dirname(dispatchedRequest(options)), { recursive: true });
 				return f.runtime.run(exe, args, { timeout: 1000, maxBuffer: 8192 });
 			},
 		});
-		assert.equal(f.calls.filter((call) => call.executable === "/usr/bin/open").length, 1);
+		assert.equal(f.calls.filter((call) => call.args[1] === "split").length, 1);
 		assert.equal(result.state, "not-confirmed");
 		assert.equal((await f.store.get(f.saved.documentId)).source, "Exact saved Markdown");
 	} finally {
@@ -310,7 +325,7 @@ test("stale before save starts no process; stale after save never launches the r
 		await f.cleanup();
 	}
 });
-test("stale after origin capture never invokes open", async () => {
+test("stale after origin capture never dispatches a pane", async () => {
 	const f = await fixture();
 	try {
 		const controller = new AbortController();
@@ -330,21 +345,15 @@ test("stale after origin capture never invokes open", async () => {
 		await f.cleanup();
 	}
 });
-test("missing, incompatible and failed launch retain saved source", async () => {
-	for (const [build, failure, expected] of [
-		[null, false, "app-missing"],
-		[{ contract: 2 }, false, "app-incompatible"],
-		[{ contract: 1 }, true, "launch-failed"],
+test("a missing or incompatible app retains saved source", async () => {
+	for (const [build, expected] of [
+		[null, "app-missing"],
+		[{ contract: 2 }, "app-incompatible"],
+		[{ contract: 1 }, "app-incompatible"],
 	] as const) {
 		const f = await fixture(build);
 		try {
-			const result = await revealSaved(f.saved, new AbortController().signal, {
-				...f.runtime,
-				run: async (exe) => {
-					if (failure && exe === "/usr/bin/open") throw new Error("launch failed");
-					return { stdout: "null" };
-				},
-			});
+			const result = await revealSaved(f.saved, new AbortController().signal, f.runtime);
 			assert.equal(result.state, "reveal-failed");
 			if (result.state === "reveal-failed") {
 				assert.equal(result.reason, expected);
@@ -352,26 +361,16 @@ test("missing, incompatible and failed launch retain saved source", async () => 
 				assert.match(revealNotice(result), /^Selected md-[a-f0-9]{20} revision 1\. The reader/u);
 				assert.match(revealNotice({ ...result, newlySaved: true }), /^Saved md-[a-f0-9]{20} revision 1\. The reader/u);
 			}
+			assert.equal(f.calls.filter((call) => call.args[1] === "split").length, 0);
 			assert.equal((await f.store.get(f.saved.documentId)).source, "Exact saved Markdown");
 		} finally {
 			await f.cleanup();
 		}
 	}
 });
-test("origin capture failure does not block reveal; reader acceptance and headless save remain distinct", async () => {
+test("headless save starts no process and stays distinct from reader acceptance", async () => {
 	const f = await fixture();
 	try {
-		const result = await revealSaved(f.saved, new AbortController().signal, {
-			...f.runtime,
-			run: async (exe, args) => {
-				if (exe === process.execPath) throw new Error("missing helper");
-				assert.equal(JSON.parse(await readFile(args[2], "utf8")).launchOrigin, null);
-				await rm(args[2]);
-				return f.runtime.run(exe, args, { timeout: 1000, maxBuffer: 8192 });
-			},
-		});
-		assert.equal(result.state, "accepted");
-		const before = f.calls.length;
 		assert.equal(
 			(
 				await materializeAndReveal(async () => f.saved, new AbortController().signal, {
@@ -381,7 +380,7 @@ test("origin capture failure does not block reveal; reader acceptance and headle
 			).state,
 			"saved",
 		);
-		assert.equal(f.calls.length, before);
+		assert.equal(f.calls.length, 0);
 		assert.equal(readLaunchOrigin({ version: 1, terminal: "Rex", application: { bundleId: "untrusted" } }), null);
 	} finally {
 		await f.cleanup();
@@ -395,15 +394,15 @@ test("origin capture starts alongside saving and both finish before the request"
 		let captureStarted = false;
 		const runtime: RevealRuntime = {
 			...f.runtime,
-			run: async (exe, args) => {
-				if (exe === process.execPath) {
+			run: async (_exe, args, options) => {
+				if (args[1] === "capture") {
 					captureStarted = true;
 					return new Promise((resolve) => {
 						finishOrigin = resolve;
 					});
 				}
-				await rm(args[2]);
-				return f.runtime.run(exe, args, { timeout: 1000, maxBuffer: 8192 });
+				await rm(dispatchedRequest(options));
+				return { stdout: created };
 			},
 		};
 		const pending = materializeAndReveal(
@@ -414,12 +413,12 @@ test("origin capture starts alongside saving and both finish before the request"
 				});
 			},
 			new AbortController().signal,
-			{ gui: true, runtime, presentation: "window" },
+			{ gui: true, runtime },
 		);
 		finishSave(f.saved);
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		assert.deepEqual(await readdir(join(f.store.root, "opens")), []);
-		finishOrigin({ stdout: "null" });
+		finishOrigin({ stdout: JSON.stringify(paneOrigin) });
 		const accepted = await pending;
 		assert.equal(accepted.state, "accepted");
 		assert.equal(revealNotice(accepted), `Markdown Reader accepted ${f.saved.documentId} revision 1.`);
@@ -432,8 +431,13 @@ test("origin capture starts alongside saving and both finish before the request"
 			`Saved ${f.saved.documentId} revision 1. No window was opened.`,
 		);
 		assert.match(
-			revealNotice({ ...f.saved, state: "not-confirmed", request: "unused" }),
-			/did not confirm within 5 seconds\. If no window appeared, run node extensions\/markdown\/native\/build\.mts/u,
+			revealNotice({
+				...f.saved,
+				state: "not-confirmed",
+				request: "unused",
+				pane: { version: 1, outcome: "created", detail: "Created." },
+			}),
+			/Rex confirmed pane creation, but the reader did not confirm acceptance within 5 seconds\./u,
 		);
 	} finally {
 		await f.cleanup();
@@ -486,12 +490,12 @@ test("origin capture that uses the helper's whole child deadline still reaches t
 		let launchOrigin: unknown;
 		const runtime: RevealRuntime = {
 			...f.runtime,
-			run: (executable, args, options) =>
+			run: (_executable, args, options) =>
 				new Promise((resolve, reject) => {
-					if (executable !== process.execPath) {
-						void readFile(args[2], "utf8").then((text) => {
+					if (args[1] === "split") {
+						void readFile(dispatchedRequest(options), "utf8").then((text) => {
 							launchOrigin = JSON.parse(text).launchOrigin;
-							resolve({ stdout: "" });
+							resolve({ stdout: created });
 						}, reject);
 						return;
 					}

@@ -9,10 +9,6 @@ declare global {
 		[key: string]: unknown;
 	}
 	interface ReaderHost extends ReaderCoreHost {}
-	interface ReaderHostCapabilities {
-		returnFocus: boolean;
-		windowChrome: string;
-	}
 	interface ReaderMirror {
 		readonly originalSource: string;
 		source: string;

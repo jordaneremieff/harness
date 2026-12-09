@@ -90,17 +90,17 @@ test("only an app that declares project launches receives one", () => {
 		const manifest = (fields: object) =>
 			writeFileSync(join(resources, "build.json"), JSON.stringify({ contract: 1, pane: 1, ...fields }));
 		manifest({});
-		const old = projectCommand(app, "/srv/store", "pane", ["--root", "/srv/code", "--view", "files"]);
+		const old = projectCommand(app, "/srv/store", ["--root", "/srv/code", "--view", "files"]);
 		assert.ok("showUnavailable" in old, "an older app is never sent --project");
 		manifest({ projectOpen: 1 });
-		const command = projectCommand(app, "/srv/store", "window", ["--root", "/srv/code", "--view", "files"], {
+		const command = projectCommand(app, "/srv/store", ["--root", "/srv/code", "--view", "files"], {
 			kind: "x",
 		});
 		assert.ok("show" in command);
 		assert.deepEqual(command.show.slice(1), [
 			"--project",
 			"--surface",
-			"window",
+			"pane",
 			"--store",
 			"/srv/store",
 			"--origin",

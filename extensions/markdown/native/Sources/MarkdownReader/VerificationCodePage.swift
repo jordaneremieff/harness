@@ -914,7 +914,7 @@ extension ProjectCheckSession {
     /// Parity row 19: a fresh project surface of the same conversation shows the sent comments
     /// with their replies and states; the asked question opens with its latest answer.
     func reopen(link: @escaping () -> ProjectReviewLink?) async -> Verification.Check {
-        let fresh = ProjectSurface(state: state, platform: CheckRunner.platform(), chrome: "window", stateDirectory: stateDirectory)
+        let fresh = ProjectSurface(state: state, platform: CheckRunner.platform(), stateDirectory: stateDirectory)
         fresh.reviewLink = link
         fresh.live = true
         let panel = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),

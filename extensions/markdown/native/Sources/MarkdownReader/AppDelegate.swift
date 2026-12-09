@@ -2,17 +2,13 @@ import AppKit
 import EditorFeature
 import NativePane
 import MacPlatform
-import OSLog
 import MarkdownCore
 import ReaderFeature
-import UniformTypeIdentifiers
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let mode: LaunchMode
     private(set) var windows: WindowManager!
-    private var openedAtLaunch = false
-    private let recentMenu = NSMenu(title: "Open Recent")
     private var paneHost: PaneHost?
     private let livePath: String?
     private var liveConfiguration: CollaborationConfiguration?
@@ -23,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     /// The reader's own state lives outside every document store. The `ReaderStateDirectory`
-    /// default (for example `-ReaderStateDirectory <path>` as a launch argument) moves it.
+    /// default (for example set with `defaults write`) moves it.
     static func stateDirectory() -> URL {
         if let path = UserDefaults.standard.string(forKey: "ReaderStateDirectory"), !path.isEmpty {
             return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
@@ -31,16 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
         return base.appendingPathComponent("Markdown Reader")
-    }
-
-    /// The installation seed used only until the operator selects a store in reading state.
-    static func defaultRoots(_ bundle: Bundle = .main) -> [String] {
-        guard let resources = bundle.resourceURL,
-              let data = try? FileAccess.readRegularFile(resources.appendingPathComponent("build.json"), limit: Limits.recordBytes, missing: .notFound("build.json")),
-              let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let store = manifest["store"] as? String, store.hasPrefix("/")
-        else { return [] }
-        return [FileAccess.canonicalPath(store)]
     }
 
     /// The machine's shared pane appearance file that the install recorded in build.json
@@ -63,13 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             platform.savePDF = { try await ExportPanel.pdf($0, name: $1) }
         }
         let zoom = ReaderPageZoom.make(defaults: mode.isCheck ? ReaderPageZoom.checkDefaults() : .standard)
-        windows = WindowManager(state: state, platform: platform, defaultRoots: mode.isCheck ? [] : Self.defaultRoots(), zoom: zoom)
+        windows = WindowManager(state: state, platform: platform, zoom: zoom)
         ReaderTheme.follow(state, setsAppearance: !mode.isCheck)
-        if mode.isPane {
-            NSApp.mainMenu = buildMenu(pane: true)
-        } else if !mode.isAccessory {
-            NSApp.mainMenu = buildMenu(pane: false)
-        }
+        if mode.isPane { NSApp.mainMenu = buildMenu() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -102,157 +84,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             startPane(target)
             return
         }
-        if mode.isCheck {
-            Task { await CheckRunner(mode: mode, windows: windows, live: liveConfiguration).run() }
-            return
-        }
-        DispatchQueue.main.async { [self] in
-            if !openedAtLaunch && windows.readerWindowCount == 0 { showLibrary(nil) }
-        }
+        if case .direct = mode { refuseDirectLaunch(); return }
+        Task { await CheckRunner(mode: mode, windows: windows, live: liveConfiguration).run() }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
+    /// The reader opens only inside Rex panes. A launch from Finder or the Dock says so and quits.
+    private func refuseDirectLaunch() {
+        let alert = NSAlert()
+        alert.messageText = "Markdown Reader opens inside Rex."
+        alert.informativeText = "Use /markdown in Pi."
+        NSApp.activate()
+        alert.runModal()
+        exit(0)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // A quit request to a pane reader, such as a scripted quit or a logout, ends it like its
         // close control: the position is saved and the terminal restored before the exit.
-        if mode.isPane, let paneHost {
-            paneHost.end(status: 0)
-            return .terminateCancel
-        }
-        guard !mode.isCheck else { return .terminateNow }
-        let answered = Flag()
-        let editorRetained = Flag()
-        let finish: (ReadingStateFlushResult) -> Void = { result in
-            guard !answered.value else { return }
-            answered.value = true
-            result.logFailure()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        let deadline = DispatchTime.now() + PaneHost.saveAllowance
-        let retention = Task { await windows.retainEditors(saveDeadline: deadline - .milliseconds(100)) }
-        Task { @MainActor in
-            let retained = await retention.value
-            guard !answered.value else { windows.resumeEditors(); return }
-            guard retained else {
-                answered.value = true
-                sender.reply(toApplicationShouldTerminate: false)
-                return
-            }
-            editorRetained.value = true
-            let captured = await PaneHost.run(until: .now() + PaneHost.captureAllowance) { await self.windows.closeReaders() }
-            var result = await windows.state.flush(timeout: PaneHost.seconds(until: deadline))
-            while result == .saved, windows.state.hasPendingChanges, PaneHost.seconds(until: deadline) > 0 {
-                result = await windows.state.flush(timeout: PaneHost.seconds(until: deadline))
-            }
-            if !captured, result == .saved || result == .nothingToSave {
-                result = .unconfirmed(reason: "The final reading positions were not captured in time.")
-            }
-            finish(result)
-        }
-        DispatchQueue.main.asyncAfter(deadline: deadline + PaneHost.outputAllowance) {
-            MainActor.assumeIsolated {
-                if !answered.value, self.windows.refuseQuitBeforeRecovery(retained: editorRetained.value) {
-                    retention.cancel()
-                    answered.value = true
-                    sender.reply(toApplicationShouldTerminate: false)
-                } else { finish(.unconfirmed(reason: "The quit deadline passed before the save settled.")) }
-            }
-        }
-        return .terminateLater
-    }
-
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if mode.isPane { return false }
-        if !flag { showLibrary(nil) }
-        return true
-    }
-
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
-        true
-    }
-
-    func application(_ application: NSApplication, open urls: [URL]) {
-        if mode.isPane { return }
-        guard !mode.isCheck else { return }
-        openedAtLaunch = true
-        for url in urls { intake(url) }
-    }
-
-    /// Accepts one file from the operating system: an open request is checked against its store
-    /// and removed once accepted; a Markdown file opens in place without an origin.
-    func intake(_ url: URL) {
-        Task {
-            let outcome = await Task.detached { () -> Result<(DocumentReference, Int?, String?, LaunchOrigin?), OpenIntakeError> in
-                do {
-                    let target = try OpenIntake.classify(url)
-                    switch target {
-                    case .stored(let store, let request, let file):
-                        _ = try OpenIntake.accept(store, request, requestFile: file)
-                        return .success((target.reference, request.revision, request.digest, request.launchOrigin))
-                    case .plainFile:
-                        return .success((target.reference, nil, nil, nil))
-                    }
-                } catch let error as OpenIntakeError {
-                    return .failure(error)
-                } catch {
-                    return .failure(.invalidRequest(error.localizedDescription))
-                }
-            }.value
-            let log = Logger(subsystem: "local.harness.markdown-reader", category: "intake")
-            switch outcome {
-            case .success(let (reference, revision, digest, origin)):
-                log.notice("accepted \(url.lastPathComponent, privacy: .public) for \(reference.key, privacy: .public) revision=\(revision.map(String.init) ?? "latest", privacy: .public) existingWindow=\(self.windows.model(for: reference) != nil, privacy: .public)")
-                windows.open(reference, revision: revision, digest: digest, origin: origin)
-            case .failure(let error):
-                log.error("refused \(url.lastPathComponent, privacy: .public): \(error.description, privacy: .public)")
-                showError("The reader could not open \(url.lastPathComponent).", detail: error.description)
-            }
-        }
+        guard let paneHost else { return .terminateNow }
+        paneHost.end(status: 0)
+        return .terminateCancel
     }
 
     private func startEditor(_ launch: EditorLaunch) {
-        let terminal = launch.surface == .pane ? PaneTerminal() : nil
         Task { @MainActor in
-            if launch.surface == .pane, terminal == nil {
+            guard let terminal = PaneTerminal() else {
                 await failLaunch("The editor pane needs terminal input and output.", status: 2)
             }
             do {
                 let (record, origin) = try await Task.detached { try launch.load() }.value
-                if let terminal {
-                    let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
-                    workspace.launchOrigin = origin; workspace.add(record)
-                    if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
-                    let model = ReaderModel(reference: .file(path: "draft:" + record.id.uuidString), platform: windows.platform, state: windows.state)
-                    let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
-                    paneHost = host
-                    windows.adoptEditor(host.start(startupDeadline: startupDeadline), workspace: workspace)
-                } else {
-                    let workspace = windows.showEditor(record: record, store: launch.store, origin: origin)
-                    if let liveConfiguration { workspace.startCollaboration(liveConfiguration) }
-                }
+                let workspace = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
+                workspace.launchOrigin = origin; workspace.add(record)
+                if let liveConfiguration { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+                let model = ReaderModel(reference: .file(path: "draft:" + record.id.uuidString), platform: windows.platform, state: windows.state)
+                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
+                paneHost = host
+                windows.adoptEditor(host.start(startupDeadline: startupDeadline), workspace: workspace)
             } catch {
-                if launch.surface == .pane || liveConfiguration != nil { await failLaunch("Editor not opened: \(error)") }
-                showError("The editor could not open this document.", detail: String(describing: error))
+                await failLaunch("Editor not opened: \(error)")
             }
         }
     }
 
-    /// `--project`: a window, or a pane over the terminal, that shows a project folder. With
-    /// `--live` the conversation connects through a workspace, as an editor pane does.
+    /// `--project`: a pane over the terminal that shows a project folder. With `--live` the
+    /// conversation connects through a workspace, as an editor pane does.
     private func startProject(_ launch: ProjectLaunch) {
-        let terminal = launch.surface == .pane ? PaneTerminal() : nil
         Task { @MainActor in
-            if launch.surface == .pane, terminal == nil {
+            guard let terminal = PaneTerminal() else {
                 await failLaunch("The project pane needs terminal input and output.", status: 2)
             }
             let root = launch.subject.root
             guard await Task.detached(operation: { ProjectRepository.canonical(root) }).value != nil else {
-                if launch.surface == .pane || liveConfiguration != nil { await failLaunch("\(root) is not a folder.") }
-                showError("The reader could not open this folder.", detail: root)
-                return
+                await failLaunch("\(root) is not a folder.")
             }
             var workspace: EditorWorkspace?
             if liveConfiguration != nil {
@@ -260,20 +143,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 live.launchOrigin = launch.origin
                 workspace = live
             }
-            if let terminal {
-                let model = ReaderModel(reference: .file(path: "project:" + root), platform: windows.platform, state: windows.state)
-                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
-                host.project = launch.subject
-                host.projectOrigin = launch.origin
-                host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
-                paneHost = host
-                if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
-                let window = host.start(origin: launch.origin, startupDeadline: startupDeadline)
-                if let workspace { windows.adoptEditor(window, workspace: workspace) } else { windows.adopt(window, model: model) }
-            } else {
-                if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
-                windows.showProject(launch.subject, workspace: workspace, origin: launch.origin)
-            }
+            let model = ReaderModel(reference: .file(path: "project:" + root), platform: windows.platform, state: windows.state)
+            let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
+            host.project = launch.subject
+            host.projectOrigin = launch.origin
+            host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
+            paneHost = host
+            if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+            let window = host.start(origin: launch.origin, startupDeadline: startupDeadline)
+            if let workspace { windows.adoptEditor(window, workspace: workspace) } else { windows.adopt(window, model: model) }
         }
     }
 
@@ -345,77 +223,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    private func showError(_ message: String, detail: String) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.informativeText = detail
-        alert.alertStyle = .warning
-        NSApp.activate()
-        if let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.delegate === windows }) {
-            alert.beginSheetModal(for: window)
-        } else {
-            DispatchQueue.main.async { alert.runModal() }
-        }
-    }
-
     // MARK: - Menu actions
 
-    @objc func newScratchpad(_ sender: Any?) {
-        if let paneHost { paneHost.newScratchpad() } else { windows.showEditor() }
-    }
-    @objc func showDrafts(_ sender: Any?) {
-        if let paneHost { paneHost.newScratchpad(showDrafts: true) } else { windows.showEditor(newScratchpad: false) }
-    }
+    @objc func newScratchpad(_ sender: Any?) { paneHost?.newScratchpad() }
+    @objc func showDrafts(_ sender: Any?) { paneHost?.newScratchpad(showDrafts: true) }
     @objc func saveEditor(_ sender: Any?) { windows.keyEditor?.save() }
     @objc func saveEditorAs(_ sender: Any?) { windows.keyEditor?.saveAs() }
 
-    @objc func showLibrary(_ sender: Any?) {
-        if let paneHost { paneHost.newScratchpad(showLibrary: true); return }
-        if let surface = windows.keySurface { surface.sendCommand("showLibrary", args: ["collection": "published"]); return }
-        windows.showLibrary(openFile: { [weak self] in self?.openDocument(nil) },
-                            openStore: { [weak self] in self?.openStore(nil) })
-    }
+    @objc func showLibrary(_ sender: Any?) { paneHost?.newScratchpad(showLibrary: true) }
 
-    @objc func openStore(_ sender: Any?) {
-        let workspace = paneHost?.workspace ?? windows.keyEditor
-        Task {
-            do {
-                let result = try await ReaderSurface.chooseStore(state: windows.state, workspace: workspace)
-                if result["changed"] as? Bool == true { showLibrary(nil) }
-            } catch { showError("Store not opened", detail: String(describing: error)) }
-        }
-    }
+    /// Open… adds a local Markdown file to the pane's editor.
+    @objc func openDocument(_ sender: Any?) { (paneHost?.workspace ?? windows.keyEditor)?.openFile() }
 
-    @objc func openDocument(_ sender: Any?) {
-        if let workspace = paneHost?.workspace ?? windows.keyEditor { workspace.openFile(); return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown"), .plainText].compactMap { $0 }
-        panel.begin { [weak self] response in
-            guard response == .OK else { return }
-            for url in panel.urls { self?.intake(url) }
-        }
-    }
-
-    /// Open Folder…: a project window for the chosen folder. A pane shows it in place.
+    /// Open Folder…: the pane shows the chosen folder in place.
     @objc func openFolder(_ sender: Any?) {
         Task { @MainActor in
-            guard let root = await ProjectSurface.chooseFolder(window: nil) else { return }
-            if paneHost != nil, let surface = windows.keySurface ?? windows.keyContainer?.document {
-                let container = ProjectContainer.wrap(surface) {
-                    ProjectSurface(state: windows.state, platform: windows.platform, chrome: "pane", stateDirectory: Self.stateDirectory())
-                }
-                await container.showProject(ProjectSubject(root: root, compareDefault: true))
-            } else {
-                windows.showProject(ProjectSubject(root: root, compareDefault: true))
+            guard let root = await ProjectSurface.chooseFolder(window: nil),
+                  let surface = windows.keySurface ?? windows.keyContainer?.document else { return }
+            let container = ProjectContainer.wrap(surface) {
+                ProjectSurface(state: windows.state, platform: windows.platform, stateDirectory: Self.stateDirectory())
             }
+            await container.showProject(ProjectSubject(root: root, compareDefault: true))
         }
-    }
-
-    @objc func openRecent(_ sender: NSMenuItem) {
-        guard let recent = sender.representedObject as? RecentDocument else { return }
-        windows.open(recent.reference, revision: nil, origin: nil)
     }
 
     private func withModel(_ action: @escaping (ReaderModel) async -> Void) {
@@ -473,8 +302,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
     @objc func goToRevision(_ sender: Any?) { pageCommand("showReview") }
     @objc func showDetails(_ sender: Any?) { pageCommand("showDetails") }
-    @objc func revealDocument(_ sender: Any?) { withModel { $0.revealInFinder() } }
-    @objc func returnToTerminal(_ sender: Any?) { withModel { await $0.returnToTerminal() } }
     @objc func exportArchive(_ sender: Any?) { withModel { await $0.exportRevision(.archive) } }
     @objc func exportSharing(_ sender: Any?) { withModel { await $0.exportRevision(.sharing) } }
     @objc func exportPDF(_ sender: Any?) { withModel { await $0.exportCurrentPagePDF() } }
@@ -489,9 +316,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             guard let workspace = windows.keyEditor, let client = workspace.collaboration else { return false }
             return !client.isClosed && !workspace.closing && windows.keySurface?.commandEnabled(action == #selector(askAboutSelection(_:)) ? "askSelection" : "askDocument") == true
         }
-        // The project page takes its own keys, such as Option-Command-O for Open in Files.
-        if action == #selector(openStore(_:)), windows.keyContainer?.showingProject == true { return false }
-        if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openDocument(_:)), #selector(openStore(_:)), #selector(openRecent(_:)), #selector(openFolder(_:))].contains(action) { return true }
+        if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openFolder(_:))].contains(action) { return true }
+        if action == #selector(openDocument(_:)) { return (paneHost?.workspace ?? windows.keyEditor) != nil }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
         if let edit = PageEditRoute.Action(menuAction: action), let enabled = editRoute().enabled(edit) { return enabled }
         if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true }
@@ -532,27 +358,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return model.canReviewChanges
         case #selector(goToRevision(_:)):
             return model.canReviewChanges
-        case #selector(returnToTerminal(_:)):
-            item.title = model.returnLabel ?? "Return to Terminal"
-            return model.launchOrigin != nil
         default:
             return model.snapshot != nil
-        }
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === recentMenu else { return }
-        menu.removeAllItems()
-        for recent in windows.state.recents {
-            let item = NSMenuItem(title: recent.title, action: #selector(openRecent(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = recent
-            menu.addItem(item)
-        }
-        if menu.items.isEmpty {
-            let empty = NSMenuItem(title: "No Recent Documents", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
         }
     }
 
@@ -579,66 +386,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return holder
     }
 
-    /// The menu bar. A pane reader has no visible menu bar; its menu supplies key equivalents for
-    /// its one document, without opening other documents or windows.
-    private func buildMenu(pane: Bool) -> NSMenu {
+    /// The pane reader's menu. It has no visible menu bar; the menu supplies key equivalents for
+    /// the pane's documents, without opening another window.
+    private func buildMenu() -> NSMenu {
         let main = NSMenu()
-        let name = "Markdown Reader"
-        if pane {
-            main.addItem(submenu(name, [standard("Close Reader", #selector(NSWindow.performClose(_:)), "q")]))
-            main.addItem(submenu("File", [
-                item("New Scratchpad", #selector(newScratchpad(_:)), "n"),
-                item("Open…", #selector(openDocument(_:)), "o"),
-                item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
-                item("Save", #selector(saveEditor(_:)), "s"),
-                item("Save As…", #selector(saveEditorAs(_:)), "s", [.command, .shift]),
-                item("Recoverable Drafts", #selector(showDrafts(_:)), "d", [.command, .shift]),
-                item("Library", #selector(showLibrary(_:)), "l", [.command, .shift]),
-                standard("Close", #selector(NSWindow.performClose(_:)), "w"),
-            ]))
-            main.addItem(editMenu())
-            main.addItem(viewMenu(fullScreen: false))
-            main.addItem(documentMenu(returnItem: false))
-            return main
-        }
-        main.addItem(submenu(name, [
-            standard("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
-            .separator(),
-            standard("Hide \(name)", #selector(NSApplication.hide(_:)), "h"),
-            standard("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
-            standard("Show All", #selector(NSApplication.unhideAllApplications(_:))),
-            .separator(),
-            standard("Quit \(name)", #selector(NSApplication.terminate(_:)), "q"),
-        ]))
-        recentMenu.delegate = self
-        let recentHolder = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
-        recentHolder.submenu = recentMenu
+        main.addItem(submenu("Markdown Reader", [standard("Close Reader", #selector(NSWindow.performClose(_:)), "q")]))
         main.addItem(submenu("File", [
             item("New Scratchpad", #selector(newScratchpad(_:)), "n"),
-            item("Recoverable Drafts", #selector(showDrafts(_:)), "d", [.command, .shift]),
-            item("Save", #selector(saveEditor(_:)), "s"),
-            item("Save As…", #selector(saveEditorAs(_:)), "s", [.command, .shift]),
-            .separator(),
             item("Open…", #selector(openDocument(_:)), "o"),
             item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
-            item("Open Store Folder…", #selector(openStore(_:)), "o", [.command, .option]),
-            recentHolder,
+            item("Save", #selector(saveEditor(_:)), "s"),
+            item("Save As…", #selector(saveEditorAs(_:)), "s", [.command, .shift]),
+            item("Recoverable Drafts", #selector(showDrafts(_:)), "d", [.command, .shift]),
             item("Library", #selector(showLibrary(_:)), "l", [.command, .shift]),
-            .separator(),
             standard("Close", #selector(NSWindow.performClose(_:)), "w"),
-            item("Show in Finder", #selector(revealDocument(_:)), "r", [.command, .option]),
         ]))
         main.addItem(editMenu())
-        main.addItem(viewMenu(fullScreen: true))
-        main.addItem(documentMenu(returnItem: true))
-        let windowMenu = submenu("Window", [
-            standard("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            standard("Zoom", #selector(NSWindow.performZoom(_:))),
-            .separator(),
-            standard("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
-        ])
-        main.addItem(windowMenu)
-        NSApp.windowsMenu = windowMenu.submenu
+        main.addItem(viewMenu())
+        main.addItem(documentMenu())
         return main
     }
 
@@ -667,7 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ])
     }
 
-    private func viewMenu(fullScreen: Bool) -> NSMenuItem {
+    private func viewMenu() -> NSMenuItem {
         var items: [NSMenuItem] = [
             item("Show Outline", #selector(toggleOutline(_:)), "s", [.command, .control]),
             item("Show Source", #selector(toggleSource(_:)), "u", [.command, .option]),
@@ -683,14 +448,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             .separator(),
             item("Inspect Image", #selector(inspectImage(_:)), "i", [.command, .shift]),
         ]
-        if fullScreen {
-            items += [.separator(), standard("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])]
-        }
         return submenu("View", items)
     }
 
-    private func documentMenu(returnItem: Bool) -> NSMenuItem {
-        var items = [
+    private func documentMenu() -> NSMenuItem {
+        submenu("Document", [
             item("Go Back", #selector(goBack(_:)), "["),
             item("Go Forward", #selector(goForward(_:)), "]"),
             .separator(),
@@ -705,11 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Export Revision Archive…", #selector(exportArchive(_:)), "e", [.command, .shift]),
             item("Export Sharing Copy…", #selector(exportSharing(_:)), "e", [.command, .option]),
             item("Export Current Page PDF…", #selector(exportPDF(_:)), ""),
-        ]
-        if returnItem {
-            items += [.separator(), item("Return to Terminal", #selector(returnToTerminal(_:)), "r", [.command, .shift])]
-        }
-        return submenu("Document", items)
+        ])
     }
 }
 

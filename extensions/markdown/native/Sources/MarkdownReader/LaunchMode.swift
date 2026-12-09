@@ -22,7 +22,9 @@ struct NativeLaunch {
 }
 
 enum LaunchMode {
-    case application
+    /// A launch without arguments, as from Finder or the Dock. The reader opens only inside Rex
+    /// panes, so this launch says so and quits.
+    case direct
     case editor(EditorLaunch)
     /// Shows a project folder: its files and its changes.
     case project(ProjectLaunch)
@@ -70,30 +72,26 @@ enum LaunchMode {
 
     /// Check and pane modes show no Dock icon.
     var isAccessory: Bool {
-        switch self {
-        case .application: false
-        case .editor(let launch): launch.surface == .pane
-        case .project(let launch): launch.surface == .pane
-        default: true
-        }
+        if case .direct = self { return false }
+        return true
     }
 
     var isCheck: Bool {
         switch self {
-        case .application, .pane, .editor, .project: false
+        case .direct, .pane, .editor, .project: false
         default: true
         }
     }
 
     var isPane: Bool {
-        if case .pane = self { return true }
-        if case .editor(let launch) = self { return launch.surface == .pane }
-        if case .project(let launch) = self { return launch.surface == .pane }
-        return false
+        switch self {
+        case .pane, .editor, .project: true
+        default: false
+        }
     }
 
     static func parse(_ arguments: [String]) -> LaunchMode {
-        guard let first = arguments.first, first.hasPrefix("--") else { return .application }
+        guard let first = arguments.first else { return .direct }
         if first == "--editor" {
             do { return .editor(try EditorLaunch.parse(Array(arguments.dropFirst()))) }
             catch { return .usage(String(describing: error)) }
@@ -167,7 +165,7 @@ enum LaunchMode {
             return .projectCheck(output: options["out"], images: options["images"], launchFile: options["launch-file"])
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
-            // starts the library application in its place.
+            // starts an older mode in its place.
             return .usage("unknown option \(first); options: --pane, --editor, --project, --export-image, --verify, --source-check, --project-check, --ask-check, --code-ask-check")
         }
     }

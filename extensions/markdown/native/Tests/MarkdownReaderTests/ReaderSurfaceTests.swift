@@ -58,12 +58,12 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let state = ReadingStateStore(directory: nil)
-        let platform = ReaderPlatform(copyText: { _ in }, openExternal: { _ in false }, reveal: { _ in },
+        let platform = ReaderPlatform(copyText: { _ in }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) })
         let model = ReaderModel(reference: .file(path: directory.appendingPathComponent("document.md").path),
                                 platform: platform, state: state, webRoot: webRoot)
         let drafts = directory.appendingPathComponent("drafts", isDirectory: true)
-        let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: drafts)
+        let surface = ReaderSurface(model: model, state: state, draftDirectory: drafts)
         do {
             try await model.page.load()
             try await body(surface, model, drafts)

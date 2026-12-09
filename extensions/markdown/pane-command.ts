@@ -69,7 +69,6 @@ export function editorCommand(
 	app: string,
 	root: string,
 	intent: EditorOpenIntent,
-	surface: "pane" | "window",
 	input?: string,
 	origin?: unknown,
 ): PaneCommand {
@@ -83,19 +82,15 @@ export function editorCommand(
 		return { showUnavailable: `The editor app is missing or incomplete. ${BUILD_REMEDY}` };
 	}
 	const manifest = typeof build === "object" && build !== null ? (build as Record<string, unknown>) : {};
-	if (
-		manifest.contract !== 1 ||
-		manifest.editorOpen !== EDITOR_OPEN ||
-		(surface === "pane" && manifest.pane !== PANE_MODE)
-	)
-		return { showUnavailable: `The installed app cannot open an editor on this surface. ${BUILD_REMEDY}` };
+	if (manifest.contract !== 1 || manifest.editorOpen !== EDITOR_OPEN || manifest.pane !== PANE_MODE)
+		return { showUnavailable: `The installed app cannot open an editor in a pane. ${BUILD_REMEDY}` };
 	if ((intent === "scratchpad") !== (input === undefined))
 		return { showUnavailable: "Scratchpad takes no input; file, edit and copy require an explicit input." };
 	const show = [
 		join(app, "Contents", "MacOS", "MarkdownReader"),
 		"--editor",
 		"--surface",
-		surface,
+		"pane",
 		"--store",
 		root,
 		"--intent",
@@ -112,13 +107,7 @@ export function editorCommand(
 }
 
 /** The installed app must declare project launches in its build.json; any other app refuses them with the build remedy. */
-export function projectCommand(
-	app: string,
-	root: string,
-	surface: "pane" | "window",
-	subject: string[],
-	origin?: unknown,
-): PaneCommand {
+export function projectCommand(app: string, root: string, subject: string[], origin?: unknown): PaneCommand {
 	let build: unknown;
 	try {
 		const path = join(app, "Contents", "Resources", "build.json");
@@ -129,13 +118,9 @@ export function projectCommand(
 		return { showUnavailable: `The reader app is missing or incomplete. ${BUILD_REMEDY}` };
 	}
 	const manifest = typeof build === "object" && build !== null ? (build as Record<string, unknown>) : {};
-	if (
-		manifest.contract !== 1 ||
-		manifest.projectOpen !== PROJECT_OPEN ||
-		(surface === "pane" && manifest.pane !== PANE_MODE)
-	)
+	if (manifest.contract !== 1 || manifest.projectOpen !== PROJECT_OPEN || manifest.pane !== PANE_MODE)
 		return { showUnavailable: `The installed reader app cannot show a project. ${BUILD_REMEDY}` };
-	const show = [join(app, "Contents", "MacOS", "MarkdownReader"), "--project", "--surface", surface, "--store", root];
+	const show = [join(app, "Contents", "MacOS", "MarkdownReader"), "--project", "--surface", "pane", "--store", root];
 	if (origin !== undefined && origin !== null) {
 		const value = JSON.stringify(origin);
 		if (Buffer.byteLength(value) > 8192)

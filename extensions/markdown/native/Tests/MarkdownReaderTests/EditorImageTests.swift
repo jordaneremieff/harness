@@ -173,7 +173,7 @@ import ReaderFeature
         _ = NSApplication.shared
         let application = try PaneTestApplication(sourceBinary: PaneRun.binary)
         defer { application.remove() }
-        let platform = ReaderPlatform(copyText: { _ in }, openExternal: { _ in false }, reveal: { _ in },
+        let platform = ReaderPlatform(copyText: { _ in }, openExternal: { _ in false },
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("test"), application: .failed("test")) })
         let host = ReaderModel(reference: reference, platform: platform, state: ReadingStateStore(directory: nil),
             webRoot: application.web)

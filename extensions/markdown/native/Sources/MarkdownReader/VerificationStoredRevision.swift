@@ -35,7 +35,7 @@ extension Context {
             let state = ReadingStateStore(directory: nil)
             let model = ReaderModel(reference: reference, platform: CheckRunner.platform(), state: state)
             let editor = EditorWorkspace(directory: workspace.appendingPathComponent("stored-images-drafts"), store: root)
-            let surface = ReaderSurface(model: model, state: state, chrome: "pane", workspace: editor)
+            let surface = ReaderSurface(model: model, state: state, workspace: editor)
             defer { withExtendedLifetime(surface) {} }
             keep.append(CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700))
             editor.add(DraftRecord(title: snapshot.title, source: old, destination: .published(base), savedSource: old), resolver: snapshot.resolver)

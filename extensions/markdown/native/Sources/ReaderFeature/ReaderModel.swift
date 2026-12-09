@@ -54,7 +54,6 @@ public final class ReaderModel {
     public var source: String { snapshot?.source ?? "" }
     public private(set) var lock: ReaderBridgeLock = .reading
     public private(set) var pageState: ReaderBridgePageState?
-    public var chrome = "pane"
     public var live = false
     @ObservationIgnored private var draftIdentity: UUID?
     @ObservationIgnored private var metadata: [String: Any] = [:]
@@ -552,7 +551,7 @@ public final class ReaderModel {
             "blocks": blockPayload(rendered, incremental: false), "headings": headings,
             "settings": ["zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode, "appearance": state.appearance, "darkTheme": state.darkTheme,
                          "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen] as [String: Any],
-            "chrome": chrome, "live": live,
+            "live": live,
         ]
         if let position, let start = position.blockStart, let offset = position.offsetY {
             result["position"] = ["blockStart": start, "offsetY": offset]
@@ -1276,11 +1275,6 @@ public final class ReaderModel {
         guard let rendered, rendered.codeBlocks.indices.contains(index) else { return }
         platform.copyText(rendered.codeBlocks[index].literal)
         post("Copied the code block.", kind: .info)
-    }
-
-    public func revealInFinder() {
-        guard let snapshot else { return }
-        platform.reveal(snapshot.location)
     }
 
     public var displayTitle: String {

@@ -142,7 +142,7 @@ async function offerProjectLaunch(
 	newPane?: boolean,
 ) {
 	if (!app) return { status: "error", message: "No reader app is configured." };
-	const command = projectCommand(app, store.root, "pane", projectArguments(subject));
+	const command = projectCommand(app, store.root, projectArguments(subject));
 	if ("showUnavailable" in command) return { status: "error", message: command.showUnavailable };
 	const launch = await withLiveShow(
 		{ show: command.show } as { show?: string[]; showUnavailable?: string },

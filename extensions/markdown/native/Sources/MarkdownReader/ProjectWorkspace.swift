@@ -5,12 +5,11 @@ import ReaderFeature
 
 /// `--project`: shows a project folder in a window or over a terminal pane.
 struct ProjectLaunch: Sendable {
-    let surface: EditorLaunch.Surface
     let store: String
     let origin: LaunchOrigin?
     let subject: ProjectSubject
 
-    static let usage = "--project --surface pane|window --store <absolute directory> [--origin <JSON>] --root <absolute directory> [--view files|changes] [--path <relative path>] [--line <n>] [--compare uncommitted|staged|unstaged|commit:<rev>|range:<base>..<head>|branch:<base>...<head>]"
+    static let usage = "--project --surface pane --store <absolute directory> [--origin <JSON>] --root <absolute directory> [--view files|changes] [--path <relative path>] [--line <n>] [--compare uncommitted|staged|unstaged|commit:<rev>|range:<base>..<head>|branch:<base>...<head>]"
 
     enum Failure: Error, CustomStringConvertible {
         case invalid(String)
@@ -31,7 +30,7 @@ struct ProjectLaunch: Sendable {
             guard let value, value.hasPrefix("/"), value.utf8.count <= 4096, !value.utf8.contains(0) else { return nil }
             return value
         }
-        guard let surface = values["--surface"].flatMap(EditorLaunch.Surface.init), let store = absolute(values["--store"]),
+        guard values["--surface"] == "pane", let store = absolute(values["--store"]),
               let root = absolute(values["--root"]) else { throw Failure.invalid(usage) }
         var view = ProjectSubject.View.files
         if let text = values["--view"] {
@@ -58,7 +57,7 @@ struct ProjectLaunch: Sendable {
             origin = decoded
         }
         let subject = ProjectSubject(root: root, view: view, path: values["--path"], line: line, compare: compare, compareDefault: compare == nil)
-        return ProjectLaunch(surface: surface, store: store, origin: origin, subject: subject)
+        return ProjectLaunch(store: store, origin: origin, subject: subject)
     }
 }
 
@@ -194,8 +193,7 @@ extension ReaderSurface {
     func navigateProject(_ subject: ProjectSubject) async -> LiveResult {
         guard let workspace else { return LiveResult(status: "closed", message: "The reader closed.") }
         let container = ProjectContainer.wrap(self) {
-            ProjectSurface(state: state, platform: model.platform, chrome: model.chrome,
-                           stateDirectory: AppDelegate.stateDirectory())
+            ProjectSurface(state: state, platform: model.platform, stateDirectory: AppDelegate.stateDirectory())
         }
         container.project.live = workspace.collaboration != nil
         await waitForPendingChanges()

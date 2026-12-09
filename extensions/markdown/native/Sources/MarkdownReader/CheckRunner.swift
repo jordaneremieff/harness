@@ -24,7 +24,7 @@ struct CheckRunner {
                 checkPasteboard.setString(text, forType: .string)
             },
             openExternal: { _ in false },
-            reveal: { _ in },
+           
             returnToTerminal: { _ in TerminalReturnResult(pane: .unavailable("check mode"), application: .failed("check mode")) },
             readText: { checkPasteboard.string(forType: .string) }
         )
@@ -53,7 +53,7 @@ struct CheckRunner {
         case .usage(let text):
             FileHandle.standardError.write(Data(TerminalText.line("usage: MarkdownReader \(text)").utf8))
             status = 2
-        case .application, .pane, .editor, .project:
+        case .direct, .pane, .editor, .project:
             status = 0
         }
         Self.checkPasteboard.releaseGlobally()

@@ -350,7 +350,7 @@
 		meta(m.meta, true);
 		settings(m.settings, true);
 		blocks(m.blocks, m.source.length, true);
-		ensure(one(m.chrome, ["pane", "window"]) && typeof m.live === "boolean");
+		ensure(typeof m.live === "boolean");
 		ensure(Array.isArray(m.headings));
 		for (const item of m.headings) {
 			const h = object(item);
@@ -921,7 +921,7 @@
 			ensure(string(h.id, 64) && FULL_ID.test(h.id) && string(h.short, 64) && string(h.subject, 8192, true));
 		}
 		const c = object(m.capabilities);
-		ensure(optional(c.chrome, (v) => one(v, ["pane", "window"])) && optional(c.live, (v) => typeof v === "boolean"));
+		ensure(optional(c.live, (v) => typeof v === "boolean"));
 		if (m.recent === undefined) return;
 		ensure(Array.isArray(m.recent) && m.recent.length <= 10);
 		for (const item of m.recent) {
@@ -1104,10 +1104,6 @@
 			handlers = new Map<string, Set<(message: unknown) => unknown>>();
 		let sequence = 0,
 			disposed = false;
-		const capabilities: ReaderHostCapabilities = {
-			returnFocus: true,
-			windowChrome: "pane",
-		};
 		const post = (message: ReaderHostMessage) => {
 			ensure(!disposed, "Reader host is disposed.");
 			if (typeof transport === "function") return transport(message);
@@ -1152,12 +1148,7 @@
 			if (disposed) return false;
 			const message = prepare(value);
 			if (!message) return false;
-			if (message.type === "document") {
-				// Native retains the old document on false. Once installation starts, errors must propagate.
-				capabilities.windowChrome = String(message.chrome);
-				capabilities.returnFocus = message.chrome === "pane";
-			}
-			projectChrome(message);
+			// Native retains the old document on false. Once installation starts, errors must propagate.
 			// Once a mutation reaches a listener, an exception is not proof of refusal.
 			if (["document", "documentMetadata", "agentApply"].includes(message.type)) return dispatch(message);
 			try {
@@ -1167,16 +1158,8 @@
 				return false;
 			}
 		};
-		// A project names its window chrome in its capabilities, as a document does in its chrome.
-		function projectChrome(message: ReaderHostMessage) {
-			if (message.type !== "project") return;
-			const chrome = (message.capabilities as { chrome?: string }).chrome ?? "pane";
-			capabilities.windowChrome = chrome;
-			capabilities.returnFocus = chrome === "pane";
-		}
 		const pending = new Set<(error: Error) => void>();
 		const host: ReaderHost & { receive(message: unknown): boolean } = {
-			capabilities,
 			receive,
 			on(type, handler) {
 				let set = handlers.get(type);

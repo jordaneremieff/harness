@@ -101,7 +101,6 @@ test("ordinary Read here uses retained branch entries and pinned revisions witho
 		const operations = ordinaryOperations(
 			{ mode: "tui", sessionManager } as unknown as ExtensionContext,
 			() => lifecycle.signal,
-			"pane",
 			async () => assert.fail("Read here must not acquire a live connection"),
 		);
 		const signal = new AbortController().signal;
@@ -228,27 +227,15 @@ test("headless commands notify without session messages or stdout and resolve bo
 		for (const word of ["Recent", "md-xyz"]) {
 			await handler(word, context("json"));
 			assert.deepEqual(notify.mock.calls.at(-1)?.arguments, [
-				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | window [new|edit|copy|file|files|changes|<id>] | update | help [command]",
+				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | update | help [command]",
 				"error",
 			]);
-		}
-		for (const argument of ["window", `window ${published.document.id}`]) {
-			await handler(argument, context("json"));
-			assert.match(notify.mock.calls.at(-1)?.arguments[0] ?? "", /No window was opened\.$/u);
-			assert.equal(notify.mock.calls.at(-1)?.arguments[1], "info");
 		}
 		assert.ok(shortcut);
 		await shortcut(context("json"));
 		assert.equal(notify.mock.calls.at(-1)?.arguments[0], `Selected ${snapshot.id} revision 1. No window was opened.`);
-		assert.equal(notify.mock.callCount(), 13);
-		for (const argument of [
-			"new",
-			`edit ${published.document.id}`,
-			`copy ${snapshot.id}`,
-			"edit file notes.md",
-			"window new",
-			`window edit ${published.document.id}`,
-		]) {
+		assert.equal(notify.mock.callCount(), 11);
+		for (const argument of ["new", `edit ${published.document.id}`, `copy ${snapshot.id}`, "edit file notes.md"]) {
 			await handler(argument, context("json"));
 			assert.equal(notify.mock.calls.at(-1)?.arguments[1], "error");
 			assert.match(notify.mock.calls.at(-1)?.arguments[0] ?? "", /operator view or native app/u);
@@ -286,7 +273,7 @@ test("headless commands notify without session messages or stdout and resolve bo
 	}
 });
 
-test("bare Markdown opens one browser while the shortcut and window still go straight to latest", async (t) => {
+test("bare Markdown opens one browser while the shortcut still goes straight to latest", async (t) => {
 	let handler: ((args: string, ctx: ExtensionContext) => Promise<void>) | undefined;
 	let shortcut: ((ctx: ExtensionContext) => Promise<void>) | undefined;
 	const pi = {
@@ -343,8 +330,6 @@ test("bare Markdown opens one browser while the shortcut and window still go str
 		assert.equal(custom.mock.callCount(), 1);
 	};
 	await shortcut(ctx);
-	checkDirectRead();
-	await handler("window", ctx);
 	checkDirectRead();
 });
 
