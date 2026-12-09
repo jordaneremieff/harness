@@ -107,7 +107,7 @@ private final class LifecycleGate {
         #expect(try await reader.page.callJavaScript("return window.initialSettings.textSizeSteps;") as? [Double] == PageSettings.textSizeMultipliers)
         reader.settings = PageSettings(textSize: 6)
         #expect(await wait { (try? await reader.page.callJavaScript("return window.settingsPatch?.textSize;")) as? Double == PageSettings(textSize: 6).textSizeMultiplier })
-        let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:2,type:'command',id:'text-size',name:'saveSettings',args:{patch:{textSize:1.11}}});") as? [String: Any]
+        let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:3,type:'command',id:'text-size',name:'saveSettings',args:{patch:{textSize:1.11}}});") as? [String: Any]
         #expect(reply?["ok"] as? Bool == true)
         #expect(reader.settings.textSize == 5)
         #expect(state.settings.textSize == 5)

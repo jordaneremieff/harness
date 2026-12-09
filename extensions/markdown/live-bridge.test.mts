@@ -73,7 +73,18 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		]);
 		assert.equal((await post(config, "/prompt", { ...prompt, follows: randomUUID() })).data.status, "rejected");
 		assert.equal((await post(config, "/prompt", { ...prompt, text: "Different" })).data.status, "rejected");
+		assert.equal((await post(config, "/prompt", { ...prompt, code: true })).data.status, "rejected");
 		assert.equal(calls.length, 1);
+		const codeId = randomUUID();
+		assert.equal(
+			(await post(config, "/prompt", { ...prompt, operationId: codeId, code: "yes" })).data.status,
+			"rejected",
+		);
+		assert.equal(
+			(await post(config, "/prompt", { ...prompt, operationId: codeId, code: true })).data.status,
+			"admitted",
+		);
+		assert.equal((calls as LivePrompt[])[1]?.code, true);
 		const read = bridge.execute(handle, { op: "read" });
 		const command = (await post(config, "/poll", { ...pane, after: 0 })).data.command;
 		assert.equal(command.op, "read");
@@ -83,6 +94,65 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		assert.deepEqual(await read, result);
 		assert.equal((await post(config, "/result", { ...pane, requestId: command.requestId, result })).status, 200);
 		assert.equal((await post(config, "/poll", { ...pane, document: randomUUID(), after: 0 })).status, 409);
+	} finally {
+		bridge.close();
+	}
+});
+test("a code request keeps its code field on retry, and the field binds the request", { timeout: 10000 }, async () => {
+	const calls: LivePrompt[] = [];
+	let fail = true;
+	const bridge = new LiveBridge({
+		retryFailedSubmission: true,
+		submit: async (prompt) => {
+			calls.push(prompt);
+			if (fail) {
+				fail = false;
+				throw new Error("The admission receipt was lost.");
+			}
+			return { status: "admitted", submissionId: String(calls.length) };
+		},
+	});
+	const config = await bridge.start();
+	const pane = binding();
+	const project = { kind: "project", title: "app", mode: "reading", dirty: false, conflict: false };
+	try {
+		const files = { ...project, project: { root: "/srv/app", view: "files" } };
+		const { handle } = (await connect(config, pane, { view: files })).data;
+		const ask = {
+			...pane,
+			operationId: randomUUID(),
+			text: "Comment on code in /srv/app: why?",
+			authored: ["why?"],
+			code: true,
+		};
+		const batch = {
+			...pane,
+			operationId: randomUUID(),
+			text: "The person sent 2 comments",
+			authored: ["a", "b"],
+			code: true,
+		};
+		assert.equal((await post(config, "/prompt", ask)).data.status, "uncertain");
+		const changes = { ...project, project: { root: "/srv/app", view: "changes" } };
+		assert.equal((await connect(config, pane, { view: changes })).status, 200);
+		assert.equal((await post(config, "/prompt", batch)).data.status, "admitted");
+		await connect(config, pane, {
+			view: { kind: "scratchpad", title: "Notes", mode: "writing", dirty: false, conflict: false },
+		});
+		assert.equal((await post(config, "/prompt", { ...ask, code: undefined })).data.status, "rejected");
+		assert.equal((await post(config, "/prompt", ask)).data.status, "admitted");
+		const document = { ...pane, operationId: randomUUID(), text: "Fix this paragraph." };
+		assert.equal((await post(config, "/prompt", document)).data.status, "admitted");
+		assert.deepEqual(
+			calls.map(({ operationId, code }) => [operationId, code]),
+			[
+				[ask.operationId, true],
+				[batch.operationId, true],
+				[ask.operationId, true],
+				[document.operationId, undefined],
+			],
+		);
+		assert.ok(calls.every((call) => call.handle === handle));
 	} finally {
 		bridge.close();
 	}

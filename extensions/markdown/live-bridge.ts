@@ -49,6 +49,8 @@ export interface LivePrompt {
 	follows?: string;
 	text: string;
 	authored?: string[];
+	/** The question or batch is about code in a folder that the pane shows. */
+	code?: true;
 }
 function validAuthored(value: unknown): value is string[] | undefined {
 	if (value === undefined) return true;
@@ -65,9 +67,10 @@ function validAuthored(value: unknown): value is string[] | undefined {
 }
 function isPromptBody(
 	body: Record<string, unknown>,
-): body is Pick<LivePrompt, "operationId" | "follows" | "text" | "authored"> {
+): body is Pick<LivePrompt, "operationId" | "follows" | "text" | "authored" | "code"> {
 	return (
 		liveId(body.operationId) &&
+		(body.code === undefined || body.code === true) &&
 		(body.follows === undefined || liveId(body.follows)) &&
 		typeof body.text === "string" &&
 		!!body.text.trim() &&
@@ -76,6 +79,8 @@ function isPromptBody(
 		validAuthored(body.authored)
 	);
 }
+/** A prompt about code names it; any other prompt carries no `code` field. */
+const codeField = (code: true | undefined) => (code ? { code } : {});
 export type PromptReply = (status: "working" | "answer" | "error", text: string) => void;
 /** How a reload found an open Ask: its exact pending entry, no entry at all, or anything else. */
 export type AskRecovery = "retained" | "queued" | "unconfirmed";
@@ -1085,12 +1090,12 @@ export class LiveBridge {
 		const destination = replyDestination(body.destination);
 		if (!isPromptBody(body)) return rejected("Invalid live Markdown prompt; this request was not submitted.");
 		const handle = liveHandle(binding);
-		const { operationId: suppliedId, text, follows, authored } = body;
+		const { operationId: suppliedId, text, follows, authored, code } = body;
 		// Receipts compare UUIDs without case, but a retry uses the exact ID that the route received.
 		const uuid = suppliedId.toLowerCase();
 		const operationId =
 			[...this.prompts.keys(), ...this.fencedPrompts.keys()].find((id) => id.toLowerCase() === uuid) ?? suppliedId;
-		const fingerprint = JSON.stringify({ handle, text, follows, authored });
+		const fingerprint = JSON.stringify({ handle, text, follows, authored, code });
 		if (this.fencedPrompts.has(operationId))
 			return {
 				ok: true,
@@ -1114,7 +1119,7 @@ export class LiveBridge {
 		if (!prior && this.prompts.size + this.fencedPrompts.size >= 128)
 			return rejected("The live prompt receipt limit is reached; this request was not submitted.");
 		const title = pane?.document === binding.document && pane.view.kind !== "loading" ? pane.view.title : undefined;
-		const prompt: LivePrompt = { operationId, handle, title, follows, text, authored };
+		const prompt: LivePrompt = { operationId, handle, title, follows, text, authored, ...codeField(code) };
 		const promise = Promise.resolve()
 			.then(() => {
 				if (this.closed) return { status: "rejected" as const, message: "The route closed before submission." };

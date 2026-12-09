@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
 import {
 	applicationKey,
+	CODE_ASK_GUIDANCE,
 	makeAskMessage,
 	MARKDOWN_ASK_GUIDANCE,
 	projectAskContext,
@@ -139,4 +140,36 @@ test("explains the first message even if it needs no reply, then re-anchors afte
 	const summary = { role: "compactionSummary" as const, summary: "Earlier messages", tokensBefore: 1, timestamp: 0 };
 	assert.deepEqual(project([summary, stored, later]), [summary, ...project([stored]), later]);
 	assert.deepEqual(project([summary, ...result.slice(1)]), [summary, ...project([stored]), later]);
+});
+
+test("a question about code carries the code guidance, once beside the document guidance", () => {
+	const document = ask();
+	const code = ask({ operationId: FOLLOWS, code: true });
+	const laterCode = ask({ operationId: "BEEF5678-B123-C123-D123-ABCD12345678", code: true });
+	assert.equal(code.details.code, true);
+	const result = project([document, code, laterCode]);
+	const content = (message: Messages[number]) => ("content" in message ? message.content : undefined);
+	assert.equal(content(result[0]), `${header}\n\n${explanation}\n\n${guidance}\n\n${prompt.text}`);
+	const codeHeader = "[Markdown reader] #dead5678 · Report · pane workspace:document · reply in your final message";
+	assert.equal(
+		content(result[1]),
+		`${codeHeader}\n\nMarkdown reader guidance:\n${CODE_ASK_GUIDANCE}\n\n${prompt.text}`,
+	);
+	assert.equal(result[2], laterCode);
+	assert.doesNotMatch(String(content(result[1])), /Answer by editing this document/u);
+});
+
+test("a code request that comes first gets the explanation and then the code guidance, once", () => {
+	const code = ask({ operationId: FOLLOWS, code: true, text: "Comment on code in /srv/app: ..." });
+	assert.deepEqual(code.details, { ...ownDetails, id: FOLLOWS, code: true });
+	assert.equal(ask().details.code, undefined);
+	const codeHeader = header.replace("#abcd1234", "#dead5678");
+	const result = project([code]);
+	assert.deepEqual(result[0], {
+		...code,
+		content: `${codeHeader}\n\n${explanation}\n\nMarkdown reader guidance:\n${CODE_ASK_GUIDANCE}\n\n${code.content.slice(codeHeader.length + 2)}`,
+		details: { ...code.details, applicationMessageContext: { explanation: true, guidance: true } },
+	});
+	assert.equal(projectAskContext(result), undefined);
+	assert.doesNotMatch(CODE_ASK_GUIDANCE, /Answer by editing this document|\{find, replace\}/u);
 });

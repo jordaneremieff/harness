@@ -48,17 +48,21 @@
 		}
 		return copy;
 	}
-	function snapshot(owner: ReaderAskDocument, parkedOnly = false): ReaderReviewDraft | undefined {
+	function snapshotWith(
+		saved: (owner: ReaderAskDocument, item: ReaderComment) => ReaderComment,
+		owner: ReaderAskDocument,
+		parkedOnly = false,
+	): ReaderReviewDraft | undefined {
 		const draft: ReaderReviewDraft = { comments: [], overall: "" };
 		if (!parkedOnly) {
-			draft.comments = owner.comments.map((item) => savedComment(owner, item));
+			draft.comments = owner.comments.map((item) => saved(owner, item));
 			draft.overall = owner.overall;
 			if (owner.overallRevision !== undefined) draft.overallRevision = owner.overallRevision;
 		}
 		if (owner.parked?.length)
 			draft.parked = owner.parked.map((item) =>
 				item.comment
-					? { index: item.index, text: item.comment.text, comment: savedComment(owner, item.comment) }
+					? { index: item.index, text: item.comment.text, comment: saved(owner, item.comment) }
 					: { ...item },
 			);
 		return draft.comments.length || draft.overall || draft.parked ? draft : undefined;
@@ -175,10 +179,50 @@
 			previous.visible = false;
 		}
 	}
-	api.createAskSessions = () => {
-		const documents = new Map<string, ReaderAskDocument>();
+	// Threads, batches and deliveries per owner. The anchors of a surface decide what a prompt and a
+	// saved draft carry.
+	api.createAskStore = (anchors) => {
+		const owners = new Map<string, ReaderAskDocument>();
 		const requests = new Map<string, ReaderAskDelivery>();
 		const packets = new WeakMap<ReaderAskMessage, Record<string, unknown>>();
+		let shown = empty("");
+		return {
+			get shown() {
+				return shown;
+			},
+			show(key) {
+				const next = owners.get(key) ?? empty(key);
+				owners.set(key, next);
+				shown = next;
+				return next;
+			},
+			snapshot: (owner, parkedOnly) => snapshotWith(anchors.saved, owner, parkedOnly),
+			register(owner, thread, message) {
+				requests.set(message.requestId, { owner, thread, message });
+			},
+			delivery(requestId, threadId) {
+				const delivery = requests.get(requestId);
+				return delivery?.thread.threadId === threadId ? delivery : undefined;
+			},
+			packet(thread, message, version) {
+				const original = packets.get(message);
+				if (original) return original;
+				const packet = anchors.packet(thread, message, version);
+				packets.set(message, packet);
+				return packet;
+			},
+			releasePacket(message) {
+				packets.delete(message);
+			},
+			forget(message) {
+				requests.delete(message.requestId);
+				packets.delete(message);
+			},
+		};
+	};
+	// The document page's anchors: passages of one source buffer, followed through its edits.
+	api.createAskSessions = () => {
+		const store = api.createAskStore<ReaderPromptVersion>({ packet: packetFor, saved: savedComment });
 		const damaged = new WeakMap<Passage, { anchor: ReaderPassageAnchor; within: ReaderRange }>();
 		const reviewMarks = new WeakMap<ReaderAskDocument, Map<string, ReaderComment>>();
 		function* locations(owner: ReaderAskDocument) {
@@ -186,7 +230,7 @@
 			const marks = reviewMarks.get(owner);
 			if (marks) yield* marks.values();
 		}
-		let shown = empty(""),
+		let shown = store.shown,
 			source = "",
 			view: ReaderPassageView | undefined,
 			edited = false;
@@ -242,14 +286,13 @@
 				return shown;
 			},
 			show(key, text, digest) {
-				const next = documents.get(key) ?? empty(key);
+				const next = store.show(key);
 				const unchanged = (next === shown && text === source) || (digest !== undefined && next.digest === digest);
 				if (!unchanged)
 					for (const item of locations(next)) {
 						item.range = undefined;
 						damaged.delete(item);
 					}
-				documents.set(key, next);
 				next.digest = digest;
 				shown = next;
 				source = text;
@@ -272,7 +315,7 @@
 				edited = false;
 				return pendingChanged;
 			},
-			snapshot,
+			snapshot: store.snapshot,
 			restoreRanges(owner) {
 				for (const item of pending(owner)) restoreRange(owner, item);
 			},
@@ -286,27 +329,11 @@
 				reviewMarks.set(owner, marks);
 				return mark;
 			},
-			register(owner, thread, message) {
-				requests.set(message.requestId, { owner, thread, message });
-			},
-			delivery(requestId, threadId) {
-				const delivery = requests.get(requestId);
-				return delivery?.thread.threadId === threadId ? delivery : undefined;
-			},
-			packet(thread, message, version) {
-				const original = packets.get(message);
-				if (original) return original;
-				const packet = packetFor(thread, message, version);
-				packets.set(message, packet);
-				return packet;
-			},
-			releasePacket(message) {
-				packets.delete(message);
-			},
-			forget(message) {
-				requests.delete(message.requestId);
-				packets.delete(message);
-			},
+			register: store.register,
+			delivery: store.delivery,
+			packet: store.packet,
+			releasePacket: store.releasePacket,
+			forget: store.forget,
 		};
 	};
 })();

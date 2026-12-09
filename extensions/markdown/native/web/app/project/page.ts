@@ -40,10 +40,11 @@
 			target.addEventListener(type, handler);
 			off.push(() => target.removeEventListener(type, handler));
 		}
-		function toast(text: string) {
+		function toast(text: string, action?: { label: string; run: () => void }) {
 			clearTimeout(toastTimer);
 			const box = get("#toast");
 			box.replaceChildren(el("span", {}, text));
+			if (action) box.append(api.uiDOM.button(action.label, "", action.run));
 			box.hidden = false;
 			toastTimer = setTimeout(() => {
 				box.hidden = true;
@@ -111,9 +112,46 @@
 			return true;
 		}
 
+		// Comments on code: one review per project, shown under the lines of Files and Changes.
+		const review = api.createProjectReview(
+			{
+				app,
+				host,
+				toast,
+				hostCommand,
+				notices: [get("#files-notices"), get("#changes-notices")],
+				shown: () => subject.view,
+				open: openCode,
+				showFiles: (path, line) => ctx.showFiles(path, line),
+				showChanges: (path) => ctx.showChanges(path),
+				changedPaths: () => changes.changedPaths(),
+				find(text) {
+					openFind();
+					if (!text) return;
+					findInput.value = text;
+					search();
+				},
+			},
+			() => {
+				files.comments();
+				changes.comments();
+			},
+		);
+		off.push(() => review.dispose());
+		async function openCode(code: { subject: "file" | "compare"; compare?: ProjectCompare; path: string }) {
+			if (code.subject === "file") {
+				setView("files");
+				await files.show(code.path);
+			} else {
+				setView("changes");
+				await changes.show(code.compare, code.path);
+			}
+		}
+
 		const ctx: ProjectContext = {
 			app,
 			host,
+			review,
 			model,
 			syntax: api.syntax,
 			request: <T>(type: string, fields: Record<string, unknown> = {}) => host.request(type, fields) as Promise<T>,
@@ -193,10 +231,9 @@
 			get("#viewpanel").togglePopover();
 		});
 		viewButton.id = "b-view";
-		const askButton = barButton("Ask the agent", "ask", "", () => {});
+		const askButton = barButton("Ask the agent", "ask", "", () => get("#activity").togglePopover());
 		askButton.id = "b-ask";
 		askButton.classList.add("agent");
-		askButton.setAttribute("aria-disabled", "true");
 
 		// Find: a literal search of the shown lines, without case.
 		const findInput = el("input", {
@@ -274,9 +311,10 @@
 		);
 
 		function drawAsk() {
-			const reason = info?.capabilities.live === false ? "No connected conversation" : "Comments on code come next";
-			askButton.title = `Ask the agent: ${reason}`;
-			askButton.setAttribute("aria-description", reason);
+			const reason = info?.capabilities.live === true ? "" : api.projectReviewModel.notConnected;
+			askButton.title = "Ask the agent";
+			if (reason) askButton.setAttribute("aria-description", reason);
+			else askButton.removeAttribute("aria-description");
 		}
 		function menuItem(label: string, image: string, run: () => void, meta = "") {
 			const b = el(
@@ -445,12 +483,15 @@
 			get("#doc-title").textContent = message.title;
 			document.title = message.title;
 			drawAsk();
+			review.show(message);
 			navigate(message.subject);
 		}
 		function command(name: string, args: Record<string, unknown>) {
 			const actions: Record<string, () => unknown> = {
 				applySettings: () => applySettings(args),
 				find: openFind,
+				askSelection: () => review.askSelection(),
+				askDocument: () => review.askWhole(),
 				findNext: () => step(1),
 				findPrevious: () => step(-1),
 				toggleOutline: togglePanel,
@@ -474,6 +515,7 @@
 		function escapeKey() {
 			if (closeFind() || closeDrawer()) return;
 			if (document.querySelector(":popover-open")) return;
+			if (review.close()) return;
 			if (host.capabilities.returnFocus) void hostCommand("returnFocus");
 		}
 		/** The modifiers and key of an event as one name, such as "alt+meta+ArrowDown". */
@@ -502,6 +544,8 @@
 			"meta+Digit2": () => enter("changes"),
 			"meta+KeyR": () => part().refresh(),
 			"meta+KeyE": () => (subject.view === "files" ? files.edit() : false),
+			"meta+KeyD": () => review.askSelection(),
+			"alt+meta+KeyM": () => review.askWhole(),
 			"meta+KeyF": openFind,
 			"meta+KeyG": () => step(1),
 			"shift+meta+KeyG": () => step(-1),
@@ -521,6 +565,26 @@
 			return true;
 		}
 		listen(document, "keydown", key as EventListener);
+
+		// Each text field keeps its own Undo and Redo. WebKit's one history for the page would undo
+		// typing in whichever field had it, also a field the page has since cleared, such as the
+		// overall comment of a sent batch.
+		const fieldHistory = api.createFieldHistory();
+		function textField(target: EventTarget | null) {
+			if (target instanceof HTMLTextAreaElement) return target;
+			return target instanceof HTMLInputElement && ["text", "search", ""].includes(target.type) ? target : null;
+		}
+		listen(document, "beforeinput", ((event: InputEvent) => {
+			const field = textField(event.target);
+			if (!field) return;
+			if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") {
+				fieldHistory.record(field, event.inputType);
+				return;
+			}
+			event.preventDefault();
+			const focused = textField(document.activeElement);
+			if (focused) fieldHistory.step(focused, event.inputType === "historyUndo" ? "undo" : "redo");
+		}) as EventListener);
 
 		// A changed file on disk shows the refresh notice when the window comes back; the content
 		// stays until Refresh.

@@ -21,6 +21,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import * as Durable from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
+import { CODE_ASK_GUIDANCE, MARKDOWN_ASK_GUIDANCE } from "./application-message-content.ts";
 import { type MarkdownCommandCall, type MarkdownHost, markdownContribution } from "./durable.ts";
 import { ordinaryLive, PANE_NOTICE_TYPE, paneClosedNotice } from "./live-host.ts";
 import {
@@ -96,6 +97,37 @@ function ordinaryMock(manager = SessionManager.inMemory()) {
 		for (const handler of [...(handlers.get(name) ?? [])]) await handler({ type: name, ...fields }, ctx);
 	};
 	return { pi, ctx: ctx as ExtensionContext, manager, sent, event };
+}
+const projectView = (view: "files" | "changes") => ({
+	kind: "project",
+	title: "app",
+	mode: "reading",
+	dirty: false,
+	conflict: false,
+	project: { root: "/srv/app", view },
+});
+const codeAsk = (binding: LiveBinding) => ({
+	...binding,
+	operationId: randomUUID(),
+	text: "Comment on code in /srv/app: src/a.ts line 1, as it is now.\n\nComment:\nRename this.",
+	authored: ["Rename this."],
+	code: true,
+});
+const codeBatch = (binding: LiveBinding) => ({
+	...binding,
+	operationId: randomUUID(),
+	text: "The person sent 2 comments on code in /srv/app together.\n\nComment 1 ...\n\nComment 2 ...",
+	authored: ["First.", "Second."],
+	code: true,
+});
+function assertCodeGuidance(text: string) {
+	assert.ok(text.includes(CODE_ASK_GUIDANCE));
+	assert.ok(!text.includes(MARKDOWN_ASK_GUIDANCE));
+	assert.doesNotMatch(text, /Answer by editing this document/u);
+}
+async function connectProject(config: LiveConfig, binding: LiveBinding, view: "files" | "changes") {
+	const result = await connectTestPane(config, binding, { view: projectView(view) });
+	assert.equal(result.status, 200, await result.clone().text());
 }
 function assertEditGuidance(text: string) {
 	assert.match(
@@ -1125,6 +1157,22 @@ test("the real Durable contribution reconciles lost admission and edits only its
 		await conversation.waitForIdle(context);
 		const blankReply = await nextPaneReply(config, binding, blank.operationId, state.sequence);
 		assertPaneReply(blankReply, blank.operationId, "error", "The request ended without a text answer.");
+
+		const files = pane();
+		const changes = pane();
+		await connectProject(config, files, "files");
+		await connectProject(config, changes, "changes");
+		faux.setResponses([fauxAssistantMessage("Renamed."), fauxAssistantMessage("Answered both.")]);
+		for (const prompt of [codeAsk(files), codeBatch(changes)]) {
+			assert.equal((await post(config, "/prompt", prompt)).status, "admitted");
+			await conversation.waitForIdle(context);
+			const sent = drafts.at(-1);
+			assert.ok(sent?.type === "input" && typeof sent.content === "string");
+			assert.ok(sent.content.endsWith(`\n\n${prompt.text}`));
+			assertCodeGuidance(sent.content);
+		}
+		assert.ok(preamble.includes(MARKDOWN_ASK_GUIDANCE));
+		assert.ok(!preamble.includes(CODE_ASK_GUIDANCE));
 		await harness.close(context);
 		await assert.rejects(post(config, "/prompt", { ...binding, operationId: randomUUID(), text: "Closed host" }));
 	} finally {
@@ -1134,6 +1182,90 @@ test("the real Durable contribution reconciles lost admission and edits only its
 			if (value === undefined) delete process.env[name];
 			else process.env[name] = value;
 		}
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("ordinary Pi guides a code Ask and a code batch with the code guidance", {
+	timeout: 15000,
+}, async () => {
+	const root = await mkdtemp(join(tmpdir(), "markdown-code-ask-"));
+	const faux = fauxProvider({ tokensPerSecond: 0 });
+	const settings = SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } });
+	const runtime = await ModelRuntime.create({
+		credentials: new InMemoryCredentialStore(),
+		modelsStore: new InMemoryModelsStore(),
+		modelsPath: null,
+		refreshOnCreate: false,
+	});
+	runtime.registerNativeProvider(faux.provider);
+	let config!: LiveConfig, close: (() => void) | undefined;
+	const loader = new DefaultResourceLoader({
+		cwd: root,
+		agentDir: root,
+		settingsManager: settings,
+		noContextFiles: true,
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		extensionFactories: [
+			(pi) => {
+				const live = ordinaryLive(pi);
+				pi.on("session_start", async (_event, ctx) => {
+					config = await live.connection(ctx);
+					const bridge = await live.find(ctx);
+					close = () => bridge?.close();
+				});
+			},
+		],
+	});
+	let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+	try {
+		await loader.reload();
+		({ session } = await createAgentSession({
+			cwd: root,
+			agentDir: root,
+			modelRuntime: runtime,
+			model: faux.getModel(),
+			sessionManager: SessionManager.inMemory(root),
+			settingsManager: settings,
+			resourceLoader: loader,
+			tools: [],
+		}));
+		await session.bindExtensions({ mode: "tui" });
+		const asks: string[][] = [];
+		const capture = ({ messages }: { messages: Message[] }) => {
+			asks.push(messages.map(messageText).filter((text) => text.startsWith("[Markdown reader]")));
+			return fauxAssistantMessage("Done.");
+		};
+		faux.setResponses([capture, capture, capture]);
+		const files = pane();
+		const changes = pane();
+		const document = pane();
+		await connectProject(config, files, "files");
+		await connectProject(config, changes, "changes");
+		await post(config, "/connect", document);
+		for (const prompt of [codeAsk(files), codeBatch(changes)]) {
+			assert.equal((await post(config, "/prompt", prompt)).status, "requested");
+			await session.waitForIdle();
+		}
+		const documentAsk = { ...document, operationId: randomUUID(), text: "Explain the document." };
+		assert.equal((await post(config, "/prompt", documentAsk)).status, "requested");
+		await session.waitForIdle();
+		const [first, second, third] = asks;
+		assert.equal(first.length, 1);
+		assertCodeGuidance(first[0]);
+		assert.equal(second.length, 2);
+		assertCodeGuidance(second[0]);
+		assert.ok(!second[1].includes("Markdown reader guidance:"), "one code guidance per request");
+		assert.equal(third.length, 3);
+		assert.ok(!third[2].includes(CODE_ASK_GUIDANCE));
+		assertEditGuidance(third[2]);
+	} finally {
+		await session?.abort();
+		close?.();
+		session?.dispose();
 		await rm(root, { recursive: true, force: true });
 	}
 });

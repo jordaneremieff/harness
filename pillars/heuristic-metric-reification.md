@@ -93,6 +93,7 @@ Agents are especially vulnerable because arithmetic is easy to verify and theref
 - **Failure Cost Calibration:** determines how much measurement rigor the decision warrants.
 - **[Verification Selection](pattern-verification-selection.md):** selects measurement and sampling for decision value; a percentage or success count does not independently establish meaningful protection or reliability.
 - **Harness Over Architecture:** measured systematic omissions can support a grounded intervention only when the baseline is interpreted rather than reified.
+- **[Empirical Scope](principle-empirical-scope.md):** governs the separate step after measurement conditions are preserved, so accurate counts on legacy paths do not cap forward capability or shrink verified domain structure.
 
 ## Summary
 

@@ -211,6 +211,7 @@
 				...options.cells(node, row),
 			);
 			item.title = options.title?.(node, row) ?? node.path;
+			options.decorate?.(item, node, row);
 			item.style.setProperty("--depth", String(row.depth));
 			if (node.kind === "dir") item.setAttribute("aria-expanded", String(row.open));
 			if (index === active) item.dataset.active = "";

@@ -14,6 +14,7 @@
 			scroller = get("#files-scroll"),
 			head = get("#files-head"),
 			body = get("#files-lines"),
+			outdatedSlot = get("#files-outdated"),
 			notices = api.createProjectNotices(get("#files-notices"));
 		const lines = api.createProjectLines(scroller, body);
 		const view: ProjectTreeView = { openFolders: false, toggled: new Set(), collapsed: new Set(), terms: [] };
@@ -35,8 +36,18 @@
 				el("span", { class: "tile", "aria-hidden": "true" }, icon(GLYPH[node.kind])),
 				el("span", { class: changed.has(node.path) ? "name changed" : "name" }, node.name),
 				node.status === "new" ? el("span", { class: "tag-new" }, "new") : "",
+				commentCount(node),
 			],
+			decorate(item, node) {
+				const count = node.kind === "file" ? ctx.review.count(node.path) : 0;
+				if (count) item.dataset.commentCount = String(count);
+			},
 		});
+		/** The open and pending comments on a file, after its name. */
+		function commentCount(node: ProjectTreeNode) {
+			const count = node.kind === "file" ? ctx.review.count(node.path) : 0;
+			return count ? el("span", { class: "comment-count", "aria-label": `${count} comments` }, String(count)) : "";
+		}
 
 		async function loadTree() {
 			const reply = await ctx.request<{ entries: ProjectEntry[]; truncated: boolean }>("projectTree");
@@ -91,6 +102,25 @@
 			body.style.setProperty("--digits", String(String(texts.length).length));
 			lines.set(texts.length, (index) => api.projectCodeLine(index + 1, model.segments(tokens(index))));
 		}
+		// Comments on the shown file: under their last line, or at the top when the file changed since.
+		const surface: ProjectReviewSurface = {
+			view: () => (current ? { subject: "file", path: current.path, digests: { file: current.digest } } : null),
+			sideLines: async () => texts.map((text, index) => ({ number: index + 1, text })),
+			reveal(_side, line) {
+				if (line === null || line > texts.length) scroller.scrollTop = 0;
+				else lines.reveal(line - 1, "centre");
+			},
+			restyle: () => lines.restyle(),
+			language: () => (current ? model.languageFor(current.path, current.language, "", syntax) : ""),
+		};
+		lines.decorate(
+			(index) => ctx.review.under(surface, "file", index + 1, index + 1),
+			(index, row) => ctx.review.style(surface, [{ side: "file", line: index + 1 }], row),
+		);
+		ctx.review.attach(surface, body);
+		function drawOutdated() {
+			ctx.review.outdated(surface, outdatedSlot);
+		}
 		function draw(reply: ProjectFileReply, line?: number) {
 			current = reply;
 			texts = [];
@@ -98,7 +128,10 @@
 			drawHead(reply);
 			if (reply.state === "text") drawText(reply);
 			else drawState(reply);
+			drawOutdated();
+			// Another file opens at its top and left edge.
 			scroller.scrollTop = 0;
+			scroller.scrollLeft = 0;
 			if (line) lines.reveal(line - 1, "centre");
 			tree.redraw();
 			part.place();
@@ -204,9 +237,11 @@
 				loading = null;
 				const listing = ensureTree();
 				if (current) {
-					const top = scroller.scrollTop;
+					const top = scroller.scrollTop,
+						left = scroller.scrollLeft;
 					draw(await load(current.path));
 					scroller.scrollTop = top;
+					scroller.scrollLeft = left;
 					restore(saved);
 				}
 				await listing;
@@ -224,7 +259,13 @@
 				head.replaceChildren();
 				lines.set(0, () => el("div"));
 				body.replaceChildren();
+				outdatedSlot.replaceChildren();
 				notices.clear();
+			},
+			comments() {
+				tree.redraw();
+				lines.redecorate();
+				drawOutdated();
 			},
 		};
 		return part;

@@ -147,3 +147,30 @@ test("submit names why a message stayed in the page", async () => {
 	assert.equal(await f.send(), "unregistered");
 	assert.equal(f.packets.length, 1);
 });
+
+test("an owner without presentations sends one packet and takes a fresh refusal as final", async () => {
+	const message: ReaderAskMessage = { requestId: "b", text: "Batch", state: "sending" };
+	const thread: ReaderThread = { threadId: "b", draft: "", messages: [message] };
+	const owner = { documentKey: "project:/srv/p", threads: [thread] };
+	const packets: Record<string, unknown>[] = [];
+	const delivery = reader.createAskDelivery(
+		{
+			shown: owner,
+			delivery: (requestId, threadId) =>
+				requestId === "b" && threadId === "b" ? { owner, thread, message } : undefined,
+			packet: () => ({ requestId: "b", threadId: "b", documentKey: owner.documentKey }),
+			releasePacket() {},
+		},
+		() => ({ documentKey: owner.documentKey }),
+		async (packet) => {
+			packets.push(packet);
+			return { accepted: false, fresh: true, detail: "Comment 1 is on lines that changed. Review it before sending." };
+		},
+	);
+	assert.equal(await delivery.submit(owner, thread, message), "attempted");
+	assert.equal(packets.length, 1);
+	assert.equal(message.state, "failed");
+	assert.match(message.detail ?? "", /lines that changed/);
+	assert.equal(delivery.update({ requestId: "b", threadId: "x", state: "sent" }), undefined);
+	assert.equal(delivery.update({ requestId: "b", threadId: "b", state: "sent", documentKey: "doc" }), undefined);
+});

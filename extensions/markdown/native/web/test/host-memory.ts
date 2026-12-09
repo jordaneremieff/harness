@@ -3,7 +3,7 @@
 	const api = (globalThis as unknown as { reader: ReaderNamespace }).reader;
 	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 	api.createMemoryHost = (input, render) => {
-		api.bridge.native({ ...input, v: 2, type: "document" });
+		api.bridge.native({ ...input, v: 3, type: "document" });
 		let payload = clone(input),
 			disposed = false,
 			draft: ReaderDocument | undefined;
@@ -29,7 +29,7 @@
 			if (disposed) return false;
 			let message: ReaderHostMessage;
 			try {
-				message = api.bridge.native({ ...fields, v: 2, type });
+				message = api.bridge.native({ ...fields, v: 3, type });
 			} catch {
 				return false;
 			}
@@ -172,7 +172,7 @@
 		}
 		function send(type: string, fields: Fields = {}) {
 			if (disposed) throw new Error("Memory host is disposed.");
-			const message = api.bridge.page({ ...fields, v: 2, type });
+			const message = api.bridge.page({ ...fields, v: 3, type });
 			sent.push(message);
 			messages.push(message);
 			if (type === "edits") mirrorEdit(message);
@@ -182,11 +182,11 @@
 		async function request(type: string, fields: Fields = {}) {
 			if (disposed) throw new Error("Memory host is disposed.");
 			const id = `memory-${messages.length}`;
-			const message = api.bridge.page({ ...fields, v: 2, type, id });
+			const message = api.bridge.page({ ...fields, v: 3, type, id });
 			messages.push(message);
 			sent.push(message);
 			const response = await responseFor(type, fields);
-			return api.bridge.reply({ v: 2, type: "reply", id, ok: true, ...response }, id, type, fields);
+			return api.bridge.reply({ v: 3, type: "reply", id, ok: true, ...response }, id, type, fields);
 		}
 		function responseFor(type: string, fields: Fields): Fields | Promise<Fields> {
 			const custom = responders.get(type);

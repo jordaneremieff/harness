@@ -182,6 +182,10 @@ Tooling can supply established source roles. Reuse a source's established author
 
 Memory derives its strength from what it was checked against. The storage layer is not authority by itself.
 
+### Empirical Scope
+
+[Empirical Scope](principle-empirical-scope.md) bounds how far verified records of past execution govern prospective design scope, priority, and new capabilities.
+
 ## Agent Practice
 
 1. Distinguish defining sources from claiming/interpretive sources explicitly.

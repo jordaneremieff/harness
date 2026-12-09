@@ -26,6 +26,7 @@ struct ProjectVerification {
             defer { session.close() }
             checks += await session.bridgeChecks()
             checks += await session.pageJourney(images: images)
+            checks += await session.codeCommentChecks(images: images)
             let wrapping = try ProjectFixture.makeWrapping(in: workspace.appendingPathComponent("wrapping"))
             checks += await session.treeLayout(wrapping)
             let large = try ProjectFixture.makeLarge(in: workspace.appendingPathComponent("large"), files: 50_000)
@@ -163,12 +164,16 @@ final class ProjectCheckSession {
         self.fixture = fixture; self.container = container; self.window = window; self.state = state; self.stateDirectory = stateDirectory
     }
 
-    static func open(fixture: ProjectFixture, state directory: URL, windows: WindowManager) async throws -> ProjectCheckSession {
+    /// `workspace` carries a live connection when the check talks to a real conversation.
+    static func open(fixture: ProjectFixture, state directory: URL, windows: WindowManager,
+                     workspace: EditorWorkspace? = nil) async throws -> ProjectCheckSession {
         let state = ReadingStateStore(directory: nil)
         let platform = CheckRunner.platform()
         let model = ReaderModel(reference: .file(path: "project:" + fixture.root), platform: platform, state: state)
-        let surface = ReaderSurface(model: model, state: state, chrome: "window", draftDirectory: directory.appendingPathComponent("Drafts"))
+        let surface = ReaderSurface(model: model, state: state, chrome: "window", workspace: workspace,
+                                    draftDirectory: directory.appendingPathComponent("Drafts"))
         let project = ProjectSurface(state: state, platform: platform, chrome: "window", stateDirectory: directory)
+        project.live = workspace?.collaboration != nil
         let container = ProjectContainer(document: surface, project: project)
         // The panel holds the container itself, so that real events reach both pages.
         let window = CheckRunner.FocusedPanel(contentRect: NSRect(x: -20000, y: -20000, width: 820, height: 760),

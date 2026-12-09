@@ -1,4 +1,5 @@
 import Foundation
+import MarkdownCore
 
 struct NativeLaunch {
     let mode: LaunchMode
@@ -10,8 +11,8 @@ struct NativeLaunch {
         if let index = arguments.firstIndex(of: "--live") {
             guard index + 1 < arguments.count, arguments[index + 1].hasPrefix("/"),
                   arguments.filter({ $0 == "--live" }).count == 1,
-                  ["--pane", "--editor", "--project", "--ask-check"].contains(arguments.first) else {
-                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project or --ask-check"), livePath: nil)
+                  ["--pane", "--editor", "--project", "--ask-check", "--code-ask-check"].contains(arguments.first) else {
+                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project, --ask-check or --code-ask-check"), livePath: nil)
             }
             livePath = arguments[index + 1]
             arguments.removeSubrange(index...index + 1)
@@ -61,6 +62,9 @@ enum LaunchMode {
     /// sends `text` from the Ask card with real key events. It reports what the card shows until the
     /// conversation answers or `seconds` pass.
     case askCheck(store: String, document: String, text: String, seconds: Double, output: String?)
+    /// Opens a folder's uncommitted changes offscreen with the `--live` connection, asks about lines
+    /// of a file and sends a batch of two comments, through real mouse, menu and key events.
+    case codeAskCheck(CodeAskCheck)
     case usage(String)
 
     /// Check and pane modes show no Dock icon.
@@ -146,6 +150,9 @@ enum LaunchMode {
             let seconds = options["seconds"].map { Double($0) } ?? 90
             guard let seconds, seconds > 0, seconds <= 600 else { return .usage(usage) }
             return .askCheck(store: store, document: document, text: text, seconds: seconds, output: options["out"])
+        case "--code-ask-check":
+            guard positional.isEmpty, let check = CodeAskCheck(options: options) else { return .usage(CodeAskCheck.usage) }
+            return .codeAskCheck(check)
         case "--verify":
             return .verify(output: options["out"], only: options["only"])
         case "--source-check":
@@ -161,7 +168,30 @@ enum LaunchMode {
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
             // starts the library application in its place.
-            return .usage("unknown option \(first); options: --pane, --editor, --project, --export-image, --verify, --source-check, --project-check, --ask-check")
+            return .usage("unknown option \(first); options: --pane, --editor, --project, --export-image, --verify, --source-check, --project-check, --ask-check, --code-ask-check")
         }
+    }
+}
+
+/// The arguments of `--code-ask-check`.
+struct CodeAskCheck: Equatable, Sendable {
+    static let usage = "--code-ask-check --root <git folder> --file <path> --lines <a-b> --text <question> --comment <text> [--seconds 90] [--out report.json] --live <configuration>"
+    let root: String
+    let file: String
+    let lines: ClosedRange<Int>
+    let text: String
+    let comment: String
+    let seconds: Double
+    let output: String?
+
+    init?(options: [String: String]) {
+        guard Set(options.keys).isSubset(of: ["root", "file", "lines", "text", "comment", "seconds", "out"]),
+              let root = options["root"], root.hasPrefix("/"), let file = options["file"], ProjectPath.isValid(file),
+              let range = options["lines"]?.wholeMatch(of: /([1-9][0-9]*)-([1-9][0-9]*)/), let first = Int(range.1), let last = Int(range.2), first <= last,
+              let text = options["text"], !text.isEmpty, let comment = options["comment"], !comment.isEmpty else { return nil }
+        let seconds = options["seconds"].map { Double($0) } ?? 90
+        guard let seconds, seconds > 0, seconds <= 600 else { return nil }
+        self.root = root; self.file = file; lines = first...last; self.text = text; self.comment = comment
+        self.seconds = seconds; output = options["out"]
     }
 }

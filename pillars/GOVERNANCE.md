@@ -148,9 +148,10 @@ A recorded application that contradicts a pillar's stated prediction is evidence
 1. **Context Calibration** tests inherited defaults.
 2. **Frame Inspection** tests the option frame.
 3. **Category Lock-In** fires when iteration stays inside one category.
-4. **Failure Cost Calibration** matches mechanism caliber to real consequences.
-5. **Proof Burden** examines discretionary evidence conditions attached to the decision.
-6. **Compositional Simplicity** evaluates the whole system rather than one component.
+4. **Empirical Scope** separates past workflow friction from target domain structure and capability priority.
+5. **Failure Cost Calibration** matches mechanism caliber to real consequences.
+6. **Proof Burden** examines discretionary evidence conditions attached to the decision.
+7. **Compositional Simplicity** evaluates the whole system rather than one component.
 
 ### Verification Work
 

@@ -372,3 +372,11 @@ private struct Fixture {
         #expect(Date().timeIntervalSince(started) < 3)
     }
 }
+
+@Suite struct ProjectLineTests {
+    @Test func carriageReturnLineFeedEndsEachLine() {
+        #expect(ProjectDiff.lines("a\r\nb\r\n") == ["a\r", "b\r"])
+        #expect(ProjectDiff.lines("a\nb") == ["a", "b"])
+        #expect(ProjectDiff.lines("") == [])
+    }
+}

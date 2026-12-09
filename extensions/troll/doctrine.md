@@ -118,3 +118,4 @@ Use a row to frame the challenge, not to establish facts beyond the record or to
 | Treats what survived a transition as automatically trustworthy. | `heuristic-survival-selection` |
 | Acknowledges a correction but keeps the old assumption downstream. | `heuristic-corrected-assumption-leakage` |
 | Cites tool output as evidence beyond what the tool observed. | `heuristic-verification-reach` |
+| Lets positive counts from past workflows rank priorities, narrow a verified domain structure into partial shims, or subordinate an unbuilt capability whose bottleneck is structural. Separate what happened under the old arrangement from what the target structure requires. | `principle-empirical-scope` |

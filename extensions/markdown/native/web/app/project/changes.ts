@@ -22,6 +22,7 @@
 			scroller = get("#changes-scroll"),
 			head = get("#changes-head"),
 			body = get("#changes-lines"),
+			outdatedSlot = get("#changes-outdated"),
 			notices = api.createProjectNotices(get("#changes-notices"));
 		const lines = api.createProjectLines(scroller, body);
 		let commits: ProjectLogReply["commits"] = [],
@@ -32,6 +33,7 @@
 			byPath = new Map<string, ProjectChangedFile>(),
 			selected: string | undefined,
 			sums: ProjectFolderSum[] = [],
+			commentSums: number[] = [],
 			diff: ProjectDiffReply | null = null,
 			rows: ProjectShownRow[] = [],
 			tokens: ProjectToken[][] = [],
@@ -82,19 +84,25 @@
 		 * takes no room, which a file name needs.
 		 */
 		function widenColumns(rows: readonly ProjectTreeRow[]) {
-			const tree = filesTree.tree,
-				width = { add: 0, del: 0, rv: 0 };
-			for (const row of rows) {
-				const texts = tree ? rowTexts(tree.nodes[row.node], row) : null,
-					sum = sums[row.node];
-				if (!texts) continue;
-				width.add = Math.max(width.add, [...texts[0]].length);
-				width.del = Math.max(width.del, [...texts[1]].length);
-				if (tree?.nodes[row.node].kind === "dir") width.rv = Math.max(width.rv, `${sum.reviewed}/${sum.files}`.length);
+			const tree = filesTree.tree;
+			const shown = tree ? rows.map((row) => columnTexts(tree.nodes[row.node], row)) : [];
+			for (const key of ["add", "del", "cc", "rv"] as const) {
+				const widest = Math.max(0, ...shown.map((cells) => (cells ? [...cells[key]].length : 0)));
+				listBox.style.setProperty(`--${key}-w`, `${widest}ch`);
 			}
-			listBox.style.setProperty("--add-w", `${width.add}ch`);
-			listBox.style.setProperty("--del-w", `${width.del}ch`);
-			listBox.style.setProperty("--rv-w", `${width.rv}ch`);
+		}
+		/** The texts of a row's columns: counts, comments and the reviewed fraction; none for an open folder. */
+		function columnTexts(node: ProjectTreeNode, row: ProjectTreeRow) {
+			const texts = rowTexts(node, row);
+			if (!texts) return null;
+			const comments = rowComments(node, row),
+				sum = sums[row.node];
+			return {
+				add: texts[0],
+				del: texts[1],
+				cc: comments ? String(comments) : "",
+				rv: node.kind === "dir" ? `${sum.reviewed}/${sum.files}` : "",
+			};
 		}
 		/** The hover help of a row: its root-relative path, a rename, and counts that are missing. */
 		function rowTitle(node: ProjectTreeNode, row: ProjectTreeRow) {
@@ -112,8 +120,23 @@
 			const many = sum.uncounted === 1 ? "1 file" : `${sum.uncounted} files`;
 			return [`The sums leave out ${many} whose lines were not counted.`];
 		}
+		/** The folder sums, and the comments on the files below each folder. */
 		function resum(tree = filesTree.tree) {
 			sums = tree ? model.folderSums(tree, files, isReviewed) : [];
+			commentSums = [];
+			if (tree) for (const file of files) addComments(tree, file.path);
+		}
+		function addComments(tree: ProjectTree, path: string) {
+			const count = ctx.review.count(path),
+				index = tree.index.get(path);
+			if (!count || index === undefined) return;
+			for (let at = tree.nodes[index].parent; at >= 0; at = tree.nodes[at].parent)
+				commentSums[at] = (commentSums[at] ?? 0) + count;
+		}
+		/** The comments a row counts: a file's own, or a closed folder's sum. */
+		function rowComments(node: ProjectTreeNode, row: ProjectTreeRow) {
+			if (node.kind !== "dir") return byPath.has(node.path) ? ctx.review.count(node.path) : 0;
+			return row.open ? 0 : (commentSums[row.node] ?? 0);
 		}
 		/** The path in reading order, its folder in the quiet colour; it wraps and never elides. */
 		function fullPath(path: string) {
@@ -132,6 +155,14 @@
 				status,
 			);
 		}
+		/** Open and pending comments, in a column of their own after the line counts; blank without any. */
+		function commentCount(count: number) {
+			return el(
+				"span",
+				count ? { class: "cc comment-count", "aria-label": `${count} comments` } : { class: "cc comment-count" },
+				count ? String(count) : "",
+			);
+		}
 		function mark(path: string) {
 			const box = el("input", { type: "checkbox", class: "rv", "aria-label": `Reviewed ${path}` }) as HTMLInputElement;
 			box.checked = isReviewed(path);
@@ -147,7 +178,7 @@
 					"span",
 					{ class: "cells" },
 					...counts(file, !model.counted(file)),
-					el("span", { class: "cc" }),
+					commentCount(ctx.review.count(file.path)),
 					el("span", { class: "rv-cell" }, mark(file.path)),
 				),
 			];
@@ -166,7 +197,7 @@
 					"span",
 					{ class: "cells" },
 					...counts(sum, sum.uncounted > 0),
-					el("span", { class: "cc" }),
+					commentCount(commentSums[row.node] ?? 0),
 					el(
 						"span",
 						{ class: "rv-cell" },
@@ -195,6 +226,10 @@
 			selected: () => selected,
 			open: (path) => void select(path),
 			onRows: widenColumns,
+			decorate(item, node, row) {
+				const count = rowComments(node, row);
+				if (count) item.dataset.commentCount = String(count);
+			},
 			title: rowTitle,
 			cells(node, row) {
 				const file = node.kind === "dir" ? undefined : byPath.get(node.path);
@@ -215,11 +250,17 @@
 
 		// The diff rows. Numbers and the sign are generated content of empty spans, so a copy takes
 		// the text only. A gap opens in place, and its fold closes it from the same spot.
+		/** A number cell; a number names the side and line that a comment starts from. */
+		function numberCell(side: "old" | "new", value: number | undefined) {
+			if (value === undefined) return el("span", { class: `no ${side}`, "data-v": "" });
+			const text = String(value);
+			return el("span", { class: `no ${side}`, "data-v": text, "data-comment-side": side, "data-comment-line": text });
+		}
 		function numbers(row: ProjectDiffRow) {
 			const one = model.rowNumber(row);
 			return [
-				el("span", { class: "no old", "data-v": row.old === undefined ? "" : String(row.old) }),
-				el("span", { class: "no new", "data-v": row.new === undefined ? "" : String(row.new) }),
+				numberCell("old", row.old),
+				numberCell("new", row.new),
 				el("span", { class: "no one", "data-v": one === undefined ? "" : String(one) }),
 				el("span", { class: "sg", "data-s": SIGN[row.kind] ?? " " }),
 			];
@@ -251,8 +292,35 @@
 			const text = el("span", { class: "tx" });
 			api.projectText(text, model.segments(tokens[index] ?? [], row.words));
 			const element = el("div", { class: "dl", "data-kind": row.kind }, ...numbers(row), text);
+			element.dataset.commentRow = `${model.rowSide(row)}:${model.rowNumber(row)}`;
 			owners.set(element, row);
 			return element;
+		}
+		// Comments on the shown diff: under the last line of each side, or under the gap that hides it.
+		function sideNumber(row: ProjectShownRow, side: "old" | "new") {
+			if (row.kind === "gap" || row.kind === "fold") return undefined;
+			if (row.kind !== "context" && row.kind !== (side === "old" ? "removed" : "added")) return undefined;
+			return side === "old" ? row.old : row.new;
+		}
+		function nearest(index: number, step: 1 | -1, side: "old" | "new") {
+			for (let i = index + step; i >= 0 && i < rows.length; i += step) {
+				const number = sideNumber(rows[i], side);
+				if (number !== undefined) return number;
+			}
+			return undefined;
+		}
+		/** The rows under one row: comments ending on its line of each side, or on a line its gap hides. */
+		function decorations(index: number) {
+			const row = rows[index];
+			if (!row || row.kind === "fold") return [];
+			return (["old", "new"] as const).flatMap((side) => {
+				const own = sideNumber(row, side);
+				if (own !== undefined) return ctx.review.under(surface, side, own, own);
+				if (row.kind !== "gap") return [];
+				const from = (nearest(index, -1, side) ?? 0) + 1,
+					to = (nearest(index, 1, side) ?? Number.POSITIVE_INFINITY) - 1;
+				return ctx.review.under(surface, side, from, to);
+			});
 		}
 		/** Widens the number columns to the largest line number shown. */
 		function widen(shown: ProjectDiffRow[]) {
@@ -308,6 +376,52 @@
 			lines.replace(index, folder.count + 1, [drawRow(index)]);
 		}
 
+		const surface: ProjectReviewSurface = {
+			view() {
+				const file = shownFile();
+				if (!file || !diff || !effective) return null;
+				return {
+					subject: "compare",
+					compare: effective,
+					path: file.path,
+					...(file.oldPath ? { oldPath: file.oldPath } : {}),
+					digests: { old: diff.oldDigest, new: diff.newDigest },
+				};
+			},
+			async sideLines(side) {
+				if (diff?.state !== "text" || side === "file") return [];
+				return api.projectReviewModel.sideLines(await fullRows(), side);
+			},
+			language: () => diff?.language ?? "",
+			reveal(side, line) {
+				if (line === null || side === "file") {
+					scroller.scrollTop = 0;
+					return;
+				}
+				const exact = rows.findIndex((row) => sideNumber(row, side) === line),
+					after = rows.findIndex((row) => (sideNumber(row, side) ?? 0) > line);
+				const index = exact >= 0 ? exact : Math.max(0, after < 0 ? rows.length - 1 : after - 1);
+				lines.reveal(index, "centre");
+			},
+			restyle: () => lines.restyle(),
+		};
+		/** The marks of a row: the lines it shows on each side. */
+		function chosenRow(index: number, element: HTMLElement) {
+			const row = rows[index];
+			const points = row
+				? (["old", "new"] as const).flatMap((side) => {
+						const line = sideNumber(row, side);
+						return line === undefined ? [] : [{ side, line }];
+					})
+				: [];
+			ctx.review.style(surface, points, element);
+		}
+		lines.decorate(decorations, chosenRow);
+		ctx.review.attach(surface, body);
+		function drawOutdated() {
+			ctx.review.outdated(surface, outdatedSlot);
+		}
+
 		function drawHead(file: ProjectChangedFile) {
 			const open = el(
 				"button",
@@ -336,6 +450,7 @@
 			drawHead(file);
 			rows = shown.rows.slice();
 			full = null;
+			drawOutdated();
 			if (shown.state !== "text") {
 				lines.set(0, () => el("div"));
 				body.replaceChildren(el("div", { class: "file-state" }, el("p", {}, STATES[shown.state])));
@@ -363,6 +478,7 @@
 			if (!file) return;
 			selected = path;
 			diff = null;
+			outdatedSlot.replaceChildren();
 			filesTree.reveal(path, open);
 			ctx.update({ path });
 			part.place();
@@ -374,7 +490,9 @@
 				if (ticket !== diffTicket || selected !== path) return;
 				diff = shown;
 				drawDiff(file, shown);
+				// Another file opens at its top and left edge.
 				scroller.scrollTop = 0;
+				scroller.scrollLeft = 0;
 				filesTree.redraw();
 			} catch (error) {
 				head.hidden = true;
@@ -432,6 +550,7 @@
 		}
 		function clearContent(text: string) {
 			head.hidden = true;
+			outdatedSlot.replaceChildren();
 			lines.set(0, () => el("div"));
 			body.replaceChildren(el("div", { class: "file-state" }, el("p", {}, text)));
 		}
@@ -728,11 +847,13 @@
 			async refresh() {
 				const saved = anchor(),
 					path = shownFile()?.path,
-					top = scroller.scrollTop;
+					top = scroller.scrollTop,
+					left = scroller.scrollLeft;
 				notices.remove("refresh");
 				reply = null;
 				await load(compare, path);
 				scroller.scrollTop = top;
+				scroller.scrollLeft = left;
 				restore(saved);
 			},
 			place() {
@@ -759,7 +880,13 @@
 				notices.clear();
 				head.hidden = true;
 				lines.set(0, () => el("div"));
+				outdatedSlot.replaceChildren();
 				drawPick();
+			},
+			comments() {
+				redrawTree();
+				lines.redecorate();
+				drawOutdated();
 			},
 		};
 		drawPick();

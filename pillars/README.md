@@ -23,6 +23,7 @@ entry's own `index` sentence; they are not independent paraphrases.
 | [Surface Independence](principle-surface-independence.md) | Operational meaning and lifetime determine a capability's home; its current interface does not. |
 | [Reversibility Boundary](principle-reversibility-boundary.md) | Restoring an object does not necessarily reverse its other effects. Distinguish what recovery restores, what it repairs without reversal and what it contains. |
 | [Decision Ownership](principle-decision-ownership.md) | The party charged with the work owes the judgment, and whoever holds the insight owes that insight to the decision. A label or a request for approval transfers neither duty, nor the consent of whoever answers for what the act changes. |
+| [Empirical Scope](principle-empirical-scope.md) | Activity records are shaped by the arrangement that produced them. Use past observations to diagnose current friction and verify live effects, and let domain structure and intended outcomes govern design scope, priority and new capabilities. |
 
 ### Patterns
 
