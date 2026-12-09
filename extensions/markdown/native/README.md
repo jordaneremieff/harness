@@ -340,35 +340,65 @@ and modification time. Reviewed marks are kept per comparison and path with both
 
 ### Comments on code
 
-The project page reviews code as the document page reviews a document: comments go into a
-pending batch with an overall comment, Send delivers the batch as one message, and the sent
-comments keep their open or closed state. One review sheet serves a conversation and a
-project root: the `project` envelope carries `reviewKey` (`project:` and the canonical root),
-which the page passes as `documentKey` to `reviewComments`, `reviewDraft`, `setReviewDraft`,
+The project page reviews code as the document page reviews a document: Ask sends one question
+now and shows the answer on its card, with follow-ups in the same thread; comments go into a
+pending batch with an overall comment, and Send delivers the batch as one message; sent
+comments keep their open or closed state. One review sheet serves a conversation and a project
+root: the `project` envelope carries `reviewKey` (`project:` and the canonical root), which the
+page passes as `documentKey` to `reviewComments`, `reviewDraft`, `setReviewDraft`,
 `setReviewComment` and `prompt`. Without a conversation `reviewComments` and `reviewDraft`
 answer `available: false`, and `prompt` refuses: "No Pi conversation is connected. Open this
-folder from Pi to send comments."
+folder from Pi to send comments." The page also asks native to render an answer as Markdown
+(`query {kind: "markdown"}`) and to open a web link in it after he confirms (`command openLink`).
 
-Each comment has a code anchor (`CodeAnchor` in `MarkdownCore/CodeAnchor.swift`):
+Each comment or question on lines has a code anchor (`CodeAnchor` in
+`MarkdownCore/CodeAnchor.swift`):
 
 ```text
-code: { subject: "file" | "compare", compare?, path, oldPath?, side: "old" | "new" | "file",
-        digest: "sha256:<hex>", lines: [start, end], quote, before, after }
+code: { subject: "file" | "compare", compare?, path, oldPath?, side: "old" | "new" | "file" | "both",
+        digest: "sha256:<hex>", lines: [start, end], oldLines?, oldDigest?, part?: [start, end],
+        quote, before, after }
 ```
 
 `compare` is present exactly for a comparison, as the page resolved it (full ids for commit,
 range and branch). `side` is `file` exactly for the Files view, which reads the working tree.
-`oldPath` names the earlier path of a renamed file on its old side. `digest` is the digest of
-that side's whole content, as the file and difference replies give it. Lines are 1-based and
-inclusive, at most 500 at once; `quote` is their text joined by line feeds (at most 8 KiB) and
-`before` and `after` are up to two lines each (at most 8 KiB each, the farther line dropped
-first). A pending draft item is `{text, code}`; a sheet row has `code` instead of the document
-anchor fields, and its `quote` is the anchor's quote unless that is empty.
+`oldPath` names the earlier path of a renamed file on its old side or both sides. `digest` is
+the digest of that side's whole content, as the file and difference replies give it. Lines are
+1-based and inclusive, at most 500 at once. `quote` is their text joined by line feeds; with
+`part` (UTF-16 offsets into that text) it is only the selected part. Side `both` is a selection
+across removed and added rows of a difference: `lines` and `digest` belong to the new side,
+`oldLines` and `oldDigest` to the old side, and `quote` is the selected rows, each after its
+sign (`-`, `+` or a space). `before` and `after` are up to two lines each of the side (the new
+side for `both`), at most 8 KiB each, the farther line dropped first. A question about a whole
+file or its changes names `about: {subject, compare?, path, oldPath?}` instead. A pending
+draft item is `{text, code}`; a set-aside one is `{text, index, comment: {text, code}}`. A
+sheet row has `code` or `about` instead of the document anchor fields, and its `quote` is the
+anchor's quote unless that is empty.
 
-Before a new batch goes out, native reads each comment's side again as Files and Changes
-read it. When a side's digest changed, or its lines no longer read as the page quoted them,
-the whole batch is refused fresh with "Comment <n> is on lines that changed. Review it before
-sending." The message quotes the reader's own reading and takes the context from it:
+`prompt` from the project page has no `presentation` or `generation`. A batch has
+`annotations: [{text, code}]` and an optional `overall`. A question has `text` and, when it
+starts its thread (`requestId` equal to `threadId`), `code` or `about`; a follow-up has a new
+`requestId` and `text` only.
+
+Before a new batch or question goes out, native reads each anchor's sides again as Files and
+Changes read them, and for `both` the signed rows of its own difference. When a digest changed
+or the lines no longer read as the page quoted them, it refuses fresh: "Comment <n> is on lines
+that changed. Review it before sending." for a batch, "The lines changed. Review them before
+asking." for a question. The message quotes the reader's own reading, with a selection that is
+part of the lines between marks:
+
+````text
+Comment on code in <root>: src/core/controller.ts line 10, new side of Uncommitted. ⟦ ⟧ mark the selected text:
+```ts
+  step7(value: number): number { return ⟦value * 7⟧; }
+```
+
+Comment:
+<question>
+````
+
+A follow-up reads "Keep its code as context." and its text, and refers to the delivered
+question by `follows`, as on documents. A batch reads:
 
 ````text
 The person sent <n> comments on code in <root> together. ... Reply to each comment by its number.
@@ -382,17 +412,22 @@ Comment 1, src/core/store.ts lines 4–6, new side of Uncommitted:
 
 A comparison reads as `Uncommitted`, `Staged`, `Unstaged`, `commit <id> against its parent`,
 `<base>..<head>` or `<base>...<head> from the merge base`, with 7-character ids; a file reads
-as `as it is now`. The fence names the file's language key, otherwise `text`, and is longer
+as `as it is now`; `both` reads `<path> old lines a–b and new lines c–d of <comparison>`; a
+question about a file reads `<path>, as it is now` or `the changes to <path> in <comparison>`.
+The fence names the file's language key (`diff` for `both`), otherwise `text`, and is longer
 than any backtick run in the quote. A batch has 1 to 50 comments, and its texts, quotes and
-overall comment together are at most 128 KiB.
+overall comment together are at most 128 KiB; a question's message is at most 32 KiB ("Shorten
+the question. A single question is limited to 32 KiB."); a quote is at most 8 KiB ("Choose fewer
+lines. A quote is limited to 8 KiB.").
 
-Prompt states of a batch reach the project page as `promptState` with `documentKey` set to
-the `reviewKey`, and `reviewChanged` makes it read the sheet again. Native keeps the first
-answer of a sent batch in the sheet. After it sends `project`, it sends one `promptState` of
-state `answered` with that answer as `detail` for each kept batch. The `markdown_live`
-`comments` operation on a pane that shows a project lists this sheet; a row on code adds
-`code: {path, side, lines, comparison}` with the comparison in the message's words. On the
-project page, Ask about Selection (Command-D) starts a comment on the selected lines.
+Prompt states of a batch or question reach the project page as `promptState` with
+`documentKey` set to the `reviewKey`, and `reviewChanged` makes it read the sheet again. Native
+keeps the latest answer of each sent thread in the sheet. After it sends `project`, it sends
+one `promptState` of state `answered` with that answer as `detail` for each thread. The
+`markdown_live` `comments` operation on a pane that shows a project lists this sheet; a row on
+code adds `code: {path, side, lines?, oldLines?, comparison}` with the comparison in the
+message's words. On the project page, Ask about Selection (Command-D) asks about the selected
+lines and Ask about Document (Option-Command-M) asks about the shown file or its changes.
 
 Bounds (`ProjectLimits` in `MarkdownCore/ProjectGit.swift`):
 

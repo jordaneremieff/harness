@@ -81,6 +81,24 @@ test("a comment on code carries its file, side, lines and comparison", () => {
 			() => readCommentResult({ ...page, comments: [{ ...item, code: bad }] }, action),
 			/comments\[0\]\.code/u,
 		);
+	const both = { path: "src/a.ts", side: "both", lines: [9, 10], oldLines: [9, 11], comparison: "Uncommitted" };
+	const changes = { path: "src/a.ts", side: "both", comparison: "Uncommitted" };
+	const question = { ...item, commentId: `${threadId}:0`, ordinal: 0, kind: "question" };
+	for (const place of [both, changes]) {
+		const result = readCommentResult({ ...page, comments: [{ ...question, code: place }] }, action) as {
+			comments: { code?: unknown }[];
+		};
+		assert.deepEqual(result.comments[0].code, place);
+	}
+	for (const bad of [
+		{ ...both, oldLines: undefined },
+		{ ...code, oldLines: [1, 2] },
+		{ ...changes, oldLines: [1, 2] },
+	])
+		assert.throws(
+			() => readCommentResult({ ...page, comments: [{ ...question, code: bad }] }, action),
+			/code\.oldLines/u,
+		);
 	const overall = { ...item, commentId: `${threadId}:0`, ordinal: 0, kind: "overall", code };
 	assert.throws(() => readCommentResult({ ...page, comments: [overall] }, action), /comments\[0\]\.code/u);
 });

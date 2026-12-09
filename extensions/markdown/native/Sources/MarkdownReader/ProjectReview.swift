@@ -10,6 +10,9 @@ struct ProjectReviewLink {
     /// Sends one batch, whose request ID is also its thread ID, to the conversation.
     let submit: @MainActor (_ requestId: String, _ annotations: [CollaborationClient.Annotation], _ overall: String?, _ authoredRevision: Int?,
                  _ root: String) async -> CollaborationClient.PromptSubmission
+    /// Sends one question: a first question with its code, or a follow-up in its thread.
+    let ask: @MainActor (_ requestId: String, _ threadId: String, _ text: String, _ question: CollaborationClient.CodeQuestion?)
+        async -> CollaborationClient.PromptSubmission
     /// True while the conversation knows nothing of the request, so that a refusal sent nothing.
     let isFresh: @MainActor (String) -> Bool
 }
@@ -67,57 +70,87 @@ extension ProjectSurface {
         return await ReviewScopeAccess.setComment(fields, scope: scope, comments: link.comments)
     }
 
-    /// Reads each comment's side now. A side whose digest changed, or lines that no longer read
+    /// Reads each comment's sides now. A side whose digest changed, or lines that no longer read
     /// as the page quoted them, refuse the whole batch; otherwise the context comes from this read.
-    nonisolated static func reread(_ items: [(text: String, code: CodeAnchor)], in repository: ProjectRepository) -> Result<[(text: String, code: CodeAnchor)], ProjectReviewRefusal> {
-        var checked: [(text: String, code: CodeAnchor)] = []
+    nonisolated static func reread(_ items: [(text: String, code: CodeAnchor)], in repository: ProjectRepository,
+                                   changed: (Int) -> String = { "Comment \($0) is on lines that changed. Review it before sending." })
+        -> Result<[(text: String, code: CollaborationClient.CodeLines)], ProjectReviewRefusal> {
+        var checked: [(text: String, code: CollaborationClient.CodeLines)] = []
         for (index, item) in items.enumerated() {
-            guard let content = try? repository.content(of: item.code), let current = item.code.current(content),
-                  current.quote.utf8.elementsEqual(item.code.quote.utf8) else {
-                return .failure(ProjectReviewRefusal(detail: "Comment \(index + 1) is on lines that changed. Review it before sending."))
+            guard let reading = (try? repository.reading(of: item.code)) ?? nil else {
+                return .failure(ProjectReviewRefusal(detail: changed(index + 1)))
             }
             var code = item.code
-            code.before = current.before; code.after = current.after
-            checked.append((item.text, code))
+            code.before = reading.before; code.after = reading.after
+            checked.append((item.text, CollaborationClient.CodeLines(anchor: code, reading: reading)))
         }
         return .success(checked)
     }
 
+    private func refusal(_ detail: String, fresh: Bool = true) -> [String: Any] { ["accepted": false, "fresh": fresh, "detail": detail] }
+
     func sendReview(_ message: [String: Any]) async -> [String: Any] {
         guard let request = message["requestId"] as? String, let uuid = UUID(uuidString: request),
-              let records = message["annotations"] as? [[String: Any]], let repository else {
-            return ["accepted": false, "fresh": true, "detail": "The comments are invalid."]
-        }
+              let thread = message["threadId"] as? String, let repository else { return refusal("The comments are invalid.") }
         let scoped: (link: ProjectReviewLink, scope: ReviewScope)?
         do { scoped = try reviewScope(message) } catch {
-            return ["accepted": false, "fresh": true, "detail": "The shown project changed. Review your comments before another send."]
+            return refusal("The shown project changed. Review your comments before another send.")
         }
-        guard case let (link, scope)? = scoped else { return ["accepted": false, "fresh": true, "detail": Self.noConversation] }
-        var items: [(text: String, code: CodeAnchor)] = []
-        for record in records {
-            guard let text = record["text"] as? String, let code = CodeAnchor(json: record["code"]) else {
-                return ["accepted": false, "fresh": link.isFresh(request), "detail": "The comments are invalid."]
-            }
-            items.append((text, code))
-        }
-        let overall = message["overall"] as? String, revision = message["authoredRevision"] as? Int
+        guard case let (link, scope)? = scoped else { return refusal(Self.noConversation) }
         let fresh = link.isFresh(request)
         let reviewRequest = ReaderReviewComments.Request(document: reviewDocument, id: uuid)
-        if fresh {
-            // A retry repeats the message of its first send, so only a new request reads the sides.
-            switch await Task.detached(operation: { [items] in Self.reread(items, in: repository) }).value {
-            case .failure(let refusal): return ["accepted": false, "fresh": true, "detail": refusal.detail]
-            case .success(let checked): items = checked
+        let submission: CollaborationClient.PromptSubmission
+        if let records = message["annotations"] as? [[String: Any]] {
+            var items: [(text: String, code: CodeAnchor)] = []
+            for (index, record) in records.enumerated() {
+                guard let text = record["text"] as? String, let code = CodeAnchor(json: record["code"]) else {
+                    return refusal("The comments are invalid.", fresh: fresh)
+                }
+                guard code.fits else { return refusal("Comment \(index + 1): " + CollaborationClient.quoteLimit, fresh: fresh) }
+                items.append((text, code))
             }
-            guard reviewKey == scope.document else {
-                return ["accepted": false, "fresh": true, "detail": "The shown project changed. Review your comments before another send."]
+            let overall = message["overall"] as? String, revision = message["authoredRevision"] as? Int
+            var lines: [(text: String, code: CollaborationClient.CodeLines)] = []
+            if fresh {
+                // A retry repeats the message of its first send, so only a new request reads the sides.
+                switch await Task.detached(operation: { [items] in Self.reread(items, in: repository) }).value {
+                case .failure(let refusal): return self.refusal(refusal.detail)
+                case .success(let checked): lines = checked
+                }
+                guard reviewKey == scope.document else { return refusal("The shown project changed. Review your comments before another send.") }
+                link.comments.prepare(reviewRequest, scope: scope, comments: ReaderReviewComments.codeComments(
+                    requestId: request, overall: overall, authoredRevision: revision, annotations: lines.map { ($0.text, $0.code.anchor) }))
             }
-            link.comments.prepare(reviewRequest, scope: scope, comments: ReaderReviewComments.codeComments(
-                requestId: request, overall: overall, authoredRevision: revision, annotations: items))
+            reviewRequests[request] = (scope, link.comments)
+            let annotations = lines.map { CollaborationClient.Annotation(text: $0.text, quote: $0.code.anchor.quote, code: $0.code) }
+            submission = await link.submit(request, annotations, overall, revision, repository.root)
+        } else {
+            guard let text = message["text"] as? String else { return refusal("The question is invalid.") }
+            var question: CollaborationClient.CodeQuestion?
+            if request == thread, fresh {
+                let code = message["code"].flatMap { CodeAnchor(json: $0) }, about = message["about"].flatMap { CodeAbout(json: $0) }
+                guard (code == nil) != (about == nil) else { return refusal("A question names its lines or its file.") }
+                var lines: CollaborationClient.CodeLines?
+                if let code {
+                    guard code.fits else { return refusal(CollaborationClient.quoteLimit) }
+                    switch await Task.detached(operation: { Self.reread([(text, code)], in: repository, changed: { _ in
+                        "The lines changed. Review them before asking." }) }).value {
+                    case .failure(let refusal): return self.refusal(refusal.detail)
+                    case .success(let checked): lines = checked.first?.code
+                    }
+                }
+                guard reviewKey == scope.document,
+                      let context = CollaborationClient.codeQuestionContext(root: repository.root, lines: lines, about: about) else {
+                    return refusal("The shown project changed. Review your question before another send.")
+                }
+                question = CollaborationClient.CodeQuestion(anchor: lines?.anchor ?? code, about: about, context: context)
+                link.comments.prepare(reviewRequest, scope: scope, comments: ReaderReviewComments.codeQuestion(
+                    requestId: request, text: text, code: lines?.anchor, about: about))
+            }
+            reviewRequests[request] = (scope, link.comments)
+            submission = await link.ask(request, thread, text, question)
         }
-        reviewRequests[request] = (scope, link.comments)
-        let annotations = items.map { CollaborationClient.Annotation(text: $0.text, quote: $0.code.quote, code: $0.code) }
-        switch await link.submit(request, annotations, overall, revision, repository.root) {
+        switch submission {
         case .submitted:
             await retainReview(reviewRequest, comments: link.comments)
             return ["accepted": true]
@@ -129,7 +162,7 @@ extension ProjectSurface {
                 link.comments.refused(reviewRequest)
                 reviewRequests[request] = nil
             }
-            return ["accepted": false, "fresh": fresh, "detail": detail]
+            return refusal(detail, fresh: fresh)
         }
     }
 

@@ -106,6 +106,15 @@ final class ReaderReviewComments: NSObject {
         return records
     }
 
+    /// The row of a first question about code: its lines as the reader read them, or its file.
+    static func codeQuestion(requestId: String, text: String, code: CodeAnchor?, about: CodeAbout?) -> [ReviewComment] {
+        guard let request = UUID(uuidString: requestId) else { return [] }
+        let thread = request.uuidString.lowercased()
+        return [ReviewComment(commentId: "\(thread):0", threadId: thread, kind: "question", ordinal: 0,
+                              text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                              quote: code.flatMap { $0.quote.isEmpty ? nil : $0.quote }, code: code, about: about)]
+    }
+
     /// Keeps the agent's reply to a recorded batch and tells other pages of the same scope.
     func reply(scope: ReviewScope, threadId: String, text: String) async throws {
         let changed = try await Task.detached { [store] in try store.reply(scope: scope, threadId: threadId, text: text) }.value
@@ -162,14 +171,18 @@ struct LiveReviewComment: Codable, Sendable {
     struct Place: Codable, Sendable {
         let path: String
         let side: String
-        let lines: [Int]
+        /// Absent for a question about a whole file or its changes.
+        let lines: [Int]?
+        /// The old side's lines of a selection across removed and added rows.
+        let oldLines: [Int]?
         let comparison: String
     }
 
     init(_ item: ReviewComment) {
         commentId = item.commentId; threadId = item.threadId; kind = item.kind; ordinal = item.ordinal
         text = item.text; quote = item.quote; madeOnRevision = item.madeOnRevision
-        code = item.code.map { Place(path: $0.shownPath, side: $0.side.rawValue, lines: $0.lines, comparison: $0.comparisonWords) }
+        code = item.code.map { Place(path: $0.shownPath, side: $0.side.rawValue, lines: $0.lines, oldLines: $0.oldLines, comparison: $0.comparisonWords) }
+            ?? item.about.map { Place(path: $0.path, side: $0.compare == nil ? "file" : "both", lines: nil, oldLines: nil, comparison: $0.compare?.words ?? "as it is now") }
         commentState = item.commentState; version = item.version
     }
 }

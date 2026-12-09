@@ -128,8 +128,9 @@ const LiveOutcomeSchema = union([
 				code: opt(
 					obj({
 						path: str(),
-						side: oneOf(["old", "new", "file"]),
-						lines: arr(int({ minimum: 1 }), { minItems: 2, maxItems: 2 }),
+						side: oneOf(["old", "new", "file", "both"]),
+						lines: opt(arr(int({ minimum: 1 }), { minItems: 2, maxItems: 2 })),
+						oldLines: opt(arr(int({ minimum: 1 }), { minItems: 2, maxItems: 2 })),
 						comparison: str(),
 					}),
 				),

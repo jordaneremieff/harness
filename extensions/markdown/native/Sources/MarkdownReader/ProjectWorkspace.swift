@@ -103,6 +103,10 @@ final class ProjectContainer: NSView {
                     return await client.submitBatch(requestId: request, threadId: request, annotations: annotations, overall: overall,
                                                     authoredRevision: revision, root: root)
                 },
+                ask: { [weak client] request, thread, text, question in
+                    guard let client else { return .refused("The conversation connection is not available.") }
+                    return await client.submitAnnotation(requestId: request, threadId: thread, text: text, quote: nil, code: question)
+                },
                 isFresh: { [weak client] request in client?.isFreshPrompt(requestId: request) ?? true })
         }
     }

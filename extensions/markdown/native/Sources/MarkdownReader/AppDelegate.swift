@@ -429,11 +429,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func selectAllPage(_ sender: Any?) { pageCommand("selectAll") }
     @objc func replacePage(_ sender: Any?) { pageCommand("replace") }
     @objc func askAboutSelection(_ sender: Any?) {
-        // On the project page, Ask about Selection starts a comment on the selected lines.
+        // On the project page, Ask about Selection asks about the selected lines or the current line.
         if let container = windows.keyContainer, container.showingProject { container.project.sendCommand("askSelection"); return }
         pageCommand("askSelection")
     }
-    @objc func askAboutDocument(_ sender: Any?) { pageCommand("askDocument") }
+    @objc func askAboutDocument(_ sender: Any?) {
+        // On the project page, Ask about Document asks about the shown file or its changes.
+        if let container = windows.keyContainer, container.showingProject { container.project.sendCommand("askDocument"); return }
+        pageCommand("askDocument")
+    }
     @objc func copyMarkdown(_ sender: Any?) { pageCommand("copyMarkdown") }
     @objc func copyPassage(_ sender: Any?) { pageCommand("copyPassage") }
 
@@ -474,7 +478,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let action = item.action else { return true }
-        if action == #selector(askAboutSelection(_:)), let container = windows.keyContainer, container.showingProject {
+        if [#selector(askAboutSelection(_:)), #selector(askAboutDocument(_:))].contains(action), let container = windows.keyContainer,
+           container.showingProject {
             return container.project.repository != nil
         }
         if [#selector(askAboutSelection(_:)), #selector(askAboutDocument(_:))].contains(action) {

@@ -307,19 +307,28 @@ public enum ReaderBridgeCodec {
         }
     }
 
-    /// A batch of comments on code from the project page: each comment has text and code lines,
-    /// and the batch has no document generation or presentation.
+    /// A prompt from the project page has no document generation or presentation. A batch has
+    /// comments with text and code lines; a question has text and, when it starts its thread, its
+    /// lines (`code`) or its file (`about`); a follow-up has text only.
     private static func validateCodePrompt(_ fields: [String: Any]) throws {
-        try BridgeField.keys(fields, allowed: ["documentKey", "requestId", "threadId", "annotations", "overall", "authoredRevision"])
+        try BridgeField.keys(fields, allowed: ["documentKey", "requestId", "threadId", "annotations", "overall", "authoredRevision", "text", "code", "about"])
         try validateReviewKey(fields)
-        let request = try BridgeField.string(fields, "requestId", limit: 256)
-        guard UUID(uuidString: request) != nil, try BridgeField.string(fields, "threadId", limit: 256) == request else {
-            throw ReaderBridgeError.invalid("threadId")
+        let request = try BridgeField.string(fields, "requestId", limit: 256), thread = try BridgeField.string(fields, "threadId", limit: 256)
+        guard UUID(uuidString: request) != nil, UUID(uuidString: thread) != nil else { throw ReaderBridgeError.invalid("threadId") }
+        guard let value = fields["annotations"] else {
+            guard fields["overall"] == nil, fields["authoredRevision"] == nil else { throw ReaderBridgeError.invalid("overall") }
+            try validateAnnotation(fields, nonblank: true)
+            let named = (fields["code"] != nil ? 1 : 0) + (fields["about"] != nil ? 1 : 0)
+            guard request == thread ? named == 1 : named == 0 else { throw ReaderBridgeError.invalid("code") }
+            if fields["code"] != nil, CodeAnchor(json: fields["code"]) == nil { throw ReaderBridgeError.invalid("code") }
+            if fields["about"] != nil, CodeAbout(json: fields["about"]) == nil { throw ReaderBridgeError.invalid("about") }
+            return
         }
+        guard request == thread, fields["text"] == nil, fields["code"] == nil, fields["about"] == nil else { throw ReaderBridgeError.invalid("threadId") }
         if fields["authoredRevision"] != nil {
             guard fields["overall"] != nil, try BridgeField.integer(fields, "authoredRevision") > 0 else { throw ReaderBridgeError.invalid("authoredRevision") }
         }
-        guard let annotations = fields["annotations"] as? [[String: Any]], (1...50).contains(annotations.count) else {
+        guard let annotations = value as? [[String: Any]], (1...50).contains(annotations.count) else {
             throw ReaderBridgeError.invalid("annotations")
         }
         for annotation in annotations {

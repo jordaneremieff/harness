@@ -217,6 +217,10 @@ final class ProjectSurface: NSView {
             switch message["kind"] as? String {
             case "reviewComments": return try await reviewSheet(message)
             case "reviewDraft": return try await reviewDraft(message)
+            case "markdown":
+                // An agent's answer on a card: Markdown that belongs to no file.
+                guard let text = message["text"] as? String else { throw Refusal("The text is missing.") }
+                return ["html": await Task.detached(priority: .userInitiated) { MarkdownRenderer.detachedHTML(text) }.value]
             default: throw Refusal("The project page does not handle this query.")
             }
         case "prompt":
@@ -305,6 +309,15 @@ final class ProjectSurface: NSView {
         case "copy":
             guard let text = args["text"] as? String else { throw Refusal("Nothing to copy.") }
             platform.copyText(text)
+        case "openLink":
+            // A link in an answer opens in the browser after he confirms it.
+            guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let window else { throw Refusal("The reader opens only web links.") }
+            let alert = NSAlert()
+            alert.messageText = "Open this link in your browser?"; alert.informativeText = href
+            alert.addButton(withTitle: "Open"); alert.addButton(withTitle: "Cancel")
+            let response = await withCheckedContinuation { continuation in alert.beginSheetModal(for: window) { continuation.resume(returning: $0) } }
+            if response == .alertFirstButtonReturn, !platform.openExternal(url) { throw Refusal("The browser did not open \(href).") }
         case "returnFocus":
             if onReturnFocus?() == true { break }
             if let origin { _ = await platform.returnToTerminal(origin) }
