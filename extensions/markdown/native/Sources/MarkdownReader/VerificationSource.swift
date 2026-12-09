@@ -37,12 +37,15 @@ struct SourceVerification {
             checks.append(await context.typingCost(keep: &keep))
             checks.append(await context.otherVersionRefused(images: images, keep: &keep))
             checks.append(await context.zoomKeysAndRow(zoom: windows.zoom, keep: &keep))
+            checks.append(await context.zoomKeepsReadingPosition(zoom: windows.zoom, keep: &keep))
+            await context.zoomReviewDocument(keep: &keep)
         } catch {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }
         for window in keep { window.close() }
         checks.append(PlaceLineProbe.check)
         checks.append(SourceLayerProbe.check)
+        checks.append(SourceLayerProbe.geometryCheck)
         checks.append(OverflowProbe.finish())
         let pass = checks.allSatisfy(\.pass)
         CheckRunner.emit(["pass": pass, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
@@ -776,7 +779,7 @@ enum SourceLayerProbe {
     static var steps = 0
     static var failures: [String] = []
 
-    static func reset() { steps = 0; failures = [] }
+    static func reset() { steps = 0; failures = []; geometrySteps = 0; geometryFailures = [] }
 
     static func run(_ context: Context, _ model: ReaderModel, _ label: String) async {
         let result = await context.js(model, """

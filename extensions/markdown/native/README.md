@@ -254,8 +254,8 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   at 820 and 420 px, light and Frappé.
 - Each of `--verify`, `--source-check` and `--project-check` ends with one `overflow-grid`
   check. At every state the mode visits (each capture and named step; for `--verify`, each
-  check's pages as the check leaves them), it sets the window's content width to 360, 420,
-  560, 820 and 1175 px and the page zoom to 0.75, 1, 1.5, 2 and 3, wherever width ÷ level
+  check's pages as the check leaves them), it sets the window's content width to 300, 360,
+  420, 560, 820 and 1175 px and the page zoom to 0.75, 1, 1.5, 2, 2.5 and 3, wherever width ÷ level
   is at least 280 px, and measures each combination. It fails when the page or a surface
   scroller scrolls sideways (code views, wide tables and the file and diff views excepted),
   when a visible element reaches past the right edge or is cut by a clipping ancestor
@@ -276,6 +276,15 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   same level and shows it as a percentage in step with the keys and disables a step at
   either end; a new zoom on the same defaults reads the kept level; and no bundled style
   file holds a `--zoom` multiplier.
+- `--source-check` also opens a document with long code lines, wide tables, long links, a
+  long word and a long file name in Read and Source for the grid, and runs
+  `source-layer-lines-up-with-the-field-at-every-zoom`: at 800 and 420 px and each grid
+  level, the Source layer draws each of several markers on the line where the field puts
+  it, within 2 px, and both are the same height. `zoom-keeps-the-reading-position`
+  scrolls a heading to the top of Read, zooms to 300% and back, and requires the heading
+  at the top of the view at 300% and within one line of its place after the return.
+  `--project-check` adds an untracked file with a long name and probes its place line in
+  Changes and Files.
 - `--project-check --launch-file` checks the launch contract end to end. The file is
   `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
   where `argv` is the whole argument list after the binary path, as a caller builds it.

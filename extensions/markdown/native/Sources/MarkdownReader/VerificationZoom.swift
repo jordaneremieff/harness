@@ -172,3 +172,227 @@ extension ProjectCheckSession {
         return ZoomCheck.check(results, zoom: zoom)
     }
 }
+
+/// Where the Source layer draws each marker compared with where the field puts it, at the grid's
+/// widths and levels. The field's line comes from a mirror of its text in a box with the field's
+/// computed type and width, which is where its caret sits; the layer's from a range in its text.
+/// A layer that wraps differently from the field moves the caret and selection off their text.
+@MainActor
+extension SourceLayerProbe {
+    static var geometrySteps = 0
+    static var geometryFailures: [String] = []
+
+    static let geometryScript = """
+    const f = document.getElementById('source-input'), l = document.querySelector('[data-role="source-highlight"]');
+    if (!f || !l || document.getElementById('app')?.dataset.surface !== 'source') return null;
+    const nodes = [], starts = [];
+    const walker = document.createTreeWalker(l, NodeFilter.SHOW_TEXT);
+    let text = '', node;
+    while ((node = walker.nextNode())) { starts.push(text.length); nodes.push(node); text += node.data; }
+    const top = l.getBoundingClientRect().top - l.scrollTop;
+    const layerAt = offset => {
+      const i = starts.findLastIndex(s => s <= offset);
+      if (i < 0) return null;
+      const r = document.createRange();
+      r.setStart(nodes[i], offset - starts[i]); r.setEnd(nodes[i], Math.min(nodes[i].length, offset - starts[i] + 1));
+      return r.getBoundingClientRect().top - top;
+    };
+    const cs = getComputedStyle(f), mirror = document.createElement('div');
+    for (const p of ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'wordSpacing', 'tabSize', 'overflowWrap', 'wordBreak',
+      'paddingLeft', 'paddingRight', 'paddingTop', 'boxSizing', 'textIndent', 'fontVariantLigatures', 'fontKerning', 'fontFeatureSettings', 'textRendering'])
+      mirror.style[p] = cs[p];
+    mirror.style.cssText += ';position:absolute;visibility:hidden;left:0;top:0;white-space:pre-wrap;border:0';
+    mirror.style.width = f.clientWidth + 'px';
+    document.body.append(mirror);
+    const lines = [];
+    for (const marker of markers) {
+      const offset = f.value.indexOf(marker);
+      if (offset < 0) continue;
+      mirror.textContent = f.value.slice(0, offset);
+      const caret = document.createElement('span'); caret.textContent = 'X'; mirror.append(caret);
+      lines.push([marker, Math.round(layerAt(offset) ?? -1), Math.round(caret.offsetTop)]);
+    }
+    mirror.remove();
+    return { lines, lineHeight: parseFloat(cs.lineHeight) || 0, heights: [f.scrollHeight, l.scrollHeight] };
+    """
+
+    /// Measures the open Source surface of `model` at each grid width and level.
+    static func geometry(_ context: Context, _ model: ReaderModel, window: NSWindow, markers: [String], label: String) async {
+        let view = model.page.webView
+        let size = window.contentLayoutRect.size, zoom = view.pageZoom
+        for width in [800.0, 420] {
+            for level in OverflowProbe.levels where width / level >= OverflowProbe.floor {
+                OverflowProbe.resize(window, width: width, height: size.height)
+                view.pageZoom = level
+                _ = await OverflowProbe.settle(view)
+                guard let value = await context.js(model, geometryScript, ["markers": markers]) as? [String: Any] else {
+                    geometryFailures.append("\(label) \(Int(width))×\(level): Source not shown")
+                    continue
+                }
+                geometrySteps += 1
+                let lines = value["lines"] as? [[Any]] ?? []
+                let heights = value["heights"] as? [Double] ?? []
+                var wrong = lines.compactMap { line -> String? in
+                    guard line.count == 3, let layer = line[1] as? Int, let field = line[2] as? Int else { return "unreadable marker" }
+                    return abs(layer - field) > 2 ? "\"\(line[0])\" layer \(layer) field \(field)" : nil
+                }
+                if lines.count != markers.count { wrong.append("\(lines.count) of \(markers.count) markers found") }
+                if heights.count == 2, abs(heights[0] - heights[1]) > 2 { wrong.append("heights field \(Int(heights[0])) layer \(Int(heights[1]))") }
+                if !wrong.isEmpty { geometryFailures.append("\(label) \(Int(width))×\(String(format: "%g", level)): " + wrong.joined(separator: ", ")) }
+            }
+        }
+        OverflowProbe.resize(window, width: size.width, height: size.height)
+        view.pageZoom = zoom
+        _ = await OverflowProbe.settle(view)
+    }
+
+    static var geometryCheck: Verification.Check {
+        .init(name: "source-layer-lines-up-with-the-field-at-every-zoom", pass: geometrySteps > 0 && geometryFailures.isEmpty,
+              detail: "\(geometrySteps) width and zoom states compared, \(geometryFailures.count) with a marker more than 2 px off its field line. "
+                + geometryFailures.prefix(6).joined(separator: "; "))
+    }
+}
+
+extension Context {
+    /// A document with long code lines, wide tables, long links, a long word and a long file name,
+    /// the states where Read, Source and the place line give way at a large zoom.
+    static let zoomFileName = "a-really-long-document-file-name-for-the-place-line-review.md"
+    static let zoomFixture: String = {
+        let url = "https://example.invalid/" + String(repeating: "segment/", count: 40) + "?" + (0..<60).map { "k\($0)=v\($0)" }.joined(separator: "&")
+        let word = String(repeating: "x", count: 400)
+        return """
+        # Zoom review document
+
+        A paragraph with ordinary text and an *emphasis*. It has a second sentence to give the line some length, and a third one that goes on for a while so that it wraps at every width.
+
+        ## Long code
+
+        ```ts
+        const value = compute({alpha: 1, beta: 2, gamma: 3}); // \(word) end-of-line
+        const short = 1;
+        ```
+
+        Inline code `\(String(word.prefix(160)))` in a sentence.
+
+        ## Wide table
+
+        | Column one | Column two | Column three | Column four | Column five | Column six | Column seven | Column eight |
+        | --- | --- | --- | --- | --- | --- | --- | --- |
+        | cell text 1 | cell text 2 | cell text 3 | cell text 4 | cell text 5 | cell text 6 | cell text 7 | cell text 8 |
+
+        ## Table with a long URL
+
+        | Name | Link |
+        | --- | --- |
+        | reference | \(url) |
+
+        ## Long links
+
+        <\(url)>
+
+        A bare link \(url) inside a sentence that continues after it.
+
+        [Read the very long link text that describes a destination in great detail and keeps going](\(url))
+
+        ## Long word
+
+        \(word)
+
+        - item one
+        - \(String(word.prefix(200)))
+        - item three
+
+        ## After
+
+        The end.
+
+        """
+    }()
+
+    /// The review document in Read and in Source: the grid and the place line at each, and the
+    /// Source layer's geometry at every grid width and level.
+    func zoomReviewDocument(keep: inout [NSWindow]) async {
+        do {
+            let file = workspace.appendingPathComponent(Self.zoomFileName)
+            try Data(Self.zoomFixture.utf8).write(to: file)
+            let state = ReadingStateStore(directory: nil)
+            let model = ReaderModel(reference: .file(path: FileAccess.canonicalPath(file.path)), platform: CheckRunner.platform(), state: state)
+            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("zoom-review-drafts"))
+            defer { withExtendedLifetime(surface) {} }
+            let window = CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700, focused: true)
+            keep.append(window)
+            await model.open(origin: nil)
+            try await CheckRunner.preparePageForCheck(model)
+            await PlaceLineProbe.run(model.page.webView, "step zoom-review read")
+            await model.sendCommand("showSource")
+            guard await wait(seconds: 10, until: { await pageSurface(model).first == "source" }) else {
+                SourceLayerProbe.geometryFailures.append("zoom review: Source did not open")
+                return
+            }
+            await PlaceLineProbe.run(model.page.webView, "step zoom-review source")
+            await SourceLayerProbe.geometry(self, model, window: window, markers: ["## Wide table", "## Long links", "## Long word", "## After", "The end."], label: "zoom review")
+            await model.close()
+        } catch {
+            SourceLayerProbe.geometryFailures.append("zoom review: \(error)")
+        }
+    }
+
+    /// A heading scrolled to the top of Read stays at the top of the view at 300% and after the
+    /// return to 100%, within one line.
+    func zoomKeepsReadingPosition(zoom: PageZoom, keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "zoom-keeps-the-reading-position"
+        do {
+            let model = try await openFile("zoom-position.md", Self.sourceFixture, keep: &keep)
+            let view = model.page.webView
+            zoom.set(1)
+            _ = await OverflowProbe.settle(view)
+            let measure = """
+            const s = document.querySelector('[data-role="scroller"]');
+            const h = [...document.querySelectorAll('[data-role="document"] h2')].find(e => e.textContent.trim() === 'Section 12');
+            if (!s || !h) return null;
+            if (place) { h.scrollIntoView({ block: 'start' }); await new Promise(r => setTimeout(r, 600)); }
+            const top = h.getBoundingClientRect().top - s.getBoundingClientRect().top;
+            return [top, parseFloat(getComputedStyle(h).lineHeight) || h.getBoundingClientRect().height, s.clientHeight];
+            """
+            guard let before = await js(model, measure, ["place": true]) as? [Double], before.count == 3 else {
+                return .init(name: name, pass: false, detail: "The heading was not found.")
+            }
+            zoom.set(3)
+            _ = await OverflowProbe.settle(view)
+            _ = await js(model, "await new Promise(r => setTimeout(r, 300)); return true;")
+            let zoomed = await js(model, measure, ["place": false]) as? [Double] ?? []
+            zoom.set(1)
+            _ = await OverflowProbe.settle(view)
+            _ = await js(model, "await new Promise(r => setTimeout(r, 300)); return true;")
+            let after = await js(model, measure, ["place": false]) as? [Double] ?? []
+            let atZoom = zoomed.count == 3 && zoomed[0] >= -zoomed[1] && zoomed[0] <= before[0] + zoomed[1]
+            let back = after.count == 3 && abs(after[0] - before[0]) <= before[1]
+            await model.close()
+            func shown(_ v: [Double]) -> String { v.count == 3 ? "top \(Int(v[0].rounded())) (line \(Int(v[1].rounded())))" : "not measured" }
+            return .init(name: name, pass: atZoom && back,
+                         detail: "Section 12 at 100% \(shown(before)); at 300% \(shown(zoomed)), at the top \(atZoom); back at 100% \(shown(after)), within one line \(back)")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+}
+
+extension ProjectCheckSession {
+    /// An untracked file with a long name, in Changes and in Files: the place line and the grid
+    /// reach the states where the name gives way. The file goes again afterwards.
+    func longUntrackedName() async {
+        let path = "src/new-uncommitted-file-with-a-deliberately-long-name.ts"
+        do { try ProjectFixture.write(fixture.root, path, "export const fresh = 2;\n") } catch {
+            PlaceLineProbe.findings.append(.init(label: "long untracked name", shown: false, pass: false, values: String(describing: error)))
+            return
+        }
+        defer { try? FileManager.default.removeItem(atPath: fixture.root + "/" + path) }
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, compare: .staged))
+        for view in [ProjectSubject.View.changes, .files] {
+            let subject = ProjectSubject(root: fixture.root, view: view, path: path, compare: view == .changes ? .uncommitted : nil)
+            _ = await navigate(subject)
+            _ = await wait(seconds: 5) { await text(Self.location).contains("deliberately-long-name") }
+            await PlaceLineProbe.run(page.webView, "step long untracked name in \(view.rawValue)")
+        }
+    }
+}

@@ -11,8 +11,8 @@ import WebKit
 /// do not overlap. Width and level return to their values before the probe.
 @MainActor
 enum OverflowProbe {
-    static let widths: [Double] = [360, 420, 560, 820, 1175]
-    static let levels: [Double] = [0.75, 1, 1.5, 2, 3]
+    static let widths: [Double] = [300, 360, 420, 560, 820, 1175]
+    static let levels: [Double] = [0.75, 1, 1.5, 2, 2.5, 3]
     /// Below this effective width the page may scroll sideways as a whole.
     static let floor: Double = 280
     static var combinations: [(width: Double, level: Double)] {
@@ -105,7 +105,7 @@ enum OverflowProbe {
         _ = await settle(view)
     }
 
-    private static func resize(_ window: NSWindow, width: Double, height: Double) {
+    static func resize(_ window: NSWindow, width: Double, height: Double) {
         window.setContentSize(NSSize(width: width, height: height))
         window.contentView?.layoutSubtreeIfNeeded()
     }
@@ -144,7 +144,7 @@ enum OverflowProbe {
 
     /// WebKit applies the media-query styles of a new page zoom only after the current task, so the
     /// settle waits a task and then reads layout. An off-screen window delivers no animation frames.
-    private static func settle(_ view: WKWebView) async -> Bool {
+    static func settle(_ view: WKWebView) async -> Bool {
         let script = "await new Promise(r => setTimeout(r, 100)); void document.documentElement.getBoundingClientRect(); void document.body?.offsetWidth; " + CheckRunner.settleFrame
         let first = try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
         _ = try? await view.callAsyncJavaScript(CheckRunner.settleFrame, arguments: [:], in: nil, contentWorld: .page)
