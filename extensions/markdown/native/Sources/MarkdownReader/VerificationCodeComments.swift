@@ -392,19 +392,24 @@ extension ProjectCheckSession {
         await expandGaps()
         let expanded = await wait(seconds: 5) { await self.count(Self.row("new", 21)) > 0 }
 
-        // A click on one number opens the composer in the flow under that line.
-        let clicked = await click(Self.line("new", 10))
+        // A drag over the numbers of lines 16–18 opens the composer in the flow under the last line of the range.
+        let opened = await drag(from: Self.line("new", 16), to: Self.row("new", 18))
+        _ = await js("document.querySelector(s)?.scrollIntoView({ block: 'start' }); await new Promise(r => setTimeout(r, 100)); return true;",
+                     ["s": Self.row("new", 15)])
         let geometry = await js("""
             const inner = document.querySelector('.code-composer'); if (!inner) return null;
             const c = inner.closest('.code-row') ?? inner;
             const r = c.getBoundingClientRect();
             const line = document.querySelector(s); const lr = line?.getBoundingClientRect();
-            const rows = [...document.querySelectorAll('[data-comment-row]')].filter(e => !e.contains(c)).map(e => e.getBoundingClientRect())
-                .filter(x => x.bottom > r.top + 0.5 && x.top < r.bottom - 0.5 && x.height > 0);
-            return { end: inner.dataset.anchorEnd, below: lr ? r.top >= lr.bottom - 0.5 : false, overlaps: rows.length };
-            """, ["s": Self.line("new", 10)]) as? [String: Any]
+            const rows = [...document.querySelectorAll('#changes-lines [data-comment-row]')].filter(e => !e.contains(c)).filter(e => {
+                const x = e.getBoundingClientRect(); return x.bottom > r.top + 0.5 && x.top < r.bottom - 0.5 && x.height > 0; });
+            return { end: inner.dataset.anchorEnd, below: lr ? r.top >= lr.bottom - 0.5 : false, overlaps: rows.length,
+                     overlapping: rows.map(e => e.dataset.commentRow + ' ' + JSON.stringify(e.getBoundingClientRect()) + ' vs ' + JSON.stringify(r)).join('; '),
+                     head: inner.textContent.includes('lines 16–18, new side') };
+            """, ["s": Self.line("new", 18)]) as? [String: Any]
         written += await shots("comment-composer", images: images)
-        let inFlow = clicked && geometry?["end"] as? String == "new:10" && geometry?["below"] as? Bool == true && geometry?["overlaps"] as? Int == 0
+        let inFlow = opened && geometry?["end"] as? String == "new:18" && geometry?["below"] as? Bool == true && geometry?["overlaps"] as? Int == 0
+            && geometry?["head"] as? Bool == true
         // Nothing covers the composer, also not the tray once the view rests at its end.
         _ = await js("const v = document.getElementById('changes-scroll'); v.scrollTop = v.scrollHeight; await new Promise(r => setTimeout(r, 100)); return true;")
         let covered = await trayCovers(".code-composer")
@@ -412,7 +417,7 @@ extension ProjectCheckSession {
         let cancelHit = await lastHit()
         let cancelled = await wait(seconds: 2) { await self.count(".code-composer") == 0 }
         checks.append(.init(name: "code-comment-composer-in-flow", pass: inFlow && !covered && cancelled,
-            detail: "clicked \(clicked); composer \(String(describing: geometry)); tray covers the composer at the end of the view \(covered); Cancel closed it \(cancelled) (press found \(cancelHit))"))
+            detail: "dragged over new 16–18 \(opened); composer \(String(describing: geometry)); tray covers the composer at the end of the view \(covered); Cancel closed it \(cancelled) (press found \(cancelHit))"))
 
         // A drag over numbers takes a range; Cmd+D takes the lines of a selection inside code rows.
         let pendingAtStart = await number(Self.pendingCount)
