@@ -35,6 +35,7 @@ import { ordinaryReportedUsage } from "./agent-usage.ts";
 import { appendProviderBlockReceipt, PROVIDER_BLOCK_SECTION, ProviderBlockNotes } from "./provider-block-notes.ts";
 import { OrdinaryProviderBlockWindow } from "./provider-window-ordinary.ts";
 import { checkInMinutes } from "./check-in-options.ts";
+import { AgentAppUpdater, failureText, type InstallMode, type InstallOutcome } from "./app-update.ts";
 import { SPAWN_CHECK_IN, SPAWN_CREATION_KEYS, SPAWN_FIELDS, SpawnParameters } from "./new-agent.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
 import { createAgentCommand, type AgentCommandAction } from "./command.ts";
@@ -783,6 +784,8 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		);
 	});
 	let agentFigures = "";
+	/** "Agent app update" while the app's background install runs, beside the figures. */
+	let appUpdateText: string | undefined;
 	/** Agents in this session's scope that need intervention, with the sent-work targets they serve. */
 	let stuckAgents: ReadonlySet<string> = new Set();
 	const initialPreferences = readPreferenceViews();
@@ -825,13 +828,14 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		if (retained !== undefined && retained.managerProtocol !== MANAGER_PROTOCOL) return;
 		const sessionId = ctx.sessionManager.getSessionId();
 		const out = workOut(sessionId);
+		const update = appUpdateText ? ` · ${appUpdateText}` : "";
 		if (!agentFigures && !out) {
-			ctx.ui.setStatus("agent", undefined);
+			ctx.ui.setStatus("agent", appUpdateText);
 			return;
 		}
 		const glyph = out ? "●" : "○";
 		const mark = ctx.mode === "tui" ? ctx.ui.theme.fg(dotColour(sessionId, out), glyph) : glyph;
-		ctx.ui.setStatus("agent", `${mark} ${agentFigures || "agents"}`);
+		ctx.ui.setStatus("agent", `${mark} ${agentFigures || "agents"}${update}`);
 	};
 	/** A scheduled send is open from its schedule until the result of its delivery, which carries the same request ID. */
 	const recordScheduledSend = (ctx: ExtensionContext, outcome: unknown, requestId: string): void => {
@@ -1417,6 +1421,17 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			},
 		},
 		{
+			name: "update",
+			description: "Rebuild and install the Agent app from the loaded sources",
+			args: [],
+			help: "The install runs in the background; the footer shows it, and a notice reports the result. macOS only.",
+			run: async (_args, ctx) => {
+				if (process.platform !== "darwin") throw new Error("The Agent app runs only on macOS.");
+				void updateAgentApp(ctx, "explicit");
+				return undefined;
+			},
+		},
+		{
 			name: "list",
 			description: "List Durable agents",
 			args: [],
@@ -1704,7 +1719,42 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		cards.agent_reset,
 	);
 	const agentAppPath = () => join(process.env.PI_AGENT_DIR ?? getAgentDir(), "agent-app", "AgentApp.app");
-	/** The Agent app over this Rex tab. Anything that keeps it from opening is the command's refusal. */
+	const appUpdater = new AgentAppUpdater();
+	/** Install or check the app under the native app update rules; `quiet` leaves the notices to the caller. */
+	const updateAgentApp = (ctx: ExtensionContext, mode: InstallMode, quiet = false) =>
+		appUpdater.check(
+			agentAppPath(),
+			{
+				notify: (text, level) => {
+					if (!quiet) ctx.ui.notify(text, level);
+				},
+				status: (text) => {
+					appUpdateText = text;
+					showAgentCell(ctx);
+				},
+			},
+			mode,
+		);
+	/** Wait for an install, then refuse with its reason if it failed. */
+	const awaitInstall = async (ctx: ExtensionContext, install: Promise<InstallOutcome>) => {
+		ctx.ui.notify("The Agent app is installing; it opens when the install ends.", "info");
+		const outcome = await install;
+		if (outcome.kind === "failed") throw new Error(failureText(agentAppPath(), outcome));
+	};
+	/** The installed app, after the install that runs or that a missing app needs. */
+	const installedApp = async (ctx: ExtensionContext, read: (app: string) => Promise<unknown>) => {
+		const app = agentAppPath();
+		const running = appUpdater.current;
+		if (running) await awaitInstall(ctx, running);
+		else if (!(await read(app))) await awaitInstall(ctx, updateAgentApp(ctx, "wait", true));
+		if (!(await read(app)))
+			throw new Error(`The Agent app did not install at ${app}. Run /agent update, then /agent new.`);
+		return app;
+	};
+	/**
+	 * The Agent app over this Rex tab. An install that runs, or one the missing app needs, is awaited
+	 * and the app opens after it. The refusals are the cases where the app cannot run.
+	 */
 	const openAgentApp = async (ctx: ExtensionContext) => {
 		if (process.platform !== "darwin") throw new Error("The Agent app runs only on macOS.");
 		requireRegistration();
@@ -1714,11 +1764,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		]);
 		const origin = await launch.captureOrigin();
 		if (!origin) throw new Error("The Agent app opens over a Rex pane; run /agent new from Pi in Rex.");
-		const app = agentAppPath();
-		if (!(await readAgentAppBuild(app)))
-			throw new Error(
-				`The Agent app is not installed at ${app}. Activation installs it; to install it now, run node ${launch.appBuildScript} install.`,
-			);
+		const app = await installedApp(ctx, readAgentAppBuild);
 		const result = await launch.openAppPane({
 			origin,
 			argv: launch.appArgv(app, {
@@ -1803,6 +1849,12 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			return;
 		}
 		operatorProvenance.bind(ctx);
+		if (
+			ctx.mode === "tui" &&
+			process.platform === "darwin" &&
+			(event.reason === "startup" || event.reason === "reload")
+		)
+			void updateAgentApp(ctx, "auto");
 		await startPrimary(ctx, event.reason, retained);
 	});
 	async function startPrimary(

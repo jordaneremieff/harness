@@ -404,6 +404,7 @@ describe("agent command discovery and help", () => {
 			actions.items.map((item) => item.label).sort(),
 			[
 				"new",
+				"update",
 				"list",
 				"status",
 				"send",

@@ -50,7 +50,7 @@ callable from scripts; see [Codemode recipes](codemode.md).
 ### Command surface
 
 `/agent` opens the work view. `help` shows action syntax; Tab completes actions,
-exact identities, and retained handles. Actions are `new`, `list`, `status`,
+exact identities, and retained handles. Actions are `new`, `update`, `list`, `status`,
 `send`, `steer`, `abort`, `attach`, `fork`, `compact`, `inspect`, `rewind`,
 `configure`, `profile`, `command`, `place`, `places`, `unbind`, `reset`,
 `schedule`, `timers`, and `timer-cancel`. A target without required arguments,
@@ -65,9 +65,9 @@ Rex tab: a native macOS window with a web page that offers the creation options 
 `agent_spawn` and `agent_brief`, checked by `newAgentRequest` in `new-agent.ts` with
 the same schema and brief checks. The task, the preset and the start kind are in
 view; Advanced holds the model and reasoning, name, handle and role, directory and
-project trust. Where the app cannot open (not macOS, not a Rex pane, the app not
-installed, or Rex refusing the float), the command refuses with that reason and
-opens nothing else. `/agent new <task>` starts the agent at once with the machine
+project trust. Where the app cannot run (not macOS, not a Rex pane, a failed
+install, or Rex refusing the float), the command refuses with that reason, and the
+build log for a failed install, and opens nothing else. `/agent new <task>` starts the agent at once with the machine
 default preset in the current directory.
 
 The app runs `app-backend.ts` with the Node of the Pi process that opened it, with
@@ -97,10 +97,13 @@ view shows the stored transcript, rereads it every three seconds and follows a
 restarted host; a message also restarts it. If the app's backend ends, the view says
 so and stops offering Send and Stop.
 
-Activation installs the app: `scripts/activate.mts` builds it from the new snapshot
-into `<agentDir>/agent-app/AgentApp.app` before the switch, and a failed build stops
-the activation. Pi itself never builds it. Build, install, test and the off-screen
-check:
+The app follows the [native app update rules](../../docs/conventions/native-app-updates.md):
+interactive starts and `/reload` on macOS compare `<agentDir>/agent-app/AgentApp.app`
+with the loaded sources and install it in the background, and the footer cell reads
+`Agent app update` meanwhile. `/agent update` rebuilds it from the loaded sources. If
+`/agent new` arrives while an install runs, or finds no app, it says once that the
+app is installing and opens it when the install ends. Build, install, test and the
+off-screen check:
 
 ```sh
 node extensions/agent/native/build.mts build | install [app path] | test

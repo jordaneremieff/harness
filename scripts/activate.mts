@@ -7,8 +7,6 @@
 // source is rewritten. Each switch is recorded in an activation log beside the
 // settings file; afterwards the script removes the snapshots beside the new one
 // that no running process can use, and keeps any whose use it cannot rule out.
-// Before the switch it installs the release's native apps that Pi does not build
-// on demand, so a fresh installation has them at its first use.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -595,39 +593,6 @@ function describePrune(result: PruneResult): string {
 	return `Removed ${result.removed.length} unused snapshots (${megabytes} MB freed); kept ${result.kept.length}${kept === "" ? "" : `: ${kept}`}`;
 }
 
-/** Native apps that a release installs at activation: the builder in the snapshot and the installed app. */
-const releaseApps = [
-	{ builder: "extensions/agent/native/build.mts", app: "agent-app/AgentApp.app", name: "Agent app" },
-];
-
-type Runner = (command: string, args: string[]) => { status: number | null; error?: Error };
-
-/**
- * Builds and installs each release app from the new snapshot into Pi's agent directory. macOS only;
- * a snapshot without the builder installs nothing. A failure stops the activation before the switch.
- */
-export function installReleaseApps(
-	snapshot: string,
-	agentDir: string,
-	run: Runner = (command, args) => spawnSync(command, args, { stdio: "inherit" }),
-	platform: NodeJS.Platform = process.platform,
-): string[] {
-	if (platform !== "darwin") return [];
-	const installed: string[] = [];
-	for (const entry of releaseApps) {
-		const builder = join(snapshot, entry.builder);
-		if (!existsSync(builder)) continue;
-		const app = join(agentDir, entry.app);
-		const result = run(process.execPath, [builder, "install", app]);
-		if (result.status !== 0)
-			throw new Error(
-				`The ${entry.name} did not install from ${snapshot}${result.error ? `: ${result.error.message}` : ""}; nothing was switched.`,
-			);
-		installed.push(app);
-	}
-	return installed;
-}
-
 function parseArguments(args: string[]): { rollback: boolean; expect: string; to: string } {
 	const rollback = args[0] === "--rollback";
 	const rest = rollback ? args.slice(1) : args;
@@ -638,7 +603,6 @@ function parseArguments(args: string[]): { rollback: boolean; expect: string; to
 function main(): void {
 	const { rollback, expect, to } = parseArguments(process.argv.slice(2));
 	const settingsPath = join(getAgentDir(), "settings.json");
-	for (const app of installReleaseApps(resolvedPath(to), getAgentDir())) console.log(`Installed ${app}`);
 	const result = switchHarnessPackage({ settingsPath, expect, to, rollback });
 	console.log(`Switched harness package: ${result.from} -> ${result.to}`);
 	// The switch stands whatever follows; the log and the clean-up report their own failures.
