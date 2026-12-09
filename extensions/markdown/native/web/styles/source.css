@@ -99,17 +99,15 @@
   .place-line .status[data-dirty="true"] svg { color: var(--accent); }
   .place-line .status:is([data-state="retrying"], [data-state="conflict"]) { color: var(--err); }
   /* A narrow pane wraps the save state under the path; nothing in the line is dropped. */
-  /* A container query cannot style its own container, so the chrome height is set on #app's
-     children, where every use of --bar-h reads it. */
-  @container app (width < 560px) {
-    #app > * { --bar-h: 96px; }
+  @media (width < 560px) {
+    #app { --bar-h: 96px; }
     .place-line { height: 50px; flex-wrap: wrap; align-content: center; row-gap: 1px; }
     .place-line .spacer { flex-basis: 100%; height: 0; min-width: 0; }
   }
   /* A pane too short for two chrome rows keeps the line on one row: the folders give way first,
      and the state keeps its words. */
-  @container app (height <= 300px) {
-    #app > * { --bar-h: 70px; }
+  @media (height <= 300px) {
+    #app { --bar-h: 70px; }
     .place-line { height: 24px; flex-wrap: nowrap; }
     .place-line .spacer { flex: 1; min-width: 4px; height: auto; }
     .place-line .status .i { display: none; }
@@ -131,19 +129,19 @@
   .bar .title { --name-min: min(8ch, 16cqw); }
   /* While Find is open its field takes the bar; the view switch steps aside. */
   #app[data-find] .bar #surface-switch { display: none; }
-  @container app (width < 720px) {
+  @media (width < 720px) {
     .bar .save-btn span { display: none; }
     .bar .save-btn { padding-inline: 6px; }
     #surface-switch .seg-b { padding-inline: 8px; }
   }
-  @container app (width < 560px) {
+  @media (width < 560px) {
     #surface-switch .seg-b { padding-inline: 5px; font-size: 12px; }
   }
   /* The narrowest panes keep Undo, the view switch, Save, Find and Ask; Redo and View stay on their keys and menu. */
-  @container app (width < 420px) {
+  @media (width < 420px) {
     #app[data-surface] .bar :is(#b-view, #b-redo) { display: none; }
   }
-  @container app (width < 360px) {
+  @media (width < 360px) {
     #app[data-surface] .bar #b-find { display: none; }
     #app[data-surface] .bar { gap: 2px; }
     .bar .title { --glyphs: 36px; gap: 4px; padding-inline: 5px; }

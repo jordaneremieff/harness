@@ -124,9 +124,9 @@
   .diff-actions .i { width:14px;height:14px; }
   .diff-warning,.diff-note { font:500 12px/1.5 var(--font);color:var(--ink-2); }
   .doc .diff-warning { padding:8px 14px;background:color-mix(in oklch,var(--warn) 12%,var(--paper));border-radius:var(--r-l) var(--r-l) 0 0; }
-  @container app (width < 720px) { .doc .reader-block .pin { right:0;top:-24px; } }
-  @container app (width < 600px) { #app[data-copy] .doc { --copy-space:60px; } }
-  @container app (width < 560px) { .doc .agent-claimed { padding-top:8px; }.doc .agent-claimed::before { position:static;display:block;text-align:right;margin-bottom:4px; } }
+  @media (width < 720px) { .doc .reader-block .pin { right:0;top:-24px; } }
+  @media (width < 600px) { #app[data-copy] .doc { --copy-space:60px; } }
+  @media (width < 560px) { .doc .agent-claimed { padding-top:8px; }.doc .agent-claimed::before { position:static;display:block;text-align:right;margin-bottom:4px; } }
 }
 ::highlight(find) { background-color:var(--mark);color:var(--mark-ink); }
 [data-repaint] { filter: opacity(0.999); }

@@ -498,7 +498,9 @@
 		}
 		function typeToFilter(event: KeyboardEvent) {
 			const target = event.target as HTMLElement | null;
-			if (subject.view !== "files" || event.ctrlKey || event.key.length !== 1 || event.key === " ") return false;
+			// A key with Command, Control or Option is a command, which the View menu or the keys above own.
+			const command = event.metaKey || event.ctrlKey || event.altKey;
+			if (subject.view !== "files" || command || event.key.length !== 1 || event.key === " ") return false;
 			if (target?.closest("input, textarea, select, [popover], #tree")) return false;
 			files.focusFilter(event.key);
 			return true;

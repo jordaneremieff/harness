@@ -387,7 +387,7 @@
     flex: none; display: flex; justify-content: space-between; gap: 6px; margin-top: 8px;
     position: sticky; bottom: -10px; padding-bottom: 10px; margin-bottom: -10px; background: var(--raised);
   }
-  @container app (width < 560px) {
+  @media (width < 560px) {
     .batch-tray:not([hidden]) { inset-inline-end: 8px; bottom: 8px; }
     .batch-list { inset-inline-end: 8px; bottom: 54px; width: min(350px, calc(100vw - 16px)); }
   }
@@ -451,7 +451,7 @@
   /* Notices sit just under the bar, inside the reading column. */
   .notices { position: absolute; z-index: 5; top: calc(var(--bar-h) + 6px); left: 0; right: 0; display: grid; gap: 6px; padding: 0 12px; pointer-events: none; }
   #app:not([data-outline="closed"]) .notices { left: var(--outline-w); }
-  @container app (width < 1100px) { #app:not([data-outline="closed"]) .notices { left: 0; } }
+  @media (width < 1100px) { #app:not([data-outline="closed"]) .notices { left: 0; } }
   .notice {
     pointer-events: auto;
     justify-self: center; width: min(var(--measure), 100%);
@@ -577,7 +577,7 @@
   .ask-actions { display:flex; gap:16px; }
   .send-failure { margin:0;color:var(--err);font:12.5px/1.45 var(--font); }
   .follow-up textarea { min-height:2lh; }
-  @container app (height <= 400px) {
+  @media (height <= 400px) {
     .ask-card { padding:8px; gap:4px; }
     .ask-card .quote { padding-block:4px; }
     .ask-card .quote span { -webkit-line-clamp:1; }
@@ -609,7 +609,7 @@
   .image-controls { display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:13px;margin-bottom:18px; }.image-controls button{display:flex;align-items:center;gap:5px;color:var(--accent-text); }
   .image-stage { min-height:240px;max-height:60vh;overflow:auto;display:grid;place-items:center;background:var(--sunk);border-radius:var(--r-l);padding:16px; }
   .image-stage[data-zoom="fit"] img { max-width:100%;max-height:55vh;width:auto;height:auto;object-fit:contain; }.image-stage[data-zoom="actual"] { display:block; }.image-stage[data-zoom="actual"] img { max-width:none; }
-  @container app (width < 860px) {
+  @media (width < 860px) {
     #jumps { left:12px; }
     /* Replace opens as a second row of the bar, so the find field keeps its room. The bar grows
        over the place line, and its first row keeps the controls where they were. */
@@ -622,8 +622,8 @@
     }
     #app[data-find][data-replace] .notices { top:calc(var(--bar-h) + 50px); }
   }
-  @container app (width < 720px) { .bar .status .save-word { display:none; } }
-  @container app (width < 560px) {
+  @media (width < 720px) { .bar .status .save-word { display:none; } }
+  @media (width < 560px) {
     .bar .hide-narrow { display:none; }.bar { gap:3px;padding-inline:6px; }.bar .title { --name-min: 0px; }
     /* Panels open under the bar inside the window; the text panel's own button is hidden here. */
     #viewpanel { position-area:none; inset:calc(var(--bar-h) + 6px) 8px auto auto; margin:0; }
@@ -638,12 +638,12 @@
     .seltools { max-width:calc(100cqw - 16px); }.seltools .copy-selection { font-size:0;gap:0; }
     #app[data-find] .bar :is(.status[data-state="saved"],.history-controls,#b-ask) { display:none; }
   }
-  @container app (width < 420px) {
+  @media (width < 420px) {
     #app[data-find] .bar :is(#b-outline,#b-edit) { display:none; }
   }
 }
 
-@container app (width < 520px) {
+@media (width < 520px) {
   .title .name { font-size: 13.5px; }
 }
 

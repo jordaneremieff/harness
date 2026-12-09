@@ -124,5 +124,6 @@ test("no page style or script keeps a text size of its own", () => {
 	for (const file of [...files("styles/"), ...files("app/")].filter((name) => !name.endsWith(".test.mts"))) {
 		const text = readFileSync(new URL(file, root), "utf8");
 		assert.doesNotMatch(text, retired, file);
+		if (file.endsWith(".css")) assert.doesNotMatch(text, /@container\b/u, `${file} uses a container query`);
 	}
 });
