@@ -20,6 +20,7 @@ struct SourceVerification {
         var checks: [Verification.Check] = []
         var keep: [NSWindow] = []
         PlaceLineProbe.findings = []
+        SourceLayerProbe.reset()
         do {
             if let images { try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true) }
             let store = try VerifyStore(root: workspace.appendingPathComponent("store"))
@@ -31,6 +32,7 @@ struct SourceVerification {
             checks.append(await context.copyPath(images: images, keep: &keep))
             _ = await context.narrowFileName(keep: &keep)
             checks.append(await context.placeLineClearsTheText(keep: &keep))
+            checks.append(await context.typingAtStarts(keep: &keep))
             checks.append(await context.typingCost(keep: &keep))
             checks.append(await context.otherVersionRefused(images: images, keep: &keep))
         } catch {
@@ -38,6 +40,7 @@ struct SourceVerification {
         }
         for window in keep { window.close() }
         checks.append(PlaceLineProbe.check)
+        checks.append(SourceLayerProbe.check)
         let pass = checks.allSatisfy(\.pass)
         CheckRunner.emit(["pass": pass, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                           "checks": checks.map(\.json)], to: output)
@@ -66,6 +69,7 @@ struct PageInput {
     func type(_ text: String) async {
         for character in text { await key(0, String(character)) }
         _ = await context.js(model, "await new Promise(r => setTimeout(r, 120)); return true;")
+        await SourceLayerProbe.run(context, model, "typed \(text.debugDescription)")
     }
 
     func command(_ code: UInt16, _ character: String) async { await key(code, character, flags: [.command]) }
@@ -374,6 +378,45 @@ extension Context {
     /// The page's work for one typed key in Source at about 20 KB, 200 KB and 2 MiB: from the
     /// field's beforeinput to the end of the input handlers, plus the deferred work until the next
     /// timer turn. Real keys; the median of five.
+    /// Real keys at the places where a chunk of the highlight layer starts: the document start, a
+    /// paragraph start, the line after an opening fence, and the end. After each key the layer must
+    /// draw exactly the text of the field.
+    func typingAtStarts(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "source-typing-at-chunk-starts"
+        let original = "$ARGUMENTS opens the document.\n\nSecond paragraph here.\n\n```js\nconst a = 1\n```\n\nLast paragraph."
+        do {
+            let file = workspace.appendingPathComponent("starts.md")
+            try Data(original.utf8).write(to: file)
+            let state = ReadingStateStore(directory: nil)
+            let model = ReaderModel(reference: .file(path: file.path), platform: CheckRunner.platform(), state: state)
+            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("starts-drafts"))
+            defer { withExtendedLifetime(surface) {} }
+            let window = CheckRunner.offscreenWindow(page: model.page, width: 800, height: 700, focused: true)
+            keep.append(window)
+            await model.open(origin: nil)
+            try await CheckRunner.preparePageForCheck(model)
+            window.makeFirstResponder(model.page.webView)
+            await model.sendCommand("showSource")
+            _ = await wait(seconds: 10) { await pageSurface(model).first == "source" }
+            let input = PageInput(window: window, model: model, context: self)
+            let before = SourceLayerProbe.failures.count, steps = SourceLayerProbe.steps
+            var expected = original
+            for (needle, typed) in [("$ARGUMENTS", "Edited from Config. "), ("Second", "New "), ("const", "x"), ("", "!")] {
+                let at = needle.isEmpty ? (expected as NSString).length : (expected as NSString).range(of: needle).location
+                _ = await js(model, "const f = document.getElementById('source-input'); f.focus(); f.setSelectionRange(at, at); return true;", ["at": at])
+                // One key at a time: each next key lands where the previous one moved the chunk start.
+                for character in typed { await input.type(String(character)) }
+                expected = (expected as NSString).replacingCharacters(in: NSRange(location: at, length: 0), with: typed)
+            }
+            let mirrored = await wait(seconds: 5) { model.source == expected }
+            let failed = Array(SourceLayerProbe.failures.dropFirst(before))
+            return .init(name: name, pass: mirrored && failed.isEmpty && SourceLayerProbe.steps - steps >= 25,
+                detail: "\(SourceLayerProbe.steps - steps) keys compared, \(failed.count) with a layer that differs from the field; draft has the typed text \(mirrored). \(failed.prefix(4).joined(separator: "; "))")
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
     func typingCost(keep: inout [NSWindow]) async -> Verification.Check {
         let name = "source-typing-cost"
         var rows: [String] = []
@@ -721,6 +764,32 @@ extension Context {
 
 private extension Array {
     func element(_ index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+/// After every typed text in this check mode, the Source highlight layer draws exactly the text of
+/// the field. A layer that keeps an old chunk shows text that the field no longer holds.
+@MainActor
+enum SourceLayerProbe {
+    static var steps = 0
+    static var failures: [String] = []
+
+    static func reset() { steps = 0; failures = [] }
+
+    static func run(_ context: Context, _ model: ReaderModel, _ label: String) async {
+        let result = await context.js(model, """
+        const f = document.getElementById('source-input'), l = document.querySelector('[data-role="source-highlight"]');
+        if (!f || !l || document.getElementById('app')?.dataset.surface !== 'source') return [];
+        return [f.value === l.textContent ? 1 : 0, f.value.length, l.textContent.length, f.selectionStart];
+        """) as? [Int] ?? []
+        guard result.count == 4 else { return }
+        steps += 1
+        if result[0] != 1 { failures.append("\(label): field \(result[1]) units, layer \(result[2]), caret \(result[3])") }
+    }
+
+    static var check: Verification.Check {
+        .init(name: "source-layer-draws-the-field-text", pass: steps > 0 && failures.isEmpty,
+              detail: "\(steps) typing steps compared, \(failures.count) failed. \(failures.prefix(5).joined(separator: "; "))")
+    }
 }
 
 /// One probe of the place line, shared by the Source and project checks and run at every capture

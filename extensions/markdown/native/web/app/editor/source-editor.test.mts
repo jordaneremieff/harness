@@ -138,3 +138,89 @@ test("a chunk that starts inside a fenced block colours by the block's language"
 	const unlabelled = 'Intro.\n\n```\n{"name": "reader", "count": 2}\n```\n';
 	assert.ok(coloured(unlabelled, "2") || coloured(unlabelled, '"name"'), "detection colours an unlabelled block");
 });
+
+// The highlight layer after one change: kept chunks keep the text they drew, the others draw the
+// new text. Every chunk must draw exactly the field's text over the range a full build gives it.
+function layerAfter(
+	layout: ReturnType<typeof api>["sourceLayout"],
+	exact: ReturnType<typeof api>["exact"],
+	chunks: { start: number; end: number; code: boolean; lang: string; drawn: string }[],
+	laid: { start: number; code: boolean; lang: string }[],
+	before: string,
+	after: string,
+) {
+	const edit = exact.diff(before, after);
+	const points = layout.layoutAfter(laid, before, after, edit);
+	const plan = layout.reusePlan(points, chunks, before, after, edit);
+	const next = points.map((p, i) => {
+		const end = i + 1 < points.length ? points[i + 1].start : after.length;
+		const drawn = plan[i] < 0 ? after.slice(p.start, end) : chunks[plan[i]].drawn;
+		return { start: p.start, end, code: p.code, lang: p.lang, drawn };
+	});
+	return { chunks: next, laid: points };
+}
+function fullLayer(layout: ReturnType<typeof api>["sourceLayout"], text: string) {
+	const laid = layout.boundaries(text);
+	const chunks = laid.map((p, i) => {
+		const end = i + 1 < laid.length ? laid[i + 1].start : text.length;
+		return { start: p.start, end, code: p.code, lang: p.lang, drawn: text.slice(p.start, end) };
+	});
+	return { chunks, laid };
+}
+function assertLayer(
+	layout: ReturnType<typeof api>["sourceLayout"],
+	state: ReturnType<typeof fullLayer>,
+	text: string,
+	label: string,
+) {
+	assert.equal(state.chunks.map((c) => c.drawn).join(""), text, `${label}: the layer draws the field's text`);
+	const full = fullLayer(layout, text).chunks.map(({ start, end, code, lang }) => [start, end, code, lang]);
+	assert.deepEqual(
+		state.chunks.map(({ start, end, code, lang }) => [start, end, code, lang]),
+		full,
+		`${label}: the chunks match a full build`,
+	);
+}
+
+const FIXTURES = [
+	"# Title\n\npara one\nline two\n\n```js\nconst a = 1\n\nconst b = 2\n```\n\nafter `x`\n\n- item\n- item two\n",
+	"$ARGUMENTS\n\nSecond paragraph\nends here",
+	"",
+];
+const EDITS: [string, (text: string, at: number) => string][] = [
+	["insert", (t, at) => `${t.slice(0, at)}Edited ${t.slice(at)}`],
+	["insert one", (t, at) => `${t.slice(0, at)}z${t.slice(at)}`],
+	["delete", (t, at) => t.slice(0, at) + t.slice(at + 1)],
+	["replace same length", (t, at) => `${t.slice(0, at)}Q${t.slice(at + 1)}`],
+	["replace longer", (t, at) => `${t.slice(0, at)}QQQ${t.slice(at + 1)}`],
+	["insert line break", (t, at) => `${t.slice(0, at)}\n${t.slice(at)}`],
+	["insert paragraph", (t, at) => `${t.slice(0, at)}new\n\n${t.slice(at)}`],
+];
+
+test("after any one change at any offset, the layer draws the field's text in the chunks of a full build", () => {
+	const { sourceLayout, exact } = api();
+	for (const source of FIXTURES)
+		for (const [name, change] of EDITS)
+			for (let at = 0; at <= source.length; at++) {
+				const after = change(source, at);
+				if (after === source) continue;
+				const start = fullLayer(sourceLayout, source);
+				const next = layerAfter(sourceLayout, exact, start.chunks, start.laid, source, after);
+				assertLayer(sourceLayout, next, after, `${name} at ${at} of ${JSON.stringify(source.slice(0, 12))}`);
+			}
+});
+
+test("typing several keys from the start of the document or of a paragraph keeps the layer current", () => {
+	const { sourceLayout, exact } = api();
+	const source = FIXTURES[1];
+	for (const at of [0, source.indexOf("Second"), source.indexOf("ends")]) {
+		let text = source,
+			state = fullLayer(sourceLayout, source);
+		for (const [i, key] of [..."Edited from Config. "].entries()) {
+			const after = text.slice(0, at + i) + key + text.slice(at + i);
+			state = layerAfter(sourceLayout, exact, state.chunks, state.laid, text, after);
+			text = after;
+			assertLayer(sourceLayout, state, text, `key ${i} typed from ${at}`);
+		}
+	}
+});

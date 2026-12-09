@@ -227,7 +227,62 @@
 			: blocks(chunk, inCode, language);
 		return out.filter((token) => token.text);
 	}
-	api.sourceLayout = { boundaries, tokenize };
+	// A change that keeps the kind of its line, other than a fence line, only moves the chunk starts.
+	function layoutAfter(laid: Boundary[], before: string, after: string, edit: Change | null): Boundary[] {
+		const moved =
+			edit &&
+			before &&
+			!edit.text.includes("\n") &&
+			!before.slice(edit.start, edit.end).includes("\n") &&
+			lineKind(before, edit.start) === lineKind(after, edit.start) &&
+			// An edit on a fence line can open or close a block: its info text decides.
+			lineKind(after, edit.start) !== "fence"
+				? edit
+				: null;
+		if (!moved) return boundaries(after);
+		const delta = moved.text.length - (moved.end - moved.start);
+		// A start at the changed place stays: the text typed there joins the chunk that starts there.
+		return laid.map((b) => (b.start > moved.start ? { ...b, start: b.start + delta } : b));
+	}
+	type Laid = { start: number; end: number; code: boolean; lang: string };
+	// For each new chunk, the index of the earlier chunk it keeps, or -1 when it tokenises again.
+	// `region` is the changed range of the old text. A chunk keeps its drawing only when its whole
+	// range lies outside that range and its range and fence state are the same after the change.
+	function reusePlan(points: Boundary[], before: Laid[], oldText: string, newText: string, region: ReaderRange | null) {
+		const ends = points.map((_, i) => (i + 1 < points.length ? points[i + 1].start : newText.length)),
+			plan = points.map(() => -1),
+			delta = newText.length - oldText.length;
+		if (!region) return plan;
+		const same = (c: Laid, i: number, shift: number) =>
+			points[i].start === c.start + shift &&
+			ends[i] === c.end + shift &&
+			points[i].code === c.code &&
+			points[i].lang === c.lang;
+		let first = 0;
+		while (
+			first < points.length &&
+			first < before.length &&
+			before[first].end <= region.start &&
+			same(before[first], first, 0)
+		)
+			plan[first] = first++;
+		let tail = points.length,
+			old = before.length;
+		while (tail > first && old > first && before[old - 1].start >= region.end && same(before[old - 1], tail - 1, delta))
+			plan[--tail] = --old;
+		const middle = before.map((_, i) => i).slice(first, old);
+		for (let i = first; i < tail; i++) {
+			const at = middle.findIndex(
+				(j) =>
+					before[j].code === points[i].code &&
+					before[j].lang === points[i].lang &&
+					oldText.slice(before[j].start, before[j].end) === newText.slice(points[i].start, ends[i]),
+			);
+			if (at >= 0) plan[i] = middle.splice(at, 1)[0];
+		}
+		return plan;
+	}
+	api.sourceLayout = { boundaries, tokenize, layoutAfter, reusePlan };
 
 	api.createSourceEditor = (controller, options = {}) => {
 		const owner = globalThis.document,
@@ -305,21 +360,8 @@
 
 		// The highlight layer
 
-		// A change that keeps the kind of its line only moves the chunk starts.
 		function layout(edit: Change | null) {
-			const moved =
-				edit &&
-				laidText &&
-				!edit.text.includes("\n") &&
-				!laidText.slice(edit.start, edit.end).includes("\n") &&
-				lineKind(laidText, edit.start) === lineKind(text, edit.start)
-					? edit
-					: null;
-			if (!moved) laid = boundaries(text);
-			else {
-				const delta = moved.text.length - (moved.end - moved.start);
-				laid = laid.map((b) => (b.start >= moved.end ? { ...b, start: b.start + delta } : b));
-			}
+			laid = layoutAfter(laid, laidText, text, edit);
 			return laid;
 		}
 		function buildMarks() {
@@ -387,58 +429,27 @@
 			draw(chunk);
 			return chunk;
 		}
-		// A chunk of the changed middle keeps its tokens when its text and fence state survive.
-		function exchange(middle: Chunk[], range: Boundary, end: number, fresh: Set<Chunk>): Chunk {
-			const same = middle.findIndex(
-				(c) =>
-					c.code === range.code &&
-					c.lang === range.lang &&
-					laidText.slice(c.start, c.end) === text.slice(range.start, end),
-			);
-			if (same >= 0) return reuse(middle.splice(same, 1)[0], range, end);
-			const chunk = create(range, end);
-			fresh.add(chunk);
-			return chunk;
-		}
-		// Chunks after the change shift by its length, up to the first one that differs.
-		function tailSpan(points: Boundary[], before: Chunk[], first: number, delta: number) {
-			let tail = points.length,
-				old = before.length;
-			while (tail > first && old > first) {
-				const point = points[tail - 1],
-					chunk = before[old - 1];
-				if (point.start !== chunk.start + delta || point.code !== chunk.code || point.lang !== chunk.lang) break;
-				tail--;
-				old--;
-			}
-			return { tail, old };
-		}
-		function chunkAt(
-			i: number,
-			points: Boundary[],
-			before: Chunk[],
-			first: number,
-			span: { tail: number; old: number },
-			middle: Chunk[],
-			fresh: Set<Chunk>,
-		): Chunk {
-			const range = points[i],
-				end = i + 1 < points.length ? points[i + 1].start : text.length;
-			if (i < first) return reuse(before[i], range, end);
-			if (i >= span.tail) return reuse(before[span.old - (span.tail - i)], range, end);
-			return exchange(middle, range, end, fresh);
-		}
 		// Chunks before the first change keep their place. Chunks after it shift by its length.
 		// Only the changed middle is tokenised again.
-		function rebuild(edit: Change | null, from: number | null) {
-			const points = layout(edit),
+		function rebuild(edit: Change | null) {
+			const region = edit ?? (laidText ? api.exact.diff(laidText, text) : null),
+				points = layout(edit),
 				before = chunks.splice(0),
-				first = from === null ? 0 : before.filter((c) => c.end <= from).length,
-				span = tailSpan(points, before, first, text.length - laidText.length),
-				middle = before.slice(first, span.old),
+				plan = reusePlan(points, before, laidText, text, region),
+				kept = new Set<Chunk>(),
 				fresh = new Set<Chunk>();
-			for (let i = 0; i < points.length; i++) chunks.push(chunkAt(i, points, before, first, span, middle, fresh));
-			drop(middle);
+			points.forEach((range, i) => {
+				const end = i + 1 < points.length ? points[i + 1].start : text.length;
+				if (plan[i] < 0) {
+					const chunk = create(range, end);
+					fresh.add(chunk);
+					chunks.push(chunk);
+				} else {
+					kept.add(before[plan[i]]);
+					chunks.push(reuse(before[plan[i]], range, end));
+				}
+			});
+			drop(before.filter((c) => !kept.has(c)));
 			laidText = text;
 			marks = buildMarks();
 			for (const chunk of chunks) if (!fresh.has(chunk) && (chunk.marked || hasMarks(chunk))) draw(chunk);
@@ -571,7 +582,7 @@
 			const { end, direction } = field();
 			if (input.value !== text) input.value = text;
 			input.setSelectionRange(end, end, direction);
-			rebuild(null, null);
+			rebuild(null);
 			follow();
 		}
 		// A composition that saw other edits applies after them, at its moved place.
@@ -600,7 +611,7 @@
 			}
 			// No scroll read here: it would force a layout inside the key stroke. A caret that moves
 			// the field's scroll fires its own scroll event, and the layer follows then.
-			rebuild(change, change.start);
+			rebuild(change);
 		}
 		// One input of the field is one exact edit. A composition applies at its end.
 		function apply(from: string, value: string, pending: ReaderEdit[] | null) {
@@ -645,7 +656,7 @@
 			refresh();
 			if (!shown) return;
 			takeNewText(selection);
-			rebuild(null, edits.length ? toDisplay(edits[0].start) : text.length);
+			rebuild(null);
 			input.scrollTop = scroll;
 			if (keep) keepLine(keep, edits);
 			follow();
@@ -675,7 +686,7 @@
 			chunks.splice(0);
 			laidText = "";
 			layer.replaceChildren();
-			rebuild(null, null);
+			rebuild(null);
 			input.setSelectionRange(0, 0);
 		}
 		function show(): boolean {

@@ -145,6 +145,21 @@ declare global {
 			/** Display-only token kinds of one chunk. The tokens keep the exact characters. */
 			/** `atStart` marks a chunk at the document start, where YAML front matter may open. */
 			tokenize(chunk: string, code: boolean, atStart?: boolean, language?: string): { text: string; kind: string }[];
+			/** The chunk starts after one change: moved when the changed line keeps its kind, otherwise built again. */
+			layoutAfter(
+				laid: { start: number; code: boolean; lang: string }[],
+				before: string,
+				after: string,
+				edit: { start: number; end: number; text: string } | null,
+			): { start: number; code: boolean; lang: string }[];
+			/** For each new chunk, the index of the earlier chunk it keeps, or -1 when it tokenises again. */
+			reusePlan(
+				points: { start: number; code: boolean; lang: string }[],
+				before: { start: number; end: number; code: boolean; lang: string }[],
+				oldText: string,
+				newText: string,
+				region: { start: number; end: number } | null,
+			): number[];
 		};
 	}
 	interface ReaderSourceModelAPI {
