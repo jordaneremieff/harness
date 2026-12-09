@@ -715,14 +715,38 @@
 			if (!field || (field instanceof HTMLInputElement && !["text", "search", ""].includes(field.type))) return null;
 			return field;
 		}
-		// WebKit selects the word under a secondary click before the menu event. A click without a
-		// selection stays a click on a line.
-		let selectedBeforeClick = false;
-		const noteSelection = (event: MouseEvent) => {
-			if (event.button === 2) selectedBeforeClick = !getSelection()?.isCollapsed;
+		// WebKit selects the word under a secondary click before the menu event. The menu keeps the
+		// code selection from before the click, as the document menu keeps the reader's selection; a
+		// click outside it, or without one, stays a click on a line.
+		// Undefined until a secondary press: a menu from the keyboard keeps the live selection.
+		let kept: Range | null | undefined;
+		const keepSelection = (event: MouseEvent) => {
+			if (event.button !== 2) return;
+			const selection = getSelection();
+			const range = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null;
+			const inCode = !!range && [...bodies.values()].some((body) => body.contains(range.commonAncestorContainer));
+			kept = inCode && range ? range.cloneRange() : null;
 		};
-		document.addEventListener("mousedown", noteSelection, true);
-		off.push(() => document.removeEventListener("mousedown", noteSelection, true));
+		document.addEventListener("mousedown", keepSelection, true);
+		off.push(() => document.removeEventListener("mousedown", keepSelection, true));
+		/** True when a point lies on the kept selection, or on a line that it covers whole. */
+		function onKept(range: Range, target: Element, x: number, y: number) {
+			const near = (r: DOMRect) =>
+				r.width > 0 && x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1;
+			if ([...range.getClientRects()].some(near)) return true;
+			const row = target.closest("[data-comment-row]");
+			return (
+				!!row && range.intersectsNode(row) && !row.contains(range.startContainer) && !row.contains(range.endContainer)
+			);
+		}
+		function restoreSelection(target: Element, x: number, y: number) {
+			const range = kept,
+				selection = getSelection();
+			kept = undefined;
+			if (!selection || range === undefined) return;
+			selection.removeAllRanges();
+			if (range && onKept(range, target, x, y)) selection.addRange(range);
+		}
 		function codeTarget(target: Element) {
 			for (const [s, body] of bodies) if (body.contains(target) && !target.closest(".code-row, button")) return s;
 			return null;
@@ -734,7 +758,7 @@
 			if (target.closest("#changes-head")) return { ...base, head: true, surface: surfaceOf(target) };
 			const surface = codeTarget(target);
 			if (!surface) return null;
-			if (!selectedBeforeClick) getSelection()?.removeAllRanges();
+			restoreSelection(target, x, y);
 			return { ...base, surface, row: target.closest("[data-comment-row]"), selection: !!selectedRows() };
 		}
 		function surfaceOf(target: Element) {
