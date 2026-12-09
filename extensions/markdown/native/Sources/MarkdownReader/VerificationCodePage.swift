@@ -278,6 +278,7 @@ extension ProjectCheckSession {
         await setLive(true)
         await showChanges(controller)
 
+        checks += await selectionAndFieldChecks()
         let asked = await askOnAddedLine(received, images: images)
         checks.append(asked.check); written += asked.images
         checks.append(await oneCardAtATime(thread: asked.thread))
