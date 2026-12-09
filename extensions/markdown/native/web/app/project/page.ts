@@ -64,9 +64,15 @@
 			state = get("#place-state");
 		let placed: string | null = null;
 		// Refit when the line's width, the zoom or the state's words change the room the path has.
+		// The refit changes the sizes it observes, so it runs in the next task, outside the observer's
+		// delivery, which would otherwise report a loop on each width or zoom change.
+		let refit: ReturnType<typeof setTimeout> | undefined;
 		const fit = new ResizeObserver(() => {
-			api.uiDOM.fitPath(path);
-			api.uiDOM.holdPlaceLine(path.closest<HTMLElement>(".place-line") ?? path);
+			clearTimeout(refit);
+			refit = setTimeout(() => {
+				api.uiDOM.fitPath(path);
+				api.uiDOM.holdPlaceLine(path.closest<HTMLElement>(".place-line") ?? path);
+			}, 0);
 		});
 		fit.observe(location.parentElement ?? location);
 		fit.observe(state);
