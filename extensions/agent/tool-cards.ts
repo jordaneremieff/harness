@@ -731,7 +731,7 @@ export function renderAgentCall(name: string, value: unknown, theme: Theme, cont
 		]
 			.filter(Boolean)
 			.join(" · ");
-		facts.push(observed, requested && observed ? `requested ${requested}` : requested, take("preset", "preset "));
+		facts.push(observed, requested && observed ? `requested ${requested}` : requested, take("label", "label "));
 	};
 	const creation = () => {
 		configuration();

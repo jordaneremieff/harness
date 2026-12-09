@@ -26,7 +26,7 @@ storage, and inspection details.
 | `agent_work`, `agent_yield` | Declare or finish work in a native agent, or yield an ordinary turn with delegated work outstanding. |
 | `agent_abort` | Stop the selected work, or cancel one timer. See [stopping work](#stopping-work). |
 | `agent_attach` | Connect to the owner and resume unfinished work without a new prompt. An explicit model or thinking change requires idle state. |
-| `agent_configure` | Change an idle agent's name, model, preset, or thinking without a new task. A blank name clears it. |
+| `agent_configure` | Change an idle agent's name, model, label, or thinking without a new task. A blank name clears it. |
 | `agent_profile` | Read the role and sourced expertise, or update them with `expectedRevision`. A conflict returns the current profile without a change. |
 | `agent_list`, `agent_status`, `agent_inspect` | Discover identities, check state and limits, or read retained entries and results without starting a host. |
 | `agent_intent`, `agent_collaborate` | Declare your own integration intent or work in a shared peer thread. |
@@ -63,12 +63,12 @@ and copies it to the clipboard in interactive mode; RPC prints without copying.
 `/agent new` without a task opens the Agent app in a float over the middle of the
 Rex tab: a native macOS window with a web page that offers the creation options of
 `agent_spawn` and `agent_brief`, checked by `newAgentRequest` in `new-agent.ts` with
-the same schema and brief checks. The task, the preset and the start kind are in
+the same schema and brief checks. The task, the label and the start kind are in
 view; Advanced holds the model and reasoning, name, handle and role, directory and
 project trust. Where the app cannot run (not macOS, not a Rex pane, a failed
 install, or Rex refusing the float), the command refuses with that reason, and the
-build log for a failed install, and opens nothing else. `/agent new <task>` starts the agent at once with the machine
-default preset in the current directory.
+build log for a failed install, and opens nothing else. `/agent new <task>` starts the agent at once in the current
+directory; a first word that names a configured label selects that label.
 
 The app runs `app-backend.ts` with the Node of the Pi process that opened it, with
 that process's agent directory and its `PI_HARNESS_FILE`, `PI_MANAGED_INSTALL_ROOT`
@@ -444,8 +444,8 @@ after the self-notice enters that context. At 90% of the model window, the
 window alert takes precedence. Unknown usage is not a crossing.
 Preserve purpose, authority, evidence and unfinished work before another large
 read. A native worker without a reachable staffing control gets only its own configured planning budget, or no preference
-section if it has none. Presets, exclusions, substitution order and reporting
-notes are staffing guidance for callers that can use staffing controls.
+section if it has none. Labels, model and provider notes, exclusions and guidance
+are delegation settings for callers that can use staffing controls.
 
 ## Recovery and delivery
 
@@ -481,42 +481,50 @@ and [storage host retirement](../../docs/pi-durable-harness.md#storage-host-reti
 before running two releases against retained work. A source-only rollback does
 not undo a change to retained data.
 
-## Execution presets and delegation preferences
+## Delegation settings
 
-Configure `agent.presets` as a map of names to an exact `model` and optional
-`thinkingLevel`, `role`, `checkInMinutes`, and `notes`. Names use lowercase words
-and digits separated by hyphens. Pi clamps thinking to the selected model's
-supported levels (`off` through `max`). Preset role applies only to a new handle;
-an explicit spawn role applies to either creation form.
+Delegating agents choose the model and the thinking level for each task. The
+machine settings describe what is available and what binds; they assign no roles.
 
-| `agent.preferences` key | Meaning |
+| `agent` key | Meaning |
 |---|---|
-| `defaultPreset` | Takes priority for new spawn or place when both `model` and `preset` are omitted. |
-| `enforceRoster` | Default `false`. When true, creation refuses off-preset or excluded models/providers unless the caller supplies explicit `model` and `rosterOverride` citing operator direction. It does not govern configure or reuse. |
-| `excludedModels`, `excludedProviders` | Exact exclusions. Advisory unless roster enforcement is on. |
-| `contextBudgetTokens` | Positive integer planning budget by exact model identity. |
-| `quotaSubstitutionOrder` | Presets to consider in order after quota trouble, not automatic fallback. |
-| `reportingNotes` | Guidance for delegation and reports. |
+| `labels` | Shorthand names for an exact `model` and an optional `thinkingLevel`. A label carries no role. Names use lowercase words and digits separated by hyphens. |
+| `models` | Per exact model: `notes` that a delegating agent weighs (strengths, limits, prices) and an optional `contextBudgetTokens` planning figure. Models not listed stay available. |
+| `providers` | Per provider: `notes` on meters, shared allowances and routing rules. |
+| `excludedModels`, `excludedProviders` | Exact bans. Creation and model configuration refuse them unless the caller passes `exclusionOverride` quoting the operator's direction for the task. |
+| `guidance` | Prose for agents with staffing controls. |
 
-For creation, explicit field values beat the selected preset, then operation
-defaults. A new agent does not inherit model, thinking, role or check-ins from its
-caller. On an unrostered installation, a creation with no model or preset uses
-the target workspace's exact saved Pi model when available and permitted by Pi's
-`enabledModels`, if set. Without a saved model it uses `enabledModels` only when
-the list resolves to exactly one available model without warnings. If a saved or
-named model is unavailable, or no safe default resolves, creation refuses rather
-than substitutes. Configured Agent presets, roster enforcement and exclusions
-rule out this implicit workspace choice. Missing thinking defaults to `off`
-before model clamping. The cwd defaults to the caller's directory.
+Pi's model catalog defines what exists; any model that is not excluded can be
+chosen. Pi clamps thinking to the selected model's supported levels (`off`
+through `max`).
+
+For creation, explicit `model` and `thinkingLevel` beat the selected label, then
+operation defaults. A label supplies only model and thinking. A new agent does
+not inherit model, thinking, role or check-ins from its caller. A creation with
+neither model nor label is refused, with the labels and usual models listed, when
+the installation configures any labels or models. On an installation that
+configures neither, it uses the target workspace's exact saved Pi model when
+available and permitted by Pi's `enabledModels`, if set. Without a saved model it
+uses `enabledModels` only when the list resolves to exactly one available model
+without warnings. If a saved or named model is unavailable, or no safe default
+resolves, creation refuses rather than substitutes. Missing thinking defaults to
+`off` before model clamping. The cwd defaults to the caller's directory.
 `checkInMinutes` applies when work starts; operator admissions have no default
 check-in. Keep or change retained configuration explicitly: handle or place reuse
-reports unapplied creation fields; idle configure overlays the selected preset
-and explicit fields on retained values. Send selects no model.
+reports unapplied creation fields; idle configure overlays the selected label and
+explicit fields on retained values. A retained model is not checked against
+exclusions; a newly selected one is. Send selects no model.
 
-Receipts distinguish selected preset, source, model validation, requested and
+Agents with staffing controls see a delegation section in their prompt: the
+labels, the usual models with notes and planning budgets, the provider notes,
+the exclusions and the guidance, with the rule that a quota wall on one provider
+is answered by configuring the blocked agent to an allowed model of another
+provider, sending the work again and reporting the change in one line.
+
+Receipts distinguish selected label, source, model validation, requested and
 effective thinking, unapplied fields and diagnostics. Model availability is
-checked at selection, not inferred from roster guidance. Declaration refresh and
-current preference reads are distinct; idle native reload refreshes registrations.
+checked at selection. Declaration refresh and current setting reads are
+distinct; idle native reload refreshes registrations.
 
 ## Configuration and storage
 
@@ -541,8 +549,12 @@ invalid explicit tool arguments refuse. Changes follow the apply time below.
 | hostCheckMinutes | `PI_AGENT_HOST_CHECK_MINUTES` | number | 10 | reload | min 0; max 35791 | Interval of the agent manager's check of Durable host processes, in minutes; zero disables the check. |
 | stuckHostMinutes | `PI_AGENT_STUCK_HOST_MINUTES` | number | 120 | next use | min 0; max 35791 | How long a host with work that can run shows no storage write, CPU progress or working child process before the host check ends it, in minutes; zero keeps such hosts. |
 | checkInMinutes | `PI_AGENT_CHECK_IN_MINUTES` | number | 0 | next use | min 0; max 35791 | Automatic owner check-in interval for model tasks in minutes; zero, the default, arms none. |
-| presets | `PI_AGENT_PRESETS` | json | {} | next use | declared schema | Named execution presets with exact model identities and optional creation fields. |
-| preferences | `PI_AGENT_PREFERENCES` | json | {} | next use | declared schema | Delegation preferences, default preset, exclusions, planning budgets, and reporting guidance. |
+| labels | `PI_AGENT_LABELS` | json | {} | next use | declared schema | Shorthand names for an exact model and an optional thinking level; a label carries no role. |
+| models | `PI_AGENT_MODELS` | json | {} | next use | declared schema | Notes and planning context budgets for the usual models; unlisted models stay available. |
+| providers | `PI_AGENT_PROVIDERS` | json | {} | next use | declared schema | Notes for each provider: meters, shared allowances and routing rules. |
+| excludedModels | `PI_AGENT_EXCLUDED_MODELS` | json | [] | next use | declared schema | Exact model identities that creation and model configuration refuse. |
+| excludedProviders | `PI_AGENT_EXCLUDED_PROVIDERS` | json | [] | next use | declared schema | Exact provider identities whose models creation and model configuration refuse. |
+| guidance | `PI_AGENT_GUIDANCE` | string | unset | next use | maxLength 4000 | Delegation guidance that agents with staffing controls read. |
 <!-- harness:settings:end -->
 
 Retained state lives under `<store>/durable/`; the catalog locates each storage

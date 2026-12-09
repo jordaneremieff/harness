@@ -2,12 +2,16 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
-	validPresets,
-	validPreferences,
-	presetsSchema,
-	preferenceSchema,
-	type ExecutionPresets,
-	type DelegationPreferences,
+	labelsSchema,
+	modelsSchema,
+	providersSchema,
+	excludedModelsSchema,
+	excludedProvidersSchema,
+	GUIDANCE_MAX_LENGTH,
+	validValue,
+	type Labels,
+	type ModelNotes,
+	type ProviderNotes,
 } from "./preference-schema.ts";
 
 export const settings = {
@@ -69,21 +73,52 @@ export const settings = {
 			min: 0,
 			max: 35791,
 		},
-		presets: {
+		labels: {
 			apply: "use",
 			type: "json",
-			env: "PI_AGENT_PRESETS",
-			description: "Named execution presets with exact model identities and optional creation fields.",
+			env: "PI_AGENT_LABELS",
+			description: "Shorthand names for an exact model and an optional thinking level; a label carries no role.",
 			default: {},
-			schema: presetsSchema,
+			schema: labelsSchema,
 		},
-		preferences: {
+		models: {
 			apply: "use",
 			type: "json",
-			env: "PI_AGENT_PREFERENCES",
-			description: "Delegation preferences, default preset, exclusions, planning budgets, and reporting guidance.",
+			env: "PI_AGENT_MODELS",
+			description: "Notes and planning context budgets for the usual models; unlisted models stay available.",
 			default: {},
-			schema: preferenceSchema,
+			schema: modelsSchema,
+		},
+		providers: {
+			apply: "use",
+			type: "json",
+			env: "PI_AGENT_PROVIDERS",
+			description: "Notes for each provider: meters, shared allowances and routing rules.",
+			default: {},
+			schema: providersSchema,
+		},
+		excludedModels: {
+			apply: "use",
+			type: "json",
+			env: "PI_AGENT_EXCLUDED_MODELS",
+			description: "Exact model identities that creation and model configuration refuse.",
+			default: [],
+			schema: excludedModelsSchema,
+		},
+		excludedProviders: {
+			apply: "use",
+			type: "json",
+			env: "PI_AGENT_EXCLUDED_PROVIDERS",
+			description: "Exact provider identities whose models creation and model configuration refuse.",
+			default: [],
+			schema: excludedProvidersSchema,
+		},
+		guidance: {
+			apply: "use",
+			type: "string",
+			env: "PI_AGENT_GUIDANCE",
+			description: "Delegation guidance that agents with staffing controls read.",
+			maxLength: GUIDANCE_MAX_LENGTH,
 		},
 	},
 } as const;
@@ -105,13 +140,13 @@ type Diagnostic = {
 type SettingRecord = {
 	name: string;
 	key: string;
-	type: "number" | "json";
+	type: "number" | "json" | "string";
 	description: string;
 	env: string;
 	secret: false;
 	origin: Origin;
-	status: "valid" | "invalid";
-	value: unknown;
+	status: "valid" | "unset" | "invalid";
+	value?: unknown;
 };
 export type SettingsPublication = {
 	version: 2;
@@ -128,8 +163,12 @@ type SettingsValues = {
 	hostCheckMinutes: number;
 	stuckHostMinutes: number;
 	checkInMinutes: number;
-	presets: ExecutionPresets;
-	preferences: DelegationPreferences;
+	labels: Labels;
+	models: ModelNotes;
+	providers: ProviderNotes;
+	excludedModels: string[];
+	excludedProviders: string[];
+	guidance: string | undefined;
 };
 type Snapshot = Omit<SettingsPublication, "declaration"> & { values: SettingsValues };
 type ReadOptions = { agentDir: string; env?: Environment };
@@ -239,13 +278,17 @@ function checkedValue(key: keyof SettingsValues, input: unknown): unknown {
 	if (field.type === "number") {
 		if (typeof input !== "number" || !Number.isFinite(input) || input < field.min || input > field.max)
 			throw new Error("Invalid numeric setting");
-	} else if (!boundedJson(input) || !(key === "presets" ? validPresets(input) : validPreferences(input))) {
+	} else if (field.type === "string") {
+		if (typeof input !== "string" || !textValid(input) || input.length > field.maxLength)
+			throw new Error("Invalid text setting");
+	} else if (!boundedJson(input) || !validValue(field.schema, input)) {
 		throw new Error("Invalid structured setting");
 	}
 	return input;
 }
-function environmentValue(type: "number" | "json", raw: string): unknown {
+function environmentValue(type: "number" | "json" | "string", raw: string): unknown {
 	if (Buffer.byteLength(raw) > DOCUMENT_MAX_BYTES) throw new Error("Oversized environment input");
+	if (type === "string") return raw;
 	if (type === "json") return JSON.parse(raw);
 	if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(raw)) throw new Error("Invalid numeric input");
 	return Number(raw);
@@ -260,16 +303,19 @@ function selectField(
 	const field = settings.fields[key];
 	let origin: Origin = env[field.env] !== undefined ? "env" : Object.hasOwn(section, key) ? "file" : "default";
 	let value: unknown;
-	try {
-		value = checkedValue(key, structuredClone(field.default));
-	} catch {
-		throw new Error(`Invalid default for agent.${key}`);
+	if ("default" in field) {
+		try {
+			value = checkedValue(key, structuredClone(field.default));
+		} catch {
+			throw new Error(`Invalid default for agent.${key}`);
+		}
 	}
-	let status: SettingRecord["status"] = "valid";
+	let status: SettingRecord["status"] = value === undefined ? "unset" : "valid";
 	if (origin !== "default") {
 		try {
 			const input = origin === "env" ? environmentValue(field.type, env[field.env] as string) : section[key];
 			value = checkedValue(key, input);
+			status = "valid";
 		} catch {
 			add(diagnostic(`agent.${key}`, origin, "invalid"));
 			origin = "default";
@@ -315,7 +361,7 @@ export function readSettings(options: ReadOptions): Snapshot {
 			secret: false,
 			origin,
 			status,
-			value: structuredClone(value),
+			...(value === undefined ? {} : { value: structuredClone(value) }),
 		});
 	}
 	return { version: 2, slice: "agent", source, values: values as SettingsValues, records, diagnostics };

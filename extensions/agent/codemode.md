@@ -61,7 +61,7 @@ const frame = {
 const task = "<task message; {{THREAD_ID}} marks where the thread ID goes>";
 
 const { threadId } = await tools.agent_collaborate({ ...frame, action: "create" });
-const { sessionId } = await tools.agent_spawn({ name: "<label>", preset: "worker" });
+const { sessionId } = await tools.agent_spawn({ name: "<name>", model: "<provider/model>", thinkingLevel: "high" });
 const sent = await tools.agent_send({ sessionId, message: task.split("{{THREAD_ID}}").join(threadId) });
 
 store("refs", [...(load("refs") ?? []), sent.result]);
@@ -71,9 +71,9 @@ return { agent: sessionId, threadId, ref: sent.result };
 - Other sessions find the thread with `agent_collaborate` `list`, or through
   the Active thread hints of related sessions.
 - The agent joins the thread itself as the first act of its task.
-- Choose the preset and a check-in interval using current delegation
-  preferences and the public tool definition. The values in the examples are
-  illustrative.
+- Choose the model, thinking level and check-in interval for each task from
+  the current delegation settings and the public tool definition. The values in
+  the examples are illustrative.
 
 ## Parallel dispatch
 
@@ -89,13 +89,13 @@ const shared = {
 };
 const tasks = [
   {
-    name: "Input cases", preset: "reader",
+    name: "Input cases", model: "<provider/model>", thinkingLevel: "medium",
     objective: "Identify input cases absent from the current examples.",
     endCondition: "Stop once each documented input type has an example or a named gap.",
     result: "List gaps with one example input each.",
   },
   {
-    name: "Error cases", preset: "worker",
+    name: "Error cases", model: "<other provider/model>", thinkingLevel: "high",
     objective: "Identify which parser errors need examples.",
     endCondition: "Stop when each public error has a documented example or a named gap.",
     result: "List gaps with the source that defines each error.",

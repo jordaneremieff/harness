@@ -322,7 +322,7 @@ function keyInput(book: Book, key: string): HTMLInputElement {
 	name.addEventListener("input", book.form.notify);
 	return name;
 }
-/** A named record, such as an execution preset: a card that opens in place and shows a summary while closed. */
+/** A named record, such as a delegation label: a card that opens in place and shows a summary while closed. */
 function record(book: Book, shape: Shape, key: string, item: Json, open: boolean): Entry {
 	const card = el("details", undefined, "form-card form-record");
 	card.open = open;

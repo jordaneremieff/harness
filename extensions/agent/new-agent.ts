@@ -5,7 +5,7 @@
  */
 import { bool, compile, num, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
 import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
-import { PresetParameter, RosterOverrideParameter, type PreferenceSnapshot } from "./agent-preferences.ts";
+import { LabelParameter, ExclusionOverrideParameter, type PreferenceSnapshot } from "./agent-preferences.ts";
 import { briefInputProblems, briefRefusal, renderBrief } from "./brief.ts";
 import { THINKING_LEVELS } from "./configuration.ts";
 import { HandleSchema } from "./profile-schema.ts";
@@ -29,8 +29,8 @@ export const SPAWN_CHECK_IN = opt(
 /** Creation fields shared by agent_spawn and agent_brief in an ordinary session. */
 export const SPAWN_FIELDS = {
 	handle: opt(HandleSchema),
-	preset: PresetParameter,
-	rosterOverride: RosterOverrideParameter,
+	label: LabelParameter,
+	exclusionOverride: ExclusionOverrideParameter,
 	role: opt(
 		str({
 			maxLength: 2000,
@@ -51,31 +51,27 @@ export interface NewAgentModel {
 	readonly identity: string;
 	readonly name?: string;
 	readonly levels?: readonly string[];
-	/** Why a machine preference advises against it. Advice, not a refusal, unless the roster is enforced. */
+	/** Why the machine settings exclude it; choosing it in the form carries the operator's override. */
 	readonly excluded?: string;
 }
 
-/** A configured preset as the form shows it. */
-export interface NewAgentPreset {
+/** A configured label as the form shows it. */
+export interface NewAgentLabel {
 	readonly name: string;
 	readonly model: string;
 	readonly thinkingLevel?: string;
-	readonly role?: string;
-	readonly checkInMinutes?: number;
 }
 
 /** The defaults the New agent form shows before anything starts. */
 export interface NewAgentDefaults {
 	readonly cwd: string;
-	readonly presets: readonly NewAgentPreset[];
-	/** The machine default preset, which applies when neither preset nor model is chosen. */
-	readonly preset?: string;
+	readonly labels: readonly NewAgentLabel[];
+	/** True when the installation configures labels or usual models, so creation needs a chosen model or label. */
+	readonly modelRequired?: boolean;
 	/** Where the answer to the first message goes, in plain words. */
 	readonly ownership: string;
 	/** Models the creating host can run; absent when the host cannot list them. */
 	readonly models?: readonly NewAgentModel[];
-	/** True when an excluded model needs an operator-directed override. */
-	readonly enforceRoster?: boolean;
 	/** Check-in minutes when the field is blank. */
 	readonly checkInMinutes: number;
 	/** Fields this host cannot apply at creation. */
@@ -97,7 +93,7 @@ export interface NewAgentInput {
 }
 
 const spawnValidator = compile(SpawnParameters);
-const ROSTER_CITATION = "The operator chose this model in the /agent new form.";
+const FORM_CITATION = "The operator chose this model in the /agent new form.";
 
 const text = (value: string | undefined) => (value ?? "").trim();
 
@@ -115,28 +111,21 @@ function checkIn(value: string): number | undefined {
 	return minutes;
 }
 
-type RequestDefaults = Pick<NewAgentDefaults, "cwd" | "models" | "presets" | "enforceRoster" | "unsupported">;
+type RequestDefaults = Pick<NewAgentDefaults, "cwd" | "models" | "labels" | "unsupported">;
 
 /**
- * Under an enforced roster, a model the operator picks here (directly or through the preset he
- * chose) that is excluded or matches no preset carries his own choice as the roster override,
- * which agent_spawn accepts only with an explicit model. A default he did not pick carries none.
+ * An excluded model that the operator picks here, directly or through the label he chose, carries his own
+ * choice as the exclusion override.
  */
-function rosterChoice(
+function exclusionChoice(
 	values: Readonly<Record<string, string>>,
 	defaults: RequestDefaults,
 	fields: Record<string, unknown>,
 ) {
-	if (!defaults.enforceRoster) return;
-	const model = text(values.model);
-	const preset = defaults.presets.find((entry) => entry.name === text(values.preset));
-	const chosen = model || preset?.model;
-	if (!chosen) return;
-	const excluded = defaults.models?.some((entry) => entry.identity === chosen && entry.excluded);
-	const outside = !defaults.presets.some((entry) => entry.model === chosen);
-	if (!excluded && !(model && outside)) return;
-	fields.model = chosen;
-	fields.rosterOverride = ROSTER_CITATION;
+	const label = defaults.labels.find((entry) => entry.name === text(values.label));
+	const chosen = text(values.model) || label?.model;
+	if (chosen && defaults.models?.some((entry) => entry.identity === chosen && entry.excluded))
+		fields.exclusionOverride = FORM_CITATION;
 }
 
 /** The execution and identity fields, each present only when the operator set it. */
@@ -145,7 +134,7 @@ function creationFields(values: Readonly<Record<string, string>>, defaults: Requ
 	const set = (key: string, value: unknown) => {
 		if (value !== undefined && value !== "") fields[key] = value;
 	};
-	set("preset", text(values.preset));
+	set("label", text(values.label));
 	set("model", text(values.model));
 	set("thinkingLevel", text(values.thinkingLevel));
 	set("name", text(values.name));
@@ -160,7 +149,7 @@ function creationFields(values: Readonly<Record<string, string>>, defaults: Requ
 	if (!defaults.unsupported?.includes("checkIn")) set("checkInMinutes", checkIn(values.checkInMinutes ?? ""));
 	if (!defaults.unsupported?.includes("trust") && (values.trust === "yes" || values.trust === "no"))
 		fields.trust = values.trust === "yes";
-	rosterChoice(values, defaults, fields);
+	exclusionChoice(values, defaults, fields);
 	return fields;
 }
 
@@ -204,32 +193,31 @@ export function newAgentRequest(values: Readonly<Record<string, string>>, defaul
 /** The model and reasoning that creation is expected to select, in the order agent_spawn resolves them. */
 export function expectedExecution(
 	values: Readonly<Record<string, string>>,
-	defaults: Pick<NewAgentDefaults, "presets" | "preset" | "models" | "unsupported">,
+	defaults: Pick<NewAgentDefaults, "labels" | "modelRequired" | "models" | "unsupported">,
 ): string {
-	const presetName = text(values.preset) || (text(values.model) ? "" : (defaults.preset ?? ""));
-	const preset = defaults.presets.find((entry) => entry.name === presetName);
-	const model = text(values.model) || preset?.model;
-	const thinking = text(values.thinkingLevel) || preset?.thinkingLevel || "off";
-	if (!model) return `The workspace's configured model · ${thinking} reasoning`;
-	const source = text(values.model) ? "chosen" : `preset ${preset?.name}`;
-	const advice = defaults.models?.find((entry) => entry.identity === model)?.excluded;
-	// A host that cannot apply a check-in at creation applies none, a preset's included.
-	const checkIn = defaults.unsupported?.includes("checkIn")
-		? undefined
-		: text(values.checkInMinutes) || (text(values.task) ? preset?.checkInMinutes : undefined);
-	return `${model} · ${thinking} reasoning · ${source}${checkIn ? ` · check-in ${checkIn} min` : ""}${advice ? ` · advice: ${advice}` : ""}`;
+	const label = defaults.labels.find((entry) => entry.name === text(values.label));
+	const model = text(values.model) || label?.model;
+	const thinking = text(values.thinkingLevel) || label?.thinkingLevel || "off";
+	if (!model)
+		return defaults.modelRequired
+			? "Choose a model or a label for this task"
+			: `The workspace's configured model · ${thinking} reasoning`;
+	const source = text(values.model) ? "chosen" : `label ${label?.name}`;
+	const excluded = defaults.models?.find((entry) => entry.identity === model)?.excluded;
+	const checkIn = defaults.unsupported?.includes("checkIn") ? undefined : text(values.checkInMinutes);
+	return `${model} · ${thinking} reasoning · ${source}${checkIn ? ` · check-in ${checkIn} min` : ""}${excluded ? ` · ${excluded}: starts on your choice` : ""}`;
 }
 
-/** A model's exclusion advice from the machine preferences, or undefined when none applies. */
+/** Why the machine settings exclude a model, or undefined when they do not. */
 function exclusion(identity: string, snapshot: PreferenceSnapshot): string | undefined {
-	const preferences = snapshot.document?.preferences;
+	const document = snapshot.document;
 	const provider = identity.slice(0, identity.indexOf("/"));
-	if (preferences?.excludedModels?.includes(identity)) return "excluded model";
-	if (preferences?.excludedProviders?.includes(provider)) return "excluded provider";
+	if (document?.excludedModels.includes(identity)) return "excluded model";
+	if (document?.excludedProviders.includes(provider)) return "excluded provider";
 	return undefined;
 }
 
-/** The form's defaults from the machine preferences and the models the creating host can run. */
+/** The form's defaults from the machine delegation settings and the models the creating host can run. */
 export function newAgentDefaults(
 	snapshot: PreferenceSnapshot,
 	options: {
@@ -240,14 +228,15 @@ export function newAgentDefaults(
 		readonly unsupported?: NewAgentDefaults["unsupported"];
 	},
 ): NewAgentDefaults {
-	const presets = snapshot.document?.presets ?? {};
-	const preset = snapshot.document?.preferences?.defaultPreset;
-	const names = Object.keys(presets).sort((a, b) => Number(b === preset) - Number(a === preset) || a.localeCompare(b));
+	const labels = snapshot.document?.labels ?? {};
+	const modelRequired = Object.keys(labels).length > 0 || Object.keys(snapshot.document?.models ?? {}).length > 0;
 	return {
 		cwd: options.cwd,
 		ownership: options.ownership,
-		presets: names.map((name) => ({ name, ...presets[name] })) as NewAgentPreset[],
-		...(preset === undefined ? {} : { preset }),
+		labels: Object.keys(labels)
+			.sort()
+			.map((name) => ({ name, ...labels[name] })),
+		...(modelRequired ? { modelRequired } : {}),
 		...(options.models === undefined
 			? {}
 			: {
@@ -262,7 +251,6 @@ export function newAgentDefaults(
 						};
 					}),
 				}),
-		...(snapshot.document?.preferences?.enforceRoster ? { enforceRoster: true } : {}),
 		checkInMinutes: options.checkInMinutes,
 		...(options.unsupported?.length ? { unsupported: options.unsupported } : {}),
 	};

@@ -7,7 +7,7 @@ export const WORKSPACE_MODEL_REFUSAL = "No safe Pi workspace model for creation:
 
 /** Explain a refused implicit model and the two choices that settle it. */
 export function workspaceModelRefusal(reason: string): string {
-	return `${WORKSPACE_MODEL_REFUSAL} ${reason} Name a model or preset, or set defaultPreset in harness.json.`;
+	return `${WORKSPACE_MODEL_REFUSAL} ${reason} Name a model or label for the task.`;
 }
 
 type Candidate = ReturnType<ModelServices["modelRuntime"]["getAvailableSnapshot"]>[number];

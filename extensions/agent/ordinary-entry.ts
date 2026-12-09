@@ -20,12 +20,13 @@ import { storageStatusPageInput, validateStatusSelectors } from "./storage-statu
 import { isPassiveHostOperation } from "./host-passive.ts";
 import { createAgentObservationSource } from "./agent-observation.ts";
 import {
-	PresetParameter,
-	RosterOverrideParameter,
+	LabelParameter,
+	ExclusionOverrideParameter,
 	parseExecutionSelection,
 	parsePreferenceSnapshot,
-	presetDeclaration,
-	presetParameter,
+	planningBudget,
+	labelDeclaration,
+	labelParameter,
 	readAgentPreferences,
 	readPreferenceViews,
 	renderAgentPreferences,
@@ -49,10 +50,10 @@ import {
 	AGENT_CONTROL_GUIDANCE,
 	agentControlGuidance,
 	COLLABORATE_DESCRIPTION,
-	EXECUTION_PRESET_GUIDANCE,
+	EXECUTION_SELECTION_GUIDANCE,
 	INSPECT_DESCRIPTION,
 	PEER_DELIVERY_GUIDANCE,
-	PLACE_PRESET_GUIDANCE,
+	PLACE_REUSE_GUIDANCE,
 	PROGRESS_REPORT_GUIDANCE,
 	type AgentControlExposure,
 	type AgentControlToolName,
@@ -310,10 +311,11 @@ const compact = obj(
 const configure = obj(
 	{
 		sessionId: id,
-		preset: PresetParameter,
+		label: LabelParameter,
 		name: opt(str({ maxLength: 256 })),
 		model: opt(str({ maxLength: 512, description: "Exact provider/model ID." })),
 		thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
+		exclusionOverride: ExclusionOverrideParameter,
 		trust: maybeTrust,
 	},
 	{},
@@ -801,8 +803,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			const ended = questions.reconcile(sessionEnded);
 			return { ...questions.open(), ended };
 		},
-		budget: (provider, modelId) =>
-			currentPreferences.document?.preferences?.contextBudgetTokens?.[`${provider}/${modelId}`],
+		budget: (provider, modelId) => planningBudget(currentPreferences, `${provider}/${modelId}`),
 		diagnose: (sessionId, text) => eventManager()?.continuityNoteFailure(sessionId, text),
 	});
 	/** Whether work that this session sent with the agent tools will still come back and start a turn. */
@@ -881,7 +882,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		const { snapshot, prompt } = readPreferenceViews(undefined, ctx ? caller(ctx, pi).preferenceCatalog : undefined);
 		currentPreferences = snapshot;
 		promptPreferences = prompt;
-		if (presetDeclaration(snapshot) !== presetDeclaration(registrationPreferences)) {
+		if (labelDeclaration(snapshot) !== labelDeclaration(registrationPreferences)) {
 			registrationPreferences = snapshot;
 			for (const refresh of refreshRegistrations.values()) refresh(snapshot);
 		}
@@ -1001,27 +1002,27 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		const guidance = agentControlGuidance(name, "ordinary");
 		const exposure: AgentControlExposure = AGENT_CONTROL_EXPOSURE[name];
 		const schema = observationSchemas[name];
-		const admitsPreset = ["agent_spawn", "agent_place", "agent_configure"].includes(name);
-		const presetAware = admitsPreset || name === "agent_brief";
+		const admitsLabel = ["agent_spawn", "agent_place", "agent_configure"].includes(name);
+		const labelAware = admitsLabel || name === "agent_brief";
 		const registerDefinition = (snapshot: PreferenceSnapshot): void =>
 			pi.registerTool({
 				name,
 				label: name.replace("agent_", "Agent "),
 				description,
 				promptGuidelines: [...(guidance.guidelines ?? [])],
-				parameters: presetAware
+				parameters: labelAware
 					? {
 							...parameters,
 							properties: {
 								...(parameters.properties as Record<string, Schema>),
-								preset: presetParameter(snapshot).schema,
+								label: labelParameter(snapshot).schema,
 							},
 						}
 					: parameters,
 				outputSchema: schema ?? unknown(),
 				...(exposure === "direct" ? {} : { exposure }),
 				async execute(callId, input: Static<typeof parameters>, signal, _update, ctx) {
-					const { admitted, admissionCaller } = admitsPreset
+					const { admitted, admissionCaller } = admitsLabel
 						? prepareInput(name, input, ctx, callId)
 						: { admitted: input, admissionCaller: undefined };
 					// The signal withdraws only this caller's wait; work that a host admitted keeps running.
@@ -1033,7 +1034,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				renderCall: cards[name].renderCall,
 				renderResult: cards[name].renderResult,
 			});
-		if (presetAware) refreshRegistrations.set(name, registerDefinition);
+		if (labelAware) refreshRegistrations.set(name, registerDefinition);
 		registerDefinition(registrationPreferences);
 	};
 	pi.registerTool({
@@ -1300,7 +1301,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_configure",
-		"Change an idle Durable agent's name, model, preset or reasoning level without new work. Omitted fields keep their current values unless the selected preset supplies them.",
+		"Change an idle Durable agent's name, model, label or reasoning level without new work. Omitted fields keep their current values unless the selected label supplies them.",
 		configure,
 		(input, ctx, callId, admissionCaller) =>
 			getManager().control(
@@ -1317,12 +1318,12 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	register(
 		"agent_place",
-		`Use the longest directory binding or create one. A prompt starts work and results arrive automatically. ${PLACE_PRESET_GUIDANCE} ${EXECUTION_PRESET_GUIDANCE}`,
+		`Use the longest directory binding or create one. A prompt starts work and results arrive automatically. ${PLACE_REUSE_GUIDANCE} ${EXECUTION_SELECTION_GUIDANCE}`,
 		obj(
 			{
 				area: opt(str()),
-				preset: PresetParameter,
-				rosterOverride: RosterOverrideParameter,
+				label: LabelParameter,
+				exclusionOverride: ExclusionOverrideParameter,
 				model: opt(str({ description: "Exact provider/model ID." })),
 				thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 				topic: opt(str()),
@@ -1403,19 +1404,27 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			name: "new",
 			description: "Start a new Durable agent",
 			args: [{ name: "task", rest: true, optional: true }],
-			help: "Alone, /agent new opens the Agent app over this Rex tab on macOS, with every agent_spawn option. With a task, the agent starts at once in your current directory with the machine default preset. Its host survives this primary process.",
+			help: "Alone, /agent new opens the Agent app over this Rex tab on macOS, with every agent_spawn option. With a task, the agent starts at once in your current directory; start the task with a configured label to choose its model and reasoning. Its host survives this primary process.",
 			run: async (args, ctx, onCreated) => {
 				requireRegistration();
-				const prompt = args.join(" ") || undefined;
-				const created = (await getManager().spawn({ prompt, origin: "operator" }, caller(ctx, pi), onCreated)) as {
+				const labels = readAgentPreferences(undefined, caller(ctx, pi).preferenceCatalog).document?.labels ?? {};
+				const label = args[0] !== undefined && Object.hasOwn(labels, args[0]) ? args[0] : undefined;
+				const prompt = (label === undefined ? args : args.slice(1)).join(" ") || undefined;
+				const created = (await getManager().spawn(
+					{ prompt, origin: "operator", ...(label === undefined ? {} : { label }) },
+					caller(ctx, pi),
+					onCreated,
+				)) as {
 					sessionId: string;
 					cwd?: string;
 					status?: { name?: string };
 				};
-				const label = agentDisplayName({ id: created.sessionId, name: created.status?.name, firstMessage: prompt });
+				const display = agentDisplayName({ id: created.sessionId, name: created.status?.name, firstMessage: prompt });
 				const place = basename(created.cwd ?? ctx.cwd);
 				return outcome(
-					prompt === undefined ? `Created idle agent “${label}” in ${place}` : `Started agent “${label}” in ${place}`,
+					prompt === undefined
+						? `Created idle agent “${display}” in ${place}`
+						: `Started agent “${display}” in ${place}`,
 					created.sessionId,
 				);
 			},

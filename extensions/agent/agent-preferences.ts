@@ -8,28 +8,26 @@ import { THINKING_LEVELS, configurationModel } from "./configuration.ts";
 import { readSettings, type Environment, type Source } from "./settings.ts";
 import {
 	name,
-	presetProperties,
-	AgentPreferencesSchema,
-	validPresets,
-	validPreferences,
-	type AgentPreferences,
-	type ExecutionPreset,
+	model,
+	DelegationSettingsSchema,
+	validDelegationSettings,
+	type DelegationSettings,
 } from "./preference-schema.ts";
-const presetSelectionGuidance =
-	"Explicit fields override. Omit preset and model to use the machine preset, or the workspace's configured model on an unrostered installation.";
-export function presetParameter(snapshot: PreferenceSnapshot) {
-	return opt({ ...name, description: `${presetDeclaration(snapshot)} ${presetSelectionGuidance}` });
+
+const labelSelectionGuidance =
+	"Shorthand for a model and thinking level; it carries no role. Explicit model and thinkingLevel win over it.";
+export function labelParameter(snapshot: PreferenceSnapshot) {
+	return opt({ ...name, description: `${labelDeclaration(snapshot)} ${labelSelectionGuidance}` });
 }
-export const PresetParameter = opt({ ...name, description: presetSelectionGuidance });
-const rosterCitation = str({
+export const LabelParameter = opt({ ...name, description: labelSelectionGuidance });
+const exclusionCitation = str({
 	minLength: 1,
 	maxLength: 512,
 	pattern: "\\S",
 	description:
-		"Creation with an explicit model only. Quote current operator authorisation for this task; cite its source if relayed.",
+		"Only to use an excluded model or provider. Quote the operator's current direction for this task; cite its source if relayed.",
 });
-export const RosterOverrideParameter = opt(rosterCitation);
-const model = presetProperties.model;
+export const ExclusionOverrideParameter = opt(exclusionCitation);
 const thinking = union(THINKING_LEVELS.map((level) => lit(level)));
 export type PreferenceCatalog = {
 	getModel(provider: string, modelId: string): Model<Api> | undefined;
@@ -39,17 +37,17 @@ type PreferenceDiagnostic = { field: string; message: string };
 type PreferenceSource = Source;
 export type PreferenceSnapshot = {
 	source: PreferenceSource;
-	document?: AgentPreferences;
+	document?: DelegationSettings;
 	diagnostics: PreferenceDiagnostic[];
 };
 export type ExecutionFields = { model?: string; thinkingLevel?: string; role?: string; checkInMinutes?: number };
-type SelectionInput = ExecutionFields & { preset?: string; rosterOverride?: string };
-type ExecutionOrigin = "explicit" | "preset" | "defaultPreset" | "retained" | "default";
+type SelectionInput = ExecutionFields & { label?: string; exclusionOverride?: string };
+type ExecutionOrigin = "explicit" | "label" | "retained" | "default";
 export type ExecutionSelection = {
 	inputDigest: string;
 	source: PreferenceSource;
-	preset?: string;
-	presetNames: string[];
+	label?: string;
+	labelNames: string[];
 	values: ExecutionFields;
 	origins: Partial<Record<keyof ExecutionFields, ExecutionOrigin>>;
 	unapplied: string[];
@@ -57,16 +55,25 @@ export type ExecutionSelection = {
 	thinking?: { requested: string; effective: string };
 };
 
-const selectionProperties = {
+const sourceSchema = obj({
+	path: str({ maxLength: 4096 }),
+	digest: union([str({ pattern: "^[a-f0-9]{64}$" }), nul()]),
+	observedAt: str({ maxLength: 64 }),
+	status: union([lit("loaded"), lit("missing"), lit("invalid"), lit("unavailable")]),
+});
+const diagnosticsSchema = arr(obj({ field: str({ maxLength: 600 }), message: str({ maxLength: 1200 }) }), {
+	maxItems: 512,
+});
+const snapshotSchema = obj({
+	source: sourceSchema,
+	document: opt(DelegationSettingsSchema),
+	diagnostics: diagnosticsSchema,
+});
+const selectionSchema = obj({
 	inputDigest: str({ pattern: "^[a-f0-9]{64}$" }),
-	source: obj({
-		path: str({ maxLength: 4096 }),
-		digest: union([str({ pattern: "^[a-f0-9]{64}$" }), nul()]),
-		observedAt: str({ maxLength: 64 }),
-		status: union([lit("loaded"), lit("missing"), lit("invalid"), lit("unavailable")]),
-	}),
-	preset: opt(name),
-	presetNames: arr(name, { maxItems: 64, uniqueItems: true }),
+	source: sourceSchema,
+	label: opt(name),
+	labelNames: arr(name, { maxItems: 64, uniqueItems: true }),
 	values: obj({
 		model: opt(model),
 		thinkingLevel: opt(thinking),
@@ -77,28 +84,20 @@ const selectionProperties = {
 		Object.fromEntries(
 			["model", "thinkingLevel", "role", "checkInMinutes"].map((field) => [
 				field,
-				opt(union([lit("explicit"), lit("preset"), lit("defaultPreset"), lit("retained"), lit("default")])),
+				opt(union([lit("explicit"), lit("label"), lit("retained"), lit("default")])),
 			]),
 		),
 	),
 	unapplied: arr(str({ maxLength: 32 }), { maxItems: 4 }),
-	diagnostics: arr(obj({ field: str({ maxLength: 600 }), message: str({ maxLength: 1200 }) }), { maxItems: 512 }),
+	diagnostics: diagnosticsSchema,
 	thinking: opt(obj({ requested: str({ maxLength: 16 }), effective: str({ maxLength: 16 }) })),
-};
-const selectionSchema = obj(selectionProperties);
-
-const snapshotSchema = obj({
-	source: selectionProperties.source,
-	document: opt(AgentPreferencesSchema),
-	diagnostics: selectionProperties.diagnostics,
 });
 
 export function parsePreferenceSnapshot(value: unknown): PreferenceSnapshot {
-	if (!matchesSchema(snapshotSchema, value)) throw new Error("Invalid machine preference snapshot");
+	if (!matchesSchema(snapshotSchema, value)) throw new Error("Invalid machine delegation snapshot");
 	const snapshot = value as PreferenceSnapshot;
-	if (snapshot.document === undefined) throw new Error("Machine preference snapshot has no effective settings");
-	if (!validPresets(snapshot.document.presets) || !validPreferences(snapshot.document.preferences ?? {}))
-		throw new Error("Invalid effective delegation settings");
+	if (snapshot.document === undefined) throw new Error("Machine delegation snapshot has no effective settings");
+	if (!validDelegationSettings(snapshot.document)) throw new Error("Invalid effective delegation settings");
 	return structuredClone(snapshot);
 }
 
@@ -108,7 +107,7 @@ export function parseExecutionSelection(value: unknown): ExecutionSelection {
 }
 
 function catalogDiagnostics(
-	document: AgentPreferences,
+	document: DelegationSettings,
 	catalog: PreferenceCatalog | undefined,
 ): PreferenceDiagnostic[] {
 	if (!catalog)
@@ -116,91 +115,57 @@ function catalogDiagnostics(
 			{ field: "catalog", message: "Local model catalog is unavailable; model and provider checks are unknown." },
 		];
 	const facts: PreferenceDiagnostic[] = [];
-	const preferences = document.preferences;
 	const lookup = (identity: string, field: string) => {
 		const { provider, modelId } = configurationModel(identity);
 		const found = catalog.getModel(provider, modelId);
 		if (!found) facts.push({ field, message: `Unknown model in the local catalog: ${identity}` });
 		return found;
 	};
-	const checkPresets = () => {
-		for (const [key, preset] of Object.entries(document.presets)) {
-			const field = `presets.${key}`;
-			const found = lookup(preset.model, `${field}.model`);
-			if (
-				found &&
-				preset.thinkingLevel !== undefined &&
-				!getSupportedThinkingLevels(found).includes(preset.thinkingLevel)
-			)
-				facts.push({
-					field: `${field}.thinkingLevel`,
-					message: `Unsupported thinking level ${preset.thinkingLevel} for ${preset.model}`,
-				});
-		}
-	};
-	const checkExclusions = () => {
-		for (const identity of preferences?.excludedModels ?? []) lookup(identity, "preferences.excludedModels");
-		const models = catalog.getModels?.();
-		for (const providerId of preferences?.excludedProviders ?? []) {
-			if (!models)
-				facts.push({
-					field: "preferences.excludedProviders",
-					message: `Provider catalog coverage is unknown: ${providerId}`,
-				});
-			else if (!models.some((entry) => entry.provider === providerId))
-				facts.push({
-					field: "preferences.excludedProviders",
-					message: `Unknown provider in the local model catalog: ${providerId}`,
-				});
-		}
-	};
-	const checkPlanning = () => {
-		for (const [identity, budget] of Object.entries(preferences?.contextBudgetTokens ?? {})) {
-			const found = lookup(identity, `preferences.contextBudgetTokens.${identity}`);
-			if (found && budget > found.contextWindow)
-				facts.push({
-					field: `preferences.contextBudgetTokens.${identity}`,
-					message: `Planning budget ${budget} exceeds catalog capacity ${found.contextWindow}`,
-				});
-		}
-	};
-	checkPresets();
-	checkExclusions();
-	checkPlanning();
+	for (const [key, label] of Object.entries(document.labels)) {
+		const found = lookup(label.model, `labels.${key}.model`);
+		if (found && label.thinkingLevel !== undefined && !getSupportedThinkingLevels(found).includes(label.thinkingLevel))
+			facts.push({
+				field: `labels.${key}.thinkingLevel`,
+				message: `Unsupported thinking level ${label.thinkingLevel} for ${label.model}`,
+			});
+	}
+	for (const [identity, entry] of Object.entries(document.models)) {
+		const found = lookup(identity, `models.${identity}`);
+		if (found && entry.contextBudgetTokens !== undefined && entry.contextBudgetTokens > found.contextWindow)
+			facts.push({
+				field: `models.${identity}.contextBudgetTokens`,
+				message: `Planning budget ${entry.contextBudgetTokens} exceeds catalog capacity ${found.contextWindow}`,
+			});
+	}
+	for (const identity of document.excludedModels) lookup(identity, "excludedModels");
+	const models = catalog.getModels?.();
+	for (const providerId of document.excludedProviders) {
+		if (!models)
+			facts.push({ field: "excludedProviders", message: `Provider catalog coverage is unknown: ${providerId}` });
+		else if (!models.some((entry) => entry.provider === providerId))
+			facts.push({ field: "excludedProviders", message: `Unknown provider in the local model catalog: ${providerId}` });
+	}
 	return facts;
 }
 
-/** One preset's fact against the machine document: an identity that does not parse, or a matching exclusion. */
-function presetDiagnostic(
-	key: string,
-	model: string,
-	preferences: AgentPreferences["preferences"],
-): PreferenceDiagnostic | undefined {
-	let providerId: string;
-	try {
-		providerId = configurationModel(model).provider;
-	} catch (error) {
-		return { field: `presets.${key}.model`, message: error instanceof Error ? error.message : String(error) };
-	}
-	if (!preferences?.excludedModels?.includes(model) && !preferences?.excludedProviders?.includes(providerId))
-		return undefined;
-	return {
-		field: `presets.${key}`,
-		message: `Preset model matches an operator exclusion preference: ${model}; ${preferences?.enforceRoster ? "creation requires an operator-directed roster override" : "this is advisory, not an admission gate"}.`,
-	};
+function excluded(document: DelegationSettings | undefined, identity: string): boolean {
+	return !!(
+		document?.excludedModels.includes(identity) ||
+		document?.excludedProviders.includes(configurationModel(identity).provider)
+	);
 }
 
 /** Checks of the machine document against itself; they change only when the document changes. */
-function documentDiagnostics(document: AgentPreferences): PreferenceDiagnostic[] {
+function documentDiagnostics(document: DelegationSettings): PreferenceDiagnostic[] {
 	const facts: PreferenceDiagnostic[] = [];
-	const preferences = document.preferences;
-	for (const [key, preset] of Object.entries(document.presets)) {
-		const fact = presetDiagnostic(key, preset.model, preferences);
-		if (fact !== undefined) facts.push(fact);
+	for (const [key, label] of Object.entries(document.labels)) {
+		try {
+			if (excluded(document, label.model))
+				facts.push({ field: `labels.${key}`, message: `Label names an excluded model: ${label.model}` });
+		} catch (error) {
+			facts.push({ field: `labels.${key}.model`, message: error instanceof Error ? error.message : String(error) });
+		}
 	}
-	for (const key of preferences?.quotaSubstitutionOrder ?? [])
-		if (!Object.hasOwn(document.presets, key))
-			facts.push({ field: "preferences.quotaSubstitutionOrder", message: `Unknown preset: ${key}` });
 	return facts;
 }
 
@@ -215,10 +180,14 @@ export function readPreferenceViews(
 	env?: Environment,
 ): { snapshot: PreferenceSnapshot; prompt: PreferenceSnapshot } {
 	const settings = readSettings({ agentDir, env });
-	const document: AgentPreferences = {
-		version: 1,
-		presets: settings.values.presets,
-		preferences: settings.values.preferences,
+	const { labels, models, providers, excludedModels, excludedProviders, guidance } = settings.values;
+	const document: DelegationSettings = {
+		labels,
+		models,
+		providers,
+		excludedModels,
+		excludedProviders,
+		...(guidance === undefined ? {} : { guidance }),
 	};
 	const read = settings.diagnostics.map((fact) => ({ field: fact.field, message: `${fact.source}: ${fact.message}` }));
 	const own = documentDiagnostics(document);
@@ -255,22 +224,22 @@ function boundedDiagnostics(facts: PreferenceDiagnostic[]): PreferenceDiagnostic
 	if (kept.length < facts.length)
 		kept.push({
 			field: "coverage",
-			message: `${facts.length - kept.length} diagnostic facts omitted; read current machine preference guidance for bounded catalog evidence.`,
+			message: `${facts.length - kept.length} diagnostic facts omitted; read the current machine delegation settings for bounded catalog evidence.`,
 		});
 	return kept;
 }
 
-/** A citation belongs only to the creation that supplied it. Calls without one keep their own input identity. */
-export function creationInputDigest(fields: readonly unknown[], rosterOverride: unknown): string {
+/** A citation belongs only to the selection that supplied it. Calls without one keep their own input identity. */
+export function creationInputDigest(fields: readonly unknown[], exclusionOverride: unknown): string {
 	return createHash("sha256")
-		.update(JSON.stringify(rosterOverride === undefined ? fields : [...fields, rosterOverride]))
+		.update(JSON.stringify(exclusionOverride === undefined ? fields : [...fields, exclusionOverride]))
 		.digest("hex");
 }
 
 export function executionInputDigest(input: SelectionInput): string {
 	return creationInputDigest(
-		[input.preset, input.model, input.thinkingLevel, input.role, input.checkInMinutes],
-		input.rosterOverride,
+		[input.label, input.model, input.thinkingLevel, input.role, input.checkInMinutes],
+		input.exclusionOverride,
 	);
 }
 
@@ -282,51 +251,47 @@ type ResolutionOptions = {
 	workspaceModel?: string;
 };
 
-/** Only an unrostered creation may take a workspace default. */
-export function usesWorkspaceWorkerModel(snapshot: PreferenceSnapshot, input: SelectionInput): boolean {
+/** Only an installation that configures no labels and no usual models lets a creation take the workspace model. */
+export function usesWorkspaceModel(snapshot: PreferenceSnapshot, input: SelectionInput): boolean {
 	const { document, diagnostics, source } = snapshot;
-	const preferences = document?.preferences;
 	return (
 		input.model === undefined &&
-		input.preset === undefined &&
-		input.rosterOverride === undefined &&
+		input.label === undefined &&
 		document !== undefined &&
-		Object.keys(document.presets).length === 0 &&
-		preferences?.defaultPreset === undefined &&
-		!preferences?.enforceRoster &&
-		!preferences?.excludedModels?.length &&
-		!preferences?.excludedProviders?.length &&
+		Object.keys(document.labels).length === 0 &&
+		Object.keys(document.models).length === 0 &&
 		(source.status === "loaded" || source.status === "missing") &&
-		!diagnostics.some(({ field }) => ["agent", "agent.presets", "agent.preferences", "coverage"].includes(field))
+		!diagnostics.some(({ field }) => ["document", "agent", "agent.labels", "agent.models", "coverage"].includes(field))
 	);
 }
 
-function presetNames(snapshot: PreferenceSnapshot): string[] {
-	return Object.keys(snapshot.document?.presets ?? {}).sort();
+function labelNames(snapshot: PreferenceSnapshot): string[] {
+	return Object.keys(snapshot.document?.labels ?? {}).sort();
 }
 
 /** Declarations change with the available names, not a file digest or an unrelated setting. */
-export function presetDeclaration(snapshot: PreferenceSnapshot): string {
-	return `Presets: ${JSON.stringify(presetNames(snapshot))}.`;
+export function labelDeclaration(snapshot: PreferenceSnapshot): string {
+	return `Labels: ${JSON.stringify(labelNames(snapshot))}.`;
 }
 
-export function presetInventory(snapshot: PreferenceSnapshot): string {
-	return `Presets: ${JSON.stringify(presetNames(snapshot))}; digest ${snapshot.source.digest ?? "none"}; file ${JSON.stringify(snapshot.source.path)} (${snapshot.source.status}).`;
+function choiceInventory(snapshot: PreferenceSnapshot): string {
+	const labels = Object.entries(snapshot.document?.labels ?? {})
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([key, label]) => `${key} = ${label.model}${label.thinkingLevel ? ` at ${label.thinkingLevel}` : ""}`);
+	const models = Object.keys(snapshot.document?.models ?? {}).sort();
+	return `Labels: ${JSON.stringify(labels)}; usual models: ${JSON.stringify(models)}; file ${JSON.stringify(snapshot.source.path)} (${snapshot.source.status}).`;
 }
 
-function selectedPreset(snapshot: PreferenceSnapshot, selector: string | undefined): ExecutionPreset | undefined {
+function selectedLabel(snapshot: PreferenceSnapshot, selector: string | undefined) {
 	if (selector === undefined) return undefined;
 	if (!matchesSchema(name, selector))
-		throw new Error(`Invalid preset selector ${JSON.stringify(selector)}. ${presetInventory(snapshot)}`);
-	const preset =
-		snapshot.document && Object.hasOwn(snapshot.document.presets, selector)
-			? snapshot.document.presets[selector]
+		throw new Error(`Invalid label ${JSON.stringify(selector)}. ${choiceInventory(snapshot)}`);
+	const label =
+		snapshot.document && Object.hasOwn(snapshot.document.labels, selector)
+			? snapshot.document.labels[selector]
 			: undefined;
-	if (!preset)
-		throw new Error(
-			`Cannot resolve preset ${JSON.stringify(selector)} in ${snapshot.source.path}: ${snapshot.diagnostics.find((fact) => fact.field === "document" || fact.field.startsWith("agent."))?.message ?? (snapshot.source.status === "missing" ? "file is missing" : "preset is absent")}. ${presetInventory(snapshot)}`,
-		);
-	return preset;
+	if (!label) throw new Error(`Unknown label ${JSON.stringify(selector)}. ${choiceInventory(snapshot)}`);
+	return label;
 }
 
 function supportsField(field: keyof ExecutionFields, options: ResolutionOptions): boolean {
@@ -335,154 +300,110 @@ function supportsField(field: keyof ExecutionFields, options: ResolutionOptions)
 	return !options.reused;
 }
 
-function fieldOrigin(
+function creationSelection(options: ResolutionOptions): boolean {
+	return !!options.creation && !options.reused;
+}
+
+type LabelValues = { model: string; thinkingLevel?: string } | undefined;
+
+function assign(
+	result: ExecutionSelection,
 	field: keyof ExecutionFields,
-	input: ExecutionFields,
-	preset: ExecutionPreset | undefined,
-	options: ResolutionOptions,
-): ExecutionOrigin {
-	if (!supportsField(field, options)) return "retained";
-	if (input[field] !== undefined) return "explicit";
-	if (preset?.[field] !== undefined) return "preset";
-	if (field === "checkInMinutes") return "default";
-	return options.creation && !options.reused ? "default" : "retained";
+	value: string | number | undefined,
+	origin: ExecutionOrigin,
+): void {
+	if (value === undefined) return;
+	Object.assign(result.values, { [field]: value });
+	result.origins[field] = origin;
+}
+
+/** A creation's value for an omitted field: thinking off, the workspace model when permitted, otherwise none. */
+function creationDefault(field: keyof ExecutionFields, options: ResolutionOptions): string | undefined {
+	if (field === "thinkingLevel") return "off";
+	return field === "model" ? options.workspaceModel : undefined;
 }
 
 function resolveField(
 	result: ExecutionSelection,
 	field: keyof ExecutionFields,
 	input: ExecutionFields,
-	preset: ExecutionPreset | undefined,
+	label: LabelValues,
 	defaults: ExecutionFields,
 	options: ResolutionOptions,
 ): void {
-	const proposed = input[field] ?? preset?.[field];
-	const supported = supportsField(field, options);
-	if (!supported && proposed !== undefined) {
-		result.unapplied.push(field);
-		result.origins[field] = input[field] !== undefined ? "explicit" : "preset";
+	const fromLabel = field === "model" || field === "thinkingLevel" ? label?.[field] : undefined;
+	const proposed = input[field] ?? fromLabel;
+	const proposedOrigin = input[field] !== undefined ? "explicit" : "label";
+	if (!supportsField(field, options)) {
+		if (proposed !== undefined) {
+			result.unapplied.push(field);
+			result.origins[field] = proposedOrigin;
+		}
+		const retained = field === "model" || field === "thinkingLevel" ? defaults[field] : undefined;
+		assign(result, field, retained, "retained");
+		return;
 	}
-	const retained: ExecutionFields = { model: defaults.model, thinkingLevel: defaults.thinkingLevel };
-	const fallback =
-		options.creation && !options.reused
-			? field === "thinkingLevel"
-				? "off"
-				: field === "model"
-					? options.workspaceModel
-					: undefined
-			: defaults[field];
-	const value = supported ? (proposed ?? fallback) : retained[field];
-	if (value === undefined) return;
-	Object.assign(result.values, { [field]: value });
-	result.origins[field] = fieldOrigin(field, input, preset, options);
+	if (proposed !== undefined) assign(result, field, proposed, proposedOrigin);
+	else if (creationSelection(options)) assign(result, field, creationDefault(field, options), "default");
+	else assign(result, field, defaults[field], field === "checkInMinutes" ? "default" : "retained");
 }
 
-function creationSelection(options: ResolutionOptions): boolean {
-	return !!options.creation && !options.reused;
-}
-
-function presetSelector(
-	snapshot: PreferenceSnapshot,
-	input: ExecutionFields & { preset?: string },
-	options: ResolutionOptions,
-): { selector?: string; useDefault: boolean } {
-	const useDefault = creationSelection(options) && input.model === undefined && input.preset === undefined;
-	const selector = input.preset ?? (useDefault ? snapshot.document?.preferences?.defaultPreset : undefined);
-	if (useDefault && selector === undefined && options.workspaceModel === undefined)
-		throw new Error(
-			`Creation requires model, preset, or preferences.defaultPreset in ${snapshot.source.path}. ${presetInventory(snapshot)} ${snapshot.diagnostics.find((fact) => fact.field === "file")?.message ?? "No defaultPreset is configured."}`,
-		);
-	return { selector, useDefault };
-}
-
-const rosterOverrideGuidance =
-	"If the operator directed this choice for this task, pass the exact model and quote that direction in rosterOverride. Otherwise use an allowed preset.";
-
-function requireRosterOverride(
-	snapshot: PreferenceSnapshot,
-	citation: string | undefined,
-	identity: string,
-	excluded: boolean,
-): PreferenceDiagnostic {
-	const reason = excluded ? "matches an operator exclusion" : "matches no preset";
-	if (citation === undefined)
-		throw new Error(
-			`Creation refused by preferences.enforceRoster: ${identity} ${reason}. ${rosterOverrideGuidance} ${presetInventory(snapshot)}`,
-		);
-	return {
-		field: "selection.rosterOverride",
-		message: `Roster exception for this creation: ${identity} ${reason}. The caller cited operator direction.`,
-	};
-}
-
-function modelSelectionDiagnostics(
+/** Exclusions bind every newly selected model; a retained model is not a new selection. */
+function exclusionDiagnostics(
 	snapshot: PreferenceSnapshot,
 	input: SelectionInput,
 	result: ExecutionSelection,
-	options: ResolutionOptions,
 ): PreferenceDiagnostic[] {
 	const identity = result.values.model;
-	if (identity === undefined) return [];
-	const preferences = snapshot.document?.preferences;
-	const providerId = configurationModel(identity).provider;
-	const excluded = !!(
-		preferences?.excludedModels?.includes(identity) || preferences?.excludedProviders?.includes(providerId)
-	);
-	const outside = !Object.values(snapshot.document?.presets ?? {}).some((entry) => entry.model === identity);
-	const facts: PreferenceDiagnostic[] = [];
-	const enforced = creationSelection(options) && preferences?.enforceRoster;
-	if (enforced && (excluded || (input.model !== undefined && outside)))
-		facts.push(requireRosterOverride(snapshot, input.rosterOverride, identity, excluded));
-	if (!options.reused && input.model !== undefined)
-		facts.push({
-			field: "selection.model",
-			message: `Explicit model override: ${input.model}; ${outside ? "matches no preset" : "matches a preset model"}.`,
-		});
-	if (excluded && !enforced)
-		facts.push({
-			field: "selection.model",
-			message: `Selected model matches an operator exclusion preference: ${identity}; advisory only.`,
-		});
-	return facts;
+	if (identity === undefined || result.origins.model === "retained") return [];
+	if (!excluded(snapshot.document, identity)) return [];
+	if (input.exclusionOverride === undefined)
+		throw new Error(
+			`Selection refused: ${identity} is excluded in ${snapshot.source.path}. Choose another model, or pass exclusionOverride quoting the operator's direction for this task. ${choiceInventory(snapshot)}`,
+		);
+	return [
+		{
+			field: "selection.exclusionOverride",
+			message: `Exclusion override for this selection: ${identity}. The caller cited operator direction.`,
+		},
+	];
 }
 
 /** Resolve only supported fields. Retained state is a default, never caller inheritance. */
-export function resolveExecutionPreset(
+export function resolveExecution(
 	snapshot: PreferenceSnapshot,
 	input: SelectionInput,
 	defaults: ExecutionFields,
 	options: ResolutionOptions = {},
 ): ExecutionSelection {
-	if (
-		input.rosterOverride !== undefined &&
-		(!matchesSchema(model, input.model) || !matchesSchema(rosterCitation, input.rosterOverride))
-	)
+	if (input.exclusionOverride !== undefined && !matchesSchema(exclusionCitation, input.exclusionOverride))
+		throw new Error("exclusionOverride requires a nonblank operator citation of at most 512 characters.");
+	if (options.workspaceModel !== undefined && (!creationSelection(options) || !usesWorkspaceModel(snapshot, input)))
 		throw new Error(
-			"rosterOverride requires an explicit model and a nonblank operator citation of at most 512 characters.",
+			"Workspace model selection requires a creation without a model or label on an installation without labels or usual models.",
 		);
+	const label = selectedLabel(snapshot, input.label);
 	if (
-		options.workspaceModel !== undefined &&
-		(!creationSelection(options) || !usesWorkspaceWorkerModel(snapshot, input))
+		creationSelection(options) &&
+		input.model === undefined &&
+		label === undefined &&
+		options.workspaceModel === undefined
 	)
-		throw new Error("Workspace model selection requires an unrostered creation without a model or preset.");
-	const { selector, useDefault } = presetSelector(snapshot, input, options);
-	const preset = selectedPreset(snapshot, selector);
+		throw new Error(`Creation requires a model or label: choose one for this task. ${choiceInventory(snapshot)}`);
 	const result: ExecutionSelection = {
 		inputDigest: executionInputDigest(input),
 		source: { ...snapshot.source },
-		...(selector === undefined ? {} : { preset: selector }),
-		presetNames: presetNames(snapshot),
+		...(input.label === undefined ? {} : { label: input.label }),
+		labelNames: labelNames(snapshot),
 		values: {},
 		origins: {},
 		unapplied: [],
 		diagnostics: [],
 	};
-	for (const field of ["model", "thinkingLevel", "role", "checkInMinutes"] as const) {
-		resolveField(result, field, input, preset, defaults, options);
-		if (useDefault && result.origins[field] === "preset") result.origins[field] = "defaultPreset";
-	}
+	for (const field of ["model", "thinkingLevel", "role", "checkInMinutes"] as const)
+		resolveField(result, field, input, label, defaults, options);
 	result.diagnostics = boundedDiagnostics([
-		...modelSelectionDiagnostics(snapshot, input, result, options),
+		...exclusionDiagnostics(snapshot, input, result),
 		...(options.workspaceModel === undefined
 			? []
 			: [{ field: "selection.model", message: "Selected the workspace's configured Pi model." }]),
@@ -504,54 +425,86 @@ export function effectiveExecutionSelection(
 	};
 }
 
-/** Operator view omits planning prose but preserves every preset name and model. */
+function labelLine(key: string, label: { model: string; thinkingLevel?: string }): string {
+	return `${key} = ${label.model}${label.thinkingLevel ? ` at ${label.thinkingLevel}` : ""}`;
+}
+
+/** Operator view omits notes and guidance but keeps every label, exclusion count and file fact. */
 export function renderPreferenceStatus(snapshot: PreferenceSnapshot): string[] {
+	const document = snapshot.document;
 	return [
-		`Preferences: ${snapshot.source.status === "missing" ? "absent" : snapshot.source.status}; default preset: ${snapshot.document?.preferences?.defaultPreset ?? "none"}`,
+		`Delegation settings: ${snapshot.source.status === "missing" ? "absent" : snapshot.source.status}`,
 		`File: ${snapshot.source.path}`,
 		`Digest: ${snapshot.source.digest ?? "none"}`,
 		...snapshot.diagnostics
 			.filter((fact) => fact.field !== "catalog")
 			.map((fact) => `Diagnostic ${fact.field}: ${fact.message}`),
-		`Roster enforcement: ${snapshot.document?.preferences?.enforceRoster ?? false}`,
-		...presetNames(snapshot).map((key) => `Preset ${key}: ${snapshot.document?.presets[key].model}`),
-		...(presetNames(snapshot).length ? [] : ["Presets: none"]),
+		`Excluded: ${document?.excludedModels.length ?? 0} models, ${document?.excludedProviders.length ?? 0} providers`,
+		`Usual models: ${Object.keys(document?.models ?? {}).length}; provider notes: ${Object.keys(document?.providers ?? {}).length}`,
+		...Object.entries(document?.labels ?? {})
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([key, label]) => `Label ${labelLine(key, label)}`),
+		...(labelNames(snapshot).length ? [] : ["Labels: none"]),
 	];
 }
 
-/** The only machine preference a worker without staffing controls needs. */
-export function renderPlanningBudget(snapshot: PreferenceSnapshot, model?: string): string | undefined {
-	const budget = model === undefined ? undefined : snapshot.document?.preferences?.contextBudgetTokens?.[model];
-	return budget === undefined ? undefined : `Planning context budget: ${budget} tokens for ${model}.`;
+/** The only machine setting a worker without staffing controls needs. */
+export function renderPlanningBudget(snapshot: PreferenceSnapshot, identity?: string): string | undefined {
+	const budget = identity === undefined ? undefined : snapshot.document?.models[identity]?.contextBudgetTokens;
+	return budget === undefined ? undefined : `Planning context budget: ${budget} tokens for ${identity}.`;
+}
+
+/** The planning budget of one exact model, or undefined. */
+export function planningBudget(snapshot: PreferenceSnapshot, identity: string): number | undefined {
+	return snapshot.document?.models[identity]?.contextBudgetTokens;
+}
+
+const DELEGATION_RULES = [
+	"You choose the model and the thinking level for each task. A label is shorthand for a model and a level; it carries no role.",
+	"Any model in Pi's catalog that is not excluded is available; the models listed here are the usual ones.",
+	"Creation and model changes refuse excluded models and providers unless exclusionOverride quotes the operator's direction for this task.",
+	"When a provider's usage limit blocks an agent you own, configure it to an allowed model of another provider, send the work again, and report the change in one line.",
+];
+
+function choiceLines(document: DelegationSettings | undefined): string[] {
+	const lines: string[] = [];
+	const labels = Object.entries(document?.labels ?? {});
+	if (labels.length) lines.push("Labels:", ...labels.map(([key, label]) => `- ${labelLine(key, label)}`));
+	const models = Object.entries(document?.models ?? {});
+	if (models.length)
+		lines.push(
+			"Models:",
+			...models.map(([identity, entry]) => {
+				const budget =
+					entry.contextBudgetTokens === undefined
+						? ""
+						: ` (planning context budget ${entry.contextBudgetTokens} tokens)`;
+				return `- ${JSON.stringify(identity)}${budget}${entry.notes === undefined ? "" : `: ${JSON.stringify(entry.notes)}`}`;
+			}),
+		);
+	const providers = Object.entries(document?.providers ?? {});
+	if (providers.length)
+		lines.push(
+			"Providers:",
+			...providers.map(([id, entry]) => `- ${JSON.stringify(id)}: ${JSON.stringify(entry.notes)}`),
+		);
+	return lines;
 }
 
 export function renderAgentPreferences(snapshot: PreferenceSnapshot): string {
 	const { source, document } = snapshot;
-	const preferences = document?.preferences;
-	const lines = [
-		`Staffing preferences: ${JSON.stringify(source.path)} (${source.status}).`,
-		`Default preset: ${preferences?.defaultPreset ?? "none"}; enforceRoster: ${preferences?.enforceRoster ?? false}.`,
-	];
+	const lines = [`Delegation settings: ${JSON.stringify(source.path)} (${source.status}).`, ...DELEGATION_RULES];
 	if (source.status === "unavailable" || source.status === "invalid")
-		lines.push("Previous preferences are not current. Valid environment settings still apply.");
-	if (preferences?.enforceRoster) lines.push(rosterOverrideGuidance);
+		lines.push("The machine file is not current. Valid environment settings still apply.");
+	if (!Object.keys(document?.labels ?? {}).length && !Object.keys(document?.models ?? {}).length)
+		lines.push("No labels or usual models are configured; a creation without a model uses the workspace's Pi model.");
 	for (const [label, values] of [
-		["Excluded models", preferences?.excludedModels],
-		["Excluded providers", preferences?.excludedProviders],
+		["Excluded models", document?.excludedModels],
+		["Excluded providers", document?.excludedProviders],
 	] as const)
-		if (values?.length) lines.push(`${label}:`, ...values.map((value) => JSON.stringify(value)));
-	const budgets = Object.entries(preferences?.contextBudgetTokens ?? {});
-	if (budgets.length)
-		lines.push(
-			"Planning context budgets (tokens):",
-			...budgets.map(([id, value]) => `${JSON.stringify(id)}: ${value}`),
-		);
-	if (preferences?.quotaSubstitutionOrder !== undefined)
-		lines.push(`Quota substitution order (not automatic): ${JSON.stringify(preferences.quotaSubstitutionOrder)}`);
-	if (preferences?.reportingNotes !== undefined)
-		lines.push(`Reporting notes: ${JSON.stringify(preferences.reportingNotes)}`);
-	for (const [key, { role: _role, ...settings }] of Object.entries(document?.presets ?? {}))
-		lines.push(`Preset ${JSON.stringify(key)}: ${JSON.stringify(settings)}`);
+		if (values?.length) lines.push(`${label}: ${values.map((value) => JSON.stringify(value)).join(", ")}`);
+	lines.push(...choiceLines(document));
+	if (document?.guidance !== undefined) lines.push(`Guidance: ${JSON.stringify(document.guidance)}`);
 	for (const { field, message } of snapshot.diagnostics)
 		lines.push(`Diagnostic ${JSON.stringify(field)}: ${JSON.stringify(message)}`);
 	return boundedLines(lines);
@@ -567,7 +520,7 @@ function boundedLines(lines: string[]): string {
 	}
 	if (output.length < lines.length)
 		output.push(
-			`Omitted ${lines.length - output.length} lines; read the machine file for full definitions. Dispatch rechecks the selected values.`,
+			`Omitted ${lines.length - output.length} lines; read the machine file for full settings. Dispatch rechecks the selected values.`,
 		);
 	return output.join("\n");
 }

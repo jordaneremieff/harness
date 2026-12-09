@@ -337,7 +337,7 @@ export class TerminalController {
 
 	/**
 	 * Create an independent operator conversation: idle creation through the existing manager with
-	 * the machine presets and this process's model catalogue, then the first message through the
+	 * the machine labels and this process's model catalogue, then the first message through the
 	 * normal operator admission, whose answer the new conversation owns. One request identity per
 	 * form keeps a retry from creating a second conversation.
 	 */

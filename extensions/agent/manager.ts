@@ -148,8 +148,8 @@ import { discoverCollaboration } from "./collaboration-discovery.ts";
 
 import {
 	readAgentPreferences,
-	resolveExecutionPreset,
-	usesWorkspaceWorkerModel,
+	resolveExecution,
+	usesWorkspaceModel,
 	effectiveExecutionSelection,
 	parseExecutionSelection,
 	parsePreferenceSnapshot,
@@ -192,8 +192,8 @@ export interface AgentCaller {
 	retainExecutionSelection?: (selection: ExecutionSelection) => void | Promise<void>;
 }
 interface AgentSpawnInput {
-	preset?: string;
-	rosterOverride?: string;
+	label?: string;
+	exclusionOverride?: string;
 	selection?: ExecutionSelection;
 	preferenceSnapshot?: PreferenceSnapshot;
 	handle?: string;
@@ -1007,10 +1007,10 @@ export class AgentManager {
 				? readAgentPreferences(this.options.agentDir, caller.preferenceCatalog)
 				: parsePreferenceSnapshot(input.preferenceSnapshot);
 		const workspace =
-			!retained && usesWorkspaceWorkerModel(preferenceSnapshot, input)
+			!retained && usesWorkspaceModel(preferenceSnapshot, input)
 				? (prior ?? (await this.workspaceWorker(input, caller)))
 				: undefined;
-		let selection = resolveExecutionPreset(preferenceSnapshot, input, retained ?? {}, {
+		let selection = resolveExecution(preferenceSnapshot, input, retained ?? {}, {
 			creation: !retained,
 			reused: !!retained,
 			role: !!input.handle || input.role !== undefined,
@@ -1965,8 +1965,8 @@ export class AgentManager {
 			}
 			const created = (await this.spawnIndependent(
 				{
-					preset: input.preset,
-					rosterOverride: input.rosterOverride,
+					label: input.label,
+					exclusionOverride: input.exclusionOverride,
 					selection: input.selection,
 					preferenceSnapshot: input.preferenceSnapshot,
 					model: input.model,

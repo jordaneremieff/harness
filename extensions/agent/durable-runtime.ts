@@ -5,7 +5,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
 	creationInputDigest,
 	readAgentPreferences,
-	resolveExecutionPreset,
+	planningBudget,
+	resolveExecution,
 	effectiveExecutionSelection,
 	parsePreferenceSnapshot,
 	type ExecutionSelection,
@@ -1292,7 +1293,7 @@ export async function createDurableRuntime(
 				process.stderr.write(`Durable task: ${report.kind}: ${String(report.error)}\n`);
 			},
 			planningBudget: (provider, modelId) =>
-				readAgentPreferences(metadata.agentDir).document?.preferences?.contextBudgetTokens?.[`${provider}/${modelId}`],
+				planningBudget(readAgentPreferences(metadata.agentDir), `${provider}/${modelId}`),
 			requestRelease: () => requestRelease(),
 		});
 		const install = async (setup: Harness): Promise<void> => {
@@ -1445,7 +1446,7 @@ export async function createDurableRuntime(
 		const conversation = await host.conversation(typeof params.sessionId === "string" ? params.sessionId : undefined);
 		const agent = await conversation.agent(BACKGROUND_CONTEXT);
 		const input = {
-			...(params as ExecutionFields & { preset?: string }),
+			...(params as ExecutionFields & { label?: string; exclusionOverride?: string }),
 			...(typeof params.model === "object" && params.model !== null
 				? {
 						model: `${(params.model as { provider: string }).provider}/${(params.model as { modelId: string }).modelId}`,
@@ -1453,7 +1454,7 @@ export async function createDurableRuntime(
 				: {}),
 		};
 		const inputKey = createHash("sha256")
-			.update(JSON.stringify([input.preset, input.model, input.thinkingLevel, params.name]))
+			.update(JSON.stringify([input.label, input.model, input.thinkingLevel, params.name]))
 			.digest("hex");
 		const selection = await host.harness.commit(async (tx) => {
 			const state = await tx.doc(
@@ -1470,7 +1471,7 @@ export async function createDurableRuntime(
 				params.preferenceSnapshot === undefined
 					? readAgentPreferences(metadata.agentDir, services.services.modelRuntime)
 					: parsePreferenceSnapshot(params.preferenceSnapshot);
-			const selected = resolveExecutionPreset(snapshot, input, {
+			const selected = resolveExecution(snapshot, input, {
 				model: agent.model ? `${agent.model.provider}/${agent.model.modelId}` : undefined,
 				thinkingLevel: agent.thinkingLevel,
 			});
@@ -1479,7 +1480,7 @@ export async function createDurableRuntime(
 			return selected;
 		}, BACKGROUND_CONTEXT);
 		for (const field of ["model", "thinkingLevel"] as const) {
-			if (selection.origins[field] === "explicit" || selection.origins[field] === "preset")
+			if (selection.origins[field] === "explicit" || selection.origins[field] === "label")
 				params[field] = selection.values[field];
 		}
 		params.model = configuredModel(params.model);
@@ -1598,14 +1599,14 @@ export async function createDurableRuntime(
 				params.name,
 				params.topic,
 				params.prompt,
-				params.preset,
+				params.label,
 				params.model,
 				params.thinkingLevel,
 				params.role,
 				params.checkInMinutes,
 				...(params.passiveResult === true ? [true] : []),
 			],
-			params.rosterOverride,
+			params.exclusionOverride,
 		);
 		const retained = await host.harness.snapshot(ExecutionSelectionDoc, conversation.id, key, BACKGROUND_CONTEXT);
 		if (retained?.input !== undefined && retained.input !== inputKey)

@@ -1205,7 +1205,7 @@ Params: `{sessionId?,timerId}`. The timer must belong to the selected conversati
 
 ### place
 
-Creation requests (`spawn`, `resolve-agent`, `place`) accept `rosterOverride` with an explicit `model`. The citation applies only to new creation under an enforced roster and participates in the request digest. Reuse retains the existing model.
+Creation requests (`spawn`, `resolve-agent`, `place`) and `configure` accept `label` and `exclusionOverride`. The citation admits a newly selected excluded model or provider and participates in the request digest. Reuse retains the existing model, which exclusions do not recheck.
 
 The manager resolves the canonical area owner, creating it when absent. An absent or empty prompt resolves only; nonempty text passes verbatim. A prompted response carries `sessionId`, `submissionId` and an exact `result:{sessionId,submissionId,requestId}` for the stable place request ID, plus creation or reuse selection facts.
 
@@ -1277,7 +1277,7 @@ A stopped conversation stays quiet until an explicit input arrives. An input tha
 
 ### configure
 
-Use `{sessionId,requestId,name?,model?,thinkingLevel?,preset?}`. A model is `{provider,modelId}`; the runtime also resolves a canonical model string and execution preset before native configuration. Prefer the object form. Thinking values are `off|minimal|low|medium|high|xhigh|max`. Name can clear via an empty string; the inner native layer accepts null values, but the runtime's preset/model resolver runs first, so null is not a generic outer reset contract. Supply concrete supported values or omit fields. Configuration requires an idle conversation.
+Use `{sessionId,requestId,name?,model?,thinkingLevel?,label?,exclusionOverride?}`. A model is `{provider,modelId}`; the runtime also resolves a canonical model string and the selected label before native configuration. Prefer the object form. Thinking values are `off|minimal|low|medium|high|xhigh|max`. Name can clear via an empty string; the inner native layer accepts null values, but the runtime's label/model resolver runs first, so null is not a generic outer reset contract. Supply concrete supported values or omit fields. Configuration requires an idle conversation.
 
 Result:
 
@@ -1294,7 +1294,7 @@ Result:
 }
 ```
 
-`selection` carries `{inputDigest,source,preset?,presetNames,values,origins,unapplied,diagnostics,thinking?}`. `source` has `{path,digest:string|null,observedAt,status}`; values contain optional model/thinking/role/check-in fields; origins name explicit/preset/defaultPreset/retained/default; diagnostics contain field/message. A request key retains the resolved selection, not permission to replay the whole mutation after arbitrary later work. Do not automatically retry configure after an uncertain outcome.
+`selection` carries `{inputDigest,source,label?,labelNames,values,origins,unapplied,diagnostics,thinking?}`. `source` has `{path,digest:string|null,observedAt,status}`; values contain optional model/thinking/role/check-in fields; origins name explicit/label/retained/default; diagnostics contain field/message. A request key retains the resolved selection, not permission to replay the whole mutation after arbitrary later work. Do not automatically retry configure after an uncertain outcome.
 
 ### status
 

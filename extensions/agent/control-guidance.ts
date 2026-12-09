@@ -70,11 +70,11 @@ interface AgentToolGuidance {
 	readonly guidelines?: readonly string[];
 }
 
-/** Selection is a current task decision, not a fixed provider roster. */
-export const EXECUTION_PRESET_GUIDANCE =
-	"Creation uses defaultPreset unless selected; explicit fields win. An unrostered creation with no model or preset uses a safely resolved Pi workspace model. No parent inheritance; absent thinking is off. Exclusions advise unless enforceRoster is on. Under enforcement, pass model and rosterOverride only on clear operator direction. Preset role applies only to handle creation.";
+/** Selection is a current task decision by the delegating agent, within the machine's exclusions. */
+export const EXECUTION_SELECTION_GUIDANCE =
+	"Choose the model and thinking level for the task: pass model, or a label as shorthand; explicit fields win over the label. A creation names one unless the installation configures no labels or usual models. No parent inheritance; absent thinking is off. Excluded models and providers are refused unless exclusionOverride quotes the operator's direction.";
 export const MODEL_SELECTION_GUIDANCE =
-	"Override only for the task or operator's direction. Respect route, budget and role; verify exact provider/model and supported thinking. Otherwise use preset resolution. Access and past use do not establish preference.";
+	"Exact provider/model chosen for this task. Weigh the delegation settings: model and provider notes, meters, budgets. Verify supported thinking.";
 
 /** Crossing a background anchor never widens a stop beyond descendants of the selected conversation. */
 export const ABORT_BACKGROUND_DESCRIPTION =
@@ -123,9 +123,8 @@ export const NATIVE_COMPACTION_SEED = `${CONTINUITY_SEED} Preserve each owed fin
 export const RESET_HANDOFF_GUIDANCE =
 	"A handoff states the current purpose; consequential operator corrections and what they changed; qualified evidence; unresolved questions; and the newest handover or checkpoint identifier.";
 
-/** A place owner keeps its configuration; a preset applies to creation only. */
-export const PLACE_PRESET_GUIDANCE =
-	"A reused owner keeps its settings; use agent_configure to change them while idle.";
+/** A place owner keeps its configuration; a label applies to creation only. */
+export const PLACE_REUSE_GUIDANCE = "A reused owner keeps its settings; use agent_configure to change them while idle.";
 
 /** Names every deferred control, so a result or refusal that names one leads to discovery, not a failed call. */
 const DEFERRED_CONTROL_GUIDANCE = `These agent controls start undeclared: ${AGENT_CONTROL_TOOL_NAMES.filter((name) => AGENT_CONTROL_EXPOSURE[name] === "deferred").join(", ")}. If you need one that is not declared, load it with tool_search before you call it.`;
@@ -138,7 +137,7 @@ const DEFERRED_CONTROL_GUIDANCE = `These agent controls start undeclared: ${AGEN
 export const AGENT_CONTROL_GUIDANCE: Readonly<Record<AgentControlToolName, AgentToolGuidance>> = {
 	agent_spawn: {
 		guidelines: [
-			EXECUTION_PRESET_GUIDANCE,
+			EXECUTION_SELECTION_GUIDANCE,
 			"Use agent_brief for substantial assignments. Consider a retained @handle for recurring work.",
 			CHECK_IN_GUIDANCE,
 			DISPATCH_GUIDANCE,

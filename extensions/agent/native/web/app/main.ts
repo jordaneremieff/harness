@@ -54,7 +54,7 @@ const task = id<HTMLTextAreaElement>("task");
 const status = id<HTMLParagraphElement>("status");
 const submit = id<HTMLButtonElement>("submit");
 const text = (name: string) => id<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(name);
-const state = { start: "message", preset: "", model: "", level: "", provider: "", find: "" };
+const state = { start: "message", label: "", model: "", level: "", provider: "", find: "" };
 let defaults: NewAgentDefaults | undefined;
 let busy = false;
 let ended = false;
@@ -76,7 +76,7 @@ function values(): Record<string, string> {
 		start: state.start,
 		endCondition: state.start === "message" ? "" : text("endCondition").value,
 		result: state.start === "message" ? "" : text("result").value,
-		preset: state.preset,
+		label: state.label,
 		model: state.model,
 		thinkingLevel: state.level,
 		name: text("name").value,
@@ -145,28 +145,22 @@ function renderStart(): void {
 		state.start === "message" ? "" : (START.find((item) => item.value === state.start)?.note ?? "");
 }
 
-function presetLine(model: string, level?: string): string {
+function labelLine(model: string, level?: string): string {
 	return [model.slice(model.indexOf("/") + 1), level].filter(Boolean).join(" · ");
 }
 
-function renderPresets(): void {
+function renderLabels(): void {
 	if (!defaults) return;
-	const fallback = defaults.presets.find((preset) => preset.name === defaults?.preset);
 	options(
-		id<HTMLSelectElement>("preset"),
+		id<HTMLSelectElement>("label"),
 		[
-			{
-				value: "",
-				label: fallback
-					? `Default: ${fallback.name} (${presetLine(fallback.model, fallback.thinkingLevel)})`
-					: "Default: the workspace's model",
-			},
-			...defaults.presets.map((preset) => ({
-				value: preset.name,
-				label: `${preset.name} (${presetLine(preset.model, preset.thinkingLevel)})`,
+			{ value: "", label: defaults.modelRequired ? "None: choose a model" : "None: the workspace's model" },
+			...defaults.labels.map((label) => ({
+				value: label.name,
+				label: `${label.name} (${labelLine(label.model, label.thinkingLevel)})`,
 			})),
 		],
-		state.preset,
+		state.label,
 	);
 }
 
@@ -202,13 +196,13 @@ function renderModels(): void {
 		changed();
 	}
 	const items = [
-		{ value: "", build: (button: HTMLButtonElement) => button.append(el("code", "From the preset")) },
+		{ value: "", build: (button: HTMLButtonElement) => button.append(el("code", "From the label")) },
 		...models.map((model) => ({
 			value: model.identity,
 			build: (button: HTMLButtonElement) => {
 				button.append(el("code", model.identity));
 				if (model.name && model.name !== model.identity) button.append(el("span", model.name));
-				if (model.excluded) button.append(el("span", `advice: ${model.excluded}`, "advice"));
+				if (model.excluded) button.append(el("span", `${model.excluded}: starts only on your choice`, "advice"));
 			},
 		})),
 	];
@@ -228,7 +222,7 @@ function renderLevels(): void {
 	radios(
 		id("levels"),
 		[
-			{ value: "", build: (button) => (button.textContent = "From preset") },
+			{ value: "", build: (button) => (button.textContent = "From label") },
 			...levels.map((level) => ({ value: level, build: (button: HTMLButtonElement) => (button.textContent = level) })),
 		],
 		state.level,
@@ -446,10 +440,10 @@ function another(): void {
 	text("cwd").value = defaults?.cwd ?? text("cwd").value;
 	text("trust").value = "ask";
 	id<HTMLInputElement>("steer").checked = false;
-	Object.assign(state, { start: "message", preset: "", model: "", level: "", provider: "", find: "" });
+	Object.assign(state, { start: "message", label: "", model: "", level: "", provider: "", find: "" });
 	if (defaults) {
 		renderStart();
-		renderPresets();
+		renderLabels();
 		renderProviders();
 		renderModels();
 		renderLevels();
@@ -524,7 +518,7 @@ async function init(): Promise<void> {
 		id("where").title = defaults.cwd;
 		text("cwd").value = defaults.cwd;
 		renderStart();
-		renderPresets();
+		renderLabels();
 		renderProviders();
 		renderModels();
 		renderLevels();
@@ -553,8 +547,8 @@ id<HTMLSelectElement>("start").addEventListener("change", (event) => {
 	renderStart();
 	changed();
 });
-id<HTMLSelectElement>("preset").addEventListener("change", (event) => {
-	state.preset = (event.target as HTMLSelectElement).value;
+id<HTMLSelectElement>("label").addEventListener("change", (event) => {
+	state.label = (event.target as HTMLSelectElement).value;
 	changed();
 });
 id<HTMLSelectElement>("provider").addEventListener("change", (event) => {
@@ -590,9 +584,9 @@ if (check)
 			field.value = value;
 			field.dispatchEvent(new Event("input", { bubbles: true }));
 		},
-		choose(group: "start" | "presets" | "models" | "levels", value: string) {
-			if (group === "start" || group === "presets") {
-				const select = id<HTMLSelectElement>(group === "start" ? "start" : "preset");
+		choose(group: "start" | "labels" | "models" | "levels", value: string) {
+			if (group === "start" || group === "labels") {
+				const select = id<HTMLSelectElement>(group === "start" ? "start" : "label");
 				select.value = value;
 				select.dispatchEvent(new Event("change", { bubbles: true }));
 				return;

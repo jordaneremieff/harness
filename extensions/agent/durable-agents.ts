@@ -53,14 +53,14 @@ import {
 } from "./provider-block-notes.ts";
 import { NativePromptWindow } from "./prompt-window.ts";
 import {
-	PresetParameter,
-	RosterOverrideParameter,
+	LabelParameter,
+	ExclusionOverrideParameter,
 	creationInputDigest,
-	presetParameter,
+	labelParameter,
 	readAgentPreferences,
 	readPreferenceViews,
-	resolveExecutionPreset,
-	usesWorkspaceWorkerModel,
+	resolveExecution,
+	usesWorkspaceModel,
 	effectiveExecutionSelection,
 	renderAgentPreferences,
 	renderPlanningBudget,
@@ -165,10 +165,10 @@ import {
 	AGENT_CONTROL_EXPOSURE,
 	AGENT_CONTROL_TOOL_NAMES,
 	COLLABORATE_DESCRIPTION,
-	EXECUTION_PRESET_GUIDANCE,
+	EXECUTION_SELECTION_GUIDANCE,
 	INSPECT_DESCRIPTION,
 	MODEL_SELECTION_GUIDANCE,
-	PLACE_PRESET_GUIDANCE,
+	PLACE_REUSE_GUIDANCE,
 	PROGRESS_REPORT_GUIDANCE,
 	RESET_HANDOFF_GUIDANCE,
 	agentControlGuidanceLines,
@@ -573,8 +573,8 @@ const CheckInParams = opt(
 
 const SpawnFields = {
 	handle: opt(HandleSchema),
-	preset: PresetParameter,
-	rosterOverride: RosterOverrideParameter,
+	label: LabelParameter,
+	exclusionOverride: ExclusionOverrideParameter,
 	role: opt(
 		str({
 			maxLength: 2000,
@@ -689,11 +689,12 @@ const RewindParams = obj(
 
 const ConfigureParams = obj(
 	{
-		preset: PresetParameter,
+		label: LabelParameter,
 		sessionId: str({ minLength: 1 }),
 		name: opt(str({ description: "Owner-visible name; stored by the session host." })),
 		model: opt(str({ minLength: 3, description: MODEL_SELECTION_GUIDANCE })),
 		thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
+		exclusionOverride: ExclusionOverrideParameter,
 	},
 	{},
 );
@@ -785,8 +786,8 @@ const AttachParams = obj(
 
 const PlaceParams = obj(
 	{
-		preset: PresetParameter,
-		rosterOverride: RosterOverrideParameter,
+		label: LabelParameter,
+		exclusionOverride: ExclusionOverrideParameter,
 		model: opt(str({ minLength: 3, description: MODEL_SELECTION_GUIDANCE })),
 		thinkingLevel: opt(StringEnum(THINKING_LEVELS)),
 		area: opt(str({ description: "Directory the owner covers. Default: the calling conversation's cwd." })),
@@ -901,15 +902,13 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const effortResources: EffortReadResources | undefined =
 		effortCatalog === undefined ? undefined : { catalog: effortCatalog, locations };
 	const registrationPreferences = readAgentPreferences(host.agentDir, host.services.modelRuntime);
-	const presetParams = <
-		T extends typeof SpawnParams | typeof BriefParams | typeof ConfigureParams | typeof PlaceParams,
-	>(
+	const labelParams = <T extends typeof SpawnParams | typeof BriefParams | typeof ConfigureParams | typeof PlaceParams>(
 		params: T,
 	): T => ({
 		...params,
 		properties: {
 			...(params.properties as Record<string, Schema>),
-			preset: presetParameter(registrationPreferences).schema,
+			label: labelParameter(registrationPreferences).schema,
 		},
 	});
 	const preferenceSnapshot = async (
@@ -1668,13 +1667,13 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				args.name,
 				args.role,
 				args.prompt,
-				args.preset,
+				args.label,
 				args.model,
 				args.thinkingLevel,
 				args.checkInMinutes,
 				...(args.passiveResult === true ? [true] : []),
 			],
-			args.rosterOverride,
+			args.exclusionOverride,
 		);
 	const retainForeignCreation = async (
 		api: Durable.ToolExecutionApi<ControlDetails>,
@@ -1833,8 +1832,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		const retained = await retainedLocalSpawn(api, context);
 		if (retained !== undefined) return retained;
 		const snapshot = await preferenceSnapshot(api, context);
-		const workspaceModel = usesWorkspaceWorkerModel(snapshot, args) ? await hostWorkspaceModel(host) : undefined;
-		const selection = resolveExecutionPreset(
+		const workspaceModel = usesWorkspaceModel(snapshot, args) ? await hostWorkspaceModel(host) : undefined;
+		const selection = resolveExecution(
 			snapshot,
 			args,
 			{},
@@ -1958,7 +1957,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 		name: "agent_spawn",
 		description:
 			"Create an agent. With no handle, the same cwd shares this storage and a different cwd starts a new host. A handle selects a standing root; reuse keeps its settings.",
-		parameters: presetParams(SpawnParams),
+		parameters: labelParams(SpawnParams),
 		replay: "safe",
 		execute: executeSpawn,
 	});
@@ -2435,7 +2434,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const briefTool = durable.defineTool<typeof BriefParams, ControlDetails>({
 		name: "agent_brief",
 		description: BRIEF_DESCRIPTION,
-		parameters: presetParams(BriefParams),
+		parameters: labelParams(BriefParams),
 		replay: "safe",
 		execute: async (input: Static<typeof BriefParams>, api, context) => {
 			const args = await withoutRecipientCwd(
@@ -2744,7 +2743,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"configure",
 				{
 					sessionId: args.sessionId,
-					...defined(args, ["name", "model", "thinkingLevel", "preset"]),
+					...defined(args, ["name", "model", "thinkingLevel", "label", "exclusionOverride"]),
 					preferenceSnapshot: await preferenceSnapshot(api, context),
 					senderIdentity: identity(api.conversationId),
 					requestId: `configure:${host.storageId}:${api.taskId}`,
@@ -2771,8 +2770,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 	const configureTool = durable.defineTool({
 		name: "agent_configure",
 		description:
-			"Change an idle agent's model, preset, reasoning or name without new work. Omitted fields keep their current values unless the selected preset supplies them.",
-		parameters: presetParams(ConfigureParams),
+			"Change an idle agent's model, label, reasoning or name without new work. Omitted fields keep their current values unless the selected label supplies them.",
+		parameters: labelParams(ConfigureParams),
 		replay: "unsafe",
 		execute: async (args: ConfigureInput, api, context) => {
 			const self = parseControlInput(() => resolvesToSelf(args.sessionId, api.conversationId));
@@ -3063,7 +3062,7 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 				"place",
 				{
 					area,
-					...defined(args, ["model", "thinkingLevel", "preset", "rosterOverride"]),
+					...defined(args, ["model", "thinkingLevel", "label", "exclusionOverride"]),
 					preferenceSnapshot: await preferenceSnapshot(api, context),
 					...(args.topic === undefined ? {} : { topic: args.topic }),
 					// The host's creation key covers the prompt as given, without an empty one; it starts no work for a blank one.
@@ -3089,8 +3088,8 @@ function buildExtension(host: AgentContributionHost, options: AgentContributionO
 
 	const placeTool = durable.defineTool({
 		name: "agent_place",
-		description: `Use the longest directory binding or create one. A prompt starts work and results arrive automatically. ${PLACE_PRESET_GUIDANCE} ${EXECUTION_PRESET_GUIDANCE}`,
-		parameters: presetParams(PlaceParams),
+		description: `Use the longest directory binding or create one. A prompt starts work and results arrive automatically. ${PLACE_REUSE_GUIDANCE} ${EXECUTION_SELECTION_GUIDANCE}`,
+		parameters: labelParams(PlaceParams),
 		replay: "safe",
 		execute: async (args: PlaceInput, api, context) => {
 			try {
