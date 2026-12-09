@@ -30,6 +30,20 @@ import Testing
         #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "back", "args": ["to": "x"]])) }
     }
 
+    @Test func reviewedMarkTakesTheEmptyDigestOfAnAbsentSide() throws {
+        let added = envelope("projectSetReviewed", ["compare": ["kind": "uncommitted"], "path": "new.ts",
+            "oldDigest": "", "newDigest": "sha256:2", "reviewed": true])
+        let deleted = envelope("projectSetReviewed", ["compare": ["kind": "uncommitted"], "path": "old.ts",
+            "oldDigest": "sha256:1", "newDigest": "", "reviewed": true])
+        #expect(try ReaderBridgeCodec.decode(body: added).type == .projectSetReviewed)
+        #expect(try ReaderBridgeCodec.decode(body: deleted).type == .projectSetReviewed)
+        let missing = envelope("projectSetReviewed", ["compare": ["kind": "uncommitted"], "path": "new.ts",
+            "newDigest": "sha256:2", "reviewed": true])
+        let long = envelope("projectSetReviewed", ["compare": ["kind": "uncommitted"], "path": "new.ts",
+            "oldDigest": String(repeating: "a", count: 81), "newDigest": "", "reviewed": true])
+        for message in [missing, long] { #expect(throws: ReaderBridgeError.self) { try ReaderBridgeCodec.decode(body: message) } }
+    }
+
     @Test func projectRepliesHaveLargeBudgets() throws {
         let tree = try ReaderBridgeCodec.decode(body: envelope("projectTree"))
         let entries = (0..<20_000).map { ["path": "folder/file-\($0).ts", "kind": "file"] }

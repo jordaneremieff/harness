@@ -775,8 +775,13 @@ final class ProjectCheckSession {
         let listed = (await request("projectCompare", ["compare": ["kind": "uncommitted"]]))["files"] as? [[String: Any]] ?? []
         let under = listed.filter { ($0["path"] as? String ?? "").hasPrefix("src/") }
         let plus = under.reduce(0) { $0 + ($1["added"] as? Int ?? 0) }, minus = under.reduce(0) { $0 + ($1["removed"] as? Int ?? 0) }
+        // A modified file and an added one, whose old side has no digest.
         await clickRow("controller.ts", ".rv")
-        let marked = await wait(seconds: 5) { await treeRow("controller.ts")["reviewed"] == "yes" }
+        await clickRow("new.ts", ".rv")
+        let marked = await wait(seconds: 5) {
+            let modified = await treeRow("controller.ts")["reviewed"], added = await treeRow("new.ts")["reviewed"]
+            return modified == "yes" && added == "yes"
+        }
         await clickRow("src")
         let closed = await wait(seconds: 3) { await treeRow("src")["expanded"] == "false" }
         let folder = await treeRow("src")
@@ -784,8 +789,8 @@ final class ProjectCheckSession {
         let hidden = await number(Self.changeRows) == 4
         written += await treeImages("collapsed", to: images)
         checks.append(.init(name: "changes-tree-folder-sums-and-reviewed",
-            pass: marked && closed && hidden && folder["add"] == wantAdd && folder["del"] == wantDel && folder["frac"] == "1/\(under.count)" && under.count == 3,
-            detail: "marked controller.ts \(marked); src closed \(closed), file rows hidden \(hidden); src shows \(folder["add"] ?? "") \(folder["del"] ?? "") \(folder["frac"] ?? ""), wanted \(wantAdd) \(wantDel) 1/\(under.count)"))
+            pass: marked && closed && hidden && folder["add"] == wantAdd && folder["del"] == wantDel && folder["frac"] == "2/\(under.count)" && under.count == 3,
+            detail: "marked controller.ts and new.ts \(marked); src closed \(closed), file rows hidden \(hidden); src shows \(folder["add"] ?? "") \(folder["del"] ?? "") \(folder["frac"] ?? ""), wanted \(wantAdd) \(wantDel) 2/\(under.count)"))
 
         // Right opens the active folder and Left closes it; a click opens and closes it.
         await clickRow("src")
