@@ -3,6 +3,7 @@ import { unlinkSync } from "node:fs";
 import { mkdir, open, unlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import { rexPane } from "./command.ts";
 import { isObject } from "./json.ts";
 import type { ConfigBackend } from "./operations.ts";
 import {
@@ -347,7 +348,7 @@ export class ConfigBridge {
 			case "/resources/open":
 				this.client(body);
 				if (typeof body.key !== "string") throw new Error("key names the resource.");
-				return { ok: true, result: await this.options.backend.resourceOpen(body.key) };
+				return { ok: true, result: await this.options.backend.resourceOpen(body.key, rexPane(body.pane)) };
 			case "/edit":
 				return this.edit(body);
 			case "/tools":

@@ -45,7 +45,7 @@ A switch replaces earlier `+`, `-` and `!` entries for the same file in every fo
 
 A switch becomes an ordinary draft of that setting, so Review, Save, conflicts and recovery work as for any other change. A second switch of the same setting builds on the draft and keeps the stored value its author first saw. Each switch shows what loads once the pane's drafts are saved: the page sends its unsaved resource settings with each `/resources` request, and Config resolves them the same way. The page also lists the settings' own `packages`, `extensions`, `skills`, `prompts` and `themes` values below the resources for direct editing.
 
-**Edit** opens a resource that is one Markdown (`.md`) file, such as a skill's `SKILL.md` or a prompt template, in the Markdown reader's editor window through the [Markdown file editor launch](../../docs/conventions/markdown-file-editor.md). The reader edits and saves the file. When the Markdown extension does not publish its settings in this process or the installed reader cannot edit a local file, Edit is unavailable and the row says why.
+**Edit** opens a resource that is one Markdown (`.md`) file, such as a skill's `SKILL.md` or a prompt template, in a Markdown reader pane to the right of the Config pane, in the same Rex tab, through the [Markdown file editor launch](../../docs/conventions/markdown-file-editor.md). The reader edits and saves the file; the pane moves and closes with Rex's own controls. The Config app sends the Rex route it inherited from its own pane, and Rex's helpers confirm that pane before they create the split. When the Markdown extension does not publish its settings in this process, the installed reader cannot edit a local file in a pane, or the Config window is not in a Rex pane, Edit refuses with the reason and opens nothing else.
 
 ## Changes
 
@@ -101,7 +101,7 @@ The app is a thin native shell around one web page. It holds the operator's draf
 | `/edit` | `client, request` | `result` |
 | `/resources` | `client, drafts?` (unsaved resource settings by scope and key; `null` removes a key) | `resources` |
 | `/resources/toggle` | `client, toggle` (`key, enabled, pending?`) | `change`, the draft change for the switch |
-| `/resources/open` | `client, key` | `result` |
+| `/resources/open` | `client, key, pane?` (`server, block`: the Config pane's inherited Rex route) | `result` |
 | `/tools` | `client` | `tools` |
 | `/tools/apply` | `client, change` | `result` |
 | `/close` | `client` | none |

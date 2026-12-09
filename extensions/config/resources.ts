@@ -265,7 +265,7 @@ function metadataOf(item: ResourceItem, view: ResourcesView): PathMetadata {
 	};
 }
 
-/** Whether the Markdown editor of this installation can open a local file from this host. */
+/** Whether the Markdown editor of this installation can open a local file in a Rex pane. */
 function editorState(snapshot: Snapshot): ResourcesView["editor"] {
 	const app = entryOf(snapshot, "harness:/markdown/app")?.resolved.value;
 	const store = entryOf(snapshot, "harness:/markdown/dir")?.resolved.value;
@@ -277,10 +277,10 @@ function editorState(snapshot: Snapshot): ResourcesView["editor"] {
 	const marker = join(app, "Contents", "Resources", "build.json");
 	try {
 		const build: unknown = JSON.parse(readFileSync(marker, "utf8"));
-		if (!isObject(build) || build.editorOpen !== 1)
+		if (!isObject(build) || build.contract !== 1 || build.editorOpen !== 1 || build.pane !== 1)
 			return {
 				available: false,
-				reason: "The installed Markdown reader cannot edit a local file. Build the reader again.",
+				reason: "The installed Markdown reader cannot edit a local file in a pane. Build the reader again.",
 			};
 	} catch {
 		return { available: false, reason: `The Markdown reader build record is unreadable: ${marker}` };
@@ -289,8 +289,8 @@ function editorState(snapshot: Snapshot): ResourcesView["editor"] {
 }
 
 /**
- * Opens one listed Markdown file in the Markdown editor window, by the launch arguments the
- * reader documents for a local file. Nothing else starts when the editor is unavailable.
+ * The reader command that edits one listed Markdown file in the terminal pane that runs it, by the
+ * launch the reader documents for a local file. Nothing starts when the editor is unavailable.
  */
 export function editorLaunch(snapshot: Snapshot, item: ResourceItem): { argv: string[] } | { problem: string } {
 	const editor = editorState(snapshot);
@@ -299,14 +299,10 @@ export function editorLaunch(snapshot: Snapshot, item: ResourceItem): { argv: st
 	if (!existsSync(item.file.path)) return { problem: "The file no longer exists." };
 	return {
 		argv: [
-			"/usr/bin/open",
-			"-n",
-			"-a",
-			editor.app,
-			"--args",
+			join(editor.app, "Contents", "MacOS", "MarkdownReader"),
 			"--editor",
 			"--surface",
-			"window",
+			"pane",
 			"--store",
 			editor.store,
 			"--intent",

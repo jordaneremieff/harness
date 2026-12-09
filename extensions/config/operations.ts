@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -47,6 +46,7 @@ import type {
 	ToolsResult,
 	ToolsView,
 } from "./protocol.ts";
+import { openPane, type RexPane } from "./command.ts";
 import { editorLaunch, resolveResources, resourceChange } from "./resources.ts";
 import { settings as ownSettings } from "./settings.ts";
 
@@ -1119,25 +1119,25 @@ export class ConfigBackend {
 		if ("problem" in change) throw new Error(change.problem);
 		return change;
 	}
-	/** Opens one listed Markdown file in the Markdown editor. */
-	async resourceOpen(key: string): Promise<ResourceOpenResult> {
+	/**
+	 * Opens one listed Markdown file in a reader pane beside the Config pane that asked. `pane` is
+	 * that pane's inherited Rex route; Rex's own helpers confirm it and create the split.
+	 */
+	async resourceOpen(key: string, pane: RexPane | undefined): Promise<ResourceOpenResult> {
 		const snapshot = this.snapshot();
 		const view = await resolveResources(snapshot);
 		const item = view.items.find((item) => item.key === key);
 		if (!item) throw new Error("Pi no longer lists this resource.");
 		const launch = editorLaunch(snapshot, item);
 		if ("problem" in launch) throw new Error(launch.problem);
-		const code = await new Promise<number | null>((resolve, reject) => {
-			const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "ignore" });
-			child.once("error", reject);
-			child.once("exit", (status) => resolve(status));
-		});
+		if (!pane)
+			throw new Error(
+				"Edit opens the reader in a Rex pane beside Config, and this Config window is not in a Rex pane.",
+			);
+		const result = await openPane(pane, { argv: launch.argv, cwd: snapshot.host.cwd, label: "Reader" });
 		return {
-			launched: code === 0,
-			text:
-				code === 0
-					? `Asked the Markdown editor to open ${item.name}.`
-					: `The Markdown editor did not start (exit ${code ?? "unknown"}).`,
+			launched: result.outcome === "created",
+			text: result.outcome === "created" ? `Opened ${item.name} in a reader pane beside Config.` : result.detail,
 		};
 	}
 

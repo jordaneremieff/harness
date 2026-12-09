@@ -119,8 +119,14 @@ final class ConfigHost {
             guard attached, fields.count == 1, fields["toggle"] is [String: Any] else { throw ConfigFailure("Invalid resource request.") }
             return text(try await post(.resourcesToggle, body))
         case "resourcesOpen":
-            guard attached, let key = fields["key"] as? String else { throw ConfigFailure("Invalid resource request.") }
-            return text(try await post(.resourcesOpen, body))
+            guard attached, fields.count == 1, let key = fields["key"] as? String else { throw ConfigFailure("Invalid resource request.") }
+            // The reader pane opens beside this pane: its route is the one Rex gave this program.
+            var request: [String: Any] = ["key": key]
+            let environment = ProcessInfo.processInfo.environment
+            if terminal != nil, let server = environment["REX_SERVER"], let block = environment["REX_BLOCK"] {
+                request["pane"] = ["server": server, "block": block]
+            }
+            return text(try await post(.resourcesOpen, JSONSerialization.data(withJSONObject: request)))
         case "tools":
             guard attached, fields.isEmpty else { throw ConfigFailure("This pane has no session.") }
             return text(try await post(.tools, body))

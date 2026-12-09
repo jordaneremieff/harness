@@ -23,7 +23,12 @@ export function completions(prefix: string) {
 		: null;
 }
 
-function adapter(action: keyof typeof adapters, signal: AbortSignal, input?: unknown): Promise<unknown> {
+function adapter(
+	action: keyof typeof adapters,
+	signal: AbortSignal,
+	input?: unknown,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<unknown> {
 	return new Promise((resolve, reject) => {
 		const child = execFile(
 			process.execPath,
@@ -34,6 +39,7 @@ function adapter(action: keyof typeof adapters, signal: AbortSignal, input?: unk
 				encoding: "utf8",
 				killSignal: "SIGKILL",
 				signal,
+				env,
 			},
 			(error, stdout) => {
 				if (error) reject(error);
@@ -94,4 +100,52 @@ export async function openConfig(options: {
 	if (receipt.outcome !== "created")
 		throw new Error(typeof receipt.detail === "string" ? receipt.detail : "Config pane creation is unconfirmed.");
 	return { outcome: "created", detail: "Config opened beside this conversation." };
+}
+
+/** The Rex route that a pane program inherits: its server and its own terminal block. */
+export type RexPane = { server: string; block: string };
+
+/** A pane route as the native app reports it from its own environment, or undefined. */
+export function rexPane(value: unknown): RexPane | undefined {
+	if (!isObject(value)) return;
+	const { server, block } = value;
+	if (typeof server !== "string" || typeof block !== "string") return;
+	if (!server.length || server.length > 4096 || !/^block:[^\s]{1,200}$/u.test(block)) return;
+	if (/[\p{Cc}\p{Cf}]/u.test(server)) return;
+	return { server, block };
+}
+
+/**
+ * Starts a program in a Rex split to the right of the given pane, as Rex's terminal-pane contract
+ * defines. The helpers run with that pane's route as their inherited Rex environment, so Rex itself
+ * confirms the block. One creation attempt at most; an unconfirmed result is reported, never retried.
+ */
+export async function openPane(
+	pane: RexPane,
+	program: { argv: string[]; cwd: string; label: string },
+	signal: AbortSignal = AbortSignal.timeout(15000),
+): Promise<{ outcome: "created" | "stale" | "unavailable" | "uncertain"; detail: string }> {
+	const env = { ...process.env, REX_SERVER: pane.server, REX_BLOCK: pane.block };
+	const origin = await adapter("capture", signal, undefined, env).catch(() => null);
+	if (!isObject(origin) || origin.version !== 1 || origin.terminal !== "Rex" || !isObject(origin.exact))
+		return { outcome: "unavailable", detail: "Rex did not confirm the Config pane, so no reader pane opened." };
+	const receipt = await adapter(
+		"split",
+		signal,
+		{ version: 1, origin, argv: program.argv, cwd: program.cwd, label: program.label },
+		env,
+	).catch(() => null);
+	if (
+		!isObject(receipt) ||
+		receipt.version !== 1 ||
+		!["created", "stale", "unavailable", "uncertain"].includes(String(receipt.outcome))
+	)
+		return {
+			outcome: "uncertain",
+			detail: "Reader pane creation is unconfirmed. Check the Rex tab before another attempt.",
+		};
+	return {
+		outcome: receipt.outcome as "created" | "stale" | "unavailable" | "uncertain",
+		detail: typeof receipt.detail === "string" ? receipt.detail : "Reader pane creation is unconfirmed.",
+	};
 }

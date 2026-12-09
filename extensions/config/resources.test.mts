@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { CONFIG_DIR_NAME, getPackageDir, SettingsManager, VERSION } from "@earendil-works/pi-coding-agent";
 import type { ConfigHost } from "./catalogue.ts";
+import { rexPane } from "./command.ts";
 import { ConfigBackend } from "./operations.ts";
 import { loadPiSchema } from "./pi-schema.ts";
 import type { ResourceItem, ResourcesView } from "./protocol.ts";
@@ -344,22 +345,18 @@ describe("open in the Markdown editor", () => {
 		return { app, snapshot };
 	}
 
-	it("launches the reader window with the arguments for a local file", async () => {
+	it("runs the reader's pane editor for a local file", async () => {
 		const { backend, root, view } = fixture();
-		const { app, snapshot } = withEditor(backend, root, { contract: 1, editorOpen: 1 });
+		const { app, snapshot } = withEditor(backend, root, { contract: 1, editorOpen: 1, pane: 1 });
 		const resources = await view();
 		const prompt = resources.items.find((item) => item.path.endsWith("prompts/hello.md")) as ResourceItem;
 		const launch = editorLaunch(snapshot, prompt);
 		assert.ok(!("problem" in launch), "problem" in launch ? launch.problem : "");
 		assert.deepEqual(launch.argv, [
-			"/usr/bin/open",
-			"-n",
-			"-a",
-			app,
-			"--args",
+			join(app, "Contents", "MacOS", "MarkdownReader"),
 			"--editor",
 			"--surface",
-			"window",
+			"pane",
 			"--store",
 			join(root, "store"),
 			"--intent",
@@ -368,16 +365,46 @@ describe("open in the Markdown editor", () => {
 		]);
 	});
 
-	it("refuses a file that is not Markdown and a reader that cannot edit a local file", async () => {
+	it("refuses a file that is not Markdown and a reader that cannot edit a local file in a pane", async () => {
 		const { backend, root, view } = fixture();
-		const { snapshot } = withEditor(backend, root, { contract: 1 });
+		const { snapshot } = withEditor(backend, root, { contract: 1, editorOpen: 1 });
 		const resources = await view();
 		const theme = resources.items.find((item) => item.path.endsWith("themes/dark.json")) as ResourceItem;
 		const refused = editorLaunch(snapshot, theme);
 		assert.ok("problem" in refused);
 		const prompt = resources.items.find((item) => item.path.endsWith("prompts/hello.md")) as ResourceItem;
 		const old = editorLaunch(snapshot, prompt);
-		assert.ok("problem" in old && old.problem.includes("cannot edit a local file"));
+		assert.ok("problem" in old && old.problem.includes("cannot edit a local file in a pane"));
+	});
+
+	it("refuses Edit outside a Rex pane and opens nothing else", async () => {
+		const { backend, root, view } = fixture();
+		const { snapshot } = withEditor(backend, root, { contract: 1, editorOpen: 1, pane: 1 });
+		const resources = await view();
+		const prompt = resources.items.find((item) => item.path.endsWith("prompts/hello.md")) as ResourceItem;
+		const opened = backend.snapshot;
+		backend.snapshot = () => snapshot;
+		try {
+			await assert.rejects(backend.resourceOpen(prompt.key, undefined), /not in a Rex pane/u);
+		} finally {
+			backend.snapshot = opened;
+		}
+	});
+
+	it("accepts only a well-formed Rex pane route from the app", () => {
+		assert.deepEqual(rexPane({ server: "unix:///tmp/rex.sock", block: "block:01a2" }), {
+			server: "unix:///tmp/rex.sock",
+			block: "block:01a2",
+		});
+		for (const value of [
+			undefined,
+			{ server: "unix:///tmp/rex.sock" },
+			{ server: "", block: "block:1" },
+			{ server: "unix:///tmp/rex.sock", block: "session:1" },
+			{ server: "unix:///tmp/rex.sock\n", block: "block:1" },
+			{ server: "unix:///tmp/rex.sock", block: "block:1 2" },
+		])
+			assert.equal(rexPane(value), undefined);
 	});
 
 	it("reports the editor as unknown when the Markdown owner is not loaded", async () => {

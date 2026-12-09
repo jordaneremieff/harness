@@ -187,6 +187,8 @@ the terminal, app or its contents remain visible or usable.
   half with a pinned request. Request consumption establishes acceptance; browse and publication
   do not invoke the adapter.
 - [`/config`](../../extensions/config/README.md) reveals a connected pane or requests a right split.
+  Its Edit action requests a right split of the Config pane for the
+  [Markdown file editor](markdown-file-editor.md), with an origin captured from that pane's route.
 - [`/troll`](../../extensions/troll/README.md#opening-the-pane) requests a float. Pi startup
   establishes acceptance.
 - [`/agent new`](../../extensions/agent/README.md#new-agent-app) requests a float for the
