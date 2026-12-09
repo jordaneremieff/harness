@@ -217,8 +217,12 @@
 				if (line === null || line > texts.length) scroller.scrollTop = 0;
 				else lines.reveal(line - 1, "centre");
 			},
+			restyle: () => lines.restyle(),
 		};
-		lines.decorate((index) => ctx.review.under(surface, "file", index + 1, index + 1));
+		lines.decorate(
+			(index) => ctx.review.under(surface, "file", index + 1, index + 1),
+			(index, row) => row.toggleAttribute("data-comment-pick", ctx.review.picked(surface, "file", index + 1)),
+		);
 		ctx.review.attach(surface, body);
 		function drawOutdated() {
 			outdatedSlot.replaceChildren(ctx.review.outdated(surface) ?? "");

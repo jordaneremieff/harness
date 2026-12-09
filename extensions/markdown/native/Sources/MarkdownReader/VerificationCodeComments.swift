@@ -380,6 +380,8 @@ extension ProjectCheckSession {
         return String(html.prefix(600))
     }
 
+    /// The rows that carry the chosen tint, in document order, by side and line.
+    static let picked = "return [...document.querySelectorAll('#changes-lines [data-comment-pick]')].map(e => e.dataset.commentRow).join(',');"
     static let pendingCount = "return (window.projectReview?.pending() ?? []).length;"
     static let sentRows = "return JSON.stringify((window.projectReview?.sent() ?? []).map(r => [r.commentId, r.commentState]));"
 
@@ -407,6 +409,9 @@ extension ProjectCheckSession {
                      overlapping: rows.map(e => e.dataset.commentRow + ' ' + JSON.stringify(e.getBoundingClientRect()) + ' vs ' + JSON.stringify(r)).join('; '),
                      head: inner.textContent.includes('lines 16–18, new side') };
             """, ["s": Self.line("new", 18)]) as? [String: Any]
+        // The lines of the open composer keep the chosen tint after the drag ends.
+        let chosen = await text(Self.picked)
+        let tinted = chosen == "new:16,new:17,new:18"
         written += await shots("comment-composer", images: images)
         let inFlow = opened && geometry?["end"] as? String == "new:18" && geometry?["below"] as? Bool == true && geometry?["overlaps"] as? Int == 0
             && geometry?["head"] as? Bool == true
@@ -416,8 +421,9 @@ extension ProjectCheckSession {
         _ = await press(".code-composer [data-action=\"cancel\"]")
         let cancelHit = await lastHit()
         let cancelled = await wait(seconds: 2) { await self.count(".code-composer") == 0 }
-        checks.append(.init(name: "code-comment-composer-in-flow", pass: inFlow && !covered && cancelled,
-            detail: "dragged over new 16–18 \(opened); composer \(String(describing: geometry)); tray covers the composer at the end of the view \(covered); Cancel closed it \(cancelled) (press found \(cancelHit))"))
+        let afterCancel = await text(Self.picked)
+        checks.append(.init(name: "code-comment-composer-in-flow", pass: inFlow && tinted && !covered && cancelled && afterCancel.isEmpty,
+            detail: "dragged over new 16–18 \(opened); composer \(String(describing: geometry)); chosen rows while open [\(chosen)]; tray covers the composer at the end of the view \(covered); Cancel closed it \(cancelled) (press found \(cancelHit)); chosen rows after Cancel [\(afterCancel)]"))
 
         // A drag over numbers takes a range; Cmd+D takes the lines of a selection inside code rows.
         let pendingAtStart = await number(Self.pendingCount)

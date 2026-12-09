@@ -86,10 +86,14 @@ declare global {
 		sideLines(side: ProjectReviewSide): Promise<ProjectLine[]>;
 		/** Scrolls to a line, or to the top where outdated comments show. */
 		reveal(side: ProjectReviewSide, line: number | null): void;
+		/** Marks the rendered lines again, such as the lines a drag or a composer covers. */
+		restyle(): void;
 	}
 	interface ProjectReview {
 		/** Composer and cards whose last line on the side lies in [from, to]. */
 		under(surface: ProjectReviewSurface, side: ProjectReviewSide, from: number, to: number): HTMLElement[];
+		/** True for a line that a drag in progress or an open composer covers on that side. */
+		picked(surface: ProjectReviewSurface, side: ProjectReviewSide, line: number): boolean;
 		/** Comments of the shown file whose side changed since they were made, or null. */
 		outdated(surface: ProjectReviewSurface): HTMLElement | null;
 		count(path: string): number;
@@ -281,10 +285,15 @@ declare global {
 		reveal(index: number, mode?: "top" | "centre" | "nearest", offset?: number): void;
 		/** Replaces `remove` lines from `index`, all inside one chunk, with new elements. */
 		replace(index: number, remove: number, elements: HTMLElement[]): void;
-		/** Sets the rows shown under each line, such as comments; they are not lines and take no index. */
-		decorate(extras: (index: number) => HTMLElement[]): void;
-		/** Asks for the rows under every rendered line again, keeping the elements that stay. */
+		/**
+		 * Sets the rows shown under each line, such as comments, which are not lines and take no index,
+		 * and the marks of each line, which every rendered line takes as it renders.
+		 */
+		decorate(extras: (index: number) => HTMLElement[], style: (index: number, row: HTMLElement) => void): void;
+		/** Marks every rendered line and asks for the rows under it again, keeping the elements that stay. */
 		redecorate(): void;
+		/** Marks every rendered line again. */
+		restyle(): void;
 		dispose(): void;
 	}
 	interface ProjectList {

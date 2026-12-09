@@ -6,7 +6,6 @@
 	const hasText = (text: string | undefined) => !!text && /[^\s\u0085]/u.test(text);
 	const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-	const PICK = "commentPick";
 
 	/** A comment being written under its lines: a new one, or a pending one being edited. */
 	interface Composer {
@@ -521,19 +520,18 @@
 		}
 
 		// Choosing lines: a click or a drag on line numbers, the gutter button, or Command-D.
-		function unmark() {
-			for (const body of surfaces.values())
-				for (const row of body.querySelectorAll<HTMLElement>("[data-comment-pick]")) delete row.dataset[PICK];
-		}
-		function mark(state: Drag | null) {
-			unmark();
-			if (!state) return;
-			const low = Math.min(state.first, state.last),
-				high = Math.max(state.first, state.last);
-			for (const row of state.body.querySelectorAll<HTMLElement>("[data-comment-row]")) {
-				const line = lineOn(row, state.side);
-				if (line !== undefined && line >= low && line <= high) row.dataset[PICK] = "";
-			}
+		// The chosen lines: those of a drag in progress, else those of each open composer placed on the shown side.
+		function picked(surface: ProjectReviewSurface, side: ProjectReviewSide, line: number) {
+			const within = (a: number, b: number) => line >= Math.min(a, b) && line <= Math.max(a, b);
+			if (drag?.surface === surface) return drag.side === side && within(drag.first, drag.last);
+			if (!owner.composers.length) return false;
+			const view = surface.view();
+			return (
+				!!view &&
+				owner.composers.some(
+					({ code }) => code.side === side && within(code.lines[0], code.lines[1]) && model.placed(code, view),
+				)
+			);
 		}
 		function dragOver(event: PointerEvent) {
 			if (!drag) return;
@@ -542,12 +540,12 @@
 			if (line === undefined) return;
 			drag.moved ||= row !== drag.start;
 			drag.last = line;
-			mark(drag);
+			drag.surface.restyle();
 		}
 		function dragEnd() {
 			const state = drag;
 			drag = null;
-			mark(null);
+			state?.surface.restyle();
 			window.removeEventListener("pointerup", dragEnd);
 			window.removeEventListener("pointercancel", dragEnd);
 			if (!state) return;
@@ -563,7 +561,7 @@
 			event.preventDefault();
 			const { side, line } = at.point;
 			drag = { surface, body, side, first: line, last: line, start: at.row as HTMLElement, moved: false };
-			mark(drag);
+			surface.restyle();
 			window.addEventListener("pointerup", dragEnd);
 			window.addEventListener("pointercancel", dragEnd);
 		}
@@ -898,6 +896,7 @@
 
 		return {
 			under,
+			picked,
 			outdated,
 			count(path) {
 				const open = [

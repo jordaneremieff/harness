@@ -16,6 +16,7 @@
 		let chunks: Chunk[] = [],
 			render: (index: number) => HTMLElement = () => document.createElement("div"),
 			extras: (index: number) => HTMLElement[] = () => [],
+			style: (index: number, row: HTMLElement) => void = () => {},
 			count = 0;
 		const observer = new IntersectionObserver(
 			(entries) => {
@@ -38,12 +39,16 @@
 				above = before.bottom <= viewTop() + 1;
 			const rows: HTMLElement[] = [];
 			for (let i = 0; i < chunk.count; i++) rows.push(render(chunk.start + i));
+			styleRows(chunk.start, rows);
 			chunk.rows = rows;
 			chunk.el.replaceChildren(...rows.flatMap((row, i) => [row, ...extras(chunk.start + i)]));
 			chunk.el.style.removeProperty("height");
 			chunk.filled = true;
 			const delta = chunk.el.getBoundingClientRect().height - before.height;
 			if (above && delta) scroller.scrollTop += delta;
+		}
+		function styleRows(start: number, rows: HTMLElement[]) {
+			for (const [i, row] of rows.entries()) style(start + i, row);
 		}
 		/** The nodes from one line up to the next line: the line and the rows under it. */
 		function removeFrom(node: Node | null, stop: Node | null) {
@@ -57,6 +62,7 @@
 			const stop = chunk.rows[at + remove] ?? null;
 			removeFrom(chunk.rows[at], stop);
 			chunk.rows.splice(at, remove, ...elements);
+			styleRows(chunk.start + at, elements);
 			const nodes = elements.flatMap((row, i) => [row, ...extras(chunk.start + at + i)]);
 			if (stop) for (const node of nodes) chunk.el.insertBefore(node, stop);
 			else chunk.el.append(...nodes);
@@ -160,14 +166,19 @@
 				for (const later of chunks) if (later.start > chunk.start) later.start += grow;
 				count += grow;
 			},
-			decorate(next) {
+			decorate(next, mark) {
 				extras = next;
+				style = mark;
 			},
 			redecorate() {
+				lines.restyle();
 				for (const chunk of chunks) {
 					if (!chunk.filled) continue;
 					for (let i = 0; i < chunk.rows.length; i++) settle(chunk, i);
 				}
+			},
+			restyle() {
+				for (const chunk of chunks) styleRows(chunk.start, chunk.rows);
 			},
 			dispose() {
 				observer.disconnect();

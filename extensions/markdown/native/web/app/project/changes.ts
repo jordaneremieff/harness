@@ -290,8 +290,20 @@
 				const index = exact >= 0 ? exact : Math.max(0, after < 0 ? rows.length - 1 : after - 1);
 				lines.reveal(index, "centre");
 			},
+			restyle: () => lines.restyle(),
 		};
-		lines.decorate(decorations);
+		/** A row is chosen when the line it shows on either side lies in a drag or an open composer. */
+		function chosenRow(index: number, element: HTMLElement) {
+			const row = rows[index];
+			const chosen =
+				!!row &&
+				(["old", "new"] as const).some((side) => {
+					const number = sideNumber(row, side);
+					return number !== undefined && ctx.review.picked(surface, side, number);
+				});
+			element.toggleAttribute("data-comment-pick", chosen);
+		}
+		lines.decorate(decorations, chosenRow);
 		ctx.review.attach(surface, body);
 		function drawOutdated() {
 			outdatedSlot.replaceChildren(ctx.review.outdated(surface) ?? "");

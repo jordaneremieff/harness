@@ -10,6 +10,10 @@
     --diff-del: color-mix(in srgb, var(--err) 10%, var(--paper));
     --diff-add-word: light-dark(color-mix(in srgb, var(--ok) 22%, var(--paper)), color-mix(in srgb, var(--ok) 16%, var(--paper)));
     --diff-del-word: color-mix(in srgb, var(--err) 18%, var(--paper));
+    /* Lines chosen for a comment: the accent over the row's own surface, tint included. */
+    --pick: color-mix(in srgb, var(--accent) 14%, var(--paper));
+    --pick-add: color-mix(in srgb, var(--accent) 14%, var(--diff-add));
+    --pick-del: color-mix(in srgb, var(--accent) 14%, var(--diff-del));
     /* Text on a tint moves part of the way to a contrasting neutral of the palette: a dark crust
        in Latte, the heading ink in the dark flavours. Hue stays; contrast rises. */
     --ink-end: light-dark(var(--ctp-dark-crust), var(--heading));
@@ -39,8 +43,9 @@
     --syn-macro: var(--ctp-code-macro);
     --syn-meta: var(--ctp-code-meta);
   }
-  /* On an added or removed row the same roles move toward the neutral, so they read on the tints. */
-  #app[data-project] .diff .dl:is([data-kind="added"], [data-kind="removed"]) {
+  /* On an added or removed row, and on a chosen line, the same roles move toward the neutral, so
+     they read on the tints. */
+  #app[data-project] :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl)[data-comment-pick]) {
     --syn-key: color-mix(in srgb, var(--ctp-mauve-text) var(--tint-ink), var(--ink-end));
     --syn-str: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
     --syn-num: color-mix(in srgb, var(--ctp-peach-text) var(--tint-ink), var(--ink-end));
@@ -61,6 +66,8 @@
     --row-sign-add: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
     --row-sign-del: color-mix(in srgb, var(--err) var(--tint-ink), var(--ink-end));
   }
+  /* A chosen line sits on a stronger tint, so its inks move further toward the neutral. */
+  #app[data-project] .code :is(.ln, .dl)[data-comment-pick] { --tint-ink: 45%; }
 }
 
 @layer layout {
@@ -270,8 +277,8 @@
   .diff .dl[data-kind="removed"] { background: var(--diff-del); }
   .diff .dl[data-kind="added"] .w { background: var(--diff-add-word); }
   .diff .dl[data-kind="removed"] .w { background: var(--diff-del-word); }
-  .diff .dl:is([data-kind="added"], [data-kind="removed"]) { color: var(--row-ink); }
-  .diff .dl:is([data-kind="added"], [data-kind="removed"]) .no { color: var(--row-ink-3); }
+  :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl)[data-comment-pick]) { color: var(--row-ink); }
+  :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl)[data-comment-pick]) .no { color: var(--row-ink-3); }
   .diff .dl[data-kind="added"] .sg { color: var(--row-sign-add); }
   .diff .dl[data-kind="removed"] .sg { color: var(--row-sign-del); }
   .diff .dl.gap { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 16px; margin: 4px 0; background: var(--sunk); }
@@ -342,7 +349,10 @@
   .diff .sg .code-comment-add { left: calc(50% - 8px); }
   .code :is(.ln, .dl):hover .code-comment-add, .code-comment-add:focus-visible { opacity: 1; }
   .code .no[data-comment-side], .code .no.one { cursor: pointer; }
-  .code [data-comment-pick] { background: color-mix(in srgb, var(--accent) 14%, var(--paper)); }
+  /* The lines of a drag in progress or of an open composer. */
+  .code :is(.ln, .dl)[data-comment-pick] { background: var(--pick); }
+  .diff .dl[data-kind="added"][data-comment-pick] { background: var(--pick-add); }
+  .diff .dl[data-kind="removed"][data-comment-pick] { background: var(--pick-del); }
 
   /* The tray's list: the comments grouped by comparison, and why Send waits. */
   .code-tray-group { margin: 8px 6px 0; font: 600 12px/1.4 var(--font); color: var(--ink-2); }
