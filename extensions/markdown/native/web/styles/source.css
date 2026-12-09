@@ -34,7 +34,10 @@
 }
 
 @layer components {
-  /* Colour only: a weight, style or size change would move glyphs away from the caret above. */
+  /* Colour only: a weight, style or size change would move glyphs away from the caret above. The
+     layer's runs take no style of their own from page rules that share their class names (such
+     as the .link button or the find bar), so they wrap exactly as the field's text does. */
+  .source-highlight :where(span:not(.chunk)) { all: unset; }
   /* The roles of Read: dim marks, list and quote markers in the list-marker colour, quote text one
      step quieter, links in the link colour with a dim destination, code in the syntax colours. */
   .source-highlight :is(.mark, .prefix, .fence, .url) { color: var(--ink-3); }

@@ -63,7 +63,7 @@
 
   /* Find takes the title's place in the bar. A field shrinks inside its own box and never spills
      over the buttons beside it; the bar hides other controls first so the field keeps its room. */
-  .find {
+  .bar > .find {
     display: none; align-items: center; gap: 2px; min-width: 0; flex: 1;
     margin-left: 4px;
     .field {
@@ -79,7 +79,7 @@
     }
     .replace { display: none; }
   }
-  #app[data-find] .find { display: flex; }
+  #app[data-find] .bar > .find { display: flex; }
   #app[data-find] .title { display: none; }
   #app[data-find][data-replace] .find .replace { display: flex; }
 
@@ -548,7 +548,7 @@
   .toc a .t { display:block; overflow:visible; white-space:normal; overflow-wrap:anywhere; -webkit-line-clamp:unset; }
   .query-limit,.query-error,.empty { font: 13px/1.5 var(--font); color:var(--ink-3); padding:10px; }
   .query-error { color:var(--err); }
-  .find { min-width:0; }
+  .bar > .find { min-width:0; }
   /* The find controls keep their size; the field gives way. */
   .find > .btn-i { flex:none; }
   .find .field { min-width:min-content; }
@@ -625,7 +625,7 @@
     #app[data-find][data-replace] { --bar-h:calc(88px + var(--place-h)); }
     #app[data-find][data-replace] .place-line { top:88px; }
     #app[data-find][data-replace] .bar { height:88px; align-items:flex-start; padding-block:7px; }
-    #app[data-find][data-replace] .find { flex-wrap:wrap; row-gap:4px; }
+    #app[data-find][data-replace] .bar > .find { flex-wrap:wrap; row-gap:4px; }
     #app[data-find][data-replace] .find .field:not(.replace) { flex-basis:0; }
     #app[data-find][data-replace] .find .replace {
       order:1; flex:1 1 100%; max-width:none; height:38px;
