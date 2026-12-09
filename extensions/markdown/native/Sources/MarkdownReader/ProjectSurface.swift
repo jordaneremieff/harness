@@ -118,6 +118,19 @@ final class ProjectSurface: NSView {
         return true
     }
 
+    /// Sends a standard editing action (Undo, Redo, Select All) to the page, which applies it to
+    /// its focused field or its text.
+    func edit(_ action: Selector) {
+        _ = page.webView.tryToPerform(action, with: nil)
+    }
+
+    func canEdit(_ action: Selector) -> Bool {
+        guard let target = NSApp.target(forAction: action, to: page.webView, from: nil) as? NSResponder else { return false }
+        guard let validator = target as? NSUserInterfaceValidations else { return true }
+        let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
+        return validator.validateUserInterfaceItem(item)
+    }
+
     /// A native command that the project page handles, such as `askSelection`.
     func sendCommand(_ name: String) {
         guard delivered else { return }

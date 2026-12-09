@@ -288,7 +288,10 @@ extension ProjectCheckSession {
         checks.append(await marks())
         let keys = await keysAndSend(received, images: images)
         checks.append(keys.check); written += keys.images
+        // With no batch pending, the Ask card offers Send now first.
+        checks.append(await retryAfterLostReceipt(received))
         checks.append(await closeAndReopen())
+        checks.append(await editCommandsInTheCard())
         checks.append(await recoveryAfterReload())
         let tray = await countsAndTray(images: images)
         checks.append(tray.check); written += tray.images
@@ -561,9 +564,13 @@ extension ProjectCheckSession {
     /// Reopen restores it without a message. Close on a pending comment sets it aside, out of
     /// Send; reopening puts it back.
     func closeAndReopen() async -> Verification.Check {
-        _ = await press("\(Self.row("new", 20)) button.code-mark")
-        _ = await wait(seconds: 2) { await self.cardState()["open"] as? Bool == true }
-        _ = await pressCommentState("Added with Command-Return.")
+        _ = await js("document.querySelector(r)?.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 150)); return true;",
+                     ["r": Self.row("new", 20)])
+        let markPressed = await press("\(Self.row("new", 20)) button.code-mark")
+        let markHit = await lastHit()
+        _ = await wait(seconds: 2) { await self.cardState()["end"] as? String == "new:20" }
+        let opened = await cardState()
+        let pressedClose = await pressCommentState("Added with Command-Return.")
         let closed = await wait(seconds: 3) {
             await self.js("return (window.projectReview?.sent() ?? []).some(r => r.code?.lines?.[0] === 20 && r.commentState === 'closed');") as? Bool == true
         }
@@ -600,7 +607,78 @@ extension ProjectCheckSession {
         await closePopovers()
         let pass = closed && markGone && listed > 0 && reopened && parked && pendingParked == pendingBefore - 1 && back
         return .init(name: "code-close-and-reopen", pass: pass,
-            detail: "sent closed \(closed), mark gone \(markGone), listed under Closed \(listed), reopened \(reopened); pending \(pendingBefore), set aside \(parked) → pending \(pendingParked), back \(back)")
+            detail: "mark pressed \(markPressed) (\(markHit)); card \(opened["thread"] ?? "") \(opened["end"] ?? ""), close pressed \(pressedClose); sent closed \(closed), mark gone \(markGone), listed under Closed \(listed), reopened \(reopened); pending \(pendingBefore), set aside \(parked) → pending \(pendingParked), back \(back)")
+    }
+
+    /// Parity row 24: a question whose receipt was lost offers Retry; Retry reconciles the same
+    /// request without another delivery, the answer shows on its card, and a later batch goes out.
+    func retryAfterLostReceipt(_ received: CheckConversation) async -> Verification.Check {
+        await showChanges(CodeReviewSample.controller)
+        received.dropNextReceipt = true
+        let before = received.messages.count, retriesBefore = received.retries
+        _ = await rightClickRow(Self.row("new", 50))
+        let items = await menuItems()
+        _ = await choose("askLine")
+        let typedAsk = await typeInCard("Lost receipt, then retried.")
+        let buttons = await js("return [...document.querySelectorAll('#askcard [data-action]')].filter(e => e.getClientRects().length).map(e => e.dataset.action + '=' + e.textContent.trim());") as? [String] ?? []
+        await commandReturn()
+        let unconfirmed = await wait(seconds: 5) { await self.count("#askcard [data-action=\"retry\"]") > 0 }
+        let request = received.messages.last?.request ?? ""
+        _ = await press("#askcard [data-action=\"retry\"]")
+        let reconciled = await wait(seconds: 5) { received.retries == retriesBefore + 1 }
+        _ = project.receivePromptState(request: request, thread: request, state: "answered", detail: "Retried and answered.")
+        let replied = await wait(seconds: 5) { (await self.cardState()["reply"] as? String ?? "").contains("Retried and answered.") }
+        let failure = await text("return (document.querySelector('#askcard .send-failure, #askcard .ask-refused')?.textContent ?? '').trim();")
+        _ = await press("#askcard [data-action=\"dismiss\"]")
+        let delivered = received.messages.count
+        // A later batch goes out.
+        _ = await rightClickRow(Self.row("new", 52))
+        _ = await choose("commentLine")
+        _ = await typeInCard("Sent after the retry.")
+        await commandReturn(shift: true)
+        let later = await wait(seconds: 5) { received.messages.count == delivered + 1 }
+        _ = await press("#askcard [data-action=\"dismiss\"]")
+        _ = await wait(seconds: 2) { (await self.cardState()["open"] as? Bool) == false }
+        // A batch whose receipt was lost: the page sends the same request again, and the reader
+        // reconciles it with the same inputs instead of refusing it as different.
+        received.dropNextReceipt = true
+        let code = await bothAnchor()
+        let batchDeliveries = received.messages.count, batchRetries = received.retries
+        let (batch, lost) = await sendBatch(id: nil, [["text": "Lost batch receipt.", "code": code]])
+        _ = await sendBatch(id: batch, [["text": "Lost batch receipt.", "code": code]])
+        let retried = await sendBatch(id: batch, [["text": "Lost batch receipt.", "code": code]]).reply
+        let batchPass = lost["uncertain"] as? Bool == true && retried["accepted"] as? Bool == true
+            && received.messages.count == batchDeliveries + 1 && received.retries == batchRetries + 2
+        let pass = unconfirmed && delivered == before + 1 && reconciled && replied && later
+            && received.messages.last(where: { $0.request != batch })?.text.contains("Sent after the retry.") == true && batchPass
+        return .init(name: "code-question-retry-after-lost-receipt", pass: pass,
+            detail: "question: menu \(items), typed \(typedAsk), buttons \(buttons); Retry offered \(unconfirmed); deliveries \(before) → \(delivered) (one); retry reconciled the same request \(reconciled); reply on the card \(replied); refusal [\(failure)]; later batch sent \(later); batch: first \(lost), retry \(retried), one delivery \(received.messages.count == batchDeliveries + 1)")
+    }
+
+    /// Parity row 5: Edit > Select All, Undo and Redo reach the card's field on the project page,
+    /// through the same standard actions that the menu items send there.
+    func editCommandsInTheCard() async -> Verification.Check {
+        await showChanges(CodeReviewSample.controller)
+        _ = await rightClickRow(Self.row("new", 56))
+        _ = await choose("commentLine")
+        let typed = await typeInCard("Undo me")
+        let field = "#askcard .composer:not(.follow-up) textarea"
+        let selectable = project.canEdit(#selector(NSText.selectAll(_:)))
+        project.edit(#selector(NSText.selectAll(_:)))
+        let selected = await js("const t = document.querySelector(s); return t && document.activeElement === t && t.selectionStart === 0 && t.selectionEnd === t.value.length && t.value.length > 0;",
+                                ["s": field]) as? Bool == true
+        let undoable = project.canEdit(Selector(("undo:")))
+        project.edit(Selector(("undo:")))
+        _ = await js("await new Promise(r => setTimeout(r, 150)); return true;")
+        let afterUndo = await js("return document.querySelector(s)?.value ?? '';", ["s": field]) as? String ?? ""
+        project.edit(Selector(("redo:")))
+        _ = await js("await new Promise(r => setTimeout(r, 150)); return true;")
+        let afterRedo = await js("return document.querySelector(s)?.value ?? '';", ["s": field]) as? String ?? ""
+        _ = await js("const t = document.querySelector(s); if (t) { t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); } return true;", ["s": field])
+        await key(53, "\u{1b}")
+        let pass = typed && selectable && selected && undoable && afterUndo != "Undo me" && afterRedo == "Undo me"
+        return .init(name: "code-card-field-edit-commands", pass: pass,
+            detail: "typed \(typed); Select All enabled \(selectable), selected the field \(selected); Undo enabled \(undoable) → [\(afterUndo)]; Redo → [\(afterRedo)]")
     }
 
     /// Parity row 25: a reload keeps unsent comments, a set-aside comment and the overall comment.

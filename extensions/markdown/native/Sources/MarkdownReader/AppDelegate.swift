@@ -424,9 +424,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func pageCommand(_ name: String, args: [String: Any] = [:]) { windows.keySurface?.sendCommand(name, args: args) }
-    @objc func undoPage(_ sender: Any?) { pageCommand("undo") }
-    @objc func redoPage(_ sender: Any?) { pageCommand("redo") }
-    @objc func selectAllPage(_ sender: Any?) { pageCommand("selectAll") }
+    @objc func undoPage(_ sender: Any?) { if !projectEdit(Selector(("undo:"))) { pageCommand("undo") } }
+    @objc func redoPage(_ sender: Any?) { if !projectEdit(Selector(("redo:"))) { pageCommand("redo") } }
+    @objc func selectAllPage(_ sender: Any?) { if !projectEdit(#selector(NSText.selectAll(_:))) { pageCommand("selectAll") } }
+    /// On the project page, Undo, Redo and Select All act on the focused field of the page itself.
+    private func projectEdit(_ action: Selector) -> Bool {
+        guard let container = windows.keyContainer, container.showingProject else { return false }
+        container.project.edit(action)
+        return true
+    }
     @objc func replacePage(_ sender: Any?) { pageCommand("replace") }
     @objc func askAboutSelection(_ sender: Any?) {
         // On the project page, Ask about Selection asks about the selected lines or the current line.
@@ -490,6 +496,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if action == #selector(openStore(_:)), windows.keyContainer?.showingProject == true { return false }
         if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openDocument(_:)), #selector(openStore(_:)), #selector(openRecent(_:)), #selector(openFolder(_:))].contains(action) { return true }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
+        if [#selector(undoPage(_:)), #selector(redoPage(_:)), #selector(selectAllPage(_:))].contains(action),
+           let container = windows.keyContainer, container.showingProject {
+            let standard = [#selector(undoPage(_:)): Selector(("undo:")), #selector(redoPage(_:)): Selector(("redo:"))][action] ?? #selector(NSText.selectAll(_:))
+            return container.project.canEdit(standard)
+        }
         if action == #selector(undoPage(_:)) { return windows.keySurface?.commandEnabled("undo") == true }
         if action == #selector(redoPage(_:)) { return windows.keySurface?.commandEnabled("redo") == true }
         if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true }

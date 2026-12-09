@@ -305,6 +305,44 @@ import Testing
         }
     }
 
+    @Test func aLostReceiptOfACodeQuestionRetriesTheSameRequestAndLaterSendsGoOut() async throws {
+        let server = try LiveTestBridge(mode: "lost-receipt"); defer { server.stop() }
+        let client = CollaborationClient(configuration: try await server.configuration(), workspace: UUID(), document: UUID()) { _ in
+            LiveResult(status: "closed")
+        }
+        client.start(); defer { client.stop() }
+        func eventually(_ condition: () async throws -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+            while try await !condition() {
+                guard ContinuousClock.now < deadline else { throw LiveTestBridge.Failure.deadline }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        try await eventually { client.status == "Agent connected" }
+        let code = anchor { $0.path = CodeReviewSample.controller; $0.lines = [10, 10]; $0.part = CodeReviewSample.askPart; $0.quote = "value * 7" }
+        let part = CodeReviewSample.askPart
+        let reading = CollaborationClient.CodeLines(anchor: code, reading: .init(lines: CodeReviewSample.newLine10, selection: part[0]..<part[1], before: "", after: ""))
+        let context = try #require(CollaborationClient.codeQuestionContext(root: "/srv/app", lines: reading, about: nil))
+        let request = UUID().uuidString.lowercased()
+        let first = Task { await client.submitAnnotation(requestId: request, threadId: request, text: CodeReviewSample.askText, quote: nil,
+                                                         code: .init(anchor: code, about: nil, context: context)) }
+        try await eventually { try await server.request(["op": "state"])["submissions"] as? Int == 1 }
+        _ = try await server.request(["op": "release"])
+        guard case .unknown(retryable: true) = await first.value else { Issue.record("The lost receipt was not reported as retryable"); return }
+        // The retry names the same lines, as the page resends them, and repeats the first message.
+        let retry = await client.submitAnnotation(requestId: request, threadId: request, text: CodeReviewSample.askText, quote: nil,
+                                                  code: .init(anchor: code, about: nil, context: ""))
+        #expect(retry == .submitted)
+        let prompts = try await server.prompts()
+        #expect(prompts.count == 2 && prompts.first == prompts.last && prompts.first?.code == true
+            && prompts.first?.text == CodeReviewSample.expectedAsk(root: "/srv/app"))
+        let batch = UUID().uuidString.lowercased()
+        let sent = await client.submitBatch(requestId: batch, threadId: batch, annotations: [.init(text: "Later.", quote: nil, code: lines(anchor()))],
+                                            root: "/srv/app")
+        #expect(sent != .refused("Another request still awaits confirmation."))
+        #expect(try await server.prompts().count == 3)
+    }
+
     @Test func projectPagesNameTheirReviewAndSendCodeBatches() throws {
         func envelope(_ type: String, _ fields: [String: Any]) -> [String: Any] {
             fields.merging(["v": ReaderBridgeCodec.envelopeVersion, "type": type, "id": "c1"]) { _, envelope in envelope }
@@ -370,15 +408,16 @@ import Testing
                                  lines: [1, 1], quote: "# Project check", before: "page", after: "")),
         ]
         guard case .success(let checked) = ProjectSurface.reread(items, in: repository) else { Issue.record("The batch was refused"); return }
-        #expect(checked[0].code.anchor.before == "export class Store {" && checked[0].code.anchor.after == "}")
-        #expect(checked[1].code.anchor.before == "" && checked[1].code.anchor.after == "\nThe check opens [the guide](docs/guide.md).")
+        #expect(checked[0].code.reading.before == "export class Store {" && checked[0].code.reading.after == "}")
+        #expect(checked[1].code.reading.before == "" && checked[1].code.reading.after == "\nThe check opens [the guide](docs/guide.md).")
+        #expect(checked[0].code.anchor == items[0].code && ProjectSurface.kept(checked[0].code).before == "export class Store {")
         // Both sides of the uncommitted change to the controller, read from the index tree and the working tree.
         let head = try #require(try? repository.content("src/core/controller.ts", side: repository.resolve(.uncommitted).base))
         let work = try repository.worktree("src/core/controller.ts")
         let row = CodeAnchor(subject: .compare, compare: .uncommitted, path: CodeReviewSample.controller, side: .both, digest: work.digest,
                              lines: [9, 10], oldLines: [9, 10], oldDigest: head.digest, quote: CodeReviewSample.bothQuote, before: "", after: "")
         guard case .success(let read) = ProjectSurface.reread([("Both", row)], in: repository) else { Issue.record("Both sides were refused"); return }
-        #expect(read[0].code.reading.lines == CodeReviewSample.bothQuote && read[0].code.anchor.after == "  step8(value: number): number { return value + 8; }\n  step9(value: number): number { return value + 9; }")
+        #expect(read[0].code.reading.lines == CodeReviewSample.bothQuote && read[0].code.reading.after == "  step8(value: number): number { return value + 8; }\n  step9(value: number): number { return value + 9; }")
         var wrongQuote = items
         wrongQuote[1].code.quote = "# Other"
         var wrongDigest = items

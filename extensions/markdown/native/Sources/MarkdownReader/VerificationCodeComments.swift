@@ -131,10 +131,55 @@ final class CheckConversation {
     var known: Set<String> = []
     /// The code context of each question thread, and the request that first delivered it.
     var questions: [String: (context: String, first: String)] = [:]
+    /// The next delivered request loses its receipt: the conversation has it, the reader does not know.
+    var dropNextReceipt = false
+    /// The inputs that identify each delivered request, as the reader compares them on a retry.
+    var inputs: [String: String] = [:]
+    var retries = 0
+
+    static func fingerprint(_ parts: [Any?]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return parts.map { part -> String in
+            switch part {
+            case let code as CodeAnchor: String(decoding: (try? encoder.encode(code)) ?? Data(), as: UTF8.self)
+            case let about as CodeAbout: String(decoding: (try? encoder.encode(about)) ?? Data(), as: UTF8.self)
+            case let text as String: text
+            default: "-"
+            }
+        }.joined(separator: "\u{1}")
+    }
+
+    /// As the reader does: a known request with the same inputs reconciles without another
+    /// delivery; one with other inputs is refused.
+    func reconcile(_ request: String, _ fingerprint: String) -> CollaborationClient.PromptSubmission? {
+        guard let prior = inputs[request] else { return nil }
+        retries += 1
+        return prior == fingerprint ? .submitted : .refused("The request ID names different comment text.")
+    }
+
+    func delivered(_ request: String, _ fingerprint: String) -> CollaborationClient.PromptSubmission {
+        known.insert(request); inputs[request] = fingerprint
+        if dropNextReceipt { dropNextReceipt = false; return .unknown(retryable: true) }
+        return .submitted
+    }
+
+    func batch(_ request: String, _ annotations: [CollaborationClient.Annotation], _ overall: String?, _ revision: Int?, _ root: String)
+        -> CollaborationClient.PromptSubmission {
+        let fingerprint = Self.fingerprint([overall] + annotations.flatMap { [$0.text, $0.code?.anchor] as [Any?] })
+        if let reconciled = reconcile(request, fingerprint) { return reconciled }
+        do {
+            messages.append((request, try CollaborationClient.codeBatchMessage(annotations, root: root, overall: overall, authoredRevision: revision), nil))
+            return delivered(request, fingerprint)
+        } catch let refusal as CollaborationClient.PromptRefusal { return .refused(refusal.detail) }
+        catch { return .refused("The batch could not be composed.") }
+    }
 
     /// Mirrors the reader's question route: a first question carries its lines; a follow-up refers
     /// to the delivered request of its thread.
     func ask(_ request: String, _ thread: String, _ text: String, _ question: CollaborationClient.CodeQuestion?) -> CollaborationClient.PromptSubmission {
+        let fingerprint = Self.fingerprint([thread, text, question?.anchor, question?.about])
+        if let reconciled = reconcile(request, fingerprint) { return reconciled }
         if request == thread {
             guard let question, questions[thread] == nil else { return .refused("The question thread is not available.") }
             guard let message = CollaborationClient.codeQuestionMessage(context: question.context, comment: text) else {
@@ -149,8 +194,7 @@ final class CheckConversation {
             }
             messages.append((request, message, thread.first))
         }
-        known.insert(request)
-        return .submitted
+        return delivered(request, fingerprint)
     }
 }
 
@@ -167,14 +211,7 @@ extension ProjectCheckSession {
         let comments = workspace.reviewComments
         let link: () -> ProjectReviewLink? = {
             ProjectReviewLink(conversation: Self.conversation, comments: comments,
-                submit: { request, annotations, overall, revision, root in
-                    do {
-                        let text = try CollaborationClient.codeBatchMessage(annotations, root: root, overall: overall, authoredRevision: revision)
-                        received.messages.append((request, text, nil)); received.known.insert(request)
-                        return .submitted
-                    } catch let refusal as CollaborationClient.PromptRefusal { return .refused(refusal.detail) }
-                    catch { return .refused("The batch could not be composed.") }
-                },
+                submit: { request, annotations, overall, revision, root in received.batch(request, annotations, overall, revision, root) },
                 ask: { request, thread, text, question in received.ask(request, thread, text, question) },
                 isFresh: { !received.known.contains($0) })
         }
@@ -242,6 +279,12 @@ extension ProjectCheckSession {
     func askAnchor() async -> [String: Any] {
         await anchor(.init(subject: .compare, compare: .uncommitted, path: CodeReviewSample.controller, side: .new, lines: [10, 10],
                            quote: "value * 7", text: CodeReviewSample.askText), part: CodeReviewSample.askPart)
+    }
+
+    /// A batch with a chosen request ID, as the page sends it again on Retry.
+    func sendBatch(id: String?, _ annotations: [[String: Any]]) async -> (id: String, reply: [String: Any]) {
+        let id = id ?? UUID().uuidString.lowercased()
+        return (id, await request("prompt", ["documentKey": reviewKey, "requestId": id, "threadId": id, "annotations": annotations]))
     }
 
     func send(_ annotations: [[String: Any]], overall: String? = nil) async -> (id: String, reply: [String: Any]) {

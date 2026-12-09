@@ -255,7 +255,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let thread = threads[threadKey(threadId)]
         guard thread != nil || requestId == threadId else { return .refused("The question thread is not available.") }
         // A follow-up continues its thread as it started; only a first question names code.
-        if thread != nil, code != nil { return .refused("The question thread is not available.") }
+        // Only the first request of a thread, or its retry, names code.
+        if thread != nil, code != nil, requestId != threadId { return .refused("The question thread is not available.") }
         let originalQuote = thread == nil ? quote : thread?.quote
         let codeContext = thread == nil ? code?.context : thread?.codeContext
         let isCode = thread?.code ?? (code != nil)

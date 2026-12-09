@@ -71,7 +71,8 @@ extension ProjectSurface {
     }
 
     /// Reads each comment's sides now. A side whose digest changed, or lines that no longer read
-    /// as the page quoted them, refuse the whole batch; otherwise the context comes from this read.
+    /// as the page quoted them, refuse the whole batch. Each comment keeps the page's anchor, which
+    /// identifies the request, beside the reader's own reading.
     nonisolated static func reread(_ items: [(text: String, code: CodeAnchor)], in repository: ProjectRepository,
                                    changed: (Int) -> String = { "Comment \($0) is on lines that changed. Review it before sending." })
         -> Result<[(text: String, code: CollaborationClient.CodeLines)], ProjectReviewRefusal> {
@@ -80,11 +81,22 @@ extension ProjectSurface {
             guard let reading = (try? repository.reading(of: item.code)) ?? nil else {
                 return .failure(ProjectReviewRefusal(detail: changed(index + 1)))
             }
-            var code = item.code
-            code.before = reading.before; code.after = reading.after
-            checked.append((item.text, CollaborationClient.CodeLines(anchor: code, reading: reading)))
+            checked.append((item.text, CollaborationClient.CodeLines(anchor: item.code, reading: reading)))
         }
         return .success(checked)
+    }
+
+    /// The anchor that the sheet keeps: the page's lines with the context the reader read.
+    nonisolated static func kept(_ lines: CollaborationClient.CodeLines) -> CodeAnchor {
+        var code = lines.anchor
+        code.before = lines.reading.before; code.after = lines.reading.after
+        return code
+    }
+
+    /// The page's anchor of a retried request. The request repeats its first message, so it needs
+    /// no reading of its own.
+    nonisolated static func unread(_ code: CodeAnchor) -> CollaborationClient.CodeLines {
+        .init(anchor: code, reading: .init(lines: code.quote, before: code.before, after: code.after))
     }
 
     private func refusal(_ detail: String, fresh: Bool = true) -> [String: Any] { ["accepted": false, "fresh": fresh, "detail": detail] }
@@ -110,16 +122,16 @@ extension ProjectSurface {
                 items.append((text, code))
             }
             let overall = message["overall"] as? String, revision = message["authoredRevision"] as? Int
-            var lines: [(text: String, code: CollaborationClient.CodeLines)] = []
+            // A retry repeats the inputs and message of its first send; only a new request reads the sides.
+            var lines: [(text: String, code: CollaborationClient.CodeLines)] = items.map { ($0.text, Self.unread($0.code)) }
             if fresh {
-                // A retry repeats the message of its first send, so only a new request reads the sides.
                 switch await Task.detached(operation: { [items] in Self.reread(items, in: repository) }).value {
                 case .failure(let refusal): return self.refusal(refusal.detail)
                 case .success(let checked): lines = checked
                 }
                 guard reviewKey == scope.document else { return refusal("The shown project changed. Review your comments before another send.") }
                 link.comments.prepare(reviewRequest, scope: scope, comments: ReaderReviewComments.codeComments(
-                    requestId: request, overall: overall, authoredRevision: revision, annotations: lines.map { ($0.text, $0.code.anchor) }))
+                    requestId: request, overall: overall, authoredRevision: revision, annotations: lines.map { ($0.text, Self.kept($0.code)) }))
             }
             reviewRequests[request] = (scope, link.comments)
             let annotations = lines.map { CollaborationClient.Annotation(text: $0.text, quote: $0.code.anchor.quote, code: $0.code) }
@@ -127,8 +139,11 @@ extension ProjectSurface {
         } else {
             guard let text = message["text"] as? String else { return refusal("The question is invalid.") }
             var question: CollaborationClient.CodeQuestion?
-            if request == thread, fresh {
-                let code = message["code"].flatMap { CodeAnchor(json: $0) }, about = message["about"].flatMap { CodeAbout(json: $0) }
+            let code = message["code"].flatMap { CodeAnchor(json: $0) }, about = message["about"].flatMap { CodeAbout(json: $0) }
+            if request == thread, !fresh {
+                // A retry names the same lines or file as its first send, which it repeats.
+                question = CollaborationClient.CodeQuestion(anchor: code, about: about, context: "")
+            } else if request == thread {
                 guard (code == nil) != (about == nil) else { return refusal("A question names its lines or its file.") }
                 var lines: CollaborationClient.CodeLines?
                 if let code {
@@ -143,9 +158,9 @@ extension ProjectSurface {
                       let context = CollaborationClient.codeQuestionContext(root: repository.root, lines: lines, about: about) else {
                     return refusal("The shown project changed. Review your question before another send.")
                 }
-                question = CollaborationClient.CodeQuestion(anchor: lines?.anchor ?? code, about: about, context: context)
+                question = CollaborationClient.CodeQuestion(anchor: code, about: about, context: context)
                 link.comments.prepare(reviewRequest, scope: scope, comments: ReaderReviewComments.codeQuestion(
-                    requestId: request, text: text, code: lines?.anchor, about: about))
+                    requestId: request, text: text, code: lines.map(Self.kept), about: about))
             }
             reviewRequests[request] = (scope, link.comments)
             submission = await link.ask(request, thread, text, question)

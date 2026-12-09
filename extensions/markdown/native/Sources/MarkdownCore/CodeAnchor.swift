@@ -225,6 +225,10 @@ public struct CodeAnchor: Codable, Equatable, Sendable {
         public var selection: Range<Int>?
         public var before: String
         public var after: String
+
+        public init(lines: String, selection: Range<Int>? = nil, before: String, after: String) {
+            self.lines = lines; self.selection = selection; self.before = before; self.after = after
+        }
     }
 
     static func text(_ content: ProjectContent) -> String? {
