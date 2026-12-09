@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Project</title>
+<link rel="stylesheet" href="themes/catppuccin.css">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/page.css">
+<link rel="stylesheet" href="styles/document.css">
+<link rel="stylesheet" href="styles/components.css">
+<link rel="stylesheet" href="styles/source.css">
+<link rel="stylesheet" href="styles/project.css">
+<script defer src="app/host/native.js"></script>
+<script defer src="app/ui/highlight.js"></script>
+<script defer src="app/ui/dom.js"></script>
+<script defer src="app/project/model.js"></script>
+<script defer src="app/project/lines.js"></script>
+<script defer src="app/project/list.js"></script>
+<script defer src="app/project/parts.js"></script>
+<script defer src="app/project/files.js"></script>
+<script defer src="app/project/changes.js"></script>
+<script defer src="app/project/page.js"></script>
+</head>
+<body>
+<div id="app" data-project data-outline="open" data-view="files" data-surface="files">
+ <div class="shell">
+  <header class="bar" role="toolbar" aria-label="Project"></header>
+  <div class="place-line" id="place-line" data-role="place-line">
+   <button type="button" class="location copy-path" id="b-copy-path" data-role="copy-path" aria-label="Copy path" title="Copy path (⌥⌘C)"><span class="path" id="location" data-role="location"><span class="dir"></span><span class="tail"></span></span><span class="copy-glyph" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M9 9h11v11H9z M15 9V4H4v11h5"></path></svg></span></button>
+   <span class="place-state" id="place-state"></span>
+   <span class="spacer"></span>
+  </div>
+  <aside class="project-panel" id="panel" aria-label="Project panel">
+   <section class="panel-part" data-for="files" aria-label="Files">
+    <label class="filter"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l5 5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"></path></svg><input id="tree-filter" type="search" placeholder="Filter files" aria-label="Filter files" aria-controls="tree" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+    <p class="panel-note" id="tree-note" hidden></p>
+    <div class="vlist tree" id="tree" role="tree" aria-label="Files" tabindex="0"></div>
+   </section>
+   <section class="panel-part" data-for="changes" aria-label="Changes">
+    <button type="button" class="compare-pick" id="compare-pick" aria-haspopup="menu" aria-controls="comparemenu"></button>
+    <p class="panel-note" id="changes-note" hidden></p>
+    <div class="vlist changes-list" id="changes-list" role="listbox" aria-label="Changed files" tabindex="0"></div>
+   </section>
+  </aside>
+  <div class="grip" id="grip" role="separator" aria-orientation="vertical" aria-label="Panel width" aria-valuemin="180" aria-valuemax="460" aria-valuenow="240" tabindex="0"></div>
+  <div class="project-scrim" id="scrim"></div>
+  <main class="project-main">
+   <section class="content" data-for="files" aria-label="File">
+    <div class="project-notices" id="files-notices" aria-live="polite"></div>
+    <div class="project-scroll" id="files-scroll" tabindex="0">
+     <div class="content-head" id="files-head" hidden></div>
+     <div class="code lines" id="files-lines" role="document" aria-label="File text"></div>
+    </div>
+   </section>
+   <section class="content" data-for="changes" aria-label="Changes">
+    <div class="project-notices" id="changes-notices" aria-live="polite"></div>
+    <div class="project-scroll" id="changes-scroll" tabindex="0">
+     <div class="content-head diff-head" id="changes-head" hidden></div>
+     <div class="code diff" id="changes-lines" role="document" aria-label="Diff"></div>
+    </div>
+   </section>
+  </main>
+ </div>
+ <div popover id="docmenu" class="menu" role="menu" aria-label="Project menu"></div>
+ <div popover id="comparemenu" class="menu" role="menu" aria-label="Comparison"></div>
+ <div popover id="viewpanel" class="panel" aria-label="Text and appearance"></div>
+ <div class="toast" id="toast" role="status" hidden></div>
+</div>
+</body>
+</html>

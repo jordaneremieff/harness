@@ -12,6 +12,8 @@ const PANE_OPEN_REQUEST = 1;
 export const PANE_REVISION = 1;
 /** Version of the explicit native editor launch input. */
 export const EDITOR_OPEN = 1;
+/** Version of the native project launch: `--project` with a root and an optional file or comparison. */
+export const PROJECT_OPEN = 1;
 export type EditorOpenIntent = "scratchpad" | "file" | "edit" | "copy";
 
 const BUILD_REMEDY = "Build it with node extensions/markdown/native/build.mts.";
@@ -107,4 +109,38 @@ export function editorCommand(
 	}
 	if (input !== undefined) show.push(input);
 	return { show };
+}
+
+/** The installed app must declare project launches in its build.json; any other app refuses them with the build remedy. */
+export function projectCommand(
+	app: string,
+	root: string,
+	surface: "pane" | "window",
+	subject: string[],
+	origin?: unknown,
+): PaneCommand {
+	let build: unknown;
+	try {
+		const path = join(app, "Contents", "Resources", "build.json");
+		const info = lstatSync(path);
+		if (!info.isFile() || info.size > 16384) throw new Error("Invalid app manifest");
+		build = JSON.parse(readFileSync(path, "utf8"));
+	} catch {
+		return { showUnavailable: `The reader app is missing or incomplete. ${BUILD_REMEDY}` };
+	}
+	const manifest = typeof build === "object" && build !== null ? (build as Record<string, unknown>) : {};
+	if (
+		manifest.contract !== 1 ||
+		manifest.projectOpen !== PROJECT_OPEN ||
+		(surface === "pane" && manifest.pane !== PANE_MODE)
+	)
+		return { showUnavailable: `The installed reader app cannot show a project. ${BUILD_REMEDY}` };
+	const show = [join(app, "Contents", "MacOS", "MarkdownReader"), "--project", "--surface", surface, "--store", root];
+	if (origin !== undefined && origin !== null) {
+		const value = JSON.stringify(origin);
+		if (Buffer.byteLength(value) > 8192)
+			return { showUnavailable: "The terminal return context exceeds the input limit." };
+		show.push("--origin", value);
+	}
+	return { show: [...show, ...subject] };
 }

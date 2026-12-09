@@ -40,12 +40,18 @@ struct CheckRunner {
             status = await Verification(windows: windows, only: only).run(output: output)
         case .sourceCheck(let output, let images):
             status = await SourceVerification(windows: windows, images: images.map { URL(fileURLWithPath: $0) }).run(output: output)
+        case .projectCheck(let output, let images, let launchFile):
+            if let launchFile {
+                status = await ProjectLaunchVerification(launchFile: launchFile).run(output: output)
+            } else {
+                status = await ProjectVerification(windows: windows, images: images.map { URL(fileURLWithPath: $0) }).run(output: output)
+            }
         case .askCheck(let store, let document, let text, let seconds, let output):
             status = await askCheck(store: store, document: document, text: text, seconds: seconds, output: output)
         case .usage(let text):
             FileHandle.standardError.write(Data(TerminalText.line("usage: MarkdownReader \(text)").utf8))
             status = 2
-        case .application, .pane, .editor:
+        case .application, .pane, .editor, .project:
             status = 0
         }
         exit(status)

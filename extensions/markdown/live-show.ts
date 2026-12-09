@@ -2,13 +2,22 @@ import { arr, int, lit, obj, oneOf, opt, type Static, str, union } from "@earend
 import type { LiveBridge } from "./live-bridge.ts";
 import { withLiveShow } from "./live-launch.ts";
 import type { LiveConfig } from "./live-protocol.ts";
-import { paneCommand } from "./pane-command.ts";
+import { paneCommand, projectCommand } from "./pane-command.ts";
+import { compareWord, type ProjectRequest, type ProjectSubject, projectArguments, projectSubject } from "./project.ts";
 import { LaunchSchema, PaneViewSchema, paneInventory } from "./pane-state.ts";
 import type { MarkdownStore } from "./store.ts";
 
 export const ShowOutcomes = [
 	obj({ status: lit("navigated"), workspace: str(), document: str(), handle: str(), view: PaneViewSchema }),
 	obj({ status: lit("pending"), pending: arr(LaunchSchema), message: str() }),
+	obj({
+		status: lit("launch"),
+		project: obj({ root: str(), view: str() }),
+		argv: arr(str()),
+		launchId: str(),
+		expiresAt: int(),
+		message: str(),
+	}),
 	obj({
 		status: lit("launch"),
 		documentId: str(),
@@ -25,7 +34,13 @@ export const ShowResultSchema = union([
 	obj({ status: oneOf(["stale", "busy", "closed", "error", "uncertain"]), message: str() }),
 ]);
 export type ShowResult = Static<typeof ShowResultSchema>;
-export type ShowInput = { document?: string; revision?: number; handle?: string; newPane?: boolean };
+export type ShowInput = {
+	document?: string;
+	revision?: number;
+	handle?: string;
+	newPane?: boolean;
+	project?: ProjectRequest;
+};
 
 export interface ShowOptions {
 	store: MarkdownStore;
@@ -37,12 +52,13 @@ export interface ShowOptions {
 /** A handle selects a specific live buffer; a stored ID selects content, never a substitute buffer. */
 export async function showStored(
 	bridge: LiveBridge | undefined,
-	input: { document?: string; revision?: number; handle?: string; newPane?: boolean },
+	input: ShowInput,
 	options: ShowOptions | undefined,
 	signal?: AbortSignal,
 ) {
 	if (!options)
 		return { status: "error", message: "This host has no live show route. The saved document remains available." };
+	if (input.project) return showProject(bridge, input, input.project, options, signal);
 	if (!input.document || !/^md-[a-f0-9]{20}$/u.test(input.document))
 		return { status: "error", message: "Use the full stored document ID from markdown_read or markdown_publish." };
 	const { store } = options;
@@ -74,6 +90,80 @@ export async function showStored(
 			message: `${result.message} List panes to check the displayed view. Do not repeat the command or launch a replacement automatically.`,
 		};
 	return result;
+}
+
+/** A project opens in the agent's one pane, as a document does: a new pane gets a one-use argv. */
+async function showProject(
+	bridge: LiveBridge | undefined,
+	input: ShowInput,
+	request: ProjectRequest,
+	options: ShowOptions,
+	signal?: AbortSignal,
+) {
+	if (input.document !== undefined || input.revision !== undefined)
+		return { status: "error", message: "Show either a stored document or a project, not both." };
+	let subject: ProjectSubject;
+	try {
+		subject = await projectSubject(request);
+	} catch (error) {
+		return { status: "error", message: error instanceof Error ? error.message : String(error) };
+	}
+	signal?.throwIfAborted();
+	options.checkRoute?.();
+	const selection = selectPane(paneInventory(bridge), input.handle, input.newPane);
+	if (selection.status === "new") return offerProjectLaunch(options, subject, signal, input.newPane);
+	if (selection.status !== "reuse") return selection;
+	if (!bridge) return { status: "closed", message: "The exact conversation is no longer available." };
+	const result = await bridge.execute(
+		selection.pane.handle,
+		{
+			op: "navigate",
+			project: {
+				root: subject.root,
+				view: subject.view,
+				...(subject.path !== undefined && { path: subject.path }),
+				...(subject.line !== undefined && { line: subject.line }),
+				...(subject.compare && { compare: compareWord(subject.compare) }),
+			},
+		},
+		signal,
+	);
+	if (result.status === "uncertain")
+		return {
+			...result,
+			message: `${result.message} List panes to check the displayed view. Do not repeat the command or launch a replacement automatically.`,
+		};
+	return result;
+}
+async function offerProjectLaunch(
+	{ store, app, connection }: ShowOptions,
+	subject: ProjectSubject,
+	signal?: AbortSignal,
+	newPane?: boolean,
+) {
+	if (!app) return { status: "error", message: "No reader app is configured." };
+	const command = projectCommand(app, store.root, "pane", projectArguments(subject));
+	if ("showUnavailable" in command) return { status: "error", message: command.showUnavailable };
+	const launch = await withLiveShow(
+		{ show: command.show } as { show?: string[]; showUnavailable?: string },
+		app,
+		connection,
+		signal,
+		newPane,
+	);
+	if (!launch.show || !launch.launchId || !launch.expiresAt)
+		return {
+			status: "error",
+			message: launch.showUnavailable ?? "No live launch was reserved. Check the pane list before requesting a launch.",
+		};
+	return {
+		status: "launch",
+		project: { root: subject.root, view: subject.view },
+		launchId: launch.launchId,
+		expiresAt: launch.expiresAt,
+		argv: launch.show,
+		message: `Run this exact one-use argv as the program of a new pane, with no target, before ${new Date(launch.expiresAt).toISOString()}, and set the pane to close when its program ends. This offer does not confirm startup or display. Use list to confirm the project; ${newPane === true ? "use the offer only once." : "do not start a second pane."}`,
+	};
 }
 
 type Inventory = ReturnType<typeof paneInventory>;

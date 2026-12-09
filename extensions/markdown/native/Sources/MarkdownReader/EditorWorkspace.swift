@@ -179,6 +179,11 @@ final class EditorWorkspace {
     @ObservationIgnored var preparedPickedImages: [String: PreparedPickedImage] = [:]
     @ObservationIgnored var pickingImages = false
     var collaboration: CollaborationClient?
+    /// The view of the project that this workspace's window shows instead of a document.
+    var projectView: LivePaneView?
+    @ObservationIgnored var onProjectNavigate: ((ProjectSubject) async -> LiveResult)?
+    @ObservationIgnored var onLeaveProject: (() -> Void)?
+    @ObservationIgnored var onReturnToProject: (() -> Void)?
     let drafts: DraftStore
     let reviewComments: ReaderReviewComments
     let assetDirectory: URL

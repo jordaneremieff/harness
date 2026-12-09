@@ -522,6 +522,8 @@
 
 @layer states {
   [hidden] { display: none !important; }
+  /* The way back to the view that opened the document keeps its size beside the title. */
+  .bar > #b-back { flex-shrink: 0; }
   #b-title { anchor-name: --title; }
   #b-view { anchor-name: --view; }
   #b-ask { anchor-name: --ask; }

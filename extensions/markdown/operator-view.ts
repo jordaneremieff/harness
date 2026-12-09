@@ -39,9 +39,10 @@ const paneKinds = {
 	copy: "Private copy",
 	"local-file": "Local file",
 	loading: "Document not ready",
+	project: "Project",
 };
 const paneTitle = ({ view }: LivePane) =>
-	view.documentId && !view.dirty && !view.conflict ? plainLine(view.title) : paneKinds[view.kind];
+	(view.documentId || view.project) && !view.dirty && !view.conflict ? plainLine(view.title) : paneKinds[view.kind];
 const paneState = ({ view }: LivePane) =>
 	[view.mode, ...(view.dirty ? ["unsaved changes"] : []), ...(view.conflict ? ["save conflict"] : [])].join(" · ");
 const label = (row: BrowserRow) => {
@@ -57,7 +58,11 @@ function describePane(pane: LivePane): string {
 	return [
 		paneTitle(pane),
 		`${paneKinds[view.kind]} · ${paneState(pane)}`,
-		view.documentId ? `${view.documentId}${revision}` : "No saved document in the Markdown store.",
+		view.documentId
+			? `${view.documentId}${revision}`
+			: view.project
+				? plainLine(view.project.root)
+				: "No saved document in the Markdown store.",
 		`${pane.origin === "agent" ? "Agent" : "Operator"} opened · last report: ${age(pane.reportedAt)}`,
 		`Pane: ${pane.handle}`,
 	].join("\n\n");

@@ -15,19 +15,22 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
     private var documentDelivery = 0
     public var onMessage: (([String: Any]) async throws -> [String: Any])?
     var receiveMessage: ((ReaderBridgeMessage) async throws -> [String: Any]?)?
-    var contentProcessTerminated: (() -> Void)?
+    public var contentProcessTerminated: (() -> Void)?
     private var readyWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
     private var loading = false
     private var navigated = false
     private var loadFailure: (any Error)?
     private var closed = false
+    /// The page file of the application shell: `index.html` for documents, `project.html` for projects.
+    public let entry: String
 
     public var isInspectable: Bool {
         get { webView.isInspectable }
         set { webView.isInspectable = newValue }
     }
 
-    init(root: URL, assets: AssetTable) {
+    init(root: URL, assets: AssetTable, entry: String = "index.html") {
+        self.entry = entry
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -47,8 +50,8 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
         webView.configuration.userContentController.addScriptMessageHandler(WeakReaderScriptHandler(page: self), contentWorld: .page, name: "reader")
     }
 
-    public convenience init(webRoot: URL) {
-        self.init(root: webRoot, assets: AssetTable())
+    public convenience init(webRoot: URL, entry: String = "index.html") {
+        self.init(root: webRoot, assets: AssetTable(), entry: entry)
     }
 
     /// Loads only the application shell and waits for its ready message. No document HTML is loaded.
@@ -59,7 +62,7 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
         if !loading {
             loading = true
             navigated = false
-            webView.load(URLRequest(url: URL(string: "reader-app://app/index.html")!))
+            webView.load(URLRequest(url: URL(string: "reader-app://app/" + entry)!))
         }
         let id = UUID()
         try await withTaskCancellationHandler {
@@ -229,7 +232,7 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
                         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
         if loading, !navigated, navigationAction.targetFrame?.isMainFrame == true,
-           url?.absoluteString == "reader-app://app/index.html" {
+           url?.absoluteString == "reader-app://app/" + entry {
             navigated = true
             decisionHandler(.allow)
         } else {

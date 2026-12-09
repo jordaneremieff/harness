@@ -13,7 +13,11 @@
 		const read = el("button", { type: "button", class: "seg-b", id: "b-read", "aria-pressed": "false" }, "Read"),
 			write = el("button", { type: "button", class: "seg-b", id: "b-source", "aria-pressed": "false" }, "Source"),
 			switcher = el("div", { class: "seg", id: "surface-switch", role: "group", "aria-label": "View" }, read, write),
-			saveButton = button("Save", "save", () => void views.save(), { key: "cmd+S", className: "save-btn" });
+			saveButton = button("Save", "save", () => void views.save(), {
+				iconOnly: true,
+				key: "cmd+S",
+				className: "btn-i save-btn",
+			});
 		saveButton.id = "b-save";
 		saveButton.dataset.role = "save";
 		get("#b-find").before(switcher, saveButton);
@@ -32,7 +36,10 @@
 			const state = last?.state;
 			saveButton.disabled = saving || !(dirty === true || state === "conflict" || state === "retrying");
 			saveButton.setAttribute("aria-busy", String(saving));
-			saveButton.dataset.tip = dirty ? "Save the changes to the destination" : "Save";
+			// The bar shows only the glyph; the words of the state stay in the place line.
+			saveButton.dataset.tip = "Save";
+			saveButton.setAttribute("aria-label", dirty ? "Save, edited and not saved" : "Save");
+			saveButton.dataset.dirty = String(dirty === true);
 			status.dataset.dirty = dirty === undefined ? "unknown" : String(dirty);
 			app.toggleAttribute("data-dirty", dirty === true);
 		}
@@ -204,13 +211,25 @@
 			status = get('[data-role="status"]'),
 			directory = el("span", { class: "dir" }),
 			tail = el("span", { class: "tail" }),
-			text = el("span", { class: "location", id: "location", "data-role": "location" }, directory, tail),
-			copyButton = button("Copy path", "", () => void views.copy(), { className: "copy-path" }),
+			glyph = el("span", { class: "copy-glyph" }, api.uiDOM.icon("copy")),
+			pathText = el("span", { class: "path", id: "location", "data-role": "location" }, directory, tail),
+			// The path itself is the Copy path control: one target, the path text and a copy glyph.
+			copyButton = el(
+				"button",
+				{ type: "button", class: "location copy-path", id: "b-copy-path", "data-role": "copy-path" },
+				pathText,
+				glyph,
+			),
+			text = copyButton,
 			line = el("div", { class: "place-line", id: "place-line", "data-role": "place-line" });
-		copyButton.id = "b-copy-path";
-		copyButton.dataset.role = "copy-path";
+		copyButton.addEventListener("click", () => void views.copy());
 		copyButton.dataset.key = "cmd+option+C";
-		line.append(text, copyButton, el("span", { class: "spacer" }), status);
+		line.append(copyButton, el("span", { class: "spacer" }), status);
+		// Refit when the line's width, the zoom or the state's words change the room the path has.
+		const fit = new ResizeObserver(() => api.uiDOM.fitPath(pathText));
+		fit.observe(line);
+		fit.observe(status);
+		fit.observe(glyph);
 		bar.after(line);
 		const off: (() => void)[] = [];
 		let place: ReaderLocation | undefined;
@@ -218,35 +237,32 @@
 		function split(path: string) {
 			const parts = path.split("/"),
 				keep = Math.min(2, parts.length);
-			const end = parts.slice(-keep).join("/");
-			return { head: path.slice(0, path.length - end.length), end };
+			// The tail keeps its leading separator, so an elided head still reads as one path: "…/dir/file".
+			const end = parts.slice(-keep).join("/"),
+				cut = Math.max(0, path.length - end.length - (parts.length > keep ? 1 : 0));
+			return { head: path.slice(0, cut), end: path.slice(cut) };
 		}
 		function describe(current: ReaderLocation | undefined) {
 			if (!current || current.kind === "none") {
 				const reason = current?.kind === "none" ? current.reason : "";
 				text.hidden = !current;
-				directory.textContent = "";
-				tail.textContent = reason;
-				text.title = reason;
-				text.setAttribute("aria-label", reason || "Location");
+				glyph.hidden = true;
 				copyButton.disabled = true;
-				copyButton.hidden = !current;
-				copyButton.title = reason;
+				api.uiDOM.fitPath(pathText, "", reason);
+				delete copyButton.dataset.tip;
+				copyButton.setAttribute("aria-label", reason || "Location");
 				return;
 			}
 			const { head, end } = split(current.display || current.path);
 			text.hidden = false;
-			directory.textContent = head;
-			tail.textContent = end;
-			text.title = current.path;
-			text.setAttribute("aria-label", current.path);
-			copyButton.hidden = false;
+			glyph.hidden = false;
 			copyButton.disabled = false;
-			copyButton.title = `Copy path ${current.path}`;
+			api.uiDOM.fitPath(pathText, head, end);
+			copyButton.dataset.tip = "Copy path";
+			copyButton.setAttribute("aria-label", `Copy path ${current.path}`);
 		}
 		function draw() {
 			describe(place);
-			copyButton.setAttribute("aria-label", copyButton.title || "Copy path");
 		}
 		// The words of the confirmation: what was copied, and what is not in that file.
 		function copied(current: ReaderLocation): string {
@@ -286,6 +302,7 @@
 			dispose() {
 				for (const fn of off) fn();
 				off.splice(0);
+				fit.disconnect();
 				line.remove();
 			},
 		};

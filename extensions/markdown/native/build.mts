@@ -26,6 +26,8 @@ import { readSettings } from "../settings.ts";
 export const BUILD_CONTRACT = 1;
 /** Version of the pinned open-request input accepted by native pane mode. */
 export const PANE_OPEN_REQUEST = 1;
+/** Version of the `--project` launch and its page; the extension offers project subjects only when build.json records it. */
+export const PROJECT_OPEN = 1;
 export const BUNDLE_ID = "local.harness.markdown-reader";
 export const APP_NAME = "Markdown Reader.app";
 
@@ -697,6 +699,7 @@ async function install(
 			paneRevision: PANE_REVISION,
 			paneOpenRequest: PANE_OPEN_REQUEST,
 			editorOpen: EDITOR_OPEN,
+			projectOpen: PROJECT_OPEN,
 			paneProtocol: PANE_PROTOCOL,
 			sourceDigest: digest,
 			...(source ? { source } : {}),

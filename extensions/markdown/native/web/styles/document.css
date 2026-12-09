@@ -112,7 +112,8 @@
   .diff-count { font-variant-numeric:tabular-nums;white-space:nowrap; }
   .diff-head .btn-i { width:26px;height:26px; }
   .diff-body { display:grid;gap:12px;padding:14px; }
-  .diff-row { --change-colour:var(--err);border-inline-start:3px solid color-mix(in srgb,var(--change-colour) 60%,var(--line));padding-inline-start:10px;min-width:0; }
+  /* A changed passage is a tinted block, never an edge stripe; its label names removed or added. */
+  .diff-row { --change-colour:var(--err);padding:8px 10px;border-radius:var(--r);background:color-mix(in oklch,var(--change-colour) 8%,var(--paper));min-width:0; }
   .diff-row.added { --change-colour:var(--ok); }
   .diff-label { display:block;margin-bottom:3px;color:var(--ink-2);font:650 12px/1.4 var(--font); }
   .diff-words { white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55; }

@@ -19,6 +19,7 @@ struct SourceVerification {
         defer { try? FileManager.default.removeItem(at: workspace) }
         var checks: [Verification.Check] = []
         var keep: [NSWindow] = []
+        PlaceLineProbe.findings = []
         do {
             if let images { try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true) }
             let store = try VerifyStore(root: workspace.appendingPathComponent("store"))
@@ -28,12 +29,15 @@ struct SourceVerification {
             checks.append(await context.capturedSourceCopy(keep: &keep))
             checks.append(await context.localFileExplicitSave(keep: &keep))
             checks.append(await context.copyPath(images: images, keep: &keep))
+            _ = await context.narrowFileName(keep: &keep)
+            checks.append(await context.placeLineClearsTheText(keep: &keep))
             checks.append(await context.typingCost(keep: &keep))
             checks.append(await context.otherVersionRefused(images: images, keep: &keep))
         } catch {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }
         for window in keep { window.close() }
+        checks.append(PlaceLineProbe.check)
         let pass = checks.allSatisfy(\.pass)
         CheckRunner.emit(["pass": pass, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                           "checks": checks.map(\.json)], to: output)
@@ -121,6 +125,7 @@ extension Context {
     }
 
     func capture(_ model: ReaderModel, _ images: URL?, _ name: String) async -> String {
+        await PlaceLineProbe.run(model.page.webView, "capture " + name)
         guard let images else { return "" }
         _ = await js(model, CheckRunner.settleFrame)
         let configuration = WKSnapshotConfiguration()
@@ -191,6 +196,7 @@ extension Context {
             await appearance(window, dark: true, model)
             let readDark = await capture(model, images, "read-dark")
             await appearance(window, dark: false, model)
+            await PlaceLineProbe.run(model.page.webView, "step read-is-clean-paper")
             checks.append(.init(name: "read-is-clean-paper", pass: readStart.first == "read" && noEditable && menuOK && storeBytes(id).revision == 1,
                 detail: "surface \(readStart); click made nothing editable \(noEditable); page menu \(menu); images \(readImage) \(menuImage) \(readDark)"))
 
@@ -215,6 +221,7 @@ extension Context {
             // The first heading a person sees: below the bar and the place line, not behind them.
             let readTop = await js(model, "const chrome = Math.max(...[document.querySelector('.bar'), document.getElementById('place-line')].filter(e => e && !e.hidden).map(e => e.getBoundingClientRect().bottom)); const d = [...document.querySelectorAll('[data-role=\"document\"] h2')].map(h => [h.textContent.trim(), h.getBoundingClientRect()]).filter(x => x[1].bottom > chrome && x[1].top < 300); return d.length ? d[0][0] : '';") as? String ?? ""
             let positionKept = topLine.contains("Section 12") && readTop == "Section 12"
+            await PlaceLineProbe.run(model.page.webView, "step source-switch-keeps-position")
             checks.append(.init(name: "source-switch-keeps-position", pass: switched && focused == "source-input" && backToRead && positionKept,
                 detail: "Cmd+E to Source \(switched), focus '\(focused)', top Source text '\(topLine)', back to Read \(backToRead), Read top heading '\(readTop)'; images \(sourceImage) \(sourceDark)"))
 
@@ -235,6 +242,7 @@ extension Context {
             _ = await js(model, "await new Promise(r => setTimeout(r, 900)); return true;")
             let untouched = storeBytes(id)
             let noWrite = untouched.revision == 1 && untouched.bytes == Data(original.utf8)
+            await PlaceLineProbe.run(model.page.webView, "step source-typing-writes-only-the-draft")
             checks.append(.init(name: "source-typing-writes-only-the-draft", pass: mirrored && noWrite && dirtyState.element(1) == "true" && dirtyState.element(3) == "Edited, not saved",
                 detail: "exact mirror with CR, LF and CRLF outside the edit \(mirrored); after idle, blur and two view switches the store holds revision \(untouched.revision), original bytes \(noWrite); status \(dirtyState); image \(unsavedImage)"))
 
@@ -246,6 +254,7 @@ extension Context {
             let savedExact = savedBytes.bytes == Data(expected.utf8)
             let savedState = await wait(seconds: 3) { await pageSurface(model).element(1) == "false" } ? await pageSurface(model) : await pageSurface(model)
             let savedImage = await capture(model, images, "source-saved-light")
+            await PlaceLineProbe.run(model.page.webView, "step explicit-save-writes-exact-bytes")
             checks.append(.init(name: "explicit-save-writes-exact-bytes", pass: saved && savedExact && savedState.element(1) == "false",
                 detail: "Cmd+S wrote revision \(savedBytes.revision), bytes exact \(savedExact); status \(savedState); image \(savedImage)"))
 
@@ -268,6 +277,7 @@ extension Context {
             let afterAgent = storeBytes(id)
             let agentState = await pageSurface(model)
             let agentImage = await capture(model, images, "source-agent-edit-light")
+            await PlaceLineProbe.run(model.page.webView, "step agent-edit-in-source-stays-unsaved")
             checks.append(.init(name: "agent-edit-in-source-stays-unsaved", pass: heldResult.status == "busy" && farResult.status == "applied" && agentShown && agentMarked && afterAgent.revision == 2 && agentState.element(1) == "true",
                 detail: "edit over the person's passage \(heldResult.status) \(heldResult.message ?? ""); distant edit \(farResult.status) \(farResult.message ?? ""), shown \(agentShown), marked \(agentMarked); store revision \(afterAgent.revision); status \(agentState); image \(agentImage)"))
 
@@ -281,6 +291,7 @@ extension Context {
             let conflictState = await pageSurface(model)
             let conflictImage = await capture(model, images, "source-conflict-light")
             let outsideKept = storeBytes(id).bytes == Data(outside.utf8) && storeBytes(id).revision == 3
+            await PlaceLineProbe.run(model.page.webView, "step outside-revision-is-a-visible-conflict")
             checks.append(.init(name: "outside-revision-is-a-visible-conflict", pass: conflict && outsideKept && document.session.isDirty,
                 detail: "conflict \(conflict), status \(conflictState), outside revision kept \(outsideKept), draft unsaved \(document.session.isDirty); image \(conflictImage)"))
 
@@ -293,6 +304,7 @@ extension Context {
             await model.close()
             let reopened = retained.map { $0.resumed() }
             let recovered = reopened.map { $0.source == draftSource && $0.savedSource != $0.source } ?? false
+            await PlaceLineProbe.run(model.page.webView, "step close-writes-nothing-and-recovers")
             checks.append(.init(name: "close-writes-nothing-and-recovers", pass: closed && afterClose.revision == 3 && afterClose.bytes == Data(outside.utf8) && recovered,
                 detail: "close confirmed \(closed); store revision \(afterClose.revision), outside bytes kept \(afterClose.bytes == Data(outside.utf8)); reopened draft holds the unsaved text \(recovered)"))
         } catch {
@@ -353,6 +365,7 @@ extension Context {
             let pass = fills && (first["differ"] as? [String])?.isEmpty == true && first["text"] as? Bool == true
                 && heights.count == 2 && abs(heights[0] - heights[1]) < 1 && first["scrollMatch"] as? Bool == true
                 && second["text"] as? Bool == true
+            await PlaceLineProbe.run(model.page.webView, "step sourceAlignment")
             await model.close()
             return .init(name: name, pass: pass, detail: "source \(big.utf8.count) bytes; first \(first); after typing (\(latency)) \(second)")
         } catch { return .init(name: name, pass: false, detail: String(describing: error)) }
@@ -426,6 +439,7 @@ extension Context {
                 let median = totals.isEmpty ? Double.infinity : totals[totals.count / 2]
                 if size == 200_000 { medium = median }
                 rows.append(String(format: "%d bytes: median %.1f ms (input handlers %.1f, field layout %.1f, highlight layout %.1f) over %d keys", source.utf8.count, median, syncs.isEmpty ? -1 : syncs[syncs.count / 2], middle(2), middle(3), totals.count))
+                await PlaceLineProbe.run(model.page.webView, "step source-typing-cost \(size) bytes")
                 await surface.workspace?.closeViews()
                 await model.close()
             } catch { rows.append("\(size): \(error)") }
@@ -457,6 +471,7 @@ extension Context {
             let copied = await wait(seconds: 5) { surface.workspace?.active.map { if case .copy = $0.session.record.destination { true } else { false } } ?? false }
             let original = try Data(contentsOf: store.root.appendingPathComponent("snapshots/\(id)/revisions/1/source.md")) == Data(source.utf8)
             let says = notice.localizedCaseInsensitiveContains("copy")
+            await PlaceLineProbe.run(model.page.webView, "step capturedSourceCopy")
             await surface.workspace?.closeViews()
             await model.close()
             return .init(name: name, pass: copied && original && says, detail: "edit made a copy \(copied); original bytes kept \(original); page names the copy \(says)")
@@ -466,6 +481,112 @@ extension Context {
     /// Copy path puts the exact absolute path on the check pasteboard (never the person's), for a
     /// file and for a stored revision; says when unsaved edits are not in that file; and stays
     /// disabled for a draft that was never saved.
+    /// The place line never covers text: at narrow, wide and short sizes the first Read block and
+    /// the Source field start at or below its bottom, and a notice does not overlap it.
+    func placeLineClearsTheText(keep: inout [NSWindow]) async -> Verification.Check {
+        let name = "place-line-clears-the-text"
+        do {
+            let file = workspace.appendingPathComponent("a document whose long name wraps the place line.md")
+            try Data("# First heading\n\nThe first paragraph.\n\n## Second\n\nMore text.\n".utf8).write(to: file)
+            let state = ReadingStateStore(directory: nil)
+            let model = ReaderModel(reference: .file(path: FileAccess.canonicalPath(file.path)), platform: CheckRunner.platform(), state: state)
+            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("place-line-drafts"))
+            defer { withExtendedLifetime(surface) {} }
+            let window = CheckRunner.offscreenWindow(page: model.page, width: 820, height: 700, focused: true)
+            keep.append(window)
+            await model.open(origin: nil)
+            _ = await wait(seconds: 8) { model.phase == .ready }
+            do { try await CheckRunner.preparePageForCheck(model) } catch {
+                return .init(name: name, pass: false, detail: "\(error); phase \(model.phase); failure \(model.failure ?? "none")")
+            }
+            window.makeFirstResponder(model.page.webView)
+            let input = PageInput(window: window, model: model, context: self)
+            let placeBottom = "const l = document.getElementById('place-line'); if (!l || l.hidden || !l.getClientRects().length) return -1; return l.getBoundingClientRect().bottom;"
+            func measure(_ body: String) async -> [Double] { await js(model, body) as? [Double] ?? [] }
+            var pass = true
+            var details: [String] = []
+            for (width, height) in [(420.0, 700.0), (820.0, 700.0), (820.0, 260.0)] {
+                window.setContentSize(NSSize(width: width, height: height))
+                model.page.webView.frame = NSRect(x: 0, y: 0, width: width, height: height)
+                _ = await js(model, "await new Promise(r => setTimeout(r, 300)); return true;")
+                if await pageSurface(model).first != "read" {
+                    await input.command(14, "e")
+                    _ = await wait(seconds: 3) { await pageSurface(model).first == "read" }
+                }
+                await PlaceLineProbe.run(model.page.webView, "step place-line-clears-the-text \(Int(width))×\(Int(height)) read")
+                let read = await measure("""
+                const b = (() => { \(placeBottom) })();
+                const first = document.querySelector('[data-role="document"]')?.querySelector('h1, h2, p, ul, ol, pre, blockquote, table');
+                return [b, first ? first.getBoundingClientRect().top : -1];
+                """)
+                _ = try? await model.sendEnvelope(["v": ReaderBridgeCodec.envelopeVersion, "type": "notice", "tone": "info", "text": "A notice for the place-line check.", "actions": []])
+                _ = await js(model, "await new Promise(r => setTimeout(r, 200)); return true;")
+                let overlap = await measure("""
+                const l = document.getElementById('place-line'); if (!l || l.hidden) return [0];
+                const p = l.getBoundingClientRect();
+                const hits = [...document.querySelectorAll('[data-role="notice"]')].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect())
+                  .filter(r => r.top < p.bottom - 0.5 && r.bottom > p.top + 0.5 && r.left < p.right && r.right > p.left);
+                return [hits.length];
+                """)
+                await input.command(14, "e")
+                let switched = await wait(seconds: 3) { await pageSurface(model).first == "source" }
+                let source = await measure("""
+                const b = (() => { \(placeBottom) })(); const f = document.getElementById('source-input');
+                return [b, f ? f.getBoundingClientRect().top : -1];
+                """)
+                await input.command(14, "e")
+                _ = await wait(seconds: 3) { await pageSurface(model).first == "read" }
+                await PlaceLineProbe.run(model.page.webView, "step place-line-clears-the-text \(Int(width))×\(Int(height)) source")
+                let readOK = read.count == 2 && read[0] > 0 && read[1] >= read[0] - 0.5
+                let sourceOK = switched && source.count == 2 && source[0] > 0 && source[1] >= source[0] - 0.5
+                let noticeOK = overlap == [0]
+                pass = pass && readOK && sourceOK && noticeOK
+                details.append("\(Int(width))×\(Int(height)): place line bottom \(read.first ?? -1), Read block top \(read.last ?? -1) \(readOK ? "ok" : "covered"); Source field top \(source.last ?? -1) \(sourceOK ? "ok" : "covered"); notices over the place line \(overlap.first ?? -1)")
+            }
+            await model.close()
+            return .init(name: name, pass: pass, detail: details.joined(separator: " | "))
+        } catch {
+            return .init(name: name, pass: false, detail: String(describing: error))
+        }
+    }
+
+    /// A deep path with a long file name in a line too narrow for its last two components: the
+    /// place line keeps the file name and gives way from the start of the tail. The probe records
+    /// the result for `place-line-keeps-the-file-name`.
+    @discardableResult
+    func narrowFileName(keep: inout [NSWindow]) async -> String {
+        let fileName = "a-really-long-module-name-for-the-check.md"
+        do {
+            // The check's private folder has a long generated name, so the last two components
+            // do not fit the narrow line together.
+            let file = workspace.appendingPathComponent(fileName)
+            try Data("# Narrow\n\nText.\n".utf8).write(to: file)
+            let state = ReadingStateStore(directory: nil)
+            let model = ReaderModel(reference: .file(path: FileAccess.canonicalPath(file.path)), platform: CheckRunner.platform(), state: state)
+            let surface = ReaderSurface(model: model, state: state, chrome: "pane", draftDirectory: workspace.appendingPathComponent("narrow-drafts"))
+            defer { withExtendedLifetime(surface) {} }
+            let window = CheckRunner.offscreenWindow(page: model.page, width: 820, height: 700, focused: true)
+            keep.append(window)
+            await model.open(origin: nil)
+            _ = await wait(seconds: 8) { model.phase == .ready }
+            window.setContentSize(NSSize(width: 420, height: 700))
+            model.page.webView.frame = NSRect(x: 0, y: 0, width: 420, height: 700)
+            do { try await CheckRunner.preparePageForCheck(model) } catch {
+                throw CheckRunner.CheckError.unavailable("\(error); phase \(model.phase); failure \(model.failure ?? "none"); page ready \(model.page.isReady)")
+            }
+            _ = await js(model, "await new Promise(r => setTimeout(r, 300)); return true;")
+            let read = await PlaceLineProbe.run(model.page.webView, "narrow 420 read", narrowName: fileName)
+            await model.sendCommand("showSource")
+            _ = await wait(seconds: 3) { await pageSurface(model).first == "source" }
+            let source = await PlaceLineProbe.run(model.page.webView, "narrow 420 source", narrowName: fileName)
+            await model.close()
+            return "narrow 420: read \(read.pass) (\(read.values)); source \(source.pass) (\(source.values))"
+        } catch {
+            PlaceLineProbe.findings.append(.init(label: "narrow 420", shown: false, pass: false, values: String(describing: error)))
+            return "narrow 420: \(error)"
+        }
+    }
+
     func copyPath(images: URL?, keep: inout [NSWindow]) async -> Verification.Check {
         let name = "copy-path-names-the-exact-file"
         let pasteboard = CheckRunner.checkPasteboard
@@ -498,6 +619,14 @@ extension Context {
             let fileOK = filePath == FileAccess.canonicalPath(file.path) && fileNotice.contains("Copied path") && focusBefore == focusAfter
             pass = pass && fileOK
             details.append("file: \(filePath ?? "nil") ok \(fileOK), focus kept \(focusBefore == focusAfter)")
+            // An elided path reads as one path: the folders end in "…" right against the file name.
+            let joint = await js(fileModel, """
+                const d = document.querySelector('#location .dir'), t = document.querySelector('#location .tail');
+                return d && t ? [d.textContent.endsWith('…') ? 1 : 0, t.getBoundingClientRect().left - d.getBoundingClientRect().right] : [];
+                """) as? [Double] ?? []
+            let jointOK = joint.count == 2 && joint[0] == 1 && abs(joint[1]) < 1
+            pass = pass && jointOK
+            details.append("elided folders meet the name \(jointOK) \(joint)")
             let header = await capture(fileModel, images, "header-copy-path-light")
             details.append("image \(header)")
             await fileModel.close()
@@ -528,6 +657,7 @@ extension Context {
             let dirtyOK = dirtyPath == expected && dirtyNotice.contains("Unsaved edits are not in that file")
             pass = pass && dirtyOK
             details.append("unsaved: same path \(dirtyPath == expected), wording \(dirtyOK)")
+            await PlaceLineProbe.run(model.page.webView, "step copyPath revision")
             await surface.workspace?.closeViews()
             await model.close()
 
@@ -544,6 +674,7 @@ extension Context {
             let scratchOK = disabled == [true, true, true]
             pass = pass && scratchOK
             details.append("scratchpad disabled, visible, reason: \(disabled)")
+            await PlaceLineProbe.run(scratchModel.page.webView, "step copyPath scratchpad")
             await editor.closeViews()
             await scratchModel.close()
             return .init(name: name, pass: pass, detail: details.joined(separator: "; "))
@@ -580,6 +711,7 @@ extension Context {
             let clicked = await input.click(selector: "#b-save")
             let after = await wait(seconds: 5) { (try? Data(contentsOf: file)) == Data(expected.utf8) }
             let words = await pageSurface(model)
+            await PlaceLineProbe.run(model.page.webView, "step localFileExplicitSave")
             await editor.closeViews()
             await model.close()
             return .init(name: name, pass: before && clicked && after, detail: "file unchanged before Save \(before); Save control clicked \(clicked); exact bytes after Save \(after); page \(words)")
@@ -589,4 +721,90 @@ extension Context {
 
 private extension Array {
     func element(_ index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+/// One probe of the place line, shared by the Source and project checks and run at every capture
+/// and step: the file name stays whole and visible. A state passes when neither the tail nor the
+/// path overflows and the tail ends before the copy glyph. While folders are shown, the tail is
+/// the whole last two components and meets the folders without a gap. A narrow state, where the
+/// tail itself gives way, starts with "…" and keeps the file name.
+@MainActor
+enum PlaceLineProbe {
+    static let script = """
+    const probe = (() => {
+    const t=document.querySelector('#location .tail'), d=document.querySelector('#location .dir'), g=document.querySelector('#b-copy-path .copy-glyph'), p=document.querySelector('#location');
+    if(!t||!p||p.closest('[hidden]')) return null;
+    const tr=t.getBoundingClientRect(), gr=g&&!g.hidden?g.getBoundingClientRect():null;
+    return {name:t.textContent, overflowTail:t.scrollWidth>t.clientWidth, overflowPath:p.scrollWidth>p.clientWidth, beforeGlyph:!gr||tr.right<=gr.left+0.5, joint:d&&d.textContent?Math.abs(tr.left-d.getBoundingClientRect().right):0, folders:d?d.textContent:''};
+    })();
+    if (!probe) return null;
+    const t = document.querySelector('#location .tail'), p = document.querySelector('#location'), g = document.querySelector('#b-copy-path .copy-glyph');
+    probe.full = t.dataset.full ?? '';
+    probe.tailRight = t.getBoundingClientRect().right; probe.glyphLeft = g ? g.getBoundingClientRect().left : -1;
+    probe.pathWidth = p.clientWidth; probe.pathScroll = p.scrollWidth;
+    probe.glyphShown = !!g && !g.hidden && g.getBoundingClientRect().width > 0;
+    return probe;
+    """
+
+    struct Finding {
+        var label: String
+        var shown: Bool
+        var pass: Bool
+        var values: String
+    }
+
+    static var findings: [Finding] = []
+
+    /// Probes the place line of a page. `narrowName` names the file of a state where the line is
+    /// too narrow for the last two components.
+    @discardableResult
+    static func run(_ view: WKWebView, _ label: String, narrowName: String? = nil) async -> Finding {
+        _ = try? await view.callAsyncJavaScript(CheckRunner.settleFrame, arguments: [:], in: nil, contentWorld: .page)
+        guard let value = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] else {
+            let finding = Finding(label: label, shown: false, pass: narrowName == nil, values: "place line not shown")
+            findings.append(finding)
+            return finding
+        }
+        var (pass, values) = judge(value, narrowName: narrowName)
+        if !pass {
+            // Whether the state settles later: the failure stands, since the capture saw it.
+            _ = try? await view.callAsyncJavaScript("await new Promise(r => setTimeout(r, 500)); return true;", arguments: [:], in: nil, contentWorld: .page)
+            if let later = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] {
+                let settled = judge(later, narrowName: narrowName)
+                values += "; 500 ms later \(settled.0 ? "passes" : "still fails"): \(settled.1)"
+            }
+        }
+        let finding = Finding(label: label, shown: true, pass: pass, values: values)
+        findings.append(finding)
+        return finding
+    }
+
+    private static func judge(_ value: [String: Any], narrowName: String?) -> (Bool, String) {
+        let name = value["name"] as? String ?? "", full = value["full"] as? String ?? ""
+        let folders = value["folders"] as? String ?? ""
+        let joint = (value["joint"] as? NSNumber)?.doubleValue ?? 99
+        let overflowTail = value["overflowTail"] as? Bool ?? true, overflowPath = value["overflowPath"] as? Bool ?? true
+        // A glyph that is not displayed has an empty box at the origin and covers nothing.
+        let glyphShown = value["glyphShown"] as? Bool ?? true
+        let beforeGlyph = value["beforeGlyph"] as? Bool ?? false
+        var pass = !overflowTail && !overflowPath && (beforeGlyph || !glyphShown)
+        if !folders.isEmpty { pass = pass && !name.hasPrefix("…") && name == full && joint < 1 }
+        if let narrowName { pass = pass && name.hasPrefix("…") && name.hasSuffix(narrowName) }
+        func number(_ key: String) -> String { String(format: "%.1f", (value[key] as? NSNumber)?.doubleValue ?? -1) }
+        let values = "name \"\(name)\" (full \"\(full)\"), folders \"\(folders)\", overflowTail \(overflowTail), overflowPath \(overflowPath), beforeGlyph \(beforeGlyph) (glyph shown \(glyphShown)), joint \(String(format: "%.2f", joint)); tail right \(number("tailRight")), glyph left \(number("glyphLeft")), path client \(number("pathWidth")) scroll \(number("pathScroll"))"
+        return (pass, values)
+    }
+
+    /// The mode's check over every probed state. It also needs a narrow state and some shown
+    /// states, so that a probe that never ran cannot pass.
+    static var check: Verification.Check {
+        let failed = findings.filter { !$0.pass }
+        let shown = findings.filter(\.shown).count
+        let narrow = findings.filter { $0.label.contains("narrow") && $0.shown }.count
+        let samples = (failed.isEmpty ? findings.filter { $0.label.contains("narrow") } : failed).prefix(12)
+            .map { "\($0.label): \($0.values)" }
+        return .init(name: "place-line-keeps-the-file-name", pass: failed.isEmpty && shown > 0 && narrow > 0,
+                     detail: "\(findings.count) states probed, \(shown) with the place line shown, \(narrow) narrow, \(failed.count) failed. "
+                        + samples.joined(separator: " | "))
+    }
 }

@@ -46,11 +46,20 @@ test("chunk starts follow blank lines and fences, and the chunks keep the exact 
 	);
 	assert.equal(
 		code
-			.filter((t) => t.kind.split(" ")[0] === "code")
+			.filter((t) => t.kind.split(" ")[0] === "code-block")
 			.map((t) => t.text)
 			.join(""),
 		"const a = 1\n",
-		"the body is code",
+		"the body is a code block, not inline code",
+	);
+	const inline = sourceLayout.tokenize("A `span` here.\n", false);
+	assert.equal(
+		inline
+			.filter((t) => t.kind === "code")
+			.map((t) => t.text)
+			.join("|"),
+		"span",
+		"an inline span keeps the inline code kind",
 	);
 	assert.ok(
 		code.some((t) => t.kind.includes("syn-")),

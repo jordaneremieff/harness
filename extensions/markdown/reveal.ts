@@ -9,7 +9,8 @@ import { type LiveConfig, PANE_PROTOCOL } from "./live-protocol.ts";
 import { liveArguments } from "./live-launch.ts";
 import { MarkdownStore, type StoredDocument } from "./store.ts";
 import { responseSnapshotWrite, type ResponseSnapshot } from "./responses.ts";
-import { editorCommand, paneRequestCommand, type EditorOpenIntent } from "./pane-command.ts";
+import { editorCommand, paneRequestCommand, projectCommand, type EditorOpenIntent } from "./pane-command.ts";
+import { type ProjectSubject, projectArguments } from "./project.ts";
 const PACKAGE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BUILD_REMEDY = "Run node extensions/markdown/native/build.mts with this client's Markdown app setting.";
 /** `newlySaved` is true only when this action wrote the revision; otherwise the document already existed. */
@@ -520,6 +521,45 @@ async function editorLaunchNotice(
 				? "Rex created the editor pane. Editor focus and readiness are not yet confirmed."
 				: "The editor window launch was requested. Editor focus and readiness are not yet confirmed.",
 	};
+}
+/** Shows a folder's files or changes in the reader, in a pane beside the session or in a window. */
+export async function openProject(
+	subject: ProjectSubject,
+	signal: AbortSignal,
+	options: EditorRevealOptions = {},
+): Promise<string> {
+	const processRuntime = options.runtime ?? runtime;
+	signal.throwIfAborted();
+	const settings = readSettings({ agentDir: getAgentDir() }).values;
+	const presentation = options.presentation ?? "pane";
+	if (options.live && (await appStatus(settings.app, presentation, true)))
+		throw new Error(`The installed app cannot connect to the invoking conversation. ${BUILD_REMEDY}`);
+	const origin = await captureOrigin(signal, processRuntime);
+	const command = projectCommand(settings.app, settings.dir, presentation, projectArguments(subject), origin);
+	if ("showUnavailable" in command) throw new Error(command.showUnavailable);
+	const what = subject.view === "changes" ? "changes" : "files";
+	if (presentation === "pane") {
+		const notice = await launchEditorPane(command.show, origin, signal, processRuntime, options.live);
+		if (notice) {
+			options.level?.("warning");
+			return notice;
+		}
+		return `Rex created a reader pane for the project ${what}. Readiness is not yet confirmed.`;
+	}
+	const launch = await liveArguments(command.show, options.live, { origin: "operator" });
+	try {
+		signal.throwIfAborted();
+		await processRuntime.run("/usr/bin/open", ["-n", "-a", settings.app, "--args", ...launch.argv.slice(1)], {
+			timeout: 5000,
+			maxBuffer: 8192,
+			signal,
+		});
+		signal.throwIfAborted();
+	} catch (error) {
+		await launch.remove();
+		throw error;
+	}
+	return `The reader window for the project ${what} was requested. Readiness is not yet confirmed.`;
 }
 /** Explicit client-local editor actions; none starts model work or sends conversation text. */
 export async function openScratchpad(signal: AbortSignal, options: EditorRevealOptions = {}): Promise<string> {

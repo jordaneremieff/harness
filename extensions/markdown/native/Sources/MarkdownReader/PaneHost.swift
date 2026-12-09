@@ -40,6 +40,10 @@ final class PaneHost {
     private var window: PaneWindow { overlay.window }
     private var content: PaneContentView { overlay.content }
     private var surface: ReaderSurface?
+    /// The project that a `--project` pane shows; set before `start`.
+    var project: ProjectSubject?
+    var projectOrigin: LaunchOrigin?
+    private var container: ProjectContainer? { surface?.projectContainer }
     private var ending = false
     private var initialConnectionDeadline: Task<Void, Never>?
     private var bootFailure: String?
@@ -77,7 +81,10 @@ final class PaneHost {
         }
         observePhase()
         if let workspace { connect(workspace) }
-        if workspace == nil || workspace?.reading === model {
+        if let project {
+            let container = container
+            Task { await container?.showProject(project) }
+        } else if workspace == nil || workspace?.reading === model {
             Task { await model.open(revision: revision, digest: digest, origin: origin) }
         }
         return window
@@ -97,7 +104,16 @@ final class PaneHost {
             self.connect(workspace)
             self.onWorkspaceChange?(self.window, workspace)
         }
-        content.addSubview(next)
+        if project != nil {
+            let projectSurface = ProjectSurface(state: state, platform: model.platform, chrome: "pane", stateDirectory: AppDelegate.stateDirectory())
+            projectSurface.live = workspace?.collaboration != nil
+            projectSurface.origin = projectOrigin
+            let container = ProjectContainer(document: next, project: projectSurface)
+            container.frame = content.bounds
+            content.addSubview(container)
+        } else {
+            content.addSubview(next)
+        }
         surface = next
     }
 
@@ -157,6 +173,7 @@ final class PaneHost {
             return
         }
         guard let workspace = workspace ?? surface?.ensureWorkspace() else { return }
+        container?.showDocument(fromProject: true)
         opening = true; message = "Opening \(document)…"
         Task { @MainActor in
             let result = await workspace.readStored(document, followsLatest: true)
@@ -226,7 +243,10 @@ final class PaneHost {
 
     private func draw() {
         let shown = displayedReader
-        let title = displayedDraft?.session.record.displayTitle ?? shown?.displayTitle ?? (workspace != nil ? "Markdown Workspace" : "Opening the document")
+        var title = displayedDraft?.session.record.displayTitle ?? shown?.displayTitle ?? (workspace != nil ? "Markdown Workspace" : "Opening the document")
+        if let container, container.showingProject, let root = container.project.subject?.root ?? project?.root {
+            title = "Project " + (root as NSString).lastPathComponent
+        }
         var status: String
         switch anchor.status {
         case .placed(let shown) where !shown.coveredEntirely: status = "Shown in the reader window over this pane."

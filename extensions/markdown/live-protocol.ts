@@ -17,12 +17,27 @@ export interface LiveConfig {
 	hostPid: number;
 	[LIVE_LIFETIME]?: AbortSignal;
 }
+/** A project subject as the bridge sends it to native: the root is canonical; revisions are as typed. */
+export interface LiveProjectSubject {
+	root: string;
+	view: "files" | "changes";
+	path?: string;
+	line?: number;
+	compare?: string;
+}
 export interface LiveBinding {
 	workspace: string;
 	document: string;
 }
+/** The resolved subject of a pane that shows a project: revisions are full commit ids. */
+export interface LiveProjectView {
+	root: string;
+	view: "files" | "changes";
+	path?: string;
+	compare?: { kind: string; rev?: string; base?: string; head?: string };
+}
 export interface LivePaneView {
-	kind: "published" | "response" | "file" | "scratchpad" | "copy" | "local-file" | "loading";
+	kind: "published" | "response" | "file" | "scratchpad" | "copy" | "local-file" | "loading" | "project";
 	title: string;
 	mode: "reading" | "writing";
 	dirty: boolean;
@@ -32,6 +47,7 @@ export interface LivePaneView {
 	documentId?: string;
 	revision?: number;
 	digest?: string;
+	project?: LiveProjectView;
 }
 export interface LivePane extends LiveBinding {
 	handle: string;
@@ -65,6 +81,7 @@ export type LiveAction =
 			digest?: string;
 			currentRevision?: number;
 	  }
+	| { op: "navigate"; project: LiveProjectSubject }
 	| { op: "apply"; operationId: string; baseGeneration: number; baseDigest: string; edits: LiveEdit[] }
 	| { op: "claim"; baseGeneration: number; baseDigest: string; ranges: LiveRange[]; label?: string }
 	| { op: "release"; claimId: string };
@@ -142,7 +159,7 @@ export function readLiveView(value: unknown): LivePaneView {
 	if (!isRecord(value)) invalidField("view");
 	if (
 		typeof value.kind !== "string" ||
-		!["published", "response", "file", "scratchpad", "copy", "local-file", "loading"].includes(value.kind)
+		!["published", "response", "file", "scratchpad", "copy", "local-file", "loading", "project"].includes(value.kind)
 	)
 		invalidField("view.kind");
 	if (!oneLine(value.title, 1024)) invalidField("view.title");
@@ -158,7 +175,37 @@ export function readLiveView(value: unknown): LivePaneView {
 		conflict: value.conflict,
 		...(typeof value.follows === "boolean" && { follows: value.follows }),
 		...readStoredView(value),
+		...(value.kind === "project" && { project: readProjectView(value.project) }),
 	};
+}
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+function readProjectView(value: unknown): LiveProjectView {
+	if (!isRecord(value)) invalidField("view.project");
+	if (!oneLine(value.root, 4096) || !value.root.startsWith("/")) invalidField("view.project.root");
+	if (value.view !== "files" && value.view !== "changes") invalidField("view.project.view");
+	if (value.path !== undefined && !oneLine(value.path, 4096)) invalidField("view.project.path");
+	return {
+		root: value.root,
+		view: value.view,
+		...(value.path !== undefined && { path: value.path as string }),
+		...(value.compare !== undefined && { compare: readProjectCompare(value.compare) }),
+	};
+}
+function readProjectCompare(compare: unknown): NonNullable<LiveProjectView["compare"]> {
+	if (
+		!isRecord(compare) ||
+		!["uncommitted", "staged", "unstaged", "commit", "range", "branch"].includes(String(compare.kind))
+	)
+		invalidField("view.project.compare");
+	const ids: Record<string, string> = {};
+	for (const key of ["rev", "base", "head"] as const) {
+		const id = compare[key];
+		if (id === undefined) continue;
+		if (typeof id !== "string" || !COMMIT.test(id))
+			invalidField(`view.project.compare.${key}`, "expected a full commit id");
+		ids[key] = id;
+	}
+	return { kind: String(compare.kind), ...ids };
 }
 export function readLiveConfig(value: unknown): LiveConfig {
 	if (
@@ -222,6 +269,7 @@ function readLiveClaim(value: Record<string, unknown>): Extract<LiveAction, { op
 	};
 }
 function readNavigation(value: Record<string, unknown>): Extract<LiveAction, { op: "navigate" }> {
+	if (value.project !== undefined) return { op: "navigate", project: readProjectSubject(value.project) };
 	if (
 		!storeId(value.storeId) ||
 		!documentId(value.documentId) ||
@@ -237,6 +285,25 @@ function readNavigation(value: Record<string, unknown>): Extract<LiveAction, { o
 		documentId: value.documentId,
 		...(value.revision !== undefined && { revision: value.revision as number, digest: value.digest as string }),
 		...(value.currentRevision !== undefined && { currentRevision: value.currentRevision as number }),
+	};
+}
+function readProjectSubject(value: unknown): LiveProjectSubject {
+	if (
+		!isRecord(value) ||
+		!oneLine(value.root, 4096) ||
+		!value.root.startsWith("/") ||
+		(value.view !== "files" && value.view !== "changes") ||
+		(value.path !== undefined && !oneLine(value.path, 4096)) ||
+		(value.line !== undefined && (!generation(value.line) || value.line < 1)) ||
+		(value.compare !== undefined && !oneLine(value.compare, 512))
+	)
+		throw new Error("Navigation to a project requires an absolute root and a view.");
+	return {
+		root: value.root,
+		view: value.view,
+		...(value.path !== undefined && { path: value.path as string }),
+		...(value.line !== undefined && { line: value.line as number }),
+		...(value.compare !== undefined && { compare: value.compare as string }),
 	};
 }
 export function readLiveAction(value: unknown): LiveAction {
@@ -295,6 +362,13 @@ function readNavigationResult(
 	const binding = readLiveBinding(value);
 	const view = readLiveView(value.view);
 	if (value.handle !== liveHandle(binding)) invalidField("handle");
+	if ("project" in action) {
+		// The rendered project must be the requested root and view; revisions resolve natively.
+		if (view.kind !== "project" || view.project?.root !== action.project.root)
+			invalidField("view.project", "expected the requested project");
+		if (view.project.view !== action.project.view) invalidField("view.project.view");
+		return { status: "navigated", ...binding, handle: value.handle, view };
+	}
 	if (!["published", "response", "file"].includes(view.kind)) invalidField("view.kind", "expected a stored document");
 	if (view.mode === "writing" && !sameCurrentWritingView(binding, view, action))
 		invalidField("view.mode", "expected reading or the same current published editor");
@@ -305,7 +379,8 @@ function readNavigationResult(
 	checkNavigationRevision(view, action);
 	return { status: "navigated", ...binding, handle: value.handle, view };
 }
-function checkNavigationRevision(view: LivePaneView, action: Extract<LiveAction, { op: "navigate" }>): void {
+type StoredNavigation = Extract<LiveAction, { op: "navigate"; storeId: string }>;
+function checkNavigationRevision(view: LivePaneView, action: StoredNavigation): void {
 	if (
 		!view.revision ||
 		(action.revision !== undefined && action.revision !== view.revision) ||
@@ -319,7 +394,7 @@ function checkNavigationRevision(view: LivePaneView, action: Extract<LiveAction,
 function sameCurrentWritingView(
 	binding: LiveBinding,
 	view: LivePaneView,
-	action: Extract<LiveAction, { op: "navigate" }> & Partial<LiveBinding>,
+	action: StoredNavigation & Partial<LiveBinding>,
 ): boolean {
 	return (
 		action.revision === undefined &&

@@ -58,6 +58,9 @@ public final class ReaderModel {
     public var live = false
     @ObservationIgnored private var draftIdentity: UUID?
     @ObservationIgnored private var metadata: [String: Any] = [:]
+    /// The label of the bar's Back control while the shown document was opened from another
+    /// view of this window, such as a project. Nil hides the control.
+    @ObservationIgnored public var backLabel: String?
     @ObservationIgnored private var sentBlockKeys: Set<String> = []
     @ObservationIgnored private var requestedSourceGeneration: UInt64 = 0
     @ObservationIgnored private var mirrorSequence = 0
@@ -533,6 +536,7 @@ public final class ReaderModel {
         ]
         if !isDraft { meta["location"] = Self.location(snapshot) }
         meta = mergedMetadata(meta, override: metadata)
+        if let backLabel { meta["back"] = ["label": backLabel] } else { meta.removeValue(forKey: "back") }
         let headings: [[String: Any]] = rendered.outline.map { heading in
             ["level": heading.level, "text": heading.title, "anchor": heading.id,
              "start": rendered.blocks.first(where: { $0.html.contains("id=\"" + heading.id + "\"") })?.start ?? 0]
@@ -646,6 +650,9 @@ public final class ReaderModel {
         case .edits, .agentRefused, .prompt:
             guard page.onMessage != nil else { throw ReaderBridgeError.invalid("No edit or prompt owner") }
             return nil
+        case .projectTree, .projectFile, .projectCompare, .projectDiff, .projectToken, .projectLog, .projectOpenFile,
+             .projectReviewed, .projectSetReviewed:
+            throw ReaderBridgeError.invalid("A document page has no project")
         }
     }
 

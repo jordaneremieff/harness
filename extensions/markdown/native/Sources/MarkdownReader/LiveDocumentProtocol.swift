@@ -25,8 +25,59 @@ struct LivePaneView: Codable, Equatable, Sendable {
     var documentId: String?
     var revision: Int?
     var digest: String?
+    /// Set only for a project view, which carries no stored document identity.
+    var project: LiveProjectView?
 
     static let loading = Self(kind: "loading", title: "Opening document", mode: "reading", dirty: false, conflict: false)
+}
+
+/// The comparison of a project view or navigation: a kind and, once resolved, full ids.
+struct LiveProjectCompare: Codable, Equatable, Sendable {
+    var kind: String
+    var rev: String?
+    var base: String?
+    var head: String?
+
+    init(_ compare: ProjectCompare) {
+        kind = compare.kind
+        switch compare {
+        case .commit(let value): rev = value
+        case .range(let a, let b), .branch(let a, let b): base = a; head = b
+        default: break
+        }
+    }
+
+    var compare: ProjectCompare? {
+        var fields: [String: Any] = ["kind": kind]
+        fields["rev"] = rev; fields["base"] = base; fields["head"] = head
+        return ProjectCompare(json: fields)
+    }
+}
+
+struct LiveProjectView: Codable, Equatable, Sendable {
+    var root: String
+    var view: String
+    var path: String?
+    var compare: LiveProjectCompare?
+}
+
+/// A project subject that a navigation names.
+struct LiveProjectSubject: Codable, Sendable {
+    var root: String
+    var view: String?
+    var path: String?
+    var line: Int?
+    var compare: LiveProjectCompare?
+
+    var subject: ProjectSubject? {
+        var fields: [String: Any] = ["root": root]
+        fields["view"] = view; fields["path"] = path; fields["line"] = line
+        if let compare {
+            guard let parsed = compare.compare else { return nil }
+            fields["compare"] = parsed.json
+        }
+        return ProjectSubject(json: fields)
+    }
 }
 
 struct LiveCommand: Codable, Sendable {
@@ -50,6 +101,7 @@ struct LiveCommand: Codable, Sendable {
     var commentState: String?
     var expectedVersion: Int?
     var offset: Int?
+    var project: LiveProjectSubject?
 }
 
 struct LiveAssetIdentity: Codable, Sendable { var reference: String; var digest: String }
@@ -289,6 +341,7 @@ extension EditorWorkspace {
 
     /// Never describe a selected model as a visible page before WebKit accepts it.
     var livePaneView: LivePaneView {
+        if let projectView { return projectView }
         guard webReady, let key = logicalDocumentKey, let model = webHostModel,
               model.page.documentReady, let presentation = model.page.presentation,
               presentation == model.displayedPresentation, model.page.documentKey == key.uuidString else { return .loading }
@@ -397,7 +450,28 @@ extension EditorWorkspace {
             return LiveResult(status: "closed", message: "This document handle is no longer active.")
         }
         expireClaims()
+        if command.op == "navigate", let target = command.project {
+            guard let subject = target.subject else { return LiveResult(status: "error", message: "The project subject is invalid.") }
+            guard let onProjectNavigate else { return LiveResult(status: "error", message: "This reader cannot show a project.") }
+            return await onProjectNavigate(subject)
+        }
+        if command.op == "navigate", projectView != nil {
+            // The document page becomes visible first, so that it renders; a failed navigation
+            // returns to the project.
+            let previous = projectView
+            onLeaveProject?()
+            projectView = nil
+            let result = await navigateLive(command)
+            if result.status != "navigated", let previous, let onReturnToProject {
+                onReturnToProject()
+                projectView = previous
+            }
+            return result
+        }
         if command.op == "navigate" { return await navigateLive(command) }
+        if projectView != nil {
+            return LiveResult(status: "error", message: "This pane shows a project. Navigate to a document before reading or editing.")
+        }
         guard !libraryVisible, publishedLibrary == nil else { return LiveResult(status: "busy", message: "Select a document first.") }
         if command.op == "release" {
             guard let claim = command.claimId, let value = liveClaims[claim], value.document == liveDocumentID else {

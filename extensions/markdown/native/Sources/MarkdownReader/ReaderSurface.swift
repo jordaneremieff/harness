@@ -12,6 +12,8 @@ final class ReaderSurface: NSView {
     private(set) var workspace: EditorWorkspace?
     var onWorkspace: ((EditorWorkspace) -> Void)?
     var onReturnFocus: (() -> Void)?
+    /// Returns to the project that opened this document; false when no project did.
+    var projectBack: (() -> Bool)?
     private var pendingAgent: (id: String, attempt: UUID, deadline: Task<Void, Never>, finish: (WebAgentApplyResult) -> Void)?
     private var observedDocument: UUID?
     private weak var displayedDraft: WorkingDocument?
@@ -144,6 +146,12 @@ final class ReaderSurface: NSView {
             if previousKey != workspace.logicalDocumentKey { workspace.collaboration?.bind(document: workspace.liveDocumentID) }
         }
         workspace.drainPageChanges = { [weak self] in await self?.waitForPendingChanges() }
+        workspace.onProjectNavigate = { [weak self] subject in
+            guard let self else { return LiveResult(status: "closed", message: "The reader closed.") }
+            return await self.navigateProject(subject)
+        }
+        workspace.onLeaveProject = { [weak self] in self?.projectContainer?.showDocument(fromProject: false) }
+        workspace.onReturnToProject = { [weak self] in self?.projectContainer?.returnToProject() }
         workspace.pauseWindowInput = { [weak self] in
             guard let window = self?.window else { return nil }
             // Stop new input to this window between the final page flush and teardown without changing focus.
@@ -438,7 +446,11 @@ final class ReaderSurface: NSView {
 
     private func command(_ name: String, args: [String: Any]) async throws -> [String: Any] {
         switch name {
+        case "back":
+            // The bar's Back control of a document that a project opened.
+            guard projectBack?() == true else { throw BridgeFailure.invalid }
         case "returnFocus":
+            if projectBack?() == true { break }
             if let onReturnFocus { onReturnFocus() } else { await model.returnToTerminal() }
         case "openLink":
             guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw BridgeFailure.invalid }
@@ -604,6 +616,7 @@ final class ReaderSurface: NSView {
         case .copy(let base): result["copyOf"] = base.document; result["location"] = ReaderModel.unsavedLocation
         case .scratchpad: result["location"] = ReaderModel.unsavedLocation
         }
+        if let label = model.backLabel { result["back"] = ["label": label] }
         result.merge(["documentId": id, "kind": kind, "title": record.displayTitle,
             "shortId": String(id.prefix(12)), "digest": Digest.sha256(Data(record.source.utf8)),
             "revisions": [], "provenance": "", "capturedSource": false], uniquingKeysWith: { _, new in new })

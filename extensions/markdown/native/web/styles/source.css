@@ -43,11 +43,14 @@
   /* Read sets headings apart by size and weight, which the layer cannot use, so Source gives the
      heading text a role colour of its own. */
   .source-highlight .heading { color: var(--syn-key); }
-  .source-highlight .bold { color: var(--heading); }
+  /* Strong text needs a signal without weight: peach text passes 4.5:1 on all four flavours. */
+  .source-highlight .bold { color: var(--syn-num); }
   .source-highlight .italic { color: var(--syn-type); }
   .source-highlight .strike { text-decoration: line-through; text-decoration-color: var(--ink-3); }
   .source-highlight .link { color: var(--accent-text); }
+  /* Inline code takes Read's chip colour; a fenced body is plain ink, as in Read's code block. */
   .source-highlight .code:not([class*="syn-"]) { color: var(--code-ink); }
+  .source-highlight .code-block:not([class*="syn-"]) { color: var(--ink); }
   .source-highlight .quote { color: var(--ink-2); }
   .source-highlight .table { color: var(--ink); }
   /* Syntax classes colour only here: no italic or weight from the shared code styles. */
@@ -70,16 +73,22 @@
     font: 500 12px/1.3 var(--font); color: var(--ink-3);
   }
   .place-line[hidden], .place-line [hidden] { display: none; }
-  .place-line .location { display: flex; min-width: 0; flex: 0 1 auto; overflow: hidden; white-space: nowrap; }
-  /* The folders give way first; the last two components only when nothing else is left. */
-  .place-line .location .dir { min-width: 0; flex: 0 1000 auto; overflow: hidden; text-overflow: ellipsis; }
-  .place-line .location .tail { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
-  .place-line .copy-path {
-    flex: none; padding: 2px 7px; border-radius: var(--r-s); font: 500 12px/1.3 var(--font); color: var(--accent-text);
+  /* The path is the Copy path control: the whole run of path and glyph takes the hover tint. */
+  .place-line .location {
+    display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; overflow: hidden; white-space: nowrap;
+    margin-left: -6px; padding: 2px 6px; border-radius: var(--r-s); font: inherit; color: inherit; text-align: left;
     transition: background-color .12s, color .12s;
   }
-  .place-line .copy-path:hover:not(:disabled) { background: var(--hover); }
-  .place-line .copy-path:disabled { color: var(--ink-3); }
+  .place-line .location .path { display: flex; min-width: 0; overflow: hidden; }
+  .place-line .location .copy-glyph { flex: none; display: inline-grid; color: var(--ink-3); }
+  .place-line .location .copy-glyph .i { width: 13px; height: 13px; }
+  .place-line .location:hover:not(:disabled) { background: var(--hover); color: var(--ink-2); }
+  .place-line .location:hover:not(:disabled) .copy-glyph { color: var(--accent-text); }
+  .place-line .location:disabled { cursor: default; }
+  /* The folders give way first; the last two components only when nothing else is left. */
+  /* fitPath cuts the folders and, last, the start of the name to the room the path has. */
+  .place-line .location .dir { flex: none; white-space: pre; }
+  .place-line .location .tail { flex: none; white-space: pre; color: var(--ink-2); }
   .place-line .spacer { flex: 1; min-width: 8px; }
   .place-line .status {
     position: static; flex: none; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap;
@@ -90,28 +99,29 @@
   .place-line .status[data-dirty="true"] svg { color: var(--accent); }
   .place-line .status:is([data-state="retrying"], [data-state="conflict"]) { color: var(--err); }
   /* A narrow pane wraps the save state under the path; nothing in the line is dropped. */
+  /* A container query cannot style its own container, so the chrome height is set on #app's
+     children, where every use of --bar-h reads it. */
   @container app (width < 560px) {
-    #app { --bar-h: 96px; }
+    #app > * { --bar-h: 96px; }
     .place-line { height: 50px; flex-wrap: wrap; align-content: center; row-gap: 1px; }
     .place-line .spacer { flex-basis: 100%; height: 0; min-width: 0; }
   }
   /* A pane too short for two chrome rows keeps the line on one row: the folders give way first,
      and the state keeps its words. */
   @container app (height <= 300px) {
-    #app { --bar-h: 70px; }
+    #app > * { --bar-h: 70px; }
     .place-line { height: 24px; flex-wrap: nowrap; }
     .place-line .spacer { flex: 1; min-width: 4px; height: auto; }
     .place-line .status .i { display: none; }
   }
-  /* Save is a labelled control: icon and word in one row, quiet while there is nothing to save. */
-  .bar .save-btn {
-    flex: none; display: inline-flex; flex-direction: row; align-items: center; gap: 5px;
-    padding: 4px 9px; border-radius: var(--r-s); font: 600 12.5px/1 var(--font); color: var(--accent-text);
-    transition: background-color .12s, color .12s;
+  /* Save is a glyph: quiet with nothing to save, the accent colour and a dot with unsaved edits.
+     The state in words stays in the place line. */
+  .bar .save-btn { flex: none; }
+  .bar .save-btn[data-dirty="true"] { color: var(--accent-text); }
+  .bar .save-btn[data-dirty="true"]::after {
+    content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 0 2px var(--paper);
   }
-  .bar .save-btn .i { width: 14px; height: 14px; }
-  .bar .save-btn:hover:not(:disabled) { background: var(--hover); }
-  .bar .save-btn:disabled { color: var(--ink-3); }
   :is(.bar .save-btn, .place-line .copy-path, #surface-switch .seg-b):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   /* With Read and Source, the view switch and the commands after it keep one place at the right
      edge: the spacer sits before them, they never shrink, and the title takes the rest. */

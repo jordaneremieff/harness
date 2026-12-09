@@ -226,6 +226,8 @@ declare global {
 	interface ReaderUIHelpers {
 		/** The bottom of the command bar and the place line below it, in client coordinates. */
 		chromeBottom(): number;
+		/** Shows a path in the room its line leaves: folders give way first, the file name last. */
+		fitPath(path: HTMLElement, head?: string, tail?: string): void;
 		element<K extends keyof HTMLElementTagNameMap>(
 			tag: K,
 			attrs?: Record<string, string>,

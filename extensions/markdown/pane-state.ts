@@ -13,6 +13,7 @@ export const PaneViewSchema = obj({
 		lit("copy"),
 		lit("local-file"),
 		lit("loading"),
+		lit("project"),
 	]),
 	title: str(),
 	mode: union([lit("reading"), lit("writing")]),
@@ -23,6 +24,14 @@ export const PaneViewSchema = obj({
 	documentId: opt(str()),
 	revision: opt(int()),
 	digest: opt(str()),
+	project: opt(
+		obj({
+			root: str(),
+			view: union([lit("files"), lit("changes")]),
+			path: opt(str()),
+			compare: opt(obj({ kind: str(), rev: opt(str()), base: opt(str()), head: opt(str()) })),
+		}),
+	),
 });
 const origin = union([lit("agent"), lit("operator")]);
 export const PaneSchema = obj({

@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func finishLaunch() {
         if case .editor(let launch) = mode { startEditor(launch); return }
+        if case .project(let launch) = mode { startProject(launch); return }
         if case .pane(let target) = mode {
             startPane(target)
             return
@@ -238,6 +239,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
+    /// `--project`: a window, or a pane over the terminal, that shows a project folder. With
+    /// `--live` the conversation connects through a workspace, as an editor pane does.
+    private func startProject(_ launch: ProjectLaunch) {
+        let terminal = launch.surface == .pane ? PaneTerminal() : nil
+        Task { @MainActor in
+            if launch.surface == .pane, terminal == nil {
+                await failLaunch("The project pane needs terminal input and output.", status: 2)
+            }
+            let root = launch.subject.root
+            guard await Task.detached(operation: { ProjectRepository.canonical(root) }).value != nil else {
+                if launch.surface == .pane || liveConfiguration != nil { await failLaunch("\(root) is not a folder.") }
+                showError("The reader could not open this folder.", detail: root)
+                return
+            }
+            var workspace: EditorWorkspace?
+            if liveConfiguration != nil {
+                let live = EditorWorkspace(directory: Self.stateDirectory().appendingPathComponent("Drafts"), store: launch.store)
+                live.launchOrigin = launch.origin
+                workspace = live
+            }
+            if let terminal {
+                let model = ReaderModel(reference: .file(path: "project:" + root), platform: windows.platform, state: windows.state)
+                let host = PaneHost(model: model, state: windows.state, terminal: terminal, workspace: workspace)
+                host.project = launch.subject
+                host.projectOrigin = launch.origin
+                host.onWorkspaceChange = { [weak self] window, workspace in self?.windows.adoptEditor(window, workspace: workspace) }
+                paneHost = host
+                if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+                let window = host.start(origin: launch.origin, startupDeadline: startupDeadline)
+                if let workspace { windows.adoptEditor(window, workspace: workspace) } else { windows.adopt(window, model: model) }
+            } else {
+                if let liveConfiguration, let workspace { workspace.startCollaboration(liveConfiguration, requiresRenderedStart: true) }
+                windows.showProject(launch.subject, workspace: workspace, origin: launch.origin)
+            }
+        }
+    }
+
     /// Pane mode: checks the store and the document before the terminal changes, so that a wrong
     /// argument ends with one error line and a nonzero status in the pane.
     private func startPane(_ target: LaunchMode.PaneTarget) {
@@ -359,6 +397,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
+    /// Open Folder…: a project window for the chosen folder. A pane shows it in place.
+    @objc func openFolder(_ sender: Any?) {
+        Task { @MainActor in
+            guard let root = await ProjectSurface.chooseFolder(window: nil) else { return }
+            if paneHost != nil, let surface = windows.keySurface ?? windows.keyContainer?.document {
+                let container = ProjectContainer.wrap(surface) {
+                    ProjectSurface(state: windows.state, platform: windows.platform, chrome: "pane", stateDirectory: Self.stateDirectory())
+                }
+                await container.showProject(ProjectSubject(root: root, compareDefault: true))
+            } else {
+                windows.showProject(ProjectSubject(root: root, compareDefault: true))
+            }
+        }
+    }
+
     @objc func openRecent(_ sender: NSMenuItem) {
         guard let recent = sender.representedObject as? RecentDocument else { return }
         windows.open(recent.reference, revision: nil, origin: nil)
@@ -384,7 +437,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func findNext(_ sender: Any?) { pageCommand("findNext") }
     @objc func findPrevious(_ sender: Any?) { pageCommand("findPrevious") }
     @objc func toggleOutline(_ sender: Any?) { pageCommand("toggleOutline") }
-    @objc func goBack(_ sender: Any?) { pageCommand("back") }
+    @objc func goBack(_ sender: Any?) {
+        // A document that the project opened goes back to the project when it has no earlier page.
+        if let container = windows.keyContainer, container.canGoBack, windows.keySurface?.commandEnabled("back") != true {
+            container.back(); return
+        }
+        pageCommand("back")
+    }
     @objc func goForward(_ sender: Any?) { pageCommand("forward") }
     @objc func toggleSource(_ sender: Any?) { pageCommand("showSource") }
     @objc func toggleWrap(_ sender: Any?) { withModel { $0.toggleWrap() } }
@@ -415,11 +474,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             guard let workspace = windows.keyEditor, let client = workspace.collaboration else { return false }
             return !client.isClosed && !workspace.closing && windows.keySurface?.commandEnabled(action == #selector(askAboutSelection(_:)) ? "askSelection" : "askDocument") == true
         }
-        if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openDocument(_:)), #selector(openStore(_:)), #selector(openRecent(_:))].contains(action) { return true }
+        // The project page takes its own keys, such as Option-Command-O for Open in Files.
+        if action == #selector(openStore(_:)), windows.keyContainer?.showingProject == true { return false }
+        if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openDocument(_:)), #selector(openStore(_:)), #selector(openRecent(_:)), #selector(openFolder(_:))].contains(action) { return true }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
         if action == #selector(undoPage(_:)) { return windows.keySurface?.commandEnabled("undo") == true }
         if action == #selector(redoPage(_:)) { return windows.keySurface?.commandEnabled("redo") == true }
-        if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true }
+        if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true }
         if action == #selector(goForward(_:)) { return windows.keySurface?.commandEnabled("forward") == true }
         guard let model = windows.keyModel else { return false }
         switch action {
@@ -520,6 +581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             main.addItem(submenu("File", [
                 item("New Scratchpad", #selector(newScratchpad(_:)), "n"),
                 item("Open…", #selector(openDocument(_:)), "o"),
+                item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
                 item("Save", #selector(saveEditor(_:)), "s"),
                 item("Save As…", #selector(saveEditorAs(_:)), "s", [.command, .shift]),
                 item("Recoverable Drafts", #selector(showDrafts(_:)), "d", [.command, .shift]),
@@ -550,6 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Save As…", #selector(saveEditorAs(_:)), "s", [.command, .shift]),
             .separator(),
             item("Open…", #selector(openDocument(_:)), "o"),
+            item("Open Folder…", #selector(openFolder(_:)), "o", [.command, .shift]),
             item("Open Store Folder…", #selector(openStore(_:)), "o", [.command, .option]),
             recentHolder,
             item("Library", #selector(showLibrary(_:)), "l", [.command, .shift]),

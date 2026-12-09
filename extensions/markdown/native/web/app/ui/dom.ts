@@ -105,8 +105,82 @@
 			named[key] ?? key.toUpperCase(),
 		].join("+");
 	}
+	// The largest k in 0…max for which fits(k) holds, or -1; fits is true up to some k and false after.
+	function largest(max: number, fits: (k: number) => boolean) {
+		if (!fits(0)) return -1;
+		let low = 0,
+			high = max;
+		while (low < high) {
+			const mid = Math.ceil((low + high) / 2);
+			if (fits(mid)) low = mid;
+			else high = mid - 1;
+		}
+		return low;
+	}
+	const measurer = document.createElement("canvas").getContext("2d");
+	const px = (value: string) => Number.parseFloat(value) || 0;
+	// The width the path may take: the line's content box less every other shown item, the gaps and
+	// the spacer's minimum, then less the button's own padding and its copy glyph. It depends on the
+	// line, never on the path's current text, so a fit can be computed without touching the page.
+	function pathRoom(path: HTMLElement): number {
+		const button = path.parentElement,
+			line = button?.parentElement;
+		if (!button || !line) return path.clientWidth;
+		const ls = getComputedStyle(line),
+			bs = getComputedStyle(button);
+		const room = line.clientWidth - px(ls.paddingLeft) - px(ls.paddingRight) - siblings(line, button, ls);
+		const own = px(bs.paddingLeft) + px(bs.paddingRight) + px(bs.marginLeft) + px(bs.marginRight);
+		const glyph = [...button.children].find((c) => c !== path && getComputedStyle(c).display !== "none");
+		return room - own - (glyph ? glyph.getBoundingClientRect().width + px(bs.columnGap) : 0) - 1;
+	}
+	// On one row, the room that the line's other shown items and the gaps between them take.
+	function siblings(line: Element, button: Element, ls: CSSStyleDeclaration): number {
+		if (ls.flexWrap !== "nowrap") return 0;
+		const shown = [...line.children].filter((c) => getComputedStyle(c).display !== "none");
+		let taken = px(ls.columnGap) * Math.max(0, shown.length - 1);
+		for (const child of shown)
+			if (child !== button)
+				taken += child.classList.contains("spacer")
+					? px(getComputedStyle(child).minWidth)
+					: child.getBoundingClientRect().width;
+		return taken;
+	}
+	// Changes a span's words in its existing text node: a new node under a pressed pointer would make
+	// WebKit drop the click that the press began.
+	function setText(el: HTMLElement, text: string) {
+		const node = el.firstChild;
+		if (node instanceof Text && node === el.lastChild) {
+			if (node.data !== text) node.data = text;
+		} else if (el.textContent !== text) el.textContent = text;
+	}
+	// The folders and name that fit the room: folders give way from their end, then the name from its start.
+	function cut(folders: string, name: string, room: number, width: (text: string) => number): [string, string] {
+		if (width(folders + name) <= room) return [folders, name];
+		const kept = largest(folders.length, (k) => width((k ? `${folders.slice(0, k)}…` : "") + name) <= room);
+		if (kept >= 0) return [kept > 0 ? `${folders.slice(0, kept)}…` : "", name];
+		const n = largest(name.length, (k) => width(`…${name.slice(name.length - k)}`) <= room);
+		return ["", `…${name.slice(name.length - Math.max(n, 0))}`];
+	}
+	// A path in the room its line leaves it: the last two components stay whole while they fit and
+	// the folders before them give way first, ending in "…" against the name; only when the two
+	// components alone do not fit do they give way from their start, so the file name stays. Text is
+	// measured off the page and written only when it changes, so a refit never disturbs a click.
+	function fitPath(path: HTMLElement, head?: string, end?: string) {
+		const dir = path.querySelector<HTMLElement>(".dir"),
+			tail = path.querySelector<HTMLElement>(".tail");
+		if (!dir || !tail || !measurer) return;
+		if (head !== undefined) dir.dataset.full = head;
+		if (end !== undefined) tail.dataset.full = end;
+		const folders = dir.dataset.full ?? "",
+			name = tail.dataset.full ?? "";
+		measurer.font = getComputedStyle(path).font;
+		const [shownDir, shownName] = cut(folders, name, pathRoom(path), (text) => measurer.measureText(text).width);
+		setText(dir, shownDir);
+		setText(tail, shownName);
+	}
 	api.uiDOM = {
 		keys,
+		fitPath,
 		element,
 		icon,
 		button,

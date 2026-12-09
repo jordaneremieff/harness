@@ -1,0 +1,292 @@
+/* The project page: Files and Changes. It uses the reader's tokens; the tints below mix them in
+   sRGB, which app/project/contrast.test.mts checks at 4.5:1 for every text colour on every surface in
+   Latte, Frappé, Macchiato and Mocha. */
+@layer tokens {
+  #app[data-project] {
+    --outline-w: 240px;
+    --row-h: 28px;
+    /* Diff surfaces: a full-row tint, and a stronger tint for the changed words. */
+    --diff-add: light-dark(color-mix(in srgb, var(--ok) 12%, var(--paper)), color-mix(in srgb, var(--ok) 10%, var(--paper)));
+    --diff-del: color-mix(in srgb, var(--err) 10%, var(--paper));
+    --diff-add-word: light-dark(color-mix(in srgb, var(--ok) 22%, var(--paper)), color-mix(in srgb, var(--ok) 16%, var(--paper)));
+    --diff-del-word: color-mix(in srgb, var(--err) 18%, var(--paper));
+    /* Text on a tint moves part of the way to a contrasting neutral of the palette: a dark crust
+       in Latte, the heading ink in the dark flavours. Hue stays; contrast rises. */
+    --ink-end: light-dark(var(--ctp-dark-crust), var(--heading));
+    --tint-ink: 55%;
+    --tile-tint: 14%;
+    /* Panel text that also sits on the hover and chosen-row surfaces. */
+    --count-add: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
+    --count-del: color-mix(in srgb, var(--err) var(--tint-ink), var(--ink-end));
+    --path-dim: color-mix(in srgb, var(--ink-3) 75%, var(--ink-end));
+    --changed-ink: color-mix(in srgb, var(--accent-text) var(--tint-ink), var(--ink-end));
+  }
+  /* Code takes the palette's code roles, which read at 4.5:1 on the page. */
+  #app[data-project] :is(.code, .hunk-h) {
+    --syn-key: var(--ctp-mauve-text);
+    --syn-str: var(--ctp-green-text);
+    --syn-num: var(--ctp-peach-text);
+    --syn-com: var(--ctp-code-comment);
+    --syn-type: var(--ctp-code-type);
+    --syn-fn: var(--ctp-link);
+    --syn-param: var(--ctp-code-param);
+    --syn-builtin: var(--ctp-red-text);
+    --syn-escape: var(--ctp-code-escape);
+    --syn-op: var(--ctp-code-operator);
+    --syn-punct: var(--ctp-code-punct);
+    --syn-member: var(--ctp-code-member);
+    --syn-variant: var(--ctp-code-variant);
+    --syn-macro: var(--ctp-code-macro);
+    --syn-meta: var(--ctp-code-meta);
+  }
+  /* On an added or removed row the same roles move toward the neutral, so they read on the tints. */
+  #app[data-project] .diff .dl:is([data-kind="added"], [data-kind="removed"]) {
+    --syn-key: color-mix(in srgb, var(--ctp-mauve-text) var(--tint-ink), var(--ink-end));
+    --syn-str: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
+    --syn-num: color-mix(in srgb, var(--ctp-peach-text) var(--tint-ink), var(--ink-end));
+    --syn-com: color-mix(in srgb, var(--ctp-code-comment) var(--tint-ink), var(--ink-end));
+    --syn-type: color-mix(in srgb, var(--ctp-code-type) var(--tint-ink), var(--ink-end));
+    --syn-fn: color-mix(in srgb, var(--ctp-link) var(--tint-ink), var(--ink-end));
+    --syn-param: color-mix(in srgb, var(--ctp-code-param) var(--tint-ink), var(--ink-end));
+    --syn-builtin: color-mix(in srgb, var(--ctp-red-text) var(--tint-ink), var(--ink-end));
+    --syn-escape: color-mix(in srgb, var(--ctp-code-escape) var(--tint-ink), var(--ink-end));
+    --syn-op: color-mix(in srgb, var(--ctp-code-operator) var(--tint-ink), var(--ink-end));
+    --syn-punct: color-mix(in srgb, var(--ctp-code-punct) var(--tint-ink), var(--ink-end));
+    --syn-member: color-mix(in srgb, var(--ctp-code-member) var(--tint-ink), var(--ink-end));
+    --syn-variant: color-mix(in srgb, var(--ctp-code-variant) var(--tint-ink), var(--ink-end));
+    --syn-macro: color-mix(in srgb, var(--ctp-code-macro) var(--tint-ink), var(--ink-end));
+    --syn-meta: color-mix(in srgb, var(--ctp-code-meta) var(--tint-ink), var(--ink-end));
+    --row-ink: color-mix(in srgb, var(--ink) var(--tint-ink), var(--ink-end));
+    --row-ink-3: color-mix(in srgb, var(--ink-3) var(--tint-ink), var(--ink-end));
+    --row-sign-add: color-mix(in srgb, var(--ctp-green-text) var(--tint-ink), var(--ink-end));
+    --row-sign-del: color-mix(in srgb, var(--err) var(--tint-ink), var(--ink-end));
+  }
+}
+
+@layer layout {
+  #app[data-project] .shell { grid-template-columns: var(--outline-w) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  #app[data-project][data-outline="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
+  #app[data-project] .grip { display: block; }
+  #app[data-project][data-outline="closed"] .grip { display: none; }
+  .project-panel {
+    grid-column: 1; grid-row: 1; min-width: 0; min-height: 0; margin-top: var(--bar-h);
+    display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; background: var(--panel);
+  }
+  #app[data-outline="closed"] .project-panel { visibility: hidden; }
+  .panel-part { grid-area: 1 / 1; min-height: 0; display: flex; flex-direction: column; padding-top: 8px; }
+  .project-main { grid-column: 2; grid-row: 1; min-width: 0; min-height: 0; margin-top: var(--bar-h); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .project-main > .content { grid-area: 1 / 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  /* Each view keeps its own panel and content laid out, so its scroll position survives a switch. */
+  #app[data-view="files"] [data-for="changes"], #app[data-view="changes"] [data-for="files"] { visibility: hidden; pointer-events: none; }
+  .project-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; outline: none; }
+  .project-scrim { display: none; }
+
+  /* A narrow window: the panel is a drawer over the content, opened by the panel button. */
+  @container app (width < 560px) {
+    #app[data-project] .shell, #app[data-project][data-outline="closed"] .shell { grid-template-columns: 0 minmax(0, 1fr); }
+    #app[data-project] .grip { display: none; }
+    .project-panel {
+      position: absolute; z-index: 8; top: var(--bar-h); bottom: 0; left: 0; margin-top: 0;
+      width: min(320px, 86cqw); box-shadow: var(--shadow-l);
+      translate: -102% 0; visibility: hidden;
+      transition: translate .22s var(--ease), visibility 0s .22s;
+    }
+    #app[data-drawer="open"] .project-panel { translate: 0 0; visibility: visible; transition: translate .22s var(--ease); }
+    .project-scrim {
+      display: block; position: absolute; inset: var(--bar-h) 0 0 0; z-index: 7;
+      background: light-dark(rgb(16 20 30 / .18), rgb(0 0 0 / .45));
+      opacity: 0; pointer-events: none; transition: opacity .2s;
+    }
+    #app[data-drawer="open"] .project-scrim { opacity: 1; pointer-events: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .project-panel, #app[data-drawer="open"] .project-panel { transition: none; }
+  }
+}
+
+@layer components {
+  /* The bar: icons only, the view switch in two words. Ask waits for comments on code. */
+  #app[data-project] .bar #b-ask[aria-disabled="true"] { color: var(--ink-3); background: none; }
+  #app[data-project] .bar .kind[data-kind="file"] { --k: var(--kind-file); }
+  #app[data-project] .bar > #b-open-reader { order: 2; flex-shrink: 0; }
+  #app[data-project] .bar > #b-open-reader[hidden] { display: none; }
+
+  /* The place line keeps the reader's Copy path control; a folder alone has no path to copy. */
+  #app[data-project] .place-line .location:disabled .copy-glyph { display: none; }
+  .place-state { flex: none; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font: 500 12px/1.3 var(--font); color: var(--ink-2); }
+  .place-state .i { width: 13px; height: 13px; color: var(--accent-text); }
+  .place-state[data-view="files"] { order: 3; color: var(--ink-3); }
+
+  /* The panel: a filter or the comparison on top, then one row per item in aligned columns. */
+  .project-panel .filter { margin: 0 8px 8px; background: var(--paper); }
+  .panel-note { margin: 0 12px 8px; font: 500 12px/1.35 var(--font); color: var(--ink-3); }
+  .panel-note[hidden] { display: none; }
+  .vlist { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; position: relative; outline: none; padding-bottom: 24px; }
+  .vlist-space { position: relative; }
+
+  :is(.tree-row, .file-row) {
+    position: absolute; left: 8px; right: 8px; height: var(--row-h);
+    display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: var(--r-s);
+    font: 400 14px/1 var(--font); color: var(--ink); white-space: nowrap;
+  }
+  :is(.tree-row, .file-row):hover { background: var(--hover); }
+  :is(.tree-row, .file-row)[aria-selected="true"] { background: var(--accent-soft); color: var(--heading); }
+  .vlist:focus :is(.tree-row[data-active], .file-row[aria-selected="true"]) { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .tree-row { padding-left: calc(4px + var(--depth, 0) * 12px); gap: 4px; }
+  .tree-row .twisty { flex: none; width: 16px; display: inline-grid; place-items: center; color: var(--ink-3); }
+  .tree-row .twisty .i { width: 12px; height: 12px; rotate: -90deg; transition: rotate .12s; }
+  .tree-row[aria-expanded="true"] .twisty .i { rotate: 0deg; }
+  .tile {
+    --c: var(--ink-3);
+    flex: none; width: 20px; height: 20px; border-radius: var(--r-s); display: inline-grid; place-items: center;
+    background: color-mix(in srgb, var(--c) var(--tile-tint), var(--panel));
+    color: color-mix(in srgb, var(--c) var(--tint-ink), var(--ink-end));
+    font: 600 12px/1 var(--mono);
+  }
+  .tile .i { width: 13px; height: 13px; }
+  .tree-row[data-kind="dir"] .tile { --c: var(--accent-text); }
+  .tree-row[data-kind="link"] .tile { --c: var(--agent-text); }
+  .tree-row[data-changed] .name { color: var(--changed-ink); }
+  /* A file git does not track yet: a quiet word after its name. */
+  .tree-row .tag-new { flex: none; font: 500 12px/1 var(--font); color: var(--path-dim); }
+  .tile[data-status="A"] { --c: var(--ctp-green-text); }
+  .tile[data-status="M"] { --c: var(--accent-text); }
+  .tile[data-status="D"] { --c: var(--err); }
+  .tile[data-status="R"] { --c: var(--agent-text); }
+  .tile[data-status="T"] { --c: var(--ctp-peach-text); }
+  :is(.tree-row, .file-row) .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .file-row .path { flex: 1; min-width: 0; }
+  /* Name first and whole, then the folder, which elides at its end. */
+  /* A folder with less than a few letters of room wraps onto a second line, which the box clips,
+     so no stray letter shows. */
+  .path.named {
+    display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: 0 8px;
+    min-width: 0; height: 1.3em; line-height: 1.3; overflow: hidden; white-space: nowrap;
+  }
+  .path.named .name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .path.named .dir {
+    flex: 1 1 4ch; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis;
+    color: var(--path-dim); font-size: 12px;
+  }
+  /* Reading order, for a title with room: the folder dim before the name. */
+  .path.full { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .path.full > span { flex: none; }
+  .path.full .dir { color: var(--path-dim); }
+  /* The count columns take the width of the widest count in the list. */
+  :is(.file-row, .diff-facts) :is(.add, .del) { flex: none; width: var(--count-w, 4ch); text-align: right; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
+  :is(.file-row, .diff-facts) .add { color: var(--count-add); }
+  :is(.file-row, .diff-facts) .del { color: var(--count-del); }
+  .rv { flex: none; margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+  .compare-pick {
+    margin: 0 8px 8px; height: var(--ctl); padding: 0 8px; border-radius: var(--r);
+    display: flex; align-items: center; gap: 8px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line);
+    font: 500 14px/1 var(--font); color: var(--heading); text-align: left;
+  }
+  .compare-pick:hover { background: var(--hover); }
+  .compare-pick .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .compare-pick .i { width: 16px; height: 16px; color: var(--ink-3); }
+  #compare-pick { anchor-name: --compare; }
+  #comparemenu { position-anchor: --compare; width: min(340px, calc(100cqw - 16px)); }
+  #comparemenu .item.commit .sha { flex: none; font: 500 12px/1 var(--mono); color: var(--ink-3); }
+  #comparemenu .item.commit .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rev-form { display: grid; gap: 8px; padding: 4px 8px 8px; }
+  .rev-field { display: grid; gap: 4px; font: 500 12px/1.2 var(--font); color: var(--ink-3); }
+  .rev-field input {
+    height: var(--ctl-s); padding: 0 8px; border: 0; border-radius: var(--r-s); outline: none;
+    background: var(--sunk); box-shadow: inset 0 0 0 1px var(--line); font: 400 13px/1 var(--mono); color: var(--ink);
+  }
+  .rev-field input:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .rev-error { margin: 0; font: 500 12px/1.3 var(--font); color: var(--err); }
+  .rev-error:empty { display: none; }
+
+  /* Buttons with words inside the content. */
+  .text-b {
+    display: inline-flex; align-items: center; gap: 4px; height: var(--ctl-s); padding: 0 8px; border-radius: var(--r-s);
+    font: 500 14px/1 var(--font); color: var(--accent-text); white-space: nowrap;
+  }
+  .text-b .i { width: 16px; height: 16px; }
+  .text-b:hover:not(:disabled) { background: var(--hover); }
+  .text-b:disabled { color: var(--ink-3); }
+  .text-b.primary { justify-self: end; background: var(--accent-soft); }
+
+  /* Notices take their own row above the content. */
+  .project-notices { display: grid; gap: 8px; padding: 8px 12px; }
+  .project-notices:empty { display: none; }
+  .project-notices .notice { width: min(var(--measure), 100%); }
+
+  /* The content head: the file and its facts, then the text. */
+  /* The head stays at the left while the code scrolls sideways. */
+  .content-head { position: sticky; left: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px 8px; }
+  .content-head[hidden] { display: none; }
+  .diff-head { justify-content: space-between; }
+  .diff-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 240px; font: 500 14px/1.3 var(--font); color: var(--heading); }
+  .diff-title .path { flex: 0 1 auto; }
+  .diff-head:not([data-short]) .diff-title .named, .diff-head[data-short] .diff-title .full { display: none; }
+  .diff-title .meta { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px/1.3 var(--font); color: var(--ink-3); }
+  .diff-facts { display: flex; align-items: center; gap: 8px; flex: none; }
+  .rv-label { display: inline-flex; align-items: center; gap: 4px; font: 500 14px/1 var(--font); color: var(--ink-2); }
+  .file-state { padding: 24px 16px; display: grid; justify-items: start; gap: 8px; font: 400 14px/1.4 var(--font); color: var(--ink-2); }
+  .file-state p { margin: 0; }
+
+  /* Lines: a number column that a selection skips, an optional sign column, and the text. */
+  .code { font: 400 calc(13px * var(--zoom)) / 1.6 var(--mono); color: var(--ink); padding: 8px 0 45vh; font-variant-ligatures: none; tab-size: 4; }
+  /* Unwrapped, every row takes the width of the widest, so a tint spans the whole row. */
+  .code { width: max-content; min-width: 100%; }
+  #app[data-wrap] .code { width: auto; }
+  .code .chunk { display: block; }
+  .code { --ln-w: calc(var(--digits, 3) * 1ch + 24px); --no-w: calc(var(--digits, 3) * 1ch + 16px); --one-w: 0px; }
+  .code :is(.ln, .dl) { display: grid; grid-template-columns: var(--ln-w) minmax(0, 1fr); background: var(--paper); }
+  /* The numbers and the sign stay at the left while the text scrolls sideways, on the row's own
+     surface, tint included. */
+  .code .no, .code .sg {
+    position: sticky; z-index: 1; background: inherit;
+    user-select: none; -webkit-user-select: none; color: var(--ink-3); text-align: right;
+  }
+  .code .ln .no, .diff .no.old { left: 0; }
+  .diff .no.new { left: var(--no-w); }
+  .diff .no.one { left: calc(2 * var(--no-w)); }
+  .diff .sg { left: calc(2 * var(--no-w) + var(--one-w)); }
+  .code .no { padding-right: 12px; }
+  .code .no::before { content: attr(data-v); }
+  .code .sg { text-align: center; }
+  .code .sg::before { content: attr(data-s); }
+  .code .tx { white-space: pre; padding-right: 24px; }
+  #app[data-wrap] .code .tx { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code [class*="syn-"] { font-style: normal; font-weight: inherit; }
+  .code .ln[data-match], .code .dl[data-match] { background: color-mix(in srgb, var(--mark) 40%, var(--paper)); }
+  ::highlight(project-find) { background-color: var(--mark-current); color: var(--mark-current-ink); }
+
+  /* The diff: old and new numbers, the sign, and the text. Added and removed rows carry a
+     full-row tint and a sign; changed words a stronger tint. Neither depends on hue alone. */
+  .diff .dl { grid-template-columns: var(--no-w) var(--no-w) var(--one-w) 2ch minmax(0, 1fr); }
+  /* A number column of zero width shows nothing: its cell clips. A view hidden for its scroll
+     position stays hidden, as no descendant sets its own visibility. */
+  .diff .no.one, .diff .no:is(.old, .new) { overflow: hidden; min-width: 0; }
+  .diff .no.one { padding: 0; }
+  .diff .dl[data-kind="added"] { background: var(--diff-add); }
+  .diff .dl[data-kind="removed"] { background: var(--diff-del); }
+  .diff .dl[data-kind="added"] .w { background: var(--diff-add-word); }
+  .diff .dl[data-kind="removed"] .w { background: var(--diff-del-word); }
+  .diff .dl:is([data-kind="added"], [data-kind="removed"]) { color: var(--row-ink); }
+  .diff .dl:is([data-kind="added"], [data-kind="removed"]) .no { color: var(--row-ink-3); }
+  .diff .dl[data-kind="added"] .sg { color: var(--row-sign-add); }
+  .diff .dl[data-kind="removed"] .sg { color: var(--row-sign-del); }
+  .diff .dl.gap { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 16px; margin: 4px 0; background: var(--sunk); }
+  .gap-b {
+    position: sticky; left: 16px;
+    display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: var(--r-s);
+    font: 500 12px/1 var(--font); color: var(--accent-text); white-space: nowrap;
+  }
+  .gap-b:hover { background: var(--hover); }
+  .gap-b .i { width: 14px; height: 14px; rotate: -90deg; transition: rotate .12s; }
+  .gap-b[aria-expanded="true"] .i { rotate: 0deg; }
+  .hunk-h { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12px/1.3 var(--mono); color: var(--syn-meta); }
+
+  /* A narrow window shows one number: the new one, or the old one on a removed row. */
+  @container app (width < 560px) {
+    .diff { --no-w: 0px; --one-w: calc(var(--digits, 3) * 1ch + 12px); }
+    .diff .no:is(.old, .new) { padding: 0; }
+    .diff .no.one { padding-right: 8px; }
+    .content-head { padding-inline: 12px; }
+  }
+}

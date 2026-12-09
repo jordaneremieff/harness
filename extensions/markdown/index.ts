@@ -323,6 +323,8 @@ async function readSelection(
 	if (value === "new") return operations.newScratchpad(signal);
 	if (value === "edit" || value === "copy" || value.startsWith("edit ") || value.startsWith("copy "))
 		return editSelection(value, ctx, signal, presentation, connection, level, used);
+	if (/^(files|changes)(\s|$)/u.test(value))
+		return openProjectCommand(value, ctx, signal, presentation, connection, level);
 	if (value === "file" || value.startsWith("file "))
 		return openFile(
 			ctx,
@@ -347,6 +349,24 @@ async function readSelection(
 		level,
 		used,
 	});
+}
+async function openProjectCommand(
+	value: string,
+	ctx: ExtensionContext,
+	signal: AbortSignal,
+	presentation: Presentation,
+	connection?: Connection,
+	level?: (level: RevealLevel) => void,
+): Promise<string> {
+	if (ctx.mode !== "tui") throw new Error("Project views open from the interactive terminal. No reader was opened.");
+	const view = value.startsWith("files") ? "files" : "changes";
+	const project = await import("./project.ts");
+	const request = await project.commandRequest(view, value.slice(view.length), ctx.cwd, expandHome, signal);
+	const subject = await project.projectSubject(request);
+	const reveal = await import("./reveal.ts");
+	const live = await connection?.();
+	signal.throwIfAborted();
+	return reveal.openProject(subject, signal, { presentation, live, level });
 }
 async function editSelection(
 	value: string,

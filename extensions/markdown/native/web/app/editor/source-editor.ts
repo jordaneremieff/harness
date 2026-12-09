@@ -158,10 +158,10 @@
 	// The code between fences takes the tokens of its labelled or detected language.
 	function body(text: string, language: string): Token[] {
 		const syntax = api.syntax;
-		if (!syntax || text.length > 200_000) return [{ text, kind: "code" }];
+		if (!syntax || text.length > 200_000) return [{ text, kind: "code-block" }];
 		return syntax
 			.tokens(text, language || syntax.detect(text) || "")
-			.map((token) => ({ text: token.text, kind: token.kind ? `code syn-${token.kind}` : "code" }));
+			.map((token) => ({ text: token.text, kind: token.kind ? `code-block syn-${token.kind}` : "code-block" }));
 	}
 	// The start of a closing fence line at the block end, or the block length.
 	function closingStart(block: string, bodyStart: number) {

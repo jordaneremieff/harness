@@ -268,6 +268,12 @@
 				typeof m.capturedSource === "boolean",
 		);
 		if (m.location !== undefined) location(m.location);
+		// A document opened from a project names the way back to it.
+		if (m.back !== undefined) {
+			const b = object(m.back);
+			keys(b, ["label"]);
+			ensure(string(b.label, 200));
+		}
 		ensure(Array.isArray(m.revisions));
 		for (const row of m.revisions) {
 			const r = object(row);
@@ -446,6 +452,7 @@
 		"setReviewComment",
 		"setReviewDraft",
 		"save",
+		"back",
 	];
 	function hostCommand(m: Fields) {
 		ensure(one(m.name, hostCommands));
@@ -476,6 +483,7 @@
 		open: (a) => ensure(string(a.ref, 8192)),
 		showRevision: (a) => ensure(integer(a.n)),
 		showLatest: (a) => ensure(Object.keys(a).length === 0),
+		back: (a) => keys(a, []),
 		pickImage(a) {
 			ensure(integer(a.generation));
 			range(a.range);
@@ -753,8 +761,207 @@
 		if (m.uncertain === undefined) ensure(m.retryable === undefined);
 		else ensure(m.uncertain === true && !m.accepted && typeof m.retryable === "boolean");
 	}
+	// A project: a folder on disk, shown as Files and Changes. Paths are root-relative with "/".
+	const DIGEST = /^sha256:[0-9a-f]{64}$/u,
+		FULL_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u,
+		PROJECT_FILE = 2 * 1024 * 1024;
+	function relativePath(value: unknown): value is string {
+		return (
+			wireText(value, 4096) &&
+			!value.startsWith("/") &&
+			value.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+		);
+	}
+	function absolutePath(value: unknown): value is string {
+		return wireText(value, 4200) && value.startsWith("/");
+	}
+	function rev(value: unknown): value is string {
+		return typeof value === "string" && /^[A-Za-z0-9._/@^~{}-]{1,200}$/u.test(value) && !value.startsWith("-");
+	}
+	function projectCompare(value: unknown) {
+		const c = object(value);
+		ensure(one(c.kind, ["uncommitted", "staged", "unstaged", "commit", "range", "branch"]));
+		if (c.kind === "commit") {
+			keys(c, ["kind", "rev"]);
+			ensure(rev(c.rev));
+		} else if (c.kind === "range" || c.kind === "branch") {
+			keys(c, ["kind", "base", "head"]);
+			ensure(rev(c.base) && rev(c.head));
+		} else keys(c, ["kind"]);
+	}
+	function projectSubject(value: unknown) {
+		const s = object(value);
+		keys(s, ["root", "view", "path", "line", "compare", "compareDefault"]);
+		ensure(absolutePath(s.root) && one(s.view, ["files", "changes"]) && optional(s.path, relativePath));
+		ensure(optional(s.line, (v) => integer(v) && v > 0) && optional(s.compareDefault, (v) => typeof v === "boolean"));
+		if (s.compare !== undefined) projectCompare(s.compare);
+	}
+	function projectMessage(m: Fields) {
+		projectSubject(m.subject);
+		ensure(string(m.title, 1024, true) && string(m.rootDisplay, 4200, true));
+		const g = object(m.git);
+		ensure(typeof g.available === "boolean" && optional(g.reason, (v) => string(v, 8192, true)));
+		if (g.head !== undefined) {
+			const h = object(g.head);
+			ensure(string(h.id, 64) && FULL_ID.test(h.id) && string(h.short, 64) && string(h.subject, 8192, true));
+		}
+		const c = object(m.capabilities);
+		ensure(optional(c.chrome, (v) => one(v, ["pane", "window"])) && optional(c.live, (v) => typeof v === "boolean"));
+		if (m.recent === undefined) return;
+		ensure(Array.isArray(m.recent) && m.recent.length <= 10);
+		for (const item of m.recent) {
+			const r = object(item);
+			ensure(absolutePath(r.root) && string(r.name, 1024, true));
+		}
+	}
+	Object.assign(nativeValidators, {
+		project: projectMessage,
+		projectNavigate: (m: Fields) => projectSubject(m.subject),
+	});
+	const projectCompareRequest = (m: Fields) => projectCompare(m.compare);
+	Object.assign(pageValidators, {
+		projectTree: (m: Fields) => keys(m, ["v", "type", "id"]),
+		projectLog: (m: Fields) => keys(m, ["v", "type", "id"]),
+		projectFile(m: Fields) {
+			keys(m, ["v", "type", "id", "path", "side"]);
+			ensure(relativePath(m.path) && optional(m.side, (v) => one(v, ["head", "index", "worktree"]) || rev(v)));
+		},
+		projectCompare: projectCompareRequest,
+		projectToken: projectCompareRequest,
+		projectReviewed: projectCompareRequest,
+		projectDiff(m: Fields) {
+			keys(m, ["v", "type", "id", "compare", "path", "oldPath", "context"]);
+			projectCompare(m.compare);
+			ensure(relativePath(m.path) && optional(m.oldPath, relativePath));
+			ensure(optional(m.context, (v) => v === "full" || integer(v, 100000)));
+		},
+		projectOpenFile(m: Fields) {
+			keys(m, ["v", "type", "id", "path", "line"]);
+			ensure(relativePath(m.path) && optional(m.line, (v) => integer(v) && v > 0));
+		},
+		projectSetReviewed(m: Fields) {
+			keys(m, ["v", "type", "id", "compare", "path", "oldDigest", "newDigest", "reviewed"]);
+			projectCompare(m.compare);
+			ensure(relativePath(m.path) && projectDigest(m.oldDigest) && projectDigest(m.newDigest));
+			ensure(typeof m.reviewed === "boolean");
+		},
+	});
+	hostCommands.push("openFolder", "openProject");
+	Object.assign(hostCommandValidators, {
+		openFolder: (a: Fields) => keys(a, []),
+		openProject(a: Fields) {
+			keys(a, ["root"]);
+			ensure(absolutePath(a.root));
+		},
+	});
+	/** The digest of one side, or an empty string for a side that has no file. */
+	function projectDigest(value: unknown) {
+		return value === "" || (typeof value === "string" && DIGEST.test(value));
+	}
+	const PROJECT_BODIES: Record<string, string[]> = {
+		projectTree: ["entries"],
+		projectFile: ["text"],
+		projectCompare: ["files"],
+		projectDiff: ["rows", "hunks"],
+		projectReviewed: ["items"],
+	};
+	function projectLimit(m: Fields, kind: string) {
+		const metadata = { ...m };
+		for (const field of PROJECT_BODIES[kind] ?? []) {
+			if (metadata[field] === undefined) continue;
+			ensure(bytes(metadata[field]) <= BODY, "Project reply exceeds its byte limit.");
+			delete metadata[field];
+		}
+		ensure(bytes(metadata) <= META, "Reader metadata exceeds its byte limit.");
+	}
+	function treeReply(m: Fields) {
+		ensure(Array.isArray(m.entries) && m.entries.length <= 50000 && typeof m.truncated === "boolean");
+		for (const item of m.entries) {
+			const e = object(item);
+			ensure(relativePath(e.path) && one(e.kind, ["file", "dir", "link"]) && optional(e.size, integer));
+			// A file that git does not track and does not ignore.
+			ensure(optional(e.status, (v) => v === "new"));
+		}
+	}
+	function fileReply(m: Fields, fields: Fields) {
+		ensure(m.path === fields.path && absolutePath(m.absolute) && integer(m.size));
+		ensure(one(m.state, ["text", "binary", "tooLarge", "missing", "unavailable"]) && string(m.language, 200, true));
+		ensure(projectDigest(m.digest));
+		ensure(optional(m.text, (v) => string(v, PROJECT_FILE, true)) && (m.state !== "text" || m.text !== undefined));
+		ensure(optional(m.lines, (v) => integer(v) || Array.isArray(v)));
+	}
+	function projectSide(value: unknown) {
+		const s = object(value);
+		ensure(string(s.kind, 80) && optional(s.id, (v) => typeof v === "string" && FULL_ID.test(v)));
+		ensure(string(s.label, 1024, true));
+	}
+	function compareReply(m: Fields) {
+		const r = object(m.resolved);
+		projectSide(r.base);
+		projectSide(r.head);
+		ensure(typeof m.truncated === "boolean" && string(m.token, 8192, true));
+		ensure(Array.isArray(m.files) && m.files.length <= 5000);
+		for (const item of m.files) {
+			const f = object(item);
+			ensure(relativePath(f.path) && optional(f.oldPath, relativePath) && one(f.status, ["A", "M", "D", "R", "T"]));
+			ensure(optional(f.added, integer) && optional(f.removed, integer));
+			ensure(optional(f.binary, (v) => typeof v === "boolean"));
+		}
+	}
+	function diffRow(value: unknown) {
+		const r = object(value);
+		ensure(one(r.kind, ["context", "removed", "added", "gap"]) && string(r.text, PROJECT_FILE, true));
+		const line = (v: unknown) => integer(v) && v > 0;
+		ensure(optional(r.old, line) && optional(r.new, line) && optional(r.count, integer));
+		ensure(r.kind !== "gap" || integer(r.count));
+		if (r.words === undefined) return;
+		ensure(Array.isArray(r.words));
+		for (const word of r.words) {
+			ensure(Array.isArray(word) && word.length === 2 && integer(word[0]) && integer(word[1]));
+			ensure(word[0] <= word[1] && word[1] <= r.text.length);
+		}
+	}
+	function diffReply(m: Fields) {
+		ensure(Array.isArray(m.rows) && m.rows.length <= 200000 && Array.isArray(m.hunks));
+		for (const row of m.rows) diffRow(row);
+		for (const item of m.hunks) {
+			const h = object(item);
+			ensure(integer(h.rowIndex, m.rows.length - 1) && string(h.header, 8192, true));
+		}
+		ensure(string(m.language, 200, true) && projectDigest(m.oldDigest) && projectDigest(m.newDigest));
+		ensure(one(m.state, ["text", "binary", "tooLarge", "eolOnly", "unavailable"]));
+	}
+	function logReply(m: Fields) {
+		ensure(Array.isArray(m.commits) && m.commits.length <= 50);
+		for (const item of m.commits) {
+			const c = object(item);
+			ensure(typeof c.id === "string" && FULL_ID.test(c.id) && string(c.short, 64) && string(c.subject, 8192, true));
+			ensure(number(c.time));
+		}
+		const name = (v: unknown) => v === null || rev(v);
+		ensure(optional(m.branch, name) && optional(m.defaultBase, name));
+	}
+	function reviewedReply(m: Fields) {
+		ensure(Array.isArray(m.items) && m.items.length <= 5000);
+		for (const item of m.items) {
+			const r = object(item);
+			ensure(relativePath(r.path) && projectDigest(r.oldDigest) && projectDigest(r.newDigest));
+		}
+	}
+	const projectReplies: Record<string, (m: Fields, fields: Fields) => void> = {
+		projectTree: treeReply,
+		projectFile: fileReply,
+		projectCompare: compareReply,
+		projectDiff: diffReply,
+		projectToken: (m) => ensure(string(m.token, 8192, true)),
+		projectLog: logReply,
+		projectOpenFile() {},
+		projectReviewed: reviewedReply,
+		projectSetReviewed: (m) => ensure(typeof m.stored === "boolean"),
+	};
 	function replyLimit(m: Fields, kind: string, fields: Fields) {
-		if (m.ok && kind === "query" && fields.kind === "reviewDraft") groupLimit(draftMetadata(m));
+		if (Object.hasOwn(projectReplies, kind)) projectLimit(m, kind);
+		else if (m.ok && kind === "query" && fields.kind === "reviewDraft") groupLimit(draftMetadata(m));
 		else groupLimit(m, replyBody(kind, fields));
 	}
 	function reply(value: unknown, id: string, kind: string, fields: Fields) {
@@ -772,6 +979,7 @@
 		if (kind === "prompt") promptReply(m);
 		if (kind === "query") queryReply(m, fields);
 		if (kind === "command") commandReply(m, fields);
+		if (Object.hasOwn(projectReplies, kind)) projectReplies[kind](m, fields);
 		return m;
 	}
 	api.bridge = { native, page, reply };
@@ -834,6 +1042,7 @@
 				capabilities.windowChrome = String(message.chrome);
 				capabilities.returnFocus = message.chrome === "pane";
 			}
+			projectChrome(message);
 			// Once a mutation reaches a listener, an exception is not proof of refusal.
 			if (["document", "documentMetadata", "agentApply"].includes(message.type)) return dispatch(message);
 			try {
@@ -843,6 +1052,13 @@
 				return false;
 			}
 		};
+		// A project names its window chrome in its capabilities, as a document does in its chrome.
+		function projectChrome(message: ReaderHostMessage) {
+			if (message.type !== "project") return;
+			const chrome = (message.capabilities as { chrome?: string }).chrome ?? "pane";
+			capabilities.windowChrome = chrome;
+			capabilities.returnFocus = chrome === "pane";
+		}
 		const pending = new Set<(error: Error) => void>();
 		const host: ReaderHost & { receive(message: unknown): boolean } = {
 			capabilities,

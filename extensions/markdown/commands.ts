@@ -30,6 +30,16 @@ const notes = {
 		description:
 			"Capture and read a UTF-8 Markdown file without editing it. Resolve relative paths from the session directory; expand a leading ~. Quote a path with spaces.",
 	},
+	files: {
+		usage: "/markdown files [folder]",
+		description:
+			"Show a folder's files as read-only, highlighted source with line numbers. No folder means the git checkout of the session directory, else the session directory.",
+	},
+	changes: {
+		usage: "/markdown changes [folder] [comparison]",
+		description:
+			"Show a checkout's changes as diffs. A comparison is uncommitted (the default; with nothing uncommitted, the last commit), staged, unstaged, a commit, base..head, or base...head from the merge base.",
+	},
 	window: {
 		usage: "/markdown window [new | edit <id> | edit file <path> | copy <id> | file <path> | <id>]",
 		description:
@@ -49,7 +59,7 @@ const notes = {
 type Topic = keyof typeof notes;
 const topics = Object.keys(notes) as Topic[];
 export const MARKDOWN_USAGE =
-	"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | window [new|edit|copy|file|<id>] | update | help [command]";
+	"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | window [new|edit|copy|file|files|changes|<id>] | update | help [command]";
 
 export function markdownHelp(topic = ""): string {
 	if (!topic)
@@ -75,6 +85,10 @@ function inputCompletions(prefix: string): AutocompleteItem[] | undefined {
 		];
 	if (prefix.startsWith("copy "))
 		return [{ value: prefix, label: "copy <id or unique prefix>", description: notes.copy.description }];
+	if (prefix.startsWith("files ") || prefix.startsWith("changes ")) {
+		const name = prefix.startsWith("files ") ? "files" : "changes";
+		return [{ value: prefix, label: notes[name].usage.slice(10), description: notes[name].description }];
+	}
 	if (prefix.startsWith("md-"))
 		return [{ value: prefix, label: "<id or unique prefix>", description: notes.id.description }];
 	return undefined;
@@ -99,6 +113,12 @@ function windowCompletions(prefix: string): AutocompleteItem[] {
 	];
 }
 
+function optionLabel(name: Topic): string {
+	if (name === "edit" || name === "copy") return `${name} <id>`;
+	if (name === "file") return "file <path>";
+	if (name === "window") return "window [command]";
+	return name === "files" || name === "changes" ? notes[name].usage.slice(10) : name;
+}
 /** Values replace the complete argument prefix. Usage labels never become invented paths or IDs. */
 export function markdownCompletions(prefix: string): AutocompleteItem[] | null {
 	if (prefix.startsWith("help ")) {
@@ -112,18 +132,13 @@ export function markdownCompletions(prefix: string): AutocompleteItem[] | null {
 	const inputs = inputCompletions(prefix);
 	if (inputs) return inputs;
 	const options: AutocompleteItem[] = [
-		...(["new", "recent", "published", "edit", "copy", "file", "window", "update"] as const).map((name) => ({
-			value: `${name}${["edit", "copy", "file", "window"].includes(name) ? " " : ""}`,
-			label:
-				name === "edit" || name === "copy"
-					? `${name} <id>`
-					: name === "file"
-						? "file <path>"
-						: name === "window"
-							? "window [command]"
-							: name,
-			description: notes[name].description,
-		})),
+		...(["new", "recent", "published", "edit", "copy", "file", "files", "changes", "window", "update"] as const).map(
+			(name) => ({
+				value: `${name}${["edit", "copy", "file", "window"].includes(name) ? " " : ""}`,
+				label: optionLabel(name),
+				description: notes[name].description,
+			}),
+		),
 		{ value: "help", label: "help [command]", description: "Show complete usage or one command's notes." },
 	];
 	const items = options.filter((item) => item.value.startsWith(prefix));

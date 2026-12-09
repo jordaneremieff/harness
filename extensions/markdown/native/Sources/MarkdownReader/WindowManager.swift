@@ -31,8 +31,22 @@ final class WindowManager: NSObject, NSWindowDelegate {
         self.state = state; self.platform = platform; self.defaultRoots = defaultRoots
     }
     var readerWindowCount: Int { readers.count }
+    /// The project view of the key window, when it has one.
+    var keyContainer: ProjectContainer? {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        return Self.container(in: window)
+    }
+    static func container(in window: NSWindow) -> ProjectContainer? {
+        if let container = window.contentView as? ProjectContainer { return container }
+        for view in window.contentView?.subviews ?? [] {
+            if let container = view as? ProjectContainer { return container }
+        }
+        return nil
+    }
+    /// While the project page is shown, document commands have no surface to act on.
     var keySurface: ReaderSurface? {
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        if let container = Self.container(in: window) { return container.showingProject ? nil : container.document }
         return surfaces[ObjectIdentifier(window)] ?? window.contentView?.subviews.compactMap { $0 as? ReaderSurface }.first
     }
     var keyEditor: EditorWorkspace? { keySurface?.workspace ?? (NSApp.keyWindow === editorWindow ? editor : nil) }
@@ -86,6 +100,33 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.delegate = self; window.center()
         window.onCancel = { [weak surface] in surface?.sendCommand("escape"); return true }
         surfaces[ObjectIdentifier(window)] = surface
+        return window
+    }
+
+    /// A window that shows a project. A connected workspace makes it a live window.
+    @discardableResult
+    func showProject(_ subject: ProjectSubject, workspace: EditorWorkspace? = nil, origin: LaunchOrigin? = nil) -> NSWindow {
+        let model = ReaderModel(reference: .file(path: "project:" + subject.root), platform: platform, state: state)
+        let surface = ReaderSurface(model: model, state: state, chrome: "window", workspace: workspace)
+        let project = ProjectSurface(state: state, platform: platform, chrome: "window", stateDirectory: AppDelegate.stateDirectory())
+        project.live = workspace?.collaboration != nil
+        project.origin = origin
+        let window = makeWindow(surface: surface)
+        let container = ProjectContainer.wrap(surface) { project }
+        (window as? ReaderWindow)?.onCancel = { [weak container] in
+            guard let container, !container.showingProject else { return false }
+            container.document.sendCommand("escape")
+            return true
+        }
+        readers[ObjectIdentifier(window)] = Reader(window: window, model: model, workspace: workspace)
+        surface.onWorkspace = { [weak self, weak window] workspace in
+            guard let self, let window else { return }
+            self.readers[ObjectIdentifier(window)]?.workspace = workspace
+        }
+        window.setContentSize(NSSize(width: 1100, height: 800))
+        window.center()
+        window.orderFrontRegardless()
+        Task { await container.showProject(subject) }
         return window
     }
 
@@ -160,6 +201,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         readers = readers.filter { $0.value.window !== window }
         if window === editorWindow { editorWindow = nil; editor = nil }
         closeAllowed.remove(ObjectIdentifier(window))
-        Task { await surface?.workspace?.closeViews(); await surface?.model.close() }
+        let container = Self.container(in: window)
+        Task { await surface?.workspace?.closeViews(); await surface?.model.close(); container?.project.close() }
     }
 }

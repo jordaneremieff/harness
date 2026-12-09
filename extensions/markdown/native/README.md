@@ -211,6 +211,8 @@ A missing bundled page is a failure, not a substitute interface.
 ```text
 MarkdownReader --verify [--out report.json] [--only <check name>]
 MarkdownReader --source-check [--out report.json] [--images <directory>]
+MarkdownReader --project-check [--out report.json] [--images <directory>]
+MarkdownReader --project-check --launch-file <cases.json> [--out report.json]
 MarkdownReader --export-image --out page.png [--width 900] [--max-height 6000] [--appearance light|dark]
                [--dark-theme frappe|macchiato|mocha] [--text-size n] [--review previous|n]
                [--click <selector>] [--answer <answer.md>] <file.md | open request>
@@ -228,6 +230,21 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   copies, local file Save, Copy path and the page's work per typed key at about 20 KB, 200 KB and 2 MiB. It reads destination bytes from disk and writes
   only to a private pasteboard. `--images <directory>` saves a PNG at each step. Saving a
   stored document needs the bundled writer, so run it from an installed bundle.
+- `--project-check` builds its own git repositories in a private temporary folder, with
+  `git init` and commits of its own, and drives the project page offscreen: every bridge
+  request, Files and Changes with real events, a Markdown file opened and Back, a commit
+  chosen in the comparison picker, and the changed-file list of a 50,000-file checkout,
+  whose seconds the report records under `measurements`. `--images <directory>` saves PNGs
+  at 820 and 420 px, light and Frappé.
+- `--project-check --launch-file` checks the launch contract end to end. The file is
+  `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
+  where `argv` is the whole argument list after the binary path, as a caller builds it.
+  Each case goes through the parser that startup uses and opens in an offscreen project
+  window as startup does, without a conversation; the report records what the page shows
+  for each case. A missing or invalid file is a usage error with exit status 2.
+  `node --test extensions/markdown/project-launch.test.mts` builds the cases with the
+  extension's own command and show code; with `PI_MARKDOWN_CHECK_APP` naming a built app, it
+  runs them through that app's `--launch-file` check.
 - `--export-image` captures a PNG of the page. `--text-size` is a step index. `--review`
   shows a stored revision comparison. `--click` opens a control by CSS selector before
   capture, such as `#b-view` or `#b-title`. `--answer` shows a Markdown file as the Ask
@@ -256,6 +273,80 @@ MarkdownReader --pane --store <store root> [--revision <n> --digest <sha256:...>
 A pinned request displays its exact revision and digest. With direct arguments, supply
 both pin fields or neither. The reader verifies a pin before it changes the terminal.
 For a live connection, add `--live <absolute configuration path>` as offered by the host.
+
+## Project
+
+A project window or pane shows a folder on disk, usually a git checkout: Files (the tree and
+one file as numbered source) and Changes (a comparison, its changed files and one file's
+difference). The page is `web/project.html`; `build.json` records `projectOpen`, and the
+extension offers project subjects only when it is present.
+
+```text
+MarkdownReader --project --surface pane|window --store <store directory> [--origin <JSON>]
+               --root <directory> [--view files|changes] [--path <relative path>] [--line <n>]
+               [--compare uncommitted|staged|unstaged|commit:<rev>|range:<base>..<head>|branch:<base>...<head>]
+               [--live <configuration>]
+```
+
+Without `--live` the window has no conversation. With it, the window connects as an editor
+pane does and reports a view of kind `project`; a navigation can name a project or a stored
+document, and the window swaps between them. File > Open Folder… (Shift-Command-O) opens a
+project window; the page's title menu offers the ten most recent roots, kept in
+`Projects/recent.json` in the reader's state directory.
+
+**Read-only by construction.** The page never writes under the root, and the reader never
+runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list, never
+through a shell, and every call starts with `--no-pager --literal-pathspecs -c
+core.fsmonitor=false -c core.untrackedCache=false -C <root>`, in an environment of
+`GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat GIT_NO_LAZY_FETCH=1 LC_ALL=C`,
+`PATH=/usr/bin:/bin` and the person's `HOME`. The calls are `rev-parse` (`--show-toplevel`, `--verify
+--end-of-options <name>^{commit}`, `--verify --quiet HEAD`), `merge-base`, `log -n <=50
+--no-show-signature`, `diff-files`, `diff-index [--cached]` and `diff-tree` (each `-z
+--name-status --no-renames`), `ls-files -z -o --exclude-standard`, `ls-files -z -s`,
+`ls-tree -r -z --full-tree` and `cat-file --batch`. `ls-files -o` lists untracked files that
+are not ignored, for Uncommitted and for the Files tree, which marks them new. A typed revision must match
+`[A-Za-z0-9._/@^~{}-]{1,200}` and not start with `-`; it is resolved once to a full id, and
+every later call takes only full ids. The listings use git's stat data: for a racily clean
+entry git may read the file and run a clean filter that the person's own configuration
+names, the same exposure as any `git status`; the folder's content alone cannot name a
+command. Blob bytes come from `cat-file --batch` without filters, working-tree bytes from
+disk, and differences are computed in process. Without git or outside a repository, Files
+walks the folder (skipping `.git`) and Changes says why it is not available.
+
+**No network.** `GIT_NO_LAZY_FETCH=1` keeps git from fetching objects that a partial clone
+lacks from its promisor remote. Git 2.45.0 and later honour it, as do the May 2024
+security releases 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1. An older git ignores
+it and may try to fetch; the 5 s deadline then ends the call. An object that is not held
+locally (`cat-file` reports it missing) shows as "Not available locally": the file and
+difference replies carry the state `unavailable` and an empty digest for that side.
+
+A Markdown file of the project opens in the same window as a local-file document. Its bar
+then has a Back control (the document's `meta.back`, answered by the host command `back`),
+and ⌘[ and Escape in a pane also return to the project at that file.
+
+An exact rename is a removed path and an added path with equal blob ids; for a working-tree
+addition the reader computes the blob id of the bytes on disk. Sides that differ only in
+CR/LF show "Only line endings differ". The change token that the page compares on focus is a
+digest of each listed path, its status, its blob ids and, for a working-tree side, its size
+and modification time. Reviewed marks are kept per comparison and path with both digests in
+`Projects/<sha256 of root>/reviewed.json` in the state directory, written atomically, at most
+5,000.
+
+Bounds (`ProjectLimits` in `MarkdownCore/ProjectGit.swift`):
+
+- 5 s per git call; then the call is terminated and the page shows "git did not answer in
+  time".
+- 64 MiB of output per listing.
+- 50,000 tree entries; the reply says when the tree is cut.
+- 2 MiB per shown or compared file; a larger file is "Too large to show here".
+- A NUL byte in the first 8 KiB, or bytes that are not UTF-8, make a file binary.
+- 20,000 lines per side of a difference.
+- 8,000 lines per changed run aligned line by line; a larger run lists its old lines as
+  removed and its new lines as added.
+- 5,000 changed files per comparison. The added and removed counts cover the first files of
+  the list, as far as `ProjectLimits.countedFiles` and `countedBytes` allow.
+- Paths are relative, stay inside the root through every folder, and links are listed with
+  their target text and never followed.
 
 ## Licences
 

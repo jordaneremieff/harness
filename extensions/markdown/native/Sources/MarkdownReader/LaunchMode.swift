@@ -10,8 +10,8 @@ struct NativeLaunch {
         if let index = arguments.firstIndex(of: "--live") {
             guard index + 1 < arguments.count, arguments[index + 1].hasPrefix("/"),
                   arguments.filter({ $0 == "--live" }).count == 1,
-                  ["--pane", "--editor", "--ask-check"].contains(arguments.first) else {
-                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor or --ask-check"), livePath: nil)
+                  ["--pane", "--editor", "--project", "--ask-check"].contains(arguments.first) else {
+                return Self(mode: .usage("--live requires one private absolute configuration path with --pane, --editor, --project or --ask-check"), livePath: nil)
             }
             livePath = arguments[index + 1]
             arguments.removeSubrange(index...index + 1)
@@ -23,6 +23,8 @@ struct NativeLaunch {
 enum LaunchMode {
     case application
     case editor(EditorLaunch)
+    /// Shows a project folder: its files and its changes.
+    case project(ProjectLaunch)
     /// Shows one stored document in a reader window over the terminal pane that runs the
     /// program, for as long as the pane and the reader stay open.
     case pane(PaneTarget)
@@ -50,6 +52,11 @@ enum LaunchMode {
     /// Runs the Read and Source journey with real events and writes one JSON report. `images`
     /// names a directory for PNG captures of the real page at each step.
     case sourceCheck(output: String?, images: String?)
+    /// Runs the Files and Changes journey of the project page on temporary git repositories and
+    /// writes one JSON report, with PNG captures in `images`. With `launchFile`, it instead opens
+    /// each `--project` argument list that the file names, as startup does, and reports what the
+    /// page shows.
+    case projectCheck(output: String?, images: String?, launchFile: String?)
     /// Opens one stored document offscreen as a live pane does, with the `--live` connection, and
     /// sends `text` from the Ask card with real key events. It reports what the card shows until the
     /// conversation answers or `seconds` pass.
@@ -61,13 +68,14 @@ enum LaunchMode {
         switch self {
         case .application: false
         case .editor(let launch): launch.surface == .pane
+        case .project(let launch): launch.surface == .pane
         default: true
         }
     }
 
     var isCheck: Bool {
         switch self {
-        case .application, .pane, .editor: false
+        case .application, .pane, .editor, .project: false
         default: true
         }
     }
@@ -75,6 +83,7 @@ enum LaunchMode {
     var isPane: Bool {
         if case .pane = self { return true }
         if case .editor(let launch) = self { return launch.surface == .pane }
+        if case .project(let launch) = self { return launch.surface == .pane }
         return false
     }
 
@@ -82,6 +91,10 @@ enum LaunchMode {
         guard let first = arguments.first, first.hasPrefix("--") else { return .application }
         if first == "--editor" {
             do { return .editor(try EditorLaunch.parse(Array(arguments.dropFirst()))) }
+            catch { return .usage(String(describing: error)) }
+        }
+        if first == "--project" {
+            do { return .project(try ProjectLaunch.parse(Array(arguments.dropFirst()))) }
             catch { return .usage(String(describing: error)) }
         }
         var options: [String: String] = [:]
@@ -140,10 +153,15 @@ enum LaunchMode {
                 return .usage("--source-check [--out report.json] [--images <directory>]")
             }
             return .sourceCheck(output: options["out"], images: options["images"])
+        case "--project-check":
+            guard Set(options.keys).isSubset(of: ["out", "images", "launch-file"]), positional.isEmpty else {
+                return .usage("--project-check [--out report.json] [--images <directory>] [--launch-file <cases.json>]")
+            }
+            return .projectCheck(output: options["out"], images: options["images"], launchFile: options["launch-file"])
         default:
             // An unknown option is an error, so that a caller that expects a newer mode never
             // starts the library application in its place.
-            return .usage("unknown option \(first); options: --pane, --export-image, --verify, --source-check, --ask-check")
+            return .usage("unknown option \(first); options: --pane, --editor, --project, --export-image, --verify, --source-check, --project-check, --ask-check")
         }
     }
 }

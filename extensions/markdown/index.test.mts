@@ -228,7 +228,7 @@ test("headless commands notify without session messages or stdout and resolve bo
 		for (const word of ["Recent", "md-xyz"]) {
 			await handler(word, context("json"));
 			assert.deepEqual(notify.mock.calls.at(-1)?.arguments, [
-				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | window [new|edit|copy|file|<id>] | update | help [command]",
+				"Usage: /markdown new | recent | published | edit <id> | edit file <path> | copy <id> | <id> | file <path> | files [folder] | changes [folder] [comparison] | window [new|edit|copy|file|files|changes|<id>] | update | help [command]",
 				"error",
 			]);
 		}
@@ -270,7 +270,8 @@ test("headless commands notify without session messages or stdout and resolve bo
 				frame.handleInput("\x1b[6~");
 				frame.render(100);
 			}
-			assert.match(frame.render(100).join("\n"), /shows one command's usage/u);
+			// The last help line wraps at the frame width; read the rows as one run of words.
+			assert.match(frame.render(100).join(" ").replace(/\s+/gu, " "), /shows one command's usage/u);
 		};
 		await handler("help", { ...context("tui"), ui: { notify, custom } } as unknown as ExtensionContext);
 		assert.equal(notify.mock.callCount(), notificationCount);

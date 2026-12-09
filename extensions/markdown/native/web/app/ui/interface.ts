@@ -126,6 +126,16 @@
 		outline.id = "b-outline";
 		outline.setAttribute("aria-controls", "outline");
 		outline.setAttribute("aria-pressed", "true");
+		// A document opened from another view, such as a project, has a way back beside its title.
+		const backButton = button("Back", "back", () => void hostCommand("back"), { iconOnly: true, key: "cmd+[" });
+		backButton.id = "b-back";
+		function backState() {
+			const back = controller.payload?.meta.back as { label?: string } | undefined;
+			if (!back?.label) return backButton.remove();
+			backButton.setAttribute("aria-label", back.label);
+			backButton.dataset.tip = back.label;
+			if (!backButton.isConnected) title.before(backButton);
+		}
 		const status = el("button", { type: "button", class: "status", "data-role": "status", "aria-live": "polite" });
 		const connection = el("button", {
 			type: "button",
@@ -757,6 +767,8 @@
 			controller.on("claims", claims),
 			controller.on("ack", showKind),
 			controller.on("documentMetadata", showKind),
+			controller.on("ack", backState),
+			controller.on("documentMetadata", backState),
 			controller.on("command", (m) => command(m.name, m.args)),
 			controller.on("error", (error) => notice(`The reader did not complete the change: ${String(error)}`, "warn")),
 			controller.on("notice", (m) => {
@@ -774,6 +786,7 @@
 				);
 			}),
 			controller.on("document", () => {
+				backState();
 				notices.replaceChildren();
 				selection = null;
 				sourceUI.reset();
