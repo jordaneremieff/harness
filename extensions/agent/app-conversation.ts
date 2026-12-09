@@ -16,6 +16,8 @@ export interface AppItem {
 	readonly error?: boolean;
 	/** True for the uncommitted tail: a partial answer or running tool output. */
 	readonly live?: boolean;
+	/** The committed entry of a message, which Fork and Rewind start from. */
+	readonly entry?: string;
 }
 
 export interface AppConversation {
@@ -104,7 +106,13 @@ export function entryItems(entry: AgentConversationEntry, live = false): AppItem
 	const drafts = (entry.model ?? []).flatMap(messageItems);
 	if (!drafts.length && (entry.kind === "pi.compaction" || entry.kind === "pi.reset"))
 		drafts.push({ role: "note", text: entry.kind === "pi.reset" ? "Context reset" : "Context compacted" });
-	return drafts.map((item, index) => ({ ...item, id: `${entry.id}:${index}`, ...(live ? { live: true } : {}) }));
+	const committed = !live && /^\d+$/u.test(entry.id);
+	return drafts.map((item, index) => ({
+		...item,
+		id: `${entry.id}:${index}`,
+		...(live ? { live: true } : {}),
+		...(committed && (item.role === "user" || item.role === "assistant") ? { entry: entry.id } : {}),
+	}));
 }
 
 /**

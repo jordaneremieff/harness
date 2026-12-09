@@ -4,12 +4,6 @@ import { AgentProfileSchema, type AgentProfile } from "./profile-schema.ts";
 import type { AgentCommandAction } from "./command.ts";
 import { displayText } from "./tool-cards.ts";
 
-interface ProfileDraft {
-	expectedRevision: string;
-	role?: string;
-	expertise?: string;
-	needsRead?: boolean;
-}
 type ProfileControl = (
 	method: "profile-read" | "profile-update",
 	input: Record<string, unknown>,
@@ -44,23 +38,12 @@ function requestLines(profile: AgentProfile): string[] {
 	else if (lines.length === 0) lines.push("No retained active request routes; earlier requester evidence is unknown.");
 	return ["Request routes:", ...lines];
 }
-function draftLines(profile: AgentProfile, draft?: ProfileDraft): string[] {
-	return [
-		...(draft?.role === undefined ? [] : [`Draft role (not saved): ${safe(draft.role) || "(empty)"}`]),
-		...(draft?.expertise === undefined ? [] : ["Draft expertise is not saved; view or edit it below."]),
-		...(draft?.needsRead || (draft && draft.expectedRevision !== profile.revision)
-			? ["Conflict: draft retained. Read the current profile, then explicitly select its revision before Save."]
-			: []),
-	];
-}
 /** Identity, bounded request routes and saved expertise, which is evidence and separate from present instructions. */
-export function profileText(profile: AgentProfile, draft?: ProfileDraft): string {
+export function profileText(profile: AgentProfile): string {
 	return [
 		...identityLines(profile),
 		...requestLines(profile),
-		...draftLines(profile, draft),
 		`Saved expertise (evidence, not fresh authority):\n${safe(profile.expertise) || "(empty)"}`,
-		...(draft?.expertise !== undefined ? [`Draft expertise (not saved):\n${safe(draft.expertise) || "(empty)"}`] : []),
 	].join("\n");
 }
 
@@ -68,7 +51,7 @@ function readValue(value: unknown): AgentProfile {
 	if (!matchesSchema(AgentProfileSchema, value)) throw new Error("Invalid profile response");
 	return value;
 }
-/** `/agent profile <session>`: the profile as text. In the terminal UI the work view opens it as a form. */
+/** `/agent profile <session>`: the profile as text. In Pi's terminal the Agent app opens its Profile sheet instead. */
 export function profileCommand(control: ProfileControl): AgentCommandAction {
 	return {
 		name: "profile",

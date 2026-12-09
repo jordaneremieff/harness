@@ -117,6 +117,7 @@ async function run(args: readonly string[]): Promise<void> {
 		{ AppSession, RequestLines },
 		{ AppRoster },
 		{ claimWindow },
+		{ AppControls },
 	] = await Promise.all([
 		import("@earendil-works/pi-coding-agent"),
 		import("./manager.ts"),
@@ -126,6 +127,7 @@ async function run(args: readonly string[]): Promise<void> {
 		import("./app-session.ts"),
 		import("./app-roster.ts"),
 		import("./app-window.ts"),
+		import("./app-controls.ts"),
 	]);
 	const restoreWarnings = runtime.suppressProcessWarnings();
 	const agentDir = given ?? process.env.PI_AGENT_DIR ?? getAgentDir();
@@ -150,6 +152,7 @@ async function run(args: readonly string[]): Promise<void> {
 		creation,
 		owner,
 		roster,
+		controls: new AppControls(controller, (id) => roster.listed(id)?.title ?? id),
 		...(window.initial ? { route: window.initial } : {}),
 		write,
 		defaults: async () =>

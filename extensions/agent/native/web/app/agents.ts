@@ -1,5 +1,6 @@
 import type { AppConversation, AppItem } from "../../../app-conversation.ts";
 import type { AppAgentRow, AppRosterView } from "../../../app-roster.ts";
+import { closeSheet, openMessageMenu, openMore, openSheet, setControlsHost, type Sheet } from "./controls.ts";
 import { age, call, el, id, message } from "./dom.ts";
 
 /** One area of the list: the agents related to the opening session, or every agent. */
@@ -152,8 +153,10 @@ function chooseScope(scope: Scope): void {
 }
 
 /** Open one agent's page: its stored conversation, then its live changes. Reading never starts its host. */
-export function select(sessionId: string): void {
+export function select(sessionId: string, sheet?: Sheet): void {
 	agentHooks.onSelect();
+	if (view.selected !== sessionId) closeSheet();
+	if (sheet) queueMicrotask(() => openSheet(sheet));
 	document.body.dataset.pane = "page";
 	if (view.selected === sessionId && view.conversation) {
 		agentHooks.showPage("session");
@@ -237,7 +240,21 @@ function itemNode(item: AppItem): HTMLLIElement {
 	if (item.role === "tool" || item.role === "result") stepNode(node, item);
 	else if (item.role === "thinking") {
 		node.append(el("span", "Thinking", "think-label"), el("p", item.text));
-	} else node.textContent = item.text;
+	} else {
+		node.append(el("span", item.text, "text"));
+		if (item.entry) {
+			const more = el("button", "⋯", "item-menu");
+			more.type = "button";
+			more.title = item.role === "user" ? "Fork or rewind from this message" : "Fork from this message";
+			more.setAttribute("aria-label", more.title);
+			more.setAttribute("aria-haspopup", "menu");
+			more.addEventListener("click", (event) => {
+				event.stopPropagation();
+				openMessageMenu(more, item);
+			});
+			node.append(more);
+		}
+	}
 	return node;
 }
 
@@ -464,6 +481,26 @@ id("back").addEventListener("click", backToList);
 id("send").addEventListener("click", () => void send());
 id("stop").addEventListener("click", () => void stop());
 id("reconnect").addEventListener("click", () => void reconnect());
+id("more-controls").addEventListener("click", (event) => openMore(event.currentTarget as HTMLElement));
+setControlsHost({
+	current: () => {
+		const sessionId = view.selected;
+		if (!sessionId) return undefined;
+		const row = facts();
+		const conversation = view.conversation;
+		return {
+			sessionId,
+			title: conversation?.name ?? row?.title ?? sessionId,
+			...(conversation?.name ? { name: conversation.name } : {}),
+			...((conversation?.model ?? row?.model) ? { model: conversation?.model ?? row?.model } : {}),
+			...(row?.level ? { level: row.level } : {}),
+		};
+	},
+	notice: (text) => {
+		receipt.textContent = text;
+	},
+	open: (sessionId) => select(sessionId),
+});
 id("mode-follow").addEventListener("click", () => setMode(false));
 id("mode-steer").addEventListener("click", () => setMode(true));
 id<HTMLInputElement>("thinking").addEventListener("change", (event) =>

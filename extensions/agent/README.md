@@ -94,6 +94,34 @@ stays in the box with the reason: read the conversation before you send it again
 because a lost receipt does not prove a refusal. Each agent keeps its own draft
 while the window is open.
 
+**Controls.** More (⋯ in the page header) opens Configure and Profile, then
+Compact, Reset context, Run command, Schedule message, Scheduled messages and
+Release host. Each opens a sheet over the page that names its effect on its submit
+button; Cancel and Escape close it and send nothing, and a refusal keeps every
+field with the reason. Escape closes a menu or sheet first and never stops work.
+
+- **Configure** changes an idle agent's name, label, model and reasoning; only
+  changed fields are sent. Labels come first, then the explicit models, with each
+  model's and provider's notes beside the choice and the resulting Runs as line.
+  A label and an explicit model never apply together. An excluded model shows its
+  reason, and choosing it carries your override.
+- **Profile** shows the identity facts and edits the role and expertise against
+  the revision it read. If someone saved in between, nothing is saved, your text
+  stays, and Save again replaces theirs.
+- **Run command** lists the native commands of a running host, or takes a typed
+  name when the host is not running; listing never starts a host. The command's
+  output shows in the sheet.
+- **Schedule message** delivers a follow-up or correction at a local date and
+  time while the host runs then; **Scheduled messages** lists them and cancels a
+  pending one.
+- **Release host** asks the host to retire once nothing is left to do.
+
+Each message of yours and each agent reply has a menu (⋯ on hover): **Fork from
+here** starts an idle branch from that message, and **Rewind before this** (on
+your messages) starts a branch before it that does your correction instead. The
+new branch opens. An `/agent configure`, `profile`, `command`, `schedule` or
+`timer-cancel` that names only its target opens the page with that sheet.
+
 **New agent** shows the creation form beside the list: the options of
 `agent_spawn` and `agent_brief`, checked by `newAgentRequest` in `new-agent.ts`
 with the same schema and brief checks. The task, the label and the start kind are

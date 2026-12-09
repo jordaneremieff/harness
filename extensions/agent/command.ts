@@ -6,7 +6,7 @@ import type { DashboardOperations, DashboardResult, Surface } from "./dashboard.
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { AgentConversationSummary, AgentObservationSources } from "./dashboard-types.ts";
-import type { AppRoute } from "./app-window.ts";
+import type { AppRoute, AppSheet } from "./app-window.ts";
 import { actionErrorCause, type ActionOutcome } from "./action-outcome.ts";
 import { plainLine } from "./view-text.ts";
 
@@ -65,6 +65,15 @@ const VIEW_ACTIONS = new Set([
 	"attach",
 	"timer-cancel",
 ]);
+
+/** The sheet the page opens for an incomplete command; the others open the page alone. */
+const PAGE_SHEETS: Readonly<Record<string, AppSheet>> = {
+	configure: "configure",
+	profile: "profile",
+	command: "command",
+	schedule: "schedule",
+	"timer-cancel": "timers",
+};
 
 /** A TUI command that names a target but not its other arguments opens that target's page instead. */
 function opensPage(action: AgentCommandAction, args: string[]): boolean {
@@ -329,7 +338,12 @@ export function createAgentCommand(
 			return undefined;
 		}
 		if (ctx.mode === "tui" && opensPage(action, args)) {
-			await openApp(ctx, { view: "agent", sessionId: await listedTarget(args[0] ?? "") });
+			const sheet = PAGE_SHEETS[action.name];
+			await openApp(ctx, {
+				view: "agent",
+				sessionId: await listedTarget(args[0] ?? ""),
+				...(sheet ? { sheet } : {}),
+			});
 			return undefined;
 		}
 		return executeAgentAction(action, args, ctx);

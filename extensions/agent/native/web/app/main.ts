@@ -3,6 +3,7 @@ import type { AppConversation } from "../../../app-conversation.ts";
 import type { AppRoute } from "../../../app-window.ts";
 import type { NewAgentDefaults, NewAgentModel } from "../../../new-agent.ts";
 import * as agents from "./agents.ts";
+import * as controls from "./controls.ts";
 import { call, check, el, host, id, message } from "./dom.ts";
 
 type BackendEvent =
@@ -327,6 +328,7 @@ type Area = "agents" | "new";
 
 function showArea(area: Area): void {
 	armedClose = false;
+	if (area !== "agents") controls.closeSheet();
 	document.body.dataset.area = area;
 	id("nav-agents").toggleAttribute("aria-current", area === "agents");
 	id("nav-new").toggleAttribute("aria-current", area === "new");
@@ -354,7 +356,7 @@ function route(next: AppRoute): void {
 	if (next.view === "new") showArea("new");
 	else if (next.view === "agent") {
 		showArea("agents");
-		agents.select(next.sessionId);
+		agents.select(next.sessionId, next.sheet);
 	} else showArea("agents");
 }
 
@@ -392,6 +394,7 @@ function cancel(): void {
 	// The page's Escape key and the window's cancel action can both report one key press.
 	if (performance.now() - lastEscape < 150) return;
 	lastEscape = performance.now();
+	if (controls.escapeControls()) return;
 	if (agents.escapeFind()) return;
 	const creating = document.body.dataset.area === "new";
 	const draft = creating ? formDraft() : agents.hasDraft();
@@ -424,6 +427,7 @@ async function init(): Promise<void> {
 	try {
 		const result = (await call("init")) as { defaults: NewAgentDefaults; route?: AppRoute };
 		defaults = result.defaults;
+		controls.setDefaults(result.defaults);
 		first = result.route ?? first;
 		// The folder chip names the folder; its full path is the tooltip and the Directory field.
 		id("where").textContent = defaults.cwd.split("/").filter(Boolean).at(-1) ?? defaults.cwd;
@@ -545,6 +549,33 @@ if (check)
 			return agents.send();
 		},
 		stop: agents.stop,
+		controls: controls.controlsState,
+		sheet: (name: controls.Sheet) => controls.openSheet(name),
+		more: () => controls.openMore(id("more-controls")),
+		messageMenu: (itemId: string) =>
+			document.querySelector<HTMLButtonElement>(`[data-item="${CSS.escape(itemId)}"] .item-menu`)?.click(),
+		menuChoose: (label: string) =>
+			[...document.querySelectorAll<HTMLButtonElement>("#menu .menu-item")]
+				.find((node) => node.firstElementChild?.textContent === label)
+				?.click(),
+		sheetSet: (name: string, value: string) => {
+			const node = document.querySelector<HTMLInputElement>(`#sheet #${CSS.escape(name)}`);
+			if (!node) throw new Error(`No sheet field ${name}`);
+			node.value = value;
+			node.dispatchEvent(new Event(node.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+		},
+		sheetText: () => document.getElementById("sheet")?.innerText ?? "",
+		sheetSubmit: async () => {
+			document.querySelector<HTMLFormElement>("#sheet form")?.requestSubmit();
+			for (
+				let wait = 0;
+				wait < 100 && document.querySelector("#sheet .sheet-status")?.textContent === "Working…";
+				wait++
+			)
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			return { ...controls.controlsState(), receipt: id("receipt").textContent };
+		},
+		escape: cancel,
 		back: agents.backToList,
 	};
 

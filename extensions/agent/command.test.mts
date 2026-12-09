@@ -183,7 +183,7 @@ it("/agent new opens the app and nothing else; a refusal names its reason and no
 		);
 	}
 });
-it("/agent, an incomplete agent command and /agent new hand their route to the app", async () => {
+it("/agent, an incomplete agent command and /agent new hand their route to the app, with the sheet the command needs", async () => {
 	const routes: unknown[] = [];
 	const command = createAgentCommand(
 		[
@@ -212,7 +212,11 @@ it("/agent, an incomplete agent command and /agent new hand their route to the a
 	await command.handler("", ctx);
 	await command.handler("configure @builder", ctx);
 	await command.handler("new", ctx);
-	assert.deepEqual(routes, [{ view: "agents" }, { view: "agent", sessionId: "one" }, { view: "new" }]);
+	assert.deepEqual(routes, [
+		{ view: "agents" },
+		{ view: "agent", sessionId: "one", sheet: "configure" },
+		{ view: "new" },
+	]);
 });
 it("/agent new <task> starts the agent with the defaults and opens no app", async () => {
 	const tasks: string[][] = [];

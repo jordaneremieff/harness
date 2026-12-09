@@ -76,7 +76,13 @@ import {
 } from "./thread-notice-projection.ts";
 import type { AgentContributionHost } from "./durable-agents.ts";
 import { createResetTimerActions, registerResetTimerTools } from "./durable-reset-timers.ts";
-import { actionErrorCause, agentDisplayName, configureOutcome, type ActionOutcome } from "./action-outcome.ts";
+import {
+	actionErrorCause,
+	agentDisplayName,
+	configureOutcome,
+	releaseCommandOutcome,
+	type ActionOutcome,
+} from "./action-outcome.ts";
 import { effortPrompt } from "./effort-awareness.ts";
 import {
 	branchAwareness,
@@ -180,10 +186,10 @@ function loadAgentNative(): Promise<typeof import("./durable-agents.ts")> {
 	return nativeAgentPromise;
 }
 
-let profileDialogPromise: Promise<typeof import("./profile-dialog.ts")> | undefined;
-function loadProfileDialog(): Promise<typeof import("./profile-dialog.ts")> {
-	profileDialogPromise ??= import("./profile-dialog.ts");
-	return profileDialogPromise;
+let profileTextPromise: Promise<typeof import("./profile-text.ts")> | undefined;
+function loadProfileText(): Promise<typeof import("./profile-text.ts")> {
+	profileTextPromise ??= import("./profile-text.ts");
+	return profileTextPromise;
 }
 
 const ownerKey = Symbol.for("pi.extension.agent.owners");
@@ -370,28 +376,6 @@ function controlToolResult(
 	if (receipt !== undefined) return { ...result(receipt, schema, controlText(receipt)), details: projected };
 	return result(projected, schema, modelVisibleText(name, input, projected));
 }
-function releaseCommandOutcome(value: unknown, label: string, sessionId: string): ActionOutcome {
-	const state = value as {
-		retiring?: boolean;
-		aborted?: { cold?: boolean };
-		blockers?: string[];
-		writesPlaced?: number;
-	} | null;
-	const writes = state?.writesPlaced ?? 0;
-	const placed = writes > 0 ? `; placed ${writes} leftover ${writes === 1 ? "write" : "writes"}` : "";
-	if (state?.retiring === true)
-		return {
-			text: `Release of “${label}”: ${state.aborted?.cold === true ? "no live host to retire" : "host retirement requested"}${placed}.`,
-			sessionId,
-			kind: "info",
-		};
-	return {
-		text: `The host of “${label}” stays open${state?.blockers?.length ? `: ${state.blockers.join("; ")}` : ""}${placed}`,
-		sessionId,
-		kind: "warning",
-	};
-}
-
 const observationSchemas: Partial<Record<AgentControlToolName, Schema>> = {
 	agent_spawn: DispatchOutputSchema,
 	agent_brief: BriefOutputSchema,
@@ -1615,7 +1599,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			description: "Read identity and expertise; edit role or expertise with a revision check",
 			args: [{ name: "session", complete: "session" }],
 			run: async (args, ctx) => {
-				const { profileCommand } = await loadProfileDialog();
+				const { profileCommand } = await loadProfileText();
 				return profileCommand((method, input, context) => control(method, input, context)).run(args, ctx);
 			},
 		},

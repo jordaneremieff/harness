@@ -264,3 +264,45 @@ main > section { flex: 1; min-height: 0; }
   .item.user { max-width: 100%; }
   .create footer kbd { display: none; }
 }
+
+/* Message menus, the More menu and sheets */
+.item.user, .item.assistant { position: relative; }
+.item-menu { position: absolute; top: 4px; inset-inline-end: 4px; min-height: 22px; width: 26px; padding: 0; border-color: transparent; background: var(--raised); color: var(--text-3); border-radius: var(--r-s); line-height: 1; opacity: 0; transition: opacity .1s; }
+.item:hover > .item-menu, .item-menu:focus-visible, .item-menu[aria-expanded=true] { opacity: 1; }
+.item.assistant > .item-menu { top: 0; }
+.menu { position: fixed; z-index: 20; min-width: 220px; max-width: min(360px, calc(100vw - 16px)); padding: 4px; display: grid; gap: 1px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); }
+.menu-item { border: 0; background: transparent; text-align: start; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 10px; border-radius: var(--r-s); }
+.menu-item:focus-visible { outline: none; background: var(--hover); }
+.menu-item.danger { color: var(--err); }
+.menu-hint { font-size: var(--fs-meta); color: var(--text-3); white-space: nowrap; }
+.sheet-layer { position: fixed; inset: 0; z-index: 10; display: grid; place-items: start center; padding: 56px 16px 16px; background: color-mix(in oklab, var(--bg-sunk) 55%, transparent); }
+.sheet-layer[hidden] { display: none; }
+.sheet-panel { width: min(560px, 100%); max-height: calc(100vh - 72px); display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow); overflow: hidden; }
+.sheet-panel form { display: flex; flex-direction: column; min-height: 0; }
+.sheet-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 18px 10px; border-bottom: 1px solid var(--line); }
+.sheet-head h2 { margin: 0; font-size: 15px; }
+.sheet-target { color: var(--text-3); font-size: var(--fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sheet-body { padding: 14px 18px; display: grid; gap: 12px; overflow: auto; min-height: 0; }
+.sheet-intro { margin: 0; color: var(--text-2); font-size: var(--fs-meta); line-height: var(--lh-meta); }
+.sheet-body input, .sheet-body select, .sheet-body textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); padding: 6px 8px; min-width: 0; }
+.sheet-body textarea { resize: vertical; line-height: 1.45; }
+.sheet-foot { display: flex; align-items: center; gap: 8px; padding: 10px 18px 14px; border-top: 1px solid var(--line); }
+.sheet-status { margin: 0 auto 0 0; font-size: var(--fs-meta); color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }
+.sheet-status.error { color: var(--err); }
+button.primary.danger { background: var(--err); color: #fff; }
+button.danger { color: var(--err); }
+.note.guidance.warn { color: var(--warn); }
+.sheet-quote { margin: 0; padding: 8px 12px; background: var(--tile); border-radius: var(--r-s); color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow: auto; }
+.sheet-output { margin: 0; padding: 8px 10px; background: var(--well); border-radius: var(--r-s); font: var(--fs-source)/var(--lh-source) var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.facts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: var(--fs-meta); }
+.facts dt { color: var(--text-3); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.timers { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.timer { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 4px; justify-items: start; }
+.timer-head { display: flex; gap: 10px; align-items: baseline; }
+.timer-state, .timer-text { color: var(--text-3); font-size: var(--fs-meta); margin: 0; }
+.timer-text { color: var(--text-2); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .sheet-layer { padding: 0; place-items: stretch; }
+  .sheet-panel { width: 100%; max-height: 100vh; border-radius: 0; border: 0; }
+}

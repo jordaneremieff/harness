@@ -40,13 +40,13 @@ it("loads the Threads and Efforts views only for an interactive request", () => 
 	assert.equal(child.status, 0, child.stderr || child.error?.message);
 });
 
-it("keeps profile dialog and native contribution modules deferred until command or contribution use", () => {
+it("keeps profile text and native contribution modules deferred until command or contribution use", () => {
 	const script = `
 		import assert from "node:assert/strict";
 		import { registerHooks } from "node:module";
 		const loaded = [];
 		registerHooks({ load(url, context, next) {
-			if (/\\/(profile-dialog|dashboard|dashboard-state|durable-agents|durable-observation|durable-services)\\.ts$/.test(url)) loaded.push(url);
+			if (/\\/(profile-text|dashboard|dashboard-state|durable-agents|durable-observation|durable-services)\\.ts$/.test(url)) loaded.push(url);
 			return next(url, context);
 		} });
 		const { default: register } = await import(${JSON.stringify(new URL("./index.ts", import.meta.url).href)});
@@ -74,6 +74,61 @@ it("keeps profile dialog and native contribution modules deferred until command 
 	const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
 		encoding: "utf8",
 		timeout: 15_000,
+		maxBuffer: 512 * 1024,
+	});
+	assert.equal(child.status, 0, child.stderr || child.error?.message);
+});
+
+it("the registered /agent outside Pi's interactive terminal refuses without reaching Rex or the app installer", () => {
+	const script = `
+		import assert from "node:assert/strict";
+		import { mkdtempSync, readdirSync } from "node:fs";
+		import { registerHooks } from "node:module";
+		import { tmpdir } from "node:os";
+		import { join } from "node:path";
+		const agentDir = mkdtempSync(join(tmpdir(), "agent-refusal-"));
+		process.env.PI_AGENT_DIR = agentDir;
+		process.env.PI_AGENT_SESSIONS_DIR = join(agentDir, "agent-sessions");
+		const loaded = [];
+		registerHooks({ load(url, context, next) {
+			if (/\\/(app-launch|app-window|app-update|terminal-origin|terminal-pane)\\.ts$|\\/native\\/build\\.mts$/.test(url)) loaded.push(url);
+			return next(url, context);
+		} });
+		const { default: register } = await import(${JSON.stringify(new URL("./index.ts", import.meta.url).href)});
+		let command;
+		await register({
+			events: { emit() {}, on: () => () => {} },
+			on: () => () => {},
+			registerTool() {},
+			registerCommand(name, value) { if (name === "agent") command = value; },
+			registerFlag() {},
+			registerShortcut() {},
+			registerMessageRenderer() {},
+			registerToolRenderer() {},
+			getThinkingLevel: () => "off",
+			getSettings: () => ({}),
+		});
+		const before = loaded.length;
+		for (const mode of ["print", "rpc"]) {
+			const notices = [];
+			const ctx = {
+				mode,
+				hasUI: mode === "rpc",
+				cwd: agentDir,
+				sessionManager: { getSessionId: () => "refusal-" + mode, getSessionName: () => undefined },
+				ui: { notify: (text, level) => notices.push([text, level]), custom: () => assert.fail("no view opens") },
+			};
+			for (const input of ["", "new"]) {
+				await command.handler(input, ctx);
+				assert.deepEqual(notices.pop(), ["The Agent app opens from Pi's interactive terminal in Rex.", "warning"], mode + " " + input);
+			}
+		}
+		assert.deepEqual(loaded.slice(before), [], "no Rex helper, window file or installer module loads");
+		assert.deepEqual(readdirSync(agentDir).filter((name) => name.startsWith("agent-app")), []);
+	`;
+	const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], {
+		encoding: "utf8",
+		timeout: 30_000,
 		maxBuffer: 512 * 1024,
 	});
 	assert.equal(child.status, 0, child.stderr || child.error?.message);

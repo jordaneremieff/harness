@@ -47,6 +47,7 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 		creation: { trustUndecided: () => options.undecided === true },
 		defaults: async () => defaults(cwd),
 		roster,
+		controls: {} as never,
 		owner: "owner-session",
 		write: (message) => lines.push(message),
 	});
@@ -305,6 +306,7 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 			creation: { trustUndecided: () => false },
 			defaults: async () => defaults(cwd),
 			roster,
+			controls: {} as never,
 			owner: "owner-session",
 			write: (message) => lines.push(message),
 		});
@@ -351,7 +353,7 @@ it("watch emits the stored transcript, then live changes; send and stop act on t
 		assert.deepEqual(lines.at(-1), {
 			id: 7,
 			ok: true,
-			result: { items: [{ id: "0:0", role: "user", text: "older" }], before: null },
+			result: { items: [{ id: "0:0", role: "user", text: "older", entry: "0" }], before: null },
 		});
 		await app.handle(JSON.stringify({ id: 8, op: "earlier", sessionId: "agent-1" }));
 		assert.deepEqual(lines.at(-1), { id: 8, ok: false, error: "The history position is missing." });
@@ -389,6 +391,7 @@ it("a line without an id is refused as an event, so the app can fail its waiting
 		creation: { trustUndecided: () => false },
 		defaults: async () => defaults("/"),
 		roster,
+		controls: {} as never,
 		owner: "o",
 		write: (message) => lines.push(message),
 	});
@@ -404,6 +407,7 @@ it("agents answers the roster, and roster changes and handed routes reach the pa
 		creation: { trustUndecided: () => false },
 		defaults: async () => defaults("/"),
 		roster: { ...roster, start: async () => view },
+		controls: {} as never,
 		owner: "o",
 		route: { view: "agent", sessionId: "agent-1" },
 		write: (message) => lines.push(message),

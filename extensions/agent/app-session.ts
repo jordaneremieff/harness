@@ -13,6 +13,7 @@ import type { AppRoute } from "./app-window.ts";
 import type { AgentConversationEntry } from "./dashboard-types.ts";
 import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new-agent.ts";
 import type { AppController, AppCreation } from "./app-runtime.ts";
+import type { AppControls } from "./app-controls.ts";
 
 /** Operations the page may ask for. Anything else is refused. */
 export const APP_OPERATIONS = [
@@ -27,6 +28,11 @@ export const APP_OPERATIONS = [
 	"send",
 	"stop",
 	"reconnect",
+	"control",
+	"timers",
+	"commands",
+	"profile",
+	"profile-save",
 ] as const;
 type Operation = (typeof APP_OPERATIONS)[number];
 
@@ -41,6 +47,7 @@ export interface AppSessionOptions {
 	readonly creation: Pick<AppCreation, "trustUndecided">;
 	readonly defaults: () => Promise<NewAgentDefaults>;
 	readonly roster: Pick<AppRoster, "start" | "more" | "listed" | "close">;
+	readonly controls: Pick<AppControls, "run" | "timers" | "commands" | "profile" | "saveProfile">;
 	readonly owner: string;
 	/** Where the window opens first. */
 	readonly route?: AppRoute;
@@ -188,6 +195,20 @@ export class AppSession {
 				return this.reconnect(identity(request.sessionId));
 			case "earlier":
 				return this.earlier(identity(request.sessionId), request.before);
+			case "control": {
+				const id = identity(request.sessionId);
+				const result = await this.options.controls.run(id, request.action, request.input);
+				this.options.controller.source.refresh(id);
+				return result;
+			}
+			case "timers":
+				return this.options.controls.timers(identity(request.sessionId));
+			case "commands":
+				return { commands: (await this.options.controls.commands(identity(request.sessionId))) ?? null };
+			case "profile":
+				return this.options.controls.profile(identity(request.sessionId));
+			case "profile-save":
+				return this.options.controls.saveProfile(identity(request.sessionId), request.input);
 		}
 	}
 

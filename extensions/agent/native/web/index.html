@@ -44,6 +44,7 @@
           <label class="toggle" title="Show the agent's thinking"><input id="thinking" type="checkbox"> Thinking</label>
           <button id="reconnect" type="button" hidden title="Start the agent's host; unfinished work resumes">Reconnect</button>
           <button id="stop" type="button" title="Stop the current work; the conversation stays">Stop</button>
+          <button id="more-controls" type="button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="Configure, profile, context and host"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
         </div>
       </header>
       <p id="fault" class="fault-banner" hidden></p>
@@ -125,6 +126,8 @@
       </footer>
     </section>
   </main>
+  <div id="menu" class="menu" role="menu" hidden></div>
+  <div id="sheet-layer" class="sheet-layer" hidden><div id="sheet" class="sheet-panel" role="dialog" aria-modal="true"></div></div>
   <p id="ended" class="ended" role="alert" hidden></p>
 </body>
 </html>

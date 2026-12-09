@@ -45,3 +45,26 @@ export async function configureOutcome(
 	}
 	return { text: `Configuration for “${label}” did not apply: ${cause}`, sessionId, kind: "error" };
 }
+
+/** The outcome of a host release: retirement requested, or why the host stays open. */
+export function releaseCommandOutcome(value: unknown, label: string, sessionId: string): ActionOutcome {
+	const state = value as {
+		retiring?: boolean;
+		aborted?: { cold?: boolean };
+		blockers?: string[];
+		writesPlaced?: number;
+	} | null;
+	const writes = state?.writesPlaced ?? 0;
+	const placed = writes > 0 ? `; placed ${writes} leftover ${writes === 1 ? "write" : "writes"}` : "";
+	if (state?.retiring === true)
+		return {
+			text: `Release of “${label}”: ${state.aborted?.cold === true ? "no live host to retire" : "host retirement requested"}${placed}.`,
+			sessionId,
+			kind: "info",
+		};
+	return {
+		text: `The host of “${label}” stays open${state?.blockers?.length ? `: ${state.blockers.join("; ")}` : ""}${placed}`,
+		sessionId,
+		kind: "warning",
+	};
+}

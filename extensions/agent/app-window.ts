@@ -10,18 +10,22 @@ import { mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } fro
 import { join } from "node:path";
 
 /** Where the window opens: the list of agents, creation, or one agent's page. */
+/** Sheets a route may open on an agent's page. */
+export const APP_SHEETS = ["configure", "profile", "command", "schedule", "timers"] as const;
+export type AppSheet = (typeof APP_SHEETS)[number];
+
 export type AppRoute =
 	| { readonly view: "agents" }
 	| { readonly view: "new" }
-	| { readonly view: "agent"; readonly sessionId: string };
+	| { readonly view: "agent"; readonly sessionId: string; readonly sheet?: AppSheet };
 
 export function parseRoute(value: unknown): AppRoute | undefined {
 	if (value === null || typeof value !== "object") return undefined;
-	const { view, sessionId } = value as { view?: unknown; sessionId?: unknown };
+	const { view, sessionId, sheet } = value as { view?: unknown; sessionId?: unknown; sheet?: unknown };
 	if (view === "agents" || view === "new") return { view };
-	if (view === "agent" && typeof sessionId === "string" && sessionId && sessionId.length <= 512)
-		return { view, sessionId };
-	return undefined;
+	if (view !== "agent" || typeof sessionId !== "string" || !sessionId || sessionId.length > 512) return undefined;
+	if (sheet === undefined) return { view, sessionId };
+	return APP_SHEETS.includes(sheet as AppSheet) ? { view, sessionId, sheet: sheet as AppSheet } : undefined;
 }
 
 export function windowFiles(agentDir: string, owner: string): { directory: string; presence: string; route: string } {

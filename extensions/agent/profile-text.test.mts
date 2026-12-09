@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { profileCommand, profileText } from "./profile-dialog.ts";
+import { profileCommand, profileText } from "./profile-text.ts";
 import type { AgentProfile } from "./profile-schema.ts";
 
 const profile: AgentProfile = {
@@ -51,18 +51,6 @@ it("profile text separates identity, provenance, current routes, and saved exper
 		profileText({ ...profile, model: null, requests: [] }),
 		/Model: Unknown[\s\S]*earlier requester evidence is unknown/,
 	);
-});
-
-it("profile text names unsaved drafts and a revision conflict without presenting them as saved", () => {
-	const text = profileText(profile, {
-		expectedRevision: "b".repeat(64),
-		role: "Draft role",
-		expertise: "Draft expertise",
-	});
-	assert.match(text, /Draft role \(not saved\): Draft role/);
-	assert.match(text, /Draft expertise \(not saved\):\nDraft expertise/);
-	assert.match(text, /Conflict: draft retained/);
-	assert.doesNotMatch(profileText(profile, { expectedRevision: profile.revision }), /not saved|Conflict/);
 });
 
 it("profile reports omitted routes without calling a partial list empty", () => {

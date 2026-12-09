@@ -54,7 +54,9 @@ public enum BackendMessage: Equatable {
 
 /// The page's operations. The native shell owns the local ones; the backend answers the rest.
 public enum PageOperation: String, CaseIterable, Sendable {
-    case `init`, preview, start, agents, more, watch, unwatch, earlier, send, stop, reconnect, ready, close, checkSnapshot
+    case `init`, preview, start, agents, more, watch, unwatch, earlier, send, stop, reconnect, control, timers, commands, profile
+    case profileSave = "profile-save"
+    case ready, close, checkSnapshot
 
     public var local: Bool { [.ready, .close, .checkSnapshot].contains(self) }
 }
