@@ -98,6 +98,65 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		bridge.close();
 	}
 });
+test("a code request keeps its code field on retry, and the field binds the request", { timeout: 10000 }, async () => {
+	const calls: LivePrompt[] = [];
+	let fail = true;
+	const bridge = new LiveBridge({
+		retryFailedSubmission: true,
+		submit: async (prompt) => {
+			calls.push(prompt);
+			if (fail) {
+				fail = false;
+				throw new Error("The admission receipt was lost.");
+			}
+			return { status: "admitted", submissionId: String(calls.length) };
+		},
+	});
+	const config = await bridge.start();
+	const pane = binding();
+	const project = { kind: "project", title: "app", mode: "reading", dirty: false, conflict: false };
+	try {
+		const files = { ...project, project: { root: "/srv/app", view: "files" } };
+		const { handle } = (await connect(config, pane, { view: files })).data;
+		const ask = {
+			...pane,
+			operationId: randomUUID(),
+			text: "Comment on code in /srv/app: why?",
+			authored: ["why?"],
+			code: true,
+		};
+		const batch = {
+			...pane,
+			operationId: randomUUID(),
+			text: "The person sent 2 comments",
+			authored: ["a", "b"],
+			code: true,
+		};
+		assert.equal((await post(config, "/prompt", ask)).data.status, "uncertain");
+		const changes = { ...project, project: { root: "/srv/app", view: "changes" } };
+		assert.equal((await connect(config, pane, { view: changes })).status, 200);
+		assert.equal((await post(config, "/prompt", batch)).data.status, "admitted");
+		await connect(config, pane, {
+			view: { kind: "scratchpad", title: "Notes", mode: "writing", dirty: false, conflict: false },
+		});
+		assert.equal((await post(config, "/prompt", { ...ask, code: undefined })).data.status, "rejected");
+		assert.equal((await post(config, "/prompt", ask)).data.status, "admitted");
+		const document = { ...pane, operationId: randomUUID(), text: "Fix this paragraph." };
+		assert.equal((await post(config, "/prompt", document)).data.status, "admitted");
+		assert.deepEqual(
+			calls.map(({ operationId, code }) => [operationId, code]),
+			[
+				[ask.operationId, true],
+				[batch.operationId, true],
+				[ask.operationId, true],
+				[document.operationId, undefined],
+			],
+		);
+		assert.ok(calls.every((call) => call.handle === handle));
+	} finally {
+		bridge.close();
+	}
+});
 test("reload fences receipts if a current snapshot fails to restore and refuses unknown snapshot versions", {
 	timeout: 10000,
 }, async () => {

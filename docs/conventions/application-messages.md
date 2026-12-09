@@ -73,6 +73,15 @@ system messages in place and keep the stored messages unchanged after placement:
   directly before the body and after one blank line, unless an earlier
   handler already added it.
 
+An application can have more than one kind of request, each with its own
+guidance. The application records the kind in its own field in `details`
+when it sends the message, so that its handler reads the kind without reading
+the body. Then the first message of each kind in the request's messages
+receives that kind's guidance, in the same form and place. A later message of
+a kind that already has its guidance receives none. For example, the Markdown
+reader has two kinds: a request about a document, and a request about code in
+a folder, whose `details` carry `code: true`.
+
 A handler that adds text replaces the message with a copy whose `details`
 carries `applicationMessageContext: { explanation?: true; guidance?: true }`
 with the flags of the text added so far. Each handler reads these flags, never

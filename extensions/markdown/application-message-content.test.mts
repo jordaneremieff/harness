@@ -158,3 +158,18 @@ test("a question about code carries the code guidance, once beside the document 
 	assert.equal(result[2], laterCode);
 	assert.doesNotMatch(String(content(result[1])), /Answer by editing this document/u);
 });
+
+test("a code request that comes first gets the explanation and then the code guidance, once", () => {
+	const code = ask({ operationId: FOLLOWS, code: true, text: "Comment on code in /srv/app: ..." });
+	assert.deepEqual(code.details, { ...ownDetails, id: FOLLOWS, code: true });
+	assert.equal(ask().details.code, undefined);
+	const codeHeader = header.replace("#abcd1234", "#dead5678");
+	const result = project([code]);
+	assert.deepEqual(result[0], {
+		...code,
+		content: `${codeHeader}\n\n${explanation}\n\nMarkdown reader guidance:\n${CODE_ASK_GUIDANCE}\n\n${code.content.slice(codeHeader.length + 2)}`,
+		details: { ...code.details, applicationMessageContext: { explanation: true, guidance: true } },
+	});
+	assert.equal(projectAskContext(result), undefined);
+	assert.doesNotMatch(CODE_ASK_GUIDANCE, /Answer by editing this document|\{find, replace\}/u);
+});
