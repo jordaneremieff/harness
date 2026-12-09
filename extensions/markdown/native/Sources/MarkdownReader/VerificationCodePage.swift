@@ -128,12 +128,19 @@ extension ProjectCheckSession {
         return await js("return window.__contextMenu?.prevented ?? false;") as? Bool == true
     }
 
-    /// A right-click inside the current selection, at its middle.
+    /// A right-click on selected code text that is in view, as a person right-clicks what he sees.
+    /// A long line scrolls sideways while it is selected, so the start of the selection can lie
+    /// outside the code view.
     func rightClickSelection() async -> Bool {
         guard let point = await js("""
             const s = getSelection(); if (!s.rangeCount) return [];
-            const rects = [...s.getRangeAt(0).getClientRects()].filter(r => r.width > 2); const r = rects[0]; if (!r) return [];
-            return [r.left + Math.min(r.width / 2, 20), r.top + r.height / 2];
+            const range = s.getRangeAt(0);
+            for (const r of [...range.getClientRects()].filter(r => r.width > 2)) {
+                const x = r.left + Math.min(r.width / 2, 20), y = r.top + r.height / 2;
+                const hit = document.elementFromPoint(x, y);
+                if (hit?.closest('span.tx') && range.intersectsNode(hit)) return [x, y];
+            }
+            return [];
             """) as? [Double], point.count == 2 else { return false }
         return await rightClick(at: windowPoint(point[0], point[1]))
     }
