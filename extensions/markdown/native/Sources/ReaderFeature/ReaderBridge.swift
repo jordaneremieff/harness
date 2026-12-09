@@ -193,7 +193,7 @@ public struct ReaderBridgeMessage {
 public enum ReaderBridgeCodec {
     /// The version of every envelope between the page and the native shell. Each half refuses
     /// every other version.
-    public static let envelopeVersion = 2
+    public static let envelopeVersion = 3
     public static let messageLimit = 256 * 1024
     public static let sourceLimit = 2 * 1024 * 1024
     public static let renderedLimit = 16 * 1024 * 1024
@@ -626,17 +626,16 @@ public enum ReaderBridgeCodec {
         case "open":
             try BridgeField.keys(args, allowed: ["ref"])
             _ = try BridgeField.string(args, "ref", limit: 8192)
+        case "zoom":
+            try BridgeField.keys(args, allowed: ["step"])
+            guard [1, -1, 0].contains(try BridgeField.number(args, "step", magnitude: 1)) else { throw ReaderBridgeError.invalid("step") }
         case "showRevision":
             try BridgeField.keys(args, allowed: ["n"])
             _ = try BridgeField.integer(args, "n")
         case "saveSettings":
             try BridgeField.keys(args, allowed: ["patch"])
             let patch = try BridgeField.object(args, "patch")
-            try BridgeField.keys(patch, allowed: ["textSize", "codeWrap", "appearance", "darkTheme", "outlineWidth", "outlineOpen"])
-            if patch["textSize"] != nil {
-                let size = try BridgeField.number(patch, "textSize", magnitude: .greatestFiniteMagnitude)
-                guard size > 0 else { throw ReaderBridgeError.invalid("textSize") }
-            }
+            try BridgeField.keys(patch, allowed: ["codeWrap", "appearance", "darkTheme", "outlineWidth", "outlineOpen"])
             for key in ["codeWrap", "outlineOpen"] where patch[key] != nil { _ = try BridgeField.bool(patch, key) }
             if patch["appearance"] != nil { try BridgeField.choice(patch, "appearance", values: ["system", "light", "dark"]) }
             if patch["darkTheme"] != nil { try BridgeField.choice(patch, "darkTheme", values: Set(ReadingStateStore.darkThemes)) }

@@ -28,7 +28,7 @@ import Testing
         ] {
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: bad) }
         }
-        for version in [1, 3] {
+        for version in [2, 4] {
             #expect(throws: ReaderBridgeError.version) {
                 try ReaderBridgeCodec.decode(body: ["v": version, "type": "ready"])
             }
@@ -362,15 +362,21 @@ import Testing
         }
     }
 
-    @Test func savedTextSizeIsAFinitePositiveMultiplier() throws {
-        for size in [0.8125, 1, 1.0625, 1.6875, 0.000001, 21, Double.greatestFiniteMagnitude] {
-            let command: [String: Any] = ["name": "saveSettings", "args": ["patch": ["textSize": size]]]
-            let decoded = try ReaderBridgeCodec.decode(body: envelope("command", command))
-            let args = try #require(decoded.fields["args"] as? [String: Any])
-            let patch = try #require(args["patch"] as? [String: Any])
-            #expect((patch["textSize"] as? NSNumber)?.doubleValue == size)
+    @Test func zoomCommandTakesOneStep() throws {
+        for step in [1, -1, 0] {
+            let decoded = try ReaderBridgeCodec.decode(body: envelope("command", ["name": "zoom", "args": ["step": step]]))
+            #expect((decoded.fields["args"] as? [String: Any])?["step"] as? Int == step)
         }
-        for size: Any in [true, false, 0, -0.0, -1, Double.nan, Double.infinity, -Double.infinity, "1", NSNull()] {
+        for args: [String: Any] in [[:], ["step": 2], ["step": -2], ["step": 0.5], ["step": "1"], ["step": true], ["step": 1, "level": 2]] {
+            #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": "zoom", "args": args])) }
+        }
+        for name in ["zoomIn", "zoomOut", "zoomReset"] {
+            #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", ["name": name])) }
+        }
+    }
+
+    @Test func savedSettingsCarryNoTextSize() {
+        for size: Any in [1, 1.125] {
             let command: [String: Any] = ["name": "saveSettings", "args": ["patch": ["textSize": size]]]
             #expect(throws: (any Error).self) { try ReaderBridgeCodec.decode(body: envelope("command", command)) }
         }

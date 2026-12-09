@@ -420,7 +420,7 @@ struct Context {
                      "revision": NSNull(), "revisions": [], "digest": model.snapshot?.digest ?? "",
                      "provenance": "Offscreen check", "capturedSource": false] as [String: Any],
             "source": "Security check", "blocks": [["key": "check-probe", "start": 0, "end": 14, "type": "paragraph", "html": html]],
-            "headings": [], "settings": ["textSize": PageSettings().textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers, "codeWrap": false, "appearance": "system", "outlineWidth": 200, "outlineOpen": false] as [String: Any],
+            "headings": [], "settings": ["zoom": ReaderZoom.shared.payload, "codeWrap": false, "appearance": "system", "outlineWidth": 200, "outlineOpen": false] as [String: Any],
             "chrome": "pane", "live": false,
         ])
     }
@@ -559,7 +559,7 @@ struct Context {
             const main = document.querySelector('[data-role="version-refused"]');
             return [main?.textContent ?? '', !!document.getElementById('app'), main?.getAttribute('role') ?? ''];
             """) as? [Any] ?? []
-            let after = await js(model, "return reader.receive({ v: 2, type: 'notice', tone: 'info', text: 'Current', actions: [] });") as? Bool
+            let after = await js(model, "return reader.receive({ v: \(ReaderBridgeCodec.envelopeVersion), type: 'notice', tone: 'info', text: 'Current', actions: [] });") as? Bool
             let pass = nativeOK && accepted == false && shown.count == 3 && shown[0] as? String == sentence
                 && shown[1] as? Bool == false && shown[2] as? String == "alert" && after == false
             let image = await capture(model, images, "refusal-light")
@@ -2801,8 +2801,8 @@ struct Context {
                 keep.append(CheckRunner.offscreenWindow(page: model.page, width: width, height: 700))
                 await model.open(origin: nil)
                 try await CheckRunner.preparePageForCheck(model)
-                for textSize in [PageSettings.defaultTextSize, PageSettings.defaultTextSize + 2] {
-                    model.settings = PageSettings(textSize: textSize, wrapCode: false)
+                for level in [1.0, 1.1] {
+                    model.page.webView.pageZoom = level
                     try await model.sendDocument(source: model.source, generation: model.sourceGeneration)
                     let result = await js(model, """
                     const [wide, fitting] = document.querySelectorAll('table');
@@ -2819,8 +2819,9 @@ struct Context {
                     return {pass: fits && cellsFit && wraps && unchanged && pageFits, detail: JSON.stringify({viewport: innerWidth, em, wide: {client: wide.clientWidth, scroll: wide.scrollWidth, cells: w}, fitting: {client: fitting.clientWidth, scroll: fitting.scrollWidth, cells: f}, codeLines: code.getClientRects().length, fits, cellsFit, unchanged, pageFits})};
                     """) as? [String: Any]
                     pass = pass && result?["pass"] as? Bool == true
-                    details.append("text \(textSize): \(result?["detail"] as? String ?? "no geometry")")
+                    details.append("zoom \(level): \(result?["detail"] as? String ?? "no geometry")")
                 }
+                model.page.webView.pageZoom = 1
             }
             return .init(name: "table-column-geometry", pass: pass, detail: details.joined(separator: "; "))
         } catch { return .init(name: "table-column-geometry", pass: false, detail: String(describing: error)) }

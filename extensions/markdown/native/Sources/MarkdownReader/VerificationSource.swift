@@ -36,6 +36,7 @@ struct SourceVerification {
             checks.append(await context.typingAtStarts(keep: &keep))
             checks.append(await context.typingCost(keep: &keep))
             checks.append(await context.otherVersionRefused(images: images, keep: &keep))
+            checks.append(await context.zoomKeysAndRow(zoom: windows.zoom, keep: &keep))
         } catch {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }

@@ -189,6 +189,11 @@ public final class ReaderModel {
             Task { await self?.recoverContentProcess() }
         }
         followTheme()
+        // A page that is not ready yet takes the zoom from its document payload.
+        ReaderZoom.shared.follow(self) { model in
+            guard model.page.isReady else { return }
+            await model.sendCommand("applySettings", args: ["zoom": ReaderZoom.shared.payload])
+        }
     }
 
     /// The shared pane appearance can change in another window or in another app; each change
@@ -545,8 +550,7 @@ public final class ReaderModel {
             "v": ReaderBridgeCodec.envelopeVersion, "type": "document", "presentation": UUID().uuidString, "meta": meta,
             "source": snapshot.source, "generation": generation,
             "blocks": blockPayload(rendered, incremental: false), "headings": headings,
-            "settings": ["textSize": settings.textSizeMultiplier, "textSizeSteps": PageSettings.textSizeMultipliers,
-                         "codeWrap": settings.wrapCode, "appearance": state.appearance, "darkTheme": state.darkTheme,
+            "settings": ["zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode, "appearance": state.appearance, "darkTheme": state.darkTheme,
                          "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen] as [String: Any],
             "chrome": chrome, "live": live,
         ]
@@ -644,7 +648,7 @@ public final class ReaderModel {
             return try await query(message.fields)
         case .command:
             // Native document data and settings do not depend on the application's edit owner.
-            let nativeCommands: Set<String> = ["saveSettings"]
+            let nativeCommands: Set<String> = ["saveSettings", "zoom"]
             if page.onMessage != nil, !nativeCommands.contains(message.fields["name"] as? String ?? "") { return nil }
             return try await handleCommand(message.fields)
         case .edits, .agentRefused, .prompt:
@@ -694,14 +698,13 @@ public final class ReaderModel {
         case "returnFocus": await returnToTerminal()
         case "showRevision": if let n = args["n"] as? Int { await showRevision(n) }
         case "showLatest": await refresh()
+        case "zoom":
+            guard let step = args["step"] as? Int, [1, -1, 0].contains(step) else { throw ReaderBridgeError.invalid("step") }
+            ReaderZoom.shared.step?(step)
+            return ["status": "ok"]
         case "saveSettings":
             let patch = args["patch"] as? [String: Any] ?? args
-            var index = settings.textSize
-            if let value = patch["textSize"] {
-                guard let multiplier = value as? Double, multiplier.isFinite, multiplier > 0 else { throw ReaderBridgeError.invalid("textSize") }
-                index = PageSettings.nearestTextSize(to: multiplier)
-            }
-            settings = PageSettings(textSize: index, wrapCode: patch["codeWrap"] as? Bool ?? settings.wrapCode)
+            settings = PageSettings(wrapCode: patch["codeWrap"] as? Bool ?? settings.wrapCode)
             state.setPresentation(appearance: patch["appearance"] as? String, darkTheme: patch["darkTheme"] as? String, outlineWidth: patch["outlineWidth"] as? Double, outlineOpen: patch["outlineOpen"] as? Bool)
             if let open = patch["outlineOpen"] as? Bool { outlineVisible = open }
         default: throw ReaderBridgeError.invalid("Unsupported command")
@@ -1247,11 +1250,11 @@ public final class ReaderModel {
     }
 
     public func toggleWrap() {
-        settings = PageSettings(textSize: settings.textSize, wrapCode: !settings.wrapCode)
+        settings = PageSettings(wrapCode: !settings.wrapCode)
     }
 
     private func applySettings() async {
-        await sendCommand("applySettings", args: ["textSize": settings.textSizeMultiplier, "codeWrap": settings.wrapCode,
+        await sendCommand("applySettings", args: ["zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode,
                                                   "appearance": state.appearance, "darkTheme": state.darkTheme,
                                                   "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen])
     }

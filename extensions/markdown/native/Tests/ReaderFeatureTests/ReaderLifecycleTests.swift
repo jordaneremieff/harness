@@ -95,22 +95,35 @@ private final class LifecycleGate {
         return await condition()
     }
 
-    @Test func textSizeBridgeUsesMultipliersAndStoresTheNearestStep() async throws {
+    /// The process zoom reaches the page with its first settings and with each change, sets the
+    /// web view's page zoom, and the page's zoom row steps it through the native zoom.
+    @Test func zoomBridgeSendsTheStateAndRoutesSteps() async throws {
         _ = NSApplication.shared
-        let state = ReadingStateStore(directory: nil)
-        state.settings = PageSettings(textSize: 3)
-        let reader = model(reference: .file(path: "draft-host"), state: state)
+        let zoom = ReaderZoom.shared
+        var steps: [Int] = []
+        zoom.step = { steps.append($0) }
+        defer { zoom.step = nil; zoom.update(level: 1, canIn: true, canOut: true) }
+        zoom.update(level: 1.25, canIn: true, canOut: true)
+        let reader = model(reference: .file(path: "draft-host"), state: ReadingStateStore(directory: nil))
+        #expect(reader.page.webView.pageZoom == 1.25)
         try await reader.page.load()
         _ = try await reader.page.callJavaScript("const receive = reader.receive; reader.receive = m => { if (m.type === 'document') window.initialSettings = m.settings; if (m.type === 'command' && m.name === 'applySettings') window.settingsPatch = m.args; return receive(m); };")
         try await reader.sendDocument(source: "Text", generation: 0)
-        #expect(try await reader.page.callJavaScript("return window.initialSettings.textSize;") as? Double == 1)
-        #expect(try await reader.page.callJavaScript("return window.initialSettings.textSizeSteps;") as? [Double] == PageSettings.textSizeMultipliers)
-        reader.settings = PageSettings(textSize: 6)
-        #expect(await wait { (try? await reader.page.callJavaScript("return window.settingsPatch?.textSize;")) as? Double == PageSettings(textSize: 6).textSizeMultiplier })
-        let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:2,type:'command',id:'text-size',name:'saveSettings',args:{patch:{textSize:1.11}}});") as? [String: Any]
-        #expect(reply?["ok"] as? Bool == true)
-        #expect(reader.settings.textSize == 5)
-        #expect(state.settings.textSize == 5)
+        let initial = try await reader.page.callJavaScript("return window.initialSettings;") as? [String: Any]
+        #expect(initial?["textSize"] == nil && initial?["textSizeSteps"] == nil)
+        let first = initial?["zoom"] as? [String: Any]
+        #expect(first?["level"] as? Double == 1.25 && first?["canIn"] as? Bool == true && first?["canOut"] as? Bool == true)
+        zoom.update(level: 3, canIn: false, canOut: true)
+        #expect(reader.page.webView.pageZoom == 3)
+        #expect(await wait {
+            let patch = (try? await reader.page.callJavaScript("return window.settingsPatch?.zoom ?? null;")) as? [String: Any]
+            return patch?["level"] as? Double == 3 && patch?["canIn"] as? Bool == false
+        })
+        for step in [1, -1, 0] {
+            let reply = try await reader.page.callJavaScript("return await window.webkit.messageHandlers.reader.postMessage({v:3,type:'command',id:'zoom',name:'zoom',args:{step}});", arguments: ["step": step]) as? [String: Any]
+            #expect(reply?["ok"] as? Bool == true && reply?["status"] as? String == "ok")
+        }
+        #expect(steps == [1, -1, 0])
         await reader.close()
     }
 

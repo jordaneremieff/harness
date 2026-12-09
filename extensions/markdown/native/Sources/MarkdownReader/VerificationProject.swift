@@ -27,6 +27,7 @@ struct ProjectVerification {
             defer { session.close() }
             checks += await session.bridgeChecks()
             checks += await session.pageJourney(images: images)
+            checks.append(await session.zoomKeysAndRow(zoom: windows.zoom))
             let large = try ProjectFixture.makeLarge(in: workspace.appendingPathComponent("large"), files: 50_000)
             let timing = await session.timing(large)
             checks.append(timing.check)

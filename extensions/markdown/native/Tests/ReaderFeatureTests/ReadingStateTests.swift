@@ -14,22 +14,11 @@ import Testing
         .file(path: "/notes/\(index).md")
     }
 
-    @Test func textSizeMultipliersRoundTripWithoutChangingStoredIndices() throws {
-        for (index, pixels) in PageSettings.textSizes.enumerated() {
-            let settings = PageSettings(textSize: index)
-            #expect(settings.textSizeMultiplier == Double(pixels) / 16)
-            #expect(PageSettings.textSizeMultipliers[index] == settings.textSizeMultiplier)
-            #expect(PageSettings.nearestTextSize(to: settings.textSizeMultiplier) == index)
-            let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
-            #expect(stored?["textSize"] as? Int == index)
-        }
-        #expect(PageSettings.nearestTextSize(to: 1) == 3)
-        #expect(PageSettings.nearestTextSize(to: 1.11) == 5)
-        let midpoint = (PageSettings.textSizeMultipliers[0] + PageSettings.textSizeMultipliers[1]) / 2
-        #expect(PageSettings.nearestTextSize(to: midpoint) == 0)
-        #expect(PageSettings.nearestTextSize(to: 0) == 0)
-        #expect(PageSettings.nearestTextSize(to: .greatestFiniteMagnitude) == PageSettings.textSizes.count - 1)
-        #expect(PageSettings.nearestTextSize(to: .nan) == PageSettings.defaultTextSize)
+    /// The page zoom lives in the app's defaults; reading state keeps no text size.
+    @Test func storedSettingsHoldOnlyCodeWrapping() throws {
+        let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PageSettings(wrapCode: true))) as? [String: Any]
+        #expect(stored?.keys.sorted() == ["wrapCode"])
+        #expect(stored?["wrapCode"] as? Bool == true)
     }
 
     @Test func presentationSettingsSurvivePositionSaves() async throws {
@@ -216,14 +205,14 @@ import Testing
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         theirs.recents = [RecentDocument(reference: Self.reference(1), title: "one", openedAt: base), RecentDocument(reference: Self.reference(2), title: "two", openedAt: base.addingTimeInterval(1))]
         ours.recents = [RecentDocument(reference: Self.reference(3), title: "three", openedAt: base.addingTimeInterval(2))]
-        theirs.settings = PageSettings(textSize: 7)
-        ours.settings = PageSettings(textSize: 2)
+        theirs.settings = PageSettings(wrapCode: true)
+        ours.settings = PageSettings(wrapCode: false)
 
         let changes = ReadingStateStore.Changes(recents: [Self.reference(3).key], forgotten: [Self.reference(1).key])
         let merged = ReadingStateStore.merged(ours: ours, theirs: theirs, changes: changes)
         #expect(merged.recents.map(\.title) == ["three", "two"])
-        #expect(merged.settings.textSize == 7)
-        #expect(ReadingStateStore.merged(ours: ours, theirs: theirs, changes: ReadingStateStore.Changes(settings: true)).settings.textSize == 2)
+        #expect(merged.settings.wrapCode)
+        #expect(!ReadingStateStore.merged(ours: ours, theirs: theirs, changes: ReadingStateStore.Changes(settings: true)).settings.wrapCode)
     }
 
     /// A position that this reader saved earlier never replaces a newer one that another reader

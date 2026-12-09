@@ -44,8 +44,24 @@ acknowledgement.
 
 Undo and Redo use page history for person, agent and history edits, not the WebKit Undo
 selector. The native History menu uses page commands and the page's `canBack` and
-`canForward` state. Text size on the wire is a multiplier of 16 CSS pixels; the page
-receives the ordered choices and native stores the nearest step index.
+`canForward` state.
+
+The reader has one page zoom for the whole process. View > Bigger Text (Command-=),
+Smaller Text (Command--) and Default Text Size (Command-0) step it through fixed levels
+from 50% to 300%, and the zoom row in the page's **Aa** popover (minus, the level as a
+percentage that returns to 100% when clicked, plus) steps the same zoom. Every reader
+page in the process (documents in Read and Source, the editor, the project page and the
+Library) shows the same level as WebKit's page zoom, so everything scales together and the
+width rules see a narrower page and reflow it. A page opened later takes the current
+level. The level is kept in the app's defaults across launches; check modes use a scratch
+suite that they empty at start. Image Actual Size and Zoom to Fit are a separate image
+zoom.
+
+Native sends the zoom state with the page settings, in the first `settings` and in each
+`applySettings`: `zoom: {level, canIn, canOut}`, with `level` as a fraction (1 is 100%).
+The page asks for a step with the command `zoom` and `args: {step}`, where `step` is 1,
+-1 or 0 (back to 100%); native steps the process zoom and replies `{status: "ok"}`.
+Settings carry no text size.
 
 ## Reading, writing and collaboration
 
@@ -214,7 +230,7 @@ MarkdownReader --source-check [--out report.json] [--images <directory>]
 MarkdownReader --project-check [--out report.json] [--images <directory>]
 MarkdownReader --project-check --launch-file <cases.json> [--out report.json]
 MarkdownReader --export-image --out page.png [--width 900] [--max-height 6000] [--appearance light|dark]
-               [--dark-theme frappe|macchiato|mocha] [--text-size n] [--review previous|n]
+               [--dark-theme frappe|macchiato|mocha] [--review previous|n]
                [--click <selector>] [--answer <answer.md>] <file.md | open request>
 MarkdownReader --ask-check --store <store directory> --text <question> [--seconds 90] [--out report.json]
                --live <configuration> <document ID>
@@ -250,6 +266,12 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   writes `zoom-<surface>-<width>-<level>.png`: the worst failing combination of each
   surface, or 420 px at 2× and 820 px at 1.5× for a surface without failures, and every
   failure in `overflow-grid-<mode>.json`.
+- `--source-check` (Read and Source) and `--project-check` (Files and Changes) also run
+  `page-zoom-keys-and-row`: real Command-=, Command-- and Command-0 key events through the
+  View menu's zoom items change the web view's page zoom; the page's zoom row steps the
+  same level and shows it as a percentage in step with the keys and disables a step at
+  either end; a new zoom on the same defaults reads the kept level; and no bundled style
+  file holds a `--zoom` multiplier.
 - `--project-check --launch-file` checks the launch contract end to end. The file is
   `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
   where `argv` is the whole argument list after the binary path, as a caller builds it.
@@ -259,7 +281,7 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   `node --test extensions/markdown/project-launch.test.mts` builds the cases with the
   extension's own command and show code; with `PI_MARKDOWN_CHECK_APP` naming a built app, it
   runs them through that app's `--launch-file` check.
-- `--export-image` captures a PNG of the page. `--text-size` is a step index. `--review`
+- `--export-image` captures a PNG of the page at 100% zoom. `--review`
   shows a stored revision comparison. `--click` opens a control by CSS selector before
   capture, such as `#b-view` or `#b-title`. `--answer` shows a Markdown file as the Ask
   card's answer without submitting to a conversation.
