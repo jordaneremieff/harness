@@ -28,6 +28,8 @@ export type PiSchema = {
 	/** Paths of schema objects whose own keys are known, for unregistered-key discovery. */
 	objects: string[][];
 	problems: string[];
+	/** Names of the built-in extensions that the installed settings reference declares. */
+	builtins: string[];
 };
 
 const cache = new Map<string, PiSchema>();
@@ -77,6 +79,7 @@ export function loadPiSchema(packageDir: string): PiSchema {
 		leaves,
 		objects,
 		problems,
+		builtins: builtinNames(docsText),
 	};
 	cache.clear();
 	cache.set(key, result);
@@ -166,4 +169,10 @@ function cleanCell(text: string): string {
 		.replace(/\*\*/g, "")
 		.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
 		.trim();
+}
+
+/** The built-in extension names in the sentence of the settings reference that declares them. */
+function builtinNames(docsText: string): string[] {
+	const sentence = /The built-in extensions are named (.+?) in `extensions`\./.exec(docsText)?.[1] ?? "";
+	return [...sentence.matchAll(/`(builtin:[^`]+)`/g)].map((match) => match[1].slice("builtin:".length)).slice(0, 64);
 }

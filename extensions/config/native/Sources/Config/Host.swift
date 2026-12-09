@@ -17,6 +17,7 @@ final class ConfigHost {
     private let recoveryRoot: URL?
     private let bridge: Transport
     private let build: String?
+    let zoom: PageZoom
     private var store: RecoveryStore?
     private var attached = false
     private var connecting = false
@@ -30,6 +31,7 @@ final class ConfigHost {
         self.recoveryRoot = recoveryRoot
         bridge = Transport(capability: capability)
         page = try ConfigPage(frame: checkFrame ?? overlay.content.bounds, query: query, liveCheck: checkFrame != nil)
+        zoom = PageZoom { [weak page] in page?.view.pageZoom = $0 }
         page.receive = { [weak self] op, payload, body in
             guard let self else { throw ConfigFailure("This Config pane closed.") }
             return try await self.handle(op, payload, body)
@@ -108,6 +110,15 @@ final class ConfigHost {
         case "edit":
             guard attached, fields.count == 1, fields["request"] is [String: Any] else { throw ConfigFailure("Invalid edit request.") }
             return text(try await post(.edit, body))
+        case "resources":
+            guard attached, fields.isEmpty else { throw ConfigFailure("This pane has no session.") }
+            return text(try await post(.resources, body))
+        case "resourcesToggle":
+            guard attached, fields.count == 1, fields["toggle"] is [String: Any] else { throw ConfigFailure("Invalid resource request.") }
+            return text(try await post(.resourcesToggle, body))
+        case "resourcesOpen":
+            guard attached, let key = fields["key"] as? String else { throw ConfigFailure("Invalid resource request.") }
+            return text(try await post(.resourcesOpen, body))
         case "tools":
             guard attached, fields.isEmpty else { throw ConfigFailure("This pane has no session.") }
             return text(try await post(.tools, body))
@@ -135,6 +146,10 @@ final class ConfigHost {
         case "checkSnapshot":
             guard let capture, let name = fields["name"] as? String else { throw ConfigFailure("Snapshot unavailable.") }
             try await capture(name)
+            return ["ok": true]
+        case "checkZoom":
+            guard capture != nil, let level = fields["level"] as? Double, PageZoom.levels.contains(level) else { throw ConfigFailure("Zoom check unavailable.") }
+            page.view.pageZoom = level
             return ["ok": true]
         case "close":
             guard terminal != nil else { throw ConfigFailure("The check owns this pane's lifetime.") }
@@ -211,7 +226,7 @@ final class ConfigHost {
         }
     }
 
-    static func menu() -> NSMenu {
+    static func menu(zoom: PageZoom) -> NSMenu {
         let menu = NSMenu()
         let app = NSMenu()
         let appItem = NSMenuItem()
@@ -225,6 +240,7 @@ final class ConfigHost {
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
+        menu.addItem(zoom.menu())
         return menu
     }
 }

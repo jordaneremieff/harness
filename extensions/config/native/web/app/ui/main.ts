@@ -6,6 +6,8 @@ import type {
 	EditResult,
 	Entry,
 	Json,
+	ResourceItem,
+	ResourcesView,
 	Scope,
 	ToolsView,
 	ValueSchema,
@@ -32,6 +34,7 @@ import {
 import { editor, parseValue, setModelChoices } from "../form/control.ts";
 import { button, el, id, message, option } from "./dom.ts";
 import { entryRow } from "./entry.ts";
+import { resourceRows } from "./resources.ts";
 
 const search = id<HTMLInputElement>("search");
 const scopeInput = id<HTMLSelectElement>("scope");
@@ -68,6 +71,10 @@ let label = "";
 let connected = false;
 let busy = false;
 let toolsBusy = false;
+let resources: ResourcesView | undefined;
+let resourcesBusy = false;
+/** The switch state that an unsaved draft holds for one resource. */
+const resourceStates = new Map<string, { id: string; scope: Scope; enabled: boolean }>();
 let closing = false;
 let interrupted = false;
 let scope: "global" | "project" = "global";
@@ -82,6 +89,7 @@ const drafts = new Map<string, Draft>();
 const details = new Set<string>();
 const catalogueGate = responseGate();
 const toolsGate = responseGate();
+const resourcesGate = responseGate();
 const keyOf = (draft: Draft) => draftKey(draft.change.id, draft.change.scope);
 const currentTarget = () => (context ? targetKey(context) : "");
 
@@ -167,6 +175,7 @@ function select(key: string): void {
 	paint();
 	body.closest("main")?.scrollTo(0, 0);
 	if (key === "tools") void refreshTools();
+	if (key === "pi:Resources") void refreshResources();
 }
 function heading(title: string, description: string, extra?: HTMLElement): void {
 	const text = el("div");
@@ -196,6 +205,10 @@ function paint(): void {
 		? searchCatalogue(catalogue.entries, query)
 		: catalogue.entries.filter((entry) => sectionFor(entry) === section);
 	paintHeading(query, entries, current, readOnly, catalogue);
+	if (!query && section === "pi:Resources") {
+		paintResources(readOnly);
+		body.append(el("h2", "Paths and filters in settings.json", "subheading"));
+	}
 	for (const entry of entries) body.append(rowFor(entry, readOnly));
 	restoreRowFocus(activeRow);
 	if (!entries.length)
@@ -327,6 +340,87 @@ async function refreshTools(): Promise<void> {
 	} catch (error) {
 		if (connected && toolsGate.accepts(ticket, currentTarget())) {
 			activity = message(error);
+			paintStatus();
+		}
+	}
+}
+
+function paintResources(readOnly: boolean): void {
+	if (!catalogue) return;
+	const cat = catalogue;
+	if (!resources) {
+		body.append(el("p", "Waiting for the resource list from Pi.", "empty"));
+		return;
+	}
+	resourceRows(body, resources, {
+		readOnly,
+		busy: resourcesBusy,
+		writable: (item) => documentFor(item.scope, cat.context)?.writable === true,
+		pending: (item) => {
+			const state = resourceStates.get(item.key);
+			return state && drafts.has(draftKey(state.id, state.scope)) ? state.enabled : undefined;
+		},
+		toggle: (item, enabled) => void toggleResource(item, enabled),
+		open: (item) => void openResource(item),
+	});
+}
+async function toggleResource(item: ResourceItem, enabled: boolean): Promise<void> {
+	const cat = catalogue;
+	if (!cat || !connected || resourcesBusy || busy || closing) return;
+	const entry = cat.entries.find((entry) => entry.id === item.setting);
+	if (!entry) {
+		activity = "The setting that holds this resource is no longer known.";
+		paintStatus();
+		return;
+	}
+	const existing = drafts.get(draftKey(item.setting, item.scope));
+	const pending = existing?.change.action === "set" ? existing.change.value : undefined;
+	resourcesBusy = true;
+	paint();
+	try {
+		const { change } = await call<BridgeResponse["/resources/toggle"]>("resourcesToggle", {
+			toggle: { key: item.key, enabled, ...(pending !== undefined ? { pending } : {}) },
+		});
+		if (!connected) return;
+		const draft = begin(entry, item.scope, cat.context, "set");
+		changeDraft({
+			...draft,
+			rawText: JSON.stringify(change.value, null, 2),
+			change: { ...draft.change, value: change.value },
+		});
+		resourceStates.set(item.key, { id: item.setting, scope: item.scope, enabled });
+	} catch (error) {
+		activity = message(error);
+	} finally {
+		resourcesBusy = false;
+		paint();
+	}
+}
+async function openResource(item: ResourceItem): Promise<void> {
+	if (!connected || resourcesBusy) return;
+	resourcesBusy = true;
+	paintStatus();
+	try {
+		const { result } = await call<BridgeResponse["/resources/open"]>("resourcesOpen", { key: item.key });
+		if (connected) activity = result.text;
+	} catch (error) {
+		if (connected) activity = message(error);
+	} finally {
+		resourcesBusy = false;
+		paint();
+	}
+}
+async function refreshResources(): Promise<void> {
+	if (!connected) return;
+	const ticket = resourcesGate.issue(currentTarget());
+	try {
+		const reply = await call<BridgeResponse["/resources"]>("resources");
+		if (!connected || !resourcesGate.accepts(ticket, currentTarget())) return;
+		resources = reply.resources;
+		if (section === "pi:Resources" && !search.value) paint();
+	} catch (error) {
+		if (connected && resourcesGate.accepts(ticket, currentTarget())) {
+			activity = `Resources unavailable: ${message(error)}`;
 			paintStatus();
 		}
 	}
@@ -598,6 +692,7 @@ host.configEvent = (event) => {
 	if (event.type === "changed") {
 		void refreshCatalogue();
 		if (section === "tools") void refreshTools();
+		if (section === "pi:Resources") void refreshResources();
 	} else if (event.type === "command") reveal(event.command.query);
 	else if (event.type === "disconnected") disconnect();
 	else if (event.type === "close") void close();
@@ -793,6 +888,11 @@ function paintHeading(
 	}
 	if (section === "advanced:unmanaged")
 		heading("Unmanaged extensions", "The extension owner is unavailable or its declaration changed.");
+	else if (section === "pi:Resources")
+		heading(
+			"Resources",
+			"What Pi loads for this folder, by source. A switch becomes a draft; Save writes it to the settings file that holds the resource, and Pi applies it after /reload or in a new session.",
+		);
 	else if (current?.group === "Pi" || section === "advanced:unregistered")
 		heading(
 			current?.label ?? "Pi",
@@ -959,6 +1059,7 @@ async function settleCommit(batch: Draft[], result: EditResult): Promise<void> {
 	interrupted = false;
 	await persist();
 	if (connected) await refreshCatalogue();
+	if (connected && section === "pi:Resources") await refreshResources();
 }
 
 function installCheckSurface(): void {
@@ -994,6 +1095,13 @@ function installCheckSurface(): void {
 			save: () => submit("commit"),
 			refresh: refreshCatalogue,
 			snapshot: (name: string) => call("checkSnapshot", { name }),
+			zoom: (level: number) => call("checkZoom", { level }),
+			resources: () => resources,
+			toggleResource: (key: string, enabled: boolean) => {
+				const item = resources?.items.find((item) => item.key === key);
+				if (!item) throw new Error(`No resource: ${key}`);
+				return toggleResource(item, enabled);
+			},
 			state: () => ({
 				connected,
 				generation: catalogue?.generation,
@@ -1001,6 +1109,7 @@ function installCheckSurface(): void {
 				section,
 				query: search.value,
 				drafts: [...drafts.values()],
+				resources: resources?.items.length,
 				warnings: Array.from(document.querySelectorAll<HTMLElement>(".note, .problem, #notice"))
 					.filter((node) => node.getClientRects().length)
 					.map((node) => node.textContent),

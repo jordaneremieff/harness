@@ -12,10 +12,6 @@ private final class Application: NSObject, NSApplicationDelegate {
 
     init(_ launch: Launch) { self.launch = launch }
 
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        if case .live = launch { NSApp.mainMenu = ConfigHost.menu() }
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         switch launch {
         case .checkLive(let path, let script, let output):
@@ -30,6 +26,7 @@ private final class Application: NSObject, NSApplicationDelegate {
                     }.value
                     let host = try ConfigHost(terminal: terminal, capability: capability, query: query, build: build)
                     self.host = host
+                    NSApp.mainMenu = ConfigHost.menu(zoom: host.zoom)
                     host.start()
                 } catch {
                     FileHandle.standardError.write(Data("Config: The original launch is unavailable. Run /config again.\n".utf8))

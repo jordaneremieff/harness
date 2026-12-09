@@ -23,8 +23,8 @@ import Testing
         await #expect(throws: ConfigFailure.self) { _ = try await bridge.post(.edit, Data(#"{"client":"forged"}"#.utf8)) }
         await #expect(throws: ConfigFailure.self) { _ = try await bridge.post(.edit, Data(#"[1]"#.utf8)) }
         let requests = server.requests()
-        #expect(requests.count == 7)
-        for (headers, path) in zip(requests, ["/connect", "/poll", "/catalogue", "/edit", "/tools", "/tools/apply", "/close"]) {
+        #expect(requests.count == 10)
+        for (headers, path) in zip(requests, ["/connect", "/poll", "/catalogue", "/edit", "/resources", "/resources/toggle", "/resources/open", "/tools", "/tools/apply", "/close"]) {
             #expect(headers.hasPrefix("post \(path) http/1.1\r\n"))
             #expect(headers.contains("\r\nauthorization: bearer \(fixtureToken)"))
             #expect(headers.contains("\r\ncontent-type: application/json"))

@@ -21,7 +21,7 @@
 :root[data-theme=light] { color-scheme: light; }
 :root[data-theme=dark] { color-scheme: dark; }
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100vh; }
+body { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100vh; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button, input:not([type=checkbox]), textarea, select { border: 1px solid var(--strong); border-radius: 6px; background: var(--field); padding: .36rem .65rem; max-width: 100%; }
 button { cursor: pointer; }
@@ -42,7 +42,7 @@ kbd { font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
 .icon { background: transparent; border-color: transparent; display: grid; place-items: center; padding: 5px; }
 .contextbar { background: var(--panel); min-height: 41px; border-bottom: 1px solid var(--line); }
 .context { min-width: 0; display: flex; align-items: baseline; gap: 9px; }
-#target, #cwd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#target, #cwd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #target { font-weight: 650; flex-shrink: .5; }
 #cwd { font: 11px var(--mono); }
 #trust { white-space: nowrap; flex-shrink: 0; font-size: 11px; }
@@ -201,3 +201,6 @@ dialog::backdrop { background: #15192865; }
   .editor { max-width: 100%; }
   footer { padding-block: 7px; }
 }
+.resource-path { overflow-wrap: anywhere; font-family: var(--mono); font-size: 11.5px; }
+.resource .row-top { grid-template-columns: minmax(0, 1fr) auto; }
+.resource > .row-top > div:last-child { display: flex; align-items: center; gap: 14px; }

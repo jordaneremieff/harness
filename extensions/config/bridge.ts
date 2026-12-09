@@ -12,6 +12,7 @@ import {
 	type BridgeCommand,
 	type BridgePath,
 	type EditRequest,
+	type ResourceToggle,
 	type ToolsChange,
 } from "./protocol.ts";
 
@@ -329,6 +330,16 @@ export class ConfigBridge {
 				return this.poll(body, response);
 			case "/catalogue":
 				return this.catalogue(body);
+			case "/resources":
+				this.client(body);
+				return { ok: true, resources: await this.options.backend.resources() };
+			case "/resources/toggle":
+				this.client(body);
+				return { ok: true, change: await this.options.backend.resourceToggle(body.toggle as ResourceToggle) };
+			case "/resources/open":
+				this.client(body);
+				if (typeof body.key !== "string") throw new Error("key names the resource.");
+				return { ok: true, result: await this.options.backend.resourceOpen(body.key) };
 			case "/edit":
 				return this.edit(body);
 			case "/tools":

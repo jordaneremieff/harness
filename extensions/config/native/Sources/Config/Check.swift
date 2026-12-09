@@ -106,6 +106,7 @@ enum ConfigCheck {
         // flushes the resize without depending on animation frames in a hidden document.
         const main = document.querySelector('main');
         if (main.scrollWidth > main.clientWidth) throw Error('Horizontal catalogue overflow');
+        if (document.documentElement.scrollWidth > innerWidth + 1) throw Error('Horizontal page overflow');
         if ((getComputedStyle(document.querySelector('#narrow-nav')).display !== 'none') !== narrow) throw Error('Wrong navigation for width');
         return true;
         """

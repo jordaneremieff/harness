@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -34,14 +35,18 @@ import type {
 	DocumentResult,
 	EditRequest,
 	EditResult,
+	ResourceOpenResult,
+	ResourceToggle,
 	Entry,
 	Json,
+	ResourcesView,
 	Saved,
 	Scope,
 	ToolsChange,
 	ToolsResult,
 	ToolsView,
 } from "./protocol.ts";
+import { editorLaunch, resolveResources, resourceChange } from "./resources.ts";
 import { settings as ownSettings } from "./settings.ts";
 
 const MAX_CHANGES = 64;
@@ -1097,6 +1102,42 @@ export class ConfigBackend {
 				item.result.resolved = entry.resolved;
 				item.result.apply = applyForEdit(item, entry, snapshot.host);
 			}
+	}
+
+	/** The resources Pi resolves for this host context, through Pi's own resolution. */
+	async resources(): Promise<ResourcesView> {
+		return resolveResources(this.snapshot());
+	}
+	/** The change that switches one listed resource on or off. */
+	async resourceToggle(toggle: ResourceToggle): Promise<Change> {
+		const snapshot = this.snapshot();
+		const view = await resolveResources(snapshot);
+		const item = view.items.find((item) => item.key === toggle.key);
+		if (!item) throw new Error("Pi no longer lists this resource.");
+		const change = resourceChange(snapshot, item, view, toggle.enabled, toggle.pending);
+		if ("problem" in change) throw new Error(change.problem);
+		return change;
+	}
+	/** Opens one listed Markdown file in the Markdown editor. */
+	async resourceOpen(key: string): Promise<ResourceOpenResult> {
+		const snapshot = this.snapshot();
+		const view = await resolveResources(snapshot);
+		const item = view.items.find((item) => item.key === key);
+		if (!item) throw new Error("Pi no longer lists this resource.");
+		const launch = editorLaunch(snapshot, item);
+		if ("problem" in launch) throw new Error(launch.problem);
+		const code = await new Promise<number | null>((resolve, reject) => {
+			const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "ignore" });
+			child.once("error", reject);
+			child.once("exit", (status) => resolve(status));
+		});
+		return {
+			launched: code === 0,
+			text:
+				code === 0
+					? `Asked the Markdown editor to open ${item.name}.`
+					: `The Markdown editor did not start (exit ${code ?? "unknown"}).`,
+		};
 	}
 
 	tools(): ToolsView {
