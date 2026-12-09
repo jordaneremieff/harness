@@ -93,7 +93,7 @@ export function createDashboardToolDefinitions(
 		].map((definition) => [definition.name, definition as ToolDefinition] as const),
 	);
 	const agents = new Map(Object.entries(createAgentToolCards(rows)));
-	agents.set("agent_yield", ordinaryWorkCard("agent_yield", rows));
+	agents.set("agent_yield", ordinaryWorkCard());
 	const resolve = (name: string, knownCall: boolean): ToolRenderers | undefined => {
 		const builtin = native.get(name);
 		if (builtin) return knownCall ? (toolDisplay?.(name) ?? builtin) : undefined;

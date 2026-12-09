@@ -2,17 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import {
+	AssistantMessageComponent,
+	getMarkdownTheme,
 	initTheme,
 	ToolExecutionComponent,
 	type ExtensionAPI,
 	type ExtensionContext,
-	type Theme,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { createRequire } from "node:module";
-import type { ContinuityFact } from "./continuity-facts.ts";
-import type { AgentConversationSummary } from "./dashboard-types.ts";
 import {
 	ORDINARY_COMPLETE_ANSWER,
 	ORDINARY_COMPLETE_ANSWER_TYPE,
@@ -21,21 +19,13 @@ import {
 	ORDINARY_TEXT_ANSWER,
 	ORDINARY_TEXT_REFUSED,
 	ORDINARY_YIELD_TOOL,
-	ORDINARY_WAITING_ROWS,
 	OrdinaryWorkOutputSchema,
 	OrdinaryWorkParams,
 	registerOrdinaryWork,
 	type OrdinaryWorkOptions,
 } from "./ordinary-work.ts";
 import { matchesSchema } from "./schema-check.ts";
-import { ordinaryWorkCard, type AgentCardLookup } from "./tool-cards.ts";
-
-const theme = {
-	fg: (_color: string, value: string) => value,
-	bold: (value: string) => value,
-	bg: (color: string, value: string) => `<${color}>${value}`,
-	getBgAnsi: () => "",
-} as unknown as Theme;
+import { ordinaryWorkCard } from "./tool-cards.ts";
 
 /** An object whose every member except the named ones throws, so a test shows what the code does not use. */
 function only<T extends object>(members: T, name: string): T {
@@ -49,10 +39,10 @@ function only<T extends object>(members: T, name: string): T {
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
-function fixture(mode = "tui", options: OrdinaryWorkOptions = {}, lookup: AgentCardLookup = () => []) {
+function fixture(mode = "tui", options: OrdinaryWorkOptions = {}) {
 	let tool: ToolDefinition | undefined;
 	const handlers = new Map<string, Handler>();
-	const card = ordinaryWorkCard(ORDINARY_YIELD_TOOL, lookup);
+	const card = ordinaryWorkCard();
 	const registration = {
 		registerTool: (definition: ToolDefinition) => {
 			tool = definition;
@@ -65,7 +55,7 @@ function fixture(mode = "tui", options: OrdinaryWorkOptions = {}, lookup: AgentC
 	registerOrdinaryWork(only(registration, "the registration") as unknown as ExtensionAPI, card, options);
 	assert.ok(tool);
 	const registered = tool;
-	assert.equal(registered.renderShell, "self", "the card draws its own background, not a tool outcome background");
+	assert.equal(registered.renderShell, "self", "the note draws no tool box");
 	let aborts = 0;
 	const members: Record<string, unknown> = {
 		mode,
@@ -73,7 +63,7 @@ function fixture(mode = "tui", options: OrdinaryWorkOptions = {}, lookup: AgentC
 			aborts++;
 		},
 	};
-	if (options.waiting) members.sessionManager = { getSessionId: () => "primary-session" };
+	if (options.endedQuestions) members.sessionManager = { getSessionId: () => "primary-session" };
 	const context = only(members, "the tool") as unknown as ExtensionContext;
 	return {
 		tool: registered,
@@ -199,20 +189,16 @@ it("asks once more for the complete answer when a message from another session a
 });
 
 it("ends the turn in the call, takes only a note, and keeps the note nowhere outside the call", async () => {
-	const f = fixture("tui", { now: () => 1_800_000_000_000 });
+	const f = fixture("tui");
 	const note = "Two workers review the parser. Their results arrive as events and start the next turn.";
 	const result = await f.run({ note });
 	assert.equal(result.terminate, true, "no model request follows the only call of its batch");
 	assert.deepEqual(
 		result.content,
 		[{ type: "text", text: ORDINARY_CONTINUE_TEXT }],
-		"the model receives only the instruction, not the card facts",
+		"the model receives only the instruction",
 	);
-	assert.deepEqual(
-		result.details,
-		{ note, at: 1_800_000_000_000, waiting: [] },
-		"no widget and no session entry: the card facts live in the call's result",
-	);
+	assert.deepEqual(result.details, { note }, "no widget and no session entry: the note lives in the call");
 	assert.deepEqual((result as { structuredContent?: unknown }).structuredContent, result.details);
 	assert.equal(matchesSchema(OrdinaryWorkOutputSchema, result.details), true);
 	assert.equal((await f.run({ note: "Another result remains due." })).terminate, true, "each call stands alone");
@@ -229,300 +215,80 @@ it("ends the turn in the call, takes only a note, and keeps the note nowhere out
 	assert.equal(matchesSchema(OrdinaryWorkParams, { note: "x".repeat(ORDINARY_NOTE_CHARS + 1) }), false);
 });
 
-it("records when the turn ended and the open requests of the session for the card", async () => {
-	const open: ContinuityFact[] = [
-		{ phase: "admitted", sessionId: "worker-a", requestId: "a", replyTo: "primary-session", submissionId: 1 },
-		{ phase: "requested", sessionId: "worker-b", requestId: "b", replyTo: "primary-session" },
-		{ phase: "requested", sessionId: "worker-c", requestId: "c", replyTo: "primary-session", timerId: 2 },
-	];
+it("tells the model about questions of the calling session that closed because their asked session ended", async () => {
 	const asked: string[] = [];
 	const f = fixture("tui", {
-		now: () => 7,
-		waiting: (sessionId) => {
+		endedQuestions: async (sessionId) => {
 			asked.push(sessionId);
-			return open;
-		},
-		questions: (sessionId) => {
-			asked.push(sessionId);
-			return { open: [{ peer: "primary-b" }], ended: "Question q-1 to session primary-c closed unanswered." };
+			return "Question q-1 to session primary-c closed unanswered.";
 		},
 	});
-	const result = await f.run({ note: "Three requests and a question are open." });
-	assert.deepEqual(asked, ["primary-session", "primary-session"], "the open requests of the calling session");
-	assert.deepEqual(result.details, {
-		note: "Three requests and a question are open.",
-		at: 7,
-		waiting: [
-			{ sessionId: "worker-a", state: "admitted" },
-			{ sessionId: "worker-b", state: "unconfirmed" },
-			{ sessionId: "worker-c", state: "scheduled" },
-			{ sessionId: "primary-b", state: "question" },
-		],
-	});
-	assert.deepEqual(
-		result.content,
-		[{ type: "text", text: `${ORDINARY_CONTINUE_TEXT}\nQuestion q-1 to session primary-c closed unanswered.` }],
-		"the model reads a question that the card's read closed",
-	);
-
-	const many = Array.from(
-		{ length: ORDINARY_WAITING_ROWS + 3 },
-		(_, index): ContinuityFact => ({
-			phase: "admitted",
-			sessionId: `worker-${index}`,
-			requestId: `r${index}`,
-			replyTo: "primary-session",
-			submissionId: index + 1,
-		}),
-	);
-	const bounded = await fixture("tui", { now: () => 7, waiting: () => many }).run({ note: "Many requests are open." });
-	const details = bounded.details as { waiting: unknown[]; waitingOmitted?: number };
-	assert.equal(details.waiting.length, ORDINARY_WAITING_ROWS);
-	assert.equal(details.waitingOmitted, 3, "rows beyond the bound are counted, not listed");
-	assert.equal(matchesSchema(OrdinaryWorkOutputSchema, bounded.details), true);
-
-	const printed = await fixture("print", { now: () => 7, waiting: () => open }).run({ note: "Done." });
-	assert.deepEqual(printed.details, { note: "Done." }, "a run without an operator view records no card facts");
+	const result = await f.run({ note: "A question is open." });
+	assert.deepEqual(asked, ["primary-session"]);
+	assert.deepEqual(result.details, { note: "A question is open." });
+	assert.deepEqual(result.content, [
+		{ type: "text", text: `${ORDINARY_CONTINUE_TEXT}\nQuestion q-1 to session primary-c closed unanswered.` },
+	]);
+	const quiet = await fixture("tui", { endedQuestions: async () => undefined }).run({ note: "Done." });
+	assert.deepEqual(quiet.content, [{ type: "text", text: ORDINARY_CONTINUE_TEXT }]);
 });
 
-describe("the state note card", () => {
-	const rows = [
-		{
-			id: "worker-a",
-			name: "Parser review",
-			model: { provider: "anthropic", modelId: "claude-opus-5-5", thinkingLevel: "high" },
-			state: "working",
-		},
-		{ id: "worker-b", name: "Lint sweep", state: "done" },
-	] as unknown as AgentConversationSummary[];
-	const at = Date.UTC(2026, 10, 14, 11, 58);
-	const note = "Two workers run the parser review; their results arrive as events and start the next turn. "
-		.repeat(4)
-		.trim();
-	const details = {
-		note,
-		at,
-		waiting: [
-			{ sessionId: "worker-a", state: "admitted" },
-			{ sessionId: "worker-b", state: "admitted" },
-			{ sessionId: "worker-z", state: "scheduled" },
-		],
-	};
-	const base = {
-		expanded: false,
-		isError: false,
-		keyText: (id: string) => (id === "app.tools.expand" ? "ctrl+o" : ""),
-		outputPad: 1,
-	};
+describe("the note in the transcript", () => {
+	const note = "Two workers review the parser; **their results** start the next turn.\n\n- lint\n- tests";
 
-	function row(
-		context: Record<string, unknown>,
-		value: Record<string, unknown> = details,
-		output = ORDINARY_CONTINUE_TEXT,
-	) {
-		const f = fixture("tui", {}, () => rows);
-		const state: Record<string, unknown> = {};
-		const shared = { ...base, ...context, state, args: { note: value.note } };
-		const call = f.tool.renderCall?.({ note: value.note } as never, theme, shared as never);
-		const result = f.tool.renderResult?.(
-			{ content: [{ type: "text", text: output }], details: value } as never,
-			{ expanded: shared.expanded === true, isPartial: false },
-			theme,
-			shared as never,
-		);
-		return { f, call, result, state, shared };
-	}
-	const plain = (lines: readonly string[] | undefined) =>
-		(lines ?? []).map((line) =>
-			stripVTControlCharacters(line)
-				.replace(/<[A-Za-z]+>/gu, "")
-				.trimEnd(),
-		);
-
-	it("draws the call in the message background while the note arrives, and hides it once the result draws the card", () => {
-		const f = fixture();
-		const state: Record<string, unknown> = {};
-		const call = f.tool.renderCall?.({ note: "Two workers run;\ntheir results follow." } as never, theme, {
-			...base,
-			state,
-		} as never);
-		const streaming = call?.render(60) ?? [];
-		const noteText = plain(streaming).join("\n");
-		assert.match(noteText, /Two workers run;\n\s*their results follow\./u);
-		assert.doesNotMatch(noteText, /to expand/u);
-		assert.ok(
-			streaming.every((line) => line.startsWith("<customMessageBg>")),
-			"the message background, not a tool outcome background",
-		);
-		f.tool.renderResult?.(
-			{
-				content: [{ type: "text", text: ORDINARY_CONTINUE_TEXT }],
-				details: { note: "later", at, waiting: [] },
-			} as never,
-			{ expanded: false, isPartial: false },
-			theme,
-			{ ...base, state, args: { note: "later" } } as never,
-		);
-		assert.deepEqual(call?.render(60), [], "the result slot draws the settled card");
-	});
-
-	it("shows the turn outcome, what is due and when, with details available on expansion", () => {
-		const { result } = row({});
-		const lines = plain(result?.render(100));
-		assert.equal(lines[1], " agent_yield Turn ended");
-		assert.match(
-			lines[2] ?? "",
-			/^ 2 agent results due · 1 scheduled input · (?:\d{1,2} [A-Z][a-z]{2} )?\d{1,2}:\d{2} [AP]M$/u,
-		);
-		assert.match(lines.join("\n"), /ctrl\+o to expand/u);
-		assert.doesNotMatch(lines.join("\n"), /Parser review|starts the next turn/u, "details stay hidden until expansion");
-		const short = plain(row({}, { ...details, note: "Short note." }).result?.render(100));
-		assert.equal(short.at(-2), " ... (ctrl+o to expand)", "a note that fits still points to the details");
-		const hinted = plain(
-			row({ keyHint: (id: string, description: string) => `[${id}] ${description}` }).result?.render(100),
-		);
-		assert.match(hinted.join("\n"), /\[app\.tools\.expand\] to expand/u);
-	});
-
-	it("expands to the whole note, the agents whose results were due with their current state, and what ended the turn", () => {
-		const { result } = row({ expanded: true });
-		const lines = plain(result?.render(100));
-		const text = lines.join("\n");
-		assert.equal(lines.slice(2).join(" ").replace(/\s+/gu, " ").includes(note), true, "the complete note");
-		assert.match(text, /Results due from:/u);
-		assert.match(text, /^ {3}Parser review · anthropic\/claude-opus-5-5 · high · now working$/mu);
-		assert.match(text, /^ {3}Lint sweep · now done$/mu);
-		assert.match(text, /Scheduled inputs for:\n {3}worker-z$/mu, "an unknown agent keeps its exact identity");
-		assert.doesNotMatch(text.split("Scheduled inputs for:")[0], /worker-z/u, "scheduled inputs are not results due");
-		assert.match(
-			lines.join(" ").replace(/\s+/gu, " "),
-			/A result or message from an agent, or your input, starts the next turn\./u,
-			"the expanded card says whose turn ended and what starts the next one",
-		);
-		assert.doesNotMatch(text, /to expand/u);
-	});
-
-	it("does not report scheduled inputs or unconfirmed requests as results due", () => {
-		const pending = {
-			...details,
-			note: "Two requests remain open.",
-			waiting: [
-				{ sessionId: "worker-x", state: "scheduled" },
-				{ sessionId: "worker-y", state: "unconfirmed" },
-			],
-		};
-		const collapsed = plain(row({}, pending).result?.render(100)).join("\n");
-		assert.match(collapsed, /1 scheduled input · 1 unconfirmed request/u);
-		const expanded = plain(row({ expanded: true }, pending).result?.render(100)).join("\n");
-		assert.match(expanded, /Scheduled inputs for:\n {3}worker-x/u);
-		assert.match(expanded, /Admission not confirmed for:\n {3}worker-y/u);
-		assert.doesNotMatch(collapsed + expanded, /results? due/iu);
-	});
-
-	it("uses the key before settlement and only offers click for a finished card", () => {
-		const long = "One\nTwo\nThree\nFour";
-		const f = fixture();
-		const call = (options: Record<string, unknown>) =>
-			plain(
-				f.tool
-					.renderCall?.({ note: long } as never, theme, { ...base, argsComplete: true, ...options } as never)
-					?.render(70),
-			);
-		assert.match(call({}).join("\n"), /1 more line, ctrl\+o to expand/u);
-		assert.doesNotMatch(call({ keyText: () => "" }).join("\n"), /to expand/u);
-		assert.equal(
-			plain(row({ keyText: () => "" }, { ...details, note: "Short note." }).result?.render(100)).at(-2),
-			" ... (click to expand)",
-		);
-		const machineReplay = plain(row({}, { note: "Short note." }).result?.render(100)).join("\n");
-		assert.doesNotMatch(machineReplay, /Turn ended|to expand/u);
-	});
-
-	it("keeps the diagnostic tail available on expansion", () => {
-		const diagnostic = "First cause\nMore context\nScope\nLast cause";
-		const drawn = row({ isError: true }, { note: "Short note." }, diagnostic).result?.render(100) ?? [];
-		assert.ok(drawn.every((line) => line.startsWith("<toolErrorBg>")));
-		const collapsed = plain(drawn);
-		assert.match(collapsed.join("\n"), /Turn did not end[\s\S]*First cause[\s\S]*ctrl\+o to expand/u);
-		assert.doesNotMatch(collapsed.join("\n"), /Last cause/u);
-		const expanded = plain(
-			row({ isError: true, expanded: true }, { note: "Short note." }, diagnostic).result?.render(100),
-		);
-		assert.match(expanded.join("\n"), /First cause[\s\S]*Last cause/u);
-		assert.doesNotMatch(expanded.join("\n"), /to expand/u);
-		const short = plain(row({ isError: true }, { note: "Short note." }, "First cause").result?.render(100));
-		assert.doesNotMatch(short.join("\n"), /to expand/u);
-	});
-
-	it("expands and collapses on a plain click anywhere on the card inside Pi's tool row", async (t) => {
+	function rows(args: unknown, result?: { text: string; isError: boolean }, outputPad?: number): readonly string[] {
 		initTheme("dark", false);
-		// Pi's renderer context formats the key from the pi-tui copy that the coding agent resolves.
-		const nativeTui = await import(
-			createRequire(import.meta.resolve("@earendil-works/pi-coding-agent")).resolve("@earendil-works/pi-tui")
-		);
-		const previous = nativeTui.getKeybindings();
-		nativeTui.setKeybindings(
-			new nativeTui.KeybindingsManager({
-				...nativeTui.TUI_KEYBINDINGS,
-				"app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand tool output" },
-			}),
-		);
-		t.after(() => nativeTui.setKeybindings(previous));
-		const f = fixture("tui", {}, () => rows);
 		const component = new ToolExecutionComponent(
-			"agent_yield",
-			"call-wait",
-			{ note },
-			undefined,
-			f.tool,
+			ORDINARY_YIELD_TOOL,
+			"call-yield",
+			args,
+			outputPad === undefined ? undefined : { outputPad },
+			fixture().tool,
 			{ requestRender() {} } as unknown as TUI,
 			".",
 		);
-		const turnEnded = new Date(2026, 10, 23, 12, 38, 19);
-		t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 10, 23, 13) });
-		component.updateResult({
-			content: [{ type: "text", text: ORDINARY_CONTINUE_TEXT }],
-			details: { ...details, at: turnEnded.getTime() },
-			isError: false,
-		});
-		const width = 100;
-		const lines = () => component.render(width).map((line) => stripVTControlCharacters(line));
-		const click = (y: number) =>
-			component.handleMouse({
-				type: "click",
-				button: "left",
-				x: 4,
-				y,
-				screenX: 4,
-				screenY: y,
-				width,
-				height: lines().length,
-				shift: false,
-				alt: false,
-				ctrl: false,
-				clickCount: 1,
-			} as never);
-		const collapsed = lines();
-		assert.match(collapsed.join("\n"), /\.\.\. \(\d+ more lines?, ctrl\+o to expand\)/u);
-		assert.match(collapsed.join("\n"), /scheduled input · 12:38 PM/u);
-		assert.doesNotMatch(collapsed.join("\n"), /23 Nov|Results due from:|click/u);
-		const noteRow = collapsed.findIndex((line) => line.includes("Two workers run the parser review"));
-		assert.ok(noteRow > 0);
-		assert.equal(click(noteRow)?.handled, true, "a click on the note text expands the card");
-		assert.match(lines().join("\n"), /Results due from:/u);
-		assert.doesNotMatch(lines().join("\n"), /to expand/u);
-		const titleRow = lines().findIndex((line) => line.includes("agent_yield Turn ended"));
-		assert.equal(click(titleRow)?.handled, true, "a click on the title collapses it again");
-		assert.doesNotMatch(lines().join("\n"), /Results due from:/u);
+		if (result)
+			component.updateResult({
+				content: [{ type: "text", text: result.text }],
+				details: { note: (args as { note?: string }).note },
+				isError: result.isError,
+			});
+		return component.render(80);
+	}
+
+	function assistant(text: string, outputPad = 1): readonly string[] {
+		initTheme("dark", false);
+		const message = {
+			role: "assistant",
+			content: [{ type: "text", text }],
+			stopReason: "stop",
+		} as unknown as ConstructorParameters<typeof AssistantMessageComponent>[0];
+		// Pi marks a whole assistant message for terminal shell integration; the marks draw nothing.
+		return new AssistantMessageComponent(message, false, getMarkdownTheme(), undefined, outputPad)
+			.render(80)
+			.map((line) => line.replace(/\x1b\]133;[A-Z]\x07/gu, ""));
+	}
+
+	it("draws the note exactly as Pi draws the same assistant text, with nothing to expand", () => {
+		const settled = rows({ note }, { text: ORDINARY_CONTINUE_TEXT, isError: false });
+		assert.deepEqual(settled, assistant(note), "the settled call reads as the assistant's own message");
+		assert.deepEqual(rows({ note }), assistant(note), "the pending call draws the same message");
+		const plain = settled.map((line) => stripVTControlCharacters(line)).join("\n");
+		assert.doesNotMatch(
+			plain,
+			/agent_yield|Turn ended|to expand|\*\*/u,
+			"no tool title, outcome, hint or Markdown markup",
+		);
+		assert.deepEqual(rows({ note }, undefined, 3), assistant(note, 3), "the configured output padding applies");
 	});
 
-	it("keeps narrow widths inside the card", () => {
-		for (const width of [8, 20, 33]) {
-			const lines = row({}).result?.render(width) ?? [];
-			assert.ok(
-				lines.every((line) => stripVTControlCharacters(line).replace(/<[A-Za-z]+>/gu, "").length === width),
-				`width ${width}`,
-			);
-		}
+	it("draws nothing while the note has not arrived", () => {
+		assert.deepEqual(rows({}), []);
+	});
+
+	it("adds the diagnostic of a failed call after the note", () => {
+		const failed = rows({ note: "Short note." }, { text: "First cause\nLast cause", isError: true });
+		const plain = failed.map((line) => stripVTControlCharacters(line).trimEnd());
+		assert.deepEqual(plain, ["", " Short note.", "", " First cause", " Last cause"]);
 	});
 });

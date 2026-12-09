@@ -1,11 +1,21 @@
 import {
 	createBashToolDefinition,
+	getMarkdownTheme,
 	type AgentToolResult,
 	type Theme,
 	type ThemeColor,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import {
+	Container,
+	Markdown,
+	Spacer,
+	Text,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+	type Component,
+} from "@earendil-works/pi-tui";
 import { homedir } from "node:os";
 import { displayText, executionErrorLabel } from "./completion.ts";
 
@@ -518,162 +528,34 @@ export function renderBashResult(
 	return renderResult(resultCopy(result, context, admitted), call, options, theme, context);
 }
 
-const YIELD_NOTE_LINES = 1;
-
-interface YieldFacts {
-	note: string;
-	at?: number;
-	jobs: { id: string; commandPreview?: string; state: string }[];
-	omitted: number;
-	error?: string;
-	settled: boolean;
+/**
+ * The note of `jobs_yield` is the assistant's text to the operator, so it renders as an assistant text block
+ * does: Markdown with the output padding and no default style, with no tool title, background or expansion.
+ * Pi's self shell adds the blank row before it. The call draws the note; a replayed transcript that retained
+ * only the result draws it from the result. A failed call adds its diagnostic after the note, as an assistant
+ * error follows its text.
+ */
+function yieldNote(value: unknown, context: RenderContext): Component {
+	return new Markdown(textOf(value).trim(), context.outputPad ?? 1, 0, getMarkdownTheme());
 }
 
-export function yieldClock(at: number, now = Date.now()): string {
-	const date = new Date(at);
-	const today = new Date(now);
-	const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
-	if (date.toDateString() === today.toDateString()) return time;
-	const day = date.toLocaleDateString("en-GB", {
-		day: "numeric",
-		month: "short",
-		...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
-	});
-	return `${day} ${time}`;
-}
-
-function yieldSummary(jobs: readonly { state: string }[], omitted: number): string[] {
-	if (omitted > 0) return [count(jobs.length + omitted, "job open", "jobs open")];
-	const running = jobs.filter((job) => job.state === "running").length;
-	const settled = jobs.length - running;
-	return [
-		...(running > 0 ? [count(running, "job still runs", "jobs still run")] : []),
-		...(settled > 0 ? [count(settled, "job completion pending", "job completions pending")] : []),
-	];
-}
-
-function yieldHeadings(facts: YieldFacts, theme: Theme, expanded: boolean): string[] {
-	const error = facts.error !== undefined;
-	const status = error ? "Could not end the turn" : facts.settled ? "Turn ended" : "Ending turn";
-	const title = `${theme.fg("toolTitle", theme.bold("jobs_yield"))} ${theme.fg("accent", status)}`;
-	const secondary = error ? [] : yieldSummary(facts.jobs, facts.omitted);
-	if (!expanded) return [title + (secondary.length ? theme.fg("muted", ` · ${secondary.join(" · ")}`) : "")];
-	if (facts.at !== undefined) secondary.push(yieldClock(facts.at));
-	return [title, ...(secondary.length ? [theme.fg("muted", secondary.join(" · "))] : [])];
-}
-
-function yieldDetails(jobs: YieldFacts["jobs"], width: number, theme: Theme): string[] {
-	const rows = jobs.flatMap((job) => {
-		const facts = [
-			`job ${job.id}`,
-			job.state === "running" ? "running" : "completion pending",
-			job.commandPreview ? `command preview: ${job.commandPreview}` : undefined,
-		];
-		return wrapped(facts.filter(Boolean).join(" · "), width).map((row) => theme.fg("toolOutput", row));
-	});
-	return [
-		...(rows.length ? ["", ...rows] : []),
-		"",
-		...wrapped("Each job completion starts the next turn.", width).map((row) => theme.fg("muted", row)),
-	];
-}
-
-function yieldDisclosure(
-	facts: YieldFacts,
-	headings: string[],
-	width: number,
-	noteHidden: number,
-	errorHidden: number,
-): Hidden | undefined {
-	return (
-		noteHidden ||
-		errorHidden ||
-		((facts.settled && facts.error === undefined) || headings.some((line) => visibleWidth(line) > width)
-			? "details"
-			: undefined)
-	);
-}
-
-function yieldBody(facts: YieldFacts, expanded: boolean, width: number, theme: Theme) {
-	const note = wrapped(facts.note, width);
-	const shown = expanded ? note : note.slice(0, YIELD_NOTE_LINES);
-	const diagnostic = wrapped(facts.error ?? "", width);
-	const errorRows = expanded ? diagnostic : diagnostic.slice(0, 1);
-	const rows = [
-		...(shown.length ? ["", ...shown.map((row) => theme.fg("toolOutput", row))] : []),
-		...(errorRows.length ? ["", ...errorRows.map((row) => theme.fg("error", row))] : []),
-	];
-	return { rows, noteHidden: note.length - shown.length, errorHidden: diagnostic.length - errorRows.length };
-}
-
-function yieldEvidence(facts: YieldFacts, width: number, theme: Theme): string[] {
-	const rows = facts.settled && facts.error === undefined ? yieldDetails(facts.jobs, width, theme) : [];
-	if (facts.omitted > 0)
-		rows.push(clipRow(theme.fg("warning", `[Excerpt: ${count(facts.omitted, "job", "jobs")} not listed]`), width));
-	return rows;
-}
-
-function yieldCard(facts: YieldFacts, theme: Theme, context: RenderContext): Component {
-	const hiddenByResult = () => !facts.settled && context.state?.yieldResult === true;
-	return component((width) => {
-		if (hiddenByResult()) return [];
-		const pad = Math.max(0, Math.min(context.outputPad ?? 1, Math.floor((width - 1) / 2)));
-		const inner = Math.max(1, width - pad * 2);
-		const expanded = context.expanded;
-		const error = facts.error !== undefined;
-		const headings = yieldHeadings(facts, theme, expanded);
-		const rows = headings.flatMap((line) => (expanded ? wrapped(line, inner) : [clipRow(line, inner)]));
-		const body = yieldBody(facts, expanded, inner, theme);
-		rows.push(...body.rows);
-		if (expanded) rows.push(...yieldEvidence(facts, inner, theme));
-		else {
-			const hidden = yieldDisclosure(facts, headings, inner, body.noteHidden, body.errorHidden);
-			if (hidden) rows.push(...expansionHint(theme, context, inner, hidden, !facts.settled));
-		}
-		const color = error ? "toolErrorBg" : "customMessageBg";
-		const background = theme.getBgAnsi(color);
-		return ["", ...rows, ""].map((row) => {
-			const line = clipRow(row, inner);
-			const content = line.replace(/\x1b\[(?:0|49)?m/gu, (reset) => reset + background);
-			return theme.bg(color, " ".repeat(pad) + content + " ".repeat(Math.max(0, inner - visibleWidth(line)) + pad));
-		});
-	}, hiddenByResult);
-}
-
-function yieldRows(value: unknown): YieldFacts["jobs"] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((entry) => {
-		const job = record(entry);
-		const id = lineOf(job?.id);
-		if (!id || (job?.state !== "running" && job?.state !== "settled")) return [];
-		return [{ id, commandPreview: lineOf(job.commandPreview), state: job.state }];
-	});
-}
-
-export function renderYieldCall(args: unknown, theme: Theme, context: RenderContext): Component {
-	return yieldCard({ note: textOf(record(args)?.note).trim(), jobs: [], omitted: 0, settled: false }, theme, context);
+export function renderYieldCall(args: unknown, _theme: Theme, context: RenderContext): Component {
+	return yieldNote(record(args)?.note, context);
 }
 
 export function renderYieldResult(
 	result: AgentToolResult<unknown>,
-	options: Options,
+	_options: Options,
 	theme: Theme,
 	context: RenderContext,
 ): Component {
-	if (context.state) context.state.yieldResult = true;
-	const details = record(result.details);
-	const at = details?.at;
-	const omitted = details?.omitted;
-	return yieldCard(
-		{
-			note: textOf(details?.note ?? record(context.args)?.note).trim(),
-			jobs: yieldRows(details?.jobs),
-			omitted: knownNumber(omitted) && Number.isSafeInteger(omitted) && omitted > 0 ? omitted : 0,
-			at: knownNumber(at) && Number.isFinite(new Date(at).getTime()) ? at : undefined,
-			error: context.isError ? resultText(result) || "No diagnostic was retained." : undefined,
-			settled: true,
-		},
-		theme,
-		{ ...context, expanded: options.expanded },
-	);
+	const shown = new Container();
+	if (!textOf(record(context.args)?.note).trim()) shown.addChild(yieldNote(record(result.details)?.note, context));
+	if (context.isError) {
+		shown.addChild(new Spacer(1));
+		shown.addChild(
+			new Text(theme.fg("error", resultText(result) || "The turn did not end."), context.outputPad ?? 1, 0),
+		);
+	}
+	return shown;
 }

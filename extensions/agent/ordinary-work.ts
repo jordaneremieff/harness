@@ -1,17 +1,15 @@
 /**
  * The state note of an ordinary session: `agent_yield` for a session that a person types into.
  *
- * The call ends the turn while work that the session sent to agents is still open, so the turn leaves no chat
- * line; an agent result, a message or the operator's input starts the next turn. Its note is text for the
- * operator, and the card of the call in the transcript is its only display. The note is true when the session
- * writes it and is history when the session works again, so nothing outside the transcript keeps or shows it.
+ * The call ends the turn while work that the session sent to agents is still open; an agent result, a message
+ * or the operator's input starts the next turn. Its note is the session's message to the operator: the
+ * transcript shows it as the assistant's own text, and nothing outside the transcript keeps or shows it.
  * An ordinary session has no routed request: the note names no reply route and no dependency, and nothing here
  * calls a host. A native agent's `agent_work`, which
  * declares and closes background work, is a different tool.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { arr, int, obj, opt, str, type Schema, type Static } from "@earendil-works/pi-schema";
-import type { ContinuityFact } from "./continuity-facts.ts";
+import { obj, str, type Static } from "@earendil-works/pi-schema";
 import { matchesSchema } from "./schema-check.ts";
 import type { AgentToolCard } from "./tool-cards.ts";
 
@@ -21,12 +19,7 @@ export const ORDINARY_YIELD_TOOL = "agent_yield";
 export const ORDINARY_NOTE_CHARS = 1200;
 
 const ORDINARY_WORK_DESCRIPTION =
-	"End an interactive turn when work that this session sent to agents is still open and no independent work remains. The note is one transcript card, not a task result or saved state. Describe the work, not internal IDs. In the last batch call only turn-ending tools; include the appropriate tool for any other open work. Write no chat text. Agent results, messages and operator input start the next turn.";
-
-const StringEnum = <const T extends readonly string[]>(values: T): Schema<T[number]> => ({
-	type: "string",
-	enum: [...values],
-});
+	"End an interactive turn when work that this session sent to agents is still open and no independent work remains. The operator reads the note as your message, not as a task result or saved state. Describe the work, not internal IDs. In the last batch call only turn-ending tools; include the appropriate tool for any other open work. Write no chat text. Agent results, messages and operator input start the next turn.";
 
 export const OrdinaryWorkParams = obj({
 	note: str({
@@ -36,65 +29,16 @@ export const OrdinaryWorkParams = obj({
 	}),
 });
 
-/** Open requests that a card lists, at most; the count of the rest stays in `waitingOmitted`. */
-export const ORDINARY_WAITING_ROWS = 16;
-
-const WaitingRowSchema = obj({
-	sessionId: str(),
-	state: StringEnum(["admitted", "unconfirmed", "scheduled", "question"]),
-});
-
-/**
- * The note, and in a session with an operator view also the time the turn ended and the requests that this
- * session routed to itself and that had no delivered result then. The card shows them; the model does not
- * receive them.
- */
-export const OrdinaryWorkOutputSchema = obj({
-	note: str(),
-	at: opt(int({ minimum: 0 })),
-	waiting: opt(arr(WaitingRowSchema, { maxItems: ORDINARY_WAITING_ROWS })),
-	waitingOmitted: opt(int({ minimum: 1 })),
-});
+export const OrdinaryWorkOutputSchema = obj({ note: str() });
 type OrdinaryWorkDetails = Static<typeof OrdinaryWorkOutputSchema>;
-type OrdinaryWaitingRow = Static<typeof WaitingRowSchema>;
 
 export interface OrdinaryWorkOptions {
 	readonly assertAvailable?: () => void;
-	/** The open requests of one session, as the continuity facts of this session hold them. */
-	readonly waiting?: (sessionId: string) => readonly ContinuityFact[];
-	/** The questions this session asked other ordinary sessions with no reply or non-reply notice yet. */
-	readonly questions?: (sessionId: string) => {
-		readonly open: readonly { readonly peer: string }[];
-		/** Lines for the model about questions that this read closed because their asked session ended. */
-		readonly ended?: string;
-	};
-	/** Settle what the question read needs before it runs, such as the liveness of the asked sessions. */
-	readonly prepareQuestions?: (sessionId: string) => Promise<void>;
-	readonly now?: () => number;
-}
-
-function waitingRow(fact: ContinuityFact): OrdinaryWaitingRow {
-	return {
-		sessionId: fact.sessionId,
-		state: fact.timerId !== undefined ? "scheduled" : fact.phase === "admitted" ? "admitted" : "unconfirmed",
-	};
-}
-
-/** Reads the session ID only when a provider needs it. */
-function waitingRows(
-	options: OrdinaryWorkOptions,
-	session: () => string,
-): { rows: OrdinaryWaitingRow[]; ended?: string } {
-	if (!options.waiting && !options.questions) return { rows: [] };
-	const sessionId = session();
-	const questions = options.questions?.(sessionId);
-	return {
-		rows: [
-			...(options.waiting?.(sessionId).map(waitingRow) ?? []),
-			...(questions?.open.map((item) => ({ sessionId: item.peer, state: "question" as const })) ?? []),
-		],
-		...(questions?.ended === undefined ? {} : { ended: questions.ended }),
-	};
+	/**
+	 * Lines for the model about questions that this session asked other ordinary sessions and that closed because
+	 * their asked session ended.
+	 */
+	readonly endedQuestions?: (sessionId: string) => Promise<string | undefined>;
 }
 
 export const ORDINARY_CONTINUE_TEXT =
@@ -104,7 +48,7 @@ function continueText(ended: string | undefined): string {
 }
 
 /**
- * Print and JSON runs answer with their last message, and no person reads the card there. Text print mode
+ * Print and JSON runs answer with their last message, and no person reads the note there. Text print mode
  * prints only a final assistant message, so a turn that ended in the tool call would print nothing, even
  * when the message that holds the call carries text. In those modes the call never ends the turn: its
  * result asks for the answer as one text message instead.
@@ -242,18 +186,11 @@ export function registerOrdinaryWork(
 				}
 				return { content: [{ type: "text", text: ORDINARY_TEXT_ANSWER }], details, structuredContent: details };
 			}
-			await options.prepareQuestions?.(ctx.sessionManager.getSessionId());
-			const { rows: open, ended } = waitingRows(options, () => ctx.sessionManager.getSessionId());
-			const shown: OrdinaryWorkDetails = {
-				...details,
-				at: (options.now ?? Date.now)(),
-				waiting: open.slice(0, ORDINARY_WAITING_ROWS),
-				...(open.length > ORDINARY_WAITING_ROWS ? { waitingOmitted: open.length - ORDINARY_WAITING_ROWS } : {}),
-			};
+			const ended = await options.endedQuestions?.(ctx.sessionManager.getSessionId());
 			return {
 				content: [{ type: "text", text: continueText(ended) }],
-				details: shown,
-				structuredContent: shown,
+				details,
+				structuredContent: details,
 				terminate: true,
 			};
 		},

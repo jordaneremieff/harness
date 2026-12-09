@@ -99,7 +99,8 @@ In TUI and RPC, call `jobs_yield` with a short `note` for the operator when jobs
 remain but no work is ready. The note states what runs and what happens next.
 `jobs_yield` ends the turn only when every call in its batch ends the turn. Do
 not batch it with `bash`; calls in a batch run in parallel. Write no chat text
-with the call. The note stays in its transcript card, not in a pinned widget.
+with the call. The transcript shows the note as the assistant's message, with
+no tool card to open; nothing outside the transcript keeps it.
 An already settled job also qualifies while Pi holds its completion. If no
 completion is due, the call fails without ending the turn.
 

@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import {
+	AssistantMessageComponent,
+	getMarkdownTheme,
 	initTheme,
 	ToolExecutionComponent,
 	type ExtensionAPI,
-	type Theme,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { compile } from "@earendil-works/pi-schema";
 import type { TUI } from "@earendil-works/pi-tui";
 import { JOB_COMPLETION_MESSAGE } from "./completion.ts";
 import { toolDisplay } from "./display.ts";
-import { yieldClock } from "./presentation.ts";
 import {
 	COMPLETE_ANSWER,
 	COMPLETE_ANSWER_TYPE,
@@ -21,17 +20,15 @@ import {
 	YIELD_ENDED_TEXT,
 	YIELD_NOTE_CHARS,
 	YIELD_REFUSED,
-	YIELD_ROWS,
 	YIELD_TOOL,
 	YieldOutputSchema,
 	YieldParams,
-	type YieldRow,
 } from "./yield.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 const display = toolDisplay().tools.find((tool) => tool.name === YIELD_TOOL);
 
-function fixture(mode = "tui", open: () => readonly YieldRow[] = () => [], now = () => 1_800_000_000_000) {
+function fixture(mode = "tui", open: () => number = () => 0) {
 	let tool: ToolDefinition | undefined;
 	const handlers = new Map<string, Handler[]>();
 	const pi = {
@@ -45,7 +42,6 @@ function fixture(mode = "tui", open: () => readonly YieldRow[] = () => [], now =
 	};
 	registerYield(pi as unknown as ExtensionAPI, {
 		open,
-		now,
 		renderCall: display?.renderCall,
 		renderResult: display?.renderResult,
 		renderShell: display?.renderShell,
@@ -72,47 +68,21 @@ const USER = { role: "user", content: [{ type: "text", text: "Run the checks." }
 const COMPLETION = { role: "custom", customType: JOB_COMPLETION_MESSAGE, content: "Background job succeeded." };
 const PEER = { role: "custom", customType: "fixture.note", content: "Another message." };
 const text = (value: string) => ({ role: "assistant", stopReason: "stop", content: [{ type: "text", text: value }] });
-const RUNNING: YieldRow = { id: "4f2a9c1e-0000-4000-8000-000000000001", commandPreview: "npm test", state: "running" };
-const SETTLED: YieldRow = {
-	id: "7b3d2e10-0000-4000-8000-000000000002",
-	commandPreview: "npm run lint",
-	state: "settled",
-};
 
 describe("jobs_yield", () => {
-	it("ends the turn with the note, the time and the jobs still to deliver", async () => {
-		const result = await fixture(
-			"tui",
-			() => [RUNNING, SETTLED],
-			() => 42,
-		).run({ note: "The suite and the lint run; their results follow." });
+	it("ends the turn and keeps the note in the call", async () => {
+		const result = await fixture("tui", () => 2).run({ note: "The suite and the lint run; their results follow." });
 		assert.equal(result.terminate, true);
 		assert.deepEqual(result.content, [{ type: "text", text: YIELD_ENDED_TEXT }]);
-		assert.deepEqual(result.details, {
-			note: "The suite and the lint run; their results follow.",
-			at: 42,
-			jobs: [RUNNING, SETTLED],
-		});
+		assert.deepEqual(result.details, { note: "The suite and the lint run; their results follow." });
 		assert.deepEqual((result as { structuredContent?: unknown }).structuredContent, result.details);
 		assert.equal(compile(YieldOutputSchema).check(result.details), true);
-	});
-
-	it("bounds the listed jobs and counts the rest", async () => {
-		const open = Array.from(
-			{ length: YIELD_ROWS + 3 },
-			(_, index): YieldRow => ({ id: `job-${index}`, state: "running" }),
-		);
-		const result = await fixture("tui", () => open).run({ note: "Many checks run." });
-		const details = result.details as { jobs: YieldRow[]; omitted?: number };
-		assert.deepEqual(details.jobs, open.slice(0, YIELD_ROWS));
-		assert.equal(details.omitted, 3);
-		assert.equal(compile(YieldOutputSchema).check(details), true);
 	});
 
 	it("fails without terminating when no job completion is coming", async () => {
 		await assert.rejects(fixture().run({ note: "Done." }), (error: Error) => error.message === YIELD_REFUSED);
 		for (const input of [{}, { note: "" }, { note: "  " }, { note: "x".repeat(YIELD_NOTE_CHARS + 1) }])
-			await assert.rejects(fixture("tui", () => [RUNNING]).run(input), /takes a note/u, JSON.stringify(input));
+			await assert.rejects(fixture("tui", () => 1).run(input), /takes a note/u, JSON.stringify(input));
 		const params = compile(YieldParams);
 		assert.equal(params.check({ note: "x".repeat(YIELD_NOTE_CHARS) }), true);
 		assert.equal(params.check({ note: "x".repeat(YIELD_NOTE_CHARS + 1) }), false);
@@ -195,187 +165,70 @@ describe("jobs_yield", () => {
 	});
 });
 
-describe("the jobs_yield card", () => {
-	const theme = {
-		fg: (_color: string, value: string) => value,
-		bold: (value: string) => value,
-		bg: (color: string, value: string) => `<${color}>${value}`,
-		getBgAnsi: () => "",
-	} as unknown as Theme;
-	const today = new Date();
-	const at = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 9, 5).getTime();
-	const note = "The test suite and the lint run in the background; each result follows as it settles. "
-		.repeat(4)
-		.trim();
-	const details = { note, at, jobs: [RUNNING, SETTLED] };
-	const base = {
-		expanded: false,
-		isError: false,
-		keyText: (id: string) => (id === "app.tools.expand" ? "ctrl+o" : ""),
-		outputPad: 1,
-	};
-	const plain = (lines: readonly string[] | undefined) =>
-		(lines ?? []).map((line) =>
-			stripVTControlCharacters(line)
-				.replace(/<[A-Za-z]+>/gu, "")
-				.trimEnd(),
-		);
+describe("the jobs_yield note in the transcript", () => {
+	const note = "The suite and **the lint** run; each result follows as it settles.\n\n- npm test\n- npm run lint";
 
-	function row(context: Record<string, unknown>, value: Record<string, unknown> = details, output = YIELD_ENDED_TEXT) {
-		const f = fixture();
-		const state: Record<string, unknown> = {};
-		const shared = { ...base, ...context, state, args: { note: value.note } };
-		const call = f.tool.renderCall?.({ note: value.note } as never, theme, shared as never);
-		const result = f.tool.renderResult?.(
-			{ content: [{ type: "text", text: output }], details: value } as never,
-			{ expanded: shared.expanded === true, isPartial: false },
-			theme,
-			shared as never,
-		);
-		return { call, result };
-	}
-
-	it("is published by the jobs display and draws its own shell", () => {
-		const f = fixture();
-		assert.equal(display?.renderShell, "self");
-		assert.equal(f.tool.renderShell, "self");
-	});
-
-	it("draws the call in the message background while the note arrives and hides it once the result draws the card", () => {
-		const f = fixture();
-		const state: Record<string, unknown> = {};
-		const call = f.tool.renderCall?.({ note: "The suite\nruns." } as never, theme, { ...base, state } as never);
-		const streaming = call?.render(60) ?? [];
-		assert.match(plain(streaming).join("\n"), /Ending turn[\s\S]*The suite/u);
-		assert.ok(streaming.every((line) => line.startsWith("<customMessageBg>")));
-		f.tool.renderResult?.(
-			{ content: [{ type: "text", text: YIELD_ENDED_TEXT }], details } as never,
-			{ expanded: false, isPartial: false },
-			theme,
-			{ ...base, state, args: { note } } as never,
-		);
-		assert.deepEqual(call?.render(60), [], "the result slot draws the settled card");
-	});
-
-	it("shows the turn outcome, one note line and Pi's expansion hint when collapsed", () => {
-		const lines = plain(row({}).result?.render(100));
-		assert.equal(lines[1], " jobs_yield Turn ended · 1 job still runs · 1 job completion pending");
-		assert.match(lines.join("\n"), /more lines?, ctrl\+o to expand/u);
-		assert.doesNotMatch(lines.join("\n"), /9:05 AM|npm test|starts the next turn/u, "details wait for expansion");
-		assert.equal(
-			plain(row({}, { ...details, note: "Short note." }).result?.render(100)).at(-2),
-			" ... (ctrl+o to expand)",
-		);
-		const hinted = plain(
-			row({ keyHint: (id: string, description: string) => `[${id}] ${description}` }).result?.render(100),
-		);
-		assert.match(hinted[4] ?? "", /^ \.\.\. \(\d+ more lines?, \[app\.tools\.expand\] to expand\)$/u);
-	});
-
-	it("expands to the whole note, the jobs and what starts the next turn", () => {
-		const lines = plain(row({ expanded: true }).result?.render(100));
-		const joined = lines.join("\n");
-		assert.equal(lines.slice(2).join(" ").replace(/\s+/gu, " ").includes(note), true);
-		assert.ok(joined.includes(`job ${RUNNING.id} · running · command preview: npm test`));
-		assert.ok(joined.includes(`job ${SETTLED.id} · completion pending · command preview: npm run lint`));
-		const long = plain(
-			row(
-				{ expanded: true },
-				{ ...details, jobs: [{ ...RUNNING, commandPreview: `npm test -- ${"--flag ".repeat(30)}` }] },
-			).result?.render(60),
-		);
-		assert.ok(
-			long.some((row) => row.includes(`job ${RUNNING.id}`)),
-			"the known ID is complete",
-		);
-		assert.ok(
-			long.some((row) => row.includes("--flag")),
-			"the expansion wraps the retained command preview",
-		);
-		assert.match(joined, /^ Each job completion starts the next turn\.$/mu);
-		assert.doesNotMatch(joined, /to expand|nothing/iu);
-		const omitted = plain(row({ expanded: true }, { ...details, omitted: 2 }).result?.render(100));
-		assert.match(omitted.join("\n"), /^ \[Excerpt: 2 jobs not listed\]$/mu);
-		assert.equal(omitted[2], " 4 jobs open · 9:05 AM");
-	});
-
-	it("shows local 12-hour time and includes the date outside today", () => {
-		const now = new Date(2026, 10, 15, 18, 0).getTime();
-		assert.equal(yieldClock(new Date(2026, 10, 15, 0, 5).getTime(), now), "12:05 AM");
-		assert.equal(yieldClock(new Date(2026, 10, 15, 12, 0).getTime(), now), "12:00 PM");
-		assert.equal(yieldClock(new Date(2026, 10, 14, 21, 30).getTime(), now), "14 Nov 9:30 PM");
-		assert.equal(yieldClock(new Date(2025, 11, 31, 23, 59).getTime(), now), "31 Dec 2025 11:59 PM");
-	});
-
-	it("draws a refused call in the error background with its error", () => {
-		const drawn = row({ isError: true }, { note: "Short note." }, YIELD_REFUSED).result?.render(320) ?? [];
-		assert.ok(drawn.every((line) => line.startsWith("<toolErrorBg>")));
-		assert.match(plain(drawn).join("\n"), /Could not end the turn/u);
-		assert.ok(plain(drawn).join("\n").includes(YIELD_REFUSED));
-		const narrow = plain(row({ isError: true }, { note: "Short note." }, YIELD_REFUSED).result?.render(100));
-		assert.match(narrow.at(-2) ?? "", /^\s\.\.\. \(\d+ more lines?, ctrl\+o to expand\)$/u);
-	});
-
-	it("keeps narrow widths inside the card", () => {
-		for (const width of [8, 20, 33]) {
-			for (const expanded of [false, true]) {
-				const lines = row({ expanded }).result?.render(width) ?? [];
-				assert.ok(
-					lines.every((line) => stripVTControlCharacters(line).replace(/<[A-Za-z]+>/gu, "").length === width),
-					`width ${width}`,
-				);
-			}
-		}
-	});
-
-	it("expands and collapses on a click inside Pi's tool row", async (t) => {
+	function rows(args: unknown, result?: { text: string; isError: boolean; details?: unknown }, outputPad?: number) {
 		initTheme("dark", false);
-		const nativeTui = await import(
-			createRequire(import.meta.resolve("@earendil-works/pi-coding-agent")).resolve("@earendil-works/pi-tui")
-		);
-		const previous = nativeTui.getKeybindings();
-		nativeTui.setKeybindings(
-			new nativeTui.KeybindingsManager({
-				...nativeTui.TUI_KEYBINDINGS,
-				"app.tools.expand": { defaultKeys: "ctrl+o", description: "Expand tool output" },
-			}),
-		);
-		t.after(() => nativeTui.setKeybindings(previous));
-		const f = fixture();
 		const component = new ToolExecutionComponent(
 			YIELD_TOOL,
 			"call-yield",
-			{ note },
-			undefined,
-			f.tool,
+			args,
+			outputPad === undefined ? undefined : { outputPad },
+			fixture().tool,
 			{ requestRender() {} } as unknown as TUI,
 			".",
 		);
-		component.updateResult({ content: [{ type: "text", text: YIELD_ENDED_TEXT }], details, isError: false });
-		const width = 100;
-		const lines = () => component.render(width).map((line) => stripVTControlCharacters(line));
-		const click = (y: number) =>
-			component.handleMouse({
-				type: "click",
-				button: "left",
-				x: 4,
-				y,
-				screenX: 4,
-				screenY: y,
-				width,
-				height: lines().length,
-				shift: false,
-				alt: false,
-				ctrl: false,
-				clickCount: 1,
-			} as never);
-		assert.match(lines().join("\n"), /\.\.\. \(\d+ more lines?, ctrl\+o to expand\)/u);
-		const noteRow = lines().findIndex((line) => line.includes("The test suite and the lint"));
-		assert.ok(noteRow > 0);
-		assert.equal(click(noteRow)?.handled, true);
-		assert.match(lines().join("\n"), /Each job completion starts the next turn\./u);
-		const titleRow = lines().findIndex((line) => line.includes("jobs_yield Turn ended"));
-		assert.equal(click(titleRow)?.handled, true);
-		assert.doesNotMatch(lines().join("\n"), /Each job completion starts the next turn\./u);
+		if (result)
+			component.updateResult({
+				content: [{ type: "text", text: result.text }],
+				details: result.details ?? { note: (args as { note?: string } | undefined)?.note },
+				isError: result.isError,
+			});
+		return component.render(80);
+	}
+
+	function assistant(text: string, outputPad = 1): readonly string[] {
+		initTheme("dark", false);
+		const message = {
+			role: "assistant",
+			content: [{ type: "text", text }],
+			stopReason: "stop",
+		} as unknown as ConstructorParameters<typeof AssistantMessageComponent>[0];
+		// Pi marks a whole assistant message for terminal shell integration; the marks draw nothing.
+		return new AssistantMessageComponent(message, false, getMarkdownTheme(), undefined, outputPad)
+			.render(80)
+			.map((line) => line.replace(/\x1b\]133;[A-Z]\x07/gu, ""));
+	}
+
+	it("is published by the jobs display and draws its own shell", () => {
+		assert.equal(display?.renderShell, "self");
+		assert.equal(fixture().tool.renderShell, "self");
+	});
+
+	it("draws the note exactly as Pi draws the same assistant text, with nothing to expand", () => {
+		const settled = rows({ note }, { text: YIELD_ENDED_TEXT, isError: false });
+		assert.deepEqual(settled, assistant(note), "the settled call reads as the assistant's own message");
+		assert.deepEqual(rows({ note }), assistant(note), "the pending call draws the same message");
+		const plain = settled.map((line) => stripVTControlCharacters(line)).join("\n");
+		assert.doesNotMatch(
+			plain,
+			/jobs_yield|Turn ended|to expand|\*\*/u,
+			"no tool title, outcome, hint or Markdown markup",
+		);
+		assert.deepEqual(rows({ note }, undefined, 3), assistant(note, 3), "the configured output padding applies");
+	});
+
+	it("draws the note from the result when a replay retained only the result", () => {
+		assert.deepEqual(rows(undefined, { text: YIELD_ENDED_TEXT, isError: false, details: { note } }), assistant(note));
+		assert.deepEqual(rows({}), [], "nothing before the note arrives");
+	});
+
+	it("adds the refusal after the note", () => {
+		const plain = rows({ note: "Short note." }, { text: YIELD_REFUSED, isError: true }).map((line) =>
+			stripVTControlCharacters(line).trimEnd(),
+		);
+		assert.deepEqual(plain.slice(0, 3), ["", " Short note.", ""]);
+		assert.ok(plain.slice(3).join(" ").replace(/\s+/gu, " ").includes(YIELD_REFUSED));
 	});
 });

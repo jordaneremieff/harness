@@ -576,9 +576,9 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	const providerWindow = new OrdinaryProviderBlockWindow();
 	let observedManager: AgentManager | undefined;
 	// One record per tool owns its registration, its renderer fallback and its display publication. An ordinary
-	// session registers `agent_yield`, whose record is the state note card.
+	// session registers `agent_yield`, whose record shows the note as the assistant's text.
 	const observedRows = () => observedManager?.observedToolCardRows() ?? NO_AGENT_ROWS;
-	const yieldCard = ordinaryWorkCard(ORDINARY_YIELD_TOOL, observedRows);
+	const yieldCard = ordinaryWorkCard();
 	const cards: Readonly<Record<string, AgentToolCard>> = {
 		...createAgentToolCards(observedRows),
 		[ORDINARY_YIELD_TOOL]: yieldCard,
@@ -1078,13 +1078,12 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	);
 	registerOrdinaryWork(pi, yieldCard, {
 		assertAvailable: requireRegistration,
-		waiting: (sessionId) => continuity.open(sessionId),
-		prepareQuestions: (sessionId) => verifyAskedSessions(peerQuestions.get(sessionId)?.questions),
-		questions: (sessionId) => {
+		endedQuestions: async (sessionId) => {
+			await verifyAskedSessions(peerQuestions.get(sessionId)?.questions);
 			const questions = peerQuestions.get(sessionId)?.questions;
-			if (questions === undefined) return { open: [] };
+			if (questions === undefined) return undefined;
 			const ended = questions.reconcile(sessionEnded);
-			return { open: questions.open().asked, ...(ended.length === 0 ? {} : { ended: endedQuestionText(ended) }) };
+			return ended.length === 0 ? undefined : endedQuestionText(ended);
 		},
 	});
 	register(

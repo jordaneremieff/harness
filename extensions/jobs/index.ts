@@ -50,7 +50,7 @@ import {
 	TIMEOUT_DESCRIPTION,
 	timeoutGuidance,
 } from "./next-step.ts";
-import { registerYield, YIELD_TOOL, type YieldJobState, type YieldRow } from "./yield.ts";
+import { registerYield, YIELD_TOOL } from "./yield.ts";
 
 /** Plain `{ type: "string", enum: [...] }` so providers without anyOf/const support accept the declaration. */
 const StringEnum = <T extends readonly string[]>(values: T): Schema<T[number]> => ({ type: "string", enum: values });
@@ -232,9 +232,8 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 	 * runs, or one that settled while Pi held its completion. Cancellation, delivery, a failed send and a settled
 	 * run without the message remove the entry.
 	 */
-	const outstanding = new Map<string, { preview: string; state: YieldJobState }>();
-	const openJobs = (): YieldRow[] =>
-		closed ? [] : [...outstanding].map(([id, job]) => ({ id, commandPreview: job.preview, state: job.state }));
+	const outstanding = new Map<string, "running" | "settled">();
+	const openJobs = (): number => (closed ? 0 : outstanding.size);
 	/** Checks of running jobs in a row in this session; see `next-step.ts` for what counts and what ends a streak. */
 	const streak = new CheckStreak();
 
@@ -243,7 +242,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 	 * the limit. Undefined when no completion is coming or the run offers no `jobs_yield`.
 	 */
 	function checkRunning(job: JobSnapshot, ctx: ExtensionContext): string | undefined {
-		if (closed || !offersYield(ctx) || job.status !== "running" || outstanding.get(job.id)?.state !== "running")
+		if (closed || !offersYield(ctx) || job.status !== "running" || outstanding.get(job.id) !== "running")
 			return undefined;
 		const count = streak.check(job.id);
 		const timing = completionTiming(ctx);
@@ -307,7 +306,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 				notifySendFailure(settled.id, error, ctx);
 			}
 		} finally {
-			if (delivery === "queued" || delivery === "sent") outstanding.set(settled.id, { preview, state: "settled" });
+			if (delivery === "queued" || delivery === "sent") outstanding.set(settled.id, "settled");
 			activity.settle(settled, delivery);
 		}
 	}
@@ -355,7 +354,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 	 */
 	function reconcile(ctx: ExtensionContext, runSettled = false): void {
 		const awaiting = activity.awaiting();
-		const held = [...outstanding].filter(([, job]) => job.state === "settled");
+		const held = [...outstanding].filter(([, state]) => state === "settled");
 		if (awaiting.length === 0 && held.length === 0) return;
 		const present = retainedCompletions(ctx);
 		for (const [jobId] of held) if (runSettled || present.has(jobId)) outstanding.delete(jobId);
@@ -383,7 +382,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 	/** A cancelled job delivers no completion; one that settled before the request still does. */
 	function cancelJob(id: string): JobSnapshot {
 		const job = manager.cancel(id);
-		if (job.status === "running" && outstanding.get(job.id)?.state === "running") outstanding.delete(job.id);
+		if (job.status === "running" && outstanding.get(job.id) === "running") outstanding.delete(job.id);
 		streak.forget(job.id);
 		return job;
 	}
@@ -428,7 +427,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 			});
 			await tool.execute(id, params, signal, undefined, ctx);
 			if (!job) throw new Error("The command job was not accepted.");
-			outstanding.set(job.id, { preview, state: "running" });
+			outstanding.set(job.id, "running");
 			activity.start(job, ctx);
 			void manager.wait(job.id).then((settled) => settleJob(settled, preview, ctx));
 			return textResult(
@@ -546,7 +545,7 @@ export default function registerJobs(pi: ExtensionAPI, activity = createJobActiv
 		if (message.role === "assistant" && callsNoTool(message.content)) streak.end();
 		if (message.role !== "custom") return;
 		const jobId = completionJobId(message);
-		if (jobId !== undefined && outstanding.get(jobId)?.state === "settled") outstanding.delete(jobId);
+		if (jobId !== undefined && outstanding.get(jobId) === "settled") outstanding.delete(jobId);
 		if (jobId !== undefined && activity.awaiting().includes(jobId)) activity.deliver(jobId, "added");
 	});
 	pi.on("turn_end", async (_event, ctx) => reconcile(ctx));

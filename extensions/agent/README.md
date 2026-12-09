@@ -275,7 +275,8 @@ names its exact continuation. See [declared work and final reports](../../docs/a
 #### State note of an ordinary session
 
 An ordinary session uses `agent_yield`, not `agent_work`, when only its admitted
-delegations remain. It ends the turn with a state note. Results resume the
+delegations remain. It ends the turn with a state note, which the transcript
+shows as the assistant's message, with no tool card to open. Results resume the
 ordinary session through normal delivery; do not wait in a tool, sleep, or poll
 for a peer. See [Agent delivery](../../docs/agent-delivery.md#accept-the-outcome-not-just-the-changes)
 for integration and acceptance.

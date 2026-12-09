@@ -15,7 +15,7 @@ import { compile, type Schema } from "@earendil-works/pi-schema";
 import { createJobActivity, formatStatusRecord, recordId } from "./activity.ts";
 import { COMPLETION_LIMITS, JOB_COMPLETION_MESSAGE, type JobCompletionDetails } from "./completion.ts";
 import registerJobs from "./index.ts";
-import { JOB_LIMITS, type JobLogs, type JobSnapshot } from "./manager.ts";
+import type { JobLogs, JobSnapshot } from "./manager.ts";
 import { JOB_MATCH_MESSAGE } from "./match.ts";
 import { YIELD_ENDED_TEXT, YIELD_REFUSED, YIELD_TOOL, type YieldDetails } from "./yield.ts";
 
@@ -848,7 +848,7 @@ describe("Command Jobs adapter", () => {
 			const running = await yieldCall("The suite runs; its result follows.");
 			assert.equal(running.terminate, true);
 			assert.deepEqual(running.content, [{ type: "text", text: YIELD_ENDED_TEXT }]);
-			assert.deepEqual(running.details.jobs, [{ id: job.id, commandPreview: "sleep 30", state: "running" }]);
+			assert.deepEqual(running.details, { note: "The suite runs; its result follows." });
 			await call("jobs", { action: "cancel", id: job.id });
 			await assert.rejects(yieldCall("The suite runs."), refused, "a cancelled job delivers no completion");
 			await settled(call, job.id);
@@ -857,11 +857,7 @@ describe("Command Jobs adapter", () => {
 			const sent = await completion(pi, quick.id);
 			await delay(0);
 			const held = await yieldCall("The check finished; its completion follows.");
-			assert.deepEqual(
-				held.details.jobs,
-				[{ id: quick.id, commandPreview: "printf done", state: "settled" }],
-				"Pi holds the completion, so it still starts a turn",
-			);
+			assert.equal(held.terminate, true, "Pi holds the completion, so it still starts a turn");
 			await pi.emit("message_end", { type: "message_end", message: { role: "custom", ...sent.message } });
 			await assert.rejects(yieldCall("Done."), refused, "a delivered completion is in the conversation");
 
@@ -875,18 +871,6 @@ describe("Command Jobs adapter", () => {
 				refused,
 				"a run that settled without the message leaves no completion to wait for",
 			);
-
-			pi.idle = true;
-			const many = [];
-			for (let index = 0; index < JOB_LIMITS.active; index++)
-				many.push(jobOf(await call("bash", { command: `sleep 30 # ${index}`, background: true })));
-			const full = await yieldCall("Eight checks run.");
-			assert.deepEqual(
-				full.details.jobs.map((row) => row.id),
-				many.map((entry) => entry.id),
-				"rows keep start order",
-			);
-			assert.equal(full.details.omitted, undefined);
 		} finally {
 			await pi.shutdown();
 		}

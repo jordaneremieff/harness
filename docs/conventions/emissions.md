@@ -40,7 +40,7 @@ not an effect, and a read is not a change.
 | Dispatch | The recipient | What was admitted: sent, queued, scheduled | None |
 | Observe | What is observed | The state summary | Key facts, one per line |
 | Show | What is shown | Whether a view shows it | None |
-| Yield | None | The state note, as its own card | None |
+| Yield | None; see [yield notes](#yield-notes) | None | None |
 | Event notice | Not a tool; message card | What happened, as the message title | The event's text |
 | Model request | Not a tool; message card | `<Kind> requested`, as the message title | The operator's words, not the model instructions |
 
@@ -246,6 +246,22 @@ cursor", "treat it as evidence") in the collapsed card; it stays in the
 expanded view. Aligning a card never changes the content that the model
 receives.
 
+## Yield notes
+
+A yield tool (`agent_yield`, `jobs_yield`) ends a turn with a note that the
+operator reads as the assistant's message. Its row draws the note exactly as
+Pi draws assistant text: `renderShell: "self"`, then `Markdown(note,
+outputPad, 0, getMarkdownTheme())` with no default style, so Pi's blank row
+and the note match an assistant text block. The row has no tool name,
+outcome line, background, facts or expansion hint, and nothing to expand.
+
+The call slot draws the note from the call arguments while it streams and
+after the result arrives. The result slot draws nothing, with two
+exceptions: when a retained transcript holds the result without the call's
+note, it draws the note from the result details; when the call failed, it
+adds a blank row and the diagnostic in `error`, as Pi adds an error after
+assistant text.
+
 ## Transcripts
 
 The agent dashboard and attached terminal replay cards with the owning
@@ -256,8 +272,8 @@ defines resolution, including overrides of built-in renderers.
 
 Each exception names the platform fact that forces it.
 
-- **State-note cards** (`agent_yield`, `jobs_yield`) use `renderShell: "self"`
-  because the result replaces the call in one card.
+- **Yield notes** (`agent_yield`, `jobs_yield`) use `renderShell: "self"`
+  because the note is the assistant's message, not a tool card.
 - **Entry renderers** that Pi draws without `outputPad`, such as the Pillars
   view, supply `Box(1, 1)` themselves.
 - **Pi's own built-ins** vary among themselves (`read` hides content when

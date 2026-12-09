@@ -100,7 +100,7 @@ resolved renderers.
 
 For local Agent tools, use the same Agent card functions with the transcript's
 observed roster. Keep the owner's shell and configured disclosure hint, including
-the self-rendered `agent_yield` state note. For other tools, use a checked owner
+the self-rendered `agent_yield` note. For other tools, use a checked owner
 publication when available and Pi's standard card otherwise. Definitions stay
 inert: the client does not register them or use them to execute tools.
 

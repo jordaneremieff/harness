@@ -18,7 +18,6 @@ import { obj } from "@earendil-works/pi-schema";
 import type { AgentConversationSummary } from "./dashboard-types.ts";
 import {
 	createAgentToolCards,
-	ordinaryWorkCard,
 	renderAgentPeerMessage,
 	type AgentCardContext,
 	type AgentCardLookup,
@@ -202,37 +201,6 @@ it("draws a message card once for unchanged frames and again after a click", (t)
 	assert.notDeepEqual(card.render(100), lines, "a click collapses this card");
 });
 
-it("draws a state note once for unchanged frames, with the awaited agents as they are now", (t) => {
-	let roster = rows;
-	const card = ordinaryWorkCard("agent_yield", () => roster);
-	const at = new Date(2026, 10, 24, 22, 42).getTime();
-	t.mock.timers.enable({ apis: ["Date"], now: at + 60_000 });
-	const details = { at, waiting: [{ sessionId: targetId, state: "admitted" }], waitingOmitted: 0 };
-	const result = { content: [{ type: "text" as const, text: "Turn ended" }], details };
-	const args = { note: "Not the result: one agent result is due." };
-	const collapsed = card.renderResult(result, { expanded: false, isPartial: false }, theme, context({ args }));
-	const lines = collapsed.render(100);
-	assert.match(text(lines), /agent_yield Turn ended\n 1 agent result due · 10:42 PM\n/u);
-	roster = rows.map((row) => ({ ...row, state: "working" as const }));
-	for (let frame = 0; frame < 20; frame++) assert.equal(collapsed.render(100), lines);
-
-	const expanded = card.renderResult(
-		result,
-		{ expanded: true, isPartial: false },
-		theme,
-		context({ args, expanded: true }),
-	);
-	assert.match(text(expanded.render(100)), /Parser review · provider\/model · high · now working/u);
-	const shown = expanded.render(100);
-	assert.equal(expanded.render(100), shown);
-	roster = rows.map((row) => ({ ...row, state: "idle" as const }));
-	assert.match(text(expanded.render(100)), /now idle/u);
-
-	// The end time gains its date when the day it names is over.
-	t.mock.timers.tick(24 * 60 * 60 * 1000);
-	assert.match(text(collapsed.render(100)), /1 agent result due · 24 Nov 10:42 PM/u);
-});
-
 it("draws the expand hint of every card again after the expand key changed", () => {
 	let key = "ctrl+o";
 	const keys = { keyText: () => key, keyHint: (_binding: string, description: string) => `${key} ${description}` };
@@ -258,42 +226,16 @@ it("draws the expand hint of every card again after the expand key changed", () 
 	const messageLines = message.render(100);
 	assert.match(text(messageLines), /ctrl\+o to expand/u);
 
-	const note = ordinaryWorkCard("agent_yield", () => rows);
-	const noteArgs = { note: Array.from({ length: 12 }, (_, line) => `Note line ${line}.`).join("\n") };
-	const collapsed = note.renderResult(
-		{ content: [{ type: "text" as const, text: "Turn ended" }], details: { at: 1, waiting: [], waitingOmitted: 0 } },
-		{ expanded: false, isPartial: false },
-		theme,
-		context({ args: noteArgs, ...keys }),
-	);
-	const noteLines = collapsed.render(100);
-	assert.match(text(noteLines), /ctrl\+o to expand/u);
-
 	// Pi builds the cards of a reloaded session before it reads the changed keybindings.
 	key = "ctrl+e";
 	for (const [name, component] of [
 		["call card", call],
 		["message card", message],
-		["state note", collapsed],
 	] as const) {
 		const lines = component.render(100);
 		assert.match(text(lines), /ctrl\+e to expand/u, name);
 		assert.doesNotMatch(text(lines), /ctrl\+o/u, name);
 	}
-});
-
-it("keeps the lines of an expanded state note while its lookup returns a new empty array at each call", () => {
-	const card = ordinaryWorkCard("agent_yield", () => []);
-	const args = { note: "Not the result: one agent result is due." };
-	const details = { at: 1, waiting: [{ sessionId: targetId, state: "admitted" }], waitingOmitted: 0 };
-	const expanded = card.renderResult(
-		{ content: [{ type: "text" as const, text: "Turn ended" }], details },
-		{ expanded: true, isPartial: false },
-		theme,
-		context({ args, expanded: true }),
-	);
-	const lines = expanded.render(100);
-	for (let frame = 0; frame < 20; frame++) assert.equal(expanded.render(100), lines);
 });
 
 it("builds a mounted call card again only when a roster fact that it drew changed", () => {

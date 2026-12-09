@@ -17,12 +17,12 @@ import type { AgentToolResult, MessageRenderer, Theme, ToolRenderResultOptions }
 import { getMarkdownTheme, type KeybindingHints } from "@earendil-works/pi-coding-agent";
 import {
 	Box,
+	Container,
 	Markdown,
 	Spacer,
 	Text,
 	truncateToWidth,
 	visibleWidth,
-	wrapTextWithAnsi,
 	type Component,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
@@ -3325,8 +3325,6 @@ function workPresentation(
 	};
 }
 
-const STATE_NOTE_LINES = 3;
-
 let localDayNow = { text: "", from: 0, until: 0 };
 
 /** The local calendar day, read from the clock once per day. */
@@ -3342,196 +3340,8 @@ function localDay(): string {
 	return localDayNow.text;
 }
 
-/** The parts of Pi's tool render context that the state note card reads. */
-type NoteCardContext = AgentCardContext & {
-	readonly outputPad?: number;
-	readonly state?: Record<string, unknown>;
-};
-
-type NoteCardFacts = {
-	note: string;
-	at?: number;
-	waiting: Record<string, unknown>[];
-	waitingOmitted: number;
-	error?: string;
-	settled: boolean;
-};
-
-function noteRequestGroups(waiting: NoteCardFacts["waiting"]) {
-	const groups = {
-		due: [] as typeof waiting,
-		scheduled: [] as typeof waiting,
-		questions: [] as typeof waiting,
-		unconfirmed: [] as typeof waiting,
-	};
-	for (const row of waiting) {
-		const key =
-			row.state === "admitted"
-				? "due"
-				: row.state === "scheduled"
-					? "scheduled"
-					: row.state === "question"
-						? "questions"
-						: "unconfirmed";
-		groups[key].push(row);
-	}
-	return groups;
-}
-
-/** The self-shelled note replaces its call when the result arrives. */
-class StateNoteCard implements Component {
-	private readonly name: string;
-	constructor(name: string) {
-		this.name = name;
-	}
-	private facts: NoteCardFacts = { note: "", waiting: [], waitingOmitted: 0, settled: false };
-	private theme: Theme | undefined;
-	private context: NoteCardContext | undefined;
-	/** The call slot hides itself once the result slot draws the card. */
-	private hidden: () => boolean = () => false;
-	/** The lines of the last paint, with the roster rows, the local day and the expand key that it read. */
-	private drawn?: { width: number; rows: unknown; day: string; key: string; lines: string[] };
-	set(facts: NoteCardFacts, theme: Theme, context: NoteCardContext, hidden: () => boolean): void {
-		this.facts = facts;
-		this.theme = theme;
-		this.context = context;
-		this.hidden = hidden;
-		this.drawn = undefined;
-	}
-	invalidate(): void {
-		this.drawn = undefined;
-	}
-	private title(theme: Theme): string {
-		const { error, at, settled } = this.facts;
-		const head = error !== undefined ? "Turn did not end" : at !== undefined ? "Turn ended" : settled ? "" : "End turn";
-		const title = theme.fg("toolTitle", theme.bold(this.name));
-		return head ? `${title} ${theme.fg(error === undefined ? "toolOutput" : "error", head)}` : title;
-	}
-	private metadata(groups: ReturnType<typeof noteRequestGroups>): string {
-		const { at, waiting, waitingOmitted } = this.facts;
-		const counts =
-			waitingOmitted > 0
-				? [cardinal(waiting.length + waitingOmitted, "open agent request")]
-				: [
-						groups.due.length ? `${cardinal(groups.due.length, "agent result")} due` : "",
-						groups.scheduled.length ? cardinal(groups.scheduled.length, "scheduled input") : "",
-						groups.questions.length ? cardinal(groups.questions.length, "open question") : "",
-						groups.unconfirmed.length ? cardinal(groups.unconfirmed.length, "unconfirmed request") : "",
-					];
-		return [...counts, at === undefined ? "" : dashboardClock(at)].filter(Boolean).join(" · ");
-	}
-	/** One open request: the agent's name and configuration from the roster, then its state now. */
-	private waitingRow(item: Record<string, unknown>, rows: readonly AgentConversationSummary[]): string {
-		const identity = text(item.sessionId);
-		const row = findTarget(identity, rows);
-		const parts = [row && this.context ? targetLabel(identity, this.context) : displayIdentity(identity)];
-		const model = row ? modelCaption(row.model) : "";
-		if (model) parts.push(displayText(model));
-		if (row?.state) parts.push(`now ${displayText(row.state)}`);
-		return parts.join(" · ");
-	}
-	private expandedLines(theme: Theme, width: number, groups: ReturnType<typeof noteRequestGroups>): string[] {
-		const { waitingOmitted, at, error } = this.facts;
-		const rows = this.context?.lookup?.() ?? [];
-		const lines: string[] = [];
-		for (const [heading, items] of [
-			["Results due from:", groups.due],
-			["Scheduled inputs for:", groups.scheduled],
-			["Questions awaiting a reply from:", groups.questions],
-			["Admission not confirmed for:", groups.unconfirmed],
-		] as const) {
-			if (!items.length) continue;
-			lines.push("", ...wrapTextWithAnsi(heading, width).map((line) => theme.fg("muted", line)));
-			for (const item of items)
-				lines.push(
-					...wrapTextWithAnsi(`  ${this.waitingRow(item, rows)}`, width).map((line) => theme.fg("text", line)),
-				);
-		}
-		if (waitingOmitted > 0)
-			lines.push(
-				"",
-				...wrapTextWithAnsi(`${cardinal(waitingOmitted, "open agent request")} not listed`, width).map((line) =>
-					theme.fg("muted", line),
-				),
-			);
-		if (at !== undefined && error === undefined)
-			lines.push(
-				"",
-				...wrapTextWithAnsi("A result or message from an agent, or your input, starts the next turn.", width).map(
-					(line) => theme.fg("muted", line),
-				),
-			);
-		return lines;
-	}
-	private hint(theme: Theme, width: number, hiddenLines: number, details: boolean): string[] {
-		const context = this.context;
-		if (!hiddenLines && !details) return [];
-		const key = context?.keyText("app.tools.expand") ?? "";
-		if (!key && !this.facts.settled) return [];
-		const action = !key
-			? theme.fg("muted", "click to expand")
-			: (context?.keyHint?.("app.tools.expand", "to expand") ?? theme.fg("dim", key) + theme.fg("muted", " to expand"));
-		const more = hiddenLines > 0 ? `${cardinal(hiddenLines, "more line")}, ` : "";
-		return [clipCardLine(theme.fg("muted", `... (${more}`) + action + theme.fg("muted", ")"), width)];
-	}
-	private body(theme: Theme, width: number): string[] {
-		const expanded = this.context?.expanded === true;
-		const lines = wrapTextWithAnsi(this.title(theme), width);
-		const groups = noteRequestGroups(this.facts.waiting);
-		const metadata = this.metadata(groups);
-		if (metadata) lines.push(...wrapTextWithAnsi(metadata, width).map((line) => theme.fg("muted", line)));
-		const note = this.facts.note ? wrapTextWithAnsi(this.facts.note, width) : [];
-		const error = this.facts.error ? wrapTextWithAnsi(this.facts.error, width) : [];
-		const shownNote = expanded ? note : note.slice(0, STATE_NOTE_LINES);
-		const shownError = expanded ? error : error.slice(0, STATE_NOTE_LINES);
-		lines.push(...shownNote.map((line) => theme.fg("text", line)));
-		lines.push(...shownError.map((line) => theme.fg("error", line)));
-		const extras = expanded ? this.expandedLines(theme, width, groups) : [];
-		const hasDetails =
-			this.facts.waiting.length > 0 ||
-			this.facts.waitingOmitted > 0 ||
-			(this.facts.at !== undefined && this.facts.error === undefined);
-		const hiddenNote = note.length - shownNote.length;
-		const hiddenError = error.length - shownError.length;
-		return [
-			...lines,
-			...(expanded
-				? extras
-				: this.hint(
-						theme,
-						width,
-						hiddenNote && hiddenError ? 0 : hiddenNote + hiddenError,
-						hasDetails || Boolean(hiddenNote && hiddenError),
-					)),
-		];
-	}
-	render(width: number): string[] {
-		const theme = this.theme;
-		if (!theme || this.hidden()) return [];
-		const expanded = this.context?.expanded === true;
-		// Only the expanded card reads the roster: it shows the state of each awaited agent now. Every empty
-		// roster is the same roster, whichever array the lookup returns for it.
-		const observed = expanded ? this.context?.lookup?.() : undefined;
-		const rows = observed?.length === 0 ? NO_AGENT_ROWS : observed;
-		// The end time omits its date on the day it names.
-		const day = this.facts.at === undefined ? "" : localDay();
-		// Only the collapsed card names the expand key, and Pi reads changed keybindings after it builds the cards.
-		const key = expanded ? "" : (this.context?.keyText("app.tools.expand") ?? "");
-		if (this.drawn?.width === width && this.drawn.rows === rows && this.drawn.day === day && this.drawn.key === key)
-			return this.drawn.lines;
-		const pad = Math.max(0, Math.min(this.context?.outputPad ?? 1, Math.floor((width - 1) / 2)));
-		const inner = Math.max(1, width - pad * 2);
-		const color = this.facts.error === undefined ? "customMessageBg" : "toolErrorBg";
-		const background = theme.getBgAnsi(color);
-		const fill = (line: string): string => {
-			const content = line.replace(/\x1b\[(?:0|49)?m/gu, (reset) => reset + background);
-			return theme.bg(color, " ".repeat(pad) + content + " ".repeat(Math.max(0, inner - visibleWidth(line)) + pad));
-		};
-		const lines = ["", ...this.body(theme, inner), ""].map(fill);
-		this.drawn = { width, rows, day, key, lines };
-		return lines;
-	}
-}
+/** The parts of Pi's tool render context that the yield note reads. */
+type NoteContext = { readonly outputPad?: number; readonly isError?: boolean };
 
 function noteText(args: unknown): string {
 	return displayText(text(record(args).note))
@@ -3539,49 +3349,29 @@ function noteText(args: unknown): string {
 		.trim();
 }
 
-export function ordinaryWorkCard(name: string, lookup: AgentCardLookup = noRows): AgentToolCard {
+/**
+ * The note of `agent_yield` is the assistant's text to the operator, so it renders as an assistant text block
+ * does: Markdown with the output padding and no default style, with no tool title, background or expansion.
+ * Pi's self shell adds the blank row before it. The call draws the note; a replayed transcript that retained
+ * only the result draws it from the result. A failed call adds its diagnostic after the note, as an assistant
+ * error follows its text.
+ */
+export function ordinaryWorkCard(): AgentToolCard {
+	const note = (value: string, context: NoteContext) =>
+		new Markdown(value, context.outputPad ?? 1, 0, getMarkdownTheme());
 	return {
 		renderShell: "self",
-		renderCall: (value, theme, context) => {
-			const component =
-				context.lastComponent instanceof StateNoteCard ? context.lastComponent : new StateNoteCard(name);
-			const state = (context as NoteCardContext).state;
-			component.set(
-				{ note: noteText(value), waiting: [], waitingOmitted: 0, settled: false },
-				theme,
-				cardContext(context, lookup),
-				() => state?.workNoteResult === true,
-			);
-			return component;
-		},
+		renderCall: (args, _theme, context) => note(noteText(args), context as NoteContext),
 		renderResult: (result, _options, theme, context) => {
-			const state = (context as NoteCardContext).state;
-			if (state) state.workNoteResult = true;
-			const details = record(result.details);
-			const at = details.at;
-			const component =
-				context.lastComponent instanceof StateNoteCard ? context.lastComponent : new StateNoteCard(name);
-			component.set(
-				{
-					note: noteText(context.args ?? details),
-					waiting: array(details.waiting)
-						.map(record)
-						.filter((row) => text(row.sessionId) !== ""),
-					waitingOmitted:
-						typeof details.waitingOmitted === "number" &&
-						Number.isSafeInteger(details.waitingOmitted) &&
-						details.waitingOmitted > 0
-							? details.waitingOmitted
-							: 0,
-					...(typeof at === "number" && Number.isSafeInteger(at) && at >= 0 ? { at } : {}),
-					...(context.isError === true ? { error: displayText(resultText(result)).replace(/\t/gu, "   ").trim() } : {}),
-					settled: true,
-				},
-				theme,
-				cardContext(context, lookup),
-				() => false,
-			);
-			return component;
+			const facts = context as NoteContext & { readonly args?: unknown };
+			const shown = new Container();
+			if (!noteText(facts.args)) shown.addChild(note(noteText(result.details), facts));
+			if (facts.isError === true) {
+				const diagnostic = displayText(resultText(result)).replace(/\t/gu, "   ").trim() || "The turn did not end.";
+				shown.addChild(new Spacer(1));
+				shown.addChild(new Text(theme.fg("error", diagnostic), facts.outputPad ?? 1, 0));
+			}
+			return shown;
 		},
 	};
 }
