@@ -258,9 +258,16 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   `git init` and commits of its own, and drives the project page offscreen: every bridge
   request, Files and Changes with real events, a Markdown file opened and Back, a commit
   chosen in the comparison picker, the changed-file tree (folders, a chain of single folders,
-  sums, the filter, the next file through a closed folder, Refresh and names that wrap), and
-  the changed-file list of a 50,000-file checkout and the panel's time to show 5,000 of them,
-  whose times the report records under `measurements`. `--images <directory>` saves PNGs
+  sums, the filter, the next file through a closed folder, Refresh and names that wrap), unchanged lines in a
+  diff (Show 10 lines below and above with real clicks, the count, a short run, the file's
+  start and end, Show all and Collapse with the line that keeps its place, hunk steps, Refresh,
+  another file and back, Find in a hidden line, the same steps with wrapped lines, a diff
+  shorter than the view, two quick clicks during the first read, a copy across a gap row, Show
+  all on a file at the 20,000-line limit, Select All and copy of all its lines and the cost of
+  scrolling it in Changes and Files, and two Refreshes around a change of the file), a
+  file with CRLF line ends, the changed-file list of a 50,000-file checkout and the panel's
+  time to show 5,000 of them; the report records the seconds and milliseconds under
+  `measurements`. `--images <directory>` saves PNGs
   at 820 and 420 px, light and Frappé.
 - Each of `--verify`, `--source-check` and `--project-check` ends with one `overflow-grid`
   check. At every state the mode visits (each capture and named step; for `--verify`, each
@@ -377,6 +384,31 @@ filter's matches, and open the folders above it; the row of the shown file stays
 and in view. The panel opens wide enough for a name of about 24 characters four folders deep
 to keep to one line; drag its edge to change the width, down to 240 px, and double-click the
 edge to restore it. A change of width keeps the row at the top of the tree in place.
+
+**Unchanged lines in a diff.** A diff shows each change with three unchanged lines around it.
+A longer run of unchanged lines is one gap row that says how many lines it hides. Its
+controls, from the left: Show 10 lines below (extends the change above downward), Show 10
+lines above (extends the change below upward), and the count, which shows the whole run. At
+the file's start the row offers only Show 10 lines above, and at its end only Show 10 lines
+below; a run of ten lines or fewer is one control, "Show 6 unchanged lines". After a click
+the gap row stays under the pointer and the lines on the far side of the gap keep their
+place. Revealed lines are ordinary lines with both numbers and syntax colour. The diff head
+has one control for the whole file: Show all lines, then Collapse to changes (Option-Command-A
+for both). Show all keeps the first line in view where it was; Collapse returns to the
+default context and keeps the first changed line in view where it was. Option-Down and Up
+step one hunk at a time whatever is shown. The lines revealed in a file stay for the session
+for each comparison, across Refresh and a return to the file, while both sides of the file
+are unchanged; a changed file returns to the default context. Find searches every line of
+the file, hidden ones too, and reveals the line of the match it steps to. The first reveal
+or search in a file reads its whole difference once (`projectDiff` with `context: "full"`);
+long files draw their lines as they near the view and let go of them far from it, so a
+scroll costs the same at any length. Two quick clicks count twice, also while the file is
+still being read. A copy takes its text from the file's lines, not from the drawn rows: it holds
+every selected line, also those far from the view, and none of a gap row's words. Select All
+(Command-A) selects every line of the shown diff or file. Revealed lines take comments and questions as
+any line does; one on an unchanged line belongs to its new side. A gap row that hides lines
+with comments or questions shows their mark and how many; the mark, the batch list and the
+tray open them, and their lines show with the card under them.
 
 **Read-only by construction.** The page never writes under the root, and the reader never
 runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list, never

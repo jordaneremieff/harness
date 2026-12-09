@@ -290,6 +290,8 @@
   /* The diff: old and new numbers, the sign, and the text. Added and removed rows carry a
      full-row tint and a sign; changed words a stronger tint. Neither depends on hue alone. */
   .diff .dl { grid-template-columns: var(--no-w) var(--no-w) var(--one-w) 2ch minmax(0, 1fr); }
+  /* Space that a reveal near the end adds below the text, so the clicked control can stay put. */
+  .code.diff { padding-bottom: calc(45vh + var(--end-room, 0px)); }
   /* A number column of zero width shows nothing: its cell clips. A view hidden for its scroll
      position stays hidden, as no descendant sets its own visibility. */
   .diff .no.one, .diff .no:is(.old, .new) { overflow: hidden; min-width: 0; }
@@ -302,15 +304,24 @@
   :is(.diff .dl:is([data-kind="added"], [data-kind="removed"]), .code :is(.ln, .dl):is([data-comment-pick], [data-comment-mark="pending"])) .no { color: var(--row-ink-3); }
   .diff .dl[data-kind="added"] .sg { color: var(--row-sign-add); }
   .diff .dl[data-kind="removed"] .sg { color: var(--row-sign-del); }
-  .diff .dl.gap { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 16px; margin: 4px 0; background: var(--sunk); }
-  .gap-b {
-    position: sticky; left: 16px;
-    display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: var(--r-s);
-    font: 500 12px/1 var(--font); color: var(--accent-text); white-space: nowrap;
-  }
-  .gap-b:hover { background: var(--hover); }
-  .gap-b .i { width: 14px; height: 14px; rotate: -90deg; transition: rotate .12s; }
-  .gap-b[aria-expanded="true"] .i { rotate: 0deg; }
+  /* A gap row: a quiet band for a run of hidden unchanged lines. Its controls stay at the left
+     while the code scrolls sideways: Show 10 lines below, Show 10 lines above, and the count,
+     which shows the whole run. A run at the file's start or end keeps the empty slot, so the
+     controls of every gap row line up. */
+  /* A copy across a gap row takes the code lines on either side and none of the row's words. */
+  .diff .dl.gap { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 16px 4px 0; background: var(--sunk); user-select: none; -webkit-user-select: none; }
+  .gap-c { position: sticky; left: 0; z-index: 1; flex: none; display: inline-flex; align-items: center; gap: 4px; padding-left: 8px; background: inherit; }
+  .gap-i, .gap-n { display: inline-flex; align-items: center; justify-content: center; height: 24px; border-radius: var(--r-s); color: var(--accent-text); }
+  .gap-i { width: 24px; }
+  .gap-n { gap: 4px; padding: 0 8px; font: 500 12px/1 var(--font); white-space: nowrap; }
+  /* Hover lifts a control to the page surface with a ring; the accent ink reads on both surfaces. */
+  button:is(.gap-i, .gap-n):hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+  .gap-c .i { width: 16px; height: 16px; }
+  /* Comments and questions on lines a gap row hides: their mark and how many, which opens them. */
+  .hidden-mark { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: var(--r-s); font: 500 12px/1 var(--font); color: var(--accent-text); white-space: nowrap; }
+  button.hidden-mark:hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+  .hidden-mark .code-mark { position: static; }
+  .gap-c .hidden-mark .i { width: 12px; height: 12px; }
   .hunk-h { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 12px/1.3 var(--mono); color: var(--syn-meta); }
 
   /* A narrow window shows one number: the new one, or the old one on a removed row. */

@@ -254,10 +254,16 @@
 				barButton("Close Find", "x", "esc", () => closeFind()),
 			);
 		let matches: { line: number; start: number; end: number }[] = [],
-			matchIndex = -1;
+			matchIndex = -1,
+			searchTicket = 0;
 		const part = () => (subject.view === "files" ? files : changes);
-		function search() {
-			matches = model.find(part().findLines(), findInput.value);
+		/** Matches in the lines the view searches; a later search wins over one still reading its lines. */
+		async function search() {
+			const ticket = ++searchTicket,
+				shown = part(),
+				lines = await shown.findLines();
+			if (ticket !== searchTicket || shown !== part()) return;
+			matches = model.find(lines, findInput.value);
 			matchIndex = matches.length ? 0 : -1;
 			showMatch();
 		}
@@ -280,16 +286,17 @@
 			app.toggleAttribute("data-find", true);
 			findInput.focus();
 			findInput.select();
-			if (findInput.value) search();
+			if (findInput.value) void search();
 		}
 		function closeFind() {
 			if (!app.hasAttribute("data-find")) return false;
 			app.removeAttribute("data-find");
 			files.revealMatch(null);
 			matches = [];
+			++searchTicket;
 			return true;
 		}
-		findInput.addEventListener("input", search);
+		findInput.addEventListener("input", () => void search());
 		findInput.addEventListener("keydown", (event) => {
 			if (event.key === "Enter") {
 				event.preventDefault();
@@ -481,6 +488,7 @@
 				find: openFind,
 				askSelection: () => review.askSelection(),
 				askDocument: () => review.askWhole(),
+				selectAll,
 				findNext: () => step(1),
 				findPrevious: () => step(-1),
 				toggleOutline: togglePanel,
@@ -517,6 +525,17 @@
 			return /^\d$/u.test(event.key) ? `Digit${event.key}` : event.key;
 		}
 		const inChanges = (run: () => unknown) => () => (subject.view === "changes" ? run() : false);
+		const inField = () => !!document.activeElement?.closest("input, textarea, select");
+		/** Select All in a field selects its text; elsewhere it selects every line of the shown view. */
+		function selectAll() {
+			const field = document.activeElement;
+			if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field.select();
+			const range = document.createRange(),
+				selection = getSelection();
+			range.selectNodeContents(get(`#${subject.view}-lines`));
+			selection?.removeAllRanges();
+			selection?.addRange(range);
+		}
 		const KEYS: Record<string, () => unknown> = {
 			"alt+meta+KeyC": () => (placed ? copyPath(placed) : undefined),
 			"alt+ArrowDown": inChanges(() => changes.hunk(1)),
@@ -524,6 +543,7 @@
 			"alt+meta+ArrowDown": inChanges(() => changes.file(1)),
 			"alt+meta+ArrowUp": inChanges(() => changes.file(-1)),
 			"alt+meta+KeyO": inChanges(() => changes.openInFiles()),
+			"alt+meta+KeyA": inChanges(() => changes.toggleAll()),
 			"ctrl+meta+KeyS": togglePanel,
 			"shift+meta+KeyO": () => hostCommand("openFolder"),
 			"meta+Digit1": () => enter("files"),
@@ -533,6 +553,7 @@
 			"meta+KeyD": () => review.askSelection(),
 			"alt+meta+KeyM": () => review.askWhole(),
 			"meta+KeyF": openFind,
+			"meta+KeyA": () => (inField() ? false : selectAll()),
 			"meta+KeyG": () => step(1),
 			"shift+meta+KeyG": () => step(-1),
 			Escape: escapeKey,

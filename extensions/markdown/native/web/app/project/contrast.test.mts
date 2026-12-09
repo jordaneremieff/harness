@@ -190,7 +190,15 @@ test("status tiles, counts, paths and the gap row read at 4.5:1", () => {
 				const ratio = contrast(resolve(ink, ctx), surface);
 				if (ratio < 4.5) failures.push(`${name} ${ink} on ${label}: ${ratio.toFixed(2)}`);
 			}
-		audit([["--accent-text", "--sunk", pageScope]], at, name, failures);
+		audit(
+			[
+				["--accent-text", "--sunk", pageScope],
+				["--accent-text", "--paper", pageScope],
+			],
+			at,
+			name,
+			failures,
+		);
 		audit([["--syn-meta", "--sunk", codeScope]], at, name, failures);
 	});
 	assert.deepEqual(failures, []);

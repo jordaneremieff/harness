@@ -51,6 +51,79 @@
 		return null;
 	};
 
+	// Copy from long text. Lines far from the view are not drawn, so the copied text comes from the
+	// view's own lines between the selection's two ends, a line per row as a copy of drawn rows
+	// gives it: the first and last line from the selected column, rows without text left out.
+	// Text of the page outside the lines keeps its own copy.
+	interface End {
+		index: number;
+		column: number;
+	}
+	function column(row: HTMLElement, node: Node, offset: number) {
+		const text = row.querySelector(".tx");
+		if (!text) return 0;
+		if (!text.contains(node))
+			return text.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING ? Infinity : 0;
+		const range = document.createRange();
+		range.setStart(text, 0);
+		range.setEnd(node, offset);
+		return range.toString().length;
+	}
+	function end(container: HTMLElement, lines: ProjectLines, node: Node, offset: number): End {
+		if (node !== container && !container.contains(node)) {
+			const after = container.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
+			return after ? { index: lines.count, column: 0 } : { index: 0, column: 0 };
+		}
+		const at = lines.position(node, offset);
+		if (!at) return { index: 0, column: 0 };
+		return { index: at.index, column: at.row ? column(at.row, node, offset) : 0 };
+	}
+	function outside(range: Range, container: HTMLElement, before: boolean) {
+		const part = document.createRange();
+		if (before) {
+			if (container.contains(range.startContainer)) return "";
+			part.setStart(range.startContainer, range.startOffset);
+			part.setEndBefore(container);
+		} else {
+			if (container.contains(range.endContainer)) return "";
+			part.setStartAfter(container);
+			part.setEnd(range.endContainer, range.endOffset);
+		}
+		return part.collapsed ? "" : part.toString().trim();
+	}
+	function copied(range: Range, container: HTMLElement, lines: ProjectLines, text: (index: number) => string | null) {
+		const from = end(container, lines, range.startContainer, range.startOffset),
+			to = end(container, lines, range.endContainer, range.endOffset),
+			last = Math.min(to.index, lines.count - 1),
+			out: string[] = [];
+		for (let index = from.index; index <= last; index++) {
+			const line = text(index);
+			if (line === null) continue;
+			const stop = index === to.index ? to.column : line.length;
+			out.push(line.slice(index === from.index ? from.column : 0, stop));
+		}
+		return [outside(range, container, true), out.join("\n"), outside(range, container, false)]
+			.filter(Boolean)
+			.join("\n");
+	}
+	const views: { container: HTMLElement; lines: ProjectLines; text: (index: number) => string | null }[] = [];
+	api.projectCopy = (container, lines, text) => {
+		views.push({ container, lines, text });
+	};
+	api.projectSelectionText = () => {
+		const selection = getSelection();
+		if (!selection?.rangeCount || selection.isCollapsed) return null;
+		const range = selection.getRangeAt(0),
+			view = views.find((v) => range.intersectsNode(v.container) && !v.container.closest("[hidden]"));
+		return view ? copied(range, view.container, view.lines, view.text) : null;
+	};
+	document.addEventListener("copy", (event) => {
+		const text = api.projectSelectionText();
+		if (text === null || !event.clipboardData) return;
+		event.clipboardData.setData("text/plain", text);
+		event.preventDefault();
+	});
+
 	// The current Find match: a highlight over its text where the platform has highlights, and a
 	// marked line in every case.
 	let marked: HTMLElement | null = null;
