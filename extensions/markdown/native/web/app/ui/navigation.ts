@@ -510,7 +510,9 @@
 		const reflow = new ResizeObserver(() => {
 			if (page.clientWidth === keptWidth) return;
 			keptWidth = page.clientWidth;
-			restore(kept);
+			// A page read from its start stays at its start.
+			if (kept.scrollTop <= 1) page.scrollTop = 0;
+			else restore(kept);
 			if (app.hasAttribute("data-find")) revealCurrentMatch();
 			kept = position();
 		});
