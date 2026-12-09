@@ -63,6 +63,10 @@ final class ProjectSurface: NSView {
             }
         }
         followTheme()
+        ReaderZoom.shared.follow(self) { surface in
+            guard surface.delivered else { return }
+            await surface.applySettings()
+        }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -183,14 +187,12 @@ final class ProjectSurface: NSView {
     private func applySettings() async {
         let settings = state.settings
         _ = try? await page.send(["v": ReaderBridgeCodec.envelopeVersion, "type": "command", "name": "applySettings", "args": [
-            "textSize": settings.textSizeMultiplier, "codeWrap": settings.wrapCode, "appearance": state.appearance,
+            "zoom": ReaderZoom.shared.payload, "codeWrap": settings.wrapCode, "appearance": state.appearance,
             "darkTheme": state.darkTheme, "outlineWidth": state.outlineWidth, "outlineOpen": state.outlineOpen]])
     }
 
     private func saveSettings(_ patch: [String: Any]) {
-        var index = state.settings.textSize
-        if let multiplier = patch["textSize"] as? Double, multiplier.isFinite, multiplier > 0 { index = PageSettings.nearestTextSize(to: multiplier) }
-        state.settings = PageSettings(textSize: index, wrapCode: patch["codeWrap"] as? Bool ?? state.settings.wrapCode)
+        state.settings = PageSettings(wrapCode: patch["codeWrap"] as? Bool ?? state.settings.wrapCode)
         state.setPresentation(appearance: patch["appearance"] as? String, darkTheme: patch["darkTheme"] as? String,
                               outlineWidth: patch["outlineWidth"] as? Double, outlineOpen: patch["outlineOpen"] as? Bool)
     }
@@ -342,6 +344,10 @@ final class ProjectSurface: NSView {
         case "saveSettings":
             saveSettings(args["patch"] as? [String: Any] ?? [:])
             await applySettings()
+        case "zoom":
+            guard let step = args["step"] as? Int, [1, -1, 0].contains(step) else { throw Refusal("The zoom step is invalid.") }
+            ReaderZoom.shared.step?(step)
+            return ["status": "ok"]
         case "openProject":
             guard let root = args["root"] as? String, root.hasPrefix("/") else { throw Refusal("The folder is invalid.") }
             guard await show(ProjectSubject(root: root, view: subject?.view ?? .files, compareDefault: true)) else {

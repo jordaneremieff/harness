@@ -21,6 +21,7 @@ struct SourceVerification {
         var keep: [NSWindow] = []
         PlaceLineProbe.findings = []
         SourceLayerProbe.reset()
+        OverflowProbe.start(mode: "source-check", images: images)
         do {
             if let images { try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true) }
             let store = try VerifyStore(root: workspace.appendingPathComponent("store"))
@@ -35,12 +36,17 @@ struct SourceVerification {
             checks.append(await context.typingAtStarts(keep: &keep))
             checks.append(await context.typingCost(keep: &keep))
             checks.append(await context.otherVersionRefused(images: images, keep: &keep))
+            checks.append(await context.zoomKeysAndRow(zoom: windows.zoom, keep: &keep))
+            checks.append(await context.zoomKeepsReadingPosition(zoom: windows.zoom, keep: &keep))
+            await context.zoomReviewDocument(keep: &keep)
         } catch {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }
         for window in keep { window.close() }
         checks.append(PlaceLineProbe.check)
         checks.append(SourceLayerProbe.check)
+        checks.append(SourceLayerProbe.geometryCheck)
+        checks.append(OverflowProbe.finish())
         let pass = checks.allSatisfy(\.pass)
         CheckRunner.emit(["pass": pass, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                           "checks": checks.map(\.json)], to: output)
@@ -773,7 +779,7 @@ enum SourceLayerProbe {
     static var steps = 0
     static var failures: [String] = []
 
-    static func reset() { steps = 0; failures = [] }
+    static func reset() { steps = 0; failures = []; geometrySteps = 0; geometryFailures = [] }
 
     static func run(_ context: Context, _ model: ReaderModel, _ label: String) async {
         let result = await context.js(model, """
@@ -793,27 +799,37 @@ enum SourceLayerProbe {
 }
 
 /// One probe of the place line, shared by the Source and project checks and run at every capture
-/// and step: the file name stays whole and visible. A state passes when neither the tail nor the
-/// path overflows and the tail ends before the copy glyph. While folders are shown, the tail is
-/// the whole last two components and meets the folders without a gap. A narrow state, where the
-/// tail itself gives way, starts with "…" and keeps the file name.
+/// and step: the file name is never elided and stays wholly on screen. The name may break across
+/// lines when the line is too narrow for it; the folders give way first. A state passes when the
+/// tail ends with the whole file name, every line of the tail lies inside the path's box and the
+/// viewport, neither the tail nor the path overflows in either direction, and no line of the tail
+/// meets the copy glyph. While folders are shown, the tail is the whole last two components on one
+/// line and meets the folders without a gap; a tail on more than one line shows no folders.
 @MainActor
 enum PlaceLineProbe {
     static let script = """
-    const probe = (() => {
-    const t=document.querySelector('#location .tail'), d=document.querySelector('#location .dir'), g=document.querySelector('#b-copy-path .copy-glyph'), p=document.querySelector('#location');
-    if(!t||!p||p.closest('[hidden]')) return null;
-    const tr=t.getBoundingClientRect(), gr=g&&!g.hidden?g.getBoundingClientRect():null;
-    return {name:t.textContent, overflowTail:t.scrollWidth>t.clientWidth, overflowPath:p.scrollWidth>p.clientWidth, beforeGlyph:!gr||tr.right<=gr.left+0.5, joint:d&&d.textContent?Math.abs(tr.left-d.getBoundingClientRect().right):0, folders:d?d.textContent:''};
-    })();
-    if (!probe) return null;
-    const t = document.querySelector('#location .tail'), p = document.querySelector('#location'), g = document.querySelector('#b-copy-path .copy-glyph');
-    probe.full = t.dataset.full ?? '';
-    probe.tailRight = t.getBoundingClientRect().right; probe.glyphLeft = g ? g.getBoundingClientRect().left : -1;
-    probe.pathWidth = p.clientWidth; probe.pathScroll = p.scrollWidth;
-    probe.glyphShown = !!g && !g.hidden && g.getBoundingClientRect().width > 0;
-    return probe;
+    const t = document.querySelector('#location .tail'), d = document.querySelector('#location .dir');
+    const g = document.querySelector('#b-copy-path .copy-glyph'), p = document.querySelector('#location');
+    if (!t || !p || p.closest('[hidden]') || !p.checkVisibility()) return null;
+    const box = r => [r.left, r.top, r.right, r.bottom];
+    const range = document.createRange();
+    range.selectNodeContents(t);
+    const lines = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(box);
+    const gr = g && !g.hidden && g.getBoundingClientRect().width > 0 ? g.getBoundingClientRect() : null;
+    const folders = d ? d.textContent : '';
+    return {
+      name: t.textContent, full: t.dataset.full ?? '', folders, lines,
+      lineCount: new Set(lines.map(l => Math.round(l[1]))).size,
+      viewport: document.documentElement.clientWidth, path: box(p.getBoundingClientRect()), glyph: gr ? box(gr) : null,
+      overflow: [t.scrollWidth > t.clientWidth + 1, t.scrollHeight > t.clientHeight + 1, p.scrollWidth > p.clientWidth + 1, p.scrollHeight > p.clientHeight + 1],
+      joint: folders && lines.length ? Math.abs(lines[0][0] - d.getBoundingClientRect().right) : 0,
+    };
     """
+
+    /// The place line's measure in the page's present layout, or nil when the page shows none.
+    static func measure(_ view: WKWebView) async -> [String: Any]? {
+        (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any]
+    }
 
     struct Finding {
         var label: String
@@ -824,12 +840,19 @@ enum PlaceLineProbe {
 
     static var findings: [Finding] = []
 
-    /// Probes the place line of a page. `narrowName` names the file of a state where the line is
-    /// too narrow for the last two components.
+    /// Probes the place line of a page, then runs the overflow grid on the same state.
+    /// `narrowName` names the file of a state where the line is too narrow for the last two
+    /// components.
     @discardableResult
     static func run(_ view: WKWebView, _ label: String, narrowName: String? = nil) async -> Finding {
+        let finding = await probe(view, label, narrowName: narrowName)
+        await OverflowProbe.run(view, label)
+        return finding
+    }
+
+    private static func probe(_ view: WKWebView, _ label: String, narrowName: String?) async -> Finding {
         _ = try? await view.callAsyncJavaScript(CheckRunner.settleFrame, arguments: [:], in: nil, contentWorld: .page)
-        guard let value = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] else {
+        guard let value = await measure(view) else {
             let finding = Finding(label: label, shown: false, pass: narrowName == nil, values: "place line not shown")
             findings.append(finding)
             return finding
@@ -838,7 +861,7 @@ enum PlaceLineProbe {
         if !pass {
             // Whether the state settles later: the failure stands, since the capture saw it.
             _ = try? await view.callAsyncJavaScript("await new Promise(r => setTimeout(r, 500)); return true;", arguments: [:], in: nil, contentWorld: .page)
-            if let later = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] {
+            if let later = await measure(view) {
                 let settled = judge(later, narrowName: narrowName)
                 values += "; 500 ms later \(settled.0 ? "passes" : "still fails"): \(settled.1)"
             }
@@ -848,19 +871,33 @@ enum PlaceLineProbe {
         return finding
     }
 
-    private static func judge(_ value: [String: Any], narrowName: String?) -> (Bool, String) {
+    /// Judges one measure. `narrowName` names the file that the narrow states must show whole.
+    static func judge(_ value: [String: Any], narrowName: String?) -> (Bool, String) {
         let name = value["name"] as? String ?? "", full = value["full"] as? String ?? ""
         let folders = value["folders"] as? String ?? ""
+        let file = full.split(separator: "/").last.map(String.init) ?? ""
+        let lines = (value["lines"] as? [[Double]] ?? []).filter { $0.count == 4 }
+        let lineCount = (value["lineCount"] as? Int) ?? lines.count
+        let viewport = (value["viewport"] as? NSNumber)?.doubleValue ?? 0
+        let path = value["path"] as? [Double] ?? [0, 0, 0, 0]
+        let glyph = value["glyph"] as? [Double]
+        let overflow = value["overflow"] as? [Bool] ?? [true]
         let joint = (value["joint"] as? NSNumber)?.doubleValue ?? 99
-        let overflowTail = value["overflowTail"] as? Bool ?? true, overflowPath = value["overflowPath"] as? Bool ?? true
-        // A glyph that is not displayed has an empty box at the origin and covers nothing.
-        let glyphShown = value["glyphShown"] as? Bool ?? true
-        let beforeGlyph = value["beforeGlyph"] as? Bool ?? false
-        var pass = !overflowTail && !overflowPath && (beforeGlyph || !glyphShown)
-        if !folders.isEmpty { pass = pass && !name.hasPrefix("…") && name == full && joint < 1 }
-        if let narrowName { pass = pass && name.hasPrefix("…") && name.hasSuffix(narrowName) }
-        func number(_ key: String) -> String { String(format: "%.1f", (value[key] as? NSNumber)?.doubleValue ?? -1) }
-        let values = "name \"\(name)\" (full \"\(full)\"), folders \"\(folders)\", overflowTail \(overflowTail), overflowPath \(overflowPath), beforeGlyph \(beforeGlyph) (glyph shown \(glyphShown)), joint \(String(format: "%.2f", joint)); tail right \(number("tailRight")), glyph left \(number("glyphLeft")), path client \(number("pathWidth")) scroll \(number("pathScroll"))"
+        let whole = !file.isEmpty && name.hasSuffix(file)
+        let onScreen = lines.allSatisfy { $0[0] >= -0.5 && $0[2] <= viewport + 0.5 }
+        let inside = path.count == 4 && lines.allSatisfy {
+            $0[0] >= path[0] - 0.5 && $0[2] <= path[2] + 0.5 && $0[1] >= path[1] - 0.5 && $0[3] <= path[3] + 0.5
+        }
+        let clearOfGlyph = glyph.map { g in g.count == 4 && lines.allSatisfy { min($0[2], g[2]) - max($0[0], g[0]) <= 0.5 || min($0[3], g[3]) - max($0[1], g[1]) <= 0.5 } } ?? true
+        let foldersShown = !folders.isEmpty && folders != "…"
+        var pass = whole && !lines.isEmpty && onScreen && inside && !overflow.contains(true) && clearOfGlyph
+        if lineCount > 1 { pass = pass && !foldersShown }
+        if foldersShown { pass = pass && name == full && lineCount == 1 && joint < 1 }
+        if let narrowName { pass = pass && name.hasSuffix(narrowName) }
+        let boxes = lines.map { "\(Int($0[0].rounded()))–\(Int($0[2].rounded()))" }.joined(separator: ",")
+        let values = "name \"\(name)\" (full \"\(full)\"), folders \"\(folders)\", whole \(whole), \(lineCount) lines [\(boxes)] in path "
+            + "\(path.map { String(Int($0.rounded())) }.joined(separator: ",")) and viewport \(Int(viewport)), on screen \(onScreen), inside \(inside), "
+            + "overflow [tail x, tail y, path x, path y] \(overflow), clear of glyph \(clearOfGlyph), joint \(String(format: "%.2f", joint))"
         return (pass, values)
     }
 

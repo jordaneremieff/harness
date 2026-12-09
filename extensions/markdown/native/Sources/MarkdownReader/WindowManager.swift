@@ -1,6 +1,7 @@
 import AppKit
 import EditorFeature
 import MarkdownCore
+import NativePane
 import ReaderFeature
 
 final class ReaderWindow: NSWindow {
@@ -20,6 +21,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
     let state: ReadingStateStore
     let platform: ReaderPlatform
     let defaultRoots: [String]
+    /// The process's one page zoom, shared by every reader page.
+    let zoom: PageZoom
     private var readers: [ObjectIdentifier: Reader] = [:]
     private var surfaces: [ObjectIdentifier: ReaderSurface] = [:]
     private var editorWindow: NSWindow?
@@ -27,8 +30,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
     private var closeAllowed: Set<ObjectIdentifier> = []
     private var preparingWindows: Set<ObjectIdentifier> = []
 
-    init(state: ReadingStateStore, platform: ReaderPlatform, defaultRoots: [String]) {
-        self.state = state; self.platform = platform; self.defaultRoots = defaultRoots
+    init(state: ReadingStateStore, platform: ReaderPlatform, defaultRoots: [String], zoom: PageZoom) {
+        self.state = state; self.platform = platform; self.defaultRoots = defaultRoots; self.zoom = zoom
     }
     var readerWindowCount: Int { readers.count }
     /// The project view of the key window, when it has one.

@@ -47,9 +47,10 @@ enum LaunchMode {
     /// control, by CSS selector, that the export clicks before the capture, to show a menu or panel.
     /// `answer` names a Markdown file: the export asks about the document and shows that file's text
     /// as the agent's answer in the Ask card.
-    case exportImage(input: String, output: String, width: Double, maxHeight: Double, appearance: String?, textSize: Int?, review: String?, darkTheme: String?, click: String?, answer: String?)
-    /// Runs the fixed WebKit checks and prints one JSON report.
-    case verify(output: String?, only: String?)
+    case exportImage(input: String, output: String, width: Double, maxHeight: Double, appearance: String?, review: String?, darkTheme: String?, click: String?, answer: String?)
+    /// Runs the fixed WebKit checks and prints one JSON report. `images` names a directory for
+    /// the overflow grid's captures.
+    case verify(output: String?, only: String?, images: String?)
     /// Runs the Read and Source journey with real events and writes one JSON report. `images`
     /// names a directory for PNG captures of the real page at each step.
     case sourceCheck(output: String?, images: String?)
@@ -129,7 +130,7 @@ enum LaunchMode {
             return .usage(paneUsage)
         case "--export-image":
             guard let output = options["out"], let input = positional.first else {
-                return .usage("--export-image --out <image.png> [--width 900] [--max-height 6000] [--appearance light|dark] [--dark-theme frappe|macchiato|mocha] [--text-size n] [--review previous|n] [--click <selector>] [--answer <answer.md>] <file.md | open request>")
+                return .usage("--export-image --out <image.png> [--width 900] [--max-height 6000] [--appearance light|dark] [--dark-theme frappe|macchiato|mocha] [--review previous|n] [--click <selector>] [--answer <answer.md>] <file.md | open request>")
             }
             return .exportImage(
                 input: input,
@@ -137,7 +138,6 @@ enum LaunchMode {
                 width: options["width"].flatMap(Double.init) ?? 900,
                 maxHeight: options["max-height"].flatMap(Double.init) ?? 6000,
                 appearance: options["appearance"],
-                textSize: options["text-size"].flatMap(Int.init),
                 review: options["review"],
                 darkTheme: options["dark-theme"],
                 click: options["click"],
@@ -154,7 +154,7 @@ enum LaunchMode {
             guard positional.isEmpty, let check = CodeAskCheck(options: options) else { return .usage(CodeAskCheck.usage) }
             return .codeAskCheck(check)
         case "--verify":
-            return .verify(output: options["out"], only: options["only"])
+            return .verify(output: options["out"], only: options["only"], images: options["images"])
         case "--source-check":
             guard Set(options.keys).isSubset(of: ["out", "images"]), positional.isEmpty else {
                 return .usage("--source-check [--out report.json] [--images <directory>]")

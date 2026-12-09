@@ -6,7 +6,6 @@ import ReaderFeature
 import WebKit
 
 /// Runs image export, the offscreen WebKit verification and measurements.
-/// Text-size options are step indexes; ReaderModel sends their multipliers through the bridge.
 @MainActor
 struct CheckRunner {
     let mode: LaunchMode
@@ -34,11 +33,11 @@ struct CheckRunner {
     func run() async {
         let status: Int32
         switch mode {
-        case .exportImage(let input, let output, let width, let maxHeight, let appearance, let textSize, let review, let darkTheme, let click, let answer):
+        case .exportImage(let input, let output, let width, let maxHeight, let appearance, let review, let darkTheme, let click, let answer):
             if let darkTheme { windows.state.setPresentation(darkTheme: darkTheme) }
-            status = await exportImage(input: input, output: output, width: width, maxHeight: maxHeight, appearance: appearance, textSize: textSize, review: review, click: click, answer: answer)
-        case .verify(let output, let only):
-            status = await Verification(windows: windows, only: only).run(output: output)
+            status = await exportImage(input: input, output: output, width: width, maxHeight: maxHeight, appearance: appearance, review: review, click: click, answer: answer)
+        case .verify(let output, let only, let images):
+            status = await Verification(windows: windows, only: only, images: images.map { URL(fileURLWithPath: $0) }).run(output: output)
         case .sourceCheck(let output, let images):
             status = await SourceVerification(windows: windows, images: images.map { URL(fileURLWithPath: $0) }).run(output: output)
         case .projectCheck(let output, let images, let launchFile):
@@ -58,6 +57,7 @@ struct CheckRunner {
             status = 0
         }
         Self.checkPasteboard.releaseGlobally()
+        UserDefaults.standard.removePersistentDomain(forName: ReaderPageZoom.checkSuite)
         exit(status)
     }
 
@@ -81,6 +81,7 @@ struct CheckRunner {
         page.webView.autoresizingMask = [.width, .height]
         page.webView.isInspectable = true
         window.orderFrontRegardless()
+        OverflowProbe.register(page.webView)
         return window
     }
 
@@ -164,12 +165,11 @@ struct CheckRunner {
         var description: String { switch self { case .unavailable(let message): message } }
     }
 
-    func exportImage(input: String, output: String, width: Double, maxHeight: Double, appearance: String?, textSize: Int?, review: String?, click: String? = nil, answer: String? = nil) async -> Int32 {
+    func exportImage(input: String, output: String, width: Double, maxHeight: Double, appearance: String?, review: String?, click: String? = nil, answer: String? = nil) async -> Int32 {
         if let appearance { NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         do {
             let (reference, revision, digest) = try Self.reference(for: input)
             let model = ReaderModel(reference: reference, platform: Self.platform(), state: windows.state)
-            if let textSize { model.settings = PageSettings(textSize: textSize, wrapCode: false) }
             let window = Self.offscreenWindow(page: model.page, width: width)
             defer { window.close() }
             var prompt: (request: String, thread: String)?

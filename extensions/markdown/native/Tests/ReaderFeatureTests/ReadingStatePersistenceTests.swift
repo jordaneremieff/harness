@@ -159,7 +159,7 @@ private final class StateWriteSequence: @unchecked Sendable {
         #expect(store.isSaving)
         store.setPosition(position("second", at: 0.2), for: reference(1))
         store.setPosition(position("other", at: 0.3), for: reference(2))
-        store.settings = PageSettings(textSize: 7)
+        store.settings = PageSettings(wrapCode: true)
         store.noteOpened(reference(2), title: "Other")
         gate.release()
         #expect(await first.value == .saved)
@@ -173,7 +173,7 @@ private final class StateWriteSequence: @unchecked Sendable {
         let finalDisk = ReadingStateStore(directory: directory)
         #expect(finalDisk.position(for: reference(1))?.blockKey == "second")
         #expect(finalDisk.position(for: reference(2))?.blockKey == "other")
-        #expect(finalDisk.settings.textSize == 7)
+        #expect(finalDisk.settings.wrapCode)
         #expect(finalDisk.recents.first?.title == "Other")
     }
 

@@ -46,6 +46,7 @@ public final class ReaderWebPage: NSObject, WKNavigationDelegate, WKScriptMessag
         super.init()
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        ReaderZoom.shared.attach(webView)
         webView.setValue(false, forKey: "drawsBackground")
         webView.configuration.userContentController.addScriptMessageHandler(WeakReaderScriptHandler(page: self), contentWorld: .page, name: "reader")
     }

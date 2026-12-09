@@ -18,6 +18,7 @@ struct ProjectVerification {
         var checks: [Verification.Check] = []
         var measurements: [String: Any] = [:]
         PlaceLineProbe.findings = []
+        OverflowProbe.start(mode: "project-check", images: images)
         do {
             if let images { try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true) }
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
@@ -27,6 +28,8 @@ struct ProjectVerification {
             checks += await session.bridgeChecks()
             checks += await session.pageJourney(images: images)
             checks += await session.codeCommentChecks(images: images)
+            checks.append(await session.zoomKeysAndRow(zoom: windows.zoom))
+            await session.longUntrackedName()
             let large = try ProjectFixture.makeLarge(in: workspace.appendingPathComponent("large"), files: 50_000)
             let timing = await session.timing(large)
             checks.append(timing.check)
@@ -35,6 +38,7 @@ struct ProjectVerification {
             checks.append(.init(name: "setup", pass: false, detail: String(describing: error)))
         }
         checks.append(PlaceLineProbe.check)
+        checks.append(OverflowProbe.finish())
         let pass = checks.allSatisfy(\.pass)
         CheckRunner.emit(["pass": pass, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                           "checks": checks.map(\.json), "measurements": measurements], to: output)

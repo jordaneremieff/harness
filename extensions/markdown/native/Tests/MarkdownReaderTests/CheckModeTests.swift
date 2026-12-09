@@ -43,22 +43,8 @@ import ReaderFeature
         #expect(FileManager.default.fileExists(atPath: path.path))
     }
 
-    @Test(arguments: [-1, 0, 3, 4, 9, 99])
-    func textSizeOptionsKeepTheirIndexAtTheNativeBoundary(_ index: Int) throws {
-        guard case .exportImage(_, _, _, _, _, let exported, _, _, _, _) = LaunchMode.parse(["--export-image", "--out", "document.png", "--text-size", String(index), "document.md"]) else {
-            Issue.record("The text-size option did not reach the check mode")
-            return
-        }
-        #expect(exported == index)
-        let settings = PageSettings(textSize: try #require(exported), wrapCode: false)
-        let clamped = min(max(index, 0), PageSettings.textSizes.count - 1)
-        #expect(settings.textSize == clamped)
-        #expect(settings.textSizeMultiplier == Double(PageSettings.textSizes[clamped]) / 16)
-        #expect(PageSettings.textSizeMultipliers[clamped] == settings.textSizeMultiplier)
-    }
-
     @Test func exportOptionsCarryTheDarkThemeTheControlToClickAndTheAnswer() {
-        guard case .exportImage(_, _, _, _, _, _, _, let theme, let click, let answer) = LaunchMode.parse(["--export-image", "--out", "page.png", "--dark-theme", "mocha", "--click", "#b-view", "--answer", "answer.md", "document.md"]) else {
+        guard case .exportImage(_, _, _, _, _, _, let theme, let click, let answer) = LaunchMode.parse(["--export-image", "--out", "page.png", "--dark-theme", "mocha", "--click", "#b-view", "--answer", "answer.md", "document.md"]) else {
             Issue.record("The export options did not parse")
             return
         }

@@ -62,7 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             platform.exportRevision = { try await ExportPanel.revision($0, form: $1) }
             platform.savePDF = { try await ExportPanel.pdf($0, name: $1) }
         }
-        windows = WindowManager(state: state, platform: platform, defaultRoots: mode.isCheck ? [] : Self.defaultRoots())
+        let zoom = ReaderPageZoom.make(defaults: mode.isCheck ? ReaderPageZoom.checkDefaults() : .standard)
+        windows = WindowManager(state: state, platform: platform, defaultRoots: mode.isCheck ? [] : Self.defaultRoots(), zoom: zoom)
         ReaderTheme.follow(state, setsAppearance: !mode.isCheck)
         if mode.isPane {
             NSApp.mainMenu = buildMenu(pane: true)
@@ -460,9 +461,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func goForward(_ sender: Any?) { pageCommand("forward") }
     @objc func toggleSource(_ sender: Any?) { pageCommand("showSource") }
     @objc func toggleWrap(_ sender: Any?) { withModel { $0.toggleWrap() } }
-    @objc func biggerText(_ sender: Any?) { pageCommand("zoomIn") }
-    @objc func smallerText(_ sender: Any?) { pageCommand("zoomOut") }
-    @objc func actualSize(_ sender: Any?) { pageCommand("zoomReset") }
     @objc func actualImageSize(_ sender: Any?) { pageCommand("imageZoom", args: ["mode": "actual"]) }
     @objc func zoomToFit(_ sender: Any?) { pageCommand("imageZoom", args: ["mode": "fit"]) }
     @objc func inspectImage(_ sender: Any?) { pageCommand("inspectImage", args: ["index": 0]) }
@@ -509,12 +507,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return model.canExportPDF
         case #selector(toggleSource(_:)):
             item.state = windows.keySurface?.pageState["overlay"] as? String == "source" ? .on : .off
-            return model.snapshot != nil
-        case #selector(biggerText(_:)):
-            item.title = "Bigger Text"
-            return model.snapshot != nil
-        case #selector(smallerText(_:)):
-            item.title = "Smaller Text"
             return model.snapshot != nil
         case #selector(zoomToFit(_:)), #selector(actualImageSize(_:)):
             return windows.keySurface?.pageState["overlay"] as? String == "image"
@@ -676,14 +668,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func viewMenu(fullScreen: Bool) -> NSMenuItem {
-        var items = [
+        var items: [NSMenuItem] = [
             item("Show Outline", #selector(toggleOutline(_:)), "s", [.command, .control]),
             item("Show Source", #selector(toggleSource(_:)), "u", [.command, .option]),
             item("Wrap Code Lines", #selector(toggleWrap(_:)), "l", [.command, .option]),
             .separator(),
-            item("Bigger Text", #selector(biggerText(_:)), "="),
-            item("Smaller Text", #selector(smallerText(_:)), "-"),
-            item("Default Text Size", #selector(actualSize(_:)), "0"),
+        ]
+        items += ReaderPageZoom.menuItems(windows.zoom)
+        items += [
             submenu("Image", [
                 item("Actual Size", #selector(actualImageSize(_:)), "0", [.command, .option]),
                 item("Zoom to Fit", #selector(zoomToFit(_:)), "9"),

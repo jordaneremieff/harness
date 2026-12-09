@@ -348,7 +348,7 @@ import Testing
                 ("undo", [:]), ("redo", [:]), ("back", [:]), ("forward", [:]), ("find", ["query": "日本語"]),
                 ("findNext", [:]), ("findPrevious", [:]), ("showSource", ["shown": true]),
                 ("askSelection", [:]), ("copyPassage", [:]),
-                ("zoomIn", [:]), ("selectAll", [:]),
+                ("selectAll", [:]),
             ]
             for (name, args) in commands {
                 surface.sendCommand(name, args: args)
