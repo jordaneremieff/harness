@@ -285,7 +285,8 @@
     position: absolute; z-index: 21; width: min(360px, calc(100cqw - 24px));
     background: var(--raised); border-radius: var(--r-l);
     box-shadow: var(--shadow-l), var(--edge);
-    padding: var(--sp-3); display: none; flex-direction: column; gap: var(--sp-2); overflow: clip;
+    /* Its body scrolls first; in a pane too short for the head and composer the card scrolls too. */
+    padding: var(--sp-3); display: none; flex-direction: column; gap: var(--sp-2); overflow: clip auto;
     &[data-open] { display: flex; }
     > :is(.ask-head, .composer) { flex: none; }
     opacity: 1; translate: 0 0; transition: opacity .14s, translate .16s var(--ease);
@@ -542,6 +543,8 @@
   .query-limit,.query-error,.empty { font: 13px/1.5 var(--font); color:var(--ink-3); padding:10px; }
   .query-error { color:var(--err); }
   .find { min-width:0; }
+  /* The find controls keep their size; the field gives way. */
+  .find > .btn-i { flex:none; }
   .find .field { min-width:min-content; }
   /* A text field's own intrinsic width would count toward the bar's minimum; only its minimum does. */
   .find .field input { width:0; min-width:48px; }

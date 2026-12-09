@@ -237,6 +237,8 @@ declare global {
 		chromeBottom(): number;
 		/** Shows a path in the room its line leaves: folders give way first, the file name last. */
 		fitPath(path: HTMLElement, head?: string, tail?: string): void;
+		/** Sets --place-h on #app to the place line's height, which --bar-h adds to the bar's. */
+		holdPlaceLine(line: HTMLElement): void;
 		element<K extends keyof HTMLElementTagNameMap>(
 			tag: K,
 			attrs?: Record<string, string>,

@@ -226,7 +226,10 @@
 		copyButton.dataset.key = "cmd+option+C";
 		line.append(copyButton, el("span", { class: "spacer" }), status);
 		// Refit when the line's width, the zoom or the state's words change the room the path has.
-		const fit = new ResizeObserver(() => api.uiDOM.fitPath(pathText));
+		const fit = new ResizeObserver(() => {
+			api.uiDOM.fitPath(pathText);
+			api.uiDOM.holdPlaceLine(line);
+		});
 		fit.observe(line);
 		fit.observe(status);
 		fit.observe(glyph);

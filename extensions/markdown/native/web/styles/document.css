@@ -93,6 +93,8 @@
   .doc th { font-weight:600;font-size:.94em;color:var(--heading);background:var(--sunk);padding-block:.5em; }.doc th:first-child { border-radius:8px 0 0 8px; }.doc th:last-child { border-radius:0 8px 8px 0; }
   .doc td { border-bottom:1px solid var(--line); }.doc tr:last-child td { border-bottom:0; }.doc tbody tr:hover td { background:color-mix(in oklch,var(--hover) 55%,transparent); }
   .doc img { max-width:100%;height:auto;border-radius:var(--r-l);display:block;cursor:pointer; }
+  .doc :is(iframe,object,embed,video) { max-width:100%; }
+  .doc video { height:auto; }
   .doc figure { margin:0; }.doc figcaption { margin-top:.5em;font-size:.85em;color:var(--ink-3);text-align:center; }
   .doc .img-ph { display:flex;align-items:center;gap:.6em;padding:.8em 1em;border-radius:var(--r-l);background:var(--sunk);color:var(--ink-2);font-size:.9em;box-shadow:inset 0 0 0 1px var(--line); }
   .doc sup { line-height:0; }.doc sup a { font-size:.75em;font-weight:600;text-decoration:none;padding:0 .15em; }

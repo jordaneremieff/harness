@@ -63,7 +63,10 @@
 			state = get("#place-state");
 		let placed: string | null = null;
 		// Refit when the line's width, the zoom or the state's words change the room the path has.
-		const fit = new ResizeObserver(() => api.uiDOM.fitPath(path));
+		const fit = new ResizeObserver(() => {
+			api.uiDOM.fitPath(path);
+			api.uiDOM.holdPlaceLine(path.closest<HTMLElement>(".place-line") ?? path);
+		});
 		fit.observe(location.parentElement ?? location);
 		fit.observe(state);
 		for (const glyph of location.querySelectorAll(".copy-glyph")) fit.observe(glyph);

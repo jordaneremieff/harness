@@ -152,13 +152,22 @@
 			if (node.data !== text) node.data = text;
 		} else if (el.textContent !== text) el.textContent = text;
 	}
-	// The folders and name that fit the room: folders give way from their end, then the name from its start.
-	function cut(folders: string, name: string, room: number, width: (text: string) => number): [string, string] {
-		if (width(folders + name) <= room) return [folders, name];
-		const kept = largest(folders.length, (k) => width((k ? `${folders.slice(0, k)}…` : "") + name) <= room);
-		if (kept >= 0) return [kept > 0 ? `${folders.slice(0, kept)}…` : "", name];
-		const n = largest(name.length, (k) => width(`…${name.slice(name.length - k)}`) <= room);
-		return ["", `…${name.slice(name.length - Math.max(n, 0))}`];
+	// The folders and tail (the last two components) that fit the room: folders give way from their
+	// end, then the tail from its start down to the file name. A file name that does not fit on one
+	// line stays whole and wraps: the third value asks for the wrap.
+	function cut(
+		folders: string,
+		tail: string,
+		room: number,
+		width: (text: string) => number,
+	): [string, string, boolean] {
+		if (width(folders + tail) <= room) return [folders, tail, false];
+		const kept = largest(folders.length, (k) => width((k ? `${folders.slice(0, k)}…` : "") + tail) <= room);
+		if (kept >= 0) return [kept > 0 ? `${folders.slice(0, kept)}…` : "", tail, false];
+		const file = tail.slice(tail.lastIndexOf("/") + 1),
+			n = largest(tail.length, (k) => width(`…${tail.slice(tail.length - k)}`) <= room);
+		if (n >= file.length) return ["", `…${tail.slice(tail.length - n)}`, false];
+		return ["", file === tail ? file : `…/${file}`, true];
 	}
 	// Text is measured in a hidden run of the page's own type, not on a canvas: at a page zoom the
 	// page lays text out at the zoomed font size, whose advances a canvas measure does not follow.
@@ -192,9 +201,10 @@
 		if (end !== undefined) tail.dataset.full = end;
 		const folders = dir.dataset.full ?? "",
 			name = tail.dataset.full ?? "";
-		const [shownDir, shownName] = cut(folders, name, pathRoom(path), measurer(path));
+		const [shownDir, shownName, wrap] = cut(folders, name, pathRoom(path), measurer(path));
 		setText(dir, shownDir);
 		setText(tail, shownName);
+		path.toggleAttribute("data-wrap", wrap);
 	}
 	// The zoom row of the text and appearance panel: Smaller, the level, Bigger. The host owns the
 	// page zoom; each control asks it for one step, and the row shows the state that the host reports.
@@ -236,9 +246,17 @@
 		if (smaller) smaller.disabled = !state.canOut;
 		if (bigger) bigger.disabled = !state.canIn;
 	}
+	// The chrome above the content is the bar and the place line under it; the line grows when a
+	// file name wraps, so #app takes the line's height for every offset that reads --bar-h.
+	function holdPlaceLine(line: HTMLElement) {
+		const app = document.getElementById("app"),
+			height = `${line.offsetHeight}px`;
+		if (app && app.style.getPropertyValue("--place-h") !== height) app.style.setProperty("--place-h", height);
+	}
 	api.uiDOM = {
 		keys,
 		fitPath,
+		holdPlaceLine,
 		zoomRow,
 		showZoom,
 		element,
