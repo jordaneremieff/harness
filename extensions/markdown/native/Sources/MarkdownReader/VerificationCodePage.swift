@@ -656,30 +656,64 @@ extension ProjectCheckSession {
             detail: "question: menu \(items), typed \(typedAsk), buttons \(buttons); Retry offered \(unconfirmed); deliveries \(before) → \(delivered) (one); retry reconciled the same request \(reconciled); reply on the card \(replied); refusal [\(failure)]; later batch sent \(later); batch: first \(lost), retry \(retried), one delivery \(received.messages.count == batchDeliveries + 1)")
     }
 
-    /// Parity row 5: Edit > Select All, Undo and Redo reach the card's field on the project page,
-    /// through the same standard actions that the menu items send there.
+    /// Parity row 5: the reader's own Edit menu items Undo, Redo and Select All, sent as the menu
+    /// sends them, act on the card's field while the project is shown and on the document page
+    /// while a document is shown. The offscreen panel never becomes key, so the route names it.
     func editCommandsInTheCard() async -> Verification.Check {
+        guard let delegate = NSApp.delegate as? AppDelegate, let menu = delegate.editMenu().submenu else {
+            return .init(name: "code-card-field-edit-commands", pass: false, detail: "no reader menu")
+        }
+        func menuItem(_ title: String) -> NSMenuItem? { menu.items.first { $0.title == title } }
+        guard let undo = menuItem("Undo"), let redo = menuItem("Redo"), let selectAll = menuItem("Select All") else {
+            return .init(name: "code-card-field-edit-commands", pass: false, detail: "menu items \(menu.items.map(\.title))")
+        }
+        let route = delegate.editRoute
+        delegate.editRoute = { [container] in
+            PageEditRoute(container: container, surface: container.showingProject ? nil : container.document)
+        }
+        defer { delegate.editRoute = route }
+        func send(_ item: NSMenuItem) async -> Bool {
+            guard delegate.validateMenuItem(item), let action = item.action else { return false }
+            let sent = NSApp.sendAction(action, to: item.target, from: item)
+            _ = await js("await new Promise(r => setTimeout(r, 150)); return true;")
+            return sent
+        }
+
         await showChanges(CodeReviewSample.controller)
         _ = await rightClickRow(Self.row("new", 56))
         _ = await choose("commentLine")
         let typed = await typeInCard("Undo me")
         let field = "#askcard .composer:not(.follow-up) textarea"
-        let selectable = project.canEdit(#selector(NSText.selectAll(_:)))
-        project.edit(#selector(NSText.selectAll(_:)))
-        let selected = await js("const t = document.querySelector(s); return t && document.activeElement === t && t.selectionStart === 0 && t.selectionEnd === t.value.length && t.value.length > 0;",
-                                ["s": field]) as? Bool == true
-        let undoable = project.canEdit(Selector(("undo:")))
-        project.edit(Selector(("undo:")))
-        _ = await js("await new Promise(r => setTimeout(r, 150)); return true;")
+        let selectSent = await send(selectAll)
+        let whole = await js("const t = document.querySelector(s); return t && document.activeElement === t && t.selectionStart === 0 && t.selectionEnd === t.value.length && t.value.length > 0;",
+                             ["s": field]) as? Bool == true
+        let selected = selectSent && whole
+        let undone = await send(undo)
         let afterUndo = await js("return document.querySelector(s)?.value ?? '';", ["s": field]) as? String ?? ""
-        project.edit(Selector(("redo:")))
-        _ = await js("await new Promise(r => setTimeout(r, 150)); return true;")
+        let redone = await send(redo)
         let afterRedo = await js("return document.querySelector(s)?.value ?? '';", ["s": field]) as? String ?? ""
         _ = await js("const t = document.querySelector(s); if (t) { t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); } return true;", ["s": field])
         await key(53, "\u{1b}")
-        let pass = typed && selectable && selected && undoable && afterUndo != "Undo me" && afterRedo == "Undo me"
+
+        // With a document shown, the same items act on the document page as before.
+        let guide = DocumentReference.file(path: fixture.root + "/docs/guide.md")
+        container.openFile(fixture.root + "/docs/guide.md")
+        let documentShown = await wait(seconds: 10) {
+            !self.container.showingProject && self.container.document.model.snapshot?.reference == guide && self.container.document.model.page.documentReady
+        }
+        let documentView = container.document.model.page.webView
+        _ = try? await documentView.callAsyncJavaScript("getSelection().removeAllRanges(); return true;", arguments: [:], in: nil, contentWorld: .page)
+        let documentSelected = await send(selectAll)
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        let documentText = (try? await documentView.callAsyncJavaScript("return getSelection().toString();", arguments: [:], in: nil, contentWorld: .page)) as? String ?? ""
+        let undoRule = delegate.validateMenuItem(undo) == container.document.commandEnabled("undo")
+        let fieldUntouched = await js("return document.querySelector(s)?.value ?? '';", ["s": field]) as? String ?? ""
+        container.back()
+        let backToProject = container.showingProject
+        let pass = typed && selected && undone && afterUndo != "Undo me" && redone && afterRedo == "Undo me"
+            && documentShown && documentSelected && documentText.contains("Read the source first.") && undoRule && fieldUntouched.isEmpty && backToProject
         return .init(name: "code-card-field-edit-commands", pass: pass,
-            detail: "typed \(typed); Select All enabled \(selectable), selected the field \(selected); Undo enabled \(undoable) → [\(afterUndo)]; Redo → [\(afterRedo)]")
+            detail: "project: typed \(typed); Select All selected the field \(selected); Undo \(undone) → [\(afterUndo)]; Redo \(redone) → [\(afterRedo)]; document: shown \(documentShown); Select All \(documentSelected) → [\(documentText.prefix(60))]; Undo follows the document rule \(undoRule); card field untouched \(fieldUntouched.isEmpty); back to the project \(backToProject)")
     }
 
     /// Parity row 25: a reload keeps unsent comments, a set-aside comment and the overall comment.

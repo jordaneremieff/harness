@@ -424,14 +424,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func pageCommand(_ name: String, args: [String: Any] = [:]) { windows.keySurface?.sendCommand(name, args: args) }
-    @objc func undoPage(_ sender: Any?) { if !projectEdit(Selector(("undo:"))) { pageCommand("undo") } }
-    @objc func redoPage(_ sender: Any?) { if !projectEdit(Selector(("redo:"))) { pageCommand("redo") } }
-    @objc func selectAllPage(_ sender: Any?) { if !projectEdit(#selector(NSText.selectAll(_:))) { pageCommand("selectAll") } }
-    /// On the project page, Undo, Redo and Select All act on the focused field of the page itself.
-    private func projectEdit(_ action: Selector) -> Bool {
-        guard let container = windows.keyContainer, container.showingProject else { return false }
-        container.project.edit(action)
-        return true
+    @objc func undoPage(_ sender: Any?) { editRoute().perform(.undo) }
+    @objc func redoPage(_ sender: Any?) { editRoute().perform(.redo) }
+    @objc func selectAllPage(_ sender: Any?) { editRoute().perform(.selectAll) }
+    /// The page that Undo, Redo and Select All act on: that of the key window. Check mode, whose
+    /// offscreen panel never becomes key, names its own.
+    lazy var editRoute: () -> PageEditRoute = { [unowned self] in
+        PageEditRoute(container: self.windows.keyContainer, surface: self.windows.keySurface)
     }
     @objc func replacePage(_ sender: Any?) { pageCommand("replace") }
     @objc func askAboutSelection(_ sender: Any?) {
@@ -496,13 +495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if action == #selector(openStore(_:)), windows.keyContainer?.showingProject == true { return false }
         if [#selector(newScratchpad(_:)), #selector(showDrafts(_:)), #selector(showLibrary(_:)), #selector(openDocument(_:)), #selector(openStore(_:)), #selector(openRecent(_:)), #selector(openFolder(_:))].contains(action) { return true }
         if [#selector(saveEditor(_:)), #selector(saveEditorAs(_:))].contains(action) { return windows.keyEditor?.active != nil }
-        if [#selector(undoPage(_:)), #selector(redoPage(_:)), #selector(selectAllPage(_:))].contains(action),
-           let container = windows.keyContainer, container.showingProject {
-            let standard = [#selector(undoPage(_:)): Selector(("undo:")), #selector(redoPage(_:)): Selector(("redo:"))][action] ?? #selector(NSText.selectAll(_:))
-            return container.project.canEdit(standard)
-        }
-        if action == #selector(undoPage(_:)) { return windows.keySurface?.commandEnabled("undo") == true }
-        if action == #selector(redoPage(_:)) { return windows.keySurface?.commandEnabled("redo") == true }
+        if let edit = PageEditRoute.Action(menuAction: action), let enabled = editRoute().enabled(edit) { return enabled }
         if action == #selector(goBack(_:)) { return windows.keySurface?.commandEnabled("back") == true || windows.keyContainer?.canGoBack == true }
         if action == #selector(goForward(_:)) { return windows.keySurface?.commandEnabled("forward") == true }
         guard let model = windows.keyModel else { return false }
@@ -657,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return main
     }
 
-    private func editMenu() -> NSMenuItem {
+    func editMenu() -> NSMenuItem {
         submenu("Edit", [
             item("Undo", #selector(undoPage(_:)), "z"),
             item("Redo", #selector(redoPage(_:)), "z", [.command, .shift]),
@@ -725,5 +718,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             items += [.separator(), item("Return to Terminal", #selector(returnToTerminal(_:)), "r", [.command, .shift])]
         }
         return submenu("Document", items)
+    }
+}
+
+/// Where Edit > Undo, Redo and Select All act: the focused field of the project page while a
+/// project is shown, otherwise the document page.
+@MainActor
+struct PageEditRoute {
+    enum Action {
+        case undo, redo, selectAll
+
+        init?(menuAction: Selector) {
+            switch menuAction {
+            case #selector(AppDelegate.undoPage(_:)): self = .undo
+            case #selector(AppDelegate.redoPage(_:)): self = .redo
+            case #selector(AppDelegate.selectAllPage(_:)): self = .selectAll
+            default: return nil
+            }
+        }
+
+        /// The standard action that the project page's field takes.
+        var standard: Selector {
+            switch self {
+            case .undo: Selector(("undo:"))
+            case .redo: Selector(("redo:"))
+            case .selectAll: #selector(NSText.selectAll(_:))
+            }
+        }
+
+        /// The command that the document page takes.
+        var command: String {
+            switch self {
+            case .undo: "undo"
+            case .redo: "redo"
+            case .selectAll: "selectAll"
+            }
+        }
+    }
+
+    let container: ProjectContainer?
+    let surface: ReaderSurface?
+
+    private var project: ProjectSurface? { container.flatMap { $0.showingProject ? $0.project : nil } }
+
+    func perform(_ action: Action) {
+        if let project { project.edit(action.standard) } else { surface?.sendCommand(action.command) }
+    }
+
+    /// Whether the menu item is enabled; nil leaves Select All without a document surface to the
+    /// reader window rules.
+    func enabled(_ action: Action) -> Bool? {
+        if let project { return project.canEdit(action.standard) }
+        switch action {
+        case .undo, .redo: return surface?.commandEnabled(action.command) == true
+        case .selectAll: return surface.map { $0.model.snapshot != nil }
+        }
     }
 }
