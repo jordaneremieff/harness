@@ -34,7 +34,10 @@
 }
 
 @layer components {
-  /* Colour only: a weight, style or size change would move glyphs away from the caret above. */
+  /* Colour only: a weight, style or size change would move glyphs away from the caret above. The
+     layer's runs take no style of their own from page rules that share their class names (such
+     as the .link button or the find bar), so they wrap exactly as the field's text does. */
+  .source-highlight :where(span:not(.chunk)) { all: unset; }
   /* The roles of Read: dim marks, list and quote markers in the list-marker colour, quote text one
      step quieter, links in the link colour with a dim destination, code in the syntax colours. */
   .source-highlight :is(.mark, .prefix, .fence, .url) { color: var(--ink-3); }
@@ -60,14 +63,15 @@
   .source-highlight .find-current { background-color: var(--mark-current); color: var(--mark-current-ink); }
 
   /* The place line: one quiet row under the command bar with the path, Copy path and the save state
-     in words. The chrome above the paper is the bar and this line together. */
-  #app { --bar-h: 76px; }
+     in words. The chrome above the paper is the bar and this line together; the page measures the
+     line's height into --place-h, since a file name too long for one line wraps it. */
+  #app { --place-h: 30px; --bar-h: calc(46px + var(--place-h)); }
   /* In Source the notice stack sits in its own room above the field, not over the text. */
   #app[data-surface="source"] .notices { top: var(--bar-h); padding-block: 6px; }
   #app[data-surface="source"] .notices:empty { padding-block: 0; }
   #app .bar { height: 46px; }
   .place-line {
-    position: absolute; z-index: 6; top: 46px; left: 0; right: 0; height: 30px;
+    position: absolute; z-index: 6; top: 46px; left: 0; right: 0; min-height: 30px;
     display: flex; align-items: center; gap: 6px; padding: 0 14px 0 16px;
     background: var(--paper); border-bottom: 1px solid var(--line);
     font: 500 12px/1.3 var(--font); color: var(--ink-3);
@@ -89,6 +93,8 @@
   /* fitPath cuts the folders and, last, the start of the name to the room the path has. */
   .place-line .location .dir { flex: none; white-space: pre; }
   .place-line .location .tail { flex: none; white-space: pre; color: var(--ink-2); }
+  /* A file name that does not fit on one line stays whole and breaks across lines. */
+  .place-line .location .path[data-wrap] .tail { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .place-line .spacer { flex: 1; min-width: 8px; }
   .place-line .status {
     position: static; flex: none; display: inline-flex; gap: 5px; align-items: center; white-space: nowrap;
@@ -99,18 +105,14 @@
   .place-line .status[data-dirty="true"] svg { color: var(--accent); }
   .place-line .status:is([data-state="retrying"], [data-state="conflict"]) { color: var(--err); }
   /* A narrow pane wraps the save state under the path; nothing in the line is dropped. */
-  /* A container query cannot style its own container, so the chrome height is set on #app's
-     children, where every use of --bar-h reads it. */
-  @container app (width < 560px) {
-    #app > * { --bar-h: 96px; }
-    .place-line { height: 50px; flex-wrap: wrap; align-content: center; row-gap: 1px; }
+  @media (width < 560px) {
+    .place-line { min-height: 50px; flex-wrap: wrap; align-content: center; row-gap: 1px; padding-block: 4px; }
     .place-line .spacer { flex-basis: 100%; height: 0; min-width: 0; }
   }
   /* A pane too short for two chrome rows keeps the line on one row: the folders give way first,
      and the state keeps its words. */
-  @container app (height <= 300px) {
-    #app > * { --bar-h: 70px; }
-    .place-line { height: 24px; flex-wrap: nowrap; }
+  @media (height <= 300px) {
+    .place-line { min-height: 24px; flex-wrap: nowrap; padding-block: 0; }
     .place-line .spacer { flex: 1; min-width: 4px; height: auto; }
     .place-line .status .i { display: none; }
   }
@@ -128,25 +130,27 @@
   #app[data-surface] .bar > .spacer { order: 1; }
   #app[data-surface] .bar > :is(#surface-switch, #b-save, #b-find, #b-view, #b-ask) { order: 2; flex-shrink: 0; }
   #app[data-surface] .bar > :is(#b-outline, .history-controls) { flex-shrink: 0; }
-  .bar .title { min-width: min(8ch, 16cqw); }
+  .bar .title { --name-min: min(8ch, 16cqw); }
   /* While Find is open its field takes the bar; the view switch steps aside. */
   #app[data-find] .bar #surface-switch { display: none; }
-  @container app (width < 720px) {
+  @media (width < 720px) {
     .bar .save-btn span { display: none; }
     .bar .save-btn { padding-inline: 6px; }
     #surface-switch .seg-b { padding-inline: 8px; }
   }
-  @container app (width < 560px) {
+  @media (width < 560px) {
     #surface-switch .seg-b { padding-inline: 5px; font-size: 12px; }
   }
   /* The narrowest panes keep Undo, the view switch, Save, Find and Ask; Redo and View stay on their keys and menu. */
-  @container app (width < 420px) {
+  @media (width < 420px) {
     #app[data-surface] .bar :is(#b-view, #b-redo) { display: none; }
-    #app[data-surface] .bar .title { min-width: 24px; }
   }
-  @container app (width < 360px) {
+  @media (width < 360px) {
     #app[data-surface] .bar #b-find { display: none; }
     #app[data-surface] .bar { gap: 2px; }
+    #app[data-surface] .bar > .spacer { min-width: 0; }
+    .bar .title { --glyphs: 36px; gap: 4px; padding-inline: 5px; }
+    .bar .title > svg.i { display: none; }
     #app[data-surface] #surface-switch .seg-b { padding-inline: 4px; font-size: 11.5px; }
   }
   #b-save[aria-busy="true"] svg { animation: source-saving .8s ease-in-out infinite alternate; }

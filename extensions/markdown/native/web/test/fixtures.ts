@@ -101,8 +101,7 @@
 			blocks: render(source),
 			headings: [],
 			settings: {
-				textSize: 1,
-				textSizeSteps: [0.8, 0.9, 1, 1.1, 1.2, 1.4],
+				zoom: { level: 1, canIn: true, canOut: true },
 				codeWrap: true,
 				appearance: "system",
 				outlineWidth: 240,

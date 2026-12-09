@@ -324,8 +324,7 @@ function documentMessage(source = "") {
 		},
 		settings: {
 			lock: "reading",
-			textSize: 1,
-			textSizeSteps: [0.9, 1, 1.1],
+			zoom: { level: 1, canIn: true, canOut: true },
 			codeWrap: true,
 			appearance: "system",
 			outlineWidth: 240,
@@ -574,16 +573,49 @@ test("large document groups do not enlarge the remaining metadata allowance", ()
 	message.padding += "a";
 	assert.throws(() => api.bridge.native(message), /byte limit/);
 });
-test("text settings use positive multipliers and ordered multiplier steps", () => {
+test("the zoom state is a positive level with both step flags, and a document carries it", () => {
 	const api = bridge();
-	const valid = { v: 3, type: "command", name: "applySettings", args: { textSize: 1.1, textSizeSteps: [0.9, 1, 1.1] } };
+	const valid = {
+		v: 3,
+		type: "command",
+		name: "applySettings",
+		args: { zoom: { level: 1.5, canIn: true, canOut: false } },
+	};
 	assert.equal(api.bridge.native(valid).type, "command");
-	assert.throws(() => api.bridge.native({ ...valid, args: { textSize: 0 } }));
-	assert.throws(() => api.bridge.native({ ...valid, args: { textSizeSteps: [1, 0.9] } }));
-	assert.throws(() => api.bridge.native({ ...valid, args: { textSizeSteps: [1, 1] } }));
+	for (const zoom of [
+		{ level: 0, canIn: true, canOut: true },
+		{ level: 0.2, canIn: true, canOut: true },
+		{ level: 5.5, canIn: true, canOut: true },
+		{ level: 1e9, canIn: true, canOut: true },
+		{ level: Number.POSITIVE_INFINITY, canIn: true, canOut: true },
+		{ level: 1, canIn: "yes", canOut: true },
+		{ level: 1, canIn: true },
+		{ level: 1, canIn: true, canOut: true, steps: [1] },
+		1.5,
+	])
+		assert.throws(() => api.bridge.native({ ...valid, args: { zoom } }), JSON.stringify(zoom));
 	const doc = documentMessage();
-	const incomplete = { ...doc, settings: { lock: "reading", textSize: 1 } };
-	assert.throws(() => api.bridge.native(incomplete));
+	const { zoom: _zoom, ...rest } = doc.settings;
+	assert.throws(() => api.bridge.native({ ...doc, settings: rest }));
+});
+test("the page asks the host for one zoom step, never saves a zoom level", () => {
+	const api = bridge();
+	for (const step of [1, -1, 0])
+		assert.equal(api.bridge.page({ v: 3, id: "z", type: "command", name: "zoom", args: { step } }).name, "zoom");
+	for (const args of [{ step: 2 }, { step: "1" }, {}, { step: 1, level: 2 }])
+		assert.throws(() => api.bridge.page({ v: 3, id: "z", type: "command", name: "zoom", args }), JSON.stringify(args));
+	const patch = { zoom: { level: 2, canIn: true, canOut: true } };
+	assert.throws(() => api.bridge.page({ v: 3, id: "s", type: "command", name: "saveSettings", args: { patch } }));
+	for (const name of ["In", "Out", "Reset"].map((part) => `zoom${part}`)) {
+		assert.throws(() => api.bridge.native({ v: 3, type: "command", name }), name);
+		assert.equal(api.receive({ v: 3, type: "command", name }), false, name);
+	}
+	const fields = { name: "zoom", args: { step: 1 } };
+	assert.deepEqual(
+		api.bridge.reply({ v: 3, type: "reply", id: "z", ok: true, status: "ok" }, "z", "command", fields).status,
+		"ok",
+	);
+	assert.throws(() => api.bridge.reply({ v: 3, type: "reply", id: "z", ok: true }, "z", "command", fields));
 });
 test("jump commands and jump history state validate at the host boundary", () => {
 	const api = bridge();

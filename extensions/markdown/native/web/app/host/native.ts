@@ -22,7 +22,7 @@
 	function integer(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
 		return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
 	}
-	function number(value: unknown) {
+	function number(value: unknown): value is number {
 		return typeof value === "number" && Number.isFinite(value);
 	}
 	function string(value: unknown, max = META, empty = false): value is string {
@@ -280,27 +280,22 @@
 			keys.add(b.key);
 		}
 	}
-	function multiplier(value: unknown): value is number {
-		return typeof value === "number" && Number.isFinite(value) && value > 0;
-	}
-	function sizeSteps(value: unknown) {
+	// The page zoom of the web view: its level as a fraction (1 is 100%, from 25% to 500%) and whether
+	// a step either way remains.
+	function zoom(value: unknown) {
+		const z = object(value);
+		keys(z, ["level", "canIn", "canOut"]);
+		const level = z.level;
 		return (
-			Array.isArray(value) &&
-			value.length > 0 &&
-			value.every((step, index) => multiplier(step) && (index === 0 || step > value[index - 1]))
+			number(level) && level >= 0.25 && level <= 5 && typeof z.canIn === "boolean" && typeof z.canOut === "boolean"
 		);
 	}
 	function settings(value: unknown, complete = false) {
 		const s = object(value);
 		if (complete)
-			ensure(
-				["textSize", "textSizeSteps", "codeWrap", "appearance", "outlineWidth", "outlineOpen"].every(
-					(key) => s[key] !== undefined,
-				),
-			);
+			ensure(["zoom", "codeWrap", "appearance", "outlineWidth", "outlineOpen"].every((key) => s[key] !== undefined));
 		ensure(
-			optional(s.textSize, multiplier) &&
-				optional(s.textSizeSteps, sizeSteps) &&
+			optional(s.zoom, zoom) &&
 				optional(s.codeWrap, (v) => typeof v === "boolean") &&
 				optional(s.appearance, (v) => one(v, ["system", "light", "dark"])) &&
 				optional(s.darkTheme, (v) => one(v, ["frappe", "macchiato", "mocha"])),
@@ -390,9 +385,6 @@
 		"findNext",
 		"findPrevious",
 		"replace",
-		"zoomIn",
-		"zoomOut",
-		"zoomReset",
 		"toggleOutline",
 		"askSelection",
 		"askDocument",
@@ -510,6 +502,7 @@
 		"pickImage",
 		"newDraft",
 		"saveSettings",
+		"zoom",
 		"chooseStore",
 		"readClipboard",
 		"setReviewComment",
@@ -551,7 +544,15 @@
 			ensure(integer(a.generation));
 			range(a.range);
 		},
-		saveSettings: (a) => settings(a.patch),
+		// The page zoom never changes through saved settings: the host owns it, and Zoom asks it for a step.
+		saveSettings(a) {
+			settings(a.patch);
+			ensure(object(a.patch).zoom === undefined);
+		},
+		zoom(a) {
+			keys(a, ["step"]);
+			ensure(one(a.step, [1, -1, 0]));
+		},
 	};
 	function query(m: Fields) {
 		ensure(one(m.kind, ["review", "reviewComments", "reviewDraft", "details", "image", "library", "markdown"]));
@@ -840,16 +841,21 @@
 		ensure(optional(m.status, (v) => one(v, ["saved", "clean", "conflict", "failed"])));
 		ensure(optional(m.message, (v) => string(v, 8192, true)) && optional(m.revision, revision));
 	}
-	function commandReply(m: Fields, fields: Fields) {
-		if (fields.name === "setReviewDraft") return reviewDraftReceipt(m, fields);
-		if (fields.name === "save") validateSaveReceipt(m);
-		if (fields.name === "setReviewComment") commentReceipt(m);
-		if (fields.name === "pickImage") imageReply(m);
-		if (fields.name === "readClipboard") clipboardText(m);
-		if (fields.name === "chooseStore") {
+	const commandReplies: Record<string, (m: Fields, fields: Fields) => void> = {
+		setReviewDraft: reviewDraftReceipt,
+		save: (m) => validateSaveReceipt(m),
+		setReviewComment: (m) => commentReceipt(m),
+		pickImage: (m) => imageReply(m),
+		readClipboard: (m) => clipboardText(m),
+		zoom: (m) => ensure(m.status === "ok"),
+		chooseStore(m) {
 			ensure(typeof m.changed === "boolean");
 			if (m.store !== undefined) store(m.store);
-		}
+		},
+	};
+	function commandReply(m: Fields, fields: Fields) {
+		const name = String(fields.name);
+		if (Object.hasOwn(commandReplies, name)) commandReplies[name](m, fields);
 	}
 	function commentReceipt(m: Fields) {
 		const message = optional(m.message, (v) => string(v, 8192));

@@ -485,11 +485,18 @@ test("settings patches preserve history and never echo to the host", () => {
 		settings = patch;
 	});
 	assert.equal(
-		host.emit("command", { name: "applySettings", args: { textSize: 1.2, codeWrap: false, appearance: "dark" } }),
+		host.emit("command", {
+			name: "applySettings",
+			args: { zoom: { level: 1.2, canIn: true, canOut: true }, codeWrap: false, appearance: "dark" },
+		}),
 		true,
 	);
-	assert.deepEqual(plain(settings), { textSize: 1.2, codeWrap: false, appearance: "dark" });
-	assert.deepEqual(plain(c.payload?.settings.textSizeSteps), [0.8, 0.9, 1, 1.1, 1.2, 1.4]);
+	assert.deepEqual(plain(settings), {
+		zoom: { level: 1.2, canIn: true, canOut: true },
+		codeWrap: false,
+		appearance: "dark",
+	});
+	assert.deepEqual(plain(c.payload?.settings.outlineWidth), 240);
 	assert.equal(c.payload?.settings.appearance, "dark");
 	assert.equal(c.doc, doc);
 	assert.equal(JSON.stringify(c.doc?.records), records);

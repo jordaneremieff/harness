@@ -117,7 +117,6 @@
 		}
 		return low;
 	}
-	const measurer = document.createElement("canvas").getContext("2d");
 	const px = (value: string) => Number.parseFloat(value) || 0;
 	// The width the path may take: the line's content box less every other shown item, the gaps and
 	// the spacer's minimum, then less the button's own padding and its copy glyph. It depends on the
@@ -153,34 +152,121 @@
 			if (node.data !== text) node.data = text;
 		} else if (el.textContent !== text) el.textContent = text;
 	}
-	// The folders and name that fit the room: folders give way from their end, then the name from its start.
-	function cut(folders: string, name: string, room: number, width: (text: string) => number): [string, string] {
-		if (width(folders + name) <= room) return [folders, name];
-		const kept = largest(folders.length, (k) => width((k ? `${folders.slice(0, k)}…` : "") + name) <= room);
-		if (kept >= 0) return [kept > 0 ? `${folders.slice(0, kept)}…` : "", name];
-		const n = largest(name.length, (k) => width(`…${name.slice(name.length - k)}`) <= room);
-		return ["", `…${name.slice(name.length - Math.max(n, 0))}`];
+	// The folders and tail (the last two components) that fit the room: folders give way from their
+	// end, then the tail from its start down to the file name. A file name that does not fit on one
+	// line stays whole and wraps: the third value asks for the wrap.
+	function cut(
+		folders: string,
+		tail: string,
+		room: number,
+		width: (text: string) => number,
+	): [string, string, boolean] {
+		if (width(folders + tail) <= room) return [folders, tail, false];
+		const kept = largest(folders.length, (k) => width((k ? `${folders.slice(0, k)}…` : "") + tail) <= room);
+		if (kept >= 0) return [kept > 0 ? `${folders.slice(0, kept)}…` : "", tail, false];
+		const file = tail.slice(tail.lastIndexOf("/") + 1),
+			n = largest(tail.length, (k) => width(`…${tail.slice(tail.length - k)}`) <= room);
+		if (n >= file.length) return ["", `…${tail.slice(tail.length - n)}`, false];
+		return ["", file === tail ? file : `…/${file}`, true];
+	}
+	// Text is measured in a hidden run of the page's own type, not on a canvas: at a page zoom the
+	// page lays text out at the zoomed font size, whose advances a canvas measure does not follow.
+	let ruler: HTMLElement | undefined;
+	function measurer(path: HTMLElement) {
+		if (!ruler?.isConnected) {
+			ruler = element("span", { "aria-hidden": "true" });
+			ruler.style.cssText =
+				"position:fixed;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none;contain:layout style";
+			document.body.append(ruler);
+		}
+		const box = ruler,
+			style = getComputedStyle(path);
+		box.style.font = style.font;
+		box.style.letterSpacing = style.letterSpacing;
+		box.style.fontVariant = style.fontVariant;
+		return (text: string) => {
+			box.textContent = text;
+			return box.getBoundingClientRect().width;
+		};
 	}
 	// A path in the room its line leaves it: the last two components stay whole while they fit and
 	// the folders before them give way first, ending in "…" against the name; only when the two
 	// components alone do not fit do they give way from their start, so the file name stays. Text is
-	// measured off the page and written only when it changes, so a refit never disturbs a click.
+	// measured off the line and written only when it changes, so a refit never disturbs a click.
 	function fitPath(path: HTMLElement, head?: string, end?: string) {
 		const dir = path.querySelector<HTMLElement>(".dir"),
 			tail = path.querySelector<HTMLElement>(".tail");
-		if (!dir || !tail || !measurer) return;
+		if (!dir || !tail) return;
 		if (head !== undefined) dir.dataset.full = head;
 		if (end !== undefined) tail.dataset.full = end;
 		const folders = dir.dataset.full ?? "",
 			name = tail.dataset.full ?? "";
-		measurer.font = getComputedStyle(path).font;
-		const [shownDir, shownName] = cut(folders, name, pathRoom(path), (text) => measurer.measureText(text).width);
+		const [shownDir, shownName, wrap] = cut(folders, name, pathRoom(path), measurer(path));
 		setText(dir, shownDir);
 		setText(tail, shownName);
+		path.toggleAttribute("data-wrap", wrap);
+	}
+	// The zoom row of the text and appearance panel: Smaller, the level, Bigger. The host owns the
+	// page zoom; each control asks it for one step, and the row shows the state that the host reports.
+	function zoomRow(state: ReaderZoom, step: (step: 1 | -1 | 0) => void) {
+		const control = (role: string, label: string, key: string, value: 1 | -1 | 0, content: Node | string) => {
+			const b = element(
+				"button",
+				{ type: "button", "data-role": role, title: `${label} (${key})`, "aria-label": label },
+				content,
+			);
+			b.addEventListener("click", () => step(value));
+			return b;
+		};
+		const row = element(
+			"div",
+			{ class: "row zoom-row" },
+			element("span", { class: "lbl" }, "Zoom"),
+			element(
+				"span",
+				{ class: "stepper", role: "group", "aria-label": "Zoom" },
+				control("zoom-out", "Smaller Text", "⌘−", -1, icon("minus")),
+				control("zoom-level", "Default Text Size", "⌘0", 0, ""),
+				control("zoom-in", "Bigger Text", "⌘=", 1, icon("plus")),
+			),
+		);
+		showZoom(row, state);
+		return row;
+	}
+	function showZoom(root: ParentNode, state: ReaderZoom) {
+		const part = (role: string) => root.querySelector<HTMLButtonElement>(`[data-role="${role}"]`);
+		const level = part("zoom-level"),
+			smaller = part("zoom-out"),
+			bigger = part("zoom-in");
+		if (level) {
+			const percent = `${Math.round(state.level * 100)}%`;
+			setText(level, percent);
+			level.setAttribute("aria-label", `Zoom ${percent}, Default Text Size`);
+		}
+		// A step to the end of the range disables its button; the focus moves to the other one.
+		const ends: [HTMLButtonElement | null, boolean, HTMLButtonElement | null][] = [
+			[smaller, !state.canOut, bigger],
+			[bigger, !state.canIn, smaller],
+		];
+		for (const [button, end, other] of ends) {
+			if (!button) continue;
+			if (end && button === document.activeElement) other?.focus();
+			button.disabled = end;
+		}
+	}
+	// The chrome above the content is the bar and the place line under it; the line grows when a
+	// file name wraps, so #app takes the line's height for every offset that reads --bar-h.
+	function holdPlaceLine(line: HTMLElement) {
+		const app = document.getElementById("app"),
+			height = `${line.offsetHeight}px`;
+		if (app && app.style.getPropertyValue("--place-h") !== height) app.style.setProperty("--place-h", height);
 	}
 	api.uiDOM = {
 		keys,
 		fitPath,
+		holdPlaceLine,
+		zoomRow,
+		showZoom,
 		element,
 		icon,
 		button,

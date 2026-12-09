@@ -490,17 +490,34 @@
 		}) as EventListener);
 		listen(get("#scrim"), "click", () => nav.closeSheet());
 		listen(window, "resize", syncOutlineButton);
+		// The reading position survives a change of the page's width, such as a page zoom: the block at
+		// the reading line stays there, and a current Find match stays in view. A scroll that the
+		// reflow itself causes, before the width is seen to change, does not move the kept position.
+		let kept = position(),
+			keptWidth = page.clientWidth;
 		listen(
 			page,
 			"scroll",
 			() => {
 				app.toggleAttribute("data-scrolled", page.scrollTop > 2);
 				nav.updateCurrent();
-				const { blockStart, offsetY } = position();
-				controller.state({ scroll: { blockStart, offsetY } });
+				const now = position();
+				if (page.clientWidth === keptWidth) kept = now;
+				controller.state({ scroll: { blockStart: now.blockStart, offsetY: now.offsetY } });
 			},
 			{ passive: true },
 		);
+		const reflow = new ResizeObserver(() => {
+			if (page.clientWidth === keptWidth) return;
+			keptWidth = page.clientWidth;
+			// A page read from its start stays at its start.
+			if (kept.scrollTop <= 1) page.scrollTop = 0;
+			else restore(kept);
+			if (app.hasAttribute("data-find")) revealCurrentMatch();
+			kept = position();
+		});
+		reflow.observe(page);
+		off.push(() => reflow.disconnect());
 		// The Source field scrolls by itself. It reports the same states as the page.
 		const sourceField = document.querySelector<HTMLElement>('[data-role="source-input"]');
 		if (sourceField)
@@ -565,6 +582,7 @@
 					const { blockStart, offsetY } = position();
 					controller.state({ scroll: { blockStart, offsetY } });
 				}
+				kept = position();
 			}),
 			controller.on("settings", outlineSettings),
 		);

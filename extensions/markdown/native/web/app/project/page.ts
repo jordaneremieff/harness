@@ -4,7 +4,6 @@
 	const { element: el, icon, get } = api.uiDOM;
 	const BRANCH = "M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6 M18 9a9 9 0 0 1-9 9";
 	const OPEN_READER = "M6 3h8l5 5v4 M14 3v6h5 M6 3v18h5 M13 21l1-3 6-6 2 2-6 6z";
-	const ZOOM = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 	const NARROW = 560;
 	const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -32,7 +31,7 @@
 			off: (() => void)[] = [];
 		let info: ProjectInfo | null = null,
 			subject: ProjectSubject = { root: "/", view: "files" },
-			zoom = 1,
+			zoom: ReaderZoom = { level: 1, canIn: true, canOut: true },
 			toastTimer: ReturnType<typeof setTimeout> | undefined,
 			checking = false;
 
@@ -65,7 +64,10 @@
 			state = get("#place-state");
 		let placed: string | null = null;
 		// Refit when the line's width, the zoom or the state's words change the room the path has.
-		const fit = new ResizeObserver(() => api.uiDOM.fitPath(path));
+		const fit = new ResizeObserver(() => {
+			api.uiDOM.fitPath(path);
+			api.uiDOM.holdPlaceLine(path.closest<HTMLElement>(".place-line") ?? path);
+		});
 		fit.observe(location.parentElement ?? location);
 		fit.observe(state);
 		for (const glyph of location.querySelectorAll(".copy-glyph")) fit.observe(glyph);
@@ -332,6 +334,13 @@
 		}
 		function drawMenu() {
 			const items: Node[] = [menuItem("Open Folder…", "open", () => void hostCommand("openFolder"), "⇧⌘O")];
+			// The panel's own bar button gives way in a narrow window; the menu always reaches it.
+			items.push(
+				menuItem("Text and appearance…", "text", () => {
+					drawViewPanel();
+					get("#viewpanel").showPopover();
+				}),
+			);
 			const recent = (info?.recent ?? []).filter((item) => item.root !== subject.root);
 			if (recent.length) items.push(el("div", { class: "sep" }), el("div", { class: "sec" }, "Recent"));
 			for (const item of recent)
@@ -349,9 +358,9 @@
 		// Text and appearance, saved through the host like the reader's own settings.
 		function applySettings(patch: Record<string, unknown>) {
 			const html = document.documentElement;
-			if (typeof patch.textSize === "number" && patch.textSize > 0) {
-				zoom = patch.textSize;
-				html.style.setProperty("--zoom", String(zoom));
+			if (patch.zoom) {
+				zoom = patch.zoom as ReaderZoom;
+				api.uiDOM.showZoom(get("#viewpanel"), zoom);
 			}
 			if (typeof patch.appearance === "string") html.dataset.theme = patch.appearance;
 			if (typeof patch.darkTheme === "string") html.dataset.dark = patch.darkTheme;
@@ -360,13 +369,6 @@
 		function saveSettings(patch: Record<string, unknown>) {
 			applySettings(patch);
 			void hostCommand("saveSettings", { patch });
-		}
-		function size(direction: number) {
-			const at = ZOOM.findIndex((step) => step >= zoom - 0.001);
-			const next =
-				direction === 0 ? 1 : ZOOM[Math.max(0, Math.min(ZOOM.length - 1, (at < 0 ? ZOOM.length - 1 : at) + direction))];
-			saveSettings({ textSize: next });
-			toast(`Text size ${Math.round(next * 100)}%`);
 		}
 		function section(heading: string, ...children: Node[]) {
 			return el("section", { class: "set-sec" }, el("h3", { class: "set-head" }, heading), ...children);
@@ -421,14 +423,6 @@
 				});
 				flavours.append(b);
 			}
-			const smaller = barButton("Smaller text", "minus", "⌘−", () => {
-					size(-1);
-					drawViewPanel();
-				}),
-				bigger = barButton("Bigger text", "plus", "⌘+", () => {
-					size(1);
-					drawViewPanel();
-				});
 			const wrap = el("input", { type: "checkbox", class: "switch", id: "set-wrap" }) as HTMLInputElement;
 			wrap.checked = app.hasAttribute("data-wrap");
 			wrap.addEventListener("change", () => saveSettings({ codeWrap: wrap.checked }));
@@ -437,12 +431,7 @@
 				section("Dark theme", flavours, el("p", { class: "set-note" }, "Light appearance uses Latte.")),
 				section(
 					"Text",
-					el(
-						"div",
-						{ class: "row" },
-						el("span", { class: "lbl" }, "Size"),
-						el("span", { class: "stepper" }, smaller, el("output", {}, `${Math.round(zoom * 100)}%`), bigger),
-					),
+					api.uiDOM.zoomRow(zoom, (step) => void hostCommand("zoom", { step })),
 					el("label", { class: "row", for: "set-wrap" }, el("span", { class: "lbl" }, "Wrap long lines"), wrap),
 				),
 			);
@@ -496,9 +485,6 @@
 				findPrevious: () => step(-1),
 				toggleOutline: togglePanel,
 				escape: escapeKey,
-				zoomIn: () => size(1),
-				zoomOut: () => size(-1),
-				zoomReset: () => size(0),
 			};
 			actions[name]?.();
 		}
@@ -559,7 +545,9 @@
 		}
 		function typeToFilter(event: KeyboardEvent) {
 			const target = event.target as HTMLElement | null;
-			if (subject.view !== "files" || event.ctrlKey || event.key.length !== 1 || event.key === " ") return false;
+			// A key with Command, Control or Option is a command, which the View menu or the keys above own.
+			const command = event.metaKey || event.ctrlKey || event.altKey;
+			if (subject.view !== "files" || command || event.key.length !== 1 || event.key === " ") return false;
 			if (target?.closest("input, textarea, select, [popover], #tree")) return false;
 			files.focusFilter(event.key);
 			return true;

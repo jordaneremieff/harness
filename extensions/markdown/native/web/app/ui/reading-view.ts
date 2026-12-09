@@ -44,14 +44,18 @@
 			else win?.scrollBy(0, delta);
 		}
 		// A table sits in a frame that scrolls sideways when its words cannot fit the column. A code
-		// token longer than a typical identifier may wrap, so one long token does not widen its column,
-		// and a cell that holds a sentence keeps a reading width even when the table must scroll.
+		// token or other token longer than a typical identifier, such as a URL, may wrap, so one long
+		// token does not widen its column, and a cell that holds a sentence keeps a reading width even
+		// when the table must scroll.
 		// The frame and the marks add no text, so visible-text offsets are unchanged.
 		function markTable(table: Element) {
 			for (const code of table.querySelectorAll<HTMLElement>("code"))
 				code.toggleAttribute("data-wrap", /\S{25}/u.test(code.textContent ?? ""));
-			for (const cell of table.querySelectorAll<HTMLElement>("td, th"))
-				cell.toggleAttribute("data-prose", (cell.textContent ?? "").trim().split(/\s+/u).length >= 5);
+			for (const cell of table.querySelectorAll<HTMLElement>("td, th")) {
+				const text = cell.textContent ?? "";
+				cell.toggleAttribute("data-prose", text.trim().split(/\s+/u).length >= 5);
+				cell.toggleAttribute("data-long", /\S{25}/u.test(text));
+			}
 		}
 		function frameTable(el: HTMLElement) {
 			const table = el.querySelector(":scope > table");

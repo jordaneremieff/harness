@@ -255,7 +255,6 @@ declare global {
 			card: { width: number; height: number; minHeight?: number },
 			pane: { width: number; height: number; top: number },
 		): { left: number; top: number; maxHeight: number; side: "below" | "above" | "over" };
-		zoomStep(current: number, steps: readonly number[], direction: number | null): number;
 		keyCommand(key: ReaderKey, context: { input: boolean }): ReaderUICommand | null;
 		findStatus(count: number, index: number): string;
 		currentHeading(rows: { start: number; top: number }[], threshold: number): number;
@@ -280,11 +279,23 @@ declare global {
 			edit: ReaderRange & { oldText: string; newText: string },
 		): { prefix: string; suffix: string } | null;
 	}
+	/** The page zoom that the host reports: the level as a fraction (1 is 100%) and the steps left. */
+	interface ReaderZoom {
+		level: number;
+		canIn: boolean;
+		canOut: boolean;
+	}
 	interface ReaderUIHelpers {
+		/** The Smaller, level and Bigger controls of the page zoom; each control asks the host for a step. */
+		zoomRow(state: ReaderZoom, step: (step: 1 | -1 | 0) => void): HTMLElement;
+		/** Shows a zoom state in the zoom row under root. */
+		showZoom(root: ParentNode, state: ReaderZoom): void;
 		/** The bottom of the command bar and the place line below it, in client coordinates. */
 		chromeBottom(): number;
 		/** Shows a path in the room its line leaves: folders give way first, the file name last. */
 		fitPath(path: HTMLElement, head?: string, tail?: string): void;
+		/** Sets --place-h on #app to the place line's height, which --bar-h adds to the bar's. */
+		holdPlaceLine(line: HTMLElement): void;
 		element<K extends keyof HTMLElementTagNameMap>(
 			tag: K,
 			attrs?: Record<string, string>,
@@ -417,7 +428,6 @@ declare global {
 		show(kind: string, args?: Record<string, unknown>): void;
 		close(): boolean;
 		imageZoom(mode: string): void;
-		textZoom(delta: number | null): void;
 		dispose(): void;
 	}
 	interface ReaderUI {

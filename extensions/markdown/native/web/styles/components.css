@@ -36,8 +36,11 @@
     background: var(--agent); box-shadow: 0 0 0 2px var(--paper);
   }
 
+  /* The title never narrows below its padding, kind glyph, chevron and the gaps between them, so
+     nothing in it spills over the next control; only its name gives way, down to --name-min. */
   .title {
-    min-width: 0; height: var(--ctl); margin-left: 2px;
+    --glyphs: 69px;
+    min-width: calc(var(--glyphs) + var(--name-min, 0px)); height: var(--ctl); margin-left: 2px;
     display: inline-flex; align-items: center; gap: 8px;
     padding: 0 8px 0 5px; border-radius: var(--r);
     transition: background-color .12s;
@@ -60,7 +63,7 @@
 
   /* Find takes the title's place in the bar. A field shrinks inside its own box and never spills
      over the buttons beside it; the bar hides other controls first so the field keeps its room. */
-  .find {
+  .bar > .find {
     display: none; align-items: center; gap: 2px; min-width: 0; flex: 1;
     margin-left: 4px;
     .field {
@@ -76,7 +79,7 @@
     }
     .replace { display: none; }
   }
-  #app[data-find] .find { display: flex; }
+  #app[data-find] .bar > .find { display: flex; }
   #app[data-find] .title { display: none; }
   #app[data-find][data-replace] .find .replace { display: flex; }
 
@@ -282,7 +285,8 @@
     position: absolute; z-index: 21; width: min(360px, calc(100cqw - 24px));
     background: var(--raised); border-radius: var(--r-l);
     box-shadow: var(--shadow-l), var(--edge);
-    padding: var(--sp-3); display: none; flex-direction: column; gap: var(--sp-2); overflow: clip;
+    /* Its body scrolls first; in a pane too short for the head and composer the card scrolls too. */
+    padding: var(--sp-3); display: none; flex-direction: column; gap: var(--sp-2); overflow: clip auto;
     &[data-open] { display: flex; }
     > :is(.ask-head, .composer) { flex: none; }
     opacity: 1; translate: 0 0; transition: opacity .14s, translate .16s var(--ease);
@@ -384,7 +388,7 @@
     flex: none; display: flex; justify-content: space-between; gap: 6px; margin-top: 8px;
     position: sticky; bottom: -10px; padding-bottom: 10px; margin-bottom: -10px; background: var(--raised);
   }
-  @container app (width < 560px) {
+  @media (width < 560px) {
     .batch-tray:not([hidden]) { inset-inline-end: 8px; bottom: 8px; }
     .batch-list { inset-inline-end: 8px; bottom: 54px; width: min(350px, calc(100vw - 16px)); }
   }
@@ -446,15 +450,19 @@
   .thread svg { color: var(--agent); margin-top: 2px; }
 
   /* Notices sit just under the bar, inside the reading column. */
-  .notices { position: absolute; z-index: 5; top: calc(var(--bar-h) + 6px); left: 0; right: 0; display: grid; gap: 6px; padding: 0 12px; pointer-events: none; }
+  /* A stack taller than the pane scrolls, so every notice's actions stay reachable. */
+  .notices {
+    position: absolute; z-index: 5; top: calc(var(--bar-h) + 6px); left: 0; right: 0; display: grid; gap: 6px; padding: 0 12px; pointer-events: none;
+    max-height: calc(100% - var(--bar-h) - 12px); overflow-y: auto; overscroll-behavior: contain;
+  }
   #app:not([data-outline="closed"]) .notices { left: var(--outline-w); }
-  @container app (width < 1100px) { #app:not([data-outline="closed"]) .notices { left: 0; } }
+  @media (width < 1100px) { #app:not([data-outline="closed"]) .notices { left: 0; } }
   .notice {
     pointer-events: auto;
     justify-self: center; width: min(var(--measure), 100%);
     display: flex; align-items: center; gap: 10px;
     padding: 8px 8px 8px 10px; border-radius: var(--r-l);
-    font-size: 13.5px; line-height: 1.4; color: var(--ink);
+    font-size: 13.5px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere;
     background: color-mix(in oklch, var(--tone) 8%, var(--raised));
     box-shadow: 0 0 0 1px color-mix(in oklch, var(--tone) 20%, transparent), var(--shadow);
     --tone: var(--accent);
@@ -512,7 +520,9 @@
   /* Hover help: only for icon-only controls, after a short rest. */
   .tip {
     position: fixed; z-index: 40; pointer-events: none;
-    padding: 5px 8px; border-radius: var(--r-s); white-space: nowrap;
+    /* One line while it fits the window; a longer help wraps inside it. */
+    width: max-content; max-width: calc(100vw - 16px); overflow-wrap: anywhere;
+    padding: 5px 8px; border-radius: var(--r-s);
     font: 500 12px/1.2 var(--font); background: var(--toolbar-bg); color: var(--toolbar-ink);
     box-shadow: var(--shadow);
     kbd { color: oklch(78% 0.01 262); margin-left: 6px; }
@@ -538,7 +548,9 @@
   .toc a .t { display:block; overflow:visible; white-space:normal; overflow-wrap:anywhere; -webkit-line-clamp:unset; }
   .query-limit,.query-error,.empty { font: 13px/1.5 var(--font); color:var(--ink-3); padding:10px; }
   .query-error { color:var(--err); }
-  .find { min-width:0; }
+  .bar > .find { min-width:0; }
+  /* The find controls keep their size; the field gives way. */
+  .find > .btn-i { flex:none; }
   .find .field { min-width:min-content; }
   /* A text field's own intrinsic width would count toward the bar's minimum; only its minimum does. */
   .find .field input { width:0; min-width:48px; }
@@ -574,12 +586,20 @@
   .ask-actions { display:flex; gap:16px; }
   .send-failure { margin:0;color:var(--err);font:12.5px/1.45 var(--font); }
   .follow-up textarea { min-height:2lh; }
-  @container app (height <= 400px) {
+  @media (height <= 400px) {
     .ask-card { padding:8px; gap:4px; }
     .ask-card .quote { padding-block:4px; }
     .ask-card .quote span { -webkit-line-clamp:1; }
     .ask-card .composer textarea { min-height:calc(2lh + 6px); max-height:calc(2lh + 6px); padding-top:6px; }
     .ask-card .composer .foot { gap:4px 8px; padding-block:4px; }
+  }
+  /* Below the place line a pane this short leaves the card room for its head and composer only; the
+     passage stays marked in the document. */
+  @media (height <= 300px) {
+    .ask-card .quote { display:none; }
+    .ask-card .ask-messages { min-height:24px; }
+    .ask-card .composer textarea { min-height:calc(1lh + 6px); max-height:calc(2lh + 6px); }
+    .ask-card .composer .foot { padding-block:2px; }
   }
   #b-ask { position:relative; }
   #b-ask .dot { position:absolute;right:4px;top:4px;width:5px;height:5px;border-radius:50%;background:var(--agent); }
@@ -606,36 +626,51 @@
   .image-controls { display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:13px;margin-bottom:18px; }.image-controls button{display:flex;align-items:center;gap:5px;color:var(--accent-text); }
   .image-stage { min-height:240px;max-height:60vh;overflow:auto;display:grid;place-items:center;background:var(--sunk);border-radius:var(--r-l);padding:16px; }
   .image-stage[data-zoom="fit"] img { max-width:100%;max-height:55vh;width:auto;height:auto;object-fit:contain; }.image-stage[data-zoom="actual"] { display:block; }.image-stage[data-zoom="actual"] img { max-width:none; }
-  @container app (width < 860px) {
+  @media (width < 860px) {
     #jumps { left:12px; }
-    /* Replace opens as its own row under the bar, so the find field keeps its room. */
+    /* Replace opens as a second row of the bar, so the find field keeps its room. The place line
+       and the content move down by that row, and the first row keeps its controls where they were. */
+    #app[data-find][data-replace] { --bar-h:calc(88px + var(--place-h)); }
+    #app[data-find][data-replace] .place-line { top:88px; }
+    #app[data-find][data-replace] .bar { height:88px; align-items:flex-start; padding-block:7px; }
+    #app[data-find][data-replace] .bar > .find { flex-wrap:wrap; row-gap:4px; }
+    #app[data-find][data-replace] .find .field:not(.replace) { flex-basis:0; }
     #app[data-find][data-replace] .find .replace {
-      position:absolute; top:calc(100% + 4px); left:8px; right:8px; max-width:none; height:38px;
+      order:1; flex:1 1 100%; max-width:none; height:38px;
       background:var(--raised); box-shadow:var(--shadow), inset 0 0 0 1px var(--line);
     }
-    #app[data-find][data-replace] .notices { top:calc(var(--bar-h) + 50px); }
   }
-  @container app (width < 720px) { .bar .status .save-word { display:none; } }
-  @container app (width < 560px) {
-    .bar .hide-narrow { display:none; }.bar { gap:3px;padding-inline:6px; }.bar .title { min-width:40px; }
+  /* Below 720 px the bar tightens and the title keeps only its glyphs' room, so Source's full set
+     of controls fits down to 560 px, where the narrow rules take over. */
+  @media (width < 720px) { .bar .status .save-word { display:none; } .bar { gap:3px; padding-inline:6px; } .bar .title { --name-min:0px; } }
+  @media (width < 560px) {
+    .bar .hide-narrow { display:none; }.bar { gap:3px;padding-inline:6px; }.bar .title { --name-min: 0px; }
     /* Panels open under the bar inside the window; the text panel's own button is hidden here. */
     #viewpanel { position-area:none; inset:calc(var(--bar-h) + 6px) 8px auto auto; margin:0; }
     #activity { position-area:none; inset:calc(var(--bar-h) + 6px) 8px auto auto; margin:0; }
     #docmenu { position-area:none; inset:calc(var(--bar-h) + 6px) auto auto 8px; margin:0; }
     .bar .status { flex:none;width:auto;overflow:visible; }.bar .status .save-word { display:none; }.history-controls{gap:0;}.history-controls .btn-i{width:26px;}
     .ask-messages{max-height:min(300px, 40cqh);}
-    .notice { flex-wrap:wrap;font-size:12px;gap:4px 7px;padding:8px; }.notice .tx{flex:1 1 calc(100% - 32px);}.notice .acts{flex-wrap:nowrap;white-space:nowrap;margin-left:auto;}.notice .acts button{font-size:12px;padding-inline:6px;}
+    .notice { flex-wrap:wrap;font-size:12px;gap:4px 7px;padding:8px; }.notice .tx{flex:1 1 calc(100% - 32px);}.notice .acts{flex-wrap:wrap;justify-content:flex-end;margin-left:auto;max-width:100%;}.notice .acts button{font-size:12px;padding-inline:6px;}
+    .notice .acts button:not(.btn-i){height:auto;min-height:var(--ctl-s);padding-block:4px;line-height:1.25;text-align:center;}
     .overlay-head{padding:12px 16px;}.overlay-body{padding:18px 16px;}.facts{gap:10px 12px;grid-template-columns:minmax(0,1fr) minmax(0,2fr);}
     .library-search{flex-wrap:wrap;}.library-search input{flex-basis:55%;}.library-search select{max-width:130px;}
     .seltools { max-width:calc(100cqw - 16px); }.seltools .copy-selection { font-size:0;gap:0; }
     #app[data-find] .bar :is(.status[data-state="saved"],.history-controls,#b-ask) { display:none; }
   }
-  @container app (width < 420px) {
-    #app[data-find] .bar :is(#b-outline,#b-edit) { display:none; }
+  @media (width < 420px) {
+    #app[data-find] .bar :is(#b-outline,#b-edit,#b-back) { display:none; }
+  }
+  /* Find keeps its controls and count in the narrowest bar: smaller buttons, a tighter field. */
+  @media (width < 360px) {
+    .find > .btn-i { width:var(--ctl-s); }
+    .find .field { padding-inline:6px; gap:4px; min-width:0; }
+    .find .field input { min-width:24px; }
+    .find .field .count { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   }
 }
 
-@container app (width < 520px) {
+@media (width < 520px) {
   .title .name { font-size: 13.5px; }
 }
 
