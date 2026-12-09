@@ -566,6 +566,26 @@
 		}
 		listen(document, "keydown", key as EventListener);
 
+		// Each text field keeps its own Undo and Redo. WebKit's one history for the page would undo
+		// typing in whichever field had it, also a field the page has since cleared, such as the
+		// overall comment of a sent batch.
+		const fieldHistory = api.createFieldHistory();
+		function textField(target: EventTarget | null) {
+			if (target instanceof HTMLTextAreaElement) return target;
+			return target instanceof HTMLInputElement && ["text", "search", ""].includes(target.type) ? target : null;
+		}
+		listen(document, "beforeinput", ((event: InputEvent) => {
+			const field = textField(event.target);
+			if (!field) return;
+			if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") {
+				fieldHistory.record(field, event.inputType);
+				return;
+			}
+			event.preventDefault();
+			const focused = textField(document.activeElement);
+			if (focused) fieldHistory.step(focused, event.inputType === "historyUndo" ? "undo" : "redo");
+		}) as EventListener);
+
 		// A changed file on disk shows the refresh notice when the window comes back; the content
 		// stays until Refresh.
 		async function check() {

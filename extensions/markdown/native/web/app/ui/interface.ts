@@ -486,46 +486,16 @@
 			if (active instanceof HTMLTextAreaElement) return active.dataset.role === "source-input" ? null : active;
 			return active instanceof HTMLInputElement && TEXT_INPUTS.has(active.type) ? active : null;
 		}
-		// Each text field of the page keeps its own Undo and Redo, as a Mac text field does. WebKit
-		// keeps one history for the whole page, which also holds the Source field's typing, so the
-		// page records the fields' own steps. Typing runs coalesce into one step.
-		type FieldState = { value: string; start: number; end: number };
-		type FieldHistory = { undo: FieldState[]; redo: FieldState[]; kind: string; at: number };
-		const fieldHistories = new WeakMap<HTMLInputElement | HTMLTextAreaElement, FieldHistory>();
-		function fieldHistory(field: HTMLInputElement | HTMLTextAreaElement) {
-			let history = fieldHistories.get(field);
-			if (!history) {
-				history = { undo: [], redo: [], kind: "", at: 0 };
-				fieldHistories.set(field, history);
-			}
-			return history;
-		}
-		function fieldState(field: HTMLInputElement | HTMLTextAreaElement): FieldState {
-			return { value: field.value, start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
-		}
+		// Each text field of the page keeps its own Undo and Redo. The Source field's typing belongs
+		// to the page history, which WebKit's single history also holds.
+		const fieldHistory = api.createFieldHistory();
 		function recordFieldInput(field: HTMLInputElement | HTMLTextAreaElement, kind: string) {
-			const history = fieldHistory(field),
-				now = Date.now(),
-				typing = kind === "insertText" || kind === "insertCompositionText";
-			if (!(typing && history.kind === kind && now - history.at < 1500)) history.undo.push(fieldState(field));
-			if (history.undo.length > 200) history.undo.shift();
-			history.redo.length = 0;
-			history.kind = kind;
-			history.at = now;
+			fieldHistory.record(field, kind);
 		}
 		function editField(name: "undo" | "redo") {
 			const field = textField();
 			if (!field) return false;
-			const history = fieldHistory(field),
-				from = name === "undo" ? history.undo : history.redo,
-				to = name === "undo" ? history.redo : history.undo,
-				state = from.pop();
-			if (!state) return true;
-			to.push(fieldState(field));
-			history.kind = "";
-			field.value = state.value;
-			field.setSelectionRange(state.start, state.end);
-			field.dispatchEvent(new Event("input", { bubbles: true }));
+			fieldHistory.step(field, name);
 			return true;
 		}
 		// Escape closes the topmost layer: menus over the page, then views.
