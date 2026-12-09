@@ -158,6 +158,8 @@ struct PromptFixture: Decodable, Equatable {
     let text: String
     let follows: String?
     let authored: [String]
+    /// Present on a question or batch about code, which takes Pi's guidance for code.
+    var code: Bool? = nil
 
     var authoredBytes: [[UInt8]] { authored.map { Array($0.utf8) } }
 }

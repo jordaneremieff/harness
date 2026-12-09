@@ -103,7 +103,9 @@ selection permits 16 KiB. The composed message limit is 32 KiB for a single comm
 follow-up, 128 KiB for a batch. A comment may name its authored revision.
 
 Native posts `workspace`, `document`, `operationId`, `text`, `authored` and optional
-`follows` to `/prompt`. The body includes the question and its context, not standing
+`follows` to `/prompt`, with `code: true` for a question or batch about code in a folder, which
+takes Pi's guidance for code (act on the files with the agent's own tools) instead of the
+guidance to edit the document buffer. The body includes the question and its context, not standing
 guidance. A follow-up uses the single-comment shape, with a new request ID in the same
 thread. Its `follows` points to the first confirmed request that supplied its context.
 Before confirmation, a follow-up repeats the passage without `follows`; it cannot refer

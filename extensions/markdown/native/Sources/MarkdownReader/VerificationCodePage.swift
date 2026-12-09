@@ -140,7 +140,7 @@ extension ProjectCheckSession {
 
     /// A right-click on a row's code text without a selection.
     func rightClickRow(_ row: String) async -> Bool {
-        _ = await js("getSelection().removeAllRanges(); return true;")
+        _ = await js("getSelection().removeAllRanges(); document.querySelector(r)?.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 150)); return true;", ["r": row])
         guard let point = await textPoint(row, offset: 4, end: false) else { return false }
         return await rightClick(at: point)
     }
@@ -275,6 +275,7 @@ extension ProjectCheckSession {
         let controller = CodeReviewSample.controller
         // The added file gains a second added line for a selection across two added lines.
         try? ProjectFixture.write(fixture.root, "src/new.ts", "export const fresh = 1;\nexport const later = 2;\n")
+        await setLive(true)
         await showChanges(controller)
 
         let asked = await askOnAddedLine(received, images: images)
@@ -335,7 +336,8 @@ extension ProjectCheckSession {
         let follow = received.messages.last
         let expectedItems: Set<String> = ["ask", "comment", "copy", "copyLocation", "find", "openFiles"]
         let pass = selected == "value * 7" && strip && Set(stripButtons).isSuperset(of: ["ask", "comment", "copy-location"]) && prevented
-            && items.first == "ask" && Set(items).isSuperset(of: expectedItems)
+            // New line 10 already ends sent comments and a question, so Open Question tops its menu, as on documents.
+            && ["openQuestion", "openComment"].contains(items.first ?? "") && items.dropFirst().first == "ask" && Set(items).isSuperset(of: expectedItems)
             && chose && opened && card["end"] as? String == "new:10" && card["cards"] as? Int == 1 && abs(aboveBefore - aboveAfter) < 0.5
             && typed && sent && first?.text == CodeReviewSample.expectedAsk(root: fixture.root) && replied
             && followTyped && followed && follow?.follows == thread && follow?.text == CodeReviewSample.expectedFollowUp
@@ -460,9 +462,16 @@ extension ProjectCheckSession {
         _ = await rightClickRow(Self.row("new", 40))
         let changes = await menuItems()
         await key(53, "\u{1b}")
+        // On a selection in an unmarked line, Ask about this tops the menu.
+        let selected = await selectText(from: (Self.row("new", 40), 2), to: (Self.row("new", 40), 8))
+        let prevented = await rightClickSelection()
+        let onSelection = await menuItems()
+        await key(53, "\u{1b}")
         let clean = { (items: [String]) in items.map { $0.replacingOccurrences(of: "!", with: "") } }
         let pass = Set(clean(files)).isSuperset(of: ["askLine", "commentLine", "askFile"]) && Set(clean(changes)).isSuperset(of: ["askLine", "commentLine", "askChanges"])
-        return .init(name: "code-menu-on-a-line-without-selection", pass: pass, detail: "Files \(files); Changes \(changes)")
+            && prevented && onSelection.first == "ask" && Set(clean(onSelection)).isSuperset(of: ["comment", "copy", "copyLocation", "find", "openFiles"])
+        return .init(name: "code-menu-on-a-line-without-selection", pass: pass,
+                     detail: "Files \(files); Changes \(changes); selection [\(selected)] on unmarked new 40: prevented \(prevented), menu \(onSelection)")
     }
 
     /// Parity rows 15 and 16: marked rows carry their state; the menu on a marked line starts with
@@ -472,17 +481,19 @@ extension ProjectCheckSession {
         _ = await rightClickRow(Self.row("new", 10))
         let items = await menuItems()
         await key(53, "\u{1b}")
-        // New line 10 ends the question and the comment across both sides.
+        // Several items end on new line 10: the questions, the sent batch comment and the pending
+        // comment across both sides. Each click on the mark opens the next card; the card stays open.
         var opened: [String] = []
         for _ in 0..<3 {
             _ = await press("\(Self.row("new", 10)) button.code-mark")
             _ = await wait(seconds: 2) { await self.cardState()["open"] as? Bool == true }
             let state = await cardState()
-            opened.append((state["thread"] as? String ?? "") + "|" + (state["quote"] as? String ?? "").prefix(12))
-            _ = await press("#askcard [data-action=\"dismiss\"]")
+            opened.append((state["thread"] as? String ?? "") + "|" + (state["quote"] as? String ?? "").prefix(16))
         }
+        _ = await press("#askcard [data-action=\"dismiss\"]")
+        let changed = zip(opened, opened.dropFirst()).allSatisfy { $0 != $1 }
         let pass = marked.contains("old:10=pending") && marked.contains("new:10=pending") && ["openComment", "openQuestion"].contains(items.first ?? "")
-            && Set(opened).count >= 2 && opened.first == opened.last
+            && Set(opened).count >= 2 && changed
         return .init(name: "code-marks-open-and-cycle", pass: pass, detail: "marked rows \(marked); menu on a marked line \(items); cards opened in turn \(opened)")
     }
 
@@ -534,13 +545,25 @@ extension ProjectCheckSession {
                 + (pass ? "" : "; batch:\n\(batch)")), written)
     }
 
+    /// Presses the open or closed control of the comment with this text in the open batch card.
+    func pressCommentState(_ text: String) async -> Bool {
+        let marked = await js("""
+            for (const e of document.querySelectorAll('[data-check-target]')) e.removeAttribute('data-check-target');
+            const entry = [...document.querySelectorAll('#askcard [data-comment-ordinal]')].find(e => e.textContent.includes(t));
+            const control = entry?.querySelector('[data-action="state"]'); if (!control) return false;
+            control.setAttribute('data-check-target', ''); return true;
+            """, ["t": text]) as? Bool == true
+        guard marked else { return false }
+        return await press("[data-check-target]")
+    }
+
     /// Parity rows 17 and 18: Close on a sent comment removes its mark and lists it under Closed;
     /// Reopen restores it without a message. Close on a pending comment sets it aside, out of
     /// Send; reopening puts it back.
     func closeAndReopen() async -> Verification.Check {
         _ = await press("\(Self.row("new", 20)) button.code-mark")
         _ = await wait(seconds: 2) { await self.cardState()["open"] as? Bool == true }
-        _ = await press("#askcard .comment-state [data-action=\"state\"]")
+        _ = await pressCommentState("Added with Command-Return.")
         let closed = await wait(seconds: 3) {
             await self.js("return (window.projectReview?.sent() ?? []).some(r => r.code?.lines?.[0] === 20 && r.commentState === 'closed');") as? Bool == true
         }
@@ -551,7 +574,7 @@ extension ProjectCheckSession {
         // A closed comment opens the shared card, where Reopen restores it.
         _ = await press("#activity button.thread[data-comment-id]")
         _ = await wait(seconds: 2) { await self.cardState()["open"] as? Bool == true }
-        _ = await press("#askcard .comment-state [data-action=\"state\"]")
+        _ = await pressCommentState("Added with Command-Return.")
         let reopened = await wait(seconds: 3) {
             await self.js("return (window.projectReview?.sent() ?? []).some(r => r.code?.lines?.[0] === 20 && r.commentState === 'open');") as? Bool == true
         }
@@ -658,7 +681,7 @@ extension ProjectCheckSession {
         project.reviewLink = { nil }
         await setLive(false)
         await showFile("README.md")
-        _ = await rightClickRow(Self.row("file", 2))
+        _ = await rightClickRow(Self.row("file", 3))
         _ = await choose("commentLine")
         _ = await typeInCard("Offline note.")
         await commandReturn()
@@ -709,9 +732,18 @@ extension ProjectCheckSession {
         await showChanges(CodeReviewSample.controller)
         _ = await press("\(Self.row("new", 20)) button.code-mark")
         _ = await wait(seconds: 2) { await self.cardState()["open"] as? Bool == true }
+        // Each element with the chain of its ancestors below #askcard (or the tray), so that the
+        // document page rebuilds the same context inside its own card.
         let probe = """
-            const pick = e => { if (!e) return null; const s = getComputedStyle(e); return { cls: [...e.classList].filter(c => !c.startsWith('code-')).sort().join(' '), bg: s.backgroundColor, fg: s.color, border: s.borderTopColor }; };
-            return { card: pick(document.getElementById('askcard')), tray: pick(document.getElementById('ask-batch-tray')), state: pick(document.querySelector('#askcard .comment-state')) };
+            const look = e => { const s = getComputedStyle(e); return { bg: s.backgroundColor, fg: s.color, border: s.borderTopColor }; };
+            const describe = (e, root) => {
+                if (!e) return null;
+                const chain = []; for (let n = e; n && n !== root; n = n.parentElement)
+                    chain.unshift({ tag: n.tagName.toLowerCase(), cls: [...n.classList].filter(c => !c.startsWith('code-')).join(' ') });
+                return { root: root.id, chain, cls: [...e.classList].filter(c => !c.startsWith('code-')).sort().join(' '), ...look(e) };
+            };
+            const card = document.getElementById('askcard'), tray = document.getElementById('ask-batch-tray');
+            return { card: describe(card, card), tray: describe(tray, tray), state: describe(card.querySelector('.comment-state'), card) };
             """
         let documentView = container.document.model.page.webView
         var results: [String] = []
@@ -719,19 +751,23 @@ extension ProjectCheckSession {
         for dark in [false, true] {
             await appearance(dark: dark)
             let projectLook = await js(probe) as? [String: Any] ?? [:]
-            // The same classes built in the document page, under its body, take its rules.
             let documentLook = (try? await documentView.callAsyncJavaScript("""
                 const out = {};
                 for (const [k, v] of Object.entries(look)) {
-                    if (!v) { out[k] = null; continue; }
-                    const e = document.createElement(k === 'state' ? 'span' : 'div'); e.className = v.cls; document.body.append(e);
-                    const s = getComputedStyle(e); out[k] = { cls: v.cls, bg: s.backgroundColor, fg: s.color, border: s.borderTopColor }; e.remove();
+                    const root = v && document.getElementById(v.root); if (!root) { out[k] = null; continue; }
+                    // The project page shows its tray and card; the document page shows them the same way here.
+                    const hidden = root.hidden; root.hidden = false;
+                    let parent = root, top = null;
+                    for (const link of v.chain) { const n = document.createElement(link.tag); n.className = link.cls; parent.append(n); top ??= n; parent = n; }
+                    const s = getComputedStyle(parent);
+                    out[k] = { root: v.root, chain: v.chain, cls: v.cls, bg: s.backgroundColor, fg: s.color, border: s.borderTopColor };
+                    top?.remove(); root.hidden = hidden;
                 }
                 return out;
                 """, arguments: ["look": projectLook], in: nil, contentWorld: .page)) as? [String: Any] ?? [:]
             let same = ["card", "tray", "state"].allSatisfy { key in
-                guard let a = projectLook[key] as? [String: String], let b = documentLook[key] as? [String: String], !(a["cls"] ?? "").isEmpty else { return false }
-                return a == b
+                guard let a = projectLook[key] as? [String: Any], let b = documentLook[key] as? [String: Any], !(a["cls"] as? String ?? "").isEmpty else { return false }
+                return ["bg", "fg", "border"].allSatisfy { (a[$0] as? String) == (b[$0] as? String) }
             }
             pass = pass && same
             results.append("\(dark ? "dark" : "light"): project \(projectLook) document \(documentLook)")

@@ -309,6 +309,11 @@ final class ProjectSurface: NSView {
         case "copy":
             guard let text = args["text"] as? String else { throw Refusal("Nothing to copy.") }
             platform.copyText(text)
+        case "readClipboard":
+            // A field's own menu pastes through the host, so WebKit shows no paste permission prompt.
+            let text = platform.readText() ?? ""
+            guard text.utf8.count <= Limits.sourceBytes else { throw Refusal("The clipboard text is too long to paste.") }
+            return ["text": text]
         case "openLink":
             // A link in an answer opens in the browser after he confirms it.
             guard let href = args["href"] as? String, let url = URL(string: href), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),

@@ -298,6 +298,7 @@ import Testing
         let prompts = try await server.prompts()
         #expect(prompts.map(\.text) == [CodeReviewSample.expectedAsk(root: "/srv/app"), CodeReviewSample.expectedFollowUp])
         #expect(prompts.map(\.follows) == [nil, first] && prompts.map(\.authored) == [[CodeReviewSample.askText], [CodeReviewSample.followUpText]])
+        #expect(prompts.map(\.code) == [true, true])
         // The same request with other inputs is refused; the identical retry returns its receipt.
         guard case .refused = await client.submitAnnotation(requestId: first, threadId: first, text: "Other", quote: nil, code: question) else {
             Issue.record("Changed inputs were accepted for a known request"); return

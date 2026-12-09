@@ -145,6 +145,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let text: String
         let follows: String?
         let authored: [String]
+        /// The message is about code in a folder, which takes Pi's guidance for code.
+        var code = false
     }
     private struct PendingPrompt {
         var operation: String
@@ -174,6 +176,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         var overall = false
         /// The place and lines of a question about code, which a follow-up repeats until it can refer to them.
         var codeContext: String? = nil
+        /// The thread is about code in a folder: a question or a batch from the project page.
+        var code = false
         var lastRequest: String
         var state: String
         /// The first confirmed request that supplied this thread's context.
@@ -216,12 +220,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     }
 
     private func registerThread(request: String, thread: String, quote: String?, batch: Bool = false, overall: Bool = false,
-                                codeContext: String? = nil) {
+                                codeContext: String? = nil, code: Bool = false) {
         if origins[request] == nil { origins[request] = PromptOrigin(logical: logicalDocument, binding: document) }
         let key = threadKey(thread)
         if threads[key] == nil {
             threads[key] = PromptThread(document: logicalDocument, id: thread, quote: quote, batch: batch, overall: overall,
-                                        codeContext: codeContext, lastRequest: request, state: "sending")
+                                        codeContext: codeContext, code: code, lastRequest: request, state: "sending")
         } else { threads[key]?.lastRequest = request }
         requestThreads[threadKey(request)] = thread
     }
@@ -254,13 +258,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         if thread != nil, code != nil { return .refused("The question thread is not available.") }
         let originalQuote = thread == nil ? quote : thread?.quote
         let codeContext = thread == nil ? code?.context : thread?.codeContext
+        let isCode = thread?.code ?? (code != nil)
         // A later message gives the passage again until a message that gave it reaches the conversation,
         // and then refers to that message.
         let carrier = requestId == threadId ? nil : thread?.contextRequest
         let input = PromptInput(text: text, quote: quote, range: range, authoredRevision: authoredRevision, code: code?.anchor, about: code?.about)
         let authored = [text]
         return await submitPrepared(requestId: requestId, threadId: threadId, inputs: [input], text: text, quote: originalQuote, batch: false,
-                                    codeContext: codeContext) {
+                                    codeContext: codeContext, code: isCode) {
             let revision = authoredRevision.map { "Comment written on revision \($0).\n\n" } ?? ""
             if let carrier {
                 guard let message = Self.followUpMessage(comment: text, batch: thread?.batch == true, overall: thread?.overall == true,
@@ -268,12 +273,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
                       (revision + message).utf8.count <= 32768 else {
                     throw PromptRefusal(detail: codeContext == nil ? "Shorten the comment before sending it." : Self.questionLimit)
                 }
-                return PromptMessage(text: revision + message, follows: carrier, authored: authored)
+                return PromptMessage(text: revision + message, follows: carrier, authored: authored, code: isCode)
             }
             if thread?.batch == true { throw PromptRefusal(detail: "The batch did not reach the conversation. Send the batch first.") }
             if let codeContext {
                 guard let message = Self.codeQuestionMessage(context: codeContext, comment: text) else { throw PromptRefusal(detail: Self.questionLimit) }
-                return PromptMessage(text: message, follows: nil, authored: authored)
+                return PromptMessage(text: message, follows: nil, authored: authored, code: true)
             }
             guard let message = Self.annotationMessage(comment: text, quote: originalQuote, passage: passage(), generation: generation),
                   (revision + message).utf8.count <= 32768 else {
@@ -294,13 +299,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
         let inputs = annotations.map { PromptInput(text: $0.text, quote: $0.quote, range: $0.range, authoredRevision: $0.authoredRevision, code: $0.code?.anchor) }
         let authored = (overall.map { [$0] } ?? []) + inputs.map(\.text)
         return await submitPrepared(requestId: requestId, threadId: threadId, inputs: inputs, overall: overall, authoredRevision: authoredRevision, text: "", quote: nil,
-                                    batch: true) {
+                                    batch: true, code: root != nil) {
             let text = if let root {
                 try Self.codeBatchMessage(annotations, root: root, overall: overall, authoredRevision: authoredRevision)
             } else {
                 try Self.batchMessage(annotations, overall: overall, generation: generation, authoredRevision: authoredRevision)
             }
-            return PromptMessage(text: text, follows: nil, authored: authored)
+            return PromptMessage(text: text, follows: nil, authored: authored, code: root != nil)
         }
     }
 
@@ -328,7 +333,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// `compose` writes the body and link of a first submission. A retry repeats both, even when
     /// the document has changed since; the same request ID with other inputs is refused.
     private func submitPrepared(requestId: String, threadId: String, inputs: [PromptInput], overall: String? = nil, authoredRevision: Int? = nil, text: String,
-                                quote: String?, batch: Bool, codeContext: String? = nil, compose: () throws -> PromptMessage) async -> PromptSubmission {
+                                quote: String?, batch: Bool, codeContext: String? = nil, code: Bool = false, compose: () throws -> PromptMessage) async -> PromptSubmission {
         guard !closed else { return .refused(connectionStatus) }
         guard UUID(uuidString: requestId) != nil, UUID(uuidString: threadId) != nil else {
             return .refused("The conversation connection is not available.")
@@ -385,7 +390,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             pendingPrompt = PendingPrompt(operation: requestId, binding: document, thread: threadId, message: message,
                                           destination: replyDestination, comment: text, quote: quote)
         }
-        registerThread(request: requestId, thread: threadId, quote: quote, batch: batch, overall: overall != nil, codeContext: codeContext)
+        registerThread(request: requestId, thread: threadId, quote: quote, batch: batch, overall: overall != nil, codeContext: codeContext, code: code)
         if let pending = pendingPrompt { await postPrompt(pending, logical: beginSend(pending)) }
         return promptSubmission(key, requestId: requestId)
     }
@@ -954,6 +959,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
             var body = identity(pending.binding); body["operationId"] = pending.operation; body["text"] = pending.message.text
             body["follows"] = pending.message.follows
             body["authored"] = pending.message.authored
+            if pending.message.code { body["code"] = true }
             body["destination"] = pending.destination
             let receipt: PromptReceipt = try await post("prompt", body: body)
             guard bridgePromptResults[key] == nil, self.pending(for: logical)?.operation == pending.operation else { return }

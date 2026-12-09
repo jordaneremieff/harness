@@ -73,7 +73,18 @@ test("the broker binds prompts and unsaved reads to one authenticated conversati
 		]);
 		assert.equal((await post(config, "/prompt", { ...prompt, follows: randomUUID() })).data.status, "rejected");
 		assert.equal((await post(config, "/prompt", { ...prompt, text: "Different" })).data.status, "rejected");
+		assert.equal((await post(config, "/prompt", { ...prompt, code: true })).data.status, "rejected");
 		assert.equal(calls.length, 1);
+		const codeId = randomUUID();
+		assert.equal(
+			(await post(config, "/prompt", { ...prompt, operationId: codeId, code: "yes" })).data.status,
+			"rejected",
+		);
+		assert.equal(
+			(await post(config, "/prompt", { ...prompt, operationId: codeId, code: true })).data.status,
+			"admitted",
+		);
+		assert.equal((calls as LivePrompt[])[1]?.code, true);
 		const read = bridge.execute(handle, { op: "read" });
 		const command = (await post(config, "/poll", { ...pane, after: 0 })).data.command;
 		assert.equal(command.op, "read");
