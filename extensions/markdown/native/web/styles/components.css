@@ -450,7 +450,11 @@
   .thread svg { color: var(--agent); margin-top: 2px; }
 
   /* Notices sit just under the bar, inside the reading column. */
-  .notices { position: absolute; z-index: 5; top: calc(var(--bar-h) + 6px); left: 0; right: 0; display: grid; gap: 6px; padding: 0 12px; pointer-events: none; }
+  /* A stack taller than the pane scrolls, so every notice's actions stay reachable. */
+  .notices {
+    position: absolute; z-index: 5; top: calc(var(--bar-h) + 6px); left: 0; right: 0; display: grid; gap: 6px; padding: 0 12px; pointer-events: none;
+    max-height: calc(100% - var(--bar-h) - 12px); overflow-y: auto; overscroll-behavior: contain;
+  }
   #app:not([data-outline="closed"]) .notices { left: var(--outline-w); }
   @media (width < 1100px) { #app:not([data-outline="closed"]) .notices { left: 0; } }
   .notice {
@@ -458,7 +462,7 @@
     justify-self: center; width: min(var(--measure), 100%);
     display: flex; align-items: center; gap: 10px;
     padding: 8px 8px 8px 10px; border-radius: var(--r-l);
-    font-size: 13.5px; line-height: 1.4; color: var(--ink);
+    font-size: 13.5px; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere;
     background: color-mix(in oklch, var(--tone) 8%, var(--raised));
     box-shadow: 0 0 0 1px color-mix(in oklch, var(--tone) 20%, transparent), var(--shadow);
     --tone: var(--accent);
