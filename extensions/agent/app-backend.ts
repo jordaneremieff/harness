@@ -67,6 +67,7 @@ async function run(args: readonly string[]): Promise<void> {
 		}
 		await Promise.allSettled(pending);
 	} finally {
+		session.unwatch();
 		await controller.close();
 		restoreWarnings();
 	}

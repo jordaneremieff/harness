@@ -76,6 +76,18 @@ conversation; it does not wake the Pi session. Check-ins are not offered, becaus
 such an agent's answer has no session to wake. A directory with undecided project
 trust needs an explicit Trust or Do not trust choice.
 
+After Start, the window holds the new agent's conversation: its messages, tool calls
+and results by name with a short excerpt, the partial answer while it streams, and
+whether it works, idles or waits. A message box sends operator input; "Correct the
+current work" sends it as a steer. Stop requests a stop of the current work. New
+agent returns to the form. Closing the window leaves the agent working. The view
+reads the Agent extension's own observation without becoming the writer: the
+stored transcript first, then live frames from the agent's host at most about seven
+times a second. It shows the last 200 items of what those reads carry; a live frame
+holds a recent window of entries, so earlier messages stay in `/agent`. Thinking is
+not shown. While the host is not live, the view shows the stored transcript, and a
+message restarts the host.
+
 The app follows the [native app update rules](../../docs/conventions/native-app-updates.md):
 interactive starts and `/reload` on macOS compare `<agentDir>/agent-app/AgentApp.app`
 with the loaded sources and install in the background, and the footer cell reads

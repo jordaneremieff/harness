@@ -75,11 +75,23 @@
       </details>
     </form>
 
-    <section id="started" class="sheet" hidden>
-      <div class="card done">
-        <h2 id="started-title">Agent started</h2>
-        <p id="started-text"></p>
-        <div class="actions"><button id="another" type="button">Start another</button><button id="finish" type="button" class="primary">Close</button></div>
+    <section id="session" class="session" hidden aria-label="Agent conversation">
+      <div class="session-head">
+        <div class="who"><strong id="agent-name">Agent</strong><span id="agent-model"></span></div>
+        <span id="agent-state" class="state" role="status"></span>
+        <div class="actions">
+          <button id="stop" type="button" title="Stop the current work">Stop</button>
+          <button id="another" type="button" title="Configure another agent">New agent</button>
+        </div>
+      </div>
+      <p id="receipt" class="receipt"></p>
+      <ol id="transcript" class="transcript" aria-live="polite"></ol>
+      <div class="composer">
+        <textarea id="message" rows="2" placeholder="Message the agent" spellcheck="true"></textarea>
+        <div class="composer-actions">
+          <label class="toggle"><input id="steer" type="checkbox"> Correct the current work</label>
+          <button id="send" type="button" class="primary">Send <kbd>⌘↩</kbd></button>
+        </div>
       </div>
     </section>
   </main>

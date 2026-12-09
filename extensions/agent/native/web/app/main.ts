@@ -1,7 +1,11 @@
+import type { AppConversation, AppItem } from "../../../app-conversation.ts";
 import type { NewAgentDefaults, NewAgentModel } from "../../../new-agent.ts";
 
 type Reply = { ok: boolean; result?: unknown; error?: string };
 type Event = { type: "backend"; json: string } | { type: "disconnected"; reason: string } | { type: "cancel" };
+type BackendEvent =
+	| { event: "conversation"; conversation: AppConversation }
+	| { event: "conversation-error"; sessionId: string; error: string };
 type Handler = { postMessage: (value: unknown) => Promise<unknown> };
 
 const host = window as Window & {
@@ -267,20 +271,108 @@ async function start(): Promise<void> {
 	}
 }
 
+let watching: string | undefined;
+let sending = false;
+let lastConversation: AppConversation | undefined;
+const transcript = id<HTMLOListElement>("transcript");
+const messageBox = id<HTMLTextAreaElement>("message");
+
+/** After a start, the window holds the new agent's conversation. */
 function showStarted(result: { sessionId?: string; text: string }): void {
+	if (!result.sessionId) {
+		setStatus(result.text, "success");
+		return;
+	}
 	form.hidden = true;
 	submit.hidden = true;
-	id("started").hidden = false;
-	id("started-title").textContent = task.value.trim() ? "Agent started" : "Idle agent created";
-	id("started-text").textContent = result.text;
-	setStatus(result.sessionId ? `Agent ${result.sessionId}` : "", "success");
-	id<HTMLButtonElement>("finish").focus();
+	id("session").hidden = false;
+	document.body.dataset.view = "session";
+	id("title").textContent = "Agent";
+	id("receipt").textContent = result.text;
+	id("agent-name").textContent = text("name").value.trim() || task.value.trim().split("\n")[0] || "New agent";
+	watching = result.sessionId;
+	transcript.replaceChildren(el("li", "Opening the conversation…", "earlier"));
+	messageBox.focus();
+	void call("watch", { sessionId: result.sessionId }).catch((error) => {
+		id("receipt").textContent = `The conversation could not be read: ${message(error)}`;
+	});
+}
+
+function itemNode(item: AppItem): HTMLLIElement {
+	const node = el("li", undefined, `item ${item.role}${item.live ? " live" : ""}${item.error ? " error" : ""}`);
+	if (item.role === "tool")
+		node.append(el("b", item.name ?? "tool"), document.createTextNode(item.text ? ` ${item.text}` : ""));
+	else if (item.role === "result")
+		node.textContent = `${item.name ? `${item.name} → ` : ""}${item.text || "(no output)"}`;
+	else node.textContent = item.text;
+	return node;
+}
+
+function renderConversation(conversation: AppConversation): void {
+	if (conversation.sessionId !== watching) return;
+	lastConversation = conversation;
+	const atEnd = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+	const nodes = conversation.items.map(itemNode);
+	if (conversation.earlier) nodes.unshift(el("li", "Earlier messages are in /agent.", "earlier"));
+	if (!conversation.items.length) nodes.push(el("li", "No messages yet.", "earlier"));
+	transcript.replaceChildren(...nodes);
+	if (atEnd) transcript.scrollTop = transcript.scrollHeight;
+	if (conversation.name) id("agent-name").textContent = conversation.name;
+	id("agent-model").textContent = [conversation.model, watching].filter(Boolean).join(" · ");
+	const state = id("agent-state");
+	const live = conversation.availability === "live";
+	state.dataset.busy = String(conversation.busy === true);
+	state.dataset.live = String(live);
+	state.textContent = [
+		conversation.blocked ?? (conversation.busy ? "Working" : live ? "Idle" : "Not live; sending restarts it"),
+		conversation.queued ? `${conversation.queued} queued` : "",
+	]
+		.filter(Boolean)
+		.join(" · ");
+	id<HTMLButtonElement>("stop").disabled = conversation.busy !== true;
+}
+
+async function sendMessage(): Promise<void> {
+	if (!watching || sending || !messageBox.value.trim()) return;
+	sending = true;
+	const button = id<HTMLButtonElement>("send");
+	button.disabled = true;
+	const steer = id<HTMLInputElement>("steer").checked;
+	try {
+		const result = (await call("send", {
+			sessionId: watching,
+			text: messageBox.value,
+			mode: steer ? "steer" : "followUp",
+		})) as { text: string };
+		messageBox.value = "";
+		id("receipt").textContent = result.text;
+	} catch (error) {
+		id("receipt").textContent = `Not sent; your message stays here. ${message(error)}`;
+	} finally {
+		sending = false;
+		button.disabled = false;
+		messageBox.focus();
+	}
+}
+
+async function stopWork(): Promise<void> {
+	if (!watching) return;
+	try {
+		const result = (await call("stop", { sessionId: watching })) as { text: string };
+		id("receipt").textContent = result.text;
+	} catch (error) {
+		id("receipt").textContent = message(error);
+	}
 }
 
 function another(): void {
 	form.hidden = false;
 	submit.hidden = false;
-	id("started").hidden = true;
+	id("session").hidden = true;
+	delete document.body.dataset.view;
+	id("title").textContent = "New agent";
+	watching = undefined;
+	lastConversation = undefined;
 	task.value = "";
 	setStatus("");
 	task.focus();
@@ -303,17 +395,24 @@ function cancel(): void {
 	// The page's Escape key and the window's cancel action can both report one key press.
 	if (performance.now() - lastEscape < 150) return;
 	lastEscape = performance.now();
-	if (form.hidden || !task.value.trim() || armedClose) {
+	const draft = form.hidden ? messageBox.value : task.value;
+	if (!draft.trim() || armedClose) {
 		void close();
 		return;
 	}
 	armedClose = true;
-	setStatus("Press Esc again to close and discard this form.");
+	if (form.hidden) id("receipt").textContent = "Press Esc again to close. The agent keeps working.";
+	else setStatus("Press Esc again to close and discard this form.");
 }
 
 host.agentEvent = (event) => {
 	if (event.type === "cancel") cancel();
-	else if (event.type === "disconnected") {
+	else if (event.type === "backend") {
+		const value = JSON.parse(event.json) as BackendEvent;
+		if (value.event === "conversation") renderConversation(value.conversation);
+		else if (value.event === "conversation-error" && value.sessionId === watching)
+			id("receipt").textContent = `The conversation could not be read: ${value.error}`;
+	} else if (event.type === "disconnected") {
 		defaults = undefined;
 		submit.disabled = true;
 		setStatus(`${event.reason} Close this window and run /agent new again.`, "error");
@@ -361,12 +460,14 @@ form.addEventListener("change", (event) => {
 form.addEventListener("submit", (event) => event.preventDefault());
 submit.addEventListener("click", () => void start());
 id("close").addEventListener("click", () => void close());
-id("finish").addEventListener("click", () => void close());
 id("another").addEventListener("click", another);
+id("send").addEventListener("click", () => void sendMessage());
+id("stop").addEventListener("click", () => void stopWork());
+messageBox.addEventListener("input", () => (armedClose = false));
 document.addEventListener("keydown", (event) => {
-	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !form.hidden) {
+	if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
 		event.preventDefault();
-		void start();
+		void (form.hidden ? sendMessage() : start());
 	} else if (event.key === "Escape") {
 		event.preventDefault();
 		cancel();
@@ -395,7 +496,15 @@ if (check)
 		preview,
 		start,
 		status: () => ({ text: status.textContent, kind: status.className }),
-		started: () => !id("started").hidden,
+		started: () => !id("session").hidden,
+		conversation: () => lastConversation,
+		send: async (value: string, steer = false) => {
+			messageBox.value = value;
+			id<HTMLInputElement>("steer").checked = steer;
+			await sendMessage();
+			return id("receipt").textContent;
+		},
+		stop: stopWork,
 		runs: () => id("runs").textContent,
 		snapshot: (name: string) => call("checkSnapshot", { name }),
 	};

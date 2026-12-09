@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { APP_BOUNDS, appArgv, captureOrigin, openAppPane } from "./app-launch.ts";
+import { appConversation, VIEW_ITEMS } from "./app-conversation.ts";
 import { AppSession, parseAppRequest } from "./app-session.ts";
 import type { NewAgentDefaults } from "./new-agent.ts";
 
@@ -23,6 +24,9 @@ function session(cwd: string, options: { fail?: () => boolean; undecided?: boole
 	const app = new AppSession({
 		controller: {
 			caller: { id: "owner-session", cwd },
+			admit: async () => ({ raw: {}, text: "admitted" }),
+			source: {} as never,
+			manager: {} as never,
 			create: async (input) => {
 				created.push({ spawn: { ...input.request.spawn }, requestId: input.requestId });
 				if (options.fail?.()) throw new Error("quota wall");
@@ -121,4 +125,163 @@ it("the app opens as one float over the invoking tab, with Pi's Node running the
 		input: { version: 1, origin, argv, cwd: "/work", bounds: APP_BOUNDS, label: "New agent" },
 	});
 	assert.equal((await openAppPane({ origin, argv, cwd: "/work" }, async () => ({}))).outcome, "uncertain");
+});
+
+it("a conversation becomes bounded plain items: no thinking, tool calls and results by name, the live tail marked", () => {
+	const entries = [
+		{ id: "1", kind: "pi.user", model: [{ role: "user", content: "Plan it", timestamp: 0 }] },
+		{
+			id: "2",
+			kind: "pi.assistant",
+			model: [
+				{
+					role: "assistant",
+					content: [
+						{ type: "thinking", thinking: "private" },
+						{ type: "text", text: "Reading." },
+						{ type: "toolCall", id: "t", name: "read", arguments: { path: "a.ts" } },
+					],
+				},
+			],
+		},
+		{
+			id: "3",
+			kind: "pi.tool-result",
+			model: [
+				{ role: "toolResult", toolName: "read", content: [{ type: "text", text: "x".repeat(900) }], isError: true },
+			],
+		},
+		{ id: "4", kind: "pi.compaction" },
+	] as never;
+	const conversation = appConversation(
+		"agent-1",
+		{ entries, nextBefore: null },
+		{
+			live: [
+				{ id: "live", kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "Writ" }] }] },
+			],
+			status: { busy: true, name: "Planner", agent: { model: { provider: "p", modelId: "m" } }, unplaced: 2 },
+		} as never,
+		"live",
+	);
+	assert.deepEqual(
+		conversation.items.map((item) => [
+			item.role,
+			item.name,
+			item.text.length > 40 ? item.text.length : item.text,
+			item.error,
+			item.live,
+		]),
+		[
+			["user", undefined, "Plan it", undefined, undefined],
+			["assistant", undefined, "Reading.", undefined, undefined],
+			["tool", "read", '{"path":"a.ts"}', undefined, undefined],
+			["result", "read", 600, true, undefined],
+			["note", undefined, "Context compacted", undefined, undefined],
+			["assistant", undefined, "Writ", undefined, true],
+		],
+	);
+	assert.deepEqual(
+		{ ...conversation, items: undefined },
+		{
+			sessionId: "agent-1",
+			items: undefined,
+			earlier: false,
+			availability: "live",
+			busy: true,
+			name: "Planner",
+			model: "p/m",
+			queued: 2,
+		},
+	);
+	const many = Array.from({ length: VIEW_ITEMS + 5 }, (_, index) => ({
+		id: String(index + 1),
+		kind: "pi.user",
+		model: [{ role: "user", content: `m${index}` }],
+	})) as never;
+	const bounded = appConversation("agent-1", { entries: many, nextBefore: null }, undefined, "unavailable");
+	assert.equal(bounded.items.length, VIEW_ITEMS);
+	assert.equal(bounded.earlier, true);
+	assert.equal(bounded.items.at(-1)?.text, `m${VIEW_ITEMS + 4}`);
+});
+
+it("watch emits the stored transcript, then live changes; send and stop act on the watched agent", async () => {
+	const cwd = mkdtempSync(join(tmpdir(), "agent-app-"));
+	try {
+		const listeners = new Set<() => void>();
+		let frame: unknown;
+		let availability: string | undefined;
+		const calls: unknown[] = [];
+		const lines: Array<Record<string, unknown>> = [];
+		const app = new AppSession({
+			controller: {
+				caller: { id: "owner-session", cwd },
+				create: async () => ({ text: "" }),
+				admit: async (id, text, mode) => {
+					calls.push(["admit", id, text, mode]);
+					return { raw: {}, text: "Input admitted" };
+				},
+				source: {
+					select: (id: string) => calls.push(["select", id]),
+					subscribe: (listener: () => void) => {
+						listeners.add(listener);
+						return () => listeners.delete(listener);
+					},
+					frame: () => frame,
+					availability: () => (availability ? { state: availability, at: "" } : undefined),
+					snapshot: async () => ({
+						entries: [{ id: "1", kind: "pi.user", model: [{ role: "user", content: "stored" }] }],
+						partial: false,
+						revision: "r",
+						nextBefore: null,
+					}),
+					refresh: (id: string) => calls.push(["refresh", id]),
+				} as never,
+				manager: { control: async (method: string, input: unknown) => calls.push([method, input]) } as never,
+			},
+			creation: { trustUndecided: () => false },
+			defaults: async () => defaults(cwd),
+			owner: "owner-session",
+			write: (message) => lines.push(message),
+		});
+		await app.handle(JSON.stringify({ id: 1, op: "watch", sessionId: "agent-1" }));
+		const events = () =>
+			lines.filter((line) => line.event === "conversation") as Array<{
+				conversation: { items: Array<{ text: string }> };
+			}>;
+		assert.deepEqual(
+			events()[0]?.conversation.items.map((item) => item.text),
+			["stored"],
+		);
+		frame = {
+			entries: [{ id: "1", kind: "pi.user", model: [{ role: "user", content: "live entry" }] }],
+			live: [],
+			nextBefore: null,
+			status: { busy: true },
+		};
+		availability = "live";
+		for (const listener of listeners) listener();
+		for (const listener of listeners) listener();
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		assert.equal(events().length, 2, "changes inside one interval emit once");
+		assert.deepEqual(
+			events()[1]?.conversation.items.map((item) => item.text),
+			["live entry"],
+		);
+		await app.handle(JSON.stringify({ id: 2, op: "send", sessionId: "agent-1", text: "more", mode: "steer" }));
+		assert.deepEqual(lines.at(-1), { id: 2, ok: true, result: { text: "Input admitted" } });
+		await app.handle(JSON.stringify({ id: 3, op: "send", sessionId: "agent-1", text: "  " }));
+		assert.deepEqual(lines.at(-1), { id: 3, ok: false, error: "Write a message first." });
+		await app.handle(JSON.stringify({ id: 4, op: "stop", sessionId: "agent-1" }));
+		assert.deepEqual(calls, [
+			["select", "agent-1"],
+			["admit", "agent-1", "more", "steer"],
+			["refresh", "agent-1"],
+			["abort", { sessionId: "agent-1" }],
+		]);
+		app.unwatch();
+		assert.equal(listeners.size, 0);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
 });
