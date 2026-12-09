@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 import type { JsonValue } from "./view-model.ts";
 import type { ToolDisplayLookup } from "./tool-display.ts";
 import type { DashboardOperations, DashboardResult } from "./dashboard.ts";
-import type { NewAgentDefaults, NewAgentRequest } from "./new-agent.ts";
 import type { EffortAwareness } from "./effort-awareness.ts";
 import type { AgentObservationSource } from "./agent-observation.ts";
 import type { AgentFormHost, ActionResult } from "./agent-forms.ts";
@@ -21,7 +20,6 @@ import { plainLine } from "./view-text.ts";
 interface DashboardRuntime {
 	readonly showAgentDashboard: typeof import("./dashboard.ts").showAgentDashboard;
 	readonly showAgentCommandReport: typeof import("./dashboard.ts").showAgentCommandReport;
-	readonly showNewAgentForm: typeof import("./dashboard.ts").showNewAgentForm;
 	readonly dashboardSessionState: typeof import("./dashboard-state.ts").dashboardSessionState;
 	readonly readAgentBranch: typeof import("./agent-git.ts").readAgentBranch;
 }
@@ -35,7 +33,6 @@ function loadDashboardRuntime(): Promise<DashboardRuntime> {
 	]).then(([dashboard, state, git]) => ({
 		showAgentDashboard: dashboard.showAgentDashboard,
 		showAgentCommandReport: dashboard.showAgentCommandReport,
-		showNewAgentForm: dashboard.showNewAgentForm,
 		dashboardSessionState: state.dashboardSessionState,
 		readAgentBranch: git.readAgentBranch,
 	}));
@@ -71,23 +68,12 @@ export interface AgentViewWiring {
 		ctx: ExtensionContext,
 		signal?: AbortSignal,
 	): Promise<unknown>;
-	newAgent(
-		request: NewAgentRequest,
-		ctx: ExtensionContext,
-		onCreated: (row: AgentConversationSummary) => void,
-	): Promise<AgentActionOutcome>;
-	newDefaults(ctx: ExtensionContext): NewAgentDefaults;
-	/** Open the New agent app over this pane where the host offers one; a fallback opens the terminal form. */
-	openApp?(ctx: ExtensionContext): Promise<AppOpening>;
+	/**
+	 * Open the Agent app over this pane. The answer is the notice to show; a reason the app cannot
+	 * open is thrown, and nothing else opens in its place.
+	 */
+	openApp(ctx: ExtensionContext): Promise<{ readonly text: string; readonly level: "info" | "warning" }>;
 }
-
-/** The app opened (or Rex reported an uncertain opening, which must not be retried), or the terminal form serves. */
-export type AppOpening =
-	| { readonly kind: "opened"; readonly text: string; readonly level: "info" | "warning" }
-	| { readonly kind: "fallback"; readonly text?: string };
-
-/** `/agent new --terminal` keeps the form in the terminal, for clients that cannot show the Mac app. */
-const TERMINAL_FLAG = "--terminal";
 
 /** Actions whose form opens in the work view when a TUI command names a target without its other arguments. */
 const VIEW_ACTIONS = new Set([
@@ -403,8 +389,6 @@ export function createAgentCommand(
 					const receipt = typeof result === "string" ? result : result?.text;
 					return { text: receipt ?? "Message admitted", sessionId: id };
 				},
-				newAgent: ({ onCreated, request }) => wiring.newAgent(request, ctx, onCreated),
-				newDefaults: () => wiring.newDefaults(ctx),
 				forms: formsHost(ctx, state),
 				panels: panels(ctx),
 			};
@@ -422,42 +406,20 @@ export function createAgentCommand(
 			dashboardOpen = false;
 		}
 	};
-	/** True when the app opened (or may have); a fallback notice explains why the terminal form opens. */
-	const openedApp = async (ctx: ExtensionContext): Promise<boolean> => {
-		if (!wiring.openApp) return false;
-		const opening = await wiring.openApp(ctx);
-		if (opening.kind === "opened") ctx.ui.notify(opening.text, opening.level);
-		else if (opening.text) ctx.ui.notify(opening.text, "info");
-		return opening.kind === "opened";
-	};
-	/** The New conversation form alone, with the drafts and defaults the work view's New form uses. */
-	const openNewForm = async (ctx: ExtensionContext, terminalOnly = false): Promise<void> => {
-		if (!ctx.hasUI || dashboardOpen) return;
-		// The guard covers the app's opening too, so a repeated command opens one window.
-		dashboardOpen = true;
-		try {
-			if (!terminalOnly && (await openedApp(ctx))) return;
-			const { showNewAgentForm, dashboardSessionState } = await loadDashboardRuntime();
-			const state = dashboardSessionState(ctx.sessionManager.getSessionId(), preferences?.load);
-			await showNewAgentForm({
-				ctx,
-				defaults: wiring.newDefaults(ctx),
-				draft: state.newAgent,
-				start: (request) => wiring.newAgent(request, ctx, () => {}),
-			});
-		} finally {
-			dashboardOpen = false;
-		}
-	};
-	/** The flag selects where the form opens; with a task it is no part of that task. */
+	let appOpening = false;
+	/** `/agent new` alone opens the Agent app; with a task it starts the agent with the defaults. */
 	const dispatchNew = async (action: AgentCommandAction, args: string[], ctx: ExtensionContext) => {
-		const terminal = args[0] === TERMINAL_FLAG;
-		const task = terminal ? args.slice(1) : args;
-		if (ctx.mode === "tui" && !task.length) {
-			await openNewForm(ctx, terminal);
+		if (args.length) return executeAgentAction(action, args, ctx);
+		// A repeated command while one opening runs opens one window.
+		if (appOpening) return undefined;
+		appOpening = true;
+		try {
+			const opened = await wiring.openApp(ctx);
+			ctx.ui.notify(opened.text, opened.level);
 			return undefined;
+		} finally {
+			appOpening = false;
 		}
-		return executeAgentAction(action, task, ctx);
 	};
 	/** Help, an action's result text, or a form in the work view when a TUI command names only its target. */
 	const dispatch = async (name: string, args: string[], ctx: ExtensionContext) => {

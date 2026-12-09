@@ -35,11 +35,9 @@ import { ordinaryReportedUsage } from "./agent-usage.ts";
 import { appendProviderBlockReceipt, PROVIDER_BLOCK_SECTION, ProviderBlockNotes } from "./provider-block-notes.ts";
 import { OrdinaryProviderBlockWindow } from "./provider-window-ordinary.ts";
 import { checkInMinutes } from "./check-in-options.ts";
-import type { WorkingAgent } from "./footer.ts";
-import { workingKey, workingLines } from "./working-widget.ts";
-import { SPAWN_CHECK_IN, SPAWN_CREATION_KEYS, SPAWN_FIELDS, SpawnParameters, newAgentDefaults } from "./new-agent.ts";
+import { SPAWN_CHECK_IN, SPAWN_CREATION_KEYS, SPAWN_FIELDS, SpawnParameters } from "./new-agent.ts";
 import { CollaborationParams } from "./collaboration-contract.ts";
-import { createAgentCommand, type AgentCommandAction, type AppOpening } from "./command.ts";
+import { createAgentCommand, type AgentCommandAction } from "./command.ts";
 import { THINKING_LEVELS, isThinkingLevel, missingModelMessage, parseConfigurationArguments } from "./configuration.ts";
 import { TIMER_DEADLINE_DESCRIPTION, TIMER_HOST_BOUNDARY } from "./timer-input.ts";
 import {
@@ -785,10 +783,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		);
 	});
 	let agentFigures = "";
-	/** "Agent app update" while the app's background install runs, beside the figures. */
-	let appUpdateText: string | undefined;
-	let workingAgents: readonly WorkingAgent[] = [];
-	let shownWorking = workingKey([]);
 	/** Agents in this session's scope that need intervention, with the sent-work targets they serve. */
 	let stuckAgents: ReadonlySet<string> = new Set();
 	const initialPreferences = readPreferenceViews();
@@ -824,36 +818,20 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 	 * waits on an agent that needs intervention, and a hollow grey dot when no work is out. The cell stays while the
 	 * session has agents or work out; only the interactive terminal draws colour.
 	 */
-	/** Above the editor, while agents of this session's tree work: one line per working agent. */
-	const showWorking = (ctx: ExtensionContext) => {
-		if (ctx.mode !== "tui") return;
-		const key = workingKey(workingAgents);
-		if (key === shownWorking) return;
-		shownWorking = key;
-		const agents = workingAgents;
-		ctx.ui.setWidget(
-			"agent",
-			agents.length
-				? (_tui, theme) => ({ render: (width) => workingLines(agents, width, theme), invalidate() {} })
-				: undefined,
-		);
-	};
 	const showAgentCell = (ctx: ExtensionContext) => {
 		if (unregistered) return;
 		// Over a retained manager of another protocol, agent events change nothing, the footer included.
 		const retained = owners.managers.get(sessionsRoot());
 		if (retained !== undefined && retained.managerProtocol !== MANAGER_PROTOCOL) return;
-		showWorking(ctx);
 		const sessionId = ctx.sessionManager.getSessionId();
 		const out = workOut(sessionId);
-		const update = appUpdateText ? ` · ${appUpdateText}` : "";
 		if (!agentFigures && !out) {
-			ctx.ui.setStatus("agent", appUpdateText);
+			ctx.ui.setStatus("agent", undefined);
 			return;
 		}
 		const glyph = out ? "●" : "○";
 		const mark = ctx.mode === "tui" ? ctx.ui.theme.fg(dotColour(sessionId, out), glyph) : glyph;
-		ctx.ui.setStatus("agent", `${mark} ${agentFigures || "agents"}${update}`);
+		ctx.ui.setStatus("agent", `${mark} ${agentFigures || "agents"}`);
 	};
 	/** A scheduled send is open from its schedule until the result of its delivery, which carries the same request ID. */
 	const recordScheduledSend = (ctx: ExtensionContext, outcome: unknown, requestId: string): void => {
@@ -1421,7 +1399,7 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			name: "new",
 			description: "Start a new Durable agent",
 			args: [{ name: "task", rest: true, optional: true }],
-			help: "In the TUI, /agent new alone opens the Agent app over the Rex tab on macOS, or the terminal form elsewhere; /agent new --terminal always opens the terminal form. Both offer every agent_spawn option. With a task, the agent starts at once in your current directory with the machine default preset. Its host survives this primary process.",
+			help: "Alone, /agent new opens the Agent app over this Rex tab on macOS, with every agent_spawn option. With a task, the agent starts at once in your current directory with the machine default preset. Its host survives this primary process.",
 			run: async (args, ctx, onCreated) => {
 				requireRegistration();
 				const prompt = args.join(" ") || undefined;
@@ -1726,41 +1704,21 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		cards.agent_reset,
 	);
 	const agentAppPath = () => join(process.env.PI_AGENT_DIR ?? getAgentDir(), "agent-app", "AgentApp.app");
-	let appUpdater: import("./app-update.ts").AgentAppUpdater | undefined;
-	const updateAgentApp = async (ctx: ExtensionContext, explicit: boolean) => {
-		const { AgentAppUpdater } = await import("./app-update.ts");
-		appUpdater ??= new AgentAppUpdater();
-		await appUpdater.check(
-			agentAppPath(),
-			{
-				notify: (text, level) => ctx.ui.notify(text, level),
-				status: (text) => {
-					appUpdateText = text;
-					showAgentCell(ctx);
-				},
-			},
-			explicit,
-		);
-	};
-	/** The Mac app over this Rex tab; anything that keeps it from opening leaves the terminal form. */
-	const openAgentApp = async (ctx: ExtensionContext): Promise<AppOpening> => {
-		if (process.platform !== "darwin") return { kind: "fallback" };
+	/** The Agent app over this Rex tab. Anything that keeps it from opening is the command's refusal. */
+	const openAgentApp = async (ctx: ExtensionContext) => {
+		if (process.platform !== "darwin") throw new Error("The Agent app runs only on macOS.");
 		requireRegistration();
 		const [{ readAgentAppBuild }, launch] = await Promise.all([
 			import("./native/build.mts"),
 			import("./app-launch.ts"),
 		]);
-		// Outside a verified Rex pane the terminal form serves; the app's build is not involved.
 		const origin = await launch.captureOrigin();
-		if (!origin) return { kind: "fallback" };
+		if (!origin) throw new Error("The Agent app opens over a Rex pane; run /agent new from Pi in Rex.");
 		const app = agentAppPath();
-		if (!(await readAgentAppBuild(app))) {
-			void updateAgentApp(ctx, true);
-			return {
-				kind: "fallback",
-				text: "The Agent app is not built yet; its build started. The terminal form opens this time.",
-			};
-		}
+		if (!(await readAgentAppBuild(app)))
+			throw new Error(
+				`The Agent app is not installed at ${app}. Activation installs it; to install it now, run node ${launch.appBuildScript} install.`,
+			);
 		const result = await launch.openAppPane({
 			origin,
 			argv: launch.appArgv(app, {
@@ -1772,14 +1730,10 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			cwd: ctx.cwd,
 		});
 		if (result.outcome === "created")
-			return {
-				kind: "opened",
-				text: "Opened the New agent window over this tab. On a terminal-only client, use /agent new --terminal.",
-				level: "info",
-			};
-		// An uncertain opening may still show a window, so the form does not open beside it.
-		if (result.outcome === "uncertain") return { kind: "opened", text: result.detail, level: "warning" };
-		return { kind: "fallback", text: `${result.detail} The terminal form opens instead.` };
+			return { text: "Opened the New agent window over this tab.", level: "info" as const };
+		// An uncertain opening may still show a window; it is reported, never retried.
+		if (result.outcome === "uncertain") return { text: result.detail, level: "warning" as const };
+		throw new Error(result.detail);
 	};
 	const command = createAgentCommand(
 		actions,
@@ -1795,36 +1749,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			schedule: async (input, ctx) =>
 				scheduleAgentInput({ control: (method, params) => control(method, params, ctx), label: agentLabel }, input),
 			control,
-			newAgent: async (request, ctx, onCreated) => {
-				requireRegistration();
-				const prompt = typeof request.spawn.prompt === "string" ? request.spawn.prompt : undefined;
-				const created = (await getManager().spawn(
-					{
-						...request.spawn,
-						origin: "operator",
-						...(request.requestId === undefined ? {} : { requestId: `operator-new:${request.requestId}` }),
-					},
-					caller(ctx, pi),
-					onCreated,
-				)) as { sessionId: string; cwd?: string; status?: { name?: string } };
-				const label = agentDisplayName({
-					id: created.sessionId,
-					name: created.status?.name,
-					firstMessage: request.brief ? undefined : prompt,
-				});
-				const place = basename(created.cwd ?? ctx.cwd);
-				return outcome(
-					prompt === undefined ? `Created idle agent “${label}” in ${place}` : `Started agent “${label}” in ${place}`,
-					created.sessionId,
-				);
-			},
-			newDefaults: (ctx) =>
-				newAgentDefaults(refreshPreferences(ctx), {
-					cwd: ctx.cwd,
-					ownership: "The answer to the task comes back to this session, as with agent_spawn.",
-					models: ctx.modelRegistry.getAvailable(),
-					checkInMinutes: checkInMinutes(undefined, "operator"),
-				}),
 			openApp: (ctx) => openAgentApp(ctx),
 		},
 		(input, ctx) => collaborate({ ...input, origin: "operator" }, ctx),
@@ -1865,8 +1789,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 		const retained = ctx.sessionManager.getEntries();
 		const optedOut = retained.some((entry) => entry.type === "custom" && entry.customType === UNREGISTERED_ENTRY);
 		unregistered = optedOut || pi.getFlag(UNREGISTERED_FLAG) === true;
-		workingAgents = [];
-		showWorking(ctx);
 		if (unregistered) {
 			if (!optedOut) pi.appendEntry(UNREGISTERED_ENTRY);
 			ctx.ui.setStatus("agent", undefined);
@@ -1881,12 +1803,6 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 			return;
 		}
 		operatorProvenance.bind(ctx);
-		if (
-			ctx.mode === "tui" &&
-			process.platform === "darwin" &&
-			(event.reason === "startup" || event.reason === "reload")
-		)
-			void updateAgentApp(ctx, false).catch(() => {});
 		await startPrimary(ctx, event.reason, retained);
 	});
 	async function startPrimary(
@@ -2025,10 +1941,9 @@ export function registerOrdinaryAgentExtension(pi: ExtensionAPI, originalEntrypo
 				continuity.delivered(sessionId, deliveredResults(details));
 				showAgentCell(ctx);
 			},
-			status: (text, stuck, working) => {
+			status: (text, stuck) => {
 				agentFigures = text ?? "";
 				stuckAgents = new Set(stuck);
-				workingAgents = working ?? [];
 				showAgentCell(ctx);
 			},
 			promptTrust: (cwd) => (ctx.hasUI ? promptProjectTrust(cwd, ctx.ui) : Promise.resolve(undefined)),

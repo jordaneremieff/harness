@@ -82,8 +82,6 @@ import { AgentBranchCache, type AgentBranchReader } from "./agent-git.ts";
 import type { AgentModelInfo } from "./agent-footer.ts";
 import { DashboardRelations, relationIdentity, type ReadRelationLineage } from "./dashboard-relations.ts";
 import { actionView, type ActionResult, type AgentFormHost } from "./agent-forms.ts";
-import { newAgentForm } from "./new-agent-form.ts";
-import type { NewAgentDefaults, NewAgentInput, NewAgentRequest } from "./new-agent.ts";
 import { readWork, WorkView, type WorkSource } from "./agent-work-view.ts";
 import { createObservationPump, type ObservationClock, type ObservationPump } from "./observation-pump.ts";
 
@@ -92,8 +90,6 @@ export interface DashboardResult {
 	receipt?: string;
 	sessionId?: string;
 }
-
-export type { NewAgentDefaults, NewAgentInput } from "./new-agent.ts";
 
 export interface DashboardOperations {
 	toolDisplay?: (name: string) => ToolRenderers | undefined;
@@ -110,10 +106,6 @@ export interface DashboardOperations {
 	readLineage?: ReadRelationLineage;
 	submit(input: { id: string; text: string; mode: "steer" | "followUp" }): Promise<DashboardResult>;
 	submissionFailure?(input: { id: string; text: string; mode: "steer" | "followUp" }, error: unknown): string;
-	newAgent?(input: NewAgentInput): Promise<DashboardResult>;
-	newDefaults?(): NewAgentDefaults;
-	/** Why New is unavailable on this host, when it is. */
-	readonly newUnavailable?: string;
 	/** The forms host for one captured target. */
 	forms(target: AgentConversationSummary): AgentFormHost;
 	/** Owner views the target's live host advertises, bound to that target. */
@@ -171,7 +163,7 @@ function helpLines(framed: boolean): string[] {
 		...(framed
 			? ["z gives the view most of the window, and again its usual share below the conversation above it."]
 			: []),
-		"n starts a new conversation; ? shows this help.",
+		"/agent new starts a new agent; ? shows this help.",
 		"",
 		"List",
 		"Up and Down select; Home and End go to the first and last agent. Tab focuses the conversation for reading.",
@@ -849,7 +841,7 @@ export class AgentDashboard implements Component, Focusable {
 	/** Selection reads passively: it never starts a host and never moves a draft between agents. */
 	private select(row: AgentConversationSummary): void {
 		this.newerIntent();
-		if (this.inspector && this.inspector.target !== row.id && this.inspector.target !== "new") this.closeInspector();
+		if (this.inspector && this.inspector.target !== row.id) this.closeInspector();
 		this.selectedMark = rosterMark(row);
 		this.saveConsole();
 		this.console?.dispose();
@@ -930,8 +922,7 @@ export class AgentDashboard implements Component, Focusable {
 	 * Help, Threads and Efforts need no selection.
 	 */
 	openNamedAction(name: string): void {
-		if (name === "new") this.openNew();
-		else if (name === "help") this.openHelp();
+		if (name === "help") this.openHelp();
 		else if (name === "threads") this.openThreads();
 		else if (name === "efforts") this.openEfforts();
 		else if (!this.console) this.pendingAction = name;
@@ -1545,84 +1536,6 @@ export class AgentDashboard implements Component, Focusable {
 		return false;
 	}
 
-	private newDefaults(): NewAgentDefaults | undefined {
-		try {
-			return this.operations.newDefaults?.();
-		} catch (error) {
-			this.show(
-				`New conversation defaults could not be read: ${error instanceof Error ? error.message : String(error)}`,
-				"error",
-			);
-			return undefined;
-		}
-	}
-
-	private openNew(): void {
-		const newAgent = this.operations.newAgent;
-		if (!newAgent) {
-			this.show(this.operations.newUnavailable ?? "New conversation is unavailable here", "warning");
-			return;
-		}
-		const defaults = this.newDefaults();
-		if (!defaults) return;
-		this.closeInspector();
-		const draft = this.state.newAgent;
-		const open = (view: ViewHost) =>
-			newAgentForm({ defaults, draft, host: view, submit: (request) => this.startAgent(newAgent, request) });
-		this.openInspector("New conversation", open, { id: "new", label: "New conversation" });
-	}
-
-	private async startAgent(newAgent: NonNullable<DashboardOperations["newAgent"]>, request: NewAgentRequest) {
-		const submitted = this.state.newAgent;
-		// The creation keeps the view only while this form and this intent still own it.
-		const intent = this.intent;
-		const form = this.inspector?.frame;
-		let created: string | undefined;
-		const before = this.state.selected;
-		const result = await newAgent({
-			request,
-			onCreated: (row) => {
-				if (this.closed) return;
-				created = row.id;
-				// The created record stays addressable whether or not this creation still owns the view.
-				if (this.page)
-					this.page = { ...this.page, rows: [...this.page.rows.filter((item) => item.id !== row.id), row] };
-				if (!this.creationIsCurrent(intent, form)) return;
-				this.allAgents = true;
-				this.rows = [...this.rows.filter((item) => item.id !== row.id), row];
-				this.state.selected = row.id;
-				this.select(row);
-				this.snapshot = { entries: [], partial: false, revision: "starting", nextBefore: null };
-				this.setConversation();
-				if (this.console) this.console.status = "Starting…";
-				this.redraw();
-			},
-		});
-		// Only the draft this submission carried is cleared; a draft started since stays.
-		if (this.state.newAgent === submitted) this.state.newAgent = {};
-		const id = result.sessionId ?? created;
-		if (!this.closed && id) {
-			// The new conversation keeps the selection only while the operator has not chosen another.
-			if (this.state.selected === (created ?? before)) this.state.selected = id;
-			const state = agentState(this.state, id);
-			state.receipt = plainLine(result.text);
-			notifyAgentState(state);
-			void this.refreshRoster();
-		}
-		return { close: true, notice: { text: result.text, kind: "success" as const } };
-	}
-
-	/** A created conversation takes the selection only while its own form still owns the view. */
-	private creationIsCurrent(intent: number, form: Inspector | undefined): boolean {
-		return (
-			!this.closed &&
-			this.surface === "work" &&
-			this.intent === intent &&
-			form !== undefined &&
-			this.inspector?.frame === form
-		);
-	}
-
 	// --- full-surface views --------------------------------------------------
 
 	private openEfforts(): void {
@@ -2037,16 +1950,7 @@ export class AgentDashboard implements Component, Focusable {
 
 	/** Keys of the agents view that need no selection: new, scope, the other tabs, filters, layout and help. */
 	private viewActions(): Action[] {
-		const actions: Action[] = [
-			{
-				id: "new",
-				label: "New conversation",
-				key: "n",
-				short: "new",
-				disabled: this.operations.newAgent ? undefined : (this.operations.newUnavailable ?? "Unavailable here"),
-				run: () => this.openNew(),
-			},
-		];
+		const actions: Action[] = [];
 		actions.push(...this.surfaceActions());
 		if (!this.activityOnly && (this.errorsOnly || this.rows.some(listReason)))
 			actions.push({
@@ -2368,7 +2272,6 @@ export class AgentDashboard implements Component, Focusable {
 	private listEnter(): void {
 		if (this.loadMore) this.loadMoreAgents();
 		else if (this.console) this.region = this.listAlone ? "conversation" : "composer";
-		else if (this.emptyStore()) this.openNew();
 	}
 
 	/** The attached terminal: Escape never detaches there; its exit key does. */
@@ -2452,10 +2355,6 @@ export class AgentDashboard implements Component, Focusable {
 		const cursor = this.page?.coverage.nextCursor ?? undefined;
 		this.rosterNotice = "Loading more agents…";
 		queueMicrotask(() => void this.refreshRoster(cursor));
-	}
-
-	private emptyStore(): boolean {
-		return Boolean(this.page?.coverage.complete && !this.page.rows.length && !this.state.filter);
 	}
 
 	private wheelConversation(delta: number): void {
@@ -2760,15 +2659,7 @@ export class AgentDashboard implements Component, Focusable {
 
 	private listControls(): Control[] {
 		const controls = [this.hint(["up", "down"], "select", 0)];
-		const enter = this.loadMore
-			? "load more"
-			: this.console
-				? this.listAlone
-					? "read"
-					: "message"
-				: this.emptyStore() && this.operations.newAgent
-					? "new"
-					: undefined;
+		const enter = this.loadMore ? "load more" : this.console ? (this.listAlone ? "read" : "message") : undefined;
 		if (enter) controls.push(this.hint(["enter"], enter, 1));
 		if (this.console && !this.listAlone) controls.push(this.hint(["tab"], "read", 1));
 		controls.push(this.hint(["/"], "find", 1));
@@ -3041,7 +2932,7 @@ export class AgentDashboard implements Component, Focusable {
 				: `No agent matches ${query}.`;
 		}
 		if (related) return "No related agents in the loaded list. All shows every loaded agent.";
-		return incomplete ? "The agent list is incomplete." : "No agents yet. New conversation starts one.";
+		return incomplete ? "The agent list is incomplete." : "No agents yet. /agent new starts one.";
 	}
 
 	/** Why the error filter or the running-work tab leaves the list empty, and the way back. */
@@ -3136,7 +3027,7 @@ export class AgentDashboard implements Component, Focusable {
 			theme.bold("No conversation selected"),
 			"",
 			this.rows.length ? "Select an agent in the list to read its conversation." : "No agent is shown yet.",
-			this.operations.newAgent ? "n starts a new conversation." : (this.operations.newUnavailable ?? ""),
+			"/agent new starts one.",
 		];
 		this.geometry = {
 			...this.geometry,
@@ -3518,42 +3409,6 @@ export async function showAgentDashboard(input: {
 		if (input.action) view.openNamedAction(input.action);
 		return view;
 	});
-}
-
-/**
- * The New conversation form alone in the editor slot: it needs no work view, so it fits a phone-width
- * terminal. A start closes it and reports the receipt; a refusal keeps every field.
- */
-export async function showNewAgentForm(input: {
-	ctx: ExtensionContext;
-	defaults: NewAgentDefaults;
-	draft: Record<string, string>;
-	start(request: NewAgentRequest): Promise<{ text: string }>;
-}): Promise<void> {
-	const { ctx, draft } = input;
-	await ctx.ui.custom<void>(
-		(tui, theme, _keys, done) =>
-			new Inspector({
-				theme,
-				target: { id: "new", label: "New conversation" },
-				title: "New conversation",
-				open: (host) =>
-					newAgentForm({
-						defaults: input.defaults,
-						draft,
-						host,
-						submit: async (request) => {
-							const result = await input.start(request);
-							for (const key of Object.keys(draft)) delete draft[key];
-							ctx.ui.notify(plainLine(result.text), "info");
-							return { close: true };
-						},
-					}),
-				rows: () => Math.max(10, tui.terminal.rows - 4),
-				requestRender: () => tui.requestRender(),
-				close: () => done(),
-			}),
-	);
 }
 
 /** Use the editor slot for a local report. Nothing is sent to chat or retained as a message. */

@@ -144,7 +144,9 @@ unrelated restarts or store conversion.
    - Copy the affected store.
 4. **Switch.**
    `node scripts/activate.mts --expect ../harness.releases/<active> ../harness.releases/<name>`
-   replaces the harness package entry in Pi's global settings in one read,
+   first installs the release's Agent app from the snapshot on macOS (a failed
+   install stops it before the switch), then replaces the harness package entry
+   in Pi's global settings in one read,
    check, and write under Pi's own settings lock. Every other setting stays
    byte-equal. The script refuses unless the new snapshot is the root of a
    Git work tree, its commit is reachable from `refs/heads/main` of its own

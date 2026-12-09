@@ -116,10 +116,6 @@ function setup(width = 100, height = 30) {
 			controls.push("submit");
 			return { text: "wrong" };
 		},
-		newAgent: async () => {
-			controls.push("new");
-			return { text: "wrong" };
-		},
 	});
 	return { ...f, messages, controls, current, reads: () => reads, notify: () => notify() };
 }
@@ -375,8 +371,7 @@ it("the command adapter binds effort reads and operator messages to the unchange
 		timers: async () => [],
 		schedule: async () => ({ text: "scheduled" }),
 		control: async () => ({}),
-		newAgent: async () => ({ text: "created" }),
-		newDefaults: () => ({ cwd: "/work", presets: [], ownership: "", checkInMinutes: 0 }),
+		openApp: async () => ({ text: "opened", level: "info" as const }),
 	};
 	const command = createAgentCommand(
 		[],
@@ -1023,10 +1018,6 @@ it("explicit effort observation fires no message or agent control and keeps sele
 		},
 		submit: async () => {
 			controls.push("submit");
-			return { text: "wrong" };
-		},
-		newAgent: async () => {
-			controls.push("new");
 			return { text: "wrong" };
 		},
 	});

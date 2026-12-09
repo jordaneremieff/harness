@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -30,13 +30,7 @@ import { type Choice, Form } from "./view-form.ts";
 import { plainLine } from "./view-text.ts";
 import { AgentManager, type AgentCaller } from "./manager.ts";
 import { createAgentObservationSource, type AgentObservationSource } from "./agent-observation.ts";
-import {
-	AgentDashboard,
-	type DashboardOperations,
-	type DashboardResult,
-	type NewAgentDefaults,
-	type NewAgentInput,
-} from "./dashboard.ts";
+import { AgentDashboard, type DashboardOperations, type DashboardResult } from "./dashboard.ts";
 import {
 	agentState,
 	createDashboardState,
@@ -54,8 +48,8 @@ import type { AgentConversationSummary } from "./dashboard-types.ts";
 import { readAgentBranch } from "./agent-git.ts";
 import { admittedResult } from "./result-reference.ts";
 import { agentDisplayName } from "./action-outcome.ts";
-import { readAgentPreferences, type PreferenceCatalog } from "./agent-preferences.ts";
-import { newAgentDefaults } from "./new-agent.ts";
+import type { PreferenceCatalog } from "./agent-preferences.ts";
+import type { NewAgentInput } from "./new-agent.ts";
 import { isThinkingLevel, missingModelMessage, type ConfigurationPatch } from "./configuration.ts";
 import {
 	cancelAgentTimer,
@@ -604,7 +598,6 @@ export class TerminalScreen implements Component {
 	private reportedDisplay = noDisplayModules;
 	private dismissDisplayNotice?: () => void;
 	private readonly drafts = new Map<string, ProfileDraft>();
-	private creationId = randomUUID();
 	private disposed = false;
 	private readonly keys: KeybindingsManager;
 
@@ -643,9 +636,6 @@ export class TerminalScreen implements Component {
 				return { text: receipt.text, receipt: receipt.text };
 			},
 			submissionFailure: (input, error) => controller.failureReceipt(input.id, error),
-			newAgent: controller.creation && manager.spawn ? (input) => this.create(input) : undefined,
-			newDefaults: () => this.newDefaults(),
-			newUnavailable: "Creation needs the configured model catalogue, which this terminal could not load.",
 			forms: (target) => terminalForms(controller, this.drafts, target),
 			panels: async (target) => {
 				if (controller.selected !== target.id) controller.select(target.id);
@@ -675,32 +665,6 @@ export class TerminalScreen implements Component {
 
 	private readonly done: () => void;
 
-	private newDefaults(): NewAgentDefaults {
-		const creation = this.controller.creation;
-		return newAgentDefaults(readAgentPreferences(creation?.agentDir, creation?.catalog), {
-			cwd: this.controller.caller.cwd,
-			ownership: "The new conversation owns the answer to its first message; closing this terminal never strands it.",
-			...(creation?.catalog.getModels ? { models: creation.catalog.getModels() } : {}),
-			checkInMinutes: 0,
-			unsupported: ["checkIn"],
-		});
-	}
-
-	private async create(input: NewAgentInput): Promise<DashboardResult> {
-		const typed = input.request.spawn.cwd;
-		const cwd = resolve(this.controller.caller.cwd, typeof typed === "string" ? typed : ".");
-		if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Not a directory: ${cwd}`);
-		if (input.request.spawn.trust === undefined && this.controller.creation?.trustUndecided(cwd))
-			throw new Error(
-				`${cwd} has project resources and no saved trust decision. Choose Trust project files or Do not trust under Trust, or start in another directory.`,
-			);
-		// A directory the form left at its default binds nothing, so an idle handle reuse keeps its own.
-		const request = typed === undefined ? input.request : { ...input.request, spawn: { ...input.request.spawn, cwd } };
-		const result = await this.controller.create({ ...input, request, requestId: this.creationId });
-		this.creationId = randomUUID();
-		return result;
-	}
-
 	/** The terminal's own composer routes; other slash and bang text stays a literal message. */
 	private async command(text: string, target: string): Promise<boolean> {
 		const words = text.trim().split(/\s+/);
@@ -716,9 +680,6 @@ export class TerminalScreen implements Component {
 				break;
 			case "browse":
 				this.view.openNamedAction("browse");
-				break;
-			case "new":
-				this.view.openNamedAction("new");
 				break;
 			case "recover":
 				this.recover(target);
@@ -934,7 +895,6 @@ export async function runTerminal(args: string[]): Promise<void> {
 		try {
 			const target = session ?? remembered.read();
 			if (target) screen.view.selectIdentity(await manager.resolveTarget(target));
-			else screen.view.openNamedAction("new");
 			tui.addChild(screen);
 			tui.setFocus(screen);
 			tui.start();

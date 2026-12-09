@@ -62,13 +62,7 @@ import type { CatalogView } from "./catalog-view.ts";
 import type { HostChanges, NativeOwnerEvidence } from "./host-changes.ts";
 import { PrimaryLiveActivity, type LiveActivityReplacement } from "./live-activity.ts";
 import { CatalogObservationCapacityError, subscribeCatalogChanges, type CatalogChange } from "./catalog-events.ts";
-import {
-	FooterProjection,
-	sessionFooter,
-	type FooterStorage,
-	type SessionFooter,
-	type WorkingAgent,
-} from "./footer.ts";
+import { FooterProjection, sessionFooter, type FooterStorage, type SessionFooter } from "./footer.ts";
 import { sentWorkIdentity } from "./session-work.ts";
 import type { ContinuityFact } from "./continuity-facts.ts";
 import { recordAdmission } from "./ordinary-continuity.ts";
@@ -256,8 +250,8 @@ interface PrimaryClient {
 	/** A confirmed body needs no new message, but a replay can carry new request results. */
 	receiveRetainedReplay?(details: unknown): void;
 	resumeInbox?(): void;
-	/** The footer figures, the agents in the primary's scope that need intervention, and its working agents (see `SessionFooter`). */
-	status?(text: string | undefined, stuck?: readonly string[], working?: readonly WorkingAgent[]): void;
+	/** The footer figures, and the agents in the primary's scope that need intervention (see `SessionFooter`). */
+	status?(text: string | undefined, stuck?: readonly string[]): void;
 	liveActivity?(event: LiveActivityReplacement): void;
 	signal: AbortSignal;
 	cwd?: string;
@@ -424,7 +418,7 @@ function compactStatus(value: unknown): unknown {
 
 /** One value for a footer's text and its stuck agents, so an unchanged footer is not written again. */
 function footerKey(footer: SessionFooter): string {
-	return JSON.stringify([footer.text, footer.stuck, footer.working]);
+	return JSON.stringify([footer.text, footer.stuck]);
 }
 
 function claimOwner(claim: ClaimObservation): AgentConversationSummary["owner"] {
@@ -3606,7 +3600,7 @@ export class AgentManager {
 			const page = this.footerPages.get(ownerId);
 			const footer = page ? this.footerForPage(ownerId, page) : this.footerForRows(ownerId, this.toolCardRows);
 			this.footerFigures.set(ownerId, footerKey(footer));
-			primary.status?.(footer.text || undefined, footer.stuck, footer.working);
+			primary.status?.(footer.text || undefined, footer.stuck);
 		} catch (error) {
 			this.failures.set("footer", errorText(error));
 		}
@@ -3693,7 +3687,7 @@ export class AgentManager {
 		const key = footerKey(footer);
 		if (this.footerFigures.get(ownerId) !== key) {
 			this.footerFigures.set(ownerId, key);
-			primary.status?.(footer.text || undefined, footer.stuck, footer.working);
+			primary.status?.(footer.text || undefined, footer.stuck);
 		}
 	}
 

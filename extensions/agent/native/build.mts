@@ -1,25 +1,20 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
-	closeSync,
 	constants,
 	copyFileSync,
 	existsSync,
-	fstatSync,
 	mkdirSync,
-	openSync,
 	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
 	writeFileSync,
-	writeSync,
 } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import lockfile from "proper-lockfile";
@@ -27,9 +22,6 @@ import lockfile from "proper-lockfile";
 const directory = dirname(fileURLToPath(import.meta.url));
 const shared = "../../../native-pane";
 const exec = promisify(execFile);
-export const INSTALL_BUSY = 75;
-export const INSTALL_UNCHANGED = 76;
-export const INSTALL_NOT_RETRIED = 77;
 const buildPaths = ["build.mts", "Package.swift", "Sources", "web", `${shared}/Package.swift`, `${shared}/Sources`];
 const digestPattern = /^sha256:[a-f0-9]{64}$/u;
 const commitPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
@@ -143,12 +135,6 @@ export async function readAgentAppBuild(app: string): Promise<AgentAppBuild | un
 	}
 }
 
-async function keepInstalled(installed: AgentAppBuild | undefined, current: GitSource | undefined): Promise<boolean> {
-	const newer = installed?.git;
-	if (!current || !newer || current.modified || newer.modified || current.commit === newer.commit) return false;
-	return (await git(["merge-base", "--is-ancestor", current.commit, newer.commit])) !== undefined;
-}
-
 async function run(
 	command: string,
 	args: string[],
@@ -166,24 +152,6 @@ async function run(
 		if (error && typeof error === "object" && "stderr" in error) log(String(error.stderr));
 		throw error;
 	}
-}
-
-function retryBuildSpawn(execute: Execute, log: Log): Execute {
-	let used = false;
-	return async (command, args, options) => {
-		try {
-			return await execute(command, args, options);
-		} catch (error) {
-			const failure = error as (NodeJS.ErrnoException & { path?: string }) | undefined;
-			// Node's spawn error identifies a command that never started.
-			if (used || failure?.code !== "EAGAIN" || failure.syscall !== `spawn ${command}` || failure.path !== command)
-				throw error;
-			used = true;
-			log(`Could not start ${command} (EAGAIN); retrying the command once.\n`);
-			await delay(250);
-			return execute(command, args, options);
-		}
-	};
 }
 
 async function test(): Promise<void> {
@@ -284,52 +252,6 @@ function swap(staged: string, app: string, log: Log): void {
 		}
 	}
 }
-function readFailure(path: string): string | null | undefined {
-	try {
-		const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-		try {
-			const info = fstatSync(fd);
-			if (!info.isFile() || info.size !== 72) return null;
-			const text = readFileSync(fd, "utf8");
-			const digest = text.slice(0, -1);
-			return text.endsWith("\n") && digestPattern.test(digest) ? digest : null;
-		} finally {
-			closeSync(fd);
-		}
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : null;
-	}
-}
-
-function recordFailure(path: string, digest: string): void {
-	const temporary = `${path}.${randomUUID()}`;
-	writeFileSync(temporary, `${digest}\n`, { flag: "wx", mode: 0o600 });
-	try {
-		renameSync(temporary, path);
-	} finally {
-		rmSync(temporary, { force: true });
-	}
-}
-
-function openLog(app: string): number {
-	const fd = openSync(
-		`${app}.update.log`,
-		constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-		0o600,
-	);
-	try {
-		if (!fstatSync(fd).isFile()) throw new Error("The Agent app build log must be a regular file.");
-		return fd;
-	} catch (error) {
-		closeSync(fd);
-		throw error;
-	}
-}
-
-function report(message: { kind: "started" } | { kind: "failure"; reason: string }): void {
-	if (process.connected) process.send?.(message, () => {});
-}
-
 function bestEffort(action: () => void, message: string, log: Log): void {
 	try {
 		action();
@@ -338,112 +260,43 @@ function bestEffort(action: () => void, message: string, log: Log): void {
 	}
 }
 
-async function buildUnderLock(
-	app: string,
-	build: AgentAppBuild,
-	background: boolean,
-	failure: string | null | undefined,
-	execute: Execute,
-) {
+async function buildUnderLock(app: string, build: AgentAppBuild, execute: Execute) {
 	const parent = dirname(app);
 	const staged = join(parent, `.agent-app-stage-${randomUUID()}.app`);
-	const failurePath = `${app}.update.failed`;
-	let fd: number | undefined;
-	const log: Log = (text) => {
-		if (fd === undefined) stderr(text);
-		else {
-			try {
-				writeSync(fd, text);
-			} catch (error) {
-				stderr(`${String(error)}\n`);
-			}
-		}
-	};
 	try {
-		if (background) {
-			fd = openLog(app);
-			report({ kind: "started" });
-			log(`Agent app build for ${build.sourceDigest}\n`);
-		}
-		const buildExecute = background ? retryBuildSpawn(execute, log) : execute;
-		await verifyDestination(app, buildExecute, log);
-		await stage(
-			staged,
-			join(parent, `.${app.slice(parent.length + 1)}-swift`),
-			build,
-			buildExecute,
-			background ? log : undefined,
-		);
-		swap(staged, app, log);
-		if (typeof failure === "string")
-			bestEffort(() => rmSync(failurePath, { force: true }), "Could not clear the Agent app failure record", log);
-		if (background) log(`Built ${app}\n`);
-		else console.log(`Built ${app}`);
-	} catch (error) {
-		if (background) {
-			log(`${String(error)}\n`);
-			// Leave unrecognised records untouched.
-			if (failure !== null)
-				bestEffort(
-					() => recordFailure(failurePath, build.sourceDigest),
-					"Could not save the Agent app failure record",
-					log,
-				);
-		}
-		throw error;
+		await verifyDestination(app, execute, stderr);
+		await stage(staged, join(parent, `.${app.slice(parent.length + 1)}-swift`), build, execute);
+		swap(staged, app, stderr);
+		console.log(`Built ${app}`);
 	} finally {
-		bestEffort(() => rmSync(staged, { recursive: true, force: true }), "Could not remove the staged Agent app", log);
-		const logFile = fd;
-		if (logFile !== undefined) bestEffort(() => closeSync(logFile), "Could not close the Agent app build log", stderr);
+		bestEffort(() => rmSync(staged, { recursive: true, force: true }), "Could not remove the staged Agent app", stderr);
 	}
 }
 
-export async function installAgentApp(
-	app: string,
-	mode?: "auto" | "explicit",
-	execute: Execute = exec,
-): Promise<number> {
+/** Builds the app from these sources and puts it at `app`; another install holding the lock refuses. */
+export async function installAgentApp(app: string, execute: Execute = exec): Promise<number> {
 	if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("Use an absolute path ending in .app.");
 	mkdirSync(dirname(app), { recursive: true, mode: 0o700 });
 	let release: () => Promise<void>;
 	try {
 		release = await lockfile.lock(app, { realpath: false, stale: 30_000 });
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ELOCKED") return INSTALL_BUSY;
+		if ((error as NodeJS.ErrnoException).code === "ELOCKED") throw new Error(`Another install of ${app} is running.`);
 		throw error;
 	}
 	try {
-		const digest = sourceDigest();
-		const installed = mode === "auto" ? await readAgentAppBuild(app) : undefined;
-		if (installed?.sourceDigest === digest) return INSTALL_UNCHANGED;
 		const git = await gitSource();
-		if (mode === "auto" && (await keepInstalled(installed, git))) return INSTALL_UNCHANGED;
-		const failure = readFailure(`${app}.update.failed`);
-		if (mode === "auto" && failure === digest) return INSTALL_NOT_RETRIED;
 		const build: AgentAppBuild = {
 			contract: 1,
 			agentApp: 1,
-			sourceDigest: digest,
+			sourceDigest: sourceDigest(),
 			source: checkout,
 			...(git ? { git } : {}),
 		};
-		await buildUnderLock(app, build, mode !== undefined, failure, execute);
+		await buildUnderLock(app, build, execute);
 		return 0;
 	} finally {
 		await release().catch((error) => stderr(`Could not release the Agent app install lock: ${String(error)}\n`));
-	}
-}
-
-async function backgroundInstall(args: string[]): Promise<number> {
-	const [app, mode] = args;
-	try {
-		if (!app || args.length !== 2 || (mode !== "auto" && mode !== "explicit"))
-			throw new Error("Invalid Agent app update request.");
-		return await installAgentApp(app, mode);
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
-		report({ kind: "failure", reason: reason.replace(/\s+/gu, " ").slice(0, 512) });
-		return 1;
 	}
 }
 
@@ -454,7 +307,6 @@ function defaultAgentDir(): string {
 async function main(args: string[]): Promise<number> {
 	const output = resolve(process.env.AGENT_APP_BUILD_DIR || join(directory, ".build"));
 	const app = join(output, "AgentApp.app");
-	if (args[0] === "update") return backgroundInstall(args.slice(1));
 	const agentDir = defaultAgentDir();
 	if (args[0] === "test" && args.length === 1) {
 		await test();

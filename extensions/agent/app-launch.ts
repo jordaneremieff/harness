@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 const captureProgram = fileURLToPath(new URL("../rex/terminal-origin.ts", import.meta.url));
 const paneProgram = fileURLToPath(new URL("../rex/terminal-pane.ts", import.meta.url));
 const backendProgram = fileURLToPath(new URL("./app-backend.ts", import.meta.url));
+/** The app's builder in the loaded package: `install` builds the app and puts it in Pi's agent directory. */
+export const appBuildScript = fileURLToPath(new URL("./native/build.mts", import.meta.url));
 /** The float's place as fractions of the tab: a moderate landscape rectangle in the middle, the tab around it in view. */
 export const APP_BOUNDS: [number, number, number, number] = [0.22, 0.14, 0.56, 0.68];
 

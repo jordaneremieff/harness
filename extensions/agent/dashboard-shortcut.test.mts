@@ -14,13 +14,7 @@ it("/agent mounts one dashboard, not a primary projection, and releases the open
 		timers: async () => [],
 		schedule: async () => ({ text: "scheduled" }),
 		control: async () => ({}),
-		newAgent: async () => ({ text: "created" }),
-		newDefaults: () => ({
-			cwd: "/work",
-			presets: [],
-			ownership: "The answer to the purpose comes back to this session.",
-			checkInMinutes: 0,
-		}),
+		openApp: async () => ({ text: "opened", level: "info" as const }),
 	});
 	let ui!: AgentDashboard;
 	let opens = 0;

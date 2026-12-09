@@ -15,7 +15,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import lockfile from "proper-lockfile";
-import { activationLogPath, pruneSnapshots, recordActivation, switchHarnessPackage } from "./activate.mts";
+import {
+	activationLogPath,
+	installReleaseApps,
+	pruneSnapshots,
+	recordActivation,
+	switchHarnessPackage,
+} from "./activate.mts";
 
 function tempRoot(t: TestContext): string {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "activate-")));
@@ -500,4 +506,40 @@ test("the script switches, records the activation and reports the clean-up", (t)
 	const record = JSON.parse(readFileSync(activationLogPath(settingsPath), "utf8").trim());
 	assert.deepEqual([record.from, record.to], [made.current, made.next]);
 	assert.equal(JSON.parse(readFileSync(settingsPath, "utf8")).packages[0], "../snapshots/next");
+});
+
+test("activation installs the release's Agent app from the new snapshot on macOS, and a failed install stops it", (t) => {
+	const root = mkdtempSync(join(tmpdir(), "activate-apps-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const snapshot = join(root, "snapshot");
+	mkdirSync(join(snapshot, "extensions/agent/native"), { recursive: true });
+	writeFileSync(join(snapshot, "extensions/agent/native/build.mts"), "");
+	const calls: string[][] = [];
+	const installed = installReleaseApps(
+		snapshot,
+		"/agent",
+		(command, args) => {
+			calls.push([command, ...args]);
+			return { status: 0 };
+		},
+		"darwin",
+	);
+	assert.deepEqual(installed, ["/agent/agent-app/AgentApp.app"]);
+	assert.deepEqual(calls, [
+		[process.execPath, join(snapshot, "extensions/agent/native/build.mts"), "install", "/agent/agent-app/AgentApp.app"],
+	]);
+	assert.throws(
+		() => installReleaseApps(snapshot, "/agent", () => ({ status: 1 }), "darwin"),
+		/did not install .*nothing was switched/u,
+	);
+	assert.deepEqual(
+		installReleaseApps(snapshot, "/agent", () => ({ status: 1 }), "linux"),
+		[],
+		"other systems install nothing",
+	);
+	assert.deepEqual(
+		installReleaseApps(root, "/agent", () => ({ status: 1 }), "darwin"),
+		[],
+		"a snapshot without the app installs nothing",
+	);
 });

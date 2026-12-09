@@ -35,13 +35,7 @@ const extras: AgentViewWiring = {
 	timers: async () => [],
 	schedule: async () => ({ text: "scheduled" }),
 	control: async () => ({}),
-	newAgent: async () => ({ text: "created" }),
-	newDefaults: () => ({
-		cwd: "/work",
-		presets: [],
-		ownership: "The answer to the purpose comes back to this session.",
-		checkInMinutes: 0,
-	}),
+	openApp: async () => ({ text: "Opened the window", level: "info" as const }),
 };
 async function registration() {
 	let command!: Omit<RegisteredCommand, "name" | "sourceInfo">;
@@ -167,7 +161,7 @@ it("the dashboard gets its context window and session figures from the current p
 		assert.match(heading, /agents: 1\/1 · ~\$0\.42/, "the primary's session figures sit in the heading");
 		assert.match(text, /x more/u, "secondary actions stay in More");
 		dashboard.handleInput("x");
-		assert.match(stripVTControlCharacters(dashboard.render(160).join("\n")), /n\s+New conversation/u);
+		assert.match(stripVTControlCharacters(dashboard.render(160).join("\n")), /\?\s+Help/u);
 	} finally {
 		dashboard?.dispose();
 		finish();
@@ -255,171 +249,45 @@ const rows: AgentConversationSummary[] = [
 		partial: false,
 	},
 ];
-it("the New conversation purpose is literal text even when it is a help flag", async () => {
-	for (const text of ["--help", "-h"]) {
-		const admitted: Array<string | undefined> = [];
-		const rows = [row("one")];
-		const command = createAgentCommand([], source(rows), {
-			...extras,
-			newAgent: async (request, _ctx, onCreated) => {
-				const prompt = request.spawn.prompt as string | undefined;
-				admitted.push(prompt);
-				const created = row("created", { firstMessage: prompt, state: "starting" });
-				rows.push(created);
-				onCreated(created);
-				return { text: "Started", sessionId: "created" };
-			},
-		});
-		let ui: AgentDashboard | undefined;
-		let finish = () => {};
-		const ctx = {
-			mode: "tui",
-			hasUI: true,
-			sessionManager: { getSessionId: () => `literal-task-${text}` },
-			ui: {
-				custom: async (
-					factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => AgentDashboard,
-				) =>
-					new Promise<void>((resolve) => {
-						finish = resolve;
-						ui = factory(
-							{ terminal: { rows: 24, columns: 80 }, requestRender() {} } as unknown as TUI,
-							theme,
-							keys,
-							resolve,
-						);
-					}),
-				notify() {},
-			},
-		} as unknown as ExtensionCommandContext;
-		const opened = command.openDashboard(ctx);
-		await turn();
-		assert.ok(ui);
-		const board = ui;
-		try {
-			board.render(80);
-			board.openNamedAction("new");
-			board.handleInput(text);
-			assert.equal(board.state.newAgent.task, text, "the task draft is kept while the form is open");
-			board.handleInput("\x13");
-			for (let attempt = 0; attempt < 10 && board.state.newAgent.task; attempt++) await turn();
-			assert.deepEqual(admitted, [text]);
-			assert.equal(board.state.newAgent.task, undefined);
-			assert.equal(board.selectedRow?.id, "created", "the created conversation is selected");
-		} finally {
-			board.dispose();
-			finish();
-			await opened;
-		}
-	}
-});
-it("/agent new without a task opens the New form alone in the TUI, at phone width, and creates nothing", async () => {
-	let spawned = 0;
-	const command = createAgentCommand(
-		[
-			{
-				name: "new",
-				description: "Start a new Durable agent",
-				args: [{ name: "task", rest: true, optional: true }],
-				run: async () => {
-					spawned++;
-					return "created";
-				},
-			},
-		],
-		source([row("one")]),
-		extras,
-	);
-	let ui: { render(width: number): string[]; handleInput(data: string): void } | undefined;
-	let finish = () => {};
-	const ctx = {
-		mode: "tui",
-		hasUI: true,
-		sessionManager: { getSessionId: () => "new-form" },
-		ui: {
-			custom: async (
-				factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => typeof ui,
-			) =>
-				new Promise<void>((resolve) => {
-					finish = resolve;
-					ui = factory(
-						{ terminal: { rows: 30, columns: 40 }, requestRender() {} } as unknown as TUI,
-						theme,
-						keys,
-						resolve,
-					);
-				}),
-			notify() {},
-		},
-	} as unknown as ExtensionCommandContext;
-	const handled = command.handler("new", ctx);
-	await turn();
-	assert.ok(ui);
-	try {
-		const screen = stripVTControlCharacters(ui.render(40).join("\n"));
-		assert.match(screen, /Start a Durable agent/u);
-		assert.match(screen, /Task/u);
-		assert.equal(spawned, 0, "opening the form starts no agent");
-	} finally {
-		ui.handleInput("\x1b");
-		finish();
-		await handled;
-	}
-});
-it("/agent new opens the app where the host offers it, and the terminal form on fallback or with --terminal", async () => {
-	for (const [args, opening, expected] of [
-		[
-			"new",
-			{ kind: "opened", text: "Opened the window", level: "info" },
-			{ app: 1, form: false, notice: "Opened the window" },
-		],
-		["new", { kind: "fallback", text: "Not built yet" }, { app: 1, form: true, notice: "Not built yet" }],
-		["new --terminal", { kind: "opened", text: "unused", level: "info" }, { app: 0, form: true, notice: undefined }],
-	] as const) {
+it("/agent new opens the app and nothing else; a refusal names its reason and nothing opens instead", async () => {
+	for (const outcome of ["opened", "refused"] as const) {
 		let apps = 0;
-		const notices: string[] = [];
+		const notices: Array<[string, string]> = [];
+		let custom = 0;
 		const command = createAgentCommand([newAction()], source([row("one")]), {
 			...extras,
 			openApp: async () => {
 				apps++;
-				return opening;
+				if (outcome === "refused")
+					throw new Error("The Agent app opens over a Rex pane; run /agent new from Pi in Rex.");
+				return { text: "Opened the window", level: "info" };
 			},
 		});
-		let ui: { render(width: number): string[]; handleInput(data: string): void } | undefined;
-		let finish = () => {};
 		const ctx = {
 			mode: "tui",
 			hasUI: true,
-			sessionManager: { getSessionId: () => `app-${args}` },
+			sessionManager: { getSessionId: () => `app-${outcome}` },
 			ui: {
-				custom: async (
-					factory: (tui: TUI, currentTheme: typeof theme, currentKeys: typeof keys, done: () => void) => typeof ui,
-				) =>
-					new Promise<void>((resolve) => {
-						finish = resolve;
-						ui = factory(
-							{ terminal: { rows: 30, columns: 60 }, requestRender() {} } as unknown as TUI,
-							theme,
-							keys,
-							resolve,
-						);
-					}),
-				notify: (text: string) => notices.push(text),
+				custom: async () => {
+					custom++;
+				},
+				notify: (text: string, level: string) => notices.push([text, level]),
 			},
 		} as unknown as ExtensionCommandContext;
-		const handled = command.handler(args, ctx);
-		await turn();
-		await turn();
-		assert.equal(apps, expected.app, args);
-		assert.equal(ui !== undefined, expected.form, `${args}: ${JSON.stringify(opening)}`);
-		assert.equal(notices[0], expected.notice);
-		ui?.handleInput("\x1b");
-		finish();
-		await handled;
+		await command.handler("new", ctx);
+		assert.equal(apps, 1);
+		assert.equal(custom, 0, "no terminal view opens");
+		assert.deepEqual(
+			notices,
+			outcome === "opened"
+				? [["Opened the window", "info"]]
+				: [["/agent new: The Agent app opens over a Rex pane; run /agent new from Pi in Rex.", "error"]],
+		);
 	}
 });
-it("/agent new --terminal <task> starts the task without the flag in it", async () => {
+it("/agent new <task> starts the agent with the defaults and opens no app", async () => {
 	const tasks: string[][] = [];
+	let apps = 0;
 	const command = createAgentCommand(
 		[
 			{
@@ -431,16 +299,23 @@ it("/agent new --terminal <task> starts the task without the flag in it", async 
 			},
 		],
 		source([row("one")]),
-		{ ...extras, openApp: async () => ({ kind: "opened", text: "unused", level: "info" }) },
+		{
+			...extras,
+			openApp: async () => {
+				apps++;
+				return { text: "unused", level: "info" };
+			},
+		},
 	);
 	const ctx = {
 		mode: "tui",
 		hasUI: true,
-		sessionManager: { getSessionId: () => "terminal-task" },
+		sessionManager: { getSessionId: () => "task" },
 		ui: { notify() {}, custom: async () => {} },
 	} as unknown as ExtensionCommandContext;
-	await command.handler("new --terminal Fix the parser", ctx);
+	await command.handler("new Fix the parser", ctx);
 	assert.deepEqual(tasks, [["Fix", "the", "parser"]]);
+	assert.equal(apps, 0);
 });
 function newAction(): AgentCommandAction {
 	return {

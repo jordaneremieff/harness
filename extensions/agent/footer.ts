@@ -27,54 +27,6 @@ export interface SessionFooter {
 	 * intervenes.
 	 */
 	readonly stuck: readonly string[];
-	/** Working agents in scope, outermost first: the operator's view that agents of this session's tree are busy. */
-	readonly working: readonly WorkingAgent[];
-}
-
-/** One working agent in a primary's scope; depth 1 is created or sent work by the primary itself. */
-export interface WorkingAgent {
-	readonly id: string;
-	readonly name?: string;
-	readonly firstMessage?: string;
-	readonly model?: string;
-	readonly tool?: string;
-	readonly depth: number;
-	/** Scoped ancestors, outermost first, then the agent itself: the order that puts each agent under its creator. */
-	readonly path: readonly string[];
-}
-
-/**
- * The scoped part of the creation lineage: up to the primary for a created agent, or through the
- * nearest agent that the primary sent work to.
- */
-function workingAgent(
-	row: AgentConversationSummary,
-	lineage: readonly string[],
-	ownerId: string,
-	sent: ReadonlySet<string>,
-): WorkingAgent {
-	const created = lineage.indexOf(ownerId);
-	const sentAncestor = lineage.findIndex((owner) => sent.has(owner));
-	const scoped = created >= 0 ? lineage.slice(0, created) : sentAncestor >= 0 ? lineage.slice(0, sentAncestor + 1) : [];
-	const path = [...scoped.reverse().map((owner) => owner.split(":", 1)[0] ?? owner), row.id];
-	return {
-		id: row.id,
-		...(row.name ? { name: row.name } : {}),
-		...(row.firstMessage ? { firstMessage: row.firstMessage.slice(0, 200) } : {}),
-		...(row.model ? { model: row.model.modelId } : {}),
-		...(row.currentTool ? { tool: row.currentTool.name } : {}),
-		depth: path.length,
-		path,
-	};
-}
-
-/** Tree preorder: an agent comes before the agents it created, siblings by identity. */
-function workingOrder(a: WorkingAgent, b: WorkingAgent): number {
-	for (let index = 0; index < Math.min(a.path.length, b.path.length); index++) {
-		const order = (a.path[index] ?? "").localeCompare(b.path[index] ?? "");
-		if (order) return order;
-	}
-	return a.path.length - b.path.length;
 }
 
 /** Creation lineage owns cost; sent-work descendants count while working or in need of intervention. */
@@ -114,11 +66,7 @@ export function sessionFooter(
 		}
 		addRow(contribution, row, lineage, ownerId, sentWork, recoveryBlocked(row.storageId));
 	}
-	return {
-		text: formatFooter(contribution),
-		stuck: [...contribution.stuck].sort(),
-		working: [...contribution.agents].sort(workingOrder),
-	};
+	return { text: formatFooter(contribution), stuck: [...contribution.stuck].sort() };
 }
 
 function footerLineage(storageId: string, readOwner: (storageId: string) => string | undefined): string[] {
@@ -142,11 +90,10 @@ interface FooterCounts {
 
 interface Contribution extends FooterCounts {
 	stuck: Set<string>;
-	agents: WorkingAgent[];
 }
 
 function emptyContribution(): Contribution {
-	return { working: 0, total: 0, cost: 0, stuck: new Set(), agents: [] };
+	return { working: 0, total: 0, cost: 0, stuck: new Set() };
 }
 
 function addRow(
@@ -164,7 +111,6 @@ function addRow(
 	if (!created && !sent.has(row.id) && !((working || attention) && (sent.has(row.storageId) || sentAncestor))) return;
 	counts.total++;
 	counts.working += Number(working);
-	if (working) counts.agents.push(workingAgent(row, lineage, ownerId, sent));
 	if (created) counts.cost += rowCost(row);
 	if (!attention) return;
 	for (const identity of [row.id, row.storageId, sentAncestor])
@@ -222,14 +168,9 @@ export class FooterProjection {
 
 	figures(ownerId: string): SessionFooter {
 		const owner = this.owners.get(ownerId);
-		if (!owner) return { text: "", stuck: [], working: [] };
-		const working: WorkingAgent[] = [];
-		for (const id of owner.groups) working.push(...(this.groups.get(id)?.contributions.get(ownerId)?.agents ?? []));
-		return {
-			text: formatFooter(owner, !this.complete),
-			stuck: [...owner.stuck.keys()].sort(),
-			working: working.sort(workingOrder),
-		};
+		return owner
+			? { text: formatFooter(owner, !this.complete), stuck: [...owner.stuck.keys()].sort() }
+			: { text: "", stuck: [] };
 	}
 
 	retainOwners(current: ReadonlyMap<string, unknown>): void {

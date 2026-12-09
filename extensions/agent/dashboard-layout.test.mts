@@ -156,7 +156,6 @@ it("every view occupies the exact terminal rectangle and keeps the way out in th
 				"\x1b",
 				"x",
 				"\x1b",
-				() => f.ui.openNamedAction("new"),
 			];
 			for (const [index, step] of steps.entries()) {
 				if (typeof step === "function") step();
@@ -179,13 +178,6 @@ it("every view occupies the exact terminal rectangle and keeps the way out in th
 					`step ${index}: the way out is the last footer control`,
 				);
 			}
-			f.ui.handleInput("first\nsecond\nthird\nfourth\nfifth\nsixth\nseventh\neighth");
-			const lines = f.ui.render(width);
-			assert.equal(lines.length, height);
-			assert.ok(
-				lines.some((line) => line.includes(CURSOR_MARKER)),
-				"the New conversation purpose holds the cursor",
-			);
 		} finally {
 			f.ui.dispose();
 		}

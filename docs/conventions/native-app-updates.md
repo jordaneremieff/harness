@@ -1,6 +1,8 @@
 # Native app updates
 
-The Markdown reader, App Pane and the Agent app build from their own sources and install outside the checkout.
+The Markdown reader and App Pane build from their own sources and install outside the checkout.
+The Agent app is installed by activation instead; see the
+[Agent README](../../extensions/agent/README.md#new-agent-app).
 Their extensions check the installed apps against the sources Pi loads.
 
 ## When an app is replaced
@@ -28,8 +30,7 @@ keeps its build until it closes.
 
 While an install runs, the footer shows `<App> update`. For the reader, `<App>` is `Markdown reader`
 and the update command is `/markdown update`. For App Pane, `<App>` is `App Pane` and the command
-is `/apps update`. For the Agent app, the Agent extension's own footer cell adds `Agent app update`;
-it has no update command, and `/agent new` starts the install when the app is missing.
+is `/apps update`.
 
 Notices identify the app and the result:
 

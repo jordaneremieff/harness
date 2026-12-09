@@ -1,12 +1,12 @@
 /**
- * The creation input of an ordinary session's agent_spawn and agent_brief, and the operator's New
- * agent form that produces the same input. One schema and one validation path serve the tools and
+ * The creation input of an ordinary session's agent_spawn and agent_brief, and the Agent app's
+ * form that produces the same input. One schema and one validation path serve the tools and
  * the form; the form adds no field that the tools lack.
  */
 import { bool, compile, num, obj, opt, str, type Schema } from "@earendil-works/pi-schema";
 import { getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
 import { PresetParameter, RosterOverrideParameter, type PreferenceSnapshot } from "./agent-preferences.ts";
-import { BRIEF_KINDS, briefInputProblems, briefRefusal, renderBrief } from "./brief.ts";
+import { briefInputProblems, briefRefusal, renderBrief } from "./brief.ts";
 import { THINKING_LEVELS } from "./configuration.ts";
 import { HandleSchema } from "./profile-schema.ts";
 import { HANDLE_PATTERN } from "./identity.ts";
@@ -95,22 +95,6 @@ export interface NewAgentInput {
 	readonly request: NewAgentRequest;
 	readonly onCreated: (row: AgentConversationSummary) => void;
 }
-
-/** "message" sends the task as written; a brief kind renders the agent_brief structure from the same fields. */
-export const START_CHOICES = [
-	{ value: "message", label: "Plain message", description: "Your words, as written" },
-	...BRIEF_KINDS.map((kind) => ({
-		value: kind,
-		label: `${kind[0]?.toUpperCase()}${kind.slice(1)} brief`,
-		description: {
-			task: "Objective, done-when and report",
-			lead: "Owns the whole result, may delegate",
-			review: "Judges evidence independently",
-			partner: "Shares the inquiry, may challenge the frame",
-			handoff: "Continues existing work",
-		}[kind],
-	})),
-] as const;
 
 const spawnValidator = compile(SpawnParameters);
 const ROSTER_CITATION = "The operator chose this model in the /agent new form.";

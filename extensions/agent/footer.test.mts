@@ -51,11 +51,7 @@ test("notice totals replace one group and follow changed ancestor and sent-work 
 		]),
 		ownerOf,
 	);
-	assert.deepEqual(cache.figures("first"), {
-		text: "agents: 1/2 · ~$3.00",
-		stuck: [],
-		working: [{ id: child, depth: 2, path: [parent, child] }],
-	});
+	assert.deepEqual(cache.figures("first"), { text: "agents: 1/2 · ~$3.00", stuck: [] });
 	assert.equal(cache.figures("sender").text, "agents: 1/1");
 	const initialRows = cache.rows();
 	reads.length = 0;
@@ -72,9 +68,9 @@ test("notice totals replace one group and follow changed ancestor and sent-work 
 	assert.equal(cache.figures("first").text, "");
 	assert.equal(cache.figures("second").text, "agents: 1/2 · ~$5.00");
 	cache.apply(new Map([[child, { ...group(child, 2), incomplete: true, blocked: true }]]), ownerOf);
-	assert.deepEqual(cache.figures("sender"), { text: "agents: 0/1+", stuck: [child, `${parent}:2`], working: [] });
+	assert.deepEqual(cache.figures("sender"), { text: "agents: 0/1+", stuck: [child, `${parent}:2`] });
 	cache.apply(new Map([[child, undefined]]), ownerOf);
-	assert.deepEqual(cache.figures("sender"), { text: "", stuck: [], working: [] });
+	assert.deepEqual(cache.figures("sender"), { text: "", stuck: [] });
 	assert.equal(cache.figures("second").text, "agents: 0/1 · ~$3.00");
 });
 
@@ -227,7 +223,6 @@ test("names the scoped agents that need intervention and the sent-work targets t
 		{
 			text: "agents: 1/4",
 			stuck: ["delegate", "helper", "helper:3", "lead"],
-			working: [{ id: "lead", depth: 1, path: ["lead"] }],
 		},
 	);
 	assert.deepEqual(

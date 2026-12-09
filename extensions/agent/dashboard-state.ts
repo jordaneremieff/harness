@@ -35,13 +35,11 @@ export interface DashboardState {
 	selected?: string;
 	exactTime: boolean;
 	filter: string;
-	/** Staged New agent fields, kept until a creation succeeds. */
-	newAgent: Record<string, string>;
 	agents: Map<string, AgentDraftState>;
 	threads?: ThreadsState;
 }
 export function createDashboardState(): DashboardState {
-	return { filter: "", newAgent: {}, agents: new Map(), exactTime: false, layout: {} };
+	return { filter: "", agents: new Map(), exactTime: false, layout: {} };
 }
 export function agentState(state: DashboardState, id: string): AgentDraftState {
 	let value = state.agents.get(id);

@@ -60,14 +60,15 @@ and copies it to the clipboard in interactive mode; RPC prints without copying.
 
 ### New agent app
 
-On macOS in a Rex pane, `/agent new` without a task opens the Agent app in a float
-over the middle of the tab: a native window with a web page that holds the same
-options as the terminal form below. The task, the preset and the start kind are in
+`/agent new` without a task opens the Agent app in a float over the middle of the
+Rex tab: a native macOS window with a web page that offers the creation options of
+`agent_spawn` and `agent_brief`, checked by `newAgentRequest` in `new-agent.ts` with
+the same schema and brief checks. The task, the preset and the start kind are in
 view; Advanced holds the model and reasoning, name, handle and role, directory and
-project trust. `/agent new --terminal` opens the terminal form instead, for a
-client that cannot show the Mac's windows, such as a phone; `/agent new --terminal
-<task>` starts the task as `/agent new <task>` does. Outside Rex, off macOS,
-or while the app is not yet built, `/agent new` opens the terminal form.
+project trust. Where the app cannot open (not macOS, not a Rex pane, the app not
+installed, or Rex refusing the float), the command refuses with that reason and
+opens nothing else. `/agent new <task>` starts the agent at once with the machine
+default preset in the current directory.
 
 The app runs `app-backend.ts` with the Node of the Pi process that opened it, with
 that process's agent directory and its `PI_HARNESS_FILE`, `PI_MANAGED_INSTALL_ROOT`
@@ -76,7 +77,7 @@ them. That
 backend speaks one JSON line per message on stdio, split at newline only, and uses
 the attached terminal's controller, so creation takes `newAgentRequest` input and runs through the manager
 like any operator creation. The Pi session that opened the app is the creating owner,
-so the session's footer and working-agents widget include the agent. The first
+so the session's footer includes the agent. The first
 message goes to the new agent as operator input whose answer stays in the agent's own
 conversation; it does not wake the Pi session. Check-ins are not offered, because
 such an agent's answer has no session to wake. A directory with undecided project
@@ -96,10 +97,10 @@ view shows the stored transcript, rereads it every three seconds and follows a
 restarted host; a message also restarts it. If the app's backend ends, the view says
 so and stops offering Send and Stop.
 
-The app follows the [native app update rules](../../docs/conventions/native-app-updates.md):
-interactive starts and `/reload` on macOS compare `<agentDir>/agent-app/AgentApp.app`
-with the loaded sources and install in the background, and the footer cell reads
-`Agent app update` meanwhile. Build, test and the off-screen check:
+Activation installs the app: `scripts/activate.mts` builds it from the new snapshot
+into `<agentDir>/agent-app/AgentApp.app` before the switch, and a failed build stops
+the activation. Pi itself never builds it. Build, install, test and the off-screen
+check:
 
 ```sh
 node extensions/agent/native/build.mts build | install [app path] | test
@@ -112,50 +113,6 @@ script with `window.__agentCheck` (`set`, `choose`, `find`, `preview`, `start`,
 snapshots in both appearances at a wide and a narrow width. Any backend that speaks
 the line protocol can serve it.
 
-### New agent form
-
-In the TUI, `/agent new --terminal`, or `/agent new` where the app cannot open,
-opens the New conversation form in the editor area. It needs no work view, so it fits
-a narrow terminal; `n` in the work view opens the same form. `/agent new <task>`
-starts at once with the defaults. The
-form offers the creation options of `agent_spawn` and `agent_brief` and checks
-them with the same schema and brief checks:
-
-- Task, the first message; empty creates an idle agent.
-- Start as: the plain message, or a brief of one kind with its done-when and
-  report sections.
-- Preset, provider and model, and reasoning. The model list holds the models
-  this host can run; typing a family name narrows it. Excluded models show as
-  advice; under `enforceRoster` the operator's choice carries the override.
-- Name, handle, role, directory, check-in, and trust of the directory's project
-  files.
-
-Blank fields keep their defaults: the machine default preset, this session's
-directory and no check-in. Runs as shows the model and reasoning that creation
-should select. Ctrl+S starts from any field. A refused start keeps every field.
-Forking an existing agent stays in that agent's More menu.
-
-### Working agents
-
-While an agent of this session's tree works, a widget above the editor lists it:
-agents this session created or sent work to, and the agents they created, indented
-under their creators, with model and current tool. Four rows at most; `/agent`
-shows the rest. The widget leaves when no agent works. The footer cell keeps the
-totals.
-
-### Briefs
-
-Supply `objective`, `endCondition`, and `result`. Add purpose, source facts,
-checks, permissions, and restrictions where they change the work. Quote operator
-decisions with their source and scope. `kind` defaults to `task`; `lead`,
-`review`, `partner`, and `handoff` frame different jobs without granting new
-powers. Start each `sources` item with its path or reference. The check verifies
-recognised local paths relative to the target's cwd, not contents, lines, or
-URLs. Put paths that do not yet exist in `context`. A missing target cwd or
-named file refuses dispatch. With `sessionId`, use send or steer fields, not
-creation fields. Without it, the brief is the first prompt of a spawn.
-The preview shows the checked assignment, not everything the recipient sees.
-
 ## Standalone terminal attachment
 
 Ask the session to open the agent in a terminal pane. Give it the agent's identity
@@ -167,10 +124,9 @@ node extensions/agent/terminal.ts [--theme dark|light] [--session <target>]
 ```
 
 Initial selection is read-only: no prompt, model change, host start, or ordinary
-Pi session. Without a target it recalls the last selected identity or shows **New
-conversation**. Enter in the message field submits operator input to the native
+Pi session. Without a target it recalls the last selected identity. Enter in the message field submits operator input to the native
 conversation. Ctrl+J inserts a newline. `/agent enter <target>` changes the target;
-`new`, `browse`, `recover`, and `help` open the corresponding forms. Other slash
+`browse`, `recover`, and `help` open the corresponding views. Other slash
 and bang text stays literal. Quit with `/quit` or Ctrl+D in an empty message field;
 that closes the pane and its links, not the work. `agent_attach` is a separate,
 explicit host acquisition, as is Reconnect in the work view.

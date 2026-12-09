@@ -806,11 +806,8 @@ it("only the terminal's own commands intercept composer text; other slash text i
 		assert.equal(s.screen.view.selectedRow?.id, "a");
 		s.type("/agent new");
 		s.screen.handleInput("\r");
-		await settle(
-			() => /Creation needs the configured model catalogue/u.test(s.text()),
-			"the reason New cannot start here",
-		);
-		assert.equal(s.screen.view.focus.inspector, undefined, "no creation form opens without the model catalogue");
+		await settle(() => /Unknown \/agent action here/u.test(s.text()), "the refusal of /agent new");
+		assert.equal(s.screen.view.focus.inspector, undefined, "no creation form opens in the terminal");
 		s.type("/quit");
 		s.screen.handleInput("\r");
 		await settle(() => s.done() === 1, "/quit");
@@ -852,41 +849,6 @@ it("Recover input restores an unconfirmed message to the captured target's draft
 	} finally {
 		s.screen.dispose();
 		await f.controller.close();
-	}
-});
-
-it("New conversation in the terminal reuses one request identity until creation succeeds", async () => {
-	const f = fixture();
-	const requests: unknown[] = [];
-	let fail = true;
-	f.manager.spawn = async (input) => {
-		requests.push((input as { requestId?: unknown }).requestId);
-		if (fail) throw new Error("quota wall");
-		return { sessionId: "new:1", cwd: "/work" };
-	};
-	const controller = new TerminalController({
-		manager: f.manager,
-		caller: { id: "terminal", cwd: process.cwd() },
-		creation: creation(),
-	});
-	const s = screenFixture(controller);
-	try {
-		await settle(() => controller.selected === "a", "the first agent's selection");
-		s.screen.view.openNamedAction("new");
-		s.type("Write the plan");
-		const submit = () => s.screen.handleInput("\x13");
-		submit();
-		await settle(() => /quota wall/u.test(s.text()), "the refusal");
-		assert.equal(s.screen.view.focus.inspector, "New conversation", "a refused start keeps the form and its purpose");
-		fail = false;
-		submit();
-		await settle(() => s.screen.view.focus.inspector === undefined, "the started conversation");
-		assert.equal(requests.length, 2);
-		assert.equal(requests[0], requests[1], "a retry carries the same request identity");
-		assert.equal(f.calls.find((call) => call.method === "submit")?.input.replyTo, "new:1");
-	} finally {
-		s.screen.dispose();
-		await controller.close();
 	}
 });
 

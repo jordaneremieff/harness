@@ -370,7 +370,7 @@ for (const [width, height] of [
 	it(`zero matches start nothing and state the empty search at ${width}`, async () => {
 		let starts = 0;
 		const f = fixture(width, height, undefined, {
-			newAgent: async () => {
+			submit: async () => {
 				starts++;
 				return { text: "created" };
 			},
@@ -772,43 +772,6 @@ it("a late branch completion after Escape leaves the selection and focus where t
 	}
 });
 
-it("a late new conversation completion respects a later list selection", async () => {
-	const gate = deferred();
-	const created = deferred();
-	const rows = [row("one")];
-	const f = fixture(80, 24, source(rows), {
-		newAgent: async ({ request, onCreated }) => {
-			const starting = row("two", { state: "starting", firstMessage: request.spawn.prompt as string });
-			rows.push(starting);
-			onCreated(starting);
-			created.resolve();
-			await gate.promise;
-			return { text: "Started", sessionId: "two" };
-		},
-	});
-	try {
-		await turn();
-		f.ui.openNamedAction("new");
-		type(f, "task");
-		press(f, "\r", "\r");
-		clickLabel(f, "start");
-		await settle(() => f.state.selected === "two");
-		press(f, "\x1b");
-		assert.equal(f.ui.focus.inspector, undefined);
-		assert.equal(f.ui.focus.region, "list");
-		press(f, "\x1b[A");
-		assert.equal(f.state.selected, "one");
-		gate.resolve();
-		await turn();
-		await turn();
-		assert.equal(f.state.selected, "one");
-		assert.equal(f.ui.focus.region, "list");
-	} finally {
-		gate.resolve();
-		f.ui.dispose();
-	}
-});
-
 it("with no related work the list shows every agent, and a chosen Related scope states its whole reason", async () => {
 	const f = fixture(
 		120,
@@ -897,8 +860,8 @@ it("the view opens on the list, / focuses Find, and Escape clears Find before it
 	assert.equal(f.counts().closes, 0);
 	f.ui.handleInput("\x1b");
 	assert.equal(f.ui.focus.region, "list", "the second Escape leaves Find");
-	press(f, "n");
-	assert.equal(f.ui.focus.inspector, "New conversation", "a letter over the list is a key");
+	press(f, "?");
+	assert.equal(f.ui.focus.inspector, "Help", "a letter over the list is a key");
 	press(f, "\x1b");
 	assert.equal(f.ui.focus.inspector, undefined);
 	assert.equal(f.counts().closes, 0);
@@ -936,57 +899,6 @@ it("a late send receipt keeps a newer draft and never changes focus", async () =
 		assert.equal(agentState(f.state, "one").draft, "newer");
 	} finally {
 		gate.resolve();
-		f.ui.dispose();
-	}
-});
-
-it("a new conversation selects its purpose and starting state before host readiness", async () => {
-	const rows = [row("one")];
-	const observed = source(rows);
-	observed.snapshot = async () => ({ entries: [], partial: false, revision: "empty", nextBefore: null });
-	const created = deferred();
-	const release = deferred();
-	const f = fixture(140, 45, observed, {
-		newAgent: async ({ request, onCreated }) => {
-			const starting = row("two", { name: undefined, firstMessage: request.spawn.prompt as string, state: "starting" });
-			rows.push(starting);
-			onCreated(starting);
-			created.resolve();
-			await release.promise;
-			return { text: "Started", sessionId: "two" };
-		},
-	});
-	try {
-		await turn();
-		f.ui.openNamedAction("new");
-		type(f, "Write the startup note");
-		press(f, "\r", "\r");
-		clickLabel(f, "start");
-		await settle(() => f.state.selected === "two");
-		for (const [width, height] of [
-			[140, 45],
-			[80, 24],
-		]) {
-			f.resize(width, height);
-			const screen = shown(f);
-			assert.match(screen, /◌ Starting/u);
-			assert.match(screen, /Write the startup note/u);
-			assert.match(screen, /model │/u);
-			assert.doesNotMatch(
-				screen,
-				/Conversation unavailable|Unavailable|Attention|need attention|model \?|reasoning \?/u,
-			);
-		}
-		f.resize(140, 45);
-		assert.doesNotMatch(shown(f), /╭─ To /u, "startup does not open the empty message field");
-		press(f, "\x1b", "\r");
-		assert.match(shown(f), /╭─ To Write the startup note ─+┄*╮/u, "Enter addresses the new conversation");
-		await turn();
-		assert.match(shown(f), /Starting/u);
-		assert.doesNotMatch(shown(f), /Conversation unavailable/u);
-	} finally {
-		release.resolve();
-		await turn();
 		f.ui.dispose();
 	}
 });
@@ -1049,34 +961,6 @@ it("a late cold snapshot error never replaces a live conversation", async () => 
 		assert.match(screen, /model │/u);
 		assert.match(screen, /Live task/u);
 		assert.doesNotMatch(screen, /Conversation unavailable|ENOENT/u);
-	} finally {
-		f.ui.dispose();
-	}
-});
-
-it("a new conversation without a creation callback selects the created identity", async () => {
-	const rows = [row("one")];
-	const f = fixture(80, 24, source(rows), {
-		newAgent: async () => {
-			rows.push(row("two"));
-			return { text: "Started", sessionId: "two" };
-		},
-	});
-	try {
-		await turn();
-		f.ui.openNamedAction("new");
-		type(f, "task");
-		press(f, "\r", "\r");
-		clickLabel(f, "start");
-		await settle(() => f.state.selected === "two");
-		await settle(() => f.ui.focus.inspector === undefined);
-		assert.deepEqual(f.state.newAgent, {});
-		assert.equal(f.ui.focus.region, "list");
-		assert.doesNotMatch(
-			shown(f),
-			/╭─ To /u,
-			"the completed form returns to the list without opening the message field",
-		);
 	} finally {
 		f.ui.dispose();
 	}
