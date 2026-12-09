@@ -77,7 +77,7 @@ test("a long stretch between starts splits at line starts, inside or outside a f
 		points.every((p) => !p.code),
 		"prose stays prose",
 	);
-	const code = "```txt\n" + lines + "\n```";
+	const code = ["```txt", lines, "```"].join("\n");
 	const inside = sourceLayout.boundaries(code);
 	assert.ok(inside.length > 2, "the fence body is split too");
 	assert.ok(
