@@ -376,8 +376,9 @@ public enum ReaderBridgeCodec {
             try BridgeField.keys(fields, allowed: ["compare", "path", "oldDigest", "newDigest", "reviewed"])
             try compare()
             try path("path")
-            _ = try BridgeField.string(fields, "oldDigest", limit: 80)
-            _ = try BridgeField.string(fields, "newDigest", limit: 80)
+            // An added file has no old side and a deleted file no new side: that digest is empty.
+            _ = try BridgeField.string(fields, "oldDigest", limit: 80, empty: true)
+            _ = try BridgeField.string(fields, "newDigest", limit: 80, empty: true)
             _ = try BridgeField.bool(fields, "reviewed")
         default: throw ReaderBridgeError.invalid("type")
         }

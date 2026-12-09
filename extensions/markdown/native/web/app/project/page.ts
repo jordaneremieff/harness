@@ -547,9 +547,9 @@
 			const target = event.target as HTMLElement | null;
 			// A key with Command, Control or Option is a command, which the View menu or the keys above own.
 			const command = event.metaKey || event.ctrlKey || event.altKey;
-			if (subject.view !== "files" || command || event.key.length !== 1 || event.key === " ") return false;
-			if (target?.closest("input, textarea, select, [popover], #tree")) return false;
-			files.focusFilter(event.key);
+			if (command || event.key.length !== 1 || event.key === " ") return false;
+			if (target?.closest("input, textarea, select, [popover], [role=tree]")) return false;
+			part().focusFilter(event.key);
 			return true;
 		}
 		listen(document, "keydown", key as EventListener);
@@ -588,14 +588,20 @@
 		listen(window, "focus", () => void check());
 
 		get("#scrim").addEventListener("click", () => closeDrawer());
-		const grip = get("#grip");
+		const grip = get("#grip"),
+			// The panel's default width is the stylesheet's; a double click on the grip returns to it.
+			panelWidth = Number.parseFloat(getComputedStyle(app).getPropertyValue("--outline-w"));
+		grip.setAttribute("aria-valuenow", String(panelWidth));
+		grip.setAttribute("aria-valuemin", "240");
 		function setWidth(width: number) {
-			const value = Math.round(Math.max(180, Math.min(460, width)));
+			const value = Math.round(Math.max(240, Math.min(460, width)));
 			app.style.setProperty("--outline-w", `${value}px`);
 			grip.setAttribute("aria-valuenow", String(value));
 		}
 		let dragging: number | null = null;
 		grip.addEventListener("pointerdown", (event) => {
+			// A drag of the edge moves it; it selects no text in the panel.
+			event.preventDefault();
 			dragging = event.pointerId;
 			grip.setPointerCapture(event.pointerId);
 			app.toggleAttribute("data-resizing", true);
@@ -609,7 +615,7 @@
 		};
 		grip.addEventListener("pointerup", stop);
 		grip.addEventListener("pointercancel", stop);
-		grip.addEventListener("dblclick", () => setWidth(240));
+		grip.addEventListener("dblclick", () => setWidth(panelWidth));
 		grip.addEventListener("keydown", (event) => {
 			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 			event.preventDefault();

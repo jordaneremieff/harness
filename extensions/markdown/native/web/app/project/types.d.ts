@@ -156,6 +156,8 @@ declare global {
 		depth: number;
 		/** The index of the parent directory, or -1 at the root. */
 		parent: number;
+		/** The paths of the folders that a compacted node joins, from the top. */
+		chain?: string[];
 		children: number[];
 		size?: number;
 		status?: "new";
@@ -163,7 +165,10 @@ declare global {
 	interface ProjectTree {
 		nodes: ProjectTreeNode[];
 		roots: number[];
+		/** Files and links by path. */
 		index: Map<string, number>;
+		/** Folders by path; in a compacted tree, every folder of a chain. */
+		folders: Map<string, number>;
 	}
 	interface ProjectTreeRow {
 		node: number;
@@ -171,10 +176,21 @@ declare global {
 		open: boolean;
 	}
 	interface ProjectTreeView {
-		expanded: Set<string>;
+		/** Whether a directory the person has not toggled is open. */
+		openFolders: boolean;
+		/** Directories the person toggled away from that default, by node path. */
+		toggled: Set<string>;
 		/** Directories closed while a filter shows its matches open. */
 		collapsed: Set<string>;
 		terms: string[];
+	}
+	interface ProjectFolderSum {
+		added: number;
+		removed: number;
+		files: number;
+		reviewed: number;
+		/** Files whose lines native did not count; the sums leave them out. */
+		uncounted: number;
 	}
 	type ProjectTreeAction =
 		| { move: number }
@@ -269,11 +285,15 @@ declare global {
 		validRev(value: string): boolean;
 		isMarkdown(path: string): boolean;
 		relativePath(value: string): boolean;
-		buildTree(entries: ProjectEntry[]): ProjectTree;
+		buildTree(entries: ProjectEntry[], compact?: boolean): ProjectTree;
 		filterTerms(query: string): string[];
 		matches(lower: string, terms: string[]): boolean;
 		visibleRows(tree: ProjectTree, view: ProjectTreeView): ProjectTreeRow[];
 		isOpen(node: ProjectTreeNode, view: ProjectTreeView): boolean;
+		fileOrder(tree: ProjectTree, terms: string[]): string[];
+		stepFile(tree: ProjectTree, terms: string[], from: string, direction: 1 | -1): string | undefined;
+		counted(file: ProjectChangedFile): boolean;
+		folderSums(tree: ProjectTree, files: ProjectChangedFile[], reviewed: (path: string) => boolean): ProjectFolderSum[];
 		treeKey(
 			tree: ProjectTree,
 			rows: ProjectTreeRow[],
@@ -332,11 +352,55 @@ declare global {
 	interface ProjectList {
 		set(count: number): void;
 		redraw(): void;
-		readonly rowHeight: number;
 		reveal(index: number): void;
 		/** Rows in one view, for Page Up and Page Down. */
 		page(): number;
 		dispose(): void;
+	}
+	/**
+	 * The folder tree of a panel, which Files and Changes share: rows with indent and twisty, the
+	 * tree keys, the filter field and lazy rendering. The view adds the cells after the twisty.
+	 */
+	interface ProjectTreeOptions {
+		box: HTMLElement;
+		filter: HTMLInputElement;
+		/** The prefix of row ids, unique in the page. */
+		id: string;
+		model: ProjectModelAPI;
+		view: ProjectTreeView;
+		cells(node: ProjectTreeNode, row: ProjectTreeRow): (Node | string)[];
+		/** Sets the view's own facts on a drawn row, such as data attributes. */
+		decorate?(item: HTMLElement, node: ProjectTreeNode, row: ProjectTreeRow): void;
+		/** The hover help of a row; its root-relative path when not given. */
+		title?(node: ProjectTreeNode, row: ProjectTreeRow): string;
+		/** The path of the file the view shows, whose row is selected. */
+		selected(): string | undefined;
+		/** Opens a file: Enter or a click on its row. */
+		open(path: string): void;
+		/** Called with the rows before they are drawn, each time they change. */
+		onRows?(rows: readonly ProjectTreeRow[]): void;
+		/** A key of the view's own, on the active row; true when it handled the key. */
+		key?(event: KeyboardEvent, node: ProjectTreeNode): boolean;
+	}
+	interface ProjectTreeControl {
+		readonly tree: ProjectTree | null;
+		/** Shows a tree; the row of `keep` stays the active one when it is listed. */
+		set(tree: ProjectTree | null, keep?: string): void;
+		/** The node of the active row. */
+		activeNode(): ProjectTreeNode | undefined;
+		/**
+		 * Makes a path's row the active one and scrolls the panel to it. With `open`, the default,
+		 * it first opens the folders above the path; without, a row inside a closed folder stays hidden.
+		 */
+		reveal(path: string, open?: boolean): void;
+		redraw(): void;
+		/** Redraws after the view's own data changed: `onRows` runs again first. */
+		refresh(): void;
+		focusFilter(text?: string): void;
+		/** Empties the filter and forgets the folders closed under it. */
+		clear(): void;
+		/** The count of rows shown. */
+		readonly size: number;
 	}
 	/** A row of the shown diff: a row from native, or the fold that closes an opened gap. */
 	type ProjectShownRow = ProjectDiffRow | { kind: "fold"; count: number; gap: ProjectDiffRow; text: "" };
@@ -395,6 +459,7 @@ declare global {
 	}
 	interface ProjectChangesPart extends ProjectViewPart {
 		show(compare?: ProjectCompare, path?: string): Promise<void>;
+		focusFilter(text?: string): void;
 		shownPath(): string | undefined;
 		changedPaths(): Set<string>;
 		hunk(direction: 1 | -1): void;
@@ -406,7 +471,18 @@ declare global {
 		projectReviewModel: ProjectReviewModelAPI;
 		createProjectReview(ctx: ProjectReviewContext, changed: () => void): ProjectReview;
 		createProjectLines(scroller: HTMLElement, container: HTMLElement): ProjectLines;
-		createProjectList(scroller: HTMLElement, draw: (index: number) => HTMLElement): ProjectList;
+		/**
+		 * `key` names a row across rebuilds of the list, to keep its measured height; the index by
+		 * default. `group` names rows of a like height, whose measured mean stands for the rows of the
+		 * group not yet painted.
+		 */
+		createProjectList(
+			scroller: HTMLElement,
+			draw: (index: number) => HTMLElement,
+			key?: (index: number) => string,
+			group?: (index: number) => string,
+		): ProjectList;
+		createProjectTree(options: ProjectTreeOptions): ProjectTreeControl;
 		createProjectNotices(container: HTMLElement): ProjectNotices;
 		createProjectFiles(ctx: ProjectContext): ProjectFilesPart;
 		createProjectChanges(ctx: ProjectContext): ProjectChangesPart;

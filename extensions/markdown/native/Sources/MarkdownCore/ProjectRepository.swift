@@ -141,6 +141,26 @@ public enum ProjectPath {
         }
     }
 
+    /// Orders changed paths as the project page's tree shows them, so a listing cut at its limit
+    /// keeps the first files of the tree: in each folder, folders before files, each by name
+    /// without case or accents and with numbers in numeric order, then by bytes.
+    public static func changeOrder(_ a: String, _ b: String) -> Bool {
+        let left = a.split(separator: "/", omittingEmptySubsequences: false)
+        let right = b.split(separator: "/", omittingEmptySubsequences: false)
+        for index in 0..<min(left.count, right.count) {
+            let leftFolder = index < left.count - 1, rightFolder = index < right.count - 1
+            if leftFolder != rightFolder { return leftFolder }
+            if left[index] == right[index] { continue }
+            switch left[index].compare(right[index], options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: Self.english) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return left[index].utf8.lexicographicallyPrecedes(right[index].utf8)
+            }
+        }
+        return false
+    }
+    private static let english = Locale(identifier: "en")
+
     /// The language key of a file: its lowercased extension, or a known file name.
     public static func language(_ path: String) -> String {
         let name = path.split(separator: "/").last.map(String.init) ?? path
@@ -526,7 +546,7 @@ public struct ProjectRepository: Sendable {
         }
         if resolved.head == .worktree { hashWorktreeAdditions(&changes) }
         changes = Self.pairRenames(changes)
-        changes.sort { ProjectPath.treeOrder($0.path, $1.path) }
+        changes.sort { ProjectPath.changeOrder($0.path, $1.path) }
         return changes
     }
 

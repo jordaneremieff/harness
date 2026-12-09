@@ -30,6 +30,8 @@ struct ProjectVerification {
             checks += await session.codeCommentChecks(images: images)
             checks.append(await session.zoomKeysAndRow(zoom: windows.zoom))
             await session.longUntrackedName()
+            let wrapping = try ProjectFixture.makeWrapping(in: workspace.appendingPathComponent("wrapping"))
+            checks += await session.treeLayout(wrapping)
             let large = try ProjectFixture.makeLarge(in: workspace.appendingPathComponent("large"), files: 50_000)
             let timing = await session.timing(large)
             checks.append(timing.check)
@@ -103,6 +105,27 @@ struct ProjectFixture {
         try write(root, "src/new.ts", "export const fresh = 1;\n")
         try FileManager.default.removeItem(atPath: root + "/old.txt")
         try FileManager.default.moveItem(atPath: root + "/notes/rename-me.txt", toPath: root + "/notes/renamed.txt")
+        return ProjectFixture(root: root)
+    }
+
+    /// A repository with 5,000 uncommitted changes: one long file with large counts, then files of
+    /// which every seventh has a long name and every thirteenth a name with no place to break.
+    static func makeWrapping(in directory: URL) throws -> ProjectFixture {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let root = ProjectRepository.canonical(directory.path)!
+        try git(root, ["init", "-q", "-b", "main"])
+        let huge = (1...12_000).map { "line \($0)" }.joined(separator: "\n") + "\n"
+        try write(root, "aaa/huge.ts", huge)
+        try git(root, ["add", "-A"])
+        try git(root, ["commit", "-q", "-m", "Base"])
+        try write(root, "aaa/huge.ts", huge.replacingOccurrences(of: "line", with: "LINE"))
+        let wordy = "with-a-very-long-descriptive-name-that-has-to-wrap-in-the-panel-tree", solid = String(repeating: "x", count: 96)
+        for index in 0..<4_999 {
+            let folder = root + String(format: "/pkg/d%03d", index / 50)
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let name = index % 13 == 0 ? String(format: "%04d-", index) + solid : index % 7 == 0 ? String(format: "%04d-", index) + wordy : String(format: "f%04d", index)
+            try Data("x\n".utf8).write(to: URL(fileURLWithPath: folder + "/" + name + ".ts"))
+        }
         return ProjectFixture(root: root)
     }
 
@@ -355,6 +378,7 @@ final class ProjectCheckSession {
     static let down = String(UnicodeScalar(UInt32(NSDownArrowFunctionKey))!)
     static let up = String(UnicodeScalar(UInt32(NSUpArrowFunctionKey))!)
     static let right = String(UnicodeScalar(UInt32(NSRightArrowFunctionKey))!)
+    static let left = String(UnicodeScalar(UInt32(NSLeftArrowFunctionKey))!)
 
     func type(_ text: String) async {
         for character in text { await key(0, String(character)) }
@@ -436,7 +460,7 @@ final class ProjectCheckSession {
     static let placeState = "return (document.getElementById('place-state')?.textContent ?? '').trim();"
     static let location = "return (document.getElementById('location')?.textContent ?? '').trim();"
     static let viewName = "return document.getElementById('app')?.dataset.view ?? '';"
-    static let changeRows = "return document.querySelectorAll('#changes-list .file-row').length;"
+    static let changeRows = "return document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"]').length;"
 
     // MARK: - The person's journey
 
@@ -512,8 +536,9 @@ final class ProjectCheckSession {
         // Changes, Uncommitted: modified, untracked, deleted and an exact rename.
         _ = await click("#b-changes")
         let four = await wait(seconds: 5) { await number(Self.changeRows) == 4 }
-        let statuses = await text("return [...document.querySelectorAll('#changes-list .file-row .tile')].map(t => t.dataset.status).sort().join('');")
-        _ = await click("#changes-list .file-row", text: "controller.ts")
+        let statuses = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"] .tile')].map(t => t.dataset.status).sort().join('');")
+        await panelSettled()
+        _ = await click("#changes-list .tree-row[data-kind=\"file\"]", text: "controller.ts")
         let diffShown = await wait(seconds: 5) { await number("return document.querySelectorAll('#changes-lines .dl[data-kind=\"added\"]').length;") == 2 }
         let uncommittedState = await text(Self.placeState)
         let uncommittedImages = await self.images("changes-uncommitted", to: images)
@@ -594,7 +619,7 @@ final class ProjectCheckSession {
         let filesShown = await wait(seconds: 5) { await number(Self.changeRows) == rootFiles.count }
         let pickedState = await text(Self.placeState)
         let pickedLabel = await text("return (document.querySelector('#compare-pick .lbl')?.textContent ?? '').trim();")
-        let pickedFiles = await text("return [...document.querySelectorAll('#changes-list .file-row')].map(r => r.getAttribute('aria-label') || r.textContent).join('|');")
+        let pickedFiles = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-kind=\"file\"] .name')].map(r => r.textContent).join('|');")
         let short = root.map { String($0.id.prefix(7)) } ?? "?"
         await PlaceLineProbe.run(page.webView, "step picker-chooses-a-recent-commit")
         checks.append(.init(name: "picker-chooses-a-recent-commit",
@@ -633,6 +658,9 @@ final class ProjectCheckSession {
             pass: notice && stable && addedBeforeRefresh == 2 && refreshed && updated,
             detail: "notice \(notice); first row kept \(stable) (\(shownBefore) → \(shownAfter)); added rows before refresh \(addedBeforeRefresh); refreshed \(refreshed) → \(updated); images \(refreshImages)"))
 
+        let tree = await changesTree(images: images)
+        checks += tree.checks
+
         // Narrow: the panel is a drawer, opened by the panel button and closed by Escape.
         await width(420)
         let drawerOpened = await click("#b-outline")
@@ -663,10 +691,508 @@ final class ProjectCheckSession {
         written += refreshImages
         written += drawerImages
         written.append(readerImage)
+        written += tree.images
         written += sticky.images
         await PlaceLineProbe.run(page.webView, "step images-written")
         checks.append(.init(name: "images-written", pass: images == nil || written.allSatisfy { $0.hasSuffix(".png") },
             detail: images == nil ? "no image directory" : written.joined(separator: ", ")))
+        return checks
+    }
+
+    // MARK: - The changed-file tree
+
+    /// The rows of the Changes tree in order: kind, level, name and status, as `f3:index.tsA`.
+    static let treeRows = """
+    return [...document.querySelectorAll('#changes-list .tree-row')].map(r => r.dataset.kind[0] + r.getAttribute('aria-level') + ':'
+        + (r.querySelector('.name')?.textContent ?? '') + (r.querySelector('.tile[data-status]')?.dataset.status ?? '')).join('|');
+    """
+
+    /// The names in the Changes tree that do not show whole on screen, or "none" with the most
+    /// lines a name takes. A name is whole when its box clips nothing, no ellipsis can apply, each
+    /// of its line boxes lies inside its row and the panel, and no row overlaps the next.
+    static let cutNames = """
+    const list = document.getElementById('changes-list'), panel = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    if (!rows.length) return 'no rows';
+    const bad = []; let most = 1, most_name = '';
+    rows.forEach((row, at) => {
+        const n = row.querySelector('.name'), box = row.getBoundingClientRect(), style = getComputedStyle(n);
+        const next = rows[at + 1]?.getBoundingClientRect();
+        if (next && next.top < box.bottom - 0.5) bad.push(`${n.textContent} overlaps the next row`);
+        if (n.scrollWidth > n.clientWidth + 0.5 || n.scrollHeight > n.clientHeight + 0.5) bad.push(`${n.textContent} clipped`);
+        if (style.textOverflow === 'ellipsis' && style.overflowX !== 'visible') bad.push(`${n.textContent} can elide`);
+        const range = document.createRange(); range.selectNodeContents(n);
+        const lines = [...range.getClientRects()].filter(r => r.width > 0);
+        const outside = lines.some(r => r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5
+            || r.left < panel.left - 0.5 || r.right > panel.right + 0.5);
+        if (outside) bad.push(`${n.textContent} outside its row`);
+        const count = new Set(lines.map(r => Math.round(r.top))).size;
+        if (count > most) { most = count; most_name = n.textContent; }
+    });
+    return bad.length ? bad.join(', ') : `none (most lines ${most}${most_name ? ', ' + most_name : ''})`;
+    """
+
+    static let wrappedPath = "src/a/b/c/d/e/a-really-long-component-file-name-for-the-tree.spec.ts"
+
+    /// "ok" with counts when every painted row of the Changes tree holds its content: no name box
+    /// overflows, no cell leaves its row or the panel, no row overlaps the next, each group of
+    /// counts and Reviewed mark sits on the name's first line or under the whole name, and all the
+    /// groups end at one right edge; else the problems.
+    static let rowGeometry = """
+    const list = document.getElementById('changes-list'), panel = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => Number(a.dataset.row) - Number(b.dataset.row));
+    const bad = [], rights = new Set(); let below = 0;
+    rows.forEach((row, at) => {
+        const box = row.getBoundingClientRect(), n = row.querySelector('.name'), label = n.textContent.slice(0, 30);
+        const next = rows[at + 1];
+        if (next && Number(next.dataset.row) === Number(row.dataset.row) + 1 && next.getBoundingClientRect().top < box.bottom - 0.5) bad.push(`${label} overlaps the next row`);
+        if (n.scrollWidth > n.clientWidth + 0.5) bad.push(`${label} overflows its box`);
+        for (const cell of row.querySelectorAll(':scope > *, .cells > *')) {
+            const c = cell.getBoundingClientRect(); if (!c.width) continue;
+            if (c.left < box.left - 0.5 || c.right > box.right + 0.5 || c.top < box.top - 0.5 || c.bottom > box.bottom + 0.5 || c.right > panel.right + 0.5)
+                bad.push(`${label}: ${cell.className} leaves the row`);
+        }
+        const group = row.querySelector('.cells'); if (!group) return;
+        const g = group.getBoundingClientRect(), name = n.getBoundingClientRect();
+        rights.add(g.right.toFixed(1));
+        if (Math.abs(g.top - name.top) > 0.5) { if (g.top < name.bottom - 0.5) bad.push(`${label}: the counts overlap the name`); else below++; }
+    });
+    if (rights.size > 1) bad.push(`group right edges ${[...rights].join(',')}`);
+    return bad.length ? bad.slice(0, 8).join(', ') : `ok (${rows.length} rows, ${below} with the counts under the name)`;
+    """
+
+    /// "whole on N lines" when the diff head shows the path entire: no box in the title clips or
+    /// can elide, each line of the path lies inside the head, the tile sits on the path's first
+    /// line, and the counts, Reviewed and Open in Files sit below the title; else what fails.
+    static let wholeHead = """
+    const head = document.getElementById('changes-head'), title = head?.querySelector('.diff-title'), path = title?.querySelector('.path');
+    if (!head || head.hidden || !path) return 'no head';
+    const box = head.getBoundingClientRect(), notes = [];
+    for (const e of title.querySelectorAll('*')) {
+        const s = getComputedStyle(e);
+        if (e.scrollWidth > e.clientWidth + 0.5 && s.overflowX !== 'visible') notes.push(`${e.className} clipped`);
+        if (s.textOverflow === 'ellipsis' && s.overflowX !== 'visible') notes.push(`${e.className} can elide`);
+    }
+    const range = document.createRange(); range.selectNodeContents(path);
+    const lines = [...range.getClientRects()].filter(r => r.width > 0);
+    if (lines.some(r => r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5))
+        notes.push('path outside the head');
+    if (path.textContent !== head.querySelector('.diff-title').title) notes.push('path text differs');
+    const tops = [...new Set(lines.map(r => Math.round(r.top)))].sort((a, b) => a - b);
+    const tile = title.querySelector('.tile').getBoundingClientRect(), middle = (tile.top + tile.bottom) / 2;
+    const first = lines.filter(r => Math.round(r.top) === tops[0])[0];
+    if (!first || middle < first.top - 0.5 || middle > first.bottom + 0.5) notes.push('tile not on the first line');
+    const facts = head.querySelector('.diff-facts').getBoundingClientRect();
+    if (facts.top < title.getBoundingClientRect().bottom - 0.5) notes.push('facts not below the title');
+    return notes.length ? notes.join(', ') : `whole on ${tops.length} lines`;
+    """
+
+    /// "aligned" when, in the wrapped name's row, the tile, the counts and the Reviewed box sit on
+    /// the name's first line and at the same left edges as in the row of huge.ts.
+    static let firstLineCells = """
+    const rows = [...document.querySelectorAll('#changes-list .tree-row')];
+    const row = n => rows.find(r => r.querySelector('.name')?.textContent === n);
+    const long = row('a-really-long-component-file-name-for-the-tree.spec.ts'), other = row('huge.ts');
+    if (!long || !other) return 'rows missing';
+    const range = document.createRange(); range.selectNodeContents(long.querySelector('.name'));
+    const first = [...range.getClientRects()].filter(r => r.width > 0).sort((a, b) => a.top - b.top)[0];
+    const notes = [];
+    for (const sel of ['.tile', '.add', '.del', '.rv-cell']) {
+        const a = long.querySelector(sel).getBoundingClientRect(), b = other.querySelector(sel).getBoundingClientRect();
+        const middle = (a.top + a.bottom) / 2;
+        if (middle < first.top - 0.5 || middle > first.bottom + 0.5) notes.push(`${sel} not on the first line`);
+        if (sel !== '.tile' && Math.abs(a.right - b.right) > 0.5) notes.push(`${sel} ${a.right.toFixed(1)} vs ${b.right.toFixed(1)}`);
+    }
+    return notes.length ? notes.join(', ') : 'aligned';
+    """
+
+    /// The facts of the first Changes tree row with this name.
+    func treeRow(_ name: String) async -> [String: String] {
+        let script = """
+        const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === name);
+        if (!r) return {};
+        return { expanded: r.getAttribute('aria-expanded') ?? '', selected: r.getAttribute('aria-selected') ?? '',
+                 add: r.querySelector('.add')?.textContent ?? '', del: r.querySelector('.del')?.textContent ?? '',
+                 frac: r.querySelector('.frac')?.textContent ?? '', reviewed: r.querySelector('.rv')?.checked ? 'yes' : '',
+                 title: r.title };
+        """
+        let facts = await js(script, ["name": name]) as? [String: Any] ?? [:]
+        return facts.mapValues { "\($0)" }
+    }
+
+    /// Waits until the Changes panel has not repainted its rows for 300 ms, at most 3 s. A repaint
+    /// between the press and the release of a click replaces the row under the pointer.
+    func panelSettled() async {
+        _ = await js("""
+        const space = document.querySelector('#changes-list .vlist-space'); if (!space) return false;
+        return await new Promise(done => {
+            let timer = 0; const finish = () => { observer.disconnect(); clearTimeout(timer); done(true); };
+            const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(finish, 300); });
+            observer.observe(space, { childList: true, subtree: true, attributes: true });
+            timer = setTimeout(finish, 300); setTimeout(finish, 3000);
+        });
+        """)
+    }
+
+    /// Clicks the first Changes tree row with this name, or the element inside it that `part` selects.
+    @discardableResult
+    func clickRow(_ name: String, _ part: String = "") async -> Bool {
+        await panelSettled()
+        let script = """
+        const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === name);
+        const e = r && part ? r.querySelector(part) : r; if (!e) return [];
+        e.scrollIntoView({ block: 'nearest' });
+        const b = e.getBoundingClientRect(); return [b.left + Math.min(b.width / 2, 60), b.top + b.height / 2];
+        """
+        let point = await js(script, ["name": name, "part": part]) as? [Double] ?? []
+        guard point.count == 2 else { return false }
+        await clickPoint(x: point[0], y: point[1])
+        return true
+    }
+
+    /// The tree at 820 and 1175 px, and in the drawer at 420 px, light and dark.
+    func treeImages(_ name: String, to directory: URL?) async -> [String] {
+        guard directory != nil else { return [] }
+        var written: [String] = []
+        for value in [820.0, 1175.0] {
+            await width(value)
+            for dark in [false, true] {
+                await appearance(dark: dark)
+                written.append(await capture("project-tree-\(name)-\(Int(value))-\(dark ? "dark" : "light")", images: directory))
+            }
+        }
+        await width(420)
+        _ = await click("#b-outline")
+        for dark in [false, true] {
+            await appearance(dark: dark)
+            written.append(await capture("project-tree-\(name)-drawer-420-\(dark ? "dark" : "light")", images: directory))
+        }
+        await key(53, "\u{1b}")
+        await appearance(dark: false)
+        await width(820)
+        return written
+    }
+
+    /// Drags the panel's grip to a distance from the window's left edge, with real mouse events.
+    func dragGrip(to x: Double) async {
+        let centre = await js("const r = document.getElementById('grip').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];") as? [Double] ?? []
+        guard centre.count == 2 else { return }
+        let view = page.webView
+        let steps: [(NSEvent.EventType, Double)] = [(.leftMouseDown, centre[0]), (.leftMouseDragged, (centre[0] + x) / 2), (.leftMouseDragged, x), (.leftMouseUp, x)]
+        for (type, px) in steps {
+            let point = view.convert(NSPoint(x: px, y: view.isFlipped ? centre[1] : view.bounds.height - centre[1]), to: nil)
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { continue }
+            NSApp.sendEvent(event)
+            _ = await js("await new Promise(r => setTimeout(r, 60)); return true;")
+        }
+        _ = await js("await new Promise(r => setTimeout(r, 200)); return true;")
+    }
+
+    /// Command-R, the page's Refresh.
+    func refreshKey() async { await key(15, "r", flags: [.command]) }
+
+    /// Changes as a folder tree: its structure for nested folders, a chain of single folders, a
+    /// rename, a deletion and untracked files, two files of one name; closing and opening folders
+    /// by click and by Left and Right; a closed folder's sums and reviewed fraction; the filter;
+    /// the next file through a closed folder; and the closed folders kept across Refresh.
+    func changesTree(images: URL?) async -> (checks: [Verification.Check], images: [String]) {
+        var checks: [Verification.Check] = []
+        var written: [String] = []
+        // A 24-character name four folders deep (src, core, render, view) is a typical deep row.
+        let added = ["lib/parse/deep/index.ts": "export const index = 1;\n", "lib/parse/deep/reader.ts": "export const read = () => 1;\n",
+                     "src/core/index.ts": "export * from \"./controller\";\n",
+                     "src/core/render/view/column-width-planners.ts": "export const plan = [];\n",
+                     "src/core/render/table-layout.ts": "export const layout = {};\n"]
+        for (path, text) in added { try? ProjectFixture.write(fixture.root, path, text) }
+        defer {
+            for path in ["lib", "src/core/index.ts", "src/core/later.ts", "src/core/render"] {
+                try? FileManager.default.removeItem(atPath: fixture.root + "/" + path)
+            }
+        }
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, path: "src/core/controller.ts", compare: .uncommitted))
+        _ = await js("document.getElementById('changes-list').focus(); return true;")
+        await refreshKey()
+
+        let nested = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|d2:core|d3:render|d4:view"
+            + "|f5:column-width-planners.tsA|f4:table-layout.tsA|f3:controller.tsM|f3:index.tsA|f2:new.tsA|f1:old.txtD"
+        let structured = await wait(seconds: 5) { await text(Self.treeRows) == nested }
+        let shownRows = await text(Self.treeRows)
+        let role = await text("return document.getElementById('changes-list').getAttribute('role') ?? '';")
+        let selectedKept = (await treeRow("controller.ts"))["selected"] == "true"
+        // Each row's hover help holds its root-relative path, and a rename its old path.
+        let titles = [await treeRow("column-width-planners.ts")["title"] ?? "", await treeRow("lib/parse/deep")["title"] ?? "",
+                      await treeRow("renamed.txt")["title"] ?? ""]
+        let titled = titles == ["src/core/render/view/column-width-planners.ts", "lib/parse/deep",
+                                "notes/renamed.txt\nRenamed from notes/rename-me.txt"]
+        // Every file name shows whole at the default panel width, and in the narrow drawer.
+        await panelSettled()
+        let cutWide = await text(Self.cutNames)
+        await width(420)
+        _ = await click("#b-outline")
+        await panelSettled()
+        let cutDrawer = await text(Self.cutNames)
+        await key(53, "\u{1b}")
+        await width(820)
+        let fileRows = await number(Self.changeRows)
+        written += await treeImages("nested", to: images)
+        checks.append(.init(name: "changes-tree-structure",
+            pass: structured && role == "tree" && selectedKept && titled && fileRows == 9 && cutWide.hasPrefix("none") && cutDrawer.hasPrefix("none"),
+            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept); hover help \(titles); names not whole at 820 px: \(cutWide); in the 420 px drawer: \(cutDrawer)"))
+
+        // The sums of a closed folder: the counts of its files and how many are reviewed.
+        let listed = (await request("projectCompare", ["compare": ["kind": "uncommitted"]]))["files"] as? [[String: Any]] ?? []
+        let under = listed.filter { ($0["path"] as? String ?? "").hasPrefix("src/") }
+        let plus = under.reduce(0) { $0 + ($1["added"] as? Int ?? 0) }, minus = under.reduce(0) { $0 + ($1["removed"] as? Int ?? 0) }
+        // A modified file and an added one, whose old side has no digest.
+        await clickRow("controller.ts", ".rv")
+        await clickRow("new.ts", ".rv")
+        let marked = await wait(seconds: 5) {
+            let modified = await treeRow("controller.ts")["reviewed"], added = await treeRow("new.ts")["reviewed"]
+            return modified == "yes" && added == "yes"
+        }
+        await clickRow("src")
+        let closed = await wait(seconds: 3) { await treeRow("src")["expanded"] == "false" }
+        let folder = await treeRow("src")
+        let wantAdd = plus > 0 ? "+\(plus)" : "", wantDel = minus > 0 ? "\u{2212}\(minus)" : ""
+        let hidden = await number(Self.changeRows) == 4
+        written += await treeImages("collapsed", to: images)
+        checks.append(.init(name: "changes-tree-folder-sums-and-reviewed",
+            pass: marked && closed && hidden && folder["add"] == wantAdd && folder["del"] == wantDel && folder["frac"] == "2/\(under.count)" && under.count == 5,
+            detail: "marked controller.ts and new.ts \(marked); src closed \(closed), file rows hidden \(hidden); src shows \(folder["add"] ?? "") \(folder["del"] ?? "") \(folder["frac"] ?? ""), wanted \(wantAdd) \(wantDel) 2/\(under.count)"))
+
+        // Right opens the active folder and Left closes it; a click opens and closes it.
+        await clickRow("src")
+        let clickOpened = await treeRow("src")["expanded"] == "true"
+        await clickRow("src")
+        let clickClosed = await treeRow("src")["expanded"] == "false"
+        await key(124, Self.right)
+        let rightOpened = await treeRow("src")["expanded"] == "true"
+        let openRows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
+        await key(123, Self.left)
+        let leftClosed = await treeRow("src")["expanded"] == "false"
+        let foldedRows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
+        checks.append(.init(name: "changes-tree-collapse-by-click-and-keys",
+            pass: closed && clickOpened && clickClosed && rightOpened && leftClosed && openRows == 15 && foldedRows == 7,
+            detail: "click closes \(closed), opens \(clickOpened), closes \(clickClosed); Right opens \(rightOpened) (\(openRows) rows); Left closes \(leftClosed) (\(foldedRows) rows)"))
+
+        // The next file in the tree's order is inside the closed folder: it opens.
+        await clickRow("renamed.txt")
+        let onRename = await wait(seconds: 5) { await text(Self.location).hasSuffix("renamed.txt") }
+        await key(125, Self.down, flags: [.option, .command])
+        let nextShown = await wait(seconds: 5) {
+            let place = await text(Self.location), row = await treeRow("column-width-planners.ts")
+            return place.hasSuffix("column-width-planners.ts") && row["selected"] == "true"
+        }
+        let reopened = await treeRow("src")["expanded"] == "true"
+        await key(126, Self.up, flags: [.option, .command])
+        let previousShown = await wait(seconds: 5) { await treeRow("renamed.txt")["selected"] == "true" }
+        checks.append(.init(name: "changes-tree-next-file-opens-a-closed-folder",
+            pass: onRename && nextShown && reopened && previousShown,
+            detail: "renamed.txt shown \(onRename); Option-Command-Down shows column-width-planners.ts \(nextShown) and opens src \(reopened); Option-Command-Up back \(previousShown)"))
+
+        // The filter shows its matches with their folders open; clearing it restores the closed ones.
+        await clickRow("src")
+        let filterClosed = await treeRow("src")["expanded"] == "false"
+        let columnWidths = "const s = document.getElementById('changes-list').style; return ['--add-w', '--del-w'].map(n => s.getPropertyValue(n)).join(' ');"
+        let widthsBefore = await text(columnWidths)
+        _ = await click("#changes-filter")
+        await type("index")
+        let filtered = await text(Self.treeRows)
+        // The columns fit the rows in view: the matches have no removed lines.
+        let widthsFiltered = await text(columnWidths)
+        written += await treeImages("filter", to: images)
+        _ = await click("#changes-filter")
+        await key(53, "\u{1b}")
+        let cleared = await text(Self.treeRows)
+        let restored = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|f1:old.txtD"
+        checks.append(.init(name: "changes-tree-filter-opens-matches-and-clearing-restores",
+            pass: filterClosed && filtered == "d1:lib/parse/deep|f2:index.tsA|d1:src|d2:core|f3:index.tsA" && cleared == restored
+                && widthsBefore == "2ch 2ch" && widthsFiltered == "2ch 0ch",
+            detail: "src closed first \(filterClosed); filtered \(filtered); cleared \(cleared); count columns \(widthsBefore) → filtered \(widthsFiltered)"))
+
+        // Refresh keeps the closed folders, the one that holds the shown file too; a file that
+        // appears opens the folders above it.
+        await clickRow("lib/parse/deep")
+        await clickRow("notes")
+        try? ProjectFixture.write(fixture.root, "src/core/later.ts", "export const later = true;\n")
+        _ = await js("document.getElementById('changes-list').focus(); return true;")
+        await refreshKey()
+        let kept = "d1:lib/parse/deep|d1:notes|d1:src|d2:core|d3:render|d4:view|f5:column-width-planners.tsA"
+            + "|f4:table-layout.tsA|f3:controller.tsM|f3:index.tsA|f3:later.tsA|f2:new.tsA|f1:old.txtD"
+        let refreshed = await wait(seconds: 5) { await text(Self.treeRows) == kept }
+        let afterRefresh = await text(Self.treeRows)
+        let stillShown = await text(Self.location).hasSuffix("renamed.txt")
+        // Another comparison and back: the folders stay as they were, the first file's closed one too.
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, compare: .staged))
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, compare: .uncommitted))
+        let returned = await wait(seconds: 5) {
+            let rows = await text(Self.treeRows), place = await text(Self.location)
+            return rows == kept && place.hasSuffix("deep/index.ts")
+        }
+        let afterReturn = await text(Self.treeRows)
+        checks.append(.init(name: "changes-tree-state-kept-across-refresh",
+            pass: refreshed && stillShown && returned,
+            detail: "after Refresh \(afterRefresh), renamed.txt still shown \(stillShown); after Staged and back \(afterReturn), first file shown \(returned)"))
+        // A name too long for one line beside huge counts wraps onto more lines, whole, and its
+        // row grows; the tile, counts and Reviewed box stay on the first line.
+        let huge = (1...12_000).map { "export const line\($0) = \($0);" }.joined(separator: "\n") + "\n"
+        do {
+            try ProjectFixture.write(fixture.root, "src/huge.ts", huge)
+            try ProjectFixture.git(fixture.root, ["add", "--", "src/huge.ts"])
+            try ProjectFixture.git(fixture.root, ["commit", "-q", "-m", "Add a long file"])
+            try ProjectFixture.write(fixture.root, "src/huge.ts", huge.replacingOccurrences(of: " = ", with: " = -"))
+            try ProjectFixture.write(fixture.root, Self.wrappedPath, "export const spec = true;\n")
+            try ProjectFixture.write(fixture.root, "src/a/b/c/d/e/" + String(repeating: "x", count: 96) + ".ts", "export const x = 1;\n")
+        } catch {
+            checks.append(.init(name: "changes-tree-long-name-wraps-whole", pass: false, detail: "setup: \(error)"))
+            return (checks, written)
+        }
+        await refreshKey()
+        let longName = (Self.wrappedPath as NSString).lastPathComponent
+        let wrappedListed = await wait(seconds: 8) {
+            let wrapped = await treeRow(longName), counted = await treeRow("huge.ts")
+            return wrapped["title"] == Self.wrappedPath && counted["add"] == "+12000" && counted["del"] == "\u{2212}12000"
+        }
+        await panelSettled()
+        let wideWhole = await text(Self.cutNames)
+        let firstLine = await text(Self.firstLineCells)
+        written += await treeImages("wrapped", to: images)
+        await width(420)
+        _ = await click("#b-outline")
+        await panelSettled()
+        let drawerWhole = await text(Self.cutNames)
+        let drawerFirstLine = await text(Self.firstLineCells)
+        await key(53, "\u{1b}")
+        await width(820)
+        // The diff head of the long name: the path whole on more lines, the tile on its first line,
+        // the counts, Reviewed and Open in Files on a row below.
+        await clickRow(longName)
+        let headShown = await wait(seconds: 5) { await text(Self.location).hasSuffix(longName) }
+        _ = await js("document.getElementById('changes-scroll').scrollTop = 0; return true;")
+        let headWide = await text(Self.wholeHead)
+        written.append(await capture("project-tree-head-820-light", images: images))
+        await width(420)
+        await appearance(dark: true)
+        let headNarrow = await text(Self.wholeHead)
+        written.append(await capture("project-tree-head-420-dark", images: images))
+        await appearance(dark: false)
+        await width(820)
+        checks.append(.init(name: "changes-tree-long-name-wraps-whole",
+            pass: wrappedListed && wideWhole.hasPrefix("none") && !wideWhole.hasPrefix("none (most lines 1") && drawerWhole.hasPrefix("none")
+                && firstLine == "aligned" && drawerFirstLine == "aligned" && headShown
+                && headWide.hasPrefix("whole") && !headWide.hasPrefix("whole on 1 ") && headNarrow.hasPrefix("whole"),
+            detail: "listed \(wrappedListed); at 820 px \(wideWhole), first line \(firstLine); in the 420 px drawer \(drawerWhole), first line \(drawerFirstLine); diff head shown \(headShown), at 820 px \(headWide), at 420 px \(headNarrow)"))
+
+        // The panel at its narrowest: the grip stops at 240 px, a name keeps 8 characters, and the
+        // counts and Reviewed mark move under a name that leaves them no room.
+        // A file twelve folders deep; each folder also holds a file, so no chain compacts.
+        for level in 1...12 {
+            let folder = (1...level).map { "level\($0)" }.joined(separator: "/")
+            try? ProjectFixture.write(fixture.root, "deep/\(folder)/" + (level == 12 ? "the-deepest-file-of-the-tree.ts" : "f\(level).ts"), "export const level = \(level);\n")
+        }
+        await refreshKey()
+        _ = await wait(seconds: 8) { await text("return document.querySelector('#changes-list .tree-row .name')?.textContent ?? '';") == "deep" }
+        _ = await js("document.getElementById('changes-list').scrollTop = 0; return true;")
+        var narrow: [String] = []
+        var narrowOk = true
+        for target in [180.0, 200.0, 220.0] {
+            await dragGrip(to: target)
+            let panelWidth = await number("return Math.round(document.getElementById('panel').getBoundingClientRect().width);")
+            await panelSettled()
+            let geometry = await text(Self.rowGeometry), whole = await text(Self.cutNames)
+            narrowOk = narrowOk && panelWidth == 240 && geometry.hasPrefix("ok") && whole.hasPrefix("none")
+            narrow.append("grip to \(Int(target)): panel \(panelWidth) px, \(geometry), names \(whole)")
+        }
+        let deepest = await text("""
+        const r = [...document.querySelectorAll('#changes-list .tree-row')].find(r => r.querySelector('.name')?.textContent === 'the-deepest-file-of-the-tree.ts');
+        return r ? r.getAttribute('aria-level') : 'missing';
+        """)
+        written.append(await capture("project-tree-narrow-240-light", images: images))
+        _ = await js("document.getElementById('app').style.removeProperty('--outline-w'); return true;")
+        await panelSettled()
+        checks.append(.init(name: "changes-tree-narrow-panel-keeps-names-whole",
+            pass: narrowOk && deepest == "13", detail: "\(narrow.joined(separator: " || ")); the deepest file at level \(deepest)"))
+        try? ProjectFixture.git(fixture.root, ["checkout", "--", "src/huge.ts"])
+        for path in ["src/a", "deep"] { try? FileManager.default.removeItem(atPath: fixture.root + "/" + path) }
+        await PlaceLineProbe.run(page.webView, "step changes-tree")
+        return (checks, written)
+    }
+
+    // MARK: - The tree's layout over 5,000 rows
+
+    /// The painted row at the top of the Changes tree: its index and name.
+    static let topRow = """
+    const list = document.getElementById('changes-list'), view = list.getBoundingClientRect();
+    const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => Number(a.dataset.row) - Number(b.dataset.row));
+    const top = rows.find(r => r.getBoundingClientRect().bottom > view.top + 0.5);
+    return top ? [Number(top.dataset.row), top.querySelector('.name').textContent.slice(0, 24)] : [-1, ''];
+    """
+
+    func topRow() async -> (index: Int, name: String) {
+        let value = await js(Self.topRow) as? [Any] ?? []
+        return ((value.first as? NSNumber)?.intValue ?? -1, value.last as? String ?? "")
+    }
+
+    /// The Changes tree of 5,000 files with long names: the scroll height holds steady across a
+    /// full scroll, and a change of the panel's width, the drawer or the page zoom keeps the row
+    /// at the top.
+    func treeLayout(_ wrapping: ProjectFixture) async -> [Verification.Check] {
+        var checks: [Verification.Check] = []
+        _ = await navigate(ProjectSubject(root: wrapping.root, view: .changes, compare: .uncommitted))
+        let listed = await wait(seconds: 30) { await number(Self.changeRows) > 10 }
+        await panelSettled()
+
+        // The total height through a full scroll, three views at a time, from the top to the end.
+        let heights = await js("""
+        const list = document.getElementById('changes-list'), out = [list.scrollHeight];
+        const pause = () => new Promise(r => setTimeout(r, 16));
+        list.scrollTop = 0; await pause(); await pause();
+        for (let step = 0; step < 2000 && list.scrollTop + list.clientHeight < list.scrollHeight - 1; step++) {
+            list.scrollTop += list.clientHeight * 3; await pause(); await pause();
+            out.push(list.scrollHeight);
+        }
+        return out;
+        """) as? [NSNumber] ?? []
+        let values = heights.map(\.doubleValue), low = values.min() ?? 0, high = values.max() ?? 0
+        let spread = high > 0 ? (high - low) / high : 1
+        checks.append(.init(name: "changes-tree-scroll-height-steady",
+            pass: listed && values.count > 20 && spread < 0.1,
+            detail: String(format: "%d views; height %.0f to %.0f px, a spread of %.1f%%", values.count, low, high, spread * 100)))
+
+        // At 60% down, the grip moves the panel's edge; then the drawer and a page zoom.
+        _ = await js("const l = document.getElementById('changes-list'); l.scrollTop = l.scrollHeight * 0.6; await new Promise(r => setTimeout(r, 50)); return true;")
+        await panelSettled()
+        let start = await topRow()
+        var steps: [String] = ["at 60%: row \(start.index) \(start.name)"]
+        var kept = start.index > 1000
+        func note(_ label: String) async {
+            await panelSettled()
+            let now = await topRow()
+            kept = kept && abs(now.index - start.index) <= 1
+            steps.append("\(label): row \(now.index) \(now.name)")
+        }
+        for target in [260.0, 460.0, 200.0, 340.0] {
+            await dragGrip(to: target)
+            let panelWidth = await number("return Math.round(document.getElementById('panel').getBoundingClientRect().width);")
+            await note("grip to \(Int(target)) (panel \(panelWidth) px)")
+        }
+        _ = await js("document.getElementById('app').style.removeProperty('--outline-w'); return true;")
+        await note("default width")
+        await width(420)
+        _ = await click("#b-outline")
+        await note("420 px drawer")
+        await key(53, "\u{1b}")
+        await width(820)
+        await note("820 px again")
+        page.webView.pageZoom = 1.5
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        await note("page zoom 150%")
+        page.webView.pageZoom = 1
+        _ = await js("await new Promise(r => setTimeout(r, 300)); return true;")
+        await note("page zoom 100%")
+        checks.append(.init(name: "changes-tree-width-change-keeps-place", pass: kept, detail: steps.joined(separator: " || ")))
+        await PlaceLineProbe.run(page.webView, "step changes-tree-layout")
         return checks
     }
 
@@ -794,6 +1320,54 @@ final class ProjectCheckSession {
 
     // MARK: - Timing
 
+    /// The Changes panel of 5,001 changed files, cut at 5,000: the milliseconds from a navigation
+    /// to the painted rows, of native's reply alone, and of a scroll to the last row.
+    func panelTiming(_ large: ProjectFixture) async -> [String: Any] {
+        for number in 0..<5_001 {
+            let folder = number / 100, index = number % 100
+            try? Data("export const value\(index) = -\(number);\n".utf8)
+                .write(to: URL(fileURLWithPath: large.root + "/pkg\(folder / 50)/mod\(folder)/file\(index).ts"))
+        }
+        let start = Date()
+        let reply = await request("projectCompare", ["compare": ["kind": "uncommitted"]])
+        let compareMs = Date().timeIntervalSince(start) * 1000
+        var showMs: [Double] = [], endMs: [Double] = []
+        for _ in 0..<3 {
+            _ = await navigate(ProjectSubject(root: large.root, view: .changes, compare: .staged))
+            _ = await wait(seconds: 5) { await number(Self.changeRows) == 0 }
+            _ = await js("window.__shown = performance.now(); return true;")
+            _ = await navigate(ProjectSubject(root: large.root, view: .changes, compare: .uncommitted))
+            let shown = (await js("""
+            const met = await new Promise(done => { const tick = () => {
+                const note = document.getElementById('changes-note');
+                if (document.querySelector('#changes-list .tree-row') && note && !note.hidden && note.textContent.includes('5,000')) done(true);
+                else if (performance.now() - window.__shown > 20000) done(false);
+                else setTimeout(tick, 4); }; tick(); });
+            return met ? performance.now() - window.__shown : -1;
+            """) as? NSNumber)?.doubleValue ?? -1
+            let ended = (await js("""
+            // An offscreen window runs no animation frames: a timer stands in while this measures.
+            const frame = window.requestAnimationFrame;
+            window.requestAnimationFrame = run => setTimeout(() => run(performance.now()), 0);
+            const list = document.getElementById('changes-list'), start = performance.now();
+            const met = await new Promise(done => { const tick = () => {
+                list.scrollTop = list.scrollHeight;
+                const rows = [...list.querySelectorAll('.tree-row')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+                const last = rows[rows.length - 1];
+                if (last && last.querySelector('.name')?.textContent === 'file99.ts' && list.scrollTop + list.clientHeight >= list.scrollHeight - 1) done(true);
+                else if (performance.now() - start > 20000) done(false);
+                else setTimeout(tick, 4); }; tick(); });
+            window.requestAnimationFrame = frame;
+            return met ? performance.now() - start : -1;
+            """) as? NSNumber)?.doubleValue ?? -1
+            showMs.append(shown)
+            endMs.append(ended)
+        }
+        let rows = await number("return document.querySelectorAll('#changes-list .tree-row').length;")
+        return ["listed": (reply["files"] as? [Any])?.count ?? -1, "truncated": reply["truncated"] as? Bool ?? false,
+                "compareMs": compareMs, "showMs": showMs, "scrollToEndMs": endMs, "paintedRows": rows]
+    }
+
     /// The changed-file list of a 50,000-file checkout, through the real bridge.
     func timing(_ large: ProjectFixture) async -> (check: Verification.Check, measurements: [String: Any]) {
         let opened = await container.showProject(ProjectSubject(root: large.root, view: .changes, compareDefault: true))
@@ -812,8 +1386,10 @@ final class ProjectCheckSession {
         let treeTime = Date().timeIntervalSince(treeStart)
         let entries = (tree["entries"] as? [Any])?.count ?? -1
         let first = times.first ?? 99, warm = times.dropFirst().min() ?? 99
-        let measurements: [String: Any] = ["trackedFiles": 50_000, "changedFiles": files, "compareSeconds": times,
+        let panel = await panelTiming(large)
+        var measurements: [String: Any] = ["trackedFiles": 50_000, "changedFiles": files, "compareSeconds": times,
                                            "treeSeconds": treeTime, "treeEntries": entries]
+        measurements["panel5000"] = panel
         return (.init(name: "changed-files-of-50000-in-about-a-second",
                       pass: opened && files == 4 && warm <= 1.5 && entries == ProjectLimits.treeEntries && tree["truncated"] as? Bool == true,
                       detail: String(format: "first %.3f s, warm %.3f s, %d changed; tree %.3f s for %d entries %@", first, warm, files, treeTime, entries, detail)),

@@ -22,13 +22,13 @@ const entries: ProjectEntry[] = [
 ];
 const tree = model.buildTree(entries);
 const names = (rows: ProjectTreeRow[]) => rows.map((row) => tree.nodes[row.node].path);
-const fresh = (): ProjectTreeView => ({ expanded: new Set(), collapsed: new Set(), terms: [] });
+const fresh = (): ProjectTreeView => ({ openFolders: false, toggled: new Set(), collapsed: new Set(), terms: [] });
 
 test("the tree puts directories first, then names without case", () => {
 	same(names(model.visibleRows(tree, fresh())), ["a", "src", "a.txt", "link", "README.md"]);
 	const view = fresh();
-	view.expanded.add("src");
-	view.expanded.add("src/core");
+	view.toggled.add("src");
+	view.toggled.add("src/core");
 	same(names(model.visibleRows(tree, view)), [
 		"a",
 		"src",
@@ -100,6 +100,177 @@ test("the filter matches fragments in any order without case and opens their fol
 	same(model.visibleRows(tree, view), []);
 });
 
+// A changed-file listing: nested folders, a chain of single folders, a rename, a deletion, an
+// untracked file and two files of one name in different folders.
+const changed: ProjectChangedFile[] = [
+	{ path: "src/core/controller.ts", status: "M", added: 3, removed: 2 },
+	{ path: "src/core/index.ts", status: "A", added: 1 },
+	{ path: "src/new.ts", status: "A", added: 1 },
+	{ path: "lib/parse/deep/index.ts", status: "A", added: 4 },
+	{ path: "lib/parse/deep/reader.ts", status: "M", added: 2, removed: 5 },
+	{ path: "notes/renamed.txt", oldPath: "notes/rename-me.txt", status: "R", added: 0, removed: 0 },
+	{ path: "old.txt", status: "D", removed: 1 },
+];
+const changeTree = model.buildTree(
+	changed.map((file) => ({ path: file.path, kind: "file" as const })),
+	true,
+);
+const open = (): ProjectTreeView => ({ openFolders: true, toggled: new Set(), collapsed: new Set(), terms: [] });
+const shownRows = (view: ProjectTreeView) =>
+	model.visibleRows(changeTree, view).map((row) => `${row.depth}:${changeTree.nodes[row.node].name}`);
+
+test("a chain of single folders is one row, and folders come before files by name", () => {
+	same(shownRows(open()), [
+		"0:lib/parse/deep",
+		"1:index.ts",
+		"1:reader.ts",
+		"0:notes",
+		"1:renamed.txt",
+		"0:src",
+		"1:core",
+		"2:controller.ts",
+		"2:index.ts",
+		"1:new.ts",
+		"0:old.txt",
+	]);
+	const chain = changeTree.folders.get("lib/parse/deep") as number;
+	assert.equal(changeTree.folders.get("lib"), chain);
+	assert.equal(changeTree.folders.get("lib/parse"), chain);
+	same(changeTree.nodes[chain].chain, ["lib", "lib/parse", "lib/parse/deep"]);
+	assert.equal(changeTree.nodes[chain].path, "lib/parse/deep");
+	// Files keep their whole tree: compaction is the changed-file tree's only.
+	assert.equal(tree.nodes[tree.folders.get("src") as number].name, "src");
+});
+
+test("folders start open in Changes; a toggled folder closes and opens again", () => {
+	const view = open();
+	view.toggled.add("src");
+	same(shownRows(view), [
+		"0:lib/parse/deep",
+		"1:index.ts",
+		"1:reader.ts",
+		"0:notes",
+		"1:renamed.txt",
+		"0:src",
+		"0:old.txt",
+	]);
+	view.toggled.delete("src");
+	assert.equal(shownRows(view).length, 11);
+});
+
+test("folder sums add the counts of every file below and count the reviewed ones", () => {
+	const reviewed = new Set(["src/new.ts", "src/core/index.ts"]);
+	const sums = model.folderSums(changeTree, changed, (path) => reviewed.has(path));
+	const at = (path: string) => sums[changeTree.folders.get(path) ?? (changeTree.index.get(path) as number)];
+	same(at("src"), { added: 5, removed: 2, files: 3, reviewed: 2, uncounted: 0 });
+	same(at("src/core"), { added: 4, removed: 2, files: 2, reviewed: 1, uncounted: 0 });
+	same(at("lib/parse/deep"), { added: 6, removed: 5, files: 2, reviewed: 0, uncounted: 0 });
+	same(at("notes"), { added: 0, removed: 0, files: 1, reviewed: 0, uncounted: 0 });
+	same(at("old.txt"), { added: 0, removed: 0, files: 0, reviewed: 0, uncounted: 0 });
+});
+
+test("a sum says how many of its files native did not count, and a binary file counts as counted", () => {
+	const listed: ProjectChangedFile[] = [
+		{ path: "big/a.ts", status: "M", added: 2, removed: 1 },
+		{ path: "big/b.ts", status: "M" },
+		{ path: "big/c.png", status: "A", binary: true },
+		{ path: "big/d.ts", status: "R", added: 0, removed: 0 },
+	];
+	const big = model.buildTree(
+		listed.map((file) => ({ path: file.path, kind: "file" as const })),
+		true,
+	);
+	const sum = model.folderSums(big, listed, () => false)[big.folders.get("big") as number];
+	same(sum, { added: 2, removed: 1, files: 4, reviewed: 0, uncounted: 1 });
+	same(
+		listed.map((file) => model.counted(file)),
+		[true, false, true, true],
+	);
+});
+
+test("a file replaced by a folder keeps both: the deleted file and the folder with the added file", () => {
+	const replaced: ProjectChangedFile[] = [
+		{ path: "a/b", status: "D", removed: 1 },
+		{ path: "a/b/c.ts", status: "A", added: 2 },
+		{ path: "z.ts", status: "M", added: 1, removed: 1 },
+	];
+	const both = model.buildTree(
+		replaced.map((file) => ({ path: file.path, kind: "file" as const })),
+		true,
+	);
+	const rows = model
+		.visibleRows(both, open())
+		.map((row) => `${row.depth}:${both.nodes[row.node].kind}:${both.nodes[row.node].name}`);
+	same(rows, ["0:dir:a", "1:dir:b", "2:file:c.ts", "1:file:b", "0:file:z.ts"]);
+	same(model.fileOrder(both, []), ["a/b/c.ts", "a/b", "z.ts"]);
+	const sums = model.folderSums(both, replaced, () => false);
+	same(sums[both.folders.get("a/b") as number], { added: 2, removed: 0, files: 1, reviewed: 0, uncounted: 0 });
+	same(sums[both.folders.get("a") as number], { added: 2, removed: 1, files: 2, reviewed: 0, uncounted: 0 });
+});
+
+test("a closed chain stays closed when it grows or shrinks, as any folder of it was closed", () => {
+	const chainTree = (paths: string[]) =>
+		model.buildTree(
+			paths.map((path) => ({ path, kind: "file" as const })),
+			true,
+		);
+	const view = open();
+	const before = chainTree(["a/b/y.ts", "a/b/c/x.ts", "keep.ts"]);
+	view.toggled.add(before.nodes[before.folders.get("a/b") as number].path);
+	const rowsOf = (t: ProjectTree) => model.visibleRows(t, view).map((row) => t.nodes[row.node].name);
+	same(rowsOf(before), ["a/b", "keep.ts"]);
+	// a/b/y.ts is no longer changed: the chain becomes a/b/c.
+	same(rowsOf(chainTree(["a/b/c/x.ts", "keep.ts"])), ["a/b/c", "keep.ts"]);
+	// Closed as a/b/c, the folder c stays closed when a/b gains a file and the chain splits.
+	const grown = chainTree(["a/b/c/x.ts", "keep.ts"]);
+	view.toggled = new Set([grown.nodes[grown.folders.get("a/b/c") as number].path]);
+	same(rowsOf(chainTree(["a/b/y.ts", "a/b/c/x.ts", "keep.ts"])), ["a/b", "c", "y.ts", "keep.ts"]);
+});
+
+test("next and previous step from the shown file's place in the full order, past files the filter hides", () => {
+	const stepTree = model.buildTree(
+		["a/match.ts", "m/shown.ts", "z/match2.ts"].map((path) => ({ path, kind: "file" as const })),
+		true,
+	);
+	const terms = model.filterTerms("match");
+	assert.equal(model.stepFile(stepTree, terms, "m/shown.ts", 1), "z/match2.ts");
+	assert.equal(model.stepFile(stepTree, terms, "m/shown.ts", -1), "a/match.ts");
+	assert.equal(model.stepFile(stepTree, terms, "z/match2.ts", 1), undefined);
+	assert.equal(model.stepFile(stepTree, [], "a/match.ts", 1), "m/shown.ts");
+	assert.equal(model.stepFile(stepTree, terms, "a/match.ts", 1), "z/match2.ts");
+});
+
+test("the filter takes letters in order by code point, across characters outside the basic plane", () => {
+	assert.ok(model.matches("emoji/\u{1F600}x.ts", model.filterTerms("\u{1F600}t")));
+	assert.ok(model.matches("math/\u{1D453}unc.ts", model.filterTerms("\u{1D453}c")));
+	assert.ok(!model.matches("math/\u{1D453}unc.ts", model.filterTerms("c\u{1D453}")));
+});
+
+test("the filter shows matches with their folders open, even closed ones, and clearing it restores them", () => {
+	const view = open();
+	view.toggled.add("src");
+	view.toggled.add("lib/parse/deep");
+	view.terms = model.filterTerms("index");
+	same(shownRows(view), ["0:lib/parse/deep", "1:index.ts", "0:src", "1:core", "2:index.ts"]);
+	view.terms = model.filterTerms("deep ix");
+	same(shownRows(view), ["0:lib/parse/deep", "1:index.ts"]);
+	view.terms = [];
+	same(shownRows(view), ["0:lib/parse/deep", "0:notes", "1:renamed.txt", "0:src", "0:old.txt"]);
+});
+
+test("next and previous file follow the tree's order through closed folders and the filter", () => {
+	same(model.fileOrder(changeTree, []), [
+		"lib/parse/deep/index.ts",
+		"lib/parse/deep/reader.ts",
+		"notes/renamed.txt",
+		"src/core/controller.ts",
+		"src/core/index.ts",
+		"src/new.ts",
+		"old.txt",
+	]);
+	same(model.fileOrder(changeTree, model.filterTerms("index")), ["lib/parse/deep/index.ts", "src/core/index.ts"]);
+});
+
 test("50,000 entries build and filter quickly", () => {
 	const many: ProjectEntry[] = [];
 	for (let d = 0; d < 100; d++) {
@@ -108,7 +279,7 @@ test("50,000 entries build and filter quickly", () => {
 	}
 	const start = performance.now();
 	const big = model.buildTree(many);
-	const view = { expanded: new Set(["dir7"]), collapsed: new Set<string>(), terms: [] as string[] };
+	const view = { openFolders: false, toggled: new Set(["dir7"]), collapsed: new Set<string>(), terms: [] as string[] };
 	assert.equal(model.visibleRows(big, view).length, 100 + 499);
 	view.terms = model.filterTerms("file12 dir3");
 	const found = model.visibleRows(big, view);
@@ -118,7 +289,7 @@ test("50,000 entries build and filter quickly", () => {
 
 test("the tree keys move, expand, enter, collapse, climb, open and filter", () => {
 	const view = fresh();
-	view.expanded.add("src");
+	view.toggled.add("src");
 	const rows = model.visibleRows(tree, view);
 	// a, src, src/core, src/main.ts, a.txt, link, README.md
 	const key = (active: number, k: string, extra = {}) => model.treeKey(tree, rows, active, { key: k, ...extra });

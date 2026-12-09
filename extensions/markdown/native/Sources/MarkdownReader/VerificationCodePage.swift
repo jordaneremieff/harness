@@ -95,8 +95,20 @@ extension ProjectCheckSession {
     /// offset in another (an end offset), and returns the page's selected text.
     @discardableResult
     func selectText(from start: (row: String, offset: Int), to end: (row: String, offset: Int)) async -> String {
-        _ = await js("getSelection().removeAllRanges(); document.querySelector(r)?.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 120)); return true;",
+        _ = await js("getSelection().removeAllRanges(); document.querySelector(r)?.scrollIntoView({ block: 'center', inline: 'start' }); await new Promise(r => setTimeout(r, 120)); return true;",
                      ["r": start.row])
+        // A press in the strip at the right edge of a scroller lands on its scroll bar: a start
+        // that close to the edge moves left first.
+        _ = await js("""
+            const row = document.querySelector(r), view = row?.closest('.project-scroll'), tx = row?.querySelector('span.tx'); if (!view || !tx) return false;
+            const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT); let left = o, node;
+            while ((node = walker.nextNode())) { if (left < node.length) break; left -= node.length; }
+            if (!node) return false;
+            const range = document.createRange(); range.setStart(node, left); range.setEnd(node, Math.min(node.length, left + 1));
+            const edge = view.getBoundingClientRect().right - 24, right = range.getBoundingClientRect().right;
+            if (right > edge) view.scrollLeft += right - edge + 48;
+            await new Promise(r => setTimeout(r, 60)); return true;
+            """, ["r": start.row, "o": start.offset])
         guard let a = await textPoint(start.row, offset: start.offset, end: false),
               let b = await textPoint(end.row, offset: end.offset, end: true) else { return "" }
         await mouse(.leftMouseDown, at: a)
@@ -147,7 +159,7 @@ extension ProjectCheckSession {
 
     /// A right-click on a row's code text without a selection.
     func rightClickRow(_ row: String) async -> Bool {
-        _ = await js("getSelection().removeAllRanges(); document.querySelector(r)?.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 150)); return true;", ["r": row])
+        _ = await js("getSelection().removeAllRanges(); document.querySelector(r)?.scrollIntoView({ block: 'center', inline: 'start' }); await new Promise(r => setTimeout(r, 150)); return true;", ["r": row])
         guard let point = await textPoint(row, offset: 4, end: false) else { return false }
         return await rightClick(at: point)
     }
@@ -398,7 +410,7 @@ extension ProjectCheckSession {
     /// lines keep their tint while it is open.
     func cardInFlow(images: URL?) async -> (check: Verification.Check, images: [String]) {
         let opened = await dragNumbers(from: Self.line("new", 16), to: Self.row("new", 18))
-        _ = await js("document.querySelector(s)?.scrollIntoView({ block: 'start' }); await new Promise(r => setTimeout(r, 100)); return true;",
+        _ = await js("document.querySelector(s)?.scrollIntoView({ block: 'start', inline: 'start' }); await new Promise(r => setTimeout(r, 100)); return true;",
                      ["s": Self.row("new", 15)])
         let geometry = await js("""
             const c = document.getElementById('askcard'), row = c?.closest('.code-ask-row'); if (!row) return null;
@@ -572,7 +584,7 @@ extension ProjectCheckSession {
     /// Reopen restores it without a message. Close on a pending comment sets it aside, out of
     /// Send; reopening puts it back.
     func closeAndReopen() async -> Verification.Check {
-        _ = await js("document.querySelector(r)?.scrollIntoView({ block: 'center' }); await new Promise(r => setTimeout(r, 150)); return true;",
+        _ = await js("document.querySelector(r)?.scrollIntoView({ block: 'center', inline: 'start' }); await new Promise(r => setTimeout(r, 150)); return true;",
                      ["r": Self.row("new", 20)])
         let markPressed = await press("\(Self.row("new", 20)) button.code-mark")
         let markHit = await lastHit()
@@ -753,7 +765,22 @@ extension ProjectCheckSession {
     /// and comparison, scrolls its lines into view, then opens the card.
     func countsAndTray(images: URL?) async -> (check: Verification.Check, images: [String]) {
         await showChanges(CodeReviewSample.controller)
-        let listCount = await text("return [...document.querySelectorAll('#changes-list .file-row[data-comment-count]')].map(e => (e.querySelector('.name')?.textContent ?? '') + '=' + e.dataset.commentCount).join(',');")
+        let listCount = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-comment-count]')].map(e => (e.querySelector('.name')?.textContent ?? '') + '=' + e.dataset.commentCount).join(',');")
+        // A closed folder shows the sum of the comments on its files.
+        let folder = await text("""
+        const rows = [...document.querySelectorAll('#changes-list .tree-row')], file = rows.find(r => r.dataset.kind === 'file' && r.dataset.commentCount);
+        if (!file) return '';
+        const level = Number(file.getAttribute('aria-level'));
+        const above = rows.filter(r => r.dataset.kind === 'dir' && Number(r.getAttribute('aria-level')) < level && r.getBoundingClientRect().top < file.getBoundingClientRect().top);
+        return above.at(-1)?.querySelector('.name')?.textContent ?? '';
+        """)
+        var folderCount = ""
+        if !folder.isEmpty {
+            await clickRow(folder)
+            folderCount = await text("return [...document.querySelectorAll('#changes-list .tree-row[data-kind=\"dir\"]')].find(r => r.querySelector('.name')?.textContent === f)?.dataset.commentCount ?? '';".replacingOccurrences(of: "=== f", with: "=== '\(folder)'"))
+            await clickRow(folder)
+        }
+        let fileCount = listCount.split(separator: ",").first.map { String($0.split(separator: "=").last ?? "") } ?? ""
         await showFile("README.md")
         let written = await shots("comment-plain-file", images: images)
         let treeCount = await text("return [...document.querySelectorAll('#tree .tree-row[data-comment-count]')].map(e => (e.querySelector('.name')?.textContent ?? '') + '=' + e.dataset.commentCount).join(',');")
@@ -766,8 +793,9 @@ extension ProjectCheckSession {
         }
         _ = await press("#askcard [data-action=\"dismiss\"]")
         let pass = listCount.contains("controller.ts=") && treeCount.contains("README.md=") && rows >= 1 && chose && shown
+            && !folderCount.isEmpty && folderCount == fileCount
         return (.init(name: "code-comments-counts-and-tray", pass: pass,
-            detail: "list counts [\(listCount)]; tree counts [\(treeCount)]; batch rows \(rows); row opened \(chose) → file, line and card shown \(shown)"), written)
+            detail: "list counts [\(listCount)]; closed folder \(folder) sums \(folderCount); tree counts [\(treeCount)]; batch rows \(rows); row opened \(chose) → file, line and card shown \(shown)"), written)
     }
 
     /// Parity row 20: a file that changed under a pending comment shows it as outdated at the top

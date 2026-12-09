@@ -257,8 +257,10 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
 - `--project-check` builds its own git repositories in a private temporary folder, with
   `git init` and commits of its own, and drives the project page offscreen: every bridge
   request, Files and Changes with real events, a Markdown file opened and Back, a commit
-  chosen in the comparison picker, and the changed-file list of a 50,000-file checkout,
-  whose seconds the report records under `measurements`. `--images <directory>` saves PNGs
+  chosen in the comparison picker, the changed-file tree (folders, a chain of single folders,
+  sums, the filter, the next file through a closed folder, Refresh and names that wrap), and
+  the changed-file list of a 50,000-file checkout and the panel's time to show 5,000 of them,
+  whose times the report records under `measurements`. `--images <directory>` saves PNGs
   at 820 and 420 px, light and Frappé.
 - Each of `--verify`, `--source-check` and `--project-check` ends with one `overflow-grid`
   check. At every state the mode visits (each capture and named step; for `--verify`, each
@@ -350,6 +352,31 @@ pane does and reports a view of kind `project`; a navigation can name a project 
 document, and the window swaps between them. File > Open Folder… (Shift-Command-O) opens a
 project window; the page's title menu offers the ten most recent roots, kept in
 `Projects/recent.json` in the reader's state directory.
+
+**The panel tree.** Files and Changes show their panel as one folder tree: folders before
+files, each by name, an indent per level and a twisty on each folder. A name never elides:
+one too long for its line wraps onto more lines at any character, and its row grows, while
+the other cells of the row stay on its first line. Where the counts and the Reviewed mark
+would leave a name less than 8 characters, they move to a line under the name, at the right.
+Up and Down move, Right opens a folder or enters it, Left closes it or goes to its parent,
+Enter opens, and typing fills the filter above the tree. The filter takes path fragments in
+any order and shows its matches with their folders open; clearing it restores the folders as
+they were. In Files, folders start closed. In Changes, the tree holds the changed files:
+folders start open, and a chain of folders with one child folder is one row (`a/b/c`). A
+file row has its status (A, M, D, R or T), its whole name, the added and removed counts in
+columns as wide as the widest text of the rows shown, and the Reviewed mark (Space toggles
+it); a renamed file sits under its new folder and a deleted file where it was. A closed
+folder shows the sums of its files' counts and how many of them are reviewed (`2/5`). A
+large comparison counts the lines of its first files only: a file without counts shows `…`,
+and a sum that leaves such files out ends in `…`. Each row's hover help gives its
+root-relative path, a rename's old path, and the files a sum leaves out. Folders closed in a
+comparison stay closed for the session, across Refresh and a return to the comparison, even
+when they hold the shown file; a file that a refresh adds opens the folders above it.
+Option-Command-Down and Up move to the next and previous file in the tree's order, among the
+filter's matches, and open the folders above it; the row of the shown file stays selected
+and in view. The panel opens wide enough for a name of about 24 characters four folders deep
+to keep to one line; drag its edge to change the width, down to 240 px, and double-click the
+edge to restore it. A change of width keeps the row at the top of the tree in place.
 
 **Read-only by construction.** The page never writes under the root, and the reader never
 runs the folder's content. Git runs as `/usr/bin/git` with a fixed argument list, never
@@ -491,7 +518,8 @@ Bounds (`ProjectLimits` in `MarkdownCore/ProjectGit.swift`):
 - 20,000 lines per side of a difference.
 - 8,000 lines per changed run aligned line by line; a larger run lists its old lines as
   removed and its new lines as added.
-- 5,000 changed files per comparison. The added and removed counts cover the first files of
+- 5,000 changed files per comparison, the first in the tree's order (in each folder, folders
+  before files, each by name). The added and removed counts cover the first files of
   the list, as far as `ProjectLimits.countedFiles` and `countedBytes` allow.
 - Paths are relative, stay inside the root through every folder, and links are listed with
   their target text and never followed.

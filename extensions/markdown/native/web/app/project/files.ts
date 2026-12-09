@@ -17,76 +17,43 @@
 			outdatedSlot = get("#files-outdated"),
 			notices = api.createProjectNotices(get("#files-notices"));
 		const lines = api.createProjectLines(scroller, body);
-		const view: ProjectTreeView = { expanded: new Set(), collapsed: new Set(), terms: [] };
-		let tree: ProjectTree | null = null,
-			loading: Promise<void> | null = null,
-			rows: ProjectTreeRow[] = [],
-			active = 0,
+		const view: ProjectTreeView = { openFolders: false, toggled: new Set(), collapsed: new Set(), terms: [] };
+		let loading: Promise<void> | null = null,
 			current: ProjectFileReply | null = null,
 			texts: string[] = [],
 			changed = new Set<string>(),
 			opening = 0;
 
-		function drawRow(index: number) {
-			const row = rows[index],
-				node = (tree as ProjectTree).nodes[row.node];
-			const item = el(
-				"div",
-				{
-					class: "tree-row",
-					role: "treeitem",
-					id: `tree-${index}`,
-					"aria-level": String(row.depth + 1),
-					"aria-selected": String(node.path === current?.path),
-					"data-kind": node.kind,
-				},
-				el("span", { class: "twisty", "aria-hidden": "true" }, node.kind === "dir" ? icon("chev") : ""),
+		const tree = api.createProjectTree({
+			box: treeBox,
+			filter,
+			id: "tree",
+			model,
+			view,
+			selected: () => current?.path,
+			open: (path) => void part.show(path),
+			cells: (node) => [
 				el("span", { class: "tile", "aria-hidden": "true" }, icon(GLYPH[node.kind])),
-				el("span", { class: "name" }, node.name),
+				el("span", { class: changed.has(node.path) ? "name changed" : "name" }, node.name),
 				node.status === "new" ? el("span", { class: "tag-new" }, "new") : "",
-			);
-			countComments(item, node);
-			item.style.setProperty("--depth", String(row.depth));
-			if (node.kind === "dir") item.setAttribute("aria-expanded", String(row.open));
-			if (index === active) item.dataset.active = "";
-			if (changed.has(node.path)) item.dataset.changed = "";
-			return item;
-		}
+				commentCount(node),
+			],
+			decorate(item, node) {
+				const count = node.kind === "file" ? ctx.review.count(node.path) : 0;
+				if (count) item.dataset.commentCount = String(count);
+			},
+		});
 		/** The open and pending comments on a file, after its name. */
-		function countComments(item: HTMLElement, node: ProjectTreeNode) {
+		function commentCount(node: ProjectTreeNode) {
 			const count = node.kind === "file" ? ctx.review.count(node.path) : 0;
-			if (!count) return;
-			item.dataset.commentCount = String(count);
-			item.append(el("span", { class: "comment-count", "aria-label": `${count} comments` }, String(count)));
+			return count ? el("span", { class: "comment-count", "aria-label": `${count} comments` }, String(count)) : "";
 		}
-		const list = api.createProjectList(treeBox, drawRow);
 
-		function setRows(keep?: string) {
-			if (!tree) return;
-			rows = model.visibleRows(tree, view);
-			const at = keep ? rows.findIndex((row) => tree?.nodes[row.node].path === keep) : -1;
-			active = at >= 0 ? at : Math.min(active, Math.max(0, rows.length - 1));
-			list.set(rows.length);
-			describeActive();
-		}
-		function describeActive() {
-			if (rows.length) treeBox.setAttribute("aria-activedescendant", `tree-${active}`);
-			else treeBox.removeAttribute("aria-activedescendant");
-		}
-		function activePath() {
-			return tree && rows[active] ? tree.nodes[rows[active].node].path : undefined;
-		}
-		function move(index: number) {
-			active = Math.max(0, Math.min(rows.length - 1, index));
-			list.reveal(active);
-			describeActive();
-		}
 		async function loadTree() {
 			const reply = await ctx.request<{ entries: ProjectEntry[]; truncated: boolean }>("projectTree");
-			tree = model.buildTree(reply.entries);
+			tree.set(model.buildTree(reply.entries));
 			note.hidden = !reply.truncated;
 			note.textContent = reply.truncated ? "Showing the first 50,000 entries" : "";
-			setRows(activePath());
 		}
 		function ensureTree() {
 			loading ??= loadTree().catch((error) => {
@@ -96,80 +63,6 @@
 			});
 			return loading;
 		}
-		/** Opens the folders above a path and makes its row the active one. */
-		function revealPath(path: string) {
-			for (const folder of model.ancestors(path)) {
-				view.expanded.add(folder);
-				view.collapsed.delete(folder);
-			}
-			setRows(path);
-			list.reveal(active);
-		}
-		function toggle(path: string, open: boolean) {
-			const set = view.terms.length ? view.collapsed : view.expanded;
-			if (open === !view.terms.length) set.add(path);
-			else set.delete(path);
-			setRows(path);
-		}
-		const actions: Record<string, (value: never) => unknown> = {
-			move: (index: number) => move(index),
-			filter: (text: string) => focusFilter(text),
-			open: (path: string) => part.show(path),
-			expand: (path: string) => toggle(path, true),
-			collapse: (path: string) => toggle(path, false),
-		};
-		function act(action: ProjectTreeAction) {
-			if (!action) return false;
-			const [kind, value] = Object.entries(action)[0];
-			actions[kind](value as never);
-			return true;
-		}
-		function focusFilter(text?: string) {
-			filter.focus();
-			if (text === undefined) return filter.select();
-			filter.value += text;
-			applyFilter();
-		}
-		function applyFilter() {
-			view.terms = model.filterTerms(filter.value);
-			view.collapsed.clear();
-			setRows();
-			// The first match is the active row, so Enter opens it.
-			if (view.terms.length && tree)
-				move(
-					Math.max(
-						0,
-						rows.findIndex((row) => tree?.nodes[row.node].kind !== "dir"),
-					),
-				);
-		}
-		treeBox.addEventListener("keydown", (event) => {
-			if (!tree) return;
-			if (act(model.treeKey(tree, rows, active, event, list.page()))) event.preventDefault();
-		});
-		treeBox.addEventListener("click", (event) => {
-			const row = (event.target as Element).closest<HTMLElement>(".tree-row");
-			if (!row || !tree) return;
-			active = Number(row.id.slice(5));
-			const entry = rows[active],
-				node = tree.nodes[entry.node];
-			if (node.kind === "dir") toggle(node.path, !entry.open);
-			else void part.show(node.path);
-			treeBox.focus({ preventScroll: true });
-		});
-		filter.addEventListener("input", applyFilter);
-		filter.addEventListener("keydown", (event) => {
-			if (event.key === "ArrowDown" || event.key === "Enter") {
-				event.preventDefault();
-				if (event.key === "Enter" && tree && rows[active]) act(model.treeKey(tree, rows, active, event));
-				else treeBox.focus();
-			} else if (event.key === "Escape" && filter.value) {
-				event.preventDefault();
-				event.stopPropagation();
-				filter.value = "";
-				applyFilter();
-			}
-		});
 
 		function stateText(reply: ProjectFileReply) {
 			if (reply.state === "binary") return "Binary file, not shown";
@@ -236,9 +129,11 @@
 			if (reply.state === "text") drawText(reply);
 			else drawState(reply);
 			drawOutdated();
+			// Another file opens at its top and left edge.
 			scroller.scrollTop = 0;
+			scroller.scrollLeft = 0;
 			if (line) lines.reveal(line - 1, "centre");
-			list.redraw();
+			tree.redraw();
 			part.place();
 		}
 		async function load(path: string) {
@@ -279,7 +174,7 @@
 			return top ? { path, line: top.index + 1 } : { path };
 		}
 		function rowPath() {
-			const node = tree && rows[active] ? tree.nodes[rows[active].node] : null;
+			const node = tree.activeNode();
 			return node?.kind === "file" ? node.path : undefined;
 		}
 
@@ -296,7 +191,7 @@
 				ctx.closeDrawer();
 				await open(path, ticket, line);
 				await listing;
-				if (ticket === opening) revealPath(path);
+				if (ticket === opening) tree.reveal(path);
 			},
 			async enter() {
 				ctx.update({ view: "files", path: current?.path, line: undefined });
@@ -312,14 +207,14 @@
 					notices.show("error", `The file could not be opened: ${reason}`, "warn");
 				});
 			},
-			focusFilter,
+			focusFilter: (text) => tree.focusFilter(text),
 			focusPanel() {
 				void ensureTree();
 				treeBox.focus();
 			},
 			setChanged(paths) {
 				changed = paths;
-				list.redraw();
+				tree.redraw();
 				if (current) drawHead(current);
 			},
 			findLines: () => texts,
@@ -342,9 +237,11 @@
 				loading = null;
 				const listing = ensureTree();
 				if (current) {
-					const top = scroller.scrollTop;
+					const top = scroller.scrollTop,
+						left = scroller.scrollLeft;
 					draw(await load(current.path));
 					scroller.scrollTop = top;
+					scroller.scrollLeft = left;
 					restore(saved);
 				}
 				await listing;
@@ -353,24 +250,20 @@
 				ctx.place(current?.absolute ?? null, model.placeState(ctx.subject()));
 			},
 			reset() {
-				tree = null;
 				loading = null;
-				rows = [];
 				current = null;
 				texts = [];
-				view.expanded.clear();
-				view.collapsed.clear();
-				view.terms = [];
-				filter.value = "";
+				view.toggled.clear();
+				tree.clear();
+				tree.set(null);
 				head.replaceChildren();
 				lines.set(0, () => el("div"));
 				body.replaceChildren();
 				outdatedSlot.replaceChildren();
 				notices.clear();
-				list.set(0);
 			},
 			comments() {
-				list.redraw();
+				tree.redraw();
 				lines.redecorate();
 				drawOutdated();
 			},
