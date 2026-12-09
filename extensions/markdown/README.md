@@ -258,11 +258,9 @@ At interactive startup and `/reload`, Pi checks the installed reader in the back
 
 The detached installer outlives Pi and leaves open readers on their current build. The footer shows `Markdown reader update` while it runs; click the status to open the document browser. Notices identify the outcome, log and any open readers on the previous build. `update.log` and `update-failure.json` sit beside the app. Set `PI_MARKDOWN_APP` to a separate path for an isolated trial. See [Build and checks](native/README.md#build-and-checks) for installation details.
 
-## Attached Agent terminal
+## Owner command
 
-Open **Owner views** with `o`, then select **Markdown**: click its tab, or press Tab until the row of owner views has the focus, choose with Left or Right and press Enter. The same owner view is available from the `/agent` dashboard. It binds to the selected conversation and supplies Read latest, Recent responses and Published documents. Enter reads the selected item; `l`, `n` and `p` match the footer actions. New, Edit and Edit a Copy use the same explicit local actions and keys as ordinary Pi. The attached terminal does not interpret an ordinary `/markdown` slash command: use the owner view instead of sending that text to a conversation.
-
-The native contribution advertises `operator-panel.ts` and the `markdown` owner command under the [attached panel convention](../../docs/conventions/operator-panels.md#attached-panels). Its finite request union is:
+The native contribution advertises the `markdown` owner command. Its structured requests form a finite union:
 
 ```ts
 { op: "recent" }
@@ -273,11 +271,9 @@ The native contribution advertises `operator-panel.ts` and the `markdown` owner 
 
 With no structured data, the command returns bounded text previews and published IDs. Structured calls validate the operation and fields; malformed requests fail. `recent` returns response rows with message timestamps, a captured cutoff, the number of entries visited and the stop reason. `response` returns at most 256 KiB of text with entry identity, UTF-16 offset and continuation, total characters and bytes, SHA-256 digest, lengths of the source parts, response timestamp, completeness and provenance. Offsets must lie on code point boundaries. The client validates every page and the complete reassembled digest before display in Read here or saving for native Read. `published` returns bounded rows, the host's store root, whether the scan stopped early (`limited`) and the count of unreadable document directories (`unreadable`). A present store supplies its store ID; an absent store returns no rows and no store ID. Rows always require a store ID.
 
-The command starts no model work and launches no GUI. The operator-only `live` route acquires the exact conversation connection for a later pane prompt. Reading an absent store creates no directories and takes no writer lock. Importing the panel module registers nothing, emits nothing and opens no store.
+The command starts no model work and launches no GUI. The operator-only `live` route acquires the exact conversation connection for a later pane prompt. Reading an absent store creates no directories and takes no writer lock.
 
 Both hosts retain text blocks in their original order, separated by one blank line. Whitespace inside each nonempty block stays exact; empty text, reasoning and tool calls are excluded. Metadata retains each source-part length and the source machine name. Response snapshots use the secondary label `Response · <working-directory base name> · <local YYYY-MM-DD HH:mm>`, from the message timestamp or, when absent, capture time. `stop` means a complete response, not accepted work; `toolUse` labels text before tool calls. Length, error, aborted, pending, deferred and unknown stops remain partial. The ordinary reader walks at most 2000 ancestors from one captured leaf and returns at most 30 responses. The native reader uses bounded public conversation pages with one captured cutoff and the same limits. Exact native reads verify visibility in that conversation. A preview is never the document; over-limit full source fails rather than becoming a truncated snapshot.
-
-**Read here** (`h` or **More**) works the same way in the attached terminal. The response pages travel through the bound owner command. A published row reads the exact listed revision and digest from the root named by the host only if the terminal client finds the same store ID there. A newer current revision does not replace the selected one. An unavailable root or a mismatched store or revision fails without transferring source or opening a native reader.
 
 ## Client-local reveal
 
