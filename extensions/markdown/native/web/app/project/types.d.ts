@@ -40,6 +40,8 @@ declare global {
 		depth: number;
 		/** The index of the parent directory, or -1 at the root. */
 		parent: number;
+		/** The paths of the folders that a compacted node joins, from the top. */
+		chain?: string[];
 		children: number[];
 		size?: number;
 		status?: "new";
@@ -47,7 +49,10 @@ declare global {
 	interface ProjectTree {
 		nodes: ProjectTreeNode[];
 		roots: number[];
+		/** Files and links by path. */
 		index: Map<string, number>;
+		/** Folders by path; in a compacted tree, every folder of a chain. */
+		folders: Map<string, number>;
 	}
 	interface ProjectTreeRow {
 		node: number;
@@ -68,6 +73,8 @@ declare global {
 		removed: number;
 		files: number;
 		reviewed: number;
+		/** Files whose lines native did not count; the sums leave them out. */
+		uncounted: number;
 	}
 	type ProjectTreeAction =
 		| { move: number }
@@ -168,6 +175,8 @@ declare global {
 		visibleRows(tree: ProjectTree, view: ProjectTreeView): ProjectTreeRow[];
 		isOpen(node: ProjectTreeNode, view: ProjectTreeView): boolean;
 		fileOrder(tree: ProjectTree, terms: string[]): string[];
+		stepFile(tree: ProjectTree, terms: string[], from: string, direction: 1 | -1): string | undefined;
+		counted(file: ProjectChangedFile): boolean;
 		folderSums(tree: ProjectTree, files: ProjectChangedFile[], reviewed: (path: string) => boolean): ProjectFolderSum[];
 		treeKey(
 			tree: ProjectTree,
@@ -236,6 +245,8 @@ declare global {
 		model: ProjectModelAPI;
 		view: ProjectTreeView;
 		cells(node: ProjectTreeNode, row: ProjectTreeRow): (Node | string)[];
+		/** The hover help of a row; its root-relative path when not given. */
+		title?(node: ProjectTreeNode, row: ProjectTreeRow): string;
 		/** The path of the file the view shows, whose row is selected. */
 		selected(): string | undefined;
 		/** Opens a file: Enter or a click on its row. */
@@ -251,8 +262,11 @@ declare global {
 		set(tree: ProjectTree | null, keep?: string): void;
 		/** The node of the active row. */
 		activeNode(): ProjectTreeNode | undefined;
-		/** Opens the folders above a path, makes its row the active one and scrolls the panel to it. */
-		reveal(path: string): void;
+		/**
+		 * Makes a path's row the active one and scrolls the panel to it. With `open`, the default,
+		 * it first opens the folders above the path; without, a row inside a closed folder stays hidden.
+		 */
+		reveal(path: string, open?: boolean): void;
 		redraw(): void;
 		/** Redraws after the view's own data changed: `onRows` runs again first. */
 		refresh(): void;

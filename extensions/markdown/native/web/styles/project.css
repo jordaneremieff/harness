@@ -210,6 +210,8 @@
     font: 500 12px/1 var(--mono); font-variant-numeric: tabular-nums;
   }
   .tree-row[data-kind="dir"] :is(.add, .del, .frac) { font-weight: 500; color: var(--path-dim); }
+  /* Lines that were not counted: a quiet ellipsis, explained in the row's hover help. */
+  .tree-row .nc { font-weight: 500; color: var(--path-dim); }
   /* The drawer of a narrow window is narrower than the docked panel: the rows take more of it. */
   @container app (width < 560px) {
     .tree-row { left: 4px; right: 4px; padding-right: 4px; }

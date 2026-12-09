@@ -705,7 +705,8 @@ final class ProjectCheckSession {
         if (!r) return {};
         return { expanded: r.getAttribute('aria-expanded') ?? '', selected: r.getAttribute('aria-selected') ?? '',
                  add: r.querySelector('.add')?.textContent ?? '', del: r.querySelector('.del')?.textContent ?? '',
-                 frac: r.querySelector('.frac')?.textContent ?? '', reviewed: r.querySelector('.rv')?.checked ? 'yes' : '' };
+                 frac: r.querySelector('.frac')?.textContent ?? '', reviewed: r.querySelector('.rv')?.checked ? 'yes' : '',
+                 title: r.title };
         """
         let facts = await js(script, ["name": name]) as? [String: Any] ?? [:]
         return facts.mapValues { "\($0)" }
@@ -795,6 +796,11 @@ final class ProjectCheckSession {
         let shownRows = await text(Self.treeRows)
         let role = await text("return document.getElementById('changes-list').getAttribute('role') ?? '';")
         let selectedKept = (await treeRow("controller.ts"))["selected"] == "true"
+        // Each row's hover help holds its root-relative path, and a rename its old path.
+        let titles = [await treeRow("column-width-planners.ts")["title"] ?? "", await treeRow("lib/parse/deep")["title"] ?? "",
+                      await treeRow("renamed.txt")["title"] ?? ""]
+        let titled = titles == ["src/core/render/view/column-width-planners.ts", "lib/parse/deep",
+                                "notes/renamed.txt\nRenamed from notes/rename-me.txt"]
         // Every file name shows whole at the default panel width, and in the narrow drawer.
         await panelSettled()
         let cutWide = await text(Self.elidedNames)
@@ -807,8 +813,8 @@ final class ProjectCheckSession {
         let fileRows = await number(Self.changeRows)
         written += await treeImages("nested", to: images)
         checks.append(.init(name: "changes-tree-structure",
-            pass: structured && role == "tree" && selectedKept && fileRows == 9 && cutWide.hasPrefix("none") && cutDrawer.hasPrefix("none"),
-            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept); file names cut at 820 px: \(cutWide); in the 420 px drawer: \(cutDrawer)"))
+            pass: structured && role == "tree" && selectedKept && titled && fileRows == 9 && cutWide.hasPrefix("none") && cutDrawer.hasPrefix("none"),
+            detail: "rows \(shownRows); role \(role); controller.ts still selected after Refresh \(selectedKept); hover help \(titles); file names cut at 820 px: \(cutWide); in the 420 px drawer: \(cutDrawer)"))
 
         // The sums of a closed folder: the counts of its files and how many are reviewed.
         let listed = (await request("projectCompare", ["compare": ["kind": "uncommitted"]]))["files"] as? [[String: Any]] ?? []
@@ -864,29 +870,46 @@ final class ProjectCheckSession {
         // The filter shows its matches with their folders open; clearing it restores the closed ones.
         await clickRow("src")
         let filterClosed = await treeRow("src")["expanded"] == "false"
+        let columnWidths = "const s = document.getElementById('changes-list').style; return ['--add-w', '--del-w'].map(n => s.getPropertyValue(n)).join(' ');"
+        let widthsBefore = await text(columnWidths)
         _ = await click("#changes-filter")
         await type("index")
         let filtered = await text(Self.treeRows)
+        // The columns fit the rows in view: the matches have no removed lines.
+        let widthsFiltered = await text(columnWidths)
         written += await treeImages("filter", to: images)
         _ = await click("#changes-filter")
         await key(53, "\u{1b}")
         let cleared = await text(Self.treeRows)
         let restored = "d1:lib/parse/deep|f2:index.tsA|f2:reader.tsA|d1:notes|f2:renamed.txtR|d1:src|f1:old.txtD"
         checks.append(.init(name: "changes-tree-filter-opens-matches-and-clearing-restores",
-            pass: filterClosed && filtered == "d1:lib/parse/deep|f2:index.tsA|d1:src|d2:core|f3:index.tsA" && cleared == restored,
-            detail: "src closed first \(filterClosed); filtered \(filtered); cleared \(cleared)"))
+            pass: filterClosed && filtered == "d1:lib/parse/deep|f2:index.tsA|d1:src|d2:core|f3:index.tsA" && cleared == restored
+                && widthsBefore == "2ch 2ch" && widthsFiltered == "2ch 0ch",
+            detail: "src closed first \(filterClosed); filtered \(filtered); cleared \(cleared); count columns \(widthsBefore) → filtered \(widthsFiltered)"))
 
-        // Refresh keeps the closed folders; a file that appears opens the folders above it.
+        // Refresh keeps the closed folders, the one that holds the shown file too; a file that
+        // appears opens the folders above it.
         await clickRow("lib/parse/deep")
+        await clickRow("notes")
         try? ProjectFixture.write(fixture.root, "src/core/later.ts", "export const later = true;\n")
         _ = await js("document.getElementById('changes-list').focus(); return true;")
         await refreshKey()
-        let kept = "d1:lib/parse/deep|d1:notes|f2:renamed.txtR|d1:src|d2:core|d3:render|d4:view|f5:column-width-planners.tsA"
+        let kept = "d1:lib/parse/deep|d1:notes|d1:src|d2:core|d3:render|d4:view|f5:column-width-planners.tsA"
             + "|f4:table-layout.tsA|f3:controller.tsM|f3:index.tsA|f3:later.tsA|f2:new.tsA|f1:old.txtD"
         let refreshed = await wait(seconds: 5) { await text(Self.treeRows) == kept }
         let afterRefresh = await text(Self.treeRows)
+        let stillShown = await text(Self.location).hasSuffix("renamed.txt")
+        // Another comparison and back: the folders stay as they were, the first file's closed one too.
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, compare: .staged))
+        _ = await navigate(ProjectSubject(root: fixture.root, view: .changes, compare: .uncommitted))
+        let returned = await wait(seconds: 5) {
+            let rows = await text(Self.treeRows), place = await text(Self.location)
+            return rows == kept && place.hasSuffix("deep/index.ts")
+        }
+        let afterReturn = await text(Self.treeRows)
         checks.append(.init(name: "changes-tree-state-kept-across-refresh",
-            pass: refreshed, detail: "rows \(afterRefresh)"))
+            pass: refreshed && stillShown && returned,
+            detail: "after Refresh \(afterRefresh), renamed.txt still shown \(stillShown); after Staged and back \(afterReturn), first file shown \(returned)"))
         await PlaceLineProbe.run(page.webView, "step changes-tree")
         return (checks, written)
     }

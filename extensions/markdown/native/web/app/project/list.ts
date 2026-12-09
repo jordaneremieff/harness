@@ -88,13 +88,14 @@
 					role: "treeitem",
 					id: `${options.id}-${index}`,
 					"aria-level": String(row.depth + 1),
-					"aria-selected": String(node.path === options.selected()),
+					"aria-selected": String(node.kind !== "dir" && node.path === options.selected()),
 					"data-kind": node.kind,
 					"data-row": String(index),
 				},
 				el("span", { class: "twisty", "aria-hidden": "true" }, node.kind === "dir" ? icon("chev") : ""),
 				...options.cells(node, row),
 			);
+			item.title = options.title?.(node, row) ?? node.path;
 			item.style.setProperty("--depth", String(row.depth));
 			if (node.kind === "dir") item.setAttribute("aria-expanded", String(row.open));
 			if (index === active) item.dataset.active = "";
@@ -102,9 +103,14 @@
 		}
 		const list = api.createProjectList(box, drawRow);
 
-		function setRows(keep?: string) {
+		/** Lists the visible rows; the row of `keep`, a folder or a file, stays the active one. */
+		function setRows(keep?: { path: string; dir: boolean }) {
 			rows = tree ? model.visibleRows(tree, view) : [];
-			const at = keep ? rows.findIndex((row) => tree?.nodes[row.node].path === keep) : -1;
+			const same = (row: ProjectTreeRow) => {
+				const node = (tree as ProjectTree).nodes[row.node];
+				return node.path === keep?.path && (node.kind === "dir") === keep.dir;
+			};
+			const at = keep ? rows.findIndex(same) : -1;
 			active = at >= 0 ? at : Math.min(active, Math.max(0, rows.length - 1));
 			options.onRows?.(rows);
 			list.set(rows.length);
@@ -122,17 +128,28 @@
 			list.reveal(active);
 			describeActive();
 		}
-		/** Records a folder open or closed: against the filter while one is typed, else against the default. */
-		function setOpen(path: string, open: boolean) {
+		/**
+		 * Records a folder open or closed: against the filter while one is typed, else against the
+		 * default. Back to the default clears every folder of a chain.
+		 */
+		function setOpen(node: ProjectTreeNode, open: boolean) {
 			if (view.terms.length) {
-				if (open) view.collapsed.delete(path);
-				else view.collapsed.add(path);
-			} else if (open === view.openFolders) view.toggled.delete(path);
-			else view.toggled.add(path);
+				if (open) view.collapsed.delete(node.path);
+				else view.collapsed.add(node.path);
+			} else if (open === view.openFolders) for (const path of node.chain ?? [node.path]) view.toggled.delete(path);
+			else view.toggled.add(node.path);
+		}
+		function openAbove(path: string) {
+			for (const folder of model.ancestors(path)) {
+				const index = tree?.folders.get(folder);
+				if (tree && index !== undefined) setOpen(tree.nodes[index], true);
+			}
 		}
 		function toggle(path: string, open: boolean) {
-			setOpen(path, open);
-			setRows(path);
+			const index = tree?.folders.get(path);
+			if (index === undefined || !tree) return;
+			setOpen(tree.nodes[index], open);
+			setRows({ path, dir: true });
 		}
 		const actions: Record<string, (value: never) => unknown> = {
 			move: (index: number) => move(index),
@@ -205,19 +222,17 @@
 				return rows.length;
 			},
 			set(next, keep) {
-				const path = keep ?? nodeAt(active)?.path;
+				const node = nodeAt(active);
 				tree = next;
-				setRows(path);
+				setRows(keep ? { path: keep, dir: false } : node && { path: node.path, dir: node.kind === "dir" });
 			},
 			activeNode: () => nodeAt(active),
-			reveal(path) {
+			reveal(path, open = true) {
 				if (!tree) return;
-				for (const folder of model.ancestors(path)) {
-					const index = tree.index.get(folder);
-					if (index !== undefined) setOpen(tree.nodes[index].path, true);
-				}
-				setRows(path);
-				list.reveal(active);
+				if (open) openAbove(path);
+				setRows({ path, dir: false });
+				const node = rows[active] && tree.nodes[rows[active].node];
+				if (node?.path === path && node.kind !== "dir") list.reveal(active);
 			},
 			redraw: () => list.redraw(),
 			refresh() {

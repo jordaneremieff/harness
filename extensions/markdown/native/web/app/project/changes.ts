@@ -53,34 +53,64 @@
 			const known = digests.get(path);
 			return !!known && model.isReviewed(reviewed, path, known.oldDigest, known.newDigest);
 		}
-		function counts(file: { added?: number; removed?: number; binary?: boolean }) {
-			// A zero count stays blank, so the columns show only what changed.
-			const added = file.added ? `+${file.added}` : "",
-				removed = file.removed ? `\u2212${file.removed}` : "";
-			return [el("span", { class: "add" }, file.binary ? "bin" : added), el("span", { class: "del" }, removed)];
+		type Counts = { added?: number; removed?: number; binary?: boolean };
+		const MISSING = "\u2026";
+		/**
+		 * The texts of the two count columns. A zero stays blank, so the columns show only what
+		 * changed; a trailing ellipsis marks lines that were not counted.
+		 */
+		function countTexts(item: Counts, missing = false) {
+			const added = item.binary ? "bin" : item.added ? `+${item.added}` : "";
+			return [missing ? added + MISSING : added, item.removed ? `\u2212${item.removed}` : ""];
+		}
+		function counts(item: Counts, missing = false) {
+			const [added, removed] = countTexts(item, missing);
+			const add = el("span", { class: "add" }, missing ? added.slice(0, -1) : added);
+			if (missing) add.append(el("span", { class: "nc" }, MISSING));
+			return [add, el("span", { class: "del" }, removed)];
+		}
+		/** The count texts of a row: a file's own, or a closed folder's sums; none for an open folder. */
+		function rowTexts(node: ProjectTreeNode, row: ProjectTreeRow) {
+			const file = node.kind === "dir" ? undefined : byPath.get(node.path),
+				sum = node.kind === "dir" && !row.open ? sums[row.node] : undefined;
+			if (file) return countTexts(file, !model.counted(file));
+			return sum?.files ? countTexts(sum, sum.uncounted > 0) : null;
 		}
 		/**
-		 * Sizes the count and Reviewed columns to the widest text they show: the counts of every file,
-		 * and the sums and reviewed fraction of each closed folder in view. A column with no text
+		 * Sizes the count and Reviewed columns to the widest text of the rows shown: the counts of
+		 * each file and the sums and reviewed fraction of each closed folder. A column with no text
 		 * takes no room, which a file name needs.
 		 */
 		function widenColumns(rows: readonly ProjectTreeRow[]) {
-			const width = { add: 0, del: 0, rv: 0 };
-			const measure = (item: { added?: number; removed?: number; binary?: boolean }) => {
-				const added = item.binary ? 3 : item.added ? String(item.added).length + 1 : 0;
-				width.add = Math.max(width.add, added);
-				width.del = Math.max(width.del, item.removed ? String(item.removed).length + 1 : 0);
-			};
-			for (const file of files) measure(file);
+			const tree = filesTree.tree,
+				width = { add: 0, del: 0, rv: 0 };
 			for (const row of rows) {
-				const sum = row.open ? undefined : sums[row.node];
-				if (!sum?.files) continue;
-				measure(sum);
-				width.rv = Math.max(width.rv, `${sum.reviewed}/${sum.files}`.length);
+				const texts = tree ? rowTexts(tree.nodes[row.node], row) : null,
+					sum = sums[row.node];
+				if (!texts) continue;
+				width.add = Math.max(width.add, [...texts[0]].length);
+				width.del = Math.max(width.del, [...texts[1]].length);
+				if (tree?.nodes[row.node].kind === "dir") width.rv = Math.max(width.rv, `${sum.reviewed}/${sum.files}`.length);
 			}
 			listBox.style.setProperty("--add-w", `${width.add}ch`);
 			listBox.style.setProperty("--del-w", `${width.del}ch`);
 			listBox.style.setProperty("--rv-w", `${width.rv}ch`);
+		}
+		/** The hover help of a row: its root-relative path, a rename, and counts that are missing. */
+		function rowTitle(node: ProjectTreeNode, row: ProjectTreeRow) {
+			const file = node.kind === "dir" ? undefined : byPath.get(node.path);
+			return [node.path, ...(file ? fileNotes(file) : folderNotes(sums[row.node]))].join("\n");
+		}
+		function fileNotes(file: ProjectChangedFile) {
+			const notes = file.oldPath ? [`Renamed from ${file.oldPath}`] : [];
+			if (!model.counted(file))
+				notes.push("Lines not counted: a large comparison counts the lines of its first files only.");
+			return notes;
+		}
+		function folderNotes(sum: ProjectFolderSum | undefined) {
+			if (!sum?.uncounted) return [];
+			const many = sum.uncounted === 1 ? "1 file" : `${sum.uncounted} files`;
+			return [`The sums leave out ${many} whose lines were not counted.`];
 		}
 		function resum(tree = filesTree.tree) {
 			sums = tree ? model.folderSums(tree, files, isReviewed) : [];
@@ -123,7 +153,7 @@
 			return [
 				tile(file.status),
 				el("span", { class: "name" }, file.path.slice(file.path.lastIndexOf("/") + 1)),
-				...counts(file),
+				...counts(file, !model.counted(file)),
 				el("span", { class: "cc" }),
 				el("span", { class: "rv-cell" }, mark(file.path)),
 			];
@@ -138,7 +168,7 @@
 			const words = `${sum.reviewed} of ${sum.files} reviewed`;
 			return [
 				...cells,
-				...counts(sum),
+				...counts(sum, sum.uncounted > 0),
 				el("span", { class: "cc" }),
 				el(
 					"span",
@@ -167,12 +197,14 @@
 			selected: () => selected,
 			open: (path) => void select(path),
 			onRows: widenColumns,
+			title: rowTitle,
 			cells(node, row) {
-				const file = byPath.get(node.path);
-				return node.kind === "dir" || !file ? folderCells(node, row) : fileCells(file);
+				const file = node.kind === "dir" ? undefined : byPath.get(node.path);
+				return file ? fileCells(file) : folderCells(node, row);
 			},
 			key(event, node) {
-				if (event.key !== " " || event.metaKey || event.altKey || event.ctrlKey || !byPath.has(node.path)) return false;
+				const modified = event.metaKey || event.altKey || event.ctrlKey;
+				if (event.key !== " " || modified || node.kind === "dir" || !byPath.has(node.path)) return false;
 				void setReviewed(node.path, !isReviewed(node.path));
 				return true;
 			},
@@ -332,12 +364,12 @@
 			return shown;
 		}
 		/** Shows a file's diff; its row becomes the selected one and scrolls into the panel's view. */
-		async function select(path: string, keepFocus = false) {
+		async function select(path: string, keepFocus = false, open = true) {
 			const file = byPath.get(path);
 			if (!file) return;
 			selected = path;
 			diff = null;
-			filesTree.reveal(path);
+			filesTree.reveal(path, open);
 			ctx.update({ path });
 			part.place();
 			if (!keepFocus) ctx.closeDrawer();
@@ -440,7 +472,12 @@
 			resum(tree);
 			filesTree.set(tree);
 		}
-		async function load(next: ProjectCompare, path?: string) {
+		/**
+		 * Loads a comparison and shows a file: `path`, else the first in the tree's order. With `open`,
+		 * a navigation to that file, the folders above it open; a refresh or a return to the
+		 * comparison leaves the folders as the person left them.
+		 */
+		async function load(next: ProjectCompare, path?: string, open = false) {
 			const ticket = ++loadTicket;
 			compare = next;
 			reply = null;
@@ -468,7 +505,7 @@
 			showTree();
 			ctx.changed(new Set(byPath.keys()));
 			const first = path && byPath.has(path) ? path : model.fileOrder(filesTree.tree as ProjectTree, view.terms)[0];
-			if (files.length) await select(first ?? files[0].path, true);
+			if (files.length) await select(first ?? files[0].path, true, open);
 			else {
 				ctx.update({ path: undefined });
 				clearContent("No changes");
@@ -643,7 +680,7 @@
 				}
 				const wanted = next ?? ctx.subject().compare ?? compare;
 				if (reply && model.sameCompare(wanted, compare)) await reselect(path);
-				else await load(wanted, path);
+				else await load(wanted, path, path !== undefined);
 			},
 			shownPath: () => shownFile()?.path,
 			changedPaths: () => new Set(byPath.keys()),
@@ -657,9 +694,7 @@
 			},
 			/** The next or previous file in the tree's order, opening the folders above it. */
 			file(direction) {
-				if (!filesTree.tree) return;
-				const order = model.fileOrder(filesTree.tree, view.terms),
-					next = order[order.indexOf(selected ?? "") + direction];
+				const next = filesTree.tree && model.stepFile(filesTree.tree, view.terms, selected ?? "", direction);
 				if (next) void select(next, true);
 			},
 			focusFilter: (text) => filesTree.focusFilter(text),
