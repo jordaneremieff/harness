@@ -584,6 +584,9 @@ test("the zoom state is a positive level with both step flags, and a document ca
 	assert.equal(api.bridge.native(valid).type, "command");
 	for (const zoom of [
 		{ level: 0, canIn: true, canOut: true },
+		{ level: 0.2, canIn: true, canOut: true },
+		{ level: 5.5, canIn: true, canOut: true },
+		{ level: 1e9, canIn: true, canOut: true },
 		{ level: Number.POSITIVE_INFINITY, canIn: true, canOut: true },
 		{ level: 1, canIn: "yes", canOut: true },
 		{ level: 1, canIn: true },

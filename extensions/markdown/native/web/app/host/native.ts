@@ -22,7 +22,7 @@
 	function integer(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
 		return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
 	}
-	function number(value: unknown) {
+	function number(value: unknown): value is number {
 		return typeof value === "number" && Number.isFinite(value);
 	}
 	function string(value: unknown, max = META, empty = false): value is string {
@@ -217,11 +217,15 @@
 			keys.add(b.key);
 		}
 	}
-	// The page zoom of the web view: its level as a fraction (1 is 100%) and whether a step either way remains.
+	// The page zoom of the web view: its level as a fraction (1 is 100%, from 25% to 500%) and whether
+	// a step either way remains.
 	function zoom(value: unknown) {
 		const z = object(value);
 		keys(z, ["level", "canIn", "canOut"]);
-		return number(z.level) && (z.level as number) > 0 && typeof z.canIn === "boolean" && typeof z.canOut === "boolean";
+		const level = z.level;
+		return (
+			number(level) && level >= 0.25 && level <= 5 && typeof z.canIn === "boolean" && typeof z.canOut === "boolean"
+		);
 	}
 	function settings(value: unknown, complete = false) {
 		const s = object(value);
