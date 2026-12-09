@@ -87,7 +87,7 @@ export default function register(pi: ExtensionAPI): void {
 				type: "toolCall",
 				id: `spawn-${child}`,
 				name: "agent_spawn",
-				arguments: { name: child, prompt: `FIXTURE HANG ${child}` },
+				arguments: { name: child, prompt: `FIXTURE HANG ${child}`, label: "standard" },
 			})),
 		);
 	};

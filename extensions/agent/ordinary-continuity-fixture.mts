@@ -8,23 +8,23 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import {
-	createAssistantMessageEventStream,
 	type AssistantMessage,
+	createAssistantMessageEventStream,
 	type Message,
 	type ToolCall,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
+	type AgentSession,
 	createAgentSession,
 	DefaultResourceLoader,
+	type ExtensionFactory,
+	getPackageDir,
 	SessionManager,
 	SettingsManager,
-	getPackageDir,
-	type AgentSession,
-	type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
-import { ORDINARY_CONTINUITY_ENTRY, type ContinuityFact } from "./continuity-facts.ts";
+import { type ContinuityFact, ORDINARY_CONTINUITY_ENTRY } from "./continuity-facts.ts";
 import type { HostConnection } from "./host-client.ts";
 import type { HostMetadata } from "./host-protocol.ts";
 import register from "./index.ts";
@@ -131,11 +131,11 @@ export async function ordinarySession(t: TestContext, options: OrdinarySessionOp
 		}),
 	);
 	const harnessFile = join(agentDir, "harness.json");
-	const preferences =
+	const models =
 		options.budget === undefined
 			? {}
-			: { contextBudgetTokens: { [`${testModel.provider}/${testModel.id}`]: options.budget } };
-	writeFileSync(harnessFile, JSON.stringify(machineConfig({ presets: {}, preferences })));
+			: { [`${testModel.provider}/${testModel.id}`]: { contextBudgetTokens: options.budget } };
+	writeFileSync(harnessFile, JSON.stringify(machineConfig({ models })));
 	const env = {
 		...options.env,
 		PI_AGENT_DIR: agentDir,

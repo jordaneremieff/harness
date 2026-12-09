@@ -1,5 +1,3 @@
-import { machineConfig } from "./settings-fixture.mts";
-import { allocateOfflineFixture, offlineFixtureFor, type OfflineFixture } from "./offline-recovery-fixture.mts";
 import { randomUUID } from "node:crypto";
 /**
  * Helpers for production durable-runtime tests.
@@ -25,12 +23,14 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
-import { AgentCatalog, hostMetadata, type CatalogRecord } from "./catalog.ts";
+import { AgentCatalog, type CatalogRecord, hostMetadata } from "./catalog.ts";
 import { readClaimFile } from "./claims.ts";
 import type { DeliveryReceipt } from "./durable-controls.ts";
 import type { HostConnection } from "./host-client.ts";
-import type { HostMetadata } from "./host-protocol.ts";
 import { eventLog } from "./host-fixture.mts";
+import type { HostMetadata } from "./host-protocol.ts";
+import { allocateOfflineFixture, type OfflineFixture, offlineFixtureFor } from "./offline-recovery-fixture.mts";
+import { machineConfig } from "./settings-fixture.mts";
 
 export interface RuntimeFixture {
 	readonly root: string;
@@ -191,8 +191,7 @@ export function runtimeFixture(t: FixtureContext, options: RuntimeFixtureOptions
 		join(agentDir, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${metadata.model.provider}/${metadata.model.modelId}` } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: `${metadata.model.provider}/${metadata.model.modelId}` } },
 			}),
 		),
 	);

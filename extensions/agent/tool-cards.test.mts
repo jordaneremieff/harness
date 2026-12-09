@@ -95,7 +95,7 @@ it("shows the brief objective, section summary, and exact expanded source", () =
 		...fixtures.agent_brief.args,
 		kind: "review",
 		handle: "parser",
-		preset: "review",
+		label: "review",
 		model: "test/other",
 		thinkingLevel: "high",
 		preview: true,
@@ -105,7 +105,7 @@ it("shows the brief objective, section summary, and exact expanded source", () =
 		checks: ["Check the example."],
 	};
 	const collapsed = screen(card.renderCall(args, theme, context()), 200);
-	assert.match(collapsed, /^agent_brief @parser\n.*test\/other · high.*preset review.*review · preview/u);
+	assert.match(collapsed, /^agent_brief @parser\n.*test\/other · high.*label review.*review · preview/u);
 	assert.match(collapsed, /Review the parser\./u);
 	assert.match(collapsed, /1 operator decision · 2 sources/u);
 	assert.doesNotMatch(collapsed, /Find gaps before release|Original request/u);

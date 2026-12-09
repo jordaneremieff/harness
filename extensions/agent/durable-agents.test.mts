@@ -104,8 +104,7 @@ beforeEach(() =>
 		join(testAgentDir, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${model.provider}/${model.modelId}` } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: `${model.provider}/${model.modelId}` } },
 			}),
 		),
 	),
@@ -217,14 +216,22 @@ function scriptedAnswer(
 	const queued = batch.shift();
 	if (queued !== undefined) {
 		return fauxAssistantMessage(
-			queued.map((call) => fauxToolCall(call.tool, call.args)),
+			queued.map((call) => fauxToolCall(call.tool, chosen(call))),
 			{ stopReason: "toolUse" },
 		);
 	}
 	const call = script.shift();
 	return call === undefined
 		? fauxAssistantMessage("IDLE")
-		: fauxAssistantMessage([fauxToolCall(call.tool, call.args)], { stopReason: "toolUse" });
+		: fauxAssistantMessage([fauxToolCall(call.tool, chosen(call))], { stopReason: "toolUse" });
+}
+
+/** A scripted creation that names no model or label chooses the configured test label, as a delegating model must. */
+function chosen(call: { tool: string; args: Durable.JsonObject }): Durable.JsonObject {
+	const creates = call.tool === "agent_spawn" || (call.tool === "agent_brief" && call.args.sessionId === undefined);
+	return creates && call.args.model === undefined && call.args.label === undefined
+		? { ...call.args, label: "standard" }
+		: call.args;
 }
 
 function contentAnswer(
@@ -719,7 +726,7 @@ it("dispatches a checked brief through native spawn and send, and retains its so
 	const brief = extension.tools?.find((tool) => tool.name === "agent_brief");
 	assert.ok(brief && spawn);
 	const properties = (tool: typeof brief) => (tool.parameters as { properties: Record<string, unknown> }).properties;
-	for (const field of ["handle", "preset", "role", "cwd", "name", "model", "thinkingLevel", "checkInMinutes"]) {
+	for (const field of ["handle", "label", "role", "cwd", "name", "model", "thinkingLevel", "checkInMinutes"]) {
 		assert.deepEqual(properties(brief)[field], properties(spawn)[field], field);
 	}
 	assert.equal(properties(brief).trust, undefined);
@@ -765,7 +772,7 @@ it("dispatches a checked brief through native spawn and send, and retains its so
 		objective: "CONTRACT: reply INITIAL",
 		sources: ["brief-source.md"],
 		name: "brief-child",
-		preset: "standard",
+		label: "standard",
 	};
 	const spawned = await call(initial);
 	assert.ok(replayChecked);
@@ -787,7 +794,7 @@ it("dispatches a checked brief through native spawn and send, and retains its so
 	assert.equal(creation.sessionId, sessionId);
 	assert.equal(creation.result.sessionId, sessionId);
 	assert.equal(creation.placement, "placed");
-	assert.equal(creation.selection.origins.model, "preset");
+	assert.equal(creation.selection.origins.model, "label");
 	assert.deepEqual(creation.brief, renderBrief(initial).brief);
 	assert.deepEqual(await userTexts(harness, childId), [renderBrief(initial).text]);
 	const localMissing = await call({
@@ -1011,9 +1018,9 @@ it("preserves closed control objects, optional fields, enums and inspect cursors
 		] as const) {
 			const schema = schemaFor(name);
 			assert.equal(schema.check(input), true, name);
-			assert.equal(schema.check({ ...input, preset: "standard" }), true, name);
-			assert.equal(schema.check({ ...input, preset: 7 }), false, name);
-			assert.equal(schema.check({ ...input, preset: "" }), false, name);
+			assert.equal(schema.check({ ...input, label: "standard" }), true, name);
+			assert.equal(schema.check({ ...input, label: 7 }), false, name);
+			assert.equal(schema.check({ ...input, label: "" }), false, name);
 			assert.equal(schema.check({ ...input, extra: true }), false, name);
 		}
 		const status = schemaFor("agent_status");
@@ -1347,7 +1354,7 @@ for (const ownership of ["unowned", "owned", "mismatching-reference"] as const)
 		}
 	});
 
-it("retains native preset selection through replay after a machine file edit", async (t) => {
+it("retains native label selection through replay after a machine file edit", async (t) => {
 	const agentDir = mkdtempSync(join(tmpdir(), "native-preset-"));
 	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
 	const path = join(agentDir, "harness.json");
@@ -1355,7 +1362,7 @@ it("retains native preset selection through replay after a machine file edit", a
 		path,
 		JSON.stringify(
 			machineConfig({
-				presets: { review: { model: "faux/faux-1", thinkingLevel: "max", role: "Review", checkInMinutes: 0 } },
+				labels: { review: { model: "faux/faux-1", thinkingLevel: "max" } },
 			}),
 		),
 	);
@@ -1393,25 +1400,25 @@ it("retains native preset selection through replay after a machine file edit", a
 	});
 	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
 	t.after(() => harness.close(context));
-	route.script.push({ tool: "agent_spawn", args: { preset: "review" } });
-	await say(root, "Create a preset child");
+	route.script.push({ tool: "agent_spawn", args: { label: "review" } });
+	await say(root, "Create a label child");
 	const outcome = (await toolOutcomes(harness, root.id)).find((entry) => entry.name === "agent_spawn");
 	assert.ok(outcome && !outcome.isError, outcome?.text);
 	const selection = (outcome.details as { selection: ExecutionSelection }).selection;
 	assert.deepEqual(selection, original);
-	assert.equal(selection.preset, "review");
-	assert.deepEqual(selection.unapplied, ["role", "checkInMinutes"]);
+	assert.equal(selection.label, "review");
+	assert.deepEqual(selection.unapplied, []);
 	assert.deepEqual(selection.thinking, { requested: "max", effective: "off" });
 	assert.equal((await harness.snapshot(TestChildren, root.id, context))?.children.length, 1);
 	assert.match(getCurrentSystemPrompt(route.requests.at(-1) ?? []), /Diagnostic "document":.*invalid/u);
 });
 
-it("forwards native preset inputs and snapshots through handle, foreign, place, and configure dispatch", async (t) => {
+it("forwards native label inputs and snapshots through handle, foreign, place, and configure dispatch", async (t) => {
 	const agentDir = mkdtempSync(join(tmpdir(), "native-preset-dispatch-"));
 	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
 	writeFileSync(
 		join(agentDir, "harness.json"),
-		JSON.stringify(machineConfig({ presets: { review: { model: "faux/faux-1", checkInMinutes: 2 } } })),
+		JSON.stringify(machineConfig({ labels: { review: { model: "faux/faux-1" } } })),
 	);
 	const seen: Array<{ method: string; params: Readonly<Record<string, unknown>>; signal: AbortSignal | undefined }> =
 		[];
@@ -1444,28 +1451,28 @@ it("forwards native preset inputs and snapshots through handle, foreign, place, 
 	const { harness, root } = await openHarness(new Durable.MemoryStorage(), registry, createTestModels(route.route));
 	t.after(() => harness.close(context));
 	route.script.push(
-		{ tool: "agent_spawn", args: { handle: "reviewer", preset: "review" } },
-		{ tool: "agent_spawn", args: { cwd: agentDir, preset: "review" } },
+		{ tool: "agent_spawn", args: { handle: "reviewer", label: "review" } },
+		{ tool: "agent_spawn", args: { cwd: agentDir, label: "review" } },
 		{
 			tool: "agent_place",
-			args: { area: agentDir, preset: "review", model: "faux/faux-1", thinkingLevel: "high", prompt: "Task" },
+			args: { area: agentDir, label: "review", model: "faux/faux-1", thinkingLevel: "high", prompt: "Task" },
 		},
-		{ tool: "agent_configure", args: { sessionId: "foreign-storage", preset: "review", thinkingLevel: "low" } },
+		{ tool: "agent_configure", args: { sessionId: "foreign-storage", label: "review", thinkingLevel: "low" } },
 	);
-	for (let index = 0; index < 4; index++) await say(root, "Use preset controls");
+	for (let index = 0; index < 4; index++) await say(root, "Use label controls");
 	assert.deepEqual(
 		seen.map((entry) => entry.method),
 		["resolve-agent", "spawn", "place", "configure"],
 	);
 	for (const entry of seen) {
 		assert.ok(entry.signal instanceof AbortSignal, `${entry.method} tool context has no abort signal`);
-		assert.equal(entry.params.preset, "review");
+		assert.equal(entry.params.label, "review");
 		assert.ok(entry.params.preferenceSnapshot);
 	}
 	assert.equal(
 		seen[2].params.checkInMinutes,
 		undefined,
-		"place must not override a preset with an early environment default",
+		"place must not override a label with an early environment default",
 	);
 	assert.equal(seen[2].params.thinkingLevel, "high");
 	assert.equal(seen[3].params.thinkingLevel, "low");
@@ -1480,13 +1487,12 @@ it("renders native staffing notes only when the request can reach a model-choice
 		join(testAgentDir, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${model.provider}/${model.modelId}`, notes: "PRESET-NOTE" } },
-				preferences: {
-					defaultPreset: "standard",
-					enforceRoster: true,
-					reportingNotes: "STAFFING-NOTE",
-					contextBudgetTokens: { "faux/faux-1": 4000, "other/worker": 8000 },
+				labels: { standard: { model: `${model.provider}/${model.modelId}` } },
+				models: {
+					"faux/faux-1": { notes: "PRESET-NOTE", contextBudgetTokens: 4000 },
+					"other/worker": { contextBudgetTokens: 8000 },
 				},
+				guidance: "STAFFING-NOTE",
 			}),
 		),
 	);
@@ -1529,7 +1535,7 @@ it("renders native staffing notes only when the request can reach a model-choice
 		const prompt = getCurrentSystemPrompt(route.requests.at(-1) ?? []);
 		assert.equal(prompt.includes("STAFFING-NOTE"), entry.visible, entry.name);
 		assert.equal(prompt.includes("PRESET-NOTE"), entry.visible, entry.name);
-		assert.equal(prompt.includes("Default preset: standard"), entry.visible, entry.name);
+		assert.equal(prompt.includes("standard = faux/faux-1"), entry.visible, entry.name);
 		assert.equal(prompt.includes("other/worker"), entry.visible, entry.name);
 		if (!entry.visible) assert.match(prompt, /Planning context budget: 4000 tokens for faux\/faux-1/u);
 	}
@@ -1547,8 +1553,8 @@ it("uses isolated preferences despite an ambient agent directory", async (t) => 
 		join(ambientDir, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { ambient: { model: "faux/faux-1" } },
-				preferences: { reportingNotes: "AMBIENT-PREFERENCES-MARKER" },
+				labels: { ambient: { model: "faux/faux-1" } },
+				guidance: "AMBIENT-PREFERENCES-MARKER",
 			}),
 		),
 	);
@@ -1564,7 +1570,8 @@ it("uses isolated preferences despite an ambient agent directory", async (t) => 
 	assert.doesNotMatch(getCurrentSystemPrompt(route.requests.at(-1) ?? []), /AMBIENT-PREFERENCES-MARKER/u);
 	const selection = (outcome.details as { selection: ExecutionSelection }).selection;
 	assert.equal(selection.source.status, "loaded");
-	assert.equal(selection.origins.model, "defaultPreset");
+	assert.equal(selection.origins.model, "label");
+	assert.deepEqual(selection.labelNames, ["standard"]);
 	assert.equal(selection.source.path, join(testAgentDir, "harness.json"));
 });
 
@@ -3758,7 +3765,7 @@ it("keeps the request identity of a blank-prompt spawn over the arguments as giv
 											given.name,
 											given.role,
 											given.prompt,
-											given.preset,
+											given.label,
 											given.model,
 											given.thinkingLevel,
 											given.checkInMinutes,

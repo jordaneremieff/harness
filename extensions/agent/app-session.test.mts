@@ -11,8 +11,8 @@ import type { NewAgentDefaults } from "./new-agent.ts";
 const defaults = (cwd: string): NewAgentDefaults => ({
 	cwd,
 	ownership: "Answers stay in the agent's conversation.",
-	presets: [{ name: "worker", model: "codex/sol", thinkingLevel: "high" }],
-	preset: "worker",
+	labels: [{ name: "sol-high", model: "codex/sol", thinkingLevel: "high" }],
+	modelRequired: true,
 	models: [{ identity: "codex/sol", levels: ["off", "high"] }],
 	checkInMinutes: 0,
 	unsupported: ["checkIn"],
@@ -57,12 +57,12 @@ it("init, preview and start use the New agent checks and keep one request identi
 		const { app, lines, created } = session(cwd, { fail: () => fail });
 		await app.handle('{"id":1,"op":"init"}');
 		assert.deepEqual(lines.at(-1), { id: 1, ok: true, result: { defaults: defaults(cwd), owner: "owner-session" } });
-		await app.handle(JSON.stringify({ id: 2, op: "preview", values: { handle: "Bad Handle" } }));
+		await app.handle(JSON.stringify({ id: 2, op: "preview", values: { handle: "Bad Handle", label: "sol-high" } }));
 		assert.deepEqual(lines.at(-1), {
 			id: 2,
 			ok: true,
 			result: {
-				runsAs: "codex/sol · high reasoning · preset worker",
+				runsAs: "codex/sol · high reasoning · label sol-high",
 				problem: "Handle: use lowercase letters, digits and single hyphens, starting with a letter.",
 			},
 		});
@@ -125,12 +125,12 @@ it("the app opens as one float over the invoking tab, with Pi's Node running the
 	assert.deepEqual(
 		forwardedEnvironment({
 			PI_HARNESS_FILE: "/h.json",
-			PI_AGENT_PRESETS: "{}",
+			PI_AGENT_LABELS: "{}",
 			PI_BRAVE_API_KEY: "secret",
 			PI_MANAGED_INSTALL_ROOT: "/pi",
 			HOME: "/home",
 		}),
-		["--env", "PI_AGENT_PRESETS={}", "--env", "PI_HARNESS_FILE=/h.json", "--env", "PI_MANAGED_INSTALL_ROOT=/pi"],
+		["--env", "PI_AGENT_LABELS={}", "--env", "PI_HARNESS_FILE=/h.json", "--env", "PI_MANAGED_INSTALL_ROOT=/pi"],
 		"only the harness document, the Agent settings and the Pi install travel; other values stay",
 	);
 	const calls: Array<{ verb: string; input?: object }> = [];

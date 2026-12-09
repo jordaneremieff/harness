@@ -4,19 +4,19 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import * as Durable from "@earendil-works/pi-durable";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { settings, readSettings, publishSettings, type SettingsPublication } from "./settings.ts";
+import * as Durable from "@earendil-works/pi-durable";
 import {
-	readAgentPreferences,
 	parsePreferenceSnapshot,
-	resolveExecutionPreset,
+	readAgentPreferences,
 	renderAgentPreferences,
+	resolveExecution,
 } from "./agent-preferences.ts";
 import { checkInMinutes } from "./check-in-options.ts";
+import type { AgentContributionHost } from "./durable-agents.ts";
 import { resolveIdleMs } from "./host-process.ts";
 import registerAgentExtension from "./index.ts";
-import type { AgentContributionHost } from "./durable-agents.ts";
+import { publishSettings, readSettings, type SettingsPublication, settings } from "./settings.ts";
 
 function fixture(t: { after(fn: () => void): void }) {
 	const agentDir = mkdtempSync(join(tmpdir(), "agent-settings-"));
@@ -52,16 +52,15 @@ it("selects each agent field from injected environment, document, or default wit
 			agent: {
 				idleMinutes: 0.5,
 				checkInMinutes: 3,
-				presets: { standard: { model: "acme/model-x" } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: "acme/model-x" } },
+				guidance: "File guidance",
 			},
 		}),
 	);
 	const env = {
 		PI_AGENT_IDLE_MINUTES: "1.25",
 		PI_AGENT_CHECK_IN_MINUTES: "",
-		PI_AGENT_PREFERENCES: '{"defaultPreset":"override"}',
-		PI_AGENT_PRESETS: '{"override":{"model":"acme/model-x","thinkingLevel":"low"}}',
+		PI_AGENT_LABELS: '{"override":{"model":"acme/model-x","thinkingLevel":"low"}}',
 	};
 	const snapshot = readSettings({ agentDir, env });
 	assert.equal(snapshot.values.idleMinutes, 1.25);
@@ -74,15 +73,30 @@ it("selects each agent field from injected environment, document, or default wit
 	assert.equal(checkInMinutes(undefined, "operator", agentDir, env), 0);
 	assert.equal(checkInMinutes(0, "model", agentDir, env), 0);
 	const preferences = readAgentPreferences(agentDir, undefined, env);
-	const selection = resolveExecutionPreset(
+	assert.deepEqual(snapshot.values.labels, { override: { model: "acme/model-x", thinkingLevel: "low" } });
+	assert.equal(snapshot.values.guidance, "File guidance");
+	const guidance = snapshot.records.find((record) => record.key === "guidance");
+	assert.equal(guidance?.status, "valid");
+	assert.equal(guidance?.origin, "file");
+	assert.equal(
+		readSettings({ agentDir, env: { ...env, PI_AGENT_GUIDANCE: "Prefer source evidence for review" } }).values.guidance,
+		"Prefer source evidence for review",
+	);
+	const unset = readSettings({ agentDir: mkdtempSync(join(tmpdir(), "agent-settings-")), env: {} }).records.find(
+		(record) => record.key === "guidance",
+	);
+	assert.equal(unset?.status, "unset");
+	assert.equal(Object.hasOwn(unset ?? {}, "value"), false);
+	const selection = resolveExecution(
 		preferences,
-		{},
+		{ label: "override" },
 		{ model: "acme/parent", thinkingLevel: "high" },
 		{ creation: true },
 	);
 	assert.equal(selection.values.model, "acme/model-x");
 	assert.equal(selection.values.thinkingLevel, "low");
-	assert.equal(selection.origins.model, "defaultPreset");
+	assert.equal(selection.origins.model, "label");
+	assert.equal(selection.origins.thinkingLevel, "label");
 	assert.deepEqual(
 		snapshot.records.map((record) => record.key),
 		[
@@ -92,13 +106,17 @@ it("selects each agent field from injected environment, document, or default wit
 			"hostCheckMinutes",
 			"stuckHostMinutes",
 			"checkInMinutes",
-			"presets",
-			"preferences",
+			"labels",
+			"models",
+			"providers",
+			"excludedModels",
+			"excludedProviders",
+			"guidance",
 		],
 	);
 });
 
-it("keeps valid structured settings and env presets usable beside invalid selected fields and documents", (t) => {
+it("keeps valid structured settings and environment labels usable beside invalid selected fields and documents", (t) => {
 	const agentDir = fixture(t);
 	writeFileSync(
 		join(agentDir, "harness.json"),
@@ -107,7 +125,8 @@ it("keeps valid structured settings and env presets usable beside invalid select
 			agent: {
 				idleMinutes: -1,
 				checkInMinutes: 0.25,
-				presets: { standard: { model: "acme/model-x", unknown: true } },
+				labels: { standard: { model: "acme/model-x", unknown: true } },
+				presets: { standard: { model: "acme/model-x" } },
 				preferences: { defaultPreset: "standard" },
 				unknown: true,
 			},
@@ -116,50 +135,132 @@ it("keeps valid structured settings and env presets usable beside invalid select
 	let snapshot = readSettings({ agentDir, env: {} });
 	assert.equal(snapshot.values.idleMinutes, 5);
 	assert.equal(snapshot.values.checkInMinutes, 0.25);
-	assert.deepEqual(snapshot.values.presets, {});
-	assert.equal(snapshot.values.preferences.defaultPreset, "standard");
+	assert.deepEqual(snapshot.values.labels, {});
 	assert.deepEqual(snapshot.diagnostics.map((fact) => fact.field).sort(), [
 		"agent.idleMinutes",
+		"agent.labels",
+		"agent.preferences",
 		"agent.presets",
 		"agent.unknown",
 	]);
+	assert.ok(
+		snapshot.diagnostics
+			.filter((fact) => ["agent.presets", "agent.preferences"].includes(fact.field))
+			.every((fact) => fact.code === "unknown"),
+	);
 	writeFileSync(join(agentDir, "harness.json"), "invalid");
-	const env = {
-		PI_AGENT_PRESETS: '{"standard":{"model":"acme/model-x"}}',
-		PI_AGENT_PREFERENCES: '{"defaultPreset":"standard"}',
-	};
+	const env = { PI_AGENT_LABELS: '{"standard":{"model":"acme/model-x"}}' };
 	const preferences = readAgentPreferences(agentDir, undefined, env);
 	assert.equal(preferences.source.status, "invalid");
 	assert.deepEqual(parsePreferenceSnapshot(preferences), preferences);
-	assert.equal(resolveExecutionPreset(preferences, {}, {}, { creation: true }).values.model, "acme/model-x");
-	assert.match(renderAgentPreferences(preferences), /Preset "standard"/u);
+	assert.equal(
+		resolveExecution(preferences, { label: "standard" }, {}, { creation: true }).values.model,
+		"acme/model-x",
+	);
+	assert.match(renderAgentPreferences(preferences), /- standard = acme\/model-x/u);
 	rmSync(join(agentDir, "harness.json"));
-	assert.match(renderAgentPreferences(readAgentPreferences(agentDir, undefined, env)), /Preset "standard"/u);
-	snapshot = readSettings({ agentDir, env: { PI_AGENT_PRESETS: "not json" } });
-	assert.equal(snapshot.records.find((record) => record.key === "presets")?.status, "invalid");
-	assert.deepEqual(snapshot.values.presets, {});
+	assert.match(renderAgentPreferences(readAgentPreferences(agentDir, undefined, env)), /- standard = acme\/model-x/u);
+	snapshot = readSettings({ agentDir, env: { PI_AGENT_LABELS: "not json" } });
+	assert.equal(snapshot.records.find((record) => record.key === "labels")?.status, "invalid");
+	assert.deepEqual(snapshot.values.labels, {});
 });
 
 it("retains structured settings within contract byte bounds without a second document limit", (t) => {
 	const agentDir = fixture(t);
-	const presets = Object.fromEntries(
-		Array.from({ length: 28 }, (_, i) => [
-			`p${i}`,
-			{ model: "acme/model-x", role: "x".repeat(2000), notes: "y".repeat(2000) },
-		]),
+	const models = Object.fromEntries(
+		Array.from({ length: 40 }, (_, i) => [`acme/m${i}`, { notes: "y".repeat(2000), contextBudgetTokens: 1 }]),
 	);
-	const input = JSON.stringify(presets);
+	const input = JSON.stringify(models);
 	assert.ok(Buffer.byteLength(input) > 65536);
-	const snapshot = readAgentPreferences(agentDir, undefined, { PI_AGENT_PRESETS: input });
-	assert.equal(Object.keys(snapshot.document?.presets ?? {}).length, 28);
+	const snapshot = readAgentPreferences(agentDir, undefined, { PI_AGENT_MODELS: input });
+	assert.equal(Object.keys(snapshot.document?.models ?? {}).length, 40);
 	assert.deepEqual(parsePreferenceSnapshot(snapshot), snapshot);
+});
+
+it("reports removed settings keys as unknown and bounds the guidance text", (t) => {
+	const agentDir = fixture(t);
+	writeFileSync(
+		join(agentDir, "harness.json"),
+		JSON.stringify({ version: 1, agent: { presets: {}, preferences: {}, guidance: "x".repeat(4000) } }),
+	);
+	let snapshot = readSettings({ agentDir, env: {} });
+	assert.deepEqual(snapshot.diagnostics.map((fact) => [fact.field, fact.code]).sort(), [
+		["agent.preferences", "unknown"],
+		["agent.presets", "unknown"],
+	]);
+	assert.equal(snapshot.values.guidance, "x".repeat(4000));
+	snapshot = readSettings({ agentDir, env: { PI_AGENT_GUIDANCE: "x".repeat(4001) } });
+	assert.equal(snapshot.values.guidance, undefined);
+	assert.deepEqual(
+		snapshot.diagnostics.find((fact) => fact.field === "agent.guidance"),
+		{
+			field: "agent.guidance",
+			source: "env",
+			code: "invalid",
+			message: "Selected input is invalid; the safe default is in effect.",
+		},
+	);
+	snapshot = readSettings({ agentDir, env: { PI_AGENT_GUIDANCE: "Prefer source evidence 😀" } });
+	assert.equal(snapshot.values.guidance, "Prefer source evidence 😀");
+	for (const raw of ["bad\u0000text", "bad\u001b[2Jtext", "bad\u200btext"]) {
+		snapshot = readSettings({ agentDir, env: { PI_AGENT_GUIDANCE: raw } });
+		assert.equal(snapshot.values.guidance, undefined);
+		assert.equal(snapshot.records.find((record) => record.key === "guidance")?.status, "invalid");
+	}
+});
+
+it("reads exclusions, provider notes and model notes from the document and the environment", (t) => {
+	const agentDir = fixture(t);
+	writeFileSync(
+		join(agentDir, "harness.json"),
+		JSON.stringify({
+			version: 1,
+			agent: {
+				models: { "acme/model-x": { notes: "Usual", contextBudgetTokens: 200000 } },
+				providers: { acme: { notes: "Shared meter" } },
+				excludedModels: ["other/model-y"],
+				excludedProviders: ["blocked"],
+			},
+		}),
+	);
+	let snapshot = readSettings({ agentDir, env: {} });
+	assert.deepEqual(snapshot.values.models, { "acme/model-x": { notes: "Usual", contextBudgetTokens: 200000 } });
+	assert.deepEqual(snapshot.values.providers, { acme: { notes: "Shared meter" } });
+	assert.deepEqual(snapshot.values.excludedModels, ["other/model-y"]);
+	assert.deepEqual(snapshot.values.excludedProviders, ["blocked"]);
+	assert.equal(snapshot.records.find((record) => record.key === "excludedModels")?.origin, "file");
+	const env = {
+		PI_AGENT_EXCLUDED_MODELS: '["acme/model-x","other/model-y"]',
+		PI_AGENT_EXCLUDED_PROVIDERS: "[]",
+		PI_AGENT_PROVIDERS: '{"other":{"notes":"Weekly limit"}}',
+	};
+	snapshot = readSettings({ agentDir, env });
+	assert.deepEqual(snapshot.values.excludedModels, ["acme/model-x", "other/model-y"]);
+	assert.deepEqual(snapshot.values.excludedProviders, []);
+	assert.deepEqual(snapshot.values.providers, { other: { notes: "Weekly limit" } });
+	for (const [name, raw] of [
+		["PI_AGENT_EXCLUDED_MODELS", '["model-x"]'],
+		["PI_AGENT_EXCLUDED_MODELS", '["acme/model-x","acme/model-x"]'],
+		["PI_AGENT_EXCLUDED_PROVIDERS", '"acme"'],
+		["PI_AGENT_PROVIDERS", '{"acme":{}}'],
+		["PI_AGENT_MODELS", '{"acme/model-x":{"contextBudgetTokens":0}}'],
+	] as const) {
+		snapshot = readSettings({ agentDir, env: { [name]: raw } });
+		assert.equal(snapshot.diagnostics.length, 1, `${name}=${raw}`);
+		assert.equal(snapshot.diagnostics[0].code, "invalid");
+	}
+	assert.deepEqual(
+		readSettings({ agentDir, env: { PI_AGENT_EXCLUDED_MODELS: '["model-x"]' } }).values.excludedModels,
+		[],
+		"an invalid selected input leaves the safe default in effect, not the document value",
+	);
 });
 
 it("rejects invalid declared defaults before selected input without exposing validator details", (t) => {
 	const agentDir = fixture(t);
 	const cases = [
 		{ key: "idleMinutes", invalid: -1, input: "2" },
-		{ key: "presets", invalid: { standard: { model: "invalid-default-detail" } }, input: "{}" },
+		{ key: "labels", invalid: { standard: { model: "invalid-default-detail" } }, input: "{}" },
 	] as const;
 	for (const { key, invalid, input } of cases) {
 		const field = settings.fields[key] as { default: unknown; env: string };
@@ -177,16 +278,18 @@ it("rejects invalid declared defaults before selected input without exposing val
 		}
 	}
 	assert.equal(readSettings({ agentDir, env: {} }).values.idleMinutes, 5);
-	assert.deepEqual(readSettings({ agentDir, env: {} }).values.presets, {});
+	assert.deepEqual(readSettings({ agentDir, env: {} }).values.labels, {});
 });
 
 it("rejects unbounded or unsafe structured input without leaking parser or validator text", (t) => {
 	const agentDir = fixture(t);
-	const valid = { standard: { model: "acme/model-x", notes: "line one\nline two 😀" } };
-	assert.deepEqual(readSettings({ agentDir, env: { PI_AGENT_PRESETS: JSON.stringify(valid) } }).values.presets, valid);
+	const valid = { standard: { model: "acme/model-x", thinkingLevel: "high" } };
+	assert.deepEqual(readSettings({ agentDir, env: { PI_AGENT_LABELS: JSON.stringify(valid) } }).values.labels, valid);
+	const notes = { "acme/model-x": { notes: "line one\nline two 😀" } };
+	assert.deepEqual(readSettings({ agentDir, env: { PI_AGENT_MODELS: JSON.stringify(notes) } }).values.models, notes);
 	const inputs = [
 		" ".repeat(131073),
-		JSON.stringify({ standard: { model: "acme/model-x", role: "\u0000" } }),
+		JSON.stringify({ standard: { model: "acme/model-x", notes: "\u0000" } }),
 		JSON.stringify({ standard: { model: "acme/model-x", notes: "\ud800" } }),
 		JSON.stringify({ "hidden\u200b": { model: "acme/model-x" } }),
 		`${"[".repeat(33)}0${"]".repeat(33)}`,
@@ -194,11 +297,11 @@ it("rejects unbounded or unsafe structured input without leaking parser or valid
 		'{"standard":',
 	];
 	for (const input of inputs) {
-		const snapshot = readSettings({ agentDir, env: { PI_AGENT_PRESETS: input } });
-		assert.deepEqual(snapshot.values.presets, {});
+		const snapshot = readSettings({ agentDir, env: { PI_AGENT_LABELS: input } });
+		assert.deepEqual(snapshot.values.labels, {});
 		assert.deepEqual(snapshot.diagnostics, [
 			{
-				field: "agent.presets",
+				field: "agent.labels",
 				source: "env",
 				code: "invalid",
 				message: "Selected input is invalid; the safe default is in effect.",
@@ -210,8 +313,10 @@ it("rejects unbounded or unsafe structured input without leaking parser or valid
 it("isolates default objects, rejects non-JSON numbers, and bounds unknown diagnostics", (t) => {
 	const agentDir = fixture(t);
 	const snapshot = readSettings({ agentDir, env: {} });
-	snapshot.values.presets.modified = { model: "acme/model-x" };
-	assert.deepEqual(readSettings({ agentDir, env: {} }).values.presets, {});
+	snapshot.values.labels.modified = { model: "acme/model-x" };
+	assert.deepEqual(readSettings({ agentDir, env: {} }).values.labels, {});
+	snapshot.values.excludedModels.push("acme/model-x");
+	assert.deepEqual(readSettings({ agentDir, env: {} }).values.excludedModels, []);
 	for (const raw of ["", " 1", "01", "+1", "NaN", "Infinity", "1e999", "-1", "35792"]) {
 		const result = readSettings({ agentDir, env: { PI_AGENT_IDLE_MINUTES: raw } });
 		assert.equal(result.values.idleMinutes, 5);
@@ -280,7 +385,7 @@ it("replaces the factory publisher with the native host directory and keeps clea
 	writeFileSync(join(ordinaryDir, "harness.json"), JSON.stringify({ version: 1, agent: { checkInMinutes: 9 } }));
 	writeFileSync(
 		join(nativeDir, "harness.json"),
-		JSON.stringify({ version: 1, agent: { checkInMinutes: 2, presets: { standard: { model: "acme/model-x" } } } }),
+		JSON.stringify({ version: 1, agent: { checkInMinutes: 2, labels: { standard: { model: "acme/model-x" } } } }),
 	);
 	const prior = process.env.PI_AGENT_DIR;
 	process.env.PI_AGENT_DIR = ordinaryDir;

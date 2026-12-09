@@ -168,7 +168,7 @@ function answering(answer: (call: FormCall) => Promise<ActionResult>, patch: Par
 	};
 }
 
-it("Help shows the current machine file, digest, default preset and models without terminal controls", async (t) => {
+it("Help shows the current machine file, digest, labels and models without terminal controls", async (t) => {
 	const directory = mkdtempSync(join(tmpdir(), "dashboard-machine-preferences-"));
 	const path = join(directory, "preferences.json");
 	const previous = process.env.PI_HARNESS_FILE;
@@ -182,8 +182,10 @@ it("Help shows the current machine file, digest, default preset and models witho
 		undefined,
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: "acme/model-x\u001b[2J" }, economy: { model: "other/model-y" } },
-				preferences: { defaultPreset: "standard" },
+				labels: {
+					standard: { model: "acme/model-x\u001b[2J" },
+					economy: { model: "other/model-y", thinkingLevel: "low" },
+				},
 			}),
 		),
 		"malformed",
@@ -198,19 +200,19 @@ it("Help shows the current machine file, digest, default preset and models witho
 			const text = joined(f);
 			assert.ok(text.includes(path), "Help names the machine file");
 			if (content === undefined) {
-				assert.match(text, /Preferences: absent/u);
+				assert.match(text, /Delegation settings: absent/u);
 				assert.match(text, /Digest: none/u);
-				assert.match(text, /Presets: none/u);
+				assert.match(text, /Labels: none/u);
 			} else {
 				assert.ok(text.includes(createHash("sha256").update(content).digest("hex")));
 				if (content === "malformed") {
-					assert.match(text, /Preferences: invalid/u);
+					assert.match(text, /Delegation settings: invalid/u);
 					assert.match(text, /Diagnostic document:/u);
 					assert.doesNotMatch(text, /acme\/model-x/u);
 				} else {
-					assert.match(text, /Preferences: loaded; default preset: standard/u);
-					assert.match(text, /Preset standard: acme\/model-x/u);
-					assert.match(text, /Preset economy: other\/model-y/u);
+					assert.match(text, /Delegation settings: loaded/u);
+					assert.match(text, /Label standard = acme\/model-x/u);
+					assert.match(text, /Label economy = other\/model-y at low/u);
 				}
 			}
 		} finally {

@@ -1,5 +1,6 @@
-import { deliveryState as readRetainedDelivery } from "./delivery-store.ts";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
 	existsSync,
 	mkdirSync,
@@ -10,36 +11,34 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentCatalog } from "./catalog.ts";
-
-import { DurableHost } from "./durable-host.ts";
-import { fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
-import { startDurableDelivery } from "./durable-delivery.ts";
-import type { HostMetadata } from "./host-protocol.ts";
-import { eventLog, waitForProcessExit } from "./host-fixture.mts";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
+	type AssistantMessage,
 	createAssistantMessageEventStream,
 	getCurrentSystemMessage,
 	getCurrentSystemPrompt,
-	type AssistantMessage,
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
-	createAgentSession,
-	DefaultResourceLoader,
-	SessionManager,
-	SettingsManager,
-	getPackageDir,
 	type AgentSession,
 	type BeforeAgentStartEvent,
+	createAgentSession,
+	DefaultResourceLoader,
+	getPackageDir,
+	SessionManager,
+	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { obj } from "@earendil-works/pi-schema";
+import { AgentCatalog } from "./catalog.ts";
+import { deliveryState as readRetainedDelivery } from "./delivery-store.ts";
+import { startDurableDelivery } from "./durable-delivery.ts";
+import { DurableHost } from "./durable-host.ts";
+import { fixtureRegistry, fixtureRuntime } from "./durable-host-fixture.mts";
+import { eventLog, waitForProcessExit } from "./host-fixture.mts";
+import type { HostMetadata } from "./host-protocol.ts";
 import register from "./index.ts";
 import { AgentManager } from "./manager.ts";
 import { connectPrimaryChannel, primaryRefusalKind } from "./primary-channel.ts";
@@ -68,10 +67,7 @@ async function guidanceFixture(t: TestContext, holdStartup = false) {
 		JSON.stringify({ cacheWarming: "off", retry: { enabled: false }, compaction: { enabled: false } }),
 	);
 	const harnessFile = join(agentDir, "harness.json");
-	writeFileSync(
-		harnessFile,
-		JSON.stringify(machineConfig({ presets: {}, preferences: { reportingNotes: "PEER_RUN_GUIDANCE" } })),
-	);
+	writeFileSync(harnessFile, JSON.stringify(machineConfig({ guidance: "PEER_RUN_GUIDANCE" })));
 	const saved = new Map(
 		["PI_AGENT_DIR", "PI_CODING_AGENT_DIR", "PI_AGENT_SESSIONS_DIR", "PI_HARNESS_FILE"].map((key) => [
 			key,

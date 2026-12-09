@@ -441,19 +441,16 @@ it("admits a wake-true notice before its provider request and starts exactly one
 	);
 });
 
-it("refreshes preset descriptions and guidance through the peer-message prompt-start hook", {
+it("refreshes label descriptions and delegation settings through the peer-message prompt-start hook", {
 	timeout: 30000,
 }, async (t) => {
 	const f = await noticeFixture(t);
 	const path = join(f.sessionsRoot, "..", "agent", "harness.json");
 	const write = (key: string, model: string) =>
-		writeFileSync(
-			path,
-			JSON.stringify(machineConfig({ presets: { [key]: { model } }, preferences: { defaultPreset: key } })),
-		);
-	const assertPresetGuidance = (request: TranscriptContext, key: string) => {
+		writeFileSync(path, JSON.stringify(machineConfig({ labels: { [key]: { model } } })));
+	const assertLabelGuidance = (request: TranscriptContext, key: string, model: string) => {
 		const prompt = getCurrentSystemPrompt(request.messages);
-		assert.ok(prompt.includes(`Default preset: ${key};`), "the provider sees the current default preset");
+		assert.ok(prompt.includes(`- ${key} = ${model}`), "the provider sees the current labels");
 	};
 	for (const [index, key, model] of [
 		[1, "standard", "acme/model-x"],
@@ -461,18 +458,18 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 	] as const) {
 		write(key, model);
 		const starts = f.promptStarts();
-		await f.deliver(`model:preset:${index}`, "Review the result", true);
+		await f.deliver(`model:label:${index}`, "Review the result", true);
 		await f.requests.waitForCount(index === 1 ? 1 : index + 1, MESSAGE_LIMIT_MS);
 		await f.session.waitForIdle();
 		const request = f.requests.at(-1);
 		assert.ok(request);
 		assert.equal(f.promptStarts(), starts + 1, "each custom peer run invokes before_agent_start");
-		assertPresetGuidance(request, key);
+		assertLabelGuidance(request, key, model);
 		for (const name of ["agent_spawn", "agent_brief", "agent_place", "agent_configure"]) {
 			const declaration = f.session.getAllTools().find((tool) => tool.name === name);
 			assert.ok(declaration);
 			const description = String(
-				(declaration.parameters as { properties: { preset: { description: string } } }).properties.preset.description,
+				(declaration.parameters as { properties: { label: { description: string } } }).properties.label.description,
 			);
 			assert.ok(description.includes(`["${key}"]`), description);
 			assert.doesNotMatch(description, /digest/u, "an unrelated machine-document edit keeps the declaration");
@@ -485,11 +482,11 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 			assert.equal(f.promptStarts(), starts + 2, "the subsequent ordinary prompt also invokes before_agent_start");
 			const normal = f.requests.at(-1);
 			assert.ok(normal);
-			assertPresetGuidance(normal, key);
+			assertLabelGuidance(normal, key, model);
 		}
 	}
 	writeFileSync(path, "malformed");
-	await f.deliver("model:preset:error", "Review another result", true);
+	await f.deliver("model:label:error", "Review another result", true);
 	await f.requests.waitForCount(4, MESSAGE_LIMIT_MS);
 	await f.session.waitForIdle();
 	const invalid = f.requests.at(-1);
@@ -500,7 +497,7 @@ it("refreshes preset descriptions and guidance through the peer-message prompt-s
 		.filter((tool) => ["agent_spawn", "agent_brief", "agent_place", "agent_configure"].includes(tool.name));
 	for (const declaration of declarations) {
 		const text = JSON.stringify(declaration.parameters);
-		assert.match(text, /Presets: \[\]/u);
+		assert.match(text, /Labels: \[\]/u);
 		assert.doesNotMatch(text, /economy/u);
 	}
 });

@@ -4,14 +4,9 @@ import { isDeepStrictEqual } from "node:util";
 import type { Message } from "@earendil-works/pi-ai";
 import { getCurrentTools, normalizeContext, resolveTranscript } from "@earendil-works/pi-ai/utils/transcript";
 
-export function machineConfig(section: { presets: unknown; preferences?: unknown }) {
-	return {
-		version: 1,
-		agent: {
-			presets: section.presets,
-			...(section.preferences === undefined ? {} : { preferences: section.preferences }),
-		},
-	};
+/** A machine document whose agent section holds exactly the given settings. */
+export function machineConfig(section: Record<string, unknown>) {
+	return { version: 1, agent: { ...section } };
 }
 
 /** Compare the same captured requests for models that keep system patches and models that fold them into the head. */
@@ -21,11 +16,11 @@ export async function assertPreferenceEdits(
 	ask: (input: string) => Promise<Message[][]>,
 	assertPrefix: (earlier: Message[], later: Message[], label: string) => void,
 ): Promise<void> {
-	const config = JSON.parse(readFileSync(harnessFile, "utf8")) as { agent?: { preferences?: Record<string, unknown> } };
+	const config = JSON.parse(readFileSync(harnessFile, "utf8")) as { agent?: Record<string, unknown> };
 	const edited = { ...config, unrelated: { flag: true } };
 	const changed = {
 		...edited,
-		agent: { ...config.agent, preferences: { ...config.agent?.preferences, excludedProviders: ["fixture-provider"] } },
+		agent: { ...config.agent, excludedProviders: ["fixture-provider"] },
 	};
 	const folded = (messages: Message[]) => resolveTranscript(normalizeContext({ messages }), false).messages;
 	const tools = getCurrentTools(before);

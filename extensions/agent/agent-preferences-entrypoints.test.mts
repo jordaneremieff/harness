@@ -1,36 +1,36 @@
-import type { Schema } from "@earendil-works/pi-schema";
-import { machineConfig } from "./settings-fixture.mts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, it } from "node:test";
+import type { Schema } from "@earendil-works/pi-schema";
+import { machineConfig } from "./settings-fixture.mts";
 
 const preferenceOverride = process.env.PI_HARNESS_FILE;
 delete process.env.PI_HARNESS_FILE;
 after(() => {
 	if (preferenceOverride !== undefined) process.env.PI_HARNESS_FILE = preferenceOverride;
 });
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { matchesSchema } from "./schema-check.ts";
-import registerAgentExtension from "./index.ts";
-import { AgentManager } from "./manager.ts";
-import type { ExecutionSelection, PreferenceSnapshot } from "./agent-preferences.ts";
-import * as Durable from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { isJsonValue } from "@earendil-works/chord/json";
-import { createModels } from "@earendil-works/pi-ai/models";
 import { getCurrentSystemPrompt, type Message } from "@earendil-works/pi-ai";
-import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
-import { createAgentContribution } from "./durable-agents.ts";
-import { HOST_CONTRACT, MANAGER_CONTRACT, CONTROL_BINDING_CONTRACT } from "./version-contract.ts";
-import { acquireHost, waitForHostRelease, type HostConnection } from "./host-client.ts";
-import { runtimeFixture, trackHost } from "./durable-runtime-fixture.mts";
-import { AgentCatalog, hostMetadata } from "./catalog.ts";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import * as Durable from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { ExecutionSelection, PreferenceSnapshot } from "./agent-preferences.ts";
 import { renderBrief } from "./brief.ts";
-import type { AgentToolResult } from "@earendil-works/pi-coding-agent";
+import { AgentCatalog, hostMetadata } from "./catalog.ts";
+import { createAgentContribution } from "./durable-agents.ts";
+import { runtimeFixture, trackHost } from "./durable-runtime-fixture.mts";
+import { acquireHost, type HostConnection, waitForHostRelease } from "./host-client.ts";
+import registerAgentExtension from "./index.ts";
+import { AgentManager } from "./manager.ts";
+import { matchesSchema } from "./schema-check.ts";
+import { CONTROL_BINDING_CONTRACT, HOST_CONTRACT, MANAGER_CONTRACT } from "./version-contract.ts";
 
 type RegisteredTool = {
 	name: string;
@@ -44,8 +44,8 @@ type RegisteredTool = {
 	): Promise<unknown>;
 };
 
-it("ordinary and native callers share machine preferences and receive advisory substitution guidance", async (t) => {
-	const directory = realpathSync(mkdtempSync(join(tmpdir(), "ordinary-presets-")));
+it("ordinary and native callers share delegation settings and receive the machine guidance", async (t) => {
+	const directory = realpathSync(mkdtempSync(join(tmpdir(), "ordinary-labels-")));
 	const root = join(directory, "sessions");
 	mkdirSync(root);
 	const previous = { agent: process.env.PI_AGENT_DIR, sessions: process.env.PI_AGENT_SESSIONS_DIR };
@@ -117,67 +117,70 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		},
 		modelRegistry: { find: () => undefined, getAll: () => [] },
 	} as unknown as ExtensionContext;
+	const settings = () => ({
+		labels: { review: { model: "acme/model-x" }, alternate: { model: "other/model-y" } },
+		excludedProviders: ["blocked"],
+		guidance: "Current note",
+	});
+	writeFileSync(join(directory, "harness.json"), JSON.stringify(machineConfig(settings())));
 	for (const name of ["agent_spawn", "agent_place", "agent_configure"]) {
 		const tool = tools.get(name);
 		assert.ok(tool);
 		const input = {
-			preset: "review",
+			label: "review",
 			model: "acme/model-x",
 			thinkingLevel: "high",
 			...(name === "agent_configure" ? { sessionId: "target" } : {}),
 		};
 		assert.equal(matchesSchema(tool.parameters, input), true);
+		assert.equal(matchesSchema(tool.parameters, { ...input, preset: "review" }), false);
 		await tool.execute(name, input, undefined, undefined, ctx);
 	}
 	assert.deepEqual(
 		seen.map((entry) => entry.method),
 		["spawn", "place", "configure"],
 	);
-	for (const entry of seen) assert.equal((entry.input as { preset: string }).preset, "review");
+	for (const entry of seen) assert.equal((entry.input as { label: string }).label, "review");
 	const snapshots = seen.map((entry) => (entry.input as { preferenceSnapshot: unknown }).preferenceSnapshot);
+	for (const snapshot of snapshots)
+		assert.deepEqual((snapshot as PreferenceSnapshot).document?.labels, settings().labels);
 	writeFileSync(join(directory, "harness.json"), "malformed");
 	for (const name of ["agent_spawn", "agent_place", "agent_configure"]) {
 		const input = {
-			preset: "review",
 			model: "acme/model-x",
 			thinkingLevel: "high",
 			...(name === "agent_configure" ? { sessionId: "target" } : {}),
 		};
 		const tool = tools.get(name);
 		assert.ok(tool);
-		await tool.execute(name, input, undefined, undefined, ctx);
+		await tool.execute(`${name}-malformed`, input, undefined, undefined, ctx);
+		assert.equal(matchesSchema(tool.parameters, { ...input, label: "INVALID" }), false);
 	}
-	assert.deepEqual(
-		seen.slice(3).map((entry) => (entry.input as { preferenceSnapshot: unknown }).preferenceSnapshot),
-		snapshots,
-	);
+	const malformed = seen
+		.slice(3)
+		.map((entry) => (entry.input as { preferenceSnapshot: PreferenceSnapshot }).preferenceSnapshot);
+	for (const snapshot of malformed) {
+		assert.equal(snapshot.source.status, "invalid");
+		assert.equal(snapshot.source.path, (snapshots[0] as PreferenceSnapshot).source.path);
+		assert.equal(snapshot.source.digest, malformed[0].source.digest);
+	}
 	const spawn = tools.get("agent_spawn");
 	const send = tools.get("agent_send");
 	assert.ok(spawn && send);
 	await assert.rejects(
-		spawn.execute("agent_spawn", { preset: "other" }, undefined, undefined, ctx),
+		spawn.execute("agent_spawn", { model: "other/model-y" }, undefined, undefined, ctx),
 		/different inputs/u,
+		"a call ID keeps the inputs of its first admission",
 	);
-	assert.equal(matchesSchema(send.parameters, { sessionId: "target", message: "hello", preset: "review" }), false);
-	writeFileSync(
-		join(directory, "harness.json"),
-		JSON.stringify(
-			machineConfig({
-				presets: { review: { model: "acme/model-x" }, alternate: { model: "other/model-y" } },
-				preferences: {
-					excludedProviders: ["acme"],
-					quotaSubstitutionOrder: ["alternate", "review"],
-					reportingNotes: "Current note",
-				},
-			}),
-		),
-	);
+	assert.equal(matchesSchema(send.parameters, { sessionId: "target", message: "hello", label: "review" }), false);
+	writeFileSync(join(directory, "harness.json"), JSON.stringify(machineConfig(settings())));
 	const first: StartEvent = { systemPromptOptions: { sections: {} } };
 	await beforeStart(first, ctx);
 	assert.match(first.systemPromptOptions.sections["agent-preferences"], /Current note/u);
-	await spawn.execute("shared-document", { preset: "review" }, undefined, undefined, ctx);
+	await spawn.execute("shared-document", { label: "review" }, undefined, undefined, ctx);
 	const admitted = seen.at(-1);
 	assert.ok(admitted);
+	assert.equal((admitted.input as { label: string }).label, "review");
 	const ordinarySnapshot = (admitted.input as { preferenceSnapshot: PreferenceSnapshot }).preferenceSnapshot;
 	await t.test("carries each tool call's signal to the agent control it dispatches", async () => {
 		const calls: Array<[string, Record<string, unknown>, string]> = [
@@ -197,100 +200,108 @@ it("ordinary and native callers share machine preferences and receive advisory s
 			assert.equal(dispatched?.signal, signal, `${name} withdraws its wait when its tool call is aborted`);
 		}
 	});
-	await t.test("checks and dispatches ordinary briefs with retained preset admission", async () => {
-		const brief = tools.get("agent_brief");
-		assert.ok(brief);
-		const fields = { objective: "Review the source.", endCondition: "Stop after review.", result: "List findings." };
-		const briefCall = (id: string, input: Record<string, unknown>) =>
-			brief.execute(id, { ...fields, ...input }, undefined, undefined, ctx) as Promise<AgentToolResult>;
-		const props = (schema: Schema) => schema.properties as Record<string, Schema>;
-		for (const field of [
-			"handle",
-			"preset",
-			"rosterOverride",
-			"role",
-			"cwd",
-			"name",
-			"model",
-			"thinkingLevel",
-			"trust",
-			"checkInMinutes",
-		]) {
-			assert.deepEqual(props(brief.parameters)[field], props(tools.get("agent_spawn")?.parameters ?? {})[field], field);
-		}
-		assert.equal(matchesSchema(brief.parameters, { objective: "Incomplete" }), false);
-		assert.equal(matchesSchema(brief.parameters, { ...fields, preset: "review", sources: ["harness.json"] }), true);
-		const choice = { model: "acme/model-x", rosterOverride: "Use acme/model-x for this review." };
-		const created = await briefCall("brief-create", { ...choice, sources: ["harness.json"], trust: true });
-		const expected = renderBrief({ ...fields, sources: ["harness.json"] });
-		assert.deepEqual(created.details, { ...receipt, brief: expected.brief });
-		assert.deepEqual(created.structuredContent, created.details);
-		assert.doesNotMatch(JSON.stringify(created.content), /Review the source/u);
-		const briefSpawn = seen.at(-1);
-		assert.ok(briefSpawn);
-		assert.equal(briefSpawn.method, "spawn");
-		const { preferenceSnapshot, ...dispatchedInput } = briefSpawn.input as Record<string, unknown> & {
-			preferenceSnapshot: PreferenceSnapshot;
-		};
-		assert.equal(preferenceSnapshot.source.digest, ordinarySnapshot.source.digest);
-		assert.equal(preferenceSnapshot.source.path, ordinarySnapshot.source.path);
-		assert.deepEqual(preferenceSnapshot.document, ordinarySnapshot.document);
-		assert.deepEqual(dispatchedInput, {
-			...choice,
-			trust: true,
-			prompt: expected.text,
-			origin: "model",
-			requestId: "spawn:primary:brief-create",
-		});
-		for (const [mode, interval] of [
-			[undefined, undefined],
-			["steer", undefined],
-			["steer", 2],
-		] as const) {
-			const dispatched = await briefCall(`reach-${mode}-${interval}`, {
-				sessionId: "@target",
-				mode,
-				checkInMinutes: interval,
+	await t.test(
+		"checks and dispatches ordinary briefs with the label and exclusion citation of the creation",
+		async () => {
+			const brief = tools.get("agent_brief");
+			assert.ok(brief);
+			const fields = { objective: "Review the source.", endCondition: "Stop after review.", result: "List findings." };
+			const briefCall = (id: string, input: Record<string, unknown>) =>
+				brief.execute(id, { ...fields, ...input }, undefined, undefined, ctx) as Promise<AgentToolResult>;
+			const props = (schema: Schema) => schema.properties as Record<string, Schema>;
+			for (const field of [
+				"handle",
+				"label",
+				"exclusionOverride",
+				"role",
+				"cwd",
+				"name",
+				"model",
+				"thinkingLevel",
+				"trust",
+				"checkInMinutes",
+			]) {
+				assert.deepEqual(
+					props(brief.parameters)[field],
+					props(tools.get("agent_spawn")?.parameters ?? {})[field],
+					field,
+				);
+			}
+			assert.equal(matchesSchema(brief.parameters, { objective: "Incomplete" }), false);
+			assert.equal(matchesSchema(brief.parameters, { ...fields, label: "review", sources: ["harness.json"] }), true);
+			const choice = { model: "acme/model-x", exclusionOverride: "Use acme/model-x for this review." };
+			const created = await briefCall("brief-create", { ...choice, sources: ["harness.json"], trust: true });
+			const expected = renderBrief({ ...fields, sources: ["harness.json"] });
+			assert.deepEqual(created.details, { ...receipt, brief: expected.brief });
+			assert.deepEqual(created.structuredContent, created.details);
+			assert.doesNotMatch(JSON.stringify(created.content), /Review the source/u);
+			const briefSpawn = seen.at(-1);
+			assert.ok(briefSpawn);
+			assert.equal(briefSpawn.method, "spawn");
+			const { preferenceSnapshot, ...dispatchedInput } = briefSpawn.input as Record<string, unknown> & {
+				preferenceSnapshot: PreferenceSnapshot;
+			};
+			assert.equal(preferenceSnapshot.source.digest, ordinarySnapshot.source.digest);
+			assert.equal(preferenceSnapshot.source.path, ordinarySnapshot.source.path);
+			assert.deepEqual(preferenceSnapshot.document, ordinarySnapshot.document);
+			assert.deepEqual(dispatchedInput, {
+				...choice,
+				trust: true,
+				prompt: expected.text,
+				origin: "model",
+				requestId: "spawn:primary:brief-create",
 			});
-			assert.deepEqual(dispatched.details, { ...receipt, brief: renderBrief(fields).brief });
-			const submission = seen.at(-1);
-			assert.ok(submission);
-			assert.equal(submission.method, "submit");
-			assert.equal((submission.input as Record<string, unknown>).message, renderBrief(fields).text);
-			assert.equal((submission.input as Record<string, unknown>).whenBusy, mode ?? "followUp");
-			assert.equal(isJsonValue(submission.input), true, "an omitted mode or interval reaches the host as absent");
-			if (mode === undefined) assert.equal(Object.hasOwn(submission.input as object, "mode"), false);
-			if (interval !== undefined) assert.equal((submission.input as Record<string, unknown>).checkInMinutes, interval);
-			else if (mode === "steer") assert.equal(Object.hasOwn(submission.input as object, "checkInMinutes"), false);
-		}
-		const beforePreview = { calls: seen.length, entries: entries.length };
-		const missing = `Source path does not exist: missing.ts (resolved ${join(directory, "missing.ts")})`;
-		const unplaced = await briefCall("preview", {
-			preview: true,
-			mode: "steer",
-			objective: " ",
-			sources: ["missing.ts"],
-		});
-		const previewBrief = renderBrief({ ...fields, objective: " ", sources: ["missing.ts"] });
-		assert.deepEqual(unplaced.details, {
-			preview: true,
-			brief: { ...previewBrief.brief, text: previewBrief.text },
-			problems: ["mode requires sessionId.", "objective must not be blank.", missing],
-		});
-		assert.deepEqual(unplaced.content, [
-			{
-				type: "text",
-				text: `${previewBrief.text}\n\nNothing was sent.\nmode requires sessionId.\nobjective must not be blank.\n${missing}`,
-			},
-		]);
-		await assert.rejects(briefCall("missing", { sources: ["missing.ts"] }), {
-			message: `${missing}\nCorrect each path, or move a path that does not exist yet from sources into context.`,
-		});
-		await assert.rejects(briefCall("conflict", { sessionId: "@target", preset: "review" }), {
-			message: "sessionId cannot be combined with creation fields: preset.",
-		});
-		assert.deepEqual({ calls: seen.length, entries: entries.length }, beforePreview);
-	});
+			for (const [mode, interval] of [
+				[undefined, undefined],
+				["steer", undefined],
+				["steer", 2],
+			] as const) {
+				const dispatched = await briefCall(`reach-${mode}-${interval}`, {
+					sessionId: "@target",
+					mode,
+					checkInMinutes: interval,
+				});
+				assert.deepEqual(dispatched.details, { ...receipt, brief: renderBrief(fields).brief });
+				const submission = seen.at(-1);
+				assert.ok(submission);
+				assert.equal(submission.method, "submit");
+				assert.equal((submission.input as Record<string, unknown>).message, renderBrief(fields).text);
+				assert.equal((submission.input as Record<string, unknown>).whenBusy, mode ?? "followUp");
+				assert.equal(isJsonValue(submission.input), true, "an omitted mode or interval reaches the host as absent");
+				if (mode === undefined) assert.equal(Object.hasOwn(submission.input as object, "mode"), false);
+				if (interval !== undefined)
+					assert.equal((submission.input as Record<string, unknown>).checkInMinutes, interval);
+				else if (mode === "steer") assert.equal(Object.hasOwn(submission.input as object, "checkInMinutes"), false);
+			}
+			const beforePreview = { calls: seen.length, entries: entries.length };
+			const missing = `Source path does not exist: missing.ts (resolved ${join(directory, "missing.ts")})`;
+			const unplaced = await briefCall("preview", {
+				preview: true,
+				mode: "steer",
+				objective: " ",
+				sources: ["missing.ts"],
+			});
+			const previewBrief = renderBrief({ ...fields, objective: " ", sources: ["missing.ts"] });
+			assert.deepEqual(unplaced.details, {
+				preview: true,
+				brief: { ...previewBrief.brief, text: previewBrief.text },
+				problems: ["mode requires sessionId.", "objective must not be blank.", missing],
+			});
+			assert.deepEqual(unplaced.content, [
+				{
+					type: "text",
+					text: `${previewBrief.text}\n\nNothing was sent.\nmode requires sessionId.\nobjective must not be blank.\n${missing}`,
+				},
+			]);
+			await assert.rejects(briefCall("missing", { sources: ["missing.ts"] }), {
+				message: `${missing}\nCorrect each path, or move a path that does not exist yet from sources into context.`,
+			});
+			await assert.rejects(briefCall("conflict", { sessionId: "@target", label: "review" }), {
+				message: "sessionId cannot be combined with creation fields: label.",
+			});
+			assert.deepEqual({ calls: seen.length, entries: entries.length }, beforePreview);
+		},
+	);
 	await t.test("checks ordinary brief sources against the recipient directory", async () => {
 		const brief = tools.get("agent_brief");
 		assert.ok(brief);
@@ -342,7 +353,7 @@ it("ordinary and native callers share machine preferences and receive advisory s
 	primaryProvider.setResponses([
 		(request) => {
 			requests.push([...request.messages]);
-			return fauxAssistantMessage([fauxToolCall("agent_spawn", { preset: "review" })], { stopReason: "toolUse" });
+			return fauxAssistantMessage([fauxToolCall("agent_spawn", { label: "review" })], { stopReason: "toolUse" });
 		},
 		(request) => {
 			requests.push([...request.messages]);
@@ -378,11 +389,13 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		const result = outcome.details as { selection: ExecutionSelection; conversationId: Durable.ConversationId };
 		assert.equal(result.selection.source.path, ordinarySnapshot.source.path);
 		assert.equal(result.selection.source.digest, ordinarySnapshot.source.digest);
-		assert.equal(result.selection.values.model, ordinarySnapshot.document?.presets.review.model);
+		assert.equal(result.selection.values.model, ordinarySnapshot.document?.labels.review?.model);
+		assert.deepEqual(result.selection.origins, { model: "label", thinkingLevel: "default" });
+		assert.equal(result.selection.label, "review");
 		assert.deepEqual(
 			(await harness.snapshot(Durable.AgentDoc, result.conversationId, BACKGROUND_CONTEXT))?.model,
 			{ provider: "acme", modelId: "model-x" },
-			"provider exclusion and substitution order do not retune the new child",
+			"another label does not retune the new child",
 		);
 		assert.deepEqual(
 			(await native.agent(BACKGROUND_CONTEXT)).model,
@@ -393,15 +406,15 @@ it("ordinary and native callers share machine preferences and receive advisory s
 		const nativePrompt = getCurrentSystemPrompt(requests[0]);
 		const preferences = first.systemPromptOptions.sections["agent-preferences"];
 		assert.ok(nativePrompt.includes(preferences), "both callers receive the same staffing preferences");
-		assert.match(preferences, /Excluded providers:\n"acme"/u);
-		assert.match(preferences, /not automatic.*\["alternate","review"\]/u);
-		assert.match(preferences, /other\/model-y/u);
+		assert.match(preferences, /Excluded providers: "blocked"/u);
+		assert.match(preferences, /Labels:\n- review = acme\/model-x\n- alternate = other\/model-y/u);
+		assert.match(preferences, /Guidance: "Current note"/u);
 		writeFileSync(
 			join(directory, "harness.json"),
-			JSON.stringify(machineConfig({ presets: { review: { model: "other/model-y" } } })),
+			JSON.stringify(machineConfig({ ...settings(), labels: { review: { model: "other/model-y" } } })),
 		);
 		primaryProvider.appendResponses([
-			() => fauxAssistantMessage([fauxToolCall("agent_spawn", { preset: "review" })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxToolCall("agent_spawn", { label: "review" })], { stopReason: "toolUse" }),
 			(request) => {
 				requests.push([...request.messages]);
 				return fauxAssistantMessage("Done");
@@ -436,8 +449,8 @@ it("ordinary and native callers share machine preferences and receive advisory s
 	assert.doesNotMatch(next.systemPromptOptions.sections["agent-preferences"], /Current note/u);
 });
 
-it("native local creation uses the common default, override, and refusal precedence without caller inheritance", async (t) => {
-	const directory = mkdtempSync(join(tmpdir(), "native-default-presets-"));
+it("native local creation needs a model or label, resolves labels, and refuses excluded models", async (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "native-label-selection-"));
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
 	const path = join(directory, "harness.json");
 	const models = createModels();
@@ -445,17 +458,13 @@ it("native local creation uses the common default, override, and refusal precede
 	const worker = fauxProvider({ provider: "other", models: [{ id: "model-y" }] });
 	models.setProvider(parent.provider);
 	models.setProvider(worker.provider);
-	const write = (enforceRoster = false) =>
+	const write = (excluded = false) =>
 		writeFileSync(
 			path,
 			JSON.stringify(
 				machineConfig({
-					presets: { standard: { model: "other/model-y", thinkingLevel: "low", role: "Review", checkInMinutes: 2 } },
-					preferences: {
-						defaultPreset: "standard",
-						enforceRoster,
-						...(enforceRoster ? { excludedProviders: ["other"] } : {}),
-					},
+					labels: { standard: { model: "other/model-y", thinkingLevel: "low" } },
+					...(excluded ? { excludedProviders: ["other"] } : {}),
 				}),
 			),
 		);
@@ -504,11 +513,18 @@ it("native local creation uses the common default, override, and refusal precede
 		assert.ok(result.role === "toolResult" && !result.isError, JSON.stringify(result));
 		return result.details as { selection: ExecutionSelection; conversationId: Durable.ConversationId };
 	};
-	const first = selectionOf(await run({}));
+	const parentModel = { provider: "acme", modelId: "model-x" };
+	const bare = await run({});
+	assert.ok(bare.role === "toolResult" && bare.isError);
+	assert.match(JSON.stringify(bare), /Creation requires a model or label: choose one for this task\..*harness\.json/u);
+	const first = selectionOf(await run({ label: "standard" }));
 	assert.equal(first.selection.values.model, "other/model-y");
-	assert.equal(first.selection.origins.model, "defaultPreset");
-	assert.equal(first.selection.origins.thinkingLevel, "defaultPreset");
-	assert.deepEqual(first.selection.presetNames, ["standard"]);
+	assert.equal(first.selection.origins.model, "label");
+	assert.equal(first.selection.origins.thinkingLevel, "label");
+	assert.equal(first.selection.label, "standard");
+	assert.deepEqual(first.selection.labelNames, ["standard"]);
+	assert.equal(first.selection.values.role, undefined, "a label carries no role");
+	assert.equal(first.selection.values.checkInMinutes, undefined);
 	assert.deepEqual((await harness.snapshot(Durable.AgentDoc, first.conversationId, BACKGROUND_CONTEXT))?.model, {
 		provider: "other",
 		modelId: "model-y",
@@ -516,35 +532,43 @@ it("native local creation uses the common default, override, and refusal precede
 	const explicit = selectionOf(await run({ model: "acme/model-x" }));
 	assert.equal(explicit.selection.origins.model, "explicit");
 	assert.equal(explicit.selection.values.thinkingLevel, "off");
-	assert.match(explicit.selection.diagnostics[0].message, /Explicit model override.*matches no preset/u);
-	assert.equal(explicit.selection.preset, undefined);
-	const mixed = selectionOf(await run({ preset: "standard", model: "acme/model-x", thinkingLevel: "high" }));
+	assert.ok(!explicit.selection.diagnostics.some((fact) => fact.field === "selection.exclusionOverride"));
+	assert.equal(explicit.selection.label, undefined);
+	const mixed = selectionOf(await run({ label: "standard", model: "acme/model-x", thinkingLevel: "high" }));
 	assert.equal(mixed.selection.origins.thinkingLevel, "explicit");
 	assert.equal(mixed.selection.values.thinkingLevel, "high");
+	assert.equal(mixed.selection.origins.model, "explicit");
+	const unknown = await run({ label: "absent" });
+	assert.ok(unknown.role === "toolResult" && unknown.isError);
+	assert.match(JSON.stringify(unknown), /Unknown label .*absent.*standard = other\/model-y at low.*harness\.json/u);
 	write(true);
-	for (const input of [{}, { model: "acme/model-x" }] as Durable.JsonObject[]) {
+	for (const input of [{ label: "standard" }, { model: "other/model-y" }] as Durable.JsonObject[]) {
 		const refused = await run(input);
 		assert.ok(refused.role === "toolResult" && refused.isError);
-		assert.match(JSON.stringify(refused), /enforceRoster.*rosterOverride.*standard.*digest/u);
+		assert.match(
+			JSON.stringify(refused),
+			/Selection refused: other\/model-y is excluded in .*harness\.json\..*exclusionOverride.*Labels: .*standard = other\/model-y at low.*harness\.json/u,
+		);
 	}
-	const granted = selectionOf(await run({ model: "acme/model-x", rosterOverride: "Use acme/model-x for this task." }));
-	assert.equal(granted.selection.diagnostics[0].field, "selection.rosterOverride");
+	const granted = selectionOf(await run({ label: "standard", exclusionOverride: "Use other/model-y for this task." }));
+	assert.equal(granted.selection.diagnostics[0].field, "selection.exclusionOverride");
+	assert.equal(granted.selection.origins.model, "label");
 	assert.deepEqual((await harness.snapshot(Durable.AgentDoc, granted.conversationId, BACKGROUND_CONTEXT))?.model, {
-		provider: "acme",
-		modelId: "model-x",
+		provider: "other",
+		modelId: "model-y",
 	});
-	const missing = await run({ model: "acme/absent", rosterOverride: "Use acme/absent for this task." });
+	const missing = await run({ model: "acme/absent", exclusionOverride: "Use acme/absent for this task." });
 	assert.ok(missing.role === "toolResult" && missing.isError);
 	assert.match(JSON.stringify(missing), /catalog/u);
-	writeFileSync(path, JSON.stringify(machineConfig({ presets: {} })));
-	const absentDefault = await run({});
-	assert.ok(absentDefault.role === "toolResult" && absentDefault.isError);
-	assert.match(JSON.stringify(absentDefault), /defaultPreset.*harness.json/u);
-	assert.deepEqual((await root.agent(BACKGROUND_CONTEXT)).model, { provider: "acme", modelId: "model-x" });
+	writeFileSync(path, JSON.stringify(machineConfig({})));
+	const unlabelled = await run({});
+	assert.ok(unlabelled.role === "toolResult" && unlabelled.isError, JSON.stringify(unlabelled));
+	assert.match(JSON.stringify(unlabelled), /Creation requires a model or label:.*Labels: \[\].*harness\.json/u);
+	assert.deepEqual((await root.agent(BACKGROUND_CONTEXT)).model, parentModel);
 	assert.equal(worker.state.callCount, 0, "idle children start no model work");
 });
 
-it("configure resolves a preset against its target and retains the snapshot across retries", {
+it("configure resolves a label against its target and retains the snapshot across retries", {
 	timeout: 30000,
 }, async (t) => {
 	const fixture = runtimeFixture(t);
@@ -553,12 +577,10 @@ it("configure resolves a preset against its target and retains the snapshot acro
 		path,
 		JSON.stringify(
 			machineConfig({
-				presets: {
+				labels: {
 					review: {
 						model: `${fixture.metadata.model.provider}/${fixture.metadata.model.modelId}`,
 						thinkingLevel: "high",
-						role: "Review",
-						checkInMinutes: 2,
 					},
 				},
 			}),
@@ -568,9 +590,11 @@ it("configure resolves a preset against its target and retains the snapshot acro
 	trackHost(t, client.pid);
 	t.after(() => client.close());
 	const first = (await client.request("configure", {
-		preset: "review",
+		label: "review",
 		thinkingLevel: "low",
-		requestId: "preset-configure",
+		role: "Review",
+		checkInMinutes: 3,
+		requestId: "label-configure",
 	})) as { outcome: string; after: { thinkingLevel: string }; selection: ExecutionSelection };
 	assert.equal(first.outcome, "applied");
 	assert.equal(first.after.thinkingLevel, "low");
@@ -580,13 +604,15 @@ it("configure resolves a preset against its target and retains the snapshot acro
 	for (let index = 0; index < 65; index++)
 		await client.request("configure", { name: `Name ${index}`, requestId: `another-configure-${index}` });
 	const replay = (await client.request("configure", {
-		preset: "review",
+		label: "review",
 		thinkingLevel: "low",
-		requestId: "preset-configure",
+		role: "Review",
+		checkInMinutes: 3,
+		requestId: "label-configure",
 	})) as typeof first;
 	assert.deepEqual(replay.selection, first.selection);
 	await assert.rejects(
-		client.request("configure", { preset: "review", requestId: "new-configure" }),
+		client.request("configure", { label: "review", requestId: "new-configure" }),
 		/review.*harness.json/u,
 	);
 	const plain = (await client.request("configure", { name: "Renamed", requestId: "plain-configure" })) as typeof first;
@@ -631,21 +657,21 @@ for (const method of ["resolve-agent", "place"] as const)
 		const f = runtimeFixture(t, { withAgentExtension: true });
 		const path = join(f.agentDir, "harness.json");
 		const model = `${f.metadata.model.provider}/${f.metadata.model.modelId}`;
-		const writePreset = (thinkingLevel: string, checkInMinutes: number) =>
+		const writeLabel = (thinkingLevel: string) =>
 			writeFileSync(
 				path,
 				JSON.stringify(
 					machineConfig({
-						presets: { review: { model, thinkingLevel, checkInMinutes, role: "Review sources" } },
-						preferences: { enforceRoster: true, excludedModels: [model] },
+						labels: { review: { model, thinkingLevel } },
+						excludedModels: [model],
 					}),
 				),
 			);
-		writePreset("low", 0);
+		writeLabel("low");
 		const args: Record<string, string> = {
-			preset: "review",
+			label: "review",
 			model,
-			rosterOverride: `Use ${model} for this review.`,
+			exclusionOverride: `Use ${model} for this review.`,
 			prompt: "Review this input",
 			senderIdentity: f.metadata.storageId,
 			origin: "model",
@@ -659,11 +685,11 @@ for (const method of ["resolve-agent", "place"] as const)
 			throw new Error("Initial native creation failed", { cause });
 		})) as Outcome;
 		assert.equal(first.selection.origins.model, "explicit");
-		assert.equal(first.selection.diagnostics[0].field, "selection.rosterOverride");
+		assert.equal(first.selection.diagnostics[0].field, "selection.exclusionOverride");
 		await assert.rejects(
 			caller.request(
 				method,
-				{ ...args, rosterOverride: "Use the model for another task." },
+				{ ...args, exclusionOverride: "Use the model for another task." },
 				{ requestId: "retained-creation" },
 			),
 			/different inputs/u,
@@ -677,7 +703,7 @@ for (const method of ["resolve-agent", "place"] as const)
 		// The caller's host is live, so the delivery acknowledges the receipt at once; the settled result is the stable fact.
 		await settledResult(target, first.result.submissionId);
 		await target.request("acknowledge", { ownerId: f.metadata.storageId, submissionIds: [first.result.submissionId] });
-		writePreset("high", 3);
+		writeLabel("high");
 		const configured = (await target
 			.request("configure", { thinkingLevel: "medium", requestId: "retune-target" })
 			.catch((cause: unknown) => {
@@ -721,7 +747,7 @@ for (const method of ["resolve-agent", "place"] as const)
 		})) as Outcome;
 		assert.equal(fresh.sessionId, first.sessionId);
 		assert.equal(fresh.selection.origins.model, "retained");
-		assert.ok(!fresh.selection.diagnostics.some((fact) => fact.field === "selection.rosterOverride"));
+		assert.ok(!fresh.selection.diagnostics.some((fact) => fact.field === "selection.exclusionOverride"));
 		assert.equal(fresh.selection.values.thinkingLevel, "medium");
 		assert.notEqual(fresh.selection.source.digest, first.selection.source.digest);
 		assert.ok(fresh.selection.unapplied.includes("model"));
@@ -735,10 +761,11 @@ it("native place creation without a prompt returns a JSON-safe selection receipt
 	t.after(() => caller.close());
 	const outcome = (await caller.request(
 		"place",
-		{ area: f.childCwd, senderIdentity: f.metadata.storageId },
+		{ area: f.childCwd, label: "standard", senderIdentity: f.metadata.storageId },
 		{ requestId: "idle-place" },
 	)) as { sessionId: string; selection: ExecutionSelection };
-	assert.equal(outcome.selection.origins.model, "defaultPreset");
+	assert.equal(outcome.selection.label, "standard");
+	assert.equal(outcome.selection.origins.model, "label");
 	assert.equal("admission" in outcome, false);
 	const target = await acquireHost(hostMetadata(new AgentCatalog(f.root).read(outcome.sessionId)), {
 		env: f.env("answer"),
@@ -761,7 +788,14 @@ for (const operation of ["creation", "configure"] as const)
 		const method = operation === "creation" ? "resolve-agent" : "configure";
 		const input =
 			operation === "creation"
-				? { handle: "reviewer", prompt, checkInMinutes: 0, senderIdentity: f.metadata.storageId, origin: "operator" }
+				? {
+						handle: "reviewer",
+						prompt,
+						label: "standard",
+						checkInMinutes: 0,
+						senderIdentity: f.metadata.storageId,
+						origin: "operator",
+					}
 				: { name };
 		type Outcome = {
 			sessionId: string;
@@ -828,7 +862,7 @@ for (const operation of ["creation", "configure"] as const)
 							undefined,
 							undefined,
 							prompt,
-							undefined,
+							"standard",
 							undefined,
 							undefined,
 							undefined,
@@ -883,7 +917,7 @@ it("keeps the ordinary preference section bytes when a provider's model list cha
 	});
 	writeFileSync(
 		join(directory, "harness.json"),
-		JSON.stringify(machineConfig({ presets: { review: { model: "acme/model-new" } } })),
+		JSON.stringify(machineConfig({ labels: { review: { model: "acme/model-new" } } })),
 	);
 	type StartEvent = { systemPromptOptions: { sections: Record<string, string> } };
 	type StartHandler = (event: StartEvent, ctx: ExtensionContext) => Promise<void> | void;
@@ -925,7 +959,7 @@ it("keeps the ordinary preference section bytes when a provider's model list cha
 	const before = await section();
 	listed.push({ provider: "acme", id: "model-new", reasoning: false });
 	const after = await section();
-	assert.match(before, /Preset "review"/u);
+	assert.match(before, /- review = acme\/model-new/u);
 	assert.equal(after, before);
 	assert.doesNotMatch(before, /Unknown model/u);
 });

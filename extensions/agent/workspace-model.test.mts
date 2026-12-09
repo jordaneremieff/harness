@@ -42,7 +42,7 @@ it("uses the exact saved model only inside the enabled scope", async () => {
 	);
 	await assert.rejects(
 		resolveWorkspaceWorkerModel(services({ provider: "acme", id: "b", enabled: ["acme/a"] }), scope([a])),
-		/not available within the workspace's enabled models\. It was not replaced\..*defaultPreset in harness\.json/u,
+		/not available within the workspace's enabled models\. It was not replaced\..*Name a model or label for the task\./u,
 	);
 });
 

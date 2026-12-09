@@ -193,7 +193,7 @@ function spawn(context: TranscriptContext) {
 					type: "toolCall",
 					id: "spawn-child",
 					name: "agent_spawn",
-					arguments: { cwd: childCwd, prompt: "CHILD_TASK", name: "child" },
+					arguments: { cwd: childCwd, prompt: "CHILD_TASK", name: "child", label: "standard" },
 				},
 			],
 			"toolUse",

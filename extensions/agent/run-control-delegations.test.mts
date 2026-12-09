@@ -46,8 +46,7 @@ async function family(t: { after(fn: () => Promise<void> | void): void }, holdSp
 		join(root, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${testModel.provider}/${testModel.id}` } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: `${testModel.provider}/${testModel.id}` } },
 			}),
 		),
 	);
@@ -96,7 +95,7 @@ async function family(t: { after(fn: () => Promise<void> | void): void }, holdSp
 				type: "toolCall" as const,
 				id: "spawn-child",
 				name: "agent_spawn",
-				arguments: { name: "child", prompt: "child work" },
+				arguments: { name: "child", prompt: "child work", label: "standard" },
 			},
 		],
 	};
@@ -311,8 +310,7 @@ async function placedFamily(
 		join(root, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${testModel.provider}/${testModel.id}` } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: `${testModel.provider}/${testModel.id}` } },
 			}),
 		),
 	);
@@ -400,7 +398,7 @@ async function placedFamily(
 	const sourceOptions = hostOptions(
 		join(root, "source.sqlite"),
 		await scriptedRuntime([
-			toolCallMessage("agent_place", { area, prompt: options.prompt ?? "placed work" }),
+			toolCallMessage("agent_place", { label: "standard", area, prompt: options.prompt ?? "placed work" }),
 			answerMessage(),
 		]),
 		sourceRegistry,

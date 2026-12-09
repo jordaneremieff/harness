@@ -5,11 +5,11 @@ import { expectedExecution, newAgentRequest, type NewAgentDefaults } from "./new
 const defaults: NewAgentDefaults = {
 	cwd: "/work",
 	ownership: "The answer comes back to this session.",
-	presets: [
-		{ name: "worker", model: "codex/sol", thinkingLevel: "high" },
-		{ name: "senior", model: "anthropic/opus", thinkingLevel: "high" },
+	labels: [
+		{ name: "sol-high", model: "codex/sol", thinkingLevel: "high" },
+		{ name: "opus-high", model: "anthropic/opus", thinkingLevel: "high" },
 	],
-	preset: "worker",
+	modelRequired: true,
 	models: [
 		{ identity: "anthropic/opus", name: "Opus", levels: ["off", "low", "high"] },
 		{ identity: "codex/sol", levels: ["off", "high", "xhigh"] },
@@ -25,7 +25,7 @@ it("the New form's values become agent_spawn input with only the fields the oper
 			{
 				task: "Fix the parser",
 				start: "message",
-				preset: "senior",
+				label: "opus-high",
 				model: "codex/sol",
 				thinkingLevel: "xhigh",
 				name: "Parser",
@@ -40,7 +40,7 @@ it("the New form's values become agent_spawn input with only the fields the oper
 		{
 			spawn: {
 				prompt: "Fix the parser",
-				preset: "senior",
+				label: "opus-high",
 				model: "codex/sol",
 				thinkingLevel: "xhigh",
 				name: "Parser",
@@ -81,41 +81,44 @@ it("a brief kind renders the agent_brief structure and names the agent from its 
 	assert.equal(request.spawn.name, "Ship the form");
 });
 
-it("an excluded model is advice, and carries the operator's own choice only under an enforced roster", () => {
-	assert.equal(newAgentRequest({ model: "router/cheap" }, defaults).spawn.rosterOverride, undefined);
+it("an excluded model starts only as the operator's own choice, directly or through a label", () => {
 	assert.match(
-		String(newAgentRequest({ model: "router/cheap" }, { ...defaults, enforceRoster: true }).spawn.rosterOverride),
+		String(newAgentRequest({ model: "router/cheap" }, defaults).spawn.exclusionOverride),
 		/operator chose this model/u,
 	);
-	assert.match(expectedExecution({ model: "router/cheap" }, defaults), /advice: excluded provider/u);
-	assert.equal(expectedExecution({}, defaults), "codex/sol · high reasoning · preset worker");
-	const checkIn = { ...defaults, presets: [{ name: "worker", model: "codex/sol", checkInMinutes: 30 }] };
-	assert.match(expectedExecution({ task: "x" }, checkIn), /check-in 30 min/u);
+	const labelled = { ...defaults, labels: [...defaults.labels, { name: "cheap", model: "router/cheap" }] };
+	assert.deepEqual(newAgentRequest({ label: "cheap" }, labelled).spawn, {
+		label: "cheap",
+		exclusionOverride: "The operator chose this model in the /agent new form.",
+	});
+	assert.equal(newAgentRequest({ model: "anthropic/opus" }, defaults).spawn.exclusionOverride, undefined);
+	assert.equal(newAgentRequest({}, defaults).spawn.exclusionOverride, undefined);
+	assert.match(expectedExecution({ model: "router/cheap" }, defaults), /excluded provider: starts on your choice/u);
+	assert.throws(() => newAgentRequest({ handle: "@" }, defaults), /Handle/u, "a bare @ is refused, not dropped");
+});
+
+it("Runs as shows the label's model and reasoning, or asks for a choice where the machine configures models", () => {
+	assert.equal(expectedExecution({ label: "sol-high" }, defaults), "codex/sol · high reasoning · label sol-high");
+	assert.equal(expectedExecution({}, defaults), "Choose a model or a label for this task");
+	assert.equal(
+		expectedExecution({}, { ...defaults, labels: [], modelRequired: undefined }),
+		"The workspace's configured model · off reasoning",
+	);
+	assert.match(
+		expectedExecution({ task: "x", model: "codex/sol", checkInMinutes: "30" }, defaults),
+		/check-in 30 min/u,
+	);
 	assert.doesNotMatch(
-		expectedExecution({ task: "x" }, { ...checkIn, unsupported: ["checkIn"] }),
+		expectedExecution(
+			{ task: "x", model: "codex/sol", checkInMinutes: "30" },
+			{ ...defaults, unsupported: ["checkIn"] },
+		),
 		/check-in/u,
 		"a host that applies no check-in does not announce one",
 	);
 	assert.equal(
 		expectedExecution({ model: "anthropic/opus" }, defaults),
 		"anthropic/opus · off reasoning · chosen",
-		"an explicit model without a preset leaves reasoning off, as agent_spawn does",
+		"an explicit model without a label leaves reasoning off, as agent_spawn does",
 	);
-});
-
-it("an enforced roster carries the operator's pick of an excluded preset or an outside model, never a default", () => {
-	const enforced = {
-		...defaults,
-		enforceRoster: true,
-		presets: [...defaults.presets, { name: "cheap", model: "router/cheap" }],
-	};
-	assert.deepEqual(newAgentRequest({ preset: "cheap" }, enforced).spawn, {
-		preset: "cheap",
-		model: "router/cheap",
-		rosterOverride: "The operator chose this model in the /agent new form.",
-	});
-	assert.equal(newAgentRequest({ model: "anthropic/opus" }, enforced).spawn.rosterOverride, undefined);
-	assert.ok(newAgentRequest({ model: "codex/other" }, enforced).spawn.rosterOverride);
-	assert.equal(newAgentRequest({}, enforced).spawn.rosterOverride, undefined);
-	assert.throws(() => newAgentRequest({ handle: "@" }, defaults), /Handle/u, "a bare @ is refused, not dropped");
 });

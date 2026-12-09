@@ -68,8 +68,7 @@ async function lineage(t: TestContext, foreign: boolean, newer: boolean, shared 
 		join(root, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${testModel.provider}/${testModel.id}` } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: `${testModel.provider}/${testModel.id}` } },
 			}),
 		),
 	);
@@ -105,8 +104,8 @@ async function lineage(t: TestContext, foreign: boolean, newer: boolean, shared 
 		),
 	});
 	const messages = [
-		...(foreign ? [] : [toolCallMessage("agent_spawn", { name: "child", prompt: "child work" })]),
-		toolCallMessage("agent_spawn", { name: "grandchild", prompt: "grandchild work" }),
+		...(foreign ? [] : [toolCallMessage("agent_spawn", { label: "standard", name: "child", prompt: "child work" })]),
+		toolCallMessage("agent_spawn", { label: "standard", name: "grandchild", prompt: "grandchild work" }),
 		toolCallMessage("gate"),
 		answerMessage("child answered"),
 		...(newer ? [toolCallMessage("gate")] : []),

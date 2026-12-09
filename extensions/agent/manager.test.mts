@@ -75,9 +75,7 @@ function fixtureRoot(_t: { after(fn: () => void): void }): string {
 	mkdirSync(join(root, "agent"));
 	writeFileSync(
 		join(root, "agent", "harness.json"),
-		JSON.stringify(
-			machineConfig({ presets: { standard: { model: "acme/model-x" } }, preferences: { defaultPreset: "standard" } }),
-		),
+		JSON.stringify(machineConfig({ labels: { standard: { model: "acme/model-x" } } })),
 	);
 	return root;
 }
@@ -874,7 +872,10 @@ it("refuses a full place book before catalogue creation or host launch", async (
 	const remaining = PLACE_FILE_MAX_BYTES - Buffer.byteLength(raw);
 	places[0].topic += "x".repeat(remaining);
 	writeFileSync(manager.places.file, `${JSON.stringify({ places }, null, 2)}\n`);
-	await assert.rejects(manager.place({ area: root, topic: "x".repeat(256) }, { id: "primary", cwd: root }), /exceeds/u);
+	await assert.rejects(
+		manager.place({ area: root, topic: "x".repeat(256), label: "standard" }, { id: "primary", cwd: root }),
+		/exceeds/u,
+	);
 	assert.equal(launches, 0);
 	assert.equal(
 		readdirSync(manager.catalog.root).filter((name) => name.endsWith(".json") && name !== "places.json").length,
@@ -908,7 +909,7 @@ it("saves a handle-less spawn role before prompt admission and preserves it on r
 		}),
 	);
 	t.after(() => manager.close());
-	const input = { role: "Review source", prompt: "Task", requestId: "spawn-role" };
+	const input = { role: "Review source", prompt: "Task", requestId: "spawn-role", label: "standard" };
 	const caller = { id: "primary", cwd: root };
 	const first = (await manager.spawn(input, caller)) as { sessionId: string; selection: ExecutionSelection };
 	assert.equal(first.selection.values.role, input.role);
@@ -1065,18 +1066,23 @@ it("retains successful work targets across manager submission paths, not reports
 	await manager.control("report", { sessionId: target, message: "Report" }, caller);
 	await manager.control("attach", { sessionId: target }, caller);
 	await assert.rejects(manager.control("submit", { sessionId: target, message: "fail" }, caller), /admission refused/u);
-	await manager.spawn({}, caller);
+	await manager.spawn({ label: "standard" }, caller);
 	assert.equal(retained.length, beforeIdle, "duplicate targets and non-work controls add no markers");
-	const spawned = (await manager.spawn({ prompt: "Task" }, caller)) as { sessionId: string };
+	const spawned = (await manager.spawn({ label: "standard", prompt: "Task" }, caller)) as { sessionId: string };
 	assert.ok(retained.includes(spawned.sessionId));
-	const handled = (await manager.spawn({ handle: "reviewer", role: "Review", prompt: "Task" }, caller)) as {
+	const handled = (await manager.spawn(
+		{ handle: "reviewer", label: "standard", role: "Review", prompt: "Task" },
+		caller,
+	)) as {
 		sessionId: string;
 	};
 	assert.ok(retained.includes(handled.sessionId));
 	const count = retained.length;
 	await manager.spawn({ handle: "reviewer", prompt: "Again" }, caller);
 	assert.equal(retained.length, count);
-	const placed = (await manager.place({ area: root, prompt: "Task" }, caller)) as { sessionId: string };
+	const placed = (await manager.place({ area: root, label: "standard", prompt: "Task" }, caller)) as {
+		sessionId: string;
+	};
 	assert.ok(retained.includes(placed.sessionId));
 	const placeCount = retained.length;
 	await manager.place({ area: root, prompt: "Again" }, caller);
@@ -1123,7 +1129,7 @@ it("guards prompted handle reuse by cwd, including a concurrent winner", async (
 	);
 	t.after(() => manager.close());
 	const caller = { id: "caller", cwd: callerCwd };
-	const handle = { handle: "reviewer" };
+	const handle = { handle: "reviewer", label: "standard" };
 	const mismatch = (error: Error) => {
 		assert.match(error.message, /@reviewer is retained in a different cwd/u);
 		assert.ok(error.message.includes(creatorCwd));
@@ -1191,7 +1197,13 @@ for (const [operation, intervals] of [
 				model: { provider: "acme", modelId: "model-x" },
 				thinkingLevel: "off",
 			};
-			const input = { area: root, prompt: "Task", origin: "model" as const, checkInMinutes: minutes };
+			const input = {
+				area: root,
+				prompt: "Task",
+				origin: "model" as const,
+				checkInMinutes: minutes,
+				label: "standard",
+			};
 			if (operation === "submit") {
 				await assert.rejects(manager.place(input, caller), /does not advertise task-submit/u);
 				assert.equal(submits.length, 0, "no fallback admission occurs");
@@ -1212,7 +1224,7 @@ for (const [operation, intervals] of [
 				submits.map((params) => params.requester),
 				[caller.id, caller.id],
 			);
-			await manager.place({ area: root, prompt: "Operator task", origin: "operator" }, caller);
+			await manager.place({ area: root, prompt: "Operator task", origin: "operator", label: "standard" }, caller);
 			assert.equal(submits[2]?.checkInMinutes, 0);
 		});
 
@@ -1237,7 +1249,7 @@ for (const prompt of ["", "  keep this prompt  "])
 		const caller = { id: "owner-1", cwd: root, model: { provider: "acme", modelId: "model-x" }, thinkingLevel: "off" };
 		for (const requestId of ["place-create", "place-reuse"]) {
 			const receipt = (await manager.place(
-				{ area: root, prompt, requestId, origin: "model", checkInMinutes: 0 },
+				{ area: root, prompt, requestId, origin: "model", checkInMinutes: 0, label: "standard" },
 				caller,
 			)) as { sessionId: string; result?: { sessionId: string; submissionId: number; requestId: string } };
 			if (prompt) {
@@ -1272,7 +1284,7 @@ it("preserves the place owner when the first task admission reply is lost", asyn
 		await retry.close();
 	});
 	const caller = { id: "owner-1", cwd: root };
-	const input = { prompt: "One task", requestId: "place-retry" };
+	const input = { prompt: "One task", requestId: "place-retry", label: "standard" };
 	await assert.rejects(first.place(input, caller), /admission reply lost/u);
 	await first.close();
 	const binding = retry.places.exact(root);
@@ -1303,9 +1315,12 @@ it("admits no place task if the binding cannot be published", async (t) => {
 		}),
 	);
 	t.after(() => manager.close());
-	await assert.rejects(manager.place({ prompt: "No task", requestId: "place-write-failure" }, caller), {
-		code: "EISDIR",
-	});
+	await assert.rejects(
+		manager.place({ prompt: "No task", requestId: "place-write-failure", label: "standard" }, caller),
+		{
+			code: "EISDIR",
+		},
+	);
 	assert.equal(submits, 0);
 });
 
@@ -1366,7 +1381,7 @@ it("retains exact prompted handle references across creation and reuse", async (
 	const caller = { id: "owner", cwd: root, model: { provider: "acme", modelId: "model-x" } };
 	for (const [index, requestId] of ["handle:first", "handle:next"].entries()) {
 		const outcome = (await manager.spawn(
-			{ handle: "reviewer", role: "Review work", prompt: "Task", requestId },
+			{ handle: "reviewer", label: "standard", role: "Review work", prompt: "Task", requestId },
 			caller,
 		)) as { sessionId: string; created: boolean; result: unknown };
 		assert.equal(outcome.created, index === 0);
@@ -1510,7 +1525,7 @@ it("preserves a successful spawn admission when its status snapshot fails", asyn
 	);
 	try {
 		const outcome = (await manager.spawn(
-			{ prompt: "work" },
+			{ prompt: "work", label: "standard" },
 			{ id: "owner", cwd: root, model: { provider: "acme", modelId: "model-x" } },
 		)) as { sessionId: string; admission: { submissionId: number }; snapshotError: string };
 		assert.equal(outcome.admission.submissionId, 9);
@@ -2196,7 +2211,7 @@ it("clears a catalog observation startup failure after a successful subscription
 	);
 });
 
-it("resolves ordinary presets once for creation and preserves replay after file edits", async (t) => {
+it("resolves ordinary labels once for creation and preserves replay after file edits", async (t) => {
 	const root = fixtureRoot(t);
 	const options = managerOptions(root);
 	mkdirSync(options.agentDir, { recursive: true });
@@ -2205,7 +2220,7 @@ it("resolves ordinary presets once for creation and preserves replay after file 
 		path,
 		JSON.stringify(
 			machineConfig({
-				presets: { review: { model: "acme/model-x", thinkingLevel: "high", role: "Review", checkInMinutes: 2 } },
+				labels: { review: { model: "acme/model-x", thinkingLevel: "high" } },
 			}),
 		),
 	);
@@ -2224,19 +2239,19 @@ it("resolves ordinary presets once for creation and preserves replay after file 
 	});
 	t.after(() => manager.close());
 	const caller = { id: "owner", cwd: root, model: { provider: "acme", modelId: "parent" }, thinkingLevel: "low" };
-	const args = { preset: "review", requestId: "preset-create", prompt: "Review", origin: "model" as const };
+	const args = { label: "review", requestId: "label-create", prompt: "Review", origin: "model" as const };
 	const first = (await manager.spawn(args, caller)) as { sessionId: string; selection: ExecutionSelection };
 	assert.equal(manager.catalog.read(first.sessionId).model.modelId, "model-x");
-	assert.equal(first.selection.origins.model, "preset");
-	assert.deepEqual(first.selection.unapplied, ["role"]);
+	assert.equal(first.selection.origins.model, "label");
+	assert.deepEqual(first.selection.unapplied, []);
 	assert.deepEqual(first.selection.thinking, { requested: "high", effective: "off" });
-	assert.equal(admitted[0].checkInMinutes, 2);
+	assert.equal(admitted[0].checkInMinutes, 0);
 	writeFileSync(path, "malformed");
 	const replay = (await manager.spawn({ ...args, selection: first.selection }, caller)) as typeof first;
 	assert.deepEqual(replay.selection, first.selection);
 	assert.equal(replay.sessionId, first.sessionId);
-	assert.equal(admitted[1].checkInMinutes, 2);
-	await assert.rejects(manager.spawn({ preset: "review" }, caller), /review.*harness.json/u);
+	assert.equal(admitted[1].checkInMinutes, 0);
+	await assert.rejects(manager.spawn({ label: "review" }, caller), /review.*harness.json/u);
 	await assert.rejects(
 		manager.spawn({ ...args, thinkingLevel: "off", selection: first.selection }, caller),
 		/different execution inputs/u,
@@ -2276,8 +2291,8 @@ for (const kind of ["handle", "place"] as const)
 		};
 		const run = () =>
 			kind === "handle"
-				? manager.spawn({ handle: "reviewer", prompt: "Work" }, caller)
-				: manager.place({ area: root, prompt: "Work" }, caller);
+				? manager.spawn({ handle: "reviewer", label: "standard", prompt: "Work" }, caller)
+				: manager.place({ area: root, label: "standard", prompt: "Work" }, caller);
 		const pending = run();
 		await entered.promise;
 		assert.equal(admissions, 0);
@@ -2291,7 +2306,7 @@ for (const kind of ["handle", "place"] as const)
 		assert.equal(admissions, 1, "a failed selection commit cannot admit another task");
 	});
 
-it("reports preset creation fields as unapplied for reused handles and places", async (t) => {
+it("reports label fields as unapplied for reused handles and places", async (t) => {
 	const root = fixtureRoot(t);
 	const options = managerOptions(root);
 	mkdirSync(options.agentDir, { recursive: true });
@@ -2299,7 +2314,7 @@ it("reports preset creation fields as unapplied for reused handles and places", 
 		join(options.agentDir, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { review: { model: "acme/model-x", thinkingLevel: "high", role: "Review", checkInMinutes: 2 } },
+				labels: { review: { model: "acme/model-x", thinkingLevel: "high" } },
 			}),
 		),
 	);
@@ -2317,28 +2332,31 @@ it("reports preset creation fields as unapplied for reused handles and places", 
 	});
 	t.after(() => manager.close());
 	const caller = { id: "owner", cwd: root, model: { provider: "acme", modelId: "parent" } };
-	const first = (await manager.spawn({ handle: "reviewer", preset: "review", prompt: "Work" }, caller)) as {
+	const first = (await manager.spawn(
+		{ handle: "reviewer", label: "review", role: "Review", prompt: "Work" },
+		caller,
+	)) as {
 		sessionId: string;
 		selection: ExecutionSelection;
 	};
 	assert.equal(manager.catalog.read(first.sessionId).view?.profileSeed?.role, "Review");
 	const reused = (await manager.spawn(
-		{ handle: "reviewer", preset: "review", model: "acme/override", prompt: "More" },
+		{ handle: "reviewer", label: "review", model: "acme/override", prompt: "More" },
 		caller,
 	)) as typeof first;
-	assert.deepEqual(reused.selection.unapplied, ["model", "thinkingLevel", "role"]);
+	assert.deepEqual(reused.selection.unapplied, ["model", "thinkingLevel"]);
 	assert.equal(reused.selection.values.model, "acme/model-x");
 	const placed = (await manager.place(
-		{ area: root, preset: "review", model: "acme/explicit", prompt: "Work" },
+		{ area: root, label: "review", model: "acme/explicit", prompt: "Work" },
 		caller,
 	)) as typeof first;
 	assert.equal(manager.catalog.read(placed.sessionId).model.modelId, "explicit");
-	const again = (await manager.place({ area: root, preset: "review", prompt: "More" }, caller)) as typeof first;
-	assert.deepEqual(again.selection.unapplied, ["model", "thinkingLevel", "role"]);
+	const again = (await manager.place({ area: root, label: "review", prompt: "More" }, caller)) as typeof first;
+	assert.deepEqual(again.selection.unapplied, ["model", "thinkingLevel"]);
 	assert.equal(again.selection.values.model, "acme/explicit");
 });
 
-it("ordinary spawn and place creation share defaults, errors, override receipts, and opt-in enforcement", async (t) => {
+it("ordinary spawn and place creation share label resolution, exclusion refusals and override receipts", async (t) => {
 	const root = fixtureRoot(t);
 	const options = managerOptions(root);
 	const path = join(options.agentDir, "harness.json");
@@ -2356,47 +2374,43 @@ it("ordinary spawn and place creation share defaults, errors, override receipts,
 	});
 	t.after(() => manager.close());
 	const caller = { id: "owner", cwd: root, model: { provider: "parent", modelId: "model-z" }, thinkingLevel: "max" };
-	const document = (enforceRoster = false) => ({
+	const document = (excluded = false) => ({
 		version: 1,
-		presets: { standard: { model: "acme/model-x" } },
-		preferences: { defaultPreset: "standard", enforceRoster },
+		labels: { standard: { model: "acme/model-x" } },
+		...(excluded ? { excludedModels: ["other/model-y"] } : {}),
 	});
 	writeFileSync(path, JSON.stringify(machineConfig(document())));
 	for (const method of ["spawn", "place"] as const) {
-		const first = (await manager[method]({}, caller)) as { sessionId: string; selection: ExecutionSelection };
-		assert.equal(first.selection.origins.model, "defaultPreset");
+		const first = (await manager[method]({ label: "standard" }, caller)) as {
+			sessionId: string;
+			selection: ExecutionSelection;
+		};
+		assert.equal(first.selection.origins.model, "label");
 		assert.deepEqual(first.selection.values, { model: "acme/model-x", thinkingLevel: "off" });
-		assert.deepEqual(first.selection.presetNames, ["standard"]);
+		assert.deepEqual(first.selection.labelNames, ["standard"]);
 		assert.match(first.selection.source.digest ?? "", /^[a-f0-9]{64}$/u);
 	}
 	assert.deepEqual(validated, [
 		{ model: "acme/model-x", level: "off" },
 		{ model: "acme/model-x", level: "off" },
 	]);
-	const override = (await manager.spawn({ model: "other/model-y" }, caller)) as { selection: ExecutionSelection };
-	assert.equal(override.selection.origins.model, "explicit");
-	assert.match(override.selection.diagnostics[0].message, /Explicit model override.*matches no preset/u);
+	// A newly selected excluded model refuses unless the caller cites the operator's direction.
 	writeFileSync(path, JSON.stringify(machineConfig(document(true))));
-	await assert.rejects(
-		manager.spawn({ model: "other/model-y" }, caller),
-		/enforceRoster.*Presets: \["standard"\].*digest/u,
-	);
-	const choice = { model: "other/model-y", rosterOverride: "Use other/model-y for this task." };
+	await assert.rejects(manager.spawn({ model: "other/model-y" }, caller), /excluded.*harness\.json/u);
+	const choice = { model: "other/model-y", exclusionOverride: "Use other/model-y for this task." };
 	const granted = (await manager.spawn(choice, caller)) as { sessionId: string; selection: ExecutionSelection };
 	assert.deepEqual(manager.catalog.read(granted.sessionId).model, { provider: "other", modelId: "model-y" });
-	assert.equal(granted.selection.diagnostics[0].field, "selection.rosterOverride");
+	assert.equal(granted.selection.diagnostics[0].field, "selection.exclusionOverride");
 	const reused = (await manager.place(choice, caller)) as { selection: ExecutionSelection };
 	assert.equal(reused.selection.origins.model, "retained");
 	assert.ok(reused.selection.unapplied.includes("model"));
-	for (const content of [JSON.stringify(machineConfig({ presets: {} })), "malformed"]) {
-		writeFileSync(path, content);
-		await assert.rejects(manager.spawn({}, caller), /defaultPreset.*harness.json/u);
-	}
+	// While the installation configures a label, a creation needs a model or label.
+	writeFileSync(path, JSON.stringify(machineConfig(document())));
+	await assert.rejects(manager.spawn({}, caller), /model or label.*harness\.json/u);
 	rmSync(path);
-	await assert.rejects(manager.spawn({}, caller), /defaultPreset.*harness.json/u);
 	const explicit = (await manager.spawn({ model: "acme/model-x" }, caller)) as { selection: ExecutionSelection };
 	assert.equal(explicit.selection.source.status, "missing");
-	assert.deepEqual(explicit.selection.presetNames, []);
+	assert.deepEqual(explicit.selection.labelNames, []);
 });
 
 it("retains ordinary reuse selections before dispatch and reports a raced handle as reused", async (t) => {
@@ -2404,12 +2418,7 @@ it("retains ordinary reuse selections before dispatch and reports a raced handle
 	const options = managerOptions(root);
 	mkdirSync(options.agentDir, { recursive: true });
 	const path = join(options.agentDir, "harness.json");
-	writeFileSync(
-		path,
-		JSON.stringify(
-			machineConfig({ presets: { review: { model: "acme/model-x", role: "Review", checkInMinutes: 2 } } }),
-		),
-	);
+	writeFileSync(path, JSON.stringify(machineConfig({ labels: { review: { model: "acme/model-x" } } })));
 	const entered = deferred();
 	const release = deferred();
 	let validation = 0;
@@ -2441,7 +2450,7 @@ it("retains ordinary reuse selections before dispatch and reports a raced handle
 			selections.push(structuredClone(selection));
 		},
 	};
-	const losing = manager.spawn({ handle: "reviewer", preset: "review", prompt: "Task" }, caller) as Promise<{
+	const losing = manager.spawn({ handle: "reviewer", label: "review", prompt: "Task" }, caller) as Promise<{
 		selection: ExecutionSelection;
 		created: boolean;
 	}>;
@@ -2452,40 +2461,36 @@ it("retains ordinary reuse selections before dispatch and reports a raced handle
 	const raced = await losing;
 	assert.equal(raced.created, false);
 	assert.equal(raced.selection.values.model, "acme/winner");
-	assert.equal(raced.selection.values.checkInMinutes, 2);
-	assert.deepEqual(raced.selection.unapplied, ["model", "role"]);
+	assert.equal(raced.selection.values.checkInMinutes, 0);
+	assert.deepEqual(raced.selection.unapplied, ["model"]);
 	const replay = (await manager.spawn(
-		{ handle: "reviewer", preset: "review", prompt: "Task", selection: selections.at(-1) },
+		{ handle: "reviewer", label: "review", prompt: "Task", selection: selections.at(-1) },
 		caller,
 	)) as typeof raced;
 	assert.deepEqual(replay.selection, raced.selection);
-	writeFileSync(
-		path,
-		JSON.stringify(machineConfig({ presets: { review: { model: "acme/model-x", checkInMinutes: 3 } } })),
-	);
-	await manager.place({ area: root, preset: "review" }, caller);
-	const placed = (await manager.place({ area: root, preset: "review", prompt: "Work" }, caller)) as typeof raced;
+	writeFileSync(path, JSON.stringify(machineConfig({ labels: { review: { model: "acme/model-x" } } })));
+	await manager.place({ area: root, label: "review" }, caller);
+	const placed = (await manager.place({ area: root, label: "review", prompt: "Work" }, caller)) as typeof raced;
 	writeFileSync(path, "malformed");
 	const placedReplay = (await manager.place(
-		{ area: root, preset: "review", prompt: "Work", selection: selections.at(-1) },
+		{ area: root, label: "review", prompt: "Work", selection: selections.at(-1) },
 		caller,
 	)) as typeof raced;
 	assert.deepEqual(placedReplay.selection, placed.selection);
-	assert.equal(placedReplay.selection.values.checkInMinutes, 3);
+	assert.equal(placedReplay.selection.values.model, "acme/model-x");
 });
 
-it("a fresh admission selects a replacement provider after a valid preset edit without retuning earlier agents", async (t) => {
+it("a fresh admission follows a label edit without retuning earlier agents, and replay keeps the original", async (t) => {
 	const root = fixtureRoot(t);
 	const options = managerOptions(root);
 	mkdirSync(options.agentDir, { recursive: true });
 	const path = join(options.agentDir, "harness.json");
-	const writePreset = (model: string) =>
+	const writeLabel = (model: string) =>
 		writeFileSync(
 			path,
 			JSON.stringify(
 				machineConfig({
-					presets: { review: { model }, alternate: { model: "other/model-y" } },
-					preferences: { excludedProviders: ["acme"], quotaSubstitutionOrder: ["alternate", "review"] },
+					labels: { review: { model }, alternate: { model: "other/model-y" } },
 				}),
 			),
 		);
@@ -2500,25 +2505,21 @@ it("a fresh admission selects a replacement provider after a valid preset edit w
 	});
 	t.after(() => manager.close());
 	const caller = { id: "owner", cwd: root, model: { provider: "acme", modelId: "parent" } };
-	writePreset("acme/model-x");
-	const first = (await manager.spawn({ preset: "review", requestId: "first" }, caller)) as {
+	writeLabel("acme/model-x");
+	const first = (await manager.spawn({ label: "review", requestId: "first" }, caller)) as {
 		sessionId: string;
 		selection: ExecutionSelection;
 	};
-	assert.equal(
-		first.selection.values.model,
-		"acme/model-x",
-		"exclusion and substitution guidance do not replace the selected provider",
-	);
-	writePreset("other/model-y");
-	const second = (await manager.spawn({ preset: "review", requestId: "second" }, caller)) as typeof first;
+	assert.equal(first.selection.values.model, "acme/model-x");
+	writeLabel("other/model-y");
+	const second = (await manager.spawn({ label: "review", requestId: "second" }, caller)) as typeof first;
 	assert.equal(second.selection.values.model, "other/model-y");
 	assert.notEqual(first.selection.source.digest, second.selection.source.digest);
 	assert.notEqual(first.sessionId, second.sessionId);
 	assert.deepEqual(manager.catalog.read(first.sessionId).model, { provider: "acme", modelId: "model-x" });
 	assert.deepEqual(manager.catalog.read(second.sessionId).model, { provider: "other", modelId: "model-y" });
 	const replay = (await manager.spawn(
-		{ preset: "review", requestId: "first", selection: first.selection },
+		{ label: "review", requestId: "first", selection: first.selection },
 		caller,
 	)) as typeof first;
 	assert.deepEqual(replay.selection, first.selection);
@@ -2531,7 +2532,7 @@ it("handle and place reuse report current configured evidence rather than immuta
 	mkdirSync(options.agentDir, { recursive: true });
 	writeFileSync(
 		join(options.agentDir, "harness.json"),
-		JSON.stringify(machineConfig({ presets: { review: { model: "acme/model-x", thinkingLevel: "high" } } })),
+		JSON.stringify(machineConfig({ labels: { review: { model: "acme/model-x", thinkingLevel: "high" } } })),
 	);
 	const current = new Map<string, { model: { provider: string; modelId: string }; thinkingLevel: string }>();
 	let evidenceUnavailable = false;
@@ -2558,8 +2559,8 @@ it("handle and place reuse report current configured evidence rather than immuta
 	});
 	t.after(() => manager.close());
 	const caller = { id: "owner", cwd: root, model: { provider: "acme", modelId: "parent" } };
-	const handle = (await manager.spawn({ handle: "reviewer", preset: "review" }, caller)) as { sessionId: string };
-	const place = (await manager.place({ area: root, preset: "review" }, caller)) as typeof handle;
+	const handle = (await manager.spawn({ handle: "reviewer", label: "review" }, caller)) as { sessionId: string };
+	const place = (await manager.place({ area: root, label: "review" }, caller)) as typeof handle;
 	for (const target of [handle, place]) {
 		await manager.control(
 			"configure",
@@ -2568,10 +2569,10 @@ it("handle and place reuse report current configured evidence rather than immuta
 		);
 		assert.deepEqual(manager.catalog.read(target.sessionId).model, { provider: "acme", modelId: "model-x" });
 	}
-	const reusedHandle = (await manager.spawn({ handle: "reviewer", preset: "review", prompt: "Task" }, caller)) as {
+	const reusedHandle = (await manager.spawn({ handle: "reviewer", label: "review", prompt: "Task" }, caller)) as {
 		selection: ExecutionSelection;
 	};
-	const reusedPlace = (await manager.place({ area: root, preset: "review" }, caller)) as typeof reusedHandle;
+	const reusedPlace = (await manager.place({ area: root, label: "review" }, caller)) as typeof reusedHandle;
 	for (const { selection } of [reusedHandle, reusedPlace]) {
 		assert.equal(selection.values.model, "other/model-y");
 		assert.equal(selection.values.thinkingLevel, "low");
@@ -2583,7 +2584,7 @@ it("handle and place reuse report current configured evidence rather than immuta
 	for (const state of current.values())
 		assert.deepEqual(state, { model: { provider: "other", modelId: "model-y" }, thinkingLevel: "low" });
 	evidenceUnavailable = true;
-	const unavailable = (await manager.place({ area: root, preset: "review" }, caller)) as typeof reusedHandle;
+	const unavailable = (await manager.place({ area: root, label: "review" }, caller)) as typeof reusedHandle;
 	assert.equal(unavailable.selection.values.model, undefined);
 	assert.equal(unavailable.selection.values.thinkingLevel, undefined);
 	assert.ok(
@@ -2626,7 +2627,10 @@ it("stores and reports the effective thinking level before ordinary dispatch", a
 	);
 	try {
 		const caller = { id: "caller", cwd: root, model: { provider: "acme", modelId: "plain" } };
-		const outcome = (await manager.spawn({ thinkingLevel: "max" }, caller)) as { sessionId: string; thinking: unknown };
+		const outcome = (await manager.spawn({ thinkingLevel: "max", label: "standard" }, caller)) as {
+			sessionId: string;
+			thinking: unknown;
+		};
 		assert.deepEqual(outcome.thinking, { requested: "max", effective: "off" });
 		assert.deepEqual(levels, ["off"]);
 		assert.equal(manager.catalog.read(outcome.sessionId).thinkingLevel, "off");
@@ -4066,7 +4070,10 @@ for (const operation of ["submit", "task-submit"] as const)
 					),
 					/does not advertise task-submit/u,
 				);
-				await assert.rejects(manager.spawn({ prompt: "task" }, caller), /does not advertise task-submit/u);
+				await assert.rejects(
+					manager.spawn({ prompt: "task", label: "standard" }, caller),
+					/does not advertise task-submit/u,
+				);
 				assert.equal(seen.length, 0);
 				return;
 			}
@@ -4077,11 +4084,11 @@ for (const operation of ["submit", "task-submit"] as const)
 			);
 			await manager.control("submit", { sessionId: record.storageId, message: "model task", origin: "model" }, caller);
 			await manager.control("submit", { sessionId: record.storageId, message: "absent origin" }, caller);
-			await manager.spawn({ prompt: "board task", origin: "operator" }, caller);
-			await manager.spawn({ prompt: "model task", origin: "model" }, caller);
-			await manager.spawn({ prompt: "opt out", origin: "model", checkInMinutes: 0 }, caller);
-			await manager.spawn({ prompt: "unspecified origin" }, caller);
-			await manager.spawn({ origin: "model" }, caller);
+			await manager.spawn({ prompt: "board task", origin: "operator", label: "standard" }, caller);
+			await manager.spawn({ prompt: "model task", origin: "model", label: "standard" }, caller);
+			await manager.spawn({ prompt: "opt out", origin: "model", checkInMinutes: 0, label: "standard" }, caller);
+			await manager.spawn({ prompt: "unspecified origin", label: "standard" }, caller);
+			await manager.spawn({ origin: "model", label: "standard" }, caller);
 			const submits = seen.filter((entry) => entry.method === operation);
 			assert.equal(submits[0]?.params.origin, "operator");
 			assert.equal(submits[1]?.params.origin, "model");
@@ -4517,7 +4524,7 @@ it("returns a compact status snapshot from a mutation instead of the full status
 	);
 	try {
 		const outcome = (await manager.spawn(
-			{ prompt: "review the parser", origin: "operator" },
+			{ prompt: "review the parser", origin: "operator", label: "standard" },
 			{ id: "caller", cwd: root, model: { provider: "acme", modelId: "model-x" } },
 		)) as {
 			status: {
@@ -5158,8 +5165,13 @@ it("retains a primary's admission phases for both spawn forms, a send and a stee
 		},
 	});
 	const caller = { id: "primary", cwd: root, model: { provider: "acme", modelId: "model-x" } };
-	const plain = (await manager.spawn({ prompt: "Task", requestId: "spawn:plain" }, caller)) as { sessionId: string };
-	const handled = (await manager.spawn({ handle: "reviewer", prompt: "Task", requestId: "spawn:handle" }, caller)) as {
+	const plain = (await manager.spawn({ prompt: "Task", requestId: "spawn:plain", label: "standard" }, caller)) as {
+		sessionId: string;
+	};
+	const handled = (await manager.spawn(
+		{ handle: "reviewer", prompt: "Task", requestId: "spawn:handle", label: "standard" },
+		caller,
+	)) as {
 		sessionId: string;
 	};
 	await manager.control(
@@ -5189,7 +5201,7 @@ it("retains a primary's admission phases for both spawn forms, a send and a stee
 		...pair(plain.sessionId, "send", 3, handled.sessionId),
 		...pair(`${plain.sessionId}:2`, "steer", 4),
 	]);
-	await manager.spawn({ requestId: "spawn:idle" }, caller);
+	await manager.spawn({ requestId: "spawn:idle", label: "standard" }, caller);
 	await manager.control("report", { sessionId: plain.sessionId, message: "Note", requestId: "report" }, caller);
 	await manager.control(
 		"submit",
@@ -5420,14 +5432,20 @@ it("creates an idle agent for a blank creation prompt on spawn, handle spawn and
 	);
 	t.after(() => manager.close());
 	const caller = { id: "caller", cwd: root };
-	const spawned = (await manager.spawn({ prompt: "", requestId: "spawn:blank:1" }, caller)) as Record<string, unknown>;
+	const spawned = (await manager.spawn(
+		{ prompt: "", requestId: "spawn:blank:1", label: "standard" },
+		caller,
+	)) as Record<string, unknown>;
 	assert.equal(spawned.admission, undefined);
-	await manager.spawn({ prompt: " \n\t", requestId: "spawn:blank:2" }, caller);
-	const handled = (await manager.spawn({ handle: "idle-one", prompt: "  " }, caller)) as Record<string, unknown>;
+	await manager.spawn({ prompt: " \n\t", requestId: "spawn:blank:2", label: "standard" }, caller);
+	const handled = (await manager.spawn({ handle: "idle-one", prompt: "  ", label: "standard" }, caller)) as Record<
+		string,
+		unknown
+	>;
 	assert.equal(handled.admission, undefined);
 	const area = join(root, "area");
 	mkdirSync(area);
-	await manager.place({ area, prompt: "   " }, caller);
+	await manager.place({ area, prompt: "   ", label: "standard" }, caller);
 	assert.deepEqual(submits, [], "a blank prompt admits no task");
 });
 
@@ -5480,10 +5498,10 @@ it("admits a place in another area while a first place waits on its task admissi
 	);
 	t.after(() => manager.close());
 	const caller = { id: "caller", cwd: root };
-	const waiting = manager.place({ area: areas[0], prompt: "work A" }, caller);
+	const waiting = manager.place({ area: areas[0], prompt: "work A", label: "standard" }, caller);
 	await entered.promise;
 	try {
-		await manager.place({ area: areas[1], prompt: "work B" }, caller);
+		await manager.place({ area: areas[1], prompt: "work B", label: "standard" }, caller);
 	} finally {
 		gate.resolve();
 	}

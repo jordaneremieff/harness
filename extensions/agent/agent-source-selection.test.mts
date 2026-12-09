@@ -2,21 +2,21 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { test, type TestContext } from "node:test";
-import { getPackageDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { awaitWithContext, BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { createAssistantMessageEventStream, type TranscriptContext } from "@earendil-works/pi-ai";
+import { getPackageDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { defineExtension, defineTool, type Registry, type SubmissionId } from "@earendil-works/pi-durable";
-import { str, obj } from "@earendil-works/pi-schema";
+import { obj, str } from "@earendil-works/pi-schema";
 import { AgentCatalog, hostMetadata } from "./catalog.ts";
 import { DurableHost } from "./durable-host.ts";
 import { completed, toolCallMessage } from "./durable-host-fixture.mts";
 import { createDurableRuntime } from "./durable-runtime.ts";
 import { createDurableServices } from "./durable-services.ts";
-import type { RunScope, RunStop } from "./run-control.ts";
 import { AGENT_ENTRY_CHANNEL, type AgentEntryRequest } from "./entry-binding.ts";
 import registerAgentExtension from "./index.ts";
+import type { RunScope, RunStop } from "./run-control.ts";
 import { machineConfig } from "./settings-fixture.mts";
 import { createTestRuntime, testModel } from "./test-runtime.mts";
 
@@ -431,8 +431,7 @@ test("selected native Agent retains delegation ownership across generation hando
 		join(f.agentDir, "harness.json"),
 		JSON.stringify(
 			machineConfig({
-				presets: { standard: { model: `${testModel.provider}/${testModel.id}`, thinkingLevel: "off" } },
-				preferences: { defaultPreset: "standard" },
+				labels: { standard: { model: `${testModel.provider}/${testModel.id}`, thinkingLevel: "off" } },
 			}),
 		),
 	);

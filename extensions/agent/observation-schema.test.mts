@@ -1,49 +1,21 @@
-import { compile, num, str, opt, obj, type Schema } from "@earendil-works/pi-schema";
-import { matchesSchema, schemaErrors } from "./schema-check.ts";
-import { AgentPreferencesSchema, validPreferences, validPresets } from "./preference-schema.ts";
-import { DispatchOutputSchema } from "./result-schema.ts";
-import { ProfiledListOutputSchema } from "./profile-discovery.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
 import {
-	LiveDoc,
-	UsageDoc,
 	type ConversationId,
 	type EntryId,
+	LiveDoc,
 	type SubmissionId,
 	type ToolExecutionResult,
+	UsageDoc,
 } from "@earendil-works/pi-durable";
-import type { AssistantMessage, Usage } from "@earendil-works/pi-ai";
-import { LiveObservationService } from "./live-observation.ts";
-import { AgentManager } from "./manager.ts";
-import {
-	ActivityOutputSchema,
-	LiveStateSchema,
-	AgentConversationSummarySchema,
-	AssistantMessageSchema,
-	ConversationStatusSchema,
-	DurableEntryRowSchema,
-	InspectOutputSchema,
-	InspectToolOutputSchema,
-	ResultOutputSchema,
-	ResultToolOutputSchema,
-	observationSchema,
-	ListRowSchema,
-	NativeListOutputSchema,
-	StatusOutputSchema,
-	StatusToolOutputSchema,
-	nativeStructuredObservation,
-	observationDiagnostic,
-	structuredObservation,
-} from "./observation-schema.ts";
-import { page as rosterPage } from "./dashboard-test-fixture.mts";
-import { buildStatusOverview } from "./status-overview.ts";
+import { compile, num, obj, opt, type Schema, str } from "@earendil-works/pi-schema";
 import { boundCatalogView } from "./catalog-view.ts";
-import { readConversationList, readConversationStatus, readDashboard, readInspection } from "./durable-observation.ts";
+import { page as rosterPage } from "./dashboard-test-fixture.mts";
 import { DurableHost } from "./durable-host.ts";
 import {
 	answerMessage,
@@ -52,6 +24,40 @@ import {
 	hostOptions,
 	scriptedRuntime,
 } from "./durable-host-fixture.mts";
+import { readConversationList, readConversationStatus, readDashboard, readInspection } from "./durable-observation.ts";
+import { LiveObservationService } from "./live-observation.ts";
+import { AgentManager } from "./manager.ts";
+import {
+	ActivityOutputSchema,
+	AgentConversationSummarySchema,
+	AssistantMessageSchema,
+	ConversationStatusSchema,
+	DurableEntryRowSchema,
+	InspectOutputSchema,
+	InspectToolOutputSchema,
+	ListRowSchema,
+	LiveStateSchema,
+	NativeListOutputSchema,
+	nativeStructuredObservation,
+	observationDiagnostic,
+	observationSchema,
+	ResultOutputSchema,
+	ResultToolOutputSchema,
+	StatusOutputSchema,
+	StatusToolOutputSchema,
+	structuredObservation,
+} from "./observation-schema.ts";
+import {
+	DelegationSettingsSchema,
+	labelsSchema,
+	modelsSchema,
+	validDelegationSettings,
+	validValue,
+} from "./preference-schema.ts";
+import { ProfiledListOutputSchema } from "./profile-discovery.ts";
+import { DispatchOutputSchema } from "./result-schema.ts";
+import { matchesSchema, schemaErrors } from "./schema-check.ts";
+import { buildStatusOverview } from "./status-overview.ts";
 
 it("composed inspection validates recursive JSON payloads without unknown leaves", () => {
 	const validator = compile(InspectOutputSchema);
@@ -176,20 +182,38 @@ it("keeps ordinary-primary evidence outside the native host inspection contract"
 	assert.equal(matchesSchema(InspectOutputSchema, ordinary), false);
 });
 
-it("preference records preserve key patterns, property limits and optional values", () => {
-	const presets = Object.fromEntries(
-		Array.from({ length: 64 }, (_, index) => [`preset-${index}`, { model: "test/model" }]),
+it("delegation settings preserve key patterns, property limits and optional values", () => {
+	const labels = Object.fromEntries(
+		Array.from({ length: 64 }, (_, index) => [`label-${index}`, { model: "test/model" }]),
 	);
-	assert.equal(validPresets(presets), true);
-	assert.equal(validPresets({ ...presets, extra: { model: "test/model" } }), false);
-	assert.equal(validPresets({ "bad/key": { model: "test/model" } }), false);
-	assert.equal(validPresets({ valid: { model: "test/model", unknown: true } }), false);
-	const budgets = Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`test/model-${index}`, 1]));
-	assert.equal(validPreferences({ contextBudgetTokens: budgets }), true);
-	assert.equal(validPreferences({ contextBudgetTokens: { ...budgets, "test/extra": 1 } }), false);
-	assert.equal(validPreferences({ contextBudgetTokens: { invalid: 1 } }), false);
-	assert.equal(validPreferences({ contextBudgetTokens: { "test/model": 0 } }), false);
-	assert.equal(compile(AgentPreferencesSchema).check({ version: 1, presets: {} }), true);
+	assert.equal(validValue(labelsSchema, labels), true);
+	assert.equal(validValue(labelsSchema, { ...labels, extra: { model: "test/model" } }), false);
+	assert.equal(validValue(labelsSchema, { "bad/key": { model: "test/model" } }), false);
+	assert.equal(validValue(labelsSchema, { valid: { model: "test/model", unknown: true } }), false);
+	assert.equal(validValue(labelsSchema, { valid: { model: "test/model", thinkingLevel: "high" } }), true);
+	assert.equal(validValue(labelsSchema, { valid: { model: "test/model", role: "Review" } }), false);
+	const budgets = Object.fromEntries(
+		Array.from({ length: 64 }, (_, index) => [`test/model-${index}`, { contextBudgetTokens: 1 }]),
+	);
+	assert.equal(validValue(modelsSchema, budgets), true);
+	assert.equal(validValue(modelsSchema, { ...budgets, "test/extra": 1 }), false);
+	assert.equal(validValue(modelsSchema, { invalid: 1 }), false);
+	assert.equal(validValue(modelsSchema, { "test/model": { contextBudgetTokens: 0 } }), false);
+	assert.equal(validValue(modelsSchema, { "test/model": { notes: "Usual for review" } }), true);
+	const base = {
+		labels: {},
+		models: {},
+		providers: {},
+		excludedModels: [],
+		excludedProviders: [],
+	};
+	assert.equal(compile(DelegationSettingsSchema).check(base), true);
+	assert.equal(validDelegationSettings({ ...base, guidance: "Prefer source evidence" }), true);
+	assert.equal(validDelegationSettings({ ...base, presets: {} }), false);
+	assert.equal(validDelegationSettings({ ...base, labels: { review: { model: "\ud800/model" } } }), false);
+	assert.equal(validDelegationSettings({ ...base, guidance: "x".repeat(4001) }), false);
+	assert.equal(validDelegationSettings({ ...base, guidance: "x".repeat(4000) }), true);
+	assert.equal(validDelegationSettings({ ...base, guidance: "\u0000" }), false);
 });
 
 it("open dispatch facts retain additional fields", () => {
