@@ -209,10 +209,14 @@
 				state = closed(thread, ordinal) ? "open" : "closed";
 			const label = state === "open" ? "Reopen comment" : "Close comment";
 			const reason = unavailableReason(thread, row);
-			const b = action(row || reason ? label : `${label} in pane`, () => {
-				if (row) void saved.set(row, state);
-				else toggleLocal(thread, ordinal);
-			});
+			const b = action(
+				row || reason ? label : `${label} in pane`,
+				() => {
+					if (row) void saved.set(row, state);
+					else toggleLocal(thread, ordinal);
+				},
+				"state",
+			);
 			b.disabled = !!reason;
 			b.title = reason || b.textContent || label;
 			return el(
@@ -295,8 +299,14 @@
 			inspected = row;
 			drawActivity();
 		}
-		function action(label: string, run: () => void) {
-			return button(label, "", run, { className: "link agent" });
+		function action(label: string, run: () => void, name?: string) {
+			const b = button(label, "", run, { className: "link agent" });
+			if (name) b.dataset.action = name;
+			return b;
+		}
+		function tagged<T extends HTMLElement>(node: T, name: string) {
+			node.dataset.action = name;
+			return node;
 		}
 		function latestState(thread: ReaderThread) {
 			const msg = activeMessage(thread);
@@ -309,8 +319,9 @@
 		function restoredMarks(): ReaderAskMark[] {
 			return restoredRows().map((row) => ({ kind: "asked", owner: row, open: () => inspect(row) }));
 		}
-		function entryButton(title: string, detail: string, open: () => void) {
+		function entryButton(title: string, detail: string, open: () => void, data?: Record<string, string>) {
 			const b = button("", "spark", open, { className: "thread" });
+			for (const [name, value] of Object.entries(data ?? {})) b.setAttribute(name, value);
 			b.append(el("span", { class: "tx" }, el("b", {}, title), el("span", {}, detail)));
 			return b;
 		}
@@ -362,12 +373,19 @@
 				);
 				activity.append(
 					el("p", { class: "review-text" }, item.text),
-					action("Reopen comment", () => unpark(item)),
+					action("Reopen comment", () => unpark(item), "unpark"),
 				);
 			}
 			return true;
 		}
-		type ActivityEntry = { state: ReaderCommentState; title: string; detail: string; open: () => void };
+		type ActivityEntry = {
+			state: ReaderCommentState;
+			title: string;
+			detail: string;
+			open: () => void;
+			/** Attributes that name the entry's comment. */
+			data?: Record<string, string>;
+		};
 		function liveEntry(thread: ReaderThread, ordinal: number, title: string): ActivityEntry {
 			return {
 				state: closed(thread, ordinal) ? "closed" : "open",
@@ -382,7 +400,11 @@
 					activity.hidePopover();
 					openThread(thread, true, ordinal);
 				},
+				data: commentData(savedRow(thread, ordinal)),
 			};
+		}
+		function commentData(row?: ReaderReviewComment): Record<string, string> | undefined {
+			return row ? { "data-comment-id": row.commentId } : undefined;
 		}
 		function threadEntries(thread: ReaderThread) {
 			if (!thread.comments) return [liveEntry(thread, 0, thread.messages[0]?.text ?? (thread.draft || "New question"))];
@@ -398,13 +420,15 @@
 					title: row.text,
 					detail: revisionLabel(row.madeOnRevision) || row.kind,
 					open: inspectButton(row),
+					data: commentData(row),
 				});
-			for (const item of parkedItems())
+			for (const [index, item] of parkedItems().entries())
 				entries.push({
 					state: "closed",
 					title: item.text,
 					detail: item.comment ? "Pending comment" : "Pending overall",
 					open: inspectButton(item),
+					data: { "data-parked-index": String(index) },
 				});
 			return entries;
 		}
@@ -421,6 +445,7 @@
 								collection = state;
 								drawActivity();
 							});
+							b.dataset.filter = state;
 							b.setAttribute("aria-pressed", String(collection === state));
 							return b;
 						}),
@@ -446,7 +471,7 @@
 				);
 			else if (!entries.length) activity.append(el("div", { class: "sec" }, words.emptyActivity));
 			for (const entry of entries.filter((e) => e.state === collection))
-				activity.append(entryButton(entry.title, entry.detail, entry.open));
+				activity.append(entryButton(entry.title, entry.detail, entry.open, entry.data));
 		}
 		function composerActions(thread: ReaderThread, followUp: boolean) {
 			const send = () => {
@@ -462,7 +487,8 @@
 					hint: `${primaryKey} done · ${secondaryKey} send`,
 				};
 			const add = () => addComment(thread);
-			if (!session.comments.length)
+			// A card opened to comment adds first, as a card does while a batch is pending.
+			if (!session.comments.length && !thread.comment)
 				return {
 					primary: "Send",
 					run: send,
@@ -473,7 +499,7 @@
 			return {
 				primary: "Add to batch",
 				run: add,
-				secondary: `Send all ${session.comments.length + 1}`,
+				secondary: session.comments.length ? `Send all ${session.comments.length + 1}` : "Add and send",
 				runSecondary: () => {
 					if (add()) void sendBatch();
 				},
@@ -501,12 +527,19 @@
 				label === "Send"
 					? button(label, "send", run, { iconOnly: true, key: "cmd+return", className: "ask-primary send" })
 					: button(label, "", run, { className: "ask-primary batch-primary" });
+			tagged(primary, actionName(label));
 			const secondary =
 				alternative && runSecondary
-					? button(alternative, "", runSecondary, { className: "ask-secondary batch-secondary" })
+					? tagged(
+							button(alternative, "", runSecondary, { className: "ask-secondary batch-secondary" }),
+							actionName(alternative),
+						)
 					: null;
 			const remove = comment
-				? button("Remove", "", () => removeComment(comment), { className: "batch-secondary batch-remove" })
+				? tagged(
+						button("Remove", "", () => removeComment(comment), { className: "batch-secondary batch-remove" }),
+						"remove",
+					)
 				: null;
 			// A send that waits for an earlier message stays enabled, so a click explains the wait.
 			function updateButtons() {
@@ -539,6 +572,10 @@
 				el("div", { class: "foot" }, remove, el("span", { class: "hint" }, hint), secondary, primary),
 			);
 		}
+		function actionName(label: string) {
+			if (label.startsWith("Send all") || label === "Add and send") return "send-all";
+			return ({ Send: "send", Done: "done", "Add to batch": "add" } as Record<string, string>)[label] ?? "";
+		}
 		// A shortcut for a button that is not available yet says why instead of doing nothing.
 		function pressKey(
 			thread: ReaderThread,
@@ -570,6 +607,7 @@
 				{ className: "link" },
 			);
 			control.setAttribute("aria-expanded", String(expanded));
+			control.dataset.action = "expand";
 			return control;
 		}
 		function drawHead(thread: ReaderThread) {
@@ -579,7 +617,10 @@
 				el("span", { class: "kind" }, icon("spark")),
 				el("span", { class: "who" }, threadTitle(thread)),
 				thread.messages.length ? discussionSize() : null,
-				button("Dismiss card", "x", () => ask.close(), { iconOnly: true, key: "esc" }),
+				tagged(
+					button("Dismiss card", "x", () => ask.close(), { iconOnly: true, key: "esc" }),
+					"dismiss",
+				),
 			);
 		}
 		function commentCount(count: number) {
@@ -664,13 +705,14 @@
 					{ className: "batch-row-open batch-entry" },
 				);
 				open.setAttribute("aria-label", `Edit comment ${index + 1}: ${comment.text}`);
+				open.dataset.batchIndex = String(index);
 				open.replaceChildren(commentNumber(index), commentPreview(comment));
 				listBody.append(
 					el(
 						"li",
 						{},
 						open,
-						action("Close", () => park(comment)),
+						action("Close", () => park(comment), "park"),
 						button(`Remove comment ${index + 1}`, "x", () => removeComment(comment), {
 							iconOnly: true,
 							className: "btn-i batch-row-remove",
@@ -679,15 +721,23 @@
 				);
 			}
 			listFoot.replaceChildren(
-				button("Remove all", "", removeAll, { className: "batch-secondary" }),
-				...(session.comments.length
-					? [
-							button(`Send ${commentCount(session.comments.length)}`, "", () => void sendBatch(), {
-								className: "batch-primary",
-							}),
-						]
-					: [el("span", { class: "hint" }, "Add a passage comment to send this batch.")]),
+				tagged(button("Remove all", "", removeAll, { className: "batch-secondary" }), "remove-all"),
+				...(session.comments.length ? sendControls() : [el("span", { class: "hint" }, words.batchHint)]),
 			);
+		}
+		// Send in the list, and the reason it waits when the surface cannot send now.
+		function sendControls() {
+			const send = tagged(
+				button(`Send ${commentCount(session.comments.length)}`, "", () => void sendBatch(), {
+					className: "batch-primary",
+				}),
+				"send",
+			);
+			const blocked = surface.blocked?.();
+			if (!blocked) return [send];
+			send.disabled = true;
+			send.title = blocked;
+			return [el("span", { class: "hint send-reason" }, blocked), send];
 		}
 		function openBatchList() {
 			if (!session.comments.length && !hasText(session.overall)) return;
@@ -707,7 +757,9 @@
 		tray.append(trayOpen, traySend);
 		function refreshTray() {
 			tray.hidden = !session.comments.length && !hasText(session.overall);
-			traySend.disabled = !session.comments.length;
+			const blocked = surface.blocked?.();
+			traySend.disabled = !session.comments.length || !!blocked;
+			if (blocked !== undefined) traySend.title = blocked;
 			const count = commentCount(session.comments.length);
 			const described = hasText(session.overall) ? `${count} and an overall comment` : count;
 			trayOpen.setAttribute("aria-label", `Pending batch: ${described}`);
@@ -1163,7 +1215,7 @@
 						{ class: "send-failure" },
 						`Not sent: ${message.detail || "the conversation did not accept the message."} Your text is kept.`,
 					),
-					action("Retry", () => void sendMessage(message)),
+					action("Retry", () => void sendMessage(message), "retry"),
 				);
 			if (message.state !== "unknown") return;
 			body.append(
@@ -1175,7 +1227,7 @@
 						: "Delivery is not confirmed. Your text is kept. The reader will not send it twice.",
 				),
 			);
-			if (message.retryable) body.append(action("Retry", () => void (batch ? batch() : sendMessage(message))));
+			if (message.retryable) body.append(action("Retry", () => void (batch ? batch() : sendMessage(message)), "retry"));
 		}
 		function drawConversation(body: HTMLElement, thread: ReaderThread) {
 			const message = activeMessage(thread);
@@ -1219,7 +1271,7 @@
 			if (!thread.comments)
 				body.append(
 					thread.pendingComment
-						? action("Close pending comment", () => park(thread.pendingComment))
+						? action("Close pending comment", () => park(thread.pendingComment), "park")
 						: el("div", { class: "single-comment-state" }, stateControl(thread, 0)),
 				);
 			if (!thread.messages.length && closed(thread, 0)) body.append(el("p", { class: "review-text" }, thread.draft));
@@ -1436,6 +1488,7 @@
 			get session() {
 				return session;
 			},
+			rows: () => saved.rows,
 			enter(owner) {
 				session = owner;
 			},

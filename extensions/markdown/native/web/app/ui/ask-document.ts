@@ -36,6 +36,7 @@
 			changedWhilePreparing:
 				"The batch was not sent because the document or its comments changed while the reader prepared it. Your comments are kept. Send it again.",
 			ownerChangedBefore: "Another document opened before the batch was sent.",
+			batchHint: "Add a passage comment to send this batch.",
 		};
 		function revision() {
 			const value = controller.payload?.meta.revision;

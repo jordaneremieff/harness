@@ -32,6 +32,8 @@ declare global {
 		subject: ReaderCodeAnchor["subject"];
 		compare?: ProjectCompare;
 		path: string;
+		/** The earlier path of a renamed file in a comparison. */
+		oldPath?: string;
 		/** The digest of each shown side; "" for a side without a file. */
 		digests: Partial<Record<ProjectReviewSide, string>>;
 	}
@@ -40,26 +42,22 @@ declare global {
 		text: string;
 		code: ReaderCodeAnchor;
 	}
-	interface ProjectTrayGroup {
-		/** The comparison in words, or Files for comments on files as they are now. */
-		words: string;
-		items: { index: number; path: string; lines: string; side: string; text: string }[];
-	}
 	interface ProjectReviewModelAPI {
 		/** The lines of one side of a diff that its rows show: unchanged rows and that side's changes. */
 		sideLines(rows: ProjectDiffRow[], side: "old" | "new"): ProjectLine[];
 		anchor(
 			view: ProjectReviewView,
-			side: ProjectReviewSide,
+			side: ProjectLineSide,
 			lines: ProjectLine[],
 			start: number,
 			end: number,
+			part?: [number, number],
 		): { code: ReaderCodeAnchor } | { problem: string };
 		sameSubject(code: ReaderCodeAnchor, view: ProjectReviewView): boolean;
 		/** True when the comment's side has the digest it was made on, so its lines are the shown ones. */
 		placed(code: ReaderCodeAnchor, view: ProjectReviewView): boolean;
-		/** The first line of each exact match of the quote in the lines. */
-		findQuote(lines: ProjectLine[], quote: string): number[];
+		/** The first line of each exact match of the quote in the lines; `part` finds it inside lines. */
+		findQuote(lines: ProjectLine[], quote: string, part?: boolean): number[];
 		reanchor(
 			code: ReaderCodeAnchor,
 			view: ProjectReviewView,
@@ -73,39 +71,74 @@ declare global {
 		label(code: ReaderCodeAnchor): string;
 		/** Open or pending comments by path. */
 		counts(codes: ReaderCodeAnchor[]): Map<string, number>;
-		tray(pending: ProjectPendingComment[]): ProjectTrayGroup[];
 		/** Why the batch cannot be sent, or "". */
 		sendProblem(pending: ProjectPendingComment[], overall: string, live: boolean): string;
-		packet(pending: ProjectPendingComment[], overall: string, documentKey: string, id: string): Record<string, unknown>;
 		readonly notConnected: string;
+		/** Selected diff rows with removed and added lines as one anchor on both sides. */
+		anchorBoth(
+			view: ProjectReviewView,
+			rows: ProjectDiffRow[],
+			newLines: ProjectLine[],
+		): { code: ReaderCodeAnchor } | { problem: string };
+		spans(code: ReaderCodeAnchor): { side: ProjectReviewSide; lines: [number, number] }[];
+		end(code: ReaderCodeAnchor): { side: ProjectReviewSide; line: number };
+		findText(code: ReaderCodeAnchor): string;
+		aboutWords(about: ReaderAskAbout): string;
+		prompt(thread: ReaderThread, message: ReaderAskMessage, documentKey: string): Record<string, unknown>;
 	}
+	/** A side and line of a shown code row. */
+	type ProjectPoint = { side: ProjectLineSide; line: number };
+	/** A side that holds lines: one side of a comparison, or a file as it is now. */
+	type ProjectLineSide = "old" | "new" | "file";
 	/** A shown file or diff as the review sees it. */
 	interface ProjectReviewSurface {
 		view(): ProjectReviewView | null;
 		/** All lines of one shown side, for an anchor and for Find this text. */
-		sideLines(side: ProjectReviewSide): Promise<ProjectLine[]>;
+		sideLines(side: ProjectLineSide): Promise<ProjectLine[]>;
 		/** Scrolls to a line, or to the top where outdated comments show. */
-		reveal(side: ProjectReviewSide, line: number | null): void;
-		/** Marks the rendered lines again, such as the lines a drag or a composer covers. */
+		reveal(side: ProjectLineSide, line: number | null): void;
+		/** Marks the rendered lines again: comment marks, and the lines of a drag or an open card. */
 		restyle(): void;
+		/** The language of the shown text, for a fence. */
+		language(): string;
 	}
 	interface ProjectReview {
-		/** Composer and cards whose last line on the side lies in [from, to]. */
-		under(surface: ProjectReviewSurface, side: ProjectReviewSide, from: number, to: number): HTMLElement[];
-		/** True for a line that a drag in progress or an open composer covers on that side. */
-		picked(surface: ProjectReviewSurface, side: ProjectReviewSide, line: number): boolean;
-		/** Comments of the shown file whose side changed since they were made, or null. */
-		outdated(surface: ProjectReviewSurface): HTMLElement | null;
+		/** Rows under lines whose number on the side lies in [from, to]: the open card's row. */
+		under(surface: ProjectReviewSurface, side: ProjectLineSide, from: number, to: number): HTMLElement[];
+		/** Marks a rendered row whose lines are the points: comment marks, a drag and an open card. */
+		style(surface: ProjectReviewSurface, points: ProjectPoint[], row: HTMLElement): void;
+		/** Fills the slot above the lines: comments on lines that changed, and a card about the whole file. */
+		outdated(surface: ProjectReviewSurface, slot: HTMLElement): void;
 		count(path: string): number;
-		/** Starting lines from number cells, the gutter button and Command-D in a code body. */
+		/** Lines from number cells and the gutter button, the selection strip and the context menu of a code body. */
 		attach(surface: ProjectReviewSurface, body: HTMLElement): void;
-		/** Opens a composer on the selected code lines; false when no code is selected. */
-		commentSelection(): boolean;
+		/** Asks about the selected code, or the last chosen line; false when neither is there. */
+		askSelection(): boolean;
+		/** Asks about the shown file, or in Changes about its changes. */
+		askWhole(): void;
+		/** Closes the open card and keeps its draft; false when no card is open. */
+		close(): boolean;
 		/** Shows the project's comments: its key and whether a conversation is connected. */
 		show(info: ProjectInfo): void;
-		/** Opens the list of pending comments with the overall comment and Send. */
-		openTray(): void;
 		dispose(): void;
+	}
+	/** What the review needs of the page. */
+	interface ProjectReviewContext {
+		app: HTMLElement;
+		host: ReaderHost;
+		toast(text: string, action?: { label: string; run: () => void }): void;
+		hostCommand(name: string, args?: Record<string, unknown>): Promise<unknown>;
+		/** Notice areas of Files and Changes. */
+		notices: HTMLElement[];
+		/** The view that shows now. */
+		shown(): "files" | "changes";
+		/** Opens the file or the comparison that a subject names. */
+		open(subject: { subject: "file" | "compare"; compare?: ProjectCompare; path: string }): Promise<void>;
+		showFiles(path: string, line?: number): Promise<void>;
+		showChanges(path: string): Promise<void>;
+		/** The paths that the shown comparison changes. */
+		changedPaths(): Set<string>;
+		find(text: string): void;
 	}
 	interface ProjectEntry {
 		path: string;
@@ -314,7 +347,7 @@ declare global {
 		syntax: ProjectSyntax;
 		request<T>(type: string, fields?: Record<string, unknown>): Promise<T>;
 		hostCommand(name: string, args?: Record<string, unknown>): Promise<unknown>;
-		toast(text: string): void;
+		toast(text: string, action?: { label: string; run: () => void }): void;
 		/** The project shown now. */
 		info(): ProjectInfo | null;
 		subject(): ProjectSubject;
@@ -371,10 +404,7 @@ declare global {
 	interface ReaderCoreAPI {
 		projectModel: ProjectModelAPI;
 		projectReviewModel: ProjectReviewModelAPI;
-		createProjectReview(
-			ctx: { host: ReaderHost; toast(text: string): void; open(code: ReaderCodeAnchor): Promise<void> },
-			changed: () => void,
-		): ProjectReview;
+		createProjectReview(ctx: ProjectReviewContext, changed: () => void): ProjectReview;
 		createProjectLines(scroller: HTMLElement, container: HTMLElement): ProjectLines;
 		createProjectList(scroller: HTMLElement, draw: (index: number) => HTMLElement): ProjectList;
 		createProjectNotices(container: HTMLElement): ProjectNotices;

@@ -40,10 +40,11 @@
 			target.addEventListener(type, handler);
 			off.push(() => target.removeEventListener(type, handler));
 		}
-		function toast(text: string) {
+		function toast(text: string, action?: { label: string; run: () => void }) {
 			clearTimeout(toastTimer);
 			const box = get("#toast");
 			box.replaceChildren(el("span", {}, text));
+			if (action) box.append(api.uiDOM.button(action.label, "", action.run));
 			box.hidden = false;
 			toastTimer = setTimeout(() => {
 				box.hidden = true;
@@ -112,12 +113,32 @@
 		}
 
 		// Comments on code: one review per project, shown under the lines of Files and Changes.
-		const review = api.createProjectReview({ host, toast, open: openCode }, () => {
-			files.comments();
-			changes.comments();
-		});
+		const review = api.createProjectReview(
+			{
+				app,
+				host,
+				toast,
+				hostCommand,
+				notices: [get("#files-notices"), get("#changes-notices")],
+				shown: () => subject.view,
+				open: openCode,
+				showFiles: (path, line) => ctx.showFiles(path, line),
+				showChanges: (path) => ctx.showChanges(path),
+				changedPaths: () => changes.changedPaths(),
+				find(text) {
+					openFind();
+					if (!text) return;
+					findInput.value = text;
+					search();
+				},
+			},
+			() => {
+				files.comments();
+				changes.comments();
+			},
+		);
 		off.push(() => review.dispose());
-		async function openCode(code: ReaderCodeAnchor) {
+		async function openCode(code: { subject: "file" | "compare"; compare?: ProjectCompare; path: string }) {
 			if (code.subject === "file") {
 				setView("files");
 				await files.show(code.path);
@@ -210,7 +231,7 @@
 			get("#viewpanel").togglePopover();
 		});
 		viewButton.id = "b-view";
-		const askButton = barButton("Review comments", "ask", "", () => review.openTray());
+		const askButton = barButton("Ask the agent", "ask", "", () => get("#activity").togglePopover());
 		askButton.id = "b-ask";
 		askButton.classList.add("agent");
 
@@ -291,7 +312,7 @@
 
 		function drawAsk() {
 			const reason = info?.capabilities.live === true ? "" : api.projectReviewModel.notConnected;
-			askButton.title = "Review comments";
+			askButton.title = "Ask the agent";
 			if (reason) askButton.setAttribute("aria-description", reason);
 			else askButton.removeAttribute("aria-description");
 		}
@@ -469,7 +490,8 @@
 			const actions: Record<string, () => unknown> = {
 				applySettings: () => applySettings(args),
 				find: openFind,
-				askSelection: () => review.commentSelection(),
+				askSelection: () => review.askSelection(),
+				askDocument: () => review.askWhole(),
 				findNext: () => step(1),
 				findPrevious: () => step(-1),
 				toggleOutline: togglePanel,
@@ -493,6 +515,7 @@
 		function escapeKey() {
 			if (closeFind() || closeDrawer()) return;
 			if (document.querySelector(":popover-open")) return;
+			if (review.close()) return;
 			if (host.capabilities.returnFocus) void hostCommand("returnFocus");
 		}
 		/** The modifiers and key of an event as one name, such as "alt+meta+ArrowDown". */
@@ -521,7 +544,8 @@
 			"meta+Digit2": () => enter("changes"),
 			"meta+KeyR": () => part().refresh(),
 			"meta+KeyE": () => (subject.view === "files" ? files.edit() : false),
-			"meta+KeyD": () => review.commentSelection(),
+			"meta+KeyD": () => review.askSelection(),
+			"alt+meta+KeyM": () => review.askWhole(),
 			"meta+KeyF": openFind,
 			"meta+KeyG": () => step(1),
 			"shift+meta+KeyG": () => step(-1),

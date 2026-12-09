@@ -1,538 +1,874 @@
 (() => {
 	const root = globalThis as unknown as { reader: ReaderCoreAPI; projectReview?: unknown };
 	const api = root.reader;
-	const { element: el, icon } = api.uiDOM;
+	const { element: el, icon, button, get } = api.uiDOM;
 	const model = api.projectReviewModel;
-	const hasText = (text: string | undefined) => !!text && /[^\s\u0085]/u.test(text);
-	const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 	const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+	const pointKey = (side: ProjectLineSide | ProjectReviewSide, line: number) => `${side}:${line}`;
 
-	/** A comment being written under its lines: a new one, or a pending one being edited. */
-	interface Composer {
-		code: ReaderCodeAnchor;
-		element: HTMLElement;
-		field: HTMLTextAreaElement;
-		editing?: ProjectPendingComment;
-	}
-	/** One project's review: the batch being written and the batches sent from this page. */
-	interface Owner {
-		documentKey: string;
-		threads: ReaderThread[];
-		pending: ProjectPendingComment[];
-		overall: string;
-		composers: Composer[];
-	}
-	/** A sent comment: a saved row of the sheet, or a comment of a batch sent before its row arrived. */
-	interface Sent {
-		id: string;
-		threadId: string;
-		ordinal: number;
-		text: string;
-		code: ReaderCodeAnchor;
-		open: boolean;
-		row?: ReaderReviewComment;
-	}
 	interface Drag {
 		surface: ProjectReviewSurface;
 		body: HTMLElement;
-		side: ProjectReviewSide;
+		side: ProjectLineSide;
 		first: number;
 		last: number;
 		start: HTMLElement;
 		moved: boolean;
 	}
-	type Point = { side: ProjectReviewSide; line: number };
+	/** Where the open card stands: under a line of a shown view, or above the lines of one. */
+	type Home = { surface: ProjectReviewSurface; side?: ProjectLineSide; line?: number };
+	/** The marks of one shown view: the kind on each line, the marks that end on a line, the chosen lines. */
+	interface MarkIndex {
+		rows: Map<string, "pending" | "asked">;
+		ends: Map<string, ReaderAskMark[]>;
+		picked: Set<string>;
+	}
+	type SelectedRow = { row: Element; span: [number, number]; text: string };
 
 	/** The side and line a code row stands for when it is clicked or selected. */
-	function rowPoint(row: Element): Point | null {
+	function rowPoint(row: Element): ProjectPoint | null {
 		const [side, line] = (row.getAttribute("data-comment-row") ?? "").split(":");
 		const number = Number(line);
-		return side && number > 0 ? { side: side as ProjectReviewSide, line: number } : null;
+		return side && number > 0 ? { side: side as ProjectLineSide, line: number } : null;
 	}
-	function lineOn(row: Element, side: ProjectReviewSide) {
+	function lineOn(row: Element, side: ProjectLineSide) {
 		if (side === "file") return rowPoint(row)?.line;
 		const cell = row.querySelector(`[data-comment-side="${side}"]`);
 		const number = Number(cell?.getAttribute("data-comment-line"));
 		return number > 0 ? number : undefined;
 	}
 	/** The side and line of a number cell, or of its row for the one-number column of a narrow diff. */
-	function cellPoint(target: Element): { row: Element; point: Point } | null {
+	function cellPoint(target: Element): { row: Element; point: ProjectPoint } | null {
 		const cell = target.closest(".no"),
 			row = cell?.closest("[data-comment-row]");
 		if (!cell || !row) return null;
 		const side = cell.getAttribute("data-comment-side"),
 			line = Number(cell.getAttribute("data-comment-line"));
-		const point = side && line > 0 ? { side: side as ProjectReviewSide, line } : rowPoint(row);
+		const point = side && line > 0 ? { side: side as ProjectLineSide, line } : rowPoint(row);
 		return point ? { row, point } : null;
 	}
-	function button(label: string, run: () => void, className: string, action?: string) {
-		const b = el("button", { type: "button", class: className }, label);
-		if (action) b.dataset.action = action;
-		b.addEventListener("click", run);
-		return b;
+	/** UTF-16 offset of a boundary point inside a text element. */
+	function offsetIn(text: Element, node: Node, offset: number) {
+		const range = document.createRange();
+		range.setStart(text, 0);
+		range.setEnd(node, offset);
+		return range.toString().length;
+	}
+	/** The selected part of a row's text: [start, end] in UTF-16 units. */
+	function rowSpan(row: Element, range: Range): SelectedRow | null {
+		const tx = row.querySelector(".tx");
+		if (!tx) return null;
+		const whole = document.createRange();
+		whole.selectNodeContents(tx);
+		const text = tx.textContent ?? "";
+		const start =
+			range.compareBoundaryPoints(Range.START_TO_START, whole) <= 0
+				? 0
+				: offsetIn(tx, range.startContainer, range.startOffset);
+		const end =
+			range.compareBoundaryPoints(Range.END_TO_END, whole) >= 0
+				? text.length
+				: offsetIn(tx, range.endContainer, range.endOffset);
+		return { row, span: [Math.min(start, text.length), Math.min(end, text.length)], text };
+	}
+	function codeOf(owner: ReaderAskMark["owner"]) {
+		if ("commentId" in owner) return owner.commentState === "open" ? owner.code : undefined;
+		return owner.code;
 	}
 
+	// The project page's Ask: lines of files and comparisons as anchors for the shared card. The
+	// card stands in its own row under its last line; marks sit in the gutter.
 	api.createProjectReview = (ctx, changed) => {
 		const { host } = ctx;
-		const owners = new Map<string, Owner>(),
-			surfaces = new Map<ProjectReviewSurface, HTMLElement>(),
-			pendingCards = new WeakMap<ProjectPendingComment, HTMLElement>(),
-			sentCards = new Map<string, HTMLElement>(),
+		const card = get("#askcard"),
+			strip = get("#seltools");
+		card.classList.add("code-card");
+		const cardRow = el("div", { class: "code-row code-ask-row" });
+		const bodies = new Map<ProjectReviewSurface, HTMLElement>(),
+			tops = new Map<ProjectReviewSurface, HTMLElement>(),
 			found = new WeakMap<object, number[]>(),
-			foundSent = new Map<string, number[]>(),
-			answers = new Map<string, { state: ReaderAskState; detail?: string }>(),
-			packets = new WeakMap<ReaderThread, Record<string, unknown>>(),
-			deliveries = new Map<string, { owner: Owner; thread: ReaderThread; message: ReaderAskMessage }>(),
+			replies = new Map<string, { state: ReaderAskState; detail?: string }>(),
+			restored = new WeakSet<ReaderThread>(),
+			notices = ctx.notices.map((container) => api.createProjectNotices(container)),
 			off: (() => void)[] = [];
 		let reviewKey = "",
 			live = false,
-			owner: Owner = ownerFor(""),
-			refusal = "",
-			warning: { text: string; action: { label: string; run(): void } } | null = null,
-			sending = false,
 			drag: Drag | null = null,
-			disposed = false;
+			lastRow: { surface: ProjectReviewSurface; row: Element } | null = null,
+			composing: EventTarget | null = null,
+			home: Home | null = null,
+			homeKey = "",
+			expandedFrom: number | null = null,
+			marks = new Map<ProjectReviewSurface, { key: string; index: MarkIndex }>(),
+			counts = new Map<string, number>(),
+			staleShown = "",
+			started = false,
+			noticeCount = 0;
 
-		function ownerFor(key: string) {
-			let known = owners.get(key);
-			if (!known) {
-				known = { documentKey: key, threads: [], pending: [], overall: "", composers: [] };
-				owners.set(key, known);
-			}
-			return known;
-		}
-		function redraw() {
-			if (disposed) return;
-			changed();
-			drawTray();
-		}
-
-		// The saved sheet: sent comments with their open or closed state, read again when native says it changed.
-		const saved = api.createReviewCollection(
-			host,
-			() => reviewKey || null,
-			() => redraw(),
-			(text) => ctx.toast(text),
-		);
-		// The pending batch is kept in native's draft store, so it survives a closed window.
-		const recovery = api.createAskRecovery<Owner>(host, {
-			snapshot(o) {
-				if (!o.pending.length && !hasText(o.overall)) return undefined;
-				return { comments: o.pending.map(({ text, code }) => ({ text, code })), overall: o.overall };
-			},
-			apply(o, draft) {
-				o.pending = (draft?.comments ?? []).flatMap((c) => (c.code ? [{ text: c.text, code: c.code }] : []));
-				o.overall = draft?.overall ?? "";
-				if (o === owner) redraw();
-			},
-			warn(o, text, action) {
-				if (o !== owner) return;
-				warning = { text, action };
-				drawTray();
-			},
-			clear(o) {
-				if (o !== owner) return;
-				warning = null;
-				drawTray();
-			},
+		const store = api.createAskStore<ReaderAskDeliveryVersion>({
+			packet: (thread, message, version) => model.prompt(thread, message, version.documentKey),
+			saved: (_owner, item) => ({
+				text: item.text,
+				...(item.code ? { code: clone(item.code) } : {}),
+				...(item.authoredRevision === undefined ? {} : { authoredRevision: item.authoredRevision }),
+			}),
 		});
-		const delivery = api.createAskDelivery<Owner, ReaderAskDeliveryVersion>(
-			{
-				get shown() {
-					return owner;
-				},
-				delivery: (requestId, threadId) => deliveries.get(`${requestId}\n${threadId}`),
-				packet: (thread) => packets.get(thread) ?? {},
-				releasePacket() {},
+		const sessions: ReaderAskStore = {
+			get shown() {
+				return store.shown;
 			},
-			() => (live && reviewKey ? { documentKey: reviewKey } : undefined),
-			async (packet) => (await host.request("prompt", packet)) as ReaderPromptReceipt,
-		);
+			snapshot: store.snapshot,
+			register: store.register,
+			delivery: store.delivery,
+			packet: store.packet,
+			releasePacket: store.releasePacket,
+			forget: store.forget,
+			// A comment keeps its lines; the digest rule decides where it shows.
+			restoreRanges() {},
+		};
+		const whole = (changes: string, file: string) => () =>
+			(core.session.current?.about ?? currentAbout())?.subject === "compare" ? changes : file;
+		const words: ReaderAskWords = {
+			anchoredTitle: "Ask about these lines",
+			get wholeTitle() {
+				return whole("Ask about these changes", "Ask about this file")();
+			},
+			anchoredPlaceholder: "Ask about these lines or ask for a change",
+			get wholePlaceholder() {
+				return whole("Ask about these changes or ask for a change", "Ask about this file or ask for a change")();
+			},
+			back: "Back to lines",
+			emptyActivity: "Select code and choose Ask.",
+			quoteTooLong: "Choose fewer lines. A quote is limited to 8 KiB.",
+			commentGone: "This comment is no longer open. Select the lines and ask again.",
+			batchNeedsAnchor: "Add a comment on code before you send the batch. The overall comment goes with it.",
+			notShown:
+				"The reader did not send this because the page has not finished showing the project. Your text is kept. Send it again.",
+			hold: "Finish typing first, then send again. Your text is kept.",
+			ownerChanged: "The batch was not sent because another project opened. Its comments stay with it.",
+			changedWhilePreparing:
+				"The batch was not sent because its comments changed while the reader prepared it. Your comments are kept. Send it again.",
+			ownerChangedBefore: "Another project opened before the batch was sent.",
+			batchHint: "Add a comment on code to send this batch.",
+		};
+		const version = () =>
+			reviewKey && core.session.documentKey === reviewKey ? { documentKey: reviewKey } : undefined;
+		const surface: ReaderAskSurface = {
+			host,
+			store: sessions,
+			words,
+			notice(text, tone = "info", actions = [], id) {
+				const key = `ask-${id ?? ++noticeCount}`;
+				for (const area of notices) area.show(key, text, tone, actions);
+			},
+			removeNotice(id) {
+				for (const area of notices) area.remove(`ask-${id}`);
+			},
+			toast: ctx.toast,
+			hostCommand: ctx.hostCommand,
+			clearSelection() {
+				getSelection()?.removeAllRanges();
+				hideStrip();
+			},
+			revision: () => undefined,
+			version() {
+				const shown = version();
+				if (!shown) throw new Error("No project is ready for this question.");
+				return shown;
+			},
+			currentVersion: version,
+			presentation: () => reviewKey,
+			reviewKey: () => reviewKey || null,
+			compositionTarget: () => composing,
+			busy: () => false,
+			release: () => !composing,
+			anchored: (item) => !!item.code,
+			anchorOf: (thread) => ({ quote: thread.quote, code: thread.code }),
+			preview: (comment) => (comment.code ? model.label(comment.code) : "Whole file"),
+			quote: quoteBlock,
+			reveal: (comment) => (comment.code ? showCode(comment.code) : undefined),
+			restored() {},
+			activityItems: () => [askWholeItem(), askSelectionItem()],
+			batchProblem(owner) {
+				const loose = owner.comments.findIndex((item) => !item.code);
+				if (loose >= 0) return `Comment ${loose + 1} is not on code. Remove it, then ask about its file on its own.`;
+				return model.sendProblem(owner.comments as ProjectPendingComment[], owner.overall, live);
+			},
+			blocked: () => (live ? "" : model.notConnected),
+			refreshed: () => syncRestored(),
+			position: place,
+			paint,
+		};
+		const core = api.createAsk(surface);
+		// The card lives in its row, which stands in the lines only while the card is open.
+		cardRow.append(card);
 
-		// Sent comments: the sheet's rows on code, then this page's batches that have no rows yet.
-		function sent(): Sent[] {
-			const rows = [...saved.rows.values()].filter((row) => row.code);
-			const known = new Set(rows.map((row) => row.threadId.toLowerCase()));
-			const out: Sent[] = rows.map((row) => ({
-				id: row.commentId,
-				threadId: row.threadId,
-				ordinal: row.ordinal,
-				text: row.text,
-				code: row.code as ReaderCodeAnchor,
-				open: row.commentState === "open",
-				row,
-			}));
-			for (const thread of owner.threads) if (!known.has(thread.threadId.toLowerCase())) out.push(...unsaved(thread));
-			return out;
-		}
-		function unsaved(thread: ReaderThread): Sent[] {
-			return (thread.comments ?? []).flatMap((comment, index) =>
-				comment.code
-					? [
-							{
-								id: `${thread.threadId}:${index + 1}`,
-								threadId: thread.threadId,
-								ordinal: index + 1,
-								text: comment.text,
-								code: comment.code,
-								open: true,
-							},
-						]
-					: [],
-			);
-		}
-		function answer(threadId: string) {
-			const thread = owner.threads.find((t) => t.threadId.toLowerCase() === threadId.toLowerCase());
-			const message = thread?.messages[0];
-			return message ? { state: message.state, detail: message.detail, message } : answers.get(threadId.toLowerCase());
-		}
-
-		// Cards. Each keeps its element across redraws, so the rows under the lines move only when they change.
-		function head(kind: string, title: string) {
-			return el(
-				"div",
-				{ class: "ask-head" },
-				el("span", { class: "kind" }, icon(kind)),
-				el("span", { class: "who" }, title),
-			);
-		}
-		function cardFor(cache: HTMLElement | undefined, attrs: Record<string, string>) {
-			const row =
-				cache ?? el("div", { class: "code-row" }, el("article", { class: "code-card ask-card", "data-open": "" }));
-			const card = row.firstElementChild as HTMLElement;
-			for (const name of ["data-comment-id", "data-pending-index", "data-closed"]) card.removeAttribute(name);
-			for (const [name, value] of Object.entries(attrs)) card.setAttribute(name, value);
-			return { row, card };
-		}
-		function pendingCard(item: ProjectPendingComment) {
-			const index = owner.pending.indexOf(item);
-			const { row, card } = cardFor(pendingCards.get(item), { "data-pending-index": String(index) });
-			pendingCards.set(item, row);
-			card.replaceChildren(
-				head("pen", `Pending comment ${index + 1}, ${model.lineWords(item.code.lines)}`),
-				el(
+		// The anchor block at the top of a card: where the lines are, then the lines.
+		function quoteBlock(thread: ReaderThread) {
+			const code = thread.code ?? thread.pendingComment?.code;
+			if (code)
+				return el(
 					"div",
-					{ class: "ask-body" },
-					el("p", { class: "review-text" }, item.text),
-					el(
-						"div",
-						{ class: "ask-actions" },
-						button("Edit", () => edit(item), "batch-secondary", "edit"),
-						button("Remove", () => remove(item), "batch-secondary", "remove"),
-					),
-				),
-			);
-			return row;
-		}
-		function stateControl(item: Sent) {
-			const label = item.open ? "Close comment" : "Reopen comment";
-			const reason = !item.row
-				? "Wait for the saved comment."
-				: saved.readState !== "ready"
-					? "Wait for saved comments to load."
-					: "";
-			const b = button(
-				label,
-				() => {
-					if (item.row) void saved.set(item.row, item.open ? "closed" : "open");
-				},
-				"link agent",
-				"state",
-			);
-			b.disabled = !!reason;
-			b.title = reason || label;
-			return el("span", { class: "comment-state" }, el("small", {}, item.open ? "Open" : "Closed"), b);
-		}
-		/** The state of the batch and the agent's reply, as the document page's card shows them. */
-		function delivered(item: Sent) {
-			const known = answer(item.threadId);
-			if (!known) return [];
-			const status = el(
-				"div",
-				{ class: `ask-status${known.state === "failed" ? " fail" : ""}`, role: "status" },
-				icon(known.state === "answered" ? "check" : "spark"),
-				el("span", {}, api.uiLogic.promptLabel(known.state)),
-			);
-			const parts: Node[] = [status, ...replied(known.state, known.detail)];
-			if (known.state === "unknown" && "message" in known) parts.push(...uncertain(known.message));
-			return parts;
-		}
-		function replied(state: ReaderAskState, detail: string | undefined) {
-			if (!detail) return [];
-			if (state === "unanswered") return [el("p", { class: "send-failure" }, detail)];
-			if (state !== "answered") return [];
-			return [
-				el(
-					"div",
-					{ class: "reply" },
-					el("div", { class: "from" }, "Agent"),
-					el("div", { class: "reply-md plain" }, detail),
-				),
-			];
-		}
-		function uncertain(message: ReaderAskMessage) {
-			const words = message.retryable
-				? "Delivery is not confirmed. Retry checks the same request."
-				: "Delivery is not confirmed. The reader will not send it twice.";
-			const parts: Node[] = [el("p", { class: "send-failure" }, words)];
-			const found = [...deliveries.values()].find((d) => d.message === message);
-			if (message.retryable && found)
-				parts.push(button("Retry", () => void deliver(found.owner, found.thread, message), "link agent", "retry"));
-			return parts;
-		}
-		function sentCard(item: Sent) {
-			const { row, card } = cardFor(sentCards.get(item.id), {
-				"data-comment-id": item.id,
-				...(item.open ? {} : { "data-closed": "" }),
-			});
-			sentCards.set(item.id, row);
-			const body = el("div", { class: "ask-body" });
-			if (item.open)
-				body.append(
-					...delivered(item),
-					el("div", { class: "ask-question" }, el("span", { class: "from" }, "You"), item.text),
+					{ class: "quote code-quote-box" },
+					el("span", { class: "code-where" }, model.label(code)),
+					el("pre", { class: "code-quote" }, code.quote || " "),
 				);
-			body.append(stateControl(item));
-			card.replaceChildren(head("spark", `Comment ${item.ordinal}, ${model.lineWords(item.code.lines)}`), body);
-			return row;
+			const about = thread.about;
+			return el("div", { class: "quote" }, el("span", {}, about ? model.aboutWords(about) : "About this project"));
 		}
 
-		/** The lines in words, with their side in a comparison: "lines 4–6, new side". */
-		function target(code: ReaderCodeAnchor) {
-			const lines = model.lineWords(code.lines);
-			return code.subject === "file" ? lines : `${lines}, ${code.side} side`;
+		// Views: the file or comparison each part shows, and which of them is in front.
+		function shownSurface() {
+			const front = ctx.shown();
+			return [...bodies.keys()].find((s) => bodies.get(s)?.closest(`[data-for="${front}"]`)) ?? null;
 		}
-		// The composer: its own row under the last chosen line.
-		function composer(code: ReaderCodeAnchor, editing?: ProjectPendingComment): Composer {
-			const field = el("textarea", {
-				rows: "2",
-				placeholder: "Comment on these lines",
-				"aria-label": `Comment on ${model.lineWords(code.lines)}`,
-			}) as HTMLTextAreaElement;
-			field.value = editing?.text ?? "";
-			const add = button(editing ? "Save" : "Add to review", () => finish(made), "batch-primary", "add"),
-				cancel = button("Cancel", () => close(made), "batch-secondary", "cancel");
-			const update = () => {
-				add.disabled = !field.value.trim();
-			};
-			update();
-			field.addEventListener("input", update);
-			field.addEventListener("keydown", (event) => composerKey(event, made, add));
-			const element = el(
-				"div",
-				{ class: "code-row code-composer", "data-anchor-end": `${code.side}:${code.lines[1]}` },
-				el(
-					"div",
-					{ class: "composer" },
-					el("span", { class: "code-target" }, target(code)),
-					field,
-					el("div", { class: "foot" }, el("span", { class: "hint" }, "\u2318\u21a9 adds it"), cancel, add),
-				),
-			);
-			const made: Composer = { code, element, field, editing };
-			return made;
-		}
-		// Escape closes an empty composer; one with text stays. Command-Return adds the comment.
-		function composerKey(event: KeyboardEvent, made: Composer, add: HTMLButtonElement) {
-			const leave = event.key === "Escape",
-				enter = event.key === "Enter" && event.metaKey && !event.altKey && !event.ctrlKey;
-			if (event.isComposing || !(leave || enter)) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (leave && !made.field.value.trim()) close(made);
-			if (enter && !add.disabled) finish(made);
-		}
-		function finish(made: Composer) {
-			const text = made.field.value;
-			if (!text.trim()) return;
-			if (made.editing) {
-				made.editing.text = text;
-				made.editing.code = made.code;
-			} else owner.pending.push({ text, code: made.code });
-			refusal = "";
-			close(made);
-			recovery.changed(owner);
-		}
-		function close(made: Composer) {
-			owner.composers = owner.composers.filter((c) => c !== made);
-			redraw();
-		}
-		function edit(item: ProjectPendingComment) {
-			if (owner.composers.some((c) => c.editing === item)) return;
-			const made = composer(item.code, item);
-			owner.composers.push(made);
-			redraw();
-			made.field.focus({ preventScroll: true });
-		}
-		function remove(item: ProjectPendingComment) {
-			owner.pending = owner.pending.filter((p) => p !== item);
-			owner.composers = owner.composers.filter((c) => c.editing !== item);
-			recovery.changed(owner);
-			redraw();
-		}
-		async function start(surface: ProjectReviewSurface, side: ProjectReviewSide, first: number, last: number) {
-			const view = surface.view();
-			if (!view) return;
-			const open = owner.composers.find((c) => !c.editing && model.sameSubject(c.code, view));
-			if (open?.field.value.trim()) {
-				ctx.toast("Add or cancel the open comment first.");
-				open.field.focus();
-				return;
+		function viewOf(subject: { subject: string; compare?: ProjectCompare; path: string }) {
+			for (const s of bodies.keys()) {
+				const view = s.view();
+				if (view && model.sameSubject({ ...subject, side: "file", digest: "" } as ReaderCodeAnchor, view))
+					return { surface: s, view };
 			}
-			const lines = await surface.sideLines(side);
-			const result = model.anchor(view, side, lines, first, last);
-			if ("problem" in result) {
-				ctx.toast(result.problem);
-				return;
-			}
-			const made = composer(result.code);
-			owner.composers = [...owner.composers.filter((c) => c !== open), made];
-			redraw();
-			made.element.scrollIntoView({ block: "nearest" });
-			made.field.focus({ preventScroll: true });
+			return null;
 		}
-
-		// Comments under lines: only those of the shown subject whose side still has their digest.
-		function editable(view: ProjectReviewView) {
-			const edited = new Set(owner.composers.map((c) => c.editing));
+		function currentAbout(): ReaderAskAbout | undefined {
+			const view = shownSurface()?.view();
+			if (!view) return undefined;
 			return {
-				pending: owner.pending.filter((p) => !edited.has(p) && model.sameSubject(p.code, view)),
-				composers: owner.composers.filter((c) => model.sameSubject(c.code, view)),
-				sent: sent().filter((s) => model.sameSubject(s.code, view)),
+				subject: view.subject,
+				...(view.compare ? { compare: view.compare } : {}),
+				path: view.path,
+				...(view.oldPath ? { oldPath: view.oldPath } : {}),
 			};
 		}
-		function under(surface: ProjectReviewSurface, side: ProjectReviewSide, from: number, to: number) {
-			const view = surface.view();
-			if (!view) return [];
-			const here = (code: ReaderCodeAnchor) =>
-				code.side === side && code.lines[1] >= from && code.lines[1] <= to && model.placed(code, view);
-			const shown = editable(view);
-			return [
-				...shown.sent.filter((s) => here(s.code)).map(sentCard),
-				...shown.pending.filter((p) => here(p.code)).map(pendingCard),
-				...shown.composers.filter((c) => here(c.code)).map((c) => c.element),
-			];
+		/** Opens the file or comparison of an anchor, then brings its lines into view. */
+		async function showCode(code: ReaderCodeAnchor) {
+			if (!viewOf(code) || viewOf(code)?.surface !== shownSurface()) await ctx.open(code);
+			const shown = viewOf(code);
+			if (!shown) return;
+			const end = model.end(code);
+			shown.surface.reveal(end.side === "both" ? "new" : end.side, model.placed(code, shown.view) ? end.line : null);
 		}
 
-		// Outdated comments: their side changed since they were made. Their lines and text show at the
-		// top of the file; a pending one can move to an exact match of its lines.
-		function quoteBlock(code: ReaderCodeAnchor) {
-			return el(
-				"div",
-				{ class: "code-outdated-head" },
-				el("span", { class: "code-target" }, `${model.lineWords(code.lines)}, ${model.placeWords(code)}`),
-				el("pre", { class: "code-quote" }, code.quote || " "),
-			);
+		// The open card's place: under the last line of its anchor where that is shown and unchanged,
+		// otherwise above the lines of the view that shows its file.
+		function cardCodes(): ReaderCodeAnchor[] {
+			const items = core.activeComments() ?? [core.cardAnchor()];
+			return items.flatMap((item) => (item?.code ? [item.code] : []));
 		}
-		function matchList(matches: number[], choose: (line: number) => void) {
-			if (!matches.length) return el("p", { class: "code-match-none" }, "No exact match in this version.");
-			return el(
-				"div",
-				{ class: "code-matches", role: "group", "aria-label": "Matches" },
-				...matches.map((line) => {
-					const b = button(`Line ${line}`, () => choose(line), "batch-secondary");
-					b.dataset.matchLine = String(line);
-					return b;
-				}),
-			);
+		function lineHome(code: ReaderCodeAnchor): Home | null {
+			const shown = viewOf(code);
+			if (!shown || !model.placed(code, shown.view)) return null;
+			const end = model.end(code);
+			return { surface: shown.surface, side: end.side as ProjectLineSide, line: end.line };
 		}
-		function findButton(surface: ProjectReviewSurface, key: object, code: ReaderCodeAnchor) {
-			return button(
-				"Find this text",
-				async () => {
-					const lines = await surface.sideLines(code.side);
-					found.set(key, model.findQuote(lines, code.quote));
-					redraw();
-				},
-				"batch-secondary",
-				"find",
-			);
+		// A batch card stands under the last of its comments that the front view shows, so the lines
+		// above it stay where they are.
+		function cardHome(): Home | null {
+			const session = core.session;
+			if (!session.visible || !session.current) return null;
+			const codes = cardCodes(),
+				front = shownSurface(),
+				homes = codes.flatMap((code) => lineHome(code) ?? []);
+			const placed = homes.filter((h) => h.surface === front).at(-1) ?? homes.at(-1);
+			if (placed) return placed;
+			const subject = codes[0] ?? session.current.about,
+				surface = (subject && viewOf(subject)?.surface) || front;
+			return surface ? { surface } : null;
 		}
-		async function move(surface: ProjectReviewSurface, target: { code: ReaderCodeAnchor }, line: number) {
-			const view = surface.view();
-			if (!view) return;
-			const result = model.reanchor(target.code, view, await surface.sideLines(target.code.side), line);
-			if ("problem" in result) {
-				ctx.toast(result.problem);
+		function place() {
+			const next = cardHome();
+			const key = next ? `${[...bodies.keys()].indexOf(next.surface)}:${next.side ?? "top"}:${next.line ?? 0}` : "";
+			if (key !== homeKey) moveHome(next, key);
+			const id = core.session.visible ? core.session.current?.threadId : "";
+			if (id) card.dataset.threadId = id;
+			else delete card.dataset.threadId;
+			fitExpanded();
+		}
+		function moveHome(next: Home | null, key: string) {
+			home = next;
+			homeKey = key;
+			if (next?.line) cardRow.dataset.anchorEnd = pointKey(next.side as ProjectLineSide, next.line);
+			else delete cardRow.dataset.anchorEnd;
+			if (!next) cardRow.remove();
+			changed();
+			if (next?.line) keepInView(next.surface);
+		}
+		/** A card that opens wholly below the view scrolls into it; otherwise no line moves. */
+		function keepInView(target: ProjectReviewSurface) {
+			const scroller = bodies.get(target)?.closest<HTMLElement>(".project-scroll");
+			if (!scroller) return;
+			const view = scroller.getBoundingClientRect(),
+				row = cardRow.getBoundingClientRect();
+			if (row.top > view.bottom - 48)
+				scroller.scrollTop += row.top - view.bottom + Math.min(row.height, view.height / 2);
+		}
+		// An expanded discussion takes the height of the pane from its row; Back returns to the lines.
+		function fitExpanded() {
+			const scroller = cardRow.closest<HTMLElement>(".project-scroll");
+			if (!card.hasAttribute("data-expanded") || !scroller) {
+				card.style.height = "";
+				if (expandedFrom !== null && scroller) scroller.scrollTop = expandedFrom;
+				expandedFrom = null;
 				return;
 			}
-			target.code = result.code;
-			found.delete(target);
-			recovery.changed(owner);
-			redraw();
-			surface.reveal(result.code.side, result.code.lines[1]);
-		}
-		function outdatedEditable(surface: ProjectReviewSurface, target: ProjectPendingComment | Composer) {
-			const matches = found.get(target),
-				body = "element" in target ? target.element : el("p", { class: "review-text" }, target.text);
-			return el(
-				"div",
-				{ class: "code-outdated-item" },
-				quoteBlock(target.code),
-				body,
-				findButton(surface, target, target.code),
-				matches ? matchList(matches, (line) => void move(surface, target, line)) : "",
-			);
-		}
-		function outdatedSent(surface: ProjectReviewSurface, item: Sent) {
-			const matches = foundSent.get(item.id);
-			const find = button(
-				"Find this text",
-				async () => {
-					foundSent.set(item.id, model.findQuote(await surface.sideLines(item.code.side), item.code.quote));
-					redraw();
-				},
-				"batch-secondary",
-				"find",
-			);
-			return el(
-				"div",
-				{ class: "code-outdated-item" },
-				quoteBlock(item.code),
-				sentCard(item),
-				find,
-				matches ? matchList(matches, (line) => surface.reveal(item.code.side, line)) : "",
-			);
-		}
-		function outdated(surface: ProjectReviewSurface) {
-			const view = surface.view();
-			if (!view) return null;
-			const shown = editable(view),
-				stale = (code: ReaderCodeAnchor) => !model.placed(code, view);
-			const items = [
-				...shown.sent.filter((s) => stale(s.code)).map((s) => outdatedSent(surface, s)),
-				...shown.pending.filter((p) => stale(p.code)).map((p) => outdatedEditable(surface, p)),
-				...shown.composers.filter((c) => stale(c.code)).map((c) => outdatedEditable(surface, c)),
-			];
-			if (!items.length) return null;
-			return el(
-				"section",
-				{ class: "code-outdated", "aria-label": "Comments on lines that changed" },
-				el(
-					"h2",
-					{},
-					items.length === 1
-						? "1 comment is on lines that changed"
-						: `${items.length} comments are on lines that changed`,
-				),
-				...items,
-			);
+			if (expandedFrom === null) expandedFrom = scroller.scrollTop;
+			card.style.height = `${Math.max(240, scroller.clientHeight - 24)}px`;
+			scroller.scrollTop += cardRow.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
 		}
 
-		// Choosing lines: a click or a drag on line numbers, the gutter button, or Command-D.
-		// The chosen lines: those of a drag in progress, else those of each open composer placed on the shown side.
-		function picked(surface: ProjectReviewSurface, side: ProjectReviewSide, line: number) {
-			const within = (a: number, b: number) => line >= Math.min(a, b) && line <= Math.max(a, b);
-			if (drag?.surface === surface) return drag.side === side && within(drag.first, drag.last);
-			if (!owner.composers.length) return false;
-			const view = surface.view();
-			return (
-				!!view &&
-				owner.composers.some(
-					({ code }) => code.side === side && within(code.lines[0], code.lines[1]) && model.placed(code, view),
-				)
-			);
+		// Marks: every placed pending comment, asked question and open sent comment of a shown view.
+		function eachLine(code: ReaderCodeAnchor, visit: (key: string) => void) {
+			for (const span of model.spans(code))
+				for (let line = span.lines[0]; line <= span.lines[1]; line++) visit(pointKey(span.side, line));
 		}
+		function addMark(index: MarkIndex, mark: ReaderAskMark, code: ReaderCodeAnchor) {
+			const end = model.end(code),
+				key = pointKey(end.side, end.line);
+			index.ends.set(key, [...(index.ends.get(key) ?? []), mark]);
+			if (core.isOpen(mark)) return;
+			const kind = mark.kind === "comment" ? "pending" : "asked";
+			eachLine(code, (at) => {
+				if (index.rows.get(at) !== "pending") index.rows.set(at, kind);
+			});
+		}
+		/** The anchors of the open card: its question or comment, or the chosen comments of a batch. */
+		function chosenCodes() {
+			const items = core.activeComments() ?? (core.session.visible ? [core.cardAnchor()] : []);
+			return items.flatMap((item) => (item?.code ? [item.code] : []));
+		}
+		function indexMarks(view: ProjectReviewView, all: ReaderAskMark[]): MarkIndex {
+			const index: MarkIndex = { rows: new Map(), ends: new Map(), picked: new Set() };
+			for (const mark of all) {
+				const code = codeOf(mark.owner);
+				if (code && model.placed(code, view)) addMark(index, mark, code);
+			}
+			for (const code of chosenCodes()) if (model.placed(code, view)) eachLine(code, (at) => index.picked.add(at));
+			return index;
+		}
+		function paint() {
+			syncRestored();
+			place();
+			const all = core.marks();
+			marks = new Map();
+			for (const target of bodies.keys()) target.restyle();
+			// Counts and comments on changed lines draw again only when they changed.
+			const next = model.counts(all.flatMap((mark) => codeOf(mark.owner) ?? [])),
+				stale = staleKey(all);
+			const same = next.size === counts.size && [...next].every(([path, n]) => counts.get(path) === n);
+			counts = next;
+			if (same && stale === staleShown) return;
+			staleShown = stale;
+			// The page's views exist once the review is made; until then nothing is drawn.
+			if (started) changed();
+		}
+		/** The anchors and texts of the marks with the shown views' digests: what counts and outdated comments draw from. */
+		function staleKey(all: ReaderAskMark[]) {
+			const views = [...bodies.keys()].map((target) => target.view()?.digests ?? null);
+			return JSON.stringify([
+				views,
+				all.map((mark) => [codeOf(mark.owner), "text" in mark.owner ? mark.owner.text : ""]),
+			]);
+		}
+		function dragged(target: ProjectReviewSurface, points: ProjectPoint[]) {
+			if (drag?.surface !== target) return false;
+			const low = Math.min(drag.first, drag.last),
+				high = Math.max(drag.first, drag.last);
+			return points.some((p) => p.side === drag?.side && p.line >= low && p.line <= high);
+		}
+		/** The marks of a view, made again when the view shows other content. */
+		function marksOf(target: ProjectReviewSurface) {
+			const view = target.view();
+			if (!view) return undefined;
+			const key = JSON.stringify(view),
+				known = marks.get(target);
+			if (known?.key === key) return known.index;
+			const index = indexMarks(view, core.marks());
+			marks.set(target, { key, index });
+			return index;
+		}
+		function style(target: ProjectReviewSurface, points: ProjectPoint[], row: HTMLElement) {
+			const index = marksOf(target),
+				keys = points.map((p) => pointKey(p.side, p.line));
+			row.toggleAttribute("data-comment-pick", dragged(target, points) || keys.some((k) => index?.picked.has(k)));
+			const kinds = keys.map((k) => index?.rows.get(k));
+			const kind = kinds.includes("pending") ? "pending" : kinds.find(Boolean);
+			if (kind) row.dataset.commentMark = kind;
+			else delete row.dataset.commentMark;
+			row.querySelector(".code-mark")?.remove();
+			const end = keys.find((k) => index?.ends.get(k)?.some((m) => !core.isOpen(m)));
+			const cell = row.querySelector(".sg") ?? row.querySelector(".no");
+			if (end && cell) cell.append(markButton(target, end));
+		}
+		function markButton(target: ProjectReviewSurface, key: string) {
+			const here = marksOf(target)?.ends.get(key) ?? [],
+				waiting = here.filter((m) => !core.isOpen(m)),
+				pending = waiting.some((m) => m.kind === "comment"),
+				label = pending ? "Open comment" : "Open question";
+			const b = el(
+				"button",
+				{
+					type: "button",
+					class: "code-mark",
+					"data-mark-kind": pending ? "pending" : "asked",
+					"aria-label": label,
+					title: label,
+				},
+				icon(pending ? "pen" : "spark"),
+			);
+			if (waiting.length > 1) b.dataset.markCount = String(waiting.length);
+			b.addEventListener("pointerdown", (event) => event.stopPropagation());
+			b.addEventListener("click", (event) => {
+				event.stopPropagation();
+				core.pick(marksOf(target)?.ends.get(key) ?? [])?.open();
+			});
+			return b;
+		}
+		/** The mark that opens from a line: the marks that cover it, after the open card. */
+		function markOn(target: ProjectReviewSurface, points: ProjectPoint[]) {
+			const view = target.view();
+			if (!view) return null;
+			const hits = core.marks().filter((mark) => {
+				const code = codeOf(mark.owner);
+				return (
+					!!code &&
+					model.placed(code, view) &&
+					model
+						.spans(code)
+						.some((span) =>
+							points.some((p) => p.side === span.side && p.line >= span.lines[0] && p.line <= span.lines[1]),
+						)
+				);
+			});
+			return core.pick(hits);
+		}
+
+		// Sent comments reloaded from the sheet become threads again, with the reply native replays.
+		function restoredMessage(threadId: string, text: string): ReaderAskMessage {
+			const reply = replies.get(threadId.toLowerCase());
+			return { requestId: threadId, text, state: reply?.state ?? "sent", detail: reply?.detail };
+		}
+		function questionThread(threadId: string, question: ReaderReviewComment): ReaderThread {
+			const code = question.code;
+			return {
+				threadId,
+				...(code ? { code, quote: code.quote } : {}),
+				...(question.about ? { about: question.about } : {}),
+				draft: "",
+				messages: [restoredMessage(threadId, question.text)],
+			};
+		}
+		function batchThread(threadId: string, rows: ReaderReviewComment[]): ReaderThread | null {
+			const annotations = rows.filter((row) => row.kind === "annotation").sort((a, b) => a.ordinal - b.ordinal);
+			if (!annotations.length || annotations.some((row) => !row.code)) return null;
+			const overall = rows.find((row) => row.kind === "overall")?.text;
+			return {
+				threadId,
+				comments: annotations.map((row) => ({ text: row.text, code: row.code, quote: row.code?.quote })),
+				...(overall ? { overall } : {}),
+				draft: "",
+				messages: [restoredMessage(threadId, `Batch of ${annotations.length} comments`)],
+			};
+		}
+		function threadFrom(rows: ReaderReviewComment[]): ReaderThread | null {
+			const question = rows.find((row) => row.kind === "question");
+			return question ? questionThread(rows[0].threadId, question) : batchThread(rows[0].threadId, rows);
+		}
+		/** The saved rows of threads that this page does not hold, by thread. */
+		function unheld() {
+			const local = new Set(core.session.threads.map((t) => t.threadId.toLowerCase())),
+				groups = new Map<string, ReaderReviewComment[]>();
+			for (const row of core.rows().values()) {
+				const id = row.threadId.toLowerCase();
+				if (!local.has(id)) groups.set(id, [...(groups.get(id) ?? []), row]);
+			}
+			return [...groups.values()];
+		}
+		function syncRestored() {
+			const threads = unheld().flatMap((rows) => threadFrom(rows) ?? []);
+			for (const thread of threads) {
+				restored.add(thread);
+				core.session.threads.push(thread);
+			}
+			if (threads.length) core.refresh();
+		}
+		function receiveReply(value: unknown) {
+			const event = value as ReaderPromptEvent;
+			if (!reviewKey || (event.documentKey && event.documentKey !== reviewKey)) return;
+			const id = event.threadId.toLowerCase();
+			const thread = core.session.threads.find((t) => restored.has(t) && t.threadId.toLowerCase() === id);
+			if (!thread && core.session.threads.some((t) => t.threadId.toLowerCase() === id)) return;
+			replies.set(id, { state: event.state, detail: event.detail });
+			const first = thread?.messages[0];
+			if (!first || event.requestId.toLowerCase() !== first.requestId.toLowerCase()) return;
+			first.state = event.state;
+			first.detail = event.detail;
+			core.refresh();
+		}
+
+		// Starting a card: the lines of a selection, a line, a drag over numbers, or a whole file.
+		const sameLines = (a: ReaderCodeAnchor, b: ReaderCodeAnchor) =>
+			JSON.stringify({ ...a, before: "", after: "" }) === JSON.stringify({ ...b, before: "", after: "" });
+		/** Opens a card on lines; a draft left on the same lines opens again with its text. */
+		function open(code: ReaderCodeAnchor, comment: boolean) {
+			hideStrip();
+			const draft = core.session.threads.find(
+				(t) => !t.messages.length && !t.comments && t.code && sameLines(t.code, code),
+			);
+			if (!draft)
+				return core.start({
+					threadId: "",
+					code,
+					quote: code.quote,
+					draft: "",
+					messages: [],
+					...(comment ? { comment } : {}),
+				});
+			draft.comment = comment || undefined;
+			core.openThread(draft);
+		}
+		async function startLines(
+			target: ProjectReviewSurface,
+			side: ProjectLineSide,
+			first: number,
+			last: number,
+			comment: boolean,
+		) {
+			const view = target.view();
+			if (!view) return;
+			const result = model.anchor(view, side, await target.sideLines(side), first, last);
+			if ("problem" in result) ctx.toast(result.problem);
+			else open(result.code, comment);
+		}
+		function askWhole() {
+			const about = currentAbout();
+			if (!about) return ctx.toast("Open a file to ask about it.");
+			hideStrip();
+			core.start({ threadId: "", about, draft: "", messages: [] });
+		}
+		function rowsIn(body: HTMLElement, range: Range) {
+			const rows = [...body.querySelectorAll("[data-comment-row]")]
+				.filter((row) => range.intersectsNode(row))
+				.flatMap((row) => rowSpan(row, range) ?? []);
+			return rows.length > 1 ? rows.filter((r) => r.span[1] > r.span[0]) : rows;
+		}
+		function selectedRows() {
+			const selection = getSelection();
+			if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+			const range = selection.getRangeAt(0);
+			const found = [...bodies].find(([, body]) => body.contains(range.commonAncestorContainer));
+			if (!found) return null;
+			const rows = rowsIn(found[1], range);
+			return rows.length ? { surface: found[0], rows } : null;
+		}
+		/** A selection of code as an anchor: its side's lines with the selected part, or both sides' rows. */
+		async function selectionAnchor(): Promise<{ code: ReaderCodeAnchor } | { problem: string } | null> {
+			const selected = selectedRows();
+			const view = selected?.surface.view();
+			if (!selected || !view) return null;
+			const kinds = selected.rows.map(({ row }) => row.getAttribute("data-kind"));
+			if (kinds.includes("removed") && kinds.includes("added"))
+				return model.anchorBoth(view, selected.rows.map(diffRow), await selected.surface.sideLines("new"));
+			const side: ProjectLineSide = view.subject === "file" ? "file" : kinds.includes("removed") ? "old" : "new";
+			return sideAnchor(selected.surface, view, side, selected.rows);
+		}
+		/** The lines a selection touches on one side, with the selected part of their text. */
+		async function sideAnchor(
+			target: ProjectReviewSurface,
+			view: ProjectReviewView,
+			side: ProjectLineSide,
+			rows: SelectedRow[],
+		) {
+			const numbered = rows.flatMap((r) => {
+				const line = lineOn(r.row, side);
+				return line === undefined ? [] : [{ ...r, line }];
+			});
+			const last = numbered.at(-1);
+			if (!last) return { problem: "Select lines of one side to ask about them." };
+			const before = numbered.slice(0, -1).reduce((sum, r) => sum + r.text.length + 1, 0);
+			const part: [number, number] = [numbered[0].span[0], before + last.span[1]];
+			return model.anchor(view, side, await target.sideLines(side), numbered[0].line, last.line, part);
+		}
+		function diffRow({ row, text }: SelectedRow): ProjectDiffRow {
+			const kind = (row.getAttribute("data-kind") ?? "context") as ProjectDiffRow["kind"];
+			return { kind, old: lineOn(row, "old"), new: lineOn(row, "new"), text } as ProjectDiffRow;
+		}
+		async function fromSelection(comment: boolean) {
+			const result = await selectionAnchor();
+			if (!result) return false;
+			if ("problem" in result) ctx.toast(result.problem);
+			else open(result.code, comment);
+			return true;
+		}
+		function askSelection() {
+			if (selectedRows()) {
+				void fromSelection(false);
+				return true;
+			}
+			const point = lastRow && rowPoint(lastRow.row);
+			if (!lastRow?.row.isConnected || !point) {
+				ctx.toast("Select code to ask about it.");
+				return false;
+			}
+			void startLines(lastRow.surface, point.side, point.line, point.line, false);
+			return true;
+		}
+		function askWholeItem() {
+			const changes = currentAbout()?.subject === "compare";
+			const item = button(
+				changes ? "Ask about these changes" : "Ask about this file",
+				"ask",
+				() => {
+					get("#activity").hidePopover();
+					askWhole();
+				},
+				{ className: "item" },
+			);
+			item.disabled = !currentAbout();
+			return item;
+		}
+		function askSelectionItem() {
+			const selected = !!selectedRows();
+			const item = button(
+				"Ask about the selection",
+				"quote",
+				() => {
+					get("#activity").hidePopover();
+					void fromSelection(false);
+				},
+				{ className: "item" },
+			);
+			item.disabled = !selected;
+			return item;
+		}
+
+		// Copy with location: the path and lines, then the text in a fence in the file's language.
+		function fence(text: string, language: string) {
+			const longest = Math.max(2, ...(text.match(/`+/gu) ?? []).map((run) => run.length));
+			const marks = "`".repeat(longest + 1);
+			return `${marks}${language}\n${text}\n${marks}`;
+		}
+		async function copyLocation() {
+			const result = await selectionAnchor();
+			if (!result || "problem" in result) return ctx.toast(result ? result.problem : "Select code to copy it.");
+			const language = selectedRows()?.surface.language() ?? "";
+			void ctx.hostCommand("copy", { text: `${model.label(result.code)}\n${fence(result.code.quote, language)}` });
+			ctx.toast("Copied with location");
+		}
+
+		// The selection strip: Ask, Comment and Copy with location over a selection of code.
+		function hideStrip() {
+			strip.removeAttribute("data-open");
+		}
+		function stripButton(label: string, glyph: string, run: () => void, name: string, className: string) {
+			const b = button(label, glyph, run, { className });
+			b.dataset.action = name;
+			return b;
+		}
+		function drawStrip() {
+			const selection = getSelection();
+			if (!selectedRows() || menu.isOpen() || !selection?.rangeCount) return hideStrip();
+			const rect = selection.getRangeAt(0).getBoundingClientRect(),
+				box = ctx.app.getBoundingClientRect(),
+				top = api.uiDOM.chromeBottom() - box.top;
+			if (rect.bottom < api.uiDOM.chromeBottom() || rect.top > box.bottom) return hideStrip();
+			const ask = stripButton("Ask", "spark", () => void fromSelection(false), "ask", "ask");
+			ask.dataset.tip = "Ask about the selection";
+			ask.dataset.key = "cmd+D";
+			strip.replaceChildren(
+				ask,
+				stripButton("Comment", "pen", () => void fromSelection(true), "comment", "comment"),
+				el("span", { class: "sep" }),
+				stripButton("Copy with location", "copy", () => void copyLocation(), "copy-location", "copy-selection"),
+			);
+			strip.setAttribute("data-open", "");
+			const placed = api.uiLogic.stripPlacement(
+				{
+					top: rect.top - box.top,
+					bottom: rect.bottom - box.top,
+					left: rect.left - box.left,
+					right: rect.right - box.left,
+				},
+				{ width: strip.offsetWidth, height: strip.offsetHeight },
+				{ width: box.width, height: box.height, top },
+			);
+			strip.style.left = `${placed.left}px`;
+			strip.style.top = `${placed.top}px`;
+			strip.dataset.side = placed.side;
+		}
+
+		// The context menu of code: the reader's own menu, with the actions of a selection or a line.
+		type CodeMenu = ReaderMenuPlace & {
+			surface: ProjectReviewSurface | null;
+			row: Element | null;
+			selection: boolean;
+			head: boolean;
+		};
+		const entry = (id: string, label: string, key = "", enabled = true): ReaderMenuEntry => ({
+			id,
+			label,
+			key,
+			enabled,
+		});
+		const separator: ReaderMenuEntry = { id: "", label: "", key: "", enabled: false, separator: true };
+		function inputField(target: Element) {
+			const field = target.closest<HTMLInputElement | HTMLTextAreaElement>("textarea, input");
+			if (!field || (field instanceof HTMLInputElement && !["text", "search", ""].includes(field.type))) return null;
+			return field;
+		}
+		// WebKit selects the word under a secondary click before the menu event. A click without a
+		// selection stays a click on a line.
+		let selectedBeforeClick = false;
+		const noteSelection = (event: MouseEvent) => {
+			if (event.button === 2) selectedBeforeClick = !getSelection()?.isCollapsed;
+		};
+		document.addEventListener("mousedown", noteSelection, true);
+		off.push(() => document.removeEventListener("mousedown", noteSelection, true));
+		function codeTarget(target: Element) {
+			for (const [s, body] of bodies) if (body.contains(target) && !target.closest(".code-row, button")) return s;
+			return null;
+		}
+		function describe(target: Element, x: number, y: number): CodeMenu | null {
+			const input = inputField(target);
+			const base = { point: { x, y }, input, surface: null, row: null, selection: false, head: false };
+			if (input) return base;
+			if (target.closest("#changes-head")) return { ...base, head: true, surface: surfaceOf(target) };
+			const surface = codeTarget(target);
+			if (!surface) return null;
+			if (!selectedBeforeClick) getSelection()?.removeAllRanges();
+			return { ...base, surface, row: target.closest("[data-comment-row]"), selection: !!selectedRows() };
+		}
+		function surfaceOf(target: Element) {
+			const section = target.closest("[data-for]");
+			return [...bodies.keys()].find((s) => section?.contains(bodies.get(s) ?? null)) ?? null;
+		}
+		function inputItems(c: CodeMenu) {
+			const field = c.input as HTMLInputElement | HTMLTextAreaElement;
+			const selected = (field.selectionEnd ?? 0) > (field.selectionStart ?? 0),
+				editable = !field.readOnly && !field.disabled;
+			return [
+				entry("cut", "Cut", "cmd+X", selected && editable),
+				entry("copy", "Copy", "cmd+C", selected),
+				entry("paste", "Paste", "cmd+V", editable),
+				separator,
+				entry("selectAll", "Select All", "cmd+A"),
+			];
+		}
+		function placeItems(c: CodeMenu) {
+			const files = c.surface?.view()?.subject === "file";
+			if (!files) return [entry("openFiles", "Open in Files", "option+cmd+O")];
+			const path = c.surface?.view()?.path ?? "";
+			return ctx.changedPaths().has(path) ? [entry("showChanges", "Show in Changes")] : [];
+		}
+		function wholeItem(c: CodeMenu) {
+			return c.surface?.view()?.subject === "file"
+				? entry("askFile", "Ask about This File", "cmd+option+M")
+				: entry("askChanges", "Ask about These Changes", "cmd+option+M");
+		}
+		function markItem(c: CodeMenu) {
+			const point = c.row && rowPoint(c.row);
+			const mark = c.surface && point ? markOn(c.surface, rowPoints(c.row as Element)) : null;
+			if (!mark) return [];
+			return [
+				entry(
+					mark.kind === "comment" ? "openComment" : "openQuestion",
+					mark.kind === "comment" ? "Open Comment" : "Open Question",
+				),
+			];
+		}
+		function firstItems(c: CodeMenu) {
+			if (c.selection) return [entry("ask", "Ask about This", "cmd+D"), entry("comment", "Add Comment")];
+			if (!c.row) return [wholeItem(c)];
+			return [
+				entry("askLine", "Ask about This Line", "cmd+D"),
+				entry("commentLine", "Add Comment on This Line"),
+				wholeItem(c),
+			];
+		}
+		function items(c: CodeMenu): ReaderMenuEntry[] {
+			if (c.input) return inputItems(c);
+			if (c.head) return [wholeItem(c), separator, ...placeItems(c)];
+			const copy = c.selection
+				? [separator, entry("copy", "Copy", "cmd+C"), entry("copyLocation", "Copy with Location", "cmd+option+C")]
+				: [];
+			const place = placeItems(c);
+			return [
+				...markItem(c),
+				...firstItems(c),
+				...copy,
+				separator,
+				entry("find", c.selection ? "Find Selection" : "Find…", "cmd+F"),
+				...(place.length ? [separator, ...place] : []),
+			];
+		}
+		function rowPoints(row: Element): ProjectPoint[] {
+			return (["old", "new", "file"] as const).flatMap((side) => {
+				const line = lineOn(row, side);
+				return line === undefined ? [] : [{ side, line }];
+			});
+		}
+		function replaceInput(field: HTMLInputElement | HTMLTextAreaElement, text: string, inputType: string) {
+			field.focus({ preventScroll: true });
+			field.setRangeText(text, field.selectionStart ?? 0, field.selectionEnd ?? 0, "end");
+			field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data: text }));
+		}
+		async function paste(field: HTMLInputElement | HTMLTextAreaElement) {
+			const reply = (await ctx.hostCommand("readClipboard")) as { text?: string } | undefined;
+			if (typeof reply?.text === "string") replaceInput(field, reply.text, "insertFromPaste");
+		}
+		async function runInput(id: string, field: HTMLInputElement | HTMLTextAreaElement) {
+			const selected = field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0);
+			const actions: Record<string, () => unknown> = {
+				selectAll: () => field.select(),
+				copy: () => ctx.hostCommand("copy", { text: selected }),
+				cut: () => {
+					void ctx.hostCommand("copy", { text: selected });
+					replaceInput(field, "", "deleteByCut");
+				},
+				paste: () => paste(field),
+			};
+			await actions[id]?.();
+		}
+		function lineAction(c: CodeMenu, comment: boolean) {
+			const point = c.row && rowPoint(c.row);
+			if (c.surface && point) void startLines(c.surface, point.side, point.line, point.line, comment);
+		}
+		function openPlace(c: CodeMenu) {
+			const view = c.surface?.view();
+			if (!view) return;
+			const point = c.row && rowPoint(c.row);
+			const line = c.row ? (lineOn(c.row, "new") ?? point?.line) : undefined;
+			if (view.subject === "file") void ctx.showChanges(view.path);
+			else void ctx.showFiles(view.path, line);
+		}
+		async function run(id: string, c: CodeMenu) {
+			if (c.input) return runInput(id, c.input);
+			const actions: Record<string, () => unknown> = {
+				ask: () => fromSelection(false),
+				comment: () => fromSelection(true),
+				askLine: () => lineAction(c, false),
+				commentLine: () => lineAction(c, true),
+				askFile: askWhole,
+				askChanges: askWhole,
+				openComment: () => c.surface && c.row && markOn(c.surface, rowPoints(c.row))?.open(),
+				openQuestion: () => c.surface && c.row && markOn(c.surface, rowPoints(c.row))?.open(),
+				copy: () => void ctx.hostCommand("copy", { text: getSelection()?.toString() ?? "" }),
+				copyLocation,
+				find: () => ctx.find(c.selection ? (getSelection()?.toString() ?? "") : ""),
+				openFiles: () => openPlace(c),
+				showChanges: () => openPlace(c),
+			};
+			await actions[id]?.();
+		}
+		const menu = api.createMenu<CodeMenu>({
+			app: ctx.app,
+			scrollers: [...document.querySelectorAll(".project-scroll")],
+			describe,
+			items,
+			run,
+			opened: hideStrip,
+		});
+
+		// Lines from number cells: a click or a drag starts a comment on them, as the gutter button does.
 		function dragOver(event: PointerEvent) {
 			if (!drag) return;
 			const row = (event.target as Element).closest?.("[data-comment-row]");
@@ -551,28 +887,30 @@
 			if (!state) return;
 			// A click without a drag takes the row's own side: the new side for an unchanged line.
 			const point = state.moved ? null : rowPoint(state.start);
-			if (point) void start(state.surface, point.side, point.line, point.line);
-			else void start(state.surface, state.side, state.first, state.last);
+			if (point) void startLines(state.surface, point.side, point.line, point.line, true);
+			else void startLines(state.surface, state.side, state.first, state.last, true);
 		}
-		function dragStart(surface: ProjectReviewSurface, body: HTMLElement, event: PointerEvent) {
+		function pointerDown(target: ProjectReviewSurface, body: HTMLElement, event: PointerEvent) {
+			const row = (event.target as Element).closest?.("[data-comment-row]");
+			if (row) lastRow = { surface: target, row };
 			if (event.button !== 0 || event.metaKey || event.ctrlKey) return;
 			const at = event.target instanceof Element ? cellPoint(event.target) : null;
 			if (!at) return;
 			event.preventDefault();
 			const { side, line } = at.point;
-			drag = { surface, body, side, first: line, last: line, start: at.row as HTMLElement, moved: false };
-			surface.restyle();
+			drag = { surface: target, body, side, first: line, last: line, start: at.row as HTMLElement, moved: false };
+			target.restyle();
 			window.addEventListener("pointerup", dragEnd);
 			window.addEventListener("pointercancel", dragEnd);
 		}
-		function attach(surface: ProjectReviewSurface, body: HTMLElement) {
-			surfaces.set(surface, body);
+		function attach(target: ProjectReviewSurface, body: HTMLElement) {
+			bodies.set(target, body);
 			const add = el(
 				"button",
 				{
 					type: "button",
 					class: "code-comment-add",
-					title: "Comment on this line (\u2318D)",
+					title: "Comment on this line",
 					"aria-label": "Comment on this line",
 				},
 				icon("plus"),
@@ -580,7 +918,7 @@
 			add.addEventListener("pointerdown", (event) => event.stopPropagation());
 			add.addEventListener("click", () => {
 				const point = rowPoint(add.closest("[data-comment-row]") ?? add);
-				if (point) void start(surface, point.side, point.line, point.line);
+				if (point) void startLines(target, point.side, point.line, point.line, true);
 			});
 			body.addEventListener("pointerover", (event) => {
 				dragOver(event);
@@ -589,351 +927,191 @@
 				if (cell && add.parentElement !== cell) cell.append(add);
 			});
 			body.addEventListener("pointerleave", () => add.remove());
-			body.addEventListener("pointerdown", (event) => dragStart(surface, body, event));
-		}
-		// A selection that touches only removed lines is on the old side; any other is on the new side or the file.
-		function selected(body: HTMLElement, range: Range) {
-			const rows = [...body.querySelectorAll("[data-comment-row]")].filter((row) => range.intersectsNode(row));
-			const points = rows.map(rowPoint).filter((point): point is Point => !!point);
-			if (!points.length) return null;
-			const side = points.find((point) => point.side !== "old")?.side ?? "old";
-			const lines = rows.map((row) => lineOn(row, side)).filter((line): line is number => line !== undefined);
-			return { side, first: Math.min(...lines), last: Math.max(...lines) };
-		}
-		function commentSelection() {
-			const selection = getSelection();
-			if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
-			const range = selection.getRangeAt(0),
-				inside = range.commonAncestorContainer;
-			for (const [surface, body] of surfaces) {
-				if (!body.contains(inside)) continue;
-				const chosen = selected(body, range);
-				if (!chosen) return false;
-				void start(surface, chosen.side, chosen.first, chosen.last);
-				return true;
-			}
-			return false;
+			body.addEventListener("pointerdown", (event) => pointerDown(target, body, event));
+			body.closest(".project-scroll")?.addEventListener("scroll", () => {
+				if (strip.hasAttribute("data-open")) drawStrip();
+			});
 		}
 
-		// Sending: one batch of every pending comment with the overall comment, as the document page sends.
-		function refuse(text: string) {
-			refusal = text;
-			openTray();
-		}
-		async function send() {
-			const o = owner;
-			const problem = model.sendProblem(o.pending, o.overall, live);
-			if (problem) return refuse(problem);
-			if (sending) return refuse("The review is already on its way to the conversation.");
-			const comments = o.pending.slice(),
-				overall = o.overall,
-				id = crypto.randomUUID();
-			const message: ReaderAskMessage = { requestId: id, text: plural(comments.length, "comment"), state: "sending" };
-			const thread: ReaderThread = {
-				threadId: id,
-				draft: "",
-				messages: [message],
-				comments: comments.map(({ text, code }) => ({ text, code })),
-				overall: hasText(overall) ? overall : undefined,
-			};
-			const packet = model.packet(comments, overall, o.documentKey, id);
-			const unchanged = () =>
-				!disposed &&
-				owner === o &&
-				o.overall === overall &&
-				o.pending.length === comments.length &&
-				o.pending.every((item, index) => item === comments[index]);
-			sending = true;
-			try {
-				const ready = await recovery.prepare(o, undefined, unchanged, () => commit(o, thread, message, packet));
-				if (!ready)
-					refuse(
-						"The review was not sent because the reader could not confirm its saved copy, or the comments changed. Your comments are kept. Send it again.",
-					);
-			} finally {
-				sending = false;
-			}
-		}
-		function commit(o: Owner, thread: ReaderThread, message: ReaderAskMessage, packet: Record<string, unknown>) {
-			o.pending = [];
-			o.overall = "";
-			o.threads.unshift(thread);
-			packets.set(thread, packet);
-			deliveries.set(`${message.requestId}\n${thread.threadId}`, { owner: o, thread, message });
-			refusal = "";
-			closeTray();
-			redraw();
-			void deliver(o, thread, message);
-		}
-		async function deliver(o: Owner, thread: ReaderThread, message: ReaderAskMessage) {
-			const outcome = await delivery.submit(o, thread, message);
-			if (outcome !== "attempted" && message.state === "sending") {
-				message.state = "failed";
-				message.detail =
-					outcome === "stale" ? model.notConnected : "The reader could not send the review. Send it again.";
-			}
-			if (message.state === "failed") restore(o, thread, message);
-			redraw();
-		}
-		/** A batch that the conversation did not take returns its comments to the pending batch. */
-		function restore(o: Owner, thread: ReaderThread, message: ReaderAskMessage) {
-			const index = o.threads.indexOf(thread);
-			if (index < 0) return;
-			o.threads.splice(index, 1);
-			deliveries.delete(`${message.requestId}\n${thread.threadId}`);
-			const back = (thread.comments ?? []).flatMap((c) => (c.code ? [{ text: c.text, code: c.code }] : []));
-			o.pending.unshift(...back);
-			if (!hasText(o.overall) && thread.overall) o.overall = thread.overall;
-			recovery.changed(o);
-			if (o !== owner) return;
-			refuse(`Not sent. ${message.detail || "The conversation did not accept it."} Your comments are kept.`);
-			ctx.toast("The review was not sent. Your comments are kept.");
-		}
-		function receivePrompt(value: unknown) {
-			const event = value as ReaderPromptEvent;
-			const result = delivery.update(event);
-			if (result) {
-				if (result.message.state === "failed") restore(result.owner, result.thread, result.message);
-			} else if (event.documentKey !== reviewKey || !reviewKey) return;
-			else answers.set(event.threadId.toLowerCase(), { state: event.state, detail: event.detail });
-			redraw();
-		}
-
-		// The tray: the pending comments of every file and comparison, the overall comment and Send.
-		const tray = el("div", {
-				class: "batch-tray",
-				id: "code-batch-tray",
-				role: "group",
-				"aria-label": "Pending comments",
-			}),
-			list = el("section", { class: "batch-list", id: "code-batch-list", popover: "", "aria-label": "Review" });
-		tray.hidden = true;
-		const trayCount = el("span"),
-			trayOpen = el(
-				"button",
-				{ type: "button", class: "batch-tray-open", id: "code-batch-open" },
-				icon("ask"),
-				trayCount,
-			),
-			traySend = el("button", { type: "button", class: "batch-primary", id: "code-batch-send" }, icon("send"), "Send");
-		trayOpen.setAttribute("aria-controls", list.id);
-		trayOpen.addEventListener("click", () => list.togglePopover());
-		traySend.addEventListener("click", () => void send());
-		tray.append(trayOpen, traySend);
-		const overallField = el("textarea", {
-			class: "batch-overall-field",
-			placeholder: "Direction or a perspective for every comment (optional)",
-			rows: "2",
-		}) as HTMLTextAreaElement;
-		overallField.addEventListener("input", () => {
-			owner.overall = overallField.value;
-			refusal = "";
-			recovery.changed(owner);
-			drawTray(false);
-		});
-		const listBody = el("ol", { class: "batch-list-body", role: "list" }),
-			listNote = el("div", { class: "code-tray-note" }),
-			reason = el("span", { class: "send-reason hint" }),
-			listSend = button("Send", () => void send(), "batch-primary", "send"),
-			removeAll = button("Remove all", () => clearAll(), "batch-secondary", "remove-all");
-		list.append(
-			el("h2", {}, "Review"),
-			el("label", { class: "batch-overall" }, el("span", {}, "Overall comment"), overallField),
-			listBody,
-			listNote,
-			el("div", { class: "batch-list-foot" }, removeAll, reason, listSend),
-		);
-		list.addEventListener("toggle", () => {
-			trayOpen.setAttribute("aria-expanded", String(list.matches(":popover-open")));
-			drawTray();
-		});
-		function clearAll() {
-			const count = owner.pending.length;
-			owner.pending = [];
-			owner.overall = "";
-			owner.composers = owner.composers.filter((c) => !c.editing);
-			refusal = "";
-			recovery.changed(owner);
-			closeTray();
-			redraw();
-			ctx.toast(`Removed ${plural(count, "comment")}.`);
-		}
-		async function choose(index: number) {
-			const item = owner.pending[index];
-			if (!item) return;
-			closeTray();
-			await ctx.open(item.code);
-			reveal(item.code);
-		}
-		/** Scrolls the view that shows a comment's subject to its last line, or to the top when it is outdated. */
-		function reveal(code: ReaderCodeAnchor) {
-			for (const surface of surfaces.keys()) {
-				const view = surface.view();
-				if (!view || !model.sameSubject(code, view)) continue;
-				surface.reveal(code.side, model.placed(code, view) ? code.lines[1] : null);
-			}
-		}
-		function trayItem(item: ProjectTrayGroup["items"][number]) {
-			const open = el(
-				"button",
-				{ type: "button", class: "batch-row-open batch-entry", "data-tray-index": String(item.index) },
-				el("span", { class: "batch-number" }, String(item.index + 1)),
+		// Comments on lines that changed since they were made: their lines and text above the code,
+		// with Find this text. A pending comment moves to the match he chooses; others only scroll there.
+		function outdatedItem(target: ProjectReviewSurface, mark: ReaderAskMark, code: ReaderCodeAnchor) {
+			const owner = mark.owner,
+				matches = found.get(owner),
+				text = "text" in owner ? owner.text : "";
+			const openCard = button("Open", "", () => mark.open(), { className: "batch-secondary" });
+			openCard.dataset.action = "open";
+			const find = button("Find this text", "", () => void findText(target, owner, code), {
+				className: "batch-secondary",
+			});
+			find.dataset.action = "find";
+			return el(
+				"div",
+				{ class: "code-outdated-item", "data-mark-kind": mark.kind === "comment" ? "pending" : "asked" },
 				el(
-					"span",
-					{ class: "batch-preview" },
-					el("span", { class: "batch-quote" }, [item.path, item.lines, item.side].filter(Boolean).join(", ")),
-					el("span", { class: "batch-text" }, item.text),
+					"div",
+					{ class: "code-outdated-head" },
+					el("span", { class: "code-target" }, model.label(code)),
+					el("pre", { class: "code-quote" }, code.quote || " "),
 				),
+				el("p", { class: "review-text" }, text),
+				el("div", { class: "ask-actions" }, openCard, find),
+				matches ? matchList(matches, (line) => void choose(target, mark, code, line)) : "",
 			);
-			open.addEventListener("click", () => void choose(item.index));
-			const drop = el(
-				"button",
-				{ type: "button", class: "btn-i batch-row-remove", "aria-label": `Remove comment ${item.index + 1}` },
-				icon("x"),
+		}
+		function matchList(matches: number[], pick: (line: number) => void) {
+			if (!matches.length) return el("p", { class: "code-match-none" }, "No exact match in this version.");
+			return el(
+				"div",
+				{ class: "code-matches", role: "group", "aria-label": "Matches" },
+				...matches.map((line) => {
+					const b = button(`Line ${line}`, "", () => pick(line), { className: "batch-secondary" });
+					b.dataset.matchLine = String(line);
+					return b;
+				}),
 			);
-			drop.addEventListener("click", () => {
-				const target = owner.pending[item.index];
-				if (target) remove(target);
+		}
+		async function findText(target: ProjectReviewSurface, owner: object, code: ReaderCodeAnchor) {
+			const side = model.end(code).side as ProjectLineSide;
+			found.set(owner, model.findQuote(await target.sideLines(side), model.findText(code), !!code.part));
+			changed();
+		}
+		async function choose(target: ProjectReviewSurface, mark: ReaderAskMark, code: ReaderCodeAnchor, line: number) {
+			const view = target.view();
+			const side = model.end(code).side as ProjectLineSide;
+			const pending = mark.kind === "comment" && core.session.comments.includes(mark.owner as ReaderComment);
+			if (!view || !pending) return target.reveal(side, line);
+			const result = model.reanchor(code, view, await target.sideLines(side), line);
+			if ("problem" in result) return ctx.toast(result.problem);
+			(mark.owner as ReaderComment).code = result.code;
+			(mark.owner as ReaderComment).quote = result.code.quote;
+			found.delete(mark.owner);
+			core.changed(core.session);
+			core.refresh();
+			target.reveal(side, result.code.lines[1]);
+		}
+		function outdatedSection(target: ProjectReviewSurface) {
+			const view = target.view();
+			if (!view) return null;
+			const items = core.marks().flatMap((mark) => {
+				const code = codeOf(mark.owner);
+				return code && model.sameSubject(code, view) && !model.placed(code, view)
+					? [outdatedItem(target, mark, code)]
+					: [];
 			});
-			return el("li", {}, open, drop);
-		}
-		function drawNote() {
-			const parts: Node[] = [];
-			if (refusal) parts.push(el("p", { class: "send-failure ask-refused", role: "alert" }, refusal));
-			if (warning) {
-				const { action } = warning;
-				parts.push(
-					el("p", { class: "send-failure" }, warning.text),
-					button(action.label, () => action.run(), "batch-secondary"),
-				);
-			}
-			listNote.replaceChildren(...parts);
-		}
-		/** Send waits with its reason in words; the pill shows while anything is pending. */
-		function drawControls(count: number) {
-			const problem = model.sendProblem(owner.pending, owner.overall, live),
-				empty = !count && !hasText(owner.overall);
-			tray.hidden = empty;
-			trayCount.textContent = plural(count, "comment");
-			trayOpen.setAttribute("aria-label", `Pending review: ${plural(count, "comment")}`);
-			for (const send of [traySend, listSend]) {
-				send.disabled = !!problem;
-				send.title = problem || `Send ${plural(count, "comment")}`;
-			}
-			listSend.textContent = count ? `Send ${plural(count, "comment")}` : "Send";
-			removeAll.disabled = empty;
-			reason.textContent = problem;
-			reason.hidden = !problem;
-		}
-		function drawTray(full = true) {
-			drawControls(owner.pending.length);
-			if (overallField.value !== owner.overall) overallField.value = owner.overall;
-			drawNote();
-			if (!full || !list.matches(":popover-open")) return;
-			const groups = model.tray(owner.pending);
-			listBody.replaceChildren(
-				...groups.flatMap((group) => [
-					el("li", { class: "code-tray-group" }, group.words),
-					...group.items.map(trayItem),
-				]),
-				...sentBatches(),
-			);
-		}
-		// Sent batches follow the pending comments: their open comments, then the state and the agent's reply.
-		function sentBatches() {
-			const batches = new Map<string, Sent[]>();
-			for (const item of sent().filter((s) => s.open))
-				batches.set(item.threadId, [...(batches.get(item.threadId) ?? []), item]);
-			return [...batches.values()].flatMap((items) => {
-				const answered = delivered(items[0]);
-				return [
-					el("li", { class: "code-tray-group" }, `Sent, ${plural(items.length, "comment")}`),
-					...items.sort((a, b) => a.ordinal - b.ordinal).map(sentTrayItem),
-					...(answered.length ? [el("li", { class: "code-tray-reply" }, ...answered)] : []),
-				];
-			});
-		}
-		function sentTrayItem(item: Sent) {
-			const open = el(
-				"button",
-				{ type: "button", class: "batch-row-open batch-entry", "data-sent-id": item.id },
-				el("span", { class: "batch-number" }, String(item.ordinal)),
+			if (!items.length) return null;
+			return el(
+				"section",
+				{ class: "code-outdated", "aria-label": "Comments on lines that changed" },
 				el(
-					"span",
-					{ class: "batch-preview" },
-					el("span", { class: "batch-quote" }, `${item.code.path}, ${target(item.code)}`),
-					el("span", { class: "batch-text" }, item.text),
+					"h2",
+					{},
+					items.length === 1
+						? "1 comment is on lines that changed"
+						: `${items.length} comments are on lines that changed`,
 				),
+				...items,
 			);
-			open.addEventListener("click", async () => {
-				closeTray();
-				await ctx.open(item.code);
-				reveal(item.code);
-			});
-			return el("li", {}, open);
 		}
-		function closeTray() {
-			if (list.matches(":popover-open")) list.hidePopover();
+		function placeSection(target: ProjectReviewSurface, slot: HTMLElement) {
+			const section = outdatedSection(target),
+				shown = slot.querySelector(":scope > .code-outdated");
+			if (shown && section) shown.replaceWith(section);
+			else if (shown) shown.remove();
+			else if (section) slot.prepend(section);
 		}
-		function openTray() {
-			if (!list.matches(":popover-open")) list.showPopover();
-			drawTray();
+		/** The card above the lines moves only when it changes place, so its field keeps the focus. */
+		function placeTop(target: ProjectReviewSurface, slot: HTMLElement) {
+			const top = tops.get(target) ?? el("div", { class: "code-asks" });
+			tops.set(target, top);
+			if (home?.surface !== target || home.line) {
+				top.remove();
+				return;
+			}
+			if (cardRow.parentElement !== top) top.append(cardRow);
+			if (top.parentElement !== slot) slot.append(top);
+		}
+		function outdated(target: ProjectReviewSurface, slot: HTMLElement) {
+			placeSection(target, slot);
+			placeTop(target, slot);
+		}
+		function under(target: ProjectReviewSurface, side: ProjectLineSide, from: number, to: number) {
+			if (home?.surface !== target || home.side !== side || home.line === undefined) return [];
+			return home.line >= from && home.line <= to ? [cardRow] : [];
 		}
 
+		function onSelection() {
+			drawStrip();
+		}
+		document.addEventListener("selectionchange", onSelection);
+		const startComposing = (event: Event) => {
+			composing = event.target;
+		};
+		const endComposing = () => {
+			composing = null;
+		};
+		document.addEventListener("compositionstart", startComposing, true);
+		document.addEventListener("compositionend", endComposing, true);
 		off.push(
-			host.on("promptState", receivePrompt),
-			host.on("reviewChanged", () => void saved.refresh()),
+			host.on("promptState", receiveReply),
+			() => document.removeEventListener("selectionchange", onSelection),
+			() => document.removeEventListener("compositionstart", startComposing, true),
+			() => document.removeEventListener("compositionend", endComposing, true),
 		);
-		const page = document.getElementById("app") ?? document.body;
-		page.append(tray, list);
+		const asks = () =>
+			core.session.threads
+				.filter((t) => !t.comments && t.messages.length)
+				.map((t) => ({
+					threadId: t.threadId,
+					...(t.code ? { code: clone(t.code) } : {}),
+					...(t.about ? { about: clone(t.about) } : {}),
+					messages: t.messages.map((m) => ({
+						text: m.text,
+						state: m.state,
+						...(m.detail ? { detail: m.detail } : {}),
+					})),
+				}));
 		Object.defineProperty(root, "projectReview", {
 			configurable: true,
 			value: Object.freeze({
-				pending: () => clone(owner.pending),
-				sent: () => clone([...saved.rows.values()].filter((row) => row.code)),
+				pending: () => core.session.comments.map((item) => ({ text: item.text, code: clone(item.code) })),
+				sent: () => clone([...core.rows().values()].filter((row) => row.code)),
+				asks,
+				parked: () =>
+					(core.session.parked ?? []).map((item) => ({
+						text: item.text,
+						...(item.comment?.code ? { code: clone(item.comment.code) } : {}),
+					})),
 			}),
 		});
+		core.refresh();
+		started = true;
 
 		return {
 			under,
-			picked,
+			style,
 			outdated,
-			count(path) {
-				const open = [
-					...owner.pending.map((p) => p.code),
-					...sent()
-						.filter((s) => s.open)
-						.map((s) => s.code),
-				];
-				return model.counts(open).get(path) ?? 0;
-			},
+			count: (path) => counts.get(path) ?? 0,
 			attach,
-			commentSelection,
+			askSelection,
+			askWhole,
+			close: () => core.close(),
 			show(info) {
 				const key = info.reviewKey,
-					next = info.capabilities.live === true;
-				const switched = key !== reviewKey;
+					switched = key !== reviewKey;
+				live = info.capabilities.live === true;
 				reviewKey = key;
-				live = next;
-				owner = ownerFor(key);
 				if (switched) {
-					refusal = "";
-					warning = null;
-					answers.clear();
-					sentCards.clear();
-					foundSent.clear();
+					replies.clear();
+					if (core.session.documentKey) core.leave(false);
+					core.enter(store.show(key));
 				}
-				void saved.refresh();
-				void recovery.open(owner);
-				redraw();
+				core.showOwner(core.session);
 			},
-			openTray,
 			dispose() {
-				disposed = true;
+				core.dispose();
+				menu.dispose();
 				for (const fn of off) fn();
-				saved.dispose();
-				tray.remove();
-				list.remove();
 			},
 		};
 	};

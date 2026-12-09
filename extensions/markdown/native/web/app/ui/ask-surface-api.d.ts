@@ -43,6 +43,8 @@ declare global {
 		ownerChanged: string;
 		changedWhilePreparing: string;
 		ownerChangedBefore: string;
+		/** The batch list's hint while it holds only an overall comment. */
+		batchHint: string;
 	}
 	/** A mark of a pending comment or an asked question; `owner` is the item that carries the anchor. */
 	interface ReaderAskMark {
@@ -92,6 +94,8 @@ declare global {
 		activityItems(): HTMLElement[];
 		/** Further reasons a batch cannot be sent. */
 		batchProblem?(owner: ReaderAskDocument): string;
+		/** Why Send waits whatever the batch holds, such as a missing conversation; "" when it can send. */
+		blocked?(): string;
 		/** The surface's changes made in a thread: their count and the actions on them. */
 		changes?(thread: ReaderThread): { count: number; actions: HTMLElement | null };
 		/** A card opens. */
@@ -110,6 +114,8 @@ declare global {
 	/** The shared Ask card as a surface drives it. */
 	interface ReaderAskCore {
 		readonly session: ReaderAskDocument;
+		/** The saved comments of the shown owner. */
+		rows(): ReadonlyMap<string, ReaderReviewComment>;
 		/** Makes an owner the shown one. */
 		enter(owner: ReaderAskDocument): void;
 		/** Leaves the shown owner; `carry` keeps focus and open lists for a carried batch. */
