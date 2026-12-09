@@ -21,6 +21,7 @@ struct SourceVerification {
         var keep: [NSWindow] = []
         PlaceLineProbe.findings = []
         SourceLayerProbe.reset()
+        OverflowProbe.start(mode: "source-check", images: images)
         do {
             if let images { try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true) }
             let store = try VerifyStore(root: workspace.appendingPathComponent("store"))
@@ -41,6 +42,7 @@ struct SourceVerification {
         for window in keep { window.close() }
         checks.append(PlaceLineProbe.check)
         checks.append(SourceLayerProbe.check)
+        checks.append(OverflowProbe.finish())
         let pass = checks.allSatisfy(\.pass)
         CheckRunner.emit(["pass": pass, "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
                           "checks": checks.map(\.json)], to: output)
@@ -824,10 +826,17 @@ enum PlaceLineProbe {
 
     static var findings: [Finding] = []
 
-    /// Probes the place line of a page. `narrowName` names the file of a state where the line is
-    /// too narrow for the last two components.
+    /// Probes the place line of a page, then runs the overflow grid on the same state.
+    /// `narrowName` names the file of a state where the line is too narrow for the last two
+    /// components.
     @discardableResult
     static func run(_ view: WKWebView, _ label: String, narrowName: String? = nil) async -> Finding {
+        let finding = await probe(view, label, narrowName: narrowName)
+        await OverflowProbe.run(view, label)
+        return finding
+    }
+
+    private static func probe(_ view: WKWebView, _ label: String, narrowName: String?) async -> Finding {
         _ = try? await view.callAsyncJavaScript(CheckRunner.settleFrame, arguments: [:], in: nil, contentWorld: .page)
         guard let value = (try? await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any] else {
             let finding = Finding(label: label, shown: false, pass: narrowName == nil, values: "place line not shown")

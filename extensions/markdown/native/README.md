@@ -209,7 +209,7 @@ Check modes use the bundled page, a private pasteboard and in-memory reading sta
 A missing bundled page is a failure, not a substitute interface.
 
 ```text
-MarkdownReader --verify [--out report.json] [--only <check name>]
+MarkdownReader --verify [--out report.json] [--only <check name>] [--images <directory>]
 MarkdownReader --source-check [--out report.json] [--images <directory>]
 MarkdownReader --project-check [--out report.json] [--images <directory>]
 MarkdownReader --project-check --launch-file <cases.json> [--out report.json]
@@ -236,6 +236,20 @@ MarkdownReader --ask-check --store <store directory> --text <question> [--second
   chosen in the comparison picker, and the changed-file list of a 50,000-file checkout,
   whose seconds the report records under `measurements`. `--images <directory>` saves PNGs
   at 820 and 420 px, light and Frappé.
+- Each of `--verify`, `--source-check` and `--project-check` ends with one `overflow-grid`
+  check. At every state the mode visits (each capture and named step; for `--verify`, each
+  check's pages as the check leaves them), it sets the window's content width to 360, 420,
+  560, 820 and 1175 px and the page zoom to 0.75, 1, 1.5, 2 and 3, wherever width ÷ level
+  is at least 280 px, and measures each combination. It fails when the page or a surface
+  scroller scrolls sideways (code views, wide tables and the file and diff views excepted),
+  when a visible element reaches past the right edge or is cut by a clipping ancestor
+  (text that elides by design passes while a tree or changed-file row keeps its file name
+  and the place line keeps the file name), or when bar controls overlap or leave the bar.
+  Below 280 px of effective width the page may scroll sideways as a whole. Each failure
+  records the mode, state, width, level, selector and measure. With `--images`, the grid
+  writes `zoom-<surface>-<width>-<level>.png`: the worst failing combination of each
+  surface, or 420 px at 2× and 820 px at 1.5× for a surface without failures, and every
+  failure in `overflow-grid-<mode>.json`.
 - `--project-check --launch-file` checks the launch contract end to end. The file is
   `{"cases": [{"name", "argv", "expect": {"view", "path"?, "compareKind"?, "placeState"?}}]}`,
   where `argv` is the whole argument list after the binary path, as a caller builds it.

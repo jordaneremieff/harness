@@ -47,8 +47,9 @@ enum LaunchMode {
     /// `answer` names a Markdown file: the export asks about the document and shows that file's text
     /// as the agent's answer in the Ask card.
     case exportImage(input: String, output: String, width: Double, maxHeight: Double, appearance: String?, textSize: Int?, review: String?, darkTheme: String?, click: String?, answer: String?)
-    /// Runs the fixed WebKit checks and prints one JSON report.
-    case verify(output: String?, only: String?)
+    /// Runs the fixed WebKit checks and prints one JSON report. `images` names a directory for
+    /// the overflow grid's captures.
+    case verify(output: String?, only: String?, images: String?)
     /// Runs the Read and Source journey with real events and writes one JSON report. `images`
     /// names a directory for PNG captures of the real page at each step.
     case sourceCheck(output: String?, images: String?)
@@ -147,7 +148,7 @@ enum LaunchMode {
             guard let seconds, seconds > 0, seconds <= 600 else { return .usage(usage) }
             return .askCheck(store: store, document: document, text: text, seconds: seconds, output: options["out"])
         case "--verify":
-            return .verify(output: options["out"], only: options["only"])
+            return .verify(output: options["out"], only: options["only"], images: options["images"])
         case "--source-check":
             guard Set(options.keys).isSubset(of: ["out", "images"]), positional.isEmpty else {
                 return .usage("--source-check [--out report.json] [--images <directory>]")
