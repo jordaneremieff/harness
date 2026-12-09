@@ -254,6 +254,8 @@ Pi draws assistant text: `renderShell: "self"`, then `Markdown(note,
 outputPad, 0, getMarkdownTheme())` with no default style, so Pi's blank row
 and the note match an assistant text block. The row has no tool name,
 outcome line, background, facts or expansion hint, and nothing to expand.
+Pi does not give extensions the configured `markdown.codeBlockIndent`, so a
+code block in a note uses the default indent.
 
 The call slot draws the note from the call arguments while it streams and
 after the result arrives. The result slot draws nothing, with two
