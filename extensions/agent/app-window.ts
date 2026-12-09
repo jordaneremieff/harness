@@ -7,7 +7,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /** Where the window opens: the list of agents, creation, or one agent's page. */
 /** Sheets a route may open on an agent's page. */
@@ -84,28 +84,45 @@ export function handRoute(agentDir: string, owner: string, route: AppRoute): "ha
 	return "absent";
 }
 
+/** How long a window waits for its directory watch to report its first change before it records itself anyway. */
+const WATCH_READY_MS = 2000;
+
 /**
  * The backend's side: record this window, take a route left for it, and pass each later route to
- * `onRoute` as the directory watch reports it. `close` stops the watch and removes the presence
- * file while it still names this process.
+ * `onRoute` as the directory watch reports it. The window records itself only after the watch has
+ * reported a change of its own, so a route handed to a recorded window always reaches the watch.
+ * `close` stops the watch and removes the presence file while it still names this process.
  */
-export function claimWindow(
+export async function claimWindow(
 	agentDir: string,
 	owner: string,
 	onRoute: (route: AppRoute) => void,
 	pid = process.pid,
-): { readonly initial?: AppRoute; close(): void } {
+): Promise<{ readonly initial?: AppRoute; close(): void }> {
 	const files = windowFiles(agentDir, owner);
 	mkdirSync(files.directory, { recursive: true, mode: 0o700 });
-	writeAtomic(files.presence, { pid });
-	const initial = takeRoute(files.route);
-	const name = files.route.slice(files.directory.length + 1);
+	const route = basename(files.route);
+	const probe = `${files.presence}.${pid}.watch`;
+	let ready = () => {};
+	const watching = new Promise<void>((resolve) => {
+		ready = resolve;
+	});
+	let present = false;
 	const watcher = watch(files.directory, { persistent: false }, (_event, changed) => {
-		if (changed !== null && changed !== name) return;
-		const route = takeRoute(files.route);
-		if (route) onRoute(route);
+		if (changed === basename(probe)) ready();
+		if (!present || (changed !== null && changed !== route)) return;
+		const next = takeRoute(files.route);
+		if (next) onRoute(next);
 	});
 	watcher.on("error", () => {});
+	writeFileSync(probe, "", { mode: 0o600 });
+	const timer = setTimeout(ready, WATCH_READY_MS);
+	await watching;
+	clearTimeout(timer);
+	rmSync(probe, { force: true });
+	writeAtomic(files.presence, { pid });
+	present = true;
+	const initial = takeRoute(files.route);
 	return {
 		...(initial ? { initial } : {}),
 		close() {

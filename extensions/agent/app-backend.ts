@@ -146,7 +146,7 @@ async function run(args: readonly string[]): Promise<void> {
 		readLineage: (id) => manager.status(id),
 		emit: (view) => session.roster(view),
 	});
-	const window = claimWindow(agentDir, owner, (route) => session.route(route));
+	const window = await claimWindow(agentDir, owner, (route) => session.route(route));
 	const session: InstanceType<typeof AppSession> = new AppSession({
 		controller,
 		creation,

@@ -24,11 +24,11 @@ it("each opening session has its own files in the Agent directory's own state", 
 	assert.notEqual(one.route, two.route);
 });
 
-it("without a live window the route waits for the window that opens, which takes it once", (t) => {
+it("without a live window the route waits for the window that opens, which takes it once", async (t) => {
 	const dir = temporary();
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	assert.equal(handRoute(dir, "owner", { view: "new" }), "absent");
-	const window = claimWindow(dir, "owner", () => assert.fail("the first route is not a later route"));
+	const window = await claimWindow(dir, "owner", () => assert.fail("the first route is not a later route"));
 	t.after(() => window.close());
 	assert.deepEqual(window.initial, { view: "new" });
 	assert.equal(existsSync(windowFiles(dir, "owner").route), false, "the route is taken once");
@@ -39,7 +39,7 @@ it("a second /agent hands its route to the open window through the directory wat
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const routes: AppRoute[] = [];
 	let arrived = () => {};
-	const window = claimWindow(dir, "owner", (route) => {
+	const window = await claimWindow(dir, "owner", (route) => {
 		routes.push(route);
 		arrived();
 	});
@@ -54,10 +54,10 @@ it("a second /agent hands its route to the open window through the directory wat
 	assert.equal(handRoute(dir, "other-owner", { view: "agents" }), "absent", "another session's window is not this one");
 });
 
-it("a presence file whose process is not alive counts as absent and is removed", (t) => {
+it("a presence file whose process is not alive counts as absent and is removed", async (t) => {
 	const dir = temporary();
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	const window = claimWindow(dir, "owner", () => {}, 2 ** 31 - 2);
+	const window = await claimWindow(dir, "owner", () => {}, 2 ** 31 - 2);
 	window.close();
 	const files = windowFiles(dir, "owner");
 	writeFileSync(files.presence, JSON.stringify({ pid: 2 ** 31 - 2 }));
@@ -65,12 +65,12 @@ it("a presence file whose process is not alive counts as absent and is removed",
 	assert.equal(existsSync(files.presence), false);
 });
 
-it("closing removes the presence file only while it still names this window", (t) => {
+it("closing removes the presence file only while it still names this window", async (t) => {
 	const dir = temporary();
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const files = windowFiles(dir, "owner");
-	const first = claimWindow(dir, "owner", () => {});
-	const second = claimWindow(dir, "owner", () => {}, process.pid + 1);
+	const first = await claimWindow(dir, "owner", () => {});
+	const second = await claimWindow(dir, "owner", () => {}, process.pid + 1);
 	first.close();
 	assert.equal(JSON.parse(readFileSync(files.presence, "utf8")).pid, process.pid + 1, "a newer window keeps its file");
 	second.close();
