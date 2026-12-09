@@ -642,7 +642,14 @@
     #app[data-find] .bar :is(.status[data-state="saved"],.history-controls,#b-ask) { display:none; }
   }
   @media (width < 420px) {
-    #app[data-find] .bar :is(#b-outline,#b-edit) { display:none; }
+    #app[data-find] .bar :is(#b-outline,#b-edit,#b-back) { display:none; }
+  }
+  /* Find keeps its controls and count in the narrowest bar: smaller buttons, a tighter field. */
+  @media (width < 360px) {
+    .find > .btn-i { width:var(--ctl-s); }
+    .find .field { padding-inline:6px; gap:4px; }
+    .find .field input { min-width:24px; }
+    .find .field .count { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   }
 }
 
