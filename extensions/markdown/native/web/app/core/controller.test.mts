@@ -254,8 +254,8 @@ function nativeController() {
 
 test("the native entry refuses replacements until marked text and each submitted edit settle", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
-	const first = { ...api.fixtures.document("abc"), v: 2, type: "document" },
-		second = { ...api.fixtures.document("next"), v: 2, type: "document", chrome: "window" };
+	const first = { ...api.fixtures.document("abc"), v: 3, type: "document" },
+		second = { ...api.fixtures.document("next"), v: 3, type: "document", chrome: "window" };
 	assert.equal(host.receive(first), true);
 	let installed = 0;
 	c.on("document", () => installed++);
@@ -272,7 +272,7 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(c.compositionTarget, null);
 	assert.equal(host.receive(second), false);
 	const ack = {
-		v: 2,
+		v: 3,
 		type: "ack",
 		presentation: first.presentation,
 		generation: 1,
@@ -287,7 +287,7 @@ test("the native entry refuses replacements until marked text and each submitted
 	assert.equal(installed, 0);
 	assert.equal(
 		host.receive({
-			v: 2,
+			v: 3,
 			type: "refused",
 			presentation: first.presentation,
 			generation: 2,
@@ -307,10 +307,10 @@ test("the native entry refuses replacements until marked text and each submitted
 
 test("Save As changes only the destination, even during composition and outstanding edits", () => {
 	const { clock, field, api, sent, host, c } = nativeController();
-	const first = { ...api.fixtures.document("abc"), v: 2, type: "document" };
+	const first = { ...api.fixtures.document("abc"), v: 3, type: "document" };
 	const meta = { ...first.meta, title: "New file", kind: "localFile", documentKey: "new-file" };
 	const change = {
-		v: 2,
+		v: 3,
 		type: "documentMetadata",
 		presentation: first.presentation,
 		previousDocumentKey: first.meta.documentKey,
@@ -347,7 +347,7 @@ test("Save As changes only the destination, even during composition and outstand
 	clock.advance(100);
 	assert.equal(sent.findLast((m) => m.type === "state")?.editingPending, true);
 	const ack = {
-		v: 2,
+		v: 3,
 		type: "ack",
 		presentation: first.presentation,
 		generation: 1,
@@ -485,11 +485,18 @@ test("settings patches preserve history and never echo to the host", () => {
 		settings = patch;
 	});
 	assert.equal(
-		host.emit("command", { name: "applySettings", args: { textSize: 1.2, codeWrap: false, appearance: "dark" } }),
+		host.emit("command", {
+			name: "applySettings",
+			args: { zoom: { level: 1.2, canIn: true, canOut: true }, codeWrap: false, appearance: "dark" },
+		}),
 		true,
 	);
-	assert.deepEqual(plain(settings), { textSize: 1.2, codeWrap: false, appearance: "dark" });
-	assert.deepEqual(plain(c.payload?.settings.textSizeSteps), [0.8, 0.9, 1, 1.1, 1.2, 1.4]);
+	assert.deepEqual(plain(settings), {
+		zoom: { level: 1.2, canIn: true, canOut: true },
+		codeWrap: false,
+		appearance: "dark",
+	});
+	assert.deepEqual(plain(c.payload?.settings.outlineWidth), 240);
 	assert.equal(c.payload?.settings.appearance, "dark");
 	assert.equal(c.doc, doc);
 	assert.equal(JSON.stringify(c.doc?.records), records);

@@ -32,8 +32,7 @@
 			imageIndex = 0,
 			openIndex = 0,
 			items: ({ row: Row } | { heading: ReaderHeading })[] = [],
-			zoom = 1,
-			textSizeSteps = [1];
+			zoom: ReaderZoom = { level: 1, canIn: true, canOut: true };
 		const off: (() => void)[] = [];
 		function item(label: string, image: string, run: () => void, key = "", attributes: Record<string, string> = {}) {
 			const b = button(
@@ -68,26 +67,14 @@
 		}
 		menu.addEventListener("keydown", menuKeys);
 		off.push(() => menu.removeEventListener("keydown", menuKeys));
-		function positiveNumber(value: unknown): value is number {
-			return typeof value === "number" && Number.isFinite(value) && value > 0;
-		}
-		function applyTextSize(value: unknown) {
-			zoom = positiveNumber(value) ? value : 1;
-			document.documentElement.style.setProperty("--zoom", String(zoom));
-		}
 		function applySettings(patch: Record<string, unknown>) {
-			if (Array.isArray(patch.textSizeSteps)) textSizeSteps = patch.textSizeSteps.filter(positiveNumber);
-			if ("textSize" in patch) applyTextSize(patch.textSize);
+			if (patch.zoom) {
+				zoom = patch.zoom as ReaderZoom;
+				api.uiDOM.showZoom(panel, zoom);
+			}
 			if (typeof patch.appearance === "string") document.documentElement.dataset.theme = patch.appearance;
 			if (typeof patch.darkTheme === "string") document.documentElement.dataset.dark = patch.darkTheme;
 			if (typeof patch.codeWrap === "boolean") app.toggleAttribute("data-wrap", patch.codeWrap);
-		}
-		function size(direction: number | null) {
-			zoom = api.uiLogic.zoomStep(zoom, textSizeSteps, direction);
-			applySettings({ textSize: zoom });
-			void ctx.hostCommand("saveSettings", { patch: { textSize: zoom } });
-			ctx.toast(`Text size ${Math.round(zoom * 100)}%`);
-			views.appearance();
 		}
 		function openRow(row: Row) {
 			palette.close();
@@ -633,14 +620,6 @@
 					b.addEventListener("click", () => save({ darkTheme: flavour }));
 					flavours.append(b);
 				}
-				const out = el("output", {}, `${Math.round(zoom * 100)}%`),
-					stepper = el(
-						"span",
-						{ class: "stepper" },
-						button("Smaller text", "minus", () => size(-1), { iconOnly: true }),
-						out,
-						button("Bigger text", "plus", () => size(1), { iconOnly: true }),
-					);
 				const wrap = el("input", { type: "checkbox", class: "switch", id: "set-wrap" });
 				wrap.checked = app.hasAttribute("data-wrap");
 				wrap.addEventListener("change", () => {
@@ -652,7 +631,7 @@
 					section("Dark theme", flavours, el("p", { class: "set-note" }, "Light appearance uses Latte.")),
 					section(
 						"Text",
-						el("div", { class: "row" }, el("span", { class: "lbl" }, "Size"), stepper),
+						api.uiDOM.zoomRow(zoom, (step) => void ctx.hostCommand("zoom", { step })),
 						el("label", { class: "row", for: "set-wrap" }, el("span", { class: "lbl" }, "Wrap code lines"), wrap),
 					),
 				);
@@ -739,9 +718,6 @@
 				navigation.refreshFind();
 				return true;
 			},
-			textZoom(delta) {
-				size(delta);
-			},
 			imageZoom(mode) {
 				if (kind !== "image") return;
 				imageMode = mode;
@@ -756,12 +732,13 @@
 		off.push(
 			controller.on("document", (payload) => {
 				views.close();
-				applySettings({ textSize: 1, textSizeSteps: [1], ...payload.settings });
+				applySettings(payload.settings);
 				views.appearance();
 			}),
 			controller.on("settings", (patch) => {
 				applySettings(patch);
-				views.appearance();
+				// A zoom step changes the zoom row in place, so the control that asked for it keeps the focus.
+				if (Object.keys(patch).some((key) => key !== "zoom")) views.appearance();
 			}),
 		);
 		const toggle = (event: Event) => {

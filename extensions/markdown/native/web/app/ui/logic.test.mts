@@ -236,13 +236,13 @@ test("the mirrored Mac keys select one command for each context", () => {
 		["e", "showSource"],
 		["s", "save"],
 		["g", "findNext"],
-		["=", "zoomIn"],
-		["-", "zoomOut"],
-		["0", "zoomReset"],
 		["[", "back"],
 		["]", "forward"],
 	])
 		assert.equal(key(keyName)?.name, name);
+	// The zoom keys belong to the View menu of the native shell; the page takes none of them.
+	for (const keyName of ["=", "+", "-", "0"]) assert.equal(key(keyName), null, keyName);
+	assert.equal(key("+", { shiftKey: true }), null);
 	assert.equal(key("g", { shiftKey: true })?.name, "findPrevious");
 	assert.equal(key("f", { altKey: true })?.name, "replace");
 	assert.equal(key("s", { ctrlKey: true })?.name, "toggleOutline");
@@ -274,17 +274,6 @@ test("composition and ordinary text controls retain their editing keys", () => {
 	assert.equal(key("f", {}, true)?.name, "find");
 	assert.equal(key("q"), null);
 	assert.equal(key("x", { metaKey: false }), null);
-});
-
-test("text zoom follows host steps and resets to the base size", () => {
-	const steps = [0.8125, 0.875, 0.9375, 1, 1.0625, 1.125, 1.25, 1.375, 1.5, 1.6875];
-	assert.equal(logic.zoomStep(1, steps, 1), 1.0625);
-	assert.equal(logic.zoomStep(1, steps, -1), 0.9375);
-	assert.equal(logic.zoomStep(1.6875, steps, 1), 1.6875);
-	assert.equal(logic.zoomStep(0.8125, steps, -1), 0.8125);
-	assert.equal(logic.zoomStep(1.5, steps, null), 1);
-	assert.equal(logic.zoomStep(1, [], 1), 1);
-	assert.equal(logic.zoomStep(1, [NaN, 0, -1, 1, 1.25], 1), 1.25);
 });
 
 test("prompt progress cannot regress or resubmit an unknown admission", () => {

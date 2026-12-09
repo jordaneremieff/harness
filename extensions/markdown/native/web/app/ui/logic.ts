@@ -20,11 +20,6 @@
 					e: "showSource",
 					"alt:u": "showSource",
 					s: "save",
-					"=": "zoomIn",
-					"+": "zoomIn",
-					"shift:+": "zoomIn",
-					"-": "zoomOut",
-					"0": "zoomReset",
 					"[": "back",
 					"]": "forward",
 					"ctrl:s": "toggleOutline",
@@ -125,12 +120,6 @@
 		if (edit.start < span.start || edit.end > span.end || source.slice(edit.start, edit.end) !== edit.newText)
 			return null;
 		return { prefix: source.slice(span.start, edit.start), suffix: source.slice(edit.end, span.end) };
-	}
-	function zoomStep(current: number, steps: readonly number[], direction: number | null) {
-		if (direction === null) return 1;
-		const valid = steps.filter((step) => Number.isFinite(step) && step > 0);
-		if (direction > 0) return valid.find((step) => step > current) ?? valid.at(-1) ?? 1;
-		return valid.findLast((step) => step < current) ?? valid[0] ?? 1;
 	}
 	// Prefer a side that fits the card. Cover the anchor if neither side has room for the controls.
 	// The pane bounds exclude the bar and any space reserved for the batch tray.
@@ -441,7 +430,6 @@
 		contextMenuItems,
 		menuPlacement,
 		cardPlacement,
-		zoomStep,
 		changeContext,
 		keyCommand,
 		promptTransition,

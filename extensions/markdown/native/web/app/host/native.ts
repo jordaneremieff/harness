@@ -142,7 +142,7 @@
 	}
 	// The version of the envelope that the page and the native shell both speak. Each half refuses
 	// every other version, so a page and an executable from different installs never mix.
-	const ENVELOPE = 2;
+	const ENVELOPE = 3;
 	// An envelope of another version: the page and the native shell came from different installs.
 	function otherVersion(value: unknown) {
 		const v = value && typeof value === "object" ? (value as Fields).v : undefined;
@@ -217,27 +217,18 @@
 			keys.add(b.key);
 		}
 	}
-	function multiplier(value: unknown): value is number {
-		return typeof value === "number" && Number.isFinite(value) && value > 0;
-	}
-	function sizeSteps(value: unknown) {
-		return (
-			Array.isArray(value) &&
-			value.length > 0 &&
-			value.every((step, index) => multiplier(step) && (index === 0 || step > value[index - 1]))
-		);
+	// The page zoom of the web view: its level as a fraction (1 is 100%) and whether a step either way remains.
+	function zoom(value: unknown) {
+		const z = object(value);
+		keys(z, ["level", "canIn", "canOut"]);
+		return number(z.level) && (z.level as number) > 0 && typeof z.canIn === "boolean" && typeof z.canOut === "boolean";
 	}
 	function settings(value: unknown, complete = false) {
 		const s = object(value);
 		if (complete)
-			ensure(
-				["textSize", "textSizeSteps", "codeWrap", "appearance", "outlineWidth", "outlineOpen"].every(
-					(key) => s[key] !== undefined,
-				),
-			);
+			ensure(["zoom", "codeWrap", "appearance", "outlineWidth", "outlineOpen"].every((key) => s[key] !== undefined));
 		ensure(
-			optional(s.textSize, multiplier) &&
-				optional(s.textSizeSteps, sizeSteps) &&
+			optional(s.zoom, zoom) &&
 				optional(s.codeWrap, (v) => typeof v === "boolean") &&
 				optional(s.appearance, (v) => one(v, ["system", "light", "dark"])) &&
 				optional(s.darkTheme, (v) => one(v, ["frappe", "macchiato", "mocha"])),
@@ -327,9 +318,6 @@
 		"findNext",
 		"findPrevious",
 		"replace",
-		"zoomIn",
-		"zoomOut",
-		"zoomReset",
 		"toggleOutline",
 		"askSelection",
 		"askDocument",
@@ -447,6 +435,7 @@
 		"pickImage",
 		"newDraft",
 		"saveSettings",
+		"zoom",
 		"chooseStore",
 		"readClipboard",
 		"setReviewComment",
@@ -488,7 +477,15 @@
 			ensure(integer(a.generation));
 			range(a.range);
 		},
-		saveSettings: (a) => settings(a.patch),
+		// The page zoom never changes through saved settings: the host owns it, and Zoom asks it for a step.
+		saveSettings(a) {
+			settings(a.patch);
+			ensure(object(a.patch).zoom === undefined);
+		},
+		zoom(a) {
+			keys(a, ["step"]);
+			ensure(one(a.step, [1, -1, 0]));
+		},
 	};
 	function query(m: Fields) {
 		ensure(one(m.kind, ["review", "reviewComments", "reviewDraft", "details", "image", "library", "markdown"]));
@@ -732,16 +729,21 @@
 		ensure(optional(m.status, (v) => one(v, ["saved", "clean", "conflict", "failed"])));
 		ensure(optional(m.message, (v) => string(v, 8192, true)) && optional(m.revision, revision));
 	}
-	function commandReply(m: Fields, fields: Fields) {
-		if (fields.name === "setReviewDraft") return reviewDraftReceipt(m, fields);
-		if (fields.name === "save") validateSaveReceipt(m);
-		if (fields.name === "setReviewComment") commentReceipt(m);
-		if (fields.name === "pickImage") imageReply(m);
-		if (fields.name === "readClipboard") clipboardText(m);
-		if (fields.name === "chooseStore") {
+	const commandReplies: Record<string, (m: Fields, fields: Fields) => void> = {
+		setReviewDraft: reviewDraftReceipt,
+		save: (m) => validateSaveReceipt(m),
+		setReviewComment: (m) => commentReceipt(m),
+		pickImage: (m) => imageReply(m),
+		readClipboard: (m) => clipboardText(m),
+		zoom: (m) => ensure(m.status === "ok"),
+		chooseStore(m) {
 			ensure(typeof m.changed === "boolean");
 			if (m.store !== undefined) store(m.store);
-		}
+		},
+	};
+	function commandReply(m: Fields, fields: Fields) {
+		const name = String(fields.name);
+		if (Object.hasOwn(commandReplies, name)) commandReplies[name](m, fields);
 	}
 	function commentReceipt(m: Fields) {
 		const message = optional(m.message, (v) => string(v, 8192));

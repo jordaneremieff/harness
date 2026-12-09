@@ -178,9 +178,51 @@
 		setText(dir, shownDir);
 		setText(tail, shownName);
 	}
+	// The zoom row of the text and appearance panel: Smaller, the level, Bigger. The host owns the
+	// page zoom; each control asks it for one step, and the row shows the state that the host reports.
+	function zoomRow(state: ReaderZoom, step: (step: 1 | -1 | 0) => void) {
+		const control = (role: string, label: string, key: string, value: 1 | -1 | 0, content: Node | string) => {
+			const b = element(
+				"button",
+				{ type: "button", "data-role": role, title: `${label} (${key})`, "aria-label": label },
+				content,
+			);
+			b.addEventListener("click", () => step(value));
+			return b;
+		};
+		const row = element(
+			"div",
+			{ class: "row zoom-row" },
+			element("span", { class: "lbl" }, "Zoom"),
+			element(
+				"span",
+				{ class: "stepper", role: "group", "aria-label": "Zoom" },
+				control("zoom-out", "Smaller Text", "⌘−", -1, icon("minus")),
+				control("zoom-level", "Default Text Size", "⌘0", 0, ""),
+				control("zoom-in", "Bigger Text", "⌘=", 1, icon("plus")),
+			),
+		);
+		showZoom(row, state);
+		return row;
+	}
+	function showZoom(root: ParentNode, state: ReaderZoom) {
+		const part = (role: string) => root.querySelector<HTMLButtonElement>(`[data-role="${role}"]`);
+		const level = part("zoom-level"),
+			smaller = part("zoom-out"),
+			bigger = part("zoom-in");
+		if (level) {
+			const percent = `${Math.round(state.level * 100)}%`;
+			setText(level, percent);
+			level.setAttribute("aria-label", `Zoom ${percent}, Default Text Size`);
+		}
+		if (smaller) smaller.disabled = !state.canOut;
+		if (bigger) bigger.disabled = !state.canIn;
+	}
 	api.uiDOM = {
 		keys,
 		fitPath,
+		zoomRow,
+		showZoom,
 		element,
 		icon,
 		button,

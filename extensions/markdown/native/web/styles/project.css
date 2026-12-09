@@ -229,7 +229,7 @@
   .file-state p { margin: 0; }
 
   /* Lines: a number column that a selection skips, an optional sign column, and the text. */
-  .code { font: 400 calc(13px * var(--zoom)) / 1.6 var(--mono); color: var(--ink); padding: 8px 0 45vh; font-variant-ligatures: none; tab-size: 4; }
+  .code { font: 400 13px / 1.6 var(--mono); color: var(--ink); padding: 8px 0 45vh; font-variant-ligatures: none; tab-size: 4; }
   /* Unwrapped, every row takes the width of the widest, so a tint spans the whole row. */
   .code { width: max-content; min-width: 100%; }
   #app[data-wrap] .code { width: auto; }

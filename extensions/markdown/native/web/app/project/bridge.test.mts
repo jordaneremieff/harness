@@ -8,7 +8,7 @@ function bridge() {
 	return scripts(["app/host/native.ts"]).reader as ReaderNamespace;
 }
 const project = (fields: Record<string, unknown> = {}) => ({
-	v: 2,
+	v: 3,
 	type: "project",
 	subject: { root: "/srv/p", view: "files", path: "src/a.ts", line: 3 },
 	title: "p",
@@ -28,7 +28,7 @@ test("project and projectNavigate carry a checked subject", () => {
 		}),
 	);
 	b.native({
-		v: 2,
+		v: 3,
 		type: "projectNavigate",
 		subject: { root: "/srv/p", view: "changes", compare: { kind: "branch", base: "main", head: "x" } },
 	});
@@ -86,7 +86,7 @@ test("page requests for a project are closed shapes", () => {
 		{ type: "command", name: "openFolder", args: {} },
 		{ type: "command", name: "openProject", args: { root: "/srv/q" } },
 	];
-	for (const fields of ok) b.page({ v: 2, id: "r1", ...fields });
+	for (const fields of ok) b.page({ v: 3, id: "r1", ...fields });
 	const bad = [
 		{ type: "projectTree", extra: 1 },
 		{ type: "projectFile", path: "../x" },
@@ -105,12 +105,12 @@ test("page requests for a project are closed shapes", () => {
 		{ type: "command", name: "openProject", args: { root: "relative" } },
 		{ type: "command", name: "openFolder", args: { root: "/x" } },
 	];
-	for (const fields of bad) assert.throws(() => b.page({ v: 2, id: "r1", ...fields }), JSON.stringify(fields));
+	for (const fields of bad) assert.throws(() => b.page({ v: 3, id: "r1", ...fields }), JSON.stringify(fields));
 });
 
 async function answer(type: string, fields: Record<string, unknown>, replyFields: Record<string, unknown>) {
 	const api = bridge(),
-		host = api.createNativeHost((m) => ({ v: 2, type: "reply", id: m.id, ok: true, ...replyFields }));
+		host = api.createNativeHost((m) => ({ v: 3, type: "reply", id: m.id, ok: true, ...replyFields }));
 	try {
 		return (await host.request(type, fields)) as Record<string, unknown>;
 	} finally {
@@ -259,10 +259,10 @@ test("new files, unavailable objects and the way back to a project validate", as
 		{ rows: [], hunks: [], language: "", oldDigest: "", newDigest: DIGEST, state: "unavailable" },
 	);
 	const { bridge: b } = bridge();
-	b.page({ v: 2, id: "r1", type: "command", name: "back", args: {} });
-	assert.throws(() => b.page({ v: 2, id: "r1", type: "command", name: "back", args: { to: "x" } }));
+	b.page({ v: 3, id: "r1", type: "command", name: "back", args: {} });
+	assert.throws(() => b.page({ v: 3, id: "r1", type: "command", name: "back", args: { to: "x" } }));
 	const metadata = (back: unknown) => ({
-		v: 2,
+		v: 3,
 		type: "documentMetadata",
 		presentation: "p",
 		previousDocumentKey: "k",
