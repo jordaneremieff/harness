@@ -147,36 +147,64 @@ test("comparisons and places are named in words", () => {
 	assert.equal(review.label(onFile), "src/a.ts lines 1\u20132, as it is now");
 });
 
-test("counts and the tray group pending comments by path and by comparison", () => {
+test("counts take comments by path", () => {
 	const lines = numbered("a", "b", "c", "d");
-	const at = (view: ProjectReviewView, side: ProjectReviewSide, line: number, path = view.path) =>
+	const at = (view: ProjectReviewView, side: ProjectLineSide, line: number, path = view.path) =>
 		code(review.anchor({ ...view, path }, side, lines, line, line));
-	const pending: ProjectPendingComment[] = [
-		{ text: "one", code: at(diffView(), "new", 3, "src/b.ts") },
-		{ text: "two", code: at(fileView(), "file", 2) },
-		{ text: "three", code: at(diffView(), "old", 1, "src/b.ts") },
-		{ text: "four", code: at(diffView({ kind: "staged" }), "new", 1) },
-		{ text: "five", code: at(diffView(), "new", 2) },
+	const codes = [
+		at(diffView(), "new", 3, "src/b.ts"),
+		at(fileView(), "file", 2),
+		at(diffView(), "old", 1, "src/b.ts"),
+		at(diffView({ kind: "staged" }), "new", 1),
+		at(diffView(), "new", 2),
 	];
-	same([...review.counts(pending.map((p) => p.code))].sort(), [
+	same([...review.counts(codes)].sort(), [
 		["src/a.ts", 3],
 		["src/b.ts", 2],
 	]);
-	same(review.tray(pending), [
-		{
-			words: "Uncommitted",
-			items: [
-				{ index: 4, path: "src/a.ts", lines: "line 2", side: "new side", text: "five" },
-				{ index: 2, path: "src/b.ts", lines: "line 1", side: "old side", text: "three" },
-				{ index: 0, path: "src/b.ts", lines: "line 3", side: "new side", text: "one" },
-			],
-		},
-		{ words: "Files", items: [{ index: 1, path: "src/a.ts", lines: "line 2", side: "", text: "two" }] },
-		{ words: "Staged", items: [{ index: 3, path: "src/a.ts", lines: "line 1", side: "new side", text: "four" }] },
-	]);
 });
 
-test("Send names why it waits, and the batch is one prompt with every comment", () => {
+test("a selection inside lines keeps its part, and Find this text finds it inside other lines", () => {
+	const lines = numbered("const a = 1;", "const b = 2;", "return a + b;");
+	const part = code(review.anchor(fileView(), "file", lines, 1, 2, [6, 18]));
+	same([part.lines, part.part, part.quote], [[1, 2], [6, 18], "a = 1;\nconst"]);
+	assert.equal(
+		code(review.anchor(fileView(), "file", lines, 1, 1, [0, 12])).part,
+		undefined,
+		"a whole line has no part",
+	);
+	const moved = numbered("// moved", "const a = 1;", "const b = 2;");
+	same(review.findQuote(moved, part.quote, true), [2]);
+	const again = code(review.reanchor(part, fileView(B), moved, 2));
+	same([again.lines, again.part, again.digest], [[2, 3], [6, 18], B]);
+	assert.ok("problem" in review.anchor(fileView(), "file", numbered("x".repeat(9000)), 1, 1));
+});
+
+test("rows of both sides make one anchor with signed rows and both ranges", () => {
+	const rows: ProjectDiffRow[] = [
+		{ kind: "context", old: 9, new: 9, text: "keep" },
+		{ kind: "removed", old: 10, text: "old one" },
+		{ kind: "removed", old: 11, text: "old two" },
+		{ kind: "added", new: 10, text: "new one" },
+	] as ProjectDiffRow[];
+	const both = code(
+		review.anchorBoth(diffView(), rows, numbered(...Array.from({ length: 12 }, (_, i) => `n${i + 1}`))),
+	);
+	same([both.side, both.lines, both.oldLines, both.digest, both.oldDigest], ["both", [9, 10], [9, 11], B, A]);
+	assert.equal(both.quote, " keep\n-old one\n-old two\n+new one");
+	assert.equal(both.before, "n7\nn8");
+	assert.equal(review.label(both), "src/a.ts old lines 9\u201311 and new lines 9\u201310 of Uncommitted");
+	assert.ok(review.placed(both, diffView()));
+	assert.ok(!review.placed(both, { ...diffView(), digests: { old: B, new: B } }), "both digests must match");
+	same(review.spans(both), [
+		{ side: "new", lines: [9, 10] },
+		{ side: "old", lines: [9, 11] },
+	]);
+	same(review.end(both), { side: "new", line: 10 });
+	assert.equal(review.findText(both), "keep\nnew one");
+});
+
+test("Send names why it waits, and each message is one prompt", () => {
 	const anchored = code(review.anchor(fileView(), "file", numbered("a"), 1, 1));
 	const one = [{ text: "Fix this", code: anchored }];
 	assert.equal(
@@ -197,11 +225,42 @@ test("Send names why it waits, and the batch is one prompt with every comment", 
 	assert.match(review.sendProblem([{ text: "x".repeat(129 * 1024), code: anchored }], "", true), /too long/);
 	assert.match(review.sendProblem(one, "x".repeat(65 * 1024), true), /overall comment is too long/);
 	assert.equal(review.sendProblem(one, "", true), "");
-	same(review.packet(one, "  ", "project:/srv/p", "id"), {
+	const message = (requestId: string, text: string): ReaderAskMessage => ({ requestId, text, state: "sending" });
+	const batch: ReaderThread = {
+		threadId: "id",
+		draft: "",
+		comments: one,
+		overall: "  ",
+		messages: [message("id", "Batch")],
+	};
+	same(review.prompt(batch, batch.messages[0], "project:/srv/p"), {
+		documentKey: "project:/srv/p",
 		requestId: "id",
 		threadId: "id",
-		documentKey: "project:/srv/p",
 		annotations: [{ text: "Fix this", code: plain(anchored) }],
 	});
-	assert.equal(review.packet(one, "Be brief", "project:/srv/p", "id").overall, "Be brief");
+	batch.overall = "Be brief";
+	assert.equal(review.prompt(batch, batch.messages[0], "k").overall, "Be brief");
+	const asked: ReaderThread = { threadId: "q", draft: "", code: anchored, messages: [message("q", "Why?")] };
+	same(review.prompt(asked, asked.messages[0], "k"), {
+		documentKey: "k",
+		requestId: "q",
+		threadId: "q",
+		text: "Why?",
+		code: plain(anchored),
+	});
+	asked.messages.push(message("r", "And then?"));
+	same(review.prompt(asked, asked.messages[1], "k"), {
+		documentKey: "k",
+		requestId: "r",
+		threadId: "q",
+		text: "And then?",
+	});
+	const about: ReaderThread = {
+		threadId: "f",
+		draft: "",
+		about: { subject: "file", path: "src/a.ts" },
+		messages: [message("f", "Summarise")],
+	};
+	assert.deepEqual(plain(review.prompt(about, about.messages[0], "k").about), { subject: "file", path: "src/a.ts" });
 });

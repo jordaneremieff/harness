@@ -273,6 +273,7 @@
 					subject: "compare",
 					compare: effective,
 					path: file.path,
+					...(file.oldPath ? { oldPath: file.oldPath } : {}),
 					digests: { old: diff.oldDigest, new: diff.newDigest },
 				};
 			},
@@ -280,6 +281,7 @@
 				if (diff?.state !== "text" || side === "file") return [];
 				return api.projectReviewModel.sideLines(await fullRows(), side);
 			},
+			language: () => diff?.language ?? "",
 			reveal(side, line) {
 				if (line === null || side === "file") {
 					scroller.scrollTop = 0;
@@ -292,21 +294,21 @@
 			},
 			restyle: () => lines.restyle(),
 		};
-		/** A row is chosen when the line it shows on either side lies in a drag or an open composer. */
+		/** The marks of a row: the lines it shows on each side. */
 		function chosenRow(index: number, element: HTMLElement) {
 			const row = rows[index];
-			const chosen =
-				!!row &&
-				(["old", "new"] as const).some((side) => {
-					const number = sideNumber(row, side);
-					return number !== undefined && ctx.review.picked(surface, side, number);
-				});
-			element.toggleAttribute("data-comment-pick", chosen);
+			const points = row
+				? (["old", "new"] as const).flatMap((side) => {
+						const line = sideNumber(row, side);
+						return line === undefined ? [] : [{ side, line }];
+					})
+				: [];
+			ctx.review.style(surface, points, element);
 		}
 		lines.decorate(decorations, chosenRow);
 		ctx.review.attach(surface, body);
 		function drawOutdated() {
-			outdatedSlot.replaceChildren(ctx.review.outdated(surface) ?? "");
+			ctx.review.outdated(surface, outdatedSlot);
 		}
 
 		function drawHead(file: ProjectChangedFile) {

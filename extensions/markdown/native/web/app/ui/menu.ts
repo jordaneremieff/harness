@@ -6,21 +6,6 @@
 	// the selection stays; keys reach it through a window listener.
 	api.createContextMenu = (ctx, run) => {
 		const { app, page, doc, controller, reading } = ctx;
-		const menu = el("div", { class: "context-menu", role: "menu", "data-role": "context-menu", hidden: "" });
-		app.append(menu);
-		let entries: ReaderMenuEntry[] = [],
-			active = -1,
-			context: ReaderMenuContext | null = null;
-		const off: (() => void)[] = [];
-		function listen(
-			target: EventTarget,
-			type: string,
-			handler: EventListener,
-			options?: AddEventListenerOptions | boolean,
-		) {
-			target.addEventListener(type, handler, options);
-			off.push(() => target.removeEventListener(type, handler, options));
-		}
 		function inputTarget(target: Element) {
 			const field = target.closest<HTMLInputElement | HTMLTextAreaElement>("textarea, input");
 			if (!field || (field instanceof HTMLInputElement && !["text", "search", ""].includes(field.type))) return null;
@@ -110,6 +95,34 @@
 				...partial,
 			};
 		}
+		return api.createMenu({
+			app,
+			scrollers: [page],
+			describe,
+			items: (next) => api.uiLogic.contextMenuItems(next.target),
+			run,
+			opened: () => ctx.onMenuOpen?.(),
+		});
+	};
+	// A context menu of the page: the actions that apply where the person clicked. It does not take
+	// focus, so the selection stays; keys reach it through a window listener.
+	api.createMenu = <C extends ReaderMenuPlace>(config: ReaderMenuOptions<C>) => {
+		const { app, describe, items, run } = config;
+		const menu = el("div", { class: "context-menu", role: "menu", "data-role": "context-menu", hidden: "" });
+		app.append(menu);
+		let entries: ReaderMenuEntry[] = [],
+			active = -1,
+			context: C | null = null;
+		const off: (() => void)[] = [];
+		function listen(
+			target: EventTarget,
+			type: string,
+			handler: EventListener,
+			options?: AddEventListenerOptions | boolean,
+		) {
+			target.addEventListener(type, handler, options);
+			off.push(() => target.removeEventListener(type, handler, options));
+		}
 		function draw() {
 			menu.replaceChildren(
 				...entries.map((entry, index) => {
@@ -154,8 +167,8 @@
 			close();
 			void run(entry.id, current);
 		}
-		function open(next: ReaderMenuContext) {
-			entries = api.uiLogic.contextMenuItems(next.target);
+		function open(next: C) {
+			entries = items(next);
 			if (!entries.length) {
 				close();
 				return;
@@ -179,7 +192,7 @@
 			menu.style.maxHeight = `${place.maxHeight}px`;
 			menu.style.left = `${place.left + host.scrollLeft}px`;
 			menu.style.top = `${place.top + host.scrollTop}px`;
-			ctx.onMenuOpen?.();
+			config.opened?.();
 		}
 		function closeWith(layer: HTMLElement) {
 			const kind = layer instanceof HTMLDialogElement ? "close" : "toggle";
@@ -256,7 +269,7 @@
 			}) as EventListener,
 			true,
 		);
-		listen(page, "scroll", () => close(), { passive: true });
+		for (const scroller of config.scrollers) listen(scroller, "scroll", () => close(), { passive: true });
 		listen(window, "resize", () => close());
 		listen(window, "blur", () => close());
 		return {

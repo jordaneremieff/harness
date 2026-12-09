@@ -78,21 +78,56 @@
 		return wireText(value, 36) || projectKey(value);
 	}
 	/** Lines of one side of a file or a comparison, with their digest and exact text. */
+	function lineRange(value: unknown) {
+		ensure(Array.isArray(value) && value.length === 2 && integer(value[0]) && integer(value[1]));
+		ensure(value[0] >= 1 && value[0] <= value[1] && value[1] - value[0] < 500);
+	}
+	/** The other side of a comparison: both sides' rows, or the earlier path of the old side. */
+	function codeSides(c: Fields) {
+		if (c.subject === "file") return ensure(c.side === "file" && c.compare === undefined && c.oldPath === undefined);
+		ensure(one(c.side, ["old", "new", "both"]));
+		projectCompare(c.compare);
+		ensure(optional(c.oldPath, relativePath) && (c.oldPath === undefined || c.side === "old"));
+		if (c.side !== "both") return ensure(c.oldDigest === undefined && c.oldLines === undefined);
+		ensure(typeof c.oldDigest === "string" && DIGEST.test(c.oldDigest) && c.part === undefined);
+		lineRange(c.oldLines);
+	}
 	function codeAnchor(value: unknown) {
 		const c = object(value);
-		keys(c, ["subject", "compare", "path", "side", "digest", "lines", "quote", "before", "after"]);
+		keys(c, [
+			"subject",
+			"compare",
+			"path",
+			"oldPath",
+			"side",
+			"digest",
+			"oldDigest",
+			"lines",
+			"oldLines",
+			"part",
+			"quote",
+			"before",
+			"after",
+		]);
 		ensure(one(c.subject, ["file", "compare"]) && relativePath(c.path) && typeof c.digest === "string");
 		ensure(DIGEST.test(c.digest));
-		if (c.subject === "file") ensure(c.side === "file" && c.compare === undefined);
-		else {
-			ensure(one(c.side, ["old", "new"]));
-			projectCompare(c.compare);
+		codeSides(c);
+		lineRange(c.lines);
+		if (c.part !== undefined) {
+			const part = c.part;
+			ensure(Array.isArray(part) && part.length === 2 && integer(part[0]) && integer(part[1]) && part[0] < part[1]);
 		}
-		const lines = c.lines;
-		ensure(Array.isArray(lines) && lines.length === 2 && integer(lines[0]) && integer(lines[1]));
-		ensure(lines[0] >= 1 && lines[0] <= lines[1] && lines[1] - lines[0] < 500);
 		ensure(wireText(c.quote, 8192, true) && wireText(c.before, 8192, true) && wireText(c.after, 8192, true));
 		return c;
+	}
+	/** A question about a whole file, or about its changes in a comparison. */
+	function askAbout(value: unknown) {
+		const a = object(value);
+		keys(a, ["subject", "compare", "path", "oldPath"]);
+		ensure(one(a.subject, ["file", "compare"]) && relativePath(a.path) && optional(a.oldPath, relativePath));
+		if (a.subject === "compare") projectCompare(a.compare);
+		else ensure(a.compare === undefined && a.oldPath === undefined);
+		return a;
 	}
 	function draftComment(value: unknown) {
 		const c = object(value);
@@ -553,8 +588,22 @@
 	function overall(value: unknown) {
 		return string(value) && /[^\s\u0085]/u.test(value) && encoder.encode(value).length <= 64 * 1024;
 	}
+	/**
+	 * A question from the project page: the first names its lines or its file and opens its thread;
+	 * a follow-up carries only its text.
+	 */
+	function codeQuestion(m: Fields) {
+		keys(m, ["v", "type", "id", "requestId", "threadId", "documentKey", "text", "code", "about"]);
+		ensure(string(m.requestId, 200) && string(m.threadId, 200) && string(m.text, META) && m.text.trim());
+		ensure(m.code === undefined || m.about === undefined);
+		if (m.code === undefined && m.about === undefined) return ensure(m.requestId !== m.threadId);
+		ensure(m.requestId === m.threadId);
+		if (m.code !== undefined) codeAnchor(m.code);
+		else askAbout(m.about);
+	}
 	/** A batch of comments on code from the project page: one request names its thread, and no generation. */
 	function codePrompt(m: Fields) {
+		if (m.annotations === undefined) return codeQuestion(m);
 		keys(m, ["v", "type", "id", "requestId", "threadId", "documentKey", "annotations", "overall", "authoredRevision"]);
 		ensure(string(m.requestId, 200) && m.threadId === m.requestId && optional(m.authoredRevision, revision));
 		ensure(optional(m.overall, overall));
@@ -706,13 +755,20 @@
 					string(r.text, 128 * 1024),
 			);
 			ensure(optional(r.madeOnRevision, (v) => integer(v) && v > 0));
+			if (r.about !== undefined) {
+				// A question about a whole file has no lines and no passage.
+				askAbout(r.about);
+				ensure(r.kind === "question" && r.code === undefined && r.quote === undefined);
+				ensure([r.sourceAnchor, r.passageAnchor, r.start, r.end, r.anchorDigest].every((field) => field === undefined));
+				continue;
+			}
 			if (r.code === undefined) {
 				ensure(optional(r.quote, (v) => string(v, 8192)));
 				reviewLocation(r);
 				continue;
 			}
-			// A comment on code has its lines in place of a passage, and their text as its quote.
-			ensure(codeAnchor(r.code).quote === r.quote);
+			// A comment on code has its lines in place of a passage, and their text as its quote; a blank line has none.
+			ensure(codeAnchor(r.code).quote === (r.quote ?? ""));
 			ensure([r.sourceAnchor, r.passageAnchor, r.start, r.end, r.anchorDigest].every((field) => field === undefined));
 		}
 	}

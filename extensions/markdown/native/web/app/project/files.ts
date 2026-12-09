@@ -218,14 +218,15 @@
 				else lines.reveal(line - 1, "centre");
 			},
 			restyle: () => lines.restyle(),
+			language: () => (current ? model.languageFor(current.path, current.language, "", syntax) : ""),
 		};
 		lines.decorate(
 			(index) => ctx.review.under(surface, "file", index + 1, index + 1),
-			(index, row) => row.toggleAttribute("data-comment-pick", ctx.review.picked(surface, "file", index + 1)),
+			(index, row) => ctx.review.style(surface, [{ side: "file", line: index + 1 }], row),
 		);
 		ctx.review.attach(surface, body);
 		function drawOutdated() {
-			outdatedSlot.replaceChildren(ctx.review.outdated(surface) ?? "");
+			ctx.review.outdated(surface, outdatedSlot);
 		}
 		function draw(reply: ProjectFileReply, line?: number) {
 			current = reply;

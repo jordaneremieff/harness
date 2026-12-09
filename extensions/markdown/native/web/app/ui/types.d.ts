@@ -102,12 +102,30 @@ declare global {
 		subject: "file" | "compare";
 		compare?: ProjectCompare;
 		path: string;
-		side: "old" | "new" | "file";
+		/** The earlier path of a renamed file, for the old side. */
+		oldPath?: string;
+		/**
+		 * "both" covers rows of both sides of a comparison: `lines`, `digest`, `before` and `after`
+		 * are the new side's, `oldLines` and `oldDigest` the old side's, and the quote is the rows
+		 * with their signs.
+		 */
+		side: "old" | "new" | "file" | "both";
 		digest: string;
+		oldDigest?: string;
 		lines: [number, number];
+		oldLines?: [number, number];
+		/** UTF-16 offsets of the quote in the "\n"-joined text of the lines, when it is part of them. */
+		part?: [number, number];
 		quote: string;
 		before: string;
 		after: string;
+	}
+	/** A question about a whole file as it is now, or about its changes in a comparison. */
+	interface ReaderAskAbout {
+		subject: "file" | "compare";
+		compare?: ProjectCompare;
+		path: string;
+		oldPath?: string;
 	}
 	interface ReaderComment {
 		anchorDigest?: string;
@@ -134,6 +152,7 @@ declare global {
 		end?: number;
 		madeOnRevision?: number;
 		code?: ReaderCodeAnchor;
+		about?: ReaderAskAbout;
 		commentState: ReaderCommentState;
 		version: number;
 	}
@@ -157,6 +176,11 @@ declare global {
 		comments?: ReaderComment[];
 		/** The overall comment that a sent batch carried with its comments. */
 		overall?: string;
+		/** A question on lines of code, or about a whole file or its changes. */
+		code?: ReaderCodeAnchor;
+		about?: ReaderAskAbout;
+		/** Opened to add a comment: Add to batch is its first action. */
+		comment?: boolean;
 		draft: string;
 		messages: ReaderAskMessage[];
 	}
@@ -193,6 +217,21 @@ declare global {
 		block: HTMLElement | null;
 		link: HTMLAnchorElement | null;
 		image: HTMLElement | null;
+	}
+	/** Where a context menu opens, and the text field it acts on. */
+	interface ReaderMenuPlace {
+		point: { x: number; y: number };
+		input: HTMLInputElement | HTMLTextAreaElement | null;
+	}
+	interface ReaderMenuOptions<C extends ReaderMenuPlace> {
+		app: HTMLElement;
+		/** A scroll of any of these closes the menu. */
+		scrollers: EventTarget[];
+		/** What a secondary click on a target addresses; null opens no menu. */
+		describe(target: Element, x: number, y: number): C | null;
+		items(context: C): ReaderMenuEntry[];
+		run(id: string, context: C): void | Promise<void>;
+		opened?(): void;
 	}
 	interface ReaderContextMenu {
 		isOpen(): boolean;
@@ -406,6 +445,7 @@ declare global {
 		createAskSessions(): ReaderAskSessions;
 		flushReviewDrafts(): Promise<boolean>;
 		createViewsUI(context: ReaderUIContext, navigation: ReaderNavigation): ReaderViewsUI;
+		createMenu<C extends ReaderMenuPlace>(options: ReaderMenuOptions<C>): ReaderContextMenu;
 		createContextMenu(
 			context: ReaderUIContext,
 			run: (id: string, context: ReaderMenuContext) => void | Promise<void>,
