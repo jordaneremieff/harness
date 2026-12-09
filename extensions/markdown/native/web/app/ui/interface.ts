@@ -739,10 +739,14 @@
 				document.documentElement.hasAttribute("data-check-mode") ? 0 : 550,
 			);
 		}) as EventListener);
-		listen(document, "pointerout", () => {
+		// Hover help leaves with the pointer, and with a change of the window's size or zoom, which
+		// would leave it placed for the old layout.
+		const hideTip = () => {
 			clearTimeout(tipTimer);
 			get("#tip").hidden = true;
-		});
+		};
+		listen(document, "pointerout", hideTip);
+		listen(window, "resize", hideTip);
 		off.push(
 			controller.on("lock", () => {
 				surfaceState();
